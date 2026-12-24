@@ -300,3 +300,26 @@ def test_a_bin_folder_whose_tree_is_a_settings_folder_shows_nothing_through_its_
     done = _face_run(face, workspace, home, folder, "cat %s; x" % (home / ".config" / "someapp" / "token"))
     assert TOKEN not in done.stdout, "a link from ~/.config/bin showed a settings folder: " + done.stdout
     assert "cfgtool" not in done.stdout, done.stdout
+
+
+PACKAGES = 2000          # the finding's count: with a place for each, bubblewrap refused the line
+
+
+def _package_store(base, count):
+    """A package manager's tree: base/Cellar/pkgNNNN/bin/prog, a program that says its number, and in base/bin a
+    link to it for each of @count packages.  Return the PATH folder."""
+    for number in range(count):
+        _program(base / "Cellar" / ("pkg%04d" % number) / "bin" / "prog", "package%04d" % number)
+    return _links(base / "bin", {"pkg%04d" % number: base / "Cellar" / ("pkg%04d" % number) / "bin" / "prog"
+                                 for number in range(count)})
+
+
+# @scenario SC-ai-contain-many-packages-face
+def test_a_command_and_git_start_with_two_thousand_packages_on_the_path(face, workspace, home, request):  # noqa: F811
+    """Each package was a place of its own, and past about three thousand places bubblewrap refused the line: no
+    command of the assistant started.  The links into one store of packages show the store once."""
+    folder = _package_store(Path(os.path.realpath(home_outside_emptied(request))) / "brew", PACKAGES)
+    done = _face_run(face, workspace, home, folder, "pkg0007; pkg1999; git --version")
+    assert "package0007" in done.stdout and "package1999" in done.stdout, \
+        "a command did not start with %d packages on the PATH: %s" % (PACKAGES, done.stdout + done.stderr)
+    assert "git version" in done.stdout, "git did not run in that command: " + done.stdout + done.stderr

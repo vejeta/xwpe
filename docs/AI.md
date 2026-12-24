@@ -1923,7 +1923,12 @@ project that leads out counts as outside) and judges where a path really lands:
   in your own git config is recommended. A program on your `PATH` that is a
   link is followed only inside the folder tree its own `bin` folder belongs
   to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).
-  A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
+  When many such links lead into the children of one folder of that tree
+  (Homebrew's `Cellar`) and most of what the folder holds is such packages,
+  the folder is shown once, read-only, in place of them; a folder that holds
+  other things is not. If the sandbox's command line would still be longer
+  than bubblewrap takes (9000 words), the command is not started and the pane
+  says so. A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
   `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
   home), or into a settings folder or a place your credentials are kept in,
   is not followed: the program is not found and the folder it leads to is

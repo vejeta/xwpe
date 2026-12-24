@@ -3341,6 +3341,16 @@ Changes
   questions to git about where your hooks are and what your repository's settings
   are no longer wait until all of it is written, and the checkpoint and review no
   longer wait for it at each git they start.
+* A folder on your PATH made of links into packages (Homebrew's bin, with its
+  Cellar) used to give the sandbox a place for each package: with a few
+  thousand of them bubblewrap refused the line and no command of the assistant
+  started.  When many links lead into the children of one folder of the same
+  tree, and most of what that folder holds is such packages, the folder is now
+  shown once, read-only, in place of them.  A folder that holds other things,
+  your home, or a place your credentials are kept in is not shown for it.
+  Past what bubblewrap takes, the pane says the command was not started and
+  why, before it starts.  Rows: tests/test_ai_contain.c,
+  tests/test_ai_contain_path_links.py.
 * On a system that cannot make the private copy the review's hooks run in (macOS,
   a Linux without bubblewrap, or the assistant's containment set to Off), `c` no
   longer runs the hooks, the staging and a commit on your own files.  A commit

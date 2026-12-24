@@ -1939,7 +1939,12 @@ deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
 @samp{explicit} in your own git config is recommended.  A program on your
 @env{PATH} that is a link is followed only inside the folder tree its own
 @file{bin} folder belongs to (npm's @file{bin/x -> ../lib/node_modules/...},
-ghcup, pipx, uv, Homebrew).  A link that leads anywhere else
+ghcup, pipx, uv, Homebrew).  When many such links lead into the children of
+one folder of that tree (Homebrew's @file{Cellar}) and most of what the folder
+holds is such packages, the folder is shown once, read-only, in place of them;
+a folder that holds other things is not.  If the sandbox's command line would
+still be longer than bubblewrap takes (9000 words), the command is not
+started and the pane says so.  A link that leads anywhere else
 (@file{~/.local/bin/tool -> ~/mytools/tool}, @file{~/bin/t ->
 ~/src/t/build/t}, a link in a folder in @file{/tmp} to a file of your home), or
 into a settings folder or a place your credentials are kept in, is not

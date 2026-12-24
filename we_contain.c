@@ -5122,16 +5122,92 @@ static int contain_link_unshown(WpeContainView *v, const char *link, const char 
  return 0;
 }
 
-/**
- * contain_link_candidate - Show @cand read-only when it lies inside the link's @tree and the gate allows it.
- * Return: 1 when shown (@rc holds the list's answer), 0 when it was not a candidate.
+/*
+ * The places a PATH folder's links lead to are chosen first and shown after, so that many links into the
+ * children of one folder can be shown as that folder once (contain_links_fold).  Each place is one
+ * argument group of the sandbox's command line: bubblewrap refuses a line of more than 9000 arguments
+ * (MAX_ARGS in its bubblewrap.c, 0.13.1), and the `--args FD` option does not get round it, since the
+ * arguments read from the descriptor are added to the same count (total_parsed_argc, checked at each one).
  */
-static int contain_link_candidate(WpeContainView *v, const char *tree, const char *cand, int *rc)
+#define CONTAIN_LINKS_MANY   32     /* places under one folder that make it worth showing the folder once */
+#define CONTAIN_LINKS_CLIMB  2      /* folders above a link's place looked at for that folder (a package's version, then the store) */
+
+typedef struct {
+ char *place;       /* the place the link's program is shown as */
+ int   alone;       /* the program alone, with nothing around it: counted as a narrowing */
+ int   folded;      /* shown through a folder above it instead */
+} ContainLinkPick;
+
+typedef struct {
+ ContainLinkPick *v;
+ size_t n, cap;
+} ContainLinkPicks;
+
+/** contain_picks_free - Give back the picks. */
+static void contain_picks_free(ContainLinkPicks *k)
 {
- if (!cand[0] || !contain_inside(cand, tree) || !contain_link_gate(v, cand))
+ size_t i;
+
+ for (i = 0; i < k->n; i++)
+  free(k->v[i].place);
+ free(k->v);
+ memset(k, 0, sizeof *k);
+}
+
+/** contain_picks_has - Is @place one of the picks? */
+static int contain_picks_has(const ContainLinkPicks *k, const char *place)
+{
+ size_t i;
+
+ for (i = 0; i < k->n; i++)
+  if (strcmp(k->v[i].place, place) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_picks_cover - Does one of the picks hold @real? */
+static int contain_picks_cover(const ContainLinkPicks *k, const char *real)
+{
+ size_t i;
+
+ for (i = 0; i < k->n; i++)
+  if (contain_inside(real, k->v[i].place))
+   return 1;
+ return 0;
+}
+
+/** contain_picks_add - Pick @place unless it is picked already.  Return: 0, or -1 out of memory. */
+static int contain_picks_add(ContainLinkPicks *k, const char *place, int alone)
+{
+ ContainLinkPick *grown;
+
+ if (contain_picks_has(k, place))
   return 0;
- *rc = contain_list_add_existing(&v->ro, cand);
- return 1;
+ if (k->n == k->cap) {
+  grown = realloc(k->v, (k->cap ? k->cap * 2 : 64) * sizeof *k->v);
+  if (!grown)
+   return -1;
+  k->v = grown;
+  k->cap = k->cap ? k->cap * 2 : 64;
+ }
+ k->v[k->n].place = strdup(place);
+ if (!k->v[k->n].place)
+  return -1;
+ k->v[k->n].alone = alone;
+ k->v[k->n].folded = 0;
+ k->n++;
+ return 0;
+}
+
+/**
+ * contain_link_usable - May @cand be shown for a link: it lies inside the link's @tree, and was picked
+ * already or the gate allows it (judged once for each folder).
+ */
+static int contain_link_usable(WpeContainView *v, const ContainLinkPicks *k, const char *tree, const char *cand)
+{
+ if (!cand[0] || !contain_inside(cand, tree))
+  return 0;
+ return contain_picks_has(k, cand) || contain_link_gate(v, cand);
 }
 
 /**
@@ -5147,13 +5223,12 @@ static int contain_link_candidate(WpeContainView *v, const char *tree, const cha
  * to the tree itself or to a folder the gate refuses (`~/.local/bin/x -> ..`) shows nothing.
  * Return: 0, or -1 out of memory.
  */
-static int contain_link_target_add(WpeContainView *v, const char *link, const char *folder)
+static int contain_link_target_add(WpeContainView *v, ContainLinkPicks *k, const char *link, const char *folder)
 {
  char real[WPE_PATH_SIZE], tree[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], up[WPE_PATH_SIZE], *slash, *base;
- int rc = 0;
 
  if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real) ||
-     contain_under_any(&v->ro, real))
+     contain_under_any(&v->ro, real) || contain_picks_cover(k, real))
   return 0;
  if (contain_mask_hit(v, v->home, real) || contain_runtime_touches(real))
   return contain_link_hidden(v);
@@ -5171,31 +5246,182 @@ static int contain_link_target_add(WpeContainView *v, const char *link, const ch
   contain_path_set(up, sizeof up, dir);
   *strrchr(up, '/') = '\0';
  }
- if (contain_link_candidate(v, tree, up, &rc) || contain_link_candidate(v, tree, dir, &rc))
-  return rc;
- if (!contain_link_candidate(v, tree, real, &rc))
+ if (contain_link_usable(v, k, tree, up))
+  return contain_picks_add(k, up, 0);
+ if (contain_link_usable(v, k, tree, dir))
+  return contain_picks_add(k, dir, 0);
+ if (!contain_link_usable(v, k, tree, real))
   return contain_link_hidden(v);
- v->narrowed++;
+ return contain_picks_add(k, real, 1);
+}
+
+/** contain_links_by_place - qsort order of picks: by place, so what lies under one folder is together. */
+static int contain_links_by_place(const void *a, const void *b)
+{
+ return strcmp((*(const ContainLinkPick *const *)a)->place, (*(const ContainLinkPick *const *)b)->place);
+}
+
+/**
+ * contain_links_up - The folder @levels above @place, when it lies inside @tree and is not @tree itself.
+ * Return: 1 with @out set, 0 otherwise.
+ */
+static int contain_links_up(const char *place, int levels, const char *tree, char *out, size_t n)
+{
+ char *slash;
+
+ if (wpe_path_copy(out, n, place) != 0)
+  return 0;
+ while (levels-- > 0) {
+  slash = strrchr(out, '/');
+  if (!slash || slash == out)
+   return 0;
+  *slash = '\0';
+ }
+ return contain_inside(out, tree) && strcmp(out, tree) != 0;
+}
+
+/**
+ * contain_links_entries - How many entries a folder has (not "." and "..").  Return: the count.
+ */
+static size_t contain_links_entries(const char *folder)
+{
+ DIR *d = opendir(folder);
+ struct dirent *e;
+ size_t n = 0;
+
+ while (d && (e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+   n++;
+ if (d)
+  closedir(d);
+ return n;
+}
+
+/**
+ * contain_links_children - How many different entries of @parent the sorted picks @run[0..n) lie in or are.
+ */
+static size_t contain_links_children(ContainLinkPick *const *run, size_t n, const char *parent)
+{
+ size_t plen = strlen(parent) + 1, i, kids = 0;
+ const char *last = NULL;
+ size_t lastlen = 0, len;
+
+ for (i = 0; i < n; i++) {
+  const char *part = run[i]->place + plen, *end = strchr(part, '/');
+
+  len = end ? (size_t)(end - part) : strlen(part);
+  if (!last || len != lastlen || strncmp(part, last, len) != 0)
+   kids++;
+  last = part;
+  lastlen = len;
+ }
+ return kids;
+}
+
+/**
+ * contain_links_fold_run - Show @parent once, read-only, in place of the sorted picks @run[0..n) under it.
+ * Return: 0, or -1 out of memory.
+ *
+ * Only a store of packages: the folder lies inside the PATH folder's own tree and is not the tree; at
+ * least half of its entries hold a place a link leads to already; and the place gate allows it, so it
+ * is neither a home, nor a folder above one, nor one that holds a place the masks hide (that one stays
+ * as it is, each place by itself, with the hidden places hidden).
+ */
+static int contain_links_fold_run(WpeContainView *v, ContainLinkPick *const *run, size_t n, const char *parent)
+{
+ size_t kids = contain_links_children(run, n, parent), entries = contain_links_entries(parent), i;
+
+ if (kids * 2 < entries || !contain_link_gate(v, parent))
+  return 0;
+ if (contain_list_add_existing(&v->ro, parent))
+  return -1;
+ for (i = 0; i < n; i++)
+  run[i]->folded = 1;
+ return 0;
+}
+
+/**
+ * contain_links_fold_level - Fold the picks that lie under the same folder @levels above them.
+ * @v: the view; @k: the picks; @tree: the PATH folder's tree; @levels: how far up the folder is.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_links_fold_level(WpeContainView *v, ContainLinkPicks *k, const char *tree, int levels)
+{
+ ContainLinkPick **sorted = malloc((k->n ? k->n : 1) * sizeof *sorted);
+ char parent[WPE_PATH_SIZE], next[WPE_PATH_SIZE];
+ size_t i, m = 0, from, to;
+ int rc = 0;
+
+ if (!sorted)
+  return -1;
+ for (i = 0; i < k->n; i++)
+  if (!k->v[i].folded)
+   sorted[m++] = &k->v[i];
+ qsort(sorted, m, sizeof *sorted, contain_links_by_place);
+ for (from = 0; from < m && rc == 0; from = to) {
+  to = from + 1;
+  if (!contain_links_up(sorted[from]->place, levels, tree, parent, sizeof parent))
+   continue;
+  while (to < m && contain_links_up(sorted[to]->place, levels, tree, next, sizeof next) && strcmp(next, parent) == 0)
+   to++;
+  if (to - from >= CONTAIN_LINKS_MANY)
+   rc = contain_links_fold_run(v, sorted + from, to - from, parent);
+ }
+ free(sorted);
+ return rc;
+}
+
+/**
+ * contain_links_apply - Show what is picked: a folder once for the many places under it, each other place by itself.
+ * Return: 0, or the list's answer.
+ *
+ * What the user gets: a PATH folder of links into a store of packages (Homebrew's Cellar) costs one
+ * place of the sandbox and not one for each package, so the start stays quick and a command still starts
+ * with thousands of packages; and a folder that is no store of packages, or that holds a hidden place,
+ * is not shown for it.
+ */
+static int contain_links_apply(WpeContainView *v, ContainLinkPicks *k, const char *tree)
+{
+ size_t i;
+ int level, rc = 0;
+
+ if (k->n >= CONTAIN_LINKS_MANY && tree[0])
+  for (level = 1; level <= CONTAIN_LINKS_CLIMB && rc == 0; level++)
+   rc = contain_links_fold_level(v, k, tree, level);
+ for (i = 0; i < k->n && rc == 0; i++) {
+  if (k->v[i].folded)
+   continue;
+  rc = contain_list_add_existing(&v->ro, k->v[i].place);
+  if (k->v[i].alone)
+   v->narrowed++;
+ }
  return rc;
 }
 
 /** contain_path_links_add - Show what each link of the shown PATH folder @real leads to. */
 static int contain_path_links_add(WpeContainView *v, const char *real)
 {
- char link[WPE_PATH_SIZE];
+ ContainLinkPicks picks;
+ char link[WPE_PATH_SIZE], tree[WPE_PATH_SIZE];
  struct dirent *e;
  struct stat st;
  DIR *d = opendir(real);
  int rc = 0;
 
+ memset(&picks, 0, sizeof picks);
  while (d && rc == 0 && (e = readdir(d)) != NULL) {
   if (wpe_path_join(link, sizeof link, real, e->d_name) != 0 ||
       lstat(link, &st) != 0 || !S_ISLNK(st.st_mode))
    continue;
-  rc = contain_link_target_add(v, link, real);
+  rc = contain_link_target_add(v, &picks, link, real);
  }
  if (d)
   closedir(d);
+ if (rc == 0 && !contain_link_tree(v, real, tree, sizeof tree))
+  tree[0] = '\0';
+ if (rc == 0)
+  rc = contain_links_apply(v, &picks, tree);
+ contain_picks_free(&picks);
  return rc;
 }
 
@@ -13062,6 +13288,38 @@ static void contain_plan_refuse_place(WpeContainPlan *plan, const WpeContainView
  plan->child.refusal = plan->refusal;
 }
 
+/* The most arguments bubblewrap takes in one start (MAX_ARGS in its bubblewrap.c; the arguments of `--args FD` count too). */
+#define CONTAIN_BWRAP_ARGS_MAX 9000
+
+#define CONTAIN_ARGS_REFUSAL_FMT \
+ "[AI] not started: the sandbox would need %lu arguments and bubblewrap takes at most %d. Many links of the PATH lead to " \
+ "places of their own: take that folder off the PATH of the editor, or let its links lead into fewer folders."
+
+/** contain_argv_count - How many words a NULL-ended argument vector has. */
+static size_t contain_argv_count(char *const *argv)
+{
+ size_t n = 0;
+
+ while (argv[n])
+  n++;
+ return n;
+}
+
+/**
+ * contain_plan_refuse_args - Refuse a start whose command line is longer than bubblewrap takes.
+ * @plan: the plan being made; @count: the words the line has.
+ *
+ * What the user gets: the pane says what is too many, before anything starts, and what to do about it,
+ * and not an error of the sandbox's own tool that the command did not start.
+ */
+static void contain_plan_refuse_args(WpeContainPlan *plan, size_t count)
+{
+ WPE_FMT_SHOWN(plan->refusal, CONTAIN_ARGS_REFUSAL_FMT, (unsigned long)count, CONTAIN_BWRAP_ARGS_MAX);
+ plan->child.refusal = plan->refusal;
+ wpe_contain_env_free(plan->wrap);       /* no line is kept for a start that does not happen */
+ plan->wrap = NULL;
+}
+
 /* The sentences of a start that does not happen because the refused table cannot be made. */
 #define CONTAIN_SAY_TABLE_FULL \
  "[AI] not started: this computer has more addresses and networks than the sandbox can keep out of reach " \
@@ -13155,6 +13413,12 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   }
   plan->wrap = wpe_contain_ns_argv(&v, program);
   wrap_err = plan->wrap ? 0 : errno;
+  if (plan->wrap && contain_argv_count(plan->wrap) > CONTAIN_BWRAP_ARGS_MAX) {
+   contain_plan_refuse_args(plan, contain_argv_count(plan->wrap));    /* said before the start, not by bubblewrap's error */
+   wpe_contain_view_free(&v);
+   free(program);
+   return 0;
+  }
   plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper && contain_plan_pins_keep(plan, &v) == 0) ? 0 : -1;
   plan->child.places = plan->pins.v;
