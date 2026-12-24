@@ -29109,7 +29109,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "d=f.f_locals['self']\\n" \
  "m=sys.modules[type(d).__module__]\\n" \
  "i,o=sys.__stdin__,sys.__stdout__\\n" \
- "def tty(): return open(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
+ "def tty(): return os.fdopen(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
  "def say(*a,**k): print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
  "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
@@ -29120,7 +29120,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
- " d.stdout=open(os.dup(1),'w',1,encoding=o.encoding,errors=o.errors)\\n" \
+ " d.stdout=os.fdopen(os.dup(1),'w',1,encoding=o.encoding,errors=o.errors)\\n" \
  " for n in 0,1,2: os.dup2(%d,n)\\n" \
  " os.close(%d)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \

@@ -372,7 +372,7 @@ def test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text(tmp_pa
 
 # @scenario SC-debug-175
 def test_a_system_without_a_terminal_to_give_refuses_the_start_and_the_next_one_works(tmp_path):
-    env = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "openpty:1"}
+    env = {"XWPE_TEST_FAULT": "openpty:1"}
     with _script(tmp_path, PY["asks"], env) as w:
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: "the system gave no terminal" in _text(w), START_S, what="the box"), _text(w)
