@@ -503,7 +503,7 @@
    "id": "SC-ai-agent-61",
    "requirement": "Checkpoint and review",
    "layer": "ncurses",
-   "test": "tests/test_ai_changeset.py::test_ai_changeset_esc_at_the_top_keeps_all",
+   "test": "tests/test_ai_changeset.py::test_ai_changeset_esc_at_the_top_leaves_the_review_for_later",
    "status": "new"
   },
   {

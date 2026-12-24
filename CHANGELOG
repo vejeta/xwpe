@@ -379,9 +379,14 @@ Bugs fixed in 1.6.x:
 * A task you typed for the assistant while a review was not answered was lost.
   Now the review comes first and the task box opens after it with your text.  The
   letters you type meanwhile are your task's: they keep and revert nothing until
-  you open the review with Alt-A O or a click.  Esc leaves it for later.
+  you open the review with Alt-A O or a click.
   With a review on the screen, Alt-A and another letter does what it says (Alt-A a
   goes to the chat) and the review goes on waiting.
+* Esc leaves every review of the assistant's changes for later.  It kept all of
+  them when you had opened the review yourself, and r was gone.  Now only a keeps
+  and only r reverts; Esc under f leaves the files not yet asked about, and your
+  answers so far stand.  Enter, which kept all, answers nothing any more: at a key
+  the review does not know the bottom row names the ones it does.
 * A run in a folder with many projects below it starts much sooner: git was
   started twice for each project, now once for up to 32.  The waiting box says
   which project of how many it looks at.  The review and the first commit in

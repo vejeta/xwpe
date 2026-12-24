@@ -141,16 +141,16 @@ def test_ai_changeset_keep_all(tmp_path):
 
 
 # @scenario SC-ai-agent-61
-def test_ai_changeset_esc_at_the_top_keeps_all(tmp_path):
-    """Esc at the review's prompt keeps every change, the same as `a`.
+def test_ai_changeset_esc_at_the_top_leaves_the_review_for_later(tmp_path):
+    """Esc at the review's prompt answers nothing: the review waits, and r is still his.
 
-    When the review opens the files are already written, so leaving them as
-    they are is keeping them: Esc backs out of the review and touches nothing,
-    and the trace records it as the keep it is.
+    Only `a` keeps and only `r` reverts.  An Esc that kept everything ended the
+    review without a word and took his way back with it.
     """
     txt, t, _shown = _run(tmp_path, "\033")
     assert "changeset n=1" in txt, txt
-    assert "changeset keep all" in txt, txt
+    assert "changeset review left" in txt and "changeset keep all" not in txt, txt
+    assert "review question waits for the user" in txt, txt
     assert "changeset revert" not in without_own_paths(txt, tmp_path), \
         "Esc reverted the change:\n" + txt
     assert "return 99" in t.read_text(), \
@@ -827,14 +827,12 @@ def _review_two_files(tmp_path, keys):
 
 # @scenario SC-ai-agent-62
 def test_ai_changeset_esc_in_file_by_file_keeps_the_files_it_never_asked_about(tmp_path):
-    """Esc at a per-file question keeps the rest and ends the review.
+    """Esc at a per-file question leaves the rest for later.
 
     Two files changed, `f` asks about the first, Esc backs out.  Esc means the
-    same here as at the top of the review: leave the files as the run wrote
-    them.  The prompt used to swallow the key and wait, so backing out of one
-    question was impossible; now the review ends, both files still hold the
-    change, nothing was reverted, and Messages says how many files were left
-    unreviewed, which is the one thing the user cannot work out afterwards.
+    same here as at the top of the review: nothing is answered.  Both files
+    still hold the change, nothing was reverted, the review waits, and Messages
+    says how many files wait in it.
     """
     t, u = tmp_path / "t.c", tmp_path / "u.c"
     messages, txt, alive, ended = _review_two_files(tmp_path, ["f", ESC])
@@ -851,7 +849,8 @@ def test_ai_changeset_esc_in_file_by_file_keeps_the_files_it_never_asked_about(t
     assert not _lying_revert_lines(txt), \
         "the trace claims a revert that did not happen:\n" + txt
 
-    assert "[AI] Esc: 2 files kept unseen" in shown, \
+    assert "changeset review left" in txt, "the review is over and r is gone:\n" + txt
+    assert "[AI] Esc: 2 files left for later" in shown, \
         "Messages does not say how many files were left unreviewed:\n" + shown
     # the question names the file the way its row does: at 80 columns the
     # Messages window is 38 wide, and an absolute path there hid the y/n hint

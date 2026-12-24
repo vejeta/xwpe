@@ -1079,6 +1079,8 @@ int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter wh
  * (it was stopped, or did not answer) or a place could not be opened: only a
  * review that was seen whole is over. */
 int   wpe_ai_changeset_review(struct FNST *f);
+/* He left the last review for later with Esc: it is not over (wpe_ai_changeset_unseen). */
+int   wpe_ai_changeset_left(void);
 /* Why the last round of the review did not see everything ("git did not answer"), "" when it did. */
 const char *wpe_ai_changeset_unread_words(void);
 /* Another task begins with the review not read: let go of the checkpoint, and leave its list and copies on

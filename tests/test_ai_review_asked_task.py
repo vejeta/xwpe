@@ -9,6 +9,7 @@ what that key does everywhere, and his words are in the task box.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_review_asked_task.py
 """
 import re
+import signal
 
 import pytest
 
@@ -196,6 +197,77 @@ def test_esc_leaves_the_review_for_later_and_his_task_can_start(tmp_path, engine
         assert wait_trace(s, ws.ai, started, 60, count=n), shown(s) + ws.trace()[-1200:]
         assert "changeset put aside kept=1" in ws.trace(), ws.trace()[-1200:]
         assert not re.search("changeset (keep all|revert)", ws.trace()), ws.trace()[-1200:]
+
+
+# @scenario SC-ai-review-asked-08
+@pytest.mark.parametrize("engine", ["built-in", "hosted"])
+@pytest.mark.parametrize("then", ["the-same-session", "the-next-start"])
+def test_esc_leaves_a_review_he_opened_himself_for_later_too(tmp_path, engine, then):
+    """Only a keeps and only r reverts: Esc takes nothing away, whoever opened the review.  It waits on the bottom
+    row, and r puts his files back, now or at the next start."""
+    ws, s = _owed(tmp_path, engine)
+    with s:
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        s.open_question_by_key()
+        ws.opens(count=reviews + 1)
+        assert "Esc = later" in shown(s), shown(s)
+        s.key(ESC, delay=0.8)
+        _nothing_answered(ws)
+        assert wait_until(s, lambda: "Alt-A O" in shown(s).splitlines()[-1], 20, what="the bottom row"), shown(s)
+        if then == "the-same-session":
+            s.open_question_by_key()
+            ws.opens(count=reviews + 2)
+            ws.answer("r")
+            ws.is_put_back()
+            return
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(20) is not None
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 20), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back()
+
+
+# @scenario SC-ai-review-asked-09
+@pytest.mark.parametrize("then", ["the-same-session", "the-next-start"])
+def test_esc_in_the_file_by_file_review_leaves_the_rest_and_his_answer_stands(tmp_path, then):
+    """He says y to one file of two and Esc at the other: the one he answered is not listed again and r does not
+    take it back, the other waits for later."""
+    ws, s = _owed(tmp_path, "hosted")
+    with s:
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        s.open_question_by_key()
+        ws.opens(count=reviews + 1)
+        s.key("f", delay=1.5)
+        kept, other = ("made1.txt", "old.txt") if "keep made1.txt ?" in shown(s) else ("old.txt", "made1.txt")
+        assert "keep %s ?" % kept in shown(s), shown(s)
+        s.key("y", delay=1.5)
+        assert "keep %s ?" % other in shown(s), shown(s)
+        s.key(ESC, delay=1.0)
+        assert "1 file left for later" in shown(s), shown(s)
+        if then == "the-next-start":
+            assert wait_until(s, lambda: "changeset kept files=1" in ws.trace(), 30, what="the list without it"), ws.trace()[-900:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(20) is not None
+        else:
+            _the_other_file_alone(ws, s, other, kept, reviews + 2)
+            return
+    with ws.start() as s:
+        assert wait_screen(s, "1 file waits for your review", 20), shown(s)
+        _the_other_file_alone(ws, s, other, kept, 1)
+
+
+def _the_other_file_alone(ws, s, other, kept, count):
+    """The review lists @other and not @kept, and r takes back @other's change alone."""
+    s.open_question_by_key()
+    ws.opens(count=count)
+    rows = shown(s).rsplit("=== AI changeset", 1)[1]
+    assert "%s:" % other in rows and "%s:" % kept not in rows, shown(s)
+    ws.answer("r")
+    assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+    old, made = (ws.dir / "old.txt").read_text(), (ws.dir / "made1.txt").exists()
+    assert (old, made) == ((ws.left, False) if kept == "old.txt" else (OLD, True)), (old, made)
 
 
 # @scenario SC-ai-review-asked-07

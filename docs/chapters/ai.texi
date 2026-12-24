@@ -2794,12 +2794,14 @@ ignored}; for pasted text, @samp{[AI] pasted text ignored: answer the question
 first}).  Nothing is said when nothing was typed.  The file-by-file questions,
 the approval of a command or a write, the diff box of a write and the
 first-use notices of the assistant and of web access work the same way; a
-menu, a list you chose or a field keeps what you type ahead.  @key{Esc} or
-@key{Enter} at that prompt keeps everything, as @kbd{a} does: the files are
-already written, so leaving them is keeping them.  Under @kbd{f} each file
-asks @kbd{y} keep or @kbd{n} revert; @key{Esc} there keeps the files not yet
-asked about and ends the review, and @samp{Messages} says how many were kept
-unseen.  The commit holds the listed files that git tracked before the run or that the
+menu, a list you chose or a field keeps what you type ahead.  Only @kbd{a} keeps
+everything and only @kbd{r} reverts everything.  @key{Esc} leaves the review for
+later, whoever opened it: nothing is kept or reverted, it waits on the bottom row
+for @kbd{Alt-A O}, and your next task puts it aside on disk.  Under @kbd{f} each
+file asks @kbd{y} keep or @kbd{n} revert; @key{Esc} there leaves that file and
+those not yet asked about for later, and what you answered stands: a file you
+kept is not listed again.  @key{Enter}, @key{Space} and any other key answer
+nothing, and the bottom row names the review's keys.  The commit holds the listed files that git tracked before the run or that the
 run created, and nothing else: a file you had untracked or ignored is named
 as left out of the commit, and an edit of yours made before the run stays
 uncommitted where you left it.  The commit needs git 2.31 or later: with an

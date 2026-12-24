@@ -12,6 +12,7 @@ import signal
 
 import pytest
 
+import git_questions
 import gui_owner
 from git_standin import KthGit
 from test_ai_host_review_turn import in_his_file, shown
@@ -93,6 +94,22 @@ def test_a_review_git_gave_no_answer_for_stays_his(tmp_path, copy, how, k):
         ws.open_it()
         ws.answer("r")
         ws.is_put_back()
+
+
+# @scenario SC-ai-review-unread-04
+@pytest.mark.parametrize("key", ["a", "r"])
+def test_the_bottom_row_goes_on_naming_the_key_of_a_review_that_stays(tmp_path, key):
+    """Git does not answer for a file, he answers what he sees, and the review stays: the pane says that the bottom
+    row names the key, and it does, also when the run's own last line is over."""
+    ws = Ws(tmp_path, builtin=WRITES, **git_questions.unanswered("diff"))
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        ws.answer(key)
+        assert wait_trace(s, ws.ai, STAYS, 40), ws.trace()[-1200:]
+        s._drain(6.0)                          # the line "The assistant has finished" stands for a few seconds
+        assert ASKS in shown(s).splitlines()[-1], shown(s)
 
 
 # @scenario SC-ai-review-unread-02

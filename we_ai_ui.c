@@ -13543,6 +13543,8 @@ static void ai_review_for_later(void)
  g_ai_review_left = 1;
  ai_behind_review_set(0, NULL, NULL);
  wpe_ai_trace("review left for later");
+ if (WpeEditor && e_window_top(WpeEditor))
+  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);        /* on disk as it stands: what he answered is out */
  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
  ai_task_box_due();
 }
@@ -13600,7 +13602,7 @@ static void ai_review_changes(FENSTER *f)
  int left, letter;
 
  wpe_ai_changeset_review(f);
- left = g_ai_net_unasked;              /* it closed without being armed: by his Esc */
+ left = wpe_ai_changeset_left();       /* his Esc */
  letter = g_ai_net_elsewhere;          /* or he went elsewhere with Alt-A and a letter */
  g_ai_net_unasked = 0;
  g_ai_net_elsewhere = 0;
@@ -13751,7 +13753,10 @@ static int ai_question_opens_in(FENSTER *f, WpePane place)
  wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
  label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
  if (f && label && e_window_is_open(WpeEditor, f)) {
-  WPE_FMT_SHOWN(line, "[AI] %s to answer, Esc to refuse", label);
+  if (place == WPE_PANE_MESSAGES)
+   WPE_FMT_SHOWN(line, "[AI] %s to answer, Esc: later", label);
+  else
+   WPE_FMT_SHOWN(line, "[AI] %s to answer, Esc to refuse", label);
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
   ai_question_announce(label);
  }
@@ -14000,7 +14005,7 @@ int wpe_ai_question_key(WpeAsk *ask)
  wpe_ai_question_settled(ask);
  for (;;) {
   c = wpe_paint_ask_key(ask);
-  if (g_ai_net_armed && !g_ai_net_enter_ok && ai_key_is_enter(c)) {
+  if (g_ai_net_armed && !g_ai_net_enter_ok && !g_ai_net_can_wait && ai_key_is_enter(c)) {        /* a review takes no Enter at all, and says so */
    wpe_ai_trace("question ignored an Enter");
    continue;                      /* may be the held key that sent the request */
   }

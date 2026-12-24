@@ -825,12 +825,15 @@ void wpe_ai_checkpoint_folders_sweep(void)
  wpe_ckf_sweep(time(NULL));
 }
 
+static void ws_answered_forget(void);
+
 static void ck_clear(void)
 {
  WPE_FMT_SHOWN(ws_commit_msg, "%s", WS_COMMIT_MSG_DEFAULT);
  wpe_ckrec_free(ck_rec);
  ck_rec = NULL;
  ws_sentences_forget();
+ ws_answered_forget();
  ws_hash_forget();
  ws_store_drop();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
@@ -4103,6 +4106,8 @@ static void ws_say_commit_refused_attrs(FENSTER *f);
 static void ws_hash_rows_add(ws_change **c, int *n, int *cap);
 static void ws_collect_kept(ws_change **c, int *n, int *cap);
 
+static void ws_answered_drop(ws_change *c, int *n);
+
 /**
  * ws_collect_changes - Build the review's rows from the record.
  * @c/@n: receive the rows.
@@ -4125,6 +4130,7 @@ static int ws_collect_changes(ws_change **c, int *n)
   ws_hash_rows_add(c, n, &cap);
  } else if (ck_mode == WS_CK_SNAPSHOT) ws_collect_snapshot(c, n, &cap);
  else if (ck_mode == WS_CK_KEPT) ws_collect_kept(c, n, &cap);
+ ws_answered_drop(*c, n);
  return *n;
 }
 
@@ -4267,6 +4273,66 @@ static int ws_ident_same(const WsIdent *a, const WsIdent *b)
 
 /** What the review recorded of one listed file, by the path its rows name it by. */
 typedef struct { char *path; WsIdent id; } WsIdRow;
+
+/* The files he said yes to, one by one, in a review he then left for later, as they were when he answered.  His
+   answer stands: the review does not list them again, and r after it does not take them back. */
+static WsIdRow *ws_answered;
+static int      ws_answered_n;
+
+/** ws_answered_forget - The review is over, or another checkpoint begins: no single answer is held. */
+static void ws_answered_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_answered_n; i++) free(ws_answered[i].path);
+ free(ws_answered);
+ ws_answered = NULL;
+ ws_answered_n = 0;
+}
+
+/** ws_answered_add - He keeps this file: hold the answer while the file stays as it is now. */
+static void ws_answered_add(const char *path)
+{
+ WsIdRow *grown = realloc(ws_answered, (size_t)(ws_answered_n + 1) * sizeof *grown);
+ size_t size;
+
+ if (!grown) return;                  /* he is asked about it once more, no more than that */
+ ws_answered = grown;
+ grown[ws_answered_n].path = strdup(path);
+ if (!grown[ws_answered_n].path) return;
+ ws_ident_take(path, &grown[ws_answered_n].id, &size);
+ ws_answered_n++;
+}
+
+/** ws_answered_holds - Did he answer for this file, and is it still what he answered about? */
+static int ws_answered_holds(const char *path)
+{
+ WsIdent now;
+ size_t size;
+ int i;
+
+ for (i = 0; i < ws_answered_n; i++) {
+  if (strcmp(ws_answered[i].path, path) != 0) continue;
+  ws_ident_take(path, &now, &size);
+  if (ws_ident_same(&now, &ws_answered[i].id)) return 1;
+ }
+ return 0;
+}
+
+/** ws_answered_drop - Take the rows of the files he answered for out of the review. */
+static void ws_answered_drop(ws_change *c, int *n)
+{
+ int i, to = 0;
+
+ if (ws_answered_n == 0) return;
+ for (i = 0; i < *n; i++) {
+  if (ws_answered_holds(c[i].path)) {
+   free(c[i].path);
+   free(c[i].text);
+  } else c[to++] = c[i];
+ }
+ *n = to;
+}
 static WsIdRow *ws_ids;
 static int      ws_ids_n;
 
@@ -7057,7 +7123,7 @@ static void ws_say_kept_unseen(FENSTER *f, int left)
 {
  char line[200];
  if (left <= 0) return;
- snprintf(line, sizeof line, "[AI] Esc: %d file%s kept unseen",
+ snprintf(line, sizeof line, "[AI] Esc: %d file%s left for later",
           left, left == 1 ? "" : "s");
  wpe_ai_message(line, f);
 }
@@ -11191,6 +11257,7 @@ static void ws_show_review_keys(FENSTER *f)
  wpe_ai_message("   a = keep all   r = REVERT all", f);
  if (ck_mode == WS_CK_GIT) wpe_ai_message("   f = file by file   c = commit", f);
  else                      wpe_ai_message("   f = file by file", f);
+ wpe_ai_message("   Esc = later", f);
 }
 
 /* What `c` came to: a commit, or no commit (the review is then shown again). */
@@ -13280,7 +13347,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen.
  * Return: how many files were kept or never asked about.
  */
-static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int *never_asked)
+static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int *never_asked, int *later)
 {
  char **seen = NULL, line[1400];
  int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i;
@@ -13293,6 +13360,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
    wpe_ai_message(line, f);
    nk++;
    if (ws_read_kept_file_key(f) == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
+   ws_answered_add(c[i].path);
    continue;
   }
   /* the question names the file the way its row does, so it fits the
@@ -13306,13 +13374,13 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
    int kk = ws_review_key(f, &ask);
    if (ws_review_answer_waits(kk) && !wpe_ai_question_may_answer(kk))
     continue;                       /* inside the second: "Press y again", still armed */
-   if (kk == 'Y' || kk == 13 || kk == '\r' || kk == '\n') { kept++; break; }
+   if (kk == 'Y' || kk == 13 || kk == '\r' || kk == '\n') { kept++; ws_answered_add(c[i].path); break; }
    if (kk == 'N') {
     if (ws_revert_one_file(f, c[i].path, c[i].kind) != 0) bad++;
     break;
    }
-   /* Esc backs out of the question the way it backs out of the review: the
-      files stay as the run wrote them, and no further file is asked about. */
+   /* Esc backs out of the question the way it backs out of the review: this
+      file and those not asked about wait for later, what he answered stands. */
    if (kk == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
    wpe_ai_question_not_mine(kk);
   }
@@ -13324,7 +13392,8 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  wpe_ai_message("[AI] file-by-file review done", f);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
  *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
- return kept + left;
+ *later = left;
+ return kept;
 }
 
 /* What the review's answer came to: the review is over, or the keys wait for another answer. */
@@ -13392,6 +13461,55 @@ static int ws_review_commit_asked(FENSTER *f, ws_change *c, int n)
  return ws_commit_changeset(f, c, n, ws_commit_msg) == WS_COMMIT_MADE ? WS_REVIEW_DONE : WS_REVIEW_AGAIN;
 }
 
+static int ws_left_by_esc;            /* the last review was left for later with Esc */
+
+/** ws_kept_answered_out - Take the files he answered for out of a review an earlier editor left, on disk too. */
+static void ws_kept_answered_out(FENSTER *f)
+{
+ int i, to = 0;
+
+ if (ws_answered_n == 0) return;
+ for (i = 0; i < ck_kept.n; i++) {
+  if (ws_answered_holds(ck_kept.file[i].path)) free(ck_kept.file[i].path);
+  else ck_kept.file[to++] = ck_kept.file[i];
+ }
+ ck_kept.n = to;
+ ws_kept_write(f, WS_LOOK_KEEP_ALL);
+}
+
+/** wpe_ai_changeset_left - See we_ai.h. */
+int wpe_ai_changeset_left(void) { return ws_left_by_esc; }
+
+/**
+ * ws_review_leaves - His Esc leaves the review for later, whoever opened it.
+ * @f: any window of the editor.
+ *
+ * What the user gets: Esc takes nothing away.  Only a keeps, only r reverts;
+ * the review waits on the bottom row until he answers it, and r still puts
+ * his files back then.
+ */
+static int ws_review_leaves(FENSTER *f)
+{
+ ws_left_by_esc = 1;
+ if (ck_mode == WS_CK_KEPT) ws_kept_answered_out(f);
+ else ck_kept_current = 0;             /* what he answered leaves the list on disk too, at the next keep */
+ wpe_ai_message("[AI] left for later: nothing more was kept or reverted", f);
+ wpe_ai_trace("changeset review left");
+ return WS_REVIEW_LATER;
+}
+
+/* The review's keys in one line for the bottom row, and the form for a narrow screen. */
+#define WS_REVIEW_KEYS_LINE  "The review: a = keep all, r = REVERT all, f = file by file, Esc = later"
+#define WS_REVIEW_KEYS_SHORT "a keep, r revert, f by file, Esc later"
+#define WS_REVIEW_KEYS_COLS  74
+
+/** ws_review_say_keys - A key the review does not know: the bottom row says the ones it does, until his next key. */
+static void ws_review_say_keys(FENSTER *f)
+{
+ wpe_ai_flash(f, MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT);
+ wpe_ai_trace("changeset review says its keys");
+}
+
 /**
  * ws_review_answer - Wait for the user's answer to the review and carry it out.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @kept: receives how many were kept.
@@ -13409,10 +13527,14 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  for (;;) {
   int k = ws_review_key(f, &ask), esc = k == WPE_ESC;
   if (k == WPE_AI_KEY_ELSEWHERE) return WS_REVIEW_LATER;
-  if (esc && wpe_ai_question_unasked()) return WS_REVIEW_LATER;        /* he did not ask for it: Esc keeps nothing */
+  if (esc) return ws_review_leaves(f);
+  if (k == 13 || k == '\r' || k == '\n' || k == ' ') {
+   ws_review_say_keys(f);           /* he types them for other reasons too: they answer nothing, and are not dead */
+   continue;
+  }
   if (ws_review_answer_waits(k) && !wpe_ai_question_may_answer(k))
    continue;                        /* inside the second: "Press y again", still armed */
-  if (k == 'A' || esc || k == 13|| k == '\r' || k == '\n') {
+  if (k == 'A') {
    *kept = n;
    wpe_ai_message("[AI] changes kept", f);
    wpe_ai_trace("changeset keep all");
@@ -13430,9 +13552,10 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {
-   int never_asked = 0;
+   int never_asked = 0, later = 0;
 
-   *kept += ws_ask_file_by_file(f, c, n, unseen, &never_asked);
+   *kept += ws_ask_file_by_file(f, c, n, unseen, &never_asked, &later);
+   if (later > 0) return ws_review_leaves(f);
    if (never_asked == 0) ws_ck_settle();
    return WS_REVIEW_DONE;
   }
@@ -13443,6 +13566,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    return WS_REVIEW_DONE;
   }
   wpe_ai_question_not_mine(k);
+  if (k > 0 && !wpe_key_is_notice(k) && wpe_ai_question_armed()) ws_review_say_keys(f);
  }
 }
 
@@ -13910,6 +14034,7 @@ static void ws_review_over(void)
 {
  ck_seen = 1;
  ck_places_said = 0;
+ ws_answered_forget();
  ws_kept_forget();
  if (ck_mode != WS_CK_KEPT || !ck_settled) return;
  wpe_ai_checkpoint_end();
@@ -13920,6 +14045,7 @@ int wpe_ai_changeset_review(FENSTER *f)
 {
  int round, kept = 0;
 
+ ws_left_by_esc = 0;
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  for (round = 0; ; round++) {

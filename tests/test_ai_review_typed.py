@@ -30,6 +30,7 @@ U_NEW = "int u(void){return 9;}\n"
 RETURN = "\r"
 ESC = "\033"
 KEY_GAP_S = 0.2
+KEYS_LINE = "a = keep all, r = REVERT all, f = file by file, Esc = later"      # the bottom row at a key it does not know
 REPLY_DELAY_MS = 2000      # the owner stretches it
 
 
@@ -105,13 +106,14 @@ def test_a_word_typed_into_the_review_answers_nothing(tmp_path, with_git, word):
         assert "changeset keep all" not in text, "the word kept the run:\n" + text
         assert (work / "t.c").read_text() == T_NEW and (work / "u.c").read_text() == U_NEW
         s.key(ESC, delay=1.0)
-        assert wait_trace(s, trace, "changeset keep all", 10), _read(trace)
+        assert wait_trace(s, trace, "changeset review left", 10), _read(trace)
+        assert "changeset keep all" not in _read(trace), "Esc kept the run:\n" + _read(trace)
 
 
 # @scenario SC-ai-turn-24
 def test_a_review_the_user_opened_stays_armed_through_a_wrong_letter(tmp_path):
-    """Opened with Alt-A O, the review takes a wrong letter as nothing and
-    Enter after it keeps all, as before."""
+    """Opened with Alt-A O, the review takes a wrong letter as nothing, and an
+    Enter too: only a keeps, and a after them does."""
     work = tmp_path / "ws"
     work.mkdir()
     _workspace(work, False)
@@ -126,4 +128,10 @@ def test_a_review_the_user_opened_stays_armed_through_a_wrong_letter(tmp_path):
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("x", delay=0.5)                      # a wrong letter: the review he opened stays armed
         s.key(RETURN, delay=1.0)
+        assert "changeset keep all" not in _read(trace), "an Enter kept the run:\n" + _read(trace)
+        assert KEYS_LINE in _screen(s).splitlines()[-1], "the Enter looks dead:\n" + _screen(s)
+        s.key(" ", delay=1.0)
+        assert "changeset keep all" not in _read(trace), "a blank kept the run:\n" + _read(trace)
+        assert KEYS_LINE in _screen(s).splitlines()[-1], "the blank looks dead:\n" + _screen(s)
+        s.key("a", delay=1.0)
         assert wait_trace(s, trace, "changeset keep all", 10), _read(trace) + _screen(s)
