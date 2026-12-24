@@ -269,7 +269,8 @@ review. `Esc` while a turn is streaming interrupts that turn instead, as it
 cancels a built-in run: the pane says `[agent] interrupting ...`, the engine gets
 its interrupt request, and the turn ends with `[agent] turn interrupted` while the
 session stays alive; an engine that has not ended the turn within `AIToolTimeout`
-seconds is ended as if it had exited. The permission dial gates its tools **per
+seconds is stopped, and the review of what it wrote waits for `Alt-A O` when you
+are typing in a file. The permission dial gates its tools **per
 tool**, classed like the editor's own: *Ask* pops a `y`/`n` for each gated tool
 call; *Edits* auto-accepts the file-editing tools (`Write`, `Edit`, `MultiEdit`,
 `NotebookEdit`) and asks for `Bash`, `WebFetch`, `WebSearch` and any other tool;

@@ -3571,6 +3571,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
   tests/test_ai_host_nudge.py \
+  tests/test_ai_host_review_turn.py \
   tests/test_ai_host.py \
   tests/test_ai_host_text.py \
   tests/test_ai_host_write_names.py \

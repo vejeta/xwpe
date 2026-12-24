@@ -15318,6 +15318,18 @@ static int ai_question_waits(void)
         (g_ai_op && g_ai_waiting_gen == g_ai_op->gen && g_ai_op->ready);
 }
 
+#ifdef WPE_AI_AGENT_HOST
+static void host_held_turn(void *data);   /* with the hosted engine, below */
+
+/** host_question_opens - His key opens what waits in the hosted session, at the key loop's turn: a request, or the review. */
+static void host_question_opens(void)
+{
+ ai_question_unwait();
+ g_ai_key_gen = AI_HOST_GEN;
+ wpe_paint_at_turn(host_held_turn, NULL, "the hosted engine's question");
+}
+#endif
+
 /**
  * e_ai_menu_open_question - Alt-A O: open the question that waits.
  * @f: the current window.
@@ -15326,10 +15338,6 @@ static int ai_question_waits(void)
  * is never its answer: it is the user's act, and the question opens at the
  * key loop's turn, whole, with nothing typed since in front of it.
  */
-#ifdef WPE_AI_AGENT_HOST
-static void host_held_turn(void *data);   /* with the hosted engine, below */
-#endif
-
 static int e_ai_menu_open_question(FENSTER *f)
 {
  void *gen;
@@ -15340,11 +15348,9 @@ static int e_ai_menu_open_question(FENSTER *f)
  }
  ai_question_acted();
 #ifdef WPE_AI_AGENT_HOST
- if (ai_question_waits_in_host()) {
-  ai_question_unwait();
-  g_ai_key_gen = AI_HOST_GEN;
-  wpe_paint_at_turn(host_held_turn, NULL, "the hosted engine's request");
- } else
+ if (ai_question_waits_in_host())
+  host_question_opens();
+ else
 #endif
  {
   gen = (void *)(uintptr_t)g_ai_op->gen;
@@ -26036,6 +26042,7 @@ static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
 static int       g_host_in_prompt;      /* a permission y/n modal is up */
 static int       g_host_interrupting;   /* Esc asked the engine to stop its turn */
+static int       g_host_review_owed;    /* the engine was given up, and he has not seen what it changed */
 static struct wpe_ai_loop g_host_loop;  /* what the engine's tool calls this turn say about a run that goes round */
 static int       g_host_loop_said;     /* the pane said this turn that the engine asks the same thing again */
 /* The line that says it; Esc, the user's, is what ends a turn. */
@@ -26233,6 +26240,7 @@ static void e_ai_host_end(const char *why)
  host_live_end();
  if (ai_question_waits_in_host())
   ai_question_unwait();                /* its request goes with the session */
+ g_host_review_owed = 0;
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
@@ -28248,23 +28256,83 @@ static wpe_host *host_start_session(FENSTER *f, char *err, size_t errsz)
  return h;
 }
 
+/* What the screen's owner calls the review of a session given up at its deadline. */
+#define HOST_REVIEW_WHAT "the review of the agent's session"
+
+/**
+ * host_stop_engine - Give the engine up, and keep the session for its review.
+ *
+ * What the user gets: an engine that did not listen to his Esc changes no more
+ * files while the review waits for him, and no turn of it holds his keys.
+ */
+static void host_stop_engine(void)
+{
+ host_end_deferred_clear();           /* the report of its exit ends no session he has not reviewed */
+ host_live_end();
+ if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
+ wpe_host_stop(g_host);
+ g_host_interrupting = 0;
+ g_host_turn = 0;
+}
+
+/** host_review_and_end - Show him what the given-up session changed; then the session ends. */
+static void host_review_and_end(void)
+{
+ g_host_review_owed = 0;
+ ai_review_changes(g_host_win);
+ if (g_host)                         /* closing its window ends the session by itself */
+  host_end_session_notice();
+}
+
+/**
+ * host_review_waits - Has the review to wait for his key?
+ *
+ * What the user gets: he may be typing in his file, and the review's rows and
+ * keys are in Messages: a Return of his never answers it nor the dialog of a
+ * commit.  A session that changed nothing has nothing to ask.
+ */
+static int host_review_waits(void)
+{
+ if (ai_question_may_open() && e_window_pane(e_window_top(g_host_cn)) == WPE_PANE_MESSAGES)
+  return 0;
+ return wpe_ai_changeset_has_rows();
+}
+
+/** host_review_turn - The key loop's turn after the deadline: open the owed review, or say that it waits. */
+static void host_review_turn(void *data)
+{
+ (void)data;
+ if (!g_host || !g_host_review_owed) return;
+ if (host_review_waits()) {
+  ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
+  return;
+ }
+ host_review_and_end();
+}
+
 /**
  * host_end_interrupt_overdue - End a session whose engine ignored the interrupt.
  *
  * The user pressed Esc, AIToolTimeout seconds passed and the turn is still
  * open: waiting longer would leave the editor tied to an engine that does not
- * listen.  The session ends as on a child exit, with the same pane line.  The
- * changeset review opens first when something was checkpointed and the editor
- * is in its own key loop; from inside a dialog's key read a modal review would
- * stack on the dialog, so there the session simply ends.
+ * listen.  The engine is stopped now.  With nothing checkpointed the session
+ * ends here, as on a child exit, with the same pane line.  A session with a
+ * checkpoint owes him the review of what it changed, and this can run inside
+ * a timer, over what he types or over a dialog of his: the review is kept for
+ * the key loop's turn, and the session ends after it.
  */
 static void host_end_interrupt_overdue(void)
 {
  if (!g_host || !g_host_interrupting) return;
  wpe_ai_trace("host interrupt deadline: session ended after %d s", e_ai_tool_timeout);
- if (wpe_ai_checkpoint_active() && ai_screen_idle())
-  ai_review_changes(g_host_win);
- host_end_session_notice();
+ if (!wpe_ai_checkpoint_active()) {
+  host_end_session_notice();
+  return;
+ }
+ host_stop_engine();
+ g_host_review_owed = 1;
+ if (wpe_paint_at_turn(host_review_turn, NULL, HOST_REVIEW_WHAT) == WPE_PAINT_REFUSED)
+  host_end_session_notice();        /* no room to keep it: the copies stay, and the next start names them */
 }
 
 /**
@@ -28329,7 +28397,7 @@ static void host_fd_cb(int fd, void *data);
  */
 static void host_wait_if_held(void)
 {
- if (!g_host || !wpe_host_holds(g_host))
+ if (!g_host || g_host_review_owed || !wpe_host_holds(g_host))
   return;
  if (g_host_fd >= 0) wpe_fd_del(g_host_fd);
  ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
@@ -28348,7 +28416,7 @@ static void host_let_go(int asks)
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
  wpe_host_go_on(g_host, &g_host_ev, g_host_win, asks, &turn_done);
  host_deadline_run_due();
- if (!g_host)
+ if (!g_host || g_host_review_owed)
   return;
  if (wpe_host_holds(g_host)) {
   ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
@@ -28358,12 +28426,15 @@ static void host_let_go(int asks)
   e_ai_host_end(HOST_UNWATCHED_LINE);
 }
 
-/** host_held_turn - At the key loop's turn after Alt-A O: put the held request to him. */
+/** host_held_turn - At the key loop's turn after Alt-A O: put the held request, or the owed review, to him. */
 static void host_held_turn(void *data)
 {
  (void)data;
  g_ai_delivering_gen = AI_HOST_GEN;       /* the question it opens is the one his key asked for */
- host_let_go(1);
+ if (g_host && g_host_review_owed)
+  host_review_and_end();
+ else
+  host_let_go(1);
  ai_question_over();
  g_ai_delivering_gen = 0;
  ai_net_key_drop(AI_HOST_GEN);
@@ -28502,6 +28573,11 @@ int e_ai_host(FENSTER *f)
  }
  if (g_host && g_host_turn) {
   ai_pane(f, "[agent] still working on the previous turn", AI_ROLE_MACHINERY, 1);
+  return 0;
+ }
+ if (g_host && g_host_review_owed) {     /* the last session was given up: he sees what it changed before a new one */
+  ai_question_acted();
+  host_question_opens();
   return 0;
  }
  task[0] = '\0';

@@ -112,6 +112,11 @@ Bugs fixed in 1.6.x:
   questions open as before, and so does a box over your window.  A request of a
   hosted engine and a Multi-file edit that arrive while you type wait as well,
   where their box took your letters.
+* A hosted engine that does not listen to your Esc is stopped when its time is
+  up, and the review of what it wrote waits for you: Alt-A O (or Alt-A g) opens
+  it.  It used to open at once over what you were typing, dropped your letters,
+  and its commit's dialog could take your Enter; with a dialog of yours open the
+  review was lost.
 * Esc on a running task stops it and leaves you in the window you pressed it in.
   It used to take you to the assistant's pane, where the line of code you typed
   on was sent as a question.  The status row says "The assistant has stopped:

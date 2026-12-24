@@ -2520,9 +2520,11 @@ built-in run: the pane says @samp{[agent] interrupting ...}, the editor sends th
 engine its interrupt request on the session's channel, and when the engine ends
 the turn the pane shows @samp{[agent] turn interrupted - Alt-A g continues, Esc
 there ends} with the session still alive.  An engine that has not ended the turn
-within @code{AIToolTimeout} seconds (default 60) is ended as if it had exited:
-the review opens for anything written and the pane says @samp{[agent] <engine>
-session ended}.
+within @code{AIToolTimeout} seconds (default 60) is stopped.  When it wrote
+something the review of it comes next, and it waits for you like any question of
+the assistant: if you are typing in a file, or have a dialog open, the status row
+says so and @kbd{Alt-A O} (or @kbd{Alt-A g}) opens it, so nothing you type answers
+it.  After the review the pane says @samp{[agent] <engine> session ended}.
 
 It is built as a generic host, so which CLI it runs, and how its output is read,
 are configurable (@code{AIHostCommand}, @code{AIHostAdapter}).  Two adapters
