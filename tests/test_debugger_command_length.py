@@ -296,6 +296,26 @@ F9 = "\033[20~"                     # Make: compile and link
 STEM_BYTES = [80, 200, 250]        # a source's name before ".c": the link used to cut it at 79
 HELLO_C = '#include <stdio.h>\nint main(void)\n{\n puts("linked");\n return 0;\n}\n'
 BUILD_WAIT = 30                    # a compile and a link of a small file
+LINKER_PROBE_C = "int main(void)\n{\n return 0;\n}\n"
+
+
+def _skip_where_the_linker_refuses_the_name(tmp_path, stem):
+    """Skip a row whose program is named by @stem + ".e" bytes where the system's own
+    cc cannot write a program of that name (FreeBSD's and OpenBSD's linker makes a
+    temporary name beside the output and a name that long leaves no room for it).  The
+    probe is the build the editor would run, so a name the cc takes is never skipped."""
+    folder = tmp_path / "linker-probe"
+    folder.mkdir(exist_ok=True)
+    (folder / "probe.c").write_text(LINKER_PROBE_C)
+    program = folder / ("p" * stem + ".e")
+    try:
+        done = subprocess.run(["cc", "-o", str(program), str(folder / "probe.c")],
+                              capture_output=True, timeout=CANARY_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if done.returncode != 0 or not program.exists():
+        pytest.skip("this system's cc cannot write a program named by %d bytes: %s"
+                    % (stem + 2, done.stderr.decode(errors="replace").strip()[:120]))
 
 
 def _program_prints(path):
@@ -313,6 +333,7 @@ def test_a_source_with_a_long_name_builds_and_the_program_runs(tmp_path, stem):
     bytes, so a source over 79 bytes was compiled and then refused at the
     link ("a word the plan did not show").  Both now take the one name the
     plan judged: F9 makes the program and it runs."""
+    _skip_where_the_linker_refuses_the_name(tmp_path, stem)
     folder = LongFolder(tmp_path, tmp_path / "ws")
     name = "s" * stem
     program = folder.ws / (name + ".e")
@@ -341,6 +362,7 @@ def test_gdb_a_breakpoint_in_a_source_with_a_long_name_stops_there(tmp_path, ste
     The breakpoint is set before the start and the program stops on its line
     instead of running to its end.  The short name is the control: the same
     keys with a name that never made a long command."""
+    _skip_where_the_linker_refuses_the_name(tmp_path, stem)
     ws = tmp_path / "ws"
     ws.mkdir()
     folder = LongFolder(tmp_path, ws)
