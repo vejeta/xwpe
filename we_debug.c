@@ -12710,15 +12710,20 @@ static void e_d_dap_take_type(void)
  e_deb_type = DEB_DAP;
 }
 
+#define E_D_ENTERED_MAX 16
+static char g_dap_entered[E_D_ENTERED_MAX][WPE_PATH_SIZE];  /* files he entered by F7 */
+static int g_dap_n_entered;
+
 /**
- * e_d_dap_forget_last_stop - A new session starts: where the last one stopped
- * and what its Pause said are not this one's.
+ * e_d_dap_forget_last_stop - A new session starts: where the last one stopped,
+ * what its Pause said and the files he went into are not this one's.
  */
 static void e_d_dap_forget_last_stop(void)
 {
  g_dap_stop_file[0] = '\0';
  g_dap_stop_line = -1;
  g_dap_stop_reason[0] = '\0';
+ g_dap_n_entered = 0;                  /* the files he went into belong to that session */
 }
 
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
@@ -23805,9 +23810,57 @@ static void e_d_dc_reset(E_D_DAP_CTX *st, ECNT *cn)
  * @fr: the frame.
  * Return: 1 when it is.
  */
+/* Files that count as his although they lie outside his folder: those he
+   stepped into with F7 this session, and those with a breakpoint of his.  The
+   list is forgotten when the next session starts. */
+/**
+ * e_d_dap_file_entered - Is a file one he entered by his own F7, or one that
+ * has a breakpoint of his?
+ * @file: its full path.
+ * Return: 1 when it is.
+ */
+static int e_d_dap_file_entered(const char *file)
+{
+ char full[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; i < g_dap_n_entered; i++)
+  if (!strcmp(g_dap_entered[i], file))
+   return(1);
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  e_d_brk_path_of(WpeEditor, e_d_sbrpts[i], full, sizeof full);
+  if (!strcmp(full, file))
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_d_dap_note_entered - A stop after F7 is in a file that is not his by his
+ * folder: he went in on purpose, so it is his until the session ends, and F8
+ * steps through it instead of leaving it.
+ */
+static void e_d_dap_note_entered(void)
+{
+ const e_d_frame *fr;
+
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_INTO || e_d_nframes == 0)
+  return;
+ fr = &e_d_frames[0];
+ if (fr->user || !fr->file[0] || fr->line <= 0 || access(fr->file, R_OK) != 0)
+  return;
+ if (e_d_dap_file_entered(fr->file) || g_dap_n_entered >= E_D_ENTERED_MAX)
+  return;
+ if (!wpe_path_copy(g_dap_entered[g_dap_n_entered], WPE_PATH_SIZE, fr->file))
+  g_dap_n_entered++;
+}
+
 static int e_d_dap_frame_is_users(const e_d_frame *fr)
 {
- if (!fr->file[0] || fr->line <= 0 || !fr->user)
+ if (!fr->file[0] || fr->line <= 0)
+  return(0);
+ if (!fr->user && !e_d_dap_file_entered(fr->file))
   return(0);
  return(access(fr->file, R_OK) == 0);
 }
@@ -23895,6 +23948,7 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
  (void)how;
  e_d_dap_take_frames(ans);
+ e_d_dap_note_entered();
  if (!st->pause && !st->signal && e_d_dap_panic_entry_in_his_function())
  {
   st->leave_verb = E_D_DAP_VERB_ON;   /* our breakpoint met a function of his of that name: not a stop */

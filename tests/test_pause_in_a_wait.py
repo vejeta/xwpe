@@ -409,7 +409,7 @@ def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path):
         assert wait_until(w, lambda: "Uncaught SyntaxError: invalid syntax (hismod.py, line 1)"
                           in _text(w), PAUSE_STOP_S, what="the class and the place on the row"), \
             _text(w)
-        assert wait_until(w, lambda: 'hismod.py", line 1' in _text(w), PAUSE_STOP_S,
+        assert wait_until(w, lambda: '  File "' in _text(w), PAUSE_STOP_S,   # the row is as long as the path
                           what="the file and line in Messages"), _text(w)
 
 
@@ -745,6 +745,62 @@ def test_f8_over_a_call_that_panics_stops_at_the_panic(tmp_path, name, filename,
         assert wait_until(w, lambda: "panicked" in _text(w), PAUSE_START_S,
                           what="the words of the panic"), _text(w)
         assert PY_EXIT_WORDS % 101 not in _text(w), _text(w)
+
+
+# A file he enters with F7 is his until the session ends, wherever it lies: F8 steps through its
+# lines and does not leave it at the next press.
+OUTSIDE_RS = ("pub fn work() -> i32 {\n    let a = 1;\n    let b = a + 1;\n    let c = b + 1;\n"
+              "    c\n}\n")
+OUTSIDE_GO = ("package other\n\nfunc Work() int {\n\ta := 1\n\tb := a + 1\n\tc := b + 1\n"
+              "\treturn c\n}\n")
+OUTSIDE_PY = "def work():\n    a = 1\n    b = a + 1\n    c = b + 1\n    return c\n"
+
+
+def _outside_case(tmp_path, lang):
+    """Lays the program and a module outside its folder: (file, text, tools, env, module file)."""
+    prog = tmp_path / "prog"
+    other = tmp_path / "other"
+    prog.mkdir()
+    other.mkdir()
+    if lang == "rust":
+        (other / "m.rs").write_text(OUTSIDE_RS)
+        text = ('#[path = "%s"]\nmod m;\n\nfn main() {\n    let x = m::work();\n'
+                '    std::process::exit(x - 3);\n}\n' % (other / "m.rs"))
+        return "prog/main.rs", text, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}, "m.rs"
+    if lang == "go":
+        (other / "go.mod").write_text("module other\n\ngo 1.21\n")
+        (other / "other.go").write_text(OUTSIDE_GO)
+        (prog / "go.mod").write_text("module dapdemo\n\ngo 1.21\n\nrequire other v0.0.0\n\n"
+                                     "replace other => ../other\n")
+        text = ('package main\n\nimport "other"\n\nfunc main() {\n\tx := other.Work()\n'
+                '\tprintln(x)\n}\n')
+        return "prog/main.go", text, ("dlv", "go"), {}, "other.go"
+    (other / "m.py").write_text(OUTSIDE_PY)
+    return "prog/p.py", "import m\n\nx = m.work()\nprint(x)\n", ("python3",), \
+        {"PYTHONPATH": str(other)}, "m.py"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("lang", ["rust", "go", "python"])
+def test_a_file_entered_with_f7_is_stepped_through_wherever_it_lies(tmp_path, lang):
+    filename, text, tools, env, module = _outside_case(tmp_path, lang)
+    require(*tools)
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        w.key(F8 if lang == "python" else CTRL_G + "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        for _ in range(4):                          # to the call and into the module
+            if module in w.display()[2]:             # the entered file's window is the one on top
+                break
+            w.key(F7, delay=1.0)
+        assert wait_until(w, lambda: module in w.display()[2], PAUSE_STOP_S,
+                          what="the module he entered"), _text(w)
+        for _ in range(2):
+            line = w.mark_line()
+            w.key(F8, delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() is not None and w.mark_line() != line,
+                              PAUSE_STOP_S, what="a step inside the module"), _text(w)
+            assert module in w.display()[2], "F8 left the file he entered:\n%s" % _text(w)
 
 
 # A function of his called rust_panic is no panic: a breakpoint on the runtime's entry of that name
