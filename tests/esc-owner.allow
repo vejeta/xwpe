@@ -99,7 +99,8 @@ K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_EACH_HINT|1|the file by file question: Es
 K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_EACH_FREE|1|the file by file question while y is closed: Esc stops asking
 K4|claim|the assistant's task|we_ai_ui.c|ai_spin_cb|1|the task's spinner in the pane
 K4|loop|ai_web_notice|we_ai_ui.c|AI_WEB_NOTICE_KEYS|1|the web notice box: Esc is not now
-K4|claim|the assistant's turn|we_ai_ui.c|e_ai_host|4|the hosted engine's own lines, one of which names the running task
+K4|claim|the assistant's turn|we_ai_ui.c|e_ai_host|3|the hosted engine's own lines, one of which names the running task
+K4|claim|the assistant's turn|we_ai_ui.c|host_session_opens|1|the line of a session that began: Esc in its task box ends it (e_ai_host)
 K4|loop|e_ai_pick|we_ai_ui.c|AI_PICK_HINT|1|the assistant's list box: Esc closes it
 K4|loop|e_ai_prompt1|we_ai_ui.c|e_ai_prompt1|1|the assistant's prompt box title
 K4|claim|the assistant's turn|we_ai_ui.c|host_turn_end_notice|2|what the pane says when a turn ended or was interrupted

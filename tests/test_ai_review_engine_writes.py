@@ -37,6 +37,8 @@ ENGINE = textwrap.dedent('''\
     sys.exit(0)
 ''')
 
+ENDED = "host end notice="              # the session is over; its own files are looked at after this line
+
 pytestmark = [pytest.mark.wpe_row_budget(120), requires("enable-ai-agent-host")]
 
 
@@ -50,7 +52,7 @@ def test_what_the_engine_writes_is_in_the_review_whenever_it_writes_it(tmp_path,
     new = ws.dir / "meeting notes.md"
     with ws.start() as s:
         ws.ask()
-        assert wait_trace(s, ws.ai, "host end", 60), ws.trace()[-1500:]
+        assert wait_trace(s, ws.ai, ENDED, 60), ws.trace()[-1500:]
         assert new.exists() and (ws.dir / "old.txt").read_text() != OLD, "the stand-in did not write"
         ws.owed()
         ws.open_it()
@@ -68,7 +70,7 @@ def test_a_session_that_wrote_nothing_brings_no_review(tmp_path):
     before = sorted(p.name for p in ws.dir.iterdir())
     with ws.start() as s:
         ws.ask()
-        assert wait_trace(s, ws.ai, "host end", 60), ws.trace()[-1500:]
+        assert wait_trace(s, ws.ai, ENDED, 60), ws.trace()[-1500:]
         assert wait_trace(s, ws.ai, "changeset looked n=0", 30), ws.trace()[-1500:]
         assert gui_owner.REVIEW_SETTLED not in ws.trace(), shown(s)
         assert set(before) <= {p.name for p in ws.dir.iterdir()}

@@ -120,7 +120,7 @@ FMT|we_ai_ui.c|ai_transcript_sentence|2|move
 FMT|we_ai_ui.c|ai_web_notice|1|move
 FMT|we_ai_ui.c|e_ai_complete|1|move
 FMT|we_ai_ui.c|e_ai_fix_build|1|move
-FMT|we_ai_ui.c|e_ai_host|2|move
+FMT|we_ai_ui.c|e_ai_host|1|move
 FMT|we_ai_ui.c|e_ai_menu_items|4|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
