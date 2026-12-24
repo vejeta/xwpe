@@ -196,6 +196,24 @@ typedef int (*wpe_tool_name_fn)(const char *name, size_t len);
 enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, const char *stop_word);
 
 /**
+ * wpe_fence_run - The one reading of a code fence's opening: how long a run of fence marks begins @text.
+ * @text: a line after its indentation; @mark: receives the mark, a backtick or a tilde.
+ * Return: the length of the run (three or more of the same mark), or 0 when the line opens no fence.
+ *
+ * The reply readers (the tool-call judge and the Edit's code cleaner) ask this, so a fence of tildes is a
+ * fence everywhere and one reading of it is kept.
+ */
+size_t wpe_fence_run(const char *text, char *mark);
+
+/**
+ * wpe_fence_closes - Does the line @text close the fence opened with @run marks of @mark?
+ * @text: a line after its indentation.
+ * Return: 1 when it is a run of the same mark at least as long as the opening one with nothing but blanks
+ * after it (as CommonMark has it); a run of the other mark, or a shorter one, is the fence's content.
+ */
+int wpe_fence_closes(const char *text, char mark, size_t run);
+
+/**
  * wpe_reply_thought_end - Where the answer starts when a closing think tag came with no opening one.
  * @reply: the reply as the model sent it.
  *

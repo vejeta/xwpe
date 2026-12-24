@@ -9158,24 +9158,22 @@ typedef struct {
 } ai_reply_parts;
 
 /**
- * ai_fence_run_len - How many backticks open a fence on this line.
- * @line: the first byte of a line.
+ * ai_fence_run_len - How many marks open a fence on this line, and which mark.
+ * @line: the first byte of a line; @mark: receives a backtick or a tilde.
  *
  * A fence is a line whose first non-blank characters are three or more
- * backticks.  The run length matters because a longer run opens a fence that
- * only an equally long run closes, which is how a reply quotes a fence inside
- * a fence without ending the block early.
+ * backticks or three or more tildes (wpe_fence_run, the reading the reply
+ * judge shares).  The run length matters because a longer run opens a fence
+ * that only an equally long run of the same mark closes, which is how a reply
+ * quotes a fence inside a fence without ending the block early.
  *
  * Return: the run length, or 0 when the line is not a fence.
  */
-static int ai_fence_run_len(const char *line)
+static int ai_fence_run_len(const char *line, char *mark)
 {
  const char *p = line;
- int n = 0;
  while (*p == ' ' || *p == '\t') p++;
- while (*p == '`') { n++; p++; }
- if (n < AI_FENCE_LEN) return 0;
- return n;
+ return (int)wpe_fence_run(p, mark);
 }
 
 /**
@@ -9188,15 +9186,11 @@ static int ai_fence_run_len(const char *line)
  *
  * Return: 1 when the line closes the fence, 0 otherwise.
  */
-static int ai_fence_closes(const char *line, int run)
+static int ai_fence_closes(const char *line, char mark, int run)
 {
  const char *p = line;
- int n = ai_fence_run_len(line);
- if (n < run) return 0;
  while (*p == ' ' || *p == '\t') p++;
- p += n;
- while (*p == ' ' || *p == '\t' || *p == '\r') p++;
- return *p == '\n' || *p == '\0';
+ return wpe_fence_closes(p, mark, (size_t)run);
 }
 
 /**
@@ -9222,7 +9216,8 @@ static const char *ai_find_opening_fence(const char *reply)
 {
  const char *line = reply;
  while (*line) {
-  if (ai_fence_run_len(line)) return line;
+  char mark;
+  if (ai_fence_run_len(line, &mark)) return line;
   line = ai_next_line(line);
  }
  return NULL;
@@ -9237,10 +9232,11 @@ static const char *ai_find_opening_fence(const char *reply)
  */
 static const char *ai_find_closing_fence(const char *open)
 {
- int run = ai_fence_run_len(open);
+ char mark = 0;
+ int run = ai_fence_run_len(open, &mark);
  const char *line = ai_next_line(open);
  while (*line) {
-  if (ai_fence_closes(line, run)) return line;
+  if (ai_fence_closes(line, mark, run)) return line;
   line = ai_next_line(line);
  }
  return NULL;

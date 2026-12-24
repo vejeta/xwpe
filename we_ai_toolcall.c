@@ -332,17 +332,24 @@ static size_t tc_indent(const char *line)
  return n;
 }
 
-/**
- * tc_fence_run - The length of a run of fence marks at the start of @text, and which mark.
- * @text: the line after its indent; @mark: receives '`' or '~'.  Return: 0 when it is no fence line.
- */
-static size_t tc_fence_run(const char *text, char *mark)
+size_t wpe_fence_run(const char *text, char *mark)
 {
  size_t n = 0;
  if (*text != TC_FENCE_TICKS && *text != TC_FENCE_TILDES) return 0;
  *mark = *text;
  while (text[n] == *mark) n++;
  return n >= TC_FENCE_MIN ? n : 0;
+}
+
+int wpe_fence_closes(const char *text, char mark, size_t run)
+{
+ char m = 0;
+ size_t n = wpe_fence_run(text, &m);
+
+ if (n < run || m != mark) return 0;
+ text += n;
+ while (*text == TC_BLANK_SPACE || *text == TC_BLANK_TAB || *text == '\r') text++;
+ return *text == TC_BLANK_NL || *text == '\0';
 }
 
 /**
@@ -408,9 +415,9 @@ static int tc_line_quoted(struct tc_lines *s, const char *line, const char **tex
  const char *t = line + (indent < TC_INDENT_CODE ? indent : 0);
  while (*t == TC_BLANK_SPACE || *t == TC_BLANK_TAB) t++;
  *text = t;
- run = indent < TC_INDENT_CODE ? tc_fence_run(t, &mark) : 0;
+ run = indent < TC_INDENT_CODE ? wpe_fence_run(t, &mark) : 0;
  if (s->fence_len) {                    /* in a fence: only its own closing line ends it */
-  if (run >= s->fence_len && mark == s->fence_mark && tc_blank_text_line(t + run)) s->fence_len = 0;
+  if (wpe_fence_closes(t, s->fence_mark, s->fence_len)) s->fence_len = 0;
   s->prev_blank = 0;
   return 1;
  }
