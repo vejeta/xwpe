@@ -24,8 +24,8 @@ from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, trace_text, \
-    wait_for, wait_scale
+from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
+    trace_text, wait_for, wait_scale
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -2000,6 +2000,9 @@ PTY_HOLD_MARGIN = 2
 # little.
 FULL_PTY_COLS, FULL_PTY_ROWS = 400, 120
 FULL_PTY_FILES = 60
+# The columns the terminal is given right after the review is opened: the repaint that follows writes
+# about 2.6 pty's worth at 600 columns, past the 2x the premise asks for.
+FULL_PTY_GROWS_BY = 200
 # The wait under test, and the reading that follows it whatever it said: this
 # many seconds of reading, done by the session itself so that the number of
 # bytes the review wrote does not depend on the wait under test.
@@ -2069,6 +2072,11 @@ def _full_pty_review(tmp_path, wait):
         assert wait_trace(s, trace, QUESTION_WAITS, 60), trace_text(trace)[-500:]
         s.key(ALT.AI)
         s.burst("o", delay=0)                # he goes to the review: no read after the key
+        # The review used to bring the pane in front and repaint the whole screen; it now writes one
+        # box, about what a pty holds, since it no longer changes the window in front.  The terminal
+        # is made to need a whole repaint, with no read, so the editor still writes more into it than
+        # it holds: the row's meaning is a full terminal nobody reads, and how it fills is its recipe.
+        set_pty_size(s.master_fd, FULL_PTY_COLS + FULL_PTY_GROWS_BY, FULL_PTY_ROWS)
         before = len(s.raw)
         error = None
         try:
