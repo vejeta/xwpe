@@ -8,7 +8,7 @@ The one-second rule is the real one here (KEEP_ANSWER_SILENCE).
 """
 import pytest
 
-from test_startcmd import BOX_TITLE, BOX_WAIT, ESC, Folder, SEED, _screen
+from test_startcmd import BOX_TITLE, BOX_WAIT, ESC, Folder, RUN_IT, SEED, _screen
 from test_startcmd_reflow import F9, LONG_ARGS
 import gui_owner
 from gui_owner import KEEP_ANSWER_SILENCE
@@ -59,6 +59,23 @@ def test_a_plain_letter_just_after_the_box_grew_answers_nothing(tmp_path, small)
                                          + "\n" + folder.traced())
         s.key(ESC, delay=0.6)
     assert not folder.marker.exists(), "the folder's command ran from a letter typed at once"
+
+
+# @scenario SC-compile-28
+def test_run_it_is_judged_again_for_a_terminal_under_the_least_grid(tmp_path):
+    """A window that shrinks under 30 columns shows words and buttons cut off the screen: Run it is gone and
+    Alt-R starts nothing; when the window grows again it is offered."""
+    folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc\n")
+    with _session(folder) as s:
+        _open(s)
+        gui_owner.hold_for(SILENCE_S, SILENCE_WHY)
+        s.resize(22, 24)
+        s.key(RUN_IT, delay=0.8)
+        assert not folder.marker.exists(), "Alt-R started the command of a question nobody could read"
+        s.resize(80, 24)
+        assert wait_until(s, lambda: "Run it" in _screen(s), 10, what="Run it back at 80 columns"), _screen(s)
+        s.key(ESC, delay=0.6)
+    assert not folder.marker.exists()
 
 
 # @scenario SC-compile-28

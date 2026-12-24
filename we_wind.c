@@ -2292,7 +2292,8 @@ static void e_startcmd_title(char *title, size_t n, const char *source, int xa, 
 /* One drawing of the question's box: everything it says, or one page of it. */
 typedef struct {
  e_startcmd_parts *parts;
- int gap;         /* 1 when the blank rows between the parts are kept, 0 on a short screen */
+ const e_startcmd_view *asked;   /* what the caller asked to show: the view for the screen is made from it each time */
+ int gap;        /* 1 when the blank rows between the parts are kept, 0 on a short screen */
  int body;         /* the rows between the question and Folder:                             */
  int page, pages;  /* which page, from 0; one page is the whole box, with no page row        */
  int offer_run;    /* Run it is on this page: everything was read, and nothing withholds it   */
@@ -2478,6 +2479,24 @@ static void e_startcmd_choose_layout(e_startcmd_sheet *s)
  s->offer_run = s->run_ok && s->page + 1 == s->pages;
 }
 
+/**
+ * e_startcmd_view_for_screen - What the question says on the screen as it is.
+ * @asked: what the caller wants shown; @cut: the storage for the changed copy.
+ * Return: @asked, or on a terminal smaller than the editor's least grid a copy that offers no Run it and
+ * says why, because words and buttons cut off the screen cannot be read.  Judged at the opening and again at
+ * every new size.
+ */
+static const e_startcmd_view *e_startcmd_view_for_screen(const e_startcmd_view *asked, e_startcmd_view *cut)
+{
+ if (!wpe_grid_is_cut())
+  return(asked);
+ *cut = *asked;
+ cut->withhold_run = 1;
+ if (!cut->reason || !*cut->reason)
+  cut->reason = E_STARTCMD_CUT;
+ return(cut);
+}
+
 /* What the question is built from for as long as it is open, so the dialog's owner can build it again. */
 typedef struct {
  const e_startcmd_view *view;
@@ -2498,13 +2517,16 @@ typedef struct {
 static int e_startcmd_rebuild(W_OPTSTR *o, void *ud)
 {
  e_startcmd_build_ctx *c = ud;
+ e_startcmd_view cut;
+ const e_startcmd_view *v = e_startcmd_view_for_screen(c->sheet->asked, &cut);
 
  e_startcmd_parts_free(c->parts);
- if (e_startcmd_parts_make(c->parts, c->view, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) != 0)
-  c->sheet->run_ok = 0;            /* a row that is missing is one he did not read */
+ c->sheet->run_ok = 0;
+ if (e_startcmd_parts_make(c->parts, v, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) == 0)
+  c->sheet->run_ok = !v->withhold_run && c->parts->command.n > 0;   /* judged again: a screen cut now offers no Run it */
  e_startcmd_choose_layout(c->sheet);
  e_opt_free_static(o);
- e_startcmd_sheet_fill(o, c->view, c->sheet, c->title, sizeof c->title);
+ e_startcmd_sheet_fill(o, v, c->sheet, c->title, sizeof c->title);
  return(0);
 }
 
@@ -2595,21 +2617,15 @@ static int e_startcmd_ask_parts(FENSTER *f, const e_startcmd_view *v, e_startcmd
  */
 static int e_startcmd_show(FENSTER *f, const e_startcmd_view *asked)
 {
- e_startcmd_view cut = *asked;
- const e_startcmd_view *v = asked;
+ e_startcmd_view cut;
+ const e_startcmd_view *v = e_startcmd_view_for_screen(asked, &cut);
  e_startcmd_parts parts;
  e_startcmd_sheet s;
  char *shown;
  int ret = WPE_ESC;
 
- if (wpe_grid_is_cut())
- {
-  cut.withhold_run = 1;
-  if (!cut.reason || !*cut.reason)
-   cut.reason = E_STARTCMD_CUT;
-  v = &cut;
- }
  memset(&s, 0, sizeof s);
+ s.asked = asked;
  s.parts = &parts;
  s.letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */
  if (e_startcmd_parts_make(&parts, v, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) == 0)
