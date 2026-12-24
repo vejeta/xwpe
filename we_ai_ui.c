@@ -10536,7 +10536,7 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
  ai_ask_box s;
  ai_box_frame fr;
  WpeAsk ask = WPE_ASK(spec->what);
- int ret = WPE_ESC, settled_said = 0, was_closed, was_armed, was_enter, had_note;
+ int ret = WPE_ESC, settled_said = 0, was_closed, was_enter, had_note;
 
  wpe_ai_question_opens(NULL);
  memset(&s, 0, sizeof s);
@@ -10561,7 +10561,6 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   ai_pane_ask_settle(f, &ask);          /* the box is drawn: what was typed before is no answer */
   if (!settled_said) wpe_ai_trace("box %s settled", spec->what);   /* a key sent after this line is read */
   settled_said = 1;
-  was_armed = wpe_ai_question_armed();
   was_enter = wpe_ai_question_enter_ok();
   had_note = wpe_ai_question_repeat_key();
   wpe_ai_question_settled(&ask);       /* a key typed while it was drawn was dropped: say so */
@@ -10570,8 +10569,6 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   c = wpe_ai_question_key(&ask);
   if (c == WPE_RESIZE)
    continue;               /* the owner laid the box out again at the new size */
-  if (!was_armed && wpe_ai_question_armed())
-   wpe_paint_ask_again(&ask);   /* nothing typed before is in front of the answer */
   if ((c == WPE_AI_QUESTION_NOTE || (!was_enter && wpe_ai_question_enter_ok()))
       && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
    break;                  /* armed: the key row is the box's own now */
