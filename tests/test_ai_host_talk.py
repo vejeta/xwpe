@@ -135,13 +135,12 @@ def _type_goal(s, goal):
     s._drain(0.5)
     s.key(goal)
     s.key("\r", delay=0.8)
-    if "answer the review first" in "\n".join(s.display()):     # the last session's notes are a change owed a look
-        s.key("a", delay=0.8)
+    if "first the review of what was" in " ".join(" ".join(s.display()).split()):   # the last session's notes are a change owed a look
         s.key(ALT.AI)
-        s.key("g")
+        s.key("o", delay=0.8)                     # the review is answered with Alt-A O, plain keys are not its answer
+        s.key("a", delay=0.8)                     # keep all
         s._drain(0.5)
-        s.key(goal)
-        s.key("\r", delay=0.8)
+        s.key("\r", delay=0.8)                    # the task comes back in its box after the review
 
 
 def _session(s, goal, answer):
