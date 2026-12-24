@@ -213,6 +213,55 @@ OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
     "go": ("main.go", GO_SLEEP, ("dlv", "go"), {}),
 }
+RAN_RS = ('fn main() {\n    std::fs::write("ran", "rust").unwrap();\n'
+          '    std::thread::sleep(std::time::Duration::from_secs(30));\n}\n')
+RAN_GO = ('package main\n\nimport (\n\t"os"\n\t"time"\n)\n\nfunc main() {\n'
+          '\tos.WriteFile("ran", []byte("go"), 0644)\n\ttime.Sleep(30 * time.Second)\n}\n')
+RAN_PY = "import time\nopen('ran', 'w').write('python')\ntime.sleep(30)\n"
+RAN_C = ('#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n'
+         '  FILE *f = fopen("ran", "w");\n  fputs("c", f);\n  fclose(f);\n  sleep(30);\n  return 0;\n}\n')
+# (id, the first file, the files opened over it in order, the one that must run, tools, env)
+# The fifth is the debugger's own program that must be running: the adapter of the
+# language's session, or none for Python (pdb under the editor's own python).
+NOT_SOURCES = [
+    ("cargo-toml-over-rust", ("main.rs", RAN_RS), [("Cargo.toml", "[package]\n")], "rust",
+     "lldb-dap", ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("readme-over-go", ("main.go", RAN_GO), [("go.mod", "module dapdemo\n\ngo 1.21\n"),
+                                             ("README.md", "# x\n")], "go", "dlv",
+     ("dlv", "go"), {}),
+    ("notes-over-python-over-rust", ("main.rs", RAN_RS), [("p.py", RAN_PY), ("notes.txt", "n\n")],
+     "python", None, ("rustc", "python3"), {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("header-over-c", ("main.c", RAN_C), [("main.h", "int x;\n")], "c", "gdb", ("gcc", "gdb"), {}),
+]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,others,expected,adapter,tools,env",
+                         [pytest.param(*n[1:], id=n[0]) for n in NOT_SOURCES])
+def test_run_starts_the_topmost_file_that_is_a_source(tmp_path, first, others, expected, adapter,
+                                                      tools, env):
+    """A file that is no program's source (Cargo.toml, README.md, notes.txt, a
+    header) in front of a source does not decide what Run starts."""
+    require(*tools)
+    for name, text in others:
+        (tmp_path / name).write_text(text)
+    with WpeSession(str(tmp_path), first[1], filename=first[0], wait=2.0, env_extra=env) as w:
+        for name, _text_of in others:
+            w.key(F3_FILES, delay=0.5)
+            w.key(name, delay=0.6)
+            w.key("\r", delay=1.2)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None or (tmp_path / "ran").exists(),
+                          PAUSE_START_S, what="the first stop"), _text(w)
+        if not (tmp_path / "ran").exists():
+            w.key(CTRL_G, "r", delay=1.0)             # past the stop at the start
+        assert wait_until(w, lambda: (tmp_path / "ran").exists(), PAUSE_START_S,
+                          what="the program of the topmost source"), _text(w)
+        assert (tmp_path / "ran").read_text() == expected, _text(w)
+        if adapter:
+            assert w.running(adapter), "the session of %s should be %s" % (expected, adapter)
+
+
 SECOND_PY = "import time\nopen('ran_python', 'w').write('x')\ntime.sleep(30)\n"
 F3_FILES = "\033OR"
 
