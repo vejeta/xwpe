@@ -173,6 +173,7 @@ static void ai_wait_box_close_owned(void);
 static void ai_wait_row_over(const WpeAiWaitScope *s);
 
 static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
+#define AI_WAIT_LEAVE_TWICE 2     /* ... and he did it again: he leaves, whatever became of the wait */
 static int ai_wait_leave_queued;  /* the quit is on the paint owner's turn already */
 static int ai_wait_begins;        /* a level that begins work has just ended whole, and that work is not there yet */
 
@@ -221,7 +222,9 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
  if (!ai_level_top) wpe_ai_wait_part(NULL);
  s->under = NULL;
  outcome = s->outcome;
- ai_wait_begins = (s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome == WPE_AI_WAIT_WHOLE;
+ if ((s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome != WPE_AI_WAIT_WHOLE && ai_wait_leave_asked < AI_WAIT_LEAVE_TWICE)
+  ai_wait_leave_asked = 0;     /* nothing begins that the quit could name: he stays, and the pane says why */
+ ai_wait_begins =(s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome == WPE_AI_WAIT_WHOLE;
  ai_wait_leave_deliver();
  ai_wait_begins = 0;
  return outcome;
@@ -528,15 +531,16 @@ static void ai_wait_paint(void)
  * back), through its ordinary question (unsaved files, the review of the assistant's changes).  Answering No
  * there leaves the editor open with the work stopped.  A level that begins work he asked for (the checkpoint
  * before a task) is not stopped by the first wish: the box says that the question comes, and Cancel there lets
- * the task start.  The second wish stops it.
+ * the task start.  The second wish stops it, and he leaves.  When such a level ends otherwise after one wish
+ * (his Esc, or git ran past the limit), there is no work to ask about: the wish is dropped and he stays.
  * Return: 1 when the wish stops the wait, 0 when the wait goes on.
  */
 static int ai_wait_leave_wish(void)
 {
- int again = ai_wait_leave_asked;
+ int again = ai_wait_leave_asked != 0;
 
  if (!again) wpe_ai_trace("leave wished in the %s box", ai_wait_words_in_use()->trace);
- ai_wait_leave_asked = 1;
+ ai_wait_leave_asked = again ? AI_WAIT_LEAVE_TWICE : 1;
  return again || !ai_level_begins_work();
 }
 

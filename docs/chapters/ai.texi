@@ -1183,8 +1183,9 @@ the box opened, and then the quit asks what it always asks (unsaved files).
 Cancel there keeps the editor open with the step stopped, and the pane says so.
 The checkpoint before a task is different, because the task you typed waits for
 it: the box says @samp{the quit asks after this}, the question comes when the
-checkpoint is taken, and after Cancel the task starts.  A second @kbd{Alt-X}
-leaves at once.
+checkpoint is taken, and after Cancel the task starts.  When it is not taken,
+because you press @key{Esc} or git runs past the limit, the task does not start
+and the editor stays.  A second @kbd{Alt-X} leaves at once.
 
 @table @samp
 @item taking the checkpoint

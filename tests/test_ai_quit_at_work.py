@@ -12,7 +12,7 @@ import gui_owner
 from build_config import requires
 from git_standin import GitStandin
 from test_ai_review_kept import ALT_X, AT_THE_START, OLD, OWED_S, Ws
-from test_ai_host_review_turn import in_his_file, shown
+from test_ai_host_review_turn import ESC, in_his_file, shown
 from wpe_driver import ALT, ENDS_WITH_WINDOW, wait_screen, wait_trace, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
@@ -145,13 +145,13 @@ def test_a_second_alt_x_does_not_answer_the_question(tmp_path):
         assert s.ended_within(END_S) == 0
 
 
-def _checkpoint_held(tmp_path, kind):
+def _checkpoint_held(tmp_path, kind, **more):
     """A workspace whose task waits for a git that does not answer: the checkpoint is being taken."""
     held = GitStandin(tmp_path)
     if kind == "hosted":
-        ws = Ws(tmp_path, "busy", standin=held)
+        ws = Ws(tmp_path, "busy", standin=held, **more)
     else:
-        ws = Ws(tmp_path, builtin="TOOL write_file old.txt\nthe run's text\n@@END@@TURN@@DONE ok", standin=held)
+        ws = Ws(tmp_path, builtin="TOOL write_file old.txt\nthe run's text\n@@END@@TURN@@DONE ok", standin=held, **more)
     held.hold_family(gui_owner.CHECKPOINT_BOX)
     return ws, held
 
@@ -172,6 +172,31 @@ def test_a_quit_while_the_checkpoint_is_taken_keeps_the_task_he_typed(tmp_path, 
         s.key("\r", delay=0.3)
         assert wait_until(s, lambda: (ws.dir / "old.txt").read_text() != OLD, 60, what="the task's work"), shown(s)
         assert s.proc.poll() is None
+
+
+# @scenario SC-ai-quit-at-work-08
+@pytest.mark.parametrize("kind", ["request", pytest.param("hosted", marks=HOSTED)])
+@pytest.mark.parametrize("ends", ["esc", "limit"])
+def test_a_checkpoint_that_is_not_taken_ends_no_editor_after_one_alt_x(tmp_path, ends, kind):
+    """The box promised him a question.  Git never answers, and the checkpoint ends by his Esc or by the tool
+    limit: there is no task to ask about, so he stays, the pane says that nothing was started, and the next
+    Alt-X is a new one."""
+    more = gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", 8) if ends == "limit" else {}
+    ws, held = _checkpoint_held(tmp_path, kind, **more)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, CHECKPOINT, 30), shown(s)
+        s.key(ALT_X, delay=0.2)
+        assert wait_screen(s, QUIT_AFTER, 10), shown(s)
+        if ends == "esc":
+            s.key(ESC, delay=0.0)
+        assert wait_until(s, lambda: "checkpoint stopped by=" in ws.trace(), 40, what="the checkpoint's end"), shown(s)
+        assert wait_until(s, lambda: QUIT_AFTER not in shown(s), 10, what="the box to close"), shown(s)
+        s._drain(1.5)                           # the loop's next turns, where the quit would come
+        assert s.alive(), "one Alt-X and an Esc, or a git that hangs, ended the editor"
+        assert "wait leave asked" not in ws.trace()
+        held.release()
+    assert (ws.dir / "old.txt").read_text() == OLD
 
 
 # @scenario SC-ai-quit-at-work-06
