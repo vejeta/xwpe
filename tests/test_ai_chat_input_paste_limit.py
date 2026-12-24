@@ -106,6 +106,18 @@ def _type_bytes(s, count):
     s._drain(1.0)
 
 
+LIMIT_SAID_S = 60              # a sanitizer build takes the last of 32768 letters half a minute after they were typed
+FULL_ROW_BUDGET_S = 180        # typing them takes 50 s on any build
+
+
+def _rows_when_the_limit_is_said(s):
+    """The screen once the editor has taken all that was typed and says that the row is full."""
+    assert wait_until(s, lambda: LIMIT_WORDS in s.display(drain=0)[-1], LIMIT_SAID_S,
+                      what="the row to say it is at its limit"), \
+        "the status row does not say the input is at its limit: %r" % s.display()[-1]
+    return s.display()
+
+
 # @scenario SC-ai-chat-27
 def test_bracketed_paste_with_newlines_is_literal(tmp_path):
     """A multi-line paste lands in the row as typed; nothing is sent.
@@ -162,6 +174,7 @@ def test_a_pasted_command_is_left_out_of_the_prompt_and_counted(tmp_path):
 
 
 # @scenario SC-ai-chat-26
+@pytest.mark.wpe_row_budget(FULL_ROW_BUDGET_S)
 def test_input_at_the_limit_is_announced(tmp_path):
     """The key that would pass the limit is refused and the status row says so.
 
@@ -173,22 +186,19 @@ def test_input_at_the_limit_is_announced(tmp_path):
         _arm_chat(s)
         _type_bytes(s, PROMPT_MAX)
         s.key("Z", delay=0.4)                   # one more: must be refused
-        s._drain(0.5)
-        rows = s.display()
-        status = rows[-1]
+        rows = _rows_when_the_limit_is_said(s)
 
         s.key("\r", delay=1.0)
         assert _traced_within(s, tmp_path, "chat done", 10), _trace(tmp_path)
         after = s.display()
     assert "Z" not in "".join(_interior(r) for r in rows), "the key past the limit was taken"
-    assert LIMIT_WORDS in status, \
-        "the status row does not say the input is at its limit: %r" % status
     assert "F1 Help" in after[-1], "the next key did not restore the key hints: %r" % after[-1]
     sent = _sent_prompts(tmp_path)
     assert len(sent) == 1 and set(sent[0]) == {"a"}, "Enter did not send the full row: %r" % sent
 
 
 # @scenario SC-ai-chat-26
+@pytest.mark.wpe_row_budget(FULL_ROW_BUDGET_S)
 def test_paste_crossing_the_limit_keeps_what_fits(tmp_path):
     """A paste longer than the row keeps the part that fits and says so.
 
@@ -200,10 +210,5 @@ def test_paste_crossing_the_limit_keeps_what_fits(tmp_path):
         _arm_chat(s)
         _type_bytes(s, PROMPT_MAX - 10)
         s.key(PASTE_BEG + "b" * 20 + marker + PASTE_END, delay=0.8)
-        s._drain(0.5)
-        rows = s.display()
-        status = rows[-1]
-        pane = "".join(_interior(r) for r in rows)
+        pane = "".join(_interior(r) for r in _rows_when_the_limit_is_said(s))
     assert marker not in pane, "bytes past the limit were taken from the paste"
-    assert LIMIT_WORDS in status, \
-        "the status row does not say the paste hit the limit: %r" % status
