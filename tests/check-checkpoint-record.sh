@@ -107,7 +107,7 @@
 #     WPE_STAT_MTIM: which copy holds a text is a question of its bytes.
 #  p  The text r writes back has one owner.  ws_restore_git asks ws_git_restored_text and names
 #     none of the questions it asks (ws_git_names_filter, ws_git_entry_is_link,
-#     ws_git_show_checked, ws_folders_stay_in_tree, ws_name_is_link, ws_remove_name), so a second
+#     ws_git_show_checked, ws_folders_stay_in_tree, ws_name_is_link, wpe_write_unlink_at), so a second
 #     asker of that text gets the bytes the restore writes.
 #  o  Object half (read with $(NM) through tests/objsyms.sh): we_ai_ckrec.o imports
 #     none of the removing or renaming calls; we_ai_ws.o imports them only where
@@ -507,7 +507,7 @@ function check_door_calls(fn, t,   door, save) {
 function check_restored_text(fn, t,   k, n, names) {
   if (fn != "ws_restore_git") return
   if (!names_call(t, "ws_git_restored_text")) hit("p", fn, "does not ask ws_git_restored_text")
-  n = split("ws_git_names_filter ws_git_entry_is_link ws_git_show_checked ws_folders_stay_in_tree ws_name_is_link ws_remove_name", names, " ")
+  n = split("ws_git_names_filter ws_git_entry_is_link ws_git_show_checked ws_folders_stay_in_tree ws_name_is_link wpe_write_unlink_at", names, " ")
   for (k = 1; k <= n; k++)
     if (word_at(t, names[k]) > 0) hit("p", fn, "names " names[k] ": the choice of the text r writes belongs to ws_git_restored_text")
 }
@@ -1608,7 +1608,7 @@ selftest() {
   canary p-restore-asks-the-filter restore_body ' ws_git_names_filter(rel);' "names ws_git_names_filter"
   canary p-restore-asks-the-link restore_body ' ws_git_entry_is_link(rel);' "names ws_git_entry_is_link"
   canary p-restore-checks-folders restore_body ' ws_folders_stay_in_tree(path);' "names ws_folders_stay_in_tree"
-  canary p-restore-removes-the-link restore_body ' ws_remove_name(path);' "names ws_remove_name"
+  canary p-restore-removes-the-link restore_body ' wpe_write_unlink_at(fd, leaf);' "names wpe_write_unlink_at"
 
   # i: identity is not decided here.
   canary i-strcmp ck_body ' strcmp(a, b);' "call of strcmp"

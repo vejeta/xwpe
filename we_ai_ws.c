@@ -5758,18 +5758,6 @@ static WsGitReply ws_git_entry_is_link(const char *rel)
 }
 
 /**
- * ws_remove_name - Take away the file a dead editor's apply made, when its record is played back.
- * @path: the name, just looked at.
- * Return: 0 when the name is gone or was never there, -1 with errno.
- *
- * The unlink acts on the name itself and never on what a link leads to.
- */
-static int ws_remove_name(const char *path)
-{
- return (unlink(path) != 0 && errno != ENOENT) ? -1 : 0;
-}
-
-/**
  * ws_restore_link - Put a link back as the checkpoint held it, with the editor's own hands.
  * @f: any window of the editor; @path: the name; @rel: relative to the workspace.
  *
@@ -9196,22 +9184,54 @@ static int ws_replay_old_bytes(const char *record, unsigned long k, unsigned lon
 /**
  * ws_replay_put_back - Give a file of a dead editor's apply its old bytes, or take it away when the apply made it.
  * @record/@k: the record and the item's number; @existed/@oldlen/@oldsha: what the record holds of the old file;
- * @real/@x: where the file is and what the look found.
+ * @dirfd/@leaf/@x: the file's folder, open, its name there and what the look found.
  * Return: WS_REPLAY_PUT_BACK, or WS_REPLAY_LEFT when it could not be.
  */
 static WsReplayFile ws_replay_put_back(const char *record, unsigned long k, int existed, unsigned long oldlen, const char *oldsha,
-                                       const char *real, const WpeWriteExpect *x)
+                                       int dirfd, const char *leaf, const WpeWriteExpect *x)
 {
  WpeWriteOutcome o;
  char *old;
  size_t len;
  int rc;
 
- if (!existed) return ws_remove_name(real) == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+ if (!existed) return wpe_write_unlink_at(dirfd, leaf) == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
  if (ws_replay_old_bytes(record, k, oldlen, oldsha, &old, &len) != 0) return WS_REPLAY_LEFT;
- rc = wpe_write_restore_text(real, old, len, WPE_WRITE_NO_RECORDED_MODE, NULL, x, &o);
+ rc = wpe_write_restore_text_at(dirfd, leaf, old, len, WPE_WRITE_NO_RECORDED_MODE, NULL, x, &o);
  free(old);
  return rc == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+}
+
+/**
+ * ws_replay_folder_open - Open the folder of a journaled file, following no link, and see that the file is still the one.
+ * @root: the journaled folder; @rel: the file below it; @x: the look taken before its bytes were read;
+ * @leaf: receives its name in the folder.
+ * Return: the folder's descriptor, or -1 when the way or the file is not the same any more.
+ *
+ * What the user gets: the file whose bytes were compared is the one that is changed or taken away, so a link that
+ * takes a folder's name in between leads the replay to nothing of theirs.
+ */
+static int ws_replay_folder_open(const char *root, const char *rel, const WpeWriteExpect *x, const char **leaf)
+{
+ const char *slash = strrchr(rel, '/');
+ char dir[WPE_PATH_SIZE];
+ WpeWriteExpect now;
+ int rootfd, dirfd;
+
+ *leaf = slash ? slash + 1 : rel;
+ if (WPE_FMT_WHOLE(dir, "%.*s", slash ? (int)(slash - rel) : 0, rel) != WPE_FMT_OK) return -1;
+ rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (rootfd < 0) return -1;
+ dirfd = wpe_write_folder_open(rootfd, dir);
+ close(rootfd);
+ if (dirfd < 0) return -1;
+ ws_apply_expect_at(dirfd, *leaf, &now);
+ if (!now.exists || wpe_seen_judge_untouched(&x->seen, &now.seen) != WPE_SEEN_SAME) {
+  close(dirfd);
+  return -1;
+ }
+ wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
+ return dirfd;
 }
 
 /**
@@ -9229,7 +9249,9 @@ static WsReplayFile ws_replay_one_file(const char *record, const char *root, cha
  unsigned long long k, existed, oldlen;
  WpeWriteExpect x;
  WpeReadOutcome ro;
+ const char *leaf;
  size_t len;
+ int dirfd;
  WsReplayFile did;
 
  *left = w[6];
@@ -9241,9 +9263,11 @@ static WsReplayFile ws_replay_one_file(const char *record, const char *root, cha
  if (!now) return wpe_read_outcome_missing(&ro) && !existed ? WS_REPLAY_UNTOUCHED : WS_REPLAY_LEFT;
  wpe_runhash_sha256_hex(now, len, hex);
  free(now);
- if (strcmp(hex, w[4]) == 0) did = ws_replay_put_back(record, (unsigned long)k, (int)existed, (unsigned long)oldlen, w[3], real, &x);
- else if (existed && strcmp(hex, w[3]) == 0) did = WS_REPLAY_UNTOUCHED;
- else did = WS_REPLAY_LEFT;
+ if (strcmp(hex, w[4]) != 0) return existed && strcmp(hex, w[3]) == 0 ? WS_REPLAY_UNTOUCHED : WS_REPLAY_LEFT;
+ dirfd = ws_replay_folder_open(root, w[6], &x, &leaf);
+ if (dirfd < 0) return WS_REPLAY_LEFT;
+ did = ws_replay_put_back(record, (unsigned long)k, (int)existed, (unsigned long)oldlen, w[3], dirfd, leaf, &x);
+ close(dirfd);
  return did;
 }
 
