@@ -56,6 +56,22 @@ def test_every_golden_has_its_trace_and_its_entry_for_approval():
         assert "## %s" % script.name in approval, script.name
 
 
+# @scenario SC-edit-model-10
+@pytest.mark.parametrize("line", [
+    "ctrl_y" + "0" * 64 + " 2026-12-22 D1",
+    "ctrl_y " + "0" * 63 + " 2026-12-22 D1",
+    "ctrl_y " + "0" * 64,
+    "no_such_golden " + "0" * 64 + " 2026-12-22 D1",
+    "ctrl_y " + "0" * 64 + " 2026-12-22 D1\nctrl_y " + "1" * 64 + " 2026-12-23 D2",
+], ids=["no-space", "short-hash", "no-date", "no-golden", "twice"])
+def test_a_line_of_the_approved_list_that_cannot_be_read_is_an_error(tmp_path, line):
+    """An approved golden whose line has a slip fails loudly: skipped, it would look like one nobody approved yet."""
+    path = tmp_path / "APPROVED"
+    path.write_text("# a comment\n\n" + line + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        golden.approved(str(path))
+
+
 # @scenario SC-edit-model-11
 @pytest.mark.parametrize("name", _golden_ids())
 def test_the_editor_replays_each_approved_golden_exactly(tmp_path, name):

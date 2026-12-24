@@ -20,6 +20,7 @@ compares the model with the trace::
 import ast
 import hashlib
 import os
+import re
 import sys
 import tempfile
 
@@ -171,18 +172,33 @@ def trace_sha256(path):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
-def approved():
-    """{name: sha256} of the goldens the user approved."""
+# One line of APPROVED: the golden, the sha256 of its trace, the date, the decision or finding.
+APPROVED_LINE = re.compile(r"(\S+) ([0-9a-f]{64}) (\d{4}-\d{2}-\d{2}) (\S+)")
+
+
+def approved(path=APPROVED):
+    """{name: sha256} of the goldens the user approved.
+
+    A line that cannot be read, a name listed twice and a name with no golden
+    raise ValueError: a slip there would make an approved golden skip and
+    nobody would see it."""
     out = {}
-    if not os.path.exists(APPROVED):
+    if not os.path.exists(path):
         return out
-    with open(APPROVED, encoding="utf-8") as fh:
-        for line in fh:
+    with open(path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
             line = line.strip()
             if not line or line.startswith(COMMENT):
                 continue
-            fields = line.split()
-            out[fields[0]] = fields[1]
+            found = APPROVED_LINE.fullmatch(line)
+            if found is None:
+                raise ValueError("%s:%d is not '<name> <sha256> <date> <decision>': %r" % (path, n, line))
+            name = found.group(1)
+            if name in out:
+                raise ValueError("%s:%d lists %s again" % (path, n, name))
+            if not os.path.exists(os.path.join(GOLDEN_DIR, name + ".keys")):
+                raise ValueError("%s:%d names %s, and there is no such golden" % (path, n, name))
+            out[name] = found.group(2)
     return out
 
 

@@ -1,6 +1,7 @@
 # Goldens the user has approved, one per line:
-#   <name> <sha256 of name.trace> <date> <decision id>
-# A golden not listed here is not a source: its rows skip.
+#   <name> <sha256 of name.trace> <date> <decision or finding id>
+# A golden not listed here is not a source: its rows skip.  A line that does
+# not read so is an error, never a golden skipped.
 typing_wraps e26315ce447f2b641791662a12738f9620fa0d00fd8ffd0f467c016033ba5084 2026-11-13 D94
 enter_autoindent f276b0d86349dec52c3fcbdbcc8563d9aa9acb01cbb357fcf5a8528251c2ca10 2026-11-13 D94
 backspace_joins a4c529f353f8d9e4dff87e0ff0142767f55b1b4d217b37dfd4ebbbf521020283 2026-11-13 D94
@@ -9,6 +10,7 @@ ctrl_y_only_line 3229439d7eb0cfceb3f88024d902091ad1fadc5508109d7c78bcc46bcfc97d0
 comment_toggle_c_lines 7d670c0737cc87fe01e1e64f5f7d7eda2098b6d4bef43cf01c121844eeeb358d 2026-12-14 D94
 move_line_down_with_breakpoint b2f6006c960d00e6e6f877f6cc605349b80ada9b0c2307fb7ab268ad3fb420dc 2026-12-14 D94
 enter_autoindent_trim a6ac108e952c06f5e2bccee7117587b821d36e9a67fa7d10de01ca14b3b626b1 2026-12-22 D283
+eol_toggle_to_lf 5d3a58bd5aa411fe47600544dd545f2bf6b69ac3fe5e46ad311eecccd2988347 2026-12-24 UNDO-LOST-BY-LINE-BREAKS
 save_crlf_roundtrip 5ec3ba3eb5be02af59ec038c6e9fba2347267c22edce70d6856eb2f965247665 2026-12-22 D283
 save_lone_cr_kept 1e68f68552fa465594f9334bd63a6af04dd9691d4e92e3e1d8949c397590fe0c 2026-12-22 D283
 save_mixed_untouched 8eb882afedee166155be85f441e6fec065f490873db1b51eb12baf1f07c667da 2026-12-22 D283
@@ -20,5 +22,5 @@ sel_overwrite_replaces 2e1e85ccc1aa36df04522126f9546b684831c0077677400cabbf8ecd9
 sel_shift_extends_both_ways 542b9863b9364b6ab00e91652f32ba4c123f3c4811459021ae22e3e523c093d6 2026-12-22 D283
 sel_block_all_then_type b90bffeaff25b978c8e4e7aa9894da83f2b3605be38fd4d611e20a5ee3629f60 2026-12-22 D283
 sel_undo_restores_selection b01d60a53794e126911875b133f7268ba6744da807485112ab73cf7a00d9bf04 2026-12-22 D283
-sel_tab_one_line_replaces3bf60cb33d660675967fd0219ca82bf48764d310a596f2e3b9bc24da4db6d7c4 2026-12-22 D283
+sel_tab_one_line_replaces 3bf60cb33d660675967fd0219ca82bf48764d310a596f2e3b9bc24da4db6d7c4 2026-12-22 D283
 sel_typing_replaces c0c679481550a0ccca72d48683362c26e61f22d788cbd6670957d0bd3dd70caa 2026-12-22 D283

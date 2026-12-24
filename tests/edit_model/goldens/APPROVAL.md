@@ -256,9 +256,9 @@ it back where it was.
   once, the window counts one changed line (`save=10`) and the change is one
   undo step (`ud=1`). Save writes `a LF b LF` and clears the count.
 
-Waits for approval: re-recorded on 2026-12-24. The recording approved on
-2026-12-22 made no undo step (`ud=0`), and in a file with mixed line breaks
-Ctrl-U after the command then dropped the whole Undo list. Now Ctrl-U gives
+Decided 2026-12-24: one Undo step. The recording approved on 2026-12-22
+made no undo step (`ud=0`), and in a file with mixed line breaks Ctrl-U
+after the command then dropped the whole Undo list. Now Ctrl-U gives
 the style back, with each `^M` where it was, and goes on to the changes
 before it.
 
