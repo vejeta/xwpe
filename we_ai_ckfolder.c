@@ -2,9 +2,11 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -106,10 +108,12 @@ static void ckf_unlink_record(const char *leaf)
  wpe_write_own_remove(WPE_OWN_STATE, leaf, WPE_CKF_RECORD);
 }
 
-/** wpe_ckf_mark - See we_ai_ckfolder.h. */
-int wpe_ckf_mark(const char *leaf, WpeCkfState state)
+/** ckf_record_write - Write a folder's record as this editor's; the one before it stands when that fails.  Return: 0, or -1. */
+static int ckf_record_write(const char *leaf, WpeCkfState state)
 {
  char owner[WPE_JOURNAL_OWNER_MAX], machine[CKF_WORD_ROOM], pidns[CKF_WORD_ROOM], text[CKF_RECORD_ROOM];
+ char record[WPE_PATH_SIZE];
+ WpeOwnDir d;
  WpeWriteOutcome o;
 
  wpe_journal_owner_put(owner, sizeof owner);
@@ -122,9 +126,37 @@ int wpe_ckf_mark(const char *leaf, WpeCkfState state)
                    ckf_base(leaf), CKF_TAG_STATE,
                    state == WPE_CKF_SETTLED ? CKF_STATE_SETTLED : CKF_STATE_UNREVIEWED) != WPE_FMT_OK)
   return -1;
- if (wpe_write_own_bytes(WPE_OWN_STATE, leaf, WPE_CKF_RECORD, text, strlen(text), &o) == 0) return 0;
+ if (wpe_own_dir(WPE_OWN_STATE, leaf, WPE_OWN_MAKE, &d, &o) != 0 ||
+     wpe_path_join(record, sizeof record, d.path, WPE_CKF_RECORD) != 0) return -1;
+ if (state == WPE_CKF_SETTLED) return wpe_journal_write_unflushed(record, text, strlen(text));
+ return wpe_journal_write_whole(record, text, strlen(text));      /* what waits in the folder is offered by this record */
+}
+
+/** wpe_ckf_mark - See we_ai_ckfolder.h. */
+int wpe_ckf_mark(const char *leaf, WpeCkfState state)
+{
+ if (ckf_record_write(leaf, state) == 0) return 0;
  if (state == WPE_CKF_UNREVIEWED) ckf_unlink_record(leaf);   /* never leave "settled" over copies the record does not know */
  return -1;
+}
+
+static int ckf_in_use(const char *folder);
+
+/** wpe_ckf_claim - See we_ai_ckfolder.h. */
+WpeCkfClaim wpe_ckf_claim(const char *leaf)
+{
+ WpeCkfClaim got = WPE_CKF_HELD;
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ int fd;
+
+ if (wpe_own_dir(WPE_OWN_STATE, leaf, WPE_OWN_LOOK, &d, &o) != 0) return WPE_CKF_HELD;      /* somebody answered it and it is gone */
+ fd = open(d.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (fd < 0) return WPE_CKF_HELD;
+ if (flock(fd, LOCK_EX | LOCK_NB) == 0 && !ckf_in_use(d.path))
+  got = ckf_record_write(leaf, WPE_CKF_UNREVIEWED) == 0 ? WPE_CKF_CLAIMED : WPE_CKF_NOT_WRITTEN;
+ close(fd);                    /* and the lock with it */
+ return got;
 }
 
 /** wpe_ckf_drop - See we_ai_ckfolder.h. */

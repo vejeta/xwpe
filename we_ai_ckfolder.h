@@ -86,6 +86,23 @@ typedef struct {
  */
 int wpe_ckf_mark(const char *leaf, WpeCkfState state);
 
+/** What a claim of a folder found. */
+typedef enum {
+ WPE_CKF_CLAIMED,       /* its record names this editor now */
+ WPE_CKF_HELD,          /* another editor has it, or takes it at this moment */
+ WPE_CKF_NOT_WRITTEN    /* the record could not be written (a full disk): it stands as it was, for a later try */
+} WpeCkfClaim;
+
+/**
+ * wpe_ckf_claim - Take the folder of an editor that is gone, with the review that waits in it.
+ * @leaf: the folder below the state folder.
+ *
+ * What the user gets: of two editors he starts at the same moment in one workspace, one offers the review and
+ * the other says nothing of it.  The folder is locked while its record is judged once more and written anew;
+ * the system drops the lock with the process, so an editor that is killed in between leaves nothing locked.
+ */
+WpeCkfClaim wpe_ckf_claim(const char *leaf);
+
 /**
  * wpe_ckf_drop - Remove a checkpoint's folder and everything in it.
  * @leaf: the folder below the state folder.

@@ -81,8 +81,11 @@ typedef enum {
  WPE_CK_CHANGED_NO_COPY,   /* listed then, the same object now, written since; no copy to put back */
  WPE_CK_NOT_READABLE_NOW,  /* held then, refused now: r puts the image back */
  WPE_CK_CANNOT_SAY,        /* why says which place was not reached */
- WPE_CK_CHANGED_SINCE      /* a review kept from an earlier start: not as the run left it, so r leaves it
+ WPE_CK_CHANGED_SINCE,     /* a review kept from an earlier start: not as the run left it, so r leaves it
                               (the record never gives it, only the caller that reads the kept list) */
+ WPE_CK_DOUBT,             /* the editor ended in the middle of the run: changed or new, by the run or by the
+                              user, nobody can say.  r leaves it, f asks (from the kept list, as above) */
+ WPE_CK_MISSING            /* the same for a file that is gone */
 } WpeCkVerdictKind;
 
 /** How a removed file's folder stands now: what r can do for it. */
@@ -286,6 +289,11 @@ int wpe_ckrec_held_names(WpeCkRecord *r, char ***names);
 WpeCkVerdict wpe_ckrec_verdict_kept(WpeCkVerdictKind kind, const char *path, int image);
 /* Is this a kind of verdict r leaves alone and says so (moved, linked, replaced ...)? */
 int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind);
+/* One of those that the file-by-file review asks about all the same: it may be the run's doing or the
+   user's, and his word for that one file decides. */
+int wpe_ckrec_kind_asks(WpeCkVerdictKind kind);
+/* That question: what it is about, and what his two keys do. */
+int wpe_ckrec_asks_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
 /* Is the path of a verdict of this kind not there now (so Alt-T has nothing to open)? */
 int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind);
 

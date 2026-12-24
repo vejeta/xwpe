@@ -2917,13 +2917,19 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
  switch (kind) {
  case WPE_CK_MOVED: case WPE_CK_MOVED_HIDDEN: case WPE_CK_LINKED: case WPE_CK_MAYBE_COPY:
  case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_CHANGED_NO_COPY:
- case WPE_CK_CHANGED_SINCE:
+ case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_NOT_READABLE_NOW:
  case WPE_CK_CANNOT_SAY:
   return 0;
  }
  return 0;
+}
+
+/** wpe_ckrec_kind_asks - Does the file-by-file review ask about it though r leaves it? (we_ai_ckrec.h) */
+int wpe_ckrec_kind_asks(WpeCkVerdictKind kind)
+{
+ return kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING;
 }
 
 /**
@@ -2943,11 +2949,11 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
 int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind)
 {
  switch (kind) {
- case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_MOVED_HIDDEN:
+ case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_MOVED_HIDDEN: case WPE_CK_MISSING:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_MOVED: case WPE_CK_LINKED:
  case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_CHANGED_NO_COPY:
- case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY: case WPE_CK_CHANGED_SINCE:
+ case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY: case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT:
   return 0;
  }
  return 0;
@@ -3047,6 +3053,8 @@ const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
  case WPE_CK_NOT_READABLE_NOW: return "[AI] not readable now";
  case WPE_CK_CANNOT_SAY:       return NULL;
  case WPE_CK_CHANGED_SINCE:    return "[AI] changed since";
+ case WPE_CK_DOUBT:            return "[AI] by it or by you";
+ case WPE_CK_MISSING:          return "[AI] missing";
  }
  return NULL;
 }
@@ -3139,7 +3147,7 @@ static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY:
  case WPE_CK_MOVED_HIDDEN: case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED:
  case WPE_CK_CHANGED_NO_COPY: case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
- case WPE_CK_CHANGED_SINCE:
+ case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING:
   break;
  }
  return ck_say(out, n,"%s was replaced by another file, and the checkpoint holds no copy of the "
@@ -3201,6 +3209,11 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_NOT_READABLE_NOW: return ck_sentence_unreadable(out, n, v);
  case WPE_CK_CHANGED_SINCE:
   return ck_say(out, n,"%s is not as the run left it: it was changed since. r leaves it.", v->path);
+ case WPE_CK_DOUBT:
+  return ck_say(out, n,"%s was changed by the run or by you: the editor ended in the middle of the run. "
+                  "r leaves it, f asks.", v->path);
+ case WPE_CK_MISSING:
+  return ck_say(out, n,"%s is missing: removed by the run or by you. r leaves it so, f asks.", v->path);
  case WPE_CK_CANNOT_SAY:
   if (!ck_unsaid_without_note(v)) {      /* the folder's note says it once for every path in it */
    if (n) out[0] = '\0';
@@ -3366,6 +3379,14 @@ int wpe_ckrec_private_folder_line(char *out, size_t n, const char *path)
 {
  return ck_say(out, n,"[AI] %s was made again for its owner only (0700): the checkpoint does not know "
                       "the bits it had.", path);
+}
+
+/** wpe_ckrec_asks_question - The question about a file that may be the run's doing or the user's (we_ai_ckrec.h). */
+int wpe_ckrec_asks_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown)
+{
+ if (kind == WPE_CK_MISSING)
+  return ck_say(out, n, "%s is missing: removed by the run or by you.  y = leave it so  n = bring it back", shown);
+ return ck_say(out, n, "%s: changed by the run or by you.  y = keep it  n = revert", shown);
 }
 
 /** wpe_ckrec_kept_question - The question of the file-by-file review for a file r will not touch. */

@@ -112,6 +112,7 @@ we_ai_ws.c|a:ws_stage_take_one|1|keep|puts a text of the hooks' changes into the
 # count is how many removing or exec calls its own body names (exact; it may only
 # fall), so a removal added to a leaf's body is named.  Their contracts are guarded
 # by their own owners' checks.
+we_ai_ckfolder.c|leaf:wpe_ckf_mark|0|keep|writes the record of the editor's own checkpoint folder through the journal, whole or not at all; when "unreviewed" cannot be written it takes that one record away; nothing of the project is below it
 we_ai_ckfolder.c|leaf:wpe_ckf_drop|0|keep|removes the editor's own checkpoint folder below the state folder, never through a link and never across a device; nothing of the project is below it
 we_ai_ckfolder.c|leaf:wpe_ckf_sweep|0|keep|at a start removes the checkpoint folders of editors that are gone and have nothing unreviewed, through wpe_ckf_drop; nothing of the project is below them
 we_ai_ui.c|leaf:wpe_ai_question_may_answer|0|keep|says in the pane that a key pressed again too soon was ignored; it removes and moves nothing

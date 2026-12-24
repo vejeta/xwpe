@@ -19,9 +19,11 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include "../edit.h"
 #include "../we_ai_ckfolder.h"
@@ -428,6 +430,69 @@ static void test_a_full_disk_never_leaves_settled_over_newer_copies(void)
 	setrlimit(RLIMIT_FSIZE, &old);
 }
 
+#define CLAIMANTS 8
+
+/** Start @n processes that claim the folder at one moment; how many got it. */
+static int claimed_by(const char *leaf, int n)
+{
+	int gate[2], tried[2], done[2], i, status, got = 0;
+	char byte = 't';
+
+	if (pipe(gate) != 0 || pipe(tried) != 0 || pipe(done) != 0) return -1;
+	for (i = 0; i < n; i++) {
+		if (fork() != 0) continue;
+		close(gate[1]);
+		close(done[1]);
+		(void)!read(gate[0], &byte, 1);                  /* all of them wait for the same end of file */
+		status = wpe_ckf_claim(leaf) == WPE_CKF_CLAIMED;
+		(void)!write(tried[1], &byte, 1);
+		(void)!read(done[0], &byte, 1);                  /* the one that has it lives until the last has tried */
+		_exit(status);
+	}
+	close(gate[0]);
+	close(gate[1]);
+	close(done[0]);
+	for (i = 0; i < n; i++)
+		(void)!read(tried[0], &byte, 1);
+	close(done[1]);
+	for (i = 0; i < n; i++)
+		if (wait(&status) > 0 && WIFEXITED(status)) got += WEXITSTATUS(status);
+	close(tried[0]);
+	close(tried[1]);
+	return got;
+}
+
+/* @scenario SC-ai-open-run-U11 */
+static void test_a_folder_is_claimed_by_one_editor_and_never_from_a_living_one(void)
+{
+	char leaf[PATH_MAX], path[PATH_MAX];
+	struct rlimit old, none;
+	int fd;
+
+	folder("60-60");
+	dead_record("60-60", "unreviewed");
+	snprintf(leaf, sizeof leaf, "%s/60-60", WPE_CKF_SUB);
+	snprintf(path, sizeof path, "%s/60-60", checkpoints);
+
+	fd = open(path, O_RDONLY | O_DIRECTORY);
+	chk_true("another editor takes it at this moment", fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0 && wpe_ckf_claim(leaf) == WPE_CKF_HELD);
+	close(fd);
+
+	getrlimit(RLIMIT_FSIZE, &old);
+	none.rlim_cur = 1;
+	none.rlim_max = old.rlim_max;
+	signal(SIGXFSZ, SIG_IGN);
+	setrlimit(RLIMIT_FSIZE, &none);
+	chk_true("a full disk: not claimed", wpe_ckf_claim(leaf) == WPE_CKF_NOT_WRITTEN);
+	setrlimit(RLIMIT_FSIZE, &old);
+	chk_true("and the old record still offers it", record_says("60-60", "state unreviewed") && wpe_ckf_runs(NULL, 0) > 0);
+
+	chk_true("of many that start at once one gets it", claimed_by(leaf, CLAIMANTS) == 1);
+	chk_true("the one that got it has ended: it is offered again", wpe_ckf_claim(leaf) == WPE_CKF_CLAIMED);
+	chk_true("this editor lives: nobody else gets it", wpe_ckf_claim(leaf) == WPE_CKF_HELD);
+	chk_true("a folder that is gone is nobody's", wpe_ckf_drop(leaf) == 0 && wpe_ckf_claim(leaf) == WPE_CKF_HELD);
+}
+
 static void test_the_list_is_oldest_first_and_counts_what_it_cannot_hold(void)
 {
 	WpeCkfRun run[3];
@@ -485,6 +550,7 @@ int main(void)
 	test_a_folder_in_use_is_never_dropped_whatever_the_user_said();
 	test_a_drop_never_follows_a_link();
 	test_a_full_disk_never_leaves_settled_over_newer_copies();
+	test_a_folder_is_claimed_by_one_editor_and_never_from_a_living_one();
 	test_the_list_is_oldest_first_and_counts_what_it_cannot_hold();
 	nftw(base, open_one, 16, FTW_PHYS);
 	nftw(base, rm_one, 16, FTW_DEPTH | FTW_PHYS);

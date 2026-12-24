@@ -6844,6 +6844,7 @@ typedef enum {
  WS_KEPT_AS_LEFT,     /* as the run left it: r may put the old one back */
  WS_KEPT_BACK,        /* it is as it was before the run: nothing to show */
  WS_KEPT_SINCE,       /* it was changed since */
+ WS_KEPT_ASKS,        /* as the next editor found it after a run that was cut off, by the run or by him: f asks */
  WS_KEPT_NO_COPY      /* the run changed it and no copy of the old text exists, or the copy was damaged */
 } WsKeptNow;
 
@@ -6923,7 +6924,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
   return WS_KEPT_NO_COPY;
  }
  if (as_left && k->what != WPE_KEPT_MADE && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
- if (as_left) return WS_KEPT_AS_LEFT;
+ if (as_left) return k->asks ? WS_KEPT_ASKS : WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
  return WS_KEPT_SINCE;
 }
@@ -6932,6 +6933,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
 static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, const WsIdent *now)
 {
  if (stands == WS_KEPT_SINCE) return WPE_CK_CHANGED_SINCE;
+ if (stands == WS_KEPT_ASKS) return now->what == WS_ID_GONE ? WPE_CK_MISSING : WPE_CK_DOUBT;
  if (stands == WS_KEPT_NO_COPY)
   return now->what == WS_ID_GONE ? WPE_CK_REMOVED_NO_COPY : WPE_CK_CHANGED_NO_COPY;
  if (k->what == WPE_KEPT_MADE) return WPE_CK_CREATED;
@@ -7044,7 +7046,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
  stands = ws_kept_judge(k, &now);
  if (stands == WS_KEPT_BACK) return 0;
- if (stands != WS_KEPT_AS_LEFT) return ws_revert_left_since(f, path);
+ if (stands != WS_KEPT_AS_LEFT && stands != WS_KEPT_ASKS) return ws_revert_left_since(f, path);      /* one that asks comes here by his word alone */
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, &now);
  return ws_restore_snapshot(f, path);
 }
@@ -13716,6 +13718,15 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
  return left;
 }
 
+/** ws_kept_kind_by_his_word - He said that this file is to go back, whoever changed it: the kind that does it. */
+static WpeCkVerdictKind ws_kept_kind_by_his_word(const char *path)
+{
+ const WpeKeptFile *k = wpe_kept_find(&ck_kept, path);
+
+ if (k && k->what == WPE_KEPT_MADE) return WPE_CK_CREATED;
+ return k && k->what == WPE_KEPT_REMOVED ? WPE_CK_REMOVED : WPE_CK_STAYED;
+}
+
 /**
  * ws_revert_one_file - Revert one file the user answered "n" for, as a family of its own.
  * @f: any window of the editor; @path/@kind: the file and what the record says about it.
@@ -13729,6 +13740,7 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
  WpeAiWaitScope scope;
  int rc;
 
+ if (wpe_ckrec_kind_asks(kind)) kind = ws_kept_kind_by_his_word(path);
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  rc = ws_revert_and_note(f, path, kind);
  wpe_ai_wait_scope_leave(&scope);
@@ -13765,7 +13777,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   WpeAsk ask = WPE_ASK("review-file");
   if (ws_list_has(seen, ns, c[i].path)) continue;
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
-  if (wpe_ckrec_kind_is_kept(c[i].kind)) {
+  if (wpe_ckrec_kind_is_kept(c[i].kind) && !wpe_ckrec_kind_asks(c[i].kind)) {
    wpe_ckrec_kept_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
    wpe_ai_message(line, f);
    nk++;
@@ -13775,8 +13787,11 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   }
   /* the question names the file the way its row does, so it fits the
      Messages window at its narrowest and the y/n hint stays visible */
-  WPE_FMT_SHOWN(line, "keep %s ?  y = keep  n = revert",
-                ws_path_under_root(c[i].path, ck_dir));
+  if (wpe_ckrec_kind_asks(c[i].kind))
+   wpe_ckrec_asks_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
+  else
+   WPE_FMT_SHOWN(line, "keep %s ?  y = keep  n = revert",
+                 ws_path_under_root(c[i].path, ck_dir));
   wpe_ai_message(line, f);
   ws_ask_settle(f, &ask);
   wpe_ai_question_opens_in_messages(f);

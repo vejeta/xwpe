@@ -219,7 +219,7 @@ static const char *kind_name(int kind)
 {
  static const char *names[] = { "STAYED", "CREATED", "REMOVED", "REMOVED_NO_COPY", "MOVED", "MOVED_HIDDEN", "LINKED",
                                 "MAYBE_COPY", "REPLACED", "CHANGED_NO_COPY", "NOT_READABLE_NOW", "CANNOT_SAY",
-                                "CHANGED_SINCE" };
+                                "CHANGED_SINCE", "DOUBT", "MISSING" };
  if (kind == ROW_NO_VERDICT) return "none";
  return names[kind];
 }
@@ -2924,6 +2924,32 @@ static void row_kept_copy_of_a_file(void)
  wpe_ckrec_free(r);
 }
 
+/* @scenario SC-ai-open-run-U12: after a run that was cut off, what nobody can say whose it is: r leaves it, f asks. */
+static void row_doubt_words(void)
+{
+ static const WpeCkVerdictKind asks[] = { WPE_CK_DOUBT, WPE_CK_MISSING };
+ char line[WPE_CK_SENTENCE_MAX];
+ size_t i;
+ for (i = 0; i < 2; i++) {
+  WpeCkVerdict v = wpe_ckrec_verdict_kept(asks[i], "/w/a.c", 3);
+  rows++;
+  if (!wpe_ckrec_kind_is_kept(asks[i]) || !wpe_ckrec_kind_asks(asks[i])) say_fail("doubt", "%s: r would act on it, or f would not ask", kind_name((int)asks[i]));
+  rows++;
+  if (!wpe_ckrec_row_text(&v) || strlen(wpe_ckrec_row_text(&v)) > WPE_CK_ROW_MAX) say_fail("doubt", "%s: its row", kind_name((int)asks[i]));
+  wpe_ckrec_sentence(line, sizeof line, &v);
+  expect_has("doubt", line, "by the run or by you");
+  expect_has("doubt", line, "f asks");
+  wpe_ckrec_asks_question(line, sizeof line, asks[i], "a.c");
+  expect_has("doubt", line, "by the run or by you");
+  expect_has("doubt", line, "y = ");
+  expect_has("doubt", line, "n = ");
+ }
+ rows++;
+ if (wpe_ckrec_kind_is_gone(WPE_CK_DOUBT) || !wpe_ckrec_kind_is_gone(WPE_CK_MISSING)) say_fail("doubt", "which of the two is gone");
+ rows++;
+ if (wpe_ckrec_kind_asks(WPE_CK_CHANGED_SINCE) || wpe_ckrec_kind_asks(WPE_CK_CREATED)) say_fail("doubt", "a kind that is no doubt asks");
+}
+
 /* ---- the checkpoint's side as lines ------------------------------------------ */
 
 #define DUMP_MAX 16384
@@ -3229,6 +3255,7 @@ int main(void)
  row_old_reason_is_kept();
  row_old_too_large_is_no_copy();
  row_kept_copy_of_a_file();
+ row_doubt_words();
  row_lines_round_trip(BOUND_BIG * 10);
  row_lines_round_trip(BOUND_SMALL);
  row_lines_of_one_path();

@@ -80,13 +80,36 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
  return NULL;
 }
 
+/** The letters of the list, and the same for a file that may be the user's own doing. */
+#define KEPT_LETTERS      "endx"
+#define KEPT_LETTERS_ASKS "ENDX"
+
+/** kept_letter - The letter that says what the run did to a file. */
+static char kept_letter(const WpeKeptFile *f)
+{
+ const char *at = strchr(KEPT_LETTERS, (char)f->what);
+
+ return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
+}
+
+/** kept_letter_read - Take a letter back.  Return: 0, or -1 when it is none. */
+static int kept_letter_read(WpeKeptFile *f, const char *word)
+{
+ const char *at = strlen(word) == 1 ? strchr(KEPT_LETTERS_ASKS, *word) : NULL;
+
+ f->asks = at != NULL;
+ if (!at && (strlen(word) != 1 || !strchr(KEPT_LETTERS, *word))) return -1;
+ f->what = (WpeKeptWhat)(at ? KEPT_LETTERS[at - KEPT_LETTERS_ASKS] : *word);
+ return 0;
+}
+
 /** kept_add_file - One file's line. */
 static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
 {
  char *name = kept_escaped(f->path);
 
  if (!name) return -1;
- wpe_fmt_add(t, "%c ", (char)f->what);
+ wpe_fmt_add(t, "%c ", kept_letter(f));
  if (f->image == WPE_KEPT_NO_IMAGE) wpe_fmt_add(t, KEPT_NONE " " KEPT_NONE " ");
  else                               wpe_fmt_add(t, "%d %s ", f->image, f->copy);
  if (f->mode == WPE_KEPT_NO_MODE)   wpe_fmt_add(t, KEPT_NONE " ");
@@ -171,9 +194,8 @@ static int kept_read_file(WpeKeptList *l, char *line)
  if (image) copy = kept_word(&line);
  if (copy) mode = kept_word(&line);
  if (mode) after = kept_word(&line);
- if (!after || !*line || strlen(what) != 1 || !strchr("endx", *what)) return -1;
  memset(&f, 0, sizeof f);
- f.what = (WpeKeptWhat)*what;
+ if (!after || !*line || kept_letter_read(&f, what) != 0) return -1;
  f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
  f.mode = strcmp(mode, KEPT_NONE) ? kept_number(mode, 8, KEPT_MODE_MAX, &bad) : WPE_KEPT_NO_MODE;
  bad |= kept_digest_read(f.copy, copy) | kept_digest_read(f.after, after);

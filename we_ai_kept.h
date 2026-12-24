@@ -35,6 +35,9 @@ typedef enum {
 
 typedef struct {
  WpeKeptWhat what;
+ int         asks;                /* nobody can show that the run left it so (the editor ended in the middle of the run):
+                                     it may be the user's own doing, r leaves it, and f asks.  In the list the letter
+                                     is then an upper case one */
  int         image;               /* the old text's number in the folder, or WPE_KEPT_NO_IMAGE */
  char        copy[WPE_KEPT_HEX];  /* the digest of that old text, "" with no image: a damaged copy is never written back */
  long        mode;                /* the recorded permission bits, or WPE_KEPT_NO_MODE */

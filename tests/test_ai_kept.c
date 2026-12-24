@@ -31,12 +31,15 @@ static const WpeKeptFile files[] = {
  { .what = WPE_KEPT_MADE, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .after = SHA, .path = "/w/with a space" },
  { .what = WPE_KEPT_REMOVED, .image = 12, .copy = OLD, .mode = 0750, .path = "/w/two\nlines\\n" },
  { .what = WPE_KEPT_ALONE, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/\xff\xfe" },
+ { .what = WPE_KEPT_CHANGED, .asks = 1, .image = 3, .copy = OLD, .mode = WPE_KEPT_NO_MODE, .path = "/w/maybe his" },
+ { .what = WPE_KEPT_MADE, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/maybe his too" },
+ { .what = WPE_KEPT_REMOVED, .asks = 1, .image = 4, .copy = OLD, .mode = 0600, .path = "/w/missing" },
 };
 #define FILES ((int)(sizeof files / sizeof files[0]))
 
 static int same(const WpeKeptFile *a, const WpeKeptFile *b)
 {
- return a->what == b->what && a->image == b->image && a->mode == b->mode &&
+ return a->what == b->what && a->asks == b->asks && a->image == b->image && a->mode == b->mode &&
         strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
 }
 
@@ -115,6 +118,8 @@ int main(void)
  row_no_list("a kind nobody knows", HEAD "q - - - " SHA " /w/a\nend\n");
  row_no_list("changed, with no copy", HEAD "e - - - " SHA " /w/a\nend\n");
  row_no_list("removed, with no copy", HEAD "d - - - - /w/a\nend\n");
+ row_no_list("the same when it may be his", HEAD "D - - - - /w/a\nend\n");
+ row_no_list("a letter nobody knows, in upper case", HEAD "Q - - - " SHA " /w/a\nend\n");
  row_no_list("a copy's number that is none", HEAD "e 1x " OLD " - " SHA " /w/a\nend\n");
  row_no_list("a negative number", HEAD "e -1 " OLD " - " SHA " /w/a\nend\n");
  row_no_list("a copy with no digest", HEAD "e 1 - - " SHA " /w/a\nend\n");
