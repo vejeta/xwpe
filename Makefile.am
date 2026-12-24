@@ -3798,6 +3798,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_bounded_end.py \
   tests/test_bottom_bar_fit.py \
   tests/test_bar_fit_narrow.py \
+  tests/x11/test_bar_fit_narrow.py \
+  tests/wayland/test_bar_fit_narrow.py \
   tests/test_box_layout_loops.py \
   tests/test_box_layout.py \
   tests/test_brkmatch_bounds.py \

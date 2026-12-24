@@ -6,6 +6,8 @@
   {"id": "SC-bar-fit-03", "requirement": "A click on a bottom bar's word answers it where the word is drawn", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_a_click_on_quit_answers_it_where_it_is_drawn", "status": "new"},
   {"id": "SC-bar-fit-05", "requirement": "The bar of a source window in a debug session keeps whole words and a way out at 60 columns, in both key styles", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_the_bar_of_a_source_window_in_a_debug_session_keeps_whole_words_and_a_way_out", "status": "new", "needs": ["gdb"]},
   {"id": "SC-bar-fit-06", "requirement": "The Modern style's bottom bar keeps whole words and its Quit at 60 and 40 columns", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_the_modern_style_bar_keeps_whole_words_and_its_quit", "status": "new"},
+  {"id": "SC-bar-fit-07", "requirement": "On a window of about 52 columns the Execute bar keeps Help and Quit whole", "layer": "x11", "test": "tests/x11/test_bar_fit_narrow.py::test_the_execute_bar_on_a_narrow_window_keeps_help_and_quit_whole", "status": "new"},
+  {"id": "SC-bar-fit-07", "requirement": "On a window of about 52 columns the Execute bar keeps Help and Quit whole", "layer": "wayland", "test": "tests/wayland/test_bar_fit_narrow.py::test_the_execute_bar_on_a_narrow_window_keeps_help_and_quit_whole", "status": "new"},
   {"id": "SC-bar-fit-04", "requirement": "A row of key words keeps what fits whole, the lowest ranks go first", "layer": "c-unit", "test": "test_fit", "status": "new"}
  ]
 }
