@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The last lines a Go program printed before it ended are shown.  Of 1,000
+  lines the last 60 to 100 were missing.  Rows:
+  tests/test_debugged_output_whole.py.
 * One Esc during a commit stops the commit.  The check of who you commit as, the
   check of git's settings, the message, the stage, the hooks and the apply are
   steps of the one thing you started with c, but an Esc stopped only the step

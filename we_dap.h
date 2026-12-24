@@ -169,6 +169,7 @@ int  e_dap_start_fd(const e_dap_session *s);
 int  e_dap_output_fd(const e_dap_session *s);
 int  e_dap_start_pump(e_dap_session *s);
 void e_dap_drain_output(e_dap_session *s);
+void e_dap_drain_output_waiting(e_dap_session *s);   /* all of it, at a stop or the program's end */
 int  e_dap_run_to_first_stop(e_dap_session *s);
 /* Once the adapter has answered initialize it is alive, and a host stops
  * counting a start deadline.  e_dap_start_waits_for() names the step for the

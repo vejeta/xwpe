@@ -329,6 +329,53 @@ static int dap_send(e_dap_session *s, const char *command, struct json_object *a
 }
 
 /**
+ * dap_output_read_once - One read of the adapter's pty, handed to the host.
+ * @s: the session, its pty open.
+ * Return: what read() answered, errno with it.
+ */
+static ssize_t dap_output_read_once(e_dap_session *s)
+{
+ char buf[DAP_READ_CHUNK];
+ ssize_t n = read(s->pty_master, buf, sizeof(buf) - 1);
+
+ if (n > 0)
+ {
+  buf[n] = '\0';
+  if (s->host.on_output)
+   s->host.on_output(buf, s->host.ud);
+ }
+ return n;
+}
+
+/* The most reads e_dap_drain_output_waiting makes in one call: far more than a
+   pty holds, so only a program that goes on writing ever meets it. */
+#define DAP_OUTPUT_READS_MAX 1024
+
+/**
+ * e_dap_drain_output_waiting - Read all that waits in the adapter's pty.
+ * @s: the session, or NULL.
+ *
+ * What the user gets: the last lines his program wrote before it stopped or
+ * ended.  dlv says "terminated" by its protocol while the program's text may
+ * still wait in dlv's own terminal, more of it than one read takes.  The pty
+ * is never closed here: whoever watches it finds it gone and lets it go.
+ */
+void e_dap_drain_output_waiting(e_dap_session *s)
+{
+ int reads;
+
+ if (!s)
+  return;
+ for (reads = 0; reads < DAP_OUTPUT_READS_MAX && s->pty_master >= 0; reads++)
+ {
+  if (wpe_fd_readable_now(s->pty_master) != WPE_FD_READABLE)
+   return;
+  if (dap_output_read_once(s) <= 0)
+   return;
+ }
+}
+
+/**
  * e_dap_drain_output - Read what the debuggee wrote to the adapter's pty.
  * @s: the session.
  *
@@ -338,19 +385,13 @@ static int dap_send(e_dap_session *s, const char *command, struct json_object *a
  */
 void e_dap_drain_output(e_dap_session *s)
 {
- char buf[DAP_READ_CHUNK];
  ssize_t n;
 
  if (!s || s->pty_master < 0)
   return;
- n = read(s->pty_master, buf, sizeof(buf) - 1);
+ n = dap_output_read_once(s);
  if (n > 0)
- {
-  buf[n] = '\0';
-  if (s->host.on_output)
-   s->host.on_output(buf, s->host.ud);
   return;
- }
  if (n < 0 && (errno == EINTR || errno == EAGAIN))
   return;
  close(s->pty_master);                /* slave gone (EIO/EOF) */

@@ -1589,6 +1589,7 @@ static int  e_d_dap_run(FENSTER *f);
 static int  e_d_dap_step(FENSTER *f, int sw);
 static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
+static void e_d_dap_take_output(void);          /* what waits in the adapter's terminal */
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
 static int  e_d_p_frames(ECNT *cn, int is, int sw); /* the call stack (below) */
 static int  e_d_frame_show(FENSTER *f, BUFFER *b);
@@ -3694,6 +3695,7 @@ static void e_d_output_catch_up(int open_messages)
  FENSTER *mf;
  int changed;
 
+ e_d_dap_take_output();
  changed = e_d_output_show(open_messages);
  mf = e_d_find_messages_window();
  if (mf && changed)
@@ -10288,6 +10290,16 @@ static int e_d_script_connect(FENSTER *f)
  * ===================================================================== */
 
 static e_dap_session *g_dap = NULL;       /* the live adapter session, or NULL */
+
+/**
+ * e_d_dap_take_output - Take what the program wrote to the adapter's own
+ * terminal (dlv) and nobody has read yet.
+ */
+static void e_d_dap_take_output(void)
+{
+ e_dap_drain_output_waiting(g_dap);
+}
+
 static int g_dap_type_before;             /* e_deb_type before an adapter's session took it */
 static e_bsp_session *g_bsp = NULL;       /* JVM/Scala: the build server hosting
                                              the DAP adapter, kept alive for the

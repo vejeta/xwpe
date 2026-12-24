@@ -45,7 +45,7 @@ we_bsp.c|bsp_take_output|1|loop|wpe_child_fd_private|the server's output pipe, a
 we_bsp.c|bsp_drain_said|1|loop|wpe_child_fd_private|the launcher's error pipe, the editor's end made non-blocking by the owner of children; read to its end of data, never waited on
 we_child.c|wpe_child_wake_drain|1|loop|wpe_child_fd_private|the wake pipe, both ends private and non-blocking
 we_child.c|wpe_capture_read|1|loop|wpe_child_fd_private|a captured child's output pipe, as above
-we_dap.c|e_dap_drain_output|1|loop|wpe_child_fd_private|the adapter's pty master, made private and non-blocking
+we_dap.c|dap_output_read_once|1|loop|wpe_child_fd_private|the adapter's pty master, made private and non-blocking
 we_dap.c|dap_read_once|1|loop|dap_socket_nonblocking|the adapter's socket, made non-blocking at connect (its pipe is private)
 we_dap.c|e_dap_discard_input|1|loop|dap_socket_nonblocking|as dap_read_once
 we_dap.c|e_dap_start_pump|1|loop|dap_socket_nonblocking|as dap_read_once
