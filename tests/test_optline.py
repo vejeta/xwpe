@@ -851,7 +851,8 @@ def test_two_lines_said_at_the_start_are_both_read(tmp_path):
         seen.append(_screen(s, drain=0.2))
     everything = "\n".join(seen)
     assert "may not set" in seen[0], seen[0]
-    assert "TMPDIR" in everything and "/no/such" in everything, everything
+    assert "Message" in everything and "TMPDIR" in everything, everything
+    assert "Using /tmp; set TMPDIR to a folder" in everything, everything   # the reason is not cut
 
 
 # @scenario SC-optline-34

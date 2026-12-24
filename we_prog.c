@@ -3673,9 +3673,6 @@ void e_status_say_until_key(FENSTER *f, const char *text)
  e_refresh();
 }
 
-/* What a notice kept for a line of the start answers: the plain box with Ok (as e_error's 0). */
-#define E_START_NOTICE_KIND 0
-
 /**
  * e_status_say_at_start - Say a line of the start without hiding one said before it.
  * @f: the window on top; @text: what to say.
@@ -3689,7 +3686,7 @@ void e_status_say_at_start(FENSTER *f, const char *text)
 {
  if (e_status_holds())
  {
-  (void)wpe_paint_notice_keep(text, E_START_NOTICE_KIND);
+  (void)wpe_paint_notice_keep(text, E_NOTICE_OK_BOX);   /* a "Message" box with Ok, its words wrapped */
   return;
  }
  e_status_say_until_key(f, text);
