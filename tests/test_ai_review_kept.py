@@ -64,9 +64,7 @@ ENGINE = textwrap.dedent('''\
         if MODE == "busy":
             continue                 # the turn goes on: nothing says it has ended
         if MODE == "at-his-word":    # the turn ends when the row says so
-            import os, time
-            while not os.path.exists("go"):
-                time.sleep(0.05)
+            open("@GO@").read()
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
 ''')
 
@@ -87,7 +85,9 @@ class Ws:
         self.dir = tmp_path / "ws"
         self.dir.mkdir()
         (self.dir / "old.txt").write_text(OLD)
-        (self.dir / "engine.py").write_text(ENGINE.replace("@MODE@", mode))
+        self.go = (standin.dir if standin else tmp_path) / "go"      # a write to it ends the turn of "at-his-word"
+        os.mkfifo(self.go)                    # the sandbox shows the stand-in's folder, not this one
+        (self.dir / "engine.py").write_text(ENGINE.replace("@MODE@", mode).replace("@GO@", str(self.go)))
         if git:
             _git_repo(self.dir)
             self.git("add", "old.txt", "engine.py")
@@ -305,7 +305,7 @@ def test_what_he_types_while_a_finished_turn_is_looked_at_reaches_his_file(tmp_p
         assert wait_screen(s, "WROTE1", 60), shown(s)
         in_his_file(s)
         held.hold_family(gui_owner.ROUND_BOX)
-        (ws.dir / "go").touch()
+        ws.go.write_text("")
         gui_owner.family_started(ws.ai, gui_owner.ROUND_BOX, 60)
         assert "changeset kept" not in ws.trace()
         for letter in typed:
