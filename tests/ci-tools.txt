@@ -54,6 +54,7 @@ clangd|-|absent:not installed here|one assistant row stays BLOCKED
 cobc|-|absent:not installed here|
 fpc|-|absent:not installed here|
 gfortran|-|absent:not installed here|
+gopls|-|absent:not installed here|the gopls rows stay BLOCKED
 hypothesis|-|absent:not installed in the pytest venv|
 openssl|-|image|the runner image ships the openssl command; the TLS rows of test_ai_tls make their certificates with it
 #
