@@ -1,0 +1,48 @@
+"""A selection deleted, typed over or broken with Return, then Undo: the text, the selection and the cursor are as before the
+key, the cursor at the end of the selection it was at, whatever rows the text stands on.  Redo puts it where the key had."""
+import pytest
+
+pytest.importorskip("pyte")
+
+from edit_model import keymap  # noqa: E402
+from edit_model.oracle import EditSession  # noqa: E402
+
+STYLE = keymap.STYLE_OLD
+TEXT = "one two three four five six seven\n    eight\nnine ten\neleven\n"
+KEYS = {"delete": ("delete", None), "backspace": ("backspace", None), "letter": ("type", b"Z"), "tab": ("tab", None),
+        "enter": ("enter", None)}
+# where the selection begins, counted in Down and Right, and the Shift keys that make it
+SELECTIONS = {
+    "in-a-row": ((0, 4), ["shift_right"] * 3),
+    "over-a-wrap": ((0, 4), ["shift_right"] * 22),
+    "over-a-break": ((2, 2), ["shift_down", "shift_right"]),
+    "whole-lines": ((2, 0), ["shift_down", "shift_down"]),
+    "over-a-wrap-upwards": ((1, 8), ["shift_left"] * 20),
+    "over-a-break-upwards": ((3, 3), ["shift_up", "shift_left"]),
+}
+
+
+# Tab replaces a selection inside one row only; over several it indents their lines.
+CASES = [(name, key) for name in sorted(SELECTIONS) for key in sorted(KEYS) if key != "tab" or name == "in-a-row"]
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [20, 250])
+@pytest.mark.parametrize("name,key", CASES)
+@pytest.mark.parametrize("options", [1048, 1112], ids=["plain", "auto-indent"])
+def test_undo_gives_the_cursor_back_too(tmp_path, options, key, name, columns):
+    (down, right), select = SELECTIONS[name]
+    with EditSession(str(tmp_path), TEXT, filename="t.c",
+                     xwperc="[General]\nOptions2 : %d\nMaxColumn : %d\n" % (options, columns)) as s:
+        w = None
+        for k in ["file_start"] + ["down"] * down + ["home"] + ["right"] * right + select:
+            w = s.send(keymap.keys_for(STYLE, k)).win
+        before = (w.lines, w.mb, w.me, w.cursor)
+        assert w.mb != w.me and w.cursor in (w.mb, w.me), before
+        w = s.send(keymap.keys_for(STYLE, *KEYS[key])).win
+        done = (w.lines, w.cursor)
+        assert w.lines != before[0]
+        w = s.send(keymap.keys_for(STYLE, "undo")).win
+        assert (w.lines, w.mb, w.me, w.cursor) == before, (w.mb, w.me, w.cursor)
+        w = s.send(keymap.keys_for(STYLE, "redo")).win
+        assert (w.lines, w.cursor) == done, w.cursor

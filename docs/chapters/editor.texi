@@ -435,7 +435,8 @@ Turbo Pascal, until @kbd{Ctrl-K K} ends it; a click, a @key{Shift} move,
 @kbd{Ctrl-K H}, undo and redo end it too.
 
 The deletion and what takes its place are one action: one undo
-gives back the text and the selection, one redo replaces it again.
+gives back the text and the selection, with the cursor at the end of it that
+it was at, one redo replaces it again.
 When the replacement cannot be made (memory, or a row that would pass
 Max.@: Columns) the text, the cursor and the selection stay as they were
 and the status row says so.  The mode does not change the key style, and

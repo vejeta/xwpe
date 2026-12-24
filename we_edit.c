@@ -6039,12 +6039,15 @@ static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *w
  * words, for the status row when it is refused.
  *
  * Afterwards the block collapses to the cursor, still inside the step, so
- * one Ctrl-U gives back the text and the selection that was replaced.
+ * one Ctrl-U gives back the text and the selection that was replaced, with the
+ * cursor at the end of it where it was, whatever rows the text stands on; one
+ * Ctrl-R puts the cursor where the change had left it.
  */
 static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, int n,
                             const char *what)
 {
  BUFFER *b = e_window_text(f);
+ POINT before = b->b, after;
  ESelReplacePlan p;
 
  if (!e_selection_bounds(f, &p.begin, &p.end))
@@ -6069,6 +6072,8 @@ static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, in
   }
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));   /* Ctrl-U marks what was selected */
+  after = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
   if (piece == E_SEL_PIECE_BREAK)
    e_auto_indent_mark_new_line(b, p.indent);
  }
