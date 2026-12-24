@@ -151,6 +151,7 @@ def _prepare(xwpe):
     return pairs
 
 
+# @scenario SC-ai-contain-display-header
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [RUN_ENV], indirect=True)
 def test_the_header_says_the_command_is_contained_with_a_display_up(xwpe):
@@ -160,6 +161,7 @@ def test_the_header_says_the_command_is_contained_with_a_display_up(xwpe):
     assert "agent containment=contained" in trace, trace[-600:]
 
 
+# @scenario SC-ai-contain-display-unreachable
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [RUN_ENV], indirect=True)
 def test_the_display_and_the_session_cannot_be_reached_by_a_contained_command(xwpe):
@@ -210,6 +212,7 @@ def _stays_put(paths, seconds):
     return check
 
 
+# @scenario SC-ai-contain-display-esc
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ESC_ENV], indirect=True)
 def test_esc_ends_a_running_contained_command_and_its_children(xwpe):
