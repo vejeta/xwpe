@@ -8957,7 +8957,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   return(E_BUFFER_NOTHING);
  buffer_paste_seal(b);
  b->replay_moved = 0;
- view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;

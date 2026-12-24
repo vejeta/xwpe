@@ -4605,18 +4605,18 @@ static void case_a_paste_into_a_wrapped_line_keeps_the_rows_below(void)
  snprintf(before, sizeof before, "%s", rows_of());
  e_buffer_step_begin(&buf);
  e_buffer_paste_join(&buf, 1);
- chk("35 a first letter", make_change(0, 1, 0, 1, 'a', 1, first, 1), E_BUFFER_CHANGE_KEPT);
- chk("35 a second letter that moves the rows below",
+ chk("P2 a first letter", make_change(0, 1, 0, 1, 'a', 1, first, 1), E_BUFFER_CHANGE_KEPT);
+ chk("P2 a second letter that moves the rows below",
      make_change(0, 2, 0, 1, 'a', 2, second, 3), E_BUFFER_CHANGE_KEPT);
  e_buffer_step_end(&buf);
  e_buffer_paste_join(&buf, 0);
- chk("35 one record", list_len(buf.ud), 1);
- chk("35 which kept the two rows it found", buf.ud->n_old, 2);
+ chk("P2 one record", list_len(buf.ud), 1);
+ chk("P2 which kept the two rows it found", buf.ud->n_old, 2);
  snprintf(pasted, sizeof pasted, "%s", rows_of());
- chk("35 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
- chk_str("35 gives the rows back as they were", rows_of(), before);
- chk("35 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
- chk_str("35 gives the paste back", rows_of(), pasted);
+ chk("P2 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("P2 gives the rows back as they were", rows_of(), before);
+ chk("P2 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("P2 gives the paste back", rows_of(), pasted);
  fixture_free();
 }
 
