@@ -538,16 +538,19 @@ def test_rows_that_arrive_between_two_pages_are_read_again_from_the_bottom():
     assert "Cannot write" in text and "arrived 027" in text, lines
 
 
-class SkippingAndGrowingPane(SkippingPane):
-    """A pane whose PgUp passes over a row (the editor's fault) and gets one row at the bottom in that same
-    step: fewer rows than a page arrived, so the arrival cannot be why the pages share no row."""
+class SkippingAndGrowingPane(FakePane):
+    """A pane whose first PgUp passes over a row (the editor's fault, once) and gets one row at the bottom in
+    that same step: fewer rows than a page arrived, so the arrival cannot be why the pages share no row.  Read
+    again from its bottom it pages as it should."""
 
     def key(self, *keys, delay=0.0):
         for key in keys:
             if key == drv.KEY_PGUP and not getattr(self, "grown", False):
                 self.grown = True
+                self.pgups += 1
                 self.transcript.append("arrived".ljust(WIDTH))
-                self.top += 1
+                self.top = max(0, len(self.transcript) - self.height - (self.height + 1))
+                continue
             super().key(key)
 
 
