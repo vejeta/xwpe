@@ -61,6 +61,7 @@ static struct {
  int own_w, own_h;           /* the editor's own size before any configure */
  int cell_w, cell_h;
  int cols, rows;             /* the grid the buffer carries */
+ int cut;                    /* the buffer holds fewer cells than the editor's least grid */
  int w, h;                   /* the buffer's size */
  int in_apply;
  int withheld;               /* presents refused while a configure waited (a bug when not 0,
@@ -911,7 +912,7 @@ static int wlf_take_configure(int *cols, int *rows, int *reallocated)
  */
 int wpe_wlframe_apply(int *cols, int *rows)
 {
- int new_cols, new_rows, reallocated, changed;
+ int new_cols, new_rows, reallocated, changed, cut;
 
  if (F.in_apply)
   return 0;
@@ -922,13 +923,19 @@ int wpe_wlframe_apply(int *cols, int *rows)
   F.in_apply = 0;
   return 0;
  }
- changed = (new_cols != F.cols || new_rows != F.rows);
+ /* A window smaller than the least grid carries the least grid, so the grid is the same at the floor and
+    under it.  The editor is told the cells the window really has (its grid owner applies the floor and
+    knows the display is cut), and a change of that alone is a change. */
+ cut = F.cell_w > 0 && F.cell_h > 0 &&
+       (F.w / F.cell_w < WPE_GRID_MIN_COLS || F.h / F.cell_h < WPE_GRID_MIN_ROWS);
+ changed = (new_cols != F.cols || new_rows != F.rows || cut != F.cut);
  F.cols = new_cols;
  F.rows = new_rows;
  F.state = WPE_WLFRAME_FITTED;
- wlf_trace("apply serial=%u buffer=%dx%d grid=%dx%d", F.serial, F.w, F.h, F.cols, F.rows);
- *cols = new_cols;
- *rows = new_rows;
+ wlf_trace("apply serial=%u buffer=%dx%d grid=%dx%d%s", F.serial, F.w, F.h, F.cols, F.rows, cut ? " cut" : "");
+ *cols = cut ? F.w / F.cell_w : new_cols;
+ *rows = cut ? F.h / F.cell_h : new_rows;
+ F.cut = cut;
  if (reallocated)
   wlf_refill_after_new_buffer(!changed);
  if (!changed)
