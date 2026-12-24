@@ -3835,6 +3835,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
   tests/test_lsp_file_lines.py \
+  tests/test_lsp_reopened.py \
   tests/test_lsp_late_answer.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \

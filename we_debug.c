@@ -33531,37 +33531,43 @@ static e_lsp_spot e_lsp_spot_at(FENSTER *f, int y, int x)
  * line, so a mark stays on its text however the line wraps.
  *
  * The rows of a window are painted from the top down, so the walk goes on from
- * the row of the call before and starts over only for another text.
+ * the row of the call before (g_lsp_painted) and starts over only for another
+ * text.
  */
+static struct
+{
+ const BUFFER *of;                     /* dropped when its window closes: another text may get the address */
+ unsigned serial;
+ int rows, row;
+ WpeLinePlace start;                   /* the place of the first byte of @row */
+} g_lsp_painted;
+
 static WpeLinePlace e_lsp_paint_place(const BUFFER *b, int y, int x)
 {
- static const BUFFER *of;
- static unsigned serial;
- static int rows, row;
- static WpeLinePlace start;            /* the place of the first byte of @row */
  WpeLinePlace at;
  POINT p;
 
- if (of != b || serial != b->text_serial || rows != b->mxlines || y < row)
+ if (g_lsp_painted.of != b || g_lsp_painted.serial != b->text_serial ||
+     g_lsp_painted.rows != b->mxlines || y < g_lsp_painted.row)
  {
-  of = b;
-  serial = b->text_serial;
-  rows = b->mxlines;
-  row = p.y = y;
+  g_lsp_painted.of = b;
+  g_lsp_painted.serial = b->text_serial;
+  g_lsp_painted.rows = b->mxlines;
+  g_lsp_painted.row = p.y = y;
   p.x = 0;
-  e_buffer_file_place(b, &p, &start);
+  e_buffer_file_place(b, &p, &g_lsp_painted.start);
  }
- for (; row < y; row++)
+ for (; g_lsp_painted.row < y; g_lsp_painted.row++)
  {
-  start.byte += wpe_row_len(b, row);
-  if (wpe_row_ends_line(b, row))
+  g_lsp_painted.start.byte += wpe_row_len(b, g_lsp_painted.row);
+  if (wpe_row_ends_line(b, g_lsp_painted.row))
   {
-   start.line++;
-   start.byte = 0;
+   g_lsp_painted.start.line++;
+   g_lsp_painted.start.byte = 0;
   }
  }
- at.line = start.line;
- at.byte = start.byte + x;
+ at.line = g_lsp_painted.start.line;
+ at.byte = g_lsp_painted.start.byte + x;
  return(at);
 }
 
@@ -38384,6 +38390,7 @@ void e_lsp_window_closing(FENSTER *f)
   g_lsp_pending_ws = NULL;
  if (e_d_a68g_run.spill.f == f)
   e_d_a68g_run.spill.f = NULL;
+ g_lsp_painted.of = NULL;
 }
 
 /* Human-readable name of the language server wired for f's file, for menu and
@@ -38416,6 +38423,31 @@ void e_lsp_bar_label(FENSTER *f)
  if (!srv)
   return;
  e_bars_name_server(srv);   /* both bars that carry the name, laid out to fit */
+}
+
+/**
+ * e_lsp_take_window_back - The file the server works on is opened again after its window was closed.
+ * @f: the new window.
+ *
+ * What the user gets: the problems the server found are on the text as soon as he sees it, and what it
+ * finds later is drawn there.  A file that another program changed meanwhile is sent to the server at
+ * once; the marks of the text it had go, and come back at their new places with its answer.
+ */
+static void e_lsp_take_window_back(FENSTER *f)
+{
+ unsigned long gen = g_lsp_doc_gen;
+ char path[WPE_PATH_SIZE];
+
+ if (!g_lsp || g_lsp_fenster || !e_lsp_path_of(f, path, sizeof path) || strcmp(path, g_lsp_file))
+  return;
+ g_lsp_fenster = f;
+ if (!e_lsp_started(g_lsp))
+  return;                                 /* its start opens the file with this text */
+ e_lsp_sync(f);
+ if (gen == g_lsp_doc_gen)
+  return;                                 /* the text it has: its marks are right as they are */
+ e_lsp_diag_clear();
+ e_lsp_fd_register();                     /* its answer comes with no key of his */
 }
 
 /* The "3" of the 3+1 start UX: when a language-server file is OPENED, boot the
@@ -38461,6 +38493,7 @@ void e_lsp_open_eager(FENSTER *f)
  const char *lang = e_lsp_lang_for(f);
  const e_lsp_server *srv = e_lsp_server_for(lang);
 
+ e_lsp_take_window_back(f);               /* a server that runs already: nothing is started for it */
  if (getenv("XWPE_LSP_NO_EAGER"))         /* opt out (slow box, or a test harness) */
   return;
  if (!srv)                                /* not an LSP-backed file type */
