@@ -2285,6 +2285,12 @@ TESTS += tests/check-saved-text.sh
 # a design or review file, a workflow document or a fitness script's rule.
 TESTS += tests/check-comment-refs.sh
 
+# One owner of what a character of a word is: wpe_word_at (we_rowfind.c), for
+# the word keys, Mark Word, the double click and Whole Words of Find.
+# tests/check-word-owner.sh fails on a test of one byte for a letter that
+# tests/word-owner.allow does not name with its reason.
+TESTS += tests/check-word-owner.sh
+
 # A function of the editor fits on a screen: tests/check-function-length.sh
 # finds the functions of each we_*.c over 60 lines and holds each to the
 # length written for it in tests/function-length.allow, which only falls.
@@ -3035,6 +3041,8 @@ EXTRA_DIST = \
   tests/check_saved_text.py \
   tests/check-comment-refs.sh \
   tests/check_comment_refs.py \
+  tests/check-word-owner.sh \
+  tests/word-owner.allow \
   tests/check-function-length.sh \
   tests/check_function_length.py \
   tests/function-length.allow \
@@ -3939,6 +3947,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_trace_size_limit.py \
   tests/test_undo_layout.py \
   tests/test_undo_mark_ends.py \
+  tests/test_words_in_any_script.py \
   tests/test_user_screen.py \
   tests/test_utf8_truncated_lead.py \
   tests/test_utf8_typing.py \
@@ -3987,6 +3996,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_picker_mouse.py \
   tests/wayland/test_ai_question_row.py \
   tests/wayland/test_click_popup_gui.py \
+  tests/wayland/test_double_click_word.py \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
   tests/wayland/test_ai_question_net.py \
@@ -4138,6 +4148,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_picker_mouse.py \
   tests/x11/test_ai_question_row.py \
   tests/x11/test_click_popup_gui.py \
+  tests/x11/test_double_click_word.py \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_question_net.py \

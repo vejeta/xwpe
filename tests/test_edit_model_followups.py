@@ -1804,7 +1804,7 @@ def test_a_wrapped_line_keeps_its_breakpoint_when_a_key_takes_its_whole_first_ro
         got = _send_named(s, keymap.STYLE_OLD, "file_start", "toggle_breakpoint")
         assert sorted(got.brp) == [0] and got.lines[0][0] == "S", (got.brp, got.lines)
         got = _send_named(s, keymap.STYLE_OLD, "delete_word")
-        assert got.lines == [("H", b"seven77  seven77")], got.lines
+        assert got.lines == [("H", "\u8a9e  seven77  seven77".encode())], got.lines
         assert sorted(got.brp) == [0], "the breakpoint of the line after the key: %s" % sorted(got.brp)
 
 

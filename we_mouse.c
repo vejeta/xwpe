@@ -1650,28 +1650,16 @@ static void e_mouse_select_line(BUFFER *b)
  e_buffer_block_set(b, &first, &last);
 }
 
-/**
- * e_select_word_at_cursor - Select the word under the cursor: the letters,
- * digits and underscores on both sides.
- *
- * The one owner of "which word": a click that does not move the cursor and
- * the keyboard's select-word key both end here, so the two cannot disagree
- * about where a word starts.
- */
-void e_select_word_at_cursor(BUFFER *b)
+/* Does the cursor stand in a block inside its own line, the word the click
+   before selected, on however many rows it is? */
+static int e_mouse_on_selected_word(BUFFER *b, const SCHIRM *s)
 {
- int y = b->b.y;
- POINT first, last;
+ const POINT *at = &b->b, *begin = &s->mark_begin, *end = &s->mark_end;
 
- first.y = last.y = y;
- for (first.x = b->b.x; first.x > 0 &&
-      isalnum1(wpe_row_byte(b, y, e_utf8_place_before(wpe_row_bytes(b, y, NULL), first.x, wpe_row_len(b, y))));
-      first.x = e_utf8_place_before(wpe_row_bytes(b, y, NULL), first.x, wpe_row_len(b, y)))
-  ;
- for (last.x = b->b.x; last.x < wpe_row_len(b, y) && isalnum1(wpe_row_byte(b, y, last.x));
-      last.x = e_utf8_place_end(wpe_row_bytes(b, y, NULL), last.x, wpe_row_len(b, y)))
-  ;
- e_buffer_block_set(b, &first, &last);
+ if (begin->y < wpe_line_first_row(b, at->y) || end->y > wpe_line_last_row(b, at->y))
+  return(0);
+ return((begin->y < at->y || (begin->y == at->y && begin->x <= at->x)) &&
+        (at->y < end->y || (at->y == end->y && at->x < end->x)));
 }
 
 /* The block runs from its end @kept (E_BUFFER_MARK_BEGIN or _END) to the
@@ -1772,8 +1760,7 @@ void e_cur_mouse(f)
    e_mouse_cursor(b, s, f);
    if((bioskey() & 3) == 0)
    {  if(b->b.x == bs.x && b->b.y == bs.y && f->dtmd != DTMD_HELP)
-      {  if(s->mark_begin.y == b->b.y && s->mark_end.y == b->b.y
-		&& s->mark_begin.x <= b->b.x && s->mark_end.x > b->b.x)
+      {  if(e_mouse_on_selected_word(b, s))
 	    e_mouse_select_line(b);
 	 else
 	    e_select_word_at_cursor(b);

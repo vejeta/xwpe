@@ -829,13 +829,86 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
  return(wide);
 }
 
-/* A character of a word, as the editor reads it: an ASCII letter, a digit,
-   `_`, and every character beyond ASCII (a stray byte is one too, as its
-   stand-in lies past U+10FE00).  Two alternated classes, never one mixing
+/* A character of a word, as the editor reads it: `_`, a letter or a digit of any
+   script, a mark that goes with a letter, a joiner inside a word (U+200C and
+   U+200D), and a stray byte that is a letter in Latin-1 (AA, B5, BA, and C0 to
+   FF but D7 and F7), by its stand-in.  Alternated classes, never one mixing
    narrow and wide members, which a library before 10.48 reads wrongly. */
-#define ROWFIND_WORD_CHAR "(?:[A-Za-z0-9_]|[\\x{80}-\\x{10FFFF}])"
+#define ROWFIND_WORD_CHAR \
+ "(?:[A-Za-z0-9_]|\\p{L}|\\p{M}|\\p{N}|[\\x{200C}\\x{200D}]|" \
+ "[\\x{10FEAA}\\x{10FEB5}\\x{10FEBA}\\x{10FEC0}-\\x{10FED6}\\x{10FED8}-\\x{10FEF6}\\x{10FEF8}-\\x{10FEFF}])"
 #define ROWFIND_WORD_BEFORE "(?<!" ROWFIND_WORD_CHAR ")(?:"
 #define ROWFIND_WORD_AFTER ")(?!" ROWFIND_WORD_CHAR ")"
+
+/* What wpe_rowfind_word_char has asked the engine about the characters below
+   U+10000: for each one a bit that it was asked and a bit for the answer. */
+#define WORD_ASKED_BELOW 0x10000
+#define WORD_BITS_PER_BYTE 8
+static unsigned char word_asked[WORD_ASKED_BELOW / WORD_BITS_PER_BYTE];
+static unsigned char word_answer[WORD_ASKED_BELOW / WORD_BITS_PER_BYTE];
+
+static int bracket_holds(const pcre2_code *re, pcre2_match_data *md, int cp);
+
+/** word_char_asks_engine - Does the engine take the character @cp for one of a word? */
+static int word_char_asks_engine(int cp)
+{
+ static pcre2_code *word;
+ static pcre2_match_data *md;
+ static int tried;
+ PCRE2_SIZE off;
+ int err;
+
+ if (!tried)
+ {
+  tried = 1;
+  word = pcre2_compile((PCRE2_SPTR) ROWFIND_WORD_CHAR, PCRE2_ZERO_TERMINATED, ROWFIND_PCRE2_OPTIONS,
+                       &err, &off, NULL);
+  md = word != NULL ? pcre2_match_data_create_from_pattern(word, NULL) : NULL;
+ }
+ if (md == NULL)
+  return(1);                          /* no memory for the question: no letter of the user's is taken for a blank */
+ return(bracket_holds(word, md, cp));
+}
+
+/**
+ * wpe_rowfind_word_char - Is the character @cp one of a word?
+ *
+ * The one answer for Whole Words of Find and for every key that knows a word.
+ * The engine's own tables say it, so it is the same on every system and in every
+ * locale.  A character is asked once; a word key over a long line pays no call
+ * of the engine for each one.
+ */
+int wpe_rowfind_word_char(int cp)
+{
+ int byte = cp / WORD_BITS_PER_BYTE, bit = 1 << (cp % WORD_BITS_PER_BYTE);
+
+ if (cp < 0 || cp >= WORD_ASKED_BELOW)
+  return(cp >= 0 && word_char_asks_engine(cp));
+ if (!(word_asked[byte] & bit))
+ {
+  word_asked[byte] |= bit;
+  if (word_char_asks_engine(cp))
+   word_answer[byte] |= bit;
+ }
+ return((word_answer[byte] & bit) != 0);
+}
+
+/**
+ * wpe_word_at - Is the character at byte @x of the text @s, @len bytes long, one
+ * of a word?  A byte that is no UTF-8 is a character of its own, a letter when
+ * it is one in Latin-1.
+ */
+int wpe_word_at(const unsigned char *s, int len, int x)
+{
+ int cp;
+
+ if (x < 0 || x >= len)
+  return(0);
+ (void) e_utf8_scalar_at(s + x, len - x, &cp);
+ if (cp == E_UTF8_NO_CHARACTER)
+  cp = e_utf8_seq_len(s + x, len - x) > 1 ? WPE_ROWFIND_STANDIN_BAD_GLYPH : WPE_ROWFIND_STANDIN_BASE + s[x];
+ return(wpe_rowfind_word_char(cp));
+}
 
 /**
  * engine_wrap_whole_words - Put Whole Words into the engine's text: a match

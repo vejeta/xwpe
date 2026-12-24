@@ -297,7 +297,9 @@ def test_change_all_of_a_wrap_width_of_text_goes_in_once_per_line(tmp_path):
     ("a_foo foo\n", "foo", (0, 9)),
     ("café\n", "caf", (0, 0)),
     ("caf é\n", "caf", (0, 3)),
-], ids=["underscore", "accented-letter-after", "accented-letter-apart"])
+    ("dijo «casa»\n", "casa", (0, 11)),
+    ("дома, дом.\n", "дом", (0, 16)),
+], ids=["underscore", "accented-letter-after", "accented-letter-apart", "in-angle-quotes", "cyrillic"])
 def test_whole_words_takes_underscore_and_letters_beyond_ascii_as_word_letters(
         tmp_path, seed, text, cursor):
     with EditSession(str(tmp_path), seed) as s:

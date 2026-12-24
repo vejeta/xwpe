@@ -904,6 +904,16 @@ stopped there inside a word.  Both are one place of the text, so
 there once now, and the word keys only where a word starts, because where the
 window wraps a line should not change what a key does.
 
+@item A word with letters beyond ASCII
+@cindex word, letters beyond ASCII
+For the original only the letters and digits of ASCII and @code{_} made a word.
+@kbd{Ctrl-T} on @samp{casa @~nu perro} deleted @samp{casa @~n}, the word keys
+stopped inside @samp{a@~no}, and a line of Cyrillic or Japanese had no word at
+all, so one key deleted it whole.  Whole Words of Find took every character
+beyond ASCII for a letter, a quote too, and did not find a word in angle quotes.
+A letter or a digit of any script is part of a word now, for all of them and in
+every locale, and punctuation is not.
+
 @item The cursor between the bytes of a character
 @cindex cursor, between the bytes of a character
 @cindex Page Up, Page Down, Goto Line, Ctrl-Y, screen column

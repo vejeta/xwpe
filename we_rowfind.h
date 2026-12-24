@@ -43,6 +43,14 @@ typedef struct {
 #define WPE_ROWFIND_STANDIN_BASE      0x10FE00
 #define WPE_ROWFIND_STANDIN_BAD_GLYPH 0x10FE7F
 
+/* What a word of a text is made of: letters and digits of any script and `_`,
+   with the marks and joiners that go with them; no punctuation, no sign, no
+   blank.  Whole Words of Find, the word keys (Ctrl-Right, Ctrl-Left, Ctrl-T,
+   Ctrl-Del, Ctrl-Backspace), Mark Word and the double click all ask here.  A
+   name of a programming language is another thing: its own reader decides it. */
+int wpe_rowfind_word_char(int cp);
+int wpe_word_at(const unsigned char *s, int len, int x);
+
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
 #define FIND_WHOLE_WORDS     64

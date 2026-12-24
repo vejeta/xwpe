@@ -16,6 +16,7 @@
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
 #include "we_page.h"     /* where the view goes on PgUp and PgDn */
 #include "we_synrow.h"
+#include "we_rowfind.h"   /* what a character of a word is */
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
@@ -3637,6 +3638,31 @@ static void e_cursor_right(BUFFER *b)
 }
 
 /**
+ * e_line_text - A copy of the line @at stands on, whatever rows it wraps over.
+ * @first: receives the row the line starts on; @off: the byte of the line @at
+ * is; @len: the line's bytes.
+ * Return: the text, zero-terminated, for the caller to FREE; NULL without memory.
+ */
+static unsigned char *e_line_text(BUFFER *b, const POINT *at, int *first, int *off, int *len)
+{
+ unsigned char *text;
+ int y, n = 0;
+
+ *first = e_buffer_line_place(b, at, off);
+ *len = e_lines_len_at(b, *first);
+ text = MALLOC((size_t)*len + 1);
+ if (text == NULL)
+  return(NULL);
+ for (y = *first; n < *len; y++)
+ {
+  (void)wpe_row_copy(b, y, 0, text + n, wpe_row_len(b, y));
+  n += wpe_row_len(b, y);
+ }
+ text[*len] = '\0';
+ return(text);
+}
+
+/**
  * e_cursor_find_word - Move the cursor inside its line to where @find says.
  * @find: e_su_lblk or e_su_rblk, which read a text and a byte of it.
  * @first: the row the line starts on; @off: the cursor's byte of the line.
@@ -3647,17 +3673,15 @@ static void e_cursor_right(BUFFER *b)
  */
 static void e_cursor_find_word(BUFFER *b, int (*find)(int, char *), int first, int off)
 {
- int len = e_lines_len_at(b, first), y, n = 0;
- char *text = MALLOC((size_t)len + 1);
+ POINT start;
+ int len, at;
+ char *text;
 
+ start.y = first;
+ start.x = 0;
+ text = (char *)e_line_text(b, &start, &first, &at, &len);
  if (text == NULL)
   return;
- for (y = first; n < len; y++)
- {
-  (void)wpe_row_copy(b, y, 0, (unsigned char *)text + n, wpe_row_len(b, y));
-  n += wpe_row_len(b, y);
- }
- text[len] = '\0';
  e_buffer_cursor_from_offset(b, first, find(off, text));
  FREE(text);
  e_cursor_off_wrap(b);
@@ -7138,9 +7162,9 @@ int e_su_lblk(int xa, char *s)
   return(0);
  if (xa >= len)
   xa = e_utf8_place_before(u, len, len);
- for (; xa < len  && isalnum1(s[xa]); xa = e_utf8_place_end(u, xa, len))
+ for (; xa < len && wpe_word_at(u, len, xa); xa = e_utf8_place_end(u, xa, len))
   ;
- for (; xa < len && !isalnum1(s[xa]); xa = e_utf8_place_end(u, xa, len))
+ for (; xa < len && !wpe_word_at(u, len, xa); xa = e_utf8_place_end(u, xa, len))
   ;
  return(xa);
 }
@@ -7156,10 +7180,10 @@ int e_su_lblk(int xa, char *s)
  * come up when a line is joined, all land on the start of a word.  The walk
  * steps over one character at a time, by the rule Left and Right use, so
  * the position it returns is never inside a character of several bytes or
- * between the halves of a cut one.  A word behind a character of several
- * bytes at the start of the row that is no letter (`¿Qué`) starts after that
- * character, as it always did; when that character is a letter, or is one
- * byte, the walk ends at 0, as it always did too.
+ * between the halves of a cut one.  What a letter is says wpe_word_at.  A word
+ * behind a character of several bytes at the start of the row that is no letter
+ * (`¿Qué`) starts after that character, as it always did; when that character
+ * is a letter, or is one byte, the walk ends at 0, as it always did too.
  * Return: the byte where the word starts, 0 for the start of the text.
  */
 int e_su_rblk(int xa, char *s)
@@ -7171,16 +7195,48 @@ int e_su_rblk(int xa, char *s)
   return(xa);
  if (xa > len)
   xa = len;
- for (xa = e_utf8_place_before(u, xa, len); xa > 0 && !isalnum1(s[xa]);
+ for (xa = e_utf8_place_before(u, xa, len); xa > 0 && !wpe_word_at(u, len, xa);
       xa = e_utf8_place_before(u, xa, len))
   ;
  if (!xa)
   return(xa);
- for (; xa > 0 && isalnum1(s[xa]); xa = e_utf8_place_before(u, xa, len))
+ for (; xa > 0 && wpe_word_at(u, len, xa); xa = e_utf8_place_before(u, xa, len))
   ;
- if (!xa && (isalnum1(s[0]) || e_utf8_place_end(u, 0, len) == E_SU_ONE_BYTE))
+ if (!xa && (wpe_word_at(u, len, 0) || e_utf8_place_end(u, 0, len) == E_SU_ONE_BYTE))
   return(xa);
  return(e_utf8_place_end(u, xa, len));
+}
+
+/**
+ * e_select_word_at_cursor - Select the word under the cursor: its letters on
+ * both sides (wpe_word_at), on however many rows the line wraps over.
+ *
+ * The one owner of "which word": a click that does not move the cursor and
+ * the keyboard's select-word key both end here, so the two cannot disagree
+ * about where a word starts.
+ */
+void e_select_word_at_cursor(BUFFER *b)
+{
+ POINT at = b->b, first, last;
+ int row, from, to, len;
+ unsigned char *text = e_line_text(b, &at, &row, &from, &len);
+
+ if (text == NULL)
+  return;
+ to = from;
+ while (from > 0 && wpe_word_at(text, len, e_utf8_place_before(text, from, len)))
+  from = e_utf8_place_before(text, from, len);
+ while (to < len && wpe_word_at(text, len, to))
+  to = e_utf8_place_end(text, to, len);
+ FREE(text);
+ e_buffer_pos_from_offset(b, &first, row, from);
+ e_buffer_pos_from_offset(b, &last, row, to);
+ if (last.x == 0 && to > from)       /* the end of a wrapped row, not the start of the next */
+ {
+  last.y--;
+  last.x = wpe_row_len(b, last.y);
+ }
+ e_buffer_block_set(b, &first, &last);
 }
 
 /* Prints out the line number and column of cursor */

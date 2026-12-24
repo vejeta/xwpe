@@ -176,6 +176,24 @@ WALKS = {
 }
 
 
+# A byte that is a letter in Latin-1 is one of the word it stands in, so a word key
+# goes past it with the letters beside it.
+LETTERS = ("lone_latin1",)
+
+
+def row_after(walk, name):
+    """What the row "a<glyphs>z" holds after the keys of @walk."""
+    if walk == "ctrl_right" and name in LETTERS:
+        return b"a" + b"".join(GLYPHS[name]) + b"zX"
+    return b"a" + WALKS[walk][1](GLYPHS[name]) + b"z"
+
+
+def row_after_ctrl_left(name):
+    """What the row "ab<glyphs>cd" holds after Ctrl-Left from its end and an X."""
+    piece = b"".join(GLYPHS[name])
+    return b"Xab" + piece + b"cd" if name in LETTERS else b"ab" + piece + b"Xcd"
+
+
 def as_seed(data):
     """Bytes as the str a seed carries, raw bytes as surrogate escapes."""
     return data.decode("utf-8", "surrogateescape")
@@ -206,10 +224,8 @@ WINDOW_ROWS = [(walk, name, filename)
 @pytest.mark.parametrize("walk,name,filename", WINDOW_ROWS,
                          ids=["%s-%s-%s" % r for r in WINDOW_ROWS])
 def test_one_key_takes_one_glyph_in_the_editor(tmp_path, walk, name, filename):
-    keys, kept = WALKS[walk]
-    glyphs = GLYPHS[name]
-    row = edit_row_in_window(tmp_path, filename, b"".join(glyphs), keys)
-    assert row == b"a" + kept(glyphs) + b"z", row
+    row = edit_row_in_window(tmp_path, filename, b"".join(GLYPHS[name]), WALKS[walk][0])
+    assert row == row_after(walk, name), row
 
 
 # Backspace with auto-indent over a wide character that only blanks
@@ -255,10 +271,8 @@ FIELD_ROWS = [(walk, name) for walk in sorted(WALKS) for name in sorted(GLYPHS)]
 # @scenario SC-edit-model-51
 @pytest.mark.parametrize("walk,name", FIELD_ROWS, ids=["%s-%s" % r for r in FIELD_ROWS])
 def test_one_key_takes_one_glyph_in_a_dialog_field(tmp_path, walk, name):
-    keys, kept = WALKS[walk]
-    glyphs = GLYPHS[name]
-    line = edit_in_field(tmp_path, b"".join(glyphs), keys)
-    assert line == b"a" + kept(glyphs) + b"z", line
+    line = edit_in_field(tmp_path, b"".join(GLYPHS[name]), WALKS[walk][0])
+    assert line == row_after(walk, name), line
 
 
 # Backspace with auto-indent re-indents only when the cursor is inside the
@@ -425,7 +439,7 @@ def test_ctrl_left_stops_before_the_word_after_the_glyphs_in_the_editor(
     piece = b"".join(GLYPHS[name])
     row = edit_row_in_window(tmp_path, "t.txt", piece, CTRL_LEFT_KEYS,
                              head=b"ab", tail=b"cd")
-    assert row == b"ab" + piece + b"Xcd", row
+    assert row == row_after_ctrl_left(name), row
 
 
 # @scenario SC-edit-model-50
@@ -435,4 +449,4 @@ def test_ctrl_left_stops_before_the_word_after_the_glyphs_in_a_field(
     piece = b"".join(GLYPHS[name])
     line = edit_in_field(tmp_path, piece, CTRL_LEFT_KEYS, head=b"ab",
                          tail=b"cd")
-    assert line == b"ab" + piece + b"Xcd", line
+    assert line == row_after_ctrl_left(name), line

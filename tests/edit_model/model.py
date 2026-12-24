@@ -877,8 +877,18 @@ def _isspace(c):
     return c in (SPACE, TAB, WR, 0x0B, 0x0C, 0x0D)
 
 
-def _isalnum1(c):
-    return (0x30 <= c <= 0x39) or (0x41 <= c <= 0x5A) or (0x61 <= c <= 0x7A) or c == 0x5F
+def _word_at(s, x):
+    """Is the character at byte @x of @s one of a word: a letter or a digit of any script, `_`, a mark or a joiner that
+    goes with them, or a stray byte that is a letter in Latin-1 (wpe_word_at)."""
+    text = bytes(s[x:x + utf8_seq_len(s, x)])
+    try:
+        char = text.decode("utf-8")
+    except UnicodeDecodeError:
+        if len(text) > 1:
+            return False
+        char = text.decode("latin-1")
+        return char.isalpha()
+    return char in "_\u200c\u200d" or unicodedata.category(char)[0] in "LMN"
 
 
 class Rows:
@@ -1305,11 +1315,11 @@ def su_lblk(xa, s):
     if ln == 0:
         return 0
     if xa >= ln:
-        xa = ln - 1
-    while xa < ln and _isalnum1(s[xa]):
-        xa += 1
-    while xa < ln and not _isalnum1(s[xa]):
-        xa += 1
+        xa = utf8_char_before(s, ln)
+    while xa < ln and _word_at(s, xa):
+        xa += utf8_seq_len(s, xa)
+    while xa < ln and not _word_at(s, xa):
+        xa += utf8_seq_len(s, xa)
     return xa
 
 
@@ -1320,14 +1330,16 @@ def su_rblk(xa, s):
         return xa
     if xa > ln:
         xa = ln
-    xa -= 1
-    while xa > 0 and not _isalnum1(s[xa]):
-        xa -= 1
+    xa = utf8_char_before(s, xa)
+    while xa > 0 and not _word_at(s, xa):
+        xa = utf8_char_before(s, xa)
     if xa == 0:
         return 0
-    while xa > 0 and _isalnum1(s[xa]):
-        xa -= 1
-    return 0 if xa == 0 else xa + 1
+    while xa > 0 and _word_at(s, xa):
+        xa = utf8_char_before(s, xa)
+    if xa == 0 and (_word_at(s, 0) or utf8_seq_len(s, 0) == 1):
+        return 0
+    return xa + utf8_seq_len(s, xa)
 
 
 # ---- characters --------------------------------------------------------------------

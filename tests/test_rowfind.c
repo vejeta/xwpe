@@ -139,9 +139,32 @@ static int ref_is_code_point(const unsigned char *row, int len, int p)
  return(e_utf8_glyph_floor(row, len, p) == p);
 }
 
-static int ref_word_byte(unsigned char c)
+/* A character of a word, written here again on purpose: `_`, a letter, a digit
+   or a mark of any script, the two joiners, and a stray byte that is a letter in
+   Latin-1, by the code point the owner gives it. */
+#define REF_WORD "(?:_|\\p{L}|\\p{N}|\\p{M}|\\x{200C}|\\x{200D}|\\x{10FEAA}|\\x{10FEB5}|\\x{10FEBA}|" \
+ "(?![\\x{10FED7}\\x{10FEF7}])[\\x{10FEC0}-\\x{10FEFF}])"
+
+/** ref_word_at - Is the character at byte @p of @row one of a word? */
+static int ref_word_at(const unsigned char *row, int len, int p)
 {
- return(isalnum(c) || c == '_' || c >= 0x80);
+ static pcre2_code *re;
+ static pcre2_match_data *md;
+ unsigned char one[8];
+ int cp, n = e_utf8_scalar_at(row + p, len - p, &cp), err;
+ PCRE2_SIZE off;
+
+ if (re == NULL)
+ {
+  re = pcre2_compile((PCRE2_SPTR)"^" REF_WORD "$", PCRE2_ZERO_TERMINATED, PCRE2_UTF | PCRE2_UCP, &err, &off, NULL);
+  md = re != NULL ? pcre2_match_data_create_from_pattern(re, NULL) : NULL;
+ }
+ if (md == NULL)
+  return(0);
+ if (cp == E_UTF8_NO_CHARACTER)
+  cp = n > 1 ? WPE_ROWFIND_STANDIN_BAD_GLYPH : WPE_ROWFIND_STANDIN_BASE + row[p];
+ n = e_utf8_encode(cp, one);
+ return(pcre2_match(re, one, (PCRE2_SIZE)n, 0, 0, md, NULL) > 0);
 }
 
 static void ref_escape(const char *text, char *out)
@@ -286,12 +309,11 @@ static void ref_text_free(RefText *t)
 #define REF_OPTIONS (PCRE2_UTF | PCRE2_UCP | PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY)
 
 /** ref_whole_words - The PCRE2 text @pcre2 for Whole Words, written here again
- * on purpose: no word character before it and none after it, a word character
- * being an ASCII letter, a digit, `_` or any character beyond ASCII (as
- * ref_word_byte reads a byte).  Return: a text for the caller to free. */
+ * on purpose: no word character before it and none after it (as ref_word_at
+ * reads one).  Return: a text for the caller to free. */
 static char *ref_whole_words(const char *pcre2)
 {
- static const char word[] = "(?:[0-9A-Z_a-z]|[\\x{80}-\\x{10FFFF}])";
+ static const char word[] = REF_WORD;
  size_t room = strlen(pcre2) + 2 * strlen(word) + 16;
  char *out = malloc(room);
 
@@ -1138,6 +1160,13 @@ static void named_rows(void)
  expect("word: accented letter is a word letter", "caf", SW_CASE | SW_WORD, "caf\xC3\xA9", KIND_BOTH,
         0, -1, 0, 0, 0, 0);
  expect("word: space then e acute", "caf", SW_CASE | SW_WORD, "caf \xC3\xA9", KIND_BOTH, 0, -1, 0, 1, 0, 3);
+ expect("word: in angle quotes", "qu\xC3\xA9", SW_CASE | SW_WORD, "\xC2\xABqu\xC3\xA9\xC2\xBB", KIND_BOTH, 0, -1, 0, 1, 2, 6);
+ expect("word: between a turned question mark and a dash", "qu\xC3\xA9", SW_CASE | SW_WORD,
+        "\xC2\xBFqu\xC3\xA9\xE2\x80\x94", KIND_BOTH, 0, -1, 0, 1, 2, 6);
+ expect("word: a part of a cyrillic word is none", "\xD0\xB4\xD0\xBE", SW_CASE | SW_WORD, "\xD0\xB4\xD0\xBE\xD0\xBC",
+        KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("word: beside a Latin-1 letter is none", "a", SW_CASE | SW_WORD, "a\xF1o", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("word: beside a Latin-1 quote", "a", SW_CASE | SW_WORD, "a\xBB", KIND_BOTH, 0, -1, 0, 1, 0, 1);
  expect("word: a later one, not the first only", "foo", SW_CASE | SW_WORD, "foo_x foo", KIND_BOTH,
         0, -1, 0, 1, 6, 9);
  expect("word: regular expression", "fo+", SW_CASE | SW_WORD | SW_REGEX, "xfoo fo", KIND_BOTH,
@@ -1241,9 +1270,9 @@ static void make_text(char *out, unsigned *sw)
 
 static int word_bytes_ok(const unsigned char *row, int len, int so, int eo)
 {
- if (so > 0 && ref_word_byte(row[so - 1]))
+ if (so > 0 && ref_word_at(row, len, e_utf8_glyph_floor(row, len, so - 1)))
   return(0);
- if (eo < len && ref_word_byte(row[eo]))
+ if (eo < len && ref_word_at(row, len, eo))
   return(0);
  return(1);
 }

@@ -95,6 +95,11 @@ Bugs fixed in 1.6.x:
   nothing there.  They delete all of it, on however many rows it stands.
 * Ctrl-Left with the cursor behind the first letter of a word passed that word
   and went to the one before.  It goes to the start of the word.
+* A letter beyond ASCII was no letter for the keys that delete a word or go to
+  the next one: Ctrl-T on "casa ñu perro" deleted "casa ñ", and one press on a
+  line of Cyrillic or Japanese deleted all of it.  Letters of any script make a
+  word now, for these keys, Mark Word, the double click and Whole Words of Find,
+  which finds a word in angle quotes too.
 * The text an Undo brought back stayed marked when the cursor had gone elsewhere,
   so Duplicate Line, Move Line and the Ctrl-K commands took that text and not
   the line you were on.  The mark ends when the cursor leaves the text; a block
