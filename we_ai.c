@@ -4548,7 +4548,9 @@ struct wpe_ai_stream {
  WpeChild        child;        /* the claude CLI, on the children's owner      */
  int             out_fd;       /* child stdout (subprocess transport)          */
  int             had_error;    /* backend reported a failure, not a real reply */
- wpe_ai_usage    usage;        /* tokens and stop reason the server reported    */
+ int             init_judged;  /* claudecli: the engine's start-up record was judged as it came */
+ size_t          init_seen;    /* claudecli: bytes of the stream already looked through for it  */
+ wpe_ai_usage    usage;       /* tokens and stop reason the server reported    */
  char           *err_msg;     /* error text from an in-stream {"error":...} event
                                   (HTTP 200 + SSE error, as a failing bridge sends) */
  /* Ollama reasoning models (qwen3, deepseek-r1) stream their chain of thought
@@ -4936,6 +4938,50 @@ static int ai_claudecli_refused(struct json_object *init, char **delta)
  wpe_ai_trace("claudecli init refused: %s", why);
  *delta = ai_strdup(why);
  return 1;
+}
+
+/**
+ * ai_claudecli_watch_init - Judge the engine's start-up record the moment its line is whole.
+ * @st: the request's stream, its CLI started.
+ *
+ * What the user gets: an engine that started with a tool the editor refused, or in a looser permission mode,
+ * is stopped at its first record, before it has done anything the user did not ask for: the stream is ended
+ * here and the answer reads as refused (ai_parse_claudecli judges the same record).
+ */
+static void ai_claudecli_watch_init(struct wpe_ai_stream *st)
+{
+ const char *body = st->hs.body;
+ char *none = NULL;
+
+ while (!st->init_judged && body && st->init_seen < st->hs.body_len) {
+  const char *line = body + st->init_seen, *nl = memchr(line, '\n', st->hs.body_len - st->init_seen);
+  struct json_object *init = NULL, *result;
+  char *copy;
+  size_t len;
+
+  if (!nl)
+   return;                              /* the line is not whole yet */
+  len = (size_t)(nl - line);
+  st->init_seen += len + 1;
+  copy = len > 1 && line[0] == '{' ? malloc(len + 1) : NULL;
+  if (!copy)
+   continue;
+  memcpy(copy, line, len);
+  copy[len] = '\0';
+  result = ai_claudecli_events(copy, &init);
+  json_object_put(result);
+  free(copy);
+  if (!init)
+   continue;
+  st->init_judged = 1;
+  if (ai_claudecli_refused(init, &none)) {
+   wpe_child_end_detached(&st->child, SIGKILL);   /* the prompt was sent: the engine and its group end now */
+   st->eof = 1;
+   wpe_http_stream_eof(&st->hs);
+  }
+  free(none);
+  json_object_put(init);
+ }
 }
 
 /* Parse what `claude -p --output-format stream-json` wrote: the reply is in the result's .result. */
@@ -6441,7 +6487,11 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
  if (st->is_subproc) {                        /* claudecli: read the child pipe */
   for (;;) {
    ssize_t r = read(st->out_fd, buf, sizeof buf);
-   if (r > 0) { wpe_http_stream_push(&st->hs, buf, (size_t)r); }
+   if (r > 0) {
+    wpe_http_stream_push(&st->hs, buf, (size_t)r);
+    ai_claudecli_watch_init(st);
+    if (st->eof) break;                     /* the engine was ended at its start-up record */
+   }
    else if (r == 0) { st->eof = 1; wpe_http_stream_eof(&st->hs); break; }
    else {
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;

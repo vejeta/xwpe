@@ -16,6 +16,7 @@ pytestmark = requires("enable-ai")
 
 REPLY = "the stand-in's answer, shown only when its start was clean"
 ASKED = "hello"
+PAUSE_S = 4                    # how long the stand-in waits after its start-up record before it does more
 SEED = "int main(void){return 0;}\n"
 
 
@@ -36,8 +37,10 @@ def _stand_in(tmp_path, init):
     lines = [json.dumps(init),
              json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
              json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": REPLY})]
-    stub.write_text("#!/bin/sh\necho \"$*\" > %s\ncat > /dev/null\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
-                    % (argv, "\n".join(lines)))
+    # The start-up record first, then a pause, then what the engine does next (it leaves a mark), then the rest.
+    stub.write_text("#!/bin/sh\necho \"$*\" > %s\ncat > /dev/null\ncat <<'EOF_FIRST'\n%s\nEOF_FIRST\nsleep %s\n"
+                    "touch %s\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
+                    % (argv, lines[0], PAUSE_S, tmp_path / "did-more", "\n".join(lines[1:])))
     stub.chmod(0o755)
     return bindir, argv
 
@@ -77,6 +80,25 @@ def test_an_engine_that_started_with_a_tool_the_editor_refused_gives_no_answer(t
     assert REPLY not in screen, "the answer of an engine that started with a refused tool was shown:\n" + screen
     assert "WebSearch" in screen, "the pane does not say which tool:\n" + screen
     assert "claudecli init refused" in trace, trace
+
+
+# @scenario SC-ai-contain-p4b-env
+def test_an_engine_with_a_refused_tool_is_ended_at_its_first_record(tmp_path):
+    """The refusal comes with the first record, not with the end of the reply: the engine is ended there, so what
+    it would have done after it (the stand-in's mark, a pause later) never happens."""
+    bindir, argv = _stand_in(tmp_path, _record(tools=["Read", "WebSearch"]))
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default", "XWPE_AI_WEB": "0",
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
+           "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("a")
+        s.key(ASKED)
+        s.key("\r", delay=1.0)
+        assert wait_screen(s, "WebSearch", PAUSE_S - 1), "the refusal did not come before the engine's pause ended:\n" \
+            + "\n".join(s.display())
+        s._drain(PAUSE_S + 2)
+    assert not (tmp_path / "did-more").exists(), "the engine went on after its start-up record"
 
 
 # @scenario SC-ai-contain-p4b-env
