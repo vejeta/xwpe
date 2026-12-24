@@ -213,6 +213,11 @@ jobs:
         # run with leak detection on, in a copy of the sources (.asan-check):
         # a new leak, overflow or undefined behaviour fails the job.
         timeout-minutes: 40
+        # The script that checks this workflow runs the harness's own tool
+        # environment, which imports pytest: the venv of the step above has it,
+        # the runner's python3 has not.
+        env:
+          PYTHON: /tmp/asanenv/bin/python
         run: tests/run-tests.sh --asan-check
 
       - name: Set up the pytest venv
