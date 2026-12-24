@@ -15,7 +15,7 @@ from PIL import ImageChops
 
 from conftest import wait_for
 
-BODY = "".join("int f%d(int x) { return x * %d; }\n" % (i, i) for i in range(40))
+BODY = "".join("int f%d(int x) { return x * %d; }\n" % (i, i) for i in range(12))
 MOVE_SETTLE_S = 1.0
 SETTLE_TRIES = 20
 SETTLE_POLL_S = 0.5

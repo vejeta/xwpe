@@ -3994,6 +3994,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_tool_line_shown.py \
   tests/wayland/test_ai_record_forged.py \
   tests/wayland/test_editor_end.py \
+  tests/wayland/test_dialog_moved_restores.py \
   tests/wayland/test_field_resize.py \
   tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
