@@ -3890,6 +3890,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_contain_box_view.py \
   tests/wayland/test_ai_contain_d185_commit_fixes.py \
   tests/wayland/test_ai_contain_d185_hooks.py \
+  tests/wayland/test_ai_contain_display.py \
   tests/wayland/test_ai_contain_lease_wait.py \
   tests/wayland/test_ai_contain_report.py \
   tests/wayland/test_ai_diff.py \
@@ -4030,6 +4031,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_contain_box_view.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \
   tests/x11/test_ai_contain_d185_hooks.py \
+  tests/x11/test_ai_contain_display.py \
   tests/x11/test_ai_contain_lease_wait.py \
   tests/x11/test_ai_contain_report.py \
   tests/x11/test_ai_diff.py \
