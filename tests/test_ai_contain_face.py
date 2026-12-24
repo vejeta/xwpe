@@ -133,8 +133,12 @@ PASSED_ON_PURPOSE = ["INPUTRC=/tmp/x", "BASHOPTS=extglob", "PYTHONPATH=/tmp/x", 
 # @scenario SC-ai-contain-face-env-loader
 def test_what_the_loader_and_the_c_library_read_to_load_code_never_reaches_the_command(face, workspace):
     """The environment is built from nothing: the caller's own names of this class are not in it, listed or not."""
-    caller = dict(item.split("=", 1) for item in LOADS_CODE)
-    names = [item.split("=", 1)[0] for item in LOADS_CODE]
+    # On macOS dyld reads DYLD_INSERT_LIBRARIES for the helper itself, before any line of it runs, and ends
+    # it ("inserted dylib could not be loaded"): the caller of this row cannot hold that name there.
+    held = [item for item in LOADS_CODE
+            if not (sys.platform == "darwin" and item.startswith("DYLD_"))]
+    caller = dict(item.split("=", 1) for item in held)
+    names = [item.split("=", 1)[0] for item in held]
     listed = dict(caller, XWPE_AI_CONTAIN_ENV=",".join(names))
     for env in (caller, listed):
         done = face(["--workspace", str(workspace), "--", "/usr/bin/env"], env=env)
@@ -156,12 +160,12 @@ def test_a_lane_may_not_give_a_name_the_loader_or_the_c_library_reads_to_load_co
 # @scenario SC-ai-contain-face-env-loader
 def test_a_listed_name_that_is_never_given_is_told_at_the_start_by_its_name(face, workspace):
     env = {"XWPE_AI_CONTAIN_ENV": "GOCACHE,GLIBC_TUNABLES,PERL5OPT,LD_LIBRARY_PATH", "GLIBC_TUNABLES": "x"}
-    told = face(["--workspace", str(workspace), "--", "/bin/true"], env=env)
+    told = face(["--workspace", str(workspace), "--", "/usr/bin/true"], env=env)    # macOS has no /bin/true
     assert told.returncode == 0, told.stderr
     assert "not given to the command: GLIBC_TUNABLES (" in told.stderr, told.stderr
     assert "GOCACHE" not in told.stderr and "LD_LIBRARY_PATH" not in told.stderr, told.stderr
     assert "PERL5OPT" not in told.stderr, "a listed name that is not set is not told:\n" + told.stderr
-    quiet = face(["--workspace", str(workspace), "--", "/bin/true"], env={"XWPE_AI_CONTAIN_ENV": "GOCACHE"})
+    quiet = face(["--workspace", str(workspace), "--", "/usr/bin/true"], env={"XWPE_AI_CONTAIN_ENV": "GOCACHE"})
     assert "not given to the command" not in quiet.stderr, quiet.stderr
 
 
@@ -384,7 +388,11 @@ def test_a_swap_may_not_cover_a_system_place_and_nothing_runs(face, workspace, t
     ran = workspace / "ran"
     done = face(["--workspace", str(workspace), "--swap", "%s:%s" % (state, place), "--", "/usr/bin/touch", str(ran)])
     assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
-    assert "--swap" in done.stderr and place in done.stderr
+    if sys.platform == "darwin":
+        # No mounts at all there: a swap is refused whole, as the lane that is not held, in words of its own.
+        assert "--swap" in done.stderr and "not held here" in done.stderr, done.stderr
+    else:
+        assert "--swap" in done.stderr and place in done.stderr
     assert not ran.exists(), "the command ran with a system place covered"
 
 
