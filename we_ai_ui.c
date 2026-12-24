@@ -20,7 +20,7 @@
 #include "we_ai_path.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
-#include "we_ai_net.h"
+#include "we_askkey.h"
 #include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
@@ -13280,7 +13280,7 @@ static int ai_question_may_open(void)
  * last row says which key arms it, no key and no click is an answer until
  * that key comes, and Esc is a no.  The step that asked is known when it
  * ends, and the answer counts as the user's act. */
-static WpeNetState g_ai_net_state = WPE_NET_AWAKE;   /* how the open question stands (we_ai_net.h) */
+static WpeNetState g_ai_net_state = WPE_NET_AWAKE;   /* how the open question stands (we_askkey.h) */
 static WpeAiQuestion g_ai_net_is;    /* which of its keys mean yes and no, as its owner said */
 static int g_ai_net_prefix = 0;    /* the first half of a key of two presses was seen: its action, or 0 */
 static int g_ai_net_not_now = 0;   /* Alt-A and a letter did nothing here: the box's key row says so */
@@ -14095,7 +14095,7 @@ static int ai_letter_in(int c, const char *letters)
 }
 
 /**
- * ai_net_key - What is this key to the open question (we_ai_net.h)?
+ * ai_net_key - What is this key to the open question (we_askkey.h)?
  * @c: the key read.
  *
  * The question said its letters; the rest is the same for every question.
@@ -14115,7 +14115,7 @@ static WpeNetKey ai_net_key(int c)
  if (g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c))
   return WPE_NET_KEY_CLICK_ON;
  if (!ai_key_is_text(c) && !ai_key_is_enter(c))
-  return WPE_NET_KEY_OTHER;
+  return (c > 0 && c < ' ') || wpe_key_is_alt_letter(c) ? WPE_NET_KEY_FOREIGN : WPE_NET_KEY_OTHER;
  if (g_ai_net_state != WPE_NET_ASLEEP && wpe_paint_keys_behind() > 0)
   return WPE_NET_KEY_PASTE;             /* more came in one piece with it: text, marked as a paste or not */
  if (g_ai_net_is.any_key)
@@ -14285,7 +14285,7 @@ static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int p
  * ai_net_take - Judge one key at the open question and do what it came to.
  * @ask: the question; @c: the key.
  *
- * The one caller of wpe_net_step (we_ai_net.h).
+ * The one caller of wpe_net_step (we_askkey.h).
  * Return: the key when it goes to the question's owner (an answer, a move, a click in it; WPE_ESC for a
  * click on the close mark), or 0 when it is used up.
  */
@@ -14300,7 +14300,7 @@ static int ai_net_take(WpeAsk *ask, int c)
  g_ai_net_not_now = 0;
  g_ai_net_state = step.state;
  g_ai_net_prefix = step.act == WPE_NET_PREFIX_ON ? wpe_binding_prefix(c, ai_menu_style()) : WPE_ACT_NONE;
- if (key == WPE_NET_KEY_TEXT && !q.prefix)                   /* the letter of Alt-A O is no typing */
+ if ((key == WPE_NET_KEY_TEXT || key == WPE_NET_KEY_FOREIGN) && !q.prefix)     /* the letter of Alt-A O is no typing */
   g_ai_net_typing = 1;
  else if (q.quiet)
   g_ai_net_typing = 0;
@@ -14316,7 +14316,7 @@ static int ai_net_take(WpeAsk *ask, int c)
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
  *
- * What the user gets: every question judges his keys alike (we_ai_net.h).  The
+ * What the user gets: every question judges his keys alike (we_askkey.h).  The
  * owner of the question gets only a key that answers it now, a key that moves
  * in it, Esc or a new size; a letter typed for something else, a held key and
  * a key inside the question's second never reach it.

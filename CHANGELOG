@@ -22,6 +22,9 @@ Cannot reproduce:
 Bugs fixed in 1.6.x:
 * On a screen of 8 rows, an arrow in a question that is longer than its box
   could show the buttons and no words.  A step passes over the blank row now.
+* A new screen size between Ctrl-K and its letter, while a question was up,
+  dropped the Ctrl-K, and the letter went into the file.  The Ctrl-K waits for
+  its letter now, and a click ends it.
 * When a hosted engine could not be started, a file that you or another program
   changed in those seconds was shown as the assistant's change to review.
   Nothing of the assistant ran, so there is nothing to review now.

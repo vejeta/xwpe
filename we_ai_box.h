@@ -102,7 +102,7 @@ int wpe_ai_box_wrap_width(void);
 struct WpeAsk;
 int wpe_ai_question_opens(struct FNST *f);       /* 1: armed; 0: unarmed (the pane says which key arms it) */
 /* What a question says of its own keys when it has opened.  A question that says nothing has no yes: whatever he
-   types is no answer to it.  One function (we_ai_net.h) then judges every key at every question. */
+   types is no answer to it.  One function (we_askkey.h) then judges every key at every question. */
 typedef struct {
  const char *yes;                 /* its letters that run, write, keep or take away, upper case */
  const char *no;                  /* its letters that refuse and change nothing, upper case */

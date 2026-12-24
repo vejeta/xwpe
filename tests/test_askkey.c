@@ -1,4 +1,4 @@
-/* test_ai_net.c -- unit test for what a key does at a question of the assistant (we_ai_net.c).
+/* test_askkey.c -- unit test for what a key does at a question, the assistant's or a message box's (we_askkey.c).
  *
  * The first part is the table, a line for each cell that says something.  The second walks every state with
  * every key and holds what must be so whatever the table says: no yes from a sleeping question, from a key of
@@ -7,7 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../we_ai_net.h"
+#include "linebuf.h"
+#include "../we_askkey.h"
 
 static int fails, rows;
 
@@ -16,7 +17,7 @@ static int fails, rows;
 #define OWN    WPE_NET_OWN
 
 /* The facts of a row by their letters: q quiet, h his, m moved, w whole, e Enter answers, t it keeps his text,
-   y he is typing, p Alt-A was the key before. */
+   y he is typing, p Alt-A was the key before, d it is the key that opened it, still down. */
 static WpeNetKeyFacts facts(WpeNetState state, const char *has)
 {
  WpeNetKeyFacts q = { .state = state };
@@ -30,6 +31,7 @@ static WpeNetKeyFacts facts(WpeNetState state, const char *has)
  case 't': q.keeps_text = 1; break;
  case 'y': q.typing = 1; break;
  case 'p': q.prefix = 1; break;
+ case 'd': q.held = 1; break;
  default: fprintf(stderr, "no such fact: %c\n", *has); exit(2);
  }
  return q;
@@ -88,6 +90,17 @@ static const struct {
  { "Alt-A Enter answers nothing",           OWN,   "whep", WPE_NET_KEY_ENTER, WPE_NET_PREFIX_BACK, OWN },
  { "Alt-A Alt-A",                           AWAKE, "wp",   WPE_NET_KEY_PREFIX, WPE_NET_PREFIX_BACK, AWAKE },
  { "Alt-A and a letter at a sleeping one",  ASLEEP, "wp",  WPE_NET_KEY_TEXT,  WPE_NET_ELSEWHERE,  ASLEEP },
+ { "Alt-Y as it opens",                     AWAKE, "wh",   WPE_NET_KEY_NAMED, WPE_NET_ANSWERS,    AWAKE },
+ { "Alt-Y while he types for his window",   ASLEEP, "wht", WPE_NET_KEY_NAMED, WPE_NET_ANSWERS,    ASLEEP },
+ { "Alt-Y right behind Alt-Q",              AWAKE, "why",  WPE_NET_KEY_NAMED, WPE_NET_WAITS,      AWAKE },
+ { "Alt-Y a second behind Alt-Q",           AWAKE, "whyq", WPE_NET_KEY_NAMED, WPE_NET_ANSWERS,    AWAKE },
+ { "Ctrl-Q at his own",                     OWN,   "whe",  WPE_NET_KEY_FOREIGN, WPE_NET_NAMES_KEYS, AWAKE },
+ { "Ctrl-Y for his window",                 ASLEEP, "wht", WPE_NET_KEY_FOREIGN, WPE_NET_HIS_TEXT, ASLEEP },
+ { "an arrow for his window",               ASLEEP, "wht", WPE_NET_KEY_MOVE,  WPE_NET_HIS_TEXT,   ASLEEP },
+ { "F2 for his window",                     ASLEEP, "wht", WPE_NET_KEY_OTHER, WPE_NET_HIS_TEXT,   ASLEEP },
+ { "the key that opened it, still held",    OWN,   "whed", WPE_NET_KEY_YES,   WPE_NET_LET_GO,     OWN },
+ { "Enter that opened it, still held",      OWN,   "whed", WPE_NET_KEY_ENTER, WPE_NET_LET_GO,     OWN },
+ { "an arrow that opened it, still held",   OWN,   "whed", WPE_NET_KEY_MOVE,  WPE_NET_LET_GO,     OWN },
 };
 #define TABLE ((int)(sizeof table / sizeof table[0]))
 
@@ -116,7 +129,7 @@ static void the_table(void)
 /** says_yes - May this key be taken for a yes at all, as the order has it? */
 static int says_yes(const WpeNetKeyFacts *q, WpeNetKey key)
 {
- if (q->state == ASLEEP || q->prefix || !q->whole || !(q->state == OWN || q->quiet)) return 0;
+ if (q->state == ASLEEP || q->prefix || q->held || !q->whole || !(q->state == OWN || q->quiet)) return 0;
  if (key == WPE_NET_KEY_YES) return 1;
  return key == WPE_NET_KEY_ENTER && q->enter_answers && (q->his || q->moved);
 }
@@ -131,6 +144,14 @@ static void one_cell(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
   check("a yes only where it may be one", (step.act == WPE_NET_ANSWERS) == says_yes(q, key));
  if (key == WPE_NET_KEY_CLOSE && !q->prefix)
   check("Esc always answers", step.act == WPE_NET_ANSWERS);
+ if (key == WPE_NET_KEY_NAMED && !q->prefix)
+  check("Alt and a button's letter answer at any pace but behind a key it does not know",
+        (step.act == WPE_NET_ANSWERS) == (q->state == ASLEEP || !q->typing || q->quiet));
+ if (key == WPE_NET_KEY_FOREIGN || key == WPE_NET_KEY_TEXT || key == WPE_NET_KEY_MOVE || key == WPE_NET_KEY_OTHER)
+  check("a key that says nothing never answers", step.act != WPE_NET_ANSWERS);
+ if (q->state == ASLEEP && q->keeps_text && !q->prefix && key != WPE_NET_KEY_PREFIX && key != WPE_NET_KEY_CLOSE &&
+     key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_CLICK_ON && key != WPE_NET_KEY_RESIZE && key != WPE_NET_KEY_EARLY)
+  check("no key of his is lost where his text is kept", step.act == WPE_NET_HIS_TEXT);
  if (of_alt_a)
   check("a key of Alt-A never answers", step.act != WPE_NET_ANSWERS && step.prefix == 0);
  if (of_alt_a && opens)
@@ -153,10 +174,10 @@ static void every_cell(void)
  int state, bits, key;
 
  for (state = ASLEEP; state <= OWN; state++)
- for (bits = 0; bits < 1 << 8; bits++)
+ for (bits = 0; bits < 1 << 9; bits++)
  for (key = 0; key < WPE_NET_KEYS; key++) {
   WpeNetKeyFacts q = { state, bits & 1, bits >> 1 & 1, bits >> 2 & 1, bits >> 3 & 1, bits >> 4 & 1, bits >> 5 & 1,
-                    bits >> 6 & 1, bits >> 7 & 1 };
+                    bits >> 6 & 1, bits >> 7 & 1, bits >> 8 & 1 };
 
   one_cell(&q, key, 0);
   one_cell(&q, key, 1);
@@ -167,7 +188,7 @@ int main(void)
 {
  the_table();
  every_cell();
- if (fails) { fprintf(stderr, "test_ai_net: %d of %d failed\n", fails, rows); return 1; }
- printf("test_ai_net: %d checks\n", rows);
+ if (fails) { fprintf(stderr, "test_askkey: %d of %d failed\n", fails, rows); return 1; }
+ printf("test_askkey: %d checks\n", rows);
  return 0;
 }

@@ -3,7 +3,7 @@ through the twin of this module).
 
 The write box came by itself.  "why not" typed at it neither writes nor refuses; it falls
 asleep and its key row names Alt-A O.  Opened with that key, an n refuses at once and a y
-writes at once.  The unit test_ai_net walks every other cell.  Self-skips if the graphical
+writes at once.  The unit test_askkey walks every other cell.  Self-skips if the graphical
 harness or --enable-ai is missing.
 """
 import pytest

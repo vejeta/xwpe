@@ -649,7 +649,9 @@ typedef struct W_OPTSTR {
  unsigned char words_viewed[E_OPT_SEEN_MAX]; /* 1 for each row of words (tstr) the box has drawn in view */
  int pin_y;            /* a question the screen cuts: the rows its buttons are moved up, so they stand in view */
  int words_only;       /* 1 once a question's words scroll alone (vy) above its pinned buttons */
- int after_foreign;    /* the last key was one this question does not know: the next waits for a quiet second */
+ int prefix_waits;     /* a prefix (Ctrl-K, Alt-A) whose letter has not come yet: a new size came between them; 0 for none */
+ int after_foreign;    /* a key this question does not know came, and no second without a key since */
+ int not_at_once;      /* his own question after such a key: his next yes has its second too */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

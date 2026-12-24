@@ -1,7 +1,7 @@
-"""What a key does at a question of the assistant, pressed in the terminal (we_ai_net.h).
+"""What a key does at a question of the assistant, pressed in the terminal (we_askkey.h).
 
 A question of a command, a write and a hosted engine, asleep, just shown, shown for more than a second, and
-opened with Alt-A O.  The unit test_ai_net walks every cell of the function; these rows press the keys.
+opened with Alt-A O.  The unit test_askkey walks every cell of the function; these rows press the keys.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_net_rows.py
 """

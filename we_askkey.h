@@ -1,13 +1,14 @@
 #ifndef WE_AI_NET_H
 #define WE_AI_NET_H
 /*--------------------------------------------------------------------------*\
-  we_ai_net.h -- what a key does at a question of the assistant.
+  we_askkey.h -- what a key does at a question.
 
-  One function decides it for every question: a command, a write, the review,
-  a file of it, the plan, the hooks, a hosted engine's permission, in the pane
-  and in a box.  The question says which of its keys mean yes, no or move; the
-  net says whether such a key answers now.  Nobody else asks whether a
-  question is awake.
+  One function decides it for every question.  The assistant's: a command, a
+  write, the review, a file of it, the plan, the hooks, a hosted engine's
+  permission, in the pane and in a box (we_ai_ui.c).  The editor's own message
+  boxes (we_opt.c): the save, the quit, a program that wants to start.  The
+  question says which of its keys mean yes, no or move; the net says whether
+  such a key answers now.  Nobody else asks whether a question is awake.
 
   What the user gets: no letter he types for something else, no key held down
   and no key pressed before he could read ever says yes for him.
@@ -35,6 +36,8 @@ typedef enum {
  WPE_NET_KEY_EARLY,         /* pressed before the question was drawn */
  WPE_NET_KEY_CLICK_ON,      /* a click on the window that shows it */
  WPE_NET_KEY_RESIZE,
+ WPE_NET_KEY_NAMED,         /* Alt with the letter of one of its buttons, or a click on it: nobody types that for a text */
+ WPE_NET_KEY_FOREIGN,       /* a Ctrl key or an Alt letter that is none of its: it may be half a key of another editor */
  WPE_NET_KEY_OTHER,         /* a function key, a click beside it */
  WPE_NET_KEYS
 } WpeNetKey;
@@ -44,6 +47,7 @@ typedef enum {
  WPE_NET_NOTHING,
  WPE_NET_ANSWERS,           /* the key is the answer */
  WPE_NET_WAITS,             /* "Press y again in a second" */
+ WPE_NET_LET_GO,            /* he still holds the key that opened it: "let the key go" */
  WPE_NET_NAMES_KEYS,        /* the row says the question's keys */
  WPE_NET_SLEEPS,            /* it falls asleep, and its row names Alt-A O */
  WPE_NET_MOVES,
@@ -66,8 +70,9 @@ typedef struct {
  int moved;                 /* he has moved in it */
  int whole;                 /* every row that a yes covers was on the screen */
  int enter_answers;         /* Enter is one of its answers (a review has none) */
- int keeps_text;            /* it stands where he asked for a task: what he types is the task's */
+ int keeps_text;            /* what he types under it is kept: for the task he asked for, or for his window */
  int typing;                /* a key it does not know came within the last second */
+ int held;                  /* it is the key that opened the question, and he has not let it go */
 } WpeNetKeyFacts;
 
 typedef struct {

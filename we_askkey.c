@@ -1,7 +1,7 @@
 /*--------------------------------------------------------------------------*\
-  we_ai_net.c -- what a key does at a question of the assistant (we_ai_net.h).
+  we_askkey.c -- what a key does at a question (we_askkey.h).
 \*--------------------------------------------------------------------------*/
-#include "we_ai_net.h"
+#include "we_askkey.h"
 
 /** net_typed - Is this a key that writes: a letter, whatever it means to the question, or Enter? */
 static int net_typed(WpeNetKey key)
@@ -17,6 +17,17 @@ static WpeNetAct net_yes(const WpeNetKeyFacts *q)
  if (q->state == WPE_NET_OWN || q->quiet)
   return WPE_NET_ANSWERS;
  return WPE_NET_WAITS;
+}
+
+/**
+ * net_named - Alt with a button's letter, or a click on it: it answers at any pace, asleep or awake.
+ *
+ * Only at a question that is awake, right behind a key it does not know, it
+ * waits its second: Alt-Q Alt-Y is a habit from another editor.
+ */
+static WpeNetAct net_named(const WpeNetKeyFacts *q)
+{
+ return q->state != WPE_NET_ASLEEP && q->typing && !q->quiet ? WPE_NET_WAITS : WPE_NET_ANSWERS;
 }
 
 /**
@@ -36,13 +47,13 @@ static void net_after_prefix(WpeNetKey key, int opens, WpeNetStep *step)
   step->act = WPE_NET_PREFIX_BACK;
 }
 
-/** net_asleep - He types elsewhere: only a click on it reaches it, and a task's text is kept. */
+/** net_asleep - He types elsewhere: only a click on it reaches it.  Where his text is kept, every key of his is. */
 static void net_asleep(const WpeNetKeyFacts *q, WpeNetKey key, WpeNetStep *step)
 {
  if (key == WPE_NET_KEY_CLICK_ON) {
   step->act = WPE_NET_WAKES;
   step->state = WPE_NET_OWN;
- } else if (q->keeps_text && (net_typed(key) || key == WPE_NET_KEY_PASTE))
+ } else if (q->keeps_text)
   step->act = WPE_NET_HIS_TEXT;
 }
 
@@ -66,6 +77,10 @@ static void net_awake(const WpeNetKeyFacts *q, WpeNetKey key, WpeNetStep *step)
   step->act = q->his ? WPE_NET_NAMES_KEYS : WPE_NET_SLEEPS;
   step->state = q->his ? WPE_NET_AWAKE : WPE_NET_ASLEEP;
   break;
+ case WPE_NET_KEY_FOREIGN:                     /* the letter behind it may belong to it */
+  step->act = WPE_NET_NAMES_KEYS;
+  step->state = WPE_NET_AWAKE;
+  break;
  case WPE_NET_KEY_PASTE:
   step->act = WPE_NET_SAYS_PASTE;
   step->state = WPE_NET_AWAKE;
@@ -75,7 +90,7 @@ static void net_awake(const WpeNetKeyFacts *q, WpeNetKey key, WpeNetStep *step)
  }
 }
 
-/** wpe_net_step - See we_ai_net.h. */
+/** wpe_net_step - See we_askkey.h. */
 WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
 {
  WpeNetStep step = { WPE_NET_NOTHING, q->state, 0 };
@@ -92,8 +107,12 @@ WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
   step.prefix = 1;
  } else if (key == WPE_NET_KEY_CLOSE)
   step.act = WPE_NET_ANSWERS;                  /* Esc refuses or leaves for later, however it stands */
+ else if (key == WPE_NET_KEY_NAMED)
+  step.act = net_named(q);
  else if (q->state == WPE_NET_ASLEEP)
   net_asleep(q, key, &step);
+ else if (q->held)
+  step.act = WPE_NET_LET_GO;                   /* the repeat of the key that opened it says nothing to it */
  else
   net_awake(q, key, &step);
  return step;

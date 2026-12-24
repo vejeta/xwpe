@@ -190,6 +190,35 @@ def test_the_commands_typed_under_a_box_that_opened_by_itself_reach_his_file(tmp
     assert text == "q\n", "not all his keys reached the file:\n" + text
 
 
+# @scenario SC-debug-177
+@needs_gdb
+@pytest.mark.parametrize("between", ["new-size", "click"])
+def test_what_comes_between_the_two_halves_of_a_key(tmp_path, between):
+    """He pressed Ctrl-K for his file as the box was up.  The screen takes a new size, and his Y behind it is still
+    Ctrl-K Y: the line goes.  A click ends the Ctrl-K: neither it nor anything of it reaches the file, and his y
+    is a letter."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s.key(CTRL_K, delay=0.3)
+        s.key("l", delay=0.3)
+        s.key(CTRL_K, delay=0.3)
+        if between == "new-size":
+            s.resize(90, 32, delay=1.0)
+        else:
+            s.key("\x1b[<0;3;20M\x1b[<0;3;20m", delay=0.6)       # beside the box
+        s.key("y", delay=0.4)
+        answered = _answers(folder)
+        s.key(ESC, delay=1.0)
+        text = s.save().text()
+    assert answered == [], "a command of his answered the question: %s" % answered
+    if between == "new-size":
+        assert text.strip() == "", "Ctrl-K Y did not take the marked line:\n" + text
+    else:
+        assert text == "y" + SEED_C, "the click left something of Ctrl-K:\n" + text
+
+
 # @scenario SC-debug-115
 @needs_gdb
 def test_a_box_that_opened_by_itself_is_answered_by_alt_and_its_letter(tmp_path):

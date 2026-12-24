@@ -23,7 +23,8 @@
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include "we_fit.h"       /* the owner of a text wider than its cells */
 #include "we_shown.h"     /* wpe_shown_cluster: the characters of a text and the cells they take */
-#include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
+#include "we_askkey.h"    /* what a key does at a question */
+#include "we_optkeys.h"  /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include "we_optline.h"   /* the one owner of a text value written as a line */
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_testseam.h"  /* a test may refuse the Nth dialog's box */
@@ -5641,7 +5642,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  memset(o->words_viewed, 0, sizeof o->words_viewed);
  o->pin_y = 0;
  o->words_only = 0;
- o->after_foreign = 0;
+ o->after_foreign = o->not_at_once = 0;
+ o->prefix_waits = 0;
  return(o);
 }
 
@@ -6412,20 +6414,10 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* ... and for a key he still holds from before it opened. */
 #define E_OPT_HELD_WORDS "Let go of the key first"
 
-/**
- * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
- * @c: what the reader returned.
- *
- * What the user gets: Esc, Alt with a letter and a click answer at once,
- * always (a click is a negative code, a new size, nothing and a change of
- * the window on top are no key).  Every other key waits for the silence.
- * Return: 1 when it answers at once.
- */
-static int e_opt_key_answers_at_once(int c)
-{
- return wpe_paint_key_answers_at_once(c) || wpe_key_is_alt_letter(c);
-}
-
+static int e_opt_find_text_field(W_OPTSTR *o, int c);
+static int e_opt_find_num_field(W_OPTSTR *o, int c);
+static int e_opt_find_checkbox(W_OPTSTR *o, int c);
+static int e_opt_find_radio(W_OPTSTR *o, int c, int *group, int *option);
 static int e_opt_find_button(W_OPTSTR *o, int c);
 static int e_opt_ask_scrolls(const W_OPTSTR *o);
 static int e_opt_unseen(const W_OPTSTR *o);
@@ -6586,21 +6578,6 @@ static void e_opt_keeps_text(W_OPTSTR *o, int c)
 }
 
 /**
- * e_opt_takes_no_letter - Is this key kept from a question that takes no plain letter?
- * @o: the question; @c: a key that is no Esc, no Alt with a letter and no click.
- *
- * What the user gets: a question that opened by itself while he typed, and
- * whose yes starts a command of the folder, is answered by nothing he types
- * for his file, at any pace: letters, digits, blanks, Backspace, Tab,
- * Shift-Tab and Enter are all his text, kept for his window.  Only Alt with
- * its letter, a click and Esc answer, and the box's line says so.
- */
-static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
-{
- e_opt_keeps_text(o, c);          /* his text: it waits for his window, never lost */
-}
-
-/**
  * e_opt_keeps_typing - Is every key typed under this question kept for the user's window?
  * @o: the question.
  *
@@ -6614,71 +6591,135 @@ static int e_opt_keeps_typing(const W_OPTSTR *o)
  return(o->guarded && o->letters_off);
 }
 
-/**
- * e_opt_alt_is_his_key - Is this an Alt letter that no button of the box owns?
- * @o: the question; @c: what the reader returned.
- *
- * What the user gets: under a question that opened by itself and takes no
- * plain key, an Alt with a letter answers only when the letter is one of the
- * box's buttons.  Any other (Alt-F, Alt-X) is a command key of his, like F2
- * or Ctrl-S: it is kept in its place among his keys, and when the box is gone
- * it does what it would have done without the box.
- * Return: 1 for such a key.
- */
-static int e_opt_alt_is_his_key(W_OPTSTR *o, int c)
+/** e_opt_key_moves - Does this key move in a box: an arrow, Tab, a page, an end, the wheel? */
+static int e_opt_key_moves(int c)
 {
- return(e_opt_keeps_typing(o) && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
-}
-
-/** e_opt_could_answer - Is this a key that can say yes or no to a question: Enter, a character of any script, an Alt letter? */
-static int e_opt_could_answer(int c)
-{
- return(c == WPE_CR || wpe_code_is_text(c) || wpe_key_is_alt_letter(c));
+ return(c == CUP || c == CDO || c == CLE || c == CRI || c == BUP || c == BDO || c == POS1 || c == ENDE ||
+        c == WPE_TAB || c == WPE_BTAB || c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN);
 }
 
 /**
- * e_opt_foreign_key - Is this a key the question does not know and takes no answer from?
- * @o: the question; @c: what the reader returned.
- * Return: 1 for a control key other than Enter, Tab and Esc, and for an Alt letter that is no button's.
+ * e_opt_names_a_choice - Is this the letter of a check box, a radio button or a field of the box?
  *
- * What the user gets: Ctrl-Q or Alt-Q pressed by hand or by habit before a letter is not part of an answer:
- * the box waits for a second without keys, so a letter that comes with it is not taken as Yes.
+ * What the user gets: E ticks "Empty the wastebasket" and the Q right behind
+ * it is taken, as in any dialog: the letter was said to this box.
  */
-static int e_opt_foreign_key(W_OPTSTR *o, int c)
+static int e_opt_names_a_choice(W_OPTSTR *o, int c)
 {
- if (c > 0 && c < 32)
-  return(c != WPE_CR && c != WPE_TAB && c != WPE_ESC);
- return(wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
+ int group, option;
+
+ return(e_opt_find_checkbox(o, c) >= 0 || e_opt_find_radio(o, c, &group, &option) ||
+        e_opt_find_text_field(o, c) >= 0 || e_opt_find_num_field(o, c) >= 0);
 }
 
 /**
- * e_opt_takes_a_key_of_two - Read the second half of a prefix (Alt-A, Alt-Q, Ctrl-K, ...) and take both.
- * @o: the dialog; @c: in, what the reader returned; out, what came behind the prefix when that is its own.
+ * e_opt_net_key - What is this key to the box (we_askkey.h)?
+ * @o: the box; @c: what the reader returned.
  *
- * What the user gets: a prefix and the key behind it are one key of two presses, never an answer.  Under a
- * question that opened by itself while he typed they are his command and wait for his window, as his text
- * does; under one that asks him to wait the box says how to go on.
- * Return: 1 when both halves are taken, 0 when @c is to be read as a key of its own (no prefix, or a click
- * or a new size behind one).
+ * What the user gets: Alt with the letter of a button and a click are said to
+ * the box; Alt-F or Ctrl-Q are not, and a letter that comes with one is no
+ * answer.  A dialog he moves and types in, which asks nothing, only takes a
+ * prefix and its letter together.
  */
-static int e_opt_takes_a_key_of_two(W_OPTSTR *o, int *c)
+static WpeNetKey e_opt_net_key(W_OPTSTR *o, int c)
 {
- int first = *c;
+ int alt = wpe_key_is_alt_letter(c), mine = c > 0 && e_opt_find_button(o, c) >= 0;
 
- if (first <= 0 || e_opt_find_button(o, first) >= 0
-     || wpe_binding_prefix(first, wpe_binding_style(o->f->ed->edopt)) == WPE_ACT_NONE)
-  return(0);
- *c = e_opt_getch(o);
- if (*c <= 0 || *c == WPE_RESIZE)
-  return(0);
- if (e_opt_keeps_typing(o))
+ if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
+  return(WPE_NET_KEY_RESIZE);
+ if (c == WPE_ESC)
+  return(WPE_NET_KEY_CLOSE);
+ if (c < 0 || (alt && (mine || e_opt_names_a_choice(o, c))) || e_opt_turns_page(o, c))
+  return(WPE_NET_KEY_NAMED);
+ if (!mine && wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
+  return(WPE_NET_KEY_PREFIX);
+ if (o->ask == NULL && !o->guarded)
+  return(WPE_NET_KEY_OTHER);
+ if (c == WPE_CR)
+  return(WPE_NET_KEY_ENTER);
+ if (e_opt_key_moves(c))
+  return(WPE_NET_KEY_MOVE);
+ if (alt || c < ' ')
+  return(WPE_NET_KEY_FOREIGN);
+ if (mine || c == ' ' || e_opt_names_a_choice(o, c))
+  return(WPE_NET_KEY_YES);             /* each letter of a button: what a No costs is the box's to know */
+ return(wpe_code_is_text(c) ? WPE_NET_KEY_TEXT : WPE_NET_KEY_OTHER);
+}
+
+/**
+ * e_opt_net_facts - What is so as this key comes.
+ *
+ * A box one of his keys opened is his; one the program opened is awake and has
+ * its second, or sleeps while he types for his window.  It never falls asleep
+ * at a letter it does not know: he has no key that would wake it.
+ */
+static WpeNetKeyFacts e_opt_net_facts(W_OPTSTR *o, WpeNetKey key, int c)
+{
+ WpeNetKeyFacts q;
+
+ memset(&q, 0, sizeof q);
+ q.state = e_opt_keeps_typing(o) ? WPE_NET_ASLEEP : o->guarded || o->not_at_once ? WPE_NET_AWAKE : WPE_NET_OWN;
+ q.prefix = o->prefix_waits != 0;
+ q.quiet = wpe_paint_key_after_silence();
+ q.his = q.moved = q.whole = q.enter_answers = 1;       /* a yes to words not all in view is refused by the box itself */
+ q.keeps_text = e_opt_keeps_typing(o);
+ q.typing = o->after_foreign;
+ q.held = key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_RESIZE && !q.prefix &&
+          !o->guarded && o->ask != NULL && !o->ask->series && wpe_paint_held_key(c);
+ return(q);
+}
+
+/**
+ * e_opt_net_take - Judge one key at the box and do what it came to.
+ * @o: the box; @c: the key.
+ *
+ * What the user gets: the same key says the same at every question (we_askkey.h).
+ * Return: 1 when the key goes on to the box's widgets, 0 when it is used up.
+ */
+static int e_opt_net_take(W_OPTSTR *o, int c)
+{
+ WpeNetKey key = e_opt_net_key(o, c);
+ int first = c < 0 ? (o->prefix_waits = 0) : o->prefix_waits;       /* a click ends a prefix */
+ WpeNetKeyFacts q = e_opt_net_facts(o, key, c);
+ WpeNetStep step = wpe_net_step(&q, key, 0);
+
+ o->prefix_waits = !step.prefix ? 0 : first ? first : c;
+ o->not_at_once = q.state == WPE_NET_OWN ? step.state == WPE_NET_AWAKE : o->not_at_once && !q.quiet;
+ if (key == WPE_NET_KEY_FOREIGN && !q.prefix)
+  o->after_foreign = 1;
+ else if (q.quiet)
+  o->after_foreign = 0;
+ switch (step.act)
  {
-  e_opt_keeps_text(o, first);
-  e_opt_keeps_text(o, *c);
+  case WPE_NET_PREFIX_ON:
+   return(0);
+  case WPE_NET_HIS_TEXT:
+   e_opt_keeps_text(o, c);
+   return(0);
+  case WPE_NET_ELSEWHERE:
+  case WPE_NET_PREFIX_BACK:
+   if (q.keeps_text)
+   {
+    e_opt_keeps_text(o, first);          /* both halves are his command, and wait for his window */
+    e_opt_keeps_text(o, c);
+   }
+   else if (o->guarded)
+    e_opt_say(o, E_OPT_WAIT_WORDS);
+   return(0);
+  case WPE_NET_LET_GO:
+   e_opt_say(o, E_OPT_HELD_WORDS);
+   return(0);
+  case WPE_NET_WAITS:
+   e_opt_say(o, E_OPT_WAIT_WORDS);       /* a plain key came too soon: it costs only the wait */
+   return(0);
+  case WPE_NET_NAMES_KEYS:
+   if (!o->guarded)
+    return(1);                           /* the box's own line and buttons say its keys */
+   e_opt_say(o, E_OPT_WAIT_WORDS);
+   return(0);
+  default:
+   return(1);
  }
- else if (o->guarded)
-  e_opt_say(o, E_OPT_WAIT_WORDS);
- return(1);
 }
 
 /**
@@ -6692,50 +6733,9 @@ static int e_opt_read_key(W_OPTSTR *o)
 {
  int c;
 
- for (;;)
- {
+ do
   c = e_opt_getch(o);
-  if (e_opt_takes_a_key_of_two(o, &c))
-   continue;
-  if (o->ask != NULL && !e_opt_keeps_typing(o) && e_opt_foreign_key(o, c))
-  {
-   o->after_foreign = 1;               /* a key this question does not know: no answer until a second without keys */
-   if (!o->guarded)
-    return(c);
-   /* a question that opened by itself: his key is told to wait below, as any key he types on with */
-  }
-  else if (o->after_foreign && e_opt_could_answer(c) && !wpe_paint_key_after_silence())
-  {
-   e_opt_say(o, E_OPT_WAIT_WORDS);
-   continue;
-  }
-  else
-   o->after_foreign = 0;
-  if (e_opt_alt_is_his_key(o, c))
-  {
-   e_opt_takes_no_letter(o, c);        /* Alt-F: a key of his, kept in its place among the others */
-   continue;
-  }
-  if (e_opt_key_answers_at_once(c) || e_opt_turns_page(o, c))
-   break;
-  if (!o->guarded)
-  {
-   /* His own key opened it: a new press of any key answers at once; only the
-      key that asked, still held, does not. */
-   if (o->ask == NULL || o->ask->series || !wpe_paint_held_key(c))
-    break;
-   e_opt_say(o, E_OPT_HELD_WORDS);
-   continue;
-  }
-  if (o->letters_off)
-  {
-   e_opt_takes_no_letter(o, c);
-   continue;
-  }
-  if (wpe_paint_key_after_silence())
-   break;
-  e_opt_say(o, E_OPT_WAIT_WORDS);   /* a plain key came too soon: it costs only the wait */
- }
+ while (!e_opt_net_take(o, c));
 #if MOUSE
  if (c < 0)
   c = e_opt_mouse(o, c);
@@ -7228,7 +7228,7 @@ static int e_opt_row_is_blank(const W_O_TXTSTR *row)
 /**
  * e_opt_unseen - Has a row of the words of this box not yet been in view?
  * @o: the dialog.
- * Return: 1 when a row was never drawn on the screen, else 0.
+ * Return: 1 when a row with something to read was never drawn on the screen, else 0.
  */
 static int e_opt_unseen(const W_OPTSTR *o)
 {
@@ -7759,7 +7759,8 @@ static int e_opt_words_at(const W_OPTSTR *o, int vy)
  * @o: the dialog; @box: its box; @dy: the rows to go on, negative to go back.
  *
  * What the user gets: Up, Down, PgUp and PgDn show the rest of a question the screen cuts, and the
- * rows he sees are the rows the Yes waits for.
+ * rows he sees are the rows the Yes waits for.  On a screen with room for one row a step passes over
+ * the blank row between two sentences: the box never stands there without words.
  * Return: 1 when the contents moved, else 0.
  */
 static int e_opt_scroll_text(W_OPTSTR *o, WpeBox *box, int dy)
