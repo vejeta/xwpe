@@ -845,7 +845,13 @@ page keys, Tab and the wheel do not (a long diff is read with them), and a lette
 Enter or text does. A long diff begins a new second when its last page comes on the
 screen, so a y right after the last PgDn is held back and the box says so. A busy editor does not count as silence. A key inside the second
 answers nothing and the question
-says "Press y again". A question that found text waiting when it opened waits for
+says "Press y again". The n that refuses and changes nothing does not wait for that
+second, unless a letter the question does not know came within it (the n of "not" is
+no answer); the n that takes a file's change away, in the review file by file, waits
+like a y, and every file has a second of its own. A letter a question does not know
+says that you are typing something else: a question that came by itself then takes no
+plain key any more, and the bottom row, or its own key row, names Alt-A O, which opens
+it. A question that found text waiting when it opened waits for
 Alt-A O besides, and Alt-A O is good for the run it was pressed for only.
 
 The model

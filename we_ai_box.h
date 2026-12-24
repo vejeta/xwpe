@@ -101,6 +101,19 @@ int wpe_ai_box_wrap_width(void);
    key comes.  Esc is a no at any time. */
 struct WpeAsk;
 int wpe_ai_question_opens(struct FNST *f);       /* 1: armed; 0: unarmed (the pane says which key arms it) */
+/* What a question says of its own keys when it has opened.  A question that says nothing has no yes: whatever he
+   types is no answer to it.  One function (we_ai_net.h) then judges every key at every question. */
+typedef struct {
+ const char *yes;                 /* its letters that run, write, keep or take away, upper case */
+ const char *no;                  /* its letters that refuse and change nothing, upper case */
+ int enter_answers;               /* Enter is a yes too */
+ int any_key;                     /* it only informs: any letter and Enter go on */
+ int (*whole)(int c, void *self);  /* was all that this key covers on the screen?  NULL: it always is */
+ int (*closes)(void *self);       /* is this click on its close mark?  NULL: it has none */
+ void (*say_keys)(void *self);    /* a key that answers nothing: say the ones that do.  NULL: they are in sight */
+ void *self;
+} WpeAiQuestion;
+void wpe_ai_question_is(const WpeAiQuestion *q);  /* right after wpe_ai_question_opens; copied */
 int wpe_ai_question_key(struct WpeAsk *ask);     /* the key that answers: wpe_paint_ask_key behind the net */
 /* The review stands where he asked for a task, and nobody opened or armed it: every plain key is his text. */
 int wpe_ai_question_unasked(void);
@@ -110,12 +123,10 @@ int wpe_ai_question_unasked(void);
 void wpe_ai_question_can_wait(void);
 int wpe_ai_question_armed(void);                 /* does the open question take answers now? */
 void wpe_ai_question_settled(const struct WpeAsk *ask); /* the question was shown and what was typed before it dropped: text typed unarms it */
-int wpe_ai_question_may_answer(int c);           /* may this answer key answer now (a full second with no key)? says "Press y again" if not */
 int wpe_ai_question_repeat_key(void);           /* the key said to be pressed again in a second, or 0 */
 int wpe_ai_question_not_now(void);              /* did Alt-A and a letter just do nothing here? */
 #define WPE_AI_QUESTION_NOTE (-2)                /* wpe_ai_question_key, to a box: draw the key row again, no key came */
 void wpe_ai_question_acted(void);                /* the user confirmed a dialog of the assistant's: the next question follows it */
-void wpe_ai_question_not_mine(int c);          /* the owner ignored a key: the user is typing, the question is unarmed */
 int wpe_ai_question_enter_ok(void);             /* does Enter answer it (not while it waits for another key)? */
 int wpe_ai_question_opens_by_key(struct FNST *f);   /* a question the user's own key opens: armed, Enter answers */
 

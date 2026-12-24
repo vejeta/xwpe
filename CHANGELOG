@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Every question of the assistant takes your keys in the same way: the command,
+  the write, the plan, the review and its files, the hooks and a hosted engine.
+  "why not" typed at a question no longer refuses with its n.  In the review file
+  by file, n takes a change away, so a held n answers one file and not the next
+  ones.  A question that you type past names Alt-A O, the key that opens it.
+  Rows: tests/test_ai_net_rows.py.
 * In a dialog's field you see the words you are adding to.  With a text longer
   than the field, End showed an empty field, and typing on emptied it again at
   every right edge.  Now the end of the text stands at the right edge, and typing

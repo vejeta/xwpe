@@ -15274,9 +15274,8 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask)
  *
  * PgUp, PgDn and the arrows browse the pane, so the user can read every
  * sentence at the moment of the decision; the answer keys come back upper case.
- * Only a key pressed after the question was shown is read.  The question is
- * opened once, where it is asked (wpe_ai_question_opens): a key that means
- * nothing to it makes it unarmed for good, so this reads on without opening it anew.
+ * Only a key pressed after the question was shown is read, and a letter comes
+ * back only when it answers now (wpe_ai_question_key).
  */
 static int ws_review_key(FENSTER *f, WpeAsk *ask)
 {
@@ -15286,19 +15285,10 @@ static int ws_review_key(FENSTER *f, WpeAsk *ask)
  }
 }
 
-/**
- * ws_review_answer_waits - Is this key one of the review's answers that waits for a second of silence?
- * @k: the key, upper case.
- *
- * Every answer of the review keeps, reverts, commits or goes file by file:
- * each waits, so a held key or a double press never decides it unread.  Esc
- * leaves the files as they are and never waits; any other key is no answer
- * (it unarms the review, as typing does).
- */
-static int ws_review_answer_waits(int k)
+/** ws_file_say_keys - A key a file's question does not know: the bottom row says the ones it does. */
+static void ws_file_say_keys(void *self)
 {
- return k == 'A' || k == 'R' || k == 'F' || k == 'C' || k == 'Y' || k == 'N' ||
-        k == 13 || k == '\r' || k == '\n';
+ wpe_ai_flash((FENSTER *)self, "y = keep, n = revert, Esc = later");
 }
 
 /**
@@ -15540,11 +15530,18 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
 static int ws_read_kept_file_key(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review-kept-file");
+ WpeAiQuestion is = { NULL, NULL, 0, 1, NULL, NULL, NULL, NULL };
 
  ws_ask_settle(f, &ask);
  wpe_ai_question_opens_in_messages(f);
- wpe_ai_question_can_wait();          /* as the questions about the other files; and Enter, the key it names, answers it */
- return ws_review_key(f, &ask);
+ wpe_ai_question_is(&is);
+ wpe_ai_question_can_wait();          /* as the questions about the other files */
+ for (;;) {
+  int k = ws_review_key(f, &ask);
+
+  if (k == WPE_ESC || k == WPE_AI_KEY_ELSEWHERE || k == 13 || k == '\r' || k == '\n' || (k >= ' ' && k < WPE_KEY_BASE))
+   return k;                           /* a click, Tab or a new size of the screen is not his word to go on */
+ }
 }
 
 /**
@@ -15558,6 +15555,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named, bits;
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
+  WpeAiQuestion is = { "YN", NULL, 0, 0, NULL, NULL, ws_file_say_keys, f };      /* n takes the change away: it waits like y */
   bits = c[i].kind == WPE_CK_BITS || c[i].kind == WPE_CK_BITS_DOUBT;
   if (bits ? ws_bits_are_back(c[i].path) : ws_list_has(seen, ns, c[i].path)) continue;      /* his n for the text may have brought them */
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
@@ -15582,15 +15580,11 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   wpe_ai_message(line, f);
   ws_ask_settle(f, &ask);
   wpe_ai_question_opens_in_messages(f);
+  wpe_ai_question_is(&is);
   wpe_ai_question_can_wait();
   for (;;) {
    int kk = ws_review_key(f, &ask);
-   if (kk == 13 || kk == '\r' || kk == '\n' || kk == ' ') {
-    wpe_ai_flash(f, "y = keep, n = revert, Esc = later");
-    continue;                       /* as in the review: they answer nothing, and are not dead */
-   }
-   if (ws_review_answer_waits(kk) && !wpe_ai_question_may_answer(kk))
-    continue;                       /* inside the second: "Press y again", still armed */
+
    if (kk == 'Y') { kept++; ws_answered_add(c[i].path); break; }
    if (kk == 'N') {
     if (ws_revert_one_file(f, c[i].path, c[i].kind) != 0) bad++;
@@ -15599,7 +15593,6 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
    /* Esc backs out of the question the way it backs out of the review: this
       file and those not asked about wait for later, what he answered stands. */
    if (kk == WPE_ESC || kk == WPE_AI_KEY_ELSEWHERE) { left = ws_files_left(c, n, i, seen, ns); break; }
-   wpe_ai_question_not_mine(kk);
   }
   if (left) break;
  }
@@ -15778,6 +15771,7 @@ static void ws_hook_touched_turn(const ws_change *c, int n, int brings_back)
 static void ws_back_review(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review");
+ WpeAiQuestion is = { "R", NULL, 0, 0, NULL, NULL, NULL, NULL };
  ws_change *c = NULL;
  int n = 0, not_done = 0, brings_back;
 
@@ -15787,13 +15781,13 @@ static void ws_back_review(FENSTER *f)
  ws_ask_settle(f, &ask);
  wpe_ai_trace("changeset review settled");
  wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_is(&is);
  wpe_ai_question_can_wait();
  for (;;) {
   int k = ws_review_key(f, &ask);
 
   if (k == WPE_AI_KEY_ELSEWHERE || k == WPE_ESC) break;
-  if (k != 'R') { wpe_ai_question_not_mine(k); continue; }
-  if (!wpe_ai_question_may_answer(k)) continue;
+  if (k != 'R') continue;
   brings_back = ck_back_way == WS_BACK_REVERTED;
   (void)ws_revert_all(f, c, n, 0, &not_done);
   ws_hook_touched_turn(c, n, brings_back);
@@ -15809,9 +15803,9 @@ static void ws_back_review(FENSTER *f)
 #define WS_REVIEW_KEYS_COLS  74
 
 /** ws_review_say_keys - A key the review does not know: the bottom row says the ones it does, until his next key. */
-static void ws_review_say_keys(FENSTER *f)
+static void ws_review_say_keys(void *self)
 {
- wpe_ai_flash(f, MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT);
+ wpe_ai_flash((FENSTER *)self, MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT);
  wpe_ai_trace("changeset review says its keys");
 }
 
@@ -15823,22 +15817,19 @@ static void ws_review_say_keys(FENSTER *f)
 static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *kept)
 {
  WpeAsk ask = WPE_ASK("review");
+ WpeAiQuestion is = { ck_mode == WS_CK_GIT ? "ARFC" : "ARF", NULL, 0, 0, NULL, NULL, ws_review_say_keys, f };
  *kept = 0;
  ask.series = wpe_ai_question_unasked();     /* what he typed before it was drawn is his task's: none is dropped */
  ws_ask_settle(f, &ask);
  wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
  wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_is(&is);
  wpe_ai_question_can_wait();
  for (;;) {
-  int k = ws_review_key(f, &ask), esc = k == WPE_ESC;
+  int k = ws_review_key(f, &ask);
+
   if (k == WPE_AI_KEY_ELSEWHERE) return WS_REVIEW_LATER;
-  if (esc) return ws_review_leaves(f);
-  if (k == 13 || k == '\r' || k == '\n' || k == ' ') {
-   ws_review_say_keys(f);           /* he types them for other reasons too: they answer nothing, and are not dead */
-   continue;
-  }
-  if (ws_review_answer_waits(k) && !wpe_ai_question_may_answer(k))
-   continue;                        /* inside the second: "Press y again", still armed */
+  if (k == WPE_ESC) return ws_review_leaves(f);
   if (k == 'A') {
    *kept = n;
    wpe_ai_message("[AI] changes kept", f);
@@ -15876,8 +15867,6 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    *kept = n;
    return WS_REVIEW_DONE;
   }
-  wpe_ai_question_not_mine(k);
-  if (k > 0 && !wpe_key_is_notice(k) && wpe_ai_question_armed()) ws_review_say_keys(f);
  }
 }
 

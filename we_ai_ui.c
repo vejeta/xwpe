@@ -20,6 +20,7 @@
 #include "we_ai_path.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
+#include "we_ai_net.h"
 #include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
@@ -10474,16 +10475,43 @@ static int ai_box_answer_of(const ai_box_frame *fr, int c, const WpeBoxAsk *ask,
  return decision;
 }
 
-/**
- * ai_box_answer_is_held_back - Is this answer of a box one that waits for a second of silence?
- * @decision: what ai_box_answer_of decided.
- *
- * Esc, n and q refuse or leave: they cost nothing, and are never held back.
- * Every other answer allows, keeps or applies, and waits.
- */
-static int ai_box_answer_is_held_back(int decision)
+/** ai_ask_box_whole - Was every line that @c covers on the screen?  @self: the box. */
+static int ai_ask_box_whole(int c, void *self)
 {
- return decision != WPE_ESC && decision != 'N' && decision != 'Q';
+ ai_ask_box *s = self;
+ ai_box_frame fr = ai_ask_box_frame(s);
+
+ return c < 0 || ai_box_answer_of(&fr, c, s->spec, s->rows) != AI_BOX_KEY_REFUSED;
+}
+
+/** ai_ask_box_closes - Is this click on the box's close mark?  @self: the box. */
+static int ai_ask_box_closes(void *self)
+{
+ ai_box_frame fr = ai_ask_box_frame(self);
+
+ return ai_box_click_closes(&fr, -1);
+}
+
+/**
+ * ai_ask_box_says_its_keys - Tell the net which keys of the box mean yes.
+ * @s: the box, open.
+ *
+ * n and q refuse or leave and cost nothing; every other letter it takes
+ * allows, keeps or applies.
+ */
+static void ai_ask_box_says_its_keys(ai_ask_box *s)
+{
+ static const char *const no[2][2] = { { "", "Q" }, { "N", "NQ" } };
+ WpeAiQuestion is;
+
+ memset(&is, 0, sizeof is);
+ is.yes = s->spec->accept;
+ is.no = no[ai_box_key_in('N', is.yes) != 0][ai_box_key_in('Q', is.yes) != 0];
+ is.enter_answers = !s->spec->enter_ignored;
+ is.whole = ai_ask_box_whole;
+ is.closes = ai_ask_box_closes;
+ is.self = s;
+ wpe_ai_question_is(&is);
 }
 
 /**
@@ -10517,6 +10545,7 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
  s.box.refresh = ai_ask_box_refresh;
  s.box.draw = ai_ask_box_draw;
  was_closed = ai_ask_box_keys_closed(&s);
+ ai_ask_box_says_its_keys(&s);
  if (wpe_box_open(&s.box) != WPE_BOX_DRAWN)
   return WPE_AI_BOX_NOT_SHOWN;
  wpe_ai_trace("box %s open rows=%d", spec->what, wpe_box_row_count(rows));
@@ -10540,7 +10569,7 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
    continue;               /* the owner laid the box out again at the new size */
   if (!was_armed && wpe_ai_question_armed())
    wpe_paint_ask_again(&ask);   /* nothing typed before is in front of the answer */
-  if ((c == WPE_AI_QUESTION_NOTE || (!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok()))
+  if ((c == WPE_AI_QUESTION_NOTE || (!was_enter && wpe_ai_question_enter_ok()))
       && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
    break;                  /* armed: the key row is the box's own now */
   if (c == WPE_AI_QUESTION_NOTE) continue;
@@ -10559,18 +10588,8 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
    continue;
   }
   decision = ai_box_answer_of(&fr, c, spec, rows);
-  if (decision == AI_BOX_KEY_NONE)
-   wpe_ai_question_not_mine(c);                   /* none of its keys: he is typing */
-  if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED) {
-   if (was_armed && !wpe_ai_question_armed() && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
-    break;                 /* the key row says it is unarmed now */
-   continue;                                        /* ignore other keys */
-  }
-  if (ai_box_answer_is_held_back(decision) && !wpe_ai_question_may_answer(c)) {
-   if (ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
-    break;                 /* the key row says to press it again in a second */
-   continue;
-  }
+  if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED)
+   continue;               /* a click in it, a key that moves nothing here */
   ret = decision;
   break;
  }
@@ -13261,15 +13280,16 @@ static int ai_question_may_open(void)
  * last row says which key arms it, no key and no click is an answer until
  * that key comes, and Esc is a no.  The step that asked is known when it
  * ends, and the answer counts as the user's act. */
-static int g_ai_net_armed = 1;     /* the open question takes answers      */
+static WpeNetState g_ai_net_state = WPE_NET_AWAKE;   /* how the open question stands (we_ai_net.h) */
+static WpeAiQuestion g_ai_net_is;    /* which of its keys mean yes and no, as its owner said */
 static int g_ai_net_prefix = 0;    /* the first half of a key of two presses was seen: its action, or 0 */
 static int g_ai_net_not_now = 0;   /* Alt-A and a letter did nothing here: the box's key row says so */
 /* Enter answers a question the user opened with his own key; a question that
-   opened by itself takes no Enter until he has pressed another key in it: a
-   terminal cannot tell a held key (the Enter that sent the request) from a
-   new one. */
-static int g_ai_net_enter_ok = 1;
-static int g_ai_net_by_key = 0;      /* the open question was opened by his own key */
+   opened by itself takes no Enter until he has moved in it: a terminal cannot
+   tell a held key (the Enter that sent the request) from a new one. */
+static int g_ai_net_his = 0;         /* the open question was opened by his own key */
+static int g_ai_net_moved = 0;       /* he has moved in it */
+static int g_ai_net_typing = 0;      /* a key it does not know came, and no second without a key since */
 /* Alt-A O was pressed for the run of this generation: good for that run's
    question only, and for nobody else's (a run that was cancelled, or whose
    step waits again, loses it). */
@@ -13277,7 +13297,6 @@ static unsigned long g_ai_key_gen = 0;
 static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
 static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
-static int g_ai_net_held_key = 0;         /* the key just ignored as a repeat, for a box to judge */
 static int g_ai_net_unasked = 0;          /* the review stands where he asked for a task, not armed: his keys are text */
 static int g_ai_unasked_next = 0;         /* the review that opens next is such a one */
 static int g_ai_net_can_wait = 0;         /* the open question may be left for later, not answered */
@@ -13397,14 +13416,15 @@ static void ai_question_line_over(void)
  */
 static void ai_net_end(void)
 {
- g_ai_net_armed = 1;
+ g_ai_net_state = WPE_NET_AWAKE;
+ memset(&g_ai_net_is, 0, sizeof g_ai_net_is);
  g_ai_net_prefix = 0;
  g_ai_net_not_now = 0;
- g_ai_net_enter_ok = 1;
- g_ai_net_by_key = 0;
+ g_ai_net_his = 0;
+ g_ai_net_moved = 0;
+ g_ai_net_typing = 0;
  g_ai_net_settle_pending = 0;
  g_ai_net_repeat_key = 0;
- g_ai_net_held_key = 0;
  g_ai_net_in_pane = 0;
  g_ai_net_unasked = 0;
  g_ai_net_can_wait = 0;
@@ -13890,7 +13910,7 @@ static void ai_question_opens_unasked(FENSTER *f)
  char key[AI_KEY_LABEL_MAX], line[120];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
 
- g_ai_net_armed = 0;
+ g_ai_net_state = WPE_NET_ASLEEP;
  g_ai_net_unasked = 1;
  wpe_ai_trace("question opens unarmed: he asked for something else, plain keys are his text");
  if (!label || !f || !e_window_is_open(WpeEditor, f))
@@ -13921,32 +13941,33 @@ static int ai_question_opens_in(FENSTER *f, WpePane place)
 {
  char key[AI_KEY_LABEL_MAX], line[120];
  const char *label;
+ int awake;
 
  g_ai_question_asked = 1;
  wpe_paint_quiet_hook(ai_question_quiet);
  ai_question_quiet_need();
  ai_net_end();                              /* nothing of the question before this one stays */
- g_ai_net_by_key = (g_ai_key_gen != 0 && g_ai_key_gen == g_ai_delivering_gen);
+ g_ai_net_his = (g_ai_key_gen != 0 && g_ai_key_gen == g_ai_delivering_gen);
  g_ai_key_gen = 0;
- g_ai_net_enter_ok = g_ai_net_by_key;
  g_ai_net_settle_pending = 1;
  g_ai_net_in_pane = (f != NULL);
  /* Letters already waiting when it is drawn were typed by a user who is typing:
     it waits for his key.  A key that comes after, in the time the display takes
     to settle, is dropped and said (wpe_ai_question_settled), not held against him. */
- g_ai_net_armed = ai_question_may_open() &&
-                  (g_ai_net_by_key || wpe_paint_keys_waiting_text() == 0);
+ awake = ai_question_may_open() &&
+         (g_ai_net_his || wpe_paint_keys_waiting_text() == 0);
  g_ai_net_place = place;
- if (f && (g_ai_net_by_key || g_ai_unasked_next || wpe_paint_opens_in_key_turn()))
+ if (f && (g_ai_net_his || g_ai_unasked_next || wpe_paint_opens_in_key_turn()))
   ai_question_go_to_place();
  if (f && !ai_question_place_is_front())
-  g_ai_net_armed = 0;                        /* his keys are another window's: none of them is its answer */
+  awake = 0;                                 /* his keys are another window's: none of them is its answer */
+ g_ai_net_state = !awake ? WPE_NET_ASLEEP : g_ai_net_his ? WPE_NET_OWN : WPE_NET_AWAKE;
  if (g_ai_unasked_next) {
   g_ai_unasked_next = 0;
   ai_question_opens_unasked(f);
   return 0;
  }
- if (g_ai_net_armed)
+ if (awake)
   return 1;
  wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
  label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
@@ -13976,9 +13997,8 @@ int wpe_ai_question_opens_in_messages(FENSTER *f)
 /** ai_question_arm - He opened the question himself (his key, or a click on it): from now on its keys answer. */
 static void ai_question_arm(void)
 {
- g_ai_net_armed = 1;
- g_ai_net_enter_ok = 1;         /* he opened it with his own key */
- g_ai_net_by_key = 1;
+ g_ai_net_state = WPE_NET_OWN;
+ g_ai_net_his = 1;
  g_ai_net_unasked = 0;
  wpe_ai_trace("question armed");
  ai_question_line_over();       /* the status row no longer asks for the key he has pressed */
@@ -14005,15 +14025,6 @@ static int ai_unasked_click(int c)
 
 static void ai_task_type(int c);   /* with the task that waits for the review */
 
-/** ai_unasked_key - A key at a review he did not ask for: a click on it arms it, anything he types is his task's. */
-static void ai_unasked_key(int c)
-{
- if (ai_unasked_click(c))
-  ai_question_arm();
- else
-  ai_task_type(c);
-}
-
 /** wpe_ai_question_not_now - See we_ai_box.h. */
 int wpe_ai_question_not_now(void)
 {
@@ -14021,39 +14032,23 @@ int wpe_ai_question_not_now(void)
 }
 
 /**
- * ai_question_arm_step - Is this key one half of a key of two presses?  At the open question it answers nothing.
- * @c: the key the question read, whether it takes answers now or not.
+ * ai_question_goes_elsewhere - Alt-A and a letter that is not the question's: used up, never an answer.
+ * @prefix: the first half's action; @c: the letter.
  *
  * What the user gets: Alt-A Y is the permission dial and Ctrl-K A a place in
- * his text, wherever he presses them; the letter behind the prefix is no yes,
- * however long he waits between the two.  Alt-A O, as the key table binds it,
- * makes the question his; Esc after the prefix takes the prefix back.
- * Return: 1 when the key is used up.
+ * his text, wherever he presses them.  A question that can wait is left for
+ * later and the letter does what it does; another says that it is not now.
  */
-static int ai_question_arm_step(int c)
+static void ai_question_goes_elsewhere(int prefix, int c)
 {
- int letter = wpe_binding_first_code(WPE_ACT_AI_OPEN_QUESTION, ai_menu_style(), WPE_CTX_PREFIX_AI);
- int prefix = g_ai_net_prefix;
-
- g_ai_net_not_now = 0;
- if (!prefix) {
-  g_ai_net_prefix = wpe_binding_prefix(c, ai_menu_style());
-  return g_ai_net_prefix != WPE_ACT_NONE;
- }
- g_ai_net_prefix = 0;
- if (c < 0)
-  return 0;                     /* a click is no key of the prefix: it does what a click does */
- if (prefix == WPE_ACT_AI_PREFIX && letter > 0 && e_toupper(c) == letter)
-  ai_question_arm();
- else if (prefix == WPE_ACT_AI_PREFIX && ai_key_is_text(c)) {
-  if (g_ai_net_can_wait)
-   g_ai_net_elsewhere = e_toupper(c);
-  else if (g_ai_net_in_pane)
-   wpe_ai_flash(ai_wait_box_window(), AI_BOX_NOT_NOW);
-  else
-   g_ai_net_not_now = 1;        /* the box says it on its key row */
- }
- return 1;
+ if (prefix != WPE_ACT_AI_PREFIX)
+  return;
+ if (g_ai_net_can_wait)
+  g_ai_net_elsewhere = e_toupper(c);
+ else if (g_ai_net_in_pane)
+  wpe_ai_flash(ai_wait_box_window(), AI_BOX_NOT_NOW);
+ else
+  g_ai_net_not_now = 1;        /* the box says it on its key row */
 }
 
 /**
@@ -14065,12 +14060,12 @@ static int ai_key_is_enter(int c)
 }
 
 /**
- * ai_key_moves - Is this a key that moves in the box (an arrow, Tab, a page, an end)?
+ * ai_key_moves - Is this a key that moves in the box (an arrow, Tab, a page, an end, the wheel)?
  */
 static int ai_key_moves(int c)
 {
  return c == CUP || c == CDO || c == CLE || c == CRI || c == BUP || c == BDO ||
-        c == POS1 || c == ENDE || c == WPE_TAB;
+        c == POS1 || c == ENDE || c == WPE_TAB || c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN;
 }
 
 /**
@@ -14084,23 +14079,71 @@ static int ai_key_is_text(int c)
  return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
 }
 
-/**
- * wpe_ai_question_not_mine - The open question ignored a key: the user is typing.
- *
- * Called by the owner of a question at the one place where it ignores a key
- * that is none of its answers and none of its commands.  A question that
- * opened by itself becomes unarmed at that key, as if it had opened so, so
- * the text "hey" approves nothing; one the user opened with Alt-A O stays
- * armed through a mistyped letter.
- */
-void wpe_ai_question_not_mine(int c)
+/** wpe_ai_question_is - See we_ai_box.h. */
+void wpe_ai_question_is(const WpeAiQuestion *q)
 {
- if (!g_ai_net_armed || g_ai_net_by_key || !ai_key_is_text(c))
-  return;
- g_ai_net_armed = 0;
- g_ai_net_enter_ok = 0;
- g_ai_net_prefix = 0;
- wpe_ai_trace("question became unarmed: the user is typing");
+ g_ai_net_is = *q;
+}
+
+/** ai_letter_in - Is this key one of @letters, in either case? */
+static int ai_letter_in(int c, const char *letters)
+{
+ return letters && ai_key_is_text(c) && c < 0x7f && strchr(letters, e_toupper(c)) != NULL;
+}
+
+/**
+ * ai_net_key - What is this key to the open question (we_ai_net.h)?
+ * @c: the key read.
+ *
+ * The question said its letters; the rest is the same for every question.
+ * Only text and Enter say that he is typing: a page key, a click or a control
+ * key is the user at work in the box or the pane.
+ */
+static WpeNetKey ai_net_key(int c)
+{
+ if (c == WPE_RESIZE)
+  return WPE_NET_KEY_RESIZE;
+ if (c == WPE_ESC || (c < 0 && g_ai_net_is.closes && g_ai_net_is.closes(g_ai_net_is.self)))
+  return WPE_NET_KEY_CLOSE;
+ if (!g_ai_net_prefix && wpe_binding_prefix(c, ai_menu_style()) != WPE_ACT_NONE)
+  return WPE_NET_KEY_PREFIX;
+ if (ai_key_moves(c))
+  return WPE_NET_KEY_MOVE;
+ if (g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c))
+  return WPE_NET_KEY_CLICK_ON;
+ if (!ai_key_is_text(c) && !ai_key_is_enter(c))
+  return WPE_NET_KEY_OTHER;
+ if (g_ai_net_state != WPE_NET_ASLEEP && wpe_paint_keys_behind() > 0)
+  return WPE_NET_KEY_PASTE;             /* more came in one piece with it: text, marked as a paste or not */
+ if (g_ai_net_is.any_key)
+  return WPE_NET_KEY_YES;
+ if (ai_key_is_enter(c))
+  return WPE_NET_KEY_ENTER;
+ if (ai_letter_in(c, g_ai_net_is.no))
+  return WPE_NET_KEY_NO;
+ return ai_letter_in(c, g_ai_net_is.yes) ? WPE_NET_KEY_YES : WPE_NET_KEY_TEXT;
+}
+
+/** ai_net_facts - What is so as this key comes. */
+static WpeNetKeyFacts ai_net_facts(int c)
+{
+ WpeNetKeyFacts q;
+
+ if (g_ai_net_state == WPE_NET_OWN && wpe_paint_key_after_coming())
+  g_ai_net_state = WPE_NET_AWAKE;       /* he opened it himself, and was elsewhere since: it has its second like any other */
+ if (c < 0)
+  g_ai_net_prefix = 0;                  /* a click is no key of the prefix: it does what a click does */
+ memset(&q, 0, sizeof q);
+ q.state = g_ai_net_state;
+ q.prefix = g_ai_net_prefix != 0;
+ q.quiet = wpe_paint_key_after_silence();
+ q.his = g_ai_net_his;
+ q.moved = g_ai_net_moved;
+ q.whole = !g_ai_net_is.whole || q.prefix || q.state == WPE_NET_ASLEEP || g_ai_net_is.whole(c, g_ai_net_is.self);
+ q.enter_answers = g_ai_net_is.enter_answers;
+ q.keeps_text = g_ai_net_unasked;
+ q.typing = g_ai_net_typing;
+ return q;
 }
 
 /**
@@ -14114,8 +14157,8 @@ int wpe_ai_question_opens_by_key(FENSTER *f)
 {
  ai_question_acted();
  (void)wpe_ai_question_opens(f);
- g_ai_net_enter_ok = 1;
- g_ai_net_by_key = 1;
+ g_ai_net_state = WPE_NET_OWN;
+ g_ai_net_his = 1;
  return 1;
 }
 
@@ -14145,33 +14188,6 @@ static void ai_question_say_repeat(int c)
 }
 
 /**
- * wpe_ai_question_may_answer - May this answer key answer the question now?
- * @c: the key the owner of the question took for one of its answers.
- *
- * What the user gets: a question takes an answer only after it was on the
- * screen for a full second with no key at all (wpe_paint_key_after_silence),
- * so a held key, a double press or a key typed as it was drawn never answers
- * it unread.  A key inside the second says "Press y again" and the question
- * stays armed.  A question he opened himself with Alt-A O is not under the
- * second: the press that follows his opening key answers.  Esc, which
- * refuses, is never held back; the owner of the question asks for the keys
- * that answer, so a key that is no answer unarms the question instead.
- * Return: 1 when it answers.
- */
-int wpe_ai_question_may_answer(int c)
-{
- if (!g_ai_net_armed)
-  return 0;
- if (wpe_paint_key_after_coming())
-  g_ai_net_by_key = 0;          /* he opened it himself, and was elsewhere since: it has its second like any other */
- if (g_ai_net_by_key || wpe_paint_key_after_silence())
-  return 1;
- g_ai_net_held_key = c;
- ai_question_say_repeat(c);
- return 0;
-}
-
-/**
  * wpe_ai_question_repeat_key - The key said to be pressed again, or 0.
  */
 int wpe_ai_question_repeat_key(void)
@@ -14195,7 +14211,7 @@ void wpe_ai_question_settled(const WpeAsk *ask)
   return;
  g_ai_net_settle_pending = 0;
  wpe_ai_trace("question settled");           /* its second of silence counts from here */
- if (!g_ai_net_armed || wpe_paint_ask_dropped_text(ask) == 0)
+ if (g_ai_net_state == WPE_NET_ASLEEP || wpe_paint_ask_dropped_text(ask) == 0)
   return;
  wpe_ai_trace("question dropped a key typed while it was drawn");
  ai_question_say_repeat(wpe_paint_ask_dropped_key(ask));
@@ -14214,20 +14230,95 @@ void wpe_ai_question_settled(const WpeAsk *ask)
 static void ai_question_drops_piece(WpeAsk *ask, int c)
 {
  wpe_ai_trace("question dropped text that came in one piece");
- g_ai_net_by_key = 0;
  wpe_paint_ask_again(ask);
  ai_question_say_repeat(c);
+}
+
+/**
+ * ai_question_sleeps - He types something else: the question takes no plain key until he comes to it.
+ *
+ * What the user gets: the text "hey" approves nothing, and the bottom row
+ * names the key that opens the question (a box says it on its own key row).
+ */
+static void ai_question_sleeps(void)
+{
+ char key[AI_KEY_LABEL_MAX];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+
+ wpe_ai_trace("question became unarmed: the user is typing");
+ if (g_ai_net_in_pane && label)
+  ai_question_announce(label);
+}
+
+/** ai_question_names_keys - A key that answers nothing here: the question says the ones that do. */
+static void ai_question_names_keys(WpeNetKey key)
+{
+ if (key == WPE_NET_KEY_ENTER)
+  wpe_ai_trace("question ignored an Enter");
+ if (g_ai_net_is.say_keys)
+  g_ai_net_is.say_keys(g_ai_net_is.self);
+}
+
+/** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
+static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int prefix)
+{
+ switch (act) {
+ case WPE_NET_WAKES:       ai_question_arm(); break;
+ case WPE_NET_MOVES:       g_ai_net_moved = 1; break;        /* he is looking at it */
+ case WPE_NET_WAITS:       ai_question_say_repeat(c); break;
+ case WPE_NET_NAMES_KEYS:  ai_question_names_keys(key); break;
+ case WPE_NET_SLEEPS:      ai_question_sleeps(); break;
+ case WPE_NET_ELSEWHERE:   ai_question_goes_elsewhere(prefix, c); break;
+ case WPE_NET_SAYS_PASTE:  ai_question_drops_piece(ask, c); break;
+ case WPE_NET_HIS_TEXT:    ai_task_type(c); break;
+ case WPE_NET_NOTHING:
+  if (g_ai_net_unasked) ai_task_type(c);                     /* a Backspace in his task */
+  break;
+ default: break;
+ }
+}
+
+/**
+ * ai_net_take - Judge one key at the open question and do what it came to.
+ * @ask: the question; @c: the key.
+ *
+ * The one caller of wpe_net_step (we_ai_net.h).
+ * Return: the key when it goes to the question's owner (an answer, a move, a click in it; WPE_ESC for a
+ * click on the close mark), or 0 when it is used up.
+ */
+static int ai_net_take(WpeAsk *ask, int c)
+{
+ int letter = wpe_binding_first_code(WPE_ACT_AI_OPEN_QUESTION, ai_menu_style(), WPE_CTX_PREFIX_AI);
+ WpeNetKeyFacts q = ai_net_facts(c);
+ int prefix = g_ai_net_prefix, awake = q.state != WPE_NET_ASLEEP;
+ WpeNetKey key = ai_net_key(c);
+ WpeNetStep step = wpe_net_step(&q, key, prefix == WPE_ACT_AI_PREFIX && letter > 0 && e_toupper(c) == letter);
+
+ g_ai_net_not_now = 0;
+ g_ai_net_state = step.state;
+ g_ai_net_prefix = step.act == WPE_NET_PREFIX_ON ? wpe_binding_prefix(c, ai_menu_style()) : WPE_ACT_NONE;
+ if (key == WPE_NET_KEY_TEXT && !q.prefix)                   /* the letter of Alt-A O is no typing */
+  g_ai_net_typing = 1;
+ else if (q.quiet)
+  g_ai_net_typing = 0;
+ if (awake && !q.prefix && step.act != WPE_NET_PREFIX_ON && step.act != WPE_NET_SLEEPS)
+  ai_question_acted();                                       /* his key at a question that is awake is his act */
+ ai_net_apply(ask, step.act, key, c, prefix);
+ if (step.act == WPE_NET_ANSWERS)
+  return key == WPE_NET_KEY_CLOSE ? WPE_ESC : c;
+ return step.act == WPE_NET_MOVES || (awake && step.act == WPE_NET_NOTHING) ? c : 0;
 }
 
 /**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
  *
- * What the user gets: an armed question reads as every question does.  An
- * unarmed one answers nothing: a letter, Enter or a click typed for the text
- * is lost to it and nothing is approved; Esc is a no, and the arming key
- * arms it, after which nothing typed before is in front of its answer.
- * Return: the key that answers, Esc, or WPE_RESIZE.
+ * What the user gets: every question judges his keys alike (we_ai_net.h).  The
+ * owner of the question gets only a key that answers it now, a key that moves
+ * in it, Esc or a new size; a letter typed for something else, a held key and
+ * a key inside the question's second never reach it.
+ * Return: the key, WPE_ESC also for a click on the close mark, WPE_RESIZE,
+ * WPE_AI_KEY_ELSEWHERE, or to a box WPE_AI_QUESTION_NOTE.
  */
 int wpe_ai_question_key(WpeAsk *ask)
 {
@@ -14239,33 +14330,15 @@ int wpe_ai_question_key(WpeAsk *ask)
   c = wpe_paint_ask_key(ask);
   if (c == WPE_RESIZE)
    return c;
-  if (ai_question_arm_step(c)) {  /* used up, awake or not; the box asks again itself */
-   if (g_ai_net_elsewhere) {
-    wpe_ai_trace("question left for later by the letter %c", g_ai_net_elsewhere);
-    return WPE_AI_KEY_ELSEWHERE;
-   }
-   if (!g_ai_net_in_pane && !g_ai_net_prefix)
-    return WPE_AI_QUESTION_NOTE;  /* the box draws its key row again: it is awake now, or that key did nothing */
-   continue;
-  }
-  if (g_ai_net_armed && (ai_key_is_text(c) || ai_key_is_enter(c)) && wpe_paint_keys_behind() > 0) {
-   ai_question_drops_piece(ask, c);
-   if (!g_ai_net_in_pane)
-    return WPE_AI_QUESTION_NOTE;
-   continue;
-  }
-  if (g_ai_net_armed && !g_ai_net_enter_ok && !g_ai_net_can_wait && ai_key_is_enter(c)) {        /* a review takes no Enter at all, and says so */
-   wpe_ai_trace("question ignored an Enter");
-   continue;                      /* may be the held key that sent the request */
-  }
-  if (g_ai_net_armed && ai_key_moves(c))
-   g_ai_net_enter_ok = 1;         /* a key that moves in the box: he is looking at it */
-  if (g_ai_net_armed)
-   ai_question_acted();           /* his key at an armed question is his act */
-  if (c == WPE_ESC || g_ai_net_armed)
+  c = ai_net_take(ask, c);
+  if (c != 0)
    return c;
-  if (g_ai_net_unasked)
-   ai_unasked_key(c);
+  if (g_ai_net_elsewhere) {
+   wpe_ai_trace("question left for later by the letter %c", g_ai_net_elsewhere);
+   return WPE_AI_KEY_ELSEWHERE;
+  }
+  if (!g_ai_net_in_pane && !g_ai_net_prefix)
+   return WPE_AI_QUESTION_NOTE;  /* the box draws its key row again: what the key came to stands there */
  }
 }
 
@@ -14280,7 +14353,7 @@ void wpe_ai_question_can_wait(void)
  */
 int wpe_ai_question_armed(void)
 {
- return g_ai_net_armed;
+ return g_ai_net_state != WPE_NET_ASLEEP;
 }
 
 /**
@@ -14288,7 +14361,7 @@ int wpe_ai_question_armed(void)
  */
 int wpe_ai_question_enter_ok(void)
 {
- return g_ai_net_enter_ok;
+ return !g_ai_net_is.enter_answers || g_ai_net_his || g_ai_net_moved;
 }
 
 /* The tools whose step asks the user first unless the dial passes them: the
@@ -20254,12 +20327,19 @@ static void ai_consent_say(FENSTER *f)
  */
 static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
+ WpeAiQuestion is = { NULL, "N", 1, 0, NULL, NULL, NULL, NULL };
+ char yes['Z' - 'A' + 2] = "";
+ int letter, n = 0;
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
  if (wpe_ai_enabled() && ai_consent_given()) return 1;
  ai_consent_say(f);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
+ for (letter = 'A'; letter <= 'Z'; letter++)
+  if (letter == 'Y' || ai_menu_has_key(letter)) yes[n++] = (char)letter;
+ is.yes = yes;
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
+ wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
  for (;;) {
   int c = wpe_ai_question_key(&ask);
@@ -21226,8 +21306,11 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
+ WpeAiQuestion is = { g_ai_offer_all ? "YA" : "Y", "N", 1, 0, NULL, NULL, NULL, NULL };
+
  wpe_ai_question_opens(f);
- wpe_ai_trace("approve question open");      /* a key sent after this line is the question's: the earlier ones were dropped */
+ wpe_ai_question_is(&is);
+ wpe_ai_trace("approve question open");     /* a key sent after this line is the question's: the earlier ones were dropped */
  for (;;) {
   int c = wpe_ai_question_key(ask);
   if (c == WPE_RESIZE) {
@@ -21236,13 +21319,10 @@ static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
   }
   if (c == WPE_ESC || e_toupper(c) == 'N') return AI_ANSWER_NO;
   if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR || (g_ai_offer_all && e_toupper(c) == 'A')) {
-   if (!wpe_ai_question_may_answer(c))
-    continue;                      /* inside the second: "Press y again", still armed */
    if (!ai_approval_in_view(f)) return AI_ANSWER_LOST;
    g_ai_answered_all = g_ai_offer_all && e_toupper(c) == 'A';
    return AI_ANSWER_YES;
   }
-  wpe_ai_question_not_mine(c);     /* none of its keys: he is typing */
  }
 }
 
@@ -25545,6 +25625,7 @@ static void ai_web_notice_commands(FENSTER *f)
 static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
+ WpeAiQuestion is = { "Y", "N", 1, 0, NULL, NULL, NULL, NULL };
  WpeAsk ask = WPE_ASK("web-notice");
  ai_url_host(ai_search_url_template(), host, sizeof host);
  ai_pane(f, "Web access -- first use.  To answer this the assistant wants to search the",
@@ -25560,6 +25641,7 @@ static int ai_web_notice(FENSTER *f)
  ai_web_notice_commands(f);
  ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
  wpe_ai_question_opens(f);
+ wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
  for (;;) {
   int c = wpe_ai_question_key(&ask);
@@ -25569,8 +25651,6 @@ static int ai_web_notice(FENSTER *f)
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR) {
-   if (!wpe_ai_question_may_answer(c))
-    continue;                      /* inside the second: "Press y again", still armed */
    e_ai_web = WPE_AI_WEB_ON;
    /* The user answered the question, so this is configuration from now on,
       even if XWPE_AI_WEB was what raised it this session. */
@@ -25579,7 +25659,6 @@ static int ai_web_notice(FENSTER *f)
    wpe_ai_trace("chat web access enabled");
    return 1;
   }
-  wpe_ai_question_not_mine(c);     /* none of its keys: he is typing */
  }
 }
 
