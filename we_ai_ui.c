@@ -14611,8 +14611,12 @@ static void ai_op_reply_complete(ai_async_op *op, enum ai_done_path kind)
  * read keys.  What the user gets: the review always opens between two keys,
  * never under a callback, and a key typed in the gap is never its answer.
  */
+static void ai_agent_keep_exchange(ai_async_op *op);
+
 static void ai_conv_end(ai_async_op *op)
 {
+ if (op->kind && !strcmp(op->kind, AI_KIND_AGENT) && e_window_is_open(op->cn, op->f))
+  ai_agent_keep_exchange(op);          /* he may quit before the wrap-up runs */
  ai_op_reply_complete(op, AI_REPLY_FINISH);
 }
 
@@ -26427,16 +26431,31 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
  e_ai_chat_arm(op->f, 1);
 }
 
-/* Agent wrap-up: persist the exchange and, for a run that took a checkpoint
- * (at launch, or before a write once the dial was raised), offer the changeset
- * review (navigable like compile errors). */
-static void ai_agent_finish(ai_async_op *op)
+/**
+ * ai_agent_keep_exchange - Put the run's last word into its conversation, on disk, with what it has read.
+ * @op: a run of the agent that is over; asked again, nothing is done.
+ *
+ * What the user gets: the wrap-up waits until he comes to the review, and he
+ * may quit before that.  The answer he had on the screen is in the
+ * conversation at the next start, beside the review.
+ */
+static void ai_agent_keep_exchange(ai_async_op *op)
 {
+ if (op->conv_saved)
+  return;
  if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
   wpe_conv_append(op->conv, WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
  ai_taint_task_ends_into_session(op->conv);
  wpe_conv_save(op->conv, op->f);
  op->conv_saved = 1;
+}
+
+/* Agent wrap-up: persist the exchange and, for a run that took a checkpoint
+ * (at launch, or before a write once the dial was raised), offer the changeset
+ * review (navigable like compile errors). */
+static void ai_agent_finish(ai_async_op *op)
+{
+ ai_agent_keep_exchange(op);
  /* A run that took a checkpoint is reviewed whatever the dial reads now: the
     dial may have been lowered again after the writes it allowed. */
  if (op->checkpointed && wpe_ai_checkpoint_active()) {

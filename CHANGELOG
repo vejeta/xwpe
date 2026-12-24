@@ -502,6 +502,8 @@ Bugs fixed in 1.6.x:
   taken for yours: a new file was not named in the review, and r could not bring
   back your text of a changed one.  The checkpoint is now taken before the engine
   runs.
+* The assistant's last reply was lost when you quit, or the editor was killed,
+  before you had opened the review of that run.  It is in the conversation now.
 * Esc leaves every review of the assistant's changes for later.  It kept all of
   them when you had opened the review yourself, and r was gone.  Now only a keeps
   and only r reverts; Esc under f leaves the files not yet asked about, and your

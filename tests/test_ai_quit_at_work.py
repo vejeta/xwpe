@@ -5,6 +5,7 @@ the editor.  Each is asked about, with git and without, whether a file of the ru
 or not, and Enter is Cancel: the task goes on.  What the run changed so far is there at the next start.
 """
 import os
+import signal
 
 import pytest
 
@@ -285,6 +286,62 @@ def test_a_program_the_run_left_running_is_at_work_until_he_lets_it_go(tmp_path,
         assert "job.txt" in shown(s), "what the program wrote last is in no review:\n" + shown(s)
         ws.answer("r")
         assert wait_until(s, lambda: not late.exists(), 20, what="r to take it away"), ws.trace()[-800:]
+
+
+# @scenario SC-ai-quit-at-work-13
+@pytest.mark.parametrize("review", ["nothing-changed", "answered"])
+def test_a_program_left_running_is_asked_about_with_no_review_beside_it(tmp_path, review):
+    """The run is over and no review waits: it changed nothing, or he has answered.  Its program still runs, so the
+    quit names it and Enter is Cancel, and says nothing of changes; the program ends with the editor."""
+    writes = WRITES if review == "answered" else ""
+    ws = Ws(tmp_path, builtin=writes + "TOOL run_command sh -c 'echo $$ > ../job.pid; read x < ../hold' > /dev/null 2>&1 &"
+                              "@@TURN@@DONE ok", XWPE_AI_CONTAIN_FORCE="none")
+    os.mkfifo(tmp_path / "hold")                  # beside his folder: in it nothing is changed
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ui, "with-editor -> kept", 30), "the program did not outlive its command"
+        if review == "answered":
+            ws.owed()
+            ws.open_it()
+            s.key("a", delay=1.0)
+        else:
+            assert wait_trace(s, ws.ai, "agent end reason=done", 30), ws.trace()[-800:]
+        pid = tmp_path / "job.pid"
+        assert wait_until(s, lambda: pid.exists() and pid.read_text().strip(), 20, what="the program's number")
+        job = int(pid.read_text())
+        assert gui_owner.process_running(job), "the program is over already"
+        in_his_file(s)
+        box = " ".join(_quit_question(ws, s).split())
+        assert "A program the assistant started still runs" in box and "Its changes" not in box, shown(s)
+        s.key("\r", delay=0.8)
+        assert s.proc.poll() is None and gui_owner.process_running(job), "Enter ended it"
+        _quit_question(ws, s)
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(END_S) == 0
+    assert not gui_owner.process_running(job), "the program outlived the editor"
+
+
+# @scenario SC-ai-quit-at-work-14
+@pytest.mark.parametrize("ends", ["left", "killed"])
+def test_the_last_reply_is_kept_beside_the_review(tmp_path, ends):
+    """The assistant's last word is on the screen and its review waits.  He quits, or the editor is killed: the next
+    start has the review, and the conversation has the reply."""
+    ws = Ws(tmp_path, builtin=WRITES + "DONE The moat is filled.")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        in_his_file(s)
+        if ends == "left":
+            s.key(ALT_X, delay=0.0)
+            assert s.ended_within(END_S) == 0, shown(s)
+        else:
+            assert wait_trace(s, ws.ai, "changeset kept files=", 60), ws.trace()[-800:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(20) is not None
+    talk = "".join(p.read_text() for p in (tmp_path / "state").rglob("*.session"))
+    assert talk.count("The moat is filled.") == 1, "the reply is lost, or there twice:\n" + talk
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 20), shown(s)
 
 
 # @scenario SC-ai-quit-at-work-10
