@@ -39,6 +39,26 @@ void e_bars_use_style(int style);
  */
 int e_bar_length(WOPT *bar);
 
+/** The entries of a bar the screen has room for, with the column each stands at. */
+#define E_BAR_VIEW_MAX 16
+typedef struct {
+ int n;                         /* how many entries are shown */
+ int idx[E_BAR_VIEW_MAX];       /* each one's place in the bar */
+ int x[E_BAR_VIEW_MAX];         /* the column it starts at, as WOPT.x */
+} WpeBarView;
+
+/**
+ * e_bar_view - Which entries of a bar the row has room for, and where they stand.
+ * @bar: the bar; @n: how many entries it has; @rlim: the last column the row may use; @v: receives the view.
+ *
+ * What the user gets: on a screen as wide as the bar was made for the entries stand where they always stood, not
+ * one cell changes.  On a narrower one the entries that do not fit go whole, never cut, and the rest are packed
+ * to the left: Quit goes last, then Help, the window's own key, Close, and the others from the left.  The key of
+ * an entry that went keeps working, and no click lands on it.  The drawing and the mouse both ask this, so what
+ * is drawn is what a click answers.
+ */
+void e_bar_view(const WOPT *bar, int n, int rlim, WpeBarView *v);
+
 /**
  * e_bars_name_server - Name the language server on the bars that carry it.
  * @server: "Metals", "clangd", "pyright", ...

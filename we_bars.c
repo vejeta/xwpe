@@ -9,6 +9,7 @@
    we_bars.h. */
 
 #include "edit.h"
+#include "we_fit.h"
 
 #define STYLE_B WPE_STYLE_BIT(WPE_STYLE_BORLAND)
 #define STYLE_C WPE_STYLE_BIT(WPE_STYLE_MODERN)
@@ -405,6 +406,71 @@ void e_pack_button_bar(WOPT *bar, int n, int x0, int gap)
  {
   bar[i].x = x;
   x += (int)strlen(bar[i].t) + gap;
+ }
+}
+
+/** The rank of an entry of a bar: 0 is the last to go. */
+#define BAR_RANK_QUIT 0
+#define BAR_RANK_HELP 1
+#define BAR_RANK_OWN_KEY 2
+#define BAR_RANK_CLOSE 3
+#define BAR_RANK_REST 4          /* and the place of the entry on, so the left ones outlast the right */
+#define BAR_CLOSE_WORD "Close"
+
+/**
+ * e_bar_rank - How long an entry of a bar stays when the row is short of room.
+ * @bar: the bar; @i: the entry; @n: how many entries the bar has.
+ * Return: its rank, 0 the last to go.
+ */
+static int e_bar_rank(const WOPT *bar, int i, int n)
+{
+ if (i == n - 1)
+  return(BAR_RANK_QUIT);
+ if (i == 0)
+  return(BAR_RANK_HELP);
+ if (strstr(bar[i].t, BAR_CLOSE_WORD) != NULL)
+  return(BAR_RANK_CLOSE);
+ if (i == 1)
+  return(BAR_RANK_OWN_KEY);
+ return(BAR_RANK_REST + i);
+}
+
+/** The blanks between two entries when the bar is packed for a narrow screen. */
+#define BAR_VIEW_GAP 1
+
+void e_bar_view(const WOPT *bar, int n, int rlim, WpeBarView *v)
+{
+ int cells[E_BAR_VIEW_MAX], rank[E_BAR_VIEW_MAX], shown[E_BAR_VIEW_MAX];
+ int i, x = 0;
+
+ v->n = 0;
+ if (n > E_BAR_VIEW_MAX)
+  n = E_BAR_VIEW_MAX;
+ if (n <= 0)
+  return;
+ if (bar[n - 1].x + (int)strlen(bar[n - 1].t) <= rlim)
+ {
+  /* The row has room for the bar as it was made: every entry stands where it always stood. */
+  for (i = 0; i < n && bar[i].x < MAXSCOL; i++)
+  {
+   v->idx[v->n] = i;
+   v->x[v->n++] = bar[i].x;
+  }
+  return;
+ }
+ for (i = 0; i < n; i++)
+ {
+  cells[i] = (int)strlen(bar[i].t);
+  rank[i] = e_bar_rank(bar, i, n);
+ }
+ (void)wpe_fit_pack_by_rank(cells, rank, n, rlim, BAR_VIEW_GAP, shown);
+ for (i = 0; i < n; i++)
+ {
+  if (!shown[i])
+   continue;
+  v->idx[v->n] = i;
+  v->x[v->n++] = x;
+  x += cells[i] + BAR_VIEW_GAP;
  }
 }
 

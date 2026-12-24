@@ -885,6 +885,20 @@ void e_bottom_row_text(FARBE *fb, const char *text)
   e_pr_str(1, MAXSLNS - 1, text, fb->mt.fb, -1, -1, fb->mt.fb, fb->mt.fb);
 }
 
+/**
+ * e_status_bar_limit - The last column the bottom bar may use.
+ *
+ * The right edge of the row belongs to the project label when there is one, so the last entry of the bar never
+ * draws into it; the drawing and a click on the bar both ask for it.
+ */
+int e_status_bar_limit(void)
+{
+ extern const char *e_prj_status_label(void);
+ const char *prj = e_prj_status_label();
+
+ return(prj ? MAXSCOL - 3 - (int)strlen(prj) : MAXSCOL - 1);
+}
+
 int e_pr_uul(FARBE *fb)
 {
  extern WOPT *blst;
@@ -893,6 +907,7 @@ int e_pr_uul(FARBE *fb)
  char cursor_text[E_STATUS_CURSOR_MAX];
  int i, rlim;
  const char *prj;
+ WpeBarView view;
 
  e_status_stand_look();
  if (e_status_row_line())
@@ -917,12 +932,17 @@ int e_pr_uul(FARBE *fb)
  /* Reserve the right edge for the project label so the last button never
     draws into it, regardless of bar contents or label length. */
  prj = e_prj_status_label();
- rlim = prj ? MAXSCOL - 3 - (int)strlen(prj) : MAXSCOL - 1;
+ rlim = e_status_bar_limit();
  e_blk(MAXSCOL, 0, MAXSLNS-1, fb->mt.fb);
- for (i = 0; i < nblst && blst[i].x < MAXSCOL; ++i)
-  e_pr_str_scan(blst[i].x+1, MAXSLNS-1, blst[i].t, fb->mt.fb,
-			blst[i].s, blst[i].n, fb->ms.fb, blst[i].x,
-			i == nblst-1 ? rlim : blst[i+1].x-1);
+ e_bar_view(blst, nblst, rlim, &view);
+ for (i = 0; i < view.n; ++i)
+ {
+  const WOPT *entry = &blst[view.idx[i]];
+
+  e_pr_str_scan(view.x[i]+1, MAXSLNS-1, entry->t, fb->mt.fb,
+                entry->s, entry->n, fb->ms.fb, view.x[i],
+                i == view.n-1 ? rlim : view.x[i+1]-1);
+ }
  if (prj)
   e_pr_str(MAXSCOL - 2 - strlen(prj), MAXSLNS - 1,
            prj, fb->ms.fb, -1, -1, fb->ms.fb, fb->mt.fb);

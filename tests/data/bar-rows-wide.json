@@ -1,0 +1,22 @@
+{
+ "editor@100": " F1 Help  F2 Save  F3 Files  ^W Close F4 Search  ^L Again  F9 Build  Alt-X Quit                     ",
+ "editor@80": " F1 Help  F2 Save  F3 Files  ^W Close F4 Search  ^L Again  F9 Build  Alt-X Quit ",
+ "execute@100": " F1 Help            Execute            ^W Close W.                 Alt-X Quit                       ",
+ "execute@80": " F1 Help            Execute            ^W Close W.                 Alt-X Quit   ",
+ "file-manager@100": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit                       ",
+ "file-manager@80": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit   ",
+ "help@100": " F1 Help  <BSP> Back  <CR> Goto   PreVious     NexT    ^W Close      Alt-X Quit                     ",
+ "help@80": " F1 Help  <BSP> Back  <CR> Goto   PreVious     NexT    ^W Close      Alt-X Quit ",
+ "new-project@100": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit                       ",
+ "new-project@80": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit   ",
+ "open-project@100": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit                       ",
+ "open-project@80": " F1 Help   Edit   Attributes  Move  COpy  Remove  ^W Close W.      Alt-X Quit   ",
+ "options-colors@100": " F1 Help  F2 Save  F3 Files  ^W Close F4 Search  ^L Again  F9 Build  Alt-X Quit                     ",
+ "options-colors@80": " F1 Help  F2 Save  F3 Files  ^W Close F4 Search  ^L Again  F9 Build  Alt-X Quit ",
+ "read-block@100": " F1 Help            Read               ^W Close W.                 Alt-X Quit                       ",
+ "read-block@80": " F1 Help            Read               ^W Close W.                 Alt-X Quit   ",
+ "save-as@100": " F1 Help       Save       Change Dir       ^W Close W.             Alt-X Quit                       ",
+ "save-as@80": " F1 Help       Save       Change Dir       ^W Close W.             Alt-X Quit   ",
+ "window-list@100": " F1 Help  Add  Delete  ^W Close W.  Alt-X Quit                                                      ",
+ "window-list@80": " F1 Help  Add  Delete  ^W Close W.  Alt-X Quit                                  "
+}

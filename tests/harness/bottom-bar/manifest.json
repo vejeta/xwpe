@@ -1,6 +1,11 @@
 {
  "capability": "bottom-bar",
  "scenarios": [
+  {"id": "SC-bar-fit-01", "requirement": "On a screen as wide as a bottom bar was made for, not one cell of the bar changes", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_not_one_cell_of_a_bar_changes_where_it_fitted", "status": "new"},
+  {"id": "SC-bar-fit-02", "requirement": "On a narrow screen a bottom bar keeps its words whole, with Help and Quit always there", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_a_narrow_bar_has_whole_words_and_keeps_help_and_quit", "status": "new", "note": "red before: at 60 columns the editor lost F9 Build and Alt-X Quit"},
+  {"id": "SC-bar-fit-03", "requirement": "A click on a bottom bar's word answers it where the word is drawn", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_a_click_on_quit_answers_it_where_it_is_drawn", "status": "new"},
+  {"id": "SC-bar-fit-05", "requirement": "The bar of a source window in a debug session keeps whole words and a way out at 60 columns, in both key styles", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_the_bar_of_a_source_window_in_a_debug_session_keeps_whole_words_and_a_way_out", "status": "new", "needs": ["gdb"]},
+  {"id": "SC-bar-fit-06", "requirement": "The Modern style's bottom bar keeps whole words and its Quit at 60 and 40 columns", "layer": "ncurses", "test": "tests/test_bar_fit_narrow.py::test_the_modern_style_bar_keeps_whole_words_and_its_quit", "status": "new"},
   {"id": "SC-bar-fit-04", "requirement": "A row of key words keeps what fits whole, the lowest ranks go first", "layer": "c-unit", "test": "test_fit", "status": "new"}
  ]
 }

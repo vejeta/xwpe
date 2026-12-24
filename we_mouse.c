@@ -229,6 +229,7 @@ int e_m3_mouse()
  extern WOPT *blst;
  extern struct mouse e_mouse;
  extern int nblst;
+ WpeBarView view;
  int i, last;
 
  /* A click on another row is not a click on the bar. */
@@ -242,11 +243,14 @@ int e_m3_mouse()
     under the click. */
  if (!e_status_shows_hints())
   return(WPE_ESC);
- for(i = 1; i < nblst; i++)
-  if(e_mouse.x < blst[i].x) return(blst[i-1].as);
- last = nblst - 1;
- if (e_mouse.x <= blst[last].x + (int)strlen(blst[last].t))
-  return(blst[last].as);
+ e_bar_view(blst, nblst, e_status_bar_limit(), &view);   /* the entries that are drawn, where they stand */
+ if (view.n == 0)
+  return(0);                                              /* no bar, so no entry is under the click */
+ for(i = 1; i < view.n; i++)
+  if(e_mouse.x < view.x[i]) return(blst[view.idx[i-1]].as);
+ last = view.n - 1;
+ if (e_mouse.x <= view.x[last] + (int)strlen(blst[view.idx[last]].t))
+  return(blst[view.idx[last]].as);
  return(WPE_ESC);
 }
 
