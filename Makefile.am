@@ -3281,6 +3281,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_markers.py \
   tests/x11/incr_asker.py \
   tests/x11/incr_owner.py \
+  tests/x11/incr_reader.py \
   tests/x11/test_clipboard.py \
   tests/x11/test_clipboard_incr.py \
   tests/x11/test_clip_handover.py \

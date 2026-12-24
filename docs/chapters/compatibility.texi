@@ -403,7 +403,9 @@ over a megabyte included.  While a big text comes from another program the
 editor keeps answering, and @kbd{Esc} stops the paste.  When the other
 program stops sending, the status row says how many bytes came and that
 nothing was pasted, and the same @kbd{Ctrl-V} tries again; a text that did
-not come whole is never pasted in part.  When another program did not get a
+not come whole is never pasted in part.  Several programs may take a big
+copy of the editor at the same time and each gets all of it, even when you
+Copy something else while they do.  When another program did not get a
 Copy or a Cut (no memory, no connection), the status row says so, and
 @kbd{Ctrl-V} pastes the editor's own copy until that program copies
 something else.

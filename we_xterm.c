@@ -2257,15 +2257,130 @@ void e_x_tell_shim_alt_sides(void)
  wpe_ui_trace("x11 option as meta sides=%d", e_x_im_alt_sides());
 }
 
-/* The copy that goes to another program in pieces (INCR), one at a time: who
-   it goes to, where in the text it is, and whether one is under way. */
-static struct
+/* The text of a Copy, counted: the editor holds one reference as the current
+   copy and each program that is taking it in pieces holds one, so a new Copy
+   never cuts a transfer under way. */
+typedef struct
+{
+ size_t        refs;
+ size_t        len;
+ unsigned char bytes[];
+} EXText;
+
+/* The copy that goes to one program in pieces (INCR): who it goes to, where
+   in its text it is, and when it last moved.  One record for each asker (its
+   window and property), so any number of programs may take a copy at once. */
+typedef struct
 {
  int      active;
  Window   requestor;
  Atom     property, target;
  size_t   offset;
-} e_x_incr_out;
+ EXText  *text;
+ int64_t  last_ms;
+} EXTransfer;
+
+#define E_X_TRANSFERS         8
+#define E_X_TRANSFER_SILENT_MS 60000L      /* an asker that takes nothing for this long is let go */
+
+static EXText     *e_x_text_now;                 /* the current copy */
+static EXTransfer  e_x_out[E_X_TRANSFERS];
+static EXTransfer *e_x_serving;                  /* the transfer the event under work belongs to */
+
+/**
+ * e_x_text_new - Keep a copy of the text of a Copy, with one reference.
+ * Return: the text, or NULL when memory ran out.
+ */
+static EXText *e_x_text_new(const char *utf8, size_t len)
+{
+ EXText *t = WpeMalloc(sizeof(EXText) + len + 1);
+
+ if (t == NULL)
+  return NULL;
+ t->refs = 1;
+ t->len = len;
+ memcpy(t->bytes, utf8, len);
+ t->bytes[len] = '\0';
+ return t;
+}
+
+/** e_x_text_release - Give up one reference; the last one frees the text. */
+static void e_x_text_release(EXText *t)
+{
+ if (t == NULL)
+  return;
+ if (--t->refs == 0)
+  WpeFree(t);
+}
+
+/**
+ * e_x_transfer_end - Let one transfer go and free its hold on the text.
+ * @t: the transfer.
+ */
+static void e_x_transfer_end(EXTransfer *t)
+{
+ if (!t->active)
+  return;
+ t->active = 0;
+ e_x_text_release(t->text);
+ t->text = NULL;
+}
+
+/**
+ * e_x_transfer_find - The transfer of one asker.
+ * @window, @property: the asker's.
+ * Return: the transfer, or NULL.
+ */
+static EXTransfer *e_x_transfer_find(Window window, Atom property)
+{
+ int i;
+
+ for (i = 0; i < E_X_TRANSFERS; i++)
+  if (e_x_out[i].active && e_x_out[i].requestor == window &&
+      e_x_out[i].property == property)
+   return &e_x_out[i];
+ return NULL;
+}
+
+/**
+ * e_x_transfer_slot - A record for a new transfer.
+ *
+ * What the user gets: a second and a third program may take a copy at the
+ * same time.  Only when every record is busy does the one that moved longest
+ * ago give way.
+ * Return: a free record.
+ */
+static EXTransfer *e_x_transfer_slot(void)
+{
+ EXTransfer *oldest = &e_x_out[0];
+ int i;
+
+ for (i = 0; i < E_X_TRANSFERS; i++)
+ {
+  if (!e_x_out[i].active)
+   return &e_x_out[i];
+  if (e_x_out[i].last_ms < oldest->last_ms)
+   oldest = &e_x_out[i];
+ }
+ e_x_transfer_end(oldest);
+ return oldest;
+}
+
+/**
+ * e_x_transfer_drop_silent - Let go of the askers that stopped taking pieces.
+ *
+ * What the user gets: a program that hangs in the middle of a paste does not
+ * keep a big text in memory for the rest of the session.
+ */
+static void e_x_transfer_drop_silent(void)
+{
+ int64_t now = wpe_clock_ms();
+ int i;
+
+ for (i = 0; i < E_X_TRANSFERS; i++)
+  if (e_x_out[i].active && now - e_x_out[i].last_ms > E_X_TRANSFER_SILENT_MS)
+   e_x_transfer_end(&e_x_out[i]);
+}
 
 /* The most one piece of an INCR copy carries: under the request size every
    server allows (262140 bytes), so no piece fails for being too big. */
@@ -2324,33 +2439,40 @@ static size_t e_x_incr_piece_bytes(void)
  *
  * What the user gets: a big Cut or Copy (more than a request may carry)
  * arrives in the other program whole, in pieces it asks for one by one,
- * instead of an error and an empty paste.  A new copy ends one under way.
+ * instead of an error and an empty paste.  Every program that asks gets
+ * all of the text it asked for, at the same time as the others, and a new
+ * Copy meanwhile does not cut it.
  */
 static void e_x_give_text(XSelectionEvent *se)
 {
- size_t len;
+ EXTransfer *t;
+ long size;
 
  if (!e_x_conn_usable("the selection"))
   return;
- len = strlen((char *)WpeXInfo.selection);
- if (len <= e_x_one_request_bytes())
+ if (e_x_text_now->len <= e_x_one_request_bytes())
  {
   XChangeProperty(se->display, se->requestor, se->property, se->target, 8,
-    PropModeReplace, WpeXInfo.selection, (int)len);
+    PropModeReplace, e_x_text_now->bytes, (int)e_x_text_now->len);
   return;
  }
+ t = e_x_transfer_find(se->requestor, se->property);
+ if (t != NULL)
+  e_x_transfer_end(t);
+ t = e_x_transfer_slot();
+ t->active = 1;
+ t->requestor = se->requestor;
+ t->property = se->property;
+ t->target = se->target;
+ t->offset = 0;
+ t->text = e_x_text_now;
+ t->text->refs++;
+ t->last_ms = wpe_clock_ms();
+ e_x_serving = t;
+ size = (long)t->text->len;
  XSelectInput(se->display, se->requestor, PropertyChangeMask);
- {
-  long size = (long)len;
-
-  XChangeProperty(se->display, se->requestor, se->property, WpeXInfo.incr_atom, 32,
-    PropModeReplace, (unsigned char *)&size, 1);
- }
- e_x_incr_out.active = 1;
- e_x_incr_out.requestor = se->requestor;
- e_x_incr_out.property = se->property;
- e_x_incr_out.target = se->target;
- e_x_incr_out.offset = 0;
+ XChangeProperty(se->display, se->requestor, se->property, WpeXInfo.incr_atom, 32,
+   PropModeReplace, (unsigned char *)&size, 1);
 }
 
 /**
@@ -2360,28 +2482,26 @@ static void e_x_give_text(XSelectionEvent *se)
  */
 static void e_x_incr_next_piece(XPropertyEvent *ev)
 {
- size_t len, piece;
+ EXTransfer *t;
+ size_t piece;
 
  if (!e_x_conn_usable("the selection"))
   return;
- if (!e_x_incr_out.active || ev->state != PropertyDelete ||
-     ev->window != e_x_incr_out.requestor || ev->atom != e_x_incr_out.property)
+ if (ev->state != PropertyDelete)
   return;
- if (!WpeXInfo.selection)
- {
-  e_x_incr_out.active = 0;
+ t = e_x_transfer_find(ev->window, ev->atom);
+ if (t == NULL)
   return;
- }
- len = strlen((char *)WpeXInfo.selection);
- piece = len - e_x_incr_out.offset;
+ e_x_serving = t;
+ t->last_ms = wpe_clock_ms();
+ piece = t->text->len - t->offset;
  if (piece > e_x_incr_piece_bytes())
   piece = e_x_incr_piece_bytes();
- XChangeProperty(WpeXInfo.display, e_x_incr_out.requestor, e_x_incr_out.property,
-   e_x_incr_out.target, 8, PropModeReplace,
-   WpeXInfo.selection + e_x_incr_out.offset, (int)piece);
- e_x_incr_out.offset += piece;
+ XChangeProperty(WpeXInfo.display, t->requestor, t->property,
+   t->target, 8, PropModeReplace, t->text->bytes + t->offset, (int)piece);
+ t->offset += piece;
  if (piece == 0)
-  e_x_incr_out.active = 0;
+  e_x_transfer_end(t);
  XFlush(WpeXInfo.display);
 }
 
@@ -2449,8 +2569,8 @@ static void e_x_answer_selection_clear(void)
      XGetSelectionOwner(WpeXInfo.display, WpeXInfo.clipboard_atom)
        != WpeXInfo.window)
  {
-  e_x_incr_out.active = 0;
-  WpeFree(WpeXInfo.selection);
+  e_x_text_release(e_x_text_now);       /* a program still taking it keeps its own reference */
+  e_x_text_now = NULL;
   WpeXInfo.selection = NULL;
  }
 }
@@ -2465,9 +2585,14 @@ static void e_x_answer_selection_clear(void)
  */
 static int e_x_transfer_error(Display *dpy, XErrorEvent *err)
 {
+ int i;
+
  (void)dpy;
- (void)err;
- e_x_incr_out.active = 0;
+ for (i = 0; i < E_X_TRANSFERS; i++)
+  if (e_x_out[i].active && e_x_out[i].requestor == err->resourceid)
+   e_x_transfer_end(&e_x_out[i]);
+ if (e_x_serving != NULL)
+  e_x_transfer_end(e_x_serving);
  return 0;
 }
 
@@ -2483,6 +2608,8 @@ static void e_x_selection_event(XEvent *ev)
  if (!e_x_conn_usable("the selection"))
   return;
  kept = XSetErrorHandler(e_x_transfer_error);
+ e_x_serving = NULL;
+ e_x_transfer_drop_silent();
  if (ev->type == SelectionRequest)
   e_x_answer_selection_request(&ev->xselectionrequest);
  else if (ev->type == SelectionClear)
@@ -2490,6 +2617,7 @@ static void e_x_selection_event(XEvent *ev)
  else
   e_x_incr_next_piece(&ev->xproperty);
  XSync(WpeXInfo.display, False);          /* an error of the asker's window comes here, not later */
+ e_x_serving = NULL;
  XSetErrorHandler(kept);
 }
 
@@ -3759,17 +3887,15 @@ static int e_clip_x_set(const char *utf8, int len)
   return(E_CLIP_REFUSED);
  if (len < 0)
   return(E_CLIP_REFUSED);
- e_x_incr_out.active = 0;
- if (WpeXInfo.selection)
+ e_x_transfer_drop_silent();
+ e_x_text_release(e_x_text_now);         /* a program still taking the old copy keeps its own reference */
+ e_x_text_now = e_x_text_new(utf8, (size_t)len);
+ if (e_x_text_now == NULL)
  {
-  WpeFree(WpeXInfo.selection);
   WpeXInfo.selection = NULL;
- }
- WpeXInfo.selection = WpeMalloc(len + 1);
- if (WpeXInfo.selection == NULL)
   return(E_CLIP_REFUSED);       /* no memory for the bytes: no selection is taken */
- memcpy(WpeXInfo.selection, utf8, (size_t)len);
- WpeXInfo.selection[len] = '\0';
+ }
+ WpeXInfo.selection = e_x_text_now->bytes;
  XSetSelectionOwner(WpeXInfo.display, WpeXInfo.selection_atom,
                     WpeXInfo.window, CurrentTime);
  XSetSelectionOwner(WpeXInfo.display, WpeXInfo.clipboard_atom,

@@ -12,6 +12,7 @@ it, and a big copy in the editor arrives whole in another program.
 The owners: xclip (real, big texts) and tests/x11/incr_owner.py (a stand-in
 that stops after some pieces), run by the system python-xlib.
 """
+import hashlib
 import os
 import subprocess
 
@@ -200,3 +201,79 @@ def test_a_stopped_paste_never_leaves_half_a_text_in_the_next_one(xwpe, tmp_path
     assert xwpe.proc.poll() is None
     added = len(saved) - SOURCE_BYTES - 1
     assert added in (0, SLOW_TEXT_BYTES), "part of a text was pasted as whole: %d of %d bytes" % (added, SLOW_TEXT_BYTES)
+
+
+READER = os.path.join(os.path.dirname(__file__), "incr_reader.py")
+ASKED_TEXT_BYTES = 20_000_000      # more than one request of the server carries: it goes in pieces
+READER_PIECE_S = 0.1
+NEW_COPY_AFTER_S = 1.5
+
+
+def _reader_result(path):
+    """(bytes, sha1) the stand-in reader wrote once it had the whole text, or None."""
+    if not path.exists():
+        return None
+    words = path.read_text().split()
+    if len(words) != 2:
+        return None                                    # the reader is writing it right now
+    return int(words[0]), words[1]
+
+
+def _start_reader(tmp_path, request, name, delay):
+    result = tmp_path / (name + ".result")
+    launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
+                  ["/usr/bin/python3", READER, str(result), str(delay)])
+    return result
+
+
+def _copy_whole(xwpe):
+    xwpe.key("ctrl+k")
+    xwpe.key("x")                                      # Mark Whole
+    xwpe.key("ctrl+c")
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _text(ASKED_TEXT_BYTES)}], indirect=True)
+def test_programs_that_ask_at_the_same_time_each_get_the_whole_text(xwpe, tmp_path, request):
+    want = (ASKED_TEXT_BYTES, hashlib.sha1(_text(ASKED_TEXT_BYTES).encode()).hexdigest())
+    _copy_whole(xwpe)
+    wait_for(lambda: len(_selection()) == ASKED_TEXT_BYTES, "the whole copy to reach another program", PASTE_WAIT_S)
+    results = [_start_reader(tmp_path, request, name, delay)
+               for name, delay in (("slow1", READER_PIECE_S), ("quick", 0.0), ("slow2", READER_PIECE_S))]
+    wait_for(lambda: all(_reader_result(r) for r in results), "the three programs to end their paste", PASTE_WAIT_S)
+    assert [_reader_result(r) for r in results] == [want] * 3
+    assert xwpe.proc.poll() is None
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _text(ASKED_TEXT_BYTES)}], indirect=True)
+def test_an_asker_that_dies_does_not_cut_the_others(xwpe, tmp_path, request):
+    want = (ASKED_TEXT_BYTES, hashlib.sha1(_text(ASKED_TEXT_BYTES).encode()).hexdigest())
+    _copy_whole(xwpe)
+    wait_for(lambda: len(_selection()) == ASKED_TEXT_BYTES, "the whole copy to reach another program", PASTE_WAIT_S)
+    slow = _start_reader(tmp_path, request, "slow", READER_PIECE_S)
+    died = tmp_path / "asker.done"
+    launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
+                  ["/usr/bin/python3", ASKER, str(died)])
+    quick = _start_reader(tmp_path, request, "quick", 0.0)
+    wait_for(lambda: died.exists() and _reader_result(slow) and _reader_result(quick),
+             "the two programs that stay to end their paste", PASTE_WAIT_S)
+    assert [_reader_result(slow), _reader_result(quick)] == [want] * 2
+    assert xwpe.proc.poll() is None
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _text(ASKED_TEXT_BYTES)}], indirect=True)
+def test_a_new_copy_does_not_cut_a_paste_that_is_under_way(xwpe, tmp_path, request):
+    want = (ASKED_TEXT_BYTES, hashlib.sha1(_text(ASKED_TEXT_BYTES).encode()).hexdigest())
+    _copy_whole(xwpe)
+    wait_for(lambda: len(_selection()) == ASKED_TEXT_BYTES, "the whole copy to reach another program", PASTE_WAIT_S)
+    result = _start_reader(tmp_path, request, "slow", READER_PIECE_S)
+    gui_owner.hold_for(NEW_COPY_AFTER_S, "the slow program to be half way through its paste")
+    assert _reader_result(result) is None, "the paste ended before the new Copy"
+    xwpe.key("ctrl+k")
+    xwpe.key("h")                                      # Hide Block
+    xwpe.key("ctrl+Home")
+    xwpe.key("shift+Down")
+    xwpe.key("ctrl+c")
+    wait_for(lambda: len(_selection()) < ASKED_TEXT_BYTES, "the new copy to reach another program", PASTE_WAIT_S)
+    wait_for(lambda: _reader_result(result), "the slow program to end its paste", PASTE_WAIT_S)
+    assert _reader_result(result) == want, "the paste under way was cut or changed by the new Copy"
+    assert xwpe.proc.poll() is None

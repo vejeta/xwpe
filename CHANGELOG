@@ -3140,6 +3140,9 @@ Changes
   or Copy in the editor, over 16 MB included, arrives whole in the other
   program. A copy of 20 MB used to end the editor with the unsaved text; a
   program that closes its window in the middle of a paste no longer does.
+  Several programs may take a big copy at the same time, each gets all of
+  it, and a new Copy in the editor while one is pasting does not cut it.
+  A paste you stopped can no longer leave half a text in the next one.
 * A Copy or Cut that other programs could not take now says so. The status
   row tells that other programs did not get the copy, and the next Paste
   gives your own copy, not the text another program holds meanwhile.
