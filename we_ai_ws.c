@@ -9986,16 +9986,28 @@ enum { WS_LIST_ALL, WS_LIST_GONE, WS_LIST_PRESENT };
 static int ws_stage_listed(const WsStageEntry *e, int which);
 static int ws_stage_replaced_by_folder(const WsStage *s, int i);
 
+/**
+ * ws_hookcmt_ask - One question to the repository's git about the commit with the hooks, waited for as a level.
+ * @git_args: the words after `git`; @len: receives the answer's length.
+ * Return: the malloc'd answer, or NULL when git did not answer or answered nothing.
+ */
+static char *ws_hookcmt_ask(const char *git_args, size_t *len)
+{
+ WpeAiWaitScope scope;
+ char *answer;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
+ answer = ws_git_answer(ck_dir, git_args, 0, len);
+ wpe_ai_wait_scope_leave(&scope);
+ return answer;
+}
+
 /** ws_git_dir - The repository's git folder, absolute, malloc'd; NULL when git did not say. */
 static char *ws_git_dir(void)
 {
- WpeAiWaitScope scope;
  size_t len;
- char *dir;
+ char *dir = ws_hookcmt_ask("rev-parse --absolute-git-dir", &len);
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
- dir = ws_git_answer(ck_dir, "rev-parse --absolute-git-dir", 0, &len);
- wpe_ai_wait_scope_leave(&scope);
  if (dir) dir[strcspn(dir, "\n")] = '\0';
  return dir;
 }
@@ -10107,29 +10119,25 @@ static void ws_hookcmt_use(WsHookCommit *a)
  */
 static int ws_hookcmt_ours(WsHookCommit *a)
 {
- WpeAiWaitScope scope;
  char args[WS_OBJECT_ID_ROOM + 96], sha[WS_OBJECT_ID_ROOM], *out, *names, *p;
  size_t len, at;
  int i, ours = 0;
 
  if (WPE_FMT_WHOLE(args, "rev-list --first-parent --reverse --parents %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK)
   return -1;
- wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
- out = ws_git_answer(ck_dir, "rev-parse -q --verify HEAD", 0, &len);
+ out = ws_hookcmt_ask("rev-parse -q --verify HEAD", &len);
  a->moved = out && strncmp(out, a->old_head, strlen(a->old_head)) != 0;
  free(out);
  /* An empty answer reads as no answer, so first ask how many commits there are: "0" is an answer. */
- if (WPE_FMT_WHOLE(sha, "rev-list --first-parent --count %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK) {
-  wpe_ai_wait_scope_leave(&scope);
+ if (WPE_FMT_WHOLE(sha, "rev-list --first-parent --count %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK)
   return -1;
- }
- out = ws_git_answer(ck_dir, sha, 0, &len);
- if (!out) { wpe_ai_wait_scope_leave(&scope); wpe_ai_trace("changeset hooks count unknown"); return -1; }
+ out = ws_hookcmt_ask(sha, &len);
+ if (!out) { wpe_ai_trace("changeset hooks count unknown"); return -1; }
  i = atoi(out);
  free(out);
- if (i == 0) { wpe_ai_wait_scope_leave(&scope); return 0; }
- out = ws_git_answer(ck_dir, args, 0, &len);
- if (!out) { wpe_ai_wait_scope_leave(&scope); wpe_ai_trace("changeset hooks list unknown"); return -1; }
+ if (i == 0) return 0;
+ out = ws_hookcmt_ask(args, &len);
+ if (!out) { wpe_ai_trace("changeset hooks list unknown"); return -1; }
  sha[0] = '\0';
  if (out[0]) {
   p = out + strcspn(out, " \n");
@@ -10141,14 +10149,13 @@ static int ws_hookcmt_ours(WsHookCommit *a)
  }
  free(out);
  if (sha[0] && WPE_FMT_WHOLE(args, "diff-tree -r --name-only -z --no-commit-id --root %s", sha) == WPE_FMT_OK) {
-  names = ws_git_answer(ck_dir, args, 0, &len);
-  if (!names) { wpe_ai_wait_scope_leave(&scope); return -1; }
+  names = ws_hookcmt_ask(args, &len);
+  if (!names) return -1;
   for (at = 0; at < len && !ours; at += strlen(names + at) + 1)
    for (i = 0; i < a->names.nlisted; i++)
     if (strcmp(names + at, a->names.listed[i]) == 0) { ours = 1; break; }
   free(names);
  }
- wpe_ai_wait_scope_leave(&scope);
  return ours;
 }
 
@@ -10254,7 +10261,7 @@ static int ws_hookcmt_settle(FENSTER *f, WsHookCommit *a, int how, int status, c
 
 static void ws_hookcmt_free(WsHookCommit *a)
 {
- if (a->room.path[0]) wpe_contain_room_drop(&a->room);     /* a run that was never settled */
+ if (a->room.path[0]) ws_git_room_finish(&a->room, NULL, 0);     /* a run that was never settled */
  free(a->answers[0].text);
  ws_hookcmt_names_free(&a->names);
  free(a);
@@ -10310,7 +10317,6 @@ static int ws_hookcmt_busy_say(FENSTER *f, const char *gitdir)
 static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
 {
  WsHookNames nm;
- WpeAiWaitScope scope;
  char args[WS_HOOKCMT_ARGS_MAX + 64], *words, *text;
  size_t len;
 
@@ -10321,9 +10327,7 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
  if (!words) return -1;
  if (WPE_FMT_WHOLE(args, "diff --cached --name-only --%s", words) != WPE_FMT_OK) { free(words); return -1; }
  free(words);
- wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
- text = ws_git_answer(ck_dir, args, 0, &len);
- wpe_ai_wait_scope_leave(&scope);
+ text = ws_hookcmt_ask(args, &len);
  if (!text) return -1;
  text[strcspn(text, "\n")] = '\0';
  (void)wpe_fmt_shown(out, n, "%s", text);
