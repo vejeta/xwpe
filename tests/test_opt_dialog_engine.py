@@ -61,9 +61,10 @@ ONE_STOP_PER_GROUP = "e_add_pswstr"   # first argument: the group the radio join
 NO_STOP = ("e_add_txtstr", "e_add_spswstr")
 WIDGET_CALL = re.compile(r"\b(e_add_\w+)\s*\(\s*([^,\s]*)")
 LOOP_HEADER = re.compile(r"\b(for|while)\s*\(")
-# A helper that adds a group of widgets to the dialog (ai_opt_contain_add).
-# Its widget calls are the dialog's, so the count reads them where they are.
-HELPER_CALL = re.compile(r"\b(ai_opt_\w+_add)\s*\(")
+# A helper that is given the dialog, whatever its name, may add widgets to it
+# (ai_opt_contain_add, ai_opt_add_field).  Its widget calls are the dialog's,
+# so the count reads them where they are.
+HELPER_CALL = re.compile(r"\b(ai_opt_\w+)\s*\(\s*o\s*,")
 AGENT_ROW_LABEL = "Built-in"          # the Agent radio: only in the host build
 
 
