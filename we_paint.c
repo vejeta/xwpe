@@ -1779,6 +1779,17 @@ int wpe_paint_keys_kept(void)
 }
 
 /**
+ * wpe_paint_keys_room - How many more keys the store of kept keys takes.
+ *
+ * What the user gets: a box that keeps what he types can say, before the
+ * store is full, that what he types from then on is lost.
+ */
+int wpe_paint_keys_room(void)
+{
+ return(WPE_PAINT_KEPT_MAX - paint_kept_n);
+}
+
+/**
  * wpe_paint_keys_next - The oldest kept key that was released, taken.
  * @out: what it carried.
  *
@@ -2263,6 +2274,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  if (ask->shown)
   return ask->dropped;
  ask->shown = 1;
+ paint_question_in_paste = 0;
  paint_question_keys_to_window();
  paint_box_opener = paint_last_key;
  paint_box_first = 1;
@@ -2326,6 +2338,37 @@ static int wpe_paint_ask_stream(void)
 }
 
 /**
+ * paint_question_read_one - Read one key of a question that keeps what is typed.
+ * @ask: the question.
+ *
+ * A pasted key is returned like any other, so the question sees every one of
+ * them and can say, before the store of kept keys is full, that no more is
+ * kept.  What stays in the module is whether this key was inside a paste and
+ * whether it ended it, for wpe_paint_question_keep.
+ * Return: the key.
+ */
+static int paint_question_read_one(WpeAsk *ask)
+{
+ int was_in_paste = paint_question_in_paste, c, streaming;
+
+ paint_question_last_set = 0;
+ paint_question_ends_paste = 0;
+ c = wpe_paint_modal_getch();
+ streaming = wpe_paint_ask_stream();
+ if (streaming)
+ {
+  ask->pasted = 1;
+  paint_question_in_paste = 1;
+ }
+ else
+ {
+  paint_question_ends_paste = was_in_paste;
+  paint_question_in_paste = 0;
+ }
+ return c;
+}
+
+/**
  * wpe_paint_ask_key - Read the user's answer to a question on the screen.
  * @ask: the question; its words are already drawn.
  *
@@ -2350,24 +2393,19 @@ int wpe_paint_ask_key(WpeAsk *ask)
                              ask->pasted);
  paint_quiet_begin();
  paint_asking++;               /* what is kept for his window waits for the question to close */
- paint_question_in_paste = 0;
- paint_question_ends_paste = 0;
- do
+ if (ask->keeps_letters)
+  c = paint_question_read_one(ask);
+ else
  {
-  paint_question_last_set = 0;
-  c = wpe_paint_modal_getch();
-  streaming = wpe_paint_ask_stream();
-  if (streaming)
+  do
   {
-   ask->pasted = 1;
-   paint_question_in_paste = 1;
-   if (ask->keeps_letters)
-    wpe_paint_question_keep(c);    /* a pasted key is his text, not an answer */
+   c = wpe_paint_modal_getch();
+   streaming = wpe_paint_ask_stream();
+   if (streaming)
+    ask->pasted = 1;
   }
+  while (streaming);
  }
- while (streaming);
- paint_question_ends_paste = paint_question_in_paste;
- paint_question_in_paste = 0;
  paint_asking--;
  paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)

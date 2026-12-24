@@ -5479,6 +5479,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->guarded = 0;     /* until its opener says the program opened it for him */
  o->letters_off = 0;
  o->text_typed = 0;
+ o->text_full = 0;
  o->text_file[0] = '\0';
  o->guard_row = 0;
  return(o);
@@ -5504,13 +5505,19 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  * returned.  The terminal backend clears the flag when it sees the paste's
  * end marker, so the loop ends with the paste.
  */
-static int e_opt_getch(const W_OPTSTR *o)
+static void e_opt_keeps_text(W_OPTSTR *o, int c);
+
+static int e_opt_getch(W_OPTSTR *o)
 {
  extern int g_bracketed_paste;
  int c;
 
  do
+ {
   c = wpe_paint_box_key(o->ask);
+  if (g_bracketed_paste && o->letters_off)
+   e_opt_keeps_text(o, c);          /* a pasted key under such a box is his text, kept */
+ }
  while (g_bracketed_paste);
  return c;
 }
@@ -6182,6 +6189,11 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 #define E_OPT_WAIT_WORDS "Wait a second, then press it again"
 /* The most the line that says where his text goes may be. */
 #define E_OPT_TEXT_WORDS_MAX 160
+/* The most cells of the box's row that says how it is answered. */
+#define E_OPT_ROW_CELLS      200
+/* When the store of kept keys has less room than this, the box says that what
+   he types is lost from now on (a paste fills it in a moment). */
+#define E_OPT_ROOM_WARN      4096
 /* ... and for a box too narrow for it (40 columns). */
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
@@ -6225,25 +6237,22 @@ static int e_opt_turns_page(W_OPTSTR *o, int c)
  */
 static void e_opt_say(W_OPTSTR *o, const char *words)
 {
- char row[MAXSCOL + 1];
+ char fitted[WPE_FIT_SIZE(E_OPT_ROW_CELLS)];
+ char row[WPE_FIT_SIZE(E_OPT_ROW_CELLS) + E_OPT_ROW_CELLS];
  int inner = o->xe - o->xa - 3;   /* the cells between the frames, less the blank
                                      e_pr_text clears on each side of its text */
- int len = (int)strlen(words);
- int x;
+ WpeFit fit;
+ int left;
 
  if (inner < 1)
   return;
- if (len > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
+ if (inner > E_OPT_ROW_CELLS)
+  inner = E_OPT_ROW_CELLS;
+ if (wpe_fit_cells(words) > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
   words = E_OPT_WAIT_SHORT;
- len = (int)strlen(words);
- if (inner > MAXSCOL)
-  inner = MAXSCOL;
- if (len > inner)
-  len = inner;                           /* a narrow box shows what fits */
- x = (inner - len) / 2;
- memset(row, ' ', (size_t)inner);
- memcpy(row + x, words, (size_t)len);
- row[inner] = '\0';
+ fit = wpe_fit_start(fitted, sizeof fitted, words, inner);   /* a narrow box shows what fits, whole letters */
+ left = (inner - fit.cells) / 2;
+ snprintf(row, sizeof row, "%*s%s%*s", left, "", fitted, inner - fit.cells - left, "");
  e_pr_text(o->xa + 2, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
@@ -6269,7 +6278,9 @@ static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
   WPE_FMT_SHOWN(how, "Alt-%c %s, Esc closes this", letter, does);
  else
   WPE_FMT_SHOWN(how, "Esc closes this");
- if (o->text_typed)
+ if (o->text_full)
+  wpe_fmt_shown(words, size, "Full: no more of your text is kept. %s", how);
+ else if (o->text_typed)
   wpe_fmt_shown(words, size, "Your text goes to %s. %s", o->text_file, how);
  else
   wpe_fmt_shown(words, size, "%s", how);
@@ -6293,9 +6304,14 @@ static void e_opt_say_how(const W_OPTSTR *o)
  */
 static void e_opt_keeps_text(W_OPTSTR *o, int c)
 {
+ int was_typed = o->text_typed, was_full = o->text_full;
+
  wpe_paint_question_keep(c);
  o->text_typed = 1;
- e_opt_say_how(o);
+ if (wpe_paint_keys_room() < E_OPT_ROOM_WARN)
+  o->text_full = 1;
+ if (!was_typed || o->text_full != was_full)
+  e_opt_say_how(o);                /* the row is drawn when it changes, not for each key of a paste */
 }
 
 /**

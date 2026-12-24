@@ -442,6 +442,7 @@ PASTE_OPEN, PASTE_CLOSE = "\033[200~", "\033[201~"
 # the words the bottom row then says; the kept text is given back first.
 PASTE_TOO_LONG = 70000
 LOST_WORDS = "characters typed while the question was up were lost"
+FULL_WORDS = "Full: no more of your text is kept."
 KEPT_GIVEN_BACK_S = 60
 
 def _fake_server(tmp_path, monkeypatch):
@@ -688,6 +689,24 @@ def test_keys_kept_for_a_window_that_ends_in_between_are_dropped_and_counted(tmp
         w.close()
 
 
+def test_a_long_name_of_wide_letters_is_cut_on_a_whole_letter_in_the_boxs_line(tmp_path, monkeypatch):
+    """The file his text goes to has a name of 42 wide letters: the box's line
+    cuts it on a whole letter, with the cut mark, and draws no stray byte."""
+    name = "\u65e5\u672c\u8a9e" * 14 + ".scala"
+    w, trace, release = _held_start_box(tmp_path, monkeypatch, files=((name, "object Demo\n"),))
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        w.key("a", delay=0.2)
+        assert wait_until(w, lambda: "Your text goes to" in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the box's line about his text"), w.text()
+        screen = "\n".join(w.display())
+        assert "\\x" not in screen and "\ufffd" not in screen, screen
+        assert "\u65e5\u672c\u8a9e..." in screen or "..." in screen.split("Your text goes to")[1].split("\n")[0], screen
+    finally:
+        w.close()
+
+
 def test_the_box_says_from_the_start_how_it_is_answered_and_then_where_his_text_goes(tmp_path, monkeypatch):
     """The box's own line says Alt-R runs it and Esc closes it before any key;
     after his first key it also names the file his text goes to."""
@@ -733,6 +752,9 @@ def test_a_paste_past_the_stores_room_says_how_many_characters_were_lost(tmp_pat
         os.write(w.master_fd, (PASTE_OPEN + "a" * PASTE_TOO_LONG + PASTE_CLOSE).encode())
         assert wait_until(w, lambda: "question kept a key" in gui_owner.trace_text(trace),
                           tmo=SERVER_ENDS_S, what="the paste to be kept")
+        # While the box stands it tells him that no more is kept, before the rest is lost.
+        assert wait_until(w, lambda: FULL_WORDS in " ".join(w.display()), tmo=KEPT_GIVEN_BACK_S,
+                          what="the box to say that no more of his text is kept"), w.text()
         _answer_start_box(w, trace)
         assert wait_until(w, lambda: LOST_WORDS in " ".join(w.display()), tmo=KEPT_GIVEN_BACK_S,
                           what="the words about the lost characters"), w.text()
