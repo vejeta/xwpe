@@ -22026,7 +22026,23 @@ static int ai_apply_search_replace(const char *old, const char *body,
  */
 static int ai_html_is_white(char c)
 {
- return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' || c == '\n';
+ return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v';
+}
+
+/**
+ * ai_html_breaks_before - The line breaks in the run of white space that ends the text, blanks between them
+ * not counted, so "\n \n \n" is three.  Counts up to AI_HTML_BREAK_RUN_MAX.
+ */
+static size_t ai_html_breaks_before(const char *out, size_t o)
+{
+ size_t breaks = 0;
+
+ while (o > 0 && breaks < AI_HTML_BREAK_RUN_MAX && (ai_html_is_white(out[o - 1]) || out[o - 1] == '\n')) {
+  if (out[o - 1] == '\n')
+   breaks++;
+  o--;
+ }
+ return breaks;
 }
 
 /**
@@ -22034,7 +22050,7 @@ static int ai_html_is_white(char c)
  * @out: the text so far; @o: its length, advanced; @c: the byte.
  *
  * What the model gets: white space runs longer than AI_HTML_WHITE_RUN_MAX, and line breaks longer than
- * AI_HTML_BREAK_RUN_MAX, are cut here, before the text is cut to its room, so a page that begins with 12 KB of
+ * AI_HTML_BREAK_RUN_MAX (blanks between them not counted), are cut here, before the text is cut to its room, so a page that begins with 12 KB of
  * white space still gives the model its words, while the indentation of a source file or a recipe, or of a
  * preformatted block, is kept as it is.
  */
@@ -22048,13 +22064,8 @@ static void ai_html_put_char(char *out, size_t *o, char c)
   if (run >= AI_HTML_WHITE_RUN_MAX)
    return;
  }
- if (c == '\n') {
-  run = 0;
-  while (run < AI_HTML_BREAK_RUN_MAX && run < *o && out[*o - 1 - run] == '\n')
-   run++;
-  if (run >= AI_HTML_BREAK_RUN_MAX)
-   return;
- }
+ if (c == '\n' && ai_html_breaks_before(out, *o) >= AI_HTML_BREAK_RUN_MAX)
+  return;
  out[(*o)++] = c;
 }
 

@@ -208,7 +208,10 @@ def test_w10_the_layout_of_source_text_is_kept(tmp_path, ctype, body):
     ("../new?x=1", "/a/b/old", "/a/new?x=1"),
     ("/root?y=2", "/a/b/old", "/root?y=2"),
     ("here", "/a/b/old", "/a/b/here"),
-    ("./up/../there", "/a/b/old", "/a/b/there")])
+    ("./up/../there", "/a/b/old", "/a/b/there"),
+    ("?x=1", "/a/page", "/a/page?x=1"),
+    ("#sec", "/a/page", "/a/page#sec"),
+    ("here?u=x/../y", "/a/b/old", "/a/b/here?u=x/../y")])
 def test_w11_a_relative_location_is_resolved_against_the_page(tmp_path, location, base_path, want):
     srv = _moved_server(location)
     try:
@@ -217,6 +220,35 @@ def test_w11_a_relative_location_is_resolved_against_the_page(tmp_path, location
     finally:
         _stop(srv)
     assert "moved to http://127.0.0.1:%d%s;" % (port, want) in told, told[-500:]
+
+
+# @scenario SC-ai-web-url-long-11
+def test_w11b_a_location_with_a_scheme_of_its_own_is_handed_over_as_it_is(tmp_path):
+    srv = _moved_server("mailto:someone@example.org")
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/a/b" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    assert "moved to mailto:someone@example.org;" in told, told[-500:]
+
+
+# @scenario SC-ai-web-url-long-10
+@pytest.mark.parametrize("body", [
+    "a" + " " * 70 + "\nb\n",
+    ("x" * 79 + "\n") * 3 + " " * 70 + "\nlast\n",
+    "\t\n" * 14000 + "WORDS_AFTER_TABS_AND_BREAKS\n"])
+def test_w10b_line_breaks_survive_the_cut_of_a_blank_run(tmp_path, body):
+    srv = _page_server(body.encode(), "text/plain")
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/src" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    if body.startswith("a"):
+        assert "\\nb" in told, told[-300:]
+    elif body.startswith("x"):
+        assert "\\nlast" in told and told.count("xxxxxxxxxx") >= 3, told[-300:]
+    else:
+        assert "WORDS_AFTER_TABS_AND_BREAKS" in told, told[-300:]
 
 
 # @scenario SC-ai-web-url-long-12

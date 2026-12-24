@@ -3068,7 +3068,7 @@ static int ai_web_status_moved(int status)
  * answered "../new?x=1" or "/new".
  * Return: the address in memory of its own (free it), or NULL when memory ran out.
  */
-static char *ai_web_resolve(const char *base, const char *loc)
+static char *ai_web_resolve_path(const char *base, const char *loc)
 {
  const char *auth = strstr(base, "://");
  const char *root, *end, *dir_end;
@@ -3116,6 +3116,51 @@ static char *ai_web_resolve(const char *base, const char *loc)
  }
  out[o] = '\0';
  free(joined);
+ return out;
+}
+
+/**
+ * ai_web_has_scheme - Does a Location begin with a scheme of its own ("https:", "mailto:")?
+ */
+static int ai_web_has_scheme(const char *loc)
+{
+ size_t i = 0;
+
+ if (!isalpha((unsigned char)loc[0]))
+  return 0;
+ while (isalnum((unsigned char)loc[i]) || loc[i] == '+' || loc[i] == '-' || loc[i] == '.')
+  i++;
+ return loc[i] == ':';
+}
+
+/**
+ * ai_web_resolve - The address a Location names, whole, against the address that was asked for.
+ * @base: the address fetched; @loc: the Location header.
+ *
+ * What the user gets: the model is told an address it can ask for as it stands, also when the page
+ * answered "../new?x=1", "/new", "?x=1" or "#sec".  Only the path is folded ("./", "../"); a query or a
+ * fragment is kept as written, and a Location with a scheme of its own is handed over as it is.
+ * Return: the address in memory of its own (free it), or NULL when memory ran out.
+ */
+static char *ai_web_resolve(const char *base, const char *loc)
+{
+ size_t plen = strcspn(loc, "?#");
+ char *path, *whole, *out;
+ const char *keep;
+
+ if (ai_web_has_scheme(loc) || !strstr(base, "://"))
+  return wpe_fmt_dup("%s", loc);
+ if (plen == 0) {                                    /* "?x=1" or "#sec": the page itself, with its own tail */
+  keep = base + (loc[0] == '?' ? strcspn(base, "?#") : strcspn(base, "#"));
+  return wpe_fmt_dup("%.*s%s", (int)(keep - base), base, loc);
+ }
+ path = wpe_fmt_dup_bytes(loc, plen);
+ whole = path ? ai_web_resolve_path(base, path) : NULL;
+ free(path);
+ if (!whole)
+  return NULL;
+ out = wpe_fmt_dup("%s%s", whole, loc + plen);
+ free(whole);
  return out;
 }
 
