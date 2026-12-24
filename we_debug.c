@@ -12612,6 +12612,18 @@ void e_d_bsp_cancel(void)
  e_status_say(top, E_D_BSP_CANCELLED_LINE);
 }
 
+/**
+ * e_d_dap_forget_last_stop - A new session starts: where the last one stopped
+ * and what its Pause said are not this one's.
+ */
+static void e_d_dap_forget_last_stop(void)
+{
+ g_dap_stop_file[0] = '\0';
+ g_dap_stop_line = -1;
+ g_dap_stop_reason[0] = '\0';
+ g_dap_pause_no_user = 0;
+}
+
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
    run to the first stop.  Leaves e_d_swtch=3 and e_deb_type=DEB_DAP so the other
    hooks route here.  Returns 0 on success, -1 on failure (popup already shown). */
@@ -12654,10 +12666,7 @@ static int e_d_dap_start(FENSTER *f)
   dir[--dlen] = '\0';
  if (wpe_path_copy(g_dap_progdir, sizeof g_dap_progdir, dir))
   return(-1);
- g_dap_stop_file[0] = '\0';
- g_dap_stop_line = -1;
- g_dap_stop_reason[0] = '\0';
- g_dap_pause_no_user = 0;             /* what the last session's Pause said is not this one's */
+ e_d_dap_forget_last_stop();
  g_dap_entry_func = (lang->entry_func != NULL);
  /* Compile-first (Rust): build the binary now and debug it.  Adapter-builds
     (Go): the directory itself is the "program" dlv compiles. */

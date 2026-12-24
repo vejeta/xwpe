@@ -29,7 +29,7 @@ we_child.c wpe_child_start 92
 we_contain.c contain_note_words 64
 we_contain.c wpe_contain_plan_make 63
 we_contain.c wpe_contain_start 74
-we_debug.c e_d_dap_start 103
+we_debug.c e_d_dap_start 101
 we_debug.c e_d_quit_state 66
 we_debug.c e_d_show_source 61
 we_debug.c e_d_stack_put_row 68
