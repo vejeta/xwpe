@@ -84,14 +84,17 @@ class Engine:
             return True
         return wait_until(session, tried, GATE_WAIT_S, what="the stand-in to wait at its gate")
 
-    def still_there(self, editor_pid):
-        """Does the stand-in still run below the editor?  The number it wrote is its own in the sandbox's
-        process space, not the host's, so it is looked for by its command line among the editor's
-        descendants: the number says only that it started."""
+    def still_there(self):
+        """Does the stand-in still run?  The number it wrote is its own in the sandbox's process space, not
+        the host's, and the editor starts the engine detached, so it is no descendant of the editor either:
+        it is looked for by its command line (which names this row's own folder) among every process that
+        has not ended.  The number says only that it started."""
         if not self.pid.exists():
             return False
-        return any(str(self.bin / "claude") in (procinfo.command_line(pid) or "")
-                   for pid in procinfo.descendants(editor_pid))
+        mine = str(self.bin / "claude")
+        return any(procinfo.run_state(pid) not in (procinfo.GONE, procinfo.ZOMBIE)
+                   and mine in (procinfo.command_line(pid) or "")
+                   for pid in procinfo.process_table())
 
 
 def _trace(tmp_path):
@@ -202,7 +205,7 @@ def test_an_engine_with_a_refused_tool_is_ended_at_its_first_record(tmp_path):
         _start_chat(s)
         assert wait_screen(s, "WebSearch", GATE_WAIT_S), "the refusal never came:\n" + "\n".join(s.display())
         assert eng.pid.exists(), "the engine never started"
-        assert wait_until(s, lambda: not eng.still_there(s.proc.pid), GATE_WAIT_S, what="the engine to be ended"), \
+        assert wait_until(s, lambda: not eng.still_there(), GATE_WAIT_S, what="the engine to be ended"), \
             "the engine was left running after its start-up record"
     assert not eng.did_more.exists(), "the engine went on after its start-up record"
 
