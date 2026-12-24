@@ -22206,8 +22206,11 @@ static void ai_html_put_char(char *out, size_t *o, char c)
   if (run >= AI_HTML_WHITE_RUN_MAX)
    return;
  }
- if (c == '\n' && ai_html_breaks_before(out, *o) >= AI_HTML_BREAK_RUN_MAX)
+ if (c == '\n' && ai_html_breaks_before(out, *o) >= AI_HTML_BREAK_RUN_MAX) {
+  while (*o > 0 && ai_html_is_white(out[*o - 1]))     /* the blanks of the line that is cut go with its break */
+   (*o)--;
   return;
+ }
  out[(*o)++] = c;
 }
 

@@ -236,14 +236,17 @@ def test_w11b_a_location_with_a_scheme_of_its_own_is_handed_over_as_it_is(tmp_pa
 @pytest.mark.parametrize("body", [
     "a" + " " * 70 + "\nb\n",
     ("x" * 79 + "\n") * 3 + " " * 70 + "\nlast\n",
-    "\t\n" * 14000 + "WORDS_AFTER_TABS_AND_BREAKS\n"])
+    "\t\n" * 14000 + "WORDS_AFTER_TABS_AND_BREAKS\n",
+    "a\n" + "    \n" * 6 + "    b = 1\n"])
 def test_w10b_line_breaks_survive_the_cut_of_a_blank_run(tmp_path, body):
     srv = _page_server(body.encode(), "text/plain")
     try:
         told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/src" % srv.server_address[1])
     finally:
         _stop(srv)
-    if body.startswith("a"):
+    if body.startswith("a\n"):
+        assert "\\n    b = 1" in told and "                b = 1" not in told, told[-300:]
+    elif body.startswith("a"):
         assert "\\nb" in told, told[-300:]
     elif body.startswith("x"):
         assert "\\nlast" in told and told.count("xxxxxxxxxx") >= 3, told[-300:]
