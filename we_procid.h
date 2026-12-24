@@ -46,6 +46,16 @@ typedef struct {
    does not give is value 0. */
 void wpe_procid_read(long pid, WpeProcid *out);
 
+/* Has every process of the group @pgid ended, with only entries nobody waited for left in the table?
+   1 only when members were seen and all of them have ended.  0 while one runs, for a group the
+   table does not show, and whenever something could not be read (a hidden /proc): a group is never
+   called ended on a doubt.  The user meets it where the first process waits for nobody (a container
+   started without an init): what he stopped there is over, and does not hold his workspace for good.
+   @runs is the caller's note of the member that ran at the last look, 0 at first: while that one runs a
+   look reads one process, and only when it is over the whole table (tens of milliseconds on a busy machine).
+   Read on Linux only; elsewhere the answer is 0. */
+int  wpe_procid_group_ended(long pgid, long *runs);
+
 /* The start of this editor, for the owner line of a record; value 0 when it is not known. */
 void wpe_procid_own_start(WpeProcidStart *out);
 

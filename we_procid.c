@@ -1,4 +1,5 @@
 /* we_procid.c -- which process a pid is now, and which boot this is.  See we_procid.h. */
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -33,6 +34,11 @@
 #define PROCID_STAT_MAX       1023     /* the start time is in the first line; the rest of a longer record is cut */
 #define PROCID_STAT_START_FIELD 22     /* field 22 of /proc/PID/stat, counted from 1 */
 #define PROCID_STAT_FIRST_FIELD 3      /* the fields after the command name start at the third */
+#define PROCID_STAT_GROUP_FIELD 5      /* the number of the process's group */
+#define PROCID_STAT_THREADS_FIELD 20   /* how many threads it has: 1 in one that has ended and waits */
+#define PROCID_ONE_THREAD     1
+#define PROCID_TABLE_FOLDER   "/proc"
+#define PROCID_FIRST_PID      1L       /* the first process of the table: where it is hidden, others are too */
 #define PROCID_STAT_ZOMBIE    'Z'
 #define PROCID_STAT_DEAD      'X'
 #define PROCID_SHAPE_TICKS    0        /* the start is a tick count since the boot */
@@ -51,6 +57,25 @@ static WpeProcidState procid_state_of(char letter)
 }
 
 /**
+ * procid_stat_field - Where field @field of the text of /proc/PID/stat begins (at the blank before it).
+ * @text: the first line of the file, NUL ended.
+ * @field: its number, counted from 1; PROCID_STAT_FIRST_FIELD or later.
+ * Return: the place, or NULL when the line does not reach it.
+ */
+static const char *procid_stat_field(const char *text, int field)
+{
+ const char *p = strrchr(text, ')');
+ int at;
+
+ if (!p)
+  return NULL;
+ p++;
+ for (at = PROCID_STAT_FIRST_FIELD; at < field && p; at++)
+  p = *p ? strchr(p + 1, ' ') : NULL;
+ return p;
+}
+
+/**
  * procid_parse_stat - Take the state and the start time from the text of /proc/PID/stat.
  * @text: the first line of the file, NUL ended.
  * @state: receives RUNNING or ENDED.
@@ -62,24 +87,42 @@ static WpeProcidState procid_state_of(char letter)
  */
 static int procid_parse_stat(const char *text, WpeProcidState *state, unsigned long long *start)
 {
- const char *p = strrchr(text, ')');
- const char *letter;
- int field;
+ const char *letter = procid_stat_field(text, PROCID_STAT_FIRST_FIELD);
+ const char *p = procid_stat_field(text, PROCID_STAT_START_FIELD);
 
- if (!p)
+ if (!letter || !p)
   return 0;
- p++;
- letter = p;
  while (*letter == ' ')
   letter++;
  if (!*letter)
   return 0;
- for (field = PROCID_STAT_FIRST_FIELD; field < PROCID_STAT_START_FIELD && p; field++)
-  p = *p ? strchr(p + 1, ' ') : NULL;
- if (!p)
-  return 0;
  *start = strtoull(p, NULL, 10);
  *state = procid_state_of(*letter);
+ return 1;
+}
+
+/**
+ * procid_parse_member - Take the group and "does anything of it still run" from the text of /proc/PID/stat.
+ * @text: the first line of the file, NUL ended.
+ * @group: receives the number of the process's group.
+ * @ended: receives 1 when no thread of the process runs any more, else 0.
+ * Return: 1 when both were found, else 0.
+ *
+ * A process whose main thread alone has ended shows the letter of an ended one while its other
+ * threads run on, so the letter counts only with no more than one thread in the line.  Pure, as
+ * procid_parse_stat.
+ */
+static int procid_parse_member(const char *text, long *group, int *ended)
+{
+ const char *g = procid_stat_field(text, PROCID_STAT_GROUP_FIELD);
+ const char *threads = procid_stat_field(text, PROCID_STAT_THREADS_FIELD);
+ WpeProcidState state;
+ unsigned long long start;
+
+ if (!g || !threads || !procid_parse_stat(text, &state, &start))
+  return 0;
+ *group = strtol(g, NULL, 10);
+ *ended = state == WPE_PROCID_ENDED && strtol(threads, NULL, 10) <= PROCID_ONE_THREAD;
  return 1;
 }
 
@@ -93,33 +136,109 @@ static int procid_gone_errno(int err)
 }
 
 /**
+ * procid_stat_text - The text of /proc/PID/stat of @pid.
+ * @pid: the process.
+ * @gone: receives 1 when the table has no such process, else 0.
+ * Return: the text, malloc'd and not empty, or NULL.
+ */
+static char *procid_stat_text(long pid, int *gone)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, PROCID_STAT_MAX);
+ WpeReadOutcome o;
+ char path[WPE_PATH_SIZE], *buf;
+ size_t got = 0;
+
+ *gone = 0;
+ if (WPE_FMT_WHOLE(path, PROCID_TABLE_FOLDER "/%ld/stat", pid) != WPE_FMT_OK)
+  return NULL;
+ buf = wpe_read_text(path, &ask, &got, &o);
+ if (!buf) {
+  *gone = o.why == WPE_READ_REFUSED_BY_SYSTEM && procid_gone_errno(o.err);
+  return NULL;
+ }
+ if (got > 0)
+  return buf;
+ free(buf);
+ return NULL;
+}
+
+/**
  * procid_read_stat - Read /proc/PID/stat of @pid into @out.
  * @pid: the process.
  * @out: receives the state and the start; untouched fields stay as the caller set them.
  */
 static void procid_read_stat(long pid, WpeProcid *out)
 {
- WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, PROCID_STAT_MAX);
- WpeReadOutcome o;
- char path[WPE_PATH_SIZE], *buf;
  unsigned long long start = 0;
  WpeProcidState state = WPE_PROCID_UNKNOWN;
- size_t got = 0;
+ int gone;
+ char *text = procid_stat_text(pid, &gone);
 
- if (WPE_FMT_WHOLE(path, "/proc/%ld/stat", pid) != WPE_FMT_OK)
-  return;
- buf = wpe_read_text(path, &ask, &got, &o);
- if (!buf) {
-  if (o.why == WPE_READ_REFUSED_BY_SYSTEM && procid_gone_errno(o.err))
-   out->state = WPE_PROCID_GONE;
-  return;
- }
- if (got > 0 && procid_parse_stat(buf, &state, &start)) {
+ if (gone)
+  out->state = WPE_PROCID_GONE;
+ if (text && procid_parse_stat(text, &state, &start)) {
   out->state = state;
   out->start.shape = PROCID_SHAPE_TICKS;
   out->start.value = start;
  }
- free(buf);
+ free(text);
+}
+
+/** What one look at one process, or at the whole table, says of a group. */
+typedef enum {
+ PROCID_GROUP_NONE,        /* no member was seen */
+ PROCID_GROUP_ENDED,       /* members were seen, and every one has ended */
+ PROCID_GROUP_NOT_ENDED    /* one still runs, or something could not be read */
+} ProcidGroupLook;
+
+/**
+ * procid_look_at_member - What the process @pid says of the group @pgid.
+ * @pid: a process of the table; @pgid: the group.
+ * Return: NONE for one that went meanwhile and for one of another group.
+ */
+static ProcidGroupLook procid_look_at_member(long pid, long pgid)
+{
+ long group;
+ int gone, ended, whole;
+ char *text = procid_stat_text(pid, &gone);
+
+ if (!text)
+  return gone ? PROCID_GROUP_NONE : PROCID_GROUP_NOT_ENDED;
+ whole = procid_parse_member(text, &group, &ended);
+ free(text);
+ if (!whole)
+  return PROCID_GROUP_NOT_ENDED;
+ if (group != pgid)
+  return PROCID_GROUP_NONE;
+ return ended ? PROCID_GROUP_ENDED : PROCID_GROUP_NOT_ENDED;
+}
+
+/**
+ * procid_look_at_group - One walk over the table for the members of the group @pgid.
+ * @pgid: the group; @runs: receives the member the walk stopped at, the first that runs.
+ */
+static ProcidGroupLook procid_look_at_group(long pgid, long *runs)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(PROCID_WHAT);
+ WpeReadOutcome o;
+ ProcidGroupLook all = PROCID_GROUP_NONE, one;
+ unsigned long long pid;
+ struct dirent *e;
+ DIR *d = wpe_read_folder(PROCID_TABLE_FOLDER, &ask, &o);
+
+ if (!d)
+  return PROCID_GROUP_NOT_ENDED;
+ while (all != PROCID_GROUP_NOT_ENDED && (e = readdir(d)) != NULL) {
+  if (wpe_procid_decimal_take(e->d_name, &pid) != 0 || pid > INT_MAX)
+   continue;                                    /* no process */
+  one = procid_look_at_member((long)pid, pgid);
+  if (one == PROCID_GROUP_NOT_ENDED)
+   *runs = (long)pid;
+  if (one != PROCID_GROUP_NONE)
+   all = one;
+ }
+ closedir(d);
+ return all;
 }
 
 /**
@@ -274,6 +393,29 @@ void wpe_procid_read(long pid, WpeProcid *out)
   procid_read_stat(pid, out);
  else if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_NONE)
   procid_read_table(pid, out);
+}
+
+/**
+ * wpe_procid_group_ended - See we_procid.h.
+ *
+ * The walk is made twice: a member can start another and end while the first walk is between the
+ * two, and the walk would then see only the one that ended.  The other is there from the start of
+ * the second walk.
+ */
+int wpe_procid_group_ended(long pgid, long *runs)
+{
+ WpeProcid first;
+
+ if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE || pgid <= PROCID_FIRST_PID)
+  return 0;
+ wpe_procid_read(PROCID_FIRST_PID, &first);
+ if (first.state != WPE_PROCID_RUNNING)
+  return 0;
+ if (*runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
+  return 0;
+ *runs = 0;
+ return procid_look_at_group(pgid, runs) == PROCID_GROUP_ENDED &&
+        procid_look_at_group(pgid, runs) == PROCID_GROUP_ENDED;
 }
 
 /** wpe_procid_own_start - See we_procid.h. */

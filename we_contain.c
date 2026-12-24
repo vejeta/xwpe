@@ -13930,7 +13930,7 @@ static void contain_run_unwatch(ContainRun *run)
 }
 
 /**
- * contain_run_group_gone - Is nothing of the run's session left (reaped, not a zombie)?
+ * contain_run_group_gone - Is nothing of the run's session left that still runs?
  * @run: the run.  The child owner answers, and reaps first, so a shell that
  * has just exited does not count as still there.
  */

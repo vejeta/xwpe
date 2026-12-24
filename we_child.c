@@ -39,6 +39,7 @@
 #include "we_childsig.h"
 #include "we_contain_proto.h"
 #include "we_path.h"
+#include "we_procid.h"
 #include "we_read.h"
 #include "we_shown.h"
 #include "we_fmt.h"
@@ -169,6 +170,7 @@ typedef struct {
                                         named process, when it is next looked at */
  long kill_ms;                       /* a named process: when its grace is over */
  long serial;                        /* the order records were opened in */
+ long runs;                          /* the member that ran at the last look, 0 for none */
  char what[WPE_CHILD_WHAT_MAX];      /* the start's name, for the trace and the status row */
 } WpeChildRest;
 
@@ -1375,6 +1377,19 @@ static void wpe_child_unreaped_keep(pid_t pid)
  }
 }
 
+/** wpe_child_unreaped_holds - Is @pid a child let go of that this process still has to reap? */
+static int wpe_child_unreaped_holds(pid_t pid)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+ {
+  if (wpe_child_unreaped[i] == pid)
+   return(1);
+ }
+ return(0);
+}
+
 /**
  * wpe_child_unreaped_forget - A child let go of has been reaped: nothing
  * waits for its number any more.
@@ -1801,18 +1816,30 @@ int wpe_child_process_exists(long long pid)
 }
 
 /**
- * wpe_child_group_has_members - Is anyone left in the group @pgid?
+ * wpe_child_group_has_members - Is anyone left in the group @pgid who still runs?
+ * @runs: the note of the member that ran at the last look (0 for none), kept
+ * with the group's record so that a look at a group in use stays cheap.
  *
  * Its leader is reaped, so only members can answer; the null signal sends
- * nothing.
+ * nothing.  It also reaches a member that has ended and that nobody waited
+ * for, and where the first process waits for nobody (a container started
+ * without an init) such a member stays for good: it is dead, and the owner of
+ * process identity is asked whether anything else is there.  A leader this
+ * process has still to reap is not one of those: it counts until it is reaped.
  */
-static int wpe_child_group_has_members(int pgid)
+static int wpe_child_group_has_members(int pgid, long *runs)
 {
- return(!wpe_child_number_gone(-pgid));
+ if (wpe_child_number_gone(-pgid))
+  return(0);
+ if (wpe_child_unreaped_holds(pgid))
+  return(1);
+ return(!wpe_procid_group_ended(pgid, runs));
 }
 
+static WpeChildRest *wpe_child_rest_find(int id);
+
 /**
- * wpe_child_group_gone - Is nothing left of the session or group @pgid (reaped, not a zombie)?
+ * wpe_child_group_gone - Is nothing left of the session or group @pgid that still runs?
  * @pgid: the process ID of a child started here that led its group.
  *
  * What the sandbox's watch asks to know that every process a command started
@@ -1822,6 +1849,8 @@ static int wpe_child_group_has_members(int pgid)
  */
 int wpe_child_group_gone(int pgid)
 {
+ WpeChildRest *r;
+ long none = 0;
  int i;
 
  wpe_child_reap_now();
@@ -1831,7 +1860,8 @@ int wpe_child_group_gone(int pgid)
  for (i = 0; i < WPE_CHILD_MAX; i++)
   if (wpe_child_table[i].pid == pgid && !wpe_child_table[i].ended)
    return(0);
- return(!wpe_child_group_has_members(pgid));
+ r = wpe_child_rest_find(pgid);
+ return(!wpe_child_group_has_members(pgid, r ? &r->runs : &none));
 }
 
 /**
@@ -1889,17 +1919,18 @@ static WpeChildRest *wpe_child_rest_free_record(void)
  * permission still counts as there.
  * A record that holds no number (a closed one) holds nothing, and is never
  * asked about as the editor's own group (kill(0)).
- * Return: 1 when the system knows no such process.
+ * Return: 1 when the system knows no such process, or knows of the group only
+ * members that have ended.
  */
-static int wpe_child_rest_empty(const WpeChildRest *r)
+static int wpe_child_rest_empty(WpeChildRest *r)
 {
- int target = (int)r->id;
+ int id = (int)r->id;
 
- if (target <= 0)
+ if (id <= 0)
   return(1);
  if (r->kind == WPE_CHILD_REST_GROUP)
-  target = -target;
- return(wpe_child_number_gone(target));
+  return(!wpe_child_group_has_members(id, &r->runs));
+ return(wpe_child_number_gone(id));
 }
 
 /**
@@ -1940,6 +1971,7 @@ static void wpe_child_rest_close(WpeChildRest *r)
  r->due_ms = WPE_CHILD_REST_NO_DUE;
  r->kill_ms = 0;
  r->serial = 0;
+ r->runs = 0;
  r->what[0] = '\0';
 }
 
@@ -2089,6 +2121,7 @@ static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind, int policy,
  r->due_ms = WPE_CHILD_REST_NO_DUE;
  r->kill_ms = 0;
  r->serial = ++wpe_child_rest_serial;
+ r->runs = 0;
  r->id = id;
 }
 
@@ -5312,7 +5345,7 @@ int wpe_child_wake_fd(void)
  */
 static int wpe_child_owes_end_to_group(const WpeChildSlot *w)
 {
- const WpeChildRest *r;
+ WpeChildRest *r;
  const WpeChild *c = w->child;
 
  if (!w->pid || !w->ended)

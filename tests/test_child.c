@@ -31,6 +31,9 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #ifdef F_GETPATH
 # include <sys/param.h>   /* MAXPATHLEN: the room F_GETPATH writes into */
 #endif
@@ -1063,6 +1066,59 @@ static void test_a_group_left_running_keeps_its_record_until_a_look_finds_it_emp
 	close_ends(&r);
 	trace_end();
 }
+
+#ifdef __linux__
+/* What the owner says, in a process under a first process that waits for nobody,
+ * of a group whose only member has ended. */
+static void a_group_of_ended_members_is_gone(void)
+{
+	static Run r;
+	pid_t leader, member;
+
+	trace_begin();
+	start_left_behind(&r, &leader, &member);
+	chk("a member that runs keeps the group", wpe_child_group_gone(leader), 0);
+	kill_known(member);
+	while (!child_pid_ended(member))
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("it has ended and nobody waited for it", !child_pid_reaped(member));
+	chk("the sandbox's watch hears that nobody is left", wpe_child_group_gone(leader), 1);
+	chk("a look closes the record", wpe_child_rest_gone(leader), 1);
+	chk_true("the owner traced the close", traced_rest(leader, "closed"));
+	chk_true("the ended member is still in the table", !child_pid_reaped(member));
+	close_ends(&r);
+	trace_end();
+}
+
+/* A container's first process that waits for nobody: a member of a group whose
+ * leader is gone becomes its child, and stays in the table, ended, for good.
+ * Nothing of the group runs any more, so the group is gone; it was counted as
+ * running, and the workspace it was started in stayed taken.  This process
+ * plays the first one, and a child of it (which does not inherit the part)
+ * plays the editor. */
+/* @scenario SC-child-wait-15 */
+static void test_a_group_of_ended_members_nobody_waits_for_is_gone(void)
+{
+	pid_t editor;
+	int before = fails;
+
+	chk("this process takes the orphans", prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
+	fflush(stdout);
+	editor = fork();
+	if (editor == 0) {
+		a_group_of_ended_members_is_gone();
+		fflush(stdout);
+		_exit(fails != before);
+	}
+	chk("the editor's part found the group gone", test_wait_child(editor, 2 * SLACK_MS), 0);
+	prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0);
+}
+#else
+static void test_a_group_of_ended_members_nobody_waits_for_is_gone(void)
+{
+	printf("SKIP: a first process that waits for nobody is met in containers, on Linux\n");
+}
+#endif
 
 /* The editor's own end ends a group whose end was asked and whose leader went
  * first, at once, without waiting for the grace; what a user's program left
@@ -3193,6 +3249,7 @@ int main(int argc, char **argv)
 	run_row(test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace);
 	run_row(test_a_group_the_editor_did_not_start_is_never_signalled);
 	run_row(test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty);
+	run_row(test_a_group_of_ended_members_nobody_waits_for_is_gone);
 	run_row(test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one);
 	run_row(test_an_ending_group_that_emptied_is_not_waited_for);
 	run_row(test_an_end_reaped_and_not_yet_reported_is_still_owed);

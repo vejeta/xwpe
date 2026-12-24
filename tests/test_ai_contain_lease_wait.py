@@ -32,8 +32,10 @@ pytestmark = [
 STUBBORN = "printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo r > ready; wait"
 # With no sandbox the command's orphans stay in its group, and the editor's wait for them sets no timer
 # for its bound (the test seam): it ends only when the group is empty.  The test process is the subreaper, so the
-# ended orphans stay in the group, as zombies, until the row reaps them.
-NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1"}
+# ended orphans stay in the group, as zombies, until the row reaps them.  They alone do not hold a workspace: the
+# seam procid-start-unknown plays a system whose process table cannot be read, where the editor cannot know that
+# they have ended and goes on waiting.
+NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1"}
 STOPPED = "agent tool cancelled"
 # The family whose box the waiting start speaks in: the review's round (the wait is a level inside it).
 BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)

@@ -4,6 +4,7 @@
   {"id": "SC-procid-start", "requirement": "The owner of process identity gives this process a start time, and the same one at every read, where the system has a reader", "layer": "c-unit", "test": "test_procid", "status": "new"},
   {"id": "SC-procid-gone", "requirement": "A pid that is gone has no start time and is reported gone, and pid 0 and a negative pid are no process", "layer": "c-unit", "test": "test_procid", "status": "new"},
   {"id": "SC-procid-stat-line", "requirement": "The Linux stat line is read from its last parenthesis: a command name with spaces, parentheses or a state letter does not move the fields", "layer": "c-unit", "test": "test_procid", "status": "new"},
-  {"id": "SC-procid-boot-words", "requirement": "A boot word that is no id (empty, or the word for a system with none) never tells another boot", "layer": "c-unit", "test": "test_procid", "status": "new"}
+  {"id": "SC-procid-boot-words", "requirement": "A boot word that is no id (empty, or the word for a system with none) never tells another boot", "layer": "c-unit", "test": "test_procid", "status": "new"},
+  {"id": "SC-procid-group-ended", "requirement": "A process group is said to have ended only when members of it are in the table and none of them runs a thread; a group nobody knows and a table that cannot be read are never said to have ended", "layer": "c-unit", "test": "test_procid", "status": "new"}
  ]
 }

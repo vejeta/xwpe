@@ -28,8 +28,10 @@ SEED = "int main(void){return 0;}\n"
 CHANGED = "int main(void){return 2;}\n"
 # The command of the agent task: it ignores the end signals, leaves a busy loop that is a child of its shell
 # (killed, it stays in the group as an ended orphan of the test process), says it is there, and waits.
+# An ended member alone does not hold a workspace.  The seam procid-start-unknown plays a system whose process
+# table cannot be read: the editor cannot know that the member has ended, and goes on waiting for it.
 STUB = "ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo r > ready; wait"
-NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1"}
+NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1"}
 BOX_WORDS = "waiting for the stopped command"
 BOX_LINE = re.compile(re.escape(BOX_WORDS) + r" \(\d+ s\)")
 BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)

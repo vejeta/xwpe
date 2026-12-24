@@ -23,7 +23,9 @@ IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE_NAME,
        "XWPE_UI_TRACE": UI_NAME, "XWPE_AI_CONTAIN_FORCE": "none",
        "XWPE_UI_HOLD": "lease-wait-quiet=" + FIFO_NAME,
-       "XWPE_TEST_FAULT": "lease-no-bound:1",      # no timer for the wait's bound: it ends only when the group is empty
+       # No timer for the wait's bound: it ends only when the group is empty.  The command's ended orphans do not hold a
+       # workspace by themselves; with a process table that cannot be read the editor cannot know that they have ended.
+       "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1",
        # the command writes the file, leaves a busy loop that ignores the end signals in its group, says it is there and waits;
        # the cpu limit ends the loop if the row does not
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; "

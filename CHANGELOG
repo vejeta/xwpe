@@ -402,6 +402,9 @@ Bugs fixed in 1.6.x:
   started twice for each project, now once for up to 32.  The waiting box says
   which project of how many it looks at.  The review and the first commit in
   such a folder are as much quicker.
+* In a container started without an init (docker without --init), a command you
+  stopped no longer keeps the workspace taken for good: every later command there
+  was answered with "could not run command".
 * r in the review no longer puts an old text over what another program wrote to
   a file after the run had ended.  The review says "changed since" for such a
   file, and r leaves it; a new file of yours is not taken for the run's either.

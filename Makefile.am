@@ -680,7 +680,7 @@ test_path_say_CFLAGS = $(TEST_CFLAGS)
 # the extension and stem of a name, the program, the object and the debug
 # binary under Exedir through the start plan's operand, a result that does
 # not fit refused whole, and the project's two names.
-test_progname_SOURCES = tests/test_progname.c we_testseam.c we_progname.c we_path.c we_places.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_fdloop.c we_debreq.c we_fmt.c
+test_progname_SOURCES = tests/test_progname.c we_testseam.c we_progname.c we_path.c we_places.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
 test_progname_CFLAGS = $(TEST_CFLAGS)
 test_progname_LDADD = $(UTIL_LIBS)
 
@@ -725,7 +725,7 @@ test_manpat_CFLAGS = $(TEST_CFLAGS)
 # folder, a removal outside dropped and a write outside asked, the home
 # folder never a root, a plan equal in effect to the user's own, one
 # record per plan, the cover check of a step, and mutants of the rules.
-test_startplan_SOURCES = tests/test_startplan.c we_testseam.c tests/test_pathlimit.h tests/macho_real.h we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_fdloop.c we_debreq.c we_fmt.c
+test_startplan_SOURCES = tests/test_startplan.c we_testseam.c tests/test_pathlimit.h tests/macho_real.h we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
 test_startplan_CFLAGS = $(TEST_CFLAGS)
 # The rows that make an allocation fail take over malloc and realloc, which
 # needs a linker with --wrap.  Without one (Apple's ld) the test is built
@@ -1005,7 +1005,7 @@ test_commands_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 # by a start plan, so this one program is built with the refusal of
 # unplanned starts off (WPE_CHILD_MECHANICS_TEST); tests/check-start-plan.sh
 # fails if any other target or the editor names that switch.
-test_child_SOURCES = tests/test_child.c we_testseam.c we_child.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_child_SOURCES = tests/test_child.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_child_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_child_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_child_LDADD = $(UTIL_LIBS)
@@ -1013,7 +1013,7 @@ test_child_LDADD = $(UTIL_LIBS)
 # A read that waits survives the editor's SIGCHLD: the handler is installed
 # by the editor's own function, children end during a blocking read.  Also
 # the short commands' cases live in test_child.
-test_childsig_SOURCES = tests/test_childsig.c we_testseam.c we_child.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_childsig_SOURCES = tests/test_childsig.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_childsig_CFLAGS = $(TEST_CFLAGS)
 test_childsig_LDADD = $(UTIL_LIBS)
 
@@ -1023,10 +1023,10 @@ test_childsig_LDADD = $(UTIL_LIBS)
 # the second build takes the descriptor-by-descriptor loop that macOS runs, on
 # any system, so Linux proves the loop and its ceiling, and it prints what the
 # close step cost.
-test_childfds_SOURCES = tests/test_childfds.c we_testseam.c we_child.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_childfds_SOURCES = tests/test_childfds.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_childfds_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_childfds_LDADD = $(UTIL_LIBS)
-test_childfds_loop_SOURCES = tests/test_childfds.c we_testseam.c we_child.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_childfds_loop_SOURCES = tests/test_childfds.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_childfds_loop_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST -DWPE_CHILD_CLOSE_LOOP_ONLY
 test_childfds_loop_LDADD = $(UTIL_LIBS)
 
@@ -1037,7 +1037,7 @@ test_childfds_loop_LDADD = $(UTIL_LIBS)
 # strerror) and around chdir, which a row uses to raise a signal inside the
 # child.  Without a linker that has --wrap (Apple's ld) the test is built
 # without those rows and reports them as SKIP.
-test_childsafe_SOURCES = tests/test_childsafe.c we_testseam.c we_child.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_childsafe_SOURCES = tests/test_childsafe.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_childsafe_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_childsafe_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 if HAVE_LD_WRAP
@@ -1210,7 +1210,7 @@ test_symbols_CFLAGS = $(TEST_CFLAGS)
 
 # LSP Doctor dedup unit test: the pure e_lsp_doc_is_new gate (re-pushed Doctor
 # rendered only when changed; reset per session shows it again).  we_lsp.c only.
-test_lsp_doctor_SOURCES = tests/test_lsp_doctor.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_doctor_SOURCES = tests/test_lsp_doctor.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_doctor_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_doctor_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
@@ -1222,19 +1222,19 @@ test_lsp_positions_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_positions_LDADD = $(JSONC_LIBS)
 
 # LSP semantic-tokens decode unit test: the pure delta-decode (we_lsp_pos.c).
-test_lsp_semantic_SOURCES = tests/test_lsp_semantic.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_semantic_SOURCES = tests/test_lsp_semantic.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_semantic_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_semantic_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP requests answered on the loop: each answer reaches its own request,
 # the server's own requests are answered meanwhile, Esc, the deadline, the
 # server's end and the close.  The test plays the server itself.
-test_lsp_requests_SOURCES = tests/test_lsp_requests.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_requests_SOURCES = tests/test_lsp_requests.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_requests_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_requests_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # Semantic-token truecolor palette unit test: pure token->RGB-slot lookup.
-test_lsp_truecolor_SOURCES = tests/test_lsp_truecolor.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_truecolor_SOURCES = tests/test_lsp_truecolor.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_truecolor_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_truecolor_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
@@ -1244,30 +1244,30 @@ test_lsp_truecolor_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # follows the engine from its loop and never waits on an adapter.  An
 # adapter starts through its start plan (we_startplan.c, with its store
 # we_startcmd.c), in these tests too.
-test_dap_SOURCES = tests/test_dap.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_dap_SOURCES = tests/test_dap.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_dap_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_dap_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # DAP engine integration test: drives a real `dlv dap` (SKIPs without dlv+go).
-test_dap_dlv_SOURCES = tests/test_dap_dlv.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_dap_dlv_SOURCES = tests/test_dap_dlv.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_dap_dlv_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_dap_dlv_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # DAP stdio transport integration test: drives a real `gdb --interpreter=dap`
 # on a rustc-built binary (the Rust slice).  SKIPs without gdb+rustc.
-test_dap_gdb_SOURCES = tests/test_dap_gdb.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_dap_gdb_SOURCES = tests/test_dap_gdb.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_dap_gdb_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_dap_gdb_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # Same stdio transport against `lldb-dap` (the LLVM adapter; native on macOS).
 # SKIPs without lldb-dap+rustc.
-test_dap_lldb_SOURCES = tests/test_dap_lldb.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_dap_lldb_SOURCES = tests/test_dap_lldb.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_dap_lldb_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_dap_lldb_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # JVM/Scala path: BSP bootstrap (we_bsp.c) + DAP TCP-client transport against a
 # real scala-cli/Bloop.  SKIPs without scala-cli; slow on a cold coursier cache.
-test_dap_scala_SOURCES = tests/test_dap_scala.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_bsp_sync.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_dap_scala_SOURCES = tests/test_dap_scala.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_bsp_sync.c we_dap.c we_sessend.c we_dap_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_dap_scala_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_dap_scala_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
@@ -1275,38 +1275,38 @@ test_dap_scala_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # program itself); no scala-cli needed.  The close returns at once and the
 # children's owner (we_child.c) ends the launcher on the fd loop, with no
 # exit descriptor, the same on every system.
-test_bsp_close_SOURCES = tests/test_bsp_close.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_sessend.c we_bsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_bsp_close_SOURCES = tests/test_bsp_close.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_sessend.c we_bsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_bsp_close_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_bsp_close_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP engine: drives a real Metals language server on a single Scala file
 # (hover/definition/completion/diagnostics).  SKIPs without metals + scala-cli.
-test_lsp_scala_SOURCES = tests/test_lsp_scala.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_scala_SOURCES = tests/test_lsp_scala.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_scala_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_scala_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP engine, breadth: drives a real clangd on a single C file with the SAME
 # engine (only language id + spawned command differ).  Fast (no JVM/build
 # server).  SKIPs without clangd.
-test_lsp_clangd_SOURCES = tests/test_lsp_clangd.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_clangd_SOURCES = tests/test_lsp_clangd.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_clangd_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_clangd_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP engine, breadth: drives a real Python server (pyright or pylsp) on a single
 # .py file -- whichever is installed -- with the SAME engine.  SKIPs without one.
-test_lsp_python_SOURCES = tests/test_lsp_python.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_python_SOURCES = tests/test_lsp_python.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_python_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_python_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP engine, breadth: drives a real gopls on a single .go file in a tiny module.
 # SKIPs without gopls + go.
-test_lsp_gopls_SOURCES = tests/test_lsp_gopls.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_gopls_SOURCES = tests/test_lsp_gopls.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_gopls_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_gopls_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
 # LSP engine, breadth: drives a real rust-analyzer on a single .rs file in a tiny
 # crate.  Slowest (indexes std on cold start).  SKIPs without rust-analyzer + cargo.
-test_lsp_rust_SOURCES = tests/test_lsp_rust.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
+test_lsp_rust_SOURCES = tests/test_lsp_rust.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
 test_lsp_rust_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 
@@ -2388,7 +2388,7 @@ test_ai_scope_CFLAGS = $(TEST_CFLAGS)
 # A pipe where a cloned folder keeps what the assistant's layer reads (the git
 # config, "commondir", a build server's connection file) does not stop the
 # editor: the reads go through the read owner (we_read.c).
-test_ai_read_waits_SOURCES = tests/test_ai_read_waits.c we_testseam.c we_ai_path.c we_runmark.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_sessend.c we_bsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_ai_read_waits_SOURCES = tests/test_ai_read_waits.c we_testseam.c we_ai_path.c we_runmark.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_sessend.c we_bsp_sync.c we_child.c we_procid.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_ai_read_waits_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_read_waits_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # A folder swapped for a link while the scope scan runs is not entered: the

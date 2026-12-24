@@ -9,6 +9,7 @@
   {"id": "SC-child-wait-09", "requirement": "The start machine's rows hold on a wire that delivers a loopback write late: every pump waits for its descriptor", "layer": "c-unit", "test": "test_dap", "status": "new"},
   {"id": "SC-child-wait-13", "requirement": "A request bigger than the adapter's pipe, sent while the adapter is not reading, is flushed by the wait on the loop and answered", "layer": "c-unit", "test": "test_dap", "status": "new"},
   {"id": "SC-child-wait-14", "requirement": "An end request raised while the adapter never answers gives the start up at once, not at the start's budget, and says the end was requested", "layer": "c-unit", "test": "test_dap", "status": "new"},
+  {"id": "SC-child-wait-15", "requirement": "Where the first process waits for nobody, a stopped command whose members have all ended is gone: its record closes and the sandbox's watch hears it", "layer": "c-unit", "test": "test_child", "status": "new"},
   {"id": "SC-child-wait-07", "requirement": "The test watchdog names what did not finish within its time, scales as a float, and keeps earlier output", "layer": "c-unit", "test": "test_watchdog", "status": "new"},
   {"id": "SC-child-wait-08", "requirement": "with-deadline.sh ends a hung command after SECS with TERM then KILL, prints TIMEOUT and exits 124, under dash too", "layer": "c-unit", "test": "tests/check-with-deadline.sh", "status": "new"}
  ]

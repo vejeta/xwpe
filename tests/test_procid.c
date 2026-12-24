@@ -10,6 +10,7 @@
  */
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -721,6 +722,114 @@ static void test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word(v
 	chk("a word that is no id is never another world", wpe_procid_other_world("-", "0123/pid:[1]"), 0);
 }
 
+/* @scenario SC-procid-group-ended */
+static void test_the_group_and_the_threads_are_read_from_the_stat_line(void)
+{
+	const char *ended = "7 (a) R 1) Z 1 42 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 900 0";
+	const char *threads = "7 (a) Z 1 42 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 2 0 900 0";
+	const char *runs = "7 (Z) S 1 42 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 900 0";
+	long group = 0;
+	int gone = 0;
+
+	chk("a whole line is read", procid_parse_member(ended, &group, &gone), 1);
+	chk("its group", group, 42);
+	chk("one that has ended", gone, 1);
+	chk("a line of two threads is read", procid_parse_member(threads, &group, &gone), 1);
+	chk("an ended main thread beside a running one is no end", gone, 0);
+	chk("a line of one that runs is read", procid_parse_member(runs, &group, &gone), 1);
+	chk("it has not ended", gone, 0);
+	chk("a cut line is not read", procid_parse_member("7 (a) Z 1 42 7", &group, &gone), 0);
+}
+
+#ifdef __linux__
+#define MEMBER_STEP_MS 5
+
+/** member_of - A child in the group @pgid (0: a group of its own) that runs until it is killed. */
+static pid_t member_of(pid_t pgid)
+{
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		for (;;)
+			pause();
+	}
+	setpgid(pid, pgid ? pgid : pid);
+	return pid;
+}
+
+/** until_ended - Kill @pid and wait until it has ended, without waiting for it: it stays in the table. */
+static void until_ended(pid_t pid)
+{
+	kill(pid, SIGKILL);
+	while (!child_pid_ended(pid))
+		poll(NULL, 0, MEMBER_STEP_MS);
+}
+
+static void *runs_on(void *unused)
+{
+	(void)unused;
+	for (;;)
+		pause();
+	return NULL;
+}
+
+/** member_whose_main_thread_ended - A child, a group of its own, whose other thread runs on. */
+static pid_t member_whose_main_thread_ended(void)
+{
+	pid_t pid = fork();
+	pthread_t t;
+
+	if (pid == 0) {
+		if (pthread_create(&t, NULL, runs_on, NULL) != 0)
+			_exit(1);
+		pthread_exit(NULL);
+	}
+	setpgid(pid, pid);
+	return pid;
+}
+
+/* A group is ended when members are in the table and none of them runs. */
+/* @scenario SC-procid-group-ended */
+static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
+{
+	pid_t a = member_of(0), b = member_of(a), odd;
+	long runs = 0;
+
+	chk("both run", wpe_procid_group_ended(a, &runs), 0);
+	chk_true("one of them is noted", runs == a || runs == b);
+	until_ended(a);
+	runs = a;
+	chk("the noted one has ended, the other runs", wpe_procid_group_ended(a, &runs), 0);
+	chk("and is noted now", runs, b);
+	until_ended(b);
+	chk("both have ended, nobody waited", wpe_procid_group_ended(a, &runs), 1);
+	chk("and none is noted", runs, 0);
+	runs = getpid();
+	chk("a note of a process of another group keeps nothing", wpe_procid_group_ended(a, &runs), 1);
+	arm_seam("procid-start-unknown:1");
+	chk("a table that cannot be read says nobody has ended", wpe_procid_group_ended(a, &runs), 0);
+	arm_seam(NULL);
+	waitpid(a, NULL, 0);
+	waitpid(b, NULL, 0);
+	chk("a group nobody knows is not said to have ended", wpe_procid_group_ended(a, &runs), 0);
+	chk("nor is the group of no number", wpe_procid_group_ended(0, &runs), 0);
+
+	odd = member_whose_main_thread_ended();
+	while (!child_pid_ended(odd))
+		poll(NULL, 0, MEMBER_STEP_MS);
+	chk("a process whose main thread alone ended runs", wpe_procid_group_ended(odd, &runs), 0);
+	kill(odd, SIGKILL);
+	waitpid(odd, NULL, 0);
+}
+#else
+static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
+{
+	long runs = 0;
+
+	chk("no reader of a group here, so nothing is said to have ended", wpe_procid_group_ended((long)getpgrp(), &runs), 0);
+}
+#endif
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
@@ -736,6 +845,8 @@ int main(void)
 	test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one();
 	test_a_start_of_another_shape_is_never_compared();
 	test_a_start_is_written_and_read_as_its_word();
+	test_the_group_and_the_threads_are_read_from_the_stat_line();
+	test_a_group_is_ended_only_when_nobody_of_it_runs();
 	test_the_start_time_is_the_same_at_every_read();
 	test_a_process_started_later_has_another_start_time();
 	test_the_start_agrees_with_the_systems_own_table();
