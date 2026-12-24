@@ -361,6 +361,7 @@ static char *contain_keep_names;        /* AIContainEnv */
 static char *contain_host_names;        /* AIHostEnv */
 static char *contain_path_allow;        /* AIContainPathAllow */
 static int   contain_notice_said;
+static char  contain_notice_net[16];   /* the engine's network the sentence last said: "endpoint", "open" */
 
 /**
  * wpe_contain_mode_from_name - Read a containment mode as the user wrote it.
@@ -12198,10 +12199,13 @@ const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web
  char line[400];
  WpeContainReport tool, cli;
 
- if (contain_notice_said)
-  return NULL;
  wpe_contain_report(&wpe_contain_tool, &tool);
  wpe_contain_report(contain_engine_profile_web(engine, web), &cli);
+ /* Said once, and again only when the network the next engine gets is not the one last said: a switch turned
+    between two questions changes it, and the sentence of the first start would be untrue of the second. */
+ if (contain_notice_said &&
+     !(tool.held && contain_notice_engine_said(&tool, &cli, engine) && strcmp(cli.net, contain_notice_net) != 0))
+  return NULL;
  if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, &cli, engine))
   return NULL;                 /* the user's own command not held is said by the note for a hosted program */
  contain_notice_said = 1;
@@ -12210,6 +12214,7 @@ const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web
   return buf;
  }
  if (contain_notice_engine_said(&tool, &cli, engine)) {
+  snprintf(contain_notice_net, sizeof contain_notice_net, "%s", cli.net);
   wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
   snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(&cli));
   return buf;
@@ -12656,6 +12661,7 @@ void wpe_contain_notice_reset(void)
 {
  contain_credential_said = 0;
  contain_notice_said = 0;
+ contain_notice_net[0] = '\0';
  contain_hosted_said = 0;
  contain_home_said = 0;
  contain_link_said = 0;

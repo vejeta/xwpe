@@ -6631,6 +6631,17 @@ static void test_the_engine_notice_says_the_open_network_while_the_web_switch_is
 	         wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 1) != NULL &&
 	         strstr(notice, "web switch is on") != NULL && strstr(notice, "through the editor's proxy") == NULL);
 	wpe_contain_notice_reset();
+	/* One session, the switch turned between two questions: said once per change of the network, not per session. */
+	chk_true("off: said", wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 0) != NULL);
+	chk_true("off again: not said again", wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 0) == NULL);
+	chk_true("turned on: the new sentence, as the network changed",
+	         wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 1) != NULL &&
+	         strstr(notice, "web switch is on") != NULL);
+	chk_true("on again: not said again", wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 1) == NULL);
+	chk_true("turned off: the first sentence again",
+	         wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 0) != NULL &&
+	         strstr(notice, "through the editor's proxy") != NULL);
+	wpe_contain_notice_reset();
 }
 
 /* @scenario SC-ai-contain-hosted-bare-word */
