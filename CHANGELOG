@@ -34,6 +34,10 @@ Bugs fixed in 1.6.x:
   program under gdb, jdb or pdb, as in a terminal; in your file it keeps its
   meaning.  The end line no longer says to look under Ctrl-G P, as the
   output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* A debugged program that prints a lot is no longer held up by the drawing of
+  Messages.  In the graphical editor a megabyte of text took half a minute.
+* A debugger that could not be started is told in one box.  A second one,
+  "Can't start Debugger", came behind it.
 * A Python script or an Algol 68 program under the debugger can write to stderr
   as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
   failed with "write could not complete without blocking", an error the script
