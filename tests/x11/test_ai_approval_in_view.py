@@ -19,7 +19,6 @@ Self-skips if the graphical harness or --enable-ai is missing.
 """
 import re
 
-import gui_owner
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
@@ -97,31 +96,33 @@ def test_a_command_runs_only_when_its_question_was_whole(xwpe):
     assert h.made("tail") != refused, h.ai()
 
 
-PROBE_REPLY = "@@TURN@@".join("TOOL run_command %s" % _command(s) for s in SIZES) + \
-    "@@TURN@@DONE ok"
+def _denied_env_for(size):
+    reply = "TOOL run_command %s@@TURN@@DONE ok" % _command(size)
+    return _env(reply, "approve", "ask")
 
 
 # @scenario SC-ai-agent-17
 @requires_gui("enable-ai")
-@pytest.mark.parametrize("xwpe", [_env(PROBE_REPLY, "approve", "ask")], indirect=True,
-                         ids=["all-sizes"])
-def test_a_size_fills_the_pane_exactly(xwpe):
+@pytest.mark.parametrize("xwpe", [_denied_env_for(s) for s in SIZES], indirect=True,
+                         ids=["%d-bytes" % s for s in SIZES])
+def test_a_size_fills_the_pane_exactly(xwpe, request):
     """The rows above test the in-view check at the size that fills the pane
     exactly; a taller pane that no size reached would let them all pass
-    without testing it.  One run asks every size in turn, denying each, and
-    the editor's fit lines must show one that needed exactly the room."""
+    without testing it.  Each size is asked on its own, denied, and the
+    editor's fit line must show a question that needs no more than the room;
+    the longest size must need exactly the room (lengthen SIZES when the pane
+    is taller).  The sizes were one run that asked every size in turn, which
+    took the sum of their time in one row."""
+    size = SIZES[request.node.callspec.indices["xwpe"]]
     h = Held(xwpe)
-    h.start_run("run them", "approve")
+    h.start_run("run it", "approve")
     h.release()
-    for asked in range(1, len(SIZES) + 1):
-        if asked > 1:                  # his answer took him back to the file: the next question waits for his key
-            wait_for(lambda: h.ai().count(gui_owner.QUESTION_WAITS) >= asked, "question %d to wait" % asked, WAIT_S)
-            xwpe.key("alt+a")
-            xwpe.key("o", delay=0.2)
-        wait_for(lambda: len(re.findall(r"ask approve dropped=", h.ui())) >= asked,
-                 "question %d to be shown" % asked, WAIT_S)
-        xwpe.key("n", delay=0.4)
+    wait_for(lambda: "ask approve dropped=" in h.ui(), "the question to be shown", WAIT_S)
+    xwpe.key("n", delay=0.4)
     wait_for(lambda: "agent done" in h.ai(), "the run to end", WAIT_S)
-    fits = re.findall(r"approval fit rows=(\d+) room=(\d+)", h.ai())
-    assert any(rows == room for rows, room in fits), \
-        "no size filled the pane exactly (lengthen SIZES): %r" % (fits,)
+    fit = re.search(r"approval fit rows=(\d+) room=(\d+)", h.ai())
+    assert fit, "no fit line for %d bytes:\n%s" % (size, h.ai())
+    rows, room = int(fit.group(1)), int(fit.group(2))
+    assert rows <= room, "%d bytes needed %d rows of %d" % (size, rows, room)
+    if size == SIZES[-1]:
+        assert rows == room, "the longest size did not fill the pane exactly (lengthen SIZES): %d of %d" % (rows, room)
