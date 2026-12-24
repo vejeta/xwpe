@@ -3172,6 +3172,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_block_asan.py \
   tests/test_click_popup.py \
   tests/test_clipboard_osc52.py \
+  tests/test_project_closed.py \
   tests/wpe_driver.py \
   tests/typed_keymap.py \
   tests/test_typed_keymap_check.py \

@@ -7487,6 +7487,11 @@ static int e_project_open_error(WpeReadOutcome *why)
  return(ret);
 }
 
+/* Close Project was chosen and no project has been opened since: the
+   project's name stays known (the Project option remembers it), but it is not
+   open, so a build, a run or a list of its files leaves it alone. */
+static int e_project_closed_by_user;
+
 /**
  * e_project_is_open - Tell whether the user currently has a project loaded.
  *
@@ -7502,6 +7507,8 @@ int e_project_is_open(void)
 {
  WpeReadOutcome why;
 
+ if (e_project_closed_by_user)
+  return(0);
  return(e_project_open_error(&why) == 0);
 }
 
@@ -7525,6 +7532,7 @@ int e_open_project_file(ECNT *cn)
  else
  {
   e__project = 1;
+  e_project_closed_by_user = 0;
   (void)e_make_prj_opt_read(f, &why, NULL);
   refused = why.why != WPE_READ_DONE;
   if (refused)
@@ -8254,6 +8262,7 @@ int e_cl_project(FENSTER *f)
   return(WPE_ESC);
  e_prj_hold_forget();
  e__project = 0;
+ e_project_closed_by_user = 1;
  e_pr_uul(cn->fb);
  return(0);
 }
