@@ -18419,11 +18419,19 @@ static int e_ai_opt_pick_provider(FENSTER *f)
 # define AI_ADV_HOSTS_WSTR 3
 # define AI_ADV_HOST_READ_WSTR  4      /* the folders the host command reads (AIHostRead) */
 # define AI_ADV_HOST_WRITE_WSTR 5      /* and the folders it writes (AIHostWrite) */
-# define AI_ADV_HEIGHT 19
+# define AI_ADV_LIMIT_WSTR 6           /* the seconds a command may run (AIToolTimeout) */
+# define AI_ADV_LIMIT_Y 14
+# define AI_ADV_HELP_LINES 4
 #else
 # define AI_ADV_HOSTS_WSTR 2
-# define AI_ADV_HEIGHT 15
+# define AI_ADV_LIMIT_WSTR 3
+# define AI_ADV_LIMIT_Y 10
+# define AI_ADV_HELP_LINES 3
 #endif
+#define AI_ADV_LIMIT_DIGITS 6
+/* The help lines start two rows under the last field, Ok and Cancel stand under them. */
+#define AI_ADV_HELP_Y (AI_ADV_LIMIT_Y + 2)
+#define AI_ADV_HEIGHT (AI_ADV_HELP_Y + AI_ADV_HELP_LINES + 1)
 /**
  * ai_adv_take_text - The text of one field of the Advanced dialog, leading blanks off.
  * @o: the dialog; @which: the field's number.  Return: the text, "" for none.
@@ -18480,11 +18488,7 @@ static void ai_adv_apply_host_folders(const W_OPTSTR *o)
  */
 static void ai_adv_add_help_lines(W_OPTSTR *o)
 {
-#ifdef WPE_AI_AGENT_HOST
- const int first = 14;
-#else
- const int first = 10;
-#endif
+ const int first = AI_ADV_HELP_Y;
 
  e_add_txtstr(3, first, "Fallback: a model retried once when the primary fails a turn.", o);
  e_add_txtstr(3, first + 1, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
@@ -18492,6 +18496,44 @@ static void ai_adv_add_help_lines(W_OPTSTR *o)
 #ifdef WPE_AI_AGENT_HOST
  e_add_txtstr(3, first + 3, "Host reads, writes: folders (colon separated) the command may use.", o);
 #endif
+}
+
+/**
+ * ai_adv_add_limit - The field of the seconds a command of the assistant may run.
+ * @o: the dialog.  It follows the last field, so it is wstr[AI_ADV_LIMIT_WSTR].
+ */
+static void ai_adv_add_limit(W_OPTSTR *o)
+{
+ char secs[AI_ADV_LIMIT_DIGITS + 8];
+
+ snprintf(secs, sizeof secs, "%d", e_ai_tool_timeout);
+ e_add_wrstr(3, AI_ADV_LIMIT_Y, 27, AI_ADV_LIMIT_Y, AI_ADV_LIMIT_DIGITS, AI_ADV_LIMIT_DIGITS, -1, AltS,
+             "Command limit (Alt-S):", secs, NULL, o);
+ e_add_txtstr(35, AI_ADV_LIMIT_Y, "seconds; Esc ends one sooner", o);
+}
+
+/**
+ * ai_adv_apply_limit - Keep the command limit the field says.
+ * @f: the window; @o: the dialog.
+ *
+ * What the user gets: a number of seconds from 1 to a day is used at once and saved; anything else is said
+ * in a box and the limit stays as it was, so a slip never changes how long a command may run.
+ */
+static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
+{
+ const char *v = ai_adv_take_text(o, AI_ADV_LIMIT_WSTR);
+ int secs = wpe_ai_tool_timeout_from_text(v);
+ char back[AI_ADV_LIMIT_DIGITS + 8];
+
+ snprintf(back, sizeof back, "%d", secs);
+ if (strcmp(back, v) != 0) {
+  e_error("The command limit is whole seconds, 1 to 86400; it stays as it was", 0, f->fb);
+  return;
+ }
+ if (secs == e_ai_tool_timeout)
+  return;
+ e_ai_tool_timeout = secs;
+ wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 static int e_ai_opt_advanced(FENSTER *f)
@@ -18521,6 +18563,7 @@ static int e_ai_opt_advanced(FENSTER *f)
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_add_host_folders(o);
 #endif
+ ai_adv_add_limit(o);
  ai_adv_add_help_lines(o);
  e_add_bttstr(24, AI_ADV_HEIGHT - 1, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, AI_ADV_HEIGHT - 1, -1, WPE_ESC, "Cancel", NULL, o);
@@ -18539,6 +18582,7 @@ static int e_ai_opt_advanced(FENSTER *f)
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_apply_host_folders(o);
 #endif
+ ai_adv_apply_limit(f, o);
  e_save_opt(f);
  freeostr(o);
  return -1;
@@ -29175,10 +29219,20 @@ static void host_review_turn(void *data)
  host_review_and_end();
 }
 
+/* The most seconds an engine that was told to stop is waited for: a command may run for minutes, a user who
+   pressed Esc does not wait for them. */
+#define HOST_INTERRUPT_MAX_S 60
+
+/** host_interrupt_bound - The seconds an interrupted engine has to end its turn. */
+static int host_interrupt_bound(void)
+{
+ return e_ai_tool_timeout < HOST_INTERRUPT_MAX_S ? e_ai_tool_timeout : HOST_INTERRUPT_MAX_S;
+}
+
 /**
  * host_end_interrupt_overdue - End a session whose engine ignored the interrupt.
  *
- * The user pressed Esc, AIToolTimeout seconds passed and the turn is still
+ * The user pressed Esc, a minute (or AIToolTimeout) passed and the turn is still
  * open: waiting longer would leave the editor tied to an engine that does not
  * listen.  The engine is stopped now.  With nothing checkpointed the session
  * ends here, as on a child exit, with the same pane line.  A session with a
@@ -29189,7 +29243,7 @@ static void host_review_turn(void *data)
 static void host_end_interrupt_overdue(void)
 {
  if (!g_host || !g_host_interrupting) return;
- wpe_ai_trace("host interrupt deadline: session ended after %d s", e_ai_tool_timeout);
+ wpe_ai_trace("host interrupt deadline: session ended after %d s", host_interrupt_bound());
  if (!wpe_ai_checkpoint_active()) {
   host_end_session_notice();
   return;
@@ -29256,14 +29310,14 @@ static void host_deadline_run_due(void)
 }
 
 /**
- * host_deadline_arm - Give the engine AIToolTimeout seconds to end the turn.
+ * host_deadline_arm - Give the engine a minute, or AIToolTimeout when that is less, to end the turn.
  *
  * A one-shot timer of the fd-loop, so the wait is an event, not a loop.
  */
 static void host_deadline_arm(void)
 {
  host_deadline_disarm();
- g_host_deadline = wpe_timer_add((long)e_ai_tool_timeout * WPE_TIMER_MS_PER_S, 0,
+ g_host_deadline = wpe_timer_add((long)host_interrupt_bound() * WPE_TIMER_MS_PER_S, 0,
                                  host_deadline_fire, NULL);
  if (g_host_deadline < 0)
   g_host_deadline = WPE_TIMER_NONE;
@@ -29387,7 +29441,7 @@ void wpe_ai_host_interrupt(void)
  if (!g_host) return;                /* its output could not be watched again: the session ended */
  rc = wpe_host_interrupt(g_host);
  ai_pane(g_host_win, "[agent] interrupting ...", AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("host interrupt sent rc=%d bound=%d s", rc, e_ai_tool_timeout);
+ wpe_ai_trace("host interrupt sent rc=%d bound=%d s", rc, host_interrupt_bound());
  host_deadline_arm();
 }
 

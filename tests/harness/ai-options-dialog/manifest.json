@@ -508,6 +508,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-42b",
+   "requirement": "Advanced sub-dialog",
+   "layer": "ncurses",
+   "test": "tests/test_ai_advanced_limit.py::test_the_command_limit_is_a_field_of_the_advanced_dialog",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-41",
    "requirement": "Advanced sub-dialog",
    "layer": "config-file",

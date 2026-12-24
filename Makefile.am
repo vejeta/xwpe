@@ -3438,6 +3438,7 @@ tests/stubs/slowbuild/gcc \
   tests/one_row_incoherent.py \
   tests/terminfo.py \
   tests/test_ai_advanced_dialog.py \
+  tests/test_ai_advanced_limit.py \
   tests/test_ai_agent_answer.py \
   tests/test_ai_agent_budget.py \
   tests/test_ai_agent_dial_contracts.py \

@@ -81,8 +81,10 @@ void  wpe_ai_resume_id_take_last(char **slot);
 /* How long a command run for a tool result may take, in seconds, before the
  * editor ends it and tells the model it timed out: the AIToolTimeout key,
  * overridable with XWPE_AI_TOOL_TIMEOUT.  Every command the assistant runs
- * (the agent's run_command, the read tools, the post-edit hook) shares it. */
-#define WPE_AI_TOOL_TIMEOUT_DEFAULT 60
+ * (the agent's run_command, the read tools, the post-edit hook) shares it.
+ * Ten minutes, so a cold build or a test suite is not ended half way; Esc ends
+ * a command at any time. */
+#define WPE_AI_TOOL_TIMEOUT_DEFAULT 600
 /* The largest timeout accepted, a day: a longer value is a typing slip, and a
  * day's milliseconds still fit the 32-bit arithmetic a deadline is counted in
  * on every platform (86400000), where a value past 2147483 s does not. */

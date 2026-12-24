@@ -4,7 +4,7 @@ While the agent runs a command or a web tool the editor reads no keys, so the
 pane must say what is happening: its last line reads "[agent] running <tool>
 ... (result follows)" from before the run starts until the result lands.  A
 command that never ends used to hang the editor with Esc unread; it is now
-ended after AIToolTimeout seconds (default 60, here 2 through a seeded xwperc),
+ended after AIToolTimeout seconds (default 600, here 2 through a seeded xwperc),
 the model is told "TOOL ERROR: timed out after N s", the pane says so, no child
 of the run is left behind and the next key reaches the editor.
 

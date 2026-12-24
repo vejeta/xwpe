@@ -2223,7 +2223,8 @@ post-edit hook.
 While a command or a web tool runs the editor goes on taking keys, and the
 pane's last line says `[agent] running run_command ... (result follows)` (or
 `web_search`, `web_fetch`) for the whole run; Esc ends the task and the command
-with it. A command gets `AIToolTimeout` seconds (default 60,
+with it. A command gets `AIToolTimeout` seconds (default 600, ten
+minutes; *Command limit* in Options > AI > Advanced, or
 `XWPE_AI_TOOL_TIMEOUT` for one session; whole seconds, at most 86400, and a
 value that is not all digits, is 0, or is above that keeps the default); past
 that its whole process group gets
@@ -2309,7 +2310,7 @@ fixed setup:
 | `XWPE_AI_KEY` | API key for the OpenAI/Claude HTTP backends |
 | `XWPE_AI_POLICY` | `ask` / `edits` / `auto` |
 | `XWPE_AI_WEB` | `1` / `0`: web access for one session (`AIWeb`, asked once at first need, off by default). Governs the chat's and the agent's web tools, and what the browsing backends are launched with (see "Web access" above) |
-| `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 60) |
+| `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 600) |
 | `XWPE_AI_CONTAIN` | `strict` / `standard` / `off` for one session (`AIContain`, default `standard`) |
 | `XWPE_AI_CONTAIN_LOOKUPS` | `on` / `off` for one session: names looked up in commands on the open network (`AIContainLookups`, default `on`, your own file only) |
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |

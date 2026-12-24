@@ -2920,6 +2920,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A command the assistant runs may take ten minutes, not one, before it is
+  ended, so a cold build or a test suite finishes; Esc ends it at any time.
+  Options > AI > Advanced has the limit (Command limit).
+
+* The web access notice says that commands get the internet too, and no longer
+  that nothing else leaves the machine.
+
+* Alt-A while the assistant is off shows its first-use notice, and y turns it
+  on, saves that and opens the menu.  It used to send you to Options > AI.
+
 * In the review of an Edit, q stops and keeps the hunks you accepted, as it
   does in git add -p; Esc drops them all, as before.
 
