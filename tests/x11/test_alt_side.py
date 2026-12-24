@@ -37,6 +37,7 @@ LEFT_ALT = "Alt_L"
 RIGHT_ALT = "Alt_R"
 OPTION_AS_META = "x11 option as meta sides="
 FAKE_OPTION_AS_META = "fake option as meta sides="
+MENU_PLACED = "layout placed a dropdown"
 TRACE_WAIT_S = 10.0
 TOOL_S = 10.0                         # the keyboard map is read within this
 
@@ -160,9 +161,10 @@ def test_the_right_alt_key_composes_after_the_left_one_was_let_go(xwpe):
 @pytest.mark.parametrize("xwpe", [ABOUT_LEFT], indirect=True)
 def test_an_alt_key_let_go_in_the_type_ahead_of_a_question_is_followed(xwpe):
     """The left Alt key pressed and let go with the e between them, typed
-    before the About box is read: the question drops the presses and the
-    release in front of them is followed all the same.  Afterwards the right
-    key with e is the letter; a release lost in the drop would leave the left
+    before the About box is read: they answer nothing in the box and are his
+    window's, so the Edit menu they ask for opens once the box is gone.  The
+    release was followed all the same.  When he has left that menu the right
+    key with e is the letter; a release lost under the box would leave the left
     key held in the editor's mind and the right key would open a menu."""
     box = BoxHeld(xwpe)
     xwpe.esc_menu("#", "a", delay=0.2)
@@ -170,7 +172,11 @@ def test_an_alt_key_let_go_in_the_type_ahead_of_a_question_is_followed(xwpe):
     _letter_with(xwpe, LEFT_ALT)
     box.release()
     box.dropped("the About box")
+    menus = box.ui().count(MENU_PLACED)
     xwpe.key("q")
+    wait_for(lambda: box.ui().count(MENU_PLACED) == menus + 1,
+             "the Edit menu he asked for before the box", TRACE_WAIT_S)
+    _close_the_menu(xwpe)
     _letter_with(xwpe, RIGHT_ALT)
     text = _saved(xwpe)
     assert text.startswith(TYPED), \
