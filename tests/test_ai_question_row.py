@@ -27,6 +27,7 @@ PLACES = {                      # the keys that put him there
 }
 NARROW_COLS = 40
 NARROW_ROWS = 24
+RESIZES = [(40, 24), (30, 10), (60, 15), (80, 24)]
 
 
 def _waiting_session(tmp_path, **kw):
@@ -82,6 +83,66 @@ def test_a_list_that_names_its_own_keys_keeps_the_row_and_the_words_come_back(tm
         assert "Alt-A O" not in row, "the row told a key that is not the list's: %r" % row
         s.key(ESC, delay=0.9)
         _wait_for_row(s, HERE_ROW)
+
+
+@needs("git")
+def test_a_box_that_names_its_keys_has_the_row_and_the_words_come_back(tmp_path):
+    s, trace = _waiting_session(tmp_path)
+    with s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait")
+        _wait_for_row(s, HERE_ROW)
+        s.key("x", delay=0.5)                      # a changed file: Alt-X asks about saving it
+        s.key(ESC + "x", delay=0.9)
+        row = status_row(s)
+        assert "Alt-A O" not in row and "Esc" in row, "the box's keys are not on the row: %r" % row
+        s.key(ESC, delay=0.9)
+        _wait_for_row(s, HERE_ROW)
+
+
+@needs("git")
+def test_the_assistants_own_menu_keeps_the_words_of_his_file(tmp_path):
+    s, trace = _waiting_session(tmp_path)
+    with s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait")
+        _wait_for_row(s, HERE_ROW)
+        s.key(ESC + "a", delay=0.7)                # Alt-A: its menu has the row that opens the question
+        row = status_row(s)
+        assert HERE_ROW in row, "the menu is no place to leave: %r" % row
+        s.key(ESC, delay=0.9)
+
+
+@needs("git")
+def test_a_resize_leaves_no_letter_of_an_older_row(tmp_path):
+    s, trace = _waiting_session(tmp_path)
+    with s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait")
+        _wait_for_row(s, HERE_ROW)
+        for cols, rows in RESIZES:
+            s.resize(cols, rows)
+            s._read_for(0.7, 0.7)
+        assert status_row(s).strip() == HERE_ROW, "a letter of an older row stays: %r" % status_row(s)
+        s.key(ESC + "OR", delay=0.9)
+        s.resize(NARROW_COLS, NARROW_ROWS)
+        s._read_for(0.7, 0.7)
+        assert status_row(s).strip() == AWAY_ROW, "the words of the wide screen stay: %r" % status_row(s)
+        for cols, rows in RESIZES:
+            s.resize(cols, rows)
+            s._read_for(0.7, 0.7)
+        assert status_row(s).strip().startswith(AWAY_ROW), "a letter of an older row stays: %r" % status_row(s)
+        s.key(ESC, delay=0.9)
+        s.resize(NARROW_COLS, NARROW_ROWS)
+        wait_until(s, lambda: status_row(s).strip().startswith("The assistant asks"), 10, what="the row")
+        row = status_row(s).strip()
+        assert row in (HERE_ROW, "The assistant asks: Alt-A O"), "a stale letter or a cut row: %r" % row
+        s.key(ESC + "OR", delay=0.9)
+        wait_until(s, lambda: status_row(s).strip().startswith("The assistant asks: Esc"), 10, what="the row")
+        assert status_row(s).strip() == AWAY_ROW, status_row(s)
+        s.key(ESC, delay=0.9)
+        wait_until(s, lambda: "Alt-A O to answer" in status_row(s), 10, what="the row")
+        assert status_row(s).strip() == HERE_ROW, status_row(s)
 
 
 @needs("git")

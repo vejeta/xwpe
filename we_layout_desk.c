@@ -67,6 +67,7 @@ static void e_layout_forget_box_view(void)
  */
 static void e_layout_repaint_desk(void)
 {
+ e_status_words_changed();          /* a standing line takes the words that fit the new width before the repaint draws it */
  if (e_u_repaint_resized != NULL)
   (*e_u_repaint_resized)();
 }

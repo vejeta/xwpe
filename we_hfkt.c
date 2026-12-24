@@ -141,6 +141,7 @@ static int e_status_stood_hidden;           /* the words function said none: the
 static int64_t e_status_stood_since;        /* when it was first drawn, 0 before */
 #define E_STATUS_NEWS_MS 5000             /* how long news stays in sight before a key takes it away */
 static int e_status_stand_look(void);
+static int e_status_words_look(void);
 static void e_status_stand_drop(void);
 
 /**
@@ -196,6 +197,9 @@ void e_status_paint(FARBE *fb, const char *text)
 
  if (!fb || room <= (int)strlen(WPE_FMT_CUT_MARK))
   return;
+ if (e_status_stood_words && e_status_stood_line && strcmp(text, e_status_stood_line) == 0 &&
+     e_status_words_look() && e_status_stood_line && !e_status_stood_hidden)
+  text = e_status_stood_line;     /* the row is drawn at the width it has now: the words that fit it */
  if ((shown = MALLOC(size)) == NULL)
   return;
  if (e_status_stood_since == 0 && e_status_stood_line && strcmp(text, e_status_stood_line) == 0)
@@ -862,6 +866,8 @@ void e_bottom_row_box_gone(void)
 void e_bottom_row_text(FARBE *fb, const char *text)
 {
  e_status_stand_look();
+ if (e_status_stood_hidden)
+  e_bottom_row_line_kept = 0;      /* the standing line stepped aside for this box: its words are not on the row any more */
  if (e_bottom_row_line_kept || e_status_row_line())
   return;
  e_blk(MAXSCOL, 0, MAXSLNS-1, fb->mt.fb);

@@ -13195,12 +13195,12 @@ static int g_ai_question_from = -1;       /* the number of the window he left to
    says to leave first.  The row asks ai_wait_words again whenever the user's place changes. */
 #define AI_ASKS_SHORT_FMT "The assistant asks: Esc, then %s"
 #define AI_REVIEW_SHORT_FMT "Review waits: Esc, then %s"
-#define AI_WAIT_AWAY_FMT "Esc, then %s"
 static const char *g_ai_wait_fmt;           /* the line with the key, as it is in a text window */
 static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
 static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
 static char g_ai_wait_label[AI_KEY_LABEL_MAX];
 static char g_ai_wait_words[AI_FINISHED_LINE_MAX];
+static int g_ai_menu_open;                  /* the assistant's own menu (Alt-A) is open: its O opens the question */
 
 /**
  * ai_wait_compose - Put the line with @label in the words buffer.
@@ -13219,26 +13219,22 @@ static void ai_wait_compose(const char *fmt, const char *label, int with_count)
  *
  * What the user gets: the row tells him a key only where the key works.  In a text window the line names
  * Alt-A O; with a list, the File Manager, a dialog or the palette on top, where Alt-A is the box's own
- * key, it says to leave with Esc first, in the short form when the long one does not fit the row.  A box
- * that names its own keys keeps the row to itself.
+ * key, it says to leave with Esc first, in words that fit the narrowest row of 38 columns and that leave
+ * the last column of a wider row empty, which a smaller screen cannot clear.  A box that names its own
+ * keys keeps the row to itself; the assistant's own menu is no place to leave.
  * Return: the words, or NULL while a box that names its keys is up.
  */
 static const char *ai_wait_words(void)
 {
- char away[AI_KEY_LABEL_MAX + 16];
-
  if (g_ai_wait_fmt == NULL)
   return NULL;
  if (wpe_paint_box_row_keys() != NULL)
   return NULL;
- if (wpe_paint_idle()) {
+ if (wpe_paint_idle() || (g_ai_menu_open && wpe_paint_text_on_top())) {
   ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
   return g_ai_wait_words;
  }
- WPE_FMT_SHOWN(away, AI_WAIT_AWAY_FMT, g_ai_wait_label);
- ai_wait_compose(g_ai_wait_fmt, away, 1);
- if ((int)strlen(g_ai_wait_words) > e_status_room())
-  ai_wait_compose(g_ai_wait_short_fmt, g_ai_wait_label, 0);
+ ai_wait_compose(g_ai_wait_short_fmt, g_ai_wait_label, 0);
  return g_ai_wait_words;
 }
 
@@ -30129,7 +30125,9 @@ int e_ai_menu(FENSTER *f)
  ya = ye - (n + 1);                       /* ...so the list opens upward         */
  if (ya < 1)
   ya = 1;
+ g_ai_menu_open = 1;                      /* the row keeps naming Alt-A O: the menu's O opens the question */
  verdict = ai_menu_run_dropdown(items, xa, ya, xe, ye, f);
+ g_ai_menu_open = 0;
  if (ai_menu_names_bar_menu(verdict))
   WpeHandleMainmenu(verdict, f);
  /* A menu action (Ask, or a host follow-up) may have armed the chat input while
