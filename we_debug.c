@@ -10726,6 +10726,7 @@ typedef struct {
 /* gdb's adapter says code 0 for a program a signal killed; its convenience
    variable names the signal. */
 #define E_D_DAP_GDB_NAME       "gdb"
+#define E_D_DAP_LLDB_TOOL      "lldb"
 #define E_D_DAP_GDB_EXITSIGNAL "p $_exitsignal"
 #define E_D_DAP_ENTRY_CRATE   "<crate>::main"
 /* Where every Rust panic, caught or not, passes (what the Rust tools stop at). */
@@ -11990,7 +11991,7 @@ static const char *e_d_dap_tool(const char *program)
 
  base = base ? base + 1 : program;
  if (strncmp(base, "lldb", 4) == 0)
-  return("lldb");
+  return(E_D_DAP_LLDB_TOOL);
  return(base);
 }
 
@@ -11999,12 +12000,15 @@ static const char *e_d_dap_tool(const char *program)
  * this adapter runs?
  * @program: the adapter's program.
  *
- * gdb is told its name at the start (wpe_startplan_adapter_terminal).  dlv's
- * program shares dlv's own, and Scala's runs in the build server.
+ * gdb is told its name at the start (wpe_startplan_adapter_terminal), lldb
+ * with the launch (e_dap_set_program_terminal).  dlv's program shares dlv's
+ * own, and Scala's runs in the build server.
  */
 static int e_d_dap_takes_terminal(const char *program)
 {
- return(!strcmp(e_d_dap_tool(program), E_D_DAP_GDB_NAME));
+ const char *tool = e_d_dap_tool(program);
+
+ return(!strcmp(tool, E_D_DAP_GDB_NAME) || !strcmp(tool, E_D_DAP_LLDB_TOOL));
 }
 
 /* The start plan's key for every debug adapter; the adapter's own program
@@ -12235,6 +12239,8 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
   s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
  if (!s)
   e_d_pty_close();
+ if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
+  e_dap_set_program_terminal(s, e_d_pty_slave_name);
  if (lang->panic_func)
   e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);

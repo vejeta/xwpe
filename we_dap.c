@@ -31,6 +31,7 @@
 #define DAP_STOP_WORDS_MAX 256   /* the words of a stop kept for the host */
 #define DAP_PENDING_MAX  64     /* requests whose answer has an owner      */
 #define DAP_NO_ID        (-1)
+#define DAP_LLDB_SETTING_MAX (WPE_PATH_SIZE + 64)   /* "settings set target.output-path NAME" */
 /* The reason a stop is reported with when the adapter refused to resume:
    the program is where it was, and the host marks it there again. */
 #define DAP_REASON_REFUSED "refused"
@@ -166,6 +167,7 @@ struct e_dap_session {
                                  launch, before setBreakpoints (strict DAP order).*/
  int           listen_fd;     /* reverse TCP: waiting for the adapter to dial
                                  in, else -1                                    */
+ char         *program_tty;   /* lldb-dap: the terminal the program gets, or NULL */
  const char   *adapter_id;    /* the initialize request's adapterID              */
  int           step;          /* DAP_STEP_*: what the start waits for next       */
  int           goal;          /* the step at which the start is done             */
@@ -2464,6 +2466,22 @@ void e_dap_set_panic_function(e_dap_session *s, const char *name)
  s->panic_func = strdup(name);
 }
 
+/**
+ * e_dap_set_program_terminal - Name the terminal lldb-dap gives its program.
+ * @s: the session, its launch not sent yet; @tty: the terminal's name.
+ *
+ * What the user gets: his program asks and is answered in Messages.  It goes
+ * as lldb's own settings in the launch's initCommands: the launch's `stdio`
+ * list, meant for this, is not taken by lldb-dap 21.
+ */
+void e_dap_set_program_terminal(e_dap_session *s, const char *tty)
+{
+ if (!s || !tty || !tty[0])
+  return;
+ free(s->program_tty);
+ s->program_tty = strdup(tty);
+}
+
 void e_dap_select_thread(e_dap_session *s, int thread)
 {
  if (s)
@@ -3014,6 +3032,28 @@ static void dap_start_next_file(e_dap_session *s)
  dap_send_entry_breakpoint(s);
 }
 
+/* lldb's settings for the program's three streams. */
+static const char *const DAP_LLDB_STREAMS[] = { "input-path", "output-path", "error-path" };
+
+/**
+ * dap_add_terminal_settings - Put the program's terminal in lldb-dap's launch
+ * (e_dap_set_program_terminal).
+ * @s: the session, its terminal named; @args: the launch's arguments.
+ */
+static void dap_add_terminal_settings(e_dap_session *s, struct json_object *args)
+{
+ struct json_object *cmds = json_object_new_array();
+ char line[DAP_LLDB_SETTING_MAX];
+ size_t i;
+
+ for (i = 0; i < sizeof DAP_LLDB_STREAMS / sizeof DAP_LLDB_STREAMS[0]; i++)
+ {
+  snprintf(line, sizeof line, "settings set target.%s %s", DAP_LLDB_STREAMS[i], s->program_tty);
+  json_object_array_add(cmds, json_object_new_string(line));
+ }
+ json_object_object_add(args, "initCommands", cmds);
+}
+
 /**
  * dap_send_launch - Ask the adapter to launch the program.
  * @s: the session, its initialize answered.
@@ -3040,6 +3080,8 @@ static void dap_send_launch(e_dap_session *s)
   json_object_object_add(args, "program", json_object_new_string(s->program));
   json_object_object_add(args, "stopOnEntry", json_object_new_boolean(0));
  }
+ if (s->program_tty)
+  dap_add_terminal_settings(s, args);
  seq = dap_send(s, "launch", args);
  if (s->launch_mode_debug)
  {
@@ -4186,6 +4228,7 @@ static void dap_free_now(e_dap_session *s)
  free(s->launch_refusal);
  free(s->program);
  free(s->entry_func);
+ free(s->program_tty);
  free(s->panic_func);
  free(s->exit_query);
  free(s);

@@ -2245,9 +2245,6 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
             "no Stack window should open:\n%s" % _screen(w)
 
 
-# The editor gives the program of lldb-dap or Scala's adapter no input, so
-# nothing typed can reach it: the status row offers only Quit.
-QUIT_ONLY_LINE = "The program is running: Debug > Quit ends the session"
 TAKES_INPUT_LINE = "The program is running: type its input in Messages"
 TYPED_WHILE_RUNNING = "QZQ"
 
@@ -3305,10 +3302,8 @@ def test_continue_to_a_breakpoint_far_away_is_marked_under_every_adapter(
 def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
         tmp_path, adapter):
     """While the program sleeps, Ctrl-G K is refused on the status row with
-    the line that says where its input is typed, or offers only Debug > Quit
-    where it takes none; no Stack window opens, and the letters the user
-    types in his file go into the file."""
-    refused = QUIT_ONLY_LINE if adapter == "lldb-dap" else TAKES_INPUT_LINE
+    the line that says where its input is typed, no Stack window opens, and
+    the letters the user types in his file go into the file."""
     run = DapRun(tmp_path, adapter, how="stay")
     try:
         with run.session as w:
@@ -3316,10 +3311,10 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
             w.key(CTRL_G, "r", delay=0.5)
             w._drain(RUNNING_SETTLE_S)
             w.key(CTRL_G, "k", delay=0.8)
-            assert _wait_for(w, lambda: refused in _screen(w),
+            assert _wait_for(w, lambda: TAKES_INPUT_LINE in _screen(w),
                              STEP_TIMEOUT_S), \
                 "Ctrl-G K should be refused with %r:\n%s" \
-                % (refused, _screen(w))
+                % (TAKES_INPUT_LINE, _screen(w))
             # with the refusal: we_debug.c e_d_refuse_while_running
             assert " Stack " not in _screen(w), \
                 "no Stack window should open:\n%s" % _screen(w)

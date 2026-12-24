@@ -56,10 +56,16 @@ RUST = {
     "ttys": 'use std::io::IsTerminal;\nfn main() {\n    println!("TTY {} {} {}", std::io::stdin().is_terminal() as i32, std::io::stdout().is_terminal() as i32, std::io::stderr().is_terminal() as i32);\n}\n',
 }
 DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb")), "dlv": ("main.go", GO, ("dlv", "go")),
-             "gdb-dap": ("main.rs", RUST, ("rustc", "gdb"))}
-GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go", "gdb-dap": "rust"}
-ADAPTER = {"gdb-dap": {"XWPE_DAP_ADAPTER": "gdb"}}      # which of the two adapters debugs a Rust program
+             "gdb-dap": ("main.rs", RUST, ("rustc", "gdb")), "lldb-dap": ("main.rs", RUST, ("rustc", "lldb-dap"))}
+GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go", "gdb-dap": "rust", "lldb-dap": "rust"}
+# Which of the two adapters debugs a Rust program.
+ADAPTER = {"gdb-dap": {"XWPE_DAP_ADAPTER": "gdb"}, "lldb-dap": {"XWPE_DAP_ADAPTER": "lldb"}}
 EACH = pytest.mark.parametrize("name", list(DEBUGGERS))
+
+
+def _under_lldb_too(table):
+    """The Rust program of @table under the other adapter as well."""
+    table["lldb-dap"] = table["gdb-dap"][:-1] + (("rustc", "lldb-dap"),)
 
 
 def _session(tmp_path, name, source, filename):
@@ -200,6 +206,7 @@ ENDS = {
     "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"os"\n)\n\nfunc main() {\n\tfmt.Println("ready")\n\tb, _ := io.ReadAll(os.Stdin)\n\tfmt.Println("read", len(b))\n}\n', ("dlv", "go")),
     "gdb-dap": ("main.rs", 'use std::io::Read;\nfn main() {\n    println!("ready");\n    let mut s = String::new();\n    std::io::stdin().read_to_string(&mut s).unwrap();\n    println!("read {}", s.len());\n}\n', ("rustc", "gdb")),
 }
+_under_lldb_too(ENDS)
 
 
 def _reads_to_its_end(tmp_path, name):
@@ -252,6 +259,7 @@ SECRETS = {
     "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"os/exec"\n)\n\nfunc main() {\n\tvar word string\n\thide := exec.Command("stty", "-echo")\n\thide.Stdin = os.Stdin\n\tif hide.Run() == nil {\n\t\tfmt.Print("secret? ")\n\t}\n\tfmt.Scanln(&word)\n\tfmt.Println("got", word)\n}\n', ("dlv", "go")),
     "gdb-dap": ("main.rs", RUST_ASK + 'fn main() {\n    std::process::Command::new("stty").arg("-echo").status().unwrap();\n    let word = ask("secret? ");\n    println!("got {}", word);\n}\n', ("rustc", "gdb")),
 }
+_under_lldb_too(SECRETS)
 IN_HIS_FILE = "Runs: its input in Messages"
 IN_MESSAGES = "You type to the program"
 
@@ -305,6 +313,7 @@ DIALOGUES = {
     "dlv": ("main.go", 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar a, b string\n\tfmt.Print("first? "); fmt.Scanln(&a)\n\tn := len(a)\n\tfmt.Print("second? "); fmt.Scanln(&b)\n\tn += len(b)\n\tfmt.Println("got", a, b, n)\n}\n', 8, ("dlv", "go")),
     "gdb-dap": ("main.rs", RUST_ASK + 'fn main() {\n    let a = ask("first? ");\n    let n = [1, 1];\n    let b = ask("second? ");\n    let m = b.len();\n    println!("got {} {} {:?} {}", a, b, n, m);\n}\n', 10, ("rustc", "gdb")),
 }
+_under_lldb_too(DIALOGUES)
 
 
 def _stopped_after_the_first_question(w, name):
