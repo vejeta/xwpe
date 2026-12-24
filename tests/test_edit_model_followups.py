@@ -769,6 +769,20 @@ def test_ctrl_u_of_delete_line_leaves_a_marker_where_the_line_comes_back(tmp_pat
 
 
 # @scenario SC-edit-model-26
+def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_break(tmp_path):
+    """Editor chapter, Markers: a marker keeps its place in the text that stays.  The text before a change and the
+    text after it keep their bytes by position, so a marker at the end of a selection that Return replaces stands
+    behind the line break.  The shrunk list of a walk on row r072: Ctrl-K 3 at the end of a line, Shift-Home, Return."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == "r072")
+    steps = shrink.steps_from_json([["literal_toggle", None], ["block_goto_end", None], ["marker_set", 3],
+                                    ["shift_home", None], ["enter", None]])
+    walked = shrink.fresh_session(row, 2, steps, str(tmp_path))
+    bad = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that

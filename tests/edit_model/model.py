@@ -1534,7 +1534,22 @@ def _marker_through(a, b, off, stay=False):
     byte of text that went stands where that text was; a marker at the place
     text came in goes behind what came in (e_buffer_marks_move: a mark at or
     after the place moves).  Returns (offset, removed): removed is True when
-    the byte was in text that went."""
+    the byte was in text that went.
+
+    The text both share before the first change and after the last one is
+    matched first, by position: a marker before the change stays on its byte
+    and one after it moves by the change's growth, however a diff of the
+    whole run would line equal bytes up."""
+    prefix = 0
+    while prefix < len(a) and prefix < len(b) and a[prefix] == b[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < len(a) - prefix and suffix < len(b) - prefix and a[len(a) - 1 - suffix] == b[len(b) - 1 - suffix]:
+        suffix += 1
+    if off < prefix:
+        return off, False
+    if off >= len(a) - suffix and len(a) - suffix > prefix:
+        return len(b) - (len(a) - off), False
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal" and i1 <= off < i2:
             return j1 + (off - i1), False
