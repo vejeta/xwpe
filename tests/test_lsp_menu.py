@@ -444,7 +444,6 @@ PASTE_TOO_LONG = 70000
 LOST_WORDS = "characters typed while the question was up were lost"
 KEPT_GIVEN_BACK_S = 60
 
-
 def _fake_server(tmp_path, monkeypatch):
     """A `metals` first on PATH that ends at once."""
     fake = tmp_path / "bin"
@@ -529,6 +528,9 @@ def test_a_return_and_a_paste_typed_while_the_start_box_is_up_reach_the_file(tmp
 
 
 TAB = "\t"
+F3_KEY = "\033OR"
+# The box's line once he has typed text: the file it goes to, and what answers.
+TEXT_WORDS = "Your text goes to Demo.scala. Alt-R runs it, Esc closes this"
 
 
 # A pause long enough to be the second with no key the question waits for: the
@@ -627,6 +629,85 @@ def test_a_letter_after_his_tab_puts_the_focus_back_and_enter_is_text(tmp_path, 
         w.close()
 
 
+# The paces a user types at, in seconds between keys: a burst, and slower than the
+# second the box waits for.
+PACES = (0.05, 0.3, 0.9, 1.2, 2.0)
+# Typing that is code, not an answer: a, Enter, Tab, Enter.
+CODE_KEYS = ("a", "\r", TAB, "\r")
+
+
+@pytest.mark.parametrize("pace", PACES)
+def test_code_typed_under_the_start_box_runs_nothing_at_any_pace(tmp_path, monkeypatch, pace):
+    """a, Enter, Tab, Enter at every pace: the first key is text, so Tab and
+    Enter are text for as long as the box stands, nothing answers it, and all of it
+    is in his file when Alt-R answers."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        if pace > 1.0:
+            _wait_first_quiet(w, trace)
+        for ch in CODE_KEYS:
+            w.key(ch, delay=pace)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: re.search(r"a[^\n]*\n[^\n]*\n[^\n]*object Demo", "\n".join(w.display())),
+                          tmo=SERVER_ENDS_S, what="a, a line break, a Tab line and the text"), w.text()
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("pace", PACES)
+def test_a_tab_and_an_enter_as_the_first_keys_start_nothing(tmp_path, monkeypatch, pace):
+    """Tab then Enter before any text, at any pace: the first Tab only arms
+    Enter on Cancel, where the focus is, so the box closes and the server does
+    not start.  Run it is never one Tab and one Enter away."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        _wait_first_quiet(w, trace)
+        w.key(TAB, delay=pace)
+        w.key("\r", delay=pace)
+        assert "answer lsp/metals run" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        assert wait_trace(w, trace, "startcmd answer lsp/metals cancel", 20), gui_owner.trace_text(trace)
+    finally:
+        w.close()
+
+
+def test_the_box_says_where_his_text_goes_and_what_answers(tmp_path, monkeypatch):
+    """After his first text key the box's own line names the file and the keys
+    that answer; Tab then Enter is no longer one of them."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        w.key("a", delay=0.2)
+        assert wait_until(w, lambda: TEXT_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the box's line about his text"), w.text()
+    finally:
+        w.close()
+
+
+def test_keys_behind_the_first_kept_one_go_where_it_led(tmp_path, monkeypatch):
+    """F3, a name, Enter, ZZ under the box: F3 brings the first window to the
+    front, and ZZ goes where the Enter led, into the file that was opened."""
+    (tmp_path / "one.txt").write_text("one\n")
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for keys in (F3_KEY, "one.txt", "\r", "ZZ"):
+            w.key(keys, delay=0.3)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: _some_window_shows(w, "ZZone"), tmo=SERVER_ENDS_S,
+                          what="ZZ in one.txt"), w.text()
+        assert "ZZobject Demo" not in "\n".join(w.display()), w.text()
+    finally:
+        w.close()
+
+
 def test_a_paste_past_the_stores_room_says_how_many_characters_were_lost(tmp_path, monkeypatch):
     """More characters pasted under the box than the store keeps: the first
     ones are in the file, and the bottom row says how many were lost, after
@@ -643,6 +724,18 @@ def test_a_paste_past_the_stores_room_says_how_many_characters_were_lost(tmp_pat
                           what="the words about the lost characters"), w.text()
     finally:
         w.close()
+
+
+def _some_window_shows(w, text):
+    """Say whether a window shows @text, trying Alt-2, 3 and 4 when it is
+    covered: the server's start brings the Scala window up after the keys."""
+    if text in "\n".join(w.display()):
+        return True
+    for digit in "234":
+        w.key("\033" + digit, delay=0.3)
+        if text in "\n".join(w.display()):
+            return True
+    return False
 
 
 def _alt_one_shows(w, text):

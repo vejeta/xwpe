@@ -128,6 +128,8 @@ def test_code_typed_right_after_the_key_approves_nothing(tmp_path, command):
 
 ALT_LINE = "Answer: Alt and its letter, a click, or Tab then Enter"
 ALT_SHORT = "Alt and its letter, or Tab, Enter"
+# What the box says once he has typed text under it: where it goes, and what answers.
+TEXT_LINE = "Your text goes to t.c. Alt-R runs it, Esc closes this"
 BACK_TAB = "\033[Z"
 SLOW_PACE_S = 1.3          # a slow typist: every key comes after a second of silence
 
@@ -160,23 +162,24 @@ def test_a_box_that_opened_by_itself_takes_no_letter_at_any_pace(tmp_path, text)
         refused = _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
     assert ALT_LINE in opened, "the box does not say how it is answered:\n" + opened
     assert answered == [], "his text answered the question: %s" % answered
-    assert ALT_LINE in screen, screen
+    assert TEXT_LINE in screen, screen
     assert refused and folder.records() == [] and not folder.ran.exists(), folder.traced()
 
 
 # @scenario SC-debug-115
 @needs_gdb
-@pytest.mark.parametrize("keys", [[RUN_IT], [BACK_TAB, "\r"]], ids=["alt_letter", "back_tab_enter"])
+@pytest.mark.parametrize("keys", [[RUN_IT], [BACK_TAB, BACK_TAB, "\r"]], ids=["alt_letter", "back_tab_enter"])
 def test_a_box_that_opened_by_itself_is_answered_on_purpose(tmp_path, keys):
-    """Alt-R at once, and Shift-Tab to Run it and Enter after a second, start
-    the debugger with the file the build brought."""
+    """Alt-R at once, and two Shift-Tabs (the first only arms Enter on Cancel)
+    to Run it and Enter, each after a second, start the debugger with the file
+    the build brought."""
     folder, session = _brought_by_the_build(tmp_path)
     with session as s:
         _start(s, "borland")
         assert _asked(s, folder), folder.traced()
-        if keys != [RUN_IT]:
-            s._drain(SILENCE_S)
         for key in keys:
+            if keys != [RUN_IT]:
+                s._drain(SILENCE_S)
             s.key(key, delay=0.3)
         done = _wait(s, lambda: "run" in _answers(folder), BOX_WAIT)
         ran = _wait(s, folder.ran.exists, BOX_WAIT)
@@ -199,7 +202,7 @@ def test_an_arrow_and_enter_answer_nothing(tmp_path, arrow):
         answered, screen = _answers(folder), _screen(s)
         s.key(ESC, delay=0.8)
     assert answered == [], "an arrow and Enter answered the question: %s" % answered
-    assert ALT_LINE in screen, screen
+    assert TEXT_LINE in screen, screen
     assert folder.records() == [] and not folder.ran.exists(), folder.traced()
 
 

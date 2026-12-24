@@ -613,6 +613,8 @@ typedef struct {
                           answers it at all, and Enter only behind his Tab */
  int focus_by_hand;    /* his Tab chose the button under the focus */
  int focus_home;       /* the widget that had the focus when the box opened */
+ int text_typed;       /* he typed text under it: Tab and Enter are text for as long as it stands */
+ FENSTER *text_to;     /* the window that text goes to: the one he saw under the box */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

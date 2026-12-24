@@ -25,6 +25,7 @@
 #include "we_optline.h"   /* the one owner of a text value written as a line */
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_testseam.h"  /* a test may refuse the Nth dialog's box */
+#include "we_winkind.h"   /* e_window_file_name: the file a window shows */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -5382,6 +5383,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->letters_off = 0;
  o->focus_by_hand = 0;
  o->focus_home = 0;
+ o->text_typed = 0;
+ o->text_to = NULL;
  o->guard_row = 0;
  return(o);
 }
@@ -6059,6 +6062,8 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* What the key reader of a question answers when text typed after his Tab
    puts the focus back where it stood: no key, no click. */
 #define E_OPT_FOCUS_HOME 0x7ffe0001
+/* The most the line that says where his text goes may be. */
+#define E_OPT_TEXT_WORDS_MAX 160
 /* ... and for a box too narrow for it (40 columns). */
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
@@ -6142,6 +6147,40 @@ static int e_opt_key_chooses(int c)
 }
 
 /**
+ * e_opt_text_words - What the box says once his text goes to his window.
+ * @o: the question; @words, @size: receive "Your text goes to a.scala. Alt-R
+ * runs it, Esc closes this".
+ *
+ * The file is the window he saw under the box; the letter is the one of the
+ * first button when that button is not Cancel.
+ */
+static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
+{
+ const char *name = o->text_to ? e_window_file_name(o->text_to) : "";
+ const W_O_BTTSTR *run = o->bn > 0 ? o->bstr[0] : NULL;
+ int letter = (run && run->sw != WPE_ESC && run->nc >= 0) ? toupper((unsigned char)run->header[run->nc]) : 0;
+
+ if (letter)
+  wpe_fmt_shown(words, size, "Your text goes to %s. Alt-%c runs it, Esc closes this", name, letter);
+ else
+  wpe_fmt_shown(words, size, "Your text goes to %s. Esc closes this", name);
+}
+
+/**
+ * e_opt_keeps_text - Keep a key of his text under the box, and say where it goes.
+ * @o: the question; @c: the key.
+ */
+static void e_opt_keeps_text(W_OPTSTR *o, int c)
+{
+ char words[E_OPT_TEXT_WORDS_MAX];
+
+ wpe_paint_question_keep(c);
+ o->text_typed = 1;
+ e_opt_text_words(o, words, sizeof words);
+ e_opt_say(o, words);
+}
+
+/**
  * e_opt_takes_no_letter - Is this key kept from a question that takes no plain letter?
  * @o: the question; @c: a key that is no Esc, no Alt with a letter and no click.
  *
@@ -6150,6 +6189,11 @@ static int e_opt_key_chooses(int c)
  * for his file, at any pace.  Tab after the quiet second moves the focus, and
  * Enter then presses that button; any other key in between makes the Enter a
  * line break of his text again.
+ * Once he has typed any text under the box, Tab, Shift-Tab and Enter are
+ * text too for as long as it stands, and only Alt with its letter, a click and
+ * Esc answer; the box's line says so.  Before any text, the first Tab only
+ * arms Enter on Cancel, where the focus already is, so Run it is never one
+ * Tab and one Enter away.
  * Return: 1 when the key does nothing (the box says what does), 0 to use it.
  */
 static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
@@ -6158,18 +6202,24 @@ static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
 
  if (!chooses && c != WPE_CR)
   o->focus_by_hand = 0;
- if (!chooses && !o->focus_by_hand)
+ if ((!chooses && !o->focus_by_hand) || (o->text_typed && (chooses || c == WPE_CR)))
  {
-  wpe_paint_question_keep(c);      /* his text: it waits for his window, never lost */
-  e_opt_say(o, E_OPT_ALT_WORDS);
+  o->focus_by_hand = 0;
+  e_opt_keeps_text(o, c);          /* his text: it waits for his window, never lost */
   return(1);
  }
  if (!wpe_paint_key_after_silence())
  {
   o->focus_by_hand = 0;
   if (chooses)
-   wpe_paint_question_keep(c);     /* a Tab before the quiet second moves nothing: it is his text */
-  e_opt_say(o, E_OPT_WAIT_WORDS);
+   e_opt_keeps_text(o, c);         /* a Tab before the quiet second moves nothing: it is his text */
+  else
+   e_opt_say(o, E_OPT_WAIT_WORDS);
+  return(1);
+ }
+ if (chooses && !o->focus_by_hand)
+ {
+  o->focus_by_hand = 1;            /* the first Tab: Enter now presses what has the focus, Cancel */
   return(1);
  }
  o->focus_by_hand = 1;

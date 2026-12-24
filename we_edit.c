@@ -1646,6 +1646,8 @@ static void e_key_note_click(WpeTypedKey *k)
 
 /* How many kept keys were dropped because the window they were typed to is gone. */
 static int e_key_dropped_for_window;
+/* The first kept key of a run has brought its window to the front. */
+static int e_key_run_fronted;
 
 /**
  * e_key_window_takes - Is the window a kept key was typed to still there, and in front?
@@ -1674,6 +1676,9 @@ static int e_key_window_takes(const WpeTypedKey *k)
    e_key_dropped_for_window++;
   return(0);
  }
+ if (e_key_run_fronted || k->paste_end)
+  return(1);                  /* the keys behind the first go where the ones before them led */
+ e_key_run_fronted = 1;
  if (i != cn->mxedt)
  {
   wpe_ui_trace("kept keys bring their window to the front");
@@ -1726,6 +1731,7 @@ static int e_key_given_back(int *c)
   if (!wpe_paint_keys_next(&k))
   {
    e_key_paste_back(WPE_PASTE_BACK_DECODER);
+   e_key_run_fronted = 0;         /* the next run of kept keys starts again */
    e_key_say_dropped_for_window();
    return(0);
   }
