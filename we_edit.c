@@ -1889,6 +1889,15 @@ static void e_paint_box_row_off(const char *keys)
 }
 
 /**
+ * e_paint_row_words - The screen's owner says where the user stands changed: the standing line on the bottom
+ * row takes the words that fit, and the row is drawn again at once when they changed.
+ */
+static void e_paint_row_words(void)
+{
+ e_status_words_changed();
+}
+
+/**
  * e_paint_box_row_back - The last box is gone: the row names the keys of the state the user is in, at once.
  */
 static void e_paint_box_row_back(void)
@@ -2991,7 +3000,7 @@ void e_paint_desk_ready(void)
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
   e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
   e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone,
-  e_status_words_changed
+  e_paint_row_words
  };
 
  wpe_paint_desk_set(&desk);

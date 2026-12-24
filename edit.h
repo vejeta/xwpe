@@ -1026,6 +1026,7 @@ void e_status_stand_end(void);
 void e_status_stand_words(const char *(*words)(void));
 void e_status_stand_words_end(const char *(*words)(void));
 void e_status_words_changed(void);
+void e_status_words_take(void);
 void e_status_stand_gives_way(void);
 int e_status_holds(void);
 void e_status_say_at_start(FENSTER *f, const char *text);

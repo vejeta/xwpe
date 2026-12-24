@@ -591,6 +591,16 @@ void e_status_stand_gives_way(void)
 }
 
 /**
+ * e_status_words_take - The standing line takes the words that fit where the user stands now, and draws nothing.
+ *
+ * For the repaint of the whole desk, which draws the row after it: the row is not drawn twice.
+ */
+void e_status_words_take(void)
+{
+ (void)e_status_words_look();
+}
+
+/**
  * e_status_words_changed - Where the user stands changed: the standing line takes the words that fit it.
  *
  * Called by the screen's owner when a box opens or closes and before a key is read.  The row is drawn
