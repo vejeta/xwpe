@@ -174,6 +174,20 @@ def test_the_last_line_deleted_goes_with_its_break(tmp_path, text, command):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("style,between", [
+    (style, keys) for style in (keymap.STYLE_OLD, keymap.STYLE_MODERN)
+    for keys in (["type"], ["backspace"], ["enter", "backspace"], ["move_line_up", "move_line_down"])
+    if style == keymap.STYLE_MODERN or "move_line_up" not in keys])        # Move Line has a key there only
+def test_the_last_line_is_still_a_line_after_keys_on_it(tmp_path, style, between):
+    """A letter more or less in the marked line, a Return taken back, or the line moved up and down again: the block goes
+    along, and Cut takes the line with its break."""
+    with EditSession(str(tmp_path), CLOSED, filename="t.c", xwperc=keymap.xwperc_for(style)) as s:
+        for name in ["file_end", "block_line"] + between + ["edit_cut"]:
+            w = s.send(keymap.keys_for(style, name, b"x" if name == "type" else None)).win
+        assert _text(w) == b"aa\nbb\ncc\n", w.lines
+
+
+# @scenario SC-edit-model-26
 def test_the_only_line_deleted_leaves_the_empty_line_a_text_has(tmp_path):
     with EditSession(str(tmp_path), "dd\n", filename="t.txt") as s:
         before = _press(s, "block_line")

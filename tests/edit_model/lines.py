@@ -157,7 +157,7 @@ def _place_restore(st, noted, sh):
             cursor_y = noted["cursor"][0] + sh.run
         st.mb = (noted["begin"][0] + sh.run, noted["begin"][1])
         st.me = (noted["end"][0] + sh.run, noted["end"][1])
-        st.block_open = st.block_last_line = False      # e_buffer_block_set writes the block's ends
+        st.block_open = False       # e_buffer_block_carry writes the block's ends, and the block stays what it was
     st.y = min(cursor_y, len(st.rows) - 1)      # the block's end can go past the last row; the cursor cannot
     st.x = noted["cursor"][1]
     if 0 <= st.y < len(st.rows):
@@ -574,7 +574,7 @@ def _comment_place(st, noted, carried):
     if noted["had_block"]:
         st.mb = _point_place(st, carried["begin"])
         st.me = _point_place(st, carried["end"])
-        st.block_open = st.block_last_line = False
+        st.block_open = False
     st.y, st.x = _point_place(st, carried["cursor"])
     if 0 <= st.y < len(st.rows):
         st.x = model.utf8_glyph_floor(st.rows[st.y].data, st.x)

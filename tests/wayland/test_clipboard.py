@@ -182,6 +182,33 @@ def test_the_last_line_marked_as_a_line_is_pasted_as_a_line(xwpe, copy):
         assert fh.read() == "aa\ndd\nbb\ncc\n" + ("dd\n" if copy == "ctrl+Insert" else "")
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": "aa\ndd\n"}], indirect=True)
+def test_the_same_text_copied_in_another_program_is_pasted_as_that_program_gave_it(xwpe):
+    """The last line copied here is a line; "dd" copied in another client after it is two letters, though the texts on
+    the selection are equal: who owns the selection says it, not what it holds.  The editor's next copy is a line again."""
+    def copy_the_last_line():
+        xwpe.key("ctrl+Page_Down")
+        xwpe.key("ctrl+k"); xwpe.key("l")
+        xwpe.key("ctrl+Insert", delay=0.6)
+        assert _wl_paste(xwpe.env) == "dd"
+
+    def paste_at_the_top():
+        xwpe.key("ctrl+Page_Up"); xwpe.key("Home")
+        xwpe.key("shift+Insert", delay=0.6)
+        xwpe.save()
+        with open(xwpe.srcfile) as fh:
+            return fh.read()
+
+    copy_the_last_line()
+    assert paste_at_the_top() == "dd\naa\ndd\n"
+    _wl_copy(xwpe.env, "dd")
+    time.sleep(0.4)
+    assert paste_at_the_top() == "dddd\naa\ndd\n"
+    copy_the_last_line()
+    assert paste_at_the_top() == "dd\ndddd\naa\ndd\n"
+
+
 # @scenario SC-display-02
 def test_alt_insert_pastes_an_external_selection(xwpe):
     """Alt-Insert pastes what another client put on the selection."""

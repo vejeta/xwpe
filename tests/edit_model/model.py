@@ -1534,7 +1534,8 @@ def apply(state, action):
     if _writes_block_ends(st, name):
         st.block_open = False
         st.block_last_line = st.block_last_line and name in (
-            "block_copy", "block_move", "block_delete", "edit_cut")     # which read it first
+            "block_copy", "block_move", "block_delete", "edit_cut",     # which read it first
+            "block_indent", "block_unindent", "tab")                    # and which take the block along
         if name not in HELP_MARK_STEPS + ("tab", "block_indent", "block_unindent"):
             st.block_sign = False           # those take the block along and mark none
     if name in MOVES or name in SHIFT_MOVES:
@@ -2496,6 +2497,8 @@ def delete_selection_bytes(st, rows, sel):
             left += _row_bytes(rows, y)
         left += ex
     y, x = by, bx
+    # text of one line that wraps, from its start: the line stays, and its breakpoint with it
+    line = rows.ids[by] if bx == 0 and rows.line_first(by) == by and ey <= rows.line_last(by) else None
     while left > 0 and y < rows.nlines:
         n = min(left, _row_bytes(rows, y) - x)
         if n < 0:
@@ -2505,6 +2508,8 @@ def delete_selection_bytes(st, rows, sel):
             continue
         rows.del_nchar(x, y, n)
         left -= n
+    if line is not None and by < rows.nlines:
+        rows.ids[by] = line
     if y >= rows.nlines:                # the last row went whole: the text ends at the row above
         y = rows.nlines - 1
         x = rows.str_len(y)

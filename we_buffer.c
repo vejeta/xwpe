@@ -1265,6 +1265,21 @@ static int buffer_block_sign(const BUFFER *b)
  return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_sign);
 }
 
+/* Did Ctrl-K L mark the last line, as far as the block's ends have not been written since? */
+static int buffer_block_last_line(const BUFFER *b)
+{
+ return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_last_line);
+}
+
+/* The block was taken along with its text: it stays what it was. */
+static void buffer_block_kind_keep(BUFFER *b, int sign, int last_line)
+{
+ if (sign)
+  e_window_screen(b->f)->block_sign = 1;
+ if (last_line)
+  e_window_screen(b->f)->block_last_line = 1;
+}
+
 /* What the block is besides its two ends: the mark of an Undo, the last line
    marked as a line, or 0. */
 static int buffer_block_kind(BUFFER *b)
@@ -1289,16 +1304,16 @@ static void buffer_rec_block_note(BUFFER *b, Undo *rec)
  * e_buffer_mark_carry - Put a block end at row @y, column @x because the text
  * it stood on moved there: the command took the block along and marked none.
  *
- * As e_buffer_mark_set, but the block stays what it was: the user's own, or the
- * mark of an Undo that ends when the cursor leaves it.
+ * As e_buffer_mark_set, but the block stays what it was: the user's own, the
+ * mark of an Undo that ends when the cursor leaves it, or the last line of the
+ * text marked as a line.
  */
 void e_buffer_mark_carry(BUFFER *b, int which, int y, int x)
 {
- int sign = buffer_block_sign(b);
+ int sign = buffer_block_sign(b), last_line = buffer_block_last_line(b);
 
  e_buffer_mark_set(b, which, y, x);
- if (sign)
-  e_window_screen(b->f)->block_sign = 1;
+ buffer_block_kind_keep(b, sign, last_line);
 }
 
 /**
@@ -1308,11 +1323,10 @@ void e_buffer_mark_carry(BUFFER *b, int which, int y, int x)
  */
 void e_buffer_block_carry(BUFFER *b, const POINT *begin, const POINT *end)
 {
- int sign = buffer_block_sign(b);
+ int sign = buffer_block_sign(b), last_line = buffer_block_last_line(b);
 
  e_buffer_block_set(b, begin, end);
- if (sign)
-  e_window_screen(b->f)->block_sign = 1;
+ buffer_block_kind_keep(b, sign, last_line);
 }
 
 /**
@@ -9697,16 +9711,15 @@ static void buffer_shell_seed(BUFFER *shell, const BufferRunView *v, const POINT
   }
 }
 
-/* What the block of @from is (buffer_block_kind), @to's block is: an action runs
-   on a copy of the rows. */
+/* What the block of @from is, @to's block is: an action runs on a copy of the
+   rows.  Whether a last line marked as a line still is the last one is asked of
+   the whole text, never of the copy, which has a few rows of it. */
 static void buffer_block_kind_pass(BUFFER *from, BUFFER *to)
 {
- int kind = buffer_block_kind(from);
-
  if (to->f == NULL || e_window_screen(to->f) == NULL)
   return;
- e_window_screen(to->f)->block_sign = (kind == E_UNDO_BLOCK_SIGN);
- e_window_screen(to->f)->block_last_line = (kind == E_UNDO_BLOCK_LAST_LINE);
+ e_window_screen(to->f)->block_sign = buffer_block_sign(from);
+ e_window_screen(to->f)->block_last_line = buffer_block_last_line(from);
 }
 
 /* The running cursor and marks once a rewrite commits: those the shell held
