@@ -2026,24 +2026,26 @@ static void ai_run_news_shown(void)
 }
 
 /**
- * wpe_ai_run_news - Tell the user something that happened to a file he has open.
- * @f: any window of the editor; @text: the sentence.
+ * wpe_ai_run_news - Keep the words of something that happened to a file the user has open.
+ * @text: the sentence.
  *
- * What the user gets: the sentence is in the pane at once, and a notice box
- * tells him when the task that did it ends or waits for him: neither the line
- * of its end or of its question, nor an open dialog, nor his next letter takes
- * it away.  While the task works no box opens, which would hold it up until he
- * is back.
+ * What the user gets: a notice box tells him when the task that did it ends or
+ * waits for him: neither the line of its end or of its question, nor an open
+ * dialog, nor his next letter takes it away.  While the task works no box
+ * opens, which would hold it up until he is back; the caller says it in the
+ * pane.  Nothing but the words is touched here.
+ * Return: 1 when a task works and the words wait for it, 0 when the notice is
+ * already on its way.
  */
-void wpe_ai_run_news(FENSTER *f, const char *text)
+int wpe_ai_run_news(const char *text)
 {
  if (!wpe_ai_busy() && !wpe_ai_host_turn_active()) {
   (void)wpe_paint_notice_keep(text, E_NOTICE_OK_BOX);
-  return;
+  return 0;
  }
- ai_pane(f, text, AI_ROLE_ATTENTION, 0);
  if (g_ai_run_news_n < WPE_PAINT_NOTICE_MAX)
   WPE_FMT_SHOWN(g_ai_run_news[g_ai_run_news_n++], "%s", text);
+ return 1;
 }
 
 /**

@@ -862,8 +862,8 @@ int wpe_ai_pane_browse_key(struct FNST *f, int c);
  * the next keystroke restores the key hints.  wpe_ai_flash_clear returns 1 if it
  * cleared a flash (called from the editor key loop on every key). */
 void wpe_ai_flash(struct FNST *f, const char *msg);
-/* Something happened to a file he has open: in the pane now, a notice box when the task stands still. */
-void wpe_ai_run_news(struct FNST *f, const char *text);
+/* Something happened to a file he has open: a notice box when the task stands still.  1 while a task works. */
+int  wpe_ai_run_news(const char *text);
 int  wpe_ai_flash_clear(struct FNST *f);
 struct CNT;                         /* desktop (ECNT, edit.h)                  */
 void e_refresh_editor_bars(struct CNT *cn); /* re-pick editor bars after a change */

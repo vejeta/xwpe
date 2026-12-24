@@ -4264,7 +4264,8 @@ static void ws_window_file_unread(FENSTER *w, const char *path)
   WPE_FMT_SHOWN(line, WS_RELOAD_GONE_FMT, name);
  else
   WPE_FMT_SHOWN(line, WS_RELOAD_CUT_FMT, name);
- wpe_ai_run_news(w, line);
+ if (wpe_ai_run_news(line))
+  wpe_ai_pane_note(w, line);             /* the box comes when the task stands still: the pane has it now */
 }
 
 /**
