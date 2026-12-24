@@ -105,6 +105,12 @@ Bugs fixed in 1.6.x:
   line of Cyrillic or Japanese deleted all of it.  Letters of any script make a
   word now, for these keys, Mark Word, the double click and Whole Words of Find,
   which finds a word in angle quotes too.
+* Change Case left letters beyond ASCII as they were ("ñandú" became "ñANDú"),
+  and its headline and first-character modes made a capital where a long line
+  wraps, in the middle of a word too.  It changes letters of any script, at the
+  starts of words and lines only.
+* Ctrl-O L took the help marks out of the row the cursor was on and not out of
+  its whole line, and needed one Ctrl-U for each mark.
 * The text an Undo brought back stayed marked when the cursor had gone elsewhere,
   so Duplicate Line, Move Line and the Ctrl-K commands took that text and not
   the line you were on.  The mark ends when the cursor leaves the text; a block

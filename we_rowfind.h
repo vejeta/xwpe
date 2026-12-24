@@ -51,6 +51,10 @@ typedef struct {
 int wpe_rowfind_word_char(int cp);
 int wpe_word_at(const unsigned char *s, int len, int x);
 
+/* The letter at @s made a capital (@up) or a small one in place, by the table Find
+   folds with, so on every system and in every locale the same. */
+int wpe_letter_change(unsigned char *s, int avail, int up);
+
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
 #define FIND_WHOLE_WORDS     64

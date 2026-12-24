@@ -2660,20 +2660,22 @@ mode=1 every character upcase
 mode=2 first character in each word upcase
 mode=3 first character in each line upcase   */
 /**
- * e_case_of - The character at column @x of line @s after a case change.
- * @mode: E_CASE_DOWN, E_CASE_UP, E_CASE_WORDS or E_CASE_LINE.
+ * e_case_starts - Does a word (E_CASE_WORDS) or a line (E_CASE_LINE) start at
+ * byte @x of row @y?  The start of a row that goes on with the line above is
+ * neither in itself: what is before it is the end of that row.
  */
-static unsigned char e_case_of(const unsigned char *s, int x, int mode)
+static int e_case_starts(BUFFER *b, int y, int x, int mode)
 {
- if (mode == E_CASE_DOWN)
-  return((unsigned char) tolower(s[x]));
- if (mode == E_CASE_UP)
-  return((unsigned char) toupper(s[x]));
- if (mode == E_CASE_WORDS && (x == 0 || s[x-1] == ' ' || s[x-1] == '\t'))
-  return((unsigned char) toupper(s[x]));
- if (mode == E_CASE_LINE && x == 0)
-  return((unsigned char) toupper(s[x]));
- return(s[x]);
+ if (x == 0 && wpe_row_is_continuation(b, y))
+ {
+  if (mode == E_CASE_LINE)
+   return(0);
+  y--;
+  x = wpe_row_len(b, y);
+ }
+ if (x == 0)
+  return(1);
+ return(mode == E_CASE_WORDS && (wpe_row_byte(b, y, x - 1) == ' ' || wpe_row_byte(b, y, x - 1) == '\t'));
 }
 
 /**
@@ -2696,8 +2698,11 @@ static int e_case_line_changed(BUFFER *b, SCHIRM *screen, int y, int mode,
   x_end = screen->mark_end.x;
  if (x_end > lines[i].len)
   x_end = lines[i].len;
- for (x = x_begin; x < x_end; x++)
-  lines[i].s[x] = e_case_of(lines[i].s, x, mode);
+ for (x = x_begin; x < x_end; )
+  if (mode == E_CASE_DOWN || mode == E_CASE_UP || e_case_starts(b, y, x, mode))
+   x += wpe_letter_change(lines[i].s + x, lines[i].len - x, mode != E_CASE_DOWN);
+  else
+   x++;
  return(E_BUFFER_OK);
 }
 
