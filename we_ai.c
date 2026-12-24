@@ -4548,6 +4548,8 @@ struct wpe_ai_stream {
  WpeChild        child;        /* the claude CLI, on the children's owner      */
  int             out_fd;       /* child stdout (subprocess transport)          */
  int             had_error;    /* backend reported a failure, not a real reply */
+ WpeHostInitAsk  init_ask;     /* claudecli: what the request asked, kept as it was when the engine started */
+ const char     *init_tools[8]; /* claudecli: the tools it denied (AI_CLI_ASK_TOOLS_MAX) */
  int             init_judged;  /* claudecli: the engine's start-up record was judged as it came */
  size_t          init_seen;    /* claudecli: bytes of the stream already looked through for it  */
  wpe_ai_usage    usage;       /* tokens and stop reason the server reported    */
@@ -4666,6 +4668,10 @@ static int ai_cli_deny_web(char **argv, int a)
 #define AI_CLI_ISOLATION_WORDS 2
 /* The one-shot request asks for the event stream, not the single object: the stream opens with the engine's
    start-up record, which tells what it really started with (see ai_claudecli_gate). */
+/* The tools the text-only dial denies, by name: the one list the request's --disallowedTools and the gate of the
+   engine's start-up record both read, so what the request refuses and what the gate refuses cannot differ. */
+static const char *const AI_CLI_FILE_TOOLS[] = { "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", NULL };
+#define AI_CLI_ASK_TOOLS_MAX 8            /* the five, the two web tools, and the NULL */
 #define AI_CLI_OUTPUT_STREAM "stream-json"
 #define AI_CLI_VERBOSE_FLAG "--verbose"
 #define AI_CLI_ARGV_MAX 40
@@ -4710,7 +4716,7 @@ int wpe_ai_cli_user_settings(char **argv, int a)
  */
 static void ai_claudecli_argv(char **argv)
 {
-  int a = 0, web_on;
+  int a = 0, web_on, k;
   argv[a++] = "claude";
   argv[a++] = "-p";
   argv[a++] = "--output-format";
@@ -4755,8 +4761,8 @@ static void ai_claudecli_argv(char **argv)
    if (!web_on) a = ai_cli_deny_web(argv, a);
   } else {                            /* text-only: xwpe owns every edit */
    argv[a++] = "--disallowedTools";
-   argv[a++] = "Write"; argv[a++] = "Edit"; argv[a++] = "MultiEdit";
-   argv[a++] = "NotebookEdit"; argv[a++] = "Bash";
+   for (k = 0; AI_CLI_FILE_TOOLS[k]; k++)
+    argv[a++] = (char *)AI_CLI_FILE_TOOLS[k];
    if (!web_on) a = ai_cli_web_names(argv, a);
   }
   argv[a] = NULL;
@@ -4828,6 +4834,8 @@ static int ai_claudecli_hand_prompt(struct wpe_ai_stream *st, const char *prompt
 /* Spawn `claude -p --output-format stream-json --verbose`, feeding the prompt on stdin and
  * reading its records (the start-up record, then the result) off the child's stdout.  Uses the user's own
  * Claude Code login -- no API key, no extra dependency. */
+static void ai_claudecli_ask(struct wpe_ai_stream *st);
+
 static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
 {
  char *argv[AI_CLI_ARGV_MAX];
@@ -4837,6 +4845,7 @@ static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
  st->out_fd = WPE_CHILD_NO_FD;
  if (!prompt) return -1;
  ai_claudecli_argv(argv);
+ ai_claudecli_ask(st);                /* what this request asks, measured with the words it was just given */
  if (ai_claudecli_spawn(st, argv) != 0) {
   free(prompt);
   return -1;
@@ -4899,38 +4908,50 @@ static struct json_object *ai_claudecli_events(const char *body, struct json_obj
 }
 
 /**
- * ai_claudecli_ask - What the one-shot request asked the engine for, as the gate reads it.
- * @ask: receives the permission mode its dial passes and the web tools it refused.
+ * ai_claudecli_ask - Keep what the one-shot request asked of the engine, as the gate reads it.
+ * @st: the request's stream.  Called once, when the request is made, with the dial and the web switch it was
+ * made under: the gate judges the engine against those, never against what the switch says when the record
+ * comes or the reply ends.  The tools are the ones the request's own --disallowedTools names (AI_CLI_FILE_TOOLS
+ * for the text-only dial, the web pair while the switch is off).
  */
-static void ai_claudecli_ask(WpeHostInitAsk *ask)
+static void ai_claudecli_ask(struct wpe_ai_stream *st)
 {
  static const char *const web_tools[] = { "WebSearch", "WebFetch", NULL };
+ int n = 0, k;
 
- ask->permission_mode = "default";
+ st->init_ask.permission_mode = "default";
  if (e_ai_cli_mode == WPE_AI_CLI_AUTO)
-  ask->permission_mode = "bypassPermissions";
+  st->init_ask.permission_mode = "bypassPermissions";
  else if (e_ai_cli_mode == WPE_AI_CLI_EDITS)
-  ask->permission_mode = "acceptEdits";
- ask->refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
+  st->init_ask.permission_mode = "acceptEdits";
+ if (e_ai_cli_mode != WPE_AI_CLI_AUTO && e_ai_cli_mode != WPE_AI_CLI_EDITS)
+  for (k = 0; AI_CLI_FILE_TOOLS[k]; k++)
+   st->init_tools[n++] = AI_CLI_FILE_TOOLS[k];
+ if (wpe_ai_web_state() != WPE_AI_WEB_ON)
+  for (k = 0; web_tools[k]; k++)
+   st->init_tools[n++] = web_tools[k];
+ st->init_tools[n] = NULL;
+ st->init_ask.refused_tools = st->init_tools;
 }
+_Static_assert(sizeof(((struct wpe_ai_stream *)0)->init_tools) / sizeof(const char *) >= AI_CLI_ASK_TOOLS_MAX,
+               "the kept list of tools must hold the five of the text-only dial, the two web tools and the NULL");
 
 /**
  * ai_claudecli_refused - Does the engine's start-up record show something the request did not ask for?
- * @init: the record, NULL when none came; @delta: receives the sentence when it does.
+ * @st: the request's stream, which kept what it asked; @init: the record, NULL when none came; @delta: receives
+ * the sentence when it does.
  * The engine's own settings (a server, a hook, a plug-in) are told in the trace only: the one-shot has no pane
  * line to put them in.
  * Return: 1 when the answer must not be used.
  */
-static int ai_claudecli_refused(struct json_object *init, char **delta)
+static int ai_claudecli_refused(const struct wpe_ai_stream *st, struct json_object *init, char **delta)
 {
- WpeHostInitAsk ask;
  char why[WPE_HOST_INIT_WHY_MAX];
  int verdict;
 
  if (!init)
   return 0;
- ai_claudecli_ask(&ask);
- verdict = wpe_host_init_gate(init, &ask, why, sizeof why);
+ verdict = wpe_host_init_gate(init, &st->init_ask, why, sizeof why);
  if (verdict == WPE_HOST_INIT_NOTE)
   wpe_ai_trace("claudecli init note: %s", why);
  if (verdict != WPE_HOST_INIT_REFUSED)
@@ -4974,7 +4995,7 @@ static void ai_claudecli_watch_init(struct wpe_ai_stream *st)
   if (!init)
    continue;
   st->init_judged = 1;
-  if (ai_claudecli_refused(init, &none)) {
+  if (ai_claudecli_refused(st, init, &none)) {
    wpe_child_end_detached(&st->child, SIGKILL);   /* the prompt was sent: the engine and its group end now */
    st->eof = 1;
    wpe_http_stream_eof(&st->hs);
@@ -4985,13 +5006,13 @@ static void ai_claudecli_watch_init(struct wpe_ai_stream *st)
 }
 
 /* Parse what `claude -p --output-format stream-json` wrote: the reply is in the result's .result. */
-static void ai_parse_claudecli(const char *body, char **delta, int *had_error)
+static void ai_parse_claudecli(const struct wpe_ai_stream *st, const char *body, char **delta, int *had_error)
 {
  struct json_object *o, *r, *ie, *init;
  *delta = NULL;
  if (had_error) *had_error = 0;
  o = ai_claudecli_events(body ? body : "", &init);
- if (ai_claudecli_refused(init, delta)) {
+ if (ai_claudecli_refused(st, init, delta)) {
   if (had_error) *had_error = 1;
   json_object_put(init);
   json_object_put(o);
@@ -6500,7 +6521,7 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
   }
   if (st->eof && !st->done) {                 /* whole reply in; parse .result */
    char *delta = NULL;
-   ai_parse_claudecli(st->hs.body ? st->hs.body : "", &delta, &st->had_error);
+   ai_parse_claudecli(st, st->hs.body ? st->hs.body : "", &delta, &st->had_error);
    if (delta) { if (*delta && cb) cb(delta, ud); free(delta); }
    st->done = 1;
   }

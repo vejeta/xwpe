@@ -9,6 +9,7 @@ The stand-in below writes the records a real engine writes.
 import json
 import os
 
+import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen
 
@@ -27,7 +28,7 @@ def _record(**fields):
     return base
 
 
-def _stand_in(tmp_path, init):
+def _stand_in(tmp_path, init, lead_s=0):
     """A `claude` that writes @init, then an assistant record, then the result, as stream-json lines; it also
     keeps the words it was started with."""
     bindir = tmp_path / "bin"
@@ -38,9 +39,9 @@ def _stand_in(tmp_path, init):
              json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
              json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": REPLY})]
     # The start-up record first, then a pause, then what the engine does next (it leaves a mark), then the rest.
-    stub.write_text("#!/bin/sh\necho \"$*\" > %s\ncat > /dev/null\ncat <<'EOF_FIRST'\n%s\nEOF_FIRST\nsleep %s\n"
+    stub.write_text("#!/bin/sh\necho \"$*\" > %s\ncat > /dev/null\nsleep %s\ncat <<'EOF_FIRST'\n%s\nEOF_FIRST\nsleep %s\n"
                     "touch %s\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
-                    % (argv, lines[0], PAUSE_S, tmp_path / "did-more", "\n".join(lines[1:])))
+                    % (argv, lead_s, lines[0], PAUSE_S, tmp_path / "did-more", "\n".join(lines[1:])))
     stub.chmod(0o755)
     return bindir, argv
 
@@ -62,6 +63,57 @@ def _ask(tmp_path, init, web="0"):
     return screen, argv.read_text(), _trace(tmp_path)
 
 
+LEAD_S = 6                     # how long the stand-in waits before its record, for the switch to be turned
+OPTIONS_AI = (ALT.OPTIONS, "i")
+TOGGLE_WEB = "\033w"           # Alt-W in Options > AI
+DIALOG_OK = "\033o"            # Alt-O
+
+
+def _ask_turning_the_web(tmp_path, tools, web_at_start):
+    """Ask once with the switch @web_at_start (saved in xwperc, so the dialog can turn it), turn it the other way
+    in Options > AI while the engine waits to write its record, and return the screen after the turn."""
+    bindir, argv = _stand_in(tmp_path, _record(tools=tools), lead_s=LEAD_S)
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\nAIWeb : %s\n" % ("on" if web_at_start else "off"))
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default",
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
+           "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("a")
+        s.key(ASKED)
+        s.key("\r", delay=1.0)
+        assert wait_until(s, argv.exists, 15, what="the stand-in claude to be started")
+        s.key(ALT.OPTIONS)
+        s.key("i", delay=1.0)
+        assert wait_screen(s, "AI settings"), "\n".join(s.display(drain=0))
+        s.key(TOGGLE_WEB, delay=0.5)
+        s.key(DIALOG_OK, delay=1.2)
+        want = "AIWeb : %s" % ("off" if web_at_start else "on")
+        assert wait_until(s, lambda: want in (cfg / "xwperc").read_text(), 10, what="the saved switch to turn"), \
+            "the switch was not turned while the engine ran: " + (cfg / "xwperc").read_text()
+        assert wait_until(s, lambda: "chat done" in _trace(tmp_path), 30, what="the end of the turn")
+        return "\n".join(s.display())
+
+
+# @scenario SC-ai-contain-p4b-env
+def test_the_web_turned_off_while_the_engine_runs_does_not_throw_away_the_answer_it_asked_for(tmp_path):
+    """The request was made with the web on: its engine may list the web tools, whatever the switch says when
+    the record comes or the reply ends."""
+    screen = _ask_turning_the_web(tmp_path, ["Read", "WebSearch"], web_at_start=True)
+    assert REPLY in screen, "the good answer was thrown away because the switch changed:\n" + screen
+
+
+# @scenario SC-ai-contain-p4b-env
+def test_the_web_turned_on_while_the_engine_runs_does_not_let_a_web_tool_pass(tmp_path):
+    """The request was made with the web off and denied the web tools: an engine that lists one anyway is
+    refused, though the switch is on by the time its record comes."""
+    screen = _ask_turning_the_web(tmp_path, ["Read", "WebSearch"], web_at_start=False)
+    assert REPLY not in screen, "a web tool passed because the switch was turned meanwhile:\n" + screen
+    assert "WebSearch" in screen, "the pane does not say which tool:\n" + screen
+
+
 def _trace(tmp_path):
     path = tmp_path / "ai.trace"
     return path.read_text() if path.exists() else ""
@@ -80,6 +132,23 @@ def test_an_engine_that_started_with_a_tool_the_editor_refused_gives_no_answer(t
     assert REPLY not in screen, "the answer of an engine that started with a refused tool was shown:\n" + screen
     assert "WebSearch" in screen, "the pane does not say which tool:\n" + screen
     assert "claudecli init refused" in trace, trace
+
+
+# @scenario SC-ai-contain-p4b-env
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"])
+def test_every_tool_the_text_only_request_denies_is_refused_when_the_engine_starts_with_it(tmp_path, tool):
+    """The gate reads the one list the request's --disallowedTools is made from, not a list of its own."""
+    screen, argv, trace = _ask(tmp_path, _record(tools=["Read", tool]))
+    assert tool in argv, "the request does not deny %s: %s" % (tool, argv)
+    assert REPLY not in screen, "the answer of an engine that started with %s was shown:\n%s" % (tool, screen)
+    assert tool in screen, "the pane does not say which tool:\n" + screen
+
+
+# @scenario SC-ai-contain-p4b-env
+def test_with_the_web_on_at_the_start_a_web_tool_is_what_was_asked_for(tmp_path):
+    """The switch is read when the request is made: the engine started with the web on may list its web tools."""
+    screen, argv, trace = _ask(tmp_path, _record(tools=["Read", "WebSearch"]), web="1")
+    assert REPLY in screen, "the web was on when the request was made, and its answer was thrown away:\n" + screen
 
 
 # @scenario SC-ai-contain-p4b-env
