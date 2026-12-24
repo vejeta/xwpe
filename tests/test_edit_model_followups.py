@@ -1021,6 +1021,39 @@ def test_a_selection_of_the_whole_last_line_with_no_break_is_replaced(tmp_path, 
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("style,options2,text,names", [
+    (keymap.STYLE_OLD, None, "     \nx\n", ("block_begin", "right", "block_end", "right", "block_move")),
+    (keymap.STYLE_MODERN, 1177, "ab\n", ("shift_right", "edit_copy", "edit_paste")),
+    (keymap.STYLE_OLD, None, "\n", ("delete_line",)),
+], ids=["block-moved-among-blanks", "paste-over-the-same-text", "delete-line-in-an-empty-text"])
+def test_a_command_that_leaves_the_text_as_it_was_takes_no_undo_step(tmp_path, style, options2, text, names):
+    """Editor chapter, Undo: Ctrl-U takes back one action.  A command that leaves every line as it found it has
+    nothing to take back, so it adds no step, and Ctrl-R still brings back what was undone before it.  Keys: a letter,
+    Ctrl-U, the command, Ctrl-R."""
+    rc = keymap.xwperc_for(style) if options2 is None else "[General]\nOptions2 : %d\n" % options2
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        s.send(["Z"])
+        typed = s.last.win.lines
+        before = _send_named(s, style, "undo", "file_start")
+        assert (before.ud, before.rd) == (0, 1), "one step undone before the command"
+        got = _send_named(s, style, *names)
+        assert got.lines == before.lines, "the command changed the text: the row checks nothing"
+        assert (got.ud, got.rd) == (0, 1), "the steps after the command"
+        assert _send_named(s, style, "redo").lines == typed, "Ctrl-R brings the letter back"
+
+
+# @scenario SC-edit-model-26
+def test_a_line_deleted_from_an_empty_text_gives_its_breakpoint_back(tmp_path):
+    """The only line is empty and has a breakpoint: Delete Line takes the breakpoint, and that is a change for Ctrl-U
+    to take back."""
+    with EditSession(str(tmp_path), "\n", filename="t.c", xwperc=keymap.xwperc_for(keymap.STYLE_OLD)) as s:
+        got = _send_named(s, keymap.STYLE_OLD, "toggle_breakpoint", "delete_line")
+        assert (sorted(got.brp), got.ud) == ([], 1), (got.brp, got.ud)
+        got = _send_named(s, keymap.STYLE_OLD, "undo")
+        assert sorted(got.brp) == [0], "Ctrl-U gives the breakpoint back"
+
+
+# @scenario SC-edit-model-26
 def test_a_wrapped_line_keeps_its_breakpoint_when_a_key_takes_its_whole_first_row(tmp_path):
     """Max. Columns 40: a line of 47 letters and more behind them is two rows or more, with a breakpoint on it.
     Ctrl-T takes the whole first row, the line goes on, and the breakpoint stands on the row that is now its first."""
