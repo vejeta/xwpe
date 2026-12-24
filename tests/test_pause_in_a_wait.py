@@ -625,6 +625,44 @@ def test_f8_off_the_end_of_his_callback_stands_in_his_code(tmp_path, name, filen
                           what="a stop in his code after F8"), _text(w)
 
 
+# C under gdb: F8 off the end of the comparator that qsort calls leaves the library and stands in
+# his code (on the line of the qsort call or the next), and does not run the program to its end.
+C_QSORT = ("#include <stdlib.h>\n\nstatic int cmp(const void *a, const void *b)\n{\n"
+           "  return *(const int *)a - *(const int *)b;\n}\n\nint main(void)\n{\n"
+           "  int v[3] = {3, 1, 2};\n  qsort(v, 3, sizeof v[0], cmp);\n  return v[0];\n}\n")
+C_QSORT_CMP_LINE = 5
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_QSORT, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        if w.mark_line() != C_QSORT_CMP_LINE:
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE, PAUSE_START_S,
+                          what="the stop in the comparator"), _text(w)
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)             # no breakpoint left
+        w.key(F8, delay=1.0)                       # to the closing brace of the comparator
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8, delay=1.0)                       # out of it, through the library, to his main
+        assert wait_until(w, lambda: w.mark_line() in (11, 12), PAUSE_STOP_S,
+                          what="his main after the sort"), _text(w)
+        assert "exited" not in _text(w), _text(w)
+        was = w.mark_line()
+        w.key(F8, delay=1.0)                       # and on: never one line of libc a press
+        assert wait_until(w, lambda: w.mark_line() in (12, 13) and w.mark_line() != was,
+                          PAUSE_STOP_S, what="his next line"), _text(w)
+
+
 # What a stop after F8 means (see the table in we_debug.c): a panic is shown whatever command ran
 # (a), the end of main goes on to the exit (d).
 STEP_PANIC_RUST = ("fn boom() {\n    panic!(\"x\");\n}\n\nfn main() {\n    boom();\n"

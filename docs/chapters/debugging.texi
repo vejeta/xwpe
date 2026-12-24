@@ -44,6 +44,17 @@ Press @key{F8} to step over lines (Modern: @key{F10} too).  Press @key{F7}
 execution in the source code.
 
 @item
+Stepping with @key{F8} never leaves you in code that is not yours.  When a
+step ends in a library (the end of a comparator that @code{qsort} or a
+sort of the language called, a callback), the editor steps out of it, up to
+a bound, to the line of your code that is below; when it cannot, the status
+row says where you stand.  When no code of yours is below (after the end of
+@code{main}) the program goes on to its end or to the next stop.  A
+breakpoint, a panic, a signal or an exception always stops and is always
+shown.  This holds for gdb (both of its interfaces) and for the debug
+adapters.
+
+@item
 Press @kbd{Ctrl-G W} (Modern: @kbd{Ctrl-F7}), type a variable name, press @key{Return}.
 The Watch Window shows its value, updated after each step, or at the
 next stop when the program is running.  Watches

@@ -3144,6 +3144,13 @@ Changes
   raises KeyboardInterrupt in your script: nothing is sent, the status row
   says Python stops at its next line, and the command ends there.
 
+* F8 off the end of a function of yours that a library calls (a comparator
+  for qsort or a sort, a callback) steps out of the library to your code
+  instead of running the program on, under gdb (both interfaces) and the
+  debug adapters.  At the end of main the program goes on to its exit, a
+  Rust panic stops on the line that panicked, and an uncaught exception of a
+  Python script stops on your line and ends with the code Python gives.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

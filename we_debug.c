@@ -406,6 +406,8 @@ static int  e_d_ga_follow_frame(ECNT *cn, int frame, const char *file,
                                 int line);
 static int  e_d_ga_finish_from_frame(ECNT *cn, int below, int sw);
 static int  e_d_ga_leave_unknown_source(ECNT *cn);
+static int e_d_leave_steps;          /* the finishes sent since his code was last shown */
+static int e_d_reached_his_code;     /* a stop in his code was shown this session */
 static int  e_d_gdb_finish_out_of_pause(FENSTER *f, int sw);
 static int  e_d_pdb_stop_parse(const char *p, char *file, size_t n, int *line);
 static void e_d_pdb_note_first_place(const char *line);
@@ -5057,6 +5059,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
+ e_d_reached_his_code = 0;         /* the new program is at its start again */
+ e_d_leave_steps = 0;
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -21773,6 +21777,21 @@ static int e_d_source_is_users(const char *file)
 }
 
 /**
+ * e_d_note_his_code_shown - A stop in his code is shown: the text it was
+ * built from is noted, and a step that later ends in a library has his code
+ * to get back to, counting anew.
+ * @asked: E_D_SOURCE_STOP or E_D_SOURCE_ASKED; @f: the source window.
+ */
+static void e_d_note_his_code_shown(int asked, FENSTER *f)
+{
+ if (asked != E_D_SOURCE_STOP)
+  return;
+ e_d_built_note(f);
+ e_d_reached_his_code = 1;
+ e_d_leave_steps = 0;
+}
+
+/**
  * e_d_show_source - Show a source line of the program: the window of the
  * file on top, the cursor and the debugger's mark on the line.
  * @file, @line: the place; @f: the window the command came from;
@@ -21829,8 +21848,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  f = cn->f[cn->mxedt];
  b = e_window_text(cn->f[cn->mxedt]);
  s = e_window_screen(cn->f[cn->mxedt]);
- if (asked == E_D_SOURCE_STOP)
-  e_d_built_note(f);
+ e_d_note_his_code_shown(asked, f);
  s->da.y = e_buffer_row_of_line(b, line);     /* the debugger's line is the file's */
  s->da.x = 0;
  e_buffer_cursor_set(b, s->da.y, 0);
@@ -26834,6 +26852,35 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_ga_go_on(E_D_GDB_CONTINUE);
 }
 
+/* How many times a step that ended in a library is sent out of it ("finish")
+   before the stop is left where it is and said. */
+#define E_D_LEAVE_STEPS_MAX 20
+#define E_D_LEFT_LIBRARY_LINE " Stepped into code that is not yours and could not get out of it"
+static int e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow);   /* (below) */
+
+/**
+ * e_d_leave_back_to_his_code - A step ended in a library, after his code was
+ * shown: send the program out of it with "finish", bounded, so F8 off the end
+ * of his comparator or callback stands on the line of his code that called
+ * the library, as it does under the adapters.
+ * @cn: the editor.
+ * Return: 1 when a finish was sent or the bound said the stop stays, 0 when
+ * his code was never reached (the program's start: it runs on to main).
+ */
+static int e_d_leave_back_to_his_code(ECNT *cn)
+{
+ if (!e_d_reached_his_code)
+  return(0);
+ if (++e_d_leave_steps > E_D_LEAVE_STEPS_MAX)
+ {
+  e_d_leave_steps = 0;
+  e_status_say(cn->f[cn->mxedt], E_D_LEFT_LIBRARY_LINE);
+  return(1);
+ }
+ (void)e_d_ga_go_step(cn->f[cn->mxedt], E_D_GDB_FINISH, NULL);
+ return(1);
+}
+
 /**
  * e_d_ga_leave_unknown_source - The stop is in code whose source is not
  * here (a library): stop next at main instead, without the user waiting
@@ -26843,6 +26890,8 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
  */
 static int e_d_ga_leave_unknown_source(ECNT *cn)
 {
+ if (e_d_leave_back_to_his_code(cn))
+  return(0);
  e_d_gs_reset(&e_d_gs, cn);
  e_d_ga_chain_start(cn, e_d_gdb_leave_steps, &e_d_gs, e_d_gs_leave_finished,
                     E_D_GA_ASK);
@@ -32717,7 +32766,7 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  st->line = fr->line;
  e_d_gm_window_file(st->cn, fr->file, st->file, sizeof st->file);
  e_d_where_frame = m;
- if (m > 0 && e_d_stop_marks_user_frame())
+ if (m > 0)                       /* his line stands above frame 0: the next step leaves the library first */
   st->pause_frame = m;
 }
 
