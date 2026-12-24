@@ -8,13 +8,15 @@
 # whose function names nothing any more, fails as stale, so the file only shrinks.
 # The pass says when the use goes: "keep" is a use that stays, "B" is a use the
 # revert actions of the next pass replace by a move to the wastebasket.
-we_ai_ws.c|a:ws_take_away_snapshot|2|B|takes away a file the record proves the run made, in a snapshot checkpoint: through the folder the revert opened and judged without following a link (a name beyond the workspace by name)
-we_ai_ws.c|a:ws_restore_link|1|keep|puts a tracked link back by an unlink and a symlink in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed (a name beyond the workspace by name)
+we_ai_ws.c|a:ws_take_away_snapshot|1|B|takes away a file the record proves the run made, in a snapshot checkpoint: through the folder the revert opened and judged it in
+we_ai_ws.c|a:ws_restore_link|1|keep|puts a tracked link back by an unlink and a symlink in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed
+we_ai_ws.c|a:ws_take_link_away|1|keep|takes away the link the run put in a tracked file's place, in the folder the revert opened and judged without following a link, once the text that comes back is in hand
+we_ai_ws.c|a:ws_revert_outside_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the folder of a file beyond the workspace was opened
 we_ai_ws.c|a:ws_revert_folder_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the way to the file was judged
 we_ai_ws.c|a:ws_folder_in_the_way|1|keep|takes away the folder the run put where a file of the checkpoint is to come back, through the write owner's removal of an empty folder (it leaves a folder that holds anything, which the revert then says): the files the run made in it were taken away first by the revert's own sweep, and nothing of the user's is removed
 we_ai_ws.c|a:ws_revert_remake_folders|1|keep|makes again, one part at a time without following a link, the folders of a file that goes back after the run removed or renamed them; it makes folders and removes none
 we_ai_ws.c|e:ws_revert_folder_open|1|keep|asks the name's look once more before it opens the folders: a link above the workspace that now points elsewhere is a change the user sees and nothing is written beyond it; the look reads one name and walks no folder of the record
-we_ai_ws.c|a:ws_remove_name|1|keep|takes away the link name a restore puts back, as a name
+we_ai_ws.c|a:ws_remove_name|1|keep|takes away a file a dead editor's apply made, when its record is played back
 we_ai_ws.c|a:ws_before_enter|1|keep|the walk's test seam: renames a folder only when a test names the hook
 we_ai_ws.c|a:#define|5|keep|the commit line takes away its own index lock and puts the index back (rm, mv) when another git changed it, the ignore check hands each name to a git (xargs), and the hooks' line takes the removed paths out of the private copy (git rm): shell words of the editor's own lines in the start's room, never a file of the project; and WS_GIT_QUESTIONS, the one table of the questions put to the editor's git (an X-macro, so a name and a number are written once)
 we_ai_ws.c|a:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop through the capture owner; the hooks' room is the start's and is dropped by its owner, not a walk of the checkpoint's record

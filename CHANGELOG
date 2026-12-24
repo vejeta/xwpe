@@ -4594,7 +4594,9 @@ Changes
   diff of the write carries these warnings, both for a file that is replaced
   and has several names.  A revert that finds the name leading to a different
   file than the window shows now says so and that nothing was changed,
-  without advice to use Save As.
+  without advice to use Save As.  A folder that a link replaces while a
+  revert runs no longer leads it to your other files, for a file outside
+  the workspace and for a link the run put in a file's place too.
 * A window remembers which file it read (its device and inode), and Save
   writes only into that file.  Before, Save looked the name up again, so a
   setuid program put under the name by another program received your text

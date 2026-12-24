@@ -538,6 +538,33 @@ def test_a_file_outside_the_workspace_under_a_replaced_root_is_not_restored(tmp_
     assert ALL_REVERTED not in shown, shown
 
 
+# @scenario SC-ai-checkpoint-folder-outside-swap
+def test_a_new_file_outside_is_removed_in_the_folder_judged_not_through_a_link_swapped_in_after(tmp_path):
+    """out/x.c is open outside the workspace, so out is watched, and new.c appears there during
+    the run.  After the revert judged new.c, a link to docs takes the name of out; docs/new.c is
+    the user's own.  The file that was judged goes and the user's stays."""
+    out = tmp_path.parent / (tmp_path.name + ".out")
+    docs = tmp_path.parent / (tmp_path.name + ".docs")
+    out.mkdir()
+    docs.mkdir()
+    (out / "x.c").write_text("SEED X\n")
+    (docs / "new.c").write_text(USER_DATA)
+    swap = {"XWPE_TEST_FAULT": "revert-swap-after-check:1", "XWPE_TEST_SWAP_DIR": str(out),
+            "XWPE_TEST_SWAP_TO": str(docs)}
+
+    during = lambda trace, s: _replace_then_release(
+        trace, s, tmp_path, lambda: (out / "new.c").write_text("MADE\n"), tmp_path)
+    with _auto_run(tmp_path, "snapshot", _wait_command(), args=[str(out / "x.c")],
+                   during=during, env_extra=swap) as (s, t, trace):
+        rows = _messages(s)
+        _revert_all(s, trace)
+    judged = tmp_path.parent / (out.name + ".orig")
+    assert "3 changes" in rows, "the new file has no row beside the command's two:\n" + rows
+    assert os.path.islink(out), "the folder was not swapped, so the row shows nothing"
+    assert (docs / "new.c").read_text() == USER_DATA, "the revert took away the user's file behind the link"
+    assert not (judged / "new.c").exists(), "the file that was judged is still in its folder"
+
+
 def _git_that_fails_after(tmp_path, marker):
     """A `git` ahead on PATH that fails `ls-files` once `marker` exists.  It
     lives in a folder beside the workspace, never inside it: the editor takes

@@ -1553,6 +1553,25 @@ def test_snapshot_removal_goes_to_the_folder_judged_not_to_a_link_swapped_in_aft
         "the file the run made was not taken away in the folder that was judged"
 
 
+# @scenario SC-write-owner-H2a-link-swap
+def test_git_a_link_the_run_put_goes_in_the_folder_judged_not_through_a_link_swapped_in_after(tmp_path):
+    """The run puts a link in the place of the tracked sub/t.c.  When the revert is about to take
+    that link away, a link to a folder of the user's takes the name of sub: the t.c there is the
+    user's and stays as it is."""
+    out = _outside_folder(tmp_path)
+    (out / "t.c").write_text("USER DATA\n")
+    reply = "TOOL run_command ln -sf /nonexistent sub/t.c@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "git", reply, prepare=lambda t: _seed_sub(tmp_path),
+                   env_extra=_swap_after_the_check(tmp_path, out)) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert os.path.islink(tmp_path / "sub"), "the folder was not swapped, so the row shows nothing"
+    assert (out / "t.c").exists(), "the revert took away the user's file behind the link"
+    assert (out / "t.c").read_text() == "USER DATA\n", "the revert wrote through the link swapped in"
+    assert not os.path.islink(tmp_path / "sub.orig" / "t.c"), \
+        "the link the run put is still in the folder that was judged"
+
+
 def _folder_with_files(tmp_path, workspace):
     """sub (bits 0750) holding a.c and deep/b.c, in the workspace before the run."""
     deep = tmp_path / "sub" / "deep"

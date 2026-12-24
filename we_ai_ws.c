@@ -5602,6 +5602,30 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  return 1;
 }
 
+/**
+ * ws_revert_outside_open - Open the folder of a reviewed file that is beyond the workspace.
+ * @f: any window of the editor; @what: "restore" or "remove"; @path: the file as the review names it;
+ * @dirfd/@leaf: receive the open folder (the caller closes it) and the file's name in it.
+ * Return: 0, or -1 (said) when the folder cannot be opened.
+ *
+ * What the user gets: the file is judged and taken away in one and the same folder, so a link that takes
+ * the folder's name in between leads the removal nowhere.  A link on the way before that is followed: the
+ * judge then compares the file it finds there with the one the review showed.
+ */
+static int ws_revert_outside_open(FENSTER *f, const char *what, const char *path, int *dirfd, char *leaf, size_t n)
+{
+ const char *slash = strrchr(path, '/');
+ char dir[WPE_PATH_SIZE];
+
+ if (!slash || WPE_FMT_WHOLE(dir, "%.*s", (int)(slash - path + 1), path) != WPE_FMT_OK ||
+     wpe_path_copy(leaf, n, slash + 1) != 0)
+  return ws_revert_failed(f, what, path, strerror(ENAMETOOLONG));
+ *dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (*dirfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
+ wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
+ return 0;
+}
+
 /* Said when the file to bring back has a folder in its place that holds what is not the run's. */
 #define WS_FOLDER_IN_THE_WAY "a folder took its place and holds files that are not the run's.  It was left as it is."
 
@@ -5715,12 +5739,11 @@ static WsGitReply ws_git_entry_is_link(const char *rel)
 }
 
 /**
- * ws_remove_name - Take away the name the restore is about to put back.
- * @path: the name (a link, or nothing).
+ * ws_remove_name - Take away the file a dead editor's apply made, when its record is played back.
+ * @path: the name, just looked at.
  * Return: 0 when the name is gone or was never there, -1 with errno.
  *
- * The unlink acts on the name itself and never on what a link leads to, so a
- * restore cannot reach a file outside the workspace through a link the run made.
+ * The unlink acts on the name itself and never on what a link leads to.
  */
 static int ws_remove_name(const char *path)
 {
@@ -5754,11 +5777,7 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  free(target);
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
- if (!opened) {
-  if (ws_remove_name(path) != 0 || symlink(text, path) != 0)
-   return ws_revert_failed(f, "restore", path, strerror(errno));
-  return 0;
- }
+ if (!opened && ws_revert_outside_open(f, "restore", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
  rc = wpe_write_unlink_at(dirfd, leaf);
  if (rc == 0) rc = symlinkat(text, dirfd, leaf);
  close(dirfd);
@@ -5845,7 +5864,7 @@ typedef enum {
  WS_RTEXT_LINK,     /* git holds a link: r puts it back by its target, there is no text */
  WS_RTEXT_REFUSED,  /* a folder on the way leads outside the tree: nothing is written */
  WS_RTEXT_UNASKED,  /* git did not answer a question about the file: @reply says which */
- WS_RTEXT_FAILED    /* git's copy could not be given, or a link could not be taken away: @reason */
+ WS_RTEXT_FAILED    /* git's copy could not be given: @reason */
 } WsRText;
 typedef struct {
  WsRText     what;
@@ -5859,9 +5878,7 @@ typedef struct {
 
 /**
  * ws_git_restored_text - The text `r` writes back for a tracked file: the one owner of that choice.
- * @path: the file; @rel: relative to the workspace; @may_unlink: 1 when a link at the name now
- * is taken away before the text is read (the restore does that, a question about the text does
- * not); @rt: receives the answer.
+ * @path: the file; @rel: relative to the workspace; @rt: receives the answer.
  *
  * What the user gets: whoever asks what `r` would put back (the restore itself, and the write
  * that must know if the text it replaces is the one `r` gives) gets the same bytes: a file git
@@ -5869,7 +5886,7 @@ typedef struct {
  * is a link and no text, and a file over WPE_AI_BEFORE_IMAGE_MAX is not given at all (FAILED:
  * `r` cannot put it back either).
  */
-static void ws_git_restored_text(const char *path, const char *rel, int may_unlink, WsRestoredText *rt)
+static void ws_git_restored_text(const char *path, const char *rel, WsRestoredText *rt)
 {
  WsGitReply reply;
  memset(rt, 0, sizeof *rt);
@@ -5887,11 +5904,6 @@ static void ws_git_restored_text(const char *path, const char *rel, int may_unli
   rt->what = WS_RTEXT_LINK;
   return;
  }
- if (may_unlink && ws_name_is_link(path) && ws_remove_name(path) != 0) {   /* a link where a file was: the link goes, never what it leads to */
-  rt->what = WS_RTEXT_FAILED;
-  WPE_FMT_SHOWN(rt->reason, "%s", strerror(errno));
-  return;
- }
  reply = ws_git_names_filter(rel);
  rt->reply = reply;
  if (ws_git_reply_is_none(reply)) {
@@ -5904,6 +5916,30 @@ static void ws_git_restored_text(const char *path, const char *rel, int may_unli
   rt->what = WS_RTEXT_FAILED;
  else
   rt->what = WS_RTEXT_BYTES;
+}
+
+/**
+ * ws_take_link_away - Take away a link that stands where a file is about to come back.
+ * @f: any window of the editor; @path: the file.
+ * Return: 0 when no link is there any more, -1 when it could not be taken away (said).
+ *
+ * What the user gets: the link goes, never what it leads to, and it goes in the folder that was opened, so
+ * a link that takes the folder's name in between leads the removal nowhere.  It goes only once the text
+ * that comes back is in hand.
+ */
+static int ws_take_link_away(FENSTER *f, const char *path)
+{
+ char leaf[WPE_PATH_SIZE];
+ struct stat st;
+ int dirfd, rc = 0;
+
+ if (!ws_name_is_link(path)) return 0;
+ if (ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 0) <= 0) return -1;
+ if (fstatat(dirfd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode))
+  rc = wpe_write_unlink_at(dirfd, leaf);
+ if (rc != 0) ws_revert_failed(f, "restore", path, strerror(errno));
+ close(dirfd);
+ return rc;
 }
 
 /**
@@ -5920,7 +5956,7 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
 {
  WsRestoredText rt;
  int rc;
- ws_git_restored_text(path, rel, 1, &rt);
+ ws_git_restored_text(path, rel, &rt);
  switch (rt.what) {
  case WS_RTEXT_REFUSED:
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
@@ -5933,7 +5969,8 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
  case WS_RTEXT_BYTES:
   break;
  }
- rc = ws_restore_before_image(f, path, rt.text, rt.len);
+ rc = ws_take_link_away(f, path);
+ if (rc == 0) rc = ws_restore_before_image(f, path, rt.text, rt.len);
  if (rc == 0 && rt.stored_as_is) ws_say_restored_raw(f, path);
  free(rt.text);
  return rc;
@@ -6035,7 +6072,7 @@ static void ws_door_ask_git(const char *real, WpeAiDoor *d)
  }
  WPE_FMT_SHOWN(ws_door_words_text, "checking %s against the checkpoint", rel);
  wpe_ai_wait_scope_enter(&scope, &ws_words_door, 0);
- ws_git_restored_text(real, rel, 0, &rt);
+ ws_git_restored_text(real, rel, &rt);
  how = wpe_ai_wait_scope_leave(&scope);
  if (how == WPE_AI_WAIT_STOPPED || how == WPE_AI_WAIT_ENDING)
   d->stopped = 1;
@@ -6100,11 +6137,7 @@ static int ws_take_away_snapshot(FENSTER *f, const char *path)
 
  opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf, 0);
  if (opened < 0) return -1;
- if (!opened) {                              /* beyond the workspace: no folder link inside it can lead here */
-  if (!wpe_ckrec_may_remove(ck_rec, path, &v)) return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
-  if (unlink(path) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
-  return 0;
- }
+ if (!opened && ws_revert_outside_open(f, "remove", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
  if (!wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
   close(dirfd);
   return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
