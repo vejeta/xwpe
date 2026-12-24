@@ -52,7 +52,7 @@ ROWS_BLOCK_END_BELOW_P = 0.3  # the block ends at the start of the row below, no
 # ROWS_BLOCK draw the walks a seed gave before it was added.
 WEIGHTS = {
     "type": 24, "enter": 10, "tab": 3, "backspace": 8, "delete": 7,
-    "delete_word": 2, "kill_to_eol": 1, "delete_line": 2,
+    "delete_word": 2, "delete_word_left": 2, "kill_to_eol": 1, "delete_line": 2,
     "left": 1, "right": 1, "up": 1, "down": 2, "home": 2, "end": 2,
     "file_start": 1, "file_end": 1, "page_up": 1, "page_down": 1,
     "word_left": 1, "word_right": 1,

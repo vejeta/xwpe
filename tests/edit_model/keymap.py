@@ -29,7 +29,6 @@ ALT_F2 = "\033[1;3Q"
 # Ctrl-Alt-letter chords, bound to nothing there) and the Ctrl-O prefix.
 UNAVAILABLE = {
     STYLE_MODERN: frozenset((
-        "delete_word", "kill_to_eol", "delete_line",
         "window_top", "window_bottom", "shift_window_top", "shift_window_bottom",
         "marker_goto", "help_button", "help_highlight", "help_header", "help_end",
         # The primary keys are Borland's: in the Modern style Ctrl-PgUp and
@@ -53,6 +52,9 @@ UNAVAILABLE = {
 _MODERN_FILE_ENDS = {
     "file_start": [CTRL_HOME], "file_end": [CTRL_END],
     "shift_file_start": ["\033[1;6H"], "shift_file_end": ["\033[1;6F"],
+    # and its deletes: Ctrl-Del, Ctrl-Backspace, Ctrl-K Ctrl-K, Ctrl-Shift-K
+    "delete_word": ["\033[3;5~"], "delete_word_left": ["\033[27;5;127~"],
+    "kill_to_eol": [ctrl("k"), ctrl("k")], "delete_line": ["\033[27;6;75~"],
 }
 
 # Toggle breakpoint, a key of the programming layer (a golden of the line
@@ -84,6 +86,7 @@ _OLD = {
     "backspace": [BACKSPACE],
     "delete": [DELETE],
     "delete_word": [ctrl("t")],
+    "delete_word_left": [ctrl("o"), "t"],
     "kill_to_eol": [ctrl("z")],
     "delete_line": [ctrl("y")],
     "left": [LEFT], "right": [RIGHT], "up": [UP], "down": [DOWN],

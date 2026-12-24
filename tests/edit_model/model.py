@@ -1449,7 +1449,7 @@ MOVES = ("left", "right", "up", "down", "home", "end", "file_start", "file_end",
          "window_bottom")
 SHIFT_MOVES = tuple("shift_" + m for m in MOVES)
 EDITS = ("type", "enter", "tab", "backspace", "delete", "delete_word",
-         "kill_to_eol", "delete_line")
+         "delete_word_left", "kill_to_eol", "delete_line")
 # The keys the key loop turns back on a window that cannot change before it
 # looks at the cursor again (e_key_edits_text).
 REFUSED_BEFORE_COLUMN = ("type", "enter", "tab", "backspace", "delete")
@@ -2331,6 +2331,7 @@ def _edit(st, action):
     before, st_before = Snapshot(st), st.copy()
     rows = Rows(st)
     line_record = False
+    st.word_cut = None
     recorded = False            # a step even when the text comes out the same
     if sel is not None:
         _replace_selection(st, rows, action, sel)
@@ -2351,6 +2352,8 @@ def _edit(st, action):
         _delete(st, rows)
     elif name == "delete_word":
         _delete_word(st, rows)
+    elif name == "delete_word_left":
+        _delete_word_left(st, rows)
     elif name == "kill_to_eol":
         _kill_to_eol(st, rows)
     elif name == "delete_line":
@@ -2358,7 +2361,7 @@ def _edit(st, action):
         _delete_line(st, rows)
     rows.commit()
     if recorded or [(r.end, r.data) for r in before.rows] != st.lines():
-        if name in ("delete", "delete_word", "kill_to_eol") and _ai_pending_row(st) == st.y:
+        if name in ("delete", "delete_word", "delete_word_left", "kill_to_eol") and _ai_pending_row(st) == st.y:
             st.ai = None        # a change of its line makes the indent the user's, though the blanks be the same
         _push_step(st, before, action, line_record)
         if sel is not None:
@@ -2371,6 +2374,12 @@ def _edit(st, action):
             # the blanks Tab erased are its first piece, so the last one an
             # Undo puts back: the cursor stands behind them, text changed or not
             st.undo[-1].undo_cursor = st.tab_erased_to
+        elif name in ("delete_word", "delete_word_left") and st.word_cut is not None:
+            # letters of several rows: one step of several pieces, Undo behind the text it gives back
+            step = st.undo[-1]
+            step.undo_cursor, step.redo_cursor = st.word_cut, (st.y, st.x)
+            step.undo_marks = (before.mb, before.me)
+            step.keeps_block = True
         elif name == "delete_line":
             # the manual: Ctrl-U puts the cursor back where it was, and Ctrl-R where the key left it.  Said here and
             # not read from the editor's record, which would agree with itself whatever it holds
@@ -2871,6 +2880,51 @@ def _delete_word(st, rows):
         st.x, st.y = 0, y + 1
 
 
+def _delete_word_left(st, rows):
+    """Ctrl-O T, Ctrl-Backspace and Alt-Backspace: from the start of the word Ctrl-Left goes to, on whichever row of the
+    line it is, up to the cursor; at the start of a line only the move to the end of the line above."""
+    y, x = st.y, st.x
+    first = rows.line_first(y)
+    off = sum(rows.str_len(k) for k in range(first, y)) + x
+    st.fired.extend(["ctrl_t_word", "ctrl_t_extent"])
+    if off == 0:
+        if y > 0:
+            st.y, st.x = y - 1, rows.str_len(y - 1)
+        return
+    line = b"".join(rows.content(k) for k in range(first, rows.line_last(y) + 1))
+    start = su_rblk(off, line)
+    y, x = first, start
+    while x >= rows.str_len(y) and not rows.hard(y) and y < rows.nlines - 1:
+        x -= rows.str_len(y)
+        y += 1
+    st.y, st.x = y, x
+    _delete_in_line(st, rows, y, x, off - start)
+
+
+def _delete_in_line(st, rows, y, x, n):
+    """Take @n bytes of the line out from (@y, @x), row by row: what is left of a row fills up from the one below."""
+    here = rows.str_len(y) - x
+    if n > here:
+        end_y, end_x = y + 1, n - here
+        while end_x > rows.str_len(end_y):
+            end_x -= rows.str_len(end_y)
+            end_y += 1
+        if end_x == rows.str_len(end_y) and not rows.hard(end_y) and end_y < rows.nlines - 1:
+            end_y, end_x = end_y + 1, 0
+        st.word_cut = (end_y, end_x)        # more than one piece: Undo stands behind the text it gives back
+    while n > 0 and y < rows.nlines:
+        take = min(n, rows.str_len(y) - x)
+        if take == 0:
+            y, x = y + 1, 0
+            continue
+        rows.del_nchar(x, y, take)
+        n -= take
+    if y >= rows.nlines:                    # the last row went whole: the text ends at the row above
+        y = rows.nlines - 1
+        x = rows.str_len(y)
+    st.y, st.x = y, x
+
+
 def _kill_to_eol(st, rows):
     st.fired.append("kill_to_eol")
     y, x = st.y, st.x
@@ -3140,7 +3194,7 @@ def _span(short_rows, long_rows, at=None):
 
 # The keys whose change is one character record, which a replay puts back
 # or takes out at the place the record names (the cursor the key acted at).
-SINGLE_RECORD_KEYS = ("type", "backspace", "delete", "delete_word", "kill_to_eol")
+SINGLE_RECORD_KEYS = ("type", "backspace", "delete", "delete_word", "delete_word_left", "kill_to_eol")
 
 
 def _acted_at(step):
