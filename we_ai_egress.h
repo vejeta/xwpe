@@ -112,6 +112,10 @@ int wpe_egress_parse(const char *buf, size_t n, const char *credential,
 
 typedef void (*wpe_egress_trace_fn)(const char *line, void *ud);
 
+/* A request of the engine itself (it had the credential) that the list or the port rule refused.  @host holds
+   only the characters a host name has, whatever the engine sent. */
+typedef void (*wpe_egress_refused_fn)(const char *host, int port, int reason, void *ud);
+
 typedef struct {
  const char *hosts;          /* the user's list (AIEgressHosts, cleaned), or NULL */
  int         own_list_only;  /* 1: no built-in host, only @hosts (an engine whose hosts only the user knows) */
@@ -120,6 +124,7 @@ typedef struct {
  long        setup_ms;       /* 0 for WPE_EGRESS_SETUP_MS */
  wpe_egress_trace_fn trace;  /* one line per allowed or refused request, or NULL */
  void       *trace_ud;
+ wpe_egress_refused_fn refused;   /* told of every WPE_EGRESS_NOT_LISTED and WPE_EGRESS_PORT, or NULL */
 } WpeEgressOpts;
 
 typedef struct wpe_egress WpeEgress;

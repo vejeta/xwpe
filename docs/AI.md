@@ -17,8 +17,7 @@ ollama pull qwen2.5-coder      # or deepseek-coder, codellama, ...
 # 2. an AI-enabled xwpe
 ./configure --enable-ai && make
 
-# 3. run it, enable the assistant once (Options > AI, "Enable AI assistant"),
-#    then use the Alt-A prefix
+# 3. run it, press Alt-A and answer y once; Alt-A is the assistant's key from then on
 ./wpe
 ```
 
@@ -34,7 +33,9 @@ what you are working on.
 slot. Alt-G is Go to Line in every mode. Options > AI exists in both modes. The first time you open the menu, by
 key or by a click on the bar entry, a one-time notice states the trust model;
 Enter or `y` accepts, `n` or Esc declines, and a menu letter both accepts and
-runs that action. The acceptance is kept in `$XDG_CONFIG_HOME/xwpe/ai_consented`
+runs that action. While the assistant is off, only `y` or Enter as the very next
+key turns it on; any other key goes to your file and leaves it off, and when you
+unticked its box yourself Alt-A only says where it is turned on. The acceptance is kept in `$XDG_CONFIG_HOME/xwpe/ai_consented`
 (else `~/.config/xwpe/ai_consented`); `XWPE_AI_ENABLE` or `XWPE_AI_CONSENTED=1`
 skips the notice. With no home folder known nothing is remembered and the
 notice comes back at every start; a marker in the folder you started in never
@@ -84,11 +85,11 @@ the model works):
   ends in `>` at the clip column, so a change past the edge is never two rows
   that read the same. Review keys are `y` or Enter to apply,
   `n` to skip, `a` to apply the rest (it stops at a hunk that deletes more lines
-  than it adds and shows that one instead), `q` or Esc to cancel the review and
-  keep the file exactly as it was before the review -- hunks already accepted
-  are dropped too, and the pane says how many, so press `n` on the remaining
-  hunks when you want to keep them -- and PgUp or PgDn to scroll a hunk taller
-  than the popup. The close glyph on the popup's title row cancels like `q`.
+  than it adds and shows that one instead), `q` to stop and keep what you
+  accepted (this hunk and the rest are skipped), Esc to drop everything and
+  keep the file exactly as it was before the review (the pane says how many
+  accepted hunks went), and PgUp or PgDn to scroll a hunk taller than the
+  popup. The close glyph on the popup's title row does the same as Esc.
   After Esc the keyboard is the editor's again: a letter typed next goes into
   the file as text, not to the review. Resizing the terminal while the popup is
   open lays it out again for the new size, next to the same hunk. Accepted
@@ -234,7 +235,8 @@ conversation of the window you are in and leaves the others as they are. A run
 you stop with Esc or by quitting keeps its goal and what it had said.
 
 The `Alt-A` menu groups the **actions** above and, below a divider, the quick
-**settings**: *Permissions* (shows and cycles ask/edits/auto), *Clear
+**settings** (the lit letter of a row is its key after `Alt-A`): *Permission
+policy* (shows and cycles ask/edits/auto), *Clear
 conversation* (refused while a reply streams or a task runs: the bar says to
 press Esc first), *Containment info* (`Alt-A i`: prints into the pane the mode
 in force and where it came from, what this system can hold, what the
@@ -271,8 +273,8 @@ empty prompt (or `Esc` at that prompt) ends it and offers the changeset
 review. `Esc` while a turn is streaming interrupts that turn instead, as it
 cancels a built-in run: the pane says `[agent] interrupting ...`, the engine gets
 its interrupt request, and the turn ends with `[agent] turn interrupted` while the
-session stays alive; an engine that has not ended the turn within `AIToolTimeout`
-seconds is stopped, and the review of what it wrote waits for `Alt-A O` when you
+session stays alive; an engine that has not ended the turn within a minute
+(`AIToolTimeout` seconds when that is less) is stopped, and the review of what it wrote waits for `Alt-A O` when you
 are typing in a file. Whatever ended the session or the run (you, `Esc`, the
 engine's own exit, a closed window), what it changed is shown to you once, and a
 new task opens that review first. The permission dial gates its tools **per
@@ -445,12 +447,13 @@ first lines are a header,
 names the window every request is sized for; it shows for Ollama, and for
 another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
-commands run in a sandbox, `| contained (partial)` while the engine in use (the
-`claude` backend, a hosted engine) is not fully held yet (its network is, its
-files are not) or the helper that ends
+commands run in a sandbox, `| contained (engine: network held)` while the engine
+in use (the `claude` backend, a hosted engine) sees your files but has only the
+network the editor gives it, `| contained (engine: as in your terminal)` where it
+has your network too, `| contained (no helper)` when the helper that ends
 the commands as they should is missing, `| UNCONTAINED`, in the error
 colour, while the commands are not held or `AIContain` is `off`, and
-`| not sandboxed`, in plain colour, for your own hosted command on a system
+`| not sandboxed`, in plain colour, for a hosted engine on a system
 that cannot sandbox it; see Permission
 policy), and two hint lines; when
 the backend, the model or the permission dial change while the chat is open, a
@@ -465,8 +468,9 @@ starts when the running turn ends.
 `web_search` and `web_fetch`, behind one saved switch, `AIWeb`, off until you
 say yes. The first turn that wants the web while the switch was never answered
 shows a notice in the pane -- your query goes to the engine set by
-`AISearchURL` (named there), the pages it picks are fetched, nothing else
-leaves the machine, the model stays where it is -- and the line
+`AISearchURL` (named there), the pages it picks are fetched, the model stays
+where it is, and the commands the assistant runs can then reach the internet
+too -- and the line
 `Enter / y = enable web access      n / Esc = not now`. A query or a page
 address is sent whole; one that makes an address longer than 4096 bytes is not
 sent, and the pane and the model read how long it is and how long the editor
@@ -521,7 +525,10 @@ network *closed*, without a question, so `make`, `git status` and `ls` never
 ask. A command that needs the network is marked `[net]` by the model (as git
 work is `[git]`): that one asks, shown whole, and one `y` covers that same
 command for the conversation; a command that fails for want of the network
-tells the model so in one line, so `npm install` asks once. The engine's Bash,
+tells the model so in one line, so `npm install` asks once. **With web access
+off** a `[net]` command is asked too, at every dial and also before a read: `y`
+opens the internet for that command and nothing else, so one `npm install` or
+`git fetch` does not mean turning web access on. The engine's Bash,
 which cannot be closed command by command, asks when its session started with
 the open network, and one `y` covers the same command. The question reads
 "This command wants the internet:", the command alone on the next row, one
@@ -632,11 +639,10 @@ which (`seccomp=libseccomp` or `seccomp=table`).
 
 ## Turn it on
 
-Enable it at runtime in **Options > AI** (tick "Enable AI assistant"), or set
-`XWPE_AI_ENABLE=1`. The same dialog picks the **backend**, the **model** (via the
+Press **Alt-A** and answer `y` to the notice: that ticks "Enable AI assistant"
+in **Options > AI**, saves it and opens the menu. You can tick the box yourself,
+or set `XWPE_AI_ENABLE=1`; untick it to turn the assistant off. The same dialog picks the **backend**, the **model** (via the
 scrollable picker), and the **permission policy**. "Save Options" persists them.
-Pressing Alt-A while the assistant is off writes a line in the AI pane that
-names this dialog.
 
 The AI pane colours each line by who wrote it, from the colour scheme: your
 own "You:" lines white, the reply in the editor text colour, the machinery
@@ -1038,6 +1044,30 @@ task show that a result is not luck of one run, not how often it fails.
 
 ## Permission policy
 
+**At a glance.** What asks, what runs, and how to take it back:
+
+| | **ask** (default) | **edits** | **auto** |
+|---|---|---|---|
+| read a file of the project | runs | runs | runs |
+| read outside the project | asks | asks | asks |
+| change a file of the project | asks, with the diff | runs, reviewed at the end | runs, reviewed at the end |
+| change `.git`, hooks, `AGENTS.md`, `xwperc`, or a file outside | asks | asks | asks |
+| run a command | asks | asks | runs |
+| a command that wants the internet, web access off | asks | asks | asks |
+
+`Alt-A y` changes it at any time.
+
+- **What a command can touch:** your project, and to read the folders you
+  granted and your toolchains. Not your home, your passwords or your keys, and
+  not the internet unless you said so. That is the sandbox (Linux with
+  bubblewrap); `Alt-A i` says what holds here, and the pane's header says it in
+  one word.
+- **How to take it back:** the review at the end of a run lists every file:
+  `a` keep all, `r` put all back, `f` file by file, `c` commit just these.
+  `Ctrl-U` undoes one change in its window.
+
+The rest of this section is the detail, for when one of these is not enough.
+
 The dial governs what the assistant may do without asking. Its levels are
 **ask**, **edits** and **auto** (the radio buttons of Options > AI spell them
 out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
@@ -1399,7 +1429,12 @@ project that leads out counts as outside) and judges where a path really lands:
   folder the repository's `core.hooksPath` names (read from its config, no
   git run); and your own config folder
   (`~/.config/xwpe/`, `~/.xwpe/`) when the workspace holds it, as it does when
-  you edit a file in your home folder. The box shows the diff under
+  you edit a file in your home folder. The same names ask in every project (a
+  folder with a git repository) below the workspace, and so does every place in
+  the workspace that git runs or reads for one of them or by your own
+  `~/.gitconfig` (a hooks folder your projects share, a script, an included
+  config), and any git folder whatever its name (a bare repository). When one of
+  these is a link, the file it leads to asks too. The box shows the diff under
   `! changes how git, the editor or the engine runs code: <path>`, and `n`
   leaves the file as it was. The hosted engine's writes there ask the same way,
   and the Multi-file dialog marks such a file with the same words. Reading them
@@ -1415,14 +1450,16 @@ project that leads out counts as outside) and judges where a path really lands:
   a project folder counts; one a folder's xwperc sets, or one typed into
   Options > Programming while a folder's values are in force, does not),
   below the roots in
-  `AIReadRoots` (xwperc, colon separated, written by hand, never added by the
-  editor) and below folders opened in this session. Anywhere else they ask, at
+  `AIReadRoots` (xwperc, colon separated) and below folders opened in this session. Anywhere else they ask, at
   every dial, *auto* included, because a read followed by a web fetch is a way to
   send a file out. The box offers `y` (this read), `f` (this folder, until the
-  session ends) and `n`/`Esc` (the model reads an error naming the folder). The
-  pane header shows `reads: N folder(s)` while one is open and `Alt-A r` lists
-  them; Enter withdraws one. Grants end with *Clear conversation* and never
-  allow a write. The root folder `/` is never a grant, from the box, the include
+  session ends), `a` (always: the folder goes into `AIReadRoots` of your own
+  xwperc; `f` and `a` are not offered for your home folder, one above it, or a
+  place that keeps credentials or holds one, like `~/.config`) and `n`/`Esc` (the
+  model reads an error naming the folder). The pane header shows
+  `reads: N folder(s)` while one is open for the session, and `Alt-A r` lists
+  both kinds; Enter takes one back. A session's grants end with
+  *Clear conversation*, and no grant allows a write. The root folder `/` is never a grant, from the box, the include
   path or `AIReadRoots`: it would switch the scope off.
 - `apply_patch` reads the file it edits, so a file outside the workspace asks
   with the same read box before anything is read; `n` gives the model the
@@ -1462,8 +1499,10 @@ project that leads out counts as outside) and judges where a path really lands:
     are not there, and what a command leaves running ends with it);
   - your workspace read-write, the folders you granted for reading read-only,
     and the folders of your `PATH` and the toolchain folders under your home
-    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
-    read-only; `AIContainRead` (colon separated folders, your own config file
+    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`,
+    `~/.m2/repository`, ...) read-only, so `mvn test` finds what it downloaded
+    before (Gradle, npm, sbt and coursier write into their caches and do not
+    work from a read-only one yet); `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
@@ -1511,9 +1550,17 @@ project that leads out counts as outside) and judges where a path really lands:
     the fish history, `~/.psql_history`, `~/.mysql_history`,
     `~/.node_repl_history`), the browsers' profiles (`~/.mozilla`,
     `~/snap/firefox`, and under `~/.config`: `chromium`, `google-chrome`,
-    `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`,
-    `glab-cli`, `gcloud`, `rclone`) and the editor's own configuration and
-    state folders.  A place on this list that you name yourself in
+    `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`, `hub`,
+    `glab-cli`, `gcloud`, `rclone`, `op`, `containers/auth.json`), the files of
+    databases, build tools and the display that hold a password (`~/.pgpass`,
+    `~/.my.cnf`, `~/.mylogin.cnf`, `~/.gem/credentials`, `~/.m2/settings.xml`,
+    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`,
+    `~/.Xauthority`), password databases (`*.kdbx` and `*.kdb` at the top of the
+    home, `keepassxc` and `Bitwarden` under `~/.config`), mail
+    (`~/.thunderbird`, `~/.claws-mail`, `~/.mail`, `~/Mail`, `~/Maildir`,
+    Evolution's folders, `~/.msmtprc`, `~/.mbsyncrc`, `~/.fetchmailrc`,
+    `~/.offlineimaprc`) and the editor's own configuration (`~/.xwperc` too) and
+    state folders. A login kept anywhere else in the home is not on this list.  A place on this list that you name yourself in
     `AIContainRead` (`~/.ssh`, say) stays shown, because you asked for it, and
     the pane says once in one line that it shows a place where credentials are
     kept; it is never shown through a wider folder you list (your home, say),
@@ -1601,7 +1648,17 @@ project that leads out counts as outside) and judges where a path really lands:
   writable in the copy and dropped when the hooks end, so nothing a hook writes
   reaches your repository: not the index, a ref, a reflog, a state file such as
   `MERGE_HEAD`, the stash or an object, and a process a hook leaves behind
-  dies with the copy. While they run a box shows the seconds: Esc stops them,
+  dies with the copy. They run without network and with an empty home (your
+  pre-commit cache is there). When they fail, the box with their words says so
+  and offers `g`: it runs them once more with your terminal's network and your
+  home to read, for this commit only. The places that keep your logins
+  (`~/.ssh`, `~/.npmrc`, `~/.netrc` and the like) stay hidden, so a hook that
+  needs one still fails, and the box says so: commit in your shell then. The
+  hooks run the project with the assistant's changes in it, as the box says. The
+  box names your hook files, and `g` is not there when the assistant changed a
+  file your hooks run (the hooks folder, `.husky`, the config that names them)
+  since your last commit here: it names that file, for you to read first. The
+  project is a copy in that run too, and the next commit starts closed again. `g` typed before the box is no answer. While they run a box shows the seconds: Esc stops them,
   other keys are ignored, and they are stopped after the tool limit or 600 s,
   whichever is longer (`AIToolTimeout` sets more). An Esc typed before the box
   was shown (with the Enter of the commit message) stops them too and is not
@@ -1818,7 +1875,9 @@ project that leads out counts as outside) and judges where a path really lands:
   keeps its settings elsewhere formats in its default style, and
   `AIContainRead` shows more.
   The first command of a session flashes what holds it on the bar
-  (`contained: namespaces, net off`). The sandbox's first process is a small
+  (`contained: namespaces, net off`); with the claude engine or your own hosted
+  command the bar is about that program, in the header's words (`not sandboxed`,
+  `contained (files; your network)`). The sandbox's first process is a small
   helper, `xwpe-contain`, found in the editor's libexec folder or beside the
   editor: it passes the editor's polite end to the command, reaps what it
   leaves, and reports how it ended. A helper that lies where a command can
@@ -2055,7 +2114,7 @@ project that leads out counts as outside) and judges where a path really lands:
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
-  `~/.pyenv`, `~/go`), are shown read-only, so its
+  `~/.pyenv`, `~/go`, `~/.local/lib` and Maven's `~/.m2/repository`), are shown read-only, so its
   tools still run. Anything else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the
@@ -2102,12 +2161,18 @@ project that leads out counts as outside) and judges where a path really lands:
   pasta is missing the engine runs as it did before and the report says
   `net=uncontrolled`. This does not yet hide your credentials from the engine
   (its login files are where they were), so the header says
-  `contained (partial)` while one of them is in use, and `AIContain : strict`
-  still refuses them. Your own hosted command (`AIHostCommand`) is in the
-  same kind of network, with a proxy of its own, and the editor cannot know
-  its hosts: it reaches only the ones you name in `AIEgressHosts` (below), and
-  with none named it has no network and the pane says `[AI] no hosts named for
-  this engine: set AIEgressHosts`. On Linux with the
+  `contained (engine: network held)` while one of them is in use, and `AIContain : strict`
+  still refuses them. **Your own hosted command (`AIHostCommand`)
+  has the network it has in your terminal**: the internet, your LAN and this
+  machine, so an `aider` that talks to a model server on `localhost` works, with
+  your own proxy variables. Its files are held as before, and the header says
+  `contained (files; your network)`. What no folder hides on that network, the
+  sockets your desktop listens on by name (X11's), is closed to it where the
+  kernel can (Landlock 6, Linux 6.12). To narrow it, name hosts in
+  `AIEgressHosts` (below): it then reaches only those, through a proxy of its
+  own. A host the list keeps an engine from is one line in the pane, once a
+  session: `[AI] refused api.example.com: not in AIEgressHosts (Options > AI >
+  Advanced)`. On Linux with the
   helper, a system that has neither the sandbox nor the floor of the step
   without bubblewrap does not run the assistant's commands at all (the row
   says what is missing). Where there is no helper (a system without Linux's
@@ -2243,7 +2308,8 @@ post-edit hook.
 While a command or a web tool runs the editor goes on taking keys, and the
 pane's last line says `[agent] running run_command ... (result follows)` (or
 `web_search`, `web_fetch`) for the whole run; Esc ends the task and the command
-with it. A command gets `AIToolTimeout` seconds (default 60,
+with it. A command gets `AIToolTimeout` seconds (default 600, ten
+minutes; *Command limit* in Options > AI > Advanced, or
 `XWPE_AI_TOOL_TIMEOUT` for one session; whole seconds, at most 86400, and a
 value that is not all digits, is 0, or is above that keeps the default); past
 that its whole process group gets
@@ -2329,7 +2395,7 @@ fixed setup:
 | `XWPE_AI_KEY` | API key for the OpenAI/Claude HTTP backends |
 | `XWPE_AI_POLICY` | `ask` / `edits` / `auto` |
 | `XWPE_AI_WEB` | `1` / `0`: web access for one session (`AIWeb`, asked once at first need, off by default). Governs the chat's and the agent's web tools, and what the browsing backends are launched with (see "Web access" above) |
-| `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 60) |
+| `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 600) |
 | `XWPE_AI_CONTAIN` | `strict` / `standard` / `off` for one session (`AIContain`, default `standard`) |
 | `XWPE_AI_CONTAIN_LOOKUPS` | `on` / `off` for one session: names looked up in commands on the open network (`AIContainLookups`, default `on`, your own file only) |
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |
@@ -2346,7 +2412,7 @@ fixed setup:
 | `XWPE_AI_TOOL_FORM` | how the agent asks for its calls (`AIToolForm`): `text` (default) uses the `TOOL` line, which every server reads; `native` sends the tools to a server of the OpenAI shape and reads its calls, falling back to the `TOOL` line when the server refuses or ignores them or its window is too small for them. Take `native` for a model that writes its calls in a form of its own. A llama-server needs `--jinja` to take tools |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
-| `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |
+| `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`; without it an eighth of the model's window, at least 4095; at most 65536) |
 | `XWPE_AI_CONTEXT_TOKENS` | the window, in tokens, every request is sized for (`AIContextTokens`; digits or digits and `k`, `32k` = 32768; below 2048, or leaving no room beside `AIMaxOutputTokens` and 1024, it is ignored). Unset: the Modelfile's `num_ctx`, else 32768, never above what the model reports; a server that does not tell the model's window within a quarter of a second leaves the model on the default window for the whole session, so the window never changes between tasks. Ollama's own default of 4096 cuts a longer prompt silently, so xwpe sends this value with every request (and turns the server's cutting off); the header shows `ctx: 32k`; a model held partly on the CPU is named after its first reply |
 | `XWPE_AI_MAX_OUTPUT_TOKENS` | most tokens one chat or agent reply may run to (`AIMaxOutputTokens`, default 4096); an Edit or a completion gets what the window leaves |
 | `XWPE_AI_KEEP_ALIVE` | how long Ollama keeps the model loaded after the last request (`AIKeepAlive`, default `30m`; a duration like `5m` or `1h30m`, or seconds: `300`, `0` unloads, `-1` keeps; anything else means the default) |
@@ -2390,14 +2456,15 @@ to what the engines' proxy tunnels to: names separated by commas or spaces, for
 example `AIEgressHosts : mcp-proxy.anthropic.com, api.example.com`. For the
 Claude engines the names are added to the built-in list (`api.anthropic.com` and
 `platform.claude.com`); `mcp-proxy.anthropic.com`, the connectors' host, is
-refused until you list it. For your own hosted command the list is the only one
-it has, because the editor cannot know its hosts. Port 443 only and the refusal
+refused until you list it. Your own hosted command has your terminal's network
+until you write a list; it then reaches only the hosts in it (none, when no
+word of the list is a host). Port 443 only and the refusal
 of private addresses hold for your hosts too. An entry that would let through
 more than one host is dropped, and the pane says which and why
 (`AIEgressHosts: dropped *.example.com (wildcard), 10.0.0.5 (private address)`):
 a wildcard, a port (`host:8443`), an address of your machine, your network or a
-special range, anything that is not a host name. The field is **Allowed hosts
-(Alt-L)** in Options > AI > Advanced. A start folder's `xwperc` cannot set it.
+special range, anything that is not a host name. The field is **Only these
+hosts (Alt-L)** in Options > AI > Advanced. A start folder's `xwperc` cannot set it.
 
 **Post-edit hook.** `AIEditHook` in the `[Programming]` section of `xwperc`
 (e.g. `clang-format -i`) runs on every file the assistant wrote, patched or
@@ -2438,7 +2505,7 @@ shorter name: the pane says `[fix-build] the file's path is too long to put in
 a command; nothing ran`.
 
 **Project instructions.** A `.xwpe-ai.md` (or, when it is absent, an
-`AGENTS.md`) in the working directory is folded into the prompt under a
+`AGENTS.md`, else `CLAUDE.md`, `QWEN.md` or `.cursorrules`) in the working directory is folded into the prompt under a
 `PROJECT INSTRUCTIONS` heading, so a repository's standing rules are followed
 without restating them. The editor's own file wins, so a repository whose
 `AGENTS.md` serves other coding agents can still give this editor its own
@@ -2461,8 +2528,9 @@ Edit and Complete never carry it: their prompts ask for file text only. The
 pane says so: an agent run shows
 `[agent] project instructions: .xwpe-ai.md (N bytes)` right after its task
 line, and the chat shows the same line once per session, on the first turn
-that carries the block. The prompt carries at most `AIProjectInstructionsMax`
-bytes of the file (`XWPE_AI_PROJECT_INSTRUCTIONS_MAX`; default 4095, at most
+that carries the block. The prompt carries at most an eighth of the model's
+window of the file (16384 bytes for 32768 tokens, never less than 4095; 65536
+for Claude), or `AIProjectInstructionsMax` bytes when you set it (at most
 65536); a longer one is cut and the line names the key:
 `(N bytes, cut at M; AIProjectInstructionsMax raises it)`. The instructions
 govern how the tools are used, never
@@ -2491,7 +2559,7 @@ connections") does not make the model refuse the editor's own web search.
   `contained`. The `claude` backend and the built-in hosted engine run in a
   network of their own that reaches only their provider through the editor's
   proxy (see Containment below), but still see your files, so the header says
-  `contained (partial)` while one of them is in use. Without
+  `contained (engine: network held)` while one of them is in use. Without
   bubblewrap, a kernel with Landlock still holds a tool's command and the
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and

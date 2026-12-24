@@ -60,6 +60,7 @@
 #define WPE_CONTAIN_NET_NONE  0   /* not held (no namespaces) */
 #define WPE_CONTAIN_NET_OFF   1   /* only loopback, in a network namespace of its own */
 #define WPE_CONTAIN_NET_OPEN  2   /* the outside world through pasta; the host, the LAN and the link-local ranges blackholed */
+#define WPE_CONTAIN_NET_USER  4   /* the user's own network, as in his terminal: this machine, his LAN, the internet; its files are held all the same */
 #define WPE_CONTAIN_NET_ENDPOINT 3 /* one port of the host's loopback, the editor's egress proxy; every other route is a blackhole */
 
 /* Which agent a signed commit reaches. */
@@ -90,6 +91,7 @@ typedef struct WpeContainProfile {
                                     folder, so its answer is the user's git's */
  int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
  int endpoint;                   /* WPE_CONTAIN_ENDPOINT_*: what a network of kind ENDPOINT reaches */
+ int home_read;                  /* the user's home is shown read-only, its credential places hidden (the hooks form only) */
 } WpeContainProfile;
 
 /* What the one forwarded port of an ENDPOINT network leads to. */
@@ -119,6 +121,7 @@ extern const WpeContainProfile wpe_contain_hook;          /* the post-edit hook 
 extern const WpeContainProfile wpe_contain_git;           /* the checkpoint and the review's git reads */
 extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit, with hooks off */
 extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
+extern const WpeContainProfile wpe_contain_git_hooks_own; /* the same, asked for by the user after his hooks failed: with his own network and his home to read */
 /* Can this system make the private copy the hooks form runs in?  1 when it can.  Where it cannot (macOS,
    a Linux without bubblewrap or with containment off) the hooks are not run, and no start of that form is
    made: they would run on the user's own files. */
@@ -132,7 +135,11 @@ extern const WpeContainProfile wpe_contain_cli_text;      /* the `claude -p` bac
 extern const WpeContainProfile wpe_contain_host_claude;   /* the hosted engine, built-in argv */
 extern const WpeContainProfile wpe_contain_cli_text_web;  /* the `claude -p` backend while the web switch is on: the open network */
 extern const WpeContainProfile wpe_contain_host_claude_web; /* the hosted engine while the web switch is on */
-extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command */
+extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command, with AIEgressHosts set */
+extern const WpeContainProfile wpe_contain_host_command_own;  /* the same with no list: it has the user's own network */
+/* The one that applies now: the user's command has the network of his terminal until he writes something in
+   AIEgressHosts, which narrows it to those hosts (also when none of the words is a host: it is then closed). */
+const WpeContainProfile *wpe_contain_host_command_now(void);
 extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talks to a model server on this machine: its network reaches only the Ollama filter */
 
 /* The names of the environment variables every profile drops, whatever the
@@ -404,6 +411,10 @@ void wpe_contain_egress_stop(void);
    are dropped when the list is used (wpe_egress_hosts_clean) and wpe_contain_egress_note says so. */
 void wpe_contain_egress_hosts_set(const char *list);
 const char *wpe_contain_egress_hosts_file(void);   /* what the file said, for saving */
+/* Who writes the line that names a host an engine was kept from (the assistant's pane); NULL for nobody.  A
+   host is said once a session, and after eight of them one line says the rest are in the trace. */
+#define WPE_CONTAIN_REFUSED_LINE_MAX 200
+void wpe_contain_refused_say_set(void (*say)(const char *line));
 /* What the user needs to hear before an engine of profile @p runs: that no host is named for the
    hosted command (it then has no network), and which entries of AIEgressHosts were dropped and why.
    Return: @buf, or NULL when there is nothing to say. */
@@ -426,12 +437,18 @@ int wpe_contain_ollama_port(void);
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 /* The pane header's word: "contained" when every command the assistant starts
-   is held, "contained (partial)" when the tools, hook and git are held and the
-   engine in use is not (@engine: 0 for none, 1 for an engine with its login in
+   is held; with what the engine in use has behind it when the tools, hook and git are held and the
+   engine is not (@engine: 0 for none, 1 for an engine with its login in
    the user's home, 2 for the user's own hosted command, which is held where it
-   is sandboxed), "UNCONTAINED" when the commands are not held.  The hosted command on a system that
-   cannot sandbox it (no bubblewrap or no passt) runs as in a terminal: "not sandboxed". */
-#define WPE_CONTAIN_WORD_BARE      "not sandboxed"
+   is sandboxed, 3 for such an engine as the hosted agent), "UNCONTAINED" when the commands are not held.
+   A hosted agent on a system that cannot sandbox it runs as in a terminal: "not sandboxed". */
+#define WPE_CONTAIN_WORD_BARE        "not sandboxed"
+#define WPE_CONTAIN_WORD_NOT         "UNCONTAINED"
+#define WPE_CONTAIN_WORD_NO_HELPER   "contained (no helper)"
+#define WPE_CONTAIN_WORD_ENGINE_NET  "contained (engine: network held)"
+#define WPE_CONTAIN_WORD_ENGINE_FREE "contained (engine: as in your terminal)"
+#define WPE_CONTAIN_WORD_FILES       "contained (files; your network)"
+#define WPE_CONTAIN_IN_USE_HOSTED  3
 #define WPE_CONTAIN_IN_USE_NONE    0
 #define WPE_CONTAIN_IN_USE_ENGINE  1
 #define WPE_CONTAIN_IN_USE_COMMAND 2
@@ -545,7 +562,8 @@ typedef struct WpeContainView {
  char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
  char wide_home[WPE_PATH_SIZE]; /* the user's home at its real path in every view (the engines' too): what "holds your home" is judged against, or "" */
  char chdir[WPE_PATH_SIZE];      /* where the command starts, or "" */
- int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN or _ENDPOINT */
+ int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN, _ENDPOINT or _USER */
+ char user_resolver[WPE_PATH_SIZE]; /* _USER: the system's resolver file when it lies in /run, which the sandbox empties */
  int forward_port;               /* ENDPOINT: the one port of the host's loopback the command reaches (the egress proxy's) */
  int host_files;                 /* the files are the host's own, shown as they are (an engine until its own view): no
                                     system, home or place lists, only the processes, the devices and the network held */
@@ -824,6 +842,8 @@ void wpe_contain_grants_set(WpeContainGrantsFn fn);
 /* The folder the checkpoint and the review work in, besides the one the editor
    was started in; NULL or "" for none. */
 void wpe_contain_root_set(const char *dir);
+/* Is this real path a place the sandbox hides as a credential, inside one, or a folder that holds one? */
+int wpe_contain_holds_credentials(const char *path);
 /* The name of the next record the editor keeps for a later editor to replay (we_journal.h), below the
    state folder's watch folder: "<prefix><pid>-<n>".  0, or -1 with no state folder or no room. */
 int wpe_contain_journal_path(const char *prefix, char *out, size_t n);

@@ -628,8 +628,8 @@ def contain_word(engine=False):
 
     The header says how far the assistant's commands are held: "contained" on
     a machine that can give a sandbox (bubblewrap with a user namespace),
-    "UNCONTAINED" on one that cannot, and "contained (partial)" for a backend
-    that starts an engine of its own.  A row about the header's other words
+    "UNCONTAINED" on one that cannot, and what the engine has behind "contained"
+    for a backend that starts an engine of its own.  A row about the header's other words
     reads what the machine will say here instead of pinning one machine.
     The answer is the editor's own question put the same way (the system's
     bwrap, run once with the namespaces the editor asks for)."""
@@ -639,7 +639,9 @@ def contain_word(engine=False):
                              else "UNCONTAINED")
     word = _CONTAIN_WORD[0]
     if engine and word == "contained":
-        return "contained (partial)"
+        import host_tools
+        return ("contained (engine: network held)" if host_tools.fact_holds("open-network")
+                else "contained (engine: as in your terminal)")
     return word
 
 
