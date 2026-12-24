@@ -23285,6 +23285,30 @@ static const char *ai_unreadable_result(int empty, int native)
  return empty ? AI_UNREADABLE_EMPTY_RESULT : AI_UNREADABLE_CALL_RESULT;
 }
 
+#define AI_UNREADABLE_HEAD_MAX 160   /* the bytes of a reply that is asked again which the trace keeps */
+
+/**
+ * ai_agent_trace_unreadable - Say in the trace that a reply was asked again, and how it began.
+ * @op: the agent task; @reply: what the model sent; @empty: it had nothing.
+ *
+ * The trace keeps the first bytes of the reply (a line break shown as a bar, other controls as blanks), so a
+ * run's replies that were asked again can be read back and grouped by cause after the folder is gone.
+ */
+static void ai_agent_trace_unreadable(const ai_async_op *op, const char *reply, int empty)
+{
+ char *head = malloc(AI_UNREADABLE_HEAD_MAX + 1);
+ size_t i, n = 0;
+ if (head) {
+  for (i = 0; reply[i] && n < AI_UNREADABLE_HEAD_MAX; i++, n++) {
+   unsigned char c = (unsigned char)reply[i];
+   head[n] = c == '\n' ? '|' : (c < ' ' || c == 0x7f) ? ' ' : (char)c;
+  }
+  head[n] = '\0';
+ }
+ wpe_ai_trace("agent unreadable n=%d kind=%s head=%s", op->unreadable, empty ? "empty" : "call", head ? head : "");
+ free(head);
+}
+
 static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply_form form)
 {
  char line[AI_UNREADABLE_LINE_MAX];
@@ -23295,7 +23319,7 @@ static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply
  if (empty) op->unreadable_empties++;
  else op->unreadable_calls++;
  op->not_a_call = 1;
- wpe_ai_trace("agent unreadable n=%d kind=%s", op->unreadable, empty ? "empty" : "call");
+ ai_agent_trace_unreadable(op, reply, empty);
  ai_agent_show_reply(op->f, reply);                  /* the whole of it: nothing the model said is lost */
  if (op->unreadable >= AI_UNREADABLE_MAX)
   return ai_agent_stop_unreadable(op);               /* this last reply stays in the conversation */

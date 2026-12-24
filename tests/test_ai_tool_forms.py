@@ -351,7 +351,22 @@ def test_a_tagged_call_is_asked_again_and_the_run_goes_on(tmp_path, server):
     assert len(srv.bodies) == 3, len(srv.bodies)
     assert "reason=done" in _end(trace) and "tool_calls=1 " in _end(trace), _end(trace)
     assert "agent unreadable n=1 kind=call" in trace, trace
+    assert "head=<tool_call>|read_file|ZQXMARK|</tool_call>" in trace, trace      # the trace keeps how it began
     assert LATE_ERROR in srv.bodies[1], srv.bodies[1]
+
+
+# @scenario SC-ai-agent-161
+def test_a_call_tag_in_front_of_our_line_and_one_behind_it_reach_the_tool_without_them(tmp_path, server):
+    """The replies of 2026-12-23 that lost whole runs: `<tool_call>TOOL read_file TASK.md` and then the closing
+    lines of the same wrapper, and a TOOL line that ends with the tag.  Nothing is asked again; the tool gets
+    the line without the tag."""
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("<tool_call>TOOL read_file t.c\n</parameter>\n</tool_call>"),
+                 said("TOOL list_dir .<tool_call>"), said("DONE read it"))
+    pane, trace = _go(tmp_path, srv)
+    assert "agent unreadable" not in trace, trace
+    assert "agent tool=read_file arg=t.c\n" in trace and "agent tool=list_dir arg=.\n" in trace, trace
+    assert "reason=done" in _end(trace) and "tool_calls=2 " in _end(trace), _end(trace)
 
 
 # @scenario SC-ai-agent-161

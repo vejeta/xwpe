@@ -126,6 +126,55 @@ static void shape_row(size_t i)
        "the peek's argument", i);
 }
 
+/** call_tag_rows - A call tag that ends a TOOL line is cut from what the tool gets (the lines of the two runs of
+ * 2026-12-23 that lost every call to it, byte for byte), and stays where it cannot be the model's leak. */
+static void call_tag_rows(void)
+{
+ static const struct { const char *line; const char *tool; const char *arg; const char *why; } rows[] = {
+  { "TOOL read_file TASK.md<tool_call>", "read_file", "TASK.md", "a file's name" },
+  { "TOOL list_dir .<tool_call>", "list_dir", ".", "a folder" },
+  { "TOOL list_dir /var/tmp/xwpe-eval-7jlqao4s/repo<tool_call>", "list_dir", "/var/tmp/xwpe-eval-7jlqao4s/repo", "a path" },
+  { "TOOL glob **/TASK.md<tool_call>", "glob", "**/TASK.md", "a pattern" },
+  { "TOOL run_command pwd; ls -la<tool_call>", "run_command", "pwd; ls -la", "a command" },
+  { "TOOL read_file TASK.md<tool_call>  \r", "read_file", "TASK.md", "blanks after the tag" },
+  { "TOOL list_dir<tool_call>", "list_dir", "", "a name with no argument" },
+  { "TOOL run_command echo <tool_call> hi", "run_command", "echo <tool_call> hi", "the same words in the middle" },
+  { "TOOL read_file <tool_call>", "read_file", "", "nothing but the tag after the name" },
+  { "TOOL read_file a<tool_call>b", "read_file", "a<tool_call>b", "a tag inside a name" },
+  { "TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md</tool_call>", "the closing tag is not the leak" },
+ };
+ size_t i;
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  WpeToolLine tl;
+  const char *tool, *arg;
+  size_t tool_len, arg_len;
+  enum wpe_tool_take how = wpe_tool_line_take(rows[i].line, &tl);
+  check(how == WPE_TOOL_TAKE_WHOLE, rows[i].why, i);
+  check(!strcmp(tl.tool, rows[i].tool) && !strcmp(tl.arg, rows[i].arg), rows[i].why, i);
+  wpe_tool_line_free(&tl);
+  wpe_tool_line_peek(rows[i].line, strlen(rows[i].line), &tool, &tool_len, &arg, &arg_len);
+  check(arg_len == strlen(rows[i].arg) && !strncmp(arg, rows[i].arg, arg_len), "the pane's status reads the same words", i);
+ }
+}
+
+/** call_tag_lead_rows - A call tag that opens a TOOL line (the first reply of E01 run 1 of 2026-12-23, byte for
+ * byte) is the wrapper's, and the call under it is ours. */
+static void call_tag_lead_rows(void)
+{
+ WpeToolLine tl;
+ const char *reply = "<tool_call>TOOL read_file TASK.md\n</parameter>\n</tool_call>";
+ check(wpe_tool_line_at(reply), "a call tag, then the marker, is a tool line", 0);
+ check(wpe_tool_line_take(reply, &tl) == WPE_TOOL_TAKE_WHOLE && !strcmp(tl.tool, "read_file") &&
+       !strcmp(tl.arg, "TASK.md"), "the call under the tag is taken", 1);
+ wpe_tool_line_free(&tl);
+ check(wpe_tool_body_opens("<tool_call>TOOL write_file a.txt"), "the opener of a body under the tag", 2);
+ check(!wpe_tool_line_at("<tool_call>read_file\n/var/tmp/x/TASK.md\n</read_file>"),
+       "another form under the tag is not guessed", 3);
+ check(!wpe_tool_line_at("<tool_call> TOOL read_file x"), "a blank between the tag and the marker is no call", 4);
+ check(!wpe_tool_line_at("<tool_call>TOOLS read_file x"), "TOOLS is prose", 5);
+ check(!wpe_tool_line_at("x<tool_call>TOOL read_file x"), "a tag that is not at the start of the line", 6);
+}
+
 /** marker_row - The test of a tool line's start. */
 static void marker_row(void)
 {
@@ -196,7 +245,8 @@ static void test_what_looks_like_a_call(void)
   { "<tool_call>read_file\nTASK.md\n</tool_call>", WPE_REPLY_CALL_UNREADABLE, "the tag opening the reply" },
   { "Let me read it.\n<tool_call>\nread_file\n", WPE_REPLY_CALL_UNREADABLE, "the tag after a sentence" },
   { "  <function=read_file>\n<parameter=path>x</parameter>", WPE_REPLY_CALL_UNREADABLE, "function form, indented" },
-  { "<tool_call>TOOL read_file TASK.md", WPE_REPLY_CALL_UNREADABLE, "tag then our line, not at a line start" },
+  { "<tool_call>TOOL read_file TASK.md", WPE_REPLY_PROSE, "tag then our line: a call the caller reads itself" },
+  { "<tool_call> TOOL read_file TASK.md", WPE_REPLY_CALL_UNREADABLE, "tag, a blank, then our line: not read" },
   { "<invoke name=\"read_file\">", WPE_REPLY_PROSE, "invoke is no tag we know" },
   { "[TOOL_CALLS][{\"name\":\"read_file\"}]", WPE_REPLY_CALL_UNREADABLE, "Mistral form" },
   { "<|python_tag|>read_file(x)", WPE_REPLY_PROSE, "python_tag is no tag we know" },
@@ -450,6 +500,8 @@ int main(void)
  test_where_a_lone_closing_tag_ends_a_thought();
  sizes();
  for (i = 0; i < sizeof shapes / sizeof shapes[0]; i++) shape_row(i);
+ call_tag_rows();
+ call_tag_lead_rows();
  marker_row();
  words_row();
  memory_row();

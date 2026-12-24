@@ -52,6 +52,33 @@ static size_t tc_trimmed_len(const char *s, size_t len)
  return len;
 }
 
+#define TC_CALL_TAG "<tool_call>"
+
+/**
+ * tc_text_len - The length of a tool line's words: its trimmed length, less a call tag that ends it.
+ * A model that writes its calls between <tool_call> tags can end a TOOL line with the opening tag (the server's
+ * end of turn leaked as text); the tool must get the line without it.  Only the end of the line is cut, and only
+ * when words are left: the same words in the body of a file, or in the middle of a line, stay whole.
+ */
+static size_t tc_text_len(const char *s, size_t len)
+{
+ size_t n = tc_trimmed_len(s, len), tag = strlen(TC_CALL_TAG);
+ if (n > tag && !memcmp(s + n - tag, TC_CALL_TAG, tag)) n = tc_trimmed_len(s, n - tag);
+ return n;
+}
+
+/**
+ * tc_lead_len - The bytes of a call tag that opens a TOOL line (the leak of the same wrapper that ends one), 0 when
+ * the line does not begin so.  The tag counts only when the marker follows it at once: a call is ours exactly, the
+ * tag in front of it is the model's wrapper (the three replies of 2026-12-23 that could be read back began so).
+ */
+static size_t tc_lead_len(const char *at)
+{
+ size_t tag = strlen(TC_CALL_TAG);
+ if (strncmp(at, TC_CALL_TAG, tag)) return 0;
+ return strncmp(at + tag, WPE_TOOL_MARKER, WPE_TOOL_MARKER_LEN) ? 0 : tag;
+}
+
 /**
  * tc_line_len - The bytes of the line that starts at @at, up to its newline.
  * @end: receives the newline, or NULL when the reply ends the line.
@@ -66,6 +93,7 @@ static size_t tc_line_len(const char *at, const char **end)
 
 int wpe_tool_line_at(const char *at)
 {
+ at += tc_lead_len(at);
  return !strncmp(at, WPE_TOOL_MARKER, WPE_TOOL_MARKER_LEN);
 }
 
@@ -75,7 +103,7 @@ int wpe_tool_line_at(const char *at)
 static int tc_names(const char *at, const char *word)
 {
  size_t n = strlen(word);
- const char *name = at + WPE_TOOL_MARKER_LEN;
+ const char *name = at + tc_lead_len(at) + WPE_TOOL_MARKER_LEN;
  return !strncmp(name, word, n) && (name[n] == ' ' || name[n] == '\t' || name[n] == '\r' || name[n] == '\n' ||
                                     name[n] == '\0' || name[n] == ':');
 }
@@ -498,9 +526,10 @@ size_t wpe_reply_thought_end(const char *reply)
  */
 static const char *tc_after_marker(const char *at, size_t *len)
 {
- if (*len >= WPE_TOOL_MARKER_LEN && wpe_tool_line_at(at)) {
-  *len -= WPE_TOOL_MARKER_LEN;
-  return at + WPE_TOOL_MARKER_LEN;
+ size_t lead = tc_lead_len(at);
+ if (*len >= lead + WPE_TOOL_MARKER_LEN && wpe_tool_line_at(at)) {
+  *len -= lead + WPE_TOOL_MARKER_LEN;
+  return at + lead + WPE_TOOL_MARKER_LEN;
  }
  return at;
 }
@@ -544,7 +573,7 @@ void wpe_tool_line_peek(const char *at, size_t len, const char **tool,
                         size_t *tool_len, const char **arg, size_t *arg_len)
 {
  const char *s = tc_after_marker(at, &len);
- len = tc_trimmed_len(s, len);
+ len = tc_text_len(s, len);
  tc_split(s, len, tool, tool_len, arg, arg_len);
 }
 
@@ -578,6 +607,7 @@ enum wpe_tool_take wpe_tool_line_take(const char *at, WpeToolLine *tl)
  len = tc_trimmed_len(s, len);
  tl->bytes = len + (size_t)(s - at);
  if (tl->bytes > WPE_TOOL_LINE_MAX) return WPE_TOOL_TAKE_TOO_LONG;
+ len = tc_text_len(s, len);
  if (!tc_fill(s, len, tl)) return WPE_TOOL_TAKE_NO_MEMORY;
  return WPE_TOOL_TAKE_WHOLE;
 }
