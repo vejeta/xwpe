@@ -727,6 +727,45 @@ void e_status_cursor_moved(FENSTER *top)
  e_refresh();
 }
 
+/* A line was on the row when the outermost box opened: it stays drawn while a box is up. */
+static int e_bottom_row_line_kept;
+
+/**
+ * e_bottom_row_box_opens - A box is about to take the screen: note whether a status or flash line is on the row.
+ *
+ * Call before the line kept until the next key is dropped (a box drops it so it cannot come back over the
+ * box), because the line itself stays drawn and the row must not be wiped under it.
+ */
+void e_bottom_row_box_opens(void)
+{
+ e_status_stand_look();
+ if (e_status_row_line())
+  e_bottom_row_line_kept = 1;
+}
+
+/** e_bottom_row_box_gone - The last box is gone: the row is the bar's to draw again. */
+void e_bottom_row_box_gone(void)
+{
+ e_bottom_row_line_kept = 0;
+}
+
+/**
+ * e_bottom_row_text - Leave the bottom row empty or with the words of the box that is open, in the bar's colour.
+ * @fb: the colours; @text: the keys the box takes, NULL for none.
+ *
+ * What the user gets: under a box the row names no key of the window behind it (none of them works while the box
+ * is up); it is empty, or names the box's own keys.  A flash or a status line on the row stays.
+ */
+void e_bottom_row_text(FARBE *fb, const char *text)
+{
+ e_status_stand_look();
+ if (e_bottom_row_line_kept || e_status_row_line())
+  return;
+ e_blk(MAXSCOL, 0, MAXSLNS-1, fb->mt.fb);
+ if (text)
+  e_pr_str(1, MAXSLNS - 1, text, fb->mt.fb, -1, -1, fb->mt.fb, fb->mt.fb);
+}
+
 int e_pr_uul(FARBE *fb)
 {
  extern WOPT *blst;

@@ -46,6 +46,9 @@ K4|claim|the assistant's task|we_ai_ui.c|ai_question_opens_in|1|the pane line of
 K4|claim|the assistant's task|we_ai_ui.c|ai_box_unarmed_row|1|the key row of a box that opened unarmed: Esc refuses it
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_ui.c|AI_HOST_LOOP_LINE|1|the line that says the engine repeats itself, while its turn runs and Esc ends it
+K4|loop|e_opt_kst_message|we_wind.c|E_MESSAGE_ROW_KEYS|1|the bottom row under a question box: the keys the box takes, Esc cancels it (e_opt_kst_message)
+K4|loop|e_error_wait_asked|we_wind.c|E_ERROR_ASKED_ROW_KEYS|1|the bottom row under an error box the user asked for: Esc closes it (e_error_wait_asked)
+K4|loop|e_error_wait_notice|we_wind.c|E_ERROR_UNASKED_ROW_KEYS|1|the bottom row under a box nobody asked for: Esc closes it, Enter after its second (e_error_wait_notice)
 K4|claim|the assistant's turn|we_ai_host.c|HOST_ENDS|1|what a stalled write to the hosted engine ends with
 K4|claim|the assistant's task|we_ai_live.c|wpe_ai_live_notice_text|1|the notice of a long wait names Esc as the way out
 K4|loop|ai_agent_read_yes_no|we_ai_ui.c|AI_APPROVAL_KEYS|1|the tool approval box: Esc is its deny

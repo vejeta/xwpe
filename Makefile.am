@@ -3971,6 +3971,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_gdb_long_record.py \
   tests/wayland/test_finish_outermost.py \
   tests/wayland/test_debug_first_stop.py \
+  tests/wayland/test_signal_box_row.py \
   tests/wayland/test_bsp_launch.py \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
@@ -4121,6 +4122,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_gdb_long_record.py \
   tests/x11/test_finish_outermost.py \
   tests/x11/test_debug_first_stop.py \
+  tests/x11/test_signal_box_row.py \
   tests/x11/test_hold_end.py \
   tests/x11/test_hold_end_display.py \
   tests/x11/test_hold_end_key.py \

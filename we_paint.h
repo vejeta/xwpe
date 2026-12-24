@@ -184,6 +184,14 @@ typedef struct
     itself (an Esc that may begin an arrow)?  0 when none has.  NULL where the
     display reports whole keys. */
  int  (*half_key_ms)(void);
+ /* A box that said the keys it takes (wpe_paint_box_keys): the bottom row names only keys that work, and under
+    a box none of the window's do, so the row names the keys the box takes (@keys) and not the window's; a
+    flash or a status line on the row stays.  The last such box gone: the row names the keys of the state the
+    user is in, at once.  NULL where the display has no bottom row. */
+ void (*box_row_off)(const char *keys);
+ void (*box_row_back)(void);
+ /* The outermost box opens: what the row noted for an earlier box is over (a line on the row that stays). */
+ void (*box_row_new)(void);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */
@@ -430,6 +438,9 @@ typedef enum
 WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind);
 /* How many notices are kept. */
 int wpe_paint_notices_kept(void);
+/* The box that is open says the keys it takes ("Enter Ok  Esc Close"): the bottom row under it names them.  A
+   box that does not say leaves the row empty. */
+void wpe_paint_box_keys(const char *keys);
 /* The oldest notice kept, taken; then the count of what a full store refused.
    Return: 1 when @out was filled, 0 when nothing is owed. */
 int wpe_paint_notice_take(char *out, size_t n, int *kind);

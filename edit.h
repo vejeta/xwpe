@@ -1000,6 +1000,9 @@ COLOR e_n_t_clr(int fb);
 #endif
 POINT e_set_pnt(int x, int y);
 int e_pr_uul(FARBE *fb);
+void e_bottom_row_text(FARBE *fb, const char *text);
+void e_bottom_row_box_opens(void);
+void e_bottom_row_box_gone(void);
 void e_status_paint(FARBE *fb, const char *text);
 void e_status_hold(const char *text);
 int e_status_room(void);

@@ -692,6 +692,11 @@ static int e_error_ok_row(const E_ERROR_BOX *e)
    moment: Esc closes the box at once, Enter only once the box has been up a second with no key (an
    Enter before that is not taken, and does not reach the text under the box). */
 #define E_ERROR_UNASKED_HINT "Esc closes this; Enter, after a second"
+/* What the bottom row names under a question box: the keys the box takes (the letters are on its buttons). */
+#define E_MESSAGE_ROW_KEYS " Enter Choose  Tab Next  Esc Cancel"
+/* What the bottom row names under an error box: the keys the box takes. */
+#define E_ERROR_ASKED_ROW_KEYS   " Enter Ok  Esc Close"
+#define E_ERROR_UNASKED_ROW_KEYS " Esc Close  Enter Ok, after a second"
 
 /**
  * e_error_frame - Draw the frame of an error box and keep what it covers.
@@ -1113,6 +1118,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
 
  e_error_box_init(&box, &e, len);
  wpe_box_open(&box);
+ wpe_paint_box_keys(unasked ? E_ERROR_UNASKED_ROW_KEYS : E_ERROR_ASKED_ROW_KEYS);
  if (unasked)
  {
   wpe_ui_trace("notice box says: %s", E_ERROR_UNASKED_HINT);
@@ -1769,9 +1775,15 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   ret = E_MESSAGE_NOT_DRAWN;
  }
  else if (series == E_MESSAGE_SERIES)
+ {
+  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
   ret = e_opt_kst_series(o);
+ }
  else
+ {
+  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
   ret = e_opt_kst_message(o);
+ }
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
   check->on = o->sstr[0]->num;
  freeostr(o);

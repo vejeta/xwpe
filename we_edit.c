@@ -1804,7 +1804,31 @@ static int e_paint_take_resize(void)
  */
 static void e_paint_box_opens(void)
 {
+ e_bottom_row_box_opens();
  e_status_drop_held();
+}
+
+/**
+ * e_paint_box_row_off - A box took the screen: the bottom row names no key of the window behind it, only the
+ * keys the box says it takes.  @keys NULL: the row is empty.
+ */
+static void e_paint_box_row_off(const char *keys)
+{
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_bottom_row_text(WpeEditor->fb, keys);
+  e_refresh();
+ }
+}
+
+/**
+ * e_paint_box_row_back - The last box is gone: the row names the keys of the state the user is in, at once.
+ */
+static void e_paint_box_row_back(void)
+{
+ e_bottom_row_box_gone();
+ if (WpeEditor && WpeEditor->mxedt >= 0)
+  e_bottom_bar_repaint(WpeEditor);
 }
 
 /* The test hold: $XWPE_UI_HOLD is "<question>=<fifo>", honoured only while
@@ -2898,7 +2922,8 @@ void e_paint_desk_ready(void)
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
-  e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms
+  e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
+  e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone
  };
 
  wpe_paint_desk_set(&desk);

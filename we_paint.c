@@ -950,11 +950,52 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  * Until the matching wpe_paint_modal_leave, paints wait.  A status line
  * kept until the next key gives way: the box is what the user reads next.
  */
+/* A box said the keys it takes and the bottom row names them: the row is given back when the last box is gone. */
+static int paint_box_row_named;
+/* The keys the box that opens next takes, said before it opened. */
+static const char *paint_box_keys_next;
+
+/** paint_box_row_name - Name the keys of the box that is open on the bottom row. */
+static void paint_box_row_name(const char *keys)
+{
+ if (!paint_desk_known || !paint_desk.box_row_off)
+  return;
+ paint_box_row_named = 1;
+ paint_desk.box_row_off(keys);
+}
+
 void wpe_paint_modal_enter(const char *what)
 {
+ if (paint_depth == 0 && paint_desk_known && paint_desk.box_row_new)
+  paint_desk.box_row_new();       /* the outermost box: what the row kept for an earlier one is over */
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
  wpe_paint_depth_up(what, PAINT_SLOT_BOX);
+ if (paint_box_keys_next)
+ {
+  const char *keys = paint_box_keys_next;
+
+  paint_box_keys_next = NULL;
+  paint_box_row_name(keys);
+ }
+}
+
+/**
+ * wpe_paint_box_keys - A box says the keys it takes; the bottom row names them while it is up.
+ * @keys: the words ("Enter Ok  Esc Close"); they stay valid (a literal).
+ *
+ * Said when the box is open the row names them now; said before, the box that opens next does.  A box that
+ * does not say leaves the row as it is (a menu, a picker and a dialog have their own bar or none): the owner
+ * names no key it does not know.
+ */
+void wpe_paint_box_keys(const char *keys)
+{
+ if (!keys)
+  return;
+ if (paint_depth == 0)
+  paint_box_keys_next = keys;
+ else
+  paint_box_row_name(keys);
 }
 
 /**
@@ -1027,6 +1068,12 @@ void wpe_paint_modal_leave(void)
  }
  paint_depth--;
  wpe_paint_trace("modal leave depth=%d", paint_depth);
+ if (paint_depth == 0 && paint_box_row_named)
+ {
+  paint_box_row_named = 0;
+  if (paint_desk_known && paint_desk.box_row_back)
+   paint_desk.box_row_back();     /* the last box is gone: the row names the keys of the state the user is in */
+ }
 }
 
 /**
