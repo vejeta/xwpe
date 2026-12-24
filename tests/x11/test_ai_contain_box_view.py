@@ -15,7 +15,6 @@ from host_tools import needs
 from build_config import requires_gui
 from conftest import wait_for
 from test_box_layout import _door
-from resize_owner import resize_window
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -133,6 +132,7 @@ def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
     _page_through(xwpe)
     window = getattr(xwpe, "win", None) or xwpe.wid         # the X11 window, or the weston one under Wayland
     if getattr(xwpe, "win", None) is not None:       # X11: a window the manager leaves to its size, and a grid that follows
+        from resize_owner import resize_window       # not importable under the Wayland twin, which never gets here
         trace = os.path.join(str(repo), UI_TRACE_NAME)
         resize_window(xwpe, NARROW_W, NARROW_H, trace)
     else:
@@ -140,7 +140,7 @@ def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
     xwpe.key("Next", delay=1.0)
     reached = RESIZED in _ui_trace(repo)
     if getattr(xwpe, "win", None) is not None:
-        resize_window(xwpe, 1000, 750, trace)
+        resize_window(xwpe, 1000, 750, trace)        # imported above on this branch
     else:
         _door(xwpe).resize(window, 1000, 750, wait=False)
     xwpe.key("a", delay=1.0)

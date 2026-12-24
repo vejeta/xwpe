@@ -25,7 +25,6 @@ from conftest import wait_for
 import gui_owner
 import test_lsp_on_the_loop as L
 from gui_owner import holds_within
-from resize_owner import grids_taken, make_the_window_sizeable
 from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: every row)
 
 REFS = "textDocument/references"
@@ -357,12 +356,15 @@ def _resized_in_the_gap(xwpe, tmp_path):
     stopped, then let it run: it meets the closing key, the resize and the
     answer it has already read in one go.  On X11 the window is one the manager
     leaves to its size, and the editor's grid is shown to have followed."""
-    if not hasattr(xwpe, "wid"):
+    on_x11 = not hasattr(xwpe, "wid")
+    if on_x11:
+        from resize_owner import make_the_window_sizeable      # the Wayland twin runs this body and has no X11 helper
         make_the_window_sizeable(xwpe)
     with gui_owner.held(xwpe, keys=1):
         xwpe.key_now(PREFIX_CLOSER)
         xwpe.door.resize(_window_of(xwpe), RESIZE_TO[0], RESIZE_TO[1], wait=False)
-    if not hasattr(xwpe, "wid"):
+    if on_x11:
+        from resize_owner import grids_taken
         assert holds_within(lambda: len(set(grids_taken(_ui(tmp_path)))) >= 2, "the grid to follow the resize",
                             GRID_S, poll=0.2), "the resize asked in the gap was not taken:\n" + _ui(tmp_path)[-800:]
 
