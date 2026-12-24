@@ -3718,6 +3718,8 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
    continue;
   if (wpe_window_refuses_edit(f))
    break;
+  if (ret != AltA && (fd->sw & E_FIND_PROMPT))
+   e_buffer_key_begin(b);     /* the answer is the key, given at this occurrence: Ctrl-U comes back to it */
   found_y = b->b.y;
   hit_x = s->fa.x;
   made = e_replace_hit(b, fd, hit_x, found_y);

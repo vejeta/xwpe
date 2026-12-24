@@ -54,6 +54,27 @@ def test_one_undo_puts_the_cursor_where_it_was_before_the_key(tmp_path, key, arg
         assert (w.lines, w.cursor) == before, w.cursor
 
 
+def _alt(letter):
+    return "\033" + letter
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("button,answers,where", [("o", "y", (2, 8)), ("a", "yy", (0, 5)), ("a", "ny", (0, 5))],
+                         ids=["one", "all-of-them", "all-but-the-first"])
+def test_undo_of_a_replace_that_asks(tmp_path, button, answers, where):
+    """The search starts at line 1, column 5, and finds "ne ten" on line 3 first.  With OK the one replacement is the
+    answer's, given with the cursor behind that text, so Ctrl-U comes back to it.  Change All is one action, however many it asks about: Ctrl-U
+    takes them all back and puts the cursor where it was before."""
+    with EditSession(str(tmp_path), TEXT + "ne ten\n", filename="t.txt") as s:
+        for k in ["file_start"] + ["right"] * 5:
+            before = s.send(keymap.keys_for(STYLE, k)).win
+        s.send([_alt("s"), "r"] + list("ne ten") + [_alt("n")] + list("XY") + [_alt(button)] + list(answers))
+        w = s.send(["\r"]).win                 # the box that says how many
+        assert w.lines != before.lines and w.ud == 1, (w.lines, w.ud)
+        w = s.send(keymap.keys_for(STYLE, "undo")).win
+        assert (w.lines, w.cursor) == (before.lines, where), w.cursor
+
+
 # Tab replaces a selection inside one row only; over several it indents their lines.
 CASES = [(name, key) for name in sorted(SELECTIONS) for key in sorted(KEYS) if key != "tab" or name == "in-a-row"]
 
