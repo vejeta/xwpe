@@ -13,6 +13,7 @@
 #include "we_lineend.h"
 #include "we_fit.h"
 #include "we_render.h"
+#include "we_paint.h"
 #include "we_mousedrain.h"
 
 #if  MOUSE
@@ -2053,6 +2054,7 @@ static void e_opt_eck_step(void *ctx, int x, int y)
  if(d->xold == x && d->yold == y)
   return;
  snap = e_opt_drag_snapshot(o);   /* the box as drawn at the OLD spot */
+ wpe_paint_flush_hold(1);         /* the step is one picture: the desk without the box is never sent */
  d->xold = x;  d->yold = y;
  x -= d->xa;
  if(x < 0) x = 0;
@@ -2071,6 +2073,7 @@ static void e_opt_eck_step(void *ctx, int x, int y)
     snap->e.x = o->xe;  snap->e.y = o->ye;
     e_close_view(snap, 2);                    /* frees snap; never reused */
  }
+ wpe_paint_flush_hold(0);
 }
 
 /**

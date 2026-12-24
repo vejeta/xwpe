@@ -319,6 +319,42 @@ static void e_info_line(WpeBox *box, int dx, int dy, const char *text, int col)
 }
 
 /**
+ * e_info_redraw - Draw an information box again where it stands, giving its old background back first.
+ * @box: the open box.
+ *
+ * What the user gets: a box scrolled or made larger leaves the text as it was when it goes: the new
+ * background is saved from the desk and not from the screen with the old box on it.
+ */
+static void e_info_redraw(WpeBox *box)
+{
+ if (box->pic != NULL)
+  e_close_view(box->pic, 1);
+ box->pic = NULL;
+ wpe_box_redraw(box);
+}
+
+/**
+ * e_info_rebound - Take the scroll of an information box back to what its size allows.
+ * @box: the open box, placed again.
+ *
+ * What the user gets: a box made larger while it was scrolled shows its lines from the top, not its last
+ * ones under empty rows.
+ */
+static void e_info_rebound(WpeBox *box)
+{
+ int visible = box->at.bx_bottom - box->at.bx_top - 1;
+ int most = e_info_total - 1 - visible;
+
+ if (most < 0)
+  most = 0;
+ if (e_info_scroll > most)
+ {
+  e_info_scroll = most;
+  e_info_redraw(box);
+ }
+}
+
+/**
  * e_info_scrolled - Scroll the lines of an information box the screen cuts, when the key asks for it.
  * @box: the open box; @c: the key.
  * Return: 1 when @c was a scroll key (Up, Down, PgUp, PgDn or the wheel) of a box with more lines than it
@@ -349,7 +385,7 @@ static int e_info_scrolled(WpeBox *box, int c)
  if (want != e_info_scroll)
  {
   e_info_scroll = want;
-  wpe_box_redraw(box);
+  e_info_redraw(box);
  }
  return(1);
 }
@@ -377,6 +413,7 @@ static int e_opt_box_wait_key(WpeBox *box, WpeAsk *ask)
  {
   if (box->pic == NULL)
    return(WPE_ESC);
+  e_info_rebound(box);                 /* a box made larger needs less scroll, or none */
  }
 #if  MOUSE
  e_hold_until_release("a click while an information box shows");
@@ -440,6 +477,7 @@ static WpeBoxDrawn e_about_box_draw(WpeBox *box)
  FENSTER *f = box->self;
  char tmp[60];
 
+ e_info_total = 0;                    /* counted again at every size */
  if (wpe_box_frame(box, NULL, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
 
@@ -722,6 +760,8 @@ static WpeBoxDrawn e_sys_info_box_draw(WpeBox *box)
  int avail = box->at.bx_right - box->at.bx_left - E_SYS_INFO_VALUE_ROOM;
  int file_rows, dir_rows, row = 2;
  int col = f->fb->nt.fb;
+
+ e_info_total = 0;                    /* counted again at every size */
 
  if (wpe_box_frame(box, " Information ", f->fb->nr.fb, f->fb->nt.fb,
                    f->fb->ne.fb) != 0)
@@ -5693,6 +5733,7 @@ int e_opt_move(W_OPTSTR *o)
   if ( xa != o->xa || ya != o->ya || xe != o->xe || ye != o->ye)
   {
    PIC *snap = e_opt_drag_snapshot(o);   /* the box as drawn at the OLD spot */
+   wpe_paint_flush_hold(1);              /* the step is one picture: the desk without the box is never sent */
    o->xa = xa;
    o->ya = ya;
    o->xe = xe;
@@ -5707,6 +5748,7 @@ int e_opt_move(W_OPTSTR *o)
       snap->e.x = o->xe;  snap->e.y = o->ye;
       e_close_view(snap, 2);                    /* frees snap; never reused */
    }
+   wpe_paint_flush_hold(0);
   }
  }
  e_std_rahmen(o->xa, o->ya, o->xe, o->ye, o->name, 1, o->frt, o->frs);

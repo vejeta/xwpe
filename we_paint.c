@@ -67,6 +67,8 @@ typedef enum
 
 static WpePaintDesk  paint_desk;
 static int           paint_desk_known = 0;
+static int           paint_flush_held = 0;   /* wpe_paint_flush_hold: a step that draws in parts */
+static int           paint_flush_owed = 0;   /* the flushes asked for while it was held */
 static int           paint_depth = 0;
 /* What owns each depth, and whether a box's slot is drawn.  Kept per slot so
    a box opened inside a loop is a box, not the loop. */
@@ -3322,7 +3324,37 @@ int wpe_paint_flush(void)
 {
  if (!paint_desk_known || !paint_desk.flush)
   return 0;
+ if (paint_flush_held > 0)
+ {
+  paint_flush_owed++;
+  wpe_paint_trace("paint flush held");
+  return 0;
+ }
+ wpe_paint_trace("paint flush");
  return paint_desk.flush();
+}
+
+/**
+ * wpe_paint_flush_hold - Hold the flushes of a step that draws in parts, then send one.
+ * @on: non-zero at the start of the step, zero at its end; it nests.
+ *
+ * What the user gets: a step that gives a place back and draws at another (a dialog moved over the windows)
+ * is one picture on the screen and not one for each part, so nothing blinks.  The flushes asked for
+ * meanwhile are counted, and one flush goes out when the last hold ends.
+ */
+void wpe_paint_flush_hold(int on)
+{
+ if (on)
+ {
+  paint_flush_held++;
+  return;
+ }
+ if (paint_flush_held > 0 && --paint_flush_held == 0 && paint_flush_owed > 0)
+ {
+  wpe_paint_trace("paint flush owed %d, sent once", paint_flush_owed);
+  paint_flush_owed = 0;
+  wpe_paint_flush();
+ }
 }
 
 /**

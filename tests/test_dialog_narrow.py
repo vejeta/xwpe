@@ -247,6 +247,26 @@ def test_the_about_and_information_boxes_scroll_to_their_last_line(tmp_path, col
         assert last_line not in _screen(s) and "int main" in _screen(s), _screen(s)
 
 
+LONG_SEED = "".join("int f%d(int x) { return x * %d; }\n" % (i, i) for i in range(60))
+
+
+def test_an_information_box_scrolled_and_then_made_larger_shows_its_lines_from_the_top(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=40, rows=10) as s:
+        s.key("\033#", delay=0.4)
+        s.key("s", delay=0.9)
+        for _ in range(8):
+            s.key(PAGE_DOWN, delay=0.3)
+        assert "Number of Files" in _screen(s), _screen(s)
+        s.resize(80, 30)
+        shown = _screen(s)
+        assert "Current File" in shown and "Number of Files" in shown, \
+            "the box made larger does not show all of its lines:\n" + shown
+        s.key("\033[5~", delay=0.6)             # PgUp: the box has nothing to scroll now, any key takes it away
+        s.key(ESC, delay=0.6)
+        assert "Number of Files" not in _screen(s) and "Information" not in _screen(s), \
+            "the box left its picture on the text:\n" + _screen(s)
+
+
 ALT_F2 = "\033\033OQ"            # Esc prefix + F2: the terminal's Alt-F2, the box's keyboard move
 
 
@@ -266,6 +286,21 @@ def test_a_box_cut_by_the_screen_that_is_moved_leaves_nothing_of_its_old_place(t
         _open_find(s)
         _move_the_box_down(s)
         assert len(_title_rows(s)) == 1, "the old title row is still on the screen:\n" + _screen(s)
+
+
+def test_a_box_moved_down_and_up_leaves_the_windows_as_they_were_with_their_scroll_marks(tmp_path):
+    with WpeSession(str(tmp_path), LONG_SEED, cols=80, rows=24) as s:
+        before = [r.rstrip() for r in s.display()[1:-1]]
+        assert any("▮" in r for r in before), "the window shows no scroll mark to keep:\n" + _screen(s)
+        _open_find(s)
+        _move_the_box_down(s)
+        s.key(ALT_F2, delay=0.6)
+        s.key("\033[A", delay=0.4)
+        s.key("\r", delay=0.6)
+        s.key(ESC, delay=0.8)
+        after = [r.rstrip() for r in s.display()[1:-1]]
+        assert after == before, "the window under the box is not as it was:\n" + "\n".join(
+            "%r != %r" % (a, b) for a, b in zip(before, after) if a != b)
 
 
 def test_a_box_moved_by_the_keyboard_then_tab_still_has_its_focus_in_view(tmp_path):

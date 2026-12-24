@@ -95,6 +95,8 @@ void e_repaint_windows(FENSTER *f)
  {
   e_ed_rahmen(cn->f[i], i == cn->mxedt);
   e_schirm(cn->f[i], i == cn->mxedt);
+  if (e_window_is_text(cn->f[i]))
+   e_window_thumbs_show(cn->f[i]);        /* the frame's bars are drawn again: so are their thumbs */
  }
 }
 

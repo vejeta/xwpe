@@ -475,6 +475,8 @@ WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data,
                                const char *what);
 /* The one flush of the editor's content; e_refresh() expands to it. */
 int  wpe_paint_flush(void);
+/* A step that draws in parts holds the flushes (on non-zero) and one goes out when it ends (zero). */
+void wpe_paint_flush_hold(int on);
 /* The layout walk and a box's own drawing say when they draw (on non-zero)
    and when they stop; the cells they write are not strays. */
 void wpe_paint_owner_draws(int on);
