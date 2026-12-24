@@ -118,6 +118,26 @@ def test_shift_tab_leaves_the_cursor_on_its_character(tmp_path, columns):
     assert "w043Z w044" in got, got
 
 
+@pytest.mark.parametrize("columns", [2000, 120], ids=["wide", "wrapped"])
+def test_a_second_click_on_a_marked_word_marks_the_whole_line(tmp_path, columns):
+    """The click puts the cursor on the word, the next marks the word, the
+    next the line; Ctrl-K Y then takes the line's text and leaves it empty."""
+    (tmp_path / ".config" / "xwpe").mkdir(parents=True)
+    (tmp_path / ".config" / "xwpe" / "xwperc").write_text("[General]\nMaxColumn : %d\n" % columns)
+    with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra={"XWPE_KEYS": "borland"}) as w:
+        w.key(FIND, "f", *"w030", ENTER, delay=0.3)
+        shown = w.display()
+        y = next(i for i, line in enumerate(shown) if "w030" in line)
+        x = shown[y].index("w030") + 1
+        for _ in range(3):
+            w.key("\x1b[<0;%d;%dM" % (x + 1, y + 1), "\x1b[<0;%d;%dm" % (x + 1, y + 1), delay=0.5)
+        w.key(CTRL_K, "y", delay=0.4)
+        w.save()
+        want = SEED.split("\n")
+        want[1] = ""
+        assert w.text().split("\n") == want
+
+
 def test_every_command_that_names_lines_is_held_to_the_line():
     """A new command on lines comes in here with a row of its own, or says why
     it needs none."""
