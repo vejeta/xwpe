@@ -256,8 +256,8 @@ _rule("end_of_text_stays", SOURCE_CHAPTER, COMPAT + ":247-253; " + EDITOR + ":58
       "Ctrl-T deletes nothing and Ctrl-Right leaves the cursor where it is.",
       (F_TEXT, F_CURSOR))
 _rule("ctrl_t_extent", SOURCE_CODE, "we_edit.c:1233-1244, 2640-2651",
-      "Ctrl-T deletes to the start of the next word, line break included; at "
-      "the end of a soft row it moves to the next row.", (F_TEXT, F_CURSOR))
+      "Ctrl-T deletes to the start of the next word of the line, on whichever "
+      "row that is, line break included.", (F_TEXT, F_CURSOR))
 _rule("kill_to_eol", SOURCE_MANUAL, HELP + ":615-617",
       "Ctrl-Z and Ctrl-O Y kill from the cursor to the end of the line.", (F_TEXT,))
 _rule("kill_soft_row_whole", SOURCE_CODE, "we_edit.c:2365",
@@ -2868,16 +2868,16 @@ def _delete_word(st, rows):
         st.fired.append("end_of_text_stays")
         return
     st.fired.extend(["ctrl_t_word", "ctrl_t_extent"])
-    if x < len(data):
-        c = su_lblk(x, rows.cstr(y))
-        rows.del_nchar(x, y, c - x)
-        if y >= rows.nlines:                    # the last row went whole: the text ends at the row above
-            st.y = rows.nlines - 1
-            st.x = rows.str_len(st.y)
-    elif rows.bufs[y][x] == WR:
+    while x >= rows.str_len(y) and not rows.hard(y):    # from the end of a wrapped row: the row below starts there
+        y, x = y + 1, 0
+    st.y, st.x = y, x
+    if x >= rows.str_len(y):
         rows.del_nchar(x, y, 1)
-    elif x >= len(data) and y < rows.nlines - 1:
-        st.x, st.y = 0, y + 1
+        return
+    line = b"".join(rows.content(k) for k in range(y, rows.line_last(y) + 1))
+    if rows.hard(rows.line_last(y)):
+        line += b"\n"                       # the last word of a line goes with the line break
+    _delete_in_line(st, rows, y, x, su_lblk(x, line) - x)
 
 
 def _delete_word_left(st, rows):
@@ -2902,18 +2902,20 @@ def _delete_word_left(st, rows):
 
 
 def _delete_in_line(st, rows, y, x, n):
-    """Take @n bytes of the line out from (@y, @x), row by row: what is left of a row fills up from the one below."""
-    here = rows.str_len(y) - x
+    """Take @n bytes of the line out from (@y, @x), its line break one of them when it is the last: row by row, what is
+    left of a row fills up from the one below."""
+    def size(k):
+        return rows.str_len(k) + (1 if rows.hard(k) else 0)
+
+    here = size(y) - x
     if n > here:
         end_y, end_x = y + 1, n - here
-        while end_x > rows.str_len(end_y):
-            end_x -= rows.str_len(end_y)
+        while end_x >= size(end_y) and end_y < rows.nlines - 1:
+            end_x -= size(end_y)
             end_y += 1
-        if end_x == rows.str_len(end_y) and not rows.hard(end_y) and end_y < rows.nlines - 1:
-            end_y, end_x = end_y + 1, 0
-        st.word_cut = (end_y, end_x)        # more than one piece: Undo stands behind the text it gives back
+        st.word_cut = (end_y, min(end_x, rows.str_len(end_y)))  # several pieces: Undo stands behind what it gives back
     while n > 0 and y < rows.nlines:
-        take = min(n, rows.str_len(y) - x)
+        take = min(n, size(y) - x)
         if take == 0:
             y, x = y + 1, 0
             continue

@@ -88,7 +88,8 @@ command.  The lines of a paste into a terminal are the exception: a row that the
 paste leaves short stays short until the line is broken or moved there, or
 the file is opened again.
 
-@kbd{Ctrl-T} at the end of a line joins the next line to it; at the end
+@kbd{Ctrl-T} on the last word of a line takes the line break along, and at the
+end of a line it takes the break alone: the next line goes on there.  At the end
 of the text there is nothing to its right, so it deletes nothing, and
 @kbd{Ctrl-Right} stays there, as in the Borland editors.  @kbd{Ctrl-O Y}
 (and @kbd{Ctrl-Z}) at the end of a line deletes nothing either, and is no
@@ -97,8 +98,8 @@ undo step: the next @kbd{Ctrl-U} takes back what you did before it.
 @key{Left}, @key{Right} and the word keys go along the line and not along its
 rows: where the window wraps a line they stop once, at the start of the row
 below, so the same presses go as far, and with @key{Shift} mark as much, in a
-narrow window as in a wide one.  Deleting the word to the left deletes all of
-it, on however many rows it stands.  @key{End} goes to the end of the row.
+narrow window as in a wide one.  The keys that delete a word delete all of it,
+on however many rows it stands.  @key{End} goes to the end of the row.
 
 @key{Left}, @key{Right}, @key{Backspace} and @key{Delete} take one
 character as the screen shows it, in a window and in a dialog field: a

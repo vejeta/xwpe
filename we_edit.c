@@ -3490,30 +3490,62 @@ static int e_at_end_of_text(BUFFER *b)
  return(b->b.y >= b->mxlines - 1 && b->b.x >= wpe_row_len(b, b->b.y));
 }
 
+static void e_cursor_off_wrap(BUFFER *b);
+static void e_cursor_word_right(BUFFER *b);
+static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was);
+
+/**
+ * e_behind_line_break - Where @p, the end of the text of a line, is with the
+ * line break taken along: the start of the next line; on the last line of the
+ * text one byte behind its text.  Any other place stays as it is.
+ */
+static POINT e_behind_line_break(BUFFER *b, POINT p)
+{
+ if (p.x < wpe_row_len(b, p.y) || !wpe_row_ends_line(b, p.y))
+  return(p);
+ if (!wpe_row_has(b, p.y + 1))
+ {
+  p.x++;
+  return(p);
+ }
+ p.y++;
+ p.x = 0;
+ return(p);
+}
+
 /**
  * e_delete_word_right - Ctrl-T: delete from the cursor to the start of the
- * next word; at the end of a line, the line break, which joins the next line
- * to it.
+ * next word, with the line break behind the last word of a line; at the end of
+ * a line, the line break, which joins the next line to it.
  * @b, @s: the buffer and its screen.
  *
  * At the end of the text there is neither, and nothing is deleted: the last
- * line keeps its line break and the cursor stays where it is.
+ * line keeps its line break and the cursor stays where it is.  In a wrapped
+ * line the next word is the one Ctrl-Right goes to, on whichever row it is.
  */
 static void e_delete_word_right(BUFFER *b, SCHIRM *s)
 {
- int next;
+ POINT was = b->b, begin, end;
 
  if (e_at_end_of_text(b))
   return;
- if (b->b.x < wpe_row_len(b, b->b.y))
+ e_cursor_off_wrap(b);
+ begin = b->b;
+ if (begin.x >= wpe_row_len(b, begin.y))
  {
-  next = e_su_lblk(b->b.x, (char *)wpe_row_bytes(b, b->b.y, NULL));
-  e_del_nchar(b, s, b->b.x, b->b.y, next - b->b.x);
+  e_del_nchar(b, s, begin.x, begin.y, 1);
+  return;
  }
- else if (wpe_row_byte(b, b->b.y, b->b.x) == WPE_WR)
-  e_del_nchar(b, s, b->b.x, b->b.y, 1);
- else
-  e_buffer_cursor_set(b, b->b.y + 1, 0);
+ if (!wpe_row_is_continuation(b, begin.y + 1))
+ {
+  e_del_nchar(b, s, begin.x, begin.y,
+              e_su_lblk(begin.x, (char *)wpe_row_bytes(b, begin.y, NULL)) - begin.x);
+  return;
+ }
+ e_cursor_word_right(b);
+ end = e_behind_line_break(b, b->b);
+ e_buffer_cursor_set(b, begin.y, begin.x);
+ e_delete_from_cursor(b, s, end, &was);
 }
 
 /**
@@ -4419,8 +4451,6 @@ static void e_help_mark_block(FENSTER *f, unsigned char start, int action)
                    "the help marks", e_help_mark_pieces, &start);
  e_schirm(f, 1);
 }
-
-static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was);
 
 /**
  * e_delete_word_left - Ctrl-O T: delete from the start of the word before the
@@ -5937,7 +5967,7 @@ static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *w
  ESelReplacePlan p;
  POINT behind = end, after;
 
- while (end.x == 0 && end.y > b->b.y)
+ while (end.x == 0 && end.y > b->b.y && wpe_row_is_continuation(b, end.y))
  {
   end.y--;                        /* the start of a wrapped row is the end of the one above */
   end.x = wpe_row_len(b, end.y);
