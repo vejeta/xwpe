@@ -1132,12 +1132,32 @@ int e_error_notice(char *text, int sw, FARBE *f)
  */
 static void e_notice_show_kept(char *text, int kind)
 {
+ char one_line[WPE_PAINT_NOTICE_TEXT];
+
  if (kind == E_NOTICE_OK_BOX)
  {
-  (void)e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);
+  e_notice_one_line(one_line, sizeof one_line, text);
+  (void)e_error(one_line, E_NOTICE_MESSAGE_SW, WpeEditor->fb);
   return;
  }
  (void)e_error(text, kind, WpeEditor->fb);
+}
+
+/**
+ * e_notice_one_line - The words of a kept Ok notice as one line.
+ * @out, @n: where they go; @text: the notice, whose line breaks become blanks.
+ *
+ * The box of a notice nobody asked for shows one line, cut at the screen's
+ * width with the mark.
+ */
+void e_notice_one_line(char *out, size_t n, const char *text)
+{
+ size_t i;
+
+ wpe_fmt_shown(out, n, "%s", text);
+ for (i = 0; out[i] != '\0'; i++)
+  if (out[i] == '\n')
+   out[i] = ' ';
 }
 
 /**

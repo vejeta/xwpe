@@ -175,9 +175,32 @@ def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
 SEAM_MESSAGE = "test callback says kind=2 answer=89"       # the Ok box said from a callback answered 'Y' at once
 
 
-def close_message(s):
-    """The Ok box of e_message takes Return as soon as it has drawn."""
-    s.key(RETURN)
+def close_message(s, desk):
+    """A kept notice is the box nobody asked for: Return closes it after its second."""
+    close_box(s, desk)
+
+
+def test_slow_typing_through_a_kept_notice_keeps_every_letter_of_kind_2(tmp_path):
+    """T-msg-3: a notice told after the second letter of "go ok now", typed a
+    key every 0.4 s: the "o" of "ok" must not close it unread, and the file
+    holds every letter."""
+    s, desk = editor(tmp_path, "callback-says:2@1")
+    with s:
+        s.key("go", delay=0.1)
+        desk.ask()
+        for letter in " ok now":
+            s.key(letter, delay=0.4)
+        assert wait_until(s, lambda: "go ok now" in shown(s), 20, what="the whole text"), shown(s)
+
+
+def test_an_enter_as_soon_as_a_kept_notice_is_up_does_not_close_it(tmp_path):
+    """T-msg-4: the Return typed at once is the user's, not the answer."""
+    s, desk = editor(tmp_path, "callback-says:2@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.key(RETURN, delay=0.1)
+        assert SAID in shown(s), "an Enter at once closed the notice unread:\n" + shown(s)
 
 
 def test_a_notice_said_by_a_callback_opens_at_the_turn(tmp_path):
@@ -191,7 +214,7 @@ def test_a_notice_said_by_a_callback_opens_at_the_turn(tmp_path):
         trace = desk.text()
         assert in_order(trace, KEPT, SEAM_MESSAGE, TURN_NOTICE), trace
         assert UNDER_CALLBACK not in trace and UNDER_REPLAY not in trace, trace
-        close_message(s)
+        close_message(s, desk)
         assert wait_until(s, lambda: SAID not in shown(s), 10, what="the box to close"), shown(s)
 
 
@@ -210,7 +233,7 @@ def test_a_notice_said_under_a_dialog_waits_for_it_to_close(tmp_path):
         s.key(ESC)
         assert wait_screen(s, SAID), "the box did not open after the dialog:\n%s" % shown(s)
         assert UNDER_CALLBACK not in desk.text(), desk.text()
-        close_message(s)
+        close_message(s, desk)
 
 
 @pytest.mark.parametrize("answer", ["y", "n", ESC])

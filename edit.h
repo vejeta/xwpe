@@ -1365,6 +1365,10 @@ int e_error_notice(char *text, int sw, FARBE *f);
 /* The kind of a kept notice that comes back as the Ok box of e_message (its
    words wrap); the kinds below it are e_error's @sw. */
 #define E_NOTICE_OK_BOX 100
+/* The @sw of e_error that titles its box "Message": what a kept Ok notice is
+   shown as, by the box nobody asked for. */
+#define E_NOTICE_MESSAGE_SW (-1)
+void e_notice_one_line(char *out, size_t n, const char *text);
 void e_exit_reason_set(const char *text);
 void e_exit_status_force(int n);
 void e_notices_show(void);
