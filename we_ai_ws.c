@@ -10053,40 +10053,32 @@ fail:
  return -1;
 }
 
-#define WS_HOOKCMT_ARGS_MAX 24000      /* the longest list of paths one git line is given as words */
-
 /**
- * ws_hookcmt_quoted - The words of a git line that name paths, each quoted, as `:(top,literal)path`.
- * @names/@n: the paths (when @prefixed is 0); @nul/@nul_len: or one NUL separated text whose names already carry it.
- * Return: the malloc'd words, or NULL when there are none or they do not fit.
+ * ws_hookcmt_nul_list - One NUL separated list of paths for a git line to read from a file, with no size limit.
+ * @names/@n: plain paths from the repository's top, each written as `:(top,literal)path`;
+ * @carried/@carried_len: more names that already carry that prefix (the files the line made known to git).
+ * @len: receives the length.  Return: the malloc'd list, or NULL when there is none or no room.
  */
-static char *ws_hookcmt_quoted(char *const *names, int n, const char *nul, size_t nul_len)
+static char *ws_hookcmt_nul_list(char *const *names, int n, const char *carried, size_t carried_len, size_t *len)
 {
- WpeFmtText t;
- char q[WS_QUOTED_PATH_SIZE], full[WPE_PATH_SIZE + 32], *out;
- size_t total = 0, at, len;
- int i, any = 0;
+ const size_t prefix = strlen(WS_STAGE_LITERAL_TOP);
+ size_t total = carried_len, off = 0;
+ char *buf;
+ int i;
 
- wpe_fmt_begin_heap(&t);
+ for (i = 0; i < n; i++) total += prefix + strlen(names[i]) + 1;
+ *len = 0;
+ if (total == 0 || !(buf = malloc(total))) return NULL;
  for (i = 0; i < n; i++) {
-  if (WPE_FMT_WHOLE(full, WS_STAGE_LITERAL_TOP "%s", names[i]) != WPE_FMT_OK || wpe_ai_shell_quote_whole(q, sizeof q, full) != 0 ||
-      (total += strlen(q) + 1) > WS_HOOKCMT_ARGS_MAX) goto fail;
-  wpe_fmt_add(&t, " %s", q);
-  any = 1;
+  size_t l = strlen(names[i]) + 1;
+
+  memcpy(buf + off, WS_STAGE_LITERAL_TOP, prefix);
+  memcpy(buf + off + prefix, names[i], l);
+  off += prefix + l;
  }
- for (at = 0; nul && at < nul_len; at += strlen(nul + at) + 1) {
-  if (!nul[at]) continue;
-  if (wpe_ai_shell_quote_whole(q, sizeof q, nul + at) != 0 || (total += strlen(q) + 1) > WS_HOOKCMT_ARGS_MAX) goto fail;
-  wpe_fmt_add(&t, " %s", q);
-  any = 1;
- }
- out = wpe_fmt_end_heap(&t, &len);
- if (any && out) return out;
- free(out);
- return NULL;
-fail:
- free(wpe_fmt_end_heap(&t, &len));
- return NULL;
+ if (carried_len) memcpy(buf + off, carried, carried_len);
+ *len = total;
+ return buf;
 }
 
 /** What the editor keeps of one run of the commit line from its start to what is told after its end. */
@@ -10100,6 +10092,7 @@ typedef struct {
  int             leader;
  int             moved;           /* the branch is not at the review's head any more (set by ws_hookcmt_ours) */
  int             over;            /* nothing holds the stopped hooks' output any more (ws_hookcmt_gone) */
+ char            dir[WPE_PATH_SIZE];   /* the folder of the review this run belongs to: it is settled only there */
  const char     *why;            /* "stopped" or "out of time", for the look after a stop */
 } WsHookCommit;
 
@@ -10164,17 +10157,18 @@ static int ws_hookcmt_ours(WsHookCommit *a)
  * ws_hookcmt_git - Run one git line that changes the index (a reset), in the way the commit line is run.
  * @git_args: the words after `git`.  Return: the line's status, or -1 when it could not be run.
  */
-static int ws_hookcmt_git(const char *git_args)
+static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput *in, size_t nin)
 {
- char cmd[WS_GIT_TEMPLATE_MAX + WS_HOOKCMT_ARGS_MAX], q[WS_QUOTED_PATH_SIZE];
+ char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE];
  WsGitRoom use;
  WsHookWait w;
  int how, status;
 
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
-     ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " %s 2>&1", q, git_args) != WPE_FMT_OK)
+ if (ws_quote_whole(q, sizeof q, folder) != 0 || ws_git_fmt(cmd, sizeof cmd, tpl, q) != WPE_FMT_OK)
   return -1;
  memset(&use, 0, sizeof use);
+ use.in = in;
+ use.nin = nin;
  wpe_contain_hooks_real_files(1);
  how = ws_hook_wait_begin(&w, cmd, NULL, &use);
  wpe_contain_hooks_real_files(0);
@@ -10186,6 +10180,35 @@ static int ws_hookcmt_git(const char *git_args)
  return status;
 }
 
+#define WS_HOOKCMT_IN(leaf) "\"$" WS_ROOM_IN_VAR "/" leaf "\""
+#define WS_HOOKCMT_OUT(leaf) "\"$" WS_ROOM_OUT_VAR "/" leaf "\""
+#define WS_HOOKCMT_TOP \
+ "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > " WS_HOOKCMT_OUT("fix") "; "
+#define WS_HOOKCMT_RESET \
+ "if [ -s " WS_HOOKCMT_OUT("fix") " ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=" \
+ WS_HOOKCMT_OUT("fix") " --pathspec-file-nul 2>&1; fi"
+
+/* No commit was made: take away what the commit line did and the user did not do since.  An entry that
+   is still an intent to add shows as an added file in the work tree's own diff; one he staged since (his own
+   `git add`) does not, and stays.  A removal of a path under a new folder is taken away only while it is
+   still a staged removal.  The lists are read from files, so no length of names stops it. */
+#define WS_HOOKCMT_FIX_NOT_MADE \
+ WS_HOOKCMT_TOP \
+ "if [ -s " WS_HOOKCMT_IN("names") " ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- < " \
+ WS_HOOKCMT_IN("names") " >> " WS_HOOKCMT_OUT("fix") "; fi; " \
+ "if [ -s " WS_HOOKCMT_IN("gone") " ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- < " \
+ WS_HOOKCMT_IN("gone") " >> " WS_HOOKCMT_OUT("fix") "; fi; " WS_HOOKCMT_RESET
+
+/* Our commit was made: a listed file that is changed both between the index and the work tree and between
+   HEAD and the index is the staging a formatter hook left at the bytes before it; a file he staged whole
+   since is the same in the index and the work tree, and stays staged. */
+#define WS_HOOKCMT_FIX_MADE \
+ WS_HOOKCMT_TOP \
+ "if [ -s " WS_HOOKCMT_IN("names") " ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only -- < " \
+ WS_HOOKCMT_IN("names") " > " WS_HOOKCMT_OUT("mm") "; fi; " \
+ "if [ -s " WS_HOOKCMT_OUT("mm") " ]; then GIT_LITERAL_PATHSPECS=1 xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only HEAD -- < " \
+ WS_HOOKCMT_OUT("mm") " > " WS_HOOKCMT_OUT("fix") "; fi; " WS_HOOKCMT_RESET
+
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
  * @a: the run; @made: the commit is ours (reset the listed paths, so a formatter hook's `git add` does not leave
@@ -10193,17 +10216,24 @@ static int ws_hookcmt_git(const char *git_args)
  */
 static void ws_hookcmt_reset(const WsHookCommit *a, int made)
 {
- char *words, args[WS_HOOKCMT_ARGS_MAX + 32];
+ WsRoomInput in[2];
+ char *names, *gone = NULL;
+ size_t nlen = 0, glen = 0, nin = 0;
  int rc;
 
- words = made ? ws_hookcmt_quoted(a->names.listed, a->names.nlisted, NULL, 0)
-              : ws_hookcmt_quoted(a->names.extra, a->names.nextra, a->answers[0].text, a->answers[0].len);
- if (!words) return;
- if (WPE_FMT_WHOLE(args, "reset -q --%s", words) == WPE_FMT_OK) {
-  rc = ws_hookcmt_git(args);
+ if (made) names = ws_hookcmt_nul_list(a->names.listed, a->names.nlisted, NULL, 0, &nlen);
+ else {
+  names = ws_hookcmt_nul_list(NULL, 0, a->answers[0].text, a->answers[0].len, &nlen);
+  gone = ws_hookcmt_nul_list(a->names.extra, a->names.nextra, NULL, 0, &glen);
+ }
+ if (names) { in[nin].leaf = "names"; in[nin].bytes = names; in[nin].len = nlen; nin++; }
+ if (gone) { in[nin].leaf = "gone"; in[nin].bytes = gone; in[nin].len = glen; nin++; }
+ if (nin) {
+  rc = ws_hookcmt_git(a->dir, made ? WS_HOOKCMT_FIX_MADE : WS_HOOKCMT_FIX_NOT_MADE, in, nin);
   wpe_ai_trace("changeset hooks reset made=%d status=%d", made, rc);
  }
- free(words);
+ free(names);
+ free(gone);
 }
 
 /** The words of the end of a run that did not end by itself: what the head says. */
@@ -10299,19 +10329,21 @@ static void ws_hookcmt_gone(void *unused)
  * made known to git taken away again when no commit was made, the listed files in step after one.  A program
  * of the hooks that still runs is said, and the run is kept for the next act.
  */
-static void ws_hookcmt_settle_pending(FENSTER *f)
+static int ws_hookcmt_settle_pending(FENSTER *f)
 {
  WsHookCommit *a = ws_hook_pending;
 
- if (!a || !f) return;
+ if (!a || !f) return 0;
+ if (strcmp(a->dir, ck_dir) != 0) return 0;          /* the review of another folder: settled when it is the one shown */
  wpe_ai_trace("changeset hooks settle pending rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (!wpe_child_rest_gone(a->leader)) {
   ws_say_notice(f, "[AI] a program of your stopped hooks still runs: whether the commit was made is not known yet.");
-  return;
+  return 1;
  }
  ws_hook_pending = NULL;
  (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
  ws_hookcmt_free(a);
+ return 0;
 }
 
 /** The git state files of a commit in progress that a partial commit cannot take or would forget. */
@@ -10345,22 +10377,23 @@ static int ws_hookcmt_busy_say(FENSTER *f, const char *gitdir)
 static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size_t n)
 {
  WsHookNames nm;
- char args[WS_HOOKCMT_ARGS_MAX + 64], *words, *text;
- size_t len;
+ char *text;
+ size_t len, at;
+ int i, found = 0;
 
  (void)wpe_fmt_shown(staged_name, n, "%s", "");
  if (ws_hookcmt_names_take(stage, &nm) != 0) return -1;
- words = ws_hookcmt_quoted(nm.listed, nm.nlisted, NULL, 0);
- ws_hookcmt_names_free(&nm);
- if (!words) return -1;
- if (WPE_FMT_WHOLE(args, "diff --cached --name-only --%s", words) != WPE_FMT_OK) { free(words); return -1; }
- free(words);
- text = ws_hookcmt_ask(args, &len);
- if (!text) return -1;
- text[strcspn(text, "\n")] = '\0';
- (void)wpe_fmt_shown(staged_name, n, "%s", text);
+ text = ws_hookcmt_ask("diff --cached --name-only -z", &len);       /* all he staged: no list of names to give git */
+ for (at = 0; text && at < len; at += strlen(text + at) + 1)
+  for (i = 0; i < nm.nlisted; i++)
+   if (strcmp(text + at, nm.listed[i]) == 0) {
+    if (!found) (void)wpe_fmt_shown(staged_name, n, "%s", text + at);
+    found++;
+    break;
+   }
  free(text);
- return 0;
+ ws_hookcmt_names_free(&nm);
+ return found;
 }
 
 /**
@@ -10369,15 +10402,25 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size
  */
 static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
 {
- char question[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE], staged[WPE_PATH_SIZE], *gitdir = ws_git_dir();
+ char question[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE + 80], staged[WPE_PATH_SIZE], *gitdir;
+ int staged_count;
 
+ if (ws_hook_pending) {
+  ws_say_failed(f, "commit", "the changeset", "the hooks you stopped before are not settled yet");
+  return 0;
+ }
+ gitdir = ws_git_dir();
  if (ws_hookcmt_busy_say(f, gitdir)) {
   free(gitdir);
   return 0;
  }
  free(gitdir);
- if (ws_hookcmt_staged_other(stage, staged, sizeof staged) == 0 && staged[0])
+ staged_count = ws_hookcmt_staged_other(stage, staged, sizeof staged);
+ if (staged_count == 1)
   WPE_FMT_SHOWN(question, "%s  Your staged version of %s is replaced by the reviewed file.", WS_HOOKS_ASK_REAL, staged);
+ else if (staged_count > 1)
+  WPE_FMT_SHOWN(question, "%s  Your staged versions of %s and %d more files are replaced by the reviewed files.",
+                WS_HOOKS_ASK_REAL, staged, staged_count - 1);
  else
   WPE_FMT_SHOWN(question, "%s", WS_HOOKS_ASK_REAL);
  wpe_ai_trace("changeset hooks asked");
@@ -10412,6 +10455,7 @@ static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommit
  }
  a->ask = readask;
  WPE_FMT_SHOWN(a->old_head, "%s", where->head);
+ WPE_FMT_SHOWN(a->dir, "%s", ck_dir);
  ws_hookcmt_use(a);
  wpe_contain_hooks_real_files(1);
  if (ws_hook_wait_begin(w, cmd, stage, &a->use) != 0) {
@@ -13662,7 +13706,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  WsApplyPlan plan;
  int chose, ok = 0, own, failed;
 
- ws_hookcmt_settle_pending(f);                     /* what the hooks he stopped left comes first */
+ if (ws_hookcmt_settle_pending(f)) return 0;      /* what the hooks he stopped left comes first; none starts while one runs */
  ws_apply_plan_init(&plan);
  memset(&run, 0, sizeof run);
  if (ws_stage_publish(stage, msg) != 0) {          /* the hooks start from the stage: its lists and the message first */
@@ -13949,12 +13993,16 @@ static int ws_hooks_present(char **dir_out)
  */
 static int ws_run_changed_a_hook(ws_change *c, int n, const char *hooks)
 {
- size_t len = strlen(hooks);
+ const char *last = strrchr(hooks, '/');
+ size_t len = strlen(hooks), above = last && strcmp(last + 1, "_") == 0 ? (size_t)(last - hooks) : 0;
  int i;
 
- for (i = 0; i < n; i++)
-  if (c[i].path && strncmp(c[i].path, hooks, len) == 0 && c[i].path[len] == '/')
-   return 1;
+ /* husky 9 runs the hooks from `.husky/_`, whose files call the ones one level above: both folders count */
+ for (i = 0; i < n; i++) {
+  if (!c[i].path) continue;
+  if (strncmp(c[i].path, hooks, len) == 0 && c[i].path[len] == '/') return 1;
+  if (above && strncmp(c[i].path, hooks, above) == 0 && c[i].path[above] == '/') return 1;
+ }
  return 0;
 }
 

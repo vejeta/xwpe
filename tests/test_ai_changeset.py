@@ -1277,7 +1277,7 @@ def _around(trace, needle, before=14, after=3):
 
 
 def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None,
-                         esc_on=None, hook_name="pre-commit", quit_instead=False):
+                         esc_on=None, hook_name="pre-commit", quit_instead=False, after_stop=None):
     """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
     @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
     seed commit; returns what the question said, the pane and Messages text, git's status and its log."""
@@ -1322,6 +1322,8 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 out["gone"] = wait_trace(s, trace, "changeset hooks output gone", 60)
                 out["sentence"] = wait_trace(s, trace, "changeset hooks said [AI] your stopped hooks have ended", 15)
                 out["read_again"] = wait_trace(s, trace, "changeset review settled", 90, count=2)  # it reads again after the stop
+                if after_stop:
+                    after_stop(tmp_path)                  # what he does in his shell before his next act
                 try:
                     out["screen_after_stop"] = "\n".join(r.rstrip() for r in s.display() if r.strip())
                 except AssertionError as shown:     # the frame of the pane is drawn in two steps; the words stay
@@ -1493,6 +1495,47 @@ def test_the_stopped_hooks_are_settled_by_the_review_before_the_editor_can_be_qu
     assert "changeset hooks end" in r["trace"], "nothing settled the stopped hooks before the editor closed"
     assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
     assert " M t.c" in r["status"], r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_file_he_stages_in_his_shell_after_the_stop_stays_staged(tmp_path):
+    """After Esc he runs `git add n.c` himself.  The editor takes away only the entry it made (an intent to
+    add); his own staging of the file is not touched when the stopped run is settled."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages(p):
+        host_git.run([*host_git.IDENTITY, "add", "n.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, after_stop=he_stages)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "A  n.c" in r["status"].splitlines(), r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_many_long_names_are_all_put_back_when_the_hook_refuses(tmp_path):
+    """A hundred new files with names of 200 letters, and a refusing hook: every file is untracked again;
+    no length of the list of names leaves an entry behind."""
+    files = {"f%03d_%s.c" % (i, "x" * 200): U_NEW for i in range(100)}
+    r = _hooks_on_real_files(tmp_path, "echo no >&2\nexit 1\n", files=files)
+    assert r["end"], r["trace"]
+    left = [l for l in r["status"].splitlines() if l.startswith(" A ") or l.startswith("A ")]
+    assert not left, "%d entries stayed in the index" % len(left)
+
+
+# @scenario SC-ai-agent-63
+def test_the_question_counts_the_reviewed_files_he_had_staged(tmp_path):
+    """Two reviewed files of which he staged a version: the question says so for both, not for the first only."""
+    def stage_two(p, g):
+        for name in ("t.c", "u.c"):
+            (p / name).write_text("int staged_%s;\n" % name[0])
+        (p / "u.c").write_text("int staged_u;\n")
+        g("add", "t.c", "u.c")
+        (p / "t.c").write_text(ORIG)
+        (p / "u.c").write_text(U_ORIG)
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", files={"t.c": T_NEW, "u.c": U_NEW}, setup=stage_two)
+    assert r["asked"], r["trace"]
+    assert "1 more file" in r["question"], r["question"]
 
 
 # @scenario SC-ai-agent-63
