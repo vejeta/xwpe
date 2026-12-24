@@ -30,7 +30,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from mode_premise import special_bits_settable, workdir_in_my_group   # noqa: E402
-from wpe_driver import ALT, WpeSession                                # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_until                    # noqa: E402
 from seen_premise import reports_birth_time                           # noqa: E402
 
 ESC = "\033"
@@ -261,13 +261,12 @@ def test_enter_after_no_acts_on_the_name_the_field_shows(tmp_path):
         _save_as(s, "x.c")
         assert _question_names(_screen(s), "x.c"), _screen(s)
         s.key("n")
-        time.sleep(SETTLE_S)
+        assert wait_until(s, lambda: QUESTION not in _screen(s), 10, what="the question to close"), _screen(s)
         s.key("\r")
-        time.sleep(SETTLE_S)
-        shown = _screen(s)
-        assert _question_names(shown, "x.c"), "Enter asked about another file than the field shows:\n" + shown
+        assert wait_until(s, lambda: _question_names(_screen(s), "x.c"), 10,
+                          what="Enter to ask about the file the field shows"), _screen(s)
         s.key("n")
-        time.sleep(SETTLE_S)
+        assert wait_until(s, lambda: QUESTION not in _screen(s), 10, what="the question to close"), _screen(s)
         assert s.alive()
     assert _read(target) == OLD
     assert _read(own) == SEED
