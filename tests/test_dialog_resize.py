@@ -27,6 +27,7 @@ FIND_TITLE = "Find"
 NOT_FOUND_TITLE = "Message"
 NOT_FOUND_TEXT = "String NOT found"
 STATUS_TEXT = "F1 Help"
+BOX_KEYS_TEXT = "Esc Close"       # the bottom row under an open box names that box's keys
 # pyte shows the DEC line-drawing set as its ASCII code points: the frame
 # corners come out as l (top-left), k (top-right), m (bottom-left).
 CORNER_TL, CORNER_TR, CORNER_BL = "l", "k", "m"
@@ -85,8 +86,10 @@ def _frame(rows, title):
 
 def _assert_status_on_last_row(rows, cols, nrows):
     """The status line moves with every resize; at the old size it is either
-    off the screen (shrink) or stranded above the new last row (grow)."""
-    assert _row_of(rows, STATUS_TEXT) == nrows - 1, \
+    off the screen (shrink) or stranded above the new last row (grow).  Under a
+    box the row names the box's own keys (Enter Ok, Esc Close) in place of the
+    window's, and it is on the last row all the same."""
+    assert nrows - 1 in (_row_of(rows, STATUS_TEXT), _row_of(rows, BOX_KEYS_TEXT)), \
         "status line is not on row %d after the resize to %dx%d:\n%s" % (
             nrows - 1, cols, nrows, "\n".join(rows))
 
