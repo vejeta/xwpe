@@ -5254,6 +5254,7 @@ W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
  o->wstr[o->wn-1]->xw = xw;
  o->wstr[o->wn-1]->yw = yw;
  o->wstr[o->wn-1]->nw = nw;
+ o->wstr[o->wn-1]->nw_full = nw;
  o->wstr[o->wn-1]->wmx = wmx;
  o->wstr[o->wn-1]->nc = nc;
  o->wstr[o->wn-1]->sw = sw;
@@ -5520,6 +5521,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->laid_cols = o->laid_rows = 0;
  o->laid_cut = 0;
  o->reflowed = 0;
+ o->vx = o->vy = 0;
+ o->focus_sw = 0;
  return(o);
 }
 
@@ -5872,7 +5875,10 @@ static int e_opt_element_visible(W_OPTSTR *o, int ex, int ey, int width)
  int ax = o->xa + ex;
  int ay = o->ya + ey;
  int last = ax + width - 1;
- return (ay > o->ya && ay < o->ye && ax > o->xa && last < o->xe);
+ /* a text clears the cell before it and the one behind it: in a cut frame that
+    must not be the border */
+ int margin = (o->box != NULL && !o->box->fits) ? 1 : 0;
+ return (ay > o->ya && ay < o->ye && ax - margin > o->xa && last + margin < o->xe);
 }
 
 /**
@@ -6861,6 +6867,190 @@ static int e_opt_is_move_key(W_OPTSTR *o, int c)
 }
 
 /**
+ * e_opt_widget_extent - Where the widget with code @c stands in the frame.
+ * @o: the dialog; @c: the code a widget answers to (its sw).
+ * @x: out, the first column; @y: out, the row; @w: out, the cells it paints.
+ * Return: 1 when a widget has that code, else 0.
+ *
+ * A labelled field counts as one widget, from its label to the end of its entry.
+ */
+static int e_opt_widget_extent(W_OPTSTR *o, int c, int *x, int *y, int *w)
+{
+ int i, j;
+
+ if (c <= 0)
+  return(0);
+ for (i = 0; i < o->wn; i++)
+  if (o->wstr[i]->sw == c)
+  {
+   *x = o->wstr[i]->xt;  *y = o->wstr[i]->yw;
+   *w = o->wstr[i]->xw + o->wstr[i]->nw - o->wstr[i]->xt;
+   return(1);
+  }
+ for (i = 0; i < o->nn; i++)
+  if (o->nstr[i]->sw == c)
+  {
+   *x = o->nstr[i]->xt;  *y = o->nstr[i]->yw;
+   *w = o->nstr[i]->xw + o->nstr[i]->nw - o->nstr[i]->xt;
+   return(1);
+  }
+ for (i = 0; i < o->sn; i++)
+  if (o->sstr[i]->sw == c)
+  {
+   *x = o->sstr[i]->x;  *y = o->sstr[i]->y;
+   *w = e_opt_glyph_hit_width(o->sstr[i]->header);
+   return(1);
+  }
+ for (i = 0; i < o->pn; i++)
+  for (j = 0; j < o->pstr[i]->np; j++)
+   if (o->pstr[i]->ps[j]->sw == c)
+   {
+    *x = o->pstr[i]->ps[j]->x;  *y = o->pstr[i]->ps[j]->y;
+    *w = e_opt_glyph_hit_width(o->pstr[i]->ps[j]->header);
+    return(1);
+   }
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->sw == c)
+  {
+   *x = o->bstr[i]->x;  *y = o->bstr[i]->y;
+   *w = (int)strlen(o->bstr[i]->header);
+   return(1);
+  }
+ return(0);
+}
+
+/**
+ * e_opt_shift_contents - Move every widget of the dialog by @dx columns and @dy rows.
+ * @o: the dialog.
+ *
+ * The widgets' places are relative to the frame, so a scroll is a shift of
+ * them all; what a field holds, a switch or a number stays as it was.
+ */
+static void e_opt_shift_contents(W_OPTSTR *o, int dx, int dy)
+{
+ int i, j;
+
+ for (i = 0; i < o->tn; i++)
+ {
+  o->tstr[i]->x += dx;  o->tstr[i]->y += dy;
+ }
+ for (i = 0; i < o->wn; i++)
+ {
+  o->wstr[i]->xt += dx;  o->wstr[i]->xw += dx;
+  o->wstr[i]->yt += dy;  o->wstr[i]->yw += dy;
+ }
+ for (i = 0; i < o->nn; i++)
+ {
+  o->nstr[i]->xt += dx;  o->nstr[i]->xw += dx;
+  o->nstr[i]->yt += dy;  o->nstr[i]->yw += dy;
+ }
+ for (i = 0; i < o->sn; i++)
+ {
+  o->sstr[i]->x += dx;  o->sstr[i]->y += dy;
+ }
+ for (i = 0; i < o->pn; i++)
+  for (j = 0; j < o->pstr[i]->np; j++)
+  {
+   o->pstr[i]->ps[j]->x += dx;  o->pstr[i]->ps[j]->y += dy;
+  }
+ for (i = 0; i < o->bn; i++)
+ {
+  o->bstr[i]->x += dx;  o->bstr[i]->y += dy;
+ }
+}
+
+/**
+ * e_opt_scroll_to - Choose how far the contents of a cut frame are scrolled in one direction.
+ * @have: the scroll now; @first: where the focused widget starts; @size: its cells;
+ * @room: the cells of the frame between its borders; @most: the largest scroll.
+ * Return: the scroll that shows the widget, changed as little as it can be.
+ */
+static int e_opt_scroll_to(int have, int first, int size, int room, int most)
+{
+ int want = have;
+
+ if (first < 1 || size >= room)           /* before the left edge, or too wide to show whole: its start */
+  want = have + (first - 1);
+ else if (first + size - 1 > room)
+  want = have + (first + size - 1 - room);
+ if (want > most)
+  want = most;
+ if (want < 0)
+  want = 0;
+ return(want);
+}
+
+/** The least cells a text entry is shown in when the frame is too narrow for the width its author gave. */
+#define E_OPT_ENTRY_LEAST 6
+
+/**
+ * e_opt_fit_entries - Narrow the text entries a cut frame cannot hold, and widen them when it can.
+ * @o: the dialog, its frame as the layout owner placed it.
+ *
+ * What the user gets: Find on a 40 column screen shows its entry as wide as
+ * the box allows (the text scrolls inside it as it does in any narrow field)
+ * and not no entry at all.
+ */
+static void e_opt_fit_entries(W_OPTSTR *o)
+{
+ int i, room, want;
+
+ room = o->xe - o->xa - 1 - 2;          /* the cells between the borders, less the cleared one each side */
+ for (i = 0; i < o->wn; i++)
+ {
+  W_O_WRSTR *w = o->wstr[i];
+
+  want = w->nw_full;
+  if (o->box != NULL && !o->box->fits && w->xw - w->xt + want > room)
+   want = room - (w->xw - w->xt);
+  if (want < E_OPT_ENTRY_LEAST)
+   want = E_OPT_ENTRY_LEAST < w->nw_full ? E_OPT_ENTRY_LEAST : w->nw_full;
+  w->nw = want;
+ }
+}
+
+/**
+ * e_opt_settle_view - Scroll the contents of a dialog so the widget that has the focus is in view.
+ * @o: the dialog, its frame (xa..ye) as the layout owner placed it.
+ *
+ * What the user gets: a dialog the screen cannot hold whole shows the part
+ * that holds the focus, and moves as Tab goes on, as other programs scroll a
+ * form.  A frame that fits shows the dialog as it was drawn.
+ * Return: 1 when the contents moved, else 0.
+ */
+static int e_opt_settle_view(W_OPTSTR *o)
+{
+ int x, y, w, vx, vy;
+ int frame_w, frame_h, most_x, most_y;
+
+ if (o->box == NULL || o->ask != NULL)
+  return(0);
+ frame_w = o->xe - o->xa + 1;
+ frame_h = o->ye - o->ya + 1;
+ e_opt_fit_entries(o);
+ most_x = o->box->place.w > frame_w ? o->box->place.w - frame_w : 0;
+ most_y = o->box->place.h > frame_h ? o->box->place.h - frame_h : 0;
+ vx = o->vx;
+ vy = o->vy;
+ if (e_opt_widget_extent(o, o->focus_sw, &x, &y, &w))
+ {
+  vx = e_opt_scroll_to(vx, x - 1, w + 2, frame_w - 2, most_x);   /* the cell each side of it is cleared */
+  vy = e_opt_scroll_to(vy, y, 1, frame_h - 2, most_y);
+ }
+ else
+ {
+  vx = vx > most_x ? most_x : vx;
+  vy = vy > most_y ? most_y : vy;
+ }
+ if (vx == o->vx && vy == o->vy)
+  return(0);
+ e_opt_shift_contents(o, o->vx - vx, o->vy - vy);
+ o->vx = vx;
+ o->vy = vy;
+ return(1);
+}
+
+/**
  * e_opt_box_draw - Draw the dialog where the layout owner placed it.
  * @box: the dialog's box.
  *
@@ -6878,6 +7068,7 @@ static WpeBoxDrawn e_opt_box_draw(WpeBox *box)
  o->ya = box->at.bx_top;
  o->xe = box->at.bx_right;
  o->ye = box->at.bx_bottom;
+ e_opt_settle_view(o);
  if (wpe_box_frame(box, o->name, o->frt, o->ftt, o->frs) != 0)
  {
   o->pic = NULL;
@@ -6973,6 +7164,26 @@ static void e_opt_keep_focus(W_OPTSTR *o, struct opt_run *r)
 }
 
 /**
+ * e_opt_follow_focus - Scroll a cut dialog to the widget that has the focus.
+ * @o: the dialog; @box: its box; @c: the code of the widget that has it now.
+ *
+ * What the user gets: Tab in a dialog the screen cannot hold whole moves the
+ * contents until the field he is in is on the screen.
+ */
+static void e_opt_follow_focus(W_OPTSTR *o, WpeBox *box, int c)
+{
+ int x, y, w;
+
+ if (!e_opt_widget_extent(o, c, &x, &y, &w))
+  return;
+ o->focus_sw = c;
+ if (box->fits || o->ask != NULL)
+  return;
+ if (e_opt_settle_view(o))
+  wpe_box_redraw(box);
+}
+
+/**
  * e_opt_wait_esc_or_resize - Hold a dialog the screen cannot show.
  * @o: the dialog.
  *
@@ -7044,6 +7255,11 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 {
  int c;
 
+ if (o->ask == NULL)             /* a form the user fills in scrolls to the focus, it is never held */
+ {
+  e_opt_keep_focus(o, r);
+  return(0);
+ }
  while (!box->fits)
  {
   c = e_opt_wait_esc_or_resize(o);
@@ -7153,6 +7369,7 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
    }
    if(!r.c) r.c = e_get_opt_sw(CDO, 0, 0, o);
    r.cold = r.c;
+   e_opt_follow_focus(o, &box, r.c);
    if (!box.fits && e_opt_hold_clipped(o, &box, &r) == WPE_ESC)
    {
       e_opt_close(o, &box);
@@ -7162,6 +7379,8 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
       Cancel button (its code is WPE_ESC) and merely focuses it. */
    while (r.c != WPE_ESC || r.sw == OPT_FOCUS)
    {
+      if (r.c != WPE_RESIZE)
+         e_opt_follow_focus(o, &box, r.c);
       if (r.c == WPE_RESIZE)
       {
          if (e_opt_after_resize(o, &box, &r) == WPE_ESC)

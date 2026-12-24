@@ -563,6 +563,7 @@ typedef struct {
 
 typedef struct {
  int xt, yt, xw, yw, nw, wmx, nc, sw;
+ int nw_full;     /* the width its author gave the entry: nw is narrower while the frame is cut */
  int lines_key;   /* key returned when a paste brings line breaks, 0: drop them */
  char *header;
  char *txt;
@@ -634,6 +635,9 @@ typedef struct W_OPTSTR {
  int laid_cols, laid_rows;   /* the screen the contents were built for */
  int laid_cut;         /* ... and whether it was under the editor's least grid then */
  int reflowed;         /* the hook ran since the loop last looked: focus and quiet second are settled again */
+ int vx, vy;          /* how far the contents are scrolled left and up inside a frame the
+                          screen cut: every widget's x and y already hold it (0: whole) */
+ int focus_sw;         /* the code of the widget that has the focus, 0 before the first */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {
