@@ -3709,7 +3709,8 @@ static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
  *
  * A file held open keeps its inode number, so no other file can have it: this holds on a system
  * that gives no birth time too, where the stamps of a file that was written to no longer tell it
- * from another.
+ * from another.  The seen-file owner (we_seen.c) answers whether a name and a descriptor held now
+ * are one file.
  */
 static int write_name_holds_open_file(const char *path, int fd)
 {
@@ -3719,7 +3720,7 @@ static int write_name_holds_open_file(const char *path, int fd)
   return(0);
  if (lstat(path, &named) != 0)
   return(0);
- return(named.st_dev == mine.st_dev && named.st_ino == mine.st_ino);
+ return(wpe_seen_same_now(&mine, &named));
 }
 
 /**
