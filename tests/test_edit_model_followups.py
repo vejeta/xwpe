@@ -751,7 +751,7 @@ def test_redo_of_a_tab_typed_over_a_byte_leaves_the_block_as_it_is(tmp_path):
     steps = shrink.steps_from_json([[n, None] for n in ("literal_toggle", "insert_toggle", "tab", "shift_right",
                                                          "undo", "redo")])
     walked = shrink.fresh_session(row, 1, steps, str(tmp_path))
-    marks = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "marks"]
+    marks = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "marks"]
     assert marks == [], marks
 
 
@@ -764,7 +764,7 @@ def test_ctrl_u_of_delete_line_leaves_a_marker_where_the_line_comes_back(tmp_pat
     row = next(r for r in covering.load() if r.name == "r075")
     steps = shrink.steps_from_json([["marker_set", 6], ["delete_line", None], ["undo", None]])
     walked = shrink.fresh_session(row, 1, steps, str(tmp_path))
-    bad = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    bad = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "markers"]
     assert bad == [], bad
 
 
@@ -778,7 +778,7 @@ def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_bre
     steps = shrink.steps_from_json([["literal_toggle", None], ["block_goto_end", None], ["marker_set", 3],
                                     ["shift_home", None], ["enter", None]])
     walked = shrink.fresh_session(row, 2, steps, str(tmp_path))
-    bad = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    bad = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "markers"]
     assert bad == [], bad
 
 
@@ -794,7 +794,23 @@ def test_markers_go_by_their_place_when_text_goes_in_or_out(tmp_path, row_name, 
     from edit_model import covering, lockstep
     row = next(r for r in covering.load() if r.name == row_name)
     walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
-    bad = [(d.step, d.action, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    bad = [(d["step"], d["action"], d["model"], d["editor"]) for d in walked.disagreements
+           if d["field"] == "markers"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
+def test_ctrl_u_of_a_block_delete_marks_the_block_again_as_it_was(tmp_path):
+    """Editor chapter, Blocks: Ctrl-U after Block > Delete marks the text that came back as the block it was.  The
+    shrunk list of a walk on row r024: the block is the line break at the end of the first line; with two equal line
+    breaks one under the other the text alone does not say which one came back.  Keys: Alt-J, End, Return, Ctrl-U,
+    Ctrl-R (the break is marked), Block > Delete, Ctrl-U."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == "r024")
+    steps = shrink.steps_from_json([[n, None] for n in ("literal_toggle", "end", "enter", "undo", "redo",
+                                                         "block_delete", "undo")])
+    walked = shrink.fresh_session(row, 2, steps, str(tmp_path))
+    bad = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "marks"]
     assert bad == [], bad
 
 

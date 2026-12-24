@@ -2968,6 +2968,11 @@ def _undo(st):
         # block marks what came back, from where the record says it was cut
         st.fired.extend(["block_undo_marks"])
         st.mb, st.me = deleted
+    elif step.action.name in ("block_delete", "edit_cut") and step.before.mb != step.before.me:
+        # a delete or a cut made as rows records: Ctrl-U marks the block again, as it was marked (the text that
+        # comes back is the block's own, whichever of two equal bytes a diff of the texts would name)
+        st.fired.append("block_undo_marks")
+        st.mb, st.me = step.before.mb, step.before.me
     elif rule == "span":
         st.fired.extend(["undo_marks_span"])
         run = _record_run(step)
