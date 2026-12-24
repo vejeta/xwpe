@@ -468,6 +468,8 @@ typedef struct {
  size_t old_len;
  int fd;                       /* the side file, open until the commit */
  int existed;                  /* the file was there: it keeps its mode */
+ WpeSeen looked;               /* ... and this is the one that was looked at */
+ int swapped;                  /* a write in place found another file under the name */
  int is_kept;                  /* the side file already has its kept name */
  char kept[WPE_PATH_SIZE];     /* after a failed commit: where the whole new text stays */
  WpeSeen written;              /* the file as the commit left it, for a holder of the file */

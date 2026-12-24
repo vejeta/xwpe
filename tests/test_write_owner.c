@@ -8134,6 +8134,37 @@ static void test_a_write_in_place_that_fails_keeps_the_whole_text(void)
  chmod(p, 0644);
 }
 
+/* A file written in place whose name another program gave to something else after the look: a link to a
+   file of his (@how 0), a second file (1) or a pipe nobody reads (2).  None is written, the outcome says
+   that another file took the name, and the whole new text is kept. */
+static void test_a_name_swapped_before_the_write_in_place_is_not_written(int how)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], q[512], his[512], buf[64], say[512];
+
+ make_dir();
+ test_put_mode(dir, "sw", "old\n", 0644);
+ test_put_mode(dir, "his", "his own text\n", 0600);
+ path_of(p, sizeof p, "sw");
+ path_of(q, sizeof q, "sw2");
+ path_of(his, sizeof his, "his");
+ if (link(p, q) != 0)             /* a second name: the commit has to go in place */
+  perror("link");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "new text\n", &o), 0);
+ unlink(p);
+ if ((how == 0 ? symlink(his, p) : how == 1 ? link(his, p) : mkfifo(p, 0600)) != 0)
+  perror("swap");
+ chk_int("the commit is refused", wpe_write_aside_commit(&a, "new text\n", &o), -1);
+ chk_int("the outcome says the name was taken", o.swapped, 1);
+ chk_int("there is a sentence", wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0, 1);
+ chk_has("and it says so", say, "another file has taken the name");
+ chk_has("his other file is as it was", read_at(his, buf, sizeof buf), "his own text\n");
+ chk_has("the file that was looked at is as it was", read_at(q, buf, sizeof buf), "old\n");
+ chk_has("the whole new text is kept", read_at(a.kept, buf, sizeof buf), "new text\n");
+ wpe_write_aside_drop(&a);
+}
+
 /* A name another editor took after the check is not replaced: the kept copy takes the next name.  The name is a
    dangling link, which access() calls free and which rename() would replace, standing for a name that appears
    between the check and the rename. */
@@ -8250,6 +8281,9 @@ int main(void)
  test_a_new_file_gets_the_modes_any_program_gives();
  test_a_hard_linked_file_is_written_in_place_and_the_side_file_goes();
  test_a_write_in_place_that_fails_keeps_the_whole_text();
+ test_a_name_swapped_before_the_write_in_place_is_not_written(0);
+ test_a_name_swapped_before_the_write_in_place_is_not_written(1);
+ test_a_name_swapped_before_the_write_in_place_is_not_written(2);
  test_the_sweep_takes_old_side_files_beside_the_file_and_a_links_target();
  test_a_link_to_a_target_not_made_yet_creates_the_target();
  WpeMouseRestoreShape = stub_mouse_restore;

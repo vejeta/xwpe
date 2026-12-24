@@ -6319,6 +6319,8 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
  if (write_aside_resolve(a, flags, o) != 0)
   return(-1);
  have = stat(a->target, &old) == 0;
+ if (wpe_seen_look_name(a->target, 0, &a->looked) != 0)
+  wpe_seen_forget(&a->looked);
  if (have && access(a->target, W_OK) != 0)
  {
   write_aside_failed(a, errno, o);
@@ -6390,6 +6392,36 @@ static int write_aside_put_back(int fd, const char *old, size_t old_len, off_t s
 }
 
 /**
+ * write_aside_open_looked - Open the file for a write in place, if it is still the one that was looked at.
+ * @a: the aside file; its swapped is set when another file has the name now. @err: receives the reason.
+ * Return: the descriptor, or -1.
+ *
+ * What the user gets: in a folder others write in, a file they put under the
+ * name between the look and the write, or a link to a file of his, does not
+ * get the text; and a pipe there does not stop the editor.
+ */
+static int write_aside_open_looked(WpeWriteAside *a, int *err)
+{
+ WpeSeen now;
+ int fd = open(a->target, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+
+ if (fd < 0)
+ {
+  *err = errno;
+  if (wpe_seen_look_name(a->target, 0, &now) == 0 && wpe_seen_judge(&a->looked, &now) == WPE_SEEN_OTHER)
+   a->swapped = 1;
+  return(-1);
+ }
+ wpe_seen_look_fd(fd, &now);
+ if (wpe_seen_judge(&a->looked, &now) != WPE_SEEN_OTHER)
+  return(fd);
+ (void)close(fd);
+ a->swapped = 1;
+ *err = WPE_WRITE_REPLACED_ERR;
+ return(-1);
+}
+
+/**
  * write_aside_in_place - Put the text into the file itself, never losing it.
  * @a: the aside file, whole and synced; @text: the bytes.
  * Return: 0, or the reason.
@@ -6406,11 +6438,14 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
  off_t at;
  int fd, err = 0;
 
- if (a->old == NULL && write_aside_keep_old(a, a->target) != 0)
-  return(EFBIG);
- fd = open(a->target, O_WRONLY | O_CLOEXEC);
+ fd = write_aside_open_looked(a, &err);
  if (fd < 0)
-  return(errno);
+  return(err);
+ if (a->old == NULL && write_aside_keep_old(a, a->target) != 0)
+ {
+  (void)close(fd);
+  return(EFBIG);
+ }
  if (fstat(fd, &st) != 0)
  {
   err = errno;
@@ -6585,6 +6620,7 @@ static void write_aside_keep(WpeWriteAside *a, int err, WpeWriteOutcome *o)
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  o->err = err ? err : EIO;
+ o->swapped = a->swapped;
  write_set_path(o, a->path);
 }
 
