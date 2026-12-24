@@ -1148,7 +1148,8 @@ def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
         refused = wait_trace(s, trace, "changeset not committed", 30)
-        pane = pane_text_with_history(s, ["could not commit the changeset: ", "private copy"])
+        pane = pane_text_with_history(s, ["could not commit the changeset: ", "your repository has a commit hook",
+                                          "private copy"])
     assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)
     text = "\n".join(pane)
     assert "your repository has a commit hook" in text and "private copy" in text, text
