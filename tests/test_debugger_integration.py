@@ -676,6 +676,50 @@ def test_the_end_of_the_program_is_said_on_the_status_row_with_the_watches_open(
             "the end should be said on the bottom row:\n%s" % _screen(w)
 
 
+LOOP_C = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int add(int a, int b) {\n"
+    "  int s = a + b;\n"
+    "  return s;\n"
+    "}\n"
+    "int main(void) {\n"
+    "  int x = 3;\n"
+    "  int i;\n"
+    "  for (i = 0; i < 100; i++) {\n"
+    "    x = add(x, i);\n"
+    "    usleep(100000);\n"
+    "  }\n"
+    "  printf(\"x=%d\\n\", x);\n"
+    "  return 0;\n"
+    "}\n"
+)
+LOOP_C_LINE = 11
+WINDOW_BUTTONS_DRAWN = "\u25a1 \u2715"      # the zoom and close buttons only the active window draws
+
+
+# @scenario SC-debug-02
+def test_one_window_is_drawn_active_when_a_letter_is_typed_for_the_running_program(tmp_path):
+    """The program runs, resumed from a stop with the source on top, and the
+    user types a letter for it: the program's echo comes up in Messages, and
+    only the source, where the keys go, is drawn as the active window."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), LOOP_C, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, LOOP_C_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == LOOP_C_LINE, START_TIMEOUT_S), \
+            _screen(w)
+        w.key(CTRL_G, "m", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), STEP_TIMEOUT_S), _screen(w)
+        w.key("K", delay=0.6)
+        assert _wait_for(w, lambda: "K" in "\n".join(w.display()[-9:]), STEP_TIMEOUT_S), \
+            _screen(w)
+        drawn = sum(row.count(WINDOW_BUTTONS_DRAWN) for row in w.display())
+        assert drawn == 1, "%d windows drawn as active:\n%s" % (drawn, _screen(w))
+
+
 # @scenario SC-debug-11
 def test_program_output_goes_to_messages_and_the_user_screen(tmp_path):
     """The program's printf lands in Messages, not in the source window, and

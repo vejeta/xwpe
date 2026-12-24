@@ -1546,7 +1546,7 @@ static void e_d_messages_redraw(FENSTER *mf)
   e_window_show_written(mf);
   return;
  }
- e_ed_rahmen(mf, 1);
+ e_ed_rahmen(mf, mf == mf->ed->f[mf->ed->mxedt]);   /* only the window on top is drawn active */
  e_schirm(mf, 1);
  e_cursor(mf, 1);
  e_refresh();

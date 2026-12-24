@@ -2921,6 +2921,9 @@ Changes
   file with no go.mod) are in Messages, Next Error (Alt-T) goes to each line
   of the source, and a box says what to do.  Rows: tests/test_go_dap.py.
 
+* A letter typed for a running program is echoed in Messages without Messages
+  being drawn as the active window beside the source: one window is active.
+
 * A debug adapter that accepts the start and only then refuses to run the
   program (gdb with a program that is not there or not allowed to run) no
   longer leaves the bar naming Pause for a program that never ran: the session
