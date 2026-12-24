@@ -24408,6 +24408,8 @@ static int ai_taint_settle(const char *host, int ok)
 #define AI_TAINT_COMMAND_CHANGED_FMT "%s has changed since you said yes."
 #define AI_TAINT_COMMAND_CHANGED_TYPED_FMT "%s has changed since you typed it."
 #define AI_TAINT_COMMAND_NO_SANDBOX  "xwpe cannot close the internet for a command on this system."
+/* The trace line that says the question that follows has those words: no sandbox holds the command. */
+#define AI_TAINT_NO_SANDBOX_TRACE    "taint asks command with no sandbox"
 
 /**
  * ai_taint_command_suffix - The sentence that follows a command in its question.
@@ -24455,6 +24457,8 @@ static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox
  ai_taint_suffix = ai_taint_command_suffix(wpe_ai_taint_source(), no_sandbox);
  g_ai_offer_all = 1;
  wpe_ai_trace("taint asks command after %s", wpe_ai_taint_source());
+ if (no_sandbox)
+  wpe_ai_trace(AI_TAINT_NO_SANDBOX_TRACE);   /* the words of the question are the editor's own: a row may answer it */
  return ai_taint_lead && ai_taint_suffix ? 1 : -1;
 }
 

@@ -274,6 +274,9 @@ def server_program(workdir, ui_trace=None, path=None):
     return procinfo.program_from_trace(ui_trace, SERVER_JDK_KEY, path)
 
 
+CONTAIN_FORCE_VARIABLE = "XWPE_TEST_CONTAIN_FORCE"     # the suite's word for the editor's XWPE_AI_CONTAIN_FORCE seam
+
+
 def session_env_extra(env_extra):
     """The variables a session passes to its editor on top of the owner's
     allow-list: the data files of this checkout (not a system-installed copy
@@ -281,6 +284,9 @@ def session_env_extra(env_extra):
     which wins.  A value of None removes the variable (a row of the first-run
     question removes XWPE_KEYS; a locale row removes LC_ALL)."""
     extra = {"XWPE_LIB": XWPE_LIB_DIR}
+    force = os.environ.get(CONTAIN_FORCE_VARIABLE)
+    if force:                                   # a run of the suite as on a system with no sandbox (no-bwrap)
+        extra["XWPE_AI_CONTAIN_FORCE"] = force
     extra.update(env_extra or {})
     return gui_owner.answer_silence_seam(extra)
 
@@ -986,6 +992,7 @@ def wait_trace(session, path, needle, tmo=12, count=1):
 
 
 APPROVE_OPEN = "approve question open"
+NO_SANDBOX_ASK = "taint asks command with no sandbox"      # the editor's line before the question it asks for that
 
 
 def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
@@ -994,17 +1001,38 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     A system with no sandbox (macOS) cannot close the network of a command, so after the assistant read
     something every command asks (the taint rule, "no sandbox"), even at the policy auto: the question is the
     editor's rule and a row that is about something else answers it.  The trace at @path says each time a
-    question opened; one @key is sent for each.  Where a sandbox holds the command no question opens and this
-    is wait_until."""
+    question opened; one @key is sent for each, but only for a question the editor said is that one (the line
+    NO_SANDBOX_ASK before it).  Any other question fails the row with the trace: where a sandbox holds the command
+    no question may open, and a fault of the consent rule must stay red.  Where a sandbox holds the command and
+    none opens, this is wait_until."""
     answered = [0]
 
     def ready():
-        opened = gui_owner.trace_text(path).count(APPROVE_OPEN)
-        if opened > answered[0]:
-            answered[0] = opened
+        kinds = questions_opened(gui_owner.trace_text(path))
+        while len(kinds) > answered[0]:
+            if not kinds[answered[0]]:
+                raise AssertionError(
+                    "a question opened that is not the one of a system with no sandbox (the trace has no %r "
+                    "before it): the row is not about it and does not answer it:\n%s"
+                    % (NO_SANDBOX_ASK, trace_tail_lines(gui_owner.trace_text(path))))
+            answered[0] += 1
             session.key(key, delay=0.3)
         return predicate()
     return wait_until(session, ready, tmo, what=what)
+
+
+def questions_opened(trace_text):
+    """For each question of approval the trace says opened, whether the editor said just before it that
+    nothing holds the command on this system (the words of ai_taint_command_ask, in the trace)."""
+    kinds = []
+    said = False
+    for line in trace_text.splitlines():
+        if line.startswith(NO_SANDBOX_ASK):
+            said = True
+        elif line.startswith(APPROVE_OPEN):
+            kinds.append(said)
+            said = False
+    return kinds
 
 
 def wait_box_keys(session, path, line, tmo=60, count=1, he_opens_it=False):

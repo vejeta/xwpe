@@ -905,6 +905,54 @@ def test_messages_keeps_the_first_corner():
     assert drv.pane_corners(MESSAGES_ROW, "Messages") == (0, len(MESSAGES_ROW) - 1)
 
 
+ASK_NO_SANDBOX = "taint asks command with no sandbox"
+OPEN = "approve question open"
+
+
+class FakeAsked:
+    """A session that only counts the keys a wait sends and lets the wait's turns pass."""
+
+    def __init__(self):
+        self.keys = []
+
+    def key(self, key, delay=0):
+        self.keys.append(key)
+
+    def _read_for(self, turn, settle):
+        pass
+
+
+def _answering(tmp_path, trace, predicate=lambda: True):
+    path = tmp_path / "ai.trace"
+    path.write_text(trace)
+    s = FakeAsked()
+    return s, lambda: drv.wait_answering_asks(s, path, predicate, 5)
+
+
+def test_each_question_is_told_apart_by_the_editors_line_before_it():
+    trace = "\n".join(["x", ASK_NO_SANDBOX, OPEN, "y", OPEN, ASK_NO_SANDBOX, "z", OPEN])
+    assert drv.questions_opened(trace) == [True, False, True]
+
+
+def test_a_question_of_a_system_with_no_sandbox_is_answered_once_each(tmp_path):
+    s, wait = _answering(tmp_path, "\n".join([ASK_NO_SANDBOX, OPEN, ASK_NO_SANDBOX, OPEN]) + "\n")
+    assert wait()
+    assert s.keys == ["y", "y"]
+
+
+def test_any_other_question_fails_the_row_with_the_trace_and_is_not_answered(tmp_path):
+    s, wait = _answering(tmp_path, "agent started\n" + OPEN + "\n")
+    with pytest.raises(AssertionError) as why:
+        wait()
+    assert s.keys == [] and OPEN in str(why.value), str(why.value)
+
+
+def test_where_a_sandbox_holds_the_command_no_question_is_waited_for(tmp_path):
+    s, wait = _answering(tmp_path, "agent started\nagent end reason=done\n")
+    assert wait()
+    assert s.keys == []
+
+
 def test_a_pane_whose_own_corner_is_missing_has_no_left_edge():
     cut = PANE_ROW[PANE_ROW.index("klq") + 1:]       # the pane's own corner is gone: only the neighbour's k stays before it
     left, _right = drv.pane_corners("k" + cut[1:], "AI")
