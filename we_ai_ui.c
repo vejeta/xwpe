@@ -1484,6 +1484,24 @@ static char *ai_join_splice(const char *head, int join, const char *snippet, siz
  return t;
 }
 
+/**
+ * ai_trailing_empty_lines - How many empty lines end rows @y0..@y1.
+ * @b: the buffer; @y0, @y1: the rows of a block, from a line's first row to a line's last.
+ *
+ * What the user gets: a block of "one" and two empty lines is a block that ends in two, and an Edit of it
+ * gives them back.
+ */
+static int ai_trailing_empty_lines(BUFFER *b, int y0, int y1)
+{
+ int count = 0, y = y1;
+
+ while (y >= y0 && wpe_row_len(b, y) == 0 && ai_line_first_row(b, y) == y) {
+  count++;
+  y--;
+ }
+ return count;
+}
+
 /* ai_splice_lines - the whole file with lines [y0..y1] replaced by `snippet`, so
    a selection edit reuses the proven whole-file diff+apply path while confining
    the change to the selected region.  A trailing '\n' on `snippet` is dropped so
@@ -1493,16 +1511,24 @@ static char *ai_join_splice(const char *head, int join, const char *snippet, siz
 static char *ai_splice_lines(FENSTER *f, int y0, int y1, const char *snippet)
 {
  BUFFER *b = e_window_text(f);
- size_t sl = strlen(snippet);
- char *head, *tail, *t;
+ size_t sl = strlen(snippet), keep = (size_t)ai_trailing_empty_lines(b, y0, y1);
+ char *head, *tail, *t, *body;
  int join = (y0 > 0 && y0 <= b->mxlines && !ai_row_breaks_after(b, y0 - 1));
 
  while (sl > 0 && snippet[sl - 1] == '\n') sl--;   /* one join newline, not two */
+ /* A reply is read as text with its trailing breaks trimmed (ai_file_text), so it cannot say that the block
+    ended in empty lines: the block's own empty lines are put back, each as a break before the join's. */
+ body = malloc(sl + keep + 1);
+ if (!body) return NULL;
+ memcpy(body, snippet, sl);
+ memset(body + sl, '\n', keep);
+ sl += keep;
  head = ai_rows_text(b, 0, y0 - 1);
  tail = ai_rows_text(b, y1 + 1, b->mxlines - 1);
- t = (head && tail) ? ai_join_splice(head, join, snippet, sl, tail) : NULL;
+ t = (head && tail) ? ai_join_splice(head, join, body, sl, tail) : NULL;
  free(head);
  free(tail);
+ free(body);
  return t;
 }
 
