@@ -5730,6 +5730,9 @@ static int contain_git_hooks_show(WpeContainView *v, const char *dir)
  * the user's own commit sees it writable where git keeps data, with the names
  * git runs things through (config, hooks, info) read-only, and the watch looks
  * at it afterwards.  No form has a writable git folder together with a writable work tree.
+ * The questions about the repository itself (where its hooks are, its settings) start no
+ * filter, so they are shown it read-only with no layer: the end of a view with a layer waits
+ * for everything any program is writing to that disk.
  */
 static int contain_git_place(WpeContainView *v, const WpeContainProfile *p, const char *gitdir, const char *common)
 {
@@ -5743,6 +5746,8 @@ static int contain_git_place(WpeContainView *v, const WpeContainProfile *p, cons
    return -1;
   return strcmp(common, gitdir) != 0 ? contain_git_form(v, common, 1) : 0;
  }
+ if (p->facts == WPE_CONTAIN_FACTS_REPO)
+  return contain_list_add_existing(&v->ro, gitdir) || contain_list_add_existing(&v->ro, common) ? -1 : 0;
  if (contain_git_read_show(v, gitdir))
   return -1;
  return strcmp(common, gitdir) != 0 ? contain_git_read_show(v, common) : 0;

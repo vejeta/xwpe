@@ -8960,6 +8960,52 @@ static void test_each_bad_view_of_a_git_start_is_refused_with_its_own_word(void)
 	wpe_contain_view_free(&v);
 }
 
+/** layer_view - The view a git start of @p gets in the workspace of @fx, with a room of its own.  Return: as the view's maker. */
+static int layer_view(WpeContainView *v, const WpeContainProfile *p, const JFix *fx, WpeContainRoom *room)
+{
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	int rc;
+
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	spec.cwd = fx->ws;
+	if (wpe_contain_room_make(room, WPE_ROOM_START) != 0)
+		return -1;
+	wpe_contain_start_gives(room, NULL);
+	rc = wpe_contain_test_view_make(v, p, &sys, &spec, NULL);
+	wpe_contain_start_gives(NULL, NULL);
+	return rc;
+}
+
+/* @scenario SC-ai-contain-facts-no-layer */
+static void test_a_question_about_the_repository_has_no_layer_and_a_read_has_one(void)
+{
+	WpeContainView v;
+	WpeContainRoom room;
+	JFix fx;
+	char real[PATH_MAX], gitdir[PATH_MAX + 8];
+
+	if (!the_host_mount_table_is_there("the layers of a git view"))
+		return;
+	if (jfix_make(&fx) != 0 || !realpath(fx.ws, real)) {
+		chk("the workspace is made", -1, 0);
+		return;
+	}
+	snprintf(gitdir, sizeof gitdir, "%s/.git", real);
+	chk("the view of a question about the repository is made", layer_view(&v, &wpe_contain_git_facts, &fx, &room), 0);
+	chk("it starts no filter and has no layer, so its end waits for no disk", (int)v.overlays.n, 0);
+	chk_true("the git folder is shown read-only", list_has(&v.ro, gitdir) && !list_has(&v.rw, gitdir));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+	chk("the view of a read is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
+	chk_true("a filter may keep its data there, so it has a layer", v.overlays.n == 1 && list_has(&v.overlays, gitdir));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+	nftw(fx.base, rm_one, 16, FTW_DEPTH | FTW_PHYS);
+}
+
 /** The real rooms are made in a run folder of this test's own. */
 #define ROOM_TEST_PERMS_REPAIRED "layers/0/work/work"
 
@@ -11473,6 +11519,7 @@ int main(int argc, char **argv)
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
+	test_a_question_about_the_repository_has_no_layer_and_a_read_has_one();
 	test_a_room_has_its_three_parts_a_record_and_a_drop();
 	test_a_sealed_room_is_a_store_and_its_layers_are_gone();
 	test_the_drop_gives_the_user_the_bits_of_every_folder_of_the_users_own_below_the_room();
