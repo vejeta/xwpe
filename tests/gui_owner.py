@@ -62,6 +62,7 @@ import faulthandler
 import fcntl
 import functools
 import glob
+import itertools
 import os
 import pwd
 import re
@@ -457,7 +458,21 @@ def sanitizer_report_path(env):
     return (found.group(1) or found.group(2) or None) if found else None
 
 
-def sanitizer_report_env(env, kind, program, log_path):
+SANITIZER_PATH_ROOM = 3996         # a longer log_path ends a sanitizer build before its first line
+_long_reports = itertools.count(1)
+
+
+def _sanitizer_report_place(log_path, short_folder):
+    """The path the reports of an editor with the log @log_path begin with:
+    beside that log, or in the folder @short_folder() makes when a row's own
+    folder is too deep for the sanitizer."""
+    place = os.path.abspath(log_path) + ".sanitizer"
+    if len(os.fsencode(place)) <= SANITIZER_PATH_ROOM:
+        return place
+    return os.path.join(short_folder(), "deep-%d.sanitizer" % next(_long_reports))
+
+
+def sanitizer_report_env(env, kind, program, log_path, short_folder):
     """env with a place for the reports of a sanitizer build of the editor.
 
     A report on stderr is painted over by the editor itself.  A row that names
@@ -470,7 +485,7 @@ def sanitizer_report_env(env, kind, program, log_path):
     if env.get("LD_PRELOAD"):
         options.append("verify_asan_link_order=0")
     if not sanitizer_report_path(env):
-        options.append('log_path="%s.sanitizer"' % os.path.abspath(log_path))
+        options.append('log_path="%s"' % _sanitizer_report_place(log_path, short_folder))
     return dict(env, ASAN_OPTIONS=":".join(options))
 
 
@@ -2865,7 +2880,7 @@ class Owner:
                                "controlling terminal" % (kind, label))
         self._guard_tools(argv, env, cwd, kind, label)
         log_path = _free_log_path(log_dir, kind)
-        env = sanitizer_report_env(env, kind, argv[0], log_path)
+        env = sanitizer_report_env(env, kind, argv[0], log_path, self.tool_home)
         log = open(log_path, "wb")
         stage_read, stage_write = os.pipe()
         new_session = detached_from_terminal or controlling_tty

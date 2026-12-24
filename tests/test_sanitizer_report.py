@@ -112,6 +112,16 @@ def test_a_library_in_front_of_the_editor_does_not_keep_it_from_starting(program
     assert "heap-buffer-overflow" in str(_end_of(program, tmp_path, "address", LD_PRELOAD=str(library)))
 
 
+@needs("gcc", "fact:sanitizers")
+def test_a_row_in_a_folder_too_deep_for_the_sanitizer_still_gets_the_report(program, tmp_path):
+    """The sanitizer ends a program at once when the path of its reports is too long."""
+    deep = "/".join(["d" * 200] * 20)
+    env = gui_owner.sanitizer_report_env({}, "wpe", program, "/%s/wpe.log" % deep, lambda: str(tmp_path))
+    place = gui_owner.sanitizer_report_path(env)
+    assert os.path.dirname(place) == str(tmp_path), place
+    assert "heap-buffer-overflow" in str(_end_of(program, tmp_path, "address", **env))
+
+
 def test_a_build_with_no_sanitizer_keeps_its_environment(tmp_path):
     env = {"HOME": "/x"}
-    assert gui_owner.sanitizer_report_env(env, "wpe", "/bin/true", str(tmp_path / "wpe.log")) is env
+    assert gui_owner.sanitizer_report_env(env, "wpe", "/bin/true", str(tmp_path / "wpe.log"), None) is env
