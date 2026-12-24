@@ -232,6 +232,14 @@ def test_render_disk_and_logical_lines_read_the_rows_as_the_file():
 
 
 # @scenario SC-edit-model-16
+def test_a_control_character_cut_by_the_windows_edge_shows_blank():
+    """In a window scrolled right by three columns the ^M at columns 2 and 3 has one cell left, and it is blank: the
+    editor never draws half of a character (wpe_row_edge).  Whole on either side of the edge it shows as it is."""
+    rows = [("H", b"ab\rcd"), ("H", b"abc\rd"), ("H", b"a\rcde")]
+    assert render.render_window(rows, (0, 3, 1, 0, 5, 41), 8) == {2: " cd", 3: "^Md", 4: "cde"}
+
+
+# @scenario SC-edit-model-16
 def test_show_endmark_marks_a_soft_row_as_well_as_a_hard_one():
     """With Show Endmark a row that ends with a line break shows ``$`` after
     its text and a row that goes on in the next one shows ``\\``, as the

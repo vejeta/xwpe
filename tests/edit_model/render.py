@@ -43,10 +43,12 @@ def logical_lines(lines):
     return render_disk(lines).split(LINE_BREAK)
 
 
-def expand_tabs(data, tabn):
+def expand_tabs(data, tabn, edge=0):
     """A row as the screen shows it, tabs to the next stop and a carriage
     return as ^M (it is a byte of the text), or None when any other byte
-    outside printable ASCII makes the column arithmetic uncertain."""
+    outside printable ASCII makes the column arithmetic uncertain.  @edge
+    columns are scrolled off the window: a ^M that the edge cuts shows blank
+    in the cell it still has, never half of itself (wpe_row_edge)."""
     out = []
     col = 0
     for c in data:
@@ -55,7 +57,8 @@ def expand_tabs(data, tabn):
             out.append(" " * (stop - col))
             col = stop
         elif c == CR:
-            out.append(CR_SHOWN)
+            cut = col < edge < col + len(CR_SHOWN)
+            out.append(" " * len(CR_SHOWN) if cut else CR_SHOWN)
             col += len(CR_SHOWN)
         elif PRINTABLE_MIN <= c <= PRINTABLE_MAX:
             out.append(chr(c))
@@ -95,7 +98,7 @@ def render_window(lines, view, tabn, endmark=False):
         if li >= len(lines):
             shown[sy] = ""
             continue
-        text = expand_tabs(lines[li][1], tabn)
+        text = expand_tabs(lines[li][1], tabn, cx)
         if text is None:
             continue
         if endmark:
