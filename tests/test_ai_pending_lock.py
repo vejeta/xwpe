@@ -30,7 +30,7 @@ import subprocess
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, wait_screen, wait_trace,
+from wpe_driver import (OwnWaySession, ALT, WPE_BIN, wait_screen, wait_trace,
                         open_the_waiting_question)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -105,7 +105,7 @@ def _mark_lines_two_and_three(s):
 # @scenario SC-ai-edit-08
 def test_typing_during_pending_edit_leaves_the_file_alone(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
         _start_edit(s, trace)
 
         s.key("Z"); s.key("Z"); s.key("Z")
@@ -131,7 +131,7 @@ def test_typing_during_pending_edit_leaves_the_file_alone(tmp_path):
 # @scenario SC-ai-edit-08
 def test_status_row_says_the_assistant_is_working(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
         _start_edit(s, trace)
         row = _status_row(s)
         assert WORKING in row, \
@@ -144,7 +144,7 @@ def test_status_row_says_the_assistant_is_working(tmp_path):
 def test_another_window_stays_editable_while_the_first_waits(tmp_path):
     trace = tmp_path / "e.trace"
     env = _env(trace, NEW, LONG_DELAY_MS)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_edit(s, trace)
 
         s.key(ALT.FILE, "n", delay=0.9)            # File -> New: an unrelated window
@@ -157,7 +157,7 @@ def test_another_window_stays_editable_while_the_first_waits(tmp_path):
 # @scenario SC-ai-edit-08
 def test_escape_cancels_and_the_window_takes_text_again(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace, NEW), filename="t.c") as s:
         _start_edit(s, trace)
 
         s.key("Z"); s.key("Z"); s.key("Z")
@@ -188,7 +188,7 @@ def test_escape_cancels_and_the_window_takes_text_again(tmp_path):
 # @scenario SC-ai-edit-31
 def test_block_edit_splice_lands_on_the_marked_lines(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace, REGION), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace, REGION), filename="t.c") as s:
         _mark_lines_two_and_three(s)
         s.key(ALT.AI); s.key("e"); s._drain(0.5)
         s.key("double them"); s.key("\r", delay=0.8)
@@ -215,7 +215,7 @@ def test_block_edit_splice_lands_on_the_marked_lines(tmp_path):
 # @scenario SC-ai-edit-39
 def test_completion_is_not_raced_by_typing(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace, SUGGESTION), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace, SUGGESTION), filename="t.c") as s:
         s.key(ALT.AI); s.key("c"); s._drain(0.5)
         assert _wait_trace(s, trace, "complete stream fd=", 10), \
             "the completion never started:\n" + _trace(trace)
@@ -247,7 +247,7 @@ def test_completion_is_not_raced_by_typing(tmp_path):
 def test_second_edit_is_queued_and_runs_after_the_first(tmp_path):
     trace = tmp_path / "e.trace"
     env = _env(trace, NEW, QUEUE_DELAY_MS)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_edit(s, trace, "FIRSTEDIT")
 
         s.key(ALT.AI); s._drain(0.5); s.key("e"); s._drain(0.6)
@@ -269,7 +269,7 @@ def test_second_edit_is_queued_and_runs_after_the_first(tmp_path):
 def test_complete_is_queued_behind_a_running_edit(tmp_path):
     trace = tmp_path / "e.trace"
     env = _env(trace, NEW, QUEUE_DELAY_MS)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_edit(s, trace, "FIRSTEDIT")
 
         s.key(ALT.AI); s._drain(0.5); s.key("c"); s._drain(0.6)
@@ -290,7 +290,7 @@ def test_complete_is_queued_behind_a_running_edit(tmp_path):
 def test_multifile_is_queued_behind_a_running_edit(tmp_path):
     trace = tmp_path / "e.trace"
     env = _env(trace, NEW, QUEUE_DELAY_MS)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_edit(s, trace, "FIRSTEDIT")
 
         s.key(ALT.AI); s._drain(0.5); s.key("f"); s._drain(0.6)

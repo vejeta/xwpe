@@ -23,7 +23,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_screen, wait_trace
+from wpe_driver import OwnWaySession, ALT, WPE_BIN, WAIT_SCALE, wait_screen, wait_trace
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
@@ -81,7 +81,7 @@ def _outlive_the_reply(s):
 # @scenario SC-ai-edit-08b
 def test_reply_behind_task_prompt_waits_for_it(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
         _start_edit(s, trace)
 
         # Open the Alt-A task prompt before the reply lands, then outlive it.
@@ -129,7 +129,7 @@ def test_reply_behind_task_prompt_waits_for_it(tmp_path):
 # @scenario SC-ai-edit-08b
 def test_reply_behind_file_manager_waits_for_it(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
         _start_edit(s, trace)
 
         # Open the File-Manager before the reply lands, then outlive it.
@@ -169,7 +169,7 @@ def test_reply_behind_file_manager_waits_for_it(tmp_path):
 # @scenario SC-ai-edit-08b
 def test_escape_after_deferral_applies_nothing(tmp_path):
     trace = tmp_path / "e.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
         _start_edit(s, trace)
 
         # The reply lands behind the task prompt.
