@@ -202,6 +202,11 @@ time_t wpe_seen_mtime(const WpeSeen *s)
  return(s->seen_mtime.tv_sec);
 }
 
+/* A system with neither statx nor a birth member in struct stat (OpenBSD) takes no birth, so the
+   function that keeps one and the hook that drops one have no caller there. */
+#define WPE_SEEN_TAKES_BIRTH (WPE_SEEN_USE_STATX || WPE_PLATFORM_STAT_BIRTH != WPE_PLATFORM_STAT_BIRTH_NONE)
+
+#if WPE_SEEN_TAKES_BIRTH
 /**
  * seen_test_drops_birth - Does the test hook ask every look to drop the birth?
  *
@@ -215,6 +220,7 @@ static int seen_test_drops_birth(void)
 {
  return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_NO_BIRTH) != 0);
 }
+#endif
 
 #if WPE_SEEN_USE_STATX
 /**
@@ -254,12 +260,15 @@ static void seen_fill_common(WpeSeen *s, const struct stat *st)
  s->seen_mtime = WPE_STAT_MTIM(st);
 }
 
+#if WPE_SEEN_TAKES_BIRTH
 /**
  * seen_set_birth - Keep a birth time the system reported, if it is a real one.
  * @trust: who can move that time on this system, and which way.
  *
  * A birth of zero seconds and zero nanoseconds, or of -1, counts as none:
- * some systems print that for a file system that has no birth time.
+ * some systems print that for a file system that has no birth time.  Only a
+ * system with statx or a birth member in struct stat has a caller (OpenBSD has
+ * neither).
  */
 static void seen_set_birth(WpeSeen *s, const struct timespec *birth, WpeSeenBirthTrust trust)
 {
@@ -273,6 +282,7 @@ static void seen_set_birth(WpeSeen *s, const struct timespec *birth, WpeSeenBirt
  s->seen_birth_trust = trust;
  s->seen_birth = *birth;
 }
+#endif
 
 /**
  * WPE_PLATFORM_BIRTH_TRUST - The trust class of a birth a struct stat carries, a build fact.
