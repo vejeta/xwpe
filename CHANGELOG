@@ -32,6 +32,10 @@ Bugs fixed in 1.6.x:
 * Ctrl-O U, M and H on a block that is all of a full wrapped row put the first
   help mark in front of the word that went to the next row.  It stands in front
   of the block now.
+* A block of blank lines moved among blank lines took an Undo step though
+  nothing had changed.  It takes none now.
+* Ctrl-R of Duplicate Line, on a line that held only an unused indent, marked
+  other text than the block you had.
 * Ctrl-U could lose a breakpoint after a Backspace that joined its line to a
   wrapped line above.
 * Ctrl-U of a cut, copied or moved block, and Ctrl-R, leave a marker you set
