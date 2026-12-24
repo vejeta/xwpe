@@ -465,7 +465,7 @@ def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
 
 
 # @scenario SC-ai-agent-51
-@pytest.mark.parametrize("mode", ["warnmid", "warnbefore"])
+@pytest.mark.parametrize("mode", ["warnmid", "warnbefore", "warnnone"])
 def test_a_word_on_the_error_stream_inside_or_before_an_event_does_not_hang_the_turn(tmp_path, mode):
     """The engine's error stream and its events are one stream: a warning in the middle of a long event, or before one
     with no line break, must not make the event words: the turn ends and its answer is kept."""
