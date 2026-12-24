@@ -2620,7 +2620,11 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
  " Paused: no line of your own is on the stack (the Stack window shows where)"
+#define E_D_PAUSED_OTHER_THREAD_LINE \
+ " Paused: shows another thread than the one stopped, the one that runs your code"
+#define E_D_THREADS_MAX 16         /* threads looked through for the user's code */
 static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
+static int g_dap_pause_other_thread; /* the stack shown is another thread's than the paused one */
 #define E_D_PAUSE_MISSED_LINE \
  " The interrupt did not stop the program: this is its next stop"
 
@@ -2730,7 +2734,9 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (e_d_refusal_said)
   return;
- if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
+ if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
+ else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
  else if (pause == E_D_PAUSE_TAKEN)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
@@ -5040,6 +5046,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  if (e_d_end_show.kept)
   wpe_paint_show(e_d_session_end_show, NULL, E_D_END_SHOW_WHAT);
  e_d_session_serial++;
+ g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
+ g_dap_pause_other_thread = 0;     /* whichever debugger starts */
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -10237,6 +10245,7 @@ static int e_d_script_connect(FENSTER *f)
  * ===================================================================== */
 
 static e_dap_session *g_dap = NULL;       /* the live adapter session, or NULL */
+static int g_dap_type_before;             /* e_deb_type before an adapter's session took it */
 static e_bsp_session *g_bsp = NULL;       /* JVM/Scala: the build server hosting
                                              the DAP adapter, kept alive for the
                                              whole session (NULL otherwise)     */
@@ -10619,6 +10628,8 @@ static void e_d_dap_quit(FENSTER *f)
  g_dap_run_fd = -1;
  g_dap_stop_file[0] = '\0';
  g_dap_stop_line = -1;
+ if (e_deb_type == DEB_DAP)
+  e_deb_type = g_dap_type_before;     /* the next start picks its debugger from the file started */
 }
 
 /**
@@ -12602,6 +12613,18 @@ void e_d_bsp_cancel(void)
 }
 
 /**
+ * e_d_dap_take_type - The adapter's session is the debugger now: the one the
+ * user chose is kept, and comes back when the session ends (e_d_dap_quit),
+ * so the next start decides again from the file it starts.
+ */
+static void e_d_dap_take_type(void)
+{
+ if (e_deb_type != DEB_DAP)
+  g_dap_type_before = e_deb_type;
+ e_deb_type = DEB_DAP;
+}
+
+/**
  * e_d_dap_forget_last_stop - A new session starts: where the last one stopped
  * and what its Pause said are not this one's.
  */
@@ -12610,7 +12633,6 @@ static void e_d_dap_forget_last_stop(void)
  g_dap_stop_file[0] = '\0';
  g_dap_stop_line = -1;
  g_dap_stop_reason[0] = '\0';
- g_dap_pause_no_user = 0;
 }
 
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
@@ -12712,7 +12734,7 @@ static int e_d_dap_start(FENSTER *f)
  if (refused > 0)
   e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
  e_d_dap_add_start_cursor();
- e_deb_type = DEB_DAP;
+ e_d_dap_take_type();
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
  if (!strcmp(adapter[0], E_D_DAP_GDB_NAME))
   e_dap_set_exit_query(g_dap, E_D_DAP_GDB_EXITSIGNAL);
@@ -15495,6 +15517,47 @@ static int e_d_debugger_of_kind(FENSTER *f)
  return(E_OPT_DEBUGGER_UNSET);
 }
 
+/* The debugger the user had when a file's kind took another one for a start
+   (a Python file's pdb, a Java file's jdb), and what the kind took. */
+static int g_kind_type_user = -1;
+static int g_kind_type_taken;
+
+/**
+ * e_d_kind_type_keep - A file's kind is about to take the debugger: keep
+ * the one in force, once, so a file of another kind gets it back.
+ * @kind: the debugger the kind takes.
+ */
+static void e_d_kind_type_keep(int kind)
+{
+ if (g_kind_type_user < 0)
+  g_kind_type_user = e_deb_type;
+ g_kind_type_taken = kind;
+}
+
+/**
+ * e_d_kind_type_give_back - A file of no kind starts: it gets the debugger
+ * the user had, not the one the last file's kind left in force.
+ *
+ * Nothing is given back when he chose another in Options since.
+ */
+static void e_d_kind_type_give_back(void)
+{
+ if (g_kind_type_user >= 0 && e_deb_type == g_kind_type_taken)
+  e_deb_type = g_kind_type_user;
+ g_kind_type_user = -1;
+}
+
+/**
+ * e_d_kind_type_settle - Before a start plans its debugger: a file whose
+ * kind picks none gets the debugger the user had.
+ * @f: the source window.
+ */
+static void e_d_kind_type_settle(FENSTER *f)
+{
+ if (e_d_debugger_of_kind(f) == E_OPT_DEBUGGER_UNSET)
+  e_d_kind_type_give_back();
+}
+
 /**
  * e_d_debugger_wanted - The debugger this start plans first.
  * @f: the source window.
@@ -15510,6 +15573,7 @@ static int e_d_debugger_wanted(FENSTER *f)
 
  if (kind == E_OPT_DEBUGGER_UNSET)
   return(e_d_folder_debugger());
+ e_d_kind_type_keep(kind);
  e_d_deb_origin = WPE_FROM_USER;
  return(kind);
 }
@@ -15612,8 +15676,10 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
  */
 static int e_d_start_wanted(ECNT *cn, FENSTER *f)
 {
- int ret = e_d_start_planned(cn, f, e_d_debugger_wanted(f));
+ int ret;
 
+ e_d_kind_type_settle(f);
+ ret = e_d_start_planned(cn, f, e_d_debugger_wanted(f));
  if (ret != E_D_EXEC_USE_OWN)
   return(ret);
  /* "Use mine" on the debugger the folder named: the user's own is planned
@@ -15669,11 +15735,16 @@ static int e_d_source_to_debug(ECNT *cn, FENSTER **f)
 static int e_d_ask_first(FENSTER *f)
 {
  const char *said = e_d_pending_status;
- char *debugger = e_debugger, *swtch = e_deb_swtch;
- int type = e_deb_type, origin = e_d_deb_origin, ret;
+ char *debugger, *swtch;
+ int type, origin, ret;
 
  if (e_d_source_to_debug(f->ed, &f))
   return(-1);
+ e_d_kind_type_settle(f);              /* before the debugger in force is kept below */
+ debugger = e_debugger;
+ swtch = e_deb_swtch;
+ type = e_deb_type;
+ origin = e_d_deb_origin;
  e_d_ask_only = 1;
  ret = e_d_start_wanted(f->ed, f);
  e_d_ask_only = 0;
@@ -23234,6 +23305,12 @@ typedef struct
  unsigned long windows_serial; /* the session they were answered in */
  int windows_held;           /* the answered watches wait for the screen's
                                 owner to fill their window */
+ int threads[E_D_THREADS_MAX]; /* the threads Pause looks through for his code */
+ int nthreads;               /* how many of them */
+ int thread_at;              /* the next one to ask */
+ int orig_thread;            /* the thread Pause stopped */
+ int thread_found;           /* one of them runs his code and is shown */
+ int thread_restore;         /* none does: the paused thread's stack is asked again */
 } E_D_DAP_CTX;
 
 static E_D_DAP_CTX e_d_dc;
@@ -23285,6 +23362,21 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
 }
 
 /**
+ * e_d_dap_stack_has_users_frame - Is a frame of the stack just read the
+ * user's own code?
+ * Return: 1 when one is.
+ */
+static int e_d_dap_stack_has_users_frame(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_nframes; i++)
+  if (e_d_dap_frame_is_users(&e_d_frames[i]))
+   return(1);
+ return(0);
+}
+
+/**
  * e_d_dap_pause_leave_unmarked - Pause stopped where no frame is the user's
  * (a runtime thread, a library with no source here): mark nothing, say so.
  *
@@ -23319,6 +23411,7 @@ static int e_d_dap_pause_pick(int by_pause)
  int i;
 
  g_dap_pause_no_user = 0;
+ g_dap_pause_other_thread = 0;
  if (e_d_dap_in_user_code() && g_dap_stop_file[0])
   return(0);
  for (i = 0; i < e_d_nframes; i++)
@@ -23351,6 +23444,116 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  e_d_dap_take_frames(ans);
  if (st->pause || st->signal)
   st->pause_frame = e_d_dap_pause_pick(st->pause);
+ return(E_D_STEP_NEXT);
+}
+
+/* steps: Pause stopped a thread with no line of his on its stack; look at the
+   other threads for the one that runs his code, and show that one */
+
+/**
+ * e_d_dc_looks_for_thread - Is the thread search wanted at this stop?
+ * @st: the context.
+ * Return: 1 when Pause left no line of his and the search is not over.
+ */
+static int e_d_dc_looks_for_thread(const E_D_DAP_CTX *st)
+{
+ return(st->pause && g_dap_pause_no_user && !st->thread_found);
+}
+
+static int e_d_dc_threads_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ if (!e_d_dc_looks_for_thread(st))
+  return(0);
+ st->orig_thread = e_dap_thread(g_dap);
+ return(e_dap_stage_threads(g_dap, cmd, n));
+}
+
+static int e_d_dc_threads_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ (void)how;
+ st->nthreads = e_dap_answer_threads(ans, st->threads, E_D_THREADS_MAX);
+ if (st->nthreads < 0)
+  st->nthreads = 0;
+ st->thread_at = 0;
+ return(E_D_STEP_NEXT);
+}
+
+/**
+ * e_d_dc_next_thread - The next thread to look at, the paused one skipped.
+ * @st: the context.
+ * Return: its id, or -1 when none is left.
+ */
+static int e_d_dc_next_thread(E_D_DAP_CTX *st)
+{
+ while (st->thread_at < st->nthreads)
+ {
+  if (st->threads[st->thread_at] != st->orig_thread)
+   return(st->threads[st->thread_at]);
+  st->thread_at++;
+ }
+ return(-1);
+}
+
+static int e_d_dc_thread_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+ int id;
+
+ if (!e_d_dc_looks_for_thread(st) || (id = e_d_dc_next_thread(st)) < 0)
+  return(0);
+ return(e_dap_stage_stack_trace_of(g_dap, id, E_D_FRAMES_MAX, cmd, n));
+}
+
+/**
+ * e_d_dc_thread_adopt - The thread just read runs his code: it is the one
+ * the session, the Stack window and the mark follow from now on.
+ * @st: the context; @id: the thread.
+ */
+static void e_d_dc_thread_adopt(E_D_DAP_CTX *st, int id)
+{
+ e_dap_select_thread(g_dap, id);
+ e_d_dap_pause_pick(1);
+ g_dap_pause_other_thread = 1;      /* the status row says it is not the paused one */
+ st->thread_found = 1;
+}
+
+static int e_d_dc_thread_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+ int id = st->threads[st->thread_at];
+
+ (void)how;
+ e_d_dap_take_frames(ans);
+ st->thread_at++;
+ if (e_d_dap_stack_has_users_frame())
+ {
+  e_d_dc_thread_adopt(st, id);
+  return(E_D_STEP_NEXT);
+ }
+ st->thread_restore = 1;            /* the frames are another thread's: ask the paused one's again */
+ if (e_d_dc_next_thread(st) >= 0)
+  return(E_D_STEP_AGAIN);
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_dc_restore_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ if (!st->thread_restore || st->thread_found)
+  return(0);
+ return(e_dap_stage_stack_trace_of(g_dap, st->orig_thread, E_D_FRAMES_MAX, cmd, n));
+}
+
+static int e_d_dc_restore_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how; (void)ctx;
+ e_d_dap_take_frames(ans);
+ e_d_dap_pause_pick(1);             /* none of the others is his: today's words */
  return(E_D_STEP_NEXT);
 }
 
@@ -23453,6 +23656,9 @@ static int e_d_dc_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_dap_stop_steps[] =
 {
  { e_d_dc_frames_cmd, e_d_dc_frames_answered },
+ { e_d_dc_threads_cmd, e_d_dc_threads_answered },
+ { e_d_dc_thread_cmd, e_d_dc_thread_answered },
+ { e_d_dc_restore_cmd, e_d_dc_restore_answered },
  { e_d_dc_signal_cmd, e_d_dc_signal_answered },
  { e_d_dc_watch_cmd,  e_d_dc_watch_answered },
  { NULL, NULL }

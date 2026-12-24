@@ -6,10 +6,14 @@ or none the user wrote.  What the user expects is what a crash in library code
 shows: the mark on the innermost line that is his own, and the Stack window for
 the rest.  When no frame is his, the status row says so and nothing is marked.
 """
+import os
+
 import pytest
 
 from host_tools import require
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, wait_trace, wait_until
+
+QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
 CTRL_G = "\x07"
 PAUSE_START_S = 90         # a build, an adapter and the program's first words
@@ -121,15 +125,17 @@ def test_a_stop_with_no_line_of_his_keeps_the_stepping_bar(tmp_path, adapter, to
     his to mark: the program is stopped all the same, so the bar names the
     stepping keys and not the keys of a program that runs."""
     require("rustc", tool)
+    trace = tmp_path / "ui.trace"
     with WpeSession(str(tmp_path), LIBC_CRASH, filename="main.rs", wait=2.0,
-                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+                    env_extra={"XWPE_DAP_ADAPTER": adapter,
+                               "XWPE_UI_TRACE": str(trace)}) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the stop at the start"), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: " OK " in _text(w), PAUSE_START_S,
                           what="the box of the crash"), _text(w)
-        w._drain(1.2)
+        assert wait_trace(w, str(trace), QUIET_LINE, PAUSE_START_S), "the box's second never ended"
         w.key("\r", delay=0.6)
         assert wait_until(w, lambda: STEPPING_KEYS in w.display()[-1], PAUSE_STOP_S,
                           what="the stepping bar of a stopped program"), _text(w)
@@ -287,3 +293,108 @@ def test_run_after_an_adapter_session_starts_the_file_on_top(tmp_path, first):
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: (tmp_path / "ran_python").exists(), PAUSE_START_S,
                           what="the Python file on top running"), _text(w)
+
+
+# Pause that caught a thread with only the C library on its stack, while another thread runs his code.
+RUST_TWO_THREADS = (
+    'extern "C" {\n'
+    "    fn pthread_create(t: *mut u64, a: *const u8, f: extern \"C\" fn(*mut u8) -> *mut u8, d: *mut u8) -> i32;\n"
+    "    fn pause() -> i32;\n}\n"
+    "fn main() {\n    let mut t = 0u64;\n"
+    "    let f: extern \"C\" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(pause as *const ()) };\n"
+    "    unsafe { pthread_create(&mut t, std::ptr::null(), f, std::ptr::null_mut()); }\n"
+    "    loop {\n        std::thread::sleep(std::time::Duration::from_millis(1));\n    }\n}\n"
+)
+C_LOOP_LINES = (9, 10)       # the loop of main, which is the thread that runs his code
+PAUSE_THREAD_STUB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     "stubs", "gdb-dap-pause-thread")
+OTHER_THREAD_WORDS = "shows another thread than the one stopped"
+
+
+# @scenario SC-debug-172
+def test_pause_that_caught_a_thread_with_no_line_of_his_shows_the_thread_that_runs_it(tmp_path):
+    """Thread 2 has only the C library on its stack (the stand-in adapter says
+    it is the one Pause stopped); thread 1 runs his loop.  The mark is on his
+    loop, the Stack window shows that thread, and the status row says the
+    thread shown is not the one that was stopped."""
+    require("rustc", "gdb")
+    env = {"XWPE_DAP_ADAPTER": "gdb",
+           "PATH": PAUSE_THREAD_STUB_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), RUST_TWO_THREADS, filename="main.rs", wait=2.0,
+                    env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in C_LOOP_LINES, PAUSE_STOP_S,
+                          what="the mark on the loop of the thread that runs his code"), _text(w)
+        assert wait_until(w, lambda: OTHER_THREAD_WORDS in _text(w), PAUSE_STOP_S,
+                          what="the words that another thread is shown"), _text(w)
+
+
+# A session of each language, ended, and a start of each other: the file on top starts, its
+# line is marked, and Pause says its own words.  The first file lives in a folder of its own,
+# so a Go package never holds the C file and the other way round.
+LANGUAGES = {
+    "rust": ("main.rs", RAN_RS, ("rustc", "gdb"), ""),
+    "go": ("main.go", RAN_GO, ("dlv", "go"), "module dapdemo\n\ngo 1.21\n"),
+    "python": ("p.py", RAN_PY, ("python3",), ""),
+    "c": ("main.c", RAN_C, ("gcc", "gdb"), ""),
+}
+SESSION_PAIRS = [(a, b) for a in sorted(LANGUAGES) for b in sorted(LANGUAGES) if a != b]
+NO_LINE_WORDS = "no line of your own"
+
+
+def _write_first(tmp_path, lang):
+    """The first language's file in a folder of its own (with its go.mod); returns its name."""
+    name, text, _tools, module = LANGUAGES[lang]
+    folder = tmp_path / (lang + "src")
+    folder.mkdir()
+    if module:
+        (folder / "go.mod").write_text(module)
+    return lang + "src/" + name
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,second", SESSION_PAIRS,
+                         ids=["%s-then-%s" % p for p in SESSION_PAIRS])
+def test_a_session_of_one_language_then_a_start_of_another(tmp_path, first, second):
+    """The first session ends; the second file is opened and on top; Run starts
+    it (its program runs), and Pause in it says its own words, never those of
+    the session before."""
+    for tool in LANGUAGES[first][2] + LANGUAGES[second][2]:
+        require(tool)
+    name = _write_first(tmp_path, first)
+    second_name, second_text, _t, _m = LANGUAGES[second]
+    (tmp_path / second_name).write_text(second_text)
+    if LANGUAGES[second][3]:
+        (tmp_path / "go.mod").write_text(LANGUAGES[second][3])
+    ran = tmp_path / "ran"
+    with WpeSession(str(tmp_path), LANGUAGES[first][1], filename=name, wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": "gdb"}) as w:
+        if first == "python":
+            w.key(F8, delay=1.0)                       # pdb starts at the script's first line
+        else:
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first session's stop"), _text(w)
+        w.key(CTRL_G, "q", delay=2.5)
+        w.key(F3_FILES, delay=0.5)
+        w.key(second_name, delay=0.6)
+        w.key("\r", delay=1.2)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None or ran.exists(),
+                          PAUSE_START_S, what="the second start's stop"), _text(w)
+        if not ran.exists():
+            w.key(CTRL_G, "r", delay=1.0)            # past the stop at the start
+        assert wait_until(w, ran.exists, PAUSE_START_S,
+                          what="the program of the file on top"), _text(w)
+        assert ran.read_text() == second, _text(w)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: "Paused" in _text(w) or PYTHON_ASKED in _text(w),
+                          PAUSE_STOP_S, what="Pause's own words"), _text(w)
+        assert NO_LINE_WORDS not in _text(w), _text(w)

@@ -432,6 +432,15 @@ int  e_dap_stage_command(e_dap_session *s, const char *text, char *cmd,
                          size_t n);
 int  e_dap_stage_evaluate(e_dap_session *s, const char *expr, char *cmd,
                           size_t n);
+/* Another thread's stack, the threads' ids, and the thread later requests
+ * name: a Pause that stopped a thread of the runtime looks at the others for
+ * the one that runs the user's code. */
+int  e_dap_stage_stack_trace_of(e_dap_session *s, int thread, int levels, char *cmd,
+                                size_t n);
+int  e_dap_stage_threads(e_dap_session *s, char *cmd, size_t n);
+int  e_dap_answer_threads(const E_D_ANSWER *ans, int *ids, int max);
+void e_dap_select_thread(e_dap_session *s, int thread);
+int  e_dap_thread(const e_dap_session *s);
 int  e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd,
                              size_t n);
 int  e_dap_stage_breakpoints(e_dap_session *s, const char *file,

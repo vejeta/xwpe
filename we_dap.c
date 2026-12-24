@@ -2312,17 +2312,64 @@ int e_dap_stage_command(e_dap_session *s, const char *text, char *cmd,
  return ok;
 }
 
-int e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd, size_t n)
+int e_dap_stage_stack_trace_of(e_dap_session *s, int thread, int levels, char *cmd, size_t n)
 {
  struct json_object *args;
 
  if (!s || levels <= 0)
   return 0;
  args = json_object_new_object();
- json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
+ json_object_object_add(args, "threadId", json_object_new_int(thread));
  json_object_object_add(args, "startFrame", json_object_new_int(0));
  json_object_object_add(args, "levels", json_object_new_int(levels));
  return dap_stage(s, "stackTrace", args, cmd, n);
+}
+
+int e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd, size_t n)
+{
+ if (!s)
+  return 0;
+ return e_dap_stage_stack_trace_of(s, s->thread_id, levels, cmd, n);
+}
+
+int e_dap_stage_threads(e_dap_session *s, char *cmd, size_t n)
+{
+ if (!s)
+  return 0;
+ return dap_stage(s, "threads", json_object_new_object(), cmd, n);
+}
+
+static struct json_object *dap_answer_json(const E_D_ANSWER *ans);
+
+int e_dap_answer_threads(const E_D_ANSWER *ans, int *ids, int max)
+{
+ struct json_object *m = dap_answer_json(ans);
+ struct json_object *list = obj_obj(obj_obj(m, "body"), "threads");
+ int i, n = 0;
+
+ if (!m)
+  return -1;
+ if (list && json_object_is_type(list, json_type_array))
+ {
+  n = (int)json_object_array_length(list);
+  if (n > max)
+   n = max;
+  for (i = 0; i < n; i++)
+   ids[i] = obj_int(json_object_array_get_idx(list, i), "id", 0);
+ }
+ json_object_put(m);
+ return n;
+}
+
+void e_dap_select_thread(e_dap_session *s, int thread)
+{
+ if (s)
+  s->thread_id = thread;
+}
+
+int e_dap_thread(const e_dap_session *s)
+{
+ return s ? s->thread_id : 0;
 }
 
 static struct json_object *dap_breakpoints_args(const char *path,

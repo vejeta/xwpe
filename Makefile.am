@@ -3091,6 +3091,7 @@ EXTRA_DIST = \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
   tests/stubs/gdb-dap-no-program/gdb \
+  tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
   tests/stubs/full-pipe/lldb-dap \
   tests/stubs/jdb/jdb \

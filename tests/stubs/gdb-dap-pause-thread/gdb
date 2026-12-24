@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""A gdb over its debug adapter protocol that names a thread of its own choice for a Pause.
+
+It stands in front of the real gdb: everything the editor sends goes to gdb
+and what gdb writes goes to the editor, byte for byte, except that every
+`stopped` event after the first one says the thread in XWPE_STUB_PAUSE_THREAD
+(default 2) stopped.  A program with a worker that only waits in the C library
+and a thread that runs the user's code then shows the editor a Pause that
+caught the thread with no line of his, as the real adapters do when the
+signal lands there, without a clock deciding which thread that is.
+
+Nothing here waits on a clock.  SIGINT is passed to gdb.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HEADER_END = b"\r\n\r\n"
+READ_MAX = 65536
+FIRST_STOP = 1       # the stop at the start is passed on as it is; the later ones name the thread
+
+
+def real_gdb():
+    """The gdb this one stands in front of: the next one on PATH."""
+    given = os.environ.get("XWPE_STUB_REAL_GDB", "")
+    if given:
+        return given
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("gdb", path=os.pathsep.join(dirs))
+    if not found:
+        sys.exit("gdb-dap-pause-thread: no real gdb on PATH")
+    return found
+
+
+def frames_after(buf, fd):
+    """The messages written on a descriptor, each whole; @buf is what was read already."""
+    while True:
+        while HEADER_END in buf:
+            head, rest = buf.split(HEADER_END, 1)
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length"):
+                    length = int(line.split(b":")[1])
+            if len(rest) < length:
+                break
+            yield rest[:length]
+            buf = rest[length:]
+        chunk = os.read(fd, READ_MAX)
+        if not chunk:
+            return
+        buf += chunk
+
+
+def to_gdb(gdb):
+    while True:
+        chunk = os.read(0, READ_MAX)
+        if not chunk:
+            break
+        gdb.stdin.write(chunk)
+        gdb.stdin.flush()
+    gdb.stdin.close()
+
+
+def other_thread(body, stops):
+    """The message, with the thread of a later stopped event changed."""
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return body
+    if message.get("type") != "event" or message.get("event") != "stopped":
+        return body
+    if stops[0] <= FIRST_STOP:
+        return body
+    body_of = message.get("body") or {}
+    body_of["threadId"] = int(os.environ.get("XWPE_STUB_PAUSE_THREAD", "2"))
+    return json.dumps(message).encode()
+
+
+def count_stop(body, stops):
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return
+    if message.get("type") == "event" and message.get("event") == "stopped":
+        stops[0] += 1
+
+
+def main():
+    gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE)
+    signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
+    threading.Thread(target=to_gdb, args=(gdb,), daemon=True).start()
+    stops = [0]
+    out = gdb.stdout.fileno()
+    first = os.read(out, READ_MAX)
+    if first and not first.lower().startswith(b"content-length"):
+        os.write(1, first)                 # not the protocol (gdb --version): as it is
+        while True:
+            chunk = os.read(out, READ_MAX)
+            if not chunk:
+                break
+            os.write(1, chunk)
+        sys.exit(gdb.wait())
+    for body in frames_after(first, out):
+        count_stop(body, stops)
+        body = other_thread(body, stops)
+        os.write(1, b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.exit(gdb.wait())
+
+
+main()
