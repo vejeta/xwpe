@@ -103,8 +103,13 @@ Bugs fixed in 1.6.x:
   the next start says the talk is kept, and typing /resume as the task goes on
   with the engine's own session, with what it had read read again first.  A
   command of your own, or another program of the same name, is given no session
-  word.  Clear conversation clears these talks too.  Two editors on one folder no
-  longer lose each other's turns, and a long record is cut, not left unreadable.
+  word.  Clear conversation clears these talks too.  What a hosted engine says on
+  its error stream ("No conversation found", "Please run /login") is now shown
+  instead of thrown away, and a talk ends only when the engine says it does not
+  know the session: any other failure leaves it, and /resume tries again.  Two
+  editors on one folder no longer lose each other's turns or what each read, a
+  clear is not undone by an editor that had not heard of it, and a long record is
+  cut, not left unreadable.
 * A long symbol in the language server's list (workspace symbols, outline,
   completion) is cut by the cells it takes, on a whole letter, with "..." at
   its end.  A symbol of wide letters was cut inside a letter and the box was
