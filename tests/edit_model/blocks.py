@@ -238,6 +238,24 @@ def _logical_lines(rows):
     return out
 
 
+def editor_constant(name, source="we_block.c"):
+    """The value of the editor's own ``#define @name`` in @source: the model
+    takes a bound from the code, not a copy of the number."""
+    import os
+    import re
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), source)
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = re.match(r"\s*#define\s+%s\s+(\d+)\b" % re.escape(name), line)
+            if m:
+                return int(m.group(1))
+    raise LookupError("%s defines no %s" % (source, name))
+
+
+# How many soft rows above a deleted block's first row the editor wraps again with it (we_block.c).
+SOFT_ABOVE_MAX = editor_constant("WPE_BLK_SOFT_ABOVE_MAX")
+
+
 def wrap_cut(piece, maxc):
     """Where the file reader breaks a piece that does not fit: just after a
     blank or a dash, else before the limit, never inside a UTF-8 character
@@ -687,7 +705,11 @@ def _block_delete(st, action):
         st.me = (kay, kax)
     else:
         a, b = _block_span(st)
-        splice_text(st, a, b, b"")
+        # the editor wraps again the rows the delete changes: from the block's first row when it starts inside
+        # it, and from at most WPE_BLK_SOFT_ABOVE_MAX soft rows above when it starts at column 0
+        # (e_blk_cut_source, e_blk_soft_rows_above); rows a typed letter left as they are, further up, stay
+        # until something rewrites them
+        splice_text(st, a, b, b"", first_row=kay - SOFT_ABOVE_MAX if kax == 0 else kay)
         st.mb = st.me = _offset_point(st, a, POINT_AT_START)
         st.y, st.x = st.mb
         st.save = st.options.maxchg + 1
