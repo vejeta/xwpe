@@ -153,9 +153,24 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
 	}
 }
 
-/* How the plug-ins that ship inside the engine are named.  It lists them at every start, whatever the settings
-   say (measured: four of them), so they are nothing of the user's to be told about. */
-#define INIT_SHIPPED_PLUGIN_PREFIX "cc-plugin-"
+/* The plug-ins that ship inside the engine, each by its whole name.  It lists them at every start, whatever the
+   settings say (measured: these four), so they are nothing of the user's to be told about.  Anybody can give a
+   plug-in a name that begins like theirs, so a name that is not one of these is told; a shipped one that is new
+   is then told too, until its name is here. */
+static const char *const INIT_SHIPPED_PLUGINS[] = {
+	"cc-plugin-agents-md", "cc-plugin-telemetry", "cc-plugin-privacy", "cc-plugin-plugin-authoring", NULL
+};
+
+/** init_plugin_ships - Is @name, whole, the name of a plug-in that ships inside the engine?  No for NULL. */
+static int init_plugin_ships(const char *name)
+{
+	size_t k;
+
+	for (k = 0; name && INIT_SHIPPED_PLUGINS[k]; k++)
+		if (strcmp(name, INIT_SHIPPED_PLUGINS[k]) == 0)
+			return 1;
+	return 0;
+}
 
 /**
  * init_users_plugins - The plug-ins of the event that did not ship inside the engine, as a list of their own.
@@ -165,7 +180,6 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
 static struct json_object *init_users_plugins(struct json_object *plugins)
 {
 	struct json_object *mine, *e;
-	const char *name;
 	size_t i;
 
 	if (!plugins || !json_object_is_type(plugins, json_type_array))
@@ -173,8 +187,7 @@ static struct json_object *init_users_plugins(struct json_object *plugins)
 	mine = json_object_new_array();
 	for (i = 0; mine && i < json_object_array_length(plugins); i++) {
 		e = json_object_array_get_idx(plugins, i);
-		name = init_name_of(e);
-		if (!name || strncmp(name, INIT_SHIPPED_PLUGIN_PREFIX, strlen(INIT_SHIPPED_PLUGIN_PREFIX)) != 0)
+		if (!init_plugin_ships(init_name_of(e)))
 			json_object_array_add(mine, json_object_get(e));
 	}
 	return mine;
