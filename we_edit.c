@@ -4819,6 +4819,15 @@ typedef struct {
  int ins_n;
 } ETabPlan;
 
+/** e_row_blank_from - Is there nothing but blanks from byte @x of row @y to its end? */
+static int e_row_blank_from(const BUFFER *b, int y, int x)
+{
+ for (; x < wpe_row_len(b, y); x++)
+  if (!isspace(wpe_row_byte(b, y, x)))
+   return(0);
+ return(1);
+}
+
 /**
  * e_tab_a_ind_plan - Read what Tab with auto-indent will do on the cursor's
  * row of @b: the rows above give the indent the line takes.
@@ -4830,7 +4839,7 @@ typedef struct {
 static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
- int line, x, cursor_col, k;
+ int line, x, cursor_col;
  int do_auto_indent = 0;
  int first_nospace_k;
  int line_ends;       /* the line ends with this row: blanks at its end are the line's last */
@@ -4860,19 +4869,8 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
      bytes of the row */
   if(b->b.x > first_nospace_k)
   {
-   /* nospace char before curr pos */
-
-   /* are there nospace chars under and after cursor pos */
-   do_auto_indent = line_ends;
-   for (k = b->b.x; k < wpe_row_len(b, line); k++)
-   {
-    if (!isspace(wpe_row_byte(b, line, k)))
-    {
-     /* yes, there are */
-     do_auto_indent = 0;
-     break;
-    }
-   }
+   /* nospace char before curr pos: are there none under and after it? */
+   do_auto_indent = line_ends && e_row_blank_from(b, line, b->b.x);
    if (do_auto_indent)
    {
     /* erase all tail spaces */
