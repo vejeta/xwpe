@@ -1600,6 +1600,10 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
         prefix = min(prefix, old_starts[place[0]] + min(place[1], len(old_rows[place[0]].data)))
     grown = len(new_text) - len(old_text)
     pure_insertion = grown > 0 and old_text[prefix:] == new_text[prefix + grown:]
+    common_suffix = 0
+    while (common_suffix < len(old_text) - prefix and common_suffix < len(new_text) - prefix
+           and old_text[len(old_text) - 1 - common_suffix] == new_text[len(new_text) - 1 - common_suffix]):
+        common_suffix += 1
     for n, (py, px) in enumerate(st.pt):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
@@ -1611,6 +1615,13 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
             # its byte, whichever row the rows' identity makes of it
             removed[n] = off
             moved.append(_offset_point(new_rows, new_starts, off))
+            continue
+        replaced_end = len(old_text) - common_suffix
+        if (by_place == BY_PLACE_BEFORE_IT and not pure_insertion and prefix < off < replaced_end
+                and prefix + common_suffix < len(old_text)):
+            # a marker inside the text a typed or pasted run replaced goes to the first byte of the new text
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, min(prefix, len(new_text))))
             continue
         if by_place and off == prefix and not pure_insertion and prefix < len(old_text):
             # a change that starts at the marker's place (a selection replaced, text taken out from there) leaves
