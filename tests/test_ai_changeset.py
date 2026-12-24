@@ -1158,7 +1158,7 @@ def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private
         "the real index was staged:\n" + _git_out(tmp_path, "status", "--porcelain")
 
 
-HOOKS_QUESTION_START = 3       # the commit's third git after the review: its version, the stage, then the question about hooks
+HOOKS_QUESTION_START = 3      # the commit's third git after the review: its version, the stage, then the question about hooks
 
 
 # @scenario SC-ai-agent-63
@@ -1198,6 +1198,49 @@ def test_an_esc_in_the_question_about_hooks_stops_the_commit_and_names_no_hook(t
     text = "\n".join(pane)
     assert "commit stopped, nothing was committed" in text, text
     assert "commit hook" not in text and "private copy" not in text, text
+    assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
+
+
+# @scenario SC-ai-agent-63
+@pytest.mark.parametrize("answer", ["exit 3", "exit 0", "echo --path-format=absolute"],
+                         ids=["no-output-and-a-status", "empty-answer", "the-word-of-an-older-git-back"])
+def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hook(tmp_path, answer):
+    """Where no private copy can be made, git that gives no answer to the question about hooks (it ends with
+    a status and no output, says nothing, or prints back the word an older git does not know) leaves the
+    commit unmade, and the pane says that git did not say: it does not make the commit past a hook it did not
+    look for, and does not say that the repository has a commit hook when it has none."""
+    t = tmp_path / "t.c"
+    _git_repo(tmp_path)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    standin = tmp_path.parent / (tmp_path.name + ".gbin")
+    standin.mkdir()
+    prog = standin / "git"
+    armed = standin / "armed"
+    # a git that gives @answer when it is asked where the hooks are once the row has armed it (after the review
+    # is on screen), and is the real one otherwise
+    prog.write_text("#!/bin/sh\ncase \"$*\" in *\"--git-path hooks\"*) [ -e %s ] && { %s; } ;; esac\nexec %s \"$@\"\n"
+                    % (armed, answer, host_git.real_path()))
+    prog.chmod(0o755)
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (t, T_NEW)
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
+           "XDG_STATE_HOME": str(tmp_path.parent / (tmp_path.name + ".state")), "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "PATH": str(standin) + ":" + os.environ.get("PATH", ""), "XWPE_AI_CONTAIN_READ": str(standin)}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key(ENTER_KEY, delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        armed.write_text("")
+        s.key("c", delay=0.8)
+        s.key(ENTER_KEY, delay=1.0)
+        assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
+        pane = pane_text_with_history(s, ["did not say", "commit hook", "private copy"])
+    text = "\n".join(pane)
+    assert "git did not say whether your repository has a commit hook" in text, text
+    assert "cannot run it in a private copy" not in text, text      # what it says of a hook that is there
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
 
 

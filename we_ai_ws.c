@@ -11804,6 +11804,19 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  return ans.text;
 }
 
+/**
+ * ws_hooks_answer_is_path - Is this git's answer to the question where the hooks are a path?
+ * @answer: the answer, or NULL.
+ * Return: 1 when it starts with "/", else 0.
+ *
+ * The question asks for an absolute path.  An empty answer, or the word an older git prints back because it does not
+ * know the flag, is no answer: taking it for "no hooks" would pass the user's hook over without a word.
+ */
+static int ws_hooks_answer_is_path(const char *answer)
+{
+ return answer && answer[0] == '/';
+}
+
 /** The hooks a `git commit` runs. */
 static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit" };
 
@@ -11826,8 +11839,16 @@ static int ws_hooks_present(void)
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);      /* a git is waited for inside a scope, as every wait is */
  dir = ws_git_answer(ck_dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
  outcome = wpe_ai_wait_scope_leave(&scope);
- if (!dir) return outcome == WPE_AI_WAIT_STOPPED ? WS_HOOKS_ASK_STOPPED : WS_HOOKS_UNTOLD;
+ if (outcome == WPE_AI_WAIT_STOPPED) {         /* Esc is his answer, also when git's came in the same moment */
+  free(dir);
+  return WS_HOOKS_ASK_STOPPED;
+ }
+ if (!dir) return WS_HOOKS_UNTOLD;
  dir[strcspn(dir, "\n")] = '\0';
+ if (!ws_hooks_answer_is_path(dir)) {
+  free(dir);
+  return WS_HOOKS_UNTOLD;
+ }
  for (i = 0; i < sizeof ws_commit_hook_names / sizeof ws_commit_hook_names[0] && !found; i++)
   found = WPE_FMT_WHOLE(path, "%s/%s", dir, ws_commit_hook_names[i]) != WPE_FMT_OK || access(path, X_OK) == 0;
  free(dir);
@@ -11992,7 +12013,7 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
  size_t len;
  char *buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
 
- if (!buf) wpe_gitfacts_fail(facts);
+ if (!ws_hooks_answer_is_path(buf)) wpe_gitfacts_fail(facts);
  else if (wpe_gitfacts_take_hooks(facts, buf, dir) != 0) wpe_gitfacts_fail(facts);
  free(buf);
  buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
@@ -12105,7 +12126,7 @@ static void ws_facts_take_answer(WpeGitFacts *facts, const WsFactsPlace *place, 
   ws_facts_take_repository(facts, place->dir, place->top);
   return;
  }
- if (wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
+ if (!ws_hooks_answer_is_path(a->hooks) || wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
  if (wpe_gitfacts_take_config(facts, a->config, a->len, place->top) != 0) wpe_gitfacts_fail(facts);
 }
 
