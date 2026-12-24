@@ -11,6 +11,7 @@ Self-skips if the graphical harness or --enable-ai is missing.
 import os
 
 import pytest
+import gui_owner
 from build_config import requires_gui
 from conftest import wait_for
 from test_question_typeahead import Held, AI_TRACE, UI_TRACE, WAIT_S
@@ -65,12 +66,20 @@ def test_the_write_box_waits_for_its_second(xwpe):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env("TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok", "auto")],
                          indirect=True, ids=["review"])
-def test_the_review_waits_for_its_second(xwpe):
+def test_the_review_waits_for_his_key(xwpe):
+    """He is in Messages, where a review shows, and presses nothing: the run ends and the review waits.  An a held
+    down keeps nothing; Alt-A O opens the review, and his next a is its answer."""
     h = Held(xwpe)
-    xwpe.key("F9", delay=3.0)              # a build opens Messages, where a review shows
-    xwpe.key("F6")                         # he goes there, so the review opens by itself
+    xwpe.key("F9", delay=3.0)              # a build opens Messages
+    xwpe.key("F6")
     _start(xwpe, "g")
-    _held_then_after_the_second(xwpe, h, "a", lambda: "changeset keep all" in h.ai(), "the review")
+    wait_for(lambda: gui_owner.QUESTION_WAITS in h.ai(), "the review to wait", WAIT_S)
+    for _ in range(HELD_PRESSES):
+        xwpe.key_now("a")
+    assert gui_owner.REVIEW_SETTLED not in h.ai() and "changeset keep all" not in h.ai(), h.ai()[-800:]
+    gui_owner.go_to_the_review(xwpe, h.ai, WAIT_S)
+    xwpe.key_now("a")
+    wait_for(lambda: "changeset keep all" in h.ai(), "his a to keep the changes", WAIT_S)
 
 
 # @scenario SC-ai-turn-42
