@@ -9989,6 +9989,18 @@ PY_TICK_PROG = program_gate.sleeping_program(
     PY_TICK_PROG, "the script ticks on its own: the file's growth is what "
     "shows the loop runs")
 PY_TICK_MORE = 5                 # ticks that prove the loop runs again
+# The same loop with a sleep long enough that the Pause of a loaded machine lands in it.
+PY_PAUSE_SLEEP_S = 8
+PY_PAUSE_PROG = (
+    "import time\n"
+    "print('ready', flush=True)\n"
+    "while True:\n"
+    "    with open(%%r, 'a') as f:\n"
+    "        f.write('x')\n"
+    "    time.sleep(%d)\n" % PY_PAUSE_SLEEP_S
+)
+PY_PAUSE_PROG = program_gate.sleeping_program(
+    PY_PAUSE_PROG, "the Pause is what interrupts the sleep, and the row proves it stops the script there")
 
 
 def _ticks(path):
@@ -10034,13 +10046,16 @@ def test_pause_under_pdb_with_a_breakpoint_shows_the_scripts_line_not_pdbs(
     only the script's frames: no sigint_handler, no row of another file."""
     _need("python3")
     ticks = str(tmp_path / "ticks")
-    with WpeSession(str(tmp_path), PY_TICK_PROG % ticks, filename="p.py",
+    with WpeSession(str(tmp_path), PY_PAUSE_PROG % ticks, filename="p.py",
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_TICK_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
-        # The Pause is sent once the loop runs, which its ticks say, not after a time.
-        assert _wait_for(w, lambda: _ticks(ticks) >= PY_TICK_MORE, START_TIMEOUT_S), \
-            "the loop should be running before the pause:\n%s" % _screen(w)
+        # The script says when it is in its sleep: it has written its tick and closed the
+        # file, and sleeps for longer than a loaded machine takes to send the Pause.  So the
+        # Pause lands in the sleep and never by luck inside open(), where it would stop in a
+        # library frame; that case is the row below it (a stop in a frame that is not the script's).
+        assert _wait_for(w, lambda: _ticks(ticks) >= 1, START_TIMEOUT_S), \
+            "the loop should be in its sleep before the pause:\n%s" % _screen(w)
         w.key(*CTRL_G_I, delay=0.5)
         assert _wait_for(w, lambda: PAUSED_LINE in _bottom_row(w),
                          PAUSE_TIMEOUT_S), \
@@ -10084,6 +10099,46 @@ PY_NESTED_MARKER = "77"
 PY_NESTED_CALLER_ROW = 1          # "#1  outer", under the loop's "#0  tick"
 PDB_HANDLER = "sigint_handler"
 PY_SCRIPT_FILE = "p.py"
+
+# A script that stands inside the library when the Pause comes: line 6 reads a codec's stream, and the
+# codec (a frozen module) waits in the pipe's read, so the deepest frame of the script is not its own.
+PY_FROZEN_BREAK_LINE = 2          # print('ready')
+PY_FROZEN_READ_LINE = 6           # reader.read(1)
+PY_FROZEN_PROG = (
+    "import codecs, os\n"
+    "print('ready', flush=True)\n"
+    "r, w = os.pipe()\n"
+    "reader = codecs.getreader('utf-8')(os.fdopen(r, 'rb'))\n"
+    "open(%r, 'w').close()\n"
+    "reader.read(1)\n"
+)
+PY_FROZEN_PROG = program_gate.sleeping_program(
+    PY_FROZEN_PROG, "the script waits in a read that nothing answers: the Pause is what ends the wait")
+FROZEN_FILE_REFUSAL = "Can't find file"
+
+
+# @scenario SC-debug-45
+def test_pause_under_pdb_in_a_library_frame_marks_the_scripts_own_line(tmp_path):
+    """The script waits inside a read the codec module does for it.  The Pause marks the line of the
+    script that called it and says Paused, and never an error box about a file of the library
+    ("Can't find file <frozen codecs>")."""
+    _need("python3")
+    blocked = str(tmp_path / "blocked")
+    with WpeSession(str(tmp_path), PY_FROZEN_PROG % blocked, filename="p.py",
+                    wait=1.5, cols=STACK_COLS) as w:
+        _stop_then_run_on(w, PY_FROZEN_BREAK_LINE, START_TIMEOUT_S,
+                          in_messages=False)
+        assert _wait_for(w, lambda: os.path.exists(blocked), START_TIMEOUT_S), \
+            "the script should reach its read:\n%s" % _screen(w)
+        w.key(*CTRL_G_I, delay=0.5)
+        assert _wait_for(w, lambda: PAUSED_LINE in _bottom_row(w),
+                         PAUSE_TIMEOUT_S), \
+            "Ctrl-G I should stop the script:\n%s" % _screen(w)
+        assert FROZEN_FILE_REFUSAL not in _screen(w), \
+            "the Pause told of a file of the library the editor cannot open:\n%s" % _screen(w)
+        assert _mark_line(w) == PY_FROZEN_READ_LINE, \
+            "the Pause should mark the script's line that called the read (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
 
 
 # @scenario SC-debug-45
