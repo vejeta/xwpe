@@ -6939,12 +6939,14 @@ static int buffer_change_span_end(const BUFFER *b, int y, int x, int n_out, int 
 
  if (y >= b->mxlines)
   return(y - 1);
- if (change == 'p')
-  return(y);
+ if (change == 'p' && n_out == 1)
+  return(y);               /* a byte over a byte is written where it stands */
  del = buffer_change_del_end(b, y, x, n_out);
  if (change == 'r')
   return(del);
  end = buffer_change_run_end(b, y);
+ if (change == 'p')
+  return(end);             /* a letter over a several byte character changes the row's width */
  if (change == 's' && del > end)
   end = del;
  return(end);

@@ -4620,6 +4620,25 @@ static void case_a_paste_into_a_wrapped_line_keeps_the_rows_below(void)
  fixture_free();
 }
 
+/* A letter typed over a character of several bytes changes the width of its
+   row: the words of the row below come up into it.  The change is counted
+   over the soft rows below, so its record holds them and the history stays. */
+static void case_an_overwrite_of_a_wide_character_may_pull_up_the_row_below(void)
+{
+ const char *seed[] = {"AXYZ~", "BBBB~", "CCCC", "L3"};
+ const char *after[] = {"AQBB~", "BB~"};
+ char before[4096];
+
+ fixture_spec(seed, 4);
+ snprintf(before, sizeof before, "%s", rows_of());
+ chk("37 a letter over three bytes", make_change(0, 1, 3, 1, 'p', 2, after, 2), E_BUFFER_CHANGE_KEPT);
+ chk("37 keeps its record", list_len(buf.ud), 1);
+ chk("37 which holds the two rows", buf.ud->n_old, 2);
+ chk("37 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("37 gives the rows back", rows_of(), before);
+ fixture_free();
+}
+
 /* An Undo that would put old rows over rows its record did not leave gives
    back text that never was: it is refused, the Undo list is cut there (the
    older steps sit on the same moved rows), the Redo list stays. */
@@ -4850,6 +4869,7 @@ int main(void)
  case_a_refused_change_that_opened_a_row_leaves_no_record();
  case_a_change_that_cuts_its_head_keeps_its_places();
  case_a_change_record_keeps_only_the_rows_that_changed();
+ case_an_overwrite_of_a_wide_character_may_pull_up_the_row_below();
  case_the_keys_of_a_paste_grow_one_record();
  case_a_paste_into_a_wrapped_line_keeps_the_rows_below();
  case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list();
