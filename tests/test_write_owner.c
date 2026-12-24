@@ -1296,6 +1296,7 @@ int fsync(int fd)
 typedef int (*open_fn)(const char *, int, ...);
 
 static char open_swap_at[512];    /* the name that changes hands ... */
+static char open_then_swap_at[512]; /* the same, just after its next open for writing */
 static char open_swap_from[512];  /* ... for this file, or is removed when "", at its next
                                      read-only open */
 static char open_plant_at[512];   /* a file appears under this name just before the next
@@ -1403,6 +1404,15 @@ static int open_hooked(const char *path, int flags, mode_t mode)
   open_fail_write_only = 0;
   errno = open_fail_with;
   return(-1);
+ }
+ if (open_then_swap_at[0] != '\0' && (flags & O_ACCMODE) != O_RDONLY && strcmp(path, open_then_swap_at) == 0)
+ {
+  int fd = real(path, flags, mode);
+
+  open_then_swap_at[0] = '\0';
+  if (rename(open_swap_from, path) != 0)
+   perror("rename after the open");
+  return(fd);
  }
  return(real(path, flags, mode));
 }
@@ -8166,14 +8176,15 @@ static void test_a_name_swapped_before_the_write_in_place_is_not_written(int how
 }
 
 /* A write in place that fails gives the file its bytes back as they were when the write began, read from the file
-   that is written.  @how 0: another program added a byte after the save began.  @how 1: another file takes the name
-   just as the old bytes would be read by it. */
+   that is written.  @how 0: another program wrote into it after the save began.  @how 1: another file takes the name
+   just after the file was opened. */
 static void test_a_failed_write_in_place_gives_back_the_bytes_of_the_file_it_wrote(int how)
 {
- static const char *const want[2] = {"old text of the file\nx", "old text of the file\n"};
+ static const char *const want[2] = {"OLD text of the file\n", "old text of the file\n"};
  WpeWriteAside a;
  WpeWriteOutcome o;
  char p[512], q[512], his[512], buf[64];
+ FILE *other;
 
  make_dir();
  test_put_mode(dir, "gb", "old text of the file\n", 0644);
@@ -8185,19 +8196,23 @@ static void test_a_failed_write_in_place_gives_back_the_bytes_of_the_file_it_wro
   perror("link");
  chk_int("made", wpe_write_aside_make(&a, p, 0, "new text\n", &o), 0);
  if (how == 0)
-  open_append_one_byte(p);
+ {
+  other = fopen(p, "r+");
+  if (other == NULL || fputs("OLD", other) == EOF || fclose(other) != 0)
+   perror("the other program's write");
+ }
  else
  {
   if (link(p, q) != 0)              /* the file keeps a name to be read by */
    perror("link");
   a.in_place = 1;                   /* as after a rename the file system refused */
   snprintf(open_swap_from, sizeof open_swap_from, "%s", his);
-  snprintf(open_swap_at, sizeof open_swap_at, "%s", p);
+  snprintf(open_then_swap_at, sizeof open_then_swap_at, "%s", p);
  }
  ftruncate_fails = 1;               /* the last step of the write, when the new bytes are in */
  chk_int("the commit fails", wpe_write_aside_commit(&a, "new text\n", &o), -1);
  ftruncate_fails = 0;
- open_swap_at[0] = '\0';
+ chk_int("the name changed hands when it had to", open_then_swap_at[0], '\0');
  chk_int("the file has its own bytes again", strcmp(read_at(q, buf, sizeof buf), want[how]), 0);
  chk_has("the whole new text is kept", read_at(a.kept, buf, sizeof buf), "new text\n");
  wpe_write_aside_drop(&a);
