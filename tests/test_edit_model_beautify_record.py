@@ -79,6 +79,37 @@ def test_what_stands_on_the_text_stays_on_its_character(tmp_path, letter, column
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [40, 2000], ids=["a-line-wraps", "no-wrap"])
+def test_beautify_with_no_memory_changes_nothing(tmp_path, columns):
+    """Memory is refused at every allocation of Beautify in turn until it goes through: refused, the text, the block, the
+    cursor, the markers, the breakpoint and the Undo list are as before and the status row says so; else it is whole."""
+    style = keymap.STYLE_OLD
+    refused = 0
+    for n in range(1, 400):
+        folder = tmp_path / ("n%d" % n)
+        folder.mkdir()
+        with EditSession(str(folder), CODE, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns,
+                         env_extra={"XWPE_TEST_FAULT": "beautify:%d" % n}) as s:
+            s.send(keymap.keys_for(style, "down", None) + [RIGHT] * 20)
+            s.send(keymap.keys_for(style, "marker_set", 3))
+            s.send(keymap.BREAKPOINT_KEYS[style])
+            before = s.send(keymap.keys_for(style, "block_all", None)).win
+            w = s.send(["\x0b", "f"]).win
+            says = "memory" in "\n".join(s.display()[-2:])
+            if w.lines != before.lines:
+                assert not says and w.ud == 1, "made at %d" % n
+                break
+            refused += 1
+            assert says, "refused at %d and nothing said" % n
+            assert (w.ud, w.cursor, w.mb, w.me, w.pt, w.brp) == (
+                before.ud, before.cursor, before.mb, before.me, before.pt, before.brp), "refused at %d" % n
+    else:
+        pytest.fail("Beautify was never made")
+    assert refused, "no refusal reached Beautify"
+    assert b"".join(d for _e, d in w.lines).replace(b" ", b"") == "".join(CODE.split()).encode()
+
+
+# @scenario SC-edit-model-26
 def test_a_very_long_line_in_a_long_text_asks_for_little_memory(tmp_path):
     """The text is laid out on a copy with room for its longest line in every row: a line of 300,000 letters below 3,000
     others would need 900 MB that way.  The copy is held to 64 MB."""

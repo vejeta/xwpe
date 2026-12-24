@@ -2124,7 +2124,7 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  WpeWork work;
  char said[E_SAY_STOPPED_ROOM];
  POINT before, left;
- int made;
+ int made, fault;
 
  /* Beautify asks before reserving memory, so a closed window only says why. */
  f = e_edit_window(f, "Beautify block");
@@ -2138,7 +2138,9 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  WpeMouseChangeShape(WpeWorkingShape);
  e_work_begin(&work, E_BEAUTIFY_WORK, 0);
  e_buffer_step_begin(b);
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BEAUTIFY);
  made = e_beauty_run(b, &plan);
+ e_buffer_test_fault_leave(fault);
  e_work_end(&work);
  if (made == E_BUFFER_OK)
  {
