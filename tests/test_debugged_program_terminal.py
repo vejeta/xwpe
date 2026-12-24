@@ -155,7 +155,7 @@ def test_ctrl_d_in_messages_ends_the_programs_input(tmp_path, name):
     with _reads_to_its_end(tmp_path, name) as w:
         _go(w, "ready")
         w.key(CTRL_G, "k", delay=0.5)               # a key that needs a stop
-        assert wait_until(w, lambda: "Ctrl-D ends it" in w.display()[-1], SHOW_S, what="the row"), _text(w)
+        assert wait_until(w, lambda: "type its input in Messages (Ctrl-D" in w.display()[-1], SHOW_S, what="the row"), _text(w)
         w.key(CTRL_G, "p", delay=0.5)               # Messages on top
         w.key("ann\r", delay=0.3)
         w.key(CTRL_D, delay=0.3)

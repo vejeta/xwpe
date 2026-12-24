@@ -3629,6 +3629,31 @@ static void e_d_on_pty_readable(int fd, void *data)
  e_d_pty_unwatch_if_hung(fd);
 }
 
+/* How often Messages is drawn while the program prints without a pause: the
+   first text at once, what follows within this time in one drawing.  The
+   program waits for the editor to read, so a drawing for each read (some
+   forty lines) made a megabyte take half a minute in the graphical editor. */
+#define E_D_OUTPUT_PAINT_MS 40
+
+static struct
+{
+ int timer;                     /* running since the last drawing, or 0 */
+ int owed;                      /* text came since then */
+} e_d_output_pace;
+
+static void e_d_output_request_paint(void);
+
+/** e_d_output_pace_over - The time is over: draw what came meanwhile. */
+static void e_d_output_pace_over(void *data)
+{
+ (void)data;
+ e_d_output_pace.timer = 0;
+ if (!e_d_output_pace.owed)
+  return;
+ e_d_output_pace.owed = 0;
+ e_d_output_request_paint();
+}
+
 /**
  * e_d_output_request_paint - Paint what the program printed, when Messages
  * is on the screen.
@@ -3639,8 +3664,15 @@ static void e_d_on_pty_readable(int fd, void *data)
  */
 static void e_d_output_request_paint(void)
 {
- if (e_d_find_messages_window())
-  wpe_paint_request(e_d_messages_show_output, NULL, "program output");
+ if (!e_d_find_messages_window())
+  return;
+ if (e_d_output_pace.timer > 0)
+ {
+  e_d_output_pace.owed = 1;
+  return;
+ }
+ wpe_paint_request(e_d_messages_show_output, NULL, "program output");
+ e_d_output_pace.timer = wpe_timer_add(E_D_OUTPUT_PAINT_MS, 0, e_d_output_pace_over, NULL);
 }
 
 /**
