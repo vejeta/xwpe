@@ -30,6 +30,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <json-c/json.h>
 
@@ -2558,19 +2559,42 @@ int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 /* ------------------------------------------------------------------ teardown */
 
 /**
- * wpe_host_free - End the session: the engine is asked to quit, never waited for.
- * @h: the session, freed here.
+ * host_farewell_read - Read and drop what an engine still says while it ends.
+ * @fd: its output, closed here when it has no more; @data: unused.
  *
- * End of file on its stdin and SIGTERM ask the CLI to exit; the children's
- * owner sends SIGKILL after its grace if it does not, with nobody called
- * back, so the pane's "session ended" comes at once and no engine is left.
+ * A program that writes a last line to a pipe nobody reads dies there, before it has saved anything.
  */
-void wpe_host_free(wpe_host *h)
+static void host_farewell_read(int fd, void *data)
+{
+ char buf[4096];
+ ssize_t n = read(fd, buf, sizeof buf);
+
+ (void)data;
+ if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR))) return;
+ wpe_fd_close(fd);
+}
+
+/**
+ * wpe_host_free - End the session: the engine is asked to quit, never waited for.
+ * @h: the session, freed here; @at_rest: 1 when no turn of it is going.
+ *
+ * What the user gets: an engine at rest reads the end of its input and has the
+ * children's owner's grace (WPE_CHILD_END_GRACE_MS) to write down its
+ * conversation; one that is still there then is killed.  No signal goes with
+ * it: in the sandbox a signal ends the outer program, and the engine with it
+ * in the same moment.  An engine in the middle of a turn is ended at once, so
+ * it changes no file after he ended it.  Nobody is called back, so the pane's
+ * "session ended" comes at once, and the editor's own end waits for the engine
+ * no longer than that grace.
+ */
+void wpe_host_free(wpe_host *h, int at_rest)
 {
  if (!h) return;
+ at_rest = at_rest && h->child.pid > 0;
  wpe_fd_close(h->in_fd);
- wpe_fd_close(h->out_fd);
- wpe_child_end_detached(&h->child, SIGTERM);
+ if (!at_rest || wpe_fd_add(h->out_fd, POLLIN, host_farewell_read, NULL) != 0)
+  wpe_fd_close(h->out_fd);
+ wpe_child_end_detached(&h->child, at_rest ? WPE_CHILD_NO_SIGNAL : SIGTERM);
  wpe_http_stream_free(&h->hs);
  host_announced_discard(h);
  free(h->announced);

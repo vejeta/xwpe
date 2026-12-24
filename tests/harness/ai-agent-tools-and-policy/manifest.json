@@ -1266,6 +1266,9 @@
    "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_is_reported_as_not_run_whichever_the_editor_learns_first",
    "status": "new"
   },
+  {"id": "SC-ai-agent-53d", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_an_engine_at_rest_writes_down_its_conversation", "status": "new"},
+  {"id": "SC-ai-agent-53e", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_an_engine_that_stays_is_killed_and_the_editor_does_not_wait_long", "status": "new"},
+  {"id": "SC-ai-agent-53f", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_an_engine_in_a_turn_is_ended_at_once", "status": "new"},
   {
    "id": "SC-ai-agent-53b",
    "requirement": "The hosted engine",

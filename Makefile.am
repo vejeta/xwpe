@@ -3622,6 +3622,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
+  tests/test_ai_host_farewell.py \
   tests/test_ai_held_from_before.py \
   tests/test_ai_host_nudge.py \
   tests/test_ai_host_review_turn.py \

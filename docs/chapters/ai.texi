@@ -2677,6 +2677,11 @@ editor's own agent (@kbd{Alt-A b}, say); the session's changes so far are
 reviewed first, and its next turn is covered by a new checkpoint.  While a turn
 of the session is running such a run does not start, and the pane says so.
 
+An engine at rest whose session ends, by @key{Esc} at the prompt or because you
+leave the editor, reads the end of its input and has two seconds to write down
+what it keeps; then it is killed.  One in the middle of a turn is ended at once,
+so it changes no file after that.
+
 It is built as a generic host, so which CLI it runs, and how its output is read,
 are configurable (@code{AIHostCommand}, @code{AIHostAdapter}).  Two adapters
 exist: @code{claude-code} (the stream-json event protocol above) and @code{text}

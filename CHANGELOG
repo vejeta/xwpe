@@ -3092,6 +3092,13 @@ Changes
 * In the review of an Edit, q stops and keeps the hunks you accepted, as it
   does in git add -p; Esc drops them all, as before.
 
+* A hosted engine whose session ends, because you end it or leave the editor,
+  has two seconds to write down its conversation.  In the sandbox it was killed
+  in the same moment and could lose the end of it.
+
+* When a host refuses an engine's request while it is still being sent, the
+  engine now gets the host's own answer and not a broken connection.
+
 * Debugging a Go file that does not build now says why.  Run used to say only
   "Failed to launch: Build error: Check the debug console for details", and
   the editor has no debug console.  The compiler's own lines (or go's, for a

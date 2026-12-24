@@ -27628,7 +27628,7 @@ static void e_ai_host_end(const char *why)
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
- if (g_host) { wpe_host_free(g_host); g_host = NULL; }
+ if (g_host) { wpe_host_free(g_host, !g_host_turn); g_host = NULL; }
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
  g_taint_host = NULL;
  wpe_ai_trace("host end notice=%s", why ? why : "(none)");
