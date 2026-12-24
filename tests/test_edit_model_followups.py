@@ -1796,14 +1796,15 @@ def test_a_line_deleted_from_an_empty_text_gives_its_breakpoint_back(tmp_path):
 # @scenario SC-edit-model-26
 def test_a_wrapped_line_keeps_its_breakpoint_when_a_key_takes_its_whole_first_row(tmp_path):
     """Max. Columns 40: a line of 47 letters and more behind them is two rows or more, with a breakpoint on it.
-    Ctrl-T takes the whole first row, the line goes on, and the breakpoint stands on the row that is now its first."""
+    Ctrl-T takes the word, so the whole first row and the start of the next, as in a window where the line does not wrap.
+    The line goes on, and the breakpoint stands on the row that is now its first."""
     rc = "[General]\nMaxColumn : 40\n"
     text = "Z" * 47 + "be \u8a9e  seven77  seven77\n"
     with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
         got = _send_named(s, keymap.STYLE_OLD, "file_start", "toggle_breakpoint")
         assert sorted(got.brp) == [0] and got.lines[0][0] == "S", (got.brp, got.lines)
         got = _send_named(s, keymap.STYLE_OLD, "delete_word")
-        assert got.lines[0][1].startswith(b"ZZZZZZZbe"), got.lines
+        assert got.lines == [("H", b"seven77  seven77")], got.lines
         assert sorted(got.brp) == [0], "the breakpoint of the line after the key: %s" % sorted(got.brp)
 
 
