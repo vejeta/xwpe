@@ -23661,13 +23661,29 @@ static int e_d_dr_chain_ended(void)
 
 /**
  * e_d_dap_stop_is_panic - Is the stop the one the program's panic entry
- * made?  Told by the adapter's breakpoint ids, never by a name: a function
- * of his own called rust_panic is no panic.
+ * made?  Told by the adapter's breakpoint ids, and by the innermost frame not
+ * being his: lldb-dap resolves the bare name to a function of his called the
+ * same too, and that one is no panic.
  * Return: 1 when it is.
  */
+static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 static int e_d_dap_stop_is_panic(void)
 {
- return(e_dap_stopped_at_panic(g_dap));
+ if (!e_dap_stopped_at_panic(g_dap))
+  return(0);
+ return(e_d_nframes == 0 || !e_d_dap_frame_is_users(&e_d_frames[0]));
+}
+
+/**
+ * e_d_dap_panic_entry_in_his_function - Did the editor's own breakpoint on
+ * the panic entry meet a function of his by the same name (lldb-dap takes the
+ * bare name for both)?  That is no stop at all, and the program goes on.
+ * Return: 1 when it did, and no breakpoint of his was hit with it.
+ */
+static int e_d_dap_panic_entry_in_his_function(void)
+{
+ return(e_dap_stop_only_panic_entry(g_dap) && e_d_nframes > 0 &&
+        e_d_dap_frame_is_users(&e_d_frames[0]));
 }
 
 /* What a stop after a step means (F8, over): the one place that says it.
@@ -23879,6 +23895,11 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
  (void)how;
  e_d_dap_take_frames(ans);
+ if (!st->pause && !st->signal && e_d_dap_panic_entry_in_his_function())
+ {
+  st->leave_verb = E_D_DAP_VERB_ON;   /* our breakpoint met a function of his of that name: not a stop */
+  return(E_D_STEP_STOP);
+ }
  if (!st->pause && !st->signal && e_d_dap_stop_is_panic())
  {
   st->signal = 1;               /* the program's own stop: his line, and its words */

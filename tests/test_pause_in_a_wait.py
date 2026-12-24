@@ -747,6 +747,27 @@ def test_f8_over_a_call_that_panics_stops_at_the_panic(tmp_path, name, filename,
         assert PY_EXIT_WORDS % 101 not in _text(w), _text(w)
 
 
+# A function of his called rust_panic is no panic: a breakpoint on the runtime's entry of that name
+# must not take his function for it.
+HIS_RUST_PANIC = ("fn rust_panic() -> i32 {\n    7\n}\n\nfn main() {\n    let x = rust_panic();\n"
+                  "    std::process::exit(x - 7);\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
+def test_a_function_of_his_called_rust_panic_is_no_panic(tmp_path, adapter, tool):
+    require("rustc", tool)
+    with WpeSession(str(tmp_path), HIS_RUST_PANIC, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w) or "panicked" in _text(w),
+                          PAUSE_START_S, what="the end or a panic"), _text(w)
+        assert "panicked" not in _text(w), _text(w)
+
+
 # A Rust panic stops the program on the line that panicked, as a Go panic does, and Run goes on.
 RUST_PANICS = ("fn main() {\n    let v: Vec<i32> = Vec::new();\n"
                "    println!(\"{}\", v[3]);\n}\n")

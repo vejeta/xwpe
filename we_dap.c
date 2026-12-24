@@ -226,6 +226,7 @@ struct e_dap_session {
  int           panic_ids[DAP_PANIC_IDS_MAX]; /* its ids for the panic entry's breakpoints */
  int           n_panic_ids;
  int           stop_hit_panic; /* the last stopped event was a hit on one of them */
+ int           stop_only_panic; /* and on none of the user's breakpoints */
  dap_pending   pending[DAP_PENDING_MAX];
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
@@ -1203,14 +1204,30 @@ static void dap_note_panic_hit(e_dap_session *s, struct json_object *body)
  struct json_object *ids = NULL;
  int i, k, n;
 
+ int own;
+
  s->stop_hit_panic = 0;
+ s->stop_only_panic = 0;
  if (s->n_panic_ids == 0 || !json_object_object_get_ex(body, "hitBreakpointIds", &ids))
   return;
  n = (int)json_object_array_length(ids);
  for (i = 0; i < n; i++)
+ {
+  own = 0;
   for (k = 0; k < s->n_panic_ids; k++)
    if (json_object_get_int(json_object_array_get_idx(ids, i)) == s->panic_ids[k])
-    s->stop_hit_panic = 1;
+    own = 1;
+  if (own)
+   s->stop_hit_panic = 1;
+  else
+   return;                     /* a breakpoint of the user's was hit too: the stop is his */
+ }
+ s->stop_only_panic = s->stop_hit_panic;
+}
+
+int e_dap_stop_only_panic_entry(const e_dap_session *s)
+{
+ return s ? s->stop_only_panic : 0;
 }
 
 int e_dap_stopped_at_panic(const e_dap_session *s)
