@@ -142,7 +142,9 @@ site|we_fl_unix.c|e_data_schirm|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_data_schirm|e_pr_str|8|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_fm_key_hint|e_pr_str|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|WpeDrawFileManager|e_pr_char|1|M5|reached from e_prj_ob_svas
-site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|9|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|fm_label_draw|e_pr_char|1|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|fm_label_draw|e_pr_str|1|M5|reached from e_prj_ob_svas
 site|we_hfkt.c|e_status_paint|e_pr_text|1|M5|reached from e_d_bsp_notice
 site|we_main.c|e_ini_desk|e_pr_uul|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|2|M5|reached from e_prj_ob_svas
