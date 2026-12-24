@@ -83,6 +83,15 @@ runner reads the server's window (`meta.n_ctx` of `/v1/models`, `max_model_len`,
 `loaded_context_length`, else `/props`) for each row and refuses a row whose
 window differs from the first lane's.
 
+The two answer patterns of E07 and E15 were widened on 2026-12-24, after the answers of the run of 2026-12-23
+(`20261223-232449`) were seen: each had refused a right answer (E07 run 1 of the editor's lane, which named its
+section number before the port; E15 run 1 of the reference lane, which said what making the probe print `ready`
+would take). The rows of that run were scored again with the new patterns, without asking the model
+(`rescore.py`): the editor's lane went from 42 to 43 of 45 rows right and the reference lane from 44 to 45 of 45,
+15 of 15 tasks by majority in both before and after. The first table of that run is kept as it was, and every
+number quoted from it says which scoring it is. A pattern is widened again only the same way: with its date, the
+rows it changes and the wrong answers it must still refuse in `fixture_proofs.py`.
+
 Tasks out of reach on a model: none declared. A task is declared out of reach
 only when the reference fails it in two of three runs at the same window and the
 editor's failures end cleanly (the design's C15); the declaration is written
