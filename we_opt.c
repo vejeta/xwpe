@@ -6231,6 +6231,22 @@ static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
 }
 
 /**
+ * e_opt_alt_is_his_key - Is this an Alt letter that no button of the box owns?
+ * @o: the question; @c: what the reader returned.
+ *
+ * What the user gets: under a question that opened by itself and takes no
+ * plain key, an Alt with a letter answers only when the letter is one of the
+ * box's buttons.  Any other (Alt-F, Alt-X) is a command key of his, like F2
+ * or Ctrl-S: it is kept in its place among his keys, and when the box is gone
+ * it does what it would have done without the box.
+ * Return: 1 for such a key.
+ */
+static int e_opt_alt_is_his_key(W_OPTSTR *o, int c)
+{
+ return(o->guarded && o->letters_off && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
+}
+
+/**
  * e_opt_read_key - Wait for the focused widget's next key or mouse action.
  *
  * A mouse report is resolved by the mouse layer into the code of the widget
@@ -6244,6 +6260,11 @@ static int e_opt_read_key(W_OPTSTR *o)
  for (;;)
  {
   c = e_opt_getch(o);
+  if (e_opt_alt_is_his_key(o, c))
+  {
+   e_opt_takes_no_letter(o, c);        /* Alt-F: a key of his, kept in its place among the others */
+   continue;
+  }
   if (e_opt_key_answers_at_once(c) || e_opt_turns_page(o, c))
    break;
   if (!o->guarded)

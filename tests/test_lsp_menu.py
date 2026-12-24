@@ -646,6 +646,27 @@ def _first_text_row_is_blank_and_indented(w):
     return len(rows) == 1 and w.display().index(rows[0]) >= 3
 
 
+@pytest.mark.parametrize("command", [("\033f", "s"), (F2_KEY,)], ids=["alt_f_s", "f2"])
+def test_a_command_key_typed_under_the_start_box_does_what_it_would_without_it(tmp_path, monkeypatch, command):
+    """abc, then Alt-F and s (or F2) under the box, then Esc: Alt with a letter
+    that no button owns is one of his keys like F2 and Ctrl-S, kept in its place,
+    so when the box is gone abc is in the file and the file is saved."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    path = tmp_path / "Demo.scala"
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for key in ("a", "b", "c") + command:
+            w.key(key, delay=0.2)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        w.key("\033", delay=0.4)
+        assert wait_until(w, lambda: path.read_text() == "abcobject Demo\n", tmo=SERVER_ENDS_S,
+                          what="the file to be saved with abc"), (path.read_text(), w.text())
+    finally:
+        w.close()
+
+
 def test_the_box_says_from_the_start_how_it_is_answered_and_then_where_his_text_goes(tmp_path, monkeypatch):
     """The box's own line says Alt-R runs it and Esc closes it before any key;
     after his first key it also names the file his text goes to."""

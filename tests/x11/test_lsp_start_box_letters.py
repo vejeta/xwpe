@@ -140,3 +140,24 @@ def test_tab_tab_return_on_an_empty_line_runs_nothing_and_is_all_in_the_file(xwp
     _wait_ui(tmp_path, "the answer", "startcmd answer lsp/metals run")
     xwpe.save()
     assert re.match(r"\s+\n\s*" + SOURCE, xwpe.saved_text()), xwpe.saved_text() + _ui(tmp_path)
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": SOURCE,
+                                   "XWPE_TEST_FILE": "Demo.scala"}], indirect=True)
+def test_alt_f_and_s_typed_under_the_start_box_open_the_menu_and_save_when_it_is_gone(xwpe, tmp_path):
+    """abc, Alt-F, s under the box, then Escape: Alt-F is no button of the box,
+    so it is one of his keys, kept in its place; when the box is gone abc is in
+    the file and the menu's s has saved it."""
+    _wait_ui(tmp_path, "the editor to stop before the box's first read", "hold %s" % START_BOX)
+    keeper = os.open(str(tmp_path / "box.fifo"), os.O_RDWR)
+    os.write(keeper, b"x")
+    os.close(keeper)
+    _wait_ui(tmp_path, "the box to read its first key", "ask %s dropped=" % START_BOX)
+    for key in ("a", "b", "c"):
+        xwpe.key_now(key)
+    xwpe.key("alt+f", delay=0.3)
+    xwpe.key("s", delay=0.3)
+    assert "startcmd answer" not in _ui(tmp_path), _ui(tmp_path)
+    xwpe.key("Escape", delay=0.6)
+    wait_for(lambda: (tmp_path / "Demo.scala").read_text() == "abc" + SOURCE, "the menu's Save",
+             TRACE_S, state_fn=lambda: (tmp_path / "Demo.scala").read_text() + _ui(tmp_path)[-800:])
