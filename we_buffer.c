@@ -3227,6 +3227,54 @@ static void buffer_markers_hold_at(BUFFER *b, int y, BufferMarkerMap *map)
   }
 }
 
+/* The bytes from the start of the first of @rows to place (@row, @x) on them. */
+static int buffer_rows_offset(const STRING *rows, int row, int x)
+{
+ int i, off = 0;
+
+ for (i = 0; i < row; i++)
+  off += rows[i].len;
+ return(off + (x < rows[row].len ? x : rows[row].len));
+}
+
+/* The place @off bytes from the start of the first of the @n @rows, which are
+   one line or a part of it, with @below rows of the text under them.  A byte
+   at a wrap is the first of the row below, also of the row under the last one;
+   @ends: the place is the end of something, which stays at the end of the row. */
+static POINT buffer_rows_place(const STRING *rows, int n, int below, int off, int ends)
+{
+ POINT p;
+ int row = 0, stops = (below > 0 && !buffer_row_ends_line(&rows[n - 1])) ? n : n - 1;
+
+ while (row < stops && (off > rows[row].len || (off == rows[row].len && !(ends && off > 0))))
+  off -= rows[row++].len;
+ p.y = row;
+ p.x = off;
+ return(p);
+}
+
+/* As buffer_markers_map, for rows that come back with the same bytes wrapped
+   elsewhere: a marker stays on its byte. */
+static void buffer_markers_rewrapped(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
+                                     BufferMarkerMap *map)
+{
+ SCHIRM *s;
+ int n;
+
+ memset(map, 0, sizeof *map);
+ if (n_ins <= 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+ {
+  if (s->pt[n].y < y || s->pt[n].y >= y + n_del)
+   continue;
+  map->set[n] = 1;
+  map->to[n] = buffer_rows_place(lines, n_ins, b->mxlines - y - n_del,
+                                 buffer_rows_offset(b->bf + y, s->pt[n].y - y, s->pt[n].x), 0);
+  map->to[n].y += y;
+ }
+}
+
 /* Where each marker stands once the splice of @n_ins @lines for @n_del rows
    at @y is made, for the markers the row arithmetic does not carry.
    A marker goes with the text of the rows replaced, also when the splice
@@ -3234,12 +3282,17 @@ static void buffer_markers_hold_at(BUFFER *b, int y, BufferMarkerMap *map)
    fewer rows come back than went (a block over many rows deleted).  At a
    replay, text that comes back at a marker stands behind it. */
 static void buffer_splice_markers(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
-                                  WpeBufferStep step, int no_changed, int in_place,
+                                  WpeBufferStep step, int no_changed, const BufferSpliceMem *m,
                                   BufferMarkerMap *map)
 {
  int i, kept = n_del < n_ins ? n_del : n_ins;
 
- buffer_markers_map(b, y, n_del, lines, n_ins, kept, in_place, map);
+ if (m->rewrap)
+ {
+  buffer_markers_rewrapped(b, y, n_del, lines, n_ins, map);
+  return;
+ }
+ buffer_markers_map(b, y, n_del, lines, n_ins, kept, m->in_place, map);
  if (step != E_BUFFER_STEP_REPLAY)
   return;
  if (n_del == 0 && b->replaying == E_BUFFER_REPLAY_UNDO)
@@ -3296,7 +3349,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
- buffer_splice_markers(b, y, n_del, lines, n_ins, step, no_changed, m->in_place, &marker_map);
+ buffer_splice_markers(b, y, n_del, lines, n_ins, step, no_changed, m, &marker_map);
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)
@@ -3404,6 +3457,275 @@ static int buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
                       brk_out, nbrk_out, pocket, BUFFER_ROWS_POSITIONAL, &m);
  buffer_lone_change_end(b, newest);
  return(E_BUFFER_OK);
+}
+
+/* ---- the rows of a line, wrapped again ---- */
+
+static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, int term,
+                                  STRING *out);
+
+/* The rows of a part of a line as the file reader would cut them, and the
+   rows of the buffer they stand for. */
+typedef struct {
+ STRING *lines;
+ int n, cap;
+ int y, n_del;
+} BufferSettle;
+
+/* The bytes of a line on their way from its old rows to its new ones: at most
+   a few rows of it at a time, so a long line needs no more room than a short
+   one. */
+typedef struct {
+ unsigned char *s;
+ int cap, from, fill;     /* the bytes read and not cut yet are s[from] to s[fill] */
+ int y;                   /* the next row to read */
+ int term;                /* the byte behind the last row read, once @ended */
+ int ended;
+} BufferSettleText;
+
+/* Read rows until two new rows can be cut without reading on, or the line ends. */
+static int buffer_settle_read(const BUFFER *b, BufferSettleText *t)
+{
+ const STRING *l;
+
+ if (t->from > 0)
+ {
+  memmove(t->s, t->s + t->from, (size_t)(t->fill - t->from));
+  t->fill -= t->from;
+  t->from = 0;
+ }
+ while (!t->ended && t->fill <= 2 * b->mx.x)
+ {
+  l = &b->bf[t->y];
+  if (e_buffer_bytes_reserve(&t->s, &t->cap, t->fill + l->len + 1) != E_BUFFER_OK)
+   return(E_BUFFER_NOMEM);
+  memcpy(t->s + t->fill, l->s, (size_t)l->len);
+  t->fill += l->len;
+  t->term = l->s[l->len];
+  t->y++;
+  t->ended = (t->term == WPE_WR || t->y >= b->mxlines);
+ }
+ return(E_BUFFER_OK);
+}
+
+/* The row a settle starts at when row @y is the first that changed: a row
+   that goes on may now fit on the one above, and a short row above that one may
+   take it too.  Rows further up keep their cut, since the reader looks no
+   further ahead than one row. */
+static int buffer_settle_top(const BUFFER *b, int y)
+{
+ int held;
+
+ if (y <= 0 || wpe_row_ends_line(b, y - 1))
+  return(y);
+ held = b->bf[--y].len;
+ while (y > 0 && !wpe_row_ends_line(b, y - 1) && held + b->bf[y - 1].len <= b->mx.x)
+  held += b->bf[--y].len;
+ return(y);
+}
+
+/* The old row that ends @at bytes into the line from row @w->y, when one from
+   row @last on does: from there on the old rows are cut as the reader cuts
+   them.  @old, @end: the old row looked at last and where it ends, kept from
+   call to call.  Return: that row, or -1. */
+static int buffer_settle_meets(const BUFFER *b, int at, int last, int *old, int *end)
+{
+ while (*end < at || (*end == at && !wpe_row_ends_line(b, *old) && *old + 1 < b->mxlines &&
+                      (b->bf[*old + 1].len == 0 || *old < last)))
+ {
+  if (*old + 1 >= b->mxlines || wpe_row_ends_line(b, *old))
+   return(-1);
+  (*old)++;
+  *end += b->bf[*old].len;
+ }
+ return(*end == at && *old >= last ? *old : -1);
+}
+
+/* Cut the line again from row @w->y on, until a new row ends where an old one
+   from row @last on does, or the line ends. */
+static int buffer_settle_cut(BUFFER *b, int last, BufferSettle *w, BufferSettleText *t)
+{
+ int seg, whole, at = 0, old = w->y, end = b->bf[w->y].len, meets = -1;
+
+ do
+ {
+  if (buffer_settle_read(b, t) != E_BUFFER_OK)
+   return(E_BUFFER_NOMEM);
+  seg = t->fill - t->from;
+  whole = (seg <= b->mx.x);
+  if (!whole)
+   seg = e_buffer_wrap_cut(t->s + t->from, seg, b->mx.x);
+  if (w->n == w->cap)
+  {
+   STRING *more = buffer_realloc(w->lines, (size_t)(w->cap * 2 + 8) * sizeof(STRING));
+
+   if (more == NULL)
+    return(E_BUFFER_NOMEM);
+   w->lines = more;
+   w->cap = w->cap * 2 + 8;
+  }
+  if (buffer_line_from_bytes(b, t->s + t->from, seg, whole ? t->term : '\0', &w->lines[w->n]) !=
+      E_BUFFER_OK)
+   return(E_BUFFER_NOMEM);
+  w->n++;
+  t->from += seg;
+  at += seg;
+  if (!whole)
+   meets = buffer_settle_meets(b, at, last, &old, &end);
+ } while (!whole && meets < 0);
+ w->n_del = (whole ? t->y : meets + 1) - w->y;
+ return(E_BUFFER_OK);
+}
+
+/* Are there fewer new rows in @w than old ones, and only @left = 1 of them left
+   for the @left_old?  That one stays in, to take the place of the rows that go:
+   a splice that puts nothing in would be a deletion. */
+static int buffer_settle_drops_rows(const BufferSettle *w, int left, int left_old)
+{
+ return(left == 1 && left_old > 1 && w->n < w->n_del);
+}
+
+/* Leave out the rows at both ends that are the buffer's own already. */
+static void buffer_settle_trim(const BUFFER *b, BufferSettle *w)
+{
+ int k = 0;
+
+ while (k < w->n && k < w->n_del && !buffer_settle_drops_rows(w, w->n - k, w->n_del - k) &&
+        buffer_lines_equal(&b->bf[w->y + k], &w->lines[k]))
+  free(w->lines[k++].s);
+ w->y += k;
+ w->n -= k;
+ w->n_del -= k;
+ memmove(w->lines, w->lines + k, (size_t)w->n * sizeof(STRING));
+ while (w->n > 0 && w->n_del > 0 && !buffer_settle_drops_rows(w, w->n, w->n_del) &&
+        buffer_lines_equal(&b->bf[w->y + w->n_del - 1], &w->lines[w->n - 1]))
+ {
+  free(w->lines[--w->n].s);
+  w->n_del--;
+ }
+}
+
+/* Every place of the window that a settle keeps on its byte itself; the
+   markers go with the splice, so that its Undo record knows them. */
+static const int BUFFER_SETTLE_MARKS[] = { E_BUFFER_MARK_BEGIN, E_BUFFER_MARK_END, E_BUFFER_MARK_FIND_A,
+                                           E_BUFFER_MARK_FIND_E, E_BUFFER_MARK_ANCHOR,
+                                           E_BUFFER_MARK_AUTO_INDENT };
+#define BUFFER_SETTLE_POINTS (sizeof BUFFER_SETTLE_MARKS / sizeof BUFFER_SETTLE_MARKS[0] + 1)
+
+/* Put the new rows @w in for the old ones as one change of the open step.
+   The text is the same, so what stands on it stays on its byte, the modified
+   mark counts nothing, and the lines of the file have not moved. */
+static int buffer_settle_put(BUFFER *b, BufferSettle *w)
+{
+ BufferSpliceMem m;
+ POINT *p[BUFFER_SETTLE_POINTS], was[BUFFER_SETTLE_POINTS], end = {BUFFER_POS_UNSET, BUFFER_POS_UNSET};
+ int off[BUFFER_SETTLE_POINTS], ends[BUFFER_SETTLE_POINTS], save = 0, records;
+ Undo *pocket;
+ size_t i;
+
+ records = buffer_splice_records(b, E_BUFFER_STEP_NEW);
+ pocket = buffer_splice_pocket(b, records);
+ if (buffer_splice_prepare(b, w->y, w->n_del, w->n, 0, records, 0, pocket, &m) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ m.rewrap = 1;
+ for (i = 0; i < BUFFER_SETTLE_POINTS - 1; i++)
+  p[i] = buffer_mark_at(b, BUFFER_SETTLE_MARKS[i]);
+ p[i] = &b->b;
+ if (p[1] != NULL)
+  end = *p[1];                      /* the end of the block, and the cursor there, stay behind its last letter */
+ for (i = 0; i < BUFFER_SETTLE_POINTS; i++)
+ {
+  off[i] = -1;
+  if (p[i] == NULL)
+   continue;
+  was[i] = *p[i];
+  if (p[i]->y < w->y || p[i]->y >= w->y + w->n_del)
+   continue;
+  off[i] = buffer_rows_offset(b->bf + w->y, p[i]->y - w->y, p[i]->x);
+  ends[i] = (p[i]->x > 0 && p[i]->y == end.y && p[i]->x == end.x);
+ }
+ if (b->f != NULL)
+  save = b->f->save;
+ buffer_splice_commit(b, w->y, w->n_del, w->lines, w->n, NULL, 0, E_BUFFER_STEP_NEW, 0, NULL, NULL,
+                      NULL, pocket, BUFFER_ROWS_POSITIONAL, &m);
+ if (b->f != NULL)
+  b->f->save = save;
+ for (i = 0; i < BUFFER_SETTLE_POINTS; i++)
+ {
+  if (off[i] >= 0)
+  {
+   *p[i] = buffer_rows_place(b->bf + w->y, w->n, b->mxlines - w->y - w->n, off[i], ends[i]);
+   p[i]->y += w->y;
+  }
+  else if (p[i] != NULL && (p[i] == &b->b || BUFFER_SETTLE_MARKS[i] == E_BUFFER_MARK_ANCHOR) &&
+           was[i].y >= w->y + w->n_del)
+  {
+   *p[i] = was[i];                       /* a splice moves the other places below it, not these two */
+   p[i]->y += w->n - w->n_del;
+  }
+ }
+ return(E_BUFFER_OK);
+}
+
+/* Settle the rows from @first to @last, which are on one line. */
+static int buffer_settle_line(BUFFER *b, int first, int last)
+{
+ BufferSettle w;
+ BufferSettleText t;
+ int r;
+
+ memset(&w, 0, sizeof w);
+ memset(&t, 0, sizeof t);
+ w.y = t.y = buffer_settle_top(b, first);
+ r = buffer_settle_cut(b, last, &w, &t);
+ free(t.s);
+ if (r == E_BUFFER_OK)
+ {
+  buffer_settle_trim(b, &w);
+  if (w.n > 0)
+   r = buffer_settle_put(b, &w);
+ }
+ if (r != E_BUFFER_OK)
+  e_buffer_lines_free(w.lines, w.n);
+ else
+  free(w.lines);
+ return(r);
+}
+
+/**
+ * e_wrap_settle - The rows from @first to @last were just made by a change:
+ * wrap their text again as the file reader would.
+ * @b: the user's text, the change's Undo step still open; @last: the last row
+ * the change wrote.
+ *
+ * What the user gets: a paragraph fills its rows after a move, a copy or a
+ * Return as it does when the file is opened again; no row ends early in the
+ * middle of it.  The cursor, the block, the markers and the breakpoints stay
+ * on their text, and the one Ctrl-U of the change gives the rows back as they
+ * were.  Only the first and the last line of the rows can need it, since the
+ * lines between came whole; and of a line only the rows up to the first that
+ * ends where it did before.  Without memory the rows stay as the change left
+ * them: the text is right all the same.
+ * Return: E_BUFFER_OK or E_BUFFER_NOMEM.
+ */
+int e_wrap_settle(BUFFER *b, int first, int last)
+{
+ int line, r = E_BUFFER_OK, r_first;
+
+ if (last >= b->mxlines)
+  last = b->mxlines - 1;
+ if (first < 0 || first > last)
+  return(E_BUFFER_OK);
+ for (line = last; line > first && !wpe_row_ends_line(b, line - 1); line--)
+  ;
+ if (line > first)
+ {
+  r = buffer_settle_line(b, line, last);
+  for (last = first; !wpe_row_ends_line(b, last); last++)
+   ;
+ }
+ r_first = buffer_settle_line(b, first, last);
+ return(r != E_BUFFER_OK ? r : r_first);
 }
 
 /**

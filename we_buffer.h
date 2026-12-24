@@ -134,6 +134,7 @@ void   e_buffer_lines_free(STRING *lines, int n);
 int    e_buffer_rows_push(STRING **lines, int *n, int *cap, int mx_x,
                           const unsigned char *str, int len, int term);
 int    e_buffer_wrap_cut(const unsigned char *row, int len, int maxc);
+int    e_wrap_settle(BUFFER *b, int first, int last);
 int    e_buffer_bytes_reserve(unsigned char **bytes, int *cap, int need);
 int    e_buffer_line_copy(BUFFER *b, const STRING *src, STRING *out);
 int    e_buffer_row_copy(BUFFER *b, int y, STRING *out);
@@ -311,6 +312,7 @@ typedef struct {
                          set when that row stops being a line (decided when it is prepared) */
  int in_place;        /* every row stays the row it was, with a byte more or less at its end (a
                          change of the line break style): a marker stays on its own row */
+ int rewrap;          /* the same bytes on other rows (e_wrap_settle): a marker stays on its byte */
 } BufferSpliceMem;
 
 #define E_BUFFER_TXN_SPLICES  12   /* splices held in the transaction itself; more

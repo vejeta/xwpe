@@ -1809,12 +1809,43 @@ static void e_blk_mark_moved(WpeBlockOp *op)
 }
 
 /**
+ * e_blk_settle - The splices of a move or a copy each wrapped their own
+ * lines: fill the rows at their seams, as the file reader would.
+ *
+ * From the bottom up, so the rows of the ones above keep their numbers.  The
+ * step of the command is open still, and its block marked.  Without memory
+ * for it the rows stay as the splices left them; the text is right.
+ */
+static void e_blk_settle(WpeBlockOp *op)
+{
+ int first[E_BUFFER_TXN_SPLICES], last[E_BUFFER_TXN_SPLICES], n = 0, i, k, y;
+
+ for (i = 0; i < op->ndone; i++)
+ {
+  if (op->done[i].b != op->bz)
+   continue;
+  y = e_blk_row_since(op, op->bz, op->done[i].y, i + 1);
+  for (k = n++; k > 0 && first[k - 1] < y; k--)
+  {
+   first[k] = first[k - 1];
+   last[k] = last[k - 1];
+  }
+  first[k] = y;
+  last[k] = y + op->done[i].n_ins - (op->done[i].n_ins > 0);
+ }
+ for (i = 0; i < n; i++)
+  (void) e_wrap_settle(op->bz, first[i], last[i]);
+}
+
+/**
  * e_blk_show_moved - Show a move that was made: the block marked where it
- * landed, the colours of both buffers recomputed, the window drawn.
+ * landed, the rows at its seams filled, the colours of both buffers
+ * recomputed, the window drawn.
  */
 static void e_blk_show_moved(WpeBlockOp *op, FENSTER *f)
 {
  e_blk_mark_moved(op);
+ e_blk_settle(op);
  f->save = f->ed->maxchg + 1;
  sc_txt_1(op->bv->f);
  sc_txt_1(op->bz->f);
@@ -2261,6 +2292,7 @@ static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
  {
   e_buffer_markers_carry_end(bd, &markers);
   e_blk_mark_copied(&op);
+  e_blk_settle(&op);
   if (paste)
    e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
   /* Ctrl-U ends where the copy began with the block the user had (it brings back no
@@ -2333,6 +2365,7 @@ static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, co
  {
   e_buffer_markers_carry_end(bd, &markers);
   e_blk_mark_copied(&op);
+  e_blk_settle(&op);
   e_selection_end(f);
   e_selection_redo_ends_here(f, e_buffer_step_pieces(bd));
  }
