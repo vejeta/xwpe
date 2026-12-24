@@ -5,6 +5,8 @@ keep working while a turn streams, and the "Alt-A AI" entry sits in a fixed
 bottom-bar slot.  The mock backend answers every turn; XDG_STATE_HOME points
 into the test's directory so the session file can be seen.
 """
+import json
+
 from build_config import requires
 from wpe_driver import WpeSession, ALT, WAIT_SCALE, wait_screen
 
@@ -36,6 +38,18 @@ def _session_files(tmp_path):
     return sorted(str(p.relative_to(state)) for p in state.rglob("*.session"))
 
 
+def _talk_files(tmp_path):
+    """The session files that still hold a talk (turns, a resume word, what was read): a clear leaves a file that holds
+    the clear's own name and nothing else."""
+    state = tmp_path / "state"
+    held = []
+    for p in state.rglob("*.session"):
+        d = json.loads(p.read_text())
+        if d.get("messages") or d.get("cli_session") or d.get("read"):
+            held.append(str(p.relative_to(state)))
+    return sorted(held)
+
+
 # @scenario SC-ai-menu-44
 def test_clear_removes_the_session_file_flashes_and_resets(tmp_path):
     """After one answered turn the workspace session file exists; Alt-A n
@@ -52,11 +66,11 @@ def test_clear_removes_the_session_file_flashes_and_resets(tmp_path):
         s.key(ALT.AI, delay=0.5)
         s.key("n", delay=0.8)
         bar = s.display()[-1]
-        left = _session_files(tmp_path)
+        left = _talk_files(tmp_path)
         trace = _trace(tmp_path)
     assert answered, "the first turn was not answered"
     assert written, "no session file was written after the first turn"
-    assert not left, "the session file survived Alt-A n: %r" % left
+    assert not left, "the talk survived Alt-A n: %r" % left
     assert "cleared" in bar, "no confirmation flash on the bar: %r" % bar
     assert "session reset" in trace, "the in-memory session was not reset (trace):\n" + trace
 

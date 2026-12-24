@@ -40,6 +40,7 @@
 # --- NUMBER: not a path ---
 NUMBER|WPE_AI_PROVIDER_NAME_MAX|the longest name of an assistant provider
 NUMBER|WPE_HOST_ADD_DIR_MAX|how many folders the hosted assistant may be given
+NUMBER|WPE_REC_NAME_MAX|the longest name of a turn, a clear, a source or a word of a conversation's record
 NUMBER|E_DAP_FRAME_NAME_MAX|a function's name in a stack frame
 NUMBER|E_D_REQ_NAME_MAX|a debugger's name in a notice
 NUMBER|E_DS_NAME_MAX|a function, a signal or a class of a debug session

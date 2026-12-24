@@ -5,6 +5,7 @@ Each test asserts what the user sees or keeps: the screen, the XWPE_AI_TRACE
 log, the files under the state directory and the working directory.  The
 mock backend answers every turn, so nothing here reaches a network.
 """
+import json
 import os
 import pathlib
 import deep_folder
@@ -131,6 +132,16 @@ def _session_files(state):
     return sorted(p for p in state.rglob("*.session") if p.is_file())
 
 
+def _talk_files(state):
+    """The session files that still hold a talk: a clear leaves a file that holds the clear's own name and nothing else."""
+    held = []
+    for p in _session_files(state):
+        d = json.loads(p.read_text())
+        if d.get("messages") or d.get("cli_session") or d.get("read"):
+            held.append(p)
+    return held
+
+
 def _orphan_assistant_files(state):
     """Session files holding an assistant message and no user message."""
     orphans = []
@@ -172,7 +183,7 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
         s.key("n", delay=0.8)
         after = s.display()
         s._drain(0.8)
-        files_after = _session_files(state)
+        files_after = _talk_files(state)
         orphans = _orphan_assistant_files(state)
         trace_after = _trace(tmp_path)
     bar_during = during[-1]
@@ -186,7 +197,7 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
     assert "cleared" in after[-1], "Alt-A n after the turn did not clear: %r" % after[-1]
     assert "session reset" in trace_after, "no session reset after the turn (trace):\n" + trace_after
     assert not orphans, "a session file holds a reply with no question: %r" % orphans
-    assert not files_after, "Clear left a session file behind: %r" % files_after
+    assert not files_after, "Clear left a talk behind: %r" % files_after
 
 
 # @scenario SC-ai-menu-23

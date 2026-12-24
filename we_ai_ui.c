@@ -28001,8 +28001,7 @@ static void host_say_engine_words(FENSTER *f)
 static void host_talk_end_session(FENSTER *f)
 {
  if (g_host_resumed && !g_host_result_seen && g_host_talk && g_host_unknown_session) {
-  wpe_conv_set_engine_session(g_host_talk, "");      /* the engine SAID it does not know the session: the talk ends */
-  wpe_conv_set_ended(g_host_talk, 1);
+  wpe_conv_set_ended(g_host_talk, 1);                /* the engine SAID it does not know that session: that word is refused */
   if (f) ai_pane(f, HOST_TALK_REFUSED_LINE, AI_ROLE_MACHINERY, 1);
  } else if (g_host_resumed && !g_host_result_seen && g_host_talk) {
   if (f) ai_pane(f, HOST_TALK_KEPT_AGAIN_LINE, AI_ROLE_MACHINERY, 1);   /* any other failure leaves the talk as it was */
@@ -30777,6 +30776,7 @@ static int ai_turn_running(void)
 #define AI_CLEARED_LINE " AI conversation cleared for this workspace"
 #define AI_CLEARED_HOSTED_LINE AI_CLEARED_LINE ", and the hosted talk too"
 #define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk could NOT be removed"
+#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here, but NOT on the disk: another editor holds its record"
 
 /**
  * ai_clear_hosted_talks - Clear the talks with every hosted engine of this folder, and say what was done.
@@ -30817,6 +30817,8 @@ static int e_ai_menu_new_session(FENSTER *f)
  wpe_conv_set_read(conv, NULL);
  wpe_conv_close(conv);
  ai_clear_hosted_talks(f);
+ if (wpe_conv_clear_unsaved(conv))
+  wpe_ai_flash(f, AI_CLEARED_NOT_ON_DISK_LINE);
  return 0;
 }
 

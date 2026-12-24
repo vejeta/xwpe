@@ -13,6 +13,7 @@ being edited, so the tests glob the directory instead of naming the file.
 """
 import os
 import glob
+import json
 import stat
 import subprocess
 from pathlib import Path
@@ -89,6 +90,19 @@ def _session_files(tmp_path, env=None):
     return sorted(glob.glob(str(_state_dir(tmp_path, env) / "ai" / "*.session")))
 
 
+def _talks_left(tmp_path, env=None):
+    """The session files that still hold a talk: turns, a resume word or what was read.  A clear leaves a file that
+    holds the clear's own name and nothing else, so that an editor that had not heard of it cannot write the old talk
+    back."""
+    left = []
+    for path in _session_files(tmp_path, env):
+        data = json.load(open(path))
+        rec = data.get("record", {})
+        if data.get("messages") or data.get("cli_session") or data.get("read") or rec.get("words") or rec.get("read"):
+            left.append(path)
+    return left
+
+
 # @scenario SC-ai-runtime-13
 def test_ai_session_claudecli_resume(tmp_path):
     bindir, log = _fake_claude(tmp_path)
@@ -116,7 +130,7 @@ def test_ai_session_claudecli_resume(tmp_path):
         s.key("n")
         s._drain(0.8)
     assert "session reset" in trace.read_text()
-    assert not _session_files(tmp_path), "session file should be gone after reset"
+    assert not _talks_left(tmp_path), "the cleared session still holds a talk: %s" % _talks_left(tmp_path)
 
 
 def test_ai_session_mock_transcript(tmp_path):

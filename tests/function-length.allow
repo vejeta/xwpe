@@ -9,7 +9,7 @@
 we_ai.c ai_config_apply_env 83
 we_ai.c ai_parse_line 77
 we_ai_budget.c bg_bounded_list 79
-we_ai_host.c host_handle_line 109
+we_ai_host.c host_handle_line 102
 we_ai_taint.c taint_read_line 83
 we_ai_ui.c ai_diff_confirm_write 75
 we_ai_ui.c ai_edit_done 102

@@ -177,9 +177,9 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES    = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_lines.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
+AI_SOURCES    = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_lines.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint
+AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -354,6 +354,7 @@ noinst_HEADERS = \
   we_rundir.h \
   we_treedrop.h \
   we_ai_session.h \
+  we_ai_record.h \
   we_seen.h \
   we_read.h \
   we_number.h \
@@ -2475,6 +2476,9 @@ test_ai_contain_pin_fuzz_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 test_ai_session_SOURCES = tests/test_ai_session.c we_ai_session.c
 test_ai_session_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_session_LDADD = $(JSONC_LIBS)
+# The record's rules (we_ai_record.c): every run of events of two editors on one file, joined in every order.
+test_ai_record_SOURCES = tests/test_ai_record.c we_ai_record.c we_fmt.c
+test_ai_record_CFLAGS = $(TEST_CFLAGS)
 # The HTTP client (we_ai_http.c) and the egress filter's endpoint judge
 # (we_ai_egress.c), which read an endpoint's authority with one reader
 # (we_ai_authority.h): a row holds both to one host and one port.  The
@@ -2833,6 +2837,7 @@ EXTRA_DIST = \
   tests/x11/test_dialog_prefix_overwrite.py \
   tests/x11/test_field_resize.py \
   tests/test_ai_session.c \
+  tests/test_ai_record.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
   tests/check-debug-busy-keys.sh \
@@ -4025,6 +4030,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_dialog_prefix_overwrite.py \
   tests/wayland/test_field_resize.py \
   tests/wayland/test_ai_host_ask_write.py \
+  tests/wayland/test_ai_host_talk.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_wait_esc_at_once.py \
@@ -4180,6 +4186,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_tool_line_shown.py \
   tests/x11/test_ai_record_forged.py \
   tests/x11/test_ai_host_ask_write.py \
+  tests/x11/test_ai_host_talk.py \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_wait_esc_at_once.py \

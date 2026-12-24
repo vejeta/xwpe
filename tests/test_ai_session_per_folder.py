@@ -111,9 +111,12 @@ def _env(tmp_path, srv):
 
 
 def _sessions(tmp_path):
-    """{place: text of the conversation} for every saved conversation."""
+    """{place: text of the conversation} for every saved conversation of a folder (the talk with a hosted engine is
+    kept on its own, in a file named for the engine: it is no folder's conversation)."""
     found = {}
     for path in glob.glob(str(tmp_path / "state" / "xwpe" / "ai" / "*.session")):
+        if os.path.basename(path).startswith("hosted-"):
+            continue
         data = json.load(open(path))
         found[data["place"]] = json.dumps(data["messages"]) + " read=" + data.get("read", "")
     return found

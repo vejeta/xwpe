@@ -135,21 +135,15 @@ static ws_session_verdict session_take_read(struct json_object *top, ws_session_
 }
 
 /**
- * session_take_hosted - Keep what a talk with a hosted engine adds: the program it was with and whether it ended.
- * @top: the file's object; @out: receives them.
- * Return: WS_SESSION_OK; a "program" that is no string or is too long, or an "ended" that is no boolean, is not
- * the editor's and refuses the file like any other forged field.
+ * session_take_hosted - Keep what a talk with a hosted engine adds: the program it was with.
+ * @top: the file's object; @out: receives it.
+ * Return: WS_SESSION_OK; a "program" that is no string or is too long is not the editor's and refuses the file
+ * like any other forged field.
  */
 static ws_session_verdict session_take_hosted(struct json_object *top, ws_session_in *out)
 {
  struct json_object *v;
  const char *s;
-
- if (json_object_object_get_ex(top, "clears", &v)) {     /* how often it was cleared: a plain count */
-  if (!json_object_is_type(v, json_type_int) || json_object_get_int64(v) < 0)
-   return WS_SESSION_BAD_CONTENT;
-  out->clears = (long)json_object_get_int64(v);
- }
 
  if (json_object_object_get_ex(top, "program", &v)) {
   if (!json_object_is_type(v, json_type_string))
@@ -161,12 +155,88 @@ static ws_session_verdict session_take_hosted(struct json_object *top, ws_sessio
   if (out->program == NULL)
    return WS_SESSION_NO_MEMORY;
  }
- if (json_object_object_get_ex(top, "ended", &v)) {
-  if (!json_object_is_type(v, json_type_boolean))
+ return WS_SESSION_OK;
+}
+
+/**
+ * session_take_stamps - Keep a set of members each with a name, as the record's rules write it: [["name","text"],...].
+ * @arr: the JSON array; @out: receives it; @words: each text must be a session id (else only a bounded text).
+ * Return: WS_SESSION_OK, or BAD_CONTENT for anything that is not what the editor writes.
+ */
+static ws_session_verdict session_take_stamps(struct json_object *arr, ws_session_stamps *out, int words)
+{
+ size_t count, i;
+
+ if (!json_object_is_type(arr, json_type_array))
+  return WS_SESSION_BAD_CONTENT;
+ count = json_object_array_length(arr);
+ if (count == 0)
+  return WS_SESSION_OK;
+ if (count > WPE_AI_SESSION_STAMPS_MAX)
+  return WS_SESSION_BAD_CONTENT;
+ out->key = calloc(count, sizeof *out->key);
+ out->at = calloc(count, sizeof *out->at);
+ if (!out->key || !out->at)
+  return WS_SESSION_NO_MEMORY;
+ for (i = 0; i < count; i++) {
+  struct json_object *m = json_object_array_get_idx(arr, i), *a, *k;
+  const char *as, *ks;
+  if (!json_object_is_type(m, json_type_array) || json_object_array_length(m) != 2)
    return WS_SESSION_BAD_CONTENT;
-  out->ended = json_object_get_boolean(v) ? 1 : 0;
+  a = json_object_array_get_idx(m, 0);
+  k = json_object_array_get_idx(m, 1);
+  if (!json_object_is_type(a, json_type_string) || !json_object_is_type(k, json_type_string))
+   return WS_SESSION_BAD_CONTENT;
+  as = json_object_get_string(a);
+  ks = json_object_get_string(k);
+  if (strlen(as) >= WPE_AI_SESSION_TID_MAX || !*ks || strlen(ks) >= WPE_AI_SESSION_READ_MAX)
+   return WS_SESSION_BAD_CONTENT;
+  if (words && !wpe_ai_session_id_valid(ks))
+   return WS_SESSION_BAD_ID;
+  out->at[i] = strdup(as);
+  out->key[i] = strdup(ks);
+  out->n = (int)i + 1;
+  if (!out->at[i] || !out->key[i])
+   return WS_SESSION_NO_MEMORY;
  }
  return WS_SESSION_OK;
+}
+
+/** session_take_record - Keep the record's own parts: the name of the newest clear, the sources, words and refusals. */
+static ws_session_verdict session_take_record(struct json_object *top, ws_session_in *out)
+{
+ struct json_object *rec, *v;
+ ws_session_verdict r;
+
+ if (!json_object_object_get_ex(top, "record", &rec))
+  return WS_SESSION_OK;                                  /* an older editor's file: it has none of these */
+ if (!json_object_is_type(rec, json_type_object))
+  return WS_SESSION_BAD_CONTENT;
+ out->has_record = 1;
+ if (json_object_object_get_ex(rec, "cleared", &v)) {
+  if (!json_object_is_type(v, json_type_string) || strlen(json_object_get_string(v)) >= WPE_AI_SESSION_TID_MAX)
+   return WS_SESSION_BAD_CONTENT;
+  out->cleared = strdup(json_object_get_string(v));
+  if (!out->cleared)
+   return WS_SESSION_NO_MEMORY;
+ }
+ if (json_object_object_get_ex(rec, "read", &v) && (r = session_take_stamps(v, &out->read_items, 0)) != WS_SESSION_OK)
+  return r;
+ if (json_object_object_get_ex(rec, "words", &v) && (r = session_take_stamps(v, &out->words, 1)) != WS_SESSION_OK)
+  return r;
+ if (json_object_object_get_ex(rec, "refused", &v) && (r = session_take_stamps(v, &out->refused, 1)) != WS_SESSION_OK)
+  return r;
+ return WS_SESSION_OK;
+}
+
+static void stamps_free(ws_session_stamps *s)
+{
+ int i;
+
+ for (i = 0; i < s->n; i++) { free(s->key[i]); free(s->at[i]); }
+ free(s->key);
+ free(s->at);
+ memset(s, 0, sizeof *s);
 }
 
 /**
@@ -274,6 +344,10 @@ void ws_session_in_free(ws_session_in *in)
  free(in->tid);
  free(in->read);
  free(in->program);
+ free(in->cleared);
+ stamps_free(&in->read_items);
+ stamps_free(&in->words);
+ stamps_free(&in->refused);
  memset(in, 0, sizeof *in);
 }
 
@@ -308,6 +382,8 @@ ws_session_verdict ws_session_parse(const char *json, const char *place, ws_sess
   v = session_take_id(top, out);
  if (v == WS_SESSION_OK)
   v = session_take_hosted(top, out);
+ if (v == WS_SESSION_OK)
+  v = session_take_record(top, out);
  if (v == WS_SESSION_OK)
   v = session_take_turns(top, out);
  json_object_put(top);

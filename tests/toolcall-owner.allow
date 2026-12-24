@@ -122,6 +122,12 @@ T2|we_ai_ws.c|ck_clear|ck_priv_objects|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_ref|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|wpe_ai_apply_replay_workspace|ws_replay_root|2|fixed|a workspace that cannot be resolved is a NUL at 0
 T3|we_ai_ws.c|conv_push|tid|1|sized|the arrays were grown to n + 1 just above, the name goes in the new slot
+T2|we_ai_host.c|host_note_said|said_buf|3|checked|a line goes in only when it fits the room left (said_len + k + 2 <= HOST_SAID_MAX), and the end is a NUL
+T2|we_ai_host.c|host_note_said|said_last|2|checked|at most HOST_SAID_LINE_MAX bytes of the line, and the end is a NUL
+T2|we_ai_ws.c|conv_empty|last_seen|1|fixed|no turn seen in the file is a NUL at 0
+T2|we_ai_ws.c|ws_session_take|last_seen|1|fixed|no turn seen in the file is a NUL at 0
+T2|we_ai_ws.c|conv_write_locked|last_seen|1|fixed|no turn seen in the file is a NUL at 0
+T2|we_ai_ws.c|ws_clear_file|place|1|fixed|a place that cannot be copied is a NUL at 0
 T3|we_ai_ws.c|wpe_ai_scope_folder_of|dir|3|fixed|no folder is a NUL at 0, and the folder of a file at the top is "/"
 T3|we_ai_ws.c|wpe_ai_scope_judge|real|1|fixed|no other place is a NUL at 0
 T3|we_ai_ws.c|wpe_ai_window_hook_copy|tmp|1|checked|a name as long as the room is refused before the copy is made (strlen(full) >= sz)

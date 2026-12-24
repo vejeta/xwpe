@@ -31,6 +31,15 @@ const char *wpe_ai_turn_role_name(wpe_ai_turn_role role);
 #define WPE_AI_SESSION_ID_LEN 36
 int wpe_ai_session_id_valid(const char *s);
 
+/* A set whose members carry the name of the moment they were put in: n members, each a text and a name. */
+typedef struct {
+ int     n;
+ char  **key;
+ char  **at;
+} ws_session_stamps;
+/* The most members a saved set holds. */
+#define WPE_AI_SESSION_STAMPS_MAX 64
+
 /* What a file's conversation is, after it was judged. */
 typedef struct {
  char              id[WPE_AI_SESSION_ID_LEN + 1];   /* the resume word, or "" */
@@ -40,9 +49,12 @@ typedef struct {
  char             *read;                            /* what the conversation had read, or NULL */
  char            **tid;                             /* each turn's name (a random id made at its birth), or NULL for a
                                                        turn an older editor wrote; n entries, an entry may be NULL */
- long              clears;                          /* how often the conversation was cleared (0 for an older file) */
  char             *program;                         /* a hosted engine's talk: the program it was with, or NULL */
- int               ended;                           /* a hosted engine's talk: its session is gone, nothing to resume */
+ int               has_record;                      /* the file has the record's own rules (an older editor's has not) */
+ char             *cleared;                         /* the name of the newest clear, or NULL */
+ ws_session_stamps read_items;                      /* each source read, with the name of the moment (the record's rules) */
+ ws_session_stamps words;                           /* each session word, with the name of the moment it was recorded */
+ ws_session_stamps refused;                         /* each session word the engine said it does not know, and when */
 } ws_session_in;
 /* The longest name a turn carries. */
 #define WPE_AI_SESSION_TID_MAX 48

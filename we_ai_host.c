@@ -2434,10 +2434,25 @@ int wpe_host_said_unknown_session(const wpe_host *h)
  return 0;
 }
 
+/** host_parse_event - The engine's line as a JSON event; a line that is none is the engine's own words (kept, bounded) and NULL. */
+static struct json_object *host_parse_event(wpe_host *h, const char *line)
+{
+ struct json_tokener *tok = json_tokener_new();
+ struct json_object *o = json_tokener_parse_ex(tok, line, (int)strlen(line));
+
+ if (o && json_tokener_get_error(tok) == json_tokener_success) {
+  json_tokener_free(tok);
+  return o;
+ }
+ if (o) json_object_put(o);
+ json_tokener_free(tok);
+ host_note_said(h, line);
+ return NULL;
+}
+
 static void host_handle_line(wpe_host *h, const char *line,
                              const wpe_host_events *ev, void *ud, int *turn_done)
 {
- struct json_tokener *tok;
  struct json_object *o, *t, *r;
  const char *type;
 
@@ -2448,15 +2463,8 @@ static void host_handle_line(wpe_host *h, const char *line,
   if (ev->on_text) ev->on_text(line, ud);
   return;
  }
- tok = json_tokener_new();
- o = json_tokener_parse_ex(tok, line, (int)strlen(line));
- if (!o || json_tokener_get_error(tok) != json_tokener_success) {
-  if (o) json_object_put(o);
-  json_tokener_free(tok);
-  host_note_said(h, line);              /* not an event: the engine's own words, kept bounded */
-  return;
- }
- json_tokener_free(tok);
+ o = host_parse_event(h, line);
+ if (!o) return;
 
  if (json_object_object_get_ex(o, "session_id", &r))
   snprintf(h->session_id, sizeof h->session_id, "%s", json_object_get_string(r));

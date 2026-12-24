@@ -18,14 +18,21 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "
 WAIT_S = 20
 
 
-def _record(ws):
-    """The built-in conversation of the folder as parsed JSON, None when there is none."""
+def _file(ws):
+    """The built-in conversation's file of the folder as parsed JSON (a cleared one holds only the clear), None when
+    there is no file."""
     for path in glob.glob(str(ws / ".local" / "state" / "xwpe" / "ai" / "*.session")):
         with open(path) as fh:
             data = json.load(fh)
         if not data.get("engine"):
             return data
     return None
+
+
+def _record(ws):
+    """The built-in conversation of the folder as parsed JSON, None when it holds no turn."""
+    data = _file(ws)
+    return data if data and data.get("messages") else None
 
 
 def _turns(ws):
@@ -61,7 +68,32 @@ def test_a_clear_is_not_undone_by_the_other_editors_next_save(tmp_path):
         assert wait_until(b, lambda: "question two" in " ".join(_turns(ws)), WAIT_S, what="B's next turn to be kept")
     turns = " ".join(_turns(ws))
     assert "question one" not in turns, "the cleared turns came back with B's save: %s" % turns
-    assert _record(ws)["clears"] >= 1
+    assert _file(ws)["record"].get("cleared"), _file(ws)
+
+
+# @scenario SC-ai-agent-186
+def test_two_clears_in_a_row_do_not_take_what_the_other_editor_says_next(tmp_path):
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as b:
+        _ask(b, "question one", True, 1)
+        assert wait_until(b, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+            a._drain(0.5)
+            a.key(ALT.AI)
+            a.key("a", delay=0.6)
+            a._drain(0.5)
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)                       # A clears ...
+            assert wait_until(a, lambda: _record(ws) is None, WAIT_S, what="the first clear")
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)                       # ... and again
+            _ask(b, "question two", False, 2)           # B has not heard of either: what it says next stays
+            assert wait_until(b, lambda: "question two" in " ".join(_turns(ws)), WAIT_S, what="B's next turn to be kept")
+            _ask(a, "question three", False, 1)         # A's next save, whose clears are ahead of the file's
+            assert wait_until(a, lambda: "question three" in " ".join(_turns(ws)), WAIT_S, what="A's turn to be kept")
+    turns = " ".join(_turns(ws))
+    assert "question one" not in turns, "a cleared turn came back: %s" % turns
+    assert "question two" in turns and "question three" in turns, "what was said after the clears was lost: %s" % turns
 
 
 # @scenario SC-ai-agent-186

@@ -130,6 +130,34 @@ static void test_a_resume_word_that_is_not_an_id_refuses_the_file(void)
  ws_session_in_free(&in);
 }
 
+/* @scenario SC-chosen-names-23: the record's own parts (the clear, the sources, the words, the refusals) are read, and a
+ * forged one is not: a word must be an id, a name bounded, a set no longer than the editor writes. */
+static void test_the_records_own_parts_are_read_and_forged_ones_are_not(void)
+{
+ ws_session_in in;
+ char text[1024];
+
+ snprintf(text, sizeof text,
+          "{\"record\":{\"cleared\":\"1a-1-1\",\"read\":[[\"1b-1-2\",\"file a\"]],\"words\":[[\"1c-1-3\",\"%s\"]],"
+          "\"refused\":[[\"1d-1-4\",\"%s\"]]},\"messages\":[]}", AN_ID, AN_ID);
+ chk_int("a record is read", parse(text, &in), WS_SESSION_OK);
+ chk_int("it is a record", in.has_record, 1);
+ chk_str("the clear", in.cleared ? in.cleared : "", "1a-1-1");
+ chk_int("one source", in.read_items.n, 1);
+ chk_str("and its name", in.read_items.at[0], "1b-1-2");
+ chk_int("one word", in.words.n, 1);
+ chk_int("one refusal", in.refused.n, 1);
+ ws_session_in_free(&in);
+ chk_int("an older editor's file has none", parse("{\"messages\":[]}", &in), WS_SESSION_OK);
+ chk_int("so it is not a record", in.has_record, 0);
+ ws_session_in_free(&in);
+ chk_int("a word that is no id", parse("{\"record\":{\"words\":[[\"1-1-1\",\"not an id\"]]},\"messages\":[]}", &in),
+         WS_SESSION_BAD_ID);
+ chk_int("a set that is no array", parse("{\"record\":{\"read\":\"x\"},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
+ chk_int("a member that is no pair", parse("{\"record\":{\"read\":[\"x\"]},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
+ chk_int("a record that is no object", parse("{\"record\":4,\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
+}
+
 /* @scenario SC-chosen-names-32: a file kept for another place is not read; garbage is not a conversation. */
 static void test_another_place_and_garbage_are_refused(void)
 {
@@ -151,6 +179,7 @@ int main(void)
  test_a_file_with_no_read_field_counts_as_read();
  test_one_foreign_turn_refuses_the_whole_file();
  test_a_resume_word_that_is_not_an_id_refuses_the_file();
+ test_the_records_own_parts_are_read_and_forged_ones_are_not();
  test_another_place_and_garbage_are_refused();
  if (fails) {
   printf("test_ai_session: %d failure(s)\n", fails);

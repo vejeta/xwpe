@@ -9,6 +9,7 @@ session word, what it had read is read again before it starts, and any other tas
 conversation" clears these talks too.  The engines here are stand-ins: a program named `claude` that the editor
 starts with its own flags, and a command of the user's own (XWPE_AI_HOST_CMD).  Needs --enable-ai-agent-host.
 """
+import fcntl
 import glob
 import json
 import os
@@ -58,7 +59,8 @@ for line in sys.stdin:
     n += 1
     if mode == "gate":
         open(out("gate.fifo")).read()
-    emit({"type": "system", "subtype": "init", "session_id": SESSION_WORD[ENGINE_TAG]})
+    emit({"type": "system", "subtype": "init",
+          "session_id": "33333333-3333-4333-8333-333333333333" if mode == "newword" else SESSION_WORD[ENGINE_TAG]})
     if mode == "read":
         given = {"file_path": os.path.join(os.getcwd(), "notes.txt")}
         emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": given}]}})
@@ -82,6 +84,7 @@ for line in sys.stdin:
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
 '''
 ONE_WORD = "11111111-1111-4111-8111-111111111111"
+NEW_WORD = "33333333-3333-4333-8333-333333333333"      # what the stand-in gives in mode "newword": a session of its own
 GOAL = "first goal of the talk"
 SECOND = "a goal of a new session"
 RESUME = "/resume"
@@ -157,7 +160,14 @@ def _kept_files(ws):
 
 
 def _talk_of_the_engine(ws):
-    return [(p, d) for p, d in _kept_files(ws) if d.get("engine")]
+    """The talks with a hosted engine that hold anything (a cleared one holds only the clear's name)."""
+    return [(p, d) for p, d in _kept_files(ws) if d.get("engine") and (d.get("messages") or d.get("cli_session")
+                                                                        or d.get("record", {}).get("refused"))]
+
+
+def _ended(talk):
+    """The engine said it does not know the talk's session, and no other session was begun."""
+    return bool(talk.get("ended")) or (bool(talk.get("record", {}).get("refused")) and not talk.get("cli_session"))
 
 
 def _first_run(tmp_path, tag="one", mode=""):
@@ -178,7 +188,7 @@ def test_the_goal_and_the_answer_of_a_hosted_engine_are_kept_with_its_session_wo
     assert any(GOAL in t for t in texts), talk
     assert any("ANSWER-1" in t for t in texts), talk
     assert talk["cli_session"] == ONE_WORD, talk
-    assert talk["program"].endswith("/bin/claude"), talk
+    assert talk["program"].split(os.sep)[-2:] == ["bin", "claude"], talk
     assert os.stat(path).st_mode & 0o077 == 0, "the record is readable by others: %o" % os.stat(path).st_mode
 
 
@@ -339,7 +349,7 @@ def _failed_resume(tmp_path, mode, shown):
 # @scenario SC-ai-agent-51
 def test_an_engine_that_says_it_does_not_know_the_session_ends_the_talk(tmp_path):
     ws, before, after, screen = _failed_resume(tmp_path, "unknown", "No conversation found")
-    assert after["ended"] is True and not after["cli_session"], after
+    assert _ended(after), after
     assert "as ended" in screen, screen
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
@@ -349,7 +359,7 @@ def test_an_engine_that_says_it_does_not_know_the_session_ends_the_talk(tmp_path
 # @scenario SC-ai-agent-51
 def test_an_engine_that_is_logged_out_shows_its_words_and_the_talk_is_kept_as_it_was(tmp_path):
     ws, before, after, screen = _failed_resume(tmp_path, "loggedout", "Please run /login")
-    assert after == before and not after["ended"], "a login that ran out ended or changed the talk"
+    assert after == before and not _ended(after), "a login that ran out ended or changed the talk"
     assert "\x1b" not in screen and "\x01" not in screen, "a control byte of the engine's words reached the screen"
     trace = (ws / "h_one.trace").read_text()
     assert "Please run" not in trace and "host engine said" in trace, "the trace holds the words, not their length"
@@ -363,7 +373,7 @@ def test_an_engine_that_is_logged_out_shows_its_words_and_the_talk_is_kept_as_it
 # @scenario SC-ai-agent-51
 def test_an_engine_that_dies_without_a_word_leaves_the_talk_as_it_was(tmp_path):
     ws, before, after, screen = _failed_resume(tmp_path, "silent", None)
-    assert after == before and not after["ended"], "a silent failure ended or changed the talk"
+    assert after == before and not _ended(after), "a silent failure ended or changed the talk"
     _mode(ws, "")
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
@@ -436,6 +446,56 @@ def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
                           what="the read to be written down before the turn ends")
     (path, talk), = _talk_of_the_engine(ws)
     assert "notes.txt" in talk["read"], talk["read"]
+    _mode(ws, "fetch")                       # the editor is gone: a new one resumes, and the fetch the engine asks for is asked about
+    extra = {"XWPE_AI_WEB": "1", "XWPE_AI_CONTAIN_FORCE": "none"}
+    with _editor(ws, env_extra=_env(ws, "one", policy="auto", extra=extra)) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "has read", tmo=WAIT_S), \
+            "after the cut-off turn the fetch was allowed without asking:\n" + "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+def test_a_refused_resume_does_not_end_the_talks_that_follow(tmp_path):
+    """The engine does not know the session of the kept talk (that word is refused); a new task starts a new
+    session with another word: that talk is not ended, and /resume goes on with the new word."""
+    ws, before, after, screen = _failed_resume(tmp_path, "unknown", "No conversation found")
+    assert _ended(after), after
+    _mode(ws, "newword")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, SECOND)
+        assert wait_until(s, lambda: NEW_WORD in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                          what="the new session's word to be kept")
+    (path, talk), = _talk_of_the_engine(ws)
+    assert not _ended(talk) and talk["cli_session"] == NEW_WORD, talk
+    _mode(ws, "")
+    (ws / "argv.txt").unlink()
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_until(s, lambda: "--resume " + NEW_WORD in (ws / "argv.txt").read_text()
+                          if (ws / "argv.txt").exists() else False, WAIT_S, what="/resume to go on with the new word")
+
+
+# @scenario SC-ai-agent-51
+def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one(tmp_path):
+    """Another editor holds the record's lock: the turn is not lost, the pane says it waits, and the next turn writes both."""
+    ws = _first_run(tmp_path)
+    folder = ws / ".local" / "state" / "xwpe" / "ai"
+    fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with _editor(ws, env_extra=_env(ws, "one")) as s:
+            _type_goal(s, "goal held back")
+            assert wait_screen(s, "saved with the next one", tmo=WAIT_S), \
+                "the pane does not say the turn waits:\n" + "\n".join(s.display())
+            assert "goal held back" not in json.dumps(_talk_of_the_engine(ws)), "the turn was written while locked"
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            _type_goal(s, "goal after the lock")
+            assert wait_until(s, lambda: "goal after the lock" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                              what="the next turn to be saved")
+    finally:
+        os.close(fd)
+    texts = json.dumps(_talk_of_the_engine(ws))
+    assert "goal held back" in texts, "the turn that waited was lost: %s" % texts
 
 
 # @scenario SC-ai-agent-51
@@ -486,7 +546,7 @@ def test_a_clear_is_not_undone_by_an_editor_that_had_not_heard_of_it(tmp_path):
     (path, talk), = _talk_of_the_engine(ws)
     texts = " ".join(m["content"] for m in talk["messages"])
     assert GOAL not in texts, "the cleared turns came back with the other editor's save: %s" % texts
-    assert talk["clears"] >= 1, talk
+    assert talk["record"].get("cleared"), talk
 
 
 # @scenario SC-ai-agent-51

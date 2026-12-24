@@ -1231,6 +1231,9 @@ void  wpe_conv_close(WpeConv *c);
 void  wpe_conv_save(WpeConv *c, struct FNST *f);
 /* Clear it and take its file away. */
 void  wpe_conv_reset(WpeConv *c);
+/* 1 when the last clear of this conversation could not be written to the disk (the record was busy for a while, or the
+   write failed): the pane says that it is NOT cleared there. */
+int   wpe_conv_clear_unsaved(const WpeConv *c);
 /* The next request of the CLI backend resumes this conversation's session id, and no other's. */
 void  wpe_conv_arm_cli(WpeConv *c);
 /* Add a turn to the conversation.  The role is one of the two the editor
