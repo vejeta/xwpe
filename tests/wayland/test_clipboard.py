@@ -9,7 +9,6 @@ reads the X selections with xclip), this drives the selection with wl-clipboard
 Skips cleanly when wl-clipboard is not installed."""
 import os
 import signal
-import subprocess
 import time
 
 import pytest
@@ -39,14 +38,13 @@ def _wl_copy_primary(xwpe, text):
     xwpe.clipboard_tool("wl-copy", "--primary", text)
 
 
-def _primary_supported(env):
+def _primary_supported(xwpe):
     """True if the compositor exposes the primary selection (middle-click).
     Some compositors -- notably the headless weston used in CI -- ship without
     zwp_primary_selection_v1; xwpe degrades gracefully there (it just owns the
-    CLIPBOARD), and the middle-click path is exercised on a real desktop."""
-    r = subprocess.run(["wl-copy", "--primary", "--clear"], env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
-    return r.returncode == 0 and b"does not seem to support primary" not in r.stderr
+    CLIPBOARD), and the middle-click path is exercised on a real desktop.
+    wl-copy fails where there is none."""
+    return xwpe.clipboard_tool("wl-copy", "--primary", "--clear").returncode == 0
 
 
 def test_copy_owns_wayland_selection(xwpe):
@@ -105,7 +103,7 @@ def test_copy_owns_primary_selection(xwpe):
     """^K X (Mark Whole) + ^C also makes xwpe own the PRIMARY selection, so a
     middle-click paste in a Wayland app gets the text -- matching the X11 backend
     which owns PRIMARY and CLIPBOARD together.  wl-paste --primary reads it."""
-    if not _primary_supported(xwpe.env):
+    if not _primary_supported(xwpe):
         pytest.skip("compositor lacks primary selection (zwp_primary_selection_v1)")
     xwpe.key("ctrl+k")
     xwpe.key("x")            # Mark Whole
@@ -120,7 +118,7 @@ def test_copy_owns_primary_selection(xwpe):
 def test_paste_pulls_external_primary(xwpe):
     """Text placed only on the PRIMARY selection by another client is pasted by
     ^V: the reader falls back to PRIMARY after CLIPBOARD, like the X11 twin."""
-    if not _primary_supported(xwpe.env):
+    if not _primary_supported(xwpe):
         pytest.skip("compositor lacks primary selection (zwp_primary_selection_v1)")
     _wl_copy_primary(xwpe, "WL_PRIMARY_PASTE_MARKER")
     time.sleep(0.6)
@@ -142,7 +140,7 @@ def _own_both(xwpe, text):
     """Make another client own the selection, and PRIMARY too where the
     compositor has one, so the editor owns neither."""
     _wl_copy(xwpe, text)
-    if _primary_supported(xwpe.env):
+    if _primary_supported(xwpe):
         _wl_copy_primary(xwpe, text)
     time.sleep(0.4)
 
@@ -216,7 +214,7 @@ def test_paste_ignores_another_clients_primary_while_the_editor_owns_the_clipboa
     """The editor copies, so it owns the CLIPBOARD; another client then takes
     PRIMARY.  Paste uses the editor's own text, as it does on X11, and not
     the other client's PRIMARY."""
-    if not _primary_supported(xwpe.env):
+    if not _primary_supported(xwpe):
         pytest.skip("compositor lacks primary selection (zwp_primary_selection_v1)")
     _mark_first_word(xwpe)
     xwpe.key("ctrl+Insert", delay=0.6)       # Copy: the editor owns CLIPBOARD
