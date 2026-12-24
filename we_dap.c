@@ -177,6 +177,7 @@ struct e_dap_session {
  size_t        start_words_left_out; /* the bytes dropped from its front        */
  char         *start_refusal; /* the adapter's own reason, console pointer cut  */
  int           start_is_build;/* the refusal says the build failed              */
+ char         *launch_refusal;/* a launch refused after the start was done: why */
  int           spawned;       /* the adapter is this process's own child         */
  WpeChild      adapter;       /* its process, the owner's (we_child.c) to end    */
  int           adapter_end;   /* WPE_CHILD_RUNS until its end is reported        */
@@ -1277,13 +1278,18 @@ static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
 static void dap_call_answered(e_dap_session *s, dap_pending *p,
                               struct json_object *m);
 
+static void dap_late_launch_refusal(e_dap_session *s, struct json_object *m);
+
 static void dap_dispatch_response(e_dap_session *s, struct json_object *m)
 {
  dap_pending *p = dap_pending_find(s, obj_int(m, "request_seq", DAP_NO_SEQ));
  int kind;
 
  if (!p)
+ {
+  dap_late_launch_refusal(s, m);
   return;
+ }
  kind = p->kind;
  if (kind == DAP_REQ_CALL)
  {
@@ -1301,6 +1307,33 @@ static void dap_dispatch_response(e_dap_session *s, struct json_object *m)
 }
 
 static void dap_handle_event(e_dap_session *s, struct json_object *m);
+static void dap_end_go_on(e_dap_session *s);
+static void dap_cut_console_pointer(char *text);
+
+/**
+ * dap_late_launch_refusal - A launch nobody waits for any more was refused:
+ * the program never ran, so the session is over, with the adapter's words.
+ * @s: the session; @m: a response nobody owns.
+ *
+ * gdb says yes to the end of the configuration and only afterwards that it
+ * cannot run the program (not there, not allowed to run).  The start was
+ * counted done and the editor showed Pause for a program that never ran.
+ */
+static void dap_late_launch_refusal(e_dap_session *s, struct json_object *m)
+{
+ const char *command = obj_str(m, "command");
+
+ if (!dap_response_refused(m) || !command || strcmp(command, "launch"))
+  return;
+ free(s->launch_refusal);
+ s->launch_refusal = strdup(dap_refusal_text(m));
+ dap_cut_console_pointer(s->launch_refusal);
+ s->program_ended = 1;
+ if (s->end_pending || s->ended)
+  return;
+ s->end_pending = 1;
+ dap_end_go_on(s);
+}
 
 /**
  * dap_dispatch - Take one message from the adapter.
@@ -3258,6 +3291,16 @@ const char *e_dap_start_refusal(const e_dap_session *s)
 }
 
 /**
+ * e_dap_launch_refusal - Why the adapter refused to run the program after it
+ * had accepted the start, or NULL when it did not.
+ * @s: the session.
+ */
+const char *e_dap_launch_refusal(const e_dap_session *s)
+{
+ return s ? s->launch_refusal : NULL;
+}
+
+/**
  * e_dap_start_was_build - Did the adapter refuse because the build failed?
  * @s: the session.
  * Return: 1 when it did.
@@ -3963,6 +4006,7 @@ static void dap_free_now(e_dap_session *s)
  free(s->start_error);
  free(s->start_words);
  free(s->start_refusal);
+ free(s->launch_refusal);
  free(s->program);
  free(s->entry_func);
  free(s->exit_query);

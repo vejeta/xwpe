@@ -180,6 +180,7 @@ const char *e_dap_start_waits_for(const e_dap_session *s);
 const char *e_dap_start_error(const e_dap_session *s);
 const char *e_dap_start_refusal(const e_dap_session *s);
 int e_dap_start_was_build(const e_dap_session *s);
+const char *e_dap_launch_refusal(const e_dap_session *s);
 /* For a caller that drives the start itself (we_dap_sync.c):
  * e_dap_start_state() takes what was already read and says where the start
  * stands (E_DAP_START_*); e_dap_start_dialling() is true while a

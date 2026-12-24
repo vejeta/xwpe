@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""A gdb over its debug adapter protocol that is asked to run a program that is not there.
+
+It stands in front of the real gdb: every request the editor sends goes to
+gdb and what gdb writes goes to the editor, byte for byte, except the
+`launch` request, whose "program" is changed to a file that does not exist.
+The real gdb (18.1) answers configurationDone with success and only then
+refuses the launch, which is the late refusal the editor must not take for a
+program that runs.
+
+Nothing here waits on a clock.  SIGINT is passed to gdb.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MISSING = "/nonexistent-folder/the-program"
+HEADER_END = b"\r\n\r\n"
+READ_MAX = 65536
+
+
+def real_gdb():
+    """The gdb this one stands in front of: the next one on PATH."""
+    given = os.environ.get("XWPE_STUB_REAL_GDB", "")
+    if given:
+        return given
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("gdb", path=os.pathsep.join(dirs))
+    if not found:
+        sys.exit("gdb-dap-no-program: no real gdb on PATH")
+    return found
+
+
+def frames(fd):
+    """The messages the editor writes, each whole with its header."""
+    buf = b""
+    while True:
+        chunk = os.read(fd, READ_MAX)
+        if not chunk:
+            return
+        buf += chunk
+        while HEADER_END in buf:
+            head, rest = buf.split(HEADER_END, 1)
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length"):
+                    length = int(line.split(b":")[1])
+            if len(rest) < length:
+                break
+            yield rest[:length]
+            buf = rest[length:]
+
+
+def without_program(body):
+    """The message, with the program of a launch request made a missing one."""
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return body
+    if message.get("command") == "launch":
+        (message.get("arguments") or {})["program"] = MISSING
+        return json.dumps(message).encode()
+    return body
+
+
+def to_gdb(gdb):
+    for body in frames(0):
+        body = without_program(body)
+        gdb.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        gdb.stdin.flush()
+    gdb.stdin.close()
+
+
+def main():
+    gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE)
+    signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
+    threading.Thread(target=to_gdb, args=(gdb,), daemon=True).start()
+    while True:
+        chunk = os.read(gdb.stdout.fileno(), READ_MAX)
+        if not chunk:
+            break
+        os.write(1, chunk)
+    sys.exit(gdb.wait())
+
+
+main()

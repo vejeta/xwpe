@@ -8215,6 +8215,32 @@ SILENT_GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 PLAIN_SIGNAL_WORDS = "The program was stopped by a signal."
 
 
+# gdb says yes to the end of the configuration and only then refuses to run the
+# program (a stand-in gives it one that is not there): the start is over, and
+# the box gives gdb's words; Pause is not shown for a program that never ran.
+NO_PROGRAM_GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "stubs", "gdb-dap-no-program")
+
+
+# @scenario SC-debug-17
+def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_path):
+    _need("rustc", "gdb")
+    env = {"XWPE_DAP_ADAPTER": "gdb",
+           "PATH": NO_PROGRAM_GDB_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0,
+                    env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "nonexistent-folder" in _screen(w),
+                         RUST_START_TIMEOUT_S), \
+            "gdb's words about the program that is not there should be said:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the session should be over:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: "Pause" not in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the bar still names Pause for a program that never ran:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-01
 def test_a_gdb_that_goes_silent_at_the_signal_question_still_shows_the_stop(
         tmp_path):

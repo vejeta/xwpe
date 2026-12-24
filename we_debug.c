@@ -3193,6 +3193,7 @@ static void e_d_run_on_gone(void)
 
  e_d_run_unwatch();
  e_d_quit(e_d_run_window(cn));
+ e_refresh_editor_bars(WpeEditor);       /* the bar stops naming Pause for a run that is over */
 }
 
 /**
@@ -10246,6 +10247,7 @@ static char g_dap_start_error[E_D_DAP_ERROR_MAX] = ""; /* why the adapter
                                                     refused the start      */
 static char g_dap_start_reason[E_D_DAP_REASON_MAX] = ""; /* its own reason, alone */
 static int g_dap_start_build;                 /* the refusal says the build failed */
+static char g_dap_launch_reason[E_D_DAP_REASON_MAX] = ""; /* a launch refused after the start */
 #define E_D_DAP_RUN_FAILED_LINE   "Program failed to start under the debugger."
 /* The stop reasons that mean "the program has just started": the adapter's
    own entry stop, and the entry-function breakpoint the editor sets itself
@@ -12840,7 +12842,23 @@ static void e_d_dap_say_run_failed(void *data)
  FENSTER *f = WpeEditor->f[WpeEditor->mxedt];
 
  (void)data;
- e_error(E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+ e_error(g_dap_launch_reason[0] ? g_dap_launch_reason : E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+}
+
+/**
+ * e_d_dap_keep_launch_reason - Keep the words of a launch the adapter refused
+ * after it had accepted the start, before the session is closed.
+ * Return: 1 when there are such words.
+ */
+static int e_d_dap_keep_launch_reason(void)
+{
+ const char *why = e_dap_launch_refusal(g_dap);
+
+ g_dap_launch_reason[0] = '\0';
+ if (!why)
+  return(0);
+ snprintf(g_dap_launch_reason, sizeof g_dap_launch_reason, "%s", why);
+ return(1);
 }
 
 /**
@@ -12863,6 +12881,11 @@ static int e_d_dap_feed(FENSTER *f)
   return(E_D_FEED_STOPPED);
  if (st != E_DAP_RUN_ENDED)
   return(E_D_FEED_GOING);
+ if (e_d_dap_keep_launch_reason())
+ {
+  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's refused launch");
+  return(E_D_FEED_GONE);
+ }
  if (e_dap_ended(g_dap))
   return(E_D_FEED_STOPPED);
  if (g_dap_run.first)
