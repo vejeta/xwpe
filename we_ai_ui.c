@@ -18388,6 +18388,7 @@ int e_ai_agent(FENSTER *f);         /* defined in the Agent section below */
 #ifdef WPE_AI_AGENT_HOST
 int e_ai_host(FENSTER *f);          /* the Claude Code agent engine, below */
 #endif
+static int ai_first_the_owed_review(FENSTER *f);   /* with the hosted engine, below */
 static int e_ai_plan(FENSTER *f);   /* defined in the PLAN section below  */
 static void e_ai_cycle_policy(FENSTER *f);  /* defined below e_ai_ui_key    */
 
@@ -24986,6 +24987,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
 {
  ai_async_op *op;
  WpeConv *conv;
+ if (ai_first_the_owed_review(f)) return 0;
  if (!ai_agent_ready(f, resume, goal)) return 0;
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
  ai_agent_announce_task(f, goal);
@@ -28258,6 +28260,12 @@ static wpe_host *host_start_session(FENSTER *f, char *err, size_t errsz)
 
 /* What the screen's owner calls the review of a session given up at its deadline. */
 #define HOST_REVIEW_WHAT "the review of the agent's session"
+/* Said when the review cannot be kept for the turn. */
+#define HOST_UNREVIEWED_LINE \
+ "[agent] session ended without its review: what it changed is still in your files"
+/* Said to a new task that comes before the review. */
+#define HOST_REVIEW_FIRST_LINE \
+ "[agent] first the review of the last session; then start the task again"
 
 /**
  * host_stop_engine - Give the engine up, and keep the session for its review.
@@ -28332,7 +28340,26 @@ static void host_end_interrupt_overdue(void)
  host_stop_engine();
  g_host_review_owed = 1;
  if (wpe_paint_at_turn(host_review_turn, NULL, HOST_REVIEW_WHAT) == WPE_PAINT_REFUSED)
-  host_end_session_notice();        /* no room to keep it: the copies stay, and the next start names them */
+  e_ai_host_end(HOST_UNREVIEWED_LINE);
+}
+
+/**
+ * ai_first_the_owed_review - Before a new task: open the review of a given-up session, when one is owed.
+ * @f: the window he asked for the task in.
+ *
+ * What the user gets: a new task takes a checkpoint of its own, in the place of
+ * the one the review reads, so what the last session changed is shown to him
+ * first and the pane says to start the task again.
+ * Return: 1 when the review opens and the task does not start.
+ */
+static int ai_first_the_owed_review(FENSTER *f)
+{
+ if (!g_host || !g_host_review_owed)
+  return 0;
+ ai_pane(f, HOST_REVIEW_FIRST_LINE, AI_ROLE_MACHINERY, 1);
+ ai_question_acted();
+ host_question_opens();
+ return 1;
 }
 
 /**
@@ -28575,11 +28602,8 @@ int e_ai_host(FENSTER *f)
   ai_pane(f, "[agent] still working on the previous turn", AI_ROLE_MACHINERY, 1);
   return 0;
  }
- if (g_host && g_host_review_owed) {     /* the last session was given up: he sees what it changed before a new one */
-  ai_question_acted();
-  host_question_opens();
+ if (ai_first_the_owed_review(f))
   return 0;
- }
  task[0] = '\0';
  { char title[120];
    snprintf(title, sizeof title, "%.80s: %s", host_engine_name(),
@@ -28650,6 +28674,7 @@ int  wpe_ai_host_turn_active(void) { return 0; }
 int  wpe_ai_host_active(void) { return 0; }
 int  wpe_ai_host_interrupt_pending(void) { return 0; }
 void wpe_ai_host_interrupt(void) { }
+static int ai_first_the_owed_review(FENSTER *f) { (void)f; return 0; }
 #endif /* WPE_AI_AGENT_HOST */
 
 /* ======================= Bottom-bar action menu ========================= */
@@ -29159,18 +29184,40 @@ static void ai_chat_input_drop_for_window(FENSTER *closing)
 }
 
 #ifdef WPE_AI_AGENT_HOST
+/** host_window_that_stays - The topmost window but the one that closes (@closing), or NULL when it is the last. */
+static FENSTER *host_window_that_stays(FENSTER *closing)
+{
+ int i;
+
+ for (i = g_host_cn->mxedt; i > 0; i--)
+  if (g_host_cn->f[i] != closing)
+   return g_host_cn->f[i];
+ return NULL;
+}
+
 /**
  * ai_host_drop_for_window - End the hosted agent session anchored to the window.
  * @closing: the window e_window_close is about to free.
  *
  * The host renders its events through its anchor window; ending the session
  * here (silently, the pane message would need the window) stops the child and
- * its fd-loop callback before the window is freed.
+ * its fd-loop callback before the window is freed.  A session that was given
+ * up and waits for its review has no engine any more: the review needs only
+ * some window, so it goes on in one that stays, and closing the file loses
+ * nothing.
  */
 static void ai_host_drop_for_window(FENSTER *closing)
 {
+ FENSTER *stays;
+
  if (!g_host || g_host_win != closing)
   return;
+ stays = host_window_that_stays(closing);
+ if (g_host_review_owed && stays) {
+  wpe_ai_trace("host review goes on in another window");
+  g_host_win = stays;
+  return;
+ }
  wpe_ai_trace("host target gone");
  e_ai_host_end(NULL);
 }

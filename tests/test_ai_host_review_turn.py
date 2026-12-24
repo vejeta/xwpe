@@ -55,7 +55,8 @@ DEAF_AFTER_A_WRITE = textwrap.dedent('''\
 TOOL_TIMEOUT_S = 20
 TOOL_LIMIT_LINE = gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()
 ESC = "\033"
-F4 = "\033OS"                                    # Search > Find
+CTRL_W = "\x17"                                  # close the window on top
+F4 = "\033OS"                                   # Search > Find
 F6 = "\033[17~"                                  # the next window
 GIVEN_UP = "host interrupt deadline"
 UNDER_CALLBACK = "modal under a callback"
@@ -228,6 +229,40 @@ def test_a_new_task_first_shows_the_review_that_waits(tmp_path):
         s.key("a", delay=0.5)
         assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
         assert "session ended" in shown(s), shown(s)
+
+
+def test_closing_his_file_does_not_lose_the_review_that_waits(tmp_path):
+    """Ctrl-W on the file the session began in, while its review waits: Alt-A O still opens the review,
+    and `r` takes back what the session wrote."""
+    with Deaf(tmp_path) as e:
+        s = e.s
+        s.goes_to_questions = False
+        e.interrupted()
+        in_his_file(s)
+        assert wait_trace(s, e.ai, WAITS, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
+        s.key(CTRL_W, delay=0.8)
+        assert not any("t.c" in r.split("✕")[0][-60:] for r in s.display() if "✕" in r), shown(s)
+        s.open_question_by_key()
+        wait_box_keys(s, e.ai, gui_owner.REVIEW_SETTLED, 30)
+        s.key("r", delay=0.5)
+        assert wait_until(s, lambda: not (tmp_path / "made.txt").exists(), 30, what="the revert"), shown(s)
+        assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
+
+
+def test_build_and_fix_first_shows_the_review_that_waits(tmp_path):
+    """Build & fix takes a checkpoint of its own: the review of the given-up session comes first, with
+    the session's file in it, and no run starts."""
+    with Deaf(tmp_path) as e:
+        s = e.s
+        s.goes_to_questions = False
+        e.interrupted()
+        in_his_file(s)
+        assert wait_trace(s, e.ai, WAITS, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
+        s.key(ALT.AI, delay=0.3)
+        s.key("b", delay=0.8)
+        wait_box_keys(s, e.ai, gui_owner.REVIEW_SETTLED, 30)
+        assert REVIEW_ROWS in shown(s), shown(s)
+        assert "agent task=" not in e.ai_trace(), e.ai_trace()[-800:]
 
 
 def test_a_dialog_open_at_the_deadline_does_not_lose_the_review(tmp_path):
