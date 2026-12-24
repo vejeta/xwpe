@@ -927,6 +927,7 @@ REVERT_BOX = BoxFamily("changeset revert", "revert-wait")
 STAGE_BOX = BoxFamily("changeset stage", "stage-wait")
 GIT_VERSION_BOX = BoxFamily("changeset git version", "git-version-wait")
 APPLY_BOX = BoxFamily("changeset apply", "apply-wait")
+COMMIT_FAMILY = BoxFamily("changeset commit family", "commit-family-wait")   # the level the whole commit is in; it opens no box
 APPLY_REPLAY_BOX = BoxFamily("apply replay", "apply-replay-wait")
 LOOK_LEAVING_BOX = BoxFamily("look leaving", "look-leaving")
 DOOR_CHECK_BOX = BoxFamily("door check", "door-check-wait")

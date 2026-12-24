@@ -12,6 +12,7 @@ import os
 import pathlib
 
 import pytest
+import gui_owner
 from host_tools import needs
 from wpe_driver import wait_until, arm_the_open_question
 from build_config import requires
@@ -81,8 +82,8 @@ def _commit_typed_at_the_hold(s, trace, tmp_path, fifo, typed):
     keys, then the box and the end of the commit."""
     s.key("c", delay=1.2)
     s.key("\r", delay=0.2)
-    assert wait_until(s, lambda: "hold hooks-wait" in "\n".join(_ui_lines(tmp_path, "hold hooks-wait")), 60,
-                      what="the editor to stand at the hooks' box")
+    held = gui_owner.box_held_line(gui_owner.HOOKS_BOX)
+    assert wait_until(s, lambda: _ui_lines(tmp_path, held), 60, what="the editor to stand at the hooks' box")
     s.burst(*typed, delay=0.2)
     keeper = os.open(str(fifo), os.O_RDWR)
     os.write(keeper, b"x")
