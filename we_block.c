@@ -1499,7 +1499,7 @@ static int e_blk_drops_before_its_row(const WpeBlockOp *op)
 {
  const WpeBlock *k = &op->k;
 
- return(op->bv == op->bz && op->y == k->kay - 1 && k->key > k->kay &&
+ return(op->bv == op->bz && op->y == k->kay - 1 && (k->key > k->kay || k->kax == 0) &&
         op->x >= wpe_row_len(op->bv, op->y) && !wpe_row_ends_line(op->bv, op->y));
 }
 

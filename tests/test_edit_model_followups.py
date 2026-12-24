@@ -1865,6 +1865,24 @@ def test_a_window_scrolled_right_shows_no_end_sign_for_a_row_that_ends_left_of_i
 
 
 # @scenario SC-edit-model-26
+def test_a_block_moved_to_its_own_start_at_a_wrap_leaves_the_cursor(tmp_path):
+    """Max. Columns 20.  The end of a wrapped row is the start of the next, so a block that begins there is where
+    Ctrl-K V would put it: nothing moves, there is no step, and the cursor stays, as with the cursor on any other
+    end of the block."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a line of some words that wraps\nend\n", filename="t.c",
+                     xwperc="[General]\nMaxColumn : 20\n") as s:
+        _send_named(s, style, "file_start", "down", "home", "block_begin", "right", "right", "right", "right",
+                    "right", "block_end")
+        before = _send_named(s, style, "file_start", "end")
+        assert before.lines[0] == ("S", b"a line of some "), before.lines
+        assert (before.mb, before.me, before.cursor) == ((1, 0), (1, 5), (0, 15)), before.cursor
+        after = _send_named(s, style, "block_move")
+        assert (after.lines, after.ud) == (before.lines, before.ud)
+        assert (after.mb, after.me, after.cursor) == (before.mb, before.me, before.cursor)
+
+
+# @scenario SC-edit-model-26
 def test_a_block_shift_with_no_block_changes_nothing_and_leaves_the_begun_block_open(tmp_path):
     """Editor chapter, Blocks: Ctrl-K I and Ctrl-K U need a block; with only the beginning marked nothing is
     shifted and the block stays begun, so a cursor key in the Selection block mode does not end it.  Keys: Ctrl-K B,

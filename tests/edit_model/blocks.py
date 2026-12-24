@@ -664,10 +664,10 @@ def _move_refused(st):
     (kay, kax), (key, kex) = st.mb, st.me
     if _block_empty(st) or _cursor_inside(st):
         return True
-    if kay == key:
-        return False
     if kax == 0 and st.y == kay - 1 and st.rows[st.y].end == SOFT and st.x >= len(st.rows[st.y].data):
         return True         # the end of a wrapped row is the start of the next: the block is there already
+    if kay == key:
+        return False
     if st.y == kay and st.x < kax:
         return False
     if st.y == key and st.x > kex:
@@ -759,9 +759,12 @@ def _block_delete(st, action):
         rows = Rows(st)
         rows.del_nchar(kax, kay, kex - kax)
         rows.commit()
-        # the cursor goes where the block began, on that row (e_blk_delete_in_line_now)
+        # the cursor goes where the block began, on that row (e_blk_delete_in_line_now);
+        # a last row with no line break goes with its text: the text ends at the row above
         st.y, st.x = kay, kax
-        st.me = (kay, kax)
+        if kay >= len(st.rows):
+            st.y, st.x = len(st.rows) - 1, len(st.rows[-1].data)
+        st.me = (st.y, st.x)
     else:
         a, b = _block_span(st)
         # the editor wraps again the rows the delete changes: from the block's first row when it starts inside
