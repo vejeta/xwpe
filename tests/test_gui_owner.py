@@ -2371,9 +2371,10 @@ def test_the_machines_TMPDIR_still_reaches_a_tool_and_a_row_may_name_its_own(
 class _EndedEditor:
     """What the owner asks of an editor it has seen end."""
 
-    def __init__(self, abrupt=False, crash=None, early=None):
+    def __init__(self, abrupt=False, crash=None, early=None, cut_short=False):
         self.ended = True
         self.abrupt = abrupt
+        self.cut_short = cut_short
         self.crash_declared = crash
         self.early_returncode = early
         self.final_returncode = early
@@ -2420,6 +2421,10 @@ def test_a_killed_or_crashed_editor_is_not_failed_for_its_run_folder(owner, tmp_
     other = tmp_path / "second"
     other.mkdir()
     _leave_a_run_folder(owner, other, _EndedEditor(crash=11))
+    owner._remove_editor_tmps()
+    third = tmp_path / "third"
+    third.mkdir()
+    _leave_a_run_folder(owner, third, _EndedEditor(cut_short=True))    # a tool of the row ended it in mid work
     owner._remove_editor_tmps()
     assert not owner.run_folder_notes
 
