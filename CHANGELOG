@@ -52,6 +52,11 @@ Bugs fixed in 1.6.x:
   deleted the block all the same.  Both leave everything as it was now, and the
   status row says so.
 * A piece moved among equal letters of its row takes a marker on it along.
+* Ctrl-U could put a marker on another row that reads the same, and push on one
+  you had set where the text came back.  Ctrl-R takes back what Ctrl-U did with
+  a marker.
+* Ctrl-R of Ctrl-T on the only line of a file left a breakpoint on the empty
+  line.
 * Ctrl-K C copied nothing when the cursor stood at the end of a wrapped row and
   the block ended at the start of the next.
 * Shift-Tab let go of your block when there was no memory to move the line.
