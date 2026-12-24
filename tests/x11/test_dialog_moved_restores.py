@@ -45,7 +45,6 @@ def _move(xwpe, direction):
     xwpe.key("Return", delay=MOVE_SETTLE_S)
 
 
-# @scenario SC-dialog-move-restore-01
 def test_a_dialog_moved_down_and_up_leaves_nothing_of_its_places(xwpe):
     xwpe.type(BODY)
     xwpe.key("ctrl+Home")
