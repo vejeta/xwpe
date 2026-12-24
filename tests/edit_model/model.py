@@ -803,6 +803,45 @@ def resync(st, w, vertical=False, clip=None, rebase_steps=False):
         st.clsv = visual_col(st.rows[st.y].data, st.x, st.options.tabn)
 
 
+def _joined(lines):
+    """The text of (end, bytes) rows, whatever rows it is wrapped over."""
+    return b"".join(data + (b"\n" if end == HARD else b"") for end, data in lines)
+
+
+def step_of_the_key(was, st, name):
+    """The step the action @name made or replayed, between the states @was and @st: (the step, the side of it that is
+    the text now), or None when it touched none that the model knows."""
+    if name == "undo":
+        return (st.redo[-1], "before") if st.redo and st.redo[-1] is not (was.redo[-1] if was.redo else None) else None
+    if st.undo and st.undo[-1] is not (was.undo[-1] if was.undo else None):
+        return st.undo[-1], "after"
+    return None
+
+
+def only_the_wrap_differs(was, st, w, name):
+    """The editor has the bytes and the number of steps the model says, and only wraps a line elsewhere: the steps the
+    model holds are still those of the editor.  An Undo or Redo of a step the model does not know is not one of these."""
+    return ((st.ud, st.rd) == (w.ud, w.rd) and _joined(st.lines()) == _joined(w.lines)
+            and (name not in ("undo", "redo") or step_of_the_key(was, st, name) is not None))
+
+
+def take_the_wrap(was, st, name, known):
+    """After a resync over a wrap alone: the step of the key @name ends in the rows, the cursor, the block and the
+    markers of the editor, and the older steps stay as they were agreed.  @known: the breakpoints before the resync;
+    one on a row that is not in the text now comes back with it."""
+    here = set(r.ident for r in st.rows)
+    st.brp |= set(i for i in known if i not in here)
+    touched = step_of_the_key(was, st, name)
+    if touched is None:
+        return
+    step, side = touched
+    setattr(step, side, Snapshot(st))
+    if side == "after":
+        step.pt_after = [None if p is None else st.pt[n] for n, p in enumerate(step.pt_after)]
+        if step.redo_cursor is not None:
+            step.redo_cursor = (st.y, st.x)
+
+
 def _align_steps(st, ud, rd):
     """Make the undo and redo depths the editor's: steps the model lacks
     are opaque, steps it has beyond the editor's are dropped (oldest first
@@ -1521,6 +1560,8 @@ def apply(state, action):
                                               or (name == "tab" and not _tab_replaces_a_selection(state))))
         if name == "block_move" and not carried:
             _markers_go_with_the_block(st, state)
+        if name == "block_indent" and not carried:
+            _markers_on_shifted_lines(st, state)
         if carried:
             st.pt = saved_pt
         if (name in ("block_delete", "edit_cut") and st.undo
@@ -1707,6 +1748,38 @@ def _markers_in_the_block_close_up(st, before):
     for n, (py, px) in enumerate(before.pt):
         if 0 <= py < len(starts) and a <= starts[py] + min(px, len(before.rows[py].data)) < b:
             st.pt[n] = _offset_point(st.rows, new_starts, a)
+
+
+def _lines_of(rows):
+    """[(first row, bytes)] of the lines the rows are wrapped over."""
+    out, first = [], 0
+    for y, r in enumerate(rows):
+        if r.end == HARD or y == len(rows) - 1:
+            out.append((first, b"".join(x.data for x in rows[first:y + 1])))
+            first = y + 1
+    return out
+
+
+def _markers_on_shifted_lines(st, before):
+    """Ctrl-K I puts the blanks in front of the first character of a line that is no blank: a marker on that character
+    or behind it goes with it, one on the blanks before it stays.  By lines, so where a line wraps does not matter."""
+    old, new = _lines_of(before.rows), _lines_of(st.rows)
+    _text, starts = _text_offsets(before.rows)
+    _new, new_starts = _text_offsets(st.rows)
+    for n, (py, px) in enumerate(before.pt):
+        if not 0 <= py < len(starts):
+            continue
+        at = max(k for k, (first, _data) in enumerate(old) if first <= py)
+        if at >= len(new):
+            continue
+        first, data = old[at]
+        byte = starts[py] - starts[first] + min(px, len(before.rows[py].data))
+        blanks = len(data) - len(data.lstrip(b" \t\r\v\f"))
+        put_in = len(new[at][1]) - len(data)
+        if put_in > 0 and byte >= blanks:
+            st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + byte + put_in)
+        elif put_in >= 0:
+            st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + byte)
 
 
 def _markers_go_with_the_block(st, before):
@@ -2440,7 +2513,8 @@ def _ai_take_off(st, before_state, action):
     if pushed:
         st.undo[-1].after = Snapshot(st)
         # the indent goes last, so a Redo ends there; a command that names its own places keeps them
-        st.undo[-1].redo_cursor = (st.y, st.x) if st.undo[-1].keeps_block else (y, 0)
+        named = st.undo[-1].keeps_block or st.undo[-1].redo_cursor is not None
+        st.undo[-1].redo_cursor = (st.y, st.x) if named else (y, 0)
         st.undo[-1].trims = True
     else:
         st.undo.append(Step(snap, Snapshot(st), action, False, st.ins))
@@ -3573,7 +3647,10 @@ def _redo(st):
                            (step.after.mb, step.after.me), _acted_at(step))
     _view_from_line_record(st, step.redo_pieces, step)
     if step.trims and st.mb == st.me:
-        st.mb = st.me = step.redo_cursor
+        if step.action.name in ROWS_RECORD_STEPS or step.keeps_block:
+            st.mb, st.me = step.after.mb, step.after.me     # its records hold the block it left
+        else:
+            st.mb = st.me = step.redo_cursor
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)
     step.redo_marks = (st.mb, st.me)     # the block this Redo left, for the Undo after it

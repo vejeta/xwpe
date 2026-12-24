@@ -517,10 +517,14 @@ class Walk:
         here = [x["field"] for x in self.disagreements if x["step"] == i]
         if pred.resync_fields or here:
             base = action.name.replace("shift_", "")
-            rebase = (model.F_TEXT in pred.resync_fields or model.F_TEXT in here
-                      or model.F_STEPS in here)
+            wrap = model.only_the_wrap_differs(st, pred, d.win, action.name)
+            rebase = not wrap and (model.F_TEXT in pred.resync_fields or model.F_TEXT in here
+                                   or model.F_STEPS in here)
+            known = set(pred.brp)
             model.resync(pred, d.win, vertical=base in model.VERTICAL_MOVES,
                          clip=d.windows.get(0), rebase_steps=rebase)
+            if wrap and model.F_TEXT in here + sorted(pred.resync_fields):
+                model.take_the_wrap(st, pred, action.name, known)
         if (action.name not in ("undo", "redo") and pred.undo and d.win is not None
                 and pred.undo[-1] is not (st.undo[-1] if st.undo else None)):
             # how the editor cut the action in records: the newest step of its list
