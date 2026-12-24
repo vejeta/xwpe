@@ -29,6 +29,7 @@ import test_debugger_integration as dbg
 CTRL_G = "\x07"          # the debugger's prefix; Ctrl-G B toggles a breakpoint
 CTRL_U = "\x15"          # Undo
 CTRL_R = "\x12"          # Redo
+CTRL_T = "\x14"          # delete the next word
 CTRL_Y = "\x19"          # delete the line
 CTRL_W = "\x17"          # close the window
 CTRL_K = "\x0b"          # the block prefix: B begin, K end, C copy
@@ -1894,23 +1895,25 @@ SOFT_SEED = SOFT_ROW + "tail\n"
 
 
 def _make_the_soft_row_the_last(s):
-    """Delete the second row of the wrapped line: its first row, which ends
-    without a line break, is the last row of the text."""
+    """Take the second row of the wrapped line away: its first row, which ends
+    without a line break, is the last row of the text.  Ctrl-Y takes the whole
+    line; Ctrl-T on the only word of the last row takes that row."""
     s.key(DOWN, delay=0.3)
-    s.key(CTRL_Y, delay=0.6)
+    s.key(HOME, delay=0.2)
+    s.key(CTRL_T, delay=0.6)
 
 
 # @scenario SC-buffer-01
 @pytest.mark.parametrize("where", ["home", "end"])
 def test_typing_on_a_last_row_without_a_line_break_wraps_it(tmp_path, where):
-    """The rest of a wrapped line deleted with Ctrl-Y, a character typed at
+    """The rest of a wrapped line taken away, a character typed at
     the start or the end of the full row left, which then has to wrap: the
     character is where it was typed and the text keeps every byte."""
     with WpeSession(str(tmp_path), SOFT_SEED, filename="t.txt") as s:
         _make_the_soft_row_the_last(s)
         before = _saved(s)
         assert before.startswith(SOFT_ROW) and "ail" not in before, \
-            "Ctrl-Y did not delete the second row: %r" % before
+            "the second row is still there: %r" % before
         if where == "home":
             want = "Z" + before
             s.key(HOME, delay=0.2)
