@@ -3233,6 +3233,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_clangd_lsp.py \
   tests/test_clangd_blanklines.py \
   tests/test_lsp_python.c \
+  tests/test_pyte_colors.py \
   tests/test_python_lsp.py \
   tests/test_lsp_gopls.c \
   tests/test_gopls_lsp.py \
