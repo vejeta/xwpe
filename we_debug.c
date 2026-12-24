@@ -15741,7 +15741,7 @@ static int e_d_top_file_window(ECNT *cn)
  int i;
 
  for (i = cn->mxedt; i > 0; i--)
-  if (e_window_pane(cn->f[i]) == WPE_PANE_FILE && DTMD_ISTEXT(cn->f[i]->dtmd))
+  if (e_window_pane(cn->f[i]) == WPE_PANE_FILE && e_window_is_text(cn->f[i]))
    return(i);
  return(0);
 }
