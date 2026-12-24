@@ -221,10 +221,11 @@ we_paint.c:wpe_paint_notice_answer:WPE_RESIZE 1 the screen owner reads for a loo
 we_wind.c:e_message:* 1 dialog field editing
 we_wind.c:e_message_notice_work:AltO 1 dialog field editing
 # e_say_path_refused names no key.  The scan reads the tables of the message
-# boxes' buttons (Ok, Yes/No/Cancel, the quit boxes: their Alt letters and the
-# Cancel button's code) as part of the function that stands above them in the
-# file, so their fourteen keys are counted on this line.
-we_wind.c:e_say_path_refused:* 14 dialog field editing
+# boxes' buttons (Ok, Yes/No/Cancel, the quit boxes, the end of the assistant's
+# work: their Alt letters and the Cancel button's code) as part of the function
+# that stands above them in the file, so their keys are counted on this line.
+we_wind.c:e_say_path_refused:* 18 dialog field editing
+we_wind.c:e_end_confirm_work:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_build:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_add_buttons:* 1 dialog field editing
 we_wind.c:e_message_table_answer:* 2 dialog field editing
