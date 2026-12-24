@@ -3823,6 +3823,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \
   tests/test_line_commands.py \
+  tests/test_line_commands_undo_places.py \
   tests/test_line_endings.py \
   tests/test_line_is_one_line.py \
   tests/test_project_gone.py \

@@ -3626,21 +3626,29 @@ static void e_cursor_screen_bottom_end(FENSTER *f)
  * on, and the cursor stands on the column the user last chose, on the line
  * that came up under it (the new last row, when the last line went).
  *
- * Without memory for the record nothing goes and the cursor stays.
+ * One Ctrl-U puts the cursor back where it was in the line, one Ctrl-R where
+ * the key left it.  Without memory for the record nothing goes and the cursor
+ * stays.
  */
 static void e_delete_line_key(BUFFER *b)
 {
+ POINT before = b->b, after;
  int first = wpe_line_first_row(b, b->b.y);
  int rows = wpe_line_last_row(b, b->b.y) - first + 1;
 
+ e_buffer_step_begin(b);
  if (e_buffer_delete_lines(b, first, rows, E_BUFFER_STEP_NEW) == E_BUFFER_NOMEM)
  {
+  e_buffer_step_end(b);
   wpe_buffer_say_nomem(b, "the line deletion");
   return;
  }
  if (first >= b->mxlines)
   first = b->mxlines - 1;
  e_buffer_cursor_set_col(b, first, b->clsv);
+ after = b->b;
+ e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
+ e_buffer_step_end(b);
 }
 
 /**

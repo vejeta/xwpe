@@ -579,10 +579,12 @@ def _unindent(st, action):
     places = {name: _point_note(rows, noted[name]) for name in ("cursor", "begin", "end")}
     line = places["cursor"][0]
     length = _line_length(st, line)
+    newest = st.undo[-1] if st.undo else None
     st.fired.append("unindent_step")
     if block_marked(st) and places["begin"][0] != places["end"][0]:
         blocks.apply_action(st, model.Action("block_unindent"))
         _unindent_cursor_keep(st, places["cursor"], length)
+        _unindent_step_places(st, noted, newest)
         return
     if length == 0:
         return
@@ -594,6 +596,19 @@ def _unindent(st, action):
     else:
         st.mb, st.me = _point_place(st, places["begin"]), _point_place(st, places["end"])
     st.block_open = False           # e_buffer_block_between and _set write the ends
+    _unindent_step_places(st, noted, newest)
+
+
+def _unindent_step_places(st, noted, newest):
+    """As after every line command: Ctrl-U gives the cursor and the block back as they were before the key, the redo
+    key as the key left them.  Nothing when the key made no step (@newest is still the last one)."""
+    if not st.undo or st.undo[-1] is newest:
+        return
+    step = st.undo[-1]
+    step.undo_cursor, step.redo_cursor = noted["cursor"], (st.y, st.x)
+    step.undo_marks = (noted["begin"], noted["end"])
+    step.after.mb, step.after.me = st.mb, st.me
+    step.keeps_block = True
 
 
 def _line_length(st, line):

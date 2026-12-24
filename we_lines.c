@@ -582,8 +582,11 @@ int e_unindent(FENSTER *f)
  len = e_lines_line_len(b, e_lines_first_row(b, b->b.y));
  if (at.had_block && by_line.begin.line != by_line.end.line)
  {
+  e_buffer_step_begin(b);
   e_blck_to_left(f);
   e_unindent_cursor_keep(b, &by_line.cursor, len);
+  e_lines_place_keep(b, &at);
+  e_buffer_step_end(b);
   return(0);
  }
  if (len == 0)
@@ -594,7 +597,10 @@ int e_unindent(FENSTER *f)
  r = e_blck_shift_left(f);
  e_unindent_cursor_keep(b, &by_line.cursor, len);
  if (r == E_BUFFER_OK)
+ {
   e_unindent_block_back(b, at.had_block, &by_line);
+  e_lines_place_keep(b, &at);
+ }
  else
  {
   /* refused: nothing changes, nor does the block, its ends in the order they were marked */

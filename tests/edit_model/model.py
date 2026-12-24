@@ -612,6 +612,7 @@ class Step:
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.keeps_block = False # Undo and Redo give the block of the action itself, not of the moment of the replay
         self.trims = False       # the key also took an unused auto-indent off (_ai_take_off)
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
         self.marks_at_redo = None  # and when Ctrl-R put it again
@@ -2207,6 +2208,12 @@ def _edit(st, action):
             # the blanks Tab erased are its first piece, so the last one an
             # Undo puts back: the cursor stands behind them, text changed or not
             st.undo[-1].undo_cursor = st.tab_erased_to
+        elif name == "delete_line":
+            # the manual: Ctrl-U puts the cursor back where it was, and Ctrl-R where the key left it.  Said here and
+            # not read from the editor's record, which would agree with itself whatever it holds
+            st.undo[-1].undo_cursor = before.cursor
+            st.undo[-1].redo_cursor = (st.y, st.x)
+            st.undo[-1].keeps_block = True      # compatibility.texi, Undo of Ctrl-Y: the block goes with it
 
 
 # The keys that replace a selection (Tab over several lines indents them).
@@ -3354,7 +3361,10 @@ def _undo(st):
         _rewrapped_replay(st)
     rule = _replay_rule(step)
     deleted = _block_delete_run(step)
-    if deleted is not None:
+    if step.keeps_block and step.undo_marks is not None:
+        st.fired.append("block_undo_marks")
+        st.mb, st.me = step.undo_marks
+    elif deleted is not None:
         # the Undo of a block delete moves the lines back from the shell: the
         # block marks what came back, from where the record says it was cut
         st.fired.extend(["block_undo_marks"])
@@ -3409,7 +3419,7 @@ def _undo(st):
         _marks_on_inserted(st, step.after.rows, step.before.rows,
                            (step.before.mb, step.before.me), _acted_at(step))
     _view_from_line_record(st, step.pieces, step)
-    if (step.marks_at_redo is not None and _is_plain_line_record(step)
+    if (step.marks_at_redo is not None and _is_plain_line_record(step) and not step.keeps_block
             and step.action.name not in ROWS_RECORD_STEPS):
         # the record a Redo pushed keeps the block the window had when Ctrl-R
         # was pressed (buffer_splice_commit), and this Undo gives it back; a
@@ -3496,7 +3506,9 @@ def _redo(st):
     if step.rewrap:
         _rewrapped_replay(st)
     st.fired.extend(["undo_marks_span"])
-    if _is_overwrite_step(step):
+    if step.keeps_block:
+        st.mb, st.me = step.after.mb, step.after.me
+    elif _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
         if live_marks == (step.before.mb, step.before.me) or len(step.pieces or ()) > 1:
             # the block as the key found it: as the key left it, again; so is that of a Tab made of two pieces
