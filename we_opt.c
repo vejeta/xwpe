@@ -5741,14 +5741,14 @@ int e_opt_move(W_OPTSTR *o)
    o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
    e_repaint_windows(o->f->ed->f[o->f->ed->mxedt]);   /* what the old place covered is the windows', not a copy of the box */
    e_opt_box_follow(o);
-   if (o->pic == NULL)
-    e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
    if (snap != NULL)
    {  snap->a.x = o->xa;  snap->a.y = o->ya;   /* stamp it at the NEW spot */
       snap->e.x = o->xe;  snap->e.y = o->ye;
       e_close_view(snap, 2);                    /* frees snap; never reused */
    }
    wpe_paint_flush_hold(0);
+   if (o->pic == NULL)                          /* the error box waits for a key: the picture is sent first */
+    e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
   }
  }
  e_std_rahmen(o->xa, o->ya, o->xe, o->ye, o->name, 1, o->frt, o->frs);
@@ -6651,10 +6651,12 @@ static int e_opt_read_key(W_OPTSTR *o)
  for (;;)
  {
   c = e_opt_getch(o);
-  if (wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
+  if (c > 0 && e_opt_find_button(o, c) < 0
+      && wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
   {
-   (void)e_opt_getch(o);               /* a prefix and the key behind it are one key of two presses, never an answer */
-   continue;
+   c = e_opt_getch(o);                 /* a prefix and the key behind it are one key of two presses, never an answer */
+   if (c > 0 && c != WPE_RESIZE)       /* a click or a new size behind it is its own */
+    continue;
   }
   if (o->ask != NULL && e_opt_foreign_key(o, c))
   {

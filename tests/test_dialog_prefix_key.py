@@ -51,6 +51,34 @@ def test_the_key_behind_a_prefix_does_not_quit_without_saving(tmp_path, prefix_n
         assert _asking(s), "%s n left the editor without saving:\n%s" % (prefix_name, _screen(s))
 
 
+def _two_changed_files(s):
+    s.key("zz", delay=0.3)
+    s.key("\033f", delay=0.4)
+    s.key("n", delay=0.8)                      # File > New: a second window
+    s.key("yy", delay=0.3)
+
+
+def test_the_alt_letter_of_a_button_is_the_button_even_where_it_is_a_prefix_elsewhere(tmp_path):
+    """Alt-Q is the prefix of the programming keys and the letter of "Quit without saving"."""
+    with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:
+        _two_changed_files(s)
+        s.key("\033x", delay=1.6)
+        assert "Quit without saving" in _screen(s), "no quit question:\n" + _screen(s)
+        s.key("\033q", delay=1.5)
+        assert not s.alive(), "Alt-Q did not take the button:\n" + _screen(s)
+
+
+def test_an_esc_behind_a_prefix_is_the_end_of_the_prefix_and_the_next_esc_is_cancel(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:
+        s.key("zz", delay=0.3)
+        s.key(CLOSE, delay=1.6)
+        assert _asking(s), "no question:\n" + _screen(s)
+        s.key("\033a", delay=0.2)
+        s.key("\033", delay=0.8)               # Esc behind the prefix is the end of the prefix, as everywhere
+        s.key("\033", delay=0.8)               # and this Esc is Cancel
+        assert not _asking(s), "the question did not take Cancel after the prefix and its Esc:\n" + _screen(s)
+
+
 def test_a_yes_still_comes_from_the_question_after_a_quiet_second(tmp_path):
     with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:
         s.key("zz", delay=0.3)

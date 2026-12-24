@@ -2067,13 +2067,13 @@ static void e_opt_eck_step(void *ctx, int x, int y)
  o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
  e_repaint_windows(o->f->ed->f[o->f->ed->mxedt]);   /* what the old place covered is the windows', not a copy of the box */
  e_opt_box_follow(o);
- if(o->pic == NULL)  e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
  if(snap != NULL)
  {  snap->a.x = o->xa;  snap->a.y = o->ya;   /* stamp it at the NEW spot */
     snap->e.x = o->xe;  snap->e.y = o->ye;
     e_close_view(snap, 2);                    /* frees snap; never reused */
  }
  wpe_paint_flush_hold(0);
+ if(o->pic == NULL)  e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);   /* it waits for a key: the picture is sent first */
 }
 
 /**
