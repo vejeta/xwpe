@@ -8,7 +8,10 @@ together are the whole folder.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_system_info_fit.py
 """
+import os
 import unicodedata
+
+import pytest
 
 from wpe_driver import ALT, WpeSession
 
@@ -25,6 +28,74 @@ def _cells(text):
     """The cells a screen line takes: a wide letter two, a mark none."""
     return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
                for ch in text)
+
+
+def _box_rows(screen):
+    """The rows of the Information box, from its title down to its bottom."""
+    lines = screen.split("\n")
+    top = next(i for i, line in enumerate(lines) if BOX_TITLE in line)
+    box = []
+    for line in lines[top:]:
+        box.append(line)
+        if line.lstrip("x ").startswith("m") and line.rstrip().endswith("j"):
+            break
+    return box
+
+
+def _blank_rows_before_the_count(box):
+    """How many rows with no text stand between the last row of the folder and
+    the line of the number of files."""
+    at = next(i for i, line in enumerate(box) if "Number of Files" in line)
+    gap = 0
+    for line in reversed(box[:at]):
+        if line.strip("xa\u25ae^v ").strip():      # the frames and the window's bar are no text
+            break
+        gap += 1
+    return gap
+
+
+@pytest.mark.parametrize("cols", [45, 60])
+def test_a_folder_that_is_no_utf8_keeps_its_end_and_the_count_of_files(tmp_path, cols):
+    """Sixty bytes that are no character are shown as \\xe9, four cells each:
+    the box is as tall as the rows it holds, so the end of the folder and the
+    line of the number of files are both on the screen."""
+    folder = os.path.join(os.fsencode(str(tmp_path)), b"\xe9" * 60)
+    os.mkdir(folder)
+    with WpeSession(os.fsdecode(folder), "AAA\n", cols=cols, rows=ROWS) as w:
+        w.menu(ALT.SYSTEM, "s")
+        screen = _shown(w)
+        assert "Number of Files" in screen, screen
+        assert screen.count("\\xe9") >= 60, screen
+
+
+def _blank_rows_after_the_count(box):
+    """How many rows with no text stand between the line of the number of
+    files and the bottom of the box."""
+    at = next(i for i, line in enumerate(box) if "Number of Files" in line)
+    return sum(1 for line in box[at + 1:-1] if not line.strip("xa\u25ae^v ").strip())
+
+
+def _blanks_after_the_count(folder, cols):
+    with WpeSession(str(folder), "AAA\n", cols=cols, rows=ROWS) as w:
+        w.menu(ALT.SYSTEM, "s")
+        screen = _shown(w)
+        return _blank_rows_after_the_count(_box_rows(screen)), screen
+
+
+@pytest.mark.parametrize("cols", [60, 80])
+@pytest.mark.parametrize("name", ["e\u0301" * 40, WIDE_FOLDER], ids=["accents", "wide"])
+def test_the_box_is_not_taller_than_the_folder_needs(tmp_path, name, cols):
+    """A folder of letters whose bytes are more than their cells leaves as many
+    blank rows under the number of files as a folder of plain letters of as many
+    cells, not two or three more."""
+    shown_cells = _cells(name)
+    plain = tmp_path / ("p" * shown_cells)
+    plain.mkdir()
+    wanted, plain_screen = _blanks_after_the_count(plain, cols)
+    folder = tmp_path / name
+    folder.mkdir()
+    got, screen = _blanks_after_the_count(folder, cols)
+    assert got == wanted, (got, wanted, screen, plain_screen)
 
 
 def test_a_folder_of_wide_letters_is_wrapped_on_whole_letters_inside_the_frame(tmp_path):

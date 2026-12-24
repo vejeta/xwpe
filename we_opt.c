@@ -558,8 +558,28 @@ static int e_info_wrap(WpeBox *box, int dx, int dy, const char *str, int width,
 }
 
 /**
+ * e_info_wrap_rows - How many rows e_info_wrap gives @str at @width cells.
+ *
+ * The same cut as the drawing's (e_info_chunk_bytes), so the box is as tall as
+ * the rows it will hold, whatever the letters take: a wide letter two cells, a
+ * byte that is no character four (\xe9).
+ * Return: the rows, at least one.
+ */
+static int e_info_wrap_rows(const char *str, int width)
+{
+ int rows = 0, pos = 0, len = (int)strlen(str);
+
+ while (pos < len)
+ {
+  pos += e_info_chunk_bytes(str + pos, width, E_INFO_LINE_MAX - 1);
+  rows++;
+ }
+ return(rows > 0 ? rows : 1);
+}
+
+/**
  * e_sys_info_rows - How many rows the file and the directory take.
- * @f: the current window; @avail: the characters a value line holds.
+ * @f: the current window; @avail: the cells a value line holds.
  * @file_rows: @dir_rows: receive the counts.
  * @shown: receives the path the file line shows (@buf holds it when it is
  * the full path); @buf: @size: room for it.
@@ -580,12 +600,8 @@ static void e_sys_info_rows(FENSTER *f, int avail, int *file_rows, int *dir_rows
  }
  if (avail < 1)
   avail = 1;
- *file_rows = ((int)strlen(*shown) + avail - 1) / avail;
- if (*file_rows < 1)
-  *file_rows = 1;
- *dir_rows = ((int)strlen(f->ed->dirct) + avail - 1) / avail;
- if (*dir_rows < 1)
-  *dir_rows = 1;
+ *file_rows = e_info_wrap_rows(*shown, avail);
+ *dir_rows = e_info_wrap_rows(f->ed->dirct, avail);
 }
 
 /**
