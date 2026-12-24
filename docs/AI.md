@@ -1015,7 +1015,7 @@ window you give the server.
 **What it does and what not.** On this model the agent reads and searches the
 folder, writes and edits files, runs `make` and other commands, and follows a
 plan step by step. A model that is smaller, quantised hard or run with a
-short window will do less well, and a task that needs a long chain of
+short window may do less well, and a task that needs a long chain of
 different tools or a very large file was not measured. The agent asks again
 when a reply holds no readable call and stops after three such replies in a
 row.
