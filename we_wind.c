@@ -2338,9 +2338,11 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
  */
 static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
 {
+ ECNT *cn = f->ed;
+ FENSTER *seen = (cn && cn->mxedt >= 1) ? cn->f[cn->mxedt] : f;
  int ret;
 
- wpe_paint_question_window(f);
+ wpe_paint_question_window(seen);     /* he types into the window he sees under the box */
  ret = e_opt_kst_message(o);
  wpe_paint_question_window(NULL);
  return(ret);

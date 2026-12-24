@@ -10,6 +10,7 @@ by order of events, not by a time.  The Wayland twin runs this same body; the
 terminal rows are in tests/test_lsp_menu.py.
 """
 import os
+import re
 
 import pytest
 
@@ -72,3 +73,22 @@ def test_letters_typed_before_during_and_after_the_start_box_reach_the_file(xwpe
         xwpe.key_now(key)
     xwpe.save()
     assert xwpe.saved_text().startswith(SAID + SOURCE), xwpe.saved_text() + _ui(tmp_path)
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": SOURCE,
+                                   "XWPE_TEST_FILE": "Demo.scala"}], indirect=True)
+def test_a_tab_and_a_return_typed_into_the_start_box_are_his_text_and_choose_nothing(xwpe, tmp_path):
+    """Typing "a", Tab, "b", Return while the box is up (no pause before the
+    Tab): nothing is chosen, and the file has all of it."""
+    _wait_ui(tmp_path, "the editor to stop before the box's first read", "hold %s" % START_BOX)
+    keeper = os.open(str(tmp_path / "box.fifo"), os.O_RDWR)
+    os.write(keeper, b"x")
+    os.close(keeper)
+    _wait_ui(tmp_path, "the box to read its first key", "ask %s dropped=" % START_BOX)
+    for key in ("a", "Tab", "b", "Return"):
+        xwpe.key_now(key)
+    assert "startcmd answer" not in _ui(tmp_path), _ui(tmp_path)
+    xwpe.key("alt+r", delay=0.3)
+    _wait_ui(tmp_path, "the answer", "startcmd answer lsp/metals run")
+    xwpe.save()
+    assert re.match(r"a\s+b\n" + SOURCE, xwpe.saved_text()), xwpe.saved_text() + _ui(tmp_path)

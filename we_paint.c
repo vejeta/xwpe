@@ -2359,6 +2359,25 @@ int wpe_paint_ask_key(WpeAsk *ask)
 
 /* The window the open question was asked from: what it keeps goes to that one. */
 static void *paint_question_for;
+/* How many keys the full store refused while a question stood. */
+static int paint_question_lost;
+
+/**
+ * wpe_paint_question_lost_take - How many keys typed under a question the store refused.
+ *
+ * What the user gets: the bottom row says how many were lost after the kept
+ * keys are used up, so the first of them does not wipe the words.
+ * Return: the count, which is then forgotten.
+ */
+int wpe_paint_question_lost_take(void)
+{
+ int lost = paint_question_lost;
+
+ if (paint_asking > 0 || paint_kept_n > 0)
+  return 0;                   /* the question stands, or kept keys are still to be given back */
+ paint_question_lost = 0;
+ return lost;
+}
 
 /**
  * wpe_paint_question_window - Name the window an open question was asked from.
@@ -2418,8 +2437,7 @@ int wpe_paint_question_keep(int c)
  }
  if (paint_hold_refused > before)
  {
-  if (paint_desk_known && paint_desk.say_keys_lost)
-   paint_desk.say_keys_lost(paint_hold_refused - before);
+  paint_question_lost += paint_hold_refused - before;   /* said when the kept keys are used up */
   paint_hold_refused = before;
   return 0;
  }

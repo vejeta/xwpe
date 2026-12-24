@@ -278,6 +278,7 @@ int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
 int  wpe_paint_question_keep(int c);
 void wpe_paint_question_window(void *window);
+int  wpe_paint_question_lost_take(void);
 int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in
    order and an Esc among it is told.  @take_ahead keeps what was typed

@@ -5381,6 +5381,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->guarded = 0;     /* until its opener says the program opened it for him */
  o->letters_off = 0;
  o->focus_by_hand = 0;
+ o->focus_home = 0;
  o->guard_row = 0;
  return(o);
 }
@@ -6055,6 +6056,9 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* The words of a question that dropped a key, in the row above its buttons;
    the way out comes first. */
 #define E_OPT_WAIT_WORDS "Wait a second, then press it again"
+/* What the key reader of a question answers when text typed after his Tab
+   puts the focus back where it stood: no key, no click. */
+#define E_OPT_FOCUS_HOME 0x7ffe0001
 /* ... and for a box too narrow for it (40 columns). */
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
@@ -6163,6 +6167,8 @@ static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
  if (!wpe_paint_key_after_silence())
  {
   o->focus_by_hand = 0;
+  if (chooses)
+   wpe_paint_question_keep(c);     /* a Tab before the quiet second moves nothing: it is his text */
   e_opt_say(o, E_OPT_WAIT_WORDS);
   return(1);
  }
@@ -6197,8 +6203,14 @@ static int e_opt_read_key(W_OPTSTR *o)
   }
   if (o->letters_off)
   {
+   int by_hand = o->focus_by_hand;
+
    if (e_opt_takes_no_letter(o, c))
+   {
+    if (by_hand && !e_opt_key_chooses(c) && c != WPE_CR)
+     return E_OPT_FOCUS_HOME;   /* his text came after his Tab: the focus is where it stood */
     continue;
+   }
    break;
   }
   if (wpe_paint_key_after_silence())
@@ -6606,6 +6618,14 @@ static int e_opt_run_button(W_OPTSTR *o, struct opt_run *r, int i)
   return e_opt_activate_button(o, r, i);
  r->cold = r->c;
  r->c = e_opt_read_key(o);
+ if (r->c == E_OPT_FOCUS_HOME)
+ {
+  e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
+  r->c = o->focus_home;
+  r->cold = r->c;
+  r->sw = OPT_FOCUS;
+  return OPT_CONTINUE;
+ }
  e_opt_route_button_key(o, r, i);
  if (e_opt_focus_moved_on(r))
   e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
@@ -6862,7 +6882,7 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
       return(-1);
    }
    if(!r.c) r.c = e_get_opt_sw(CDO, 0, 0, o);
-   r.cold = r.c;
+   o->focus_home = r.cold = r.c;
    if (!box.fits && e_opt_hold_clipped(o, &box, &r) == WPE_ESC)
    {
       e_opt_close(o, &box);

@@ -1688,7 +1688,14 @@ static int e_key_window_takes(const WpeTypedKey *k)
 static void e_key_say_dropped_for_window(void)
 {
  char line[E_PAINT_LOST_MAX];
+ int refused = wpe_paint_question_lost_take();
 
+ if (refused > 0)
+ {
+  WPE_FMT_SHOWN(line, "%d characters typed while the question was up were lost", refused);
+  wpe_ui_trace("kept keys refused by the full store: %d", refused);
+  e_status_say_when_free(line);
+ }
  if (e_key_dropped_for_window == 0)
   return;
  WPE_FMT_SHOWN(line, "%d keys typed to a window that is gone were dropped", e_key_dropped_for_window);
