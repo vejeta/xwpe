@@ -30,6 +30,7 @@
 /* @scenario SC-unsaved-text-64 */
 /* @scenario SC-unsaved-text-65 */
 /* @scenario SC-unsaved-text-66 */
+/* @scenario SC-unsaved-text-76 */
 /* Manual, not a row: the nondeterministic race (a folder renamed for a link
  * while it is walked, RENAME_EXCHANGE, Linux only) is a verifier probe, not
  * a repository test; after the fd-relative walk it leaks and loses nothing
@@ -39,6 +40,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2014,6 +2016,78 @@ static void test_a_declined_or_failed_copy_of_a_setgid_file_is_silent_about_the_
  check_no_note_for_a_copy_that_is_not_there("fileop-rename", WPE_REPLACE_ALWAYS, "failed at the rename");
 }
 
+/* ---- a copy is created with no bits for others ----
+ *
+ * openat is defined here, in the test program, where it takes the place of the C library's for the copy's code;
+ * it notes the mode every temporary copy is created with.  A file that is made wide and narrowed while it is empty
+ * is never seen by a row that reads the folder, and is private at the end all the same: only the mode the call
+ * is given tells. */
+
+typedef int (*openat_fn)(int, const char *, int, ...);
+
+static int created_seen;                 /* temporary copies created since the last reset */
+static int created_wide;                 /* of them, created with bits for the group or others */
+static unsigned created_wide_mode;       /* the first such mode, for the message */
+
+int openat(int dirfd, const char *path, int flags, ...)
+{
+ static openat_fn real;
+ mode_t mode = 0;
+ va_list ap;
+ WPE_HOOK_GUARD(openat);
+
+ if (real == NULL)
+  real = WPE_REAL(openat);
+ if (!(flags & O_CREAT))
+  return(real(dirfd, path, flags));
+ va_start(ap, flags);
+ mode = (mode_t)va_arg(ap, int);
+ va_end(ap);
+ if (strstr(path, "xwpe-copy") != NULL)
+ {
+  created_seen++;
+  if ((mode & 077) != 0 && created_wide++ == 0)
+   created_wide_mode = (unsigned)mode;
+ }
+ return(real(dirfd, path, flags, mode));
+}
+
+WPE_HOOK_TWIN_OPENAT
+
+/** Each way a copy is made, from sources of several modes, asks openat for no bits of the group or others. */
+static void test_a_copy_is_created_with_no_bits_for_others(void)
+{
+ static const mode_t sources[] = { 0600, 0644, 0666, 0755, 04755 };
+ WpeFileOpPolicy p;
+ WpeFileOpOutcome o;
+ char name[32], copy[32];
+ size_t i;
+
+ make_dir();
+ chdir(dir);
+ policy(&p, WPE_REPLACE_ALWAYS, WPE_REMOVE_NOW);
+ created_seen = created_wide = 0;
+ for (i = 0; i < sizeof sources / sizeof sources[0]; i++)
+ {
+  snprintf(name, sizeof name, "s%zu.txt", i);
+  snprintf(copy, sizeof copy, "c%zu.txt", i);
+  put(name, "text\n", sources[i]);
+  chk_int("copy to a new name", wpe_fileop_copy(name, copy, &p, &o), 0);
+  chk_int("copy over the file that is there", wpe_fileop_copy(name, copy, &p, &o), 0);
+ }
+ mkdir("tree", 0755);
+ put("tree/in.txt", "inside\n", 0600);
+ chk_int("copy a folder", wpe_fileop_copy_tree("tree", "tree.copy", &p, &o), 0);
+ chk_int("temporaries were created", created_seen >= 11, 1);
+ if (created_wide != 0)
+ {
+  printf("FAIL: %d temporary copies were created with bits for others, the first with %04o\n", created_wide,
+         created_wide_mode);
+  fails++;
+ }
+ clean();
+}
+
 /* Guard: a plain copy says nothing.  Mutation that turns it red: count an
    entry whose bits all stayed (fileop_note_bits_lost without its early
    return). */
@@ -3110,6 +3184,7 @@ int main(void)
  test_chmod_refused_nine_bits_is_a_refusal();
  test_chmod_failure_after_the_nine_bits_is_not_nothing_changed();
  test_a_declined_or_failed_copy_of_a_setgid_file_is_silent_about_the_bit();
+ test_a_copy_is_created_with_no_bits_for_others();
  test_a_plain_copy_is_silent();
  test_a_plain_tree_copy_is_silent();
  test_a_stashed_file_that_lost_a_bit_is_named();
