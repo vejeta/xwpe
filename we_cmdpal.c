@@ -1277,8 +1277,13 @@ static WpeBoxDrawn keycodes_draw(WpeBox *box)
                    k->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
  for (i = 0; i < KEYCODES_LINES; i++)
-  e_schr_nchar(k->line[i], box->at.bx_left + 1, box->at.bx_top + 1 + i, 0, width,
-               k->f->fb->nt.fb);
+ {
+  char shown[WPE_FIT_SIZE(KEYCODES_WIDTH)];
+
+  /* A line the box is too narrow for is cut with the fit owner's mark, not at the edge as if it ended there. */
+  (void)wpe_fit_start(shown, sizeof shown, k->line[i], width);
+  e_schr_nchar(shown, box->at.bx_left + 1, box->at.bx_top + 1 + i, 0, width, k->f->fb->nt.fb);
+ }
  e_pr_str(hx, box->at.bx_bottom, legend, k->f->fb->nr.fb, 0, 0, 0, 0);
  e_refresh();
  return(WPE_BOX_DRAWN);
