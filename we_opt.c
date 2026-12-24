@@ -7401,6 +7401,24 @@ static int e_opt_words_most(const W_OPTSTR *o)
 }
 
 /**
+ * e_opt_words_least - How far the words of a cut question are scrolled at the least.
+ * @o: the question, its buttons pinned.
+ *
+ * What the user gets: a question too long for the screen begins with its first words.  The blank row above
+ * them, which a question that fits has, would take the one row a small screen may have for them.
+ * Return: the rows, 0 when all its words fit.
+ */
+static int e_opt_words_least(const W_OPTSTR *o)
+{
+ int i, first = 1 << 20, most = e_opt_words_most(o);
+
+ for (i = 0; i < o->tn; i++)
+  if (o->tstr[i]->y + o->vy < first)
+   first = o->tstr[i]->y + o->vy;
+ return(first - 1 < most ? first - 1 : most);
+}
+
+/**
  * e_opt_settle_ask - Pin the buttons of a cut question in view and keep its words where they scroll.
  * @o: the question.
  * Return: 1 when something moved.
@@ -7424,6 +7442,8 @@ static int e_opt_settle_ask(W_OPTSTR *o)
  vy = o->vy;
  if (vy > e_opt_words_most(o))
   vy = e_opt_words_most(o);
+ if (vy < e_opt_words_least(o))
+  vy = e_opt_words_least(o);
  if (vy != o->vy)
  {
   e_opt_shift_words(o, o->vy - vy);

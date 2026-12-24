@@ -484,34 +484,41 @@ def test_a_program_that_gives_back_the_size_and_time_is_still_asked_about(tmp_pa
         assert w.saved_text(ENTER, lands=False, delay=0.6, path=path) == "int b;\n"
 
 
-CUT_SCREENS =((80, 8), (40, 8), (80, 9))   # columns and lines too small for the question
+CUT_SCREENS = ((80, 8), (40, 8), (40, 9))  # columns and lines too small for the question
+DOWN = "\033[B"
+ROWS_TO_THE_END = 4                        # more than the rows of the question that are out of view
 
 
 # @scenario SC-editor-end-56
-def test_a_question_that_is_cut_in_the_middle_still_shows_what_it_asks(tmp_path):
+def test_a_question_too_long_for_the_screen_is_read_to_its_end_before_it_is_answered(tmp_path):
     """At 80 by 11 the question about a file with a long name another program
-    wrote is cut, and what is cut is its middle: the start of the name and the
-    end of the question ("anyway?") are both on the screen, so the buttons
-    answer words the user read.  It used to cut the end, and Y answered."""
+    wrote does not fit: its start is on the screen, Y does nothing, Down
+    brings the end of the question ("anyway?"), and then Y answers words the
+    user read."""
     name = "a" * 150 + ".c"
     (tmp_path / name).write_text("int a;\n")
     with WpeSession(str(tmp_path), "int a;\n", filename=name, wait=1.5, cols=80, rows=11) as w:
         w.key("X", delay=0.4)
         (tmp_path / name).write_text("outside\n")
-        w.saved_text(F2, lands=False, delay=1.0, path=str(tmp_path / name))
+        path = str(tmp_path / name)
+        w.saved_text(F2, lands=False, delay=1.0, path=path)
+        assert wait_until(w, lambda: "was changed or replaced" in _blob(w), SETTLED_S,
+                          what="the start of the question"), _blob(w)
+        assert "aaaa" in _blob(w) and "anyway?" not in _blob(w), _blob(w)
+        assert w.saved_text("y", lands=False, delay=0.6, path=path) == "outside\n", "Y answered words not yet seen"
+        for _ in range(ROWS_TO_THE_END):
+            w.key(DOWN, delay=0.2)
         assert wait_until(w, lambda: "anyway?" in _blob(w), SETTLED_S,
                           what="the end of the question"), _blob(w)
-        assert "aaaa" in _blob(w) and "..." in _blob(w), _blob(w)
-        w.key("\033", delay=0.4)
-    assert _read(tmp_path / name) == "outside\n"
+        assert w.saved_text("y", lands=False, delay=1.0, path=path) == "Xint a;\n", _blob(w)
 
 
 # @scenario SC-editor-end-35
 @pytest.mark.parametrize("cols,rows", CUT_SCREENS)
 def test_a_question_whose_words_are_cut_takes_no_answer_but_esc(tmp_path, cols, rows):
     """"a.c was changed or replaced ... Write anyway?" on a screen too small to
-    show it: Enter and Y do nothing, the other program's text stays, and Esc
-    gives up."""
+    show it: its first words are there at once, Enter and Y do nothing, the
+    other program's text stays, and Esc gives up."""
     (tmp_path / "a.c").write_text("int a;\n")
     extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
     with WpeSession(str(tmp_path), "int a;\n", filename="a.c", wait=1.5,
@@ -520,8 +527,9 @@ def test_a_question_whose_words_are_cut_takes_no_answer_but_esc(tmp_path, cols, 
         (tmp_path / "a.c").write_text("outside\n")
         path = str(tmp_path / "a.c")
         w.saved_text(F2, lands=False, delay=1.0, path=path)
-        assert wait_until(w, lambda: "a.c" in _blob(w) and "..." in _blob(w), SETTLED_S,
-                          what="the cut question"), _blob(w)
+        assert wait_until(w, lambda: "a.c was changed" in _blob(w), SETTLED_S,
+                          what="the first words of the question"), _blob(w)
+        assert "anyway?" not in _blob(w), "the row needs a question that does not fit:\n" + _blob(w)
         assert w.saved_text(ENTER, lands=False, delay=0.6, path=path) == "outside\n"
         assert w.saved_text("y", lands=False, delay=0.6, path=path) == "outside\n"
         assert w.saved_text("\033", lands=False, delay=0.6, path=path) == "outside\n"
