@@ -41,7 +41,8 @@
 #  e. Every display has the entry.  A top-level source that assigns a
 #     display's key taker (e_u_key_take = e_t_key_take, e_x_..., e_w_...) also
 #     assigns e_u_type_ahead_drop.
-#  g. The box's gate has one door.  wpe_paint_ask_again is called only by wpe_ai_box_ask, and
+#  g. The box's gate has one door.  wpe_paint_ask_again is called only by wpe_ai_box_ask, by the
+#     dialog engine after a new layout and by ai_question_drops_piece (text in one piece), and
 #     ai_box_key_decision only by ai_box_answer_of, whose body counts the lines not shown
 #     (wpe_box_unshown) before it asks for a decision.
 #  f. An allow line is alive.  The function an allow line names still calls
@@ -256,15 +257,17 @@ scan_file() {
 
     # rule_g_line - the one box takes a key that writes only after it counted the lines not shown.
     # wpe_paint_ask_again is called only by wpe_ai_box_ask (the one box of the assistant: its lines are
-    # drawn after it opened) and by e_opt_settle_after_reflow (the dialog engine, whose words and buttons
-    # were built again for a new screen size: a key sent with the size was typed before they were drawn).
+    # drawn after it opened), by e_opt_settle_after_reflow (the dialog engine, whose words and buttons
+    # were built again for a new screen size: a key sent with the size was typed before they were drawn)
+    # and by ai_question_drops_piece (text that came in one piece: the rest of it is dropped with its first key).
     # ai_box_key_decision is called only by ai_box_answer_of, which tests wpe_box_unshown( before it asks
     # for a decision.
     function rule_g_line(line) {
       if (line ~ /wpe_box_unshown[ \t]*\(/) saw_unshown[fn] = 1
       if (!is_owner && line ~ /(^|[^A-Za-z0-9_])wpe_paint_ask_again[ \t]*\(/ &&
-          !(fn == "wpe_ai_box_ask" || (file == "we_opt.c" && fn == "e_opt_settle_after_reflow")))
-        print "G: wpe_paint_ask_again is called outside wpe_ai_box_ask and e_opt_settle_after_reflow: " file ":" NR
+          !(fn == "wpe_ai_box_ask" || (file == "we_ai_ui.c" && fn == "ai_question_drops_piece") ||
+            (file == "we_opt.c" && fn == "e_opt_settle_after_reflow")))
+        print "G: wpe_paint_ask_again is called outside wpe_ai_box_ask, ai_question_drops_piece and e_opt_settle_after_reflow: " file ":" NR
       if (line ~ /(^|[^A-Za-z0-9_])ai_box_key_decision[ \t]*\(/ && line !~ /^(static[ \t]+)?int[ \t]+ai_box_key_decision[ \t]*\(/) {
         if (fn != "ai_box_answer_of")
           print "G: ai_box_key_decision is called outside ai_box_answer_of: " file ":" NR
