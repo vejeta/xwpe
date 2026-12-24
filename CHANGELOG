@@ -282,8 +282,10 @@ Bugs fixed in 1.6.x:
   the session had changed was never shown: that review opens first now.
 * Leaving the editor with a review unanswered says so, and the review is there at
   the next start in the same folder: the status row names it, Alt-A O opens it,
-  and r puts your files back, with or without git.  A file you changed since is
-  named and left alone.  It is there after a crash too.
+  and r puts your files back, with or without git.  A file you or another
+  program changed since is named and left alone.  It is there after a crash too.
+* The review of many changed files in a git tree comes much sooner: git was
+  started once for each file, now once for each 32.
 * A hosted engine that does not listen to your Esc is stopped when its time is
   up, and the review of what it wrote waits for you: Alt-A O (or Alt-A g) opens
   it.  It used to open at once over what you were typing, dropped your letters,

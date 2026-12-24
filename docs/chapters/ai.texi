@@ -1074,7 +1074,9 @@ whose review you never answered keeps its folder, and no clock removes it.
 You can leave the editor with a review unanswered.  The question before the
 editor ends says @samp{2 files wait for your review: kept for the next start.},
 and the next start in the same folder or project says on the status row @samp{2
-files wait for your review: Alt-A O}.  @kbd{Alt-A O} opens it with the same
+files wait for your review: Alt-A O}.  When keeping it takes longer than a
+second (you leave in the middle of a run), a box says so, and @key{Esc} or a
+second @kbd{Alt-X} leaves without it.  @kbd{Alt-A O} opens the review with the same
 keys, except @kbd{c}: @kbd{r} puts the old texts back from the editor's own
 copies, with or without git.  A file that you or another program changed after
 the run ended is listed as @samp{changed since}, and @kbd{r} leaves it alone.

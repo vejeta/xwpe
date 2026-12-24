@@ -21,6 +21,7 @@ import pytest
 import gui_owner
 import host_git
 from build_config import requires
+from git_standin import GitStandin
 from host_tools import needs
 from test_ai_changeset import ORIG, _git_repo
 from test_ai_host_dial_and_interrupt import _host_env
@@ -62,13 +63,19 @@ ENGINE = textwrap.dedent('''\
             sys.exit(3)
         if MODE == "busy":
             continue                 # the turn goes on: nothing says it has ended
+        if MODE == "at-his-word":    # the turn ends when the row says so
+            import os, time
+            while not os.path.exists("go"):
+                time.sleep(0.05)
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
 ''')
 
 ALT_X = "\033x"
 CTRL_W = "\x17"
 OLD = "as he wrote it\n"
-OWED_S = 90                                   # a look at the changes is a dozen git commands
+UNARMED = "question opens unarmed"
+QUIET = "a second of silence is over"          # the UI trace: from here a plain key answers the question
+OWED_S = 90                                  # a look at the changes is a dozen git commands
 QUIT_KIND = "ai-review"
 MANY = 40
 AT_THE_START = "wait for your review"
@@ -77,7 +84,7 @@ AT_THE_START = "wait for your review"
 class Ws:
     """A workspace with git or without, the state folder beside it, and the editor on t.c in it."""
 
-    def __init__(self, tmp_path, mode="ends-turns", git=True, builtin=None, **more):
+    def __init__(self, tmp_path, mode="ends-turns", git=True, builtin=None, standin=None, **more):
         self.dir = tmp_path / "ws"
         self.dir.mkdir()
         (self.dir / "old.txt").write_text(OLD)
@@ -96,6 +103,9 @@ class Ws:
         else:
             self.env.update(XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY=builtin)
         self.env.update(more)
+        self.standin = standin                # it reads the family of each start in the assistant's trace
+        if standin:
+            self.env.update(standin.env())
 
     def git(self, *args):
         host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
@@ -103,7 +113,7 @@ class Ws:
 
     def start(self):
         self.starts += 1
-        self.ai = self.top / ("ai%d.trace" % self.starts)
+        self.ai = self.standin.trace_path if self.standin else self.top / ("ai%d.trace" % self.starts)
         self.ui = self.top / ("ui%d.trace" % self.starts)
         env = dict(self.env, XWPE_AI_TRACE=str(self.ai), XWPE_UI_TRACE=str(self.ui))
         self.s = OwnWaySession(str(self.dir), ORIG, env_extra=env, filename="t.c", rows=50)
@@ -134,6 +144,19 @@ class Ws:
         """The review of his own act opens with no key."""
         s = self.s
         wait_box_keys(s, self.ai, gui_owner.REVIEW_SETTLED, CHANGES_READ_S, count=count)
+
+        def its_question_reads_keys():
+            """The question of this review, not of the one before: it settles after its review."""
+            text = self.trace().rsplit(gui_owner.REVIEW_SETTLED, 1)[1]
+            return gui_owner.QUESTION_QUIET in text.partition(gui_owner.QUESTION_SETTLED)[2]
+        assert wait_until(s, its_question_reads_keys, 60, what="the review's question"), self.trace()[-800:]
+
+    def quit_question(self):
+        """He pressed Alt-X: wait until the quit's question reads keys, and return the screen."""
+        def reads_keys():
+            return QUIET in gui_owner.trace_text(self.ui).rpartition("endwork ask kinds=")[2]
+        assert wait_until(self.s, reads_keys, OWED_S, what="the quit's question"), shown(self.s)
+        return shown(self.s)
 
     def answer(self, key):
         self.s.key(key, delay=0.8)
@@ -217,6 +240,8 @@ def test_a_run_between_two_turns_of_a_session_shows_the_sessions_changes_first(t
         ws.opens(count=2)
         second = shown(s).rsplit("=== AI changeset", 1)[1]
         assert "made2.txt:1:" in second and "made1.txt:1:" not in second, shown(s)
+        if UNARMED in ws.trace().rsplit(gui_owner.REVIEW_SETTLED, 1)[1]:
+            s.open_question_by_key()          # it came while his file was in front: the pane names this key
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
         assert not (ws.dir / "made2.txt").exists() and (ws.dir / "made1.txt").exists(), os.listdir(ws.dir)
@@ -261,12 +286,59 @@ def _leave_with_the_review_waiting(ws, how, before=None):
             assert s.ended_within(20) is not None
             return ""
         in_his_file(s)
-        s.key(ALT_X, delay=1.0)
-        assert wait_until(s, lambda: "endwork ask kinds=" in gui_owner.trace_text(ws.ui), OWED_S, what="the question")
-        asked = shown(s)
+        s.key(ALT_X, delay=0.0)
+        asked = ws.quit_question()
         s.key("\r", delay=0.5)
         assert s.ended_within(60) == 0, shown(s)
         return asked
+
+
+# @scenario SC-ai-review-kept-12
+@requires("enable-ai-agent-host")
+def test_what_he_types_while_a_finished_turn_is_looked_at_reaches_his_file(tmp_path):
+    """The look at what the turn changed holds the screen for its length and no key: every letter is in his
+    text afterwards, once and in order, and answers nothing."""
+    held = GitStandin(tmp_path)
+    ws = Ws(tmp_path, "at-his-word", standin=held)
+    typed = "every letter, once and in order"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, "WROTE1", 60), shown(s)
+        in_his_file(s)
+        held.hold_family(gui_owner.ROUND_BOX)
+        (ws.dir / "go").touch()
+        gui_owner.family_started(ws.ai, gui_owner.ROUND_BOX, 60)
+        assert "changeset kept" not in ws.trace()
+        for letter in typed:
+            s.key(letter, delay=0.02)
+        held.release()
+        assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        assert wait_screen(s, typed, 20), shown(s)
+        assert gui_owner.REVIEW_SETTLED not in ws.trace(), "a letter opened the review"
+
+
+# @scenario SC-ai-review-kept-13
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("stop", [ESC, ALT_X], ids=["Esc", "Alt-X"])
+def test_he_can_leave_without_waiting_for_the_look(tmp_path, stop):
+    """He leaves in the middle of a turn and git does not answer: a box says what the editor waits for and
+    what the key loses, and Esc or a second Alt-X leaves."""
+    held = GitStandin(tmp_path)
+    ws = Ws(tmp_path, "at-his-word", standin=held)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, "WROTE1", 60), shown(s)
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        ws.quit_question()
+        held.hold_family(gui_owner.LEAVING_BOX)
+        s.key("\r", delay=0.5)
+        assert wait_screen(s, "Esc leaves without it", 30), shown(s)
+        assert "keeping your review (" in shown(s), shown(s)
+        s.key(stop, delay=0.2)
+        assert s.ended_within(20) == 0, shown(s)
+        held.release()
+    assert "changeset kept" not in ws.trace(), "half a list was kept"
 
 
 # @scenario SC-ai-review-kept-06
@@ -351,6 +423,9 @@ def test_many_files_are_all_there_at_the_next_start(tmp_path, how):
     ws.git("add", *names)
     ws.git("commit", "-q", "-m", "many")
     _leave_with_the_review_waiting(ws, how)
+    starts = len(gui_owner.family_starts(ws.ai, gui_owner.ROUND_BOX))
+    assert starts < MANY / 2, "%d starts of git for %d files" % (starts, MANY)
+    assert gui_owner.family_starts(ws.ai, gui_owner.LEAVING_BOX) == [], "the quit looked at the files again"
     assert all((ws.dir / n).read_text() == "new\n" for n in names)
     with ws.start() as s:
         assert wait_screen(s, "%d files" % MANY, 30), shown(s)
