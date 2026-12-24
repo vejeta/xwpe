@@ -55,7 +55,6 @@ struct dirfile *e_make_win_list(FENSTER * f);
 #define FM_FILES_LABEL    "Files:"
 #define FM_FILES_STOPPED  "Files (stopped):"
 #define FM_LIST_STOPPED   "Stopped: the list holds only the names read so far."
-#define FM_LIST_STOPPED_ROOM E_SAY_STOPPED_ROOM
 
 /* The file operations below, in the order they are used (the owner of names
    is we_fileop.c; this file is its File Manager side). */
@@ -340,6 +339,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   if((b->dw = MALLOC(sizeof(FLWND))) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   b->fw->names = b->dw->names = NULL;
+  b->fw->stopped = 0;     /* the first fill says whether the list was stopped */
 
 
   /* determine current directory */
@@ -2581,24 +2581,6 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn)
 }
 
 /**
- * fm_say_list_stopped - Say on the bottom row that the list is not whole, and
- * how many keys were dropped while it was read.
- * @cn: the editor; the line is said over the window on top.
- *
- * The label of the list says it for as long as the list is shown; this line
- * is the sentence, kept until a key is read.
- */
-static void fm_say_list_stopped(ECNT *cn)
-{
- char text[FM_LIST_STOPPED_ROOM];
-
- if (cn->mxedt < 1 || e_emergency_save_running())
-  return;
- e_work_stopped_line(text, sizeof text, FM_LIST_STOPPED);
- e_status_say_until_key(cn->f[cn->mxedt], text);
-}
-
-/**
  * WpeFileListFill - List the files of a pattern and give the list window the
  * rows that show them and the names the files have.
  * @names: receives the matching names; @fw: the file list window, which gets
@@ -2624,8 +2606,10 @@ void WpeFileListFill(struct dirfile **names, FLWND *fw, char *pattern, int fmode
  fw->names = *names;
  wpe_file_looks_free(&looks);
  fw->stopped = e_work_end(&work);
- if (fw->stopped)
-  fm_say_list_stopped(cn);
+ /* The label of the list says it is not whole for as long as it is shown; the
+    row says it once, with the keys that were not used. */
+ if (cn->mxedt >= 1)
+  e_work_say_end(cn->f[cn->mxedt], fw->stopped, FM_LIST_STOPPED);
 }
 
 /**
@@ -4547,7 +4531,6 @@ extern struct dirfile **e_p_df;
 /* What the row says of a search the user stopped, and the room for it with the
    count of the keys dropped. */
 #define E_SEARCH_STOPPED "Stopped: the list holds only what was found so far."
-#define E_SEARCH_STOPPED_ROOM E_SAY_STOPPED_ROOM
 
 /**
  * e_data_search - Run the search a Grep or Find File list shows, as a work
@@ -4571,22 +4554,6 @@ static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, const char *words, ch
   return(df);
 }
 
-/**
- * e_data_search_say_stopped - Say that a list shows only what a stopped
- * search had found, and how many keys were not used.
- * @f: the list's window.
- *
- * The title of the window says it as long as the list is shown; this is the
- * line on the bottom row, kept until a key is read.
- */
-static void e_data_search_say_stopped(FENSTER *f)
-{
-  char text[E_SEARCH_STOPPED_ROOM];
-
-  e_work_stopped_line(text, sizeof text, E_SEARCH_STOPPED);
-  e_status_say_until_key(f, text);
-}
-
 int e_data_first(int sw, ECNT *cn, char *nstr)
 {
   extern char    *e_hlp_str[];
@@ -4596,7 +4563,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   struct dirfile *df = NULL;
   FLWND          *fw;
   WpeListKind     kind;
-  int             stopped = 0;
+  int             stopped = 0, searched = 0;
 
   if(cn->mxedt >= MAXEDT)
   {
@@ -4655,6 +4622,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   else if(sw == WPE_LISTKIND_GREP)
   {
     f->datnam = "Grep";
+    searched = 1;
     df = e_data_search(f, cn, "Grep", nstr, &stopped);
     if(stopped)
       f->datnam = "Grep (stopped)";
@@ -4662,6 +4630,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   else if(sw == WPE_LISTKIND_FOUND)
   {
     f->datnam = "Find";
+    searched = 1;
     df = e_data_search(f, cn, "Find", nstr, &stopped);
     if(stopped)
       f->datnam = "Find (stopped)";
@@ -4724,8 +4693,8 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
     e_ed_rahmen(cn->f[cn->mxedt - 1], 0);
   e_firstl(f, 1);
   e_data_schirm(f);
-  if(stopped)
-    e_data_search_say_stopped(f);
+  if(searched)
+    e_work_say_end(f, stopped, E_SEARCH_STOPPED);
   return(0);
 }
 

@@ -1133,14 +1133,38 @@ static void e_show_nm_land(FENSTER *f, int num, int end, const char *name)
    found and nothing is said but that it was stopped. */
 #define E_SHOW_NM_STOPPED (-2)
 
+/* The words of the search on the bottom row and in the trace, and what the row
+   says when the user stopped it. */
+#define E_SHOW_NM_WHAT    "Definition"
+#define E_SHOW_NM_SAID    "Definition search stopped: nothing was opened."
+
+/* The work of one Show Definition: it lasts as long as the search and no
+   longer, so the "not found" box and the window it opens are not under it. */
+typedef struct
+{
+ WpeWork work;
+ int     open;       /* the work is begun and not yet ended */
+ int     stopped;    /* the user stopped it */
+} EShowNm;
+
+/** e_show_nm_end - End the work of the search, once. */
+static void e_show_nm_end(EShowNm *w)
+{
+ if (!w->open)
+  return;
+ w->open = 0;
+ w->stopped = e_work_end(&w->work);
+}
+
 /**
  * e_show_nm_run - Look for the definition of @name and show it.
  * @name: the name; @f: the window the search began from; @oldn, @oldname: the
- * place a next-definition search goes on from (@oldn < 0 for the first one).
+ * place a next-definition search goes on from (@oldn < 0 for the first one);
+ * @w: the work, begun by the caller and ended here when the search ends.
  * Return: the row shown, -1 when nothing was shown, E_SHOW_NM_STOPPED when the
  * user stopped the search.
  */
-static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname)
+static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname, EShowNm *w)
 {
  int i, j, ret, num, x, first = oldn < 0 ? 1 : 0, skipped = 0;
  char str[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
@@ -1189,7 +1213,10 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname)
     *oldname, &fdf, &first);
  }
  freedf(fdf);
- if (ret && e_work_stop())
+ if (ret)
+  (void)e_work_stop();           /* the last look: an Esc typed during a short search still counts */
+ e_show_nm_end(w);               /* the search is over: what follows says, opens and lands */
+ if (ret && w->stopped)
  {
   WpeMouseRestoreShape();         /* stopped: it is not "not found" */
   return(E_SHOW_NM_STOPPED);
@@ -1224,11 +1251,6 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname)
  return(num);
 }
 
-/* The words of the search on the bottom row and in the trace, and what the row
-   says when the user stopped it. */
-#define E_SHOW_NM_WHAT    "Definition"
-#define E_SHOW_NM_SAID    "Definition search stopped: nothing was opened."
-
 /**
  * e_show_nm_f - Show the definition of @name, as a work the user can stop.
  * @name, @f, @oldn, @oldname: as e_show_nm_run.
@@ -1240,18 +1262,18 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname)
  */
 int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
 {
- WpeWork work;
- char said[E_SAY_STOPPED_ROOM];
+ EShowNm w;
  int num;
 
- e_work_begin(&work, E_SHOW_NM_WHAT, WPE_WORK_DROPS_KEYS);
- num = e_show_nm_run(name, f, oldn, oldname);
- (void)e_work_end(&work);
- if (num != E_SHOW_NM_STOPPED)
-  return(num);
- e_work_stopped_line(said, sizeof said, E_SHOW_NM_SAID);
- e_status_say_until_key(f, said);
- return(-1);
+ w.open = 1;
+ w.stopped = 0;
+ e_work_begin(&w.work, E_SHOW_NM_WHAT, WPE_WORK_DROPS_KEYS);
+ num = e_show_nm_run(name, f, oldn, oldname, &w);
+ e_show_nm_end(&w);                  /* a way out before the search began */
+ e_work_say_end(f, num == E_SHOW_NM_STOPPED, E_SHOW_NM_SAID);
+ if (num == E_SHOW_NM_STOPPED)
+  return(-1);
+ return(num);
 }
 
 struct {

@@ -733,6 +733,30 @@ void e_work_keys_dropped_line(char *out, size_t n, int count)
 }
 
 /**
+ * e_work_say_end - The line a command says after its work, if it has one.
+ * @f: the window it is said over; @stopped: what e_work_end returned;
+ * @said: the command's sentence of a stop.
+ *
+ * What the user gets: a stop is told in the command's own words, and keys that
+ * were dropped without a stop (typed while the row showed the work) are told
+ * too, so no key vanishes without a word.
+ */
+void e_work_say_end(struct FNST *f, int stopped, const char *said)
+{
+ char text[E_SAY_STOPPED_ROOM];
+
+ if (e_work_top != NULL || e_emergency_save_running())
+  return;
+ if (stopped)
+  e_work_stopped_line(text, sizeof text, said);
+ else if (e_work_last_dropped > 0)
+  e_work_keys_dropped_line(text, sizeof text, e_work_last_dropped);
+ else
+  return;
+ e_status_say_until_key(f, text);
+}
+
+/**
  * e_work_stopped_line - What a command says when its work was stopped: its own
  * words, and the keys that were dropped, once.
  * @out, @n: where it goes; @said: the command's sentence ("Undo stopped: the

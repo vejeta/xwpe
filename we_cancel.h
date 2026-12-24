@@ -150,5 +150,11 @@ void e_work_resume(void);
 int e_work_open(void);
 /* The editor's end began: every work is closed and none looks again. */
 void e_work_close_all(void);
+/* The one line a command says after its work ended: its sentence of a stop
+   (@said, with the count of dropped keys when it fits) when @stopped, else the
+   count of the keys the work dropped when it dropped any, else nothing.  Said
+   until a key is read, over the window @f.  Nothing while a work is still open
+   (the work was inside another) or while the editor ends. */
+void e_work_say_end(struct FNST *f, int stopped, const char *said);
 
 #endif /* WE_CANCEL_H */

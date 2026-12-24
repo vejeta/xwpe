@@ -130,6 +130,24 @@ def test_a_definition_search_stopped_opens_nothing_and_is_not_not_found(tmp_path
         assert s.alive()
 
 
+def test_keys_typed_while_the_row_shows_an_unstopped_search_are_counted(tmp_path):
+    """No stop: the keys typed while the row shows the search are dropped and
+    the row says how many, so none vanishes without a word."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Grep")
+    _tree(wd)
+    with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
+        _start_grep(s)
+        assert wait_trace(s, trace, "hold work Grep"), gui_owner.trace_text(trace)
+        s.key("t", delay=0.5)             # the hold has lasted past the quiet second of the row
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "hold work Grep", count=2), gui_owner.trace_text(trace)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Grep stopped=0"), gui_owner.trace_text(trace)
+        wait_until(s, lambda: "not used." in _screen(s), BOX_GONE_S, what="the count of the keys")
+        assert "Grep (stopped)" not in _screen(s), _screen(s)
+
+
 def test_a_grep_not_stopped_lists_every_file_and_is_not_titled_stopped(tmp_path):
     wd = str(tmp_path)
     _tree(wd)
