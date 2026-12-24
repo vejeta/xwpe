@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An install line of a project longer than 255 characters lost two of them at
+  every 255 when the project was written again.  It is kept whole.  A project
+  file with a line that goes on into an empty one, or a very long indent, no
+  longer makes the editor read or write outside its memory when it is opened.
+* A project or an option file that has a second name, or is another user's, is
+  written in place.  When another file, or a link, took its name just before
+  the write, that file was written over.  It is refused now, the message says
+  so, and the new text is kept beside it.
 * Enter at the end of a last line with no line break (after Ctrl-T on the last
   word of a file, for one) opened no new line, and with auto-indent it put the
   indent in front of the line you were on.  It opens the line below now,

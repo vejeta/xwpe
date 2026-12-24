@@ -9517,6 +9517,56 @@ static void e_prj_value_drop_newline(char *value)
 }
 
 /**
+ * e_prj_line_skip - Read past the rest of a line that goes on.
+ * @str: its first read, in a buffer of 256 bytes, which the later reads fill; @fp: the project file.
+ *
+ * A backslash that ends one read and a newline that is the whole next one are
+ * one line end, wherever the read was cut.
+ * Return: @str, or NULL when the file ended first.
+ */
+static char *e_prj_line_skip(char *str, FILE *fp)
+{
+ int slash = 0;
+
+ while (e_prj_value_wants_more(str) || (slash && str[0] == '\n'))
+ {
+  slash = str[strlen(str) - 1] == '\\';
+  if (e_prj_fgets(str, 256, fp) == NULL)
+   return(NULL);
+ }
+ return(str);
+}
+
+/**
+ * e_prj_line_whole - Read the rest of a line that goes on, however long it is.
+ * @line: its beginning, allocated; @fp: the project file; @join: 1 to take the
+ * backslash and newline between two lines off, 0 to keep them (a shell reads them).
+ *
+ * What the user gets: an install line longer than one read keeps every one of
+ * its characters.
+ * Return: the line, allocated, or NULL when memory ran out (@line is freed).
+ */
+static char *e_prj_line_whole(char *line, FILE *fp, int join)
+{
+ char text[256], *more;
+
+ while (e_prj_value_wants_more(line) && e_prj_fgets(text, sizeof text, fp))
+ {
+  if (join)
+   e_prj_value_drop_continuation(line);
+  more = REALLOC(line, strlen(line) + strlen(text) + 1);
+  if (more == NULL)
+  {
+   FREE(line);
+   return(NULL);
+  }
+  line = more;
+  strcat(line, text);
+ }
+ return(line);
+}
+
+/**
  * e_prj_parse_vars - Read the variables of a project stream into p_v.
  * @f: a window of the desktop; @fp: the project's bytes, open and at their
  * start (the caller closes it).
@@ -9841,7 +9891,7 @@ static int e_install_lines_run(FENSTER *f, const e_install_list *l, int ask_only
  */
 static int e_install_run(FENSTER *f, int ask_only)
 {
- char *tp, *sp, *string, *tmp, text[256];
+ char *tp, *sp, *string, text[256];
  FILE *fp;
  int i, j, ret;
  e_install_list lines = {NULL, 0};
@@ -9860,8 +9910,7 @@ static int e_install_run(FENSTER *f, int ask_only)
    ;
   if (!strncmp(text+i, "install:", 8))
   {
-   while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = e_prj_fgets(text, 256, fp);
+   tp = e_prj_line_skip(text, fp);
    break;
   }
  }
@@ -9877,8 +9926,7 @@ static int e_install_run(FENSTER *f, int ask_only)
   sp = text+i;
   if (sp[0] == '#')
   {
-   while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = e_prj_fgets(text, 256, fp);
+   tp = e_prj_line_skip(text, fp);
    continue;
   }
   if (text[0] != '\t')
@@ -9895,21 +9943,12 @@ static int e_install_run(FENSTER *f, int ask_only)
    return(-1);
   }
   strcpy(string, sp);
-  while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
+  if (!(string = e_prj_line_whole(string, fp, 0)))
   {
-   tp = e_prj_fgets(text, 256, fp);
-   if (tp)
-   {
-    if (!(string = REALLOC(tmp = string, strlen(string) + strlen(text) + 1)))
-    {
-     fclose(fp);
-     FREE(tmp);
-     e_install_free(&lines);
-     e_error(e_msg[ERR_LOWMEM], 0, f->fb);
-     return(-1);
-    }
-    strcat(string, text);
-   }
+   fclose(fp);
+   e_install_free(&lines);
+   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+   return(-1);
   }
   if (p_v_n)
    p_v_n++;
@@ -11402,8 +11441,7 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
   for (i = 0; isspace(text[i]); i++);
   if (!strncmp(text+i, "install:", 8))
   {
-   while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = e_prj_fgets(text, 256, fp);
+   tp = e_prj_line_skip(text, fp);
    break;
   }
  }
@@ -11414,8 +11452,7 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
   sp = text+i;
   if (sp[0] == '#')
   {
-   while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = e_prj_fgets(text, 256, fp);
+   tp = e_prj_line_skip(text, fp);
    continue;
   }
   if (text[0] != '\t') break;
@@ -11428,26 +11465,15 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
   {  e_p_df[2]->anz--;  fclose(fp);  return(e_make_prj_opt_finish(save_df));  }
 
   strcpy(e_p_df[2]->name[e_p_df[2]->anz-1], sp);
-  while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
+  if (!(sp = e_prj_line_whole(e_p_df[2]->name[e_p_df[2]->anz-1], fp, 1)))
   {
-   tp = e_prj_fgets(text, 256, fp);
-   if (tp)
-   {
-    j = strlen(e_p_df[2]->name[e_p_df[2]->anz-1]);
-    *(e_p_df[2]->name[e_p_df[2]->anz-1]+j-2) = '\0';
-    if (!(e_p_df[2]->name[e_p_df[2]->anz-1] =
-		    REALLOC(sp = e_p_df[2]->name[e_p_df[2]->anz-1],
-			strlen(e_p_df[2]->name[e_p_df[2]->anz-1])
-			+ strlen(text) + 1)))
-    {  fclose(fp);  FREE(sp);  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
-	       return(e_make_prj_opt_finish(save_df));
-    }
-    strcat(e_p_df[2]->name[e_p_df[2]->anz-1], text);
-   }
+   e_p_df[2]->anz--;
+   fclose(fp);
+   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+   return(e_make_prj_opt_finish(save_df));
   }
-  j = strlen(e_p_df[2]->name[e_p_df[2]->anz-1]);
-  if (*(e_p_df[2]->name[e_p_df[2]->anz-1]+j-1) == '\n')
-   *(e_p_df[2]->name[e_p_df[2]->anz-1]+j-1) = '\0';
+  e_prj_value_drop_newline(sp);
+  e_p_df[2]->name[e_p_df[2]->anz-1] = sp;
  }
  fclose(fp);
  return(e_make_prj_opt_finish(save_df));

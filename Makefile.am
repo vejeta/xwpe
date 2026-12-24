@@ -3153,6 +3153,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_project_windows.py \
   tests/test_project_persist.py \
   tests/test_project_hold.py \
+  tests/test_project_long_lines.py \
   tests/test_window_views.py \
   tests/test_window_title_cluster.py \
   tests/test_window_title_fit.py \
