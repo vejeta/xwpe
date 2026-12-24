@@ -4360,7 +4360,10 @@ unsigned wpe_contain_test_system_reads(void)
    interpreter or a module cache that cannot be found. */
 static const char *const contain_toolchain_homes[] = {
  ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".local/share/uv/tools",
- ".local/share/uv/python", ".pyenv", "go", NULL
+ ".local/share/uv/python", ".pyenv", "go",
+ ".local/lib",            /* the modules of the tools in ~/.local/bin (pip --user) */
+ ".m2/repository",        /* Maven builds offline from it, read-only (measured); ~/.m2 keeps the settings and stays hidden */
+ NULL
 };
 
 /* Hidden in every sandbox whatever is bound over them: the places a home

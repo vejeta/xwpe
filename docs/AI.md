@@ -1451,8 +1451,10 @@ project that leads out counts as outside) and judges where a path really lands:
     are not there, and what a command leaves running ends with it);
   - your workspace read-write, the folders you granted for reading read-only,
     and the folders of your `PATH` and the toolchain folders under your home
-    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
-    read-only; `AIContainRead` (colon separated folders, your own config file
+    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`,
+    `~/.m2/repository`, ...) read-only, so `mvn test` finds what it downloaded
+    before (Gradle, npm, sbt and coursier write into their caches and do not
+    work from a read-only one yet); `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
@@ -2036,7 +2038,7 @@ project that leads out counts as outside) and judges where a path really lands:
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
-  `~/.pyenv`, `~/go`), are shown read-only, so its
+  `~/.pyenv`, `~/go`, `~/.local/lib` and Maven's `~/.m2/repository`), are shown read-only, so its
   tools still run. Anything else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the

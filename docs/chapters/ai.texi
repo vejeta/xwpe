@@ -1434,8 +1434,10 @@ editor, your other programs, the desktop and the session bus are not there and
 what a command leaves running ends with it.  It sees your workspace
 read-write, the folders you granted for reading read-only, and the folders of
 your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
-@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
-read-only; @code{AIContainRead} (colon separated folders, your own file only;
+@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv},
+@file{~/.m2/repository}, @dots{}) read-only, so @command{mvn test} finds what it
+downloaded before (Gradle, npm, sbt and coursier write into their caches and do
+not work from a read-only one yet); @code{AIContainRead} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
 be listed: it is shown read-only, whatever the workspace, with these
 places hidden (the list below), and the pane says once what stays hidden.  One
@@ -2037,7 +2039,8 @@ switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
-@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib}
+and Maven's @file{~/.m2/repository}), are shown read-only,
 so its tools still run.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
