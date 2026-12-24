@@ -5175,7 +5175,8 @@ static void ai_project_instructions_changed_say(FENSTER *f)
    free(root);
    return;
   }
- (void)snprintf(checked[next], sizeof checked[next], "%s", root);
+ if (WPE_FMT_WHOLE(checked[next], "%s", root) != WPE_FMT_OK)
+  checked[next][0] = '\0';        /* a folder whose name does not fit is asked about again, never taken for another */
  next = (next + 1) % AI_INSTRUCTION_FOLDERS_N;
  if (nchecked < AI_INSTRUCTION_FOLDERS_N)
   nchecked++;
@@ -18895,8 +18896,13 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
  for (;;) {                                    /* one pane line for each row of the question */
   const char *end = strchr(rest, '\n');
   size_t len = end ? (size_t)(end - rest) : strlen(rest);
-  char *line = wpe_fmt_dup(first ? AI_APPROVAL_LEAD "%.*s" : "%.*s", (int)len, rest);
+  char *line = wpe_fmt_dup_bytes(rest, len);
 
+  if (line && first) {
+   char *led = wpe_fmt_dup(AI_APPROVAL_LEAD "%s", line);
+   free(line);
+   line = led;
+  }
   if (!line) return 0;
   if (first) g_ai_question_head_next = 1;
   ai_pane_attn(f, line);
@@ -23503,17 +23509,21 @@ static const char *ai_unreadable_result(int empty, int native)
 static void ai_agent_trace_unreadable(const ai_async_op *op, const char *reply, int empty)
 {
  char *head = malloc(AI_UNREADABLE_HEAD_MAX + 1);
- size_t i, n = 0;
+ WpeFmtText t;
+ size_t i;
  if (head) {
-  for (i = 0; reply[i] && n < AI_UNREADABLE_HEAD_MAX; i++, n++) {
+  wpe_fmt_begin_shown(&t, head, AI_UNREADABLE_HEAD_MAX + 1);       /* a cut at a character's end, with the mark */
+  for (i = 0; reply[i] && wpe_fmt_room(&t) > 0; i++) {
    unsigned char c = (unsigned char)reply[i];
-   head[n] = c == '\n' ? '|' : (c < ' ' || c == 0x7f) ? ' ' : (char)c;
+   if (c == '\n')
+    wpe_fmt_add(&t, "|");
+   else if (c < ' ' || c == 0x7f)
+    wpe_fmt_add(&t, " ");
+   else
+    wpe_fmt_add_bytes(&t, reply + i, 1);
   }
-  if (reply[i] && ((unsigned char)reply[i] & 0xC0) == 0x80) {      /* the cut fell inside a character: leave it out */
-   while (n > 0 && ((unsigned char)head[n - 1] & 0xC0) == 0x80) n--;
-   if (n > 0) n--;
-  }
-  head[n] = '\0';
+  if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+   (void)wpe_fmt_shown(head, AI_UNREADABLE_HEAD_MAX + 1, "%s", "");
  }
  wpe_ai_trace("agent unreadable n=%d kind=%s head=%s", op->unreadable, empty ? "empty" : "call", head ? head : "");
  free(head);
