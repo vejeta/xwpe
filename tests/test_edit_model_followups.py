@@ -1086,6 +1086,33 @@ def test_the_row_of_an_unused_indent_is_drawn_again_when_the_indent_goes(tmp_pat
 
 
 # @scenario SC-edit-model-26
+def test_a_block_delete_that_makes_the_line_wrap_leaves_the_cursor_where_the_text_joined(tmp_path):
+    """Max. Columns 40: the line break between two lines is deleted as a block, the joined line is too long and wraps
+    before its last word, and the cursor stands where the two lines met, so a letter typed goes in there."""
+    first, second = "  xq-#/ -filler row 15 with some word", "last lin"
+    rc = "[General]\nMaxColumn : 40\n"
+    with EditSession(str(tmp_path), first + "\n" + second + "\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "end", "block_begin", "down", "home", "block_end",
+                        "block_delete")
+        assert [d for _e, d in w.lines] == [first[:-4].encode(), b"wordlast lin"], w.lines
+        assert (w.cursor, w.mb, w.me) == ((1, 4), (1, 4), (1, 4)), "the cursor and the block"
+        w = s.send(["Z"]).win
+    assert w.lines[1][1] == b"wordZlast lin", "the letter typed after it: %r" % (w.lines,)
+
+
+# @scenario SC-edit-model-26
+def test_a_block_of_lines_moved_back_in_its_first_line_leaves_the_cursor_at_its_end(tmp_path):
+    """Block > Move leaves the cursor at the end of the block, wherever it goes: also when a block of several lines
+    goes back past one letter of its first line."""
+    rc = keymap.xwperc_for(keymap.STYLE_OLD)
+    with EditSession(str(tmp_path), "abcdef\nxy\nzzz\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "right", "right", "block_begin", "down", "down", "block_end",
+                        "up", "up", "left", "block_move")
+    assert [d for _e, d in w.lines] == [b"acdef", b"xy", b"zzbz"], w.lines
+    assert (w.mb, w.me, w.cursor) == ((0, 1), (2, 2), (2, 2)), "the block and the cursor at its end"
+
+
+# @scenario SC-edit-model-26
 def test_a_line_deleted_from_an_empty_text_gives_its_breakpoint_back(tmp_path):
     """The only line is empty and has a breakpoint: Delete Line takes the breakpoint, and that is a change for Ctrl-U
     to take back."""

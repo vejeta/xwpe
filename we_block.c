@@ -76,6 +76,13 @@ typedef struct
 
 static void e_blk_end_at_line_front(WpeBlockOp *op);
 
+/* Which end of a block a column on a wrapped line is for: a column at the
+   very end of a soft-wrapped row is the start of the next row for the
+   block's start, and stays at the end of the row for the block's end. */
+#define E_BLK_AT_START 0
+#define E_BLK_AT_END   1
+static POINT e_blk_point_on_rows(BUFFER *b, int y, int x, int which);
+
 static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int kind,
                                 Undo **rec);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
@@ -1396,21 +1403,24 @@ static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER
 
 /**
  * e_blk_mark_source_left - The block has left its buffer: that buffer's
- * marks close up where the block began, and so does its cursor.
+ * marks close up where the block began, and so does its cursor: on the row
+ * that place is on now, when the line the cut left wrapped before it.
  */
 static void e_blk_mark_source_left(WpeBlockOp *op)
 {
- int y = op->k.kay, x = op->k.kax;
+ POINT at = e_set_pnt(op->k.kax, op->k.kay);
 
- if (y >= op->bv->mxlines)
+ if (at.y >= op->bv->mxlines)
  {
   /* the block began on a row the rows left after it no longer have (the
      start of a wrapped line's last row, which the cut joined back): it
      began where the text now ends */
-  y = op->bv->mxlines - 1;
-  x = wpe_row_len(op->bv, y);
+  at.y = op->bv->mxlines - 1;
+  at.x = wpe_row_len(op->bv, at.y);
  }
- e_buffer_cursor_set(op->bv, y, x);
+ else
+  at = e_blk_point_on_rows(op->bv, at.y, at.x, E_BLK_AT_START);
+ e_buffer_cursor_set(op->bv, at.y, at.x);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_BEGIN, E_BUFFER_POS_CURSOR);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_END, E_BUFFER_POS_CURSOR);
 }
@@ -1470,11 +1480,6 @@ static int e_blk_delete_as_rows(FENSTER *f, int rewrap)
  return(r);
 }
 
-/* Which end of a block a column on a wrapped line is for: a column at the
-   very end of a soft-wrapped row is the start of the next row for the
-   block's start, and stays at the end of the row for the block's end. */
-#define E_BLK_AT_START 0
-#define E_BLK_AT_END   1
 
 /**
  * e_blk_past_row - Does column @x of a line lie beyond a soft-wrapped row
@@ -1567,15 +1572,16 @@ static void e_blk_mark_chars_moved(WpeBlockOp *op)
 
 /**
  * e_blk_mark_shifted_left - After the text before the block went behind
- * it: the block starts at the cursor, and the cursor stays there.
+ * it: the block starts where the cursor was, and the cursor is at its end,
+ * as after every other move.
  */
 static void e_blk_mark_shifted_left(WpeBlockOp *op)
 {
  POINT begin = e_set_pnt(op->x, op->k.kay);
- POINT end = e_set_pnt(op->k.kex, op->k.key);
+ POINT end = e_blk_point_on_rows(op->bv, op->k.key, op->k.kex, E_BLK_AT_END);
 
  e_buffer_block_set(op->bv, &begin, &end);
- e_buffer_cursor_from(op->bv, E_BUFFER_MARK_BEGIN);
+ e_buffer_cursor_from(op->bv, E_BUFFER_MARK_END);
 }
 
 /**

@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Block > Delete that joined two lines into one that wraps left the cursor some
+  letters before the place they met, so the next letter went in the wrong
+  place.  Block > Move of several lines back inside their first line left the
+  cursor at the start of the block; it is at the end, as after any other move.
 * With the end of lines shown, the end sign of a line whose unused indent went
   stayed where the indent had ended until the window was drawn again.
 * A command that leaves the text as it was took a step of Undo all the same, and
