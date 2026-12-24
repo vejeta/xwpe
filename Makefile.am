@@ -2594,6 +2594,7 @@ EXTRA_DIST = \
   tests/window-life-flow.awk \
   tests/interpose.h \
   tests/linebuf.h \
+  tests/sanitizer_defaults.c \
   tests/test_interpose.c \
   tests/check-interpose.sh \
   tests/check-start-plan.sh \
@@ -3781,6 +3782,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_gdbmi_probe.py \
   tests/test_git_standin.py \
   tests/test_gui_owner_log.py \
+  tests/test_sanitizer_report.py \
   tests/test_display_state.py \
   tests/test_gui_owner.py \
   tests/test_harness_tmp.py \

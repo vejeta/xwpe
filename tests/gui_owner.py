@@ -61,6 +61,7 @@ import errno
 import faulthandler
 import fcntl
 import functools
+import glob
 import os
 import pwd
 import re
@@ -419,6 +420,51 @@ TRACE_FAULTS = (
 
 class UnexpectedExit(OwnerFailure):
     """An editor ended by itself with a crash signal or a non-zero code."""
+
+
+class SanitizerReport(OwnerFailure):
+    """A sanitizer build of the editor reported a fault: an address it may not
+    touch, undefined behaviour, or memory it leaked.  The message holds the
+    report."""
+
+
+SANITIZER_LINES_SHOWN = 40         # lines of a report a failure shows; the file has the rest
+SANITIZER_MARK = b"__asan_init"    # the name every program built with -fsanitize=address asks for
+SANITIZER_KINDS = ("wpe", "xwpe")  # the editors; a tool of the row keeps its environment
+SANITIZER_LOG = re.compile(r'(?:^|[:, ])log_path=(?:"([^"]*)"|([^:, ]*))')
+
+
+@functools.lru_cache(maxsize=None)
+def _is_sanitizer_build(path, _size, _mtime):
+    """Was the program at path built with AddressSanitizer?  Read once for a
+    build: its size and time are part of the question."""
+    with open(path, "rb") as fh:
+        return SANITIZER_MARK in fh.read()
+
+
+def sanitizer_report_path(env):
+    """Where env sends the reports of a sanitizer build, or None."""
+    found = SANITIZER_LOG.search((env or {}).get("ASAN_OPTIONS", ""))
+    return (found.group(1) or found.group(2) or None) if found else None
+
+
+def sanitizer_report_env(env, kind, program, log_path):
+    """env with a place for the reports of a sanitizer build of the editor.
+
+    A report on stderr is painted over by the editor itself.  A row that names
+    its own log_path keeps it, and a build with no sanitizer keeps env as it
+    is."""
+    if kind not in SANITIZER_KINDS or env is None or sanitizer_report_path(env):
+        return env
+    try:
+        found = os.stat(program)
+        if not _is_sanitizer_build(program, found.st_size, found.st_mtime_ns):
+            return env
+    except OSError:
+        return env
+    options = env.get("ASAN_OPTIONS", "")
+    place = 'log_path="%s.sanitizer"' % os.path.abspath(log_path)
+    return dict(env, ASAN_OPTIONS=options + ":" + place if options else place)
 
 
 class DisplayDied(OwnerFailure):
@@ -2812,6 +2858,7 @@ class Owner:
                                "controlling terminal" % (kind, label))
         self._guard_tools(argv, env, cwd, kind, label)
         log_path = _free_log_path(log_dir, kind)
+        env = sanitizer_report_env(env, kind, argv[0], log_path)
         log = open(log_path, "wb")
         stage_read, stage_write = os.pipe()
         new_session = detached_from_terminal or controlling_tty
@@ -2834,6 +2881,7 @@ class Owner:
             os.close(stage_read)
             os.close(stage_write)
         owned = OwnedProcess(self, proc, kind, label, log_path, daemons, ladder_s)
+        owned.sanitizer_reports = sanitizer_report_path(env)
         self.ledger.add(owned)
         if request is not None:
             request.addfinalizer(owned.end)
@@ -3520,6 +3568,7 @@ class OwnedProcess:
         # variable's name -> a size; a trace that was not named is not in
         # it), so the close reads only what this editor wrote.
         self.trace_starts = {}
+        self.sanitizer_reports = None      # where a sanitizer build writes, set by the launch
         # What is read while the editor is ended: (fd, callback) pairs, the
         # master side of the terminal an editor runs on first (Terminal.start).
         # The callback gets every chunk, so no byte is thrown away.
@@ -3887,7 +3936,28 @@ class OwnedProcess:
         error = self.exit_error() if first else None
         if first and error is None:
             error = self.trace_fault_error()
+        if first and self.crash_declared is None and not self.exit_declared:
+            error = self.sanitizer_error() or error
         return leaks, error
+
+    def sanitizer_error(self):
+        """The error when a sanitizer wrote a report about this editor, with
+        the report's own words, else None.
+
+        It stands before the exit's error, which only says "exited with code
+        1": who reads the row learns what the editor did wrong and where."""
+        if not self.sanitizer_reports:
+            return None
+        texts = []
+        for path in sorted(glob.glob(glob.escape(self.sanitizer_reports) + ".*")):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    texts.append("%s:\n%s" % (path, "".join(fh.readlines()[:SANITIZER_LINES_SHOWN])))
+            except OSError:
+                continue
+        if not texts:
+            return None
+        return SanitizerReport("%s: a sanitizer reported:\n%s" % (self.label, "\n".join(texts)))
 
     def note_trace_start(self):
         """Remember where each of the editor's traces ends now, so the close
