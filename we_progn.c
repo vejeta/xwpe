@@ -1143,16 +1143,16 @@ static void e_show_nm_land(FENSTER *f, int num, int end, const char *name)
 typedef struct
 {
  WpeWork work;
- int     open;       /* the work is begun and not yet ended */
+ int     begun;      /* the work is begun and not yet ended */
  int     stopped;    /* the user stopped it */
 } EShowNm;
 
 /** e_show_nm_end - End the work of the search, once. */
 static void e_show_nm_end(EShowNm *w)
 {
- if (!w->open)
+ if (!w->begun)
   return;
- w->open = 0;
+ w->begun = 0;
  w->stopped = e_work_end(&w->work);
 }
 
@@ -1265,7 +1265,7 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
  EShowNm w;
  int num;
 
- w.open = 1;
+ w.begun = 1;
  w.stopped = 0;
  e_work_begin(&w.work, E_SHOW_NM_WHAT, WPE_WORK_DROPS_KEYS);
  num = e_show_nm_run(name, f, oldn, oldname, &w);
