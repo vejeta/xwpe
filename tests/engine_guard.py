@@ -344,8 +344,9 @@ class ToolFarm:
         self.machine = machine
         self.log = os.path.join(root, BLOCKER_LOG_NAME)
         open(self.log, "ab").close()
-        # The stub lives in the deny folder's own tree (DENY_TREE/bin links to DENY_TREE/deny-stub):
-        # a sandbox follows a PATH link only inside the tree its bin folder belongs to.
+        # The stub lives in the deny folder's own tree (the names in DENY_TREE/bin are names of
+        # DENY_TREE/deny-stub, or links to it): a sandbox follows a PATH link only inside the tree
+        # its bin folder belongs to.
         os.makedirs(os.path.join(root, DENY_TREE))
         self._stub = os.path.join(root, DENY_TREE, STUB_NAME)
         with open(self._stub, "w", encoding="utf-8") as fh:
@@ -416,9 +417,20 @@ class ToolFarm:
             folder = os.path.join(self.root, DENY_TREE, DENY_BIN)
             os.makedirs(folder)
             for name in self.machine.programs:
-                os.symlink(self._stub, os.path.join(folder, name))
+                self._deny_name(os.path.join(folder, name))
             self._deny = folder
         return self._deny
+
+    def _deny_name(self, path):
+        """Give the stub one more name, @path: a second name of the file, not
+        a link to it.  The editor follows every link of a PATH folder at each
+        start of a sandbox, and the thousands of links here made each git of
+        a row several times as long as a user's.  A file system that gives a
+        file no more names gets a link."""
+        try:
+            os.link(self._stub, path)
+        except OSError:
+            os.symlink(self._stub, path)
 
     def _gone(self):
         """The error for a farm whose folder is not there any more."""

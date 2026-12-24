@@ -885,3 +885,14 @@ def test_the_farm_reads_through_one_reader_that_keeps_offsets(machine):
             call()
     machine.owner._farm = None      # the folder is gone: nothing to remove
     machine.owner.stray_engine_hits.clear()
+
+
+# @scenario SC-test-real-tools-28
+def test_the_denied_names_are_no_links(machine):
+    """Every denied name is the stub itself under one more name.  The editor
+    resolves each link of a PATH folder at every start of a sandbox: with
+    links here each git of a row took several times as long as a user's."""
+    folder = machine.owner._farm_made().deny_folder()
+    names = os.listdir(folder)
+    assert FAKE_ENGINE in names
+    assert [n for n in names if os.path.islink(os.path.join(folder, n))] == []
