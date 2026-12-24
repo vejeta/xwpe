@@ -58,12 +58,12 @@ def test_an_error_said_by_a_callback_opens_at_the_turn(xwpe, request):
     turn showed it, and nothing opened inside the callback."""
     rig = _rig_of(request)
     rig.ask()
-    wait_for(lambda: ERROR_BOX in rig.text(), "the error box to open", WAIT_S,
+    # The editor traces the words once the box is open, so the box alone is not the end of the wait.
+    wait_for(lambda: BOX_WORDS in rig.text(), "the error box to open and say what closes it", WAIT_S,
              state_fn=rig.state)
     trace = rig.text()
     assert trace.index(KEPT) < trace.index(TURN_NOTICE) < trace.index(ERROR_BOX), trace
     assert UNDER_CALLBACK not in trace, trace
-    assert BOX_WORDS in trace, "the box does not say what closes it:\n" + trace
     xwpe.key("Return", delay=1.0)
     assert xwpe.proc.poll() is None, rig.state()
 
