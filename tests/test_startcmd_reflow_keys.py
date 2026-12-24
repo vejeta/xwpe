@@ -62,14 +62,16 @@ def test_a_plain_letter_just_after_the_box_grew_answers_nothing(tmp_path, small)
 
 
 # @scenario SC-compile-28
-def test_run_it_is_judged_again_for_a_terminal_under_the_least_grid(tmp_path):
+@pytest.mark.parametrize("under", [(22, 24), (18, 24), (80, 5)], ids=["22-columns", "18-columns", "5-rows"])
+def test_run_it_is_judged_again_for_a_terminal_under_the_least_grid(tmp_path, under):
     """A window that shrinks under 30 columns shows words and buttons cut off the screen: Run it is gone and
     Alt-R starts nothing; when the window grows again it is offered."""
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc\n")
     with _session(folder) as s:
         _open(s)
         gui_owner.hold_for(SILENCE_S, SILENCE_WHY)
-        s.resize(22, 24)
+        s.resize(30, 24)                               # exactly the least grid, then under it: the grid is the same
+        s.resize(*under)
         s.key(RUN_IT, delay=0.8)
         assert not folder.marker.exists(), "Alt-R started the command of a question nobody could read"
         s.resize(80, 24)

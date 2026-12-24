@@ -2638,7 +2638,7 @@ static int e_startcmd_show(FENSTER *f, const e_startcmd_view *asked)
   ret = e_startcmd_ask_parts(f, v, &s);
  }
  e_startcmd_parts_free(&parts);
- if (ret == E_STARTCMD_RUN_KEY && s.offer_run)
+ if (ret == E_STARTCMD_RUN_KEY && s.offer_run && !wpe_grid_is_cut())    /* last guard: no answer to a cut screen */
   return(WPE_STARTCMD_RUN);
  if (ret == E_STARTCMD_MINE_KEY && v->offer_mine)
   return(WPE_STARTCMD_USE_OWN);

@@ -235,6 +235,20 @@ static void row_cut(void)
   chk_int("U-cut large again", wpe_grid_is_cut(), 0);
 }
 
+/* U-floor-cut: the grid is the floor both times, but the display went under it and came back: a change,
+   so what asks whether the screen is cut is told; the same size again is no change. */
+static void row_floor_cut(void)
+{
+  arm(0, 0);
+  chk_int("U-floor-cut at the floor", wpe_grid_take(30, 24), WPE_GRID_CHANGED);
+  chk_int("U-floor-cut not cut", wpe_grid_is_cut(), 0);
+  chk_int("U-floor-cut under", wpe_grid_take(22, 24), WPE_GRID_CHANGED);
+  chk_int("U-floor-cut cut", wpe_grid_is_cut(), 1);
+  chk_int("U-floor-cut again", wpe_grid_take(18, 24), WPE_GRID_SAME);
+  chk_int("U-floor-cut back", wpe_grid_take(30, 24), WPE_GRID_CHANGED);
+  chk_int("U-floor-cut back not cut", wpe_grid_is_cut(), 0);
+}
+
 /* U-same: a take of the size the grid has asks for nothing. */
 static void row_same(void)
 {
@@ -462,6 +476,7 @@ int main(void)
   row_refuse_repeat();
   row_refuse_shrink();
   row_rect();
+  row_floor_cut();             /* last: it leaves the grid at the floor */
   if (fails)
   {
     printf("test_grid: %d failure(s)\n", fails);

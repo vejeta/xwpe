@@ -622,6 +622,7 @@ typedef struct W_OPTSTR {
                           the screen as it is now; NULL for a dialog of fixed size (we_opt.c: e_opt_box_refresh) */
  void *reflow_ud;      /* what the hook builds from: the text and the table it was first built from */
  int laid_cols, laid_rows;   /* the screen the contents were built for */
+ int laid_cut;         /* ... and whether it was under the editor's least grid then */
  int reflowed;         /* the hook ran since the loop last looked: focus and quiet second are settled again */
 } W_OPTSTR;
 

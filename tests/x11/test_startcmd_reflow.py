@@ -11,9 +11,8 @@ import stat
 import pytest
 
 import gui_owner
-from conftest import display_name
-from display_state import door_on
 from gui_owner import holds_within
+from test_box_layout import _let_the_window_be_sized, _size
 
 TRACE = "ui.trace"
 SESSION = {"XWPE_UI_TRACE": TRACE, "XDG_STATE_HOME": ""}
@@ -49,12 +48,49 @@ def folder_long_command(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def folder_short_command(tmp_path):
+    """The start folder's xwperc names ./fake-cc: the whole command is shown at any size that is not cut."""
+    fake = tmp_path / "fake-cc"
+    fake.write_text(FAKE % {"marker": tmp_path / "ran-fake"})
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    (tmp_path / "xwperc").write_text("[Language/C]\nCompiler : ./fake-cc\n")
+    return tmp_path
+
+
+# The window as wide as the grid's floor (30 columns), then narrower: the grid is the same both times.
+FLOOR_WIDTH_PX = 244
+UNDER_FLOOR_WIDTH_PX = 150
+
+
+# @scenario SC-compile-28
+@pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
+def test_startcmd_run_it_is_gone_under_the_floor_after_a_stop_at_the_floor(folder_short_command, xwpe):
+    """The window shrinks to exactly the least grid and then under it: nothing is laid out again for the
+    same grid, yet Run it must go and Alt-R must start nothing."""
+    _let_the_window_be_sized(xwpe)
+    xwpe.key("F9", delay=0.4)
+    assert _wait(lambda: "startcmd ask build/C" in _trace(folder_short_command), ASK_WAIT_S), \
+        _trace(folder_short_command)
+    gui_owner.hold_for(SETTLE_S, "the box to be drawn and its first second to pass")
+    for width in (FLOOR_WIDTH_PX, UNDER_FLOOR_WIDTH_PX):
+        _size(xwpe, width, 640)
+    xwpe.key("alt+r", delay=0.6)
+    assert not os.path.exists(str(folder_short_command / "ran-fake")), \
+        "Alt-R ran a command nobody could read\n" + _trace(folder_short_command)
+    _size(xwpe, 1000, 640)
+    xwpe.key("Escape", delay=0.4)
+    assert xwpe.proc.poll() is None
+    assert not os.path.exists(str(folder_short_command / "ran-fake"))
+
+
 # @scenario SC-compile-28
 @pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
 @pytest.mark.parametrize("tabs", [0, 1, 2], ids=["first-button", "second-button", "third-button"])
 def test_startcmd_box_lives_through_the_window_changing_size(folder_long_command, xwpe, tabs):
     """The focus is on each of the buttons in turn when the window shrinks: the one that waits for a key
     must not be read again after the box was built for the new size."""
+    _let_the_window_be_sized(xwpe)
     xwpe.key("F9", delay=0.4)
     assert _wait(lambda: "startcmd ask build/C" in _trace(folder_long_command), ASK_WAIT_S), \
         _trace(folder_long_command)
@@ -62,8 +98,7 @@ def test_startcmd_box_lives_through_the_window_changing_size(folder_long_command
     for _ in range(tabs):
         xwpe.key("Tab", delay=0.4)
     for width, height in SIZES:
-        door_on(display_name()).resize(xwpe.win, width, height, wait=False)
-        gui_owner.hold_for(SETTLE_S, "the box to be built again for the new size")
+        _size(xwpe, width, height)
         assert xwpe.proc.poll() is None, "xwpe died when the window became %dx%d" % (width, height)
     xwpe.key("Escape", delay=0.4)
     assert _wait(lambda: "startcmd answer build/C cancel" in _trace(folder_long_command),

@@ -18,6 +18,7 @@
 #include "we_startplan.h"
 #include "we_paint.h"
 #include "we_layout.h"
+#include "we_grid.h"
 #include "we_menus.h"
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include "we_fit.h"       /* the owner of a text wider than its cells */
@@ -5517,6 +5518,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->reflow = NULL;
  o->reflow_ud = NULL;
  o->laid_cols = o->laid_rows = 0;
+ o->laid_cut = 0;
  o->reflowed = 0;
  return(o);
 }
@@ -5830,11 +5832,13 @@ static void e_opt_box_refresh(WpeBox *box)
 
    /* A dialog that can build its words and buttons again does so before the owner places it, for the
       screen as it is now, so the frame it is given and the box's fit are those of the new size. */
-   if (o->reflow != NULL && (o->laid_cols != MAXSCOL || o->laid_rows != MAXSLNS))
+   if (o->reflow != NULL && (o->laid_cols != MAXSCOL || o->laid_rows != MAXSLNS ||
+                             o->laid_cut != wpe_grid_is_cut()))
    {
       o->reflow(o, o->reflow_ud);
       o->laid_cols = MAXSCOL;
       o->laid_rows = MAXSLNS;
+      o->laid_cut = wpe_grid_is_cut();
       box->place.w = o->xe - o->xa + 1;
       box->place.h = o->ye - o->ya + 1;
       o->reflowed = 1;
@@ -6908,6 +6912,7 @@ static void e_opt_box_init(W_OPTSTR *o, WpeBox *box)
  o->box = box;
  o->laid_cols = MAXSCOL;
  o->laid_rows = MAXSLNS;
+ o->laid_cut = wpe_grid_is_cut();
 }
 
 /**

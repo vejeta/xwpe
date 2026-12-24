@@ -306,7 +306,8 @@ int wpe_grid_is_cut(void)
  * and says so once.  The first take never answers "same": there are no planes
  * before it.
  *
- * Return: WPE_GRID_SAME (nothing touched), WPE_GRID_CHANGED, or
+ * Return: WPE_GRID_SAME (nothing touched; the same size, and the display no nearer or further from the floor),
+ * WPE_GRID_CHANGED (also when only the display went under the floor or came back), or
  * WPE_GRID_KEPT (memory refused: the grid in use is unchanged).  Asking again
  * for a size that was just refused answers KEPT without asking for memory,
  * until another size is asked.
@@ -316,13 +317,16 @@ WpeGridTake wpe_grid_take(int cols, int rows)
  WpeGridPlanes fresh;
  int asked_cols = cols;
  int asked_rows = rows;
+ int was_small = display_is_small;
 
  display_is_small = cols < WPE_GRID_MIN_COLS || rows < WPE_GRID_MIN_ROWS;
  wpe_grid_fit(&cols, &rows);
  if (wpe_grid_has(cols, rows))
  {
   refused_cols = refused_rows = 0;
-  return WPE_GRID_SAME;
+  /* The grid is the floor both times, but the display went under it or came back: what asks "is the screen
+     cut" (a question that offers Run it) must be told, so it is a change. */
+  return was_small != display_is_small ? WPE_GRID_CHANGED : WPE_GRID_SAME;
  }
  if (cols == refused_cols && rows == refused_rows)
   return WPE_GRID_KEPT;
