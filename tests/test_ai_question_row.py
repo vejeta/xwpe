@@ -114,6 +114,25 @@ def test_the_assistants_own_menu_keeps_the_words_of_his_file(tmp_path):
 
 
 @needs("git")
+def test_under_the_open_review_the_row_never_says_esc(tmp_path):
+    """He left the commit's message with Esc and typed on while the review was read again, so it is on the screen and
+    waits for its key.  Esc answers it (the changes are kept and r is gone), so the row names Alt-A O and no Esc."""
+    s, trace = _waiting_session(tmp_path)
+    with s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait")
+        s.open_question_by_key()
+        assert wait_until(s, lambda: "question quiet for a second" in trace(), 60, what="the review")
+        s.key("c", delay=0.6)
+        assert wait_until(s, lambda: "Commit message" in "\n".join(s.display()), 30, what="the message")
+        s.key(ESC, delay=0.35)                     # past the time in which Esc and a letter are one Alt key
+        s.key("x", delay=0.0)
+        assert wait_until(s, lambda: "question opens unarmed" in trace(), 60, what="the review, waiting for its key")
+        _wait_for_row(s, HERE_ROW)
+        assert "Esc" not in status_row(s), status_row(s)
+
+
+@needs("git")
 def test_a_resize_leaves_no_letter_of_an_older_row(tmp_path):
     s, trace = _waiting_session(tmp_path)
     with s:

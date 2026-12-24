@@ -13221,7 +13221,8 @@ static void ai_wait_compose(const char *fmt, const char *label, int with_count)
  * Alt-A O; with a list, the File Manager, a dialog or the palette on top, where Alt-A is the box's own
  * key, it says to leave with Esc first, in words that fit the narrowest row of 38 columns and that leave
  * the last column of a wider row empty, which a smaller screen cannot clear.  A box that names its own
- * keys keeps the row to itself; the assistant's own menu is no place to leave.
+ * keys keeps the row to itself; the assistant's own menu is no place to leave.  Nor is the question
+ * itself, open and waiting for its key: Esc is an answer there (the changes are kept, a write is refused).
  * Return: the words, or NULL while a box that names its keys is up.
  */
 static const char *ai_wait_words(void)
@@ -13230,7 +13231,7 @@ static const char *ai_wait_words(void)
   return NULL;
  if (wpe_paint_box_row_keys() != NULL)
   return NULL;
- if (ai_screen_idle() || (g_ai_menu_open && wpe_paint_text_on_top())) {
+ if (ai_screen_idle() || g_ai_question_line[0] || (g_ai_menu_open && wpe_paint_text_on_top())) {
   ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
   return g_ai_wait_words;
  }
