@@ -390,8 +390,9 @@ AI_REPLY = "€x\nabc\n"
 @requires("enable-ai")
 def test_an_assistant_edit_that_covers_the_cursor_leaves_it_on_a_character(tmp_path):
     """The cursor stands after the first `é` (byte 2) when the assistant's
-    reply makes bytes 0 to 2 one `€`: a letter typed next goes before the `€`,
-    not inside it."""
+    reply makes the word another one, `€x`: the cursor goes to the end of the
+    new word, as after a rename, so a letter typed next stands behind it and
+    never inside the `€`."""
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": AI_REPLY,
            "XWPE_AI_TRACE": str(tmp_path / "e.trace")}
     with WpeSession(str(tmp_path), AI_ORIG, env_extra=env, filename="t.txt") as s:
@@ -409,4 +410,4 @@ def test_an_assistant_edit_that_covers_the_cursor_leaves_it_on_a_character(tmp_p
         s.save()
         with open(s.path, "rb") as fh:
             data = fh.read()
-    assert data.decode("utf-8") == "Z€x\nabc\n", data
+    assert data.decode("utf-8") == "€xZ\nabc\n", data
