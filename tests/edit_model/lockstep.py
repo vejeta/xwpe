@@ -249,6 +249,9 @@ def compare(pred, d, session, action, check_screen, filename=FILENAME):
     differ(model.F_CURSOR, (pred.y, pred.x), w.cursor)
     if _same_place(w.lines, pred.mb, w.mb) and _same_place(w.lines, pred.me, w.me):
         pred.mb, pred.me = w.mb, w.me       # which of the two rows a mark is on at a wrap is no difference
+    for n, there in enumerate(tuple(p[::-1]) for p in w.pt[:len(pred.pt)]):
+        if pred.pt[n][0] >= 0 and _same_place(w.lines, pred.pt[n], there):
+            pred.pt[n] = there              # nor for a marker
     differ(model.F_MARKS, (pred.mb, pred.me), (w.mb, w.me))
     # the anchor is the cursor after the key: where the model leaves the cursor to the editor, it is that cursor
     differ(model.F_ANCHOR, w.cursor if model.F_CURSOR in pred.resync_fields else pred.ks, w.ks)
