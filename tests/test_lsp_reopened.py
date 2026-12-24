@@ -8,6 +8,7 @@ new window.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_lsp_reopened.py
 """
 import json
+import os
 
 import pytest
 
@@ -78,3 +79,30 @@ def test_a_file_changed_while_it_was_closed_shows_the_problems_of_its_new_text(t
         s.wait(lambda: _painted(s, "wrong") == bad)
         assert not bad & (_painted(s, "new2") | _painted(s, "three")), pos._screen(s.w)
         assert s.said("SAID", "textDocument/didChange"), "the server was not told the new text"
+
+
+# The stand-in answers the start only when the row has written to the pipe.
+STARTS = '    if method == "initialize":\n        caps ='
+STARTS_AT_THE_GATE = '    if method == "initialize":\n        open(os.path.join(here, "gate")).read()\n        caps ='
+
+
+def test_a_file_closed_while_the_server_starts_is_opened_there_with_its_window(tmp_path, monkeypatch):
+    """The server becomes ready while no window has the file, and he opens it after that, changed meanwhile: the
+    server is told that the file is open, with the text he sees, before anything else is said of it."""
+    assert STARTS in lines.SERVER
+    monkeypatch.setattr(lines, "SERVER", lines.SERVER.replace(STARTS, STARTS_AT_THE_GATE))
+    s = Session(tmp_path / "s", WIDE, seed=SHORT)
+    os.mkfifo(s.folder / "gate")
+    with s.w:
+        s.w.key(lines.ALT_Q, "e", delay=0.4)
+        s.w.key(CTRL_W, delay=0.6)
+        s.wait(lambda: " demo.c " not in "\n".join(s.w.display(drain=0)), OPEN_S)
+        (s.folder / "gate").write_text("go")
+        s.wait(lambda: "NOTE initialized" in pos._log(s.folder))
+        (s.folder / "demo.c").write_text("int new1 = 7;\n" + SHORT)
+        _open(s)
+        s.wait(lambda: "NOTE textDocument/didOpen" in pos._log(s.folder))
+        s.ask("h", "textDocument/hover")
+        said = s.said("SAID", "textDocument/didOpen", "textDocument/didChange")
+        assert [m for m, _p in said] == ["textDocument/didOpen"], said
+        assert said[0][1]["textDocument"]["text"] == "int new1 = 7;\n" + SHORT, said

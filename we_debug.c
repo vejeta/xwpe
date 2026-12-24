@@ -34657,6 +34657,21 @@ static void e_lsp_synced_set(char *owned)   /* takes ownership of `owned` */
  g_lsp_doc_gen++;                  /* an overlay fetched before is stale */
 }
 
+/**
+ * e_lsp_open_text - Tell the server that the attached file is open, with the text of its window.
+ * @f: the window; the file is g_lsp_file.
+ *
+ * What the user gets: the server works on what he sees, unsaved edits included.
+ */
+static void e_lsp_open_text(FENSTER *f)
+{
+ char *text = e_lsp_buffer_text(f);
+
+ e_lsp_did_open(g_lsp, g_lsp_file, text ? text : "");
+ e_lsp_did_focus(g_lsp, g_lsp_file);
+ e_lsp_synced_set(text ? text : strdup(""));
+}
+
 /* Push the current buffer to the server (textDocument/didChange) ONLY if it
    differs from what the server already has, so unmodified navigation keeps the
    compiled index valid. */
@@ -35092,12 +35107,7 @@ static void e_lsp_on_fd_readable(int fd, void *data)
   FENSTER *home = g_lsp_fenster;
   e_lsp_rq_start_over();                  /* the start's waiting line goes */
   if (home)
-  {
-   char *text = e_lsp_buffer_text(home);
-   e_lsp_did_open(g_lsp, g_lsp_file, text ? text : "");
-   e_lsp_did_focus(g_lsp, g_lsp_file);
-   e_lsp_synced_set(text ? text : strdup(""));
-  }
+   e_lsp_open_text(home);
  }
  e_lsp_settle_ready();
  /* worksheet REPL: the fd stays registered, so as Metals compiles and EVALUATES
@@ -38443,7 +38453,10 @@ static void e_lsp_take_window_back(FENSTER *f)
  g_lsp_fenster = f;
  if (!e_lsp_started(g_lsp))
   return;                                 /* its start opens the file with this text */
- e_lsp_sync(f);
+ if (g_lsp_synced_text)
+  e_lsp_sync(f);
+ else
+  e_lsp_open_text(f);                     /* it became ready while no window had the file */
  if (gen == g_lsp_doc_gen)
   return;                                 /* the text it has: its marks are right as they are */
  e_lsp_diag_clear();
@@ -38468,7 +38481,6 @@ static void e_lsp_take_window_back(FENSTER *f)
 static void e_lsp_focus_worksheet(FENSTER *f)
 {
  char path[WPE_PATH_SIZE];
- char *text;
 
  if (!e_lsp_path_of(f, path, sizeof(path)) || !strcmp(path, g_lsp_file))
   return;                                 /* already the focused file */
@@ -38479,11 +38491,8 @@ static void e_lsp_focus_worksheet(FENSTER *f)
  g_lsp_fenster = f;
  if (wpe_path_copy(g_lsp_file, sizeof g_lsp_file, path))
   return;                                 /* a path the system cannot hold */
- text = e_lsp_buffer_text(f);
- e_lsp_did_open(g_lsp, g_lsp_file, text ? text : "");
- e_lsp_did_focus(g_lsp, g_lsp_file);
- e_lsp_synced_set(text ? text : strdup(""));
- g_inlay_on = 1;                          /* worksheet: auto-show the results */
+ e_lsp_open_text(f);
+ g_inlay_on = 1;                         /* worksheet: auto-show the results */
  g_inlay_stale = 1;
  e_lsp_fd_register();                     /* stream the evaluation results in */
 }
