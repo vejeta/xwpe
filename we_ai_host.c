@@ -74,6 +74,9 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_DENIED_BY_USER    1
 #define HOST_DENIED_BY_EDITOR  2
 
+#define HOST_SAID_MAX       4096       /* the bytes of its non-event words kept, from the first */
+#define HOST_SAID_LINE_MAX   200       /* the bytes of the last such line kept for the pane */
+
 struct wpe_host {
  WpeChild       child;                 /* the CLI, on the children's owner   */
  int             in_fd;                 /* child stdin  (we write user turns) */
@@ -98,6 +101,12 @@ struct wpe_host {
  int             announce_calls;        /* edits announced so far, for the test seam */
  int             announce_lost;        /* an edit could not be held this turn (no memory) */
  int             heard;                 /* the engine wrote anything at all on stdout */
+ /* What the engine said that is not an event: its error stream, which the children's owner merges into stdout.
+    The first bytes are kept for the check of what it said, its last line for the pane; the rest is read and let go. */
+ char            said_buf[HOST_SAID_MAX + 1];
+ size_t          said_len;              /* bytes kept in said_buf */
+ size_t          said_total;            /* bytes it said in all */
+ char            said_last[HOST_SAID_LINE_MAX + 1];
  int             exit_known;            /* the children's owner reported its end ... */
  int             exit_status;           /* ... with this wait status */
  wpe_host_end_fn on_end;                /* told when that report comes, or NULL */
@@ -1862,6 +1871,45 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
   argv[a] = NULL;
 }
 
+static void host_note_said(wpe_host *h, const char *line);
+
+/**
+ * host_drain_said - An engine that ended before the loop read a word of it: read what it left, keep its words.
+ * @h: the session.
+ *
+ * What the user gets: an engine that says "No conversation found ..." or "Please run /login" and ends at once is
+ * heard; the end's report can come before its output is read, and its words would be lost with it.  Only an engine
+ * that was never heard is drained, so no event the loop was about to read is taken from it; a line that is no event,
+ * and the text of an error result, become its words (host_note_said).
+ */
+static void host_drain_said(wpe_host *h)
+{
+ char buf[8192], *line;
+ size_t llen;
+ ssize_t rd;
+
+ if (h->heard || h->out_fd < 0)
+  return;
+ while ((rd = read(h->out_fd, buf, sizeof buf)) > 0) {
+  h->heard = 1;
+  wpe_http_stream_push(&h->hs, buf, (size_t)rd);
+ }
+ while (wpe_http_stream_next_line(&h->hs, &line, &llen)) {
+  struct json_object *o, *t, *e, *r;
+
+  o = line[0] == '{' ? json_tokener_parse(line) : NULL;
+  if (!o) {
+   if (line[0]) host_note_said(h, line);
+   continue;
+  }
+  if (json_object_object_get_ex(o, "type", &t) && !strcmp(json_object_get_string(t), "result") &&
+      json_object_object_get_ex(o, "is_error", &e) && json_object_get_boolean(e) &&
+      json_object_object_get_ex(o, "result", &r) && json_object_is_type(r, json_type_string))
+   host_note_said(h, json_object_get_string(r));
+  json_object_put(o);
+ }
+}
+
 /** host_on_ended - The engine's end: the session sees it as its output's end. */
 static void host_on_ended(WpeChild *c, int status, int how, void *data)
 {
@@ -1871,6 +1919,7 @@ static void host_on_ended(WpeChild *c, int status, int how, void *data)
  wpe_ai_trace("host ended how=%d status=%d", how, status);
  if (!h || how != WPE_CHILD_ENDED)
   return;
+ host_drain_said(h);
  h->exit_status = status;
  h->exit_known = 1;
  if (h->on_end)
@@ -1943,7 +1992,10 @@ static int host_spawn(wpe_host *h, char **argv, const char *cwd,
  spec.cwd = cwd;
  spec.io = WPE_CHILD_IO_PIPES;
  spec.group = WPE_CHILD_OWN_SESSION;
- spec.stderr_to_null = 1;
+ if (e_ai_host_adapter == WPE_AI_HOST_ADAPTER_TEXT)
+  spec.stderr_to_null = 1;               /* a plain command: its stream is the answer, its complaints are not */
+ else
+  spec.stderr_to_stdout = 1;             /* one merged stream, read on the loop: its words reach the pane (host_note_said) */
  spec.die_with_editor = 1;
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
@@ -2310,6 +2362,71 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
 }
 
 /* Parse and dispatch one complete stream-json line. */
+/**
+ * host_note_said - Keep a line the engine wrote that is no event: bounded, and cleaned for the pane.
+ * @h: the session; @line: the line (the framer's, NUL ended).
+ *
+ * What the user gets: "No conversation found ..." and "Please run /login", which the engine says on its error
+ * stream, reach the pane instead of /dev/null.  The first HOST_SAID_MAX bytes are kept to look through, the last
+ * line (a control byte made a blank, cut to HOST_SAID_LINE_MAX) to show, and the rest is read and let go, so an
+ * engine that is chatty there never fills a pipe nor the editor's memory.
+ */
+static void host_note_said(wpe_host *h, const char *line)
+{
+ size_t n = strlen(line), room = HOST_SAID_MAX - h->said_len, k;
+
+ h->said_total += n + 1;
+ if (room > 0) {
+  k = n < room ? n : room - 1;
+  if (h->said_len + k + 2 <= HOST_SAID_MAX) {
+   memcpy(h->said_buf + h->said_len, line, k);
+   h->said_len += k;
+   h->said_buf[h->said_len++] = '\n';
+   h->said_buf[h->said_len] = '\0';
+  }
+ }
+ for (k = 0; k < n && k < HOST_SAID_LINE_MAX; k++)
+  h->said_last[k] = (unsigned char)line[k] < ' ' || line[k] == 0x7f ? ' ' : line[k];
+ h->said_last[k] = '\0';
+}
+
+/** wpe_host_said - See we_ai_host.h. */
+const char *wpe_host_said(const wpe_host *h)
+{
+ return h ? h->said_last : "";
+}
+
+/** wpe_host_said_bytes - See we_ai_host.h. */
+size_t wpe_host_said_bytes(const wpe_host *h)
+{
+ return h ? h->said_total : 0;
+}
+
+/** The words of an engine that does not know the session it was asked to go on with. */
+static const char *const HOST_UNKNOWN_SESSION_WORDS[] = { "no conversation found", "session not found", NULL };
+
+/** host_said_has - Does @text hold @words, whatever the letter case? */
+static int host_said_has(const char *text, const char *words)
+{
+ size_t n = strlen(words);
+
+ for (; *text; text++)
+  if (strncasecmp(text, words, n) == 0)
+   return 1;
+ return 0;
+}
+
+/** wpe_host_said_unknown_session - See we_ai_host.h. */
+int wpe_host_said_unknown_session(const wpe_host *h)
+{
+ size_t i;
+
+ for (i = 0; h && HOST_UNKNOWN_SESSION_WORDS[i]; i++)
+  if (host_said_has(h->said_buf, HOST_UNKNOWN_SESSION_WORDS[i]))
+   return 1;
+ return 0;
+}
+
 static void host_handle_line(wpe_host *h, const char *line,
                              const wpe_host_events *ev, void *ud, int *turn_done)
 {
@@ -2329,7 +2446,8 @@ static void host_handle_line(wpe_host *h, const char *line,
  if (!o || json_tokener_get_error(tok) != json_tokener_success) {
   if (o) json_object_put(o);
   json_tokener_free(tok);
-  return;                               /* ignore a non-JSON / partial line */
+  host_note_said(h, line);              /* not an event: the engine's own words, kept bounded */
+  return;
  }
  json_tokener_free(tok);
 

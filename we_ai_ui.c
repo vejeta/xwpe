@@ -27841,10 +27841,13 @@ static char    *g_host_goal;            /* what he sent for the turn that runs: 
                                            before the engine answers adds nothing to the talk */
 static int      g_host_resumed;         /* the session was started to go on with the kept session word */
 static int      g_host_result_seen;     /* a turn of this session ended with a result */
+static int      g_host_unknown_session; /* the engine said, on its error stream, that it does not know the session */
 static char     g_host_program[WPE_PATH_SIZE];   /* the real path of the program this session runs, "" for a command of his own */
 #define HOST_TALK_LINE_MAX 200
 #define HOST_TALK_REFUSED_LINE \
- "[agent] the engine did not take the kept session: the talk is marked as ended; type a task of your own to start a new one"
+ "[agent] the engine said it does not know the kept session: the talk is marked as ended; type a task of your own to start a new one"
+#define HOST_TALK_KEPT_AGAIN_LINE \
+ "[agent] the engine could not go on with the kept session: the talk is kept as it was, " HOST_RESUME_WORD " tries again"
 #define HOST_TALK_ENDED_LINE \
  "[agent] the talk with this engine has ended (it no longer knows the session): type a task of your own to start a new one"
 #define HOST_TALK_OWN_COMMAND_LINE \
@@ -27963,18 +27966,44 @@ static void host_talk_end_turn(FENSTER *f)
 }
 
 /**
+ * host_say_engine_words - Show what the engine said on its error stream, once, when its session ends.
+ * @f: the pane's window, NULL when it is gone.
+ *
+ * What the user gets: "No conversation found ..." and "Please run /login" reach the pane, the last line of them,
+ * cleaned as any foreign text.  The trace gets the number of bytes and nothing of the words.  Notes whether the engine
+ * said it does not know the session, for host_talk_end_session.
+ */
+static void host_say_engine_words(FENSTER *f)
+{
+ char l[HOST_TALK_LINE_MAX + 40];
+
+ g_host_unknown_session = g_host && wpe_host_said_unknown_session(g_host);
+ if (!g_host || !wpe_host_said_bytes(g_host))
+  return;
+ wpe_ai_trace("host engine said %zu bytes", wpe_host_said_bytes(g_host));
+ if (f && *wpe_host_said(g_host)) {
+  (void) WPE_FMT_SHOWN(l, "[agent] the engine said: %s", wpe_host_said(g_host));
+  ai_pane(f, l, AI_ROLE_MACHINERY, 1);
+ }
+}
+
+/**
  * host_talk_end_session - The session ends: what the turn that was cut off had said is kept, and the talk is let go.
  * @f: the pane's window, NULL when it is gone.
  *
- * An engine that was asked to go on with a kept session and ended before any turn of its own did not know it: the
- * talk is marked as ended, nothing was added to it, and the next /resume says so.
+ * An engine that was asked to go on with a kept session, ended before any turn of its own, and SAID that it does not
+ * know the session: the talk is marked as ended, and the next /resume says so.  Any other failure (no network, a
+ * login that ran out, a quota, a broken update, silence) leaves the talk as it was, and /resume is offered again.
+ * Nothing is added to the talk in either case.
  */
 static void host_talk_end_session(FENSTER *f)
 {
- if (g_host_resumed && !g_host_result_seen && g_host_talk) {
-  wpe_conv_set_engine_session(g_host_talk, "");
+ if (g_host_resumed && !g_host_result_seen && g_host_talk && g_host_unknown_session) {
+  wpe_conv_set_engine_session(g_host_talk, "");      /* the engine SAID it does not know the session: the talk ends */
   wpe_conv_set_ended(g_host_talk, 1);
   if (f) ai_pane(f, HOST_TALK_REFUSED_LINE, AI_ROLE_MACHINERY, 1);
+ } else if (g_host_resumed && !g_host_result_seen && g_host_talk) {
+  if (f) ai_pane(f, HOST_TALK_KEPT_AGAIN_LINE, AI_ROLE_MACHINERY, 1);   /* any other failure leaves the talk as it was */
  } else if (g_host_answer && *g_host_answer) {
   host_talk_take_turn();                    /* what a cut-off turn had said, with the goal it answers */
  }
@@ -28151,6 +28180,7 @@ static void e_ai_host_end(const char *why)
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
+ host_say_engine_words(g_host_win);
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
  host_talk_end_session(g_host_win);    /* what a cut-off turn had said is kept, the talk let go */
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
@@ -30636,6 +30666,7 @@ static int host_begin_session(FENSTER *f, char *task)
  host_program_note(f);
  g_host_resumed = 0;
  g_host_result_seen = 0;
+ g_host_unknown_session = 0;
  if (!strcmp(task, HOST_RESUME_WORD) && !host_resume_word_for(f, task, resume, sizeof resume)) {
   host_talk_end_session(NULL);
   return 0;

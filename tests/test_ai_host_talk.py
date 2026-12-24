@@ -31,9 +31,16 @@ def out(name):
 mode = open(out("mode.txt")).read().strip() if os.path.exists(out("mode.txt")) else ""
 log = open(out("argv.txt"), "a")
 log.write(" ".join(sys.argv[1:]) + "\n"); log.flush()
-if mode == "refuse" and "--resume" in sys.argv:
-    sys.stderr.write("No conversation found with session ID\n")
+if "--resume" in sys.argv and mode in ("unknown", "loggedout", "silent"):
+    words = {"unknown": "No conversation found with session ID: 11111111",
+             "loggedout": "Please run /login \x01\x1b[31mred\x1b[0m", "silent": ""}[mode]
+    if words:
+        sys.stderr.write(words + "\n")
     sys.exit(1)
+if mode == "noisy":                  # a megabyte on the error stream, and it goes on working
+    for i in range(10000):
+        sys.stderr.write("noise %05d " % i + "z" * 90 + "\n")
+    sys.stderr.flush()
 
 
 def emit(obj):
@@ -309,21 +316,67 @@ def test_an_answer_longer_than_the_record_holds_is_kept_cut_with_a_mark_and_the_
         assert wait_screen(s, "/resume", tmo=WAIT_S), "the record was not read back after a long answer"
 
 
-# @scenario SC-ai-agent-51
-def test_an_engine_that_no_longer_knows_the_session_marks_the_talk_ended_and_adds_nothing(tmp_path):
+def _failed_resume(tmp_path, mode, shown):
+    """A first talk, then /resume with a stand-in that fails in @mode: its words (@shown) reach the pane; returns
+    (the talk before, the talk after, the trace)."""
     ws = _first_run(tmp_path)
     (path, before), = _talk_of_the_engine(ws)
-    _mode(ws, "refuse")
+    _mode(ws, mode)
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        assert wait_until(s, lambda: _talk_of_the_engine(ws)[0][1].get("ended"), WAIT_S,
-                          what="the talk to be marked as ended"), "\n".join(s.display())
+        if shown:
+            assert wait_screen(s, shown, tmo=WAIT_S), \
+                "the engine's words are not in the pane:\n" + "\n".join(s.display())
+        else:
+            assert wait_screen(s, "could not go on with the kept session", tmo=WAIT_S), \
+                "the pane does not say the engine could not go on:\n" + "\n".join(s.display())
+        screen = "\n".join(s.display())
     (path, after), = _talk_of_the_engine(ws)
+    assert after["messages"] == before["messages"], "a failed try added turns to the talk"
+    return ws, before, after, screen
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_says_it_does_not_know_the_session_ends_the_talk(tmp_path):
+    ws, before, after, screen = _failed_resume(tmp_path, "unknown", "No conversation found")
     assert after["ended"] is True and not after["cli_session"], after
-    assert after["messages"] == before["messages"], "a refused try added turns to the talk"
+    assert "as ended" in screen, screen
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
         assert wait_screen(s, "has ended", tmo=WAIT_S), "/resume of an ended talk does not say so"
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_is_logged_out_shows_its_words_and_the_talk_is_kept_as_it_was(tmp_path):
+    ws, before, after, screen = _failed_resume(tmp_path, "loggedout", "Please run /login")
+    assert after == before and not after["ended"], "a login that ran out ended or changed the talk"
+    assert "\x1b" not in screen and "\x01" not in screen, "a control byte of the engine's words reached the screen"
+    trace = (ws / "h_one.trace").read_text()
+    assert "Please run" not in trace and "host engine said" in trace, "the trace holds the words, not their length"
+    _mode(ws, "")                      # the login is back: /resume goes on with the same session
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "/resume was not offered again"
+    assert "--resume " + ONE_WORD in (ws / "argv.txt").read_text()
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_dies_without_a_word_leaves_the_talk_as_it_was(tmp_path):
+    ws, before, after, screen = _failed_resume(tmp_path, "silent", None)
+    assert after == before and not after["ended"], "a silent failure ended or changed the talk"
+    _mode(ws, "")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "/resume was not offered again"
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_writes_a_megabyte_on_its_error_stream_goes_on_working(tmp_path):
+    ws = _first_run(tmp_path, mode="noisy")
+    trace = (ws / "h_one.trace").read_text()
+    assert "noise 00000" not in trace, "the trace holds the engine's words"
+    (path, talk), = _talk_of_the_engine(ws)
+    assert any("ANSWER-1" in m["content"] for m in talk["messages"]), "the noisy engine's answer was lost"
 
 
 # @scenario SC-ai-agent-51

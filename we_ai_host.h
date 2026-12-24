@@ -202,6 +202,14 @@ int         wpe_host_end_awaited(wpe_host *h);
 typedef void (*wpe_host_end_fn)(void *ud);
 void        wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud);
 
+/* What the engine said that is no event (its error stream, merged into its output by the children's owner): the last
+   such line, control bytes made blanks and cut short, "" when none; how many bytes it said in all; and whether its
+   first words say that it does not know the session it was asked to go on with ("No conversation found ...").  Only
+   the first few KB are kept, the rest is read and let go. */
+const char *wpe_host_said(const wpe_host *h);
+size_t      wpe_host_said_bytes(const wpe_host *h);
+int         wpe_host_said_unknown_session(const wpe_host *h);
+
 /* The session id the CLI reported (for --resume), or "" if none yet. */
 const char *wpe_host_session_id(wpe_host *h);
 
