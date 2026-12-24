@@ -5989,8 +5989,8 @@ static int e_del_pull_bytes(BUFFER *b, int y, int kept)
 
  if (joined == NULL)
   return(0);
- memcpy(joined, wpe_row_bytes(b, y, NULL), (size_t)kept);
- memcpy(joined + kept, wpe_row_bytes(b, y + 1, NULL), (size_t)below);
+ (void)wpe_row_copy(b, y, 0, joined, kept);
+ (void)wpe_row_copy(b, y + 1, 0, joined + kept, below);
  joined[total] = '\0';
  cut = e_buffer_wrap_cut(joined, total, b->mx.x);
  if (cut > kept)
