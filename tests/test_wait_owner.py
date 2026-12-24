@@ -950,14 +950,17 @@ def test_the_save_owner_is_red_when_the_identity_alone_decides(
 
 # @scenario SC-harness-wait-start-lines-hard
 def test_a_start_line_has_no_allowance_in_the_wait_check():
-    """Rule WG reached zero: an allow line for it is itself refused, and a
-    site is named whatever the file says."""
+    """Rule WG reached zero: an allow line for it is itself refused, and every
+    site of it is named by the rules the check always applies (it is not one
+    of the swept rules, whose sites an allow line may count)."""
     import check_test_waits
-    key = ("tests/x.py", check_test_waits.RULE_START_LINE)
+    rule = check_test_waits.RULE_START_LINE
+    key = ("tests/x.py", rule)
     said = check_test_waits.over_the_allowance({key: [3]}, {key: 1})
     assert said and "no allowance" in said[0], said
-    said = check_test_waits.over_the_allowance({key: [3]}, {})
-    assert said and "1 site(s), 0 allowed" in said[0], said
+    assert rule in check_test_waits.HARD_RULES
+    assert rule in check_test_waits.RULES
+    assert rule not in check_test_waits.SWEPT_RULES
 
 
 # @scenario SC-harness-wait-hold-for
