@@ -8,13 +8,12 @@ him from a new task either.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_review_unread.py
 """
-import os
 import signal
 
 import pytest
 
 import gui_owner
-from git_standin import GitStandin
+from git_standin import KthGit
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, Ws
 from wpe_driver import ALT, wait_screen, wait_trace, wait_until
@@ -24,41 +23,15 @@ pytestmark = pytest.mark.wpe_row_budget(240)
 
 STAYS = "changeset review stays"
 ASKS = "The assistant asks: "
-LIMIT_S = "4"                          # AIToolTimeout: a git that hangs is ended after it
+LIMIT_S = 4                        # AIToolTimeout: a git that hangs is ended after it
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
 SECOND = "his second\n"
 TWO_RUNS = WRITES + "@@TURN@@TOOL write_file second.txt\nthe second run's\n@@END@@TURN@@DONE ok"
 
 
-class KthGit(GitStandin):
-    """The git of the K-th start the editor makes waits, and with hold_later() every one after it too."""
-
-    SCRIPT = ("#!/bin/sh\n"
-              "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
-              "  want=$(cat %(family)s 2>/dev/null)\n"
-              "  n=0\n"
-              "  while IFS= read -r line; do\n"
-              "    case $line in \"%(start)s\"*) n=$((n+1)) ;; esac\n"
-              "  done < %(trace)s\n"
-              "  if [ \"$n\" = \"$want\" ] || { [ -s %(match)s ] && [ \"$n\" -gt \"$want\" ]; }; then read held < %(fifo)s; fi\n"
-              "fi\n"
-              "exec %(real)s \"$@\"\n")
-
-    def starts(self):
-        """How many starts the editor has made."""
-        return sum(line.startswith(gui_owner.START_FAMILY_LINE) for line in gui_owner.trace_text(self.trace_path).splitlines())
-
-    def hold_start(self, k, later=False):
-        """Hold the @k-th start from now, and with @later every one after it."""
-        self.family_file.write_text(str(self.starts() + k))
-        self.match_file.write_text("later" if later else "")
-        os.mkfifo(self.fifo)
-        self.writer = os.open(self.fifo, os.O_RDWR)
-
-
 def _workspace(tmp_path, copy, reply=WRITES):
     held = KthGit(tmp_path)
-    more = {"XWPE_AI_TOOL_TIMEOUT": LIMIT_S}
+    more = gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S)
     if copy == "no-private-copy":
         more["XWPE_AI_CONTAIN_FORCE"] = "no-bwrap"
     return Ws(tmp_path, builtin=reply, standin=held, **more), held
@@ -93,10 +66,10 @@ def test_a_review_git_gave_no_answer_for_stays_his(tmp_path, copy, how, k):
             ws.open_it()
             s.key("c", delay=0.5)
             assert wait_screen(s, "Commit message", 30), shown(s)
-            held.hold_start(k)
+            held.arm(held.starts_so_far() + k)
             s.key(ESC, delay=0.3)
         else:
-            held.hold_start(k, later=how == "hangs")
+            held.arm(held.starts_so_far() + k, later=how == "hangs")
             s.open_question_by_key()
         assert wait_until(s, held.held_pids, 40, what="git to hang"), shown(s)
         if how != "hangs":
@@ -129,12 +102,10 @@ def test_a_git_that_hangs_does_not_keep_him_from_a_new_task(tmp_path):
     its own run's file alone."""
     ws, held = _workspace(tmp_path, "private-copy", reply=TWO_RUNS)
     second = ws.dir / "second.txt"
-    second.write_text(SECOND)
-    ws.git("add", "second.txt")
-    ws.git("commit", "-q", "-m", "second")
+    second.write_text(SECOND)                 # git does not track it: its old text is a copy of the editor's
     with ws.start() as s:
         _owed_in_his_file(ws, s)
-        held.hold_start(1, later=True)
+        held.arm(held.starts_so_far() + 1, later=True)
         s.open_question_by_key()
         assert wait_trace(s, held.trace_path, STAYS, 90), ws.trace()[-1500:]
         s.key(ALT.AI, delay=0.5)

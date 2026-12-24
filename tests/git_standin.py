@@ -112,7 +112,8 @@ TOOL_START_LINE = "agent tool start n="      # the line the editor writes before
 
 
 class KthGit(GitStandin):
-    """A git that waits on the fifo at the start the row names (counted in the editor's trace), then goes on."""
+    """A git that waits on the fifo at the start the row names (counted in the editor's trace), then goes on.
+    Armed with @later it waits at every start after that one too, as a git that hangs does."""
     SCRIPT = ("#!/bin/sh\n"
               "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
               "  want=$(cat %(family)s 2>/dev/null)\n"
@@ -120,14 +121,15 @@ class KthGit(GitStandin):
               "  while IFS= read -r line; do\n"
               "    case $line in \"" + TOOL_START_LINE + "\"*) n=$((n+1)) ;; esac\n"
               "  done < %(trace)s\n"
-              "  : %(match)s \"%(start)s\"\n"
-              "  if [ \"$n\" = \"$want\" ]; then read held < %(fifo)s; fi\n"
+              "  : \"%(start)s\"\n"
+              "  if [ \"$n\" = \"$want\" ] || { [ -s %(match)s ] && [ \"$n\" -gt \"$want\" ]; }; then read held < %(fifo)s; fi\n"
               "fi\n"
               "exec %(real)s \"$@\"\n")
 
-    def arm(self, n):
-        """Hold the n-th start of the editor's trace."""
+    def arm(self, n, later=False):
+        """Hold the n-th start of the editor's trace, and with @later every one after it."""
         self.family_file.write_text(str(n))
+        self.match_file.write_text("later" if later else "")
         os.mkfifo(self.fifo)
         self.writer = os.open(self.fifo, os.O_RDWR)
 

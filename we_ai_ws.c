@@ -1591,6 +1591,8 @@ static WsGitReply ws_git_reply_of_done(int status)
  return reply == WS_GIT_NO ? WS_GIT_UNANSWERED : reply;
 }
 
+#define WS_GIT_SILENT_WORDS "git did not answer"
+
 /**
  * ws_git_reply_words - The words of a reply that is not an answer, for a sentence.
  * @r: the reply.
@@ -1599,7 +1601,7 @@ static const char *ws_git_reply_words(WsGitReply r)
 {
  if (r == WS_GIT_REFUSED) return "the sandbox that holds git could not be started on this system";
  if (r == WS_GIT_UNANSWERED && ws_git_last_stopped) return "you stopped it";
- if (r == WS_GIT_UNANSWERED) return "git did not answer";
+ if (r == WS_GIT_UNANSWERED) return WS_GIT_SILENT_WORDS;
  return "";
 }
 
@@ -13839,7 +13841,7 @@ const char *wpe_ai_changeset_unread_words(void)
  if (ck_unread_why == WPE_CK_WHY_NONE) return "";
  if (ck_unread_why == WPE_CK_WHY_STOPPED) return "you stopped the reading";
  if (ck_unread_why == WPE_CK_WHY_SANDBOX) return ws_git_reply_words(WS_GIT_REFUSED);
- if (ck_unread_why == WPE_CK_WHY_TOOL) return "git did not answer";
+ if (ck_unread_why == WPE_CK_WHY_TOOL) return WS_GIT_SILENT_WORDS;
  return "a place in it could not be opened";
 }
 

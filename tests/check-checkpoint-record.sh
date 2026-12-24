@@ -187,6 +187,8 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ck_hash_then        the checkpoint's hash record of ignored files (we_runhash.c's own table)
 #   ck_facts_now        the review's git facts, taken once
 #   ck_hash_unread      why git could not be asked for the hash record (an answer, not a list)
+#   ck_unread_why       why the last round did not see everything: one cause, read from the record's own notes
+#                       when the round is built, so the review is not called over; it says nothing about a path
 #   ws_review_where     where the review's commit goes (a struct of numbers and one name)
 #   ws_review_where_reply  what git answered when the review asked (an answer)
 #   ws_looks            the nesting of the assistant's waits (levels, not paths)
@@ -197,7 +199,7 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ws_restore_ahead    git's old texts of the next files of one revert, fetched together: each is used once by the
 #                       restore of its file and dropped when the revert ends; it decides nothing about a path
 #   sess                the assistant's one session (its conversation, not a path)
-FILE_SCOPE_ALLOWED="ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+FILE_SCOPE_ALLOWED="ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

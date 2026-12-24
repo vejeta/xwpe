@@ -13341,16 +13341,30 @@ static int g_ai_review_owed = 0;       /* a run's changes were not shown to him 
 
 /* The task he asked for before a review he owed: it starts when that review cannot be read. */
 static struct {
- ai_launch_fn  launch;                 /* NULL when no task waits */
+ int           waits;
+ ai_launch_fn  launch;                 /* NULL: the task box of the hosted engine, which has no goal yet */
  char         *goal;
 } g_ai_behind_review;
+int e_ai_host(FENSTER *f);             /* the hosted engine, below */
 
-/** ai_behind_review_set - Remember the task that waits behind the review (@launch NULL: none does). */
-static void ai_behind_review_set(ai_launch_fn launch, const char *goal)
+/** ai_behind_review_set - Remember the task that waits behind the review (@waits 0: none does). */
+static void ai_behind_review_set(int waits, ai_launch_fn launch, const char *goal)
 {
  free(g_ai_behind_review.goal);
+ g_ai_behind_review.waits = waits;
  g_ai_behind_review.launch = launch;
  g_ai_behind_review.goal = launch ? strdup(goal) : NULL;
+}
+
+/** ai_behind_review_start - Start the task that waited: its launch with its goal, or the hosted engine's box. */
+static void ai_behind_review_start(FENSTER *f, ai_launch_fn launch, const char *goal)
+{
+ if (launch && goal)
+  launch(f, goal);
+#ifdef WPE_AI_AGENT_HOST
+ else if (!launch)
+  e_ai_host(f);
+#endif
 }
 
 /** ai_behind_review_turn - At the key loop's turn: the task that waited behind the review starts. */
@@ -13359,12 +13373,14 @@ static void ai_behind_review_turn(void *data)
  FENSTER *f = WpeEditor ? e_window_top(WpeEditor) : NULL;
  ai_launch_fn launch = g_ai_behind_review.launch;
  char *goal = g_ai_behind_review.goal;
+ int waits = g_ai_behind_review.waits;
 
  (void)data;
+ g_ai_behind_review.waits = 0;
  g_ai_behind_review.launch = NULL;
  g_ai_behind_review.goal = NULL;
- if (f && launch && goal)
-  launch(f, goal);
+ if (f && waits)
+  ai_behind_review_start(f, launch, goal);
  free(goal);
 }
 
@@ -13383,7 +13399,7 @@ static void ai_review_not_read(FENSTER *f)
  const char *why = wpe_ai_changeset_unread_words();
  int kept;
 
- if (!g_ai_behind_review.launch) {
+ if (!g_ai_behind_review.waits) {
   g_ai_review_owed = 1;
   ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
   return;
@@ -13408,7 +13424,7 @@ static void ai_review_changes(FENSTER *f)
  if (wpe_ai_changeset_unseen())
   ai_review_not_read(f);
  else
-  ai_behind_review_set(NULL, NULL);
+  ai_behind_review_set(0, NULL, NULL);
 }
 
 /**
@@ -13960,7 +13976,7 @@ static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal
  if (!g_ai_review_owed && (!wpe_ai_changeset_unseen() || !wpe_ai_changeset_has_rows()))
   return 0;
  g_ai_review_owed = 1;
- ai_behind_review_set(launch, goal);
+ ai_behind_review_set(1, launch, goal);
  ai_pane(f, AI_REVIEW_FIRST_LINE, AI_ROLE_MACHINERY, 1);
  ai_question_acted();
  ai_review_opens_by_key();
@@ -29739,13 +29755,6 @@ static void host_say_start_failed(FENSTER *f, const char *err)
  free(line);
 }
 
-/** ai_launch_host - The task box of the hosted engine, for a review that came first and could not be read. */
-static void ai_launch_host(FENSTER *f, const char *goal)
-{
- (void)goal;
- e_ai_host(f);
-}
-
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
@@ -29764,7 +29773,7 @@ int e_ai_host(FENSTER *f)
   ai_pane(f, "[agent] still working on the previous turn", AI_ROLE_MACHINERY, 1);
   return 0;
  }
- if (!host_checkpoint_is_its_own() && ai_first_the_review(f, ai_launch_host, ""))
+ if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, NULL))
   return 0;
  task[0] = '\0';
  { char title[120];
