@@ -2269,7 +2269,8 @@ typedef struct
 
 /* The copy that goes to one program in pieces (INCR): who it goes to, where
    in its text it is, and when it last moved.  One record for each asker (its
-   window and property), so any number of programs may take a copy at once. */
+   window and property), so up to E_X_TRANSFERS programs may take a copy at
+   once; a ninth takes the place of the one that moved longest ago. */
 typedef struct
 {
  int      active;
