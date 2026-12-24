@@ -2,9 +2,9 @@
 
 The sandbox's home is empty, so git has no name and address of its own there: it guesses from the
 account, or refuses.  Git work (a command marked [git]) now gets the name and address the user's git
-would use in the repository, as GIT_AUTHOR_* and GIT_COMMITTER_*, each unless the user exported a
-non-empty value of that name.  Nothing else gets them: not a plain command, and no trace, pane text or
-file of the editor holds them.
+would use in the repository, as settings of git.  What the user exported as GIT_AUTHOR_* and
+GIT_COMMITTER_* (not empty) wins over them, and so does what the command itself says with -c.  Nothing
+else gets them: not a plain command, and no trace, pane text or file of the editor holds them.
 """
 import os
 import subprocess
@@ -28,7 +28,8 @@ OTHER_EMAIL = "nested.only@identity.example"
 EXPORTED_NAME = "Exported Namesake"
 COMMIT = GIT_MARK + "git commit -q --allow-empty -m x; echo commit=$?"
 SHOW = ["log", "-1", "--format=%an|%ae|%cn|%ce"]
-FOUR_NAMES = "env | grep -c '^GIT_\\(AUTHOR\\|COMMITTER\\)_\\(NAME\\|EMAIL\\)='"
+# how many settings of the identity the command was handed (user.name and user.email of CONFIGURED)
+HANDED = "env | grep -c '^GIT_CONFIG_KEY_[0-9]*=\\(user\\|author\\|committer\\)[.]'"
 EXPORTED_EMPTY = {"GIT_AUTHOR_NAME": "", "GIT_COMMITTER_NAME": "", "GIT_AUTHOR_EMAIL": "", "GIT_COMMITTER_EMAIL": ""}
 
 
@@ -101,10 +102,32 @@ def test_a_commit_carries_the_author_and_the_committer_the_configuration_tells_a
 def test_an_exported_name_wins_and_the_rest_comes_from_the_configuration(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
     env = dict(EXPORTED_EMPTY, GIT_AUTHOR_NAME=EXPORTED_NAME)
-    outs, trace, ws = run(tmp_path, home, [COMMIT, GIT_MARK + FOUR_NAMES], env=env)
+    outs, trace, ws = run(tmp_path, home, [COMMIT, GIT_MARK + HANDED], env=env)
     assert "commit=0" in outs[0], outs[0]
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (EXPORTED_NAME, EMAIL, NAME, EMAIL)
-    assert outs[1].strip() == "4", "a name is in the environment twice or not at all: " + outs[1]
+    assert outs[1].strip() == "2", "a setting is in the environment twice or not at all: " + outs[1]
+
+
+# @scenario SC-ai-contain-identity-email-variable
+def test_with_no_address_configured_the_email_variable_is_the_address(tmp_path, request):
+    """git takes $EMAIL when no config names an address; the sandbox does not pass the variable on."""
+    home = user_home(tmp_path, request, "[user]\n\tname = %s\n" % NAME)
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, EMAIL=EMAIL))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, EMAIL, NAME, EMAIL)
+
+
+# @scenario SC-ai-contain-identity-own-word
+def test_what_the_command_says_itself_wins_over_the_configuration(tmp_path, request):
+    """`git -c user.email=...` commits as that, as it does in the user's terminal, and the settings that keep
+    hooks off and objects from being pruned hold beside the handed ones."""
+    home = user_home(tmp_path, request, CONFIGURED)
+    own = GIT_MARK + "git -c user.email=%s commit -q --allow-empty -m x; echo commit=$?" % OTHER_EMAIL
+    outs, trace, ws = run(tmp_path, home, [own, GIT_MARK + "git config core.hooksPath; git config gc.pruneExpire"],
+                          env=EXPORTED_EMPTY)
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, OTHER_EMAIL, NAME, OTHER_EMAIL)
+    assert outs[1].split() == ["/dev/null", "never"], outs[1]
 
 
 def tree_text(tmp_path, skip):
@@ -131,11 +154,11 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
         s.key("a", delay=1.0)
         pane.append("\n".join(pane_text_with_history(s, [PANE_END])))
 
-    commands = [COMMIT, FOUR_NAMES + "; true", GIT_MARK + FOUR_NAMES + "; true", "env", GIT_MARK + "git log -1 --format=%s"]
+    commands = [COMMIT, HANDED + "; true", GIT_MARK + HANDED + "; true", "env", GIT_MARK + "git log -1 --format=%s"]
     outs, trace, ws = run(tmp_path, home, commands, session=keep)
     assert "commit=0" in outs[0], outs[0]
-    assert outs[1].strip().splitlines()[0] == "0", "a plain command has the four names: " + outs[1]
-    assert outs[2].strip().splitlines()[0] == "4", "git work lacks one of the four names: " + outs[2]
+    assert outs[1].strip().splitlines()[0] == "0", "a plain command has the identity's settings: " + outs[1]
+    assert outs[2].strip().splitlines()[0] == "2", "git work lacks one of the two settings: " + outs[2]
     for planted in (NAME, EMAIL):
         assert planted not in outs[3], "a plain command's environment holds the identity: " + planted
         assert planted not in "".join(outs), "the model's messages hold the identity: " + planted
@@ -149,7 +172,7 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
 # @scenario SC-ai-contain-identity-5
 def test_with_no_identity_anywhere_nothing_is_handed(tmp_path, request):
     home = user_home(tmp_path, request, "")
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true", COMMIT])
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true", COMMIT])
     assert outs[0].strip().splitlines()[0] == "0", "something was handed with no identity: " + outs[0]
     assert "commit identity not handed: none is configured" in trace, trace[-400:]
     # git's own answer is unchanged: it commits as it guesses, or refuses; either way no planted identity
@@ -171,7 +194,7 @@ def test_repositories_below_the_workspace_that_disagree_get_nothing_handed(tmp_p
         _repo(sub)
         _git(sub, "config", "user.email", OTHER_EMAIL)
 
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true"], setup=nested)
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true"], setup=nested)
     assert outs[0].strip().splitlines()[0] == "0", "an identity was handed over repositories that disagree: " + outs[0]
     assert "do not agree" in trace, trace[-400:]
 
@@ -179,6 +202,6 @@ def test_repositories_below_the_workspace_that_disagree_get_nothing_handed(tmp_p
 # @scenario SC-ai-contain-identity-nested-same
 def test_repositories_below_the_workspace_that_agree_get_the_identity(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true"],
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true"],
                           setup=lambda w: _repo(w / "sub"))
-    assert outs[0].strip().splitlines()[0] == "4", "the identity was not handed: " + outs[0]
+    assert outs[0].strip().splitlines()[0] == "2", "the identity was not handed: " + outs[0]

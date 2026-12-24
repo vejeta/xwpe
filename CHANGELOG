@@ -3965,7 +3965,8 @@ Changes
   uses in the project, read from git with your config files and includes
   counted; an address you export that is not empty is kept; a project whose
   repositories below it disagree gets none.  Where author.* or committer.*
-  is set, that one is used, as your own git does.  No other command gets
+  is set, that one is used, as your own git does, and what a command says
+  itself (git -c user.email=...) wins over all of them.  No other command gets
   them, and no trace or report holds them.
 
 * The review of your hooks' changes no longer lists the editor's own trace

@@ -1672,11 +1672,12 @@ project that leads out counts as outside) and judges where a path really lands:
   too, and no folder above a repository's `.git` can be renamed away; change
   those with the edit tool, which asks you each time. A commit that git work
   makes is made as you: the sandbox's home is empty, so the editor hands that
-  command the name and address your own git uses in the project
-  (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
-  `GIT_COMMITTER_EMAIL`), read from git with your config files and includes
-  counted, and with `author.*` and `committer.*` before `user.*`, as git does.
-  Export one of them, not empty, to choose another. Nothing else gets
+  command the names and addresses your own git uses in the project (`user.*`,
+  `author.*` and `committer.*`), read from git with your config files and
+  includes counted. What a command says itself (`git -c user.email=...`) wins,
+  and so does `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` or
+  `GIT_COMMITTER_EMAIL` when you export it, not empty. With no `user.email`
+  set, `EMAIL` is the address, as for your own git. Nothing else gets
   them (not a plain command, a hook or an engine) and the editor writes them in
   no trace or report. The first git work in a project, and the first after a
   config file changed, asks git once; with no answer, no identity configured, or

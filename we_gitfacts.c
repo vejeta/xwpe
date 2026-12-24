@@ -15,20 +15,9 @@
 #define GF_VALUE_MAX  4096
 /* The key whose value is a folder git runs hooks from.  git prints keys lower case. */
 #define GF_HOOKS_KEY  "core.hookspath"
-/* The keys whose last value is the identity git commits as, one per GF_ID_*.  author.* and committer.* win
-   over user.*, each on its own, when they are not empty. */
-enum { GF_ID_USER_NAME, GF_ID_USER_EMAIL, GF_ID_AUTHOR_NAME, GF_ID_AUTHOR_EMAIL, GF_ID_COMMITTER_NAME, GF_ID_COMMITTER_EMAIL };
-static const char *const gf_identity_keys[WPE_GIT_IDENTITY_KEYS] = {
- [GF_ID_USER_NAME] = "user.name", [GF_ID_USER_EMAIL] = "user.email",
- [GF_ID_AUTHOR_NAME] = "author.name", [GF_ID_AUTHOR_EMAIL] = "author.email",
- [GF_ID_COMMITTER_NAME] = "committer.name", [GF_ID_COMMITTER_EMAIL] = "committer.email"
-};
-/* For each value of a commit's identity, the key that is its own and the one that stands in for it. */
-static const struct { int own, general; } gf_identity_from[WPE_GIT_IDENTITY_VALUES] = {
- [WPE_GIT_AUTHOR_NAME] = { GF_ID_AUTHOR_NAME, GF_ID_USER_NAME },
- [WPE_GIT_AUTHOR_EMAIL] = { GF_ID_AUTHOR_EMAIL, GF_ID_USER_EMAIL },
- [WPE_GIT_COMMITTER_NAME] = { GF_ID_COMMITTER_NAME, GF_ID_USER_NAME },
- [WPE_GIT_COMMITTER_EMAIL] = { GF_ID_COMMITTER_EMAIL, GF_ID_USER_EMAIL }
+/* The keys whose last value is the identity git commits as.  git prints keys lower case. */
+const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
+ "user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email"
 };
 /* The origin prefix of a file, and the keys whose value is an include, not a program. */
 #define GF_ORIGIN_FILE "file:"
@@ -50,19 +39,9 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nfiles; i++)
   free(f->files[i]);
  free(f->files);
- for (i = 0; i < WPE_GIT_IDENTITY_KEYS; i++)
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
   free(f->git_identity[i]);
  memset(f, 0, sizeof *f);
-}
-
-/** gf_identity_value - The text of one identity key, or NULL when it is not set or is empty (git passes over an empty one). */
-static const char *gf_identity_value(const WpeGitFacts *f, int key)
-{
- const char *text = f->git_identity[key];
-
- if (!text || !*text)
-  return NULL;
- return text;
 }
 
 /** wpe_gitfacts_identity - See we_gitfacts.h. */
@@ -71,9 +50,9 @@ int wpe_gitfacts_identity(const WpeGitFacts *f, const char *who[WPE_GIT_IDENTITY
  int i, found = 0;
 
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
-  who[i] = gf_identity_value(f, gf_identity_from[i].own);
-  if (!who[i])
-   who[i] = gf_identity_value(f, gf_identity_from[i].general);
+  who[i] = f->git_identity[i];
+  if (who[i] && !*who[i])
+   who[i] = NULL;
   found += who[i] != NULL;
  }
  return found;
@@ -386,9 +365,9 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value)
  char *copy;
  int i = 0;
 
- while (i < WPE_GIT_IDENTITY_KEYS && strcmp(key, gf_identity_keys[i]) != 0)
+ while (i < WPE_GIT_IDENTITY_VALUES && strcmp(key, wpe_git_identity_keys[i]) != 0)
   i++;
- if (i == WPE_GIT_IDENTITY_KEYS)
+ if (i == WPE_GIT_IDENTITY_VALUES)
   return 0;
  copy = strdup(value);
  if (!copy)

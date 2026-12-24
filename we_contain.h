@@ -726,10 +726,10 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
 /* Lower the most places a view may have (the helper's word numbers 65536), or restore it with 0. */
 void wpe_contain_test_pins_max(size_t most);
 
-/* The identity git work is committed as: the names and addresses the user's own git uses in the repository for
-   the author and the committer (one per WPE_GIT_AUTHOR_NAME and its kin), handed for the start that follows (an empty or missing one is not handed).  The environment of the next
-   git-work start (a profile with git, not the editor's own git) carries them as GIT_AUTHOR_* and
-   GIT_COMMITTER_*, each unless the user exported a non-empty value of that name; the start then forgets
+/* The identity git work is committed as: the values of wpe_git_identity_keys the user's own git has in the
+   repository, handed for the start that follows (an empty or missing one is not handed).  The environment of the
+   next git-work start (a profile with git, not the editor's own git) carries them as settings of git, below what
+   the user exported as GIT_AUTHOR_* and GIT_COMMITTER_* and below a command's own -c; the start then forgets
    them.  They are personal data and are written nowhere.  Return: 0, or -1 out of memory. */
 int  wpe_contain_git_identity_set(const char *const who[WPE_GIT_IDENTITY_VALUES]);
 void wpe_contain_git_identity_clear(void);

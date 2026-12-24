@@ -11092,13 +11092,28 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
  return agree && how == WPE_AI_WAIT_WHOLE;
 }
 
+/**
+ * ws_identity_mail_variable - The address git takes from $EMAIL, or NULL.
+ * @who: the identity the configuration gives.
+ *
+ * git takes the variable when no user.email is set anywhere.  The sandbox does not pass it on.
+ */
+static const char *ws_identity_mail_variable(const char *const who[WPE_GIT_IDENTITY_VALUES])
+{
+ const char *mail = getenv("EMAIL");
+
+ if (who[WPE_GIT_USER_EMAIL] || !mail || !*mail)
+  return NULL;
+ return mail;
+}
+
 /** wpe_ai_git_identity_hand - See we_ai.h. */
 void wpe_ai_git_identity_hand(FENSTER *f)
 {
  char rroot[WPE_PATH_SIZE];
  char *root = ws_root(f);
  const WpeGitFacts *kept;
- const char *who[WPE_GIT_IDENTITY_VALUES];
+ const char *who[WPE_GIT_IDENTITY_VALUES], *mail;
  int found;
 
  wpe_contain_git_identity_clear();
@@ -11117,13 +11132,18 @@ void wpe_ai_git_identity_hand(FENSTER *f)
   return;
  }
  found = wpe_gitfacts_identity(kept, who);
- if (found == 0) {
+ mail = ws_identity_mail_variable((const char *const *)who);
+ if (found == 0 && !mail) {
   wpe_ai_trace("commit identity not handed: none is configured");
   return;
  }
  if (!ws_identity_nested_agree(rroot, (const char *const *)who)) {
   wpe_ai_trace("commit identity not handed: repositories below the workspace do not agree, or it could not be asked");
   return;
+ }
+ if (mail) {
+  who[WPE_GIT_USER_EMAIL] = mail;
+  found++;
  }
  if (wpe_contain_git_identity_set((const char *const *)who) != 0)
   wpe_ai_trace("commit identity not handed: out of memory");

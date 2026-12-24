@@ -30,9 +30,11 @@ typedef struct WpeGitPlace {
  int runs;                      /* git runs it (a hook, a script a value names); 0: git only reads it */
 } WpeGitPlace;
 
-/* The four values a commit says who made it with, in the order they are handed on. */
-enum { WPE_GIT_AUTHOR_NAME, WPE_GIT_AUTHOR_EMAIL, WPE_GIT_COMMITTER_NAME, WPE_GIT_COMMITTER_EMAIL, WPE_GIT_IDENTITY_VALUES };
-#define WPE_GIT_IDENTITY_KEYS 6         /* the config keys they come from: user.*, author.*, committer.* */
+/* The config keys git takes the author and the committer of a commit from: user.*, author.* and committer.*, a
+   name and an address each.  Git itself says which wins. */
+enum { WPE_GIT_USER_NAME, WPE_GIT_USER_EMAIL, WPE_GIT_AUTHOR_NAME, WPE_GIT_AUTHOR_EMAIL, WPE_GIT_COMMITTER_NAME,
+       WPE_GIT_COMMITTER_EMAIL, WPE_GIT_IDENTITY_VALUES };
+extern const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES];
 
 typedef struct WpeGitFacts {
  WpeGitPlace *v;
@@ -40,14 +42,13 @@ typedef struct WpeGitFacts {
  char **files;                  /* the config files git read, as origins named them */
  size_t nfiles, fcap;
  int failed;                    /* an answer was missing, cut or late: the facts are incomplete */
- char *git_identity[WPE_GIT_IDENTITY_KEYS];  /* the last user.*, author.* and committer.* name and email the listing gave
+ char *git_identity[WPE_GIT_IDENTITY_VALUES];  /* the last value of each key of the identity the listing gave
                                    (git's own answer, includes counted), or NULL */
 } WpeGitFacts;
 
-/* The identity git would commit as in the place the facts were asked in, author and committer apart: the last
-   author.* or committer.* of the listing, else the last user.*, an empty one passed over as git does.  @who
-   receives the texts or NULL, one per WPE_GIT_AUTHOR_NAME and its kin.  Return: how many were found.  The text
-   lives in the facts and dies with them; it is personal data: no caller prints it. */
+/* The identity git would commit as in the place the facts were asked in: the last value of each key of
+   wpe_git_identity_keys, an empty one passed over as git does.  @who receives the texts or NULL, one per key.
+   Return: how many were found.  The text lives in the facts and dies with them; it is personal data: no caller prints it. */
 int wpe_gitfacts_identity(const WpeGitFacts *f, const char *who[WPE_GIT_IDENTITY_VALUES]);
 
 void wpe_gitfacts_init(WpeGitFacts *f);

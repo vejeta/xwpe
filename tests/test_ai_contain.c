@@ -400,8 +400,8 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 		&wpe_contain_git_facts_user, &wpe_contain_cli_text, &wpe_contain_cli_text_web, &wpe_contain_host_claude,
 		&wpe_contain_host_claude_web, &wpe_contain_host_command, &wpe_contain_local_model, &wpe_contain_probe, NULL
 	};
-	static const char *const who[WPE_GIT_IDENTITY_VALUES] = { ID_NAME, ID_EMAIL, ID_COMMITTER, ID_EMAIL };
-	static const char *const empty[WPE_GIT_IDENTITY_VALUES] = { "", "", "", "" };
+	static const char *const who[WPE_GIT_IDENTITY_VALUES] = { ID_NAME, ID_EMAIL, NULL, NULL, ID_COMMITTER, NULL };
+	static const char *const empty[WPE_GIT_IDENTITY_VALUES] = { "", "", "", "", "", "" };
 	int i, named, total, from_n;
 	char line[2048];
 
@@ -415,16 +415,18 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 		chk_true("a vector is made for git work", v != NULL);
 		if (!v)
 			continue;
-		chk_true("the author's name is the user's, the empty export replaced", has(v, "GIT_AUTHOR_NAME") &&
-		         !strcmp(has(v, "GIT_AUTHOR_NAME"), ID_NAME));
-		chk_true("the committer's name is the committer's own", has(v, "GIT_COMMITTER_NAME") &&
-		         !strcmp(has(v, "GIT_COMMITTER_NAME"), ID_COMMITTER));
+		chk_true("the empty exports are gone, so git takes the settings", !has(v, "GIT_AUTHOR_NAME") && !has(v, "GIT_COMMITTER_NAME"));
 		chk_true("an exported address that is not empty is kept", has(v, "GIT_AUTHOR_EMAIL") &&
 		         !strcmp(has(v, "GIT_AUTHOR_EMAIL"), "exported@id.example"));
-		chk_true("the committer's address is the user's", has(v, "GIT_COMMITTER_EMAIL") &&
-		         !strcmp(has(v, "GIT_COMMITTER_EMAIL"), ID_EMAIL));
-		total = env_count(v, "GIT_AUTHOR_NAME", &named);
-		chk("each name is in the vector once", named, 1);
+		chk_true("the name is a setting after the five of git work", has(v, "GIT_CONFIG_KEY_5") &&
+		         !strcmp(has(v, "GIT_CONFIG_KEY_5"), "user.name") && !strcmp(has(v, "GIT_CONFIG_VALUE_5"), ID_NAME));
+		chk_true("then the address", has(v, "GIT_CONFIG_KEY_6") &&
+		         !strcmp(has(v, "GIT_CONFIG_KEY_6"), "user.email") && !strcmp(has(v, "GIT_CONFIG_VALUE_6"), ID_EMAIL));
+		chk_true("then the committer's own name, with no gap for a key that is not set", has(v, "GIT_CONFIG_KEY_7") &&
+		         !strcmp(has(v, "GIT_CONFIG_KEY_7"), "committer.name") && !strcmp(has(v, "GIT_CONFIG_VALUE_7"), ID_COMMITTER));
+		chk_true("and git is told how many there are", has(v, "GIT_CONFIG_COUNT") && !strcmp(has(v, "GIT_CONFIG_COUNT"), "8"));
+		total = env_count(v, "GIT_CONFIG_COUNT", &named);
+		chk("the count is in the vector once", named, 1);
 		chk_true("the room the owner counts holds the vector with its end", (size_t)total + 1 <=
 		         (size_t)from_n + wpe_contain_test_env_room(work[i]));
 		wpe_contain_env_free(v);
