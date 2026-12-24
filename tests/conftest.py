@@ -186,6 +186,9 @@ def pytest_unconfigure(config):
 
 
 def pytest_configure(config):
+    wrong = build_config.plain_editor_named(os.environ)
+    if wrong:
+        raise pytest.UsageError(wrong)         # before a worker or a row starts, for the display suites too
     register_cut_stacks()
     config.addinivalue_line(
         "markers",

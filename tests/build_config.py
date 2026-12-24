@@ -40,6 +40,26 @@ def default_binary():
     return os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 
 
+# The variables that name an editor, and the name each has when its programming layer is on.  The editor reads its
+# mode from the name it is started by: under one of the plain names it is the plain editor.
+EDITOR_VARIABLES = (("WPE_BIN", "wpe"), ("XWPE_BIN", "xwpe"))
+PLAIN_NAMES = ("we", "xwe")
+
+
+def plain_editor_named(environ):
+    """One line when a variable of @environ names the plain editor for the whole suite, else None.
+
+    Under that name Alt-Q, F9, the debugger and the assistant are off: rows about them fail for nothing, and a row
+    that expects no word of theirs passes and tests nothing.  A row about the plain editor names its own path and
+    asks no variable."""
+    for variable, right in EDITOR_VARIABLES:
+        path = environ.get(variable) or ""
+        if os.path.basename(path) in PLAIN_NAMES:
+            return "%s is %s: under that name the programming layer is off; use %s" % (
+                variable, path, os.path.join(os.path.dirname(path), right))
+    return None
+
+
 def _probe_extra_env():
     """What the version probe adds to the editor's environment: a sanitizer
     build is not asked to report leaks of a process that only prints."""

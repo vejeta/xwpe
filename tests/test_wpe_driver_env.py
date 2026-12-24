@@ -13,6 +13,7 @@ import sys
 
 import pytest
 
+import build_config
 import gui_owner
 import test_gui_owner as owner_rows
 import wpe_driver
@@ -287,6 +288,25 @@ def test_a_session_that_left_something_does_not_hide_the_rows_own_failure(
                 str(raised.value)
     finally:
         gui_owner.install(previous)
+
+
+# ---- the name the editor under test is started by ----
+
+# @scenario SC-harness-owner-plain-editor
+@pytest.mark.parametrize("environ,right", [
+    ({"WPE_BIN": "/b/we"}, "/b/wpe"), ({"WPE_BIN": "we"}, "wpe"), ({"WPE_BIN": "/b/wpe", "XWPE_BIN": "/b/xwe"}, "/b/xwpe")],
+    ids=["we", "no-folder", "xwe"])
+def test_a_suite_given_the_plain_editor_is_told_the_right_name(environ, right):
+    """As "we" the programming layer is off: rows fail for nothing, or pass and test nothing."""
+    said = build_config.plain_editor_named(environ)
+    assert said.endswith("use " + right) and "programming layer is off" in said and "\n" not in said, said
+
+
+@pytest.mark.parametrize("environ", [
+    {}, {"WPE_BIN": ""}, {"WPE_BIN": "/we/wpe"}, {"WPE_BIN": "/b/wpe-asan", "XWPE_BIN": "/b/xwpe"}, {"WE_BIN": "/b/we"}],
+    ids=["none", "empty", "folder-we", "asan", "a-rows-own"])
+def test_every_other_name_is_taken(environ):
+    assert build_config.plain_editor_named(environ) is None
 
 
 # ---- the bytes a terminal in the session's locale sends ----

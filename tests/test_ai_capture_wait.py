@@ -21,7 +21,7 @@ import gui_owner
 from git_standin import GitStandin
 import host_git
 from wpe_driver import (OwnWaySession, WpeSession, ALT, wait_until, wait_box_keys, wait_trace, pane_logical_lines,
-                        pane_rows_if_drawn, read_pane)
+                        read_pane, wait_pane_words)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
@@ -736,10 +736,7 @@ def _ck_seconds(s):
 
 def _pane_says(s, sentence):
     """Wait until the assistant's pane holds @sentence whole, whatever width the pane wrapped it at."""
-    def said():
-        rows = pane_rows_if_drawn(s.display(drain=0))
-        return rows is not None and any(sentence in line for line in pane_logical_lines(rows))
-    assert wait_until(s, said, 15, what="the pane's sentence %r" % sentence), _screen(s)
+    assert wait_pane_words(s, sentence, 15), _screen(s)
 
 
 def _pane_text(s):

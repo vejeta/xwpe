@@ -1065,6 +1065,27 @@
    "status": "new"
   },
   {
+   "id": "SC-harness-owner-plain-editor",
+   "requirement": "A suite that is given the editor under its plain name ends at once and names the right one",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_suite_given_the_plain_editor_is_told_the_right_name",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-pane-words",
+   "requirement": "Words the pane wrapped are found by the pane's own reader, and a wait on one screen row that misses them names it",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_words_the_pane_wrapped_are_found_by_the_panes_reader_alone",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-pane-lines",
+   "requirement": "Words that two lines of the pane make together are not found by the pane's reader",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_words_of_two_lines_are_no_words_of_the_pane",
+   "status": "new"
+  },
+  {
    "id": "SC-rows-observe-c5-1",
    "requirement": "A graphical save that never rewrites the file is named at its deadline",
    "layer": "ncurses",

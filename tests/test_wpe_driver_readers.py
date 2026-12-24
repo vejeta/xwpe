@@ -885,6 +885,40 @@ def test_a_frame_that_never_becomes_whole_fails_with_the_screen(monkeypatch):
     assert fake.reads >= 1
 
 
+class ReadPane(FakePane):
+    """A pane a wait can read: nothing arrives while it does."""
+
+    def _read_for(self, turn, settle):
+        pass
+
+
+# One line the pane wrapped behind a path, then a line of its own that ends where the next begins.
+WRAPPED = ["[agent] left alone: /tmp/a/old.txt", "| changed since the run", "a line that ends with not", "saved is the next line"]
+
+
+def test_words_the_pane_wrapped_are_found_by_the_panes_reader_alone(capsys):
+    """"old.txt changed" stands over two rows of one line: wait_screen does not find it and says which reader does."""
+    s = ReadPane(WRAPPED)
+    assert drv.wait_pane_words(s, "old.txt changed since", 1)
+    assert not drv.wait_screen(s, "old.txt changed since", 1)
+    assert "wait_pane_words" in capsys.readouterr().out
+
+
+def test_words_of_two_lines_are_no_words_of_the_pane(capsys):
+    """A line's end and the next line's start are not joined, so words that are broken by the editor stay unfound."""
+    s = ReadPane(WRAPPED)
+    assert not drv.wait_pane_words(s, "not saved", 1)
+    assert not drv.wait_screen(s, "not saved", 1)
+    assert "wait_pane_words" not in capsys.readouterr().out
+
+
+def test_the_panes_reader_waits_while_no_pane_is_open():
+    s = ReadPane(WRAPPED)
+    s.display = lambda drain=0: ["x" + " " * WIDTH + "x"] * 5
+    assert not drv.wait_pane_words(s, "changed since", 1)
+    assert not drv.wait_screen(s, "changed since", 1)
+
+
 # The title row of the review's Messages window and the assistant's pane side by side, as the editor draws it
 # (the gear icon follows the corner; the title row of both windows is one line of the screen).
 MESSAGES_ROW = "lq⚙qqqqqqqqqqqqqqqq Messages qqqqqqqqqqqq3q □ ✕qk"
