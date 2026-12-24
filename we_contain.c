@@ -15464,6 +15464,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 #define CONTAIN_LANE_SAY_NO_FOLDER    "%s %s: not a folder"
 #define CONTAIN_LANE_SAY_NOT_HELD     "%s: not held here (this system gives no mounts or no forwarded network for it), so the command is not started"
 #define CONTAIN_LANE_SAY_NEEDS        "%s: needs %s, so the command is not started"
+#define CONTAIN_LANE_SAY_NET_KERNEL   "%s: not held here (this kernel cannot hold the network without namespaces, and the helper alone is not on offer), so the command is not started"
 #define CONTAIN_LANE_SAY_NO_VIEW      "%s: not held here (this shape or system gives no sandbox view of the files and network), so the command is not started"
 #define CONTAIN_LANE_SAY_MASK_WORKSPACE "%s: it would hide the workspace, which is not available, so the command is not started"
 
@@ -15958,8 +15959,10 @@ static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
   named = WPE_LANE_OPT_RO;
  else if (lane->mask.n)
   named = WPE_LANE_OPT_MASK;
- else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF && !helper_alone)
-  named = WPE_LANE_OPT_NET " off";
+ else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF && !helper_alone) {
+  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NET_KERNEL, WPE_LANE_OPT_NET " off");
+  return WPE_CONTAIN_LANE_UNAVAILABLE;
+ }
  if (!named)
   return WPE_CONTAIN_LANE_OK;
  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NO_VIEW, named);

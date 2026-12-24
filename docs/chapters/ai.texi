@@ -1790,6 +1790,8 @@ first, in the pane's words: @samp{xwpe-contain: [AI] shown to the command
 because you listed it: /home/you/.ssh (a place where credentials are kept).}
 Where bubblewrap is missing and only the helper holds the command, @option{--rw}, @option{--ro} and
 @samp{--net off} are held by the helper (@samp{fs=landlock} in the report);
+on a kernel where the helper cannot hold the network either (Landlock missing or too old),
+@samp{--net off} is refused and says that this kernel cannot hold the network without namespaces;
 @option{--mask} needs a mount and is refused there, and so is a @option{--ro}
 or @option{--rw} folder that holds a credential place (your home, for
 example), because only a mount can hide that place inside it.

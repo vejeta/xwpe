@@ -1081,6 +1081,30 @@ def test_a_helper_alone_writes_in_the_place_it_was_given_and_nowhere_else(face, 
 
 
 # @scenario SC-ai-contain-face-helper-alone
+@needs("fact:landlock-6")
+def test_a_helper_alone_reads_a_ro_place_and_cannot_write_in_it(face, workspace, request):
+    place = pathlib.Path(home_outside_emptied(request)) / "readonly"
+    place.mkdir()
+    (place / "seen").write_text("here\n")
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}
+    done = face(["--workspace", str(workspace), "--ro", str(place), "--", "/bin/sh", "-c",
+                 "cat %s/seen; touch %s/new; true" % (place, place)], env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "here" in done.stdout, "the place the lane may read was not readable: " + done.stdout
+    assert not (place / "new").exists(), "the helper alone let the command write in a place given to read"
+
+
+# @scenario SC-ai-contain-face-helper-alone
+def test_net_off_is_refused_with_its_reason_where_the_kernel_cannot_hold_it(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--net", "off", "--", "/usr/bin/touch", str(ran)],
+                env={"XWPE_AI_CONTAIN_FORCE": "none"})
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--net off" in done.stderr and "cannot hold the network without namespaces" in done.stderr, done.stderr
+    assert not ran.exists()
+
+
+# @scenario SC-ai-contain-face-helper-alone
 def test_a_mask_is_still_refused_where_only_the_helper_holds(face, workspace):
     ran = workspace / "ran"
     done = face(["--workspace", str(workspace), "--mask", str(workspace / "contain_probe.py"), "--",
