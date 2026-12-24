@@ -6386,7 +6386,7 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 }
 
 /* What a cut question says when an answer that costs comes before the words were all in view. */
-#define E_OPT_UNSEEN_WORDS "Read it to the end first: PgDn shows the rest"
+#define E_OPT_UNSEEN_WORDS "Read on first: PgDn shows more"
 /* ... and when the screen has no row for even one row of its words. */
 #define E_OPT_TOO_SMALL_FMT "Needs a screen of %d x %d; this one is %d x %d"
 
@@ -6964,10 +6964,8 @@ static int e_opt_text_scroll_rows(const W_OPTSTR *o, int c)
   return(-1);
  if (c == CDO)
   return(1);
- if (c == WPE_SCROLL_UP)
-  return(-E_OPT_WHEEL_ROWS);
- if (c == WPE_SCROLL_DOWN)
-  return(E_OPT_WHEEL_ROWS);
+ if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN)       /* a step of the wheel never goes past what is in view */
+  return((c == WPE_SCROLL_UP ? -1 : 1) * (page < E_OPT_WHEEL_ROWS ? page : E_OPT_WHEEL_ROWS));
  if (c == BUP)
   return(-page);
  if (c == BDO)
@@ -7251,12 +7249,13 @@ static int e_opt_btn_top(const W_OPTSTR *o)
  * @o: the question, its buttons pinned.
  * Return: the rows, 0 or less when none fits.
  *
- * The words stand from row 2; the row above the buttons stays blank.  The drawing, the scroll and the
- * page all take their rows from here, so none of them can step over a row.
+ * The words open from row 2 and, scrolled, stand from row 1 to the row two above the buttons (the one above
+ * them stays blank): the drawing hides a row only from one above the buttons on.  The drawing, the scroll,
+ * the page and the wheel all take their rows from here, so none of them can step over a row.
  */
 static int e_opt_words_in_view(const W_OPTSTR *o)
 {
- return(e_opt_btn_top(o) - 3);
+ return(e_opt_btn_top(o) - 2);
 }
 
 /**

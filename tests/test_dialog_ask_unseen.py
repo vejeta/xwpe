@@ -70,12 +70,23 @@ def test_pages_down_reach_the_last_row_at_every_height_and_then_the_yes_comes(tm
         assert not _asking(s), "PgDn read the words to the end and the yes was still refused:\n" + _screen(s)
 
 
-def test_the_wheel_scrolls_the_words_of_a_cut_question(tmp_path):
-    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
+@pytest.mark.parametrize("rows", [8, 9, 10])
+def test_the_wheel_reaches_the_last_row_at_every_height_and_then_the_yes_comes(tmp_path, rows):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=rows) as s:
         _open_question(s)
         before = _screen(s)
-        s.key(WHEEL_DOWN, delay=0.8)
+        s.key(WHEEL_DOWN, delay=0.6)
         assert _screen(s) != before, "the wheel moved no row:\n" + before
+        _read_to_the_end(s, WHEEL_DOWN)
+        s.key(ALT_Y, delay=1.0)
+        assert not _asking(s), "the wheel read the words to the end and the yes was still refused:\n" + _screen(s)
+
+
+def test_with_one_row_of_words_in_view_the_line_says_which_key_shows_the_rest(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=8) as s:
+        _open_question(s)
+        s.key(ALT_Y, delay=0.8)
+        assert "PgDn" in _screen(s), "the line does not say which key shows the rest:\n" + _screen(s)
 
 
 def test_a_no_that_gives_the_file_up_waits_for_the_words_too(tmp_path):
