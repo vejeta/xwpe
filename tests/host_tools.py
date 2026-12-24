@@ -422,6 +422,7 @@ PRIVILEGED_IP = "/usr/sbin/ip"
 TRUE_PROGRAM = "/usr/bin/true"
 SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FACT_TIMEOUT_S = 20
+SYSTEM_PATH = "/usr/bin:/bin"     # the one PATH a fact's program needs
 # The programs the facts start by their name on PATH, besides the stub host's
 # (STUB_PROGRAMS); FACT_TOOLS, below them, is the whole list.
 FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make", "cc")
@@ -864,7 +865,7 @@ def _ask_ld_preload():
             fh.write(PRELOAD_SOURCE)
         if _run_status([cc, "-shared", "-fPIC", "-o", library, source]) != 0:
             return "no: the C compiler did not build a shared library"
-        env = dict(os.environ, LD_PRELOAD=library)
+        env = {"PATH": SYSTEM_PATH, "LD_PRELOAD": library}      # nothing of the machine's session reaches the program
         try:
             done = subprocess.run([TRUE_PROGRAM], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                   stdin=subprocess.DEVNULL, env=env, timeout=FACT_TIMEOUT_S)
