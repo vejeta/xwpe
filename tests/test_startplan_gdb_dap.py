@@ -442,3 +442,26 @@ def test_gdb_dap_run_it_lets_gdb_read_the_folders_gdbinit(tmp_path):
         ran = _wait(s, folder.ran.exists, STOP_S)
         s._drain(SETTLE)
     assert ran, "gdb did not read the folder's ./.gdbinit after Run it:\n" + folder.traced()
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_an_answer_holds_although_the_programs_terminal_has_another_name(tmp_path):
+    """gdb is told the program's terminal in its command line.  The box does not name it, and the answer given once
+    holds for the next start, whose terminal is another."""
+    folder = DapFolder(tmp_path)
+    with folder.session() as s:
+        box = _debug_box(s, BOX_TITLE)
+        s.key(RUN_IT, delay=0.8)
+        assert _wait(s, folder.ran.exists, STOP_S), folder.traced()
+    assert "inferior-tty" not in box, box
+    folder.ran.unlink()
+    held = [os.openpty() for _ in range(4)]         # the names the first start had are taken now
+    try:
+        with folder.session() as s:
+            s.key(CTRL_G, "r", delay=1.0)
+            assert _wait(s, folder.ran.exists, STOP_S), "the answered .gdbinit did not run again:\n" + _screen(s)
+    finally:
+        for fds in held:
+            os.close(fds[0])
+            os.close(fds[1])
+    assert folder.traced().count("startcmd ask") == 1, folder.traced()
