@@ -124,6 +124,7 @@ typedef struct {
  int had_block;
  POINT begin, end;
  POINT cursor;
+ POINT indent;          /* the end of an indent Return put in, nothing typed on it yet */
 } ELinesPlace;
 
 /**
@@ -139,6 +140,7 @@ static void e_lines_place_note(FENSTER *f, ELinesPlace *p)
  p->begin = s->mark_begin;
  p->end = s->mark_end;
  p->cursor = b->b;
+ p->indent = s->ai;
 }
 
 /* Where the rows of the text went when a line command changed it: the run
@@ -208,6 +210,21 @@ static void e_lines_place_keep(BUFFER *b, const ELinesPlace *at)
  POINT after = b->b;
 
  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &at->cursor, &after);
+}
+
+/**
+ * e_lines_indent_follow - An indent Return put on a line goes with the line.
+ * @b: the text after the lines traded places; @at: the places before; @sh:
+ * what moved.
+ *
+ * What the user gets: Return, Alt-Down and then a cursor key leave no blanks
+ * behind, as Return and a cursor key do (Options > Editor > Trim
+ * Auto-indent): moving the line types nothing on it.
+ */
+static void e_lines_indent_follow(BUFFER *b, const ELinesPlace *at, const ELinesShift *sh)
+{
+ if (at->indent.y >= 0)
+  e_buffer_mark_set(b, E_BUFFER_MARK_AUTO_INDENT, e_lines_row_after(sh, at->indent.y), at->indent.x);
 }
 
 /* ---- move and duplicate ---- */
@@ -299,6 +316,7 @@ static int e_line_move(FENSTER *f, int dir, int action)
  if (e_lines_swap(f, dir, &sh))
  {
   e_lines_place_restore(f, &at, &sh);
+  e_lines_indent_follow(b, &at, &sh);
   e_lines_place_keep(b, &at);
   e_schirm(f, 1);
  }

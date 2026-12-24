@@ -28,6 +28,9 @@ Bugs fixed in 1.6.x:
   row that became the line's first.  Ctrl-T that takes the whole last row now
   leaves the cursor where the text ends, behind it, not at the start of the
   row above.
+* With "Trim Auto-indent" on, the blanks Return had put on a line stayed in the
+  file when you moved that line with Alt-Up or Alt-Down before leaving it.  They
+  go now, as they do without the move.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,

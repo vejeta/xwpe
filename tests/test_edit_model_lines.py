@@ -422,6 +422,29 @@ def test_a_typed_letter_sets_the_column_down_comes_back_to(tmp_path, letter):
         assert s.last.win.cursor == (2, 1), s.last.win.cursor
 
 
+# @scenario SC-selection-10
+@pytest.mark.parametrize("move,want", [
+    ("move_line_down", b"  ab\ncd\n\nef\n"),
+    ("move_line_up", b"\n  ab\ncd\nef\n"),
+])
+def test_an_indent_nothing_was_typed_on_goes_after_its_line_was_moved(tmp_path, move, want):
+    """Configuration chapter, Trim Auto-indent: the indent Return put on a line goes when the cursor leaves it with
+    nothing typed on it.  Moving the line with Alt-Down or Alt-Up types nothing on it: the blanks go with the next
+    cursor key, and one Ctrl-U of that key gives them back."""
+    rc = "[General]\nOptions2 : 2335\nTab : 8\nKeysNotice : 1\n"       # Modern keys, always indented, trimmed
+
+    def press(s, name):
+        return s.send(keymap.keys_for(keymap.STYLE_MODERN, name)).win
+
+    with oracle.EditSession(str(tmp_path), "  ab\ncd\nef\n", filename="t.c", xwperc=rc) as s:
+        press(s, "end")
+        assert press(s, "enter").disk() == b"  ab\n  \ncd\nef\n", "Return should indent the new line"
+        moved = press(s, move)
+        assert b"\n  \n" in b"\n" + moved.disk(), moved.disk()
+        assert press(s, "down").disk() == want
+        assert press(s, "undo").disk() == moved.disk()
+
+
 ROWS = {r.name: r for r in covering.load()}
 # A read-only Modern row of the array: its window cannot change.
 READ_ONLY_ROW = "r043"
