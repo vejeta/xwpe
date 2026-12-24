@@ -161,7 +161,9 @@ Bugs fixed in 1.6.x:
   paste into the terminal.  Every key fills the rows now as they are when the
   file is opened, a paste once when it ends.
 * Cut and Delete of the text of a long line that wraps, not of the line itself,
-  took its breakpoint away.  The line is still there and keeps it.
+  took its breakpoint away.  The line is still there and keeps it.  Such text
+  copied, moved or pasted to the start of a line took the breakpoint of that
+  line away.  It goes into the line, which keeps it.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * Return at the end of a wrapped row left a marker set there behind the text it

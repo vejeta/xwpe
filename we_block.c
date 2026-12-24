@@ -1509,14 +1509,33 @@ static void e_blk_move_into_line(WpeBlockOp *op)
 }
 
 /**
- * e_blk_plan_lines_move - Prepare the move of a block of several lines to
+ * e_blk_is_one_line - Does the block stand inside one line, on however many
+ * rows the window wraps it?
+ *
+ * What the user gets: letters copied or moved to the start of a line go into that
+ * line, which keeps its breakpoint, whether they stood on one row or on three.
+ */
+static int e_blk_is_one_line(const WpeBlockOp *op)
+{
+ int y;
+
+ for (y = op->k.kay; y < op->k.key; y++)
+  if (wpe_row_ends_line(op->bv, y))
+   return(0);
+ return(1);
+}
+
+/**
+ * e_blk_plan_lines_move - Prepare the move of a block of several rows to
  * the cursor, by where the block starts and where it is dropped.
  */
 static void e_blk_plan_lines_move(WpeBlockOp *op)
 {
  op->shape = E_BLK_SHAPE_LINES;
  op->mark_x = op->x;
- if (op->k.kax == 0 && op->x == 0)
+ if (e_blk_is_one_line(op))
+  e_blk_move_into_line(op);
+ else if (op->k.kax == 0 && op->x == 0)
   e_blk_move_starting_whole(op);
  else if (op->x == 0)
   e_blk_move_to_line_start(op);
@@ -2495,7 +2514,7 @@ static void e_blk_plan_copy(WpeBlockOp *op)
  op->mark_x = op->x;
  if (op->k.kay == op->k.key)
   e_blk_plan_chars_copy(op);
- else if (op->x == 0 && !op->replacing)
+ else if (op->x == 0 && !op->replacing && !e_blk_is_one_line(op))
   e_blk_copy_to_line_start(op);
  else
   e_blk_copy_into_line(op);

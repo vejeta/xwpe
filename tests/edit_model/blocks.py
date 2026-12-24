@@ -503,7 +503,7 @@ def copy_rows(dest, width, y, x, src, block, exclude=()):
     mid = [(src[r].data, src[r].end, False) for r in range(kay + 1, key)]
     last = _part(src[key], 0, kex)
     length = len(first) + sum(len(d) + (1 if e == HARD else 0) for d, e, _k in mid) + len(last)
-    if x == 0:
+    if x == 0 and any(src[r].end == HARD for r in range(kay, key)):     # else letters of one line, which go into this one
         built = [(d, e, False) for d, e in _line_rows(first, width)] + mid
         if kex == 0:
             return y, y, built, length
