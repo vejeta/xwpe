@@ -142,6 +142,9 @@ we_opt.c:e_opt_cancel:* 2 dialog field editing
 we_opt.c:e_opt_hold_clipped:* 6 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
 we_opt.c:e_opt_keep_focus:* 1 dialog field editing
+we_opt.c:e_opt_key_chooses:WPE_TAB 1 dialog field editing
+we_opt.c:e_opt_key_chooses:WPE_BTAB 1 dialog field editing
+we_opt.c:e_opt_takes_no_letter:WPE_CR 1 dialog field editing
 we_opt.c:e_opt_kst_run:* 7 dialog field editing
 we_opt.c:e_opt_dialog_answer:WPE_ESC 1 dialog field editing
 we_opt.c:e_opt_leaving_for_restart:* 1 dialog field editing
