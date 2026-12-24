@@ -1147,7 +1147,11 @@ static void kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t format,
 
 static void kbd_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
                       struct wl_surface *surface, struct wl_array *keys)
-{ (void)data; (void)kbd; (void)serial; (void)surface; (void)keys; WpeWl.kbd_focus = 1; }
+{
+ (void)data; (void)kbd; (void)serial; (void)surface; (void)keys;
+ WpeWl.kbd_focus = 1;
+ wpe_paint_keyboard_came();   /* a question that opened while he was elsewhere has its second from now */
+}
 
 static void kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
                       struct wl_surface *surface)

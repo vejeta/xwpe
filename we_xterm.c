@@ -1772,6 +1772,9 @@ static unsigned long e_x_hold_id = 0;
 static int           e_x_hold_down = 0;
 static int           e_x_release_pending = 0;   /* its release came; a press at the same time cancels it */
 static Time          e_x_release_time = 0;
+/* The release of a key whose press never came here, and its time: a press of the same time is its repeat. */
+static unsigned int  e_x_unseen_keycode = 0;
+static Time          e_x_unseen_time = 0;
 
 /**
  * e_x_note_key_release - Follow a key let go, for the Alt keys held.
@@ -1785,8 +1788,11 @@ static Time          e_x_release_time = 0;
 static void e_x_note_key_release(XKeyEvent *ev)
 {
  e_x_im_note_modifier(XLookupKeysym(ev, 0), 0);
- if (!e_x_hold_down || ev->keycode != e_x_hold_keycode)
+ if (!e_x_hold_down || ev->keycode != e_x_hold_keycode) {
+  e_x_unseen_keycode = ev->keycode;      /* pressed before the keyboard came here: its press was another window's */
+  e_x_unseen_time = ev->time;
   return;
+ }
  /* Where the server does not mark its auto-repeat, a repeat is a release and
     a press of the same key at the same time: the release is kept, unconfirmed,
     and the press that follows it at the same time cancels it (the hold goes
@@ -1820,6 +1826,10 @@ static void e_x_note_key_press(const XKeyEvent *ev, int c)
 {
  if (c == 0)
   return;
+ if (e_x_unseen_keycode != 0 && ev->keycode == e_x_unseen_keycode && ev->time == e_x_unseen_time) {
+  wpe_paint_keyboard_came();     /* the repeat of a key held since another window: no new press, the second runs again */
+  return;
+ }
  if (e_x_hold_down && e_x_release_pending)
  {
   if (ev->keycode == e_x_hold_keycode && ev->time == e_x_release_time)
@@ -1836,6 +1846,23 @@ static void e_x_note_key_press(const XKeyEvent *ev, int c)
  e_x_hold_keycode = ev->keycode;
  e_x_hold_key = c;
  e_x_hold_id++;
+}
+
+/**
+ * e_x_focus_changed - The keyboard came to the window or left it.
+ * @ev: the FocusIn or FocusOut event.
+ *
+ * What the user gets: no key is held here any more once it left, a half typed
+ * accent goes, and a question that opened while he was elsewhere has its
+ * second from the moment he is back (wpe_paint_keyboard_came).
+ */
+static void e_x_focus_changed(const XFocusChangeEvent *ev)
+{
+ if (ev->type == FocusOut)
+  e_x_hold_down = 0;
+ else
+  wpe_paint_keyboard_came();
+ e_x_im_focus_event(ev);
 }
 
 /**
@@ -2854,9 +2881,7 @@ int e_x_getch()
     break;
    case FocusIn:
    case FocusOut:
-    if (report.type == FocusOut)
-     e_x_hold_down = 0;       /* focus lost: no key is held here any more */
-    e_x_im_focus_event(&report.xfocus);
+    e_x_focus_changed(&report.xfocus);
     break;
    default:
     break;
@@ -3668,7 +3693,7 @@ static void e_x_hold_serve_queued(void)
   if (ev.type == SelectionRequest || ev.type == PropertyNotify || ev.type == SelectionClear)
    e_x_selection_event(&ev);
   else if (ev.type == FocusIn || ev.type == FocusOut)
-   e_x_im_focus_event(&ev.xfocus);
+   e_x_focus_changed(&ev.xfocus);
   else
   {
    XPutBackEvent(WpeXInfo.display, &ev);

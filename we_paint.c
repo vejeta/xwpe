@@ -139,6 +139,9 @@ static unsigned long paint_user_events = 0;
    stopped for a while is owed one tick when it runs again, never the whole of
    its stop. */
 static int           paint_key_silent = 0;
+static int           paint_came_back = 0;       /* the keyboard came to the window, and no key was read since */
+static int           paint_key_came_back = 0;   /* the key just read was the first since then */
+static int           paint_quiet_wanted = 0;    /* a question or a box counts its second now */
 /* The last key that could answer (a letter or Enter), and the turns of the key
    loop that ran when the last key was read: what a question the user opened
    asks to tell his own key from one still held. */
@@ -517,10 +520,12 @@ static void paint_key_noted(int c, int reads)
 {
  int silent = (paint_quiet_ticks >= paint_quiet_need);
 
- if (reads)
+ if (reads) {
   paint_key_silent = silent;
- if (reads)
+  paint_key_came_back = paint_came_back;
+  paint_came_back = 0;
   paint_turns_at_key = paint_turns_run;
+ }
  if (paint_key_can_answer(c))
   paint_last_key = c;
  /* Once the second has passed, a key that only moves (an arrow, a page key, Tab,
@@ -608,6 +613,29 @@ void wpe_paint_quiet_restart(void)
 }
 
 /**
+ * wpe_paint_keyboard_came - The keyboard came to the editor's window from another one.
+ *
+ * What the user gets: a second that passed while he worked elsewhere is not
+ * one he had the question before him, so it begins again now.  A key he
+ * pressed in the other window and still holds is no new press either: its
+ * repeats come inside the second, and each starts it again.
+ */
+void wpe_paint_keyboard_came(void)
+{
+ paint_came_back = 1;
+ if (!paint_quiet_wanted)
+  return;
+ wpe_paint_trace("the keyboard came to the window: the second begins again");
+ wpe_paint_quiet_restart();
+}
+
+/** wpe_paint_key_after_coming - Was the key just read his first since the keyboard came to the window? */
+int wpe_paint_key_after_coming(void)
+{
+ return paint_key_came_back;
+}
+
+/**
  * wpe_paint_quiet_need - How many ticks make the silence a question waits for.
  * @ticks: WPE_PAINT_QUIET_TICKS for the user; a test of something else may ask for fewer.
  */
@@ -652,12 +680,14 @@ void wpe_paint_notice_watch(void)
 {
  paint_quiet_ticks = 0;
  paint_key_silent = 0;
+ paint_quiet_wanted = 1;
  paint_quiet_begin();
 }
 
 /** wpe_paint_notice_unwatch - The box is gone: the ticks stop. */
 void wpe_paint_notice_unwatch(void)
 {
+ paint_quiet_wanted = 0;
  paint_quiet_end();
 }
 
@@ -2399,8 +2429,9 @@ int wpe_paint_ask_key(WpeAsk *ask)
  if (paint_desk_known && paint_desk.question_begins)
   paint_desk.question_begins(wpe_paint_label(ask->what), ask->dropped,
                              ask->pasted);
+ paint_quiet_wanted = 1;
  paint_quiet_begin();
- paint_asking++;               /* what is kept for his window waits for the question to close */
+ paint_asking++;              /* what is kept for his window waits for the question to close */
  if (ask->keeps_letters)
   c = paint_question_read_one(ask);
  else
@@ -2415,6 +2446,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
   while (streaming);
  }
  paint_asking--;
+ paint_quiet_wanted = 0;
  paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)
   paint_desk.question_ends();

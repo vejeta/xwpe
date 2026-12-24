@@ -439,6 +439,9 @@ Bugs fixed in 1.6.x:
   read as a yes: the command ran, the file was written, the engine was allowed.
   Alt-A N refused.  The letter behind Alt-A, Alt-Q, Ctrl-G, Ctrl-K or Ctrl-O now
   never answers a question, and Alt-A Esc only takes Alt-A back.
+* A question of the assistant that opened while you worked in another window took a
+  y you still held, or pressed as you came back.  Its second of silence now begins
+  when the keyboard comes to the editor's window.
 * What a hosted engine, or a hook of its own, wrote as soon as it started was
   taken for yours: a new file was not named in the review, and r could not bring
   back your text of a changed one.  The checkpoint is now taken before the engine

@@ -14003,6 +14003,8 @@ int wpe_ai_question_may_answer(int c)
 {
  if (!g_ai_net_armed)
   return 0;
+ if (wpe_paint_key_after_coming())
+  g_ai_net_by_key = 0;          /* he opened it himself, and was elsewhere since: it has its second like any other */
  if (g_ai_net_by_key || wpe_paint_key_after_silence())
   return 1;
  g_ai_net_held_key = c;

@@ -4169,6 +4169,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_question_net.py \
   tests/x11/test_ai_question_two_keys.py \
+  tests/x11/test_ai_question_focus.py \
   tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \

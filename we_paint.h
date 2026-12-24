@@ -355,6 +355,8 @@ unsigned long wpe_paint_user_events(void);
 int wpe_paint_key_after_silence(void);
 /* The second of a waiting question begins again now (a long diff paged to its last page). */
 void wpe_paint_quiet_restart(void);
+void wpe_paint_keyboard_came(void);
+int wpe_paint_key_after_coming(void);
 /* How many ticks of silence a question waits for (WPE_PAINT_QUIET_TICKS unless a test asks less). */
 void wpe_paint_quiet_need(int ticks);
 /* Be told, once, each time a waiting question counts its full second of silence. */
