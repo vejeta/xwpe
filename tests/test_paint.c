@@ -3591,10 +3591,47 @@ static void test_w5_the_keys_typed_ahead_are_kept_and_the_rest_dropped(void)
 	chk("and nothing after", wpe_paint_keys_next(&k), 0);
 }
 
+/* What the bottom row was told, in order: the words of a box, or "back" when the last box is gone. */
+static char row_told[LOG_MAX];
+
+static void row_tell(const char *words)
+{
+	size_t n = strlen(row_told);
+
+	snprintf(row_told + n, sizeof row_told - n, "%s;", words);
+}
+
+static void desk_row_off(const char *keys) { row_tell(keys); }
+static void desk_row_back(void) { row_tell("back"); }
+
+/* A box that names its keys over another that did: when the inner one closes the outer box's words are back
+   on the row, and when both are gone the row is the window's again. */
+static void test_a_box_over_a_box_gives_the_row_back_to_the_outer_words(void)
+{
+	WpePaintDesk row_desk = desk;
+
+	row_desk.box_row_off = desk_row_off;
+	row_desk.box_row_back = desk_row_back;
+	wpe_paint_desk_set(&row_desk);
+	reset();
+	row_told[0] = '\0';
+	wpe_paint_modal_enter("an error box");
+	wpe_paint_box_keys("outer");
+	wpe_paint_modal_enter("a question box");
+	wpe_paint_box_keys("inner");
+	chk_str("both named their keys in turn", row_told, "outer;inner;");
+	wpe_paint_modal_leave();
+	chk_str("the inner box closed: the outer words are back", row_told, "outer;inner;outer;");
+	wpe_paint_modal_leave();
+	chk_str("both closed: the window's keys are back", row_told, "outer;inner;outer;back;");
+	wpe_paint_desk_set(&desk);
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
 	wpe_paint_desk_set(&desk);
+	test_a_box_over_a_box_gives_the_row_back_to_the_outer_words();
 	test_idle_paints_at_once();
 	test_under_a_box_the_paint_waits_for_the_key_loop();
 	test_the_same_paint_is_kept_once();
