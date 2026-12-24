@@ -3136,8 +3136,10 @@ Changes
   other programs under X11. A big copy from another program was pasted as
   nothing, with "The clipboard is empty"; now it arrives whole (Esc stops it,
   and a program that stops sending half way ends it with nothing pasted and a
-  line that says how much came), and a big Cut or Copy in the editor arrives
-  whole in the other program.
+  line that says how much came and that you can paste again), and a big Cut
+  or Copy in the editor, over 16 MB included, arrives whole in the other
+  program. A copy of 20 MB used to end the editor with the unsaved text; a
+  program that closes its window in the middle of a paste no longer does.
 * A Copy or Cut that other programs could not take now says so. The status
   row tells that other programs did not get the copy, and the next Paste
   gives your own copy, not the text another program holds meanwhile.

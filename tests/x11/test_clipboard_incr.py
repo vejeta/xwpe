@@ -82,6 +82,27 @@ def test_a_big_copy_in_the_editor_arrives_whole_in_another_program(xwpe, size):
     assert xwpe.proc.poll() is None
 
 
+ASKER = os.path.join(os.path.dirname(__file__), "incr_asker.py")
+DIES_AT_BYTES = 20_000_000
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _text(DIES_AT_BYTES)}], indirect=True)
+def test_a_program_that_dies_half_way_through_a_paste_does_not_end_the_editor(xwpe, tmp_path, request):
+    xwpe.key("ctrl+k")
+    xwpe.key("x")                                      # Mark Whole
+    xwpe.key("ctrl+c")
+    wait_for(lambda: len(_selection()) == DIES_AT_BYTES, "the whole copy to reach another program", PASTE_WAIT_S)
+    done = tmp_path / "asker.done"
+    launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
+                  ["/usr/bin/python3", ASKER, str(done)])
+    wait_for(done.exists, "the asking program to take two pieces and end", READY_WAIT_S)
+    xwpe.key("z")                                      # the editor still answers its keys
+    saved = wait_for(lambda: (lambda t: t if t.startswith(b"z") else None)(_saved(xwpe)),
+                     "the key after the asker died to reach the buffer", PASTE_WAIT_S)
+    assert xwpe.proc.poll() is None, "the editor ended when a program died in the middle of its paste"
+    assert saved.startswith(b"z")
+
+
 def _start_stand_in(tmp_path, request, total, piece, pieces):
     ready = tmp_path / "incr.ready"
     launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,

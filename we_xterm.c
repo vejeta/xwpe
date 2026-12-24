@@ -3788,7 +3788,7 @@ static void e_clip_x_say_unreadable(const char *how, size_t got)
 {
  char line[160];
 
- WPE_FMT_SHOWN(line, "%s after %lu bytes of the clipboard: nothing was pasted",
+ WPE_FMT_SHOWN(line, "%s after %lu bytes of the clipboard: nothing pasted, paste again to retry",
                how, (unsigned long)got);
  e_clip_unreadable_set(line);
 }
