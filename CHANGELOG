@@ -117,8 +117,10 @@ Bugs fixed in 1.6.x:
 * Return inside a long line that wraps left the first row of the new line short,
   often by half a row, until the file was opened again, and Return at the start
   of a wrapped row showed an empty row that is not in the file.  Moving or
-  copying a block inside such a line left short rows as well.  The rows are
-  filled now as they are when the file is opened.
+  copying a block inside such a line left short rows as well, and so could a
+  letter typed or deleted beside a wrap, a comment sign put in, Change All and a
+  paste into the terminal.  Every key fills the rows now as they are when the
+  file is opened, a paste once when it ends.
 * Cut and Delete of the text of a long line that wraps, not of the line itself,
   took its breakpoint away.  The line is still there and keeps it.
 * Return over a selection that ended in front of a line with a breakpoint took

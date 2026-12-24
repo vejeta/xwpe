@@ -760,6 +760,14 @@ it cannot make, as @key{Esc} would, and says so.  A file that cannot be
 read for want of memory is not opened, so it cannot be saved over as an
 empty window.
 
+@item The rows of a wrapped line after a key
+@cindex wrapped line, rows after a key
+The original wrapped again only what a key had pushed over the edge, so a word
+made shorter or longer beside a wrap could leave a row that ended early until
+the file was opened again.  Every key now leaves the line on the rows it has
+when the file is opened, as part of its one undo step; a paste into the
+terminal does so once, when it ends.  The file written is the same.
+
 @item Where a moved or pasted block wraps
 A line that a block move, copy, paste or delete makes, together with the
 rows its soft-wrapped line goes on to, is wrapped where the file reader
