@@ -51,7 +51,6 @@ T2|we_ai_http.c|ai_http_get_advance|why|1|fixed|no reason yet is a NUL at 0
 T2|we_ai_http.c|ai_http_get_end|phrase|1|fixed|no phrase yet is a NUL at 0
 T2|we_ai_http.c|ai_http_reach_on_fd|why|1|fixed|no reason yet is a NUL at 0
 T3|we_ai_http.c|ai_http_seterr|buf|2|checked|shown: the reason of a failed connection, one of the editor's own sentences, stops at the room
-T3|we_ai_http.c|wpe_http_parse_url|path|1|fixed|no path is a NUL at 0; a path that does not fit refuses the address
 T3|we_ai_http.c|wpe_http_stream_status_reason|out|3|checked|shown: the server's own phrase beside the status number stops at the room
 T2|we_ai_ownnames.c|own_resolved_name|real|1|sized|takes a last slash off the resolved path, in place
 T3|we_ai_ownnames.c|own_resolved_name|out|3|checked|folder, slash and name go in only when they fit whole (rl + 1 + nl + 1 > sz is refused)
