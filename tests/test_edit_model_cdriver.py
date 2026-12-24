@@ -19,6 +19,8 @@ pytest.importorskip("pyte")
 from edit_model import cdriver  # noqa: E402
 
 STEPS = int(os.environ.get("EDIT_MODEL_C_STEPS", "3000"))
+# The walk that is refused at every allocation of every step: EDIT_MODEL_C_STARVED=seeds,steps
+STARVED_SEEDS, STARVED_STEPS = (int(n) for n in os.environ.get("EDIT_MODEL_C_STARVED", "2,300").split(","))
 AGREE_STEPS = 1500
 WIDTHS = (20, 40)
 WORKERS = 6
@@ -38,6 +40,19 @@ def drv(binary):
     d = cdriver.Driver(binary)
     yield d
     d.close()
+
+
+# @scenario SC-edit-model-35
+@pytest.mark.parametrize("width,numundo", [(20, 10), (40, 2)], ids=["20-columns", "40-columns-2-steps"])
+@pytest.mark.parametrize("seed", range(1, STARVED_SEEDS + 1))
+def test_a_walk_refused_at_every_allocation_of_every_step_is_the_same_walk(drv, seed, width, numundo):
+    """Each operation of the walk, Undo and Redo among them, has its first allocation refused, then its second, and so
+    on until it fits.  A refusal says so and leaves the text, the breakpoints, the block, the changed count and every
+    record of both undo lists as they were; the operation made in the end is the one the model makes."""
+    w = cdriver.OwnerWalk(drv, seed, STARVED_STEPS, width, numundo, starve=True).run()
+    assert not w.half_made, w.half_made[0]
+    assert not w.findings, w.findings[0]
+    assert {"splice", "delete", "blank", "split", "copy", "undo", "redo"} <= set(w.refusals), w.refusals
 
 
 # @scenario SC-edit-model-34

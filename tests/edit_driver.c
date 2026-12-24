@@ -31,6 +31,7 @@
  * A string <s> has no blanks: \n is a line break, \xHH a byte, \\ a backslash.
  * Each command prints  R <name> rc=<owner's return code>  then
  *   L <i> <H|S> <row>   B <rows|->   M <y>,<x> <y>,<x>   U ud=<n> rd=<n> save=<n>
+ *   Q <sum of the undo list> <of the redo list>, every record with its rows
  *   K rows=<first row wider than the width or not ended as a row ends, or -1>
  * and, once buffer 2 is open, the same L and K lines as  L2  and  K2.  The
  * last line is E.
@@ -237,6 +238,44 @@ static void print_rows(const char *tag, Slot *sl)
  }
 }
 
+#define SUM_START 14695981039346656037ULL
+#define SUM_PRIME 1099511628211ULL
+
+/* Mix @n bytes into sum @h. */
+static unsigned long long sum_bytes(unsigned long long h, const void *p, size_t n)
+{
+ const unsigned char *s = p;
+
+ while (n-- > 0)
+  h = (h ^ *s++) * SUM_PRIME;
+ return(h);
+}
+
+static unsigned long long sum_int(unsigned long long h, int v)
+{
+ return(sum_bytes(h, &v, sizeof v));
+}
+
+/* What an undo list holds, in one number: every record with its rows and
+   breakpoints, so a refused command that changed a record shows. */
+static unsigned long long list_sum(const Undo *u)
+{
+ unsigned long long h = SUM_START;
+ int i;
+
+ for (; u != NULL; u = u->next)
+ {
+  h = sum_int(sum_int(sum_int(h, u->type), u->flags), u->span);
+  h = sum_int(sum_int(sum_int(h, u->n_old), u->n_new), u->nbrk);
+  h = sum_int(sum_int(h, u->b.y), u->b.x);
+  for (i = 0; i < u->nbrk; i++)
+   h = sum_int(h, u->brk[i]);
+  for (i = 0; u->type == E_UNDO_LINES && i < u->n_old; i++)
+   h = sum_bytes(sum_int(h, u->old[i].nrc), u->old[i].s, (size_t)u->old[i].nrc);
+ }
+ return(h);
+}
+
 static void print_state(const char *name, int rc)
 {
  int i;
@@ -253,6 +292,7 @@ static void print_state(const char *name, int rc)
         first.scr.mark_end.y, first.scr.mark_end.x);
  printf("U ud=%d rd=%d save=%d\n", list_len(first.buf.ud), list_len(first.buf.rd),
         first.win.save);
+ printf("Q %llx %llx\n", list_sum(first.buf.ud), list_sum(first.buf.rd));
  printf("K rows=%d\n", e_buffer_rows_check(&first.buf));
  if (second.open)
  {

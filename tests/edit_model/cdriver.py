@@ -49,6 +49,7 @@ UNDO_EXTRA = 1
 DEFAULT_WIDTH = 20
 DEFAULT_NUMUNDO = 10
 STEPS = 5000
+ALLOCATIONS_MAX = 2000      # an operation still refused with this many allocations granted never fits
 WORDS = [b"alpha", b"be", b"gamma-delta", b"x", b"epsilon", b"zeta", b"w00000000000000000000000"]
 BUILD_TIMEOUT = 120
 DRIVER_LOCK = "edit_driver.lock"      # held while one worker builds the driver
@@ -139,9 +140,12 @@ class Result:
         self.marks = ((0, 0), (0, 0))
         self.ud = self.rd = self.save = 0
         self.rows_check = self.rows_check2 = ROWS_FIT
+        self.lists = ""          # what the two undo lists hold, summed
         for ln in lines:
             tag, _, rest = ln.partition(" ")
-            if tag in ("K", "K2"):
+            if tag == "Q":
+                self.lists = rest
+            elif tag in ("K", "K2"):
                 n = int(rest.split("rows=")[1])
                 if tag == "K":
                     self.rows_check = n
@@ -161,6 +165,11 @@ class Result:
             elif tag == "U":
                 kv = dict(f.split("=") for f in rest.split())
                 self.ud, self.rd, self.save = int(kv["ud"]), int(kv["rd"]), int(kv["save"])
+
+    def state(self):
+        """All the buffer holds, in one value to compare."""
+        return {"text": self.rows, "breakpoints": self.brp, "block": self.marks, "undo steps": self.ud,
+                "redo steps": self.rd, "changed count": self.save, "undo records": self.lists}
 
 
 class Driver:
@@ -309,7 +318,7 @@ class OwnerModel:
         below = self.row_below_goes_on(y, old, new)
         self.rows[y:y + n_del] = built
         if not self.rows:
-            self.rows = [[SOFT, b"", self.new_id()]]
+            self.rows = [[HARD, b"", self.new_id()]]
             built = list(self.rows)
         if below and y + len(built) < len(self.rows):
             self.rows[y + len(built)][2] = self.new_id()
@@ -333,12 +342,14 @@ class OwnerModel:
         if y < 0 or y >= len(self.rows) or n <= 0:
             return RC_RANGE
         n = min(n, len(self.rows) - y)
+        if len(self.rows) == 1 and self.rows[0][1] == b"" and self.rows[0][2] not in self.brp:
+            return RC_OK            # the only line, and empty: nothing goes, nothing to undo
         before = self.snap()
         below = self.row_below_goes_on(y, self.rows[y:y + n], [])
         del self.rows[y:y + n]
         ins = 0
         if not self.rows:
-            self.rows = [[SOFT, b"", self.new_id()]]
+            self.rows = [[HARD, b"", self.new_id()]]       # the owner's one empty line
             ins = 1
         elif below and y < len(self.rows):
             self.rows[y][2] = self.new_id()
@@ -481,8 +492,11 @@ def model_call(model, name, args):
 class OwnerWalk:
     """One seeded walk of owner operations on the driver and the model."""
 
-    def __init__(self, driver, seed, steps=STEPS, width=DEFAULT_WIDTH, numundo=DEFAULT_NUMUNDO):
+    def __init__(self, driver, seed, steps=STEPS, width=DEFAULT_WIDTH, numundo=DEFAULT_NUMUNDO, starve=False):
         self.drv = driver
+        self.starve = starve            # refuse every allocation of every step before it is made
+        self.refusals = {}              # command -> how many were refused
+        self.half_made = []             # (step, command, allocation, what a refusal changed)
         self.rng = random.Random("owner-%d-%d-%d" % (seed, width, numundo))
         self.steps = steps
         self.model = OwnerModel(width, numundo)
@@ -532,6 +546,28 @@ class OwnerWalk:
             return ["brp"] + [str(r) for r in sorted(rng.sample(lines, rng.randint(0, min(3, len(lines)))))]
         return [kind]
 
+    def make(self, i, cmd):
+        """Run command @cmd, step @i.  With @starve its first allocation is refused, then its second, and so on until
+        it is made: each refusal says so and leaves all the buffer holds as it was, both undo lists included.  The
+        result is the one of the run that was made, with memory for just what it takes."""
+        line = " ".join(cmd)
+        if not self.starve:
+            return self.drv.run(line)
+        before = self.drv.run("dump").state()
+        for k in range(1, ALLOCATIONS_MAX):
+            self.drv.run("fail %d" % k)
+            res = self.drv.run(line)
+            now = self.drv.run("fail 0").state()
+            if res.rc != RC_NOMEM:
+                return res
+            self.refusals[cmd[0]] = self.refusals.get(cmd[0], 0) + 1
+            changed = [what for what in before if before[what] != now[what]]
+            if changed:
+                self.half_made.append((i, line, k, changed))
+                return res
+        self.half_made.append((i, line, ALLOCATIONS_MAX, ["still refused"]))
+        return res
+
     def run(self):
         self.drv.run("open %d %d" % (self.width, self.numundo))
         self.drv.run("text " + esc(self.text()))
@@ -542,7 +578,9 @@ class OwnerWalk:
         for i in range(self.steps):
             cmd = self.draw()
             self.history.append(" ".join(cmd))
-            res = self.drv.run(" ".join(cmd))
+            res = self.make(i, cmd)
+            if self.half_made:
+                return self             # nothing after it means anything
             rc = model_call(self.model, cmd[0], cmd[1:])
             if rc != res.rc:
                 self.findings.append((i, " ".join(cmd), "rc", rc, res.rc))
