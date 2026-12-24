@@ -55,6 +55,7 @@ DEAF_AFTER_A_WRITE = textwrap.dedent('''\
 TOOL_TIMEOUT_S = 20
 TOOL_LIMIT_LINE = gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()
 ESC = "\033"
+KEPT_ALL = "changeset keep all"                  # the trace: `a` answered the review
 CTRL_W = "\x17"                                  # close the window on top
 F4 = "\033OS"                                   # Search > Find
 F6 = "\033[17~"                                  # the next window
@@ -221,18 +222,26 @@ def test_what_he_types_as_the_session_is_given_up_answers_nothing(tmp_path):
 
 
 def test_a_new_task_first_shows_the_review_that_waits(tmp_path):
-    """Alt-A G while the review of the given-up session waits: it opens the review, and no prompt of a
-    task to a session that has no engine any more.  After the answer the session has ended."""
+    """A task he sends while the review of the given-up session waits: the review comes before any engine
+    starts, and an `a` he types on keeps nothing.  Alt-A O and `a` do, and the session has ended."""
     with Deaf(tmp_path) as e:
         s = e.s
         s.goes_to_questions = False
         e.interrupted()
         in_his_file(s)
         assert wait_trace(s, e.ai, WAITS, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
+        sent = e.ai_trace().count("host send")
         s.key(ALT.AI, delay=0.3)
         s.key("g", delay=0.8)
+        s.key("next", delay=0.3)
+        s.key("\r", delay=0.5)
         review_reads_keys(s, e.ai)
         s.key("a", delay=0.5)
+        assert KEPT_ALL not in e.ai_trace(), e.ai_trace()[-800:]
+        assert e.ai_trace().count("host send") == sent, e.ai_trace()[-800:]
+        s.open_question_by_key()
+        s.key("a", delay=0.5)
+        assert wait_trace(s, e.ai, KEPT_ALL, 20), e.ai_trace()[-800:]
         assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
         assert "session ended" in shown(s), shown(s)
 
