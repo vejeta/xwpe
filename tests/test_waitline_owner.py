@@ -441,7 +441,7 @@ def test_the_error_list_counts_output_rows_when_the_debugger_line_ends_mid_build
         _release(die)
         assert wait_screen(w, "Could not start the debug adapter", tmo=15), \
             "the adapter's end is not told:\n%s" % "\n".join(w.display(drain=0))
-        w.key("\r", delay=0.5)
+        w.key(ESC, delay=0.5)           # Esc closes a notice nobody asked at once; Enter only after its second
         assert wait_until(w, lambda: DLV_LINE not in "\n".join(w.display(drain=0)),
                           tmo=15, what="the debugger's line to end"), \
             "the debugger's line did not end:\n%s" % "\n".join(w.display(drain=0))
