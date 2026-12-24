@@ -109,9 +109,10 @@ Bugs fixed in 1.6.x:
   so Duplicate Line, Move Line and the Ctrl-K commands took that text and not
   the line you were on.  The mark ends when the cursor leaves the text; a block
   you marked yourself stays.
-* Undo of a selection deleted or typed over left the cursor inside the text that
-  came back when the selection ended on another line or row than it began.  It
-  goes back to the end of the selection it was at.
+* Undo left the cursor behind the text it brought back, so after Delete, Ctrl-T,
+  Ctrl-O Y, a cut, a block deleted or moved and Change All it stood elsewhere
+  than before the key, and after a selection typed over at times inside it.  One
+  Undo puts it back where it was before the key, for every key.
 * The last line of the text, marked with Ctrl-K L and copied or moved above
   another line, made one line of the two.  They stay two lines.
 * Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the

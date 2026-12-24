@@ -657,6 +657,14 @@ on lines (a comment, an indent, a line moved, copied or deleted) keeps your
 block: it comes back as the command found it, and with @kbd{Ctrl-R} as the
 command left it.
 
+@item The cursor after Undo
+@cindex undo, the cursor
+The original left the cursor behind the text an Undo brought back, with the
+block on it: after @key{Delete} or @kbd{Ctrl-T} it had moved, and after
+@kbd{Ctrl-K Y} it stood at the block, wherever you had been.  One @kbd{Ctrl-U}
+now puts it back where it was before the key, for every key, because taking a
+key back should leave nothing of it.  The text that came back is still marked.
+
 @item The mark Undo leaves
 @cindex undo, mark of the returned text
 The original kept the text an Undo brought back marked as the block until you

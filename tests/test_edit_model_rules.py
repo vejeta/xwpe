@@ -116,7 +116,7 @@ def test_a_rules_place_is_the_kind_of_text_its_source_names():
     decided = sorted(r.name for r in model.RULES.values() if r.source == model.SOURCE_DECISION)
     assert decided == ["backspace_indent_one_step", "help_markers_one_step",
                        "indent_one_step", "replace_one_step", "tab_one_step",
-                       "undo_cursor_behind_text"]
+                       "undo_cursor_behind_text", "undo_cursor_where_it_was"]
     assert model.RULES["block_one_step"].source == model.SOURCE_DESIGN
     assert model.RULES["one_step_per_action"].source == model.SOURCE_DESIGN
     for name in ("marker_keys", "help_markers"):

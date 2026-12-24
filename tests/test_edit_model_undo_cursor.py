@@ -1,13 +1,11 @@
 """Where Ctrl-U and Ctrl-R leave the cursor and the block, for each kind of
 step, on the editor and on the model with the same keys.
 
-The editor is right (1.5.30a does it so, and the undo layout review settles
-it): after the Undo of a deletion the cursor stands behind the text that came
-back, with the block on it; after a Redo that puts text in again the cursor
-stands behind that text; a deleted line gives back the cursor and the block
-as they were (editor chapter); a character written over another goes back
-over where the cursor was and marks nothing; an Undo or Redo that only takes
-text out leaves the cursor where the text began.
+After an Undo the cursor stands where it was before the key, whatever the key
+did, and the block lies on the text that came back; a deleted line gives back
+the block as it was (editor chapter); a character written over another goes
+back and marks nothing.  After a Redo that puts text in again the cursor stands
+behind that text, after one that only takes text out where the text began.
 """
 import pytest
 

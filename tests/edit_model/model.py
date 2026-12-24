@@ -379,11 +379,15 @@ _rule("redo_text", SOURCE_MANUAL, HELP + ":686",
 _rule("undo_line_cursor", SOURCE_MANUAL, EDITOR + ":117-119",
       "Undo of a deleted line puts the cursor and the block back as they "
       "were.", (F_CURSOR, F_MARKS))
+_rule("undo_cursor_where_it_was", SOURCE_DECISION, DECIDED_UNDO_CURSOR,
+      "After one Undo the cursor stands where it was before the key that made "
+      "the step, whatever the key did.",
+      (F_CURSOR,))
 _rule("undo_cursor_behind_text", SOURCE_DECISION, DECIDED_UNDO_CURSOR,
-      "After the Undo or the Redo that brings text back (a deletion undone, a "
-      "typed run or a replaced selection redone, an action of several "
-      "pieces) the cursor stands behind that text and the block lies on it; "
-      "when the replay takes text out, the cursor stands where it began.",
+      "After the Redo that puts text in (a typed run, a replaced selection, an "
+      "action of several pieces) the cursor stands behind that text and the "
+      "block lies on it; when it takes text out, the cursor stands where it "
+      "began.  The block lies on the text an Undo brings back, too.",
       (F_CURSOR,))
 _rule("undo_marks_live", SOURCE_CODE,
       "we_edit.c wpe_buffer_replay_on_shell, 'a' and 'p' records "
@@ -3263,7 +3267,12 @@ def _block_sign_ends(st):
         st.me = (last, len(st.rows[last].data))
     if st.mb == st.me:
         st.block_sign = False       # its text is gone: nothing is marked
-    if st.block_sign and not st.mb <= (st.y, st.x) <= st.me:
+    begin, end = st.mb, st.me
+    if begin[1] == 0 and begin[0] > 0 and st.rows[begin[0] - 1].end == SOFT:
+        begin = (begin[0] - 1, len(st.rows[begin[0] - 1].data))     # the end of a wrapped row and the start of the next
+    if 0 <= end[0] < last and st.rows[end[0]].end == SOFT and end[1] >= len(st.rows[end[0]].data):
+        end = (end[0] + 1, 0)                                       # are one place
+    if st.block_sign and not begin <= (st.y, st.x) <= end:
         st.mb = st.me = (st.y, st.x)
         st.block_sign = False
 
@@ -3608,22 +3617,6 @@ def _undo(st):
     _markers_replayed(st, step, as_left, live_pt, live_rows, undo=True)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
-    if step.undo_cursor is not None:
-        st.y, st.x = step.undo_cursor
-    elif _replay_cursor(step) is not None:
-        st.fired.append("replay_cursor_from_records")
-        st.y, st.x = _replay_cursor(step)
-    elif step.action.name == "block_copy" or (step.action.name == "edit_paste" and (
-            not st.options.selection or step.before.mb == step.before.me)):
-        st.fired.append("undo_cursor_behind_text")
-        st.y, st.x = step.before.cursor     # where the copy went in, wherever a diff of equal bytes would name it
-    elif _brings_its_block(step):
-        st.fired.append("undo_cursor_behind_text")
-        st.y, st.x = step.before.me    # behind the block, wherever a diff of equal bytes would name its end
-    elif _cursor_follows_returned_text(step):
-        _put_cursor_behind_returned_text(st, step.after.rows, step.before.rows,
-                                         _acted_at(step),
-                                         pieces_reversed=step.action.name in HELP_MARK_STEPS)
     if step.rewrap:
         _rewrapped_replay(st)
     rule = _replay_rule(step)
@@ -3696,6 +3689,8 @@ def _undo(st):
         st.mb, st.me = step.marks_at_redo
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)      # the move did not say where they went
+    st.fired.append("undo_cursor_where_it_was")
+    st.y, st.x = step.before.cursor
     _replay_sign(st, step, (step.before.mb, step.before.me))
     st.block_last_line = step.last_line
 

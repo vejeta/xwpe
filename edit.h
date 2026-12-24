@@ -255,6 +255,8 @@ typedef struct undo {
  POINT b, a, e;
  POINT redo_at;        /* E_UNDO_REDO_VIEW, E_UNDO_CURSOR_VIEW: where a Redo of the step leaves the cursor */
  POINT undo_at;        /* E_UNDO_CURSOR_VIEW: where an Undo of the step leaves the cursor */
+ POINT key_at;         /* E_UNDO_KEY_AT: where the cursor was as the user pressed the key that made the
+                          step; an Undo leaves it there, whatever else the record says */
  union {
   char c;
   void *pt;
@@ -329,6 +331,8 @@ typedef struct BFF {
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
  unsigned text_serial; /* counts every change of the text, recorded or not, and every
                           record linked or taken off: what a step token compares */
+ int key_held;         /* a key of the user is being handled: key_at is the cursor as it began */
+ POINT key_at;
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
  int step_blk_kind;    /* what that block was: E_UNDO_BLOCK_SIGN, E_UNDO_BLOCK_LAST_LINE or 0 */
  POINT step_mk[E_MARKERS];  /* the markers when the open step began */
