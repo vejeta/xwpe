@@ -142,7 +142,8 @@ we_opt.c:e_opt_activate_button:* 2 dialog field editing
 we_opt.c:e_opt_box_show:* 1 dialog field editing
 we_opt.c:e_opt_box_wait_key:* 2 dialog field editing
 we_opt.c:e_opt_cancel:* 2 dialog field editing
-we_opt.c:e_opt_hold_clipped:* 6 dialog field editing
+we_opt.c:e_opt_hold_clipped:* 7 dialog field editing
+we_opt.c:e_opt_text_scroll_rows:* 4 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
 we_opt.c:e_opt_has_focus:WPE_RESIZE 1 dialog field editing
 we_opt.c:e_opt_turns_page:BDO 1 dialog field editing

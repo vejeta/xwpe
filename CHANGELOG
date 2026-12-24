@@ -52,6 +52,16 @@ Bugs fixed in 1.6.x:
 * The last lines a Go program printed before it ended are shown.  Of 1,000
   lines the last 60 to 100 were missing.  Rows:
   tests/test_debugged_output_whole.py.
+* A dialog on a screen too small for it took no key, said nothing and lost what
+  was typed (Search > Find at 40 columns, Go to Line at 10 rows, Replace at 60
+  columns).  A dialog you fill in now shows the part that holds the field you are
+  in and moves as you press Tab; a text field wider than the box is shown as
+  wide as it can be; a message box with one button closes with Enter when it
+  cannot be drawn whole.  A question with a choice (Yes, No, Cancel) that the
+  screen cuts keeps its buttons in the last rows, scrolls its words with Up,
+  Down, PgUp and PgDn, and takes no Yes until every row of the words was on the
+  screen; No and Esc answer at once.  Rows: tests/test_dialog_narrow.py,
+  tests/test_dialog_ask_unseen.py.
 * One Esc during a commit stops the commit.  The check of who you commit as, the
   check of git's settings, the message, the stage, the hooks and the apply are
   steps of the one thing you started with c, but an Esc stopped only the step

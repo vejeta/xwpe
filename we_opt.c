@@ -6024,9 +6024,9 @@ static void e_opt_draw_button(W_OPTSTR *o, int i, int look)
  * it fits inside the frame, so a dialog clipped by a small screen keeps a
  * clean border.
  */
-static void e_opt_draw_widgets(W_OPTSTR *o)
+static void e_opt_draw_words(W_OPTSTR *o)
 {
- int i, j;
+ int i;
 
  for (i = 0; i < o->tn; i++)
  {
@@ -6040,6 +6040,13 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
   if (i < E_OPT_SEEN_MAX)
    o->seen_text[i] = 1;
  }
+}
+
+static void e_opt_draw_widgets(W_OPTSTR *o)
+{
+ int i, j;
+
+ e_opt_draw_words(o);
  for (i = 0; i < o->wn; i++)
  {
   W_O_WRSTR *w = o->wstr[i];
@@ -6907,6 +6914,31 @@ static int e_opt_activate_button(W_OPTSTR *o, struct opt_run *r, int i)
 }
 
 /**
+ * e_opt_text_scroll_rows - How many rows the words of a cut question go on for this key.
+ * @o: the dialog; @c: the key.
+ * Return: -1 for Up, 1 for Down, a page for PgUp and PgDn, 0 for any other key and for a box
+ * whose words the screen does not cut.
+ */
+static int e_opt_text_scroll_rows(const W_OPTSTR *o, int c)
+{
+ int page = o->ye - o->ya - 3;
+
+ if (!e_opt_ask_scrolls(o) || o->box == NULL || o->box->fits)
+  return(0);
+ if (page < 1)
+  page = 1;
+ if (c == CUP)
+  return(-1);
+ if (c == CDO)
+  return(1);
+ if (c == BUP)
+  return(-page);
+ if (c == BDO)
+  return(page);
+ return(0);
+}
+
+/**
  * e_opt_route_button_key - Act on a key pressed while a button has the focus.
  *
  * Enter presses this button, Esc cancels the dialog, a navigation key moves
@@ -6915,15 +6947,11 @@ static int e_opt_activate_button(W_OPTSTR *o, struct opt_run *r, int i)
 static void e_opt_route_button_key(W_OPTSTR *o, struct opt_run *r, int i)
 {
  W_O_BTTSTR *b = o->bstr[i];
+ int rows = e_opt_text_scroll_rows(o, r->c);
 
- if (e_opt_ask_scrolls(o) && o->box != NULL && !o->box->fits
-     && (r->c == CUP || r->c == CDO || r->c == BUP || r->c == BDO))
+ if (rows != 0)
  {
-  int page = o->ye - o->ya - 3;
-
-  if (page < 1)
-   page = 1;
-  e_opt_scroll_text(o, o->box, r->c == CUP ? -1 : r->c == CDO ? 1 : r->c == BUP ? -page : page);
+  e_opt_scroll_text(o, o->box, rows);
   r->c = b->sw;
   r->sw = OPT_FOCUS;
   return;
@@ -7448,6 +7476,13 @@ static void e_opt_follow_focus(W_OPTSTR *o, WpeBox *box, int c)
   wpe_box_redraw(box);
 }
 
+/** e_opt_show_focus - Bring the widget with the focus into view, then draw the marks of the dialog. */
+static void e_opt_show_focus(W_OPTSTR *o, WpeBox *box, int c)
+{
+ e_opt_follow_focus(o, box, c);
+ e_opt_draw_marks(o);
+}
+
 /**
  * e_opt_scroll_text - Scroll the words of a cut question by rows.
  * @o: the dialog; @box: its box; @dy: the rows to go on, negative to go back.
@@ -7662,7 +7697,6 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
    }
    if(!r.c) r.c = e_get_opt_sw(CDO, 0, 0, o);
    r.cold = r.c;
-   e_opt_follow_focus(o, &box, r.c);
    if (!box.fits && e_opt_hold_clipped(o, &box, &r) == WPE_ESC)
    {
       e_opt_close(o, &box);
@@ -7672,8 +7706,6 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
       Cancel button (its code is WPE_ESC) and merely focuses it. */
    while (r.c != WPE_ESC || r.sw == OPT_FOCUS)
    {
-      if (r.c != WPE_RESIZE)
-         e_opt_follow_focus(o, &box, r.c);
       if (r.c == WPE_RESIZE)
       {
          if (e_opt_after_resize(o, &box, &r) == WPE_ESC)
@@ -7683,7 +7715,7 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
          }
          continue;
       }
-      e_opt_draw_marks(o);
+      e_opt_show_focus(o, &box, r.c);
       if (e_opt_is_move_key(o, r.c))
       {
          e_opt_move(o);

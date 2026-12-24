@@ -640,11 +640,15 @@ that size; on a short screen they end above the status line.  Once you
 have moved or sized one of them, it keeps its share of the screen on a
 resize, as every window does, instead of going back to the centre.
 On a screen too small for a box
-the About and System Info boxes are cut at the top left, and a dialog
-shows only the fields and buttons that fit inside its frame until you
-press @kbd{Esc} or make the screen bigger.  A question with a very long
-text (Save Options in a deep folder) is cut to the rows the screen has
-when it opens and ends in @samp{...}, so its buttons are on the screen.
+the About and System Info boxes are cut at the top left.  A dialog you
+fill in (Find, Go to Line, Replace, the Options) shows the part of itself
+that holds the field you are in, and moves as you press @kbd{Tab}, as a
+form does in other programs.  A text field wider than the box is shown as
+wide as the box allows, and what you typed stays when the screen grows.
+A message box that only says something closes with @kbd{Enter}, whatever
+the size.  A question with a very long text (Save Options in a deep
+folder) is cut to the rows the screen has when it opens and ends in
+@samp{...}, so its buttons are on the screen.
 The selected entry in the menu bar stays highlighted beneath its dropdown.
 A dropdown moves left when its old place would put its right edge off the
 screen, so every complete row stays available; one whose rows no longer
