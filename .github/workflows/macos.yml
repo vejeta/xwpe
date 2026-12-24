@@ -618,7 +618,12 @@ jobs:
           XWPE_TEST_TOOLS_OFF: >-
             clangd gopls rust-analyzer cargo pyright-langserver
             pylsp scala-cli scalac scala metals ga68 gdb
-          XWPE_TEST_WAIT_SCALE: "3"
+          # The Intel runner is the slower one: on run 51565659148 ten rows of the
+          # assistant shards there (agent loop, review settle, lease wait, paste,
+          # lldb-dap) ran past 180 s, the budget of scale 3, while the same rows
+          # end in time elsewhere.  Scale 5 gives them 300 s; a row that waits
+          # for something that never comes still ends at its own limit.
+          XWPE_TEST_WAIT_SCALE: ${{ matrix.runner == 'macos-26-intel' && '5' || '3' }}
           XWPE_TEST_SETTLE_MS: "400"
           TERM: "xterm-256color"
           SELECTED_TESTS: ${{ inputs.tests }}
