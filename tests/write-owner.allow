@@ -184,6 +184,7 @@ we_prog.c|r14:e_project_name|5|keep|Project Options' name field: a rename, the l
 we_prog.c|r14:e_prj_anchor_path|2|keep|the same project made absolute
 we_prog.c|r14:e_ini_prog|2|keep|the empty name at start, before any window
 we_prog.c|r14:e_open_project_file|1|keep|cleared after a refused open
+we_opt.c|r14:WpeReadProgramming|1|keep|the saved option, read at start before any window
 
 # rule 16: a mode changed by name outside the owner (we_write.c).  The two
 # of a user's files (Attributes, Ctrl-F9) went through wpe_write_set_perm and
