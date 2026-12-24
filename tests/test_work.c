@@ -296,11 +296,12 @@ static void test_a_work_that_drops_keys_and_says_its_own_row(void)
 	chk("no row shown: every key is kept, however long", hand_backs, 0);
 
 	reset();
-	look_script[0] = 1;                               /* stopped before any row: the Esc is used up, the rest kept */
+	look_script[0] = 1;                               /* stopped before any row: the Esc is used up, the rest dropped */
 	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
 	chk("stopped", e_work_stop(), 1);
 	e_work_end(&w);
-	chk("a short stopped work keeps what came after the Esc", hand_backs * 10 + last_drop_all, 10);
+	chk("a short stopped work drops what came after the Esc: the list it leaves was not seen",
+	    hand_backs * 10 + last_drop_all, 11);
 
 	reset();
 	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
