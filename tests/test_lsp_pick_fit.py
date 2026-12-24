@@ -8,6 +8,7 @@ of every other cut text, and the box is as wide as its widest row.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_lsp_pick_fit.py
 """
+import re
 import unicodedata
 
 import pytest
@@ -45,9 +46,10 @@ def _picker_lines(screen_text):
     return box
 
 
-def _shown_picker(tmp_path, monkeypatch, label):
-    """The screen while the workspace-symbol picker lists @label."""
+def _shown_picker(tmp_path, monkeypatch, label, labels=None):
+    """The screen while the workspace-symbol picker lists @label, or @labels."""
     monkeypatch.setattr(L, "WSYM", label)
+    monkeypatch.setattr(L, "WSYM_NAMES", labels)
     screen = ""
     try:
         with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
@@ -73,3 +75,21 @@ def test_a_symbol_longer_than_the_row_is_cut_on_a_whole_character(tmp_path, monk
     assert any(CUT_MARK in r for r in box), screen
     assert "\\x" not in screen and "\ufffd" not in screen, screen
     assert len({_cells(r.rstrip()) for r in box[1:-1]}) == 1, screen
+
+
+NAMES = ["plain_function", "\u65e5" * 12, "\u672c" * 12, "\u8a9e" * 12]
+
+
+@pytest.mark.xfail(strict=True, reason="the dialog engine counts a row's width by the bytes of its label "
+                   "(e_opt_glyph_hit_width, we_opt.c), so e_opt_element_visible leaves out a row of wide "
+                   "letters that the box, sized by cells, holds; the pass that counts by cells removes this mark")
+def test_every_symbol_is_listed_with_its_mark_before_any_key(tmp_path, monkeypatch):
+    """Four symbols, three of them of wide letters whose bytes are more than
+    their cells: the list opens with all four rows, each with its radio mark,
+    not the first row and empty ones (a row the width counted by bytes thinks
+    does not fit is left out of the drawing)."""
+    screen = _shown_picker(tmp_path, monkeypatch, NAMES[0], labels=NAMES)
+    box = "\n".join(_picker_lines(screen))
+    for name in NAMES:
+        assert name in box, screen
+    assert len(re.findall(r"\((?:\*| )\)", box)) == len(NAMES), screen

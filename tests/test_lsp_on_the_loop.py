@@ -63,6 +63,9 @@ SUPER = "SUPER-OK"
 SUB = "SUB-OK"
 SYMBOL = "SYMBOL-OK"
 WSYM = "WSYM-OK"
+# The names the stand-in answers a workspace symbol query with, when a row wants
+# several (None: the one above).
+WSYM_NAMES = None
 LENS = "LENS-OK"
 INLAY = "INLAYOK"
 RENAMED = "plus"
@@ -166,8 +169,9 @@ ANSWERS = {
         {"name": %(symbol)r, "kind": 12, "range": span(%(defline)d, 0, 1),
          "selectionRange": span(%(defline)d, 0, 1)}],
     "workspace/symbol": lambda msg: [
-        {"name": %(wsym)r, "kind": 12,
-         "location": {"uri": doc["uri"], "range": span(%(defline)d, 0, 1)}}],
+        {"name": name, "kind": 12,
+         "location": {"uri": doc["uri"], "range": span(%(defline)d, 0, 1)}}
+        for name in %(wsym_names)r],
     "textDocument/codeLens": lambda msg: [{"range": span(0, 0, 1), "data": 1}],
     "codeLens/resolve": lambda msg: {
         "range": span(0, 0, 1),
@@ -364,7 +368,8 @@ def _server_env(tmp_path, hold, apply_edit=False, chatty=False, completed=COMPLE
                                      "sig": SIG_TEXT, "caller": CALLER,
                                      "callee": CALLEE, "super": SUPER,
                                      "sub": SUB, "symbol": SYMBOL,
-                                     "wsym": WSYM, "lens": LENS,
+                                     "wsym": WSYM, "wsym_names": WSYM_NAMES or [WSYM],
+                                     "lens": LENS,
                                      "inlay": INLAY, "renamed": RENAMED,
                                      "action_edit": ACTION_EDIT,
                                      "action_cmd": ACTION_CMD,
