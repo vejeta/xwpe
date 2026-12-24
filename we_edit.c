@@ -3627,7 +3627,8 @@ static void e_cursor_find_word(BUFFER *b, int (*find)(int, char *), int first, i
  */
 static void e_cursor_word_left(BUFFER *b)
 {
- int off, first = e_buffer_line_place(b, &b->b, &off);
+ POINT at = b->b;
+ int off, first = e_buffer_line_place(b, &at, &off);
 
  if (off > 0)
   e_cursor_find_word(b, e_su_rblk, first, off);
@@ -3641,7 +3642,8 @@ static void e_cursor_word_left(BUFFER *b)
  */
 static void e_cursor_word_right(BUFFER *b)
 {
- int off, first = e_buffer_line_place(b, &b->b, &off), last = wpe_line_last_row(b, first);
+ POINT at = b->b;
+ int off, first = e_buffer_line_place(b, &at, &off), last = wpe_line_last_row(b, first);
 
  if (off < e_lines_len_at(b, first))
   e_cursor_find_word(b, e_su_lblk, first, off);

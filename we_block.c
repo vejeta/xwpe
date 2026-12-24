@@ -2766,7 +2766,7 @@ static void e_shift_cursor_note(BUFFER *b, int last, EShiftCursor *c)
  c->own_rows = (c->below && b->b.y > wpe_line_last_row(b, last));
  c->rows = b->mxlines;
  c->len = e_lines_len_at(b, b->b.y);
- e_buffer_file_place(b, &b->b, &c->place);
+ e_buffer_file_place(b, &c->at, &c->place);
 }
 
 /**
