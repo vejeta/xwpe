@@ -10848,7 +10848,7 @@ static void buffer_replay_key_pass(BUFFER *b, int replaying, int keyed, const PO
 }
 
 /* A replay is done: is the block, when there is one, only a mark, not one of the
-   user's? It is when the replay put it on the text it brought back (@marked),
+   user's?  It is when the replay put it on the text it brought back (@marked),
    and when the step began with such a mark (@was, E_UNDO_BLOCK_KINDS).  The last
    line the user marked as a line is one again when an Undo gives it back.  The
    records the replay made for the other way are told what the block was. */
@@ -10867,6 +10867,21 @@ static void buffer_replay_block_kind(BUFFER *b, int replaying, int marked, int w
  e_window_screen(b->f)->block_last_line = (replaying == E_BUFFER_REPLAY_UNDO && (was & E_UNDO_BLOCK_LAST_LINE));
 }
 
+/* A replay is done: the cursor goes where the step's newest record, @says, puts
+   it, the block is what it was, and the records made for the other way are told
+   both. */
+static void buffer_replay_places(BUFFER *b, int replaying, const Undo *says)
+{
+ int own_view = (says->flags & E_UNDO_CURSOR_VIEW) != 0;     /* such a step gave the block it saw */
+
+ if (says->flags & E_UNDO_REDO_VIEW)
+  buffer_replay_view_pass(b, replaying, &says->redo_at);
+ if (own_view)
+  buffer_replay_cursor_pass(b, replaying, &says->undo_at, &says->redo_at);
+ buffer_replay_key_pass(b, replaying, (says->flags & E_UNDO_KEY_AT) != 0, &says->key_at);
+ buffer_replay_block_kind(b, replaying, b->replay_marked && !own_view, says->flags & E_UNDO_BLOCK_KINDS);
+}
+
 /* One step back (Undo) or forward (Redo), whole or not at all.  Its
    records are taken off their list only once the step was made: a step
    refused for want of memory leaves them, the user's lines, marks,
@@ -10875,8 +10890,7 @@ static void buffer_replay_block_kind(BUFFER *b, int replaying, int marked, int w
 static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 {
  int r, fault, taken;
- int view, cursor_view, kind, keyed;
- POINT view_at, cursor_before, cursor_after, key_at;
+ Undo says;                  /* what the step's newest record says of the places on both sides */
  WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
  int since[E_MARKERS];
@@ -10887,15 +10901,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  buffer_paste_seal(b);
  b->replay_moved = 0;
  b->replay_marked = 0;
- view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
- view_at = (*list)->redo_at;
- cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
- kind = (*list)->flags & E_UNDO_BLOCK_KINDS;
- cursor_before = (*list)->undo_at;
- cursor_after = (*list)->redo_at;
- keyed = ((*list)->flags & E_UNDO_KEY_AT) != 0;
- key_at = (*list)->key_at;
- markers =(*list)->mk_view;
+ says = **list;
+ markers = says.mk_view;
  if (markers == NULL && buffer_markers_get(b, now) && buffer_markers_any(now))
   markers = made = buffer_marker_view_new();     /* no marker stood when the step was made */
  standing = buffer_markers_standing(b, markers, replaying);
@@ -10913,14 +10920,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   buffer_undo_step_left(b, replaying);
   buffer_marks_inside(b);
   buffer_block_close(b);     /* the step set the block's ends: a block Ctrl-K B left open is ended */
-  if (view)
-   buffer_replay_view_pass(b, replaying, &view_at);
-  if (cursor_view)
-   buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
-  buffer_replay_key_pass(b, replaying, keyed, &key_at);
+  buffer_replay_places(b, replaying, &says);
   buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
-  buffer_replay_block_kind(b, replaying, b->replay_marked && !cursor_view,    /* such a step gave the block it saw */
-                           kind);
  }
  else
   free(made);                /* refused: the record is as it was */
