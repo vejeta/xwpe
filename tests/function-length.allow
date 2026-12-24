@@ -114,7 +114,7 @@ we_unix.c e_recover 79
 we_wayland.c WpeWaylandInit 130
 we_wayland.c e_w_getch 86
 we_wayland.c wl_keytest 126
-we_wind.c e_ed_rahmen 95
+we_wind.c e_ed_rahmen 93
 we_wind.c e_ed_tile 131
 we_wind.c e_error_run 76
 we_wind.c e_message_box 67
