@@ -619,19 +619,17 @@ AM_CONDITIONAL([HAVE_X11], [test "x$have_x11" = xyes])
 # in libX11's folder makes the editor load two copies of each, and an object
 # made by one copy and handed to the other crashes (tests/check-one-x-stack.sh).
 # NetBSD has it: X11R7 holds libX11, Xft, fontconfig and freetype, and pkgsrc
-# holds Cairo and Pango with fontconfig and freetype of their own.  So the
-# folder of libX11's .pc files is searched first, and a library found in
-# another folder that holds its own font libraries is left out (auto) or
-# warned about (asked for with --with-xft or --with-cairo).
+# holds Cairo and Pango with fontconfig and freetype of their own.  The
+# user's PKG_CONFIG_PATH is honoured as it is.  Only when what it finds brings
+# a second stack is the folder of libX11's .pc files searched first, for that
+# library alone: if that gives one stack it is taken, else the library is left
+# out (auto) or warned about (asked for with --with-xft or --with-cairo), and
+# the summary says which.
 xwpe_x11_libdir=
 xwpe_note_xft=
 xwpe_note_cairo=
-AS_IF([test "x$xwpe_x11_from_pc" = xyes], [
-  xwpe_x11_libdir=`$PKG_CONFIG --variable=libdir x11 2>/dev/null`
-  AS_IF([test -n "$xwpe_x11_libdir" && test -d "$xwpe_x11_libdir/pkgconfig"], [
-    PKG_CONFIG_PATH="$xwpe_x11_libdir/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-    export PKG_CONFIG_PATH])
-])
+AS_IF([test "x$xwpe_x11_from_pc" = xyes],
+  [xwpe_x11_libdir=`$PKG_CONFIG --variable=libdir x11 2>/dev/null`])
 
 # xwpe_dir_has_font_libs DIR -- DIR holds a libfreetype or a libfontconfig.
 xwpe_dir_has_font_libs() {
@@ -649,6 +647,32 @@ xwpe_second_font_stack() {
   test -n "$xwpe_mod_libdir" || return 1
   test "x$xwpe_mod_libdir" != "x$xwpe_x11_libdir" || return 1
   xwpe_dir_has_font_libs "$xwpe_mod_libdir" && xwpe_dir_has_font_libs "$xwpe_x11_libdir"
+}
+
+# xwpe_retake_beside_x11 MODULES FIRST -- look MODULES up again with the folder
+# of libX11's .pc files in front of the user's PKG_CONFIG_PATH.  Succeeds when
+# they are found and FIRST then comes from one stack with libX11; the flags go
+# to xwpe_new_cflags and xwpe_new_libs.  PKG_CONFIG_PATH is put back as it was.
+xwpe_retake_beside_x11() {
+  xwpe_pc_had=${PKG_CONFIG_PATH+set}
+  xwpe_pc_was=$PKG_CONFIG_PATH
+  xwpe_retaken=no
+  if test -d "$xwpe_x11_libdir/pkgconfig"; then
+    PKG_CONFIG_PATH="$xwpe_x11_libdir/pkgconfig${xwpe_pc_was:+:$xwpe_pc_was}"
+    export PKG_CONFIG_PATH
+    if $PKG_CONFIG --exists $[1] 2>/dev/null && ! xwpe_second_font_stack "$[2]"; then
+      xwpe_new_cflags=`$PKG_CONFIG --cflags $[1]`
+      xwpe_new_libs=`$PKG_CONFIG --libs $[1]`
+      xwpe_retaken=yes
+    fi
+    if test -n "$xwpe_pc_had"; then
+      PKG_CONFIG_PATH=$xwpe_pc_was
+      export PKG_CONFIG_PATH
+    else
+      unset PKG_CONFIG_PATH
+    fi
+  fi
+  test "x$xwpe_retaken" = xyes
 }
 
 # --- Optional: Xft (antialiased font rendering, requires X11) ---
@@ -685,12 +709,19 @@ AS_IF([test "x$have_x11" = xyes && test "x$with_xft" != xno], [
         AS_IF([test "x$with_xft" = xyes],
           [AC_MSG_ERROR([--with-xft given but the xft and fontconfig development files were not found])])])
     AS_IF([test "x$have_xft" = xyes && xwpe_second_font_stack xft], [
-      AS_IF([test "x$with_xft" = xyes],
-        [AC_MSG_WARN([Xft in $xwpe_mod_libdir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; put the folder of libX11's .pc files first in PKG_CONFIG_PATH, or use --without-xft])],
-        [have_xft=no
-         XFT_CFLAGS=
-         XFT_LIBS=
-         xwpe_note_xft=" (left out: the Xft in $xwpe_mod_libdir has its own libfreetype and libfontconfig beside those of libX11; core font)"])
+      xwpe_left_dir=$xwpe_mod_libdir
+      AS_IF([xwpe_retake_beside_x11 "xft fontconfig" xft], [
+        XFT_CFLAGS=$xwpe_new_cflags
+        XFT_LIBS=$xwpe_new_libs
+        xwpe_note_xft=" (taken from $xwpe_x11_libdir beside libX11: the one in $xwpe_left_dir has its own libfreetype and libfontconfig)"
+      ], [
+        AS_IF([test "x$with_xft" = xyes],
+          [AC_MSG_WARN([Xft in $xwpe_left_dir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; use --without-xft])],
+          [have_xft=no
+           XFT_CFLAGS=
+           XFT_LIBS=
+           xwpe_note_xft=" (left out: the Xft in $xwpe_left_dir has its own libfreetype and libfontconfig beside those of libX11; core font)"])
+      ])
     ])
     AS_IF([test "x$have_xft" = xyes],
       [AC_DEFINE([HAVE_XFT], [1], [Define if Xft is available])])
@@ -716,12 +747,19 @@ AS_IF([test "x$have_x11" = xyes && test "x$with_libx11_compat" = xno && test "x$
       AS_IF([test "x$with_cairo" = xyes],
         [AC_MSG_ERROR([--with-cairo given but the cairo, cairo-xlib, freetype2 and fontconfig development files were not found])])])
   AS_IF([test "x$have_cairo" = xyes && xwpe_second_font_stack cairo], [
-    AS_IF([test "x$with_cairo" = xyes],
-      [AC_MSG_WARN([Cairo in $xwpe_mod_libdir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; use --without-cairo])],
-      [have_cairo=no
-       CAIRO_CFLAGS=
-       CAIRO_LIBS=
-       xwpe_note_cairo=" (left out: the Cairo in $xwpe_mod_libdir has its own libfreetype and libfontconfig beside those of libX11)"])
+    xwpe_left_dir=$xwpe_mod_libdir
+    AS_IF([xwpe_retake_beside_x11 "cairo cairo-xlib freetype2 fontconfig" cairo], [
+      CAIRO_CFLAGS=$xwpe_new_cflags
+      CAIRO_LIBS=$xwpe_new_libs
+      xwpe_note_cairo=" (taken from $xwpe_x11_libdir beside libX11: the one in $xwpe_left_dir has its own libfreetype and libfontconfig)"
+    ], [
+      AS_IF([test "x$with_cairo" = xyes],
+        [AC_MSG_WARN([Cairo in $xwpe_left_dir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; use --without-cairo])],
+        [have_cairo=no
+         CAIRO_CFLAGS=
+         CAIRO_LIBS=
+         xwpe_note_cairo=" (left out: the Cairo in $xwpe_left_dir has its own libfreetype and libfontconfig beside those of libX11)"])
+    ])
   ])
   AS_IF([test "x$have_cairo" = xyes],
     [AC_DEFINE([HAVE_CAIRO], [1], [Define if Cairo is available])])

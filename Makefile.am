@@ -2348,6 +2348,10 @@ TESTS += tests/check-shim-hooks.sh
 # A graphical build loads one copy of each library: tests/check-one-x-stack.sh
 # fails when libX11, Cairo or a library they share resolves to two files.
 TESTS += tests/check-one-x-stack.sh
+
+# configure honours the user's PKG_CONFIG_PATH and keeps a second font stack
+# out: tests/check-configure-font-stack.sh runs its decision on stand-in .pc files.
+TESTS += tests/check-configure-font-stack.sh
 AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
@@ -2691,6 +2695,7 @@ EXTRA_DIST = \
   tests/check-macos-layer.sh \
   tests/check-shim-hooks.sh \
   tests/check-one-x-stack.sh \
+  tests/check-configure-font-stack.sh \
   tests/macos_gui_smoke.py \
   tests/objsyms.sh \
   tests/compiler.sh \

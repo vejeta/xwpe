@@ -2964,6 +2964,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* On NetBSD with pkgsrc's libraries installed, ./configure gives an editor
+  that loads one copy of libfreetype and libfontconfig.  pkgsrc's Cairo and
+  Pango bring their own, beside the ones of the system's X11R7, and an editor
+  built with both could crash.  Your PKG_CONFIG_PATH is used as you set it;
+  when what it finds would bring a second copy, configure looks for the same
+  library beside libX11 (the system's Xft is found there: smooth fonts) and
+  otherwise leaves it out, naming it on its Xft and Cairo lines.  Asked for
+  with --with-xft or --with-cairo, it warns and builds what you asked for.
+  Rows: tests/check-configure-font-stack.sh.
+
 * Debugging a Go file that does not build now says why.  Run used to say only
   "Failed to launch: Build error: Check the debug console for details", and
   the editor has no debug console.  The compiler's own lines (or go's, for a

@@ -27,6 +27,15 @@ autoreconf -fi
 gmake
 ```
 
+On NetBSD the system's X11R7 has libX11, Xft, fontconfig and freetype, and
+pkgsrc's Cairo and Pango have a fontconfig and a freetype of their own: an
+editor linked with both would load two copies of each and could crash.
+`./configure` takes care of it: it uses your `PKG_CONFIG_PATH` as it is, and
+where Xft or Cairo would bring a second copy it looks for them beside libX11,
+else leaves them out and says so on its `Xft:` and `Cairo:` lines. You get
+smooth fonts with the system's Xft and the core font where Cairo was left out.
+`--with-xft` or `--with-cairo` keeps what you asked for and only warns.
+
 The BSDs' own `make` cannot read the dependency files automake writes, so
 build with `gmake` and `--disable-dependency-tracking`.
 
