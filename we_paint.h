@@ -93,6 +93,8 @@ typedef struct WpeTypedKey
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
  unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */
+ void *window;                    /* the window a question kept it for (an opaque FENSTER), NULL
+                                     for any: the window he was in is the one that gets it */
  unsigned long hold;              /* the hold of the key when it was taken (key_hold), 0 for none:
                                      it travels with the key, so a repeat read after its release
                                      is still a repeat */
@@ -275,6 +277,7 @@ int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
 int  wpe_paint_question_keep(int c);
+void wpe_paint_question_window(void *window);
 int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in
    order and an Esc among it is told.  @take_ahead keeps what was typed

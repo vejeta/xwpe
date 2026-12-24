@@ -2312,6 +2312,21 @@ int wpe_paint_ask_key(WpeAsk *ask)
  return c;
 }
 
+/* The window the open question was asked from: what it keeps goes to that one. */
+static void *paint_question_for;
+
+/**
+ * wpe_paint_question_window - Name the window an open question was asked from.
+ * @window: it (an opaque FENSTER), or NULL when the question is closed.
+ *
+ * What the user gets: the text kept while a question stood is given to the
+ * window he was typing in, not to one the answer brought up.
+ */
+void wpe_paint_question_window(void *window)
+{
+ paint_question_for = window;
+}
+
 /**
  * wpe_paint_question_keep - Keep a key a question did not take, for his window.
  * @c: the key the question's reader returned.
@@ -2347,11 +2362,13 @@ int wpe_paint_question_keep(int c)
  paint_question_last_set = 0;
  paint_question_ends_paste = 0;
  k.for_question = 0;
+ k.window = paint_question_for;
  paint_kept_add(&k);
  if (k.pasted && ends)
  {
   memset(&k, 0, sizeof k);
   k.paste_end = 1;
+  k.window = paint_question_for;
   paint_kept_add(&k);
  }
  if (paint_hold_refused > before)

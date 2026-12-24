@@ -2330,6 +2330,23 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
 }
 
 /**
+ * e_startcmd_ask_for_window - Run the question box @o, asked from window @f.
+ *
+ * What the user gets: what he types for his file while the box is up is given
+ * to this window when the box is gone, not to one the answer brought up.
+ * Return: what the box answered.
+ */
+static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
+{
+ int ret;
+
+ wpe_paint_question_window(f);
+ ret = e_opt_kst_message(o);
+ wpe_paint_question_window(NULL);
+ return(ret);
+}
+
+/**
  * e_startcmd_sheet_ask - Draw the box, or one page of it, and ask.
  * @f: the window it was asked from; @v: the view; @s: the drawing.
  *
@@ -2375,7 +2392,7 @@ static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_st
  e_startcmd_add_buttons(o, y + 2 + 2 * s->gap, s->offer_run, v->offer_mine);
  if (paged)
   e_startcmd_add_page_row(o, 2, s);
- ret = e_opt_kst_message(o);
+ ret = e_startcmd_ask_for_window(f, o);
  freeostr(o);
  return(ret);
 }

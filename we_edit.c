@@ -1644,6 +1644,59 @@ static void e_key_note_click(WpeTypedKey *k)
 #endif
 }
 
+/* How many kept keys were dropped because the window they were typed to is gone. */
+static int e_key_dropped_for_window;
+
+/**
+ * e_key_window_takes - Is the window a kept key was typed to still there, and in front?
+ * @k: the key the store gave back.
+ *
+ * What the user gets: text typed while a question stood is given to the window
+ * he was typing in, even when the answer brought another one up (the
+ * Messages window of a started server), and is dropped, and counted, when that
+ * window is gone.  A key kept for no window in particular goes to the one in
+ * front, as before.
+ * Return: 1 to give the key on, 0 when it was dropped.
+ */
+static int e_key_window_takes(const WpeTypedKey *k)
+{
+ ECNT *cn = WpeEditor;
+ int i;
+
+ if (k->window == NULL)
+  return(1);
+ for (i = 1; cn != NULL && i <= cn->mxedt; i++)
+  if (cn->f[i] == k->window)
+   break;
+ if (cn == NULL || i > cn->mxedt)
+ {
+  if (!k->paste_end)
+   e_key_dropped_for_window++;
+  return(0);
+ }
+ if (i != cn->mxedt)
+ {
+  wpe_ui_trace("kept keys bring their window to the front");
+  e_switch_window(cn->edt[i], cn->f[i]);
+ }
+ return(1);
+}
+
+/**
+ * e_key_say_dropped_for_window - Say how many kept keys the window they were for had lost.
+ */
+static void e_key_say_dropped_for_window(void)
+{
+ char line[E_PAINT_LOST_MAX];
+
+ if (e_key_dropped_for_window == 0)
+  return;
+ WPE_FMT_SHOWN(line, "%d keys typed to a window that is gone were dropped", e_key_dropped_for_window);
+ wpe_ui_trace("kept keys dropped, their window is gone: %d", e_key_dropped_for_window);
+ e_key_dropped_for_window = 0;
+ e_status_say_when_free(line);
+}
+
 /**
  * e_key_given_back - The oldest key a waiting box kept, with what it carried.
  * @c: receives the code.
@@ -1666,8 +1719,11 @@ static int e_key_given_back(int *c)
   if (!wpe_paint_keys_next(&k))
   {
    e_key_paste_back(WPE_PASTE_BACK_DECODER);
+   e_key_say_dropped_for_window();
    return(0);
   }
+  if (!e_key_window_takes(&k))
+   continue;
   if (!k.paste_end)
    break;
   end = e_key_paste_back(WPE_PASTE_BACK_END);
