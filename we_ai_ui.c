@@ -22226,6 +22226,8 @@ static const char *ai_search_url_template(void)
 static int ai_web_is_off(void);
 static char *ai_agent_refuse_web(FENSTER *f, const char *tool, const char *arg);
 static char *ai_agent_refuse_long_url(FENSTER *f, const char *tool, const char *arg, const char *url);
+static long ai_url_fault_at(const char *url);
+static char *ai_agent_refuse_url_bytes(FENSTER *f, const char *tool, const char *arg);
 static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
 static void ai_url_host(const char *url, char *out, size_t n);
 
@@ -22517,6 +22519,8 @@ static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, ch
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_FETCH, arg));
  if (strlen(arg) > WPE_TOOL_URL_MAX)
   return ai_step_result(text, ai_agent_refuse_long_url(f, AI_TOOL_WEB_FETCH, arg, arg));
+ if (ai_url_fault_at(arg) >= 0)
+  return ai_step_result(text, ai_agent_refuse_url_bytes(f, AI_TOOL_WEB_FETCH, arg));
  ai_url_host(arg, host, sizeof host);
  if (!ai_web_approve(f, arg, AI_NOUN_URL, arg, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
@@ -22565,6 +22569,45 @@ static char *ai_agent_refuse_long_url(FENSTER *f, const char *tool, const char *
  free(line);
  wpe_ai_trace("agent web too long %s %zu", tool, strlen(url));
  result = ai_tool_error_alloc(reason ? reason : "the address is too long");
+ free(reason);
+ return result;
+}
+
+/**
+ * ai_url_fault_at - Where an address holds a blank or a control byte, which a request line cannot carry.
+ * @url: the address as the model wrote it.
+ * Return: the byte's place counted from 0, or -1 when there is none.
+ */
+static long ai_url_fault_at(const char *url)
+{
+ const unsigned char *p;
+
+ for (p = (const unsigned char *)url; *p; p++)
+  if (*p <= ' ' || *p == 0x7f)
+   return (long)(p - (const unsigned char *)url);
+ return -1;
+}
+
+/**
+ * ai_agent_refuse_url_bytes - The result of a page address with a blank or a control byte in it.
+ * @f: the window the pane belongs to; @tool: the web tool; @arg: the address.
+ *
+ * What the user gets: an address a request line cannot carry is not sent, and is not listed as a source; the
+ * pane and the model read which byte it is and how to write it.
+ * Return: the malloc'd result the model reads.
+ */
+static char *ai_agent_refuse_url_bytes(FENSTER *f, const char *tool, const char *arg)
+{
+ long at = ai_url_fault_at(arg);
+ char *reason = wpe_fmt_dup("the address has byte 0x%02x at place %ld, which cannot stand in an address: "
+                            "write it as %%%02X", (unsigned char)arg[at], at, (unsigned char)arg[at]);
+ char *line = wpe_fmt_dup("[agent] %s refused: %s", tool, reason ? reason : "the address has a blank");
+ char *result;
+
+ ai_pane(f, line ? line : AI_PANE_NO_MEMORY_LINE, line ? AI_ROLE_MACHINERY : AI_ROLE_ERROR, 0);
+ wpe_ai_trace("agent web bad byte %s place %ld", tool, at);
+ result = ai_tool_error_alloc(reason ? reason : "the address has a blank");
+ free(line);
  free(reason);
  return result;
 }

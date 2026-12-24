@@ -1857,6 +1857,9 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* A page address with a blank or a control byte in it is refused before it is
+  sent, and the pane and the model read which byte it is; it is not listed
+  under the sources of the answer, where its text could pass for the editor's.
 * A checklist step the assistant reports done is ticked by its number or by
   its whole text, never by its beginning: two long steps that start alike were
   taken for one, and reporting the second ticked the first.  A report that
