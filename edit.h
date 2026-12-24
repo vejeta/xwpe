@@ -642,7 +642,7 @@ typedef struct W_OPTSTR {
  int vx, vy;          /* how far the contents are scrolled left and up inside a frame the
                           screen cut: every widget's x and y already hold it (0: whole) */
  int focus_sw;         /* the code of the widget that has the focus, 0 before the first */
- unsigned char seen_text[E_OPT_SEEN_MAX]; /* 1 for each row of words (tstr) the box has drawn in view */
+ unsigned char words_viewed[E_OPT_SEEN_MAX]; /* 1 for each row of words (tstr) the box has drawn in view */
  int pin_y;            /* a question the screen cuts: the rows its buttons are moved up, so they stand in view */
  int words_only;       /* 1 once a question's words scroll alone (vy) above its pinned buttons */
 } W_OPTSTR;

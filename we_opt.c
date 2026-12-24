@@ -5387,7 +5387,7 @@ void e_opt_view_reset(W_OPTSTR *o)
  o->vy = 0;
  o->pin_y = 0;
  o->words_only = 0;
- memset(o->seen_text, 0, sizeof o->seen_text);
+ memset(o->words_viewed, 0, sizeof o->words_viewed);
 }
 
 /**
@@ -5554,7 +5554,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->reflowed = 0;
  o->vx = o->vy = 0;
  o->focus_sw = 0;
- memset(o->seen_text, 0, sizeof o->seen_text);
+ memset(o->words_viewed, 0, sizeof o->words_viewed);
  o->pin_y = 0;
  o->words_only = 0;
  return(o);
@@ -6044,7 +6044,7 @@ static void e_opt_draw_words(W_OPTSTR *o)
    continue;                 /* the words end above the pinned buttons */
   e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
   if (i < E_OPT_SEEN_MAX)
-   o->seen_text[i] = 1;
+   o->words_viewed[i] = 1;
  }
 }
 
@@ -7062,7 +7062,7 @@ static int e_opt_unseen(const W_OPTSTR *o)
  if (o->tn > E_OPT_SEEN_MAX)
   return(1);                       /* more rows than the table holds: not every one can have been in view */
  for (i = 0; i < o->tn; i++)
-  if (!o->seen_text[i])
+  if (!o->words_viewed[i])
    return(1);
  return(0);
 }
