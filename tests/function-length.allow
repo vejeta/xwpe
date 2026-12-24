@@ -19,7 +19,7 @@ we_ai_ui.c ai_plan_finish 66
 we_ai_ui.c ai_plan_launch 62
 we_ai_ui.c e_ai_complete 69
 we_ai_ui.c e_ai_host 83
-we_ai_ui.c e_ai_options 167
+we_ai_ui.c e_ai_options 164
 we_ai_ui.c wpe_ai_box_ask 80
 we_block.c e_replace 79
 we_block.c e_show_clipboard 81
@@ -29,7 +29,7 @@ we_child.c wpe_child_start 92
 we_contain.c contain_note_words 64
 we_contain.c wpe_contain_plan_make 63
 we_contain.c wpe_contain_start 74
-we_debug.c e_d_dap_start 103
+we_debug.c e_d_dap_start 101
 we_debug.c e_d_quit_state 66
 we_debug.c e_d_show_source 61
 we_debug.c e_d_stack_put_row 68
@@ -117,7 +117,7 @@ we_wayland.c wl_keytest 126
 we_wind.c e_ed_rahmen 93
 we_wind.c e_ed_tile 131
 we_wind.c e_error_run 76
-we_wind.c e_message_box 67
+we_wind.c e_message_box 65
 we_wind.c e_relayout_windows 110
 we_wind.c e_size_move 69
 we_write.c wpe_write_aside_commit 64

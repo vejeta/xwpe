@@ -1028,9 +1028,13 @@ row.
 
 **How far to trust the number.** It is 15 tasks, three runs each, one model
 and one window: a measure of that setup, not a promise for another model.
-The window was never full (the largest run used about a fifth of it), so what
-the editor does when a task fills the window, folding it and cutting a reply,
-was not part of the measure. The questions of **Ask each action** were
+The window was never full in the 45 runs (the largest used about a fifth of
+it). Two tasks were then run again with the window set to 8192 tokens
+(`AIContextTokens`) on the same server: the task that fixes a failing
+`make test` folded 7 to 15 times a run and was right in 3 of 3 runs, taking 25
+to 34 turns instead of 10 to 15; the task with questions in the chat never
+needed to fold and was right in 3 of 3. Cutting a reply to fit was not
+measured. The questions of **Ask each action** were
 answered by the test itself in only a few rows; whether that dial holds
 against a model that tries a refused command was not measured. Three runs a
 task show that a result is not luck of one run, not how often it fails.
@@ -1720,12 +1724,20 @@ project that leads out counts as outside) and judges where a path really lands:
   too, and no folder above a repository's `.git` can be renamed away; change
   those with the edit tool, which asks you each time. A commit that git work
   makes is made as you: the sandbox's home is empty, so the editor hands that
-  command the name and address your own git uses in the project
-  (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
-  `GIT_COMMITTER_EMAIL`), read from git with your config files and includes
-  counted, and with `author.*` and `committer.*` before `user.*`, as git does.
-  Export one of them, not empty, to choose another. Nothing else gets
-  them (not a plain command, a hook or an engine) and the editor writes them in
+  command the names and addresses your own git uses in the project (`user.*`,
+  `author.*` and `committer.*`), read from git with your config files and
+  includes counted. What a command says itself (`git -c user.email=...`) wins,
+  and so does `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` or
+  `GIT_COMMITTER_EMAIL` when you export it, not empty. With no `user.email`
+  set, `EMAIL` is the address, as for your own git; with `user.useConfigOnly`
+  on, git refuses the commit instead. A file you include for some
+  folders only (`includeIf`) counts there. The commit you make with `c` in the
+  review, and the hooks it runs, use the same. When the project's own
+  configuration names another person or address than your files do, the question
+  about git work and the `c` of the review show it, `(from this project)`,
+  the name on a row of its own after a bar, as text that is not the editor's; at
+  `auto` there is no question. Nothing else gets
+  them (not a plain command or an engine) and the editor writes them in
   no trace or report. The first git work in a project, and the first after a
   config file changed, asks git once; with no answer, no identity configured, or
   repositories below the project that disagree, nothing is handed. A command's

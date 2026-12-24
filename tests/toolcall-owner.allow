@@ -15,23 +15,24 @@
 # or open: a site that exists in the tree and has no kind yet.  An open line
 # is a finding, not a verdict: the pass that classifies the site changes its
 # kind or removes the store, and no new open line is added.  There is no kind
-# for "cut".  T6 has no line today: the marker is read in we_ai_toolcall.c
-# only (the stream's first-line decider and its hider ask wpe_tool_line_at).
-T3|we_ai_box.c|box_row_close|buf|1|open|unclassified
-T3|we_ai.c|ai_add_workspace_header|hdrs|1|open|unclassified
-T3|we_ai.c|ai_bytes_no_nul|p|1|open|unclassified
-T3|we_ai.c|ai_endpoint_prefix|out|1|open|unclassified
-T3|we_ai.c|ai_headers|hdrs|4|open|unclassified
-T2|we_ai.c|ai_listing_got|why|1|open|unclassified
-T2|we_ai.c|ai_read_first_line|line|1|open|unclassified
-T2|we_ai.c|ai_stream_advance_open|why|1|open|unclassified
-T3|we_ai.c|wpe_ai_ensure_model_now|errbuf|1|open|unclassified
-T3|we_ai.c|wpe_ai_list_models_start|errbuf|1|open|unclassified
-T3|we_ai.c|wpe_ai_web_fetch_start|errbuf|1|open|unclassified
-T3|we_ai_ckrec.c|ckrec_spell|out|2|open|unclassified
-T3|we_ai_ckrec.c|ck_say|out|1|open|unclassified
-T3|we_ai_ckrec.c|wpe_ckrec_sentence|out|3|open|unclassified
-T2|we_ai_ckrec.c|wpe_ckrec_unreached|reason|1|open|unclassified
+# for "cut": a checked line whose text is only shown says "shown" and what is
+# lost of it; nothing that is run, sent, saved or compared is among them.
+# T6 has no line today: the marker is read in we_ai_toolcall.c only (the
+# stream's first-line decider and its hider ask wpe_tool_line_at).
+T3|we_ai_box.c|box_row_close|buf|1|sized|ends the row its caller made at the text's length and the box's width
+T3|we_ai.c|ai_add_workspace_header|hdrs|1|checked|a pointer to a header made whole goes in the list only while there is room (n < max)
+T3|we_ai.c|ai_bytes_no_nul|p|1|sized|changes bytes in place, never past the length given
+T3|we_ai.c|ai_endpoint_prefix|out|1|fixed|no prefix is a NUL at 0
+T3|we_ai.c|ai_headers|hdrs|4|checked|pointers to headers made whole, each only while there is room (n < max), and the list's end
+T2|we_ai.c|ai_listing_got|why|1|fixed|no reason yet is a NUL at 0
+T2|we_ai.c|ai_stream_advance_open|why|1|fixed|no reason yet is a NUL at 0
+T3|we_ai.c|wpe_ai_ensure_model_now|errbuf|1|fixed|no reason yet is a NUL at 0
+T3|we_ai.c|wpe_ai_list_models_start|errbuf|1|fixed|no reason yet is a NUL at 0
+T3|we_ai.c|wpe_ai_web_fetch_start|errbuf|1|fixed|no reason yet is a NUL at 0
+T3|we_ai_ckrec.c|ckrec_spell|out|2|checked|a path that does not fit the room is refused (w + 1 >= sz), never cut
+T3|we_ai_ckrec.c|ck_say|out|1|fixed|a sentence that could not be made is a NUL at 0
+T3|we_ai_ckrec.c|wpe_ckrec_sentence|out|3|fixed|a verdict with nothing to say is a NUL at 0
+T2|we_ai_ckrec.c|wpe_ckrec_unreached|reason|1|fixed|no reason is a NUL at 0
 T2|we_ai_egress.c|ollama_stage_body|buf|1|checked|a body that does not fit the way up is refused (take > room), never cut
 T2|we_ai_egress.c|egress_seam_read|seam_host|2|checked|a name as long as the room is refused (hn >= sizeof), never cut
 T2|we_ai_budget.c|wpe_ai_result_origin_set|bg_result_origin|3|checked|the label's text, never a tool line: the copy stops at the room, a place too long to show is cut in the label only
@@ -45,113 +46,111 @@ T3|we_ai_instr.c|instr_old_word|word|3|checked|the word is copied only when it f
 T3|we_ai_instr.c|instr_list_end|text|1|fixed|a list that could not be made is a NUL at 0
 T3|we_ai_instr.c|wpe_ai_instr_changed|told|1|fixed|nothing told is a NUL at 0
 T3|we_ai_egress.c|egress_split_target|host|1|checked|a refused target leaves the host empty (host[0] of a room the caller sizes), never a prefix
-T3|we_ai_host.c|wpe_host_start|err|1|open|unclassified
-T2|we_ai_http.c|ai_http_begin|host|1|open|unclassified
-T2|we_ai_http.c|ai_http_get_advance|why|1|open|unclassified
-T2|we_ai_http.c|ai_http_get_end|phrase|1|open|unclassified
-T2|we_ai_http.c|ai_http_reach_on_fd|why|1|open|unclassified
-T3|we_ai_http.c|ai_http_seterr|buf|2|open|unclassified
-T3|we_ai_http.c|wpe_http_parse_url|path|1|open|unclassified
-T3|we_ai_http.c|wpe_http_stream_status_reason|out|3|open|unclassified
-T2|we_ai_ownnames.c|own_resolved_name|real|1|open|unclassified
-T3|we_ai_ownnames.c|own_resolved_name|out|3|open|unclassified
-T2|we_ai_ownnames.c|wpe_own_begin|own_repo_root|2|open|unclassified
-T2|we_ai_ownnames.c|own_full_of|dir|2|open|unclassified
-T2|we_ai_ownnames.c|own_passes|dir|3|open|unclassified
-T2|we_ai_path.c|path_follow_link|out|2|open|unclassified
-T2|we_ai_path.c|path_follow_link|rest|1|open|unclassified
-T2|we_ai_path.c|path_follow_link|target|1|open|unclassified
-T3|we_ai_path.c|path_next_component|comp|2|open|unclassified
-T3|we_ai_path.c|path_pop|out|2|open|unclassified
-T2|we_ai_path.c|path_reads_as_git|kept|1|open|unclassified
-T2|we_ai_path.c|path_step|out|1|open|unclassified
-T3|we_ai_path.c|path_trim_line_end|s|1|open|unclassified
-T3|we_ai_path.c|wpe_path_fold_key|key|4|open|unclassified
-T3|we_ai_path.c|wpe_path_look_name|real|1|open|unclassified
-T3|we_ai_path.c|wpe_path_look_write|real|1|open|unclassified
-T2|we_ai_path.c|wpe_path_resolve|rest|1|open|unclassified
-T3|we_ai_path.c|wpe_path_resolve|out|3|open|unclassified
-T3|we_ai_path.c|wpe_path_resolve_for_read|real|1|open|unclassified
-T3|we_ai_path.c|wpe_scope_classify|real|2|open|unclassified
-T3|we_ai_quote.c|wpe_ai_shell_quote|dst|6|open|unclassified
-T2|we_ai_ui.c|ai_agent_fetch_as_text|werr|1|open|unclassified
-T3|we_ai_ui.c|ai_box_closed_row|out|1|open|unclassified
-T3|we_ai_ui.c|ai_build_command|out|3|open|unclassified
-T2|we_ai_ui.c|ai_chat_forget_header|g_ai_header_shown|1|open|unclassified
-T2|we_ai_ui.c|ai_chat_type_char|u8|1|open|unclassified
-T3|we_ai_ui.c|ai_compose_trim_end|text|1|open|unclassified
-T2|we_ai_ui.c|ai_conv_next_turn|err|1|open|unclassified
-T3|we_ai_ui.c|ai_diag_block|buf|1|open|unclassified
-T3|we_ai_ui.c|ai_diff_add_row|text|1|open|unclassified
-T2|we_ai_ui.c|ai_edit_launch|err|1|open|unclassified
-T2|we_ai_ui.c|ai_enqueue|goal|2|open|unclassified
-T2|we_ai_ui.c|ai_header_text_shown|g_ai_header_shown|2|open|unclassified
-T3|we_ai_ui.c|ai_hook_command|cmd|2|open|unclassified
-T3|we_ai_ui.c|ai_html_add_space|out|1|open|unclassified
-T3|we_ai_ui.c|ai_html_put_char|out|1|open|unclassified
-T3|we_ai_ui.c|ai_html_mark_cut|out|1|open|unclassified
-T2|we_ai_ui.c|ai_in_cut|g_ai_input|2|open|unclassified
-T2|we_ai_ui.c|ai_in_insert|g_ai_input|3|open|unclassified
-T2|we_ai_ui.c|ai_input_clear|g_ai_input|1|open|unclassified
-T3|we_ai_ui.c|ai_mp_start|why|1|open|unclassified
-T2|we_ai_ui.c|ai_pane|seg|2|open|unclassified
-T2|we_ai_ui.c|ai_ready_model_step|why|1|open|unclassified
-T2|we_ai_ui.c|ai_say_history_cut|g_ai_history_cut_said|1|open|unclassified
-T3|we_ai_ui.c|ai_scope_ask_read|folder|1|open|unclassified
-T2|we_ai_ui.c|ai_set_endpoint|buf|1|open|unclassified
-T2|we_ai_ui.c|ai_set_typed_key|buf|1|open|unclassified
-T2|we_ai_ui.c|ai_sr_missing|snip|2|open|unclassified
-T2|we_ai_ui.c|ai_status_text|reads|1|open|unclassified
-T3|we_ai_ui.c|ai_strip_blanks|s|2|open|unclassified
-T2|we_ai_ui.c|ai_trace_history_heads|head|2|open|unclassified
-T3|we_ai_ui.c|ai_url_host|out|2|open|unclassified
-T2|we_ai_ui.c|ai_wait_box_body_paint|row|2|open|unclassified
-T2|we_ai_ui.c|e_ai_agent|goal|1|open|unclassified
-T3|we_ai_ui.c|e_ai_compose|out|1|open|unclassified
-T2|we_ai_ui.c|e_ai_edit|instr|1|open|unclassified
-T2|we_ai_ui.c|e_ai_host|err|1|open|unclassified
-T2|we_ai_ui.c|e_ai_host|task|1|open|unclassified
-T2|we_ai_ui.c|e_ai_plan|task|1|open|unclassified
-T3|we_ai_ui.c|e_ai_prompt|out|2|open|unclassified
-T2|we_ai_ui.c|wpe_ai_flash|msg|2|open|unclassified
-T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|open|unclassified
-T2|we_ai_ws.c|ck_clear|ck_leaf|1|open|unclassified
-T2|we_ai_ws.c|ck_clear|ck_priv_index|1|open|unclassified
-T2|we_ai_ws.c|ck_clear|ck_priv_objects|1|open|unclassified
-T2|we_ai_ws.c|ck_clear|ck_ref|1|open|unclassified
-T2|we_ai_ws.c|wpe_ai_apply_replay_workspace|ws_replay_root|2|open|unclassified
-T3|we_ai_ws.c|wpe_ai_scope_folder_of|dir|3|open|unclassified
-T3|we_ai_ws.c|wpe_ai_scope_judge|real|1|open|unclassified
-T3|we_ai_ws.c|wpe_ai_window_hook_copy|tmp|1|open|unclassified
-T2|we_ai_ws.c|ws_apply_folders_name|so_far|4|open|unclassified
-T3|we_ai_ws.c|ws_apply_item_dir|dir|2|open|unclassified
-T2|we_ai_ws.c|ws_apply_journal_write|journal|2|open|unclassified
-T2|we_ai_ws.c|ws_apply_old_read|old_sha|1|open|unclassified
-T3|we_ai_ws.c|ws_apply_ref_ask|id|1|open|unclassified
-T2|we_ai_ws.c|ws_checkpoint_snapshot|ck_snapdir|1|open|unclassified
-T2|we_ai_ws.c|ws_checkpoint_try_git|ck_alt_objects|1|open|unclassified
-T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_index|1|open|unclassified
-T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_objects|1|open|unclassified
-T2|we_ai_ws.c|ws_checkpoint_try_git|ck_ref|1|open|unclassified
-T3|we_ai_ws.c|ws_commit_seam|buf|1|open|unclassified
-T3|we_ai_ws.c|ws_git_expand|out|3|open|unclassified
-T3|we_ai_ws.c|ws_git_fmt|cmd|1|open|unclassified
-T2|we_ai_ws.c|ws_git_stash_ref|ck_alt_objects|2|open|unclassified
-T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_index|2|open|unclassified
-T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_objects|2|open|unclassified
-T2|we_ai_ws.c|ws_git_stash_ref|ck_ref|1|open|unclassified
-T2|we_ai_ws.c|ws_hook_blob_next|line|2|open|unclassified
-T3|we_ai_ws.c|ws_line_value|value|2|open|unclassified
-T3|we_ai_ws.c|ws_output_reason|buf|2|open|unclassified
-T3|we_ai_ws.c|ws_present_summary_line|out|1|open|unclassified
-T2|we_ai_ws.c|ws_record_root|ck_rdir|2|open|unclassified
-T2|we_ai_ws.c|ws_root_forget|ck_rdir|1|open|unclassified
-T2|we_ai_ws.c|ws_say_text_line|line|2|open|unclassified
-T3|we_ai_ws.c|ws_stage_make|bad|1|open|unclassified
-T2|we_ai_ws.c|ws_stage_put_link|target|1|open|unclassified
-T3|we_ai_ws.c|ws_state_folder_make|path|1|open|unclassified
-T3|we_ai_ws.c|ws_strip_name_slash|out|2|open|unclassified
-T3|we_ai_ws.c|ws_strip_slash|d|1|open|unclassified
+T3|we_ai_host.c|wpe_host_start|err|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_http.c|ai_http_begin|host|1|checked|the parser refuses a host longer than this array, and the connection's array is as large
+T2|we_ai_http.c|ai_http_get_advance|why|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_http.c|ai_http_get_end|phrase|1|fixed|no phrase yet is a NUL at 0
+T2|we_ai_http.c|ai_http_reach_on_fd|why|1|fixed|no reason yet is a NUL at 0
+T3|we_ai_http.c|ai_http_seterr|buf|2|checked|shown: the reason of a failed connection, one of the editor's own sentences, stops at the room
+T3|we_ai_http.c|wpe_http_parse_url|path|1|fixed|no path is a NUL at 0; a path that does not fit refuses the address
+T3|we_ai_http.c|wpe_http_stream_status_reason|out|3|checked|shown: the server's own phrase beside the status number stops at the room
+T2|we_ai_ownnames.c|own_resolved_name|real|1|sized|takes a last slash off the resolved path, in place
+T3|we_ai_ownnames.c|own_resolved_name|out|3|checked|folder, slash and name go in only when they fit whole (rl + 1 + nl + 1 > sz is refused)
+T2|we_ai_ownnames.c|wpe_own_begin|own_repo_root|2|fixed|no repository is a NUL at 0
+T2|we_ai_ownnames.c|own_full_of|dir|2|checked|a folder that does not fit is refused (dl >= sizeof)
+T2|we_ai_ownnames.c|own_passes|dir|3|checked|each part goes in only when the way still fits (used + 1 + len >= sizeof ends the look)
+T2|we_ai_path.c|path_follow_link|out|2|fixed|an absolute link starts the way again at "/"
+T2|we_ai_path.c|path_follow_link|rest|1|checked|the target and what follows it were joined whole into a room as large, or refused
+T2|we_ai_path.c|path_follow_link|target|1|checked|ends what readlink gave; the room is the longest path of the system, which a target cannot fill
+T3|we_ai_path.c|path_next_component|comp|2|checked|a part as long as the room is refused (n >= sz)
+T3|we_ai_path.c|path_pop|out|2|fixed|the folder above the top is "/"
+T2|we_ai_path.c|path_reads_as_git|kept|1|checked|a name that outgrows the room is longer than any of the shapes, and the answer is no
+T2|we_ai_path.c|path_step|out|1|checked|the longer way was joined whole into a room as large, or refused
+T3|we_ai_path.c|path_trim_line_end|s|1|sized|takes line ends off a text, in place
+T3|we_ai_path.c|wpe_path_fold_key|key|4|checked|the key is never longer than its path, and every caller gives the room of a path
+T3|we_ai_path.c|wpe_path_look_name|real|1|fixed|no place yet is a NUL at 0
+T3|we_ai_path.c|wpe_path_look_write|real|1|fixed|no place yet is a NUL at 0
+T2|we_ai_path.c|wpe_path_resolve|rest|1|checked|a path as long as the room is refused before the copy
+T3|we_ai_path.c|wpe_path_resolve|out|3|checked|a place as long as the room is refused before the copy; the way starts as "/"
+T3|we_ai_path.c|wpe_path_resolve_for_read|real|1|fixed|no place yet is a NUL at 0
+T3|we_ai_path.c|wpe_scope_classify|real|2|checked|the place is copied only when it fits, else left empty
+T3|we_ai_quote.c|wpe_ai_shell_quote|dst|6|checked|its two callers size the room first: wpe_ai_shell_quote_dup makes it, ws_quote_whole refuses a word that would not fit
+T2|we_ai_ui.c|ai_agent_fetch_as_text|werr|1|fixed|no reason yet is a NUL at 0
+T3|we_ai_ui.c|ai_box_closed_row|out|1|fixed|a row that could not be made is a NUL at 0
+T3|we_ai_ui.c|ai_build_command|out|3|fixed|a command that does not fit, or none, is a NUL at 0: it is not run
+T2|we_ai_ui.c|ai_chat_forget_header|g_ai_header_shown|1|fixed|no header shown is a NUL at 0
+T2|we_ai_ui.c|ai_chat_type_char|u8|1|fixed|one ASCII byte
+T3|we_ai_ui.c|ai_compose_trim_end|text|1|sized|takes blanks off the end of a text, in place
+T2|we_ai_ui.c|ai_conv_next_turn|err|1|fixed|no reason yet is a NUL at 0
+T3|we_ai_ui.c|ai_diag_block|buf|1|fixed|no diagnostics is a NUL at 0; one that does not fit is left out whole by its own writer
+T3|we_ai_ui.c|ai_diff_add_row|text|1|checked|keeps a pointer to a row made whole; past the last slot the row is freed and the box says rows are missing
+T2|we_ai_ui.c|ai_edit_launch|err|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_ui.c|ai_enqueue|goal|2|checked|the request comes from a field or the composer, which hold AI_PROMPT_MAX bytes at most; the queue's room is as large
+T2|we_ai_ui.c|ai_header_text_shown|g_ai_header_shown|2|checked|shown: what the header row last held, compared to see if it must be painted again
+T3|we_ai_ui.c|ai_hook_command|cmd|2|fixed|a command that does not fit is a NUL at 0: it is not run and the reason is said
+T3|we_ai_ui.c|ai_html_add_space|out|1|sized|one blank for a mark of the page that is longer; the text was made at the page's length
+T3|we_ai_ui.c|ai_html_put_char|out|1|sized|one byte for one or more of the page; the text was made at the page's length
+T3|we_ai_ui.c|ai_html_mark_cut|out|1|checked|the words that say the page was cut go in only when they fit
+T2|we_ai_ui.c|ai_in_cut|g_ai_input|2|sized|closes the gap of what he deleted, in place
+T2|we_ai_ui.c|ai_in_insert|g_ai_input|3|checked|what does not fit is refused whole (ai_in_fits) and he is told
+T2|we_ai_ui.c|ai_input_clear|g_ai_input|1|fixed|an empty input is a NUL at 0
+T3|we_ai_ui.c|ai_mp_start|why|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_ui.c|ai_pane|seg|2|checked|shown: a row holds what fits and the next row goes on from there, so nothing is lost
+T2|we_ai_ui.c|ai_ready_model_step|why|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_ui.c|ai_say_history_cut|g_ai_history_cut_said|1|fixed|nothing said is a NUL at 0
+T3|we_ai_ui.c|ai_scope_ask_read|folder|1|fixed|no folder yet is a NUL at 0
+T2|we_ai_ui.c|ai_sr_missing|snip|2|checked|shown: the first line of the text an edit looked for, in the sentence that says it was not found
+T2|we_ai_ui.c|ai_status_text|reads|1|fixed|no folders to read is a NUL at 0
+T3|we_ai_ui.c|ai_strip_blanks|s|2|sized|takes blanks off both ends of a text, in place
+T2|we_ai_ui.c|ai_trace_history_heads|head|2|checked|the first bytes of a message for the trace a test reads
+T3|we_ai_ui.c|ai_url_host|out|2|checked|shown: the host in a question. A host too long for the room is told apart by ai_taint_host_whole, and no yes is kept for it
+T2|we_ai_ui.c|ai_wait_box_body_paint|row|2|checked|shown: the row of the waiting box, as wide as the box
+T2|we_ai_ui.c|e_ai_agent|goal|1|fixed|nothing typed yet is a NUL at 0
+T3|we_ai_ui.c|e_ai_compose|out|1|checked|a text as long as the room is refused before the copy (strlen(text) >= outsz)
+T2|we_ai_ui.c|e_ai_edit|instr|1|fixed|nothing typed yet is a NUL at 0
+T2|we_ai_ui.c|e_ai_host|err|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_ui.c|e_ai_host|task|1|fixed|nothing typed yet is a NUL at 0
+T2|we_ai_ui.c|e_ai_plan|task|1|fixed|nothing typed yet is a NUL at 0
+T3|we_ai_ui.c|e_ai_prompt|out|2|fixed|nothing typed, or a field that does not fit, is a NUL at 0
+T2|we_ai_ui.c|wpe_ai_flash|msg|2|checked|shown: a line of the bottom row stops at the screen's width
+T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|fixed|no checkpoint is a NUL at 0
+T2|we_ai_ws.c|ck_clear|ck_leaf|1|fixed|no checkpoint is a NUL at 0
+T2|we_ai_ws.c|ck_clear|ck_priv_index|1|fixed|no checkpoint is a NUL at 0
+T2|we_ai_ws.c|ck_clear|ck_priv_objects|1|fixed|no checkpoint is a NUL at 0
+T2|we_ai_ws.c|ck_clear|ck_ref|1|fixed|no checkpoint is a NUL at 0
+T2|we_ai_ws.c|wpe_ai_apply_replay_workspace|ws_replay_root|2|fixed|a workspace that cannot be resolved is a NUL at 0
+T3|we_ai_ws.c|wpe_ai_scope_folder_of|dir|3|fixed|no folder is a NUL at 0, and the folder of a file at the top is "/"
+T3|we_ai_ws.c|wpe_ai_scope_judge|real|1|fixed|no other place is a NUL at 0
+T3|we_ai_ws.c|wpe_ai_window_hook_copy|tmp|1|checked|a name as long as the room is refused before the copy is made (strlen(full) >= sz)
+T2|we_ai_ws.c|ws_apply_folders_name|so_far|4|checked|a folder that does not fit refuses the plan before anything is written
+T3|we_ai_ws.c|ws_apply_item_dir|dir|2|checked|the path is one of the workspace's, shorter than the room of a path every caller gives
+T2|we_ai_ws.c|ws_apply_journal_write|journal|2|fixed|no journal is a NUL at 0
+T2|we_ai_ws.c|ws_apply_old_read|old_sha|1|fixed|a file that was not there has no digest, a NUL at 0
+T3|we_ai_ws.c|ws_apply_ref_ask|id|1|fixed|no commit yet is a NUL at 0
+T2|we_ai_ws.c|ws_checkpoint_snapshot|ck_snapdir|1|fixed|no folder yet is a NUL at 0
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_alt_objects|1|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_index|1|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_objects|1|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_ref|1|fixed|no git checkpoint is a NUL at 0
+T3|we_ai_ws.c|ws_commit_seam|buf|1|fixed|a test's text that could not be made is a NUL at 0
+T3|we_ai_ws.c|ws_git_expand|out|3|checked|a line that does not fit is refused (used + take + 1 > n) and no git runs
+T3|we_ai_ws.c|ws_git_fmt|cmd|1|fixed|a line that could not be made is a NUL at 0 and no git runs
+T2|we_ai_ws.c|ws_git_stash_ref|ck_alt_objects|2|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_index|2|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_objects|2|fixed|no git checkpoint is a NUL at 0
+T2|we_ai_ws.c|ws_git_stash_ref|ck_ref|1|sized|the ref was read into an array of the same size
+T2|we_ai_ws.c|ws_hook_blob_next|line|2|checked|a head line as long as the room is refused (hl >= sizeof)
+T3|we_ai_ws.c|ws_line_value|value|2|checked|a value as long as the room is refused (len >= sz)
+T3|we_ai_ws.c|ws_output_reason|buf|2|checked|shown: git's first line in the sentence that says why something failed stops at the room
+T3|we_ai_ws.c|ws_present_summary_line|out|1|fixed|a line that could not be made is a NUL at 0
+T2|we_ai_ws.c|ws_record_root|ck_rdir|2|fixed|a workspace that cannot be held is a NUL at 0, and there is no checkpoint
+T2|we_ai_ws.c|ws_root_forget|ck_rdir|1|fixed|no workspace is a NUL at 0
+T2|we_ai_ws.c|ws_say_text_line|line|2|checked|shown: a line a hook printed or a file holds, in Messages, stops at the room
+T3|we_ai_ws.c|ws_stage_make|bad|1|fixed|no file to name is a NUL at 0
+T2|we_ai_ws.c|ws_stage_put_link|target|1|checked|ends what readlink gave; the target's digest is compared before the link is made, so a cut one is refused
+T3|we_ai_ws.c|ws_state_folder_make|path|1|fixed|no folder is a NUL at 0
+T3|we_ai_ws.c|ws_strip_name_slash|out|2|checked|a name as long as the room is refused (n >= sz)
+T3|we_ai_ws.c|ws_strip_slash|d|1|sized|takes a last slash off a path, in place
 T3|we_ai.c|ai_temperature_format|buf|1|fixed|drops trailing zeros of a number printed as at most AI_TEMPERATURE_TEXT_MAX digits; no model text
 T2|we_ai.c|ai_profile_got|why|1|fixed|stores the NUL that empties the reason; the reason text goes through the bounded display formatter
 T3|we_ai.c|ai_mock_usage_text|out|1|fixed|stores a NUL on the mock's usage line, built from two numbers and a fixed word; no model text

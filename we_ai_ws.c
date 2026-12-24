@@ -5080,6 +5080,11 @@ static int ws_protect_home(int where, int access, const char *root, const char *
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 
+/* Which repositories the identity a git is handed must hold for. */
+#define WS_IDENTITY_THIS_ONE   0
+#define WS_IDENTITY_NESTED_TOO 1
+static void ws_identity_hand(const char *root, int nested);
+
 /**
  * wpe_ai_scope_unplaced_too_long - Is this path unplaceable only because its name is too long?
  * @path: the file, as the model named it.
@@ -5730,6 +5735,14 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  return 1;
 }
 
+/* How a folder is opened that is only a way to a file in it: a folder the user may write in and not list is
+   one too.  Where the system has no such way, it must be one he may read. */
+#ifdef O_PATH
+# define WS_FOLDER_WAY O_PATH
+#else
+# define WS_FOLDER_WAY O_RDONLY
+#endif
+
 /**
  * ws_revert_outside_open - Open the folder of a reviewed file that is beyond the workspace.
  * @f: any window of the editor; @what: "restore" or "remove"; @path: the file as the review names it;
@@ -5748,7 +5761,7 @@ static int ws_revert_outside_open(FENSTER *f, const char *what, const char *path
  if (!slash || WPE_FMT_WHOLE(dir, "%.*s", (int)(slash - path + 1), path) != WPE_FMT_OK ||
      wpe_path_copy(leaf, n, slash + 1) != 0)
   return ws_revert_failed(f, what, path, strerror(ENAMETOOLONG));
- *dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ *dirfd = open(dir, WS_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
  if (*dirfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
  wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
  return 0;
@@ -5864,18 +5877,6 @@ static WsGitReply ws_git_entry_is_link(const char *rel)
      ws_quote_whole(qs, sizeof qs, spec) != 0 ||
      ws_git_fmt(cmd, sizeof cmd, WS_LINK_LINE, q, ck_ref, qs) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
  return ws_git_ask(WS_GITQ_LINK, cmd, WS_GIT_KIND_READ);
-}
-
-/**
- * ws_remove_name - Take away the file a dead editor's apply made, when its record is played back.
- * @path: the name, just looked at.
- * Return: 0 when the name is gone or was never there, -1 with errno.
- *
- * The unlink acts on the name itself and never on what a link leads to.
- */
-static int ws_remove_name(const char *path)
-{
- return (unlink(path) != 0 && errno != ENOENT) ? -1 : 0;
 }
 
 /**
@@ -7505,6 +7506,7 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
   return -1;
  }
  ws_hook_room_use(&use, answers, &ask, stage);
+ ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* a hook that signs the message off names the same person */
  if (ws_hook_wait_begin(&w, cmd, stage, &use, own) != 0) {
   if (wpe_ai_capture_start_errno() == ECANCELED) {
    r->how = WS_HOOKS_STOPPED;                 /* Esc ended the wait for the command the user stopped: said as a stop */
@@ -9423,22 +9425,54 @@ static int ws_replay_old_bytes(const char *record, unsigned long k, unsigned lon
 /**
  * ws_replay_put_back - Give a file of a dead editor's apply its old bytes, or take it away when the apply made it.
  * @record/@k: the record and the item's number; @existed/@oldlen/@oldsha: what the record holds of the old file;
- * @real/@x: where the file is and what the look found.
+ * @dirfd/@leaf/@x: the file's folder, open, its name there and what the look found.
  * Return: WS_REPLAY_PUT_BACK, or WS_REPLAY_LEFT when it could not be.
  */
 static WsReplayFile ws_replay_put_back(const char *record, unsigned long k, int existed, unsigned long oldlen, const char *oldsha,
-                                       const char *real, const WpeWriteExpect *x)
+                                       int dirfd, const char *leaf, const WpeWriteExpect *x)
 {
  WpeWriteOutcome o;
  char *old;
  size_t len;
  int rc;
 
- if (!existed) return ws_remove_name(real) == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+ if (!existed) return wpe_write_unlink_at(dirfd, leaf) == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
  if (ws_replay_old_bytes(record, k, oldlen, oldsha, &old, &len) != 0) return WS_REPLAY_LEFT;
- rc = wpe_write_restore_text(real, old, len, WPE_WRITE_NO_RECORDED_MODE, NULL, x, &o);
+ rc = wpe_write_restore_text_at(dirfd, leaf, old, len, WPE_WRITE_NO_RECORDED_MODE, NULL, x, &o);
  free(old);
  return rc == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+}
+
+/**
+ * ws_replay_folder_open - Open the folder of a journaled file, following no link, and see that the file is still the one.
+ * @root: the journaled folder; @rel: the file below it; @x: the look taken before its bytes were read;
+ * @leaf: receives its name in the folder.
+ * Return: the folder's descriptor, or -1 when the way or the file is not the same any more.
+ *
+ * What the user gets: the file whose bytes were compared is the one that is changed or taken away, so a link that
+ * takes a folder's name in between leads the replay to nothing of theirs.
+ */
+static int ws_replay_folder_open(const char *root, const char *rel, const WpeWriteExpect *x, const char **leaf)
+{
+ const char *slash = strrchr(rel, '/');
+ char dir[WPE_PATH_SIZE];
+ WpeWriteExpect now;
+ int rootfd, dirfd;
+
+ *leaf = slash ? slash + 1 : rel;
+ if (WPE_FMT_WHOLE(dir, "%.*s", slash ? (int)(slash - rel) : 0, rel) != WPE_FMT_OK) return -1;
+ rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (rootfd < 0) return -1;
+ dirfd = wpe_write_folder_open(rootfd, dir);
+ close(rootfd);
+ if (dirfd < 0) return -1;
+ ws_apply_expect_at(dirfd, *leaf, &now);
+ if (!now.exists || wpe_seen_judge_untouched(&x->seen, &now.seen) != WPE_SEEN_SAME) {
+  close(dirfd);
+  return -1;
+ }
+ wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
+ return dirfd;
 }
 
 /**
@@ -9456,7 +9490,9 @@ static WsReplayFile ws_replay_one_file(const char *record, const char *root, cha
  unsigned long long k, existed, oldlen;
  WpeWriteExpect x;
  WpeReadOutcome ro;
+ const char *leaf;
  size_t len;
+ int dirfd;
  WsReplayFile did;
 
  *left = w[6];
@@ -9468,9 +9504,11 @@ static WsReplayFile ws_replay_one_file(const char *record, const char *root, cha
  if (!now) return wpe_read_outcome_missing(&ro) && !existed ? WS_REPLAY_UNTOUCHED : WS_REPLAY_LEFT;
  wpe_runhash_sha256_hex(now, len, hex);
  free(now);
- if (strcmp(hex, w[4]) == 0) did = ws_replay_put_back(record, (unsigned long)k, (int)existed, (unsigned long)oldlen, w[3], real, &x);
- else if (existed && strcmp(hex, w[3]) == 0) did = WS_REPLAY_UNTOUCHED;
- else did = WS_REPLAY_LEFT;
+ if (strcmp(hex, w[4]) != 0) return existed && strcmp(hex, w[3]) == 0 ? WS_REPLAY_UNTOUCHED : WS_REPLAY_LEFT;
+ dirfd = ws_replay_folder_open(root, w[6], &x, &leaf);
+ if (dirfd < 0) return WS_REPLAY_LEFT;
+ did = ws_replay_put_back(record, (unsigned long)k, (int)existed, (unsigned long)oldlen, w[3], dirfd, leaf, &x);
+ close(dirfd);
  return did;
 }
 
@@ -10325,6 +10363,7 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
   return -1;
  memset(&use, 0, sizeof use);
  use.held = &s->room;
+ ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* after the last question to git: the next start takes it */
  out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, signing, &use);
  ws_output_reason(out, made->status, made->reason, sizeof made->reason);
  if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
@@ -11070,17 +11109,18 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  */
 static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
 {
- size_t len, i;
+ size_t len, i, n = 0;
  const char **files;
  char *buf = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &len);
 
  if (!buf) { wpe_gitfacts_fail(facts); return; }
- if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0) wpe_gitfacts_fail(facts);
+ if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0 || wpe_gitfacts_user_files_done(facts) != 0) wpe_gitfacts_fail(facts);
  free(buf);
- files = calloc(facts->nfiles + 1, sizeof *files);
+ files = calloc(facts->n + 1, sizeof *files);
  if (!files) { wpe_gitfacts_fail(facts); return; }
- for (i = 0; i < facts->nfiles; i++) files[i] = wpe_gitfacts_file(facts, i);
- wpe_contain_facts_files_set(files, facts->nfiles);
+ for (i = 0; i < facts->n; i++)
+  if (wpe_gitfacts_read_file(facts, i)) files[n++] = wpe_gitfacts_read_file(facts, i);   /* an include for some folders only, too */
+ wpe_contain_facts_files_set(files, n);
  free(files);
 }
 
@@ -11294,38 +11334,132 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
  return agree && how == WPE_AI_WAIT_WHOLE;
 }
 
-/** wpe_ai_git_identity_hand - See we_ai.h. */
-void wpe_ai_git_identity_hand(FENSTER *f)
+/**
+ * ws_identity_mail_variable - The address git takes from $EMAIL, or NULL.
+ * @who: the identity the configuration gives.
+ *
+ * git takes the variable when no user.email is set anywhere, unless user.useConfigOnly forbids it: the commit is
+ * then refused, as in his own terminal.  The sandbox does not pass the variable on.
+ */
+static const char *ws_identity_mail_variable(const char *const who[WPE_GIT_IDENTITY_VALUES])
 {
- char rroot[WPE_PATH_SIZE];
- char *root = ws_root(f);
- const WpeGitFacts *kept;
- const char *who[WPE_GIT_IDENTITY_VALUES];
- int found;
+ const char *mail = getenv("EMAIL");
 
- wpe_contain_git_identity_clear();
- if (!root)
-  return;
- if (!realpath(root, rroot)) {
-  free(root);
-  return;
- }
- free(root);
+ if (!mail || !*mail || !wpe_git_identity_takes_mail_variable(who))
+  return NULL;
+ return mail;
+}
+
+/**
+ * ws_identity_facts - What git says of the folder @root, kept or asked for now.
+ * @root: a folder; @rroot: receives it resolved.  Return: the facts (the cache's), or NULL when they cannot be had.
+ */
+static const WpeGitFacts *ws_identity_facts(const char *root, char rroot[WPE_PATH_SIZE])
+{
+ const WpeGitFacts *kept;
+
+ if (!realpath(root, rroot))
+  return NULL;
  kept = wpe_gitfacts_cache_get(rroot);
  if (!kept && !ws_facts_is_given_up(rroot))
   kept = ws_facts_ask_for_write(rroot);
+ return kept;
+}
+
+/* Where each value of a commit's identity comes from, in git's order: the variable, its own key, the general one. */
+static const struct { const char *variable; int own, general; } ws_identity_from[] = {
+ { "GIT_AUTHOR_NAME", WPE_GIT_AUTHOR_NAME, WPE_GIT_USER_NAME },
+ { "GIT_AUTHOR_EMAIL", WPE_GIT_AUTHOR_EMAIL, WPE_GIT_USER_EMAIL },
+ { "GIT_COMMITTER_NAME", WPE_GIT_COMMITTER_NAME, WPE_GIT_USER_NAME },
+ { "GIT_COMMITTER_EMAIL", WPE_GIT_COMMITTER_EMAIL, WPE_GIT_USER_EMAIL }
+};
+#define WS_IDENTITY_PARTS (sizeof ws_identity_from / sizeof ws_identity_from[0])
+
+/**
+ * ws_identity_part - One value a commit carries by the settings @set, or "" when they do not say.
+ * @project: with what the facts say of each setting's file, or NULL; @from_project: receives whether the value is the
+ * project's, when not NULL.
+ */
+static const char *ws_identity_part(char *const set[WPE_GIT_IDENTITY_VALUES], size_t part,
+                                    const unsigned char *project, int *from_project)
+{
+ const char *exported = getenv(ws_identity_from[part].variable);
+ int key = ws_identity_from[part].own;
+
+ if (from_project) *from_project = 0;
+ if (exported && *exported)
+  return exported;
+ if (!set[key] || !*set[key])
+  key = ws_identity_from[part].general;
+ if (!set[key])
+  return "";
+ if (from_project) *from_project = project[key];
+ return set[key];
+}
+
+/** wpe_ai_git_identity_of_project - See we_ai.h. */
+char *wpe_ai_git_identity_of_project(FENSTER *f)
+{
+ char rroot[WPE_PATH_SIZE], *root = ws_root(f);
+ const WpeGitFacts *kept = root ? ws_identity_facts(root, rroot) : NULL;
+ const char *here[WS_IDENTITY_PARTS];
+ size_t i;
+ int another = 0, project;
+
+ free(root);
+ if (!kept)
+  return NULL;
+ for (i = 0; i < WS_IDENTITY_PARTS; i++) {
+  here[i] = ws_identity_part(kept->git_identity, i, kept->identity_from_project, &project);
+  another |= project && strcmp(here[i], ws_identity_part(kept->user_git_identity, i, NULL, NULL)) != 0;
+ }
+ if (!another)
+  return NULL;
+ if (strcmp(here[0], here[2]) == 0 && strcmp(here[1], here[3]) == 0)
+  return wpe_fmt_dup("%s <%s>", here[0], here[1]);
+ return wpe_fmt_dup("%s <%s>, committer %s <%s>", here[0], here[1], here[2], here[3]);
+}
+
+/** wpe_ai_git_identity_hand - See we_ai.h. */
+void wpe_ai_git_identity_hand(FENSTER *f)
+{
+ char *root = ws_root(f);
+
+ wpe_contain_git_identity_clear();
+ if (root) ws_identity_hand(root, WS_IDENTITY_NESTED_TOO);
+ free(root);
+}
+
+/**
+ * ws_identity_hand - Hand the identity git would commit as in the folder @root to the next start of a git that commits.
+ * @nested: WS_IDENTITY_NESTED_TOO when the command may commit in any repository below the folder (they must agree),
+ * WS_IDENTITY_THIS_ONE for the review's own commit, which is made in one.
+ */
+static void ws_identity_hand(const char *root, int nested)
+{
+ char rroot[WPE_PATH_SIZE];
+ const WpeGitFacts *kept = ws_identity_facts(root, rroot);
+ const char *who[WPE_GIT_IDENTITY_VALUES], *mail;
+ int found;
+
+ wpe_contain_git_identity_clear();
  if (!kept) {
   wpe_ai_trace("commit identity not handed: it could not be asked");
   return;
  }
  found = wpe_gitfacts_identity(kept, who);
- if (found == 0) {
+ mail = ws_identity_mail_variable((const char *const *)who);
+ if (found == 0 && !mail) {
   wpe_ai_trace("commit identity not handed: none is configured");
   return;
  }
- if (!ws_identity_nested_agree(rroot, (const char *const *)who)) {
+ if (nested == WS_IDENTITY_NESTED_TOO && !ws_identity_nested_agree(rroot, (const char *const *)who)) {
   wpe_ai_trace("commit identity not handed: repositories below the workspace do not agree, or it could not be asked");
   return;
+ }
+ if (mail) {
+  who[WPE_GIT_USER_EMAIL] = mail;
+  found++;
  }
  if (wpe_contain_git_identity_set((const char *const *)who) != 0)
   wpe_ai_trace("commit identity not handed: out of memory");
@@ -12435,7 +12569,15 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  */
 static int ws_review_commit(FENSTER *f, ws_change *c, int n)
 {
- int confirmed = e_add_arguments(ws_commit_msg, sizeof ws_commit_msg, "Commit message", f, 0, AltB, NULL);
+ char *whose = wpe_ai_git_identity_of_project(f), line[WPE_AI_REFUSAL_LINE_MAX];
+ int confirmed;
+
+ if (whose && WPE_FMT_SHOWN(line, "   %s", whose) != WPE_FMT_FAILED) {
+  wpe_ai_message("[AI] it commits as (from this project):", f);      /* a line of Messages is one row: the person has one of its own */
+  wpe_ai_message(line, f);
+ }
+ free(whose);
+ confirmed = e_add_arguments(ws_commit_msg, sizeof ws_commit_msg, "Commit message", f, 0, AltB, NULL);
 
  /* However he left the dialog, it was his act: what the commit asks next, and the review that comes back
     after an Esc or an empty message, open for him and not behind a key he does not know he owes. */

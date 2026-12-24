@@ -648,8 +648,12 @@ static void other_table_child(const char *side, pid_t host_pid)
 	char name[64];
 	pid_t inner;
 
+#ifdef CLONE_NEWPID
 	if (unshare(CLONE_NEWUSER | CLONE_NEWPID) != 0)
 		_exit(77);
+#else
+	_exit(77);                     /* no pid namespace to look from: the row is skipped */
+#endif
 	inner = fork();
 	if (inner != 0) {
 		int st = test_wait_child(inner, CHILD_END_MS);

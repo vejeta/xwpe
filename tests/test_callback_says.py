@@ -115,6 +115,108 @@ def test_an_error_said_by_a_callback_opens_at_the_turn(tmp_path):
         assert wait_until(s, lambda: SAID not in shown(s), 10, what="the box to close"), shown(s)
 
 
+BAR_WORDS = "F1 Help"         # the window's own bar, which names keys that do nothing under a box
+BOX_KEYS = "Esc Close"        # what the row names under an error box: the keys the box takes
+
+
+def bottom_row(s):
+    return s.display(drain=0.3)[-1]
+
+
+def test_the_row_under_a_box_from_a_callback_names_the_boxs_keys_and_the_bar_is_back_after_it(tmp_path):
+    """T-row-1: a box a callback told opens at the turn; while it is up the bottom row names the keys the box
+    takes and none of the window behind it, and once it is closed the bar of the state the user is in is back
+    at once."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        assert BAR_WORDS in bottom_row(s), "the bar should show before the box:\n" + shown(s)
+        desk.ask()
+        check_opens_at_the_turn(s, desk)
+        row = bottom_row(s)
+        assert BOX_KEYS in row and BAR_WORDS not in row, "under the box the row says %r" % row
+        close_box(s, desk)
+        assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
+
+
+def test_the_row_under_a_box_from_the_users_key_names_no_key_of_the_window_and_the_bar_is_back(tmp_path):
+    """T-row-2: the question Alt-X asks over a changed file is a box from his own key: the row under it names
+    no key of the window behind it, and Esc brings the bar back at once."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key("x", delay=0.5)
+        assert BAR_WORDS in bottom_row(s), shown(s)
+        s.key(ALT_X, delay=1.0)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        assert BAR_WORDS not in bottom_row(s), "under the question the row names keys: %r" % bottom_row(s)
+        s.key(ESC, delay=1.0)
+        assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
+
+
+def test_the_row_under_a_box_still_names_the_boxs_keys_after_the_screen_changed_size(tmp_path):
+    """T-row-5: the screen changes size while an error box is up and while the question of Alt-X is up: the
+    repaint of the row names the keys of the box, not the window's."""
+    s, desk = editor(tmp_path, "callback-says:1@1", cols=100, rows=30)
+    with s:
+        desk.ask()
+        check_opens_at_the_turn(s, desk)
+        s.resize(80, 24, delay=1.0)
+        row = bottom_row(s)
+        assert BOX_KEYS in row and BAR_WORDS not in row, "after the resize the row says %r" % row
+        close_box(s, desk)
+        s.key("x", delay=0.5)
+        s.key(ALT_X, delay=1.0)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        s.resize(100, 30, delay=1.0)
+        assert BAR_WORDS not in bottom_row(s), "after the resize the question's row says %r" % bottom_row(s)
+        s.key(ESC, delay=1.0)
+
+
+def test_a_question_box_with_one_button_names_no_tab_on_the_row(tmp_path):
+    """T-row-6: the box of a search that found nothing has only Ok: its row names Enter and Esc and no Tab,
+    which has nowhere to go there."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key(F4)
+        assert wait_screen(s, "Find"), shown(s)
+        s.key("zzqq")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: "Enter Ok" in bottom_row(s), 10, what="the box's own keys"), shown(s)
+        assert "Tab" not in bottom_row(s), "the row says %r" % bottom_row(s)
+        s.key(ESC)
+
+
+def test_a_question_opened_from_a_menu_names_its_keys_through_a_resize(tmp_path):
+    """T-row-7: File > Quit over a changed file asks to save; the row names the question's keys, also after
+    the screen changed size, and the window's keys are back once it is answered."""
+    s, desk = editor(tmp_path, "callback-says:1@1", cols=80, rows=24)
+    with s:
+        s.key("x", delay=0.5)
+        s.menu("\033f", "q", delay=1.0)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        assert "Esc Cancel" in bottom_row(s), "under the question the row says %r" % bottom_row(s)
+        s.resize(100, 30, delay=1.0)
+        row = bottom_row(s)
+        assert "Esc Cancel" in row and BAR_WORDS not in row, "after the resize the row says %r" % row
+        s.key(ESC, delay=1.0)
+        assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
+
+
+def test_the_bar_is_back_after_a_notice_shown_when_a_quit_was_cancelled(tmp_path):
+    """T-row-3: Alt-X typed in the burst of a kept notice asks to save, Esc cancels the quit and the notice's
+    box opens; once it is closed the bar of the state the user is in is back at once."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        s.burst(ALT_X)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        s.key(ESC)
+        assert wait_screen(s, SAID), shown(s)
+        assert BAR_WORDS not in bottom_row(s), "under the notice the row names keys: %r" % bottom_row(s)
+        s.key(ESC)
+        assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
+
+
 def test_an_error_said_under_a_dialog_waits_for_it_to_close(tmp_path):
     """T-err-2: no box over the dialog, a letter typed in its field is in it,
     and the box opens when the dialog is closed."""
@@ -612,13 +714,13 @@ def test_quitting_in_the_burst_of_a_wide_ok_notice_keeps_its_reason(tmp_path):
 
 
 def _ok_is_inside_the_frame(rows):
-    """The OK button's row is followed by the box's bottom border before the status row."""
-    ok = [i for i, r in enumerate(rows) if " OK " in r and "F1 Help" not in r]
-    status = [i for i, r in enumerate(rows) if "F1 Help" in r]
-    if not ok or not status:
+    """The OK button's row is followed by the box's bottom border before the bottom row (the last one,
+    which under a box names the box's own keys and no key of the window behind it)."""
+    ok = [i for i, r in enumerate(rows) if " OK " in r]
+    if not ok:
         return False
     border = [i for i, r in enumerate(rows) if i > ok[0] and "mqq" in r]
-    return bool(border) and border[0] < status[0]
+    return bool(border) and border[0] < len(rows) - 1
 
 
 # The editor's grid is never narrower than 30 columns (a terminal of 20 gets a grid of 30, clipped by the

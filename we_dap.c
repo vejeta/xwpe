@@ -1461,8 +1461,8 @@ static void dap_keep_start_words(e_dap_session *s, const char *txt)
     the start of a line, and count what was left out. */
  cut = s->start_words_n - DAP_START_WORDS_MAX;
  nl = memchr(s->start_words + cut, '\n', s->start_words_n - cut);
- if (nl)
-  cut = (size_t)(nl - s->start_words) + 1;
+ if (nl && (size_t)(nl - s->start_words) + 1 < s->start_words_n)
+  cut = (size_t)(nl - s->start_words) + 1;      /* else one long line: cut at the byte */
  memmove(s->start_words, s->start_words + cut, s->start_words_n - cut + 1);
  s->start_words_n -= cut;
  s->start_words_left_out += cut;

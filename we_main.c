@@ -996,7 +996,7 @@ static int e_row_bar_waits;     /* the row names an older bar: a box is owed to 
  */
 void e_row_bar_take(FENSTER *f)
 {
- e_row_bar_waits = wpe_paint_box_owed();
+ e_row_bar_waits = wpe_paint_notices_kept() > 0;    /* choose anew only when no notice is left to show */
  if (e_row_bar_waits)
   return;
  blst = f->blst;

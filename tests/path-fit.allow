@@ -13,8 +13,5 @@
 F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 
-# Site 13: a line of the About and system info boxes.
-F4|we_opt.c|"%.*s", room, text|1|site 13
-
 # Site 15: the language server's name on the bottom bar.
 F4|we_bars.c|keep, server, mark|1|site 15

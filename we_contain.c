@@ -130,11 +130,11 @@ static int contain_hook_cache_host(const ContainHookCache *c, char *out, size_t 
 }
 
 /* The entries the owner adds to an environment that no list holds: PATH and TERM, the two of a git run in
-   a repository above its workspace (GIT_DIR, GIT_WORK_TREE), the four of the identity handed to git work,
-   and the end of the vector.  The lists' own entries are counted from the lists (contain_env_room). */
+   a repository above its workspace (GIT_DIR, GIT_WORK_TREE), a key and a value for each setting of the
+   identity handed to git work, and the end of the vector.  The lists' own entries are counted from the lists (contain_env_room). */
 #define CONTAIN_ENV_OWN_ENTRIES 2
 #define CONTAIN_ENV_REPO_ENTRIES 2
-#define CONTAIN_ENV_IDENTITY_ENTRIES 4
+#define CONTAIN_ENV_IDENTITY_ENTRIES (2 * WPE_GIT_IDENTITY_VALUES)
 #define CONTAIN_ENV_END_ENTRY 1
 
 /* ---- the profiles --------------------------------------------------------- */
@@ -6822,6 +6822,7 @@ static int contain_mounts_read(const char *text, FILE *stream, ContainMounts *t,
  return rc;
 }
 
+#ifdef O_PATH
 /** contain_mount_id_line - The number of the "mnt_id:" line of an open file's description.  Return: 0, or -1 when there is none. */
 static int contain_mount_id_line(FILE *fp, int *id)
 {
@@ -6834,6 +6835,7 @@ static int contain_mount_id_line(FILE *fp, int *id)
   }
  return -1;
 }
+#endif
 
 /**
  * contain_mount_id_of - The ID of the mount that serves @path, as field 1 of the table gives it.
@@ -9962,6 +9964,10 @@ static const char *const contain_git_work_env[] = {
  "GIT_CONFIG_KEY_3=gc.reflogExpire", "GIT_CONFIG_VALUE_3=never",
  "GIT_CONFIG_KEY_4=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_4=never", NULL
 };
+/* The names git reads settings from, numbered from 0. */
+#define CONTAIN_GIT_SETTING_COUNT "GIT_CONFIG_COUNT"
+#define CONTAIN_GIT_SETTING_KEY   "GIT_CONFIG_KEY_"
+#define CONTAIN_GIT_SETTING_VALUE "GIT_CONFIG_VALUE_"
 #define CONTAIN_GIT_DIR_ENTRY "GIT_DIR=%s"
 #define CONTAIN_GIT_TREE_ENTRY "GIT_WORK_TREE=%s"
 
@@ -10550,14 +10556,6 @@ static int contain_plan_endpoint(WpeContainPlan *plan, const WpeContainProfile *
    child's vector, nowhere else, and never written to a trace, the pane or a report. */
 static char *contain_identity[WPE_GIT_IDENTITY_VALUES];
 
-/* The variable git reads each value from, and the entry that sets it. */
-static const struct { const char *name, *entry; } contain_identity_env[WPE_GIT_IDENTITY_VALUES] = {
- [WPE_GIT_AUTHOR_NAME] = { "GIT_AUTHOR_NAME", "GIT_AUTHOR_NAME=%s" },
- [WPE_GIT_AUTHOR_EMAIL] = { "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_EMAIL=%s" },
- [WPE_GIT_COMMITTER_NAME] = { "GIT_COMMITTER_NAME", "GIT_COMMITTER_NAME=%s" },
- [WPE_GIT_COMMITTER_EMAIL] = { "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_EMAIL=%s" }
-};
-
 /** contain_identity_forget - Let go of the identity: the start it was handed for has used it. */
 static void contain_identity_forget(void)
 {
@@ -10594,50 +10592,81 @@ int wpe_contain_git_identity_set(const char *const who[WPE_GIT_IDENTITY_VALUES])
 }
 
 /**
- * contain_env_name_empty - Does the vector hold the variable @name with no text, or not at all?
- * @vec: the vector under construction; @name: "GIT_AUTHOR_NAME".  Return: 1 when it has no usable value.
+ * contain_env_drop_empty_identity - Take the exported identity variables that hold no text out of the vector.
+ * @vec, @n: the vector.
  *
- * An empty value is not a value: git refuses a commit with an empty name whatever else is configured, so
- * a non-empty one the user exported wins and an empty one is replaced.
+ * An empty value is not a value: git refuses a commit with an empty name whatever else is configured, so an
+ * empty one gives way to what is handed.  One that is not empty stays, and git takes it before any config.
  */
-static int contain_env_name_empty(char *const *vec, const char *name)
+static void contain_env_drop_empty_identity(char **vec, size_t *n)
 {
- const char *have = contain_env_value(vec, name);
+ const char *have;
+ int i;
 
- return !have || !*have;
+ for (i = 0; contain_git_identity[i]; i++) {
+  have = contain_env_value(vec, contain_git_identity[i]);
+  if (have && !*have)
+   contain_env_drop_copies(vec, n, contain_git_identity[i], 0);
+ }
+}
+
+/** contain_env_set_made - Give the entry @entry (freed here), or -1 when it is NULL or memory is refused. */
+static int contain_env_set_made(char **vec, size_t *n, char *entry)
+{
+ int rc = entry ? contain_env_set(vec, n, entry) : -1;
+
+ free(entry);
+ return rc;
+}
+
+/** contain_env_settings - How many settings of git the vector holds already (its GIT_CONFIG_COUNT, from the sandbox's own list). */
+static int contain_env_settings(char *const *vec)
+{
+ const char *count = contain_env_value(vec, CONTAIN_GIT_SETTING_COUNT);
+
+ return count ? atoi(count) : 0;
+}
+
+/** contain_commits - Is @p a git that commits for the user: git work of the assistant, or the review's own commit and its hooks? */
+static int contain_commits(const WpeContainProfile *p)
+{
+ if (p->view != WPE_CONTAIN_VIEW_GIT)
+  return p->with_git;
+ return p->git_form == WPE_CONTAIN_FORM_COMMIT || p->git_form == WPE_CONTAIN_FORM_HOOKS;
 }
 
 /**
- * contain_env_add_identity_one - Give one of the four identity variables its value unless the user's own is there.
- * @vec, @n: the vector; @which: WPE_GIT_AUTHOR_NAME or one of its kin.  Return: 0, or -1 out of memory.
- */
-static int contain_env_add_identity_one(char **vec, size_t *n, int which)
-{
- if (!contain_identity[which] || !contain_env_name_empty(vec, contain_identity_env[which].name))
-  return 0;
- return contain_env_append_format(vec, n, contain_identity_env[which].entry, contain_identity[which]);
-}
-
-/**
- * contain_env_add_identity - The identity git would commit as, for git work and nothing else.
- * @vec, @n: the vector; @p: the profile; @in_sandbox: the command runs in namespaces.  Return: 0, or -1 out of memory.
+ * contain_env_add_identity - The identity git would commit as, for a git that commits and nothing else.
+ * @vec, @n: the vector, git's settings in it already; @p: the profile; @in_sandbox: the command runs in namespaces.
+ * Return: 0, or -1 out of memory.
  *
- * What the user gets: a commit the assistant makes in a repository carries the name and address their own
- * git uses there, even though the sandbox's home is empty.  A plain command, a hook, an engine and the
- * editor's own git get nothing, and neither does a command that is not in the sandbox: its home is the
+ * What the user gets: a commit the assistant makes in a repository, and the one the review makes at `c`, carry
+ * the name and address their own git uses there, even though the sandbox's home is empty and shows none of the
+ * files ~/.gitconfig includes.  A plain command, a hook of the editor's, an engine and the editor's other git
+ * starts get nothing, and neither does a command that is not in the sandbox: its home is the
  * user's own and git reads their configuration by itself, repository by repository.  An exported value
- * that is not empty is kept, each name on its own.
+ * that is not empty is kept, each name on its own.  They are handed as settings after those the
+ * sandbox gives git and not as GIT_AUTHOR_* and GIT_COMMITTER_*, so what a command itself says
+ * (git -c user.email=...) wins as it does in the user's terminal.
  */
 static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p, int in_sandbox)
 {
- int i;
+ int i, settings = contain_env_settings(vec), handed = 0;
 
- if (!in_sandbox || !p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
+ if (!in_sandbox || !contain_commits(p))
   return 0;
- for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
-  if (contain_env_add_identity_one(vec, n, i) != 0)
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
+  if (!contain_identity[i])
+   continue;
+  if (contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_KEY "%d=%s", settings + handed, wpe_git_identity_keys[i])) != 0 ||
+      contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_VALUE "%d=%s", settings + handed, contain_identity[i])) != 0)
    return -1;
- return 0;
+  handed++;
+ }
+ if (handed == 0)
+  return 0;
+ contain_env_drop_empty_identity(vec, n);
+ return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_COUNT "=%d", settings + handed));
 }
 
 /** contain_list_len - The entries of a NULL-terminated list. */
@@ -10690,12 +10719,13 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
  if (in_sandbox && p->with_git && p->view != WPE_CONTAIN_VIEW_GIT &&
      contain_env_append_list(vec, n, contain_git_work_env) != 0)
   return -1;
+ if (p->view == WPE_CONTAIN_VIEW_GIT &&
+     contain_env_append_list(vec, n, p->facts ? contain_git_facts_env : contain_git_view_env(p)) != 0)
+  return -1;
  if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;
- if (contain_env_append_list(vec, n, p->facts ? contain_git_facts_env : contain_git_view_env(p)) != 0)
-  return -1;
  return in_sandbox ? contain_env_add_repo(vec, n, workspace) : 0;
 }
 

@@ -70,6 +70,31 @@ def test_a_held_key_dropped_by_the_box_is_not_typed_into_the_file(tmp_path):
     assert _read(target) == OLD_TEXT
 
 
+def test_a_held_enter_that_arrives_before_the_box_is_drawn_leaves_no_empty_lines(tmp_path):
+    """The Enter that submits the Save As name is held down, and its repeats
+    reach the editor in the same breath as the first: before the question is
+    on the screen.  The first is his, the repeats are the key repeating, so
+    none of them waits behind the box and breaks a line of his text."""
+    work = str(tmp_path)
+    target = os.path.join(work, "x.c")
+    with open(target, "w") as fh:
+        fh.write(OLD_TEXT)
+    with EditSession(work, SEED_TEXT) as s:
+        os.write(s.master_fd, (alt("f") + "a").encode())
+        _next_dump(s, lambda d: d.ctx == "filemanager", "the Save As manager")
+        os.write(s.master_fd, ("x.c" + ENTER * 5).encode())    # the name, and Enter held: five in a row
+        _next_dump(s, lambda d: d.ctx == "message" and OVERWRITE_ASK in _blob(s),
+                   "the overwrite question", WAIT_S)
+        for keys, ctx in ((alt("n"), "the question to close"), ("\033", "the manager to close")):
+            left = s.last.ctx
+            os.write(s.master_fd, keys.encode())
+            _next_dump(s, lambda d, left=left: d.ctx != left, ctx, WAIT_S)
+        os.write(s.master_fd, ("z" + F2).encode())
+        wait_for(lambda: s.disk() != SEED_TEXT.encode() or None, "the save", WAIT_S)
+        assert s.disk() == b"z" + SEED_TEXT.encode(), "a held Enter went into the text: %r" % s.disk()
+    assert _read(target) == OLD_TEXT
+
+
 def test_enter_on_the_overwrite_question_answers_it(tmp_path):
     """Save As over a file that exists: the Enter that submitted the name
     opened the box, and a new Enter on its focused button answers it."""

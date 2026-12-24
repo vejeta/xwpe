@@ -93,6 +93,8 @@ typedef struct WpeTypedKey
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
  unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */
+ void *window;                    /* the window a question kept it for (an opaque FENSTER), NULL
+                                     for any: the window he was in is the one that gets it */
  unsigned long hold;              /* the hold of the key when it was taken (key_hold), 0 for none:
                                      it travels with the key, so a repeat read after its release
                                      is still a repeat */
@@ -184,6 +186,14 @@ typedef struct
     itself (an Esc that may begin an arrow)?  0 when none has.  NULL where the
     display reports whole keys. */
  int  (*half_key_ms)(void);
+ /* A box that said the keys it takes (wpe_paint_box_keys): the bottom row names only keys that work, and under
+    a box none of the window's do, so the row names the keys the box takes (@keys) and not the window's; a
+    flash or a status line on the row stays.  The last such box gone: the row names the keys of the state the
+    user is in, at once.  NULL where the display has no bottom row. */
+ void (*box_row_off)(const char *keys);
+ void (*box_row_back)(void);
+ /* The outermost box opens: what the row noted for an earlier box is over (a line on the row that stays). */
+ void (*box_row_new)(void);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */
@@ -221,6 +231,9 @@ typedef struct WpeAsk
                           keeps what was typed before it (WPE_ASK_SERIES) */
  int dropped_text;     /* the text keys among what it ignored */
  int dropped_key;      /* the last of them */
+ int keeps_letters;    /* a question that opened by itself takes no plain key
+                          as an answer: what he types for his file while it
+                          is up is kept for his window (set by its box) */
 } WpeAsk;
 #define WPE_ASK(what) { (what), 0, 0, 0, 0, 0, 0 }
 /* The box of a series the user answers on purpose, as a field is typed in:
@@ -263,6 +276,9 @@ int  wpe_paint_keys_wait_key(void);
 int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
+int  wpe_paint_question_keep(int c);
+void wpe_paint_question_window(void *window);
+int  wpe_paint_question_lost_take(void);
 int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in
    order and an Esc among it is told.  @take_ahead keeps what was typed
@@ -430,10 +446,14 @@ typedef enum
 WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind);
 /* How many notices are kept. */
 int wpe_paint_notices_kept(void);
-/* Is a box owed to the user that a callback, a replay or the loop's own work has kept (a notice is kept and the
-   asker is not the user's key)?  No paint waits for it: a pane that is written to goes on.  Only the choice of
-   the bottom row's bar does (e_row_bar_take). */
-int wpe_paint_box_owed(void);
+/* The box that is open says the keys it takes ("Enter Ok  Esc Close"): the bottom row under it names them.  A
+   box that does not say leaves the row empty. */
+void wpe_paint_box_keys(const char *keys);
+/* The same for the box that opens next, said before it opens (its reader opens it); NULL forgets what was said. */
+void wpe_paint_box_keys_next(const char *keys);
+/* The keys the open box said it takes (wpe_paint_box_keys), for whoever draws the bottom row, or NULL when no box
+   that said its keys is open: a repaint of the row, a resize's among them, names these and not the window's. */
+const char *wpe_paint_box_row_keys(void);
 /* The oldest notice kept, taken; then the count of what a full store refused.
    Return: 1 when @out was filled, 0 when nothing is owed. */
 int wpe_paint_notice_take(char *out, size_t n, int *kind);

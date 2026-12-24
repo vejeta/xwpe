@@ -167,6 +167,25 @@ def test_v2_a_killed_editor_gives_a_modified_file_its_old_bytes_back(tmp_path):
     assert PUT_BACK_WORDS.search(trace) and not _apply_journals(tmp_path)
 
 
+# @scenario SC-ai-contain-d185-apply-fix-replay-swapped
+def test_a_replay_takes_away_the_file_it_looked_at_not_one_behind_a_link_swapped_in_after(tmp_path):
+    """The next start is about to take away gen/x.c of a dead editor's apply when a link to a folder of the user's
+    takes the name of gen.  The user's x.c there stays, and the apply's own goes from the folder that was opened."""
+    ws = tmp_path / "ws"
+    out = tmp_path / "outside"
+    out.mkdir()
+    (out / "x.c").write_text("the user's own\n")
+    _kill_at(tmp_path, ws, "1", paths=(b"gen/x.c",))
+    assert (ws / "gen" / "x.c").read_text() == PLANTED, "the apply did not write the file before the kill"
+    swap = {"XWPE_TEST_FAULT": "revert-swap-after-check:1", "XWPE_TEST_SWAP_DIR": str(ws / "gen"),
+            "XWPE_TEST_SWAP_TO": str(out)}
+    trace = _next_start(tmp_path, ws, lambda: os.path.islink(str(ws / "gen")) and "menu open" in
+                        _trace_text(tmp_path / "trace2.txt"), more=swap)
+    assert os.path.islink(str(ws / "gen")), "the folder was not swapped, so the row shows nothing"
+    assert (out / "x.c").exists(), "the replay took away the user's file behind the link:\n" + trace[-400:]
+    assert not _exists(ws, "gen.orig/x.c"), "the file the apply made is still in the folder that was opened"
+
+
 # ---- the kill windows the seams do not reach ----------------------------------------------------------------
 # @scenario SC-ai-contain-d185-apply-fix-journal-first
 def test_v9_a_kill_before_the_journal_leaves_no_folder_of_the_plan(tmp_path, monkeypatch):

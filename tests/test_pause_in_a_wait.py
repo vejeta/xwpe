@@ -1,0 +1,289 @@
+"""Pause while the program waits stands on the user's own line.
+
+The program is asleep, or waits for a channel or for a key, so the debugger
+stops it in the language's runtime or the C library, which have no source here
+or none the user wrote.  What the user expects is what a crash in library code
+shows: the mark on the innermost line that is his own, and the Stack window for
+the rest.  When no frame is his, the status row says so and nothing is marked.
+"""
+import pytest
+
+from host_tools import require
+from wpe_driver import WpeSession, wait_until
+
+CTRL_G = "\x07"
+PAUSE_START_S = 90         # a build, an adapter and the program's first words
+PAUSE_STOP_S = 15          # the stop after Pause
+RUN_TO_THE_WAIT_S = 4.0    # the program reaches the call it waits in by then
+
+GO_SLEEP = (
+    "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
+    "func main() {\n\tfmt.Println(\"R\" + \"DY\")\n\ttime.Sleep(time.Hour)\n}\n"
+)
+GO_CHANNEL = (
+    "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
+    "func main() {\n\tgo func() {\n\t\tfor {\n\t\t\ttime.Sleep(time.Second)\n\t\t}\n\t}()\n"
+    "\tfmt.Println(\"R\" + \"DY\")\n\t<-make(chan int)\n}\n"
+)
+GO_SYSCALL = (
+    "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n"
+    "func main() {\n\tfmt.Println(\"R\" + \"DY\")\n\tos.Stdin.Read(make([]byte, 1))\n}\n"
+)
+C_READ = (
+    "#include <stdio.h>\n#include <unistd.h>\n\nint main(void)\n{\n  char c;\n"
+    "  printf(\"R%s\\n\", \"DY\");\n  fflush(stdout);\n  read(0, &c, 1);\n  return 0;\n}\n"
+)
+PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
+            % 8)
+PY_SLEEP_LINE = 3
+PYTHON_ASKED = "Pause asked: Python stops when it reaches its next line"
+PYTHON_SLEEP_S = 8        # the sleep of PY_SLEEP
+RUST_SLEEP = (
+    "fn main() {\n    println!(\"R{}\", \"DY\");\n"
+    "    std::thread::sleep(std::time::Duration::from_secs(3600));\n}\n"
+)
+
+# (id, file name, source, the line the program waits on, tools it needs, environment)
+WAITS = [
+    ("go-sleep", "main.go", GO_SLEEP, 10, ("dlv", "go"), {}),
+    ("go-channel", "main.go", GO_CHANNEL, 15, ("dlv", "go"), {}),
+    ("go-syscall", "main.go", GO_SYSCALL, 10, ("dlv", "go"), {}),
+    ("c-read-gdb", "p.c", C_READ, 9, ("gcc", "gdb"), {}),
+    ("rust-sleep-gdb", "main.rs", RUST_SLEEP, 3, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+    ("rust-sleep-lldb-dap", "main.rs", RUST_SLEEP, 3, ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+]
+PARAMS = [pytest.param(*w[1:], id=w[0]) for w in WAITS]
+
+
+def _text(w):
+    return "\n".join(w.display())
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("filename,source,line,tools,env", PARAMS)
+def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, line, tools, env):
+    """The program is asleep, or reads, or waits on a channel: Pause marks
+    the line of his source where it waits, not a line of the runtime."""
+    require(*tools)
+    if filename.endswith(".go"):
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)                     # the start's stop at the entry
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)                     # on: the program prints and waits
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the bar that names Pause while the program runs"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
+                          what="the mark on the line the program waits on"), \
+            "mark on %s, not on line %d:\n%s" % (w.mark_line(), line, _text(w))
+
+
+# @scenario SC-debug-172
+def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
+    """Python's pdb stops a script when its handler runs, which in time.sleep is
+    a moment after the key: the status row says at once that Python stops when
+    it reaches its next line, never a KeyboardInterrupt into the script, and the
+    stop marks the line of the sleep and says Paused."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_SLEEP, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)                     # the session opens
+        assert wait_until(w, lambda: "pdb" in _text(w), PAUSE_START_S,
+                          what="the session under pdb"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)                       # the script is in its sleep
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] or w.mark_line() is not None,
+                          PAUSE_STOP_S, what="the words that say Python stops at its next line"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() == PY_SLEEP_LINE, PAUSE_STOP_S,
+                          what="the mark on the line of the sleep"), _text(w)
+        assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
+
+
+# A crash on a thread whose whole stack is libc's (abort is its start routine): no line is his.
+LIBC_CRASH = '''use std::arch::asm;
+extern "C" { fn pthread_create(t: *mut u64, a: *const u8, f: extern "C" fn(*mut u8) -> *mut u8, d: *mut u8) -> i32; fn abort() -> !; fn syscall(n: i64, c: i64) -> i64; }
+fn main() {
+    let mut t = 0u64;
+    println!("RDY");
+    let f: extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(abort as *const ()) };
+    unsafe { asm!("nop"); pthread_create(&mut t, std::ptr::null(), f, std::ptr::null_mut()); syscall(60, 0); }
+}
+'''
+STEPPING_KEYS = "F8 Step"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_a_stop_with_no_line_of_his_keeps_the_stepping_bar(tmp_path, adapter, tool):
+    """A crash on a thread that has only libc on its stack leaves no line of
+    his to mark: the program is stopped all the same, so the bar names the
+    stepping keys and not the keys of a program that runs."""
+    require("rustc", tool)
+    with WpeSession(str(tmp_path), LIBC_CRASH, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: " OK " in _text(w), PAUSE_START_S,
+                          what="the box of the crash"), _text(w)
+        w._drain(1.2)
+        w.key("\r", delay=0.6)
+        assert wait_until(w, lambda: STEPPING_KEYS in w.display()[-1], PAUSE_STOP_S,
+                          what="the stepping bar of a stopped program"), _text(w)
+
+
+# Pause while pdb runs a step: nothing may reach the user's program as a KeyboardInterrupt.
+F7 = "\033[18~"
+F8 = "\033[19~"
+STEP_SCRIPT = (
+    "import time\n"                                    # 1
+    "def note(x):\n"                                   # 2
+    "    open('saw', 'a').write(x + '\\n')\n"          # 3
+    "def f():\n"                                       # 4
+    "    time.sleep(5)\n"                              # 5 the wait
+    "    note('after')\n"                              # 6
+    "%s"                                               # call of f, 7..
+    "note('end')\n"
+)
+CALLS = {
+    "bare": "f()\n",
+    "caught": "try:\n    f()\nexcept KeyboardInterrupt:\n    note('KI')\n",
+}
+STEP_WAIT_LINE = 5
+STEP_COMMANDS = {
+    "over": (F8,),
+    "into": (F7,),
+    "finish": (CTRL_G, "f"),
+    "to-cursor": (CTRL_G, "u"),      # after the cursor was put on the last line
+}
+LAST_LINE = 8
+
+
+def _walk_to_the_wait(w):
+    """Start under pdb and walk, by F8 and F7 into f, to the line of the wait."""
+    w.key(F8, delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop")
+    for _ in range(12):
+        if w.mark_line() == STEP_WAIT_LINE:
+            return
+        was = w.mark_line()
+        w.key(F7, delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() != was, PAUSE_STOP_S, what="a step")
+    assert w.mark_line() == STEP_WAIT_LINE, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("command", sorted(STEP_COMMANDS))
+@pytest.mark.parametrize("call", sorted(CALLS))
+def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, command):
+    """Over, into, Finish or Go to cursor on a wait, then Pause: the script
+    lives on and never enters its own KeyboardInterrupt handler."""
+    text = STEP_SCRIPT % CALLS[call]
+    with WpeSession(str(tmp_path), text, filename="p.py", wait=1.5) as w:
+        _walk_to_the_wait(w)
+        if command == "to-cursor":
+            w.key("\033s", delay=0.5)           # Search > Go to Line
+            w.key("g", delay=0.6)
+            w.key(str(LAST_LINE))
+            w.key("\r", delay=0.6)
+        w.key(*STEP_COMMANDS[command], delay=1.0)
+        w.key(CTRL_G, "i", delay=0.8)
+        assert wait_until(w, lambda: PYTHON_ASKED in _text(w) or "Paused" in _text(w),
+                          PAUSE_STOP_S, what="the words of Pause"), _text(w)
+        # A step stops at its next line, as it would have; Go to cursor runs under a
+        # continue, which pdb stops for the Pause itself, so it says Paused.
+        assert wait_until(w, lambda: (w.mark_line() not in (None, STEP_WAIT_LINE)
+                                      or "Paused" in _text(w))
+                          and PYTHON_ASKED not in _text(w),
+                          PAUSE_STOP_S, what="the stop after the wait"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: (tmp_path / "saw").exists()
+                          and "end" in (tmp_path / "saw").read_text().split(),
+                          PAUSE_STOP_S, what="the script's own end"), _text(w)
+        saw = (tmp_path / "saw").read_text().split()
+        assert "KI" not in saw, saw
+        assert "after" in saw or command in ("finish", "to-cursor"), saw
+
+
+# After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
+OTHER_FIRST = {
+    "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+    "go": ("main.go", GO_SLEEP, ("dlv", "go"), {}),
+}
+RAN_RS = ('fn main() {\n    std::fs::write("ran", "rust").unwrap();\n'
+          '    std::thread::sleep(std::time::Duration::from_secs(30));\n}\n')
+RAN_GO = ('package main\n\nimport (\n\t"os"\n\t"time"\n)\n\nfunc main() {\n'
+          '\tos.WriteFile("ran", []byte("go"), 0644)\n\ttime.Sleep(30 * time.Second)\n}\n')
+RAN_PY = "import time\nopen('ran', 'w').write('python')\ntime.sleep(30)\n"
+RAN_C = ('#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n'
+         '  FILE *f = fopen("ran", "w");\n  fputs("c", f);\n  fclose(f);\n  sleep(30);\n  return 0;\n}\n')
+# (id, the first file, the files opened over it in order, the one that must run, tools, env)
+# The fifth is the debugger's own program that must be running: the adapter of the
+# language's session, or none for Python (pdb under the editor's own python).
+NOT_SOURCES = [
+    ("cargo-toml-over-rust", ("main.rs", RAN_RS), [("Cargo.toml", "[package]\n")], "rust",
+     "lldb-dap", ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("readme-over-go", ("main.go", RAN_GO), [("go.mod", "module dapdemo\n\ngo 1.21\n"),
+                                             ("README.md", "# x\n")], "go", "dlv",
+     ("dlv", "go"), {}),
+    ("notes-over-python-over-rust", ("main.rs", RAN_RS), [("p.py", RAN_PY), ("notes.txt", "n\n")],
+     "python", None, ("rustc", "python3"), {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("header-over-c", ("main.c", RAN_C), [("main.h", "int x;\n")], "c", "gdb", ("gcc", "gdb"), {}),
+]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,others,expected,adapter,tools,env",
+                         [pytest.param(*n[1:], id=n[0]) for n in NOT_SOURCES])
+def test_run_starts_the_topmost_file_that_is_a_source(tmp_path, first, others, expected, adapter,
+                                                      tools, env):
+    """A file that is no program's source (Cargo.toml, README.md, notes.txt, a
+    header) in front of a source does not decide what Run starts."""
+    require(*tools)
+    for name, text in others:
+        (tmp_path / name).write_text(text)
+    with WpeSession(str(tmp_path), first[1], filename=first[0], wait=2.0, env_extra=env) as w:
+        for name, _text_of in others:
+            w.key(F3_FILES, delay=0.5)
+            w.key(name, delay=0.6)
+            w.key("\r", delay=1.2)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None or (tmp_path / "ran").exists(),
+                          PAUSE_START_S, what="the first stop"), _text(w)
+        if not (tmp_path / "ran").exists():
+            w.key(CTRL_G, "r", delay=1.0)             # past the stop at the start
+        assert wait_until(w, lambda: (tmp_path / "ran").exists(), PAUSE_START_S,
+                          what="the program of the topmost source"), _text(w)
+        assert (tmp_path / "ran").read_text() == expected, _text(w)
+        if adapter:
+            assert w.running(adapter), "the session of %s should be %s" % (expected, adapter)
+
+
+SECOND_PY = "import time\nopen('ran_python', 'w').write('x')\ntime.sleep(30)\n"
+F3_FILES = "\033OR"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first", sorted(OTHER_FIRST))
+def test_run_after_an_adapter_session_starts_the_file_on_top(tmp_path, first):
+    """A Rust or Go session, ended; a Python file opened and on top; Run: the
+    Python script runs, not the program of the older file."""
+    name, source, tools, env = OTHER_FIRST[first]
+    require(*tools)
+    (tmp_path / "p.py").write_text(SECOND_PY)
+    if first == "go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), source, filename=name, wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first session's stop"), _text(w)
+        w.key(CTRL_G, "q", delay=2.5)
+        w.key(F3_FILES, delay=0.5)
+        w.key("p.py", delay=0.6)
+        w.key("\r", delay=1.2)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: (tmp_path / "ran_python").exists(), PAUSE_START_S,
+                          what="the Python file on top running"), _text(w)

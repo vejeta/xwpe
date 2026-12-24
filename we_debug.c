@@ -2614,8 +2614,13 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " The program could not be interrupted"
 #define E_D_PAUSING_LINE \
  " Pausing the program"
+#define E_D_PAUSING_PYTHON_LINE \
+ " Pause asked: Python stops when it reaches its next line"
 #define E_D_PAUSED_LINE \
  " Paused"
+#define E_D_PAUSED_NO_USER_LINE \
+ " Paused: no line of your own is on the stack (the Stack window shows where)"
+static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 #define E_D_PAUSE_MISSED_LINE \
  " The interrupt did not stop the program: this is its next stop"
 
@@ -2725,7 +2730,9 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (e_d_refusal_said)
   return;
- if (pause == E_D_PAUSE_TAKEN)
+ if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
+ else if (pause == E_D_PAUSE_TAKEN)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
  else
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSE_MISSED_LINE);
@@ -3199,6 +3206,7 @@ static void e_d_bars_after_run_show(void *data)
 {
  e_refresh_editor_bars((ECNT *)data);
 }
+static void e_d_dap_say_launch_refusal(void);
 
 /**
  * e_d_run_on_gone - The debugger went away while the program ran: the
@@ -3214,6 +3222,7 @@ static void e_d_run_on_gone(void)
  e_d_run_unwatch();
  e_d_quit(e_d_run_window(cn));
  wpe_paint_show(e_d_bars_after_run_show, WpeEditor, E_D_BARS_AFTER_RUN_WHAT);
+ e_d_dap_say_launch_refusal();           /* then the box, over the bar of an editor with no run */
 }
 
 /**
@@ -10494,8 +10503,13 @@ static int e_d_dap_stop_has_place(void)
  */
 static void e_d_dap_show_stop(FENSTER *f, char **values, int nvalues)
 {
- if (!f || !e_d_dap_stop_has_place())
+ if (!f)
   return;
+ if (!e_d_dap_stop_has_place())
+ {
+  e_refresh_editor_bars(WpeEditor);   /* stopped: the bar names the stepping keys, mark or none */
+  return;
+ }
  e_d_nstack = 0;                      /* a stop selects the top frame again */
  if (wpe_path_copy(e_d_file, sizeof e_d_file, e_d_dap_basename(g_dap_stop_file)))
   e_d_file[0] = '\0';
@@ -12598,6 +12612,18 @@ void e_d_bsp_cancel(void)
  e_status_say(top, E_D_BSP_CANCELLED_LINE);
 }
 
+/**
+ * e_d_dap_forget_last_stop - A new session starts: where the last one stopped
+ * and what its Pause said are not this one's.
+ */
+static void e_d_dap_forget_last_stop(void)
+{
+ g_dap_stop_file[0] = '\0';
+ g_dap_stop_line = -1;
+ g_dap_stop_reason[0] = '\0';
+ g_dap_pause_no_user = 0;
+}
+
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
    run to the first stop.  Leaves e_d_swtch=3 and e_deb_type=DEB_DAP so the other
    hooks route here.  Returns 0 on success, -1 on failure (popup already shown). */
@@ -12640,9 +12666,7 @@ static int e_d_dap_start(FENSTER *f)
   dir[--dlen] = '\0';
  if (wpe_path_copy(g_dap_progdir, sizeof g_dap_progdir, dir))
   return(-1);
- g_dap_stop_file[0] = '\0';
- g_dap_stop_line = -1;
- g_dap_stop_reason[0] = '\0';
+ e_d_dap_forget_last_stop();
  g_dap_entry_func = (lang->entry_func != NULL);
  /* Compile-first (Rust): build the binary now and debug it.  Adapter-builds
     (Go): the directory itself is the "program" dlv compiles. */
@@ -12865,8 +12889,23 @@ static void e_d_dap_say_run_failed(void *data)
 
  (void)data;
  e_error(g_dap_launch_reason[0] ? g_dap_launch_reason : E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+ g_dap_launch_reason[0] = '\0';
  e_pick_editor_bars(WpeEditor);          /* the box may close after the run ended: draw the bar it left */
  e_refresh_editor_bars(WpeEditor);
+}
+
+/**
+ * e_d_dap_say_launch_refusal - After the run that never ran has ended, say in
+ * a box what the adapter refused, in its words.
+ *
+ * The box is made by the screen's owner, so it never opens under a dialog;
+ * the bar under it is that of an editor with no run.  Nothing is said when
+ * the adapter refused nothing.
+ */
+static void e_d_dap_say_launch_refusal(void)
+{
+ if (g_dap_launch_reason[0])
+  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's refused launch");
 }
 
 /**
@@ -12906,10 +12945,7 @@ static int e_d_dap_feed(FENSTER *f)
  if (st != E_DAP_RUN_ENDED)
   return(E_D_FEED_GOING);
  if (e_d_dap_keep_launch_reason())
- {
-  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's refused launch");
-  return(E_D_FEED_GONE);
- }
+  return(E_D_FEED_GONE);           /* e_d_run_on_gone ends the run, then says why */
  if (e_dap_ended(g_dap))
   return(E_D_FEED_STOPPED);
  if (g_dap_run.first)
@@ -13703,6 +13739,39 @@ static void e_d_pause_takes_over_sync(void)
 }
 
 /**
+ * e_d_say_pausing - Say on the status row that Pause was asked.
+ * @f: the window the key was pressed in.
+ *
+ * What the user gets: under pdb the program is in Python's own process, and
+ * pdb only stops it at its next line, so a program that sleeps or waits is
+ * not stopped at once; the row says so, and the program goes on unharmed
+ * (no KeyboardInterrupt is sent into it).  Another press says the same.
+ */
+static void e_d_say_pausing(FENSTER *f)
+{
+ if (e_deb_type == DEB_PDB)
+  e_status_say(f, E_D_PAUSING_PYTHON_LINE);
+ else
+  e_status_say(f, E_D_PAUSING_LINE);
+}
+
+/**
+ * e_d_run_signal_is_safe - May the editor send the interrupt signal to the
+ * session now?
+ *
+ * pdb takes SIGINT for itself only after a continue; while a step, Finish,
+ * Until or Go to cursor runs the user's code, the same signal reaches his
+ * program as a KeyboardInterrupt and can end it or run his handler.  Such a
+ * command stops at its next line anyway, so nothing is sent then.  Every
+ * other backend stops on its signal.
+ * Return: 1 when the signal may be sent.
+ */
+static int e_d_run_signal_is_safe(void)
+{
+ return(e_deb_type != DEB_PDB || e_d_run.cont != NULL);
+}
+
+/**
  * e_d_pause - Debug > Interrupt (pause), Ctrl-Break, Ctrl-G I: stop the
  * program that runs under the debugger where it is.
  * @f: the window the key was pressed in.
@@ -13722,7 +13791,12 @@ int e_d_pause(FENSTER *f)
   return(0);
  if (e_d_run.pause == E_D_PAUSE_ASKED)
  {
-  e_status_say(f, E_D_PAUSING_LINE);
+  e_d_say_pausing(f);
+  return(0);
+ }
+ if (!e_d_run_signal_is_safe())
+ {
+  e_d_say_pausing(f);              /* the command stops at its next line, which is the Pause */
   return(0);
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -13733,7 +13807,7 @@ int e_d_pause(FENSTER *f)
   return(0);
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_status_say(f, E_D_PAUSING_LINE);
+ e_d_say_pausing(f);
  return(0);
 }
 
@@ -15663,6 +15737,26 @@ static int e_d_start_dap_session(FENSTER *f)
  return(e_d_dap_start(f));
 }
 
+/**
+ * e_d_top_file_window - The file on top that Run debugs.
+ * @cn: the editor.
+ *
+ * What the user gets: Run starts the program of the file in front, as the
+ * title says, and never another file's that was opened earlier (a Rust or Go
+ * file left behind a Python or C one).  The Messages, Watches, Stack and
+ * other panes are not files of his and are skipped.
+ * Return: the window's index in @cn, or 0 when no file is open.
+ */
+static int e_d_top_file_window(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) == WPE_PANE_FILE && DTMD_ISTEXT(cn->f[i]->dtmd))
+   return(i);
+ return(0);
+}
+
 int e_start_debug(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -15691,9 +15785,9 @@ int e_start_debug(FENSTER *f)
     windows are DTMD_ISTEXT too, and one of them is topmost when the user adds a
     watch before pressing Run), so trusting the focused window would mis-route a
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
- for (i = cn->mxedt; i > 0; i--)
-  if (e_d_dap_lang_for(cn->f[i]))
-   return(e_d_start_dap_session(cn->f[i]));
+ i = e_d_top_file_window(cn);
+ if (i > 0 && e_d_dap_lang_for(cn->f[i]))
+  return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)
   return(e_d_build_first(f));
  e_d_build_done = 0;
@@ -23202,6 +23296,24 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
 }
 
 /**
+ * e_d_dap_pause_leave_unmarked - Pause stopped where no frame is the user's
+ * (a runtime thread, a library with no source here): mark nothing, say so.
+ *
+ * What the user gets: no window of the runtime's source opens and no line of
+ * it is marked; the status row says that none of his lines is on the stack,
+ * and the Stack window lists the frames.  A stop with no frames at all stays
+ * as the adapter gave it.
+ */
+static void e_d_dap_pause_leave_unmarked(void)
+{
+ if (e_d_nframes <= 0)
+  return;
+ g_dap_stop_file[0] = '\0';
+ g_dap_stop_line = -1;
+ g_dap_pause_no_user = 1;
+}
+
+/**
  * e_d_dap_pause_pick - After Pause, move the stop to the user's code.
  *
  * The adapter stops the program wherever it is, often inside the language
@@ -23209,12 +23321,15 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
  * of the stack that is in the user's program becomes the stop to mark and
  * the frame the watches are read in, so the user sees the line the program
  * is working on.  A stop already in the user's code is left alone.
+ * @by_pause: 1 when the user's Pause caused the stop: with no frame of his
+ * on the stack nothing is marked then (a crash keeps the adapter's stop).
  * Return: the index of the frame chosen, 0 when the stop stays as it is.
  */
-static int e_d_dap_pause_pick(void)
+static int e_d_dap_pause_pick(int by_pause)
 {
  int i;
 
+ g_dap_pause_no_user = 0;
  if (e_d_dap_in_user_code() && g_dap_stop_file[0])
   return(0);
  for (i = 0; i < e_d_nframes; i++)
@@ -23226,6 +23341,8 @@ static int e_d_dap_pause_pick(void)
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
   return(i);
  }
+ if (by_pause)
+  e_d_dap_pause_leave_unmarked();       /* a crash keeps the adapter's stop and its words */
  return(0);
 }
 
@@ -23244,7 +23361,7 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  (void)how;
  e_d_dap_take_frames(ans);
  if (st->pause || st->signal)
-  st->pause_frame = e_d_dap_pause_pick();
+  st->pause_frame = e_d_dap_pause_pick(st->pause);
  return(E_D_STEP_NEXT);
 }
 

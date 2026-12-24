@@ -21,10 +21,12 @@
 #include "we_menus.h"
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include "we_fit.h"       /* the owner of a text wider than its cells */
+#include "we_shown.h"     /* wpe_shown_cluster: the characters of a text and the cells they take */
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include "we_optline.h"   /* the one owner of a text value written as a line */
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_testseam.h"  /* a test may refuse the Nth dialog's box */
+#include "we_winkind.h"   /* e_window_file_name: the file a window shows */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -252,8 +254,33 @@ static char *e_opt_own_prog[E_OPT_OWN_PROG_KEYS];
 #define E_SYS_INFO_VALUE_ROOM  24
 /* Rows of frame and blanks around the System Info lines. */
 #define E_SYS_INFO_FIXED_ROWS  7
-/* The longest line an information box cuts to fit. */
+/* The longest line an information box cuts to fit, in bytes and in cells. */
 #define E_INFO_LINE_MAX        512
+#define E_INFO_LINE_CELLS      200
+
+/**
+ * e_info_chunk_bytes - The bytes of the longest start of @str that takes at
+ * most @cells cells, ends on a whole character and fits @max bytes.
+ *
+ * A wide letter takes two cells and a letter with its marks one, so a line of
+ * an information box is counted by the cells it draws and never cut inside a
+ * character.  At least one character is returned, so a text always goes on.
+ */
+static int e_info_chunk_bytes(const char *str, int cells, int max)
+{
+ int at = 0, used = 0;
+
+ while (str[at] != '\0')
+ {
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at, WPE_SHOWN_UNIT_READ);
+
+  if (at > 0 && (used + u.cells > cells || at + u.bytes > max))
+   break;
+  used += u.cells;
+  at += u.bytes;
+ }
+ return(at);
+}
 
 /**
  * e_info_line - Print one line of an information box, cut at its frame.
@@ -266,16 +293,18 @@ static char *e_opt_own_prog[E_OPT_OWN_PROG_KEYS];
  */
 static void e_info_line(WpeBox *box, int dx, int dy, const char *text, int col)
 {
- char cut[E_INFO_LINE_MAX];
+ char cut[WPE_FIT_SIZE(E_INFO_LINE_CELLS)];
  int x = box->at.bx_left + dx;
  int y = box->at.bx_top + dy;
  int room = box->at.bx_right - x;
 
  if (y >= box->at.bx_bottom || room <= 0)
   return;
- if ((int)strlen(text) > room)
+ if (room > E_INFO_LINE_CELLS)
+  room = E_INFO_LINE_CELLS;
+ if (wpe_fit_cells(text) > room)
  {
-  snprintf(cut, sizeof cut, "%.*s", room, text);
+  wpe_fit_start(cut, sizeof cut, text, room);
   text = cut;
  }
  e_pr_str(x, y, (char *)text, col, 0, 0, 0, 0);
@@ -499,7 +528,7 @@ int e_repaint_desk(FENSTER *f)
 /**
  * e_info_wrap - Print a string over as many lines as it needs, in a box.
  * @box: the open box; @dx: @dy: the first line's place from its corner;
- * @str: the string; @width: the most characters of a line; @col: colour.
+ * @str: the string; @width: the most cells of a line; @col: colour.
  *
  * A path longer than the box is wide goes on the next row, as the System
  * Info box has always shown it; the rows the box has no room for are left
@@ -518,12 +547,8 @@ static int e_info_wrap(WpeBox *box, int dx, int dy, const char *str, int width,
   return(0);
  while (pos < len)
  {
-  int chunk = len - pos;
+  int chunk = e_info_chunk_bytes(str + pos, width, E_INFO_LINE_MAX - 1);
 
-  if (chunk > width)
-   chunk = width;
-  if (chunk > E_INFO_LINE_MAX - 1)
-   chunk = E_INFO_LINE_MAX - 1;
   snprintf(buf, sizeof buf, "%.*s", chunk, str + pos);
   e_info_line(box, dx, dy + rows, buf, col);
   pos += chunk;
@@ -533,8 +558,28 @@ static int e_info_wrap(WpeBox *box, int dx, int dy, const char *str, int width,
 }
 
 /**
+ * e_info_wrap_rows - How many rows e_info_wrap gives @str at @width cells.
+ *
+ * The same cut as the drawing's (e_info_chunk_bytes), so the box is as tall as
+ * the rows it will hold, whatever the letters take: a wide letter two cells, a
+ * byte that is no character four (\xe9).
+ * Return: the rows, at least one.
+ */
+static int e_info_wrap_rows(const char *str, int width)
+{
+ int rows = 0, pos = 0, len = (int)strlen(str);
+
+ while (pos < len)
+ {
+  pos += e_info_chunk_bytes(str + pos, width, E_INFO_LINE_MAX - 1);
+  rows++;
+ }
+ return(rows > 0 ? rows : 1);
+}
+
+/**
  * e_sys_info_rows - How many rows the file and the directory take.
- * @f: the current window; @avail: the characters a value line holds.
+ * @f: the current window; @avail: the cells a value line holds.
  * @file_rows: @dir_rows: receive the counts.
  * @shown: receives the path the file line shows (@buf holds it when it is
  * the full path); @buf: @size: room for it.
@@ -555,12 +600,8 @@ static void e_sys_info_rows(FENSTER *f, int avail, int *file_rows, int *dir_rows
  }
  if (avail < 1)
   avail = 1;
- *file_rows = ((int)strlen(*shown) + avail - 1) / avail;
- if (*file_rows < 1)
-  *file_rows = 1;
- *dir_rows = ((int)strlen(f->ed->dirct) + avail - 1) / avail;
- if (*dir_rows < 1)
-  *dir_rows = 1;
+ *file_rows = e_info_wrap_rows(*shown, avail);
+ *dir_rows = e_info_wrap_rows(f->ed->dirct, avail);
 }
 
 /**
@@ -5380,7 +5421,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->ask = NULL;      /* a box the user types or moves in, until it asks */
  o->guarded = 0;     /* until its opener says the program opened it for him */
  o->letters_off = 0;
- o->focus_by_hand = 0;
+ o->text_typed = 0;
+ o->text_to = NULL;
  o->guard_row = 0;
  return(o);
 }
@@ -6055,13 +6097,12 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* The words of a question that dropped a key, in the row above its buttons;
    the way out comes first. */
 #define E_OPT_WAIT_WORDS "Wait a second, then press it again"
+/* The most the line that says where his text goes may be. */
+#define E_OPT_TEXT_WORDS_MAX 160
 /* ... and for a box too narrow for it (40 columns). */
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
 #define E_OPT_HELD_WORDS "Let go of the key first"
-/* What a question that takes no plain letter says from its opening, and in a narrow box. */
-#define E_OPT_ALT_WORDS "Answer: Alt and its letter, a click, or Tab then Enter"
-#define E_OPT_ALT_SHORT "Alt and its letter, or Tab, Enter"
 
 /**
  * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
@@ -6111,8 +6152,6 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
   return;
  if (len > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
   words = E_OPT_WAIT_SHORT;
- else if (len > inner && strcmp(words, E_OPT_ALT_WORDS) == 0)
-  words = E_OPT_ALT_SHORT;
  len = (int)strlen(words);
  if (inner > MAXSCOL)
   inner = MAXSCOL;
@@ -6127,14 +6166,53 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 }
 
 /**
- * e_opt_key_chooses - Does this key choose a button of a question that takes no plain letter?
+ * e_opt_text_words - How a question that takes no plain key is answered.
+ * @o: the question; @words, @size: receive "Alt-R runs it, Esc closes this",
+ * and once he has typed text under it "Your text goes to a.scala. Alt-R runs
+ * it, Esc closes this".
  *
- * Tab and Shift-Tab only.  An arrow and then Enter is how he breaks a line of
- * his text somewhere else, so an arrow moves nothing there.
+ * The file is the window he saw under the box; the letter is the one of the
+ * first button when that button is not Cancel.
  */
-static int e_opt_key_chooses(int c)
+static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
 {
- return(c == WPE_TAB || c == WPE_BTAB);
+ const char *name = o->text_to ? e_window_file_name(o->text_to) : "";
+ const W_O_BTTSTR *run = o->bn > 0 ? o->bstr[0] : NULL;
+ int letter = (run && run->sw != WPE_ESC && run->nc >= 0) ? toupper((unsigned char)run->header[run->nc]) : 0;
+ const char *does = (run && strcmp(run->header, "Use mine") == 0) ? "uses yours" : "runs it";
+ char how[E_OPT_TEXT_WORDS_MAX];
+
+ if (letter)
+  wpe_fmt_shown(how, sizeof how, "Alt-%c %s, Esc closes this", letter, does);
+ else
+  wpe_fmt_shown(how, sizeof how, "Esc closes this");
+ if (o->text_typed)
+  wpe_fmt_shown(words, size, "Your text goes to %s. %s", name, how);
+ else
+  wpe_fmt_shown(words, size, "%s", how);
+}
+
+/**
+ * e_opt_say_how - Say in the box's row how it is answered, and where his text goes.
+ * @o: the question.
+ */
+static void e_opt_say_how(const W_OPTSTR *o)
+{
+ char words[E_OPT_TEXT_WORDS_MAX];
+
+ e_opt_text_words(o, words, sizeof words);
+ e_opt_say((W_OPTSTR *)o, words);
+}
+
+/**
+ * e_opt_keeps_text - Keep a key of his text under the box, and say where it goes.
+ * @o: the question; @c: the key.
+ */
+static void e_opt_keeps_text(W_OPTSTR *o, int c)
+{
+ wpe_paint_question_keep(c);
+ o->text_typed = 1;
+ e_opt_say_how(o);
 }
 
 /**
@@ -6143,30 +6221,13 @@ static int e_opt_key_chooses(int c)
  *
  * What the user gets: a question that opened by itself while he typed, and
  * whose yes starts a command of the folder, is answered by nothing he types
- * for his file, at any pace.  Tab after the quiet second moves the focus, and
- * Enter then presses that button; any other key in between makes the Enter a
- * line break of his text again.
- * Return: 1 when the key does nothing (the box says what does), 0 to use it.
+ * for his file, at any pace: letters, digits, blanks, Backspace, Tab,
+ * Shift-Tab and Enter are all his text, kept for his window.  Only Alt with
+ * its letter, a click and Esc answer, and the box's line says so.
  */
-static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
+static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
 {
- int chooses = e_opt_key_chooses(c);
-
- if (!chooses && c != WPE_CR)
-  o->focus_by_hand = 0;
- if (!chooses && !o->focus_by_hand)
- {
-  e_opt_say(o, E_OPT_ALT_WORDS);
-  return(1);
- }
- if (!wpe_paint_key_after_silence())
- {
-  o->focus_by_hand = 0;
-  e_opt_say(o, E_OPT_WAIT_WORDS);
-  return(1);
- }
- o->focus_by_hand = 1;
- return(0);
+ e_opt_keeps_text(o, c);          /* his text: it waits for his window, never lost */
 }
 
 /**
@@ -6196,9 +6257,8 @@ static int e_opt_read_key(W_OPTSTR *o)
   }
   if (o->letters_off)
   {
-   if (e_opt_takes_no_letter(o, c))
-    continue;
-   break;
+   e_opt_takes_no_letter(o, c);
+   continue;
   }
   if (wpe_paint_key_after_silence())
    break;
@@ -6649,7 +6709,7 @@ static WpeBoxDrawn e_opt_box_draw(WpeBox *box)
  e_opt_draw_widgets(o);
  e_opt_draw_marks(o);
  if (o->letters_off)
-  e_opt_say(o, E_OPT_ALT_WORDS);     /* before he presses anything: his letters do nothing here */
+  e_opt_say_how(o);                  /* before he presses anything: his keys are text here */
  return(WPE_BOX_DRAWN);
 }
 
@@ -7012,6 +7072,7 @@ static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask)
    int ret;
 
    o->ask = ask;
+   ask->keeps_letters = o->letters_off;
    ret = e_opt_kst_as(o, WPE_TEST_CTX_MESSAGE);
    o->ask = NULL;
    return(ret);

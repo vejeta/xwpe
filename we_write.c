@@ -3703,23 +3703,55 @@ static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
 }
 
 /**
- * write_failed_copy_remove - A copy the editor named could not be written whole: take the file this
- * write made away.
- * @path: its name; @t: the target the write opened.
+ * write_name_holds_open_file - Does @path name the very file the descriptor @fd holds open?
+ * @path: a name; @fd: a descriptor of the file this write made, or -1.
+ * Return: 1 when both are one file.
  *
- * What the user gets: a rescue copy that failed (no room, a size limit) is never left as an empty
- * or short file that "wpe -r" would offer as the newest text.  Only the very file this write
- * made goes, so a name another process took meanwhile is left alone.
+ * A file held open keeps its inode number, so no other file can have it: this holds on a system
+ * that gives no birth time too, where the stamps of a file that was written to no longer tell it
+ * from another.
  */
-static void write_failed_copy_remove(const char *path, const WriteTarget *t)
+static int write_name_holds_open_file(const char *path, int fd)
+{
+ struct stat mine, named;
+
+ if (fd < 0 || fstat(fd, &mine) != 0)
+  return(0);
+ if (lstat(path, &named) != 0)
+  return(0);
+ return(named.st_dev == mine.st_dev && named.st_ino == mine.st_ino);
+}
+
+/**
+ * write_failed_copy_is_ours - Is the file at the name of a failed copy the one this write made?
+ * @path: its name; @t: the target the write opened; @fd: a descriptor of the file still open, or -1.
+ * Return: 1 when it is, and only then may it be removed.
+ */
+static int write_failed_copy_is_ours(const char *path, const WriteTarget *t, int fd)
 {
  WpeFileIdentity made;
  WpeSeen now;
 
  if (!t->editor_named || !t->created)
-  return;
+  return(0);
+ if (write_name_holds_open_file(path, fd))
+  return(1);
  wpe_write_identity_set(&made, &t->seen);
- if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_write_identity_is(&made, &now))
+ return(wpe_seen_look_name(path, 0, &now) == 0 && wpe_write_identity_is(&made, &now));
+}
+
+/**
+ * write_failed_copy_remove - A copy the editor named could not be written whole: take the file this
+ * write made away.
+ * @path: its name; @ours: what write_failed_copy_is_ours said before the descriptor was closed.
+ *
+ * What the user gets: a rescue copy that failed (no room, a size limit) is never left as an empty
+ * or short file that "wpe -r" would offer as the newest text.  Only the very file this write
+ * made goes, so a name another process took meanwhile is left alone.
+ */
+static void write_failed_copy_remove(const char *path, int ours)
+{
+ if (ours)
   (void)unlink(path);
 }
 
@@ -3744,7 +3776,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  WpeSeen final;
  WpeByteSum sum;
  WriteSource summed = *s;
- int have_written = 0, err, again, again_err, copy_id;
+ int have_written = 0, err, again, again_err, copy_id, ours;
 
  wpe_byte_sum_begin(&sum);
  if (write_end_watch != NULL && s->text == NULL)
@@ -3763,9 +3795,10 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  {
   o->err = write_error_number(err);
   o->wrote.known = 0;
+  ours = write_failed_copy_is_ours(path, t, again);
   write_after_failure(o, path, bk->result, bk->fd, &written, have_written, again,
                       write_restore_mode(t));
-  write_failed_copy_remove(path, t);
+  write_failed_copy_remove(path, ours);
   bk->fd = -1;
   write_held_copy_settle(o, copy_id);
   return;

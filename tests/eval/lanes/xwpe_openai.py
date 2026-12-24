@@ -21,18 +21,32 @@ BACKEND = "openai"
 TOOL_FORM_VAR = "XWPE_EVAL_TOOL_FORM"
 
 
-def run(driver, ctx, model, endpoint):
-    """Run the agent on ``ctx`` with ``model`` served at ``endpoint``."""
-    backend_env = {
+# The window, in tokens, the editor sizes a task for, when it is to be smaller than the server's own (which the
+# runner never changes): a task then folds as it would on a model of that window.  Unset: the server's.
+CONTEXT_VAR = "XWPE_EVAL_CONTEXT_TOKENS"
+
+
+def backend_env(model, endpoint, environ):
+    """What the editor is told about the server, from the lane's variables in ``environ``."""
+    env = {
         "XWPE_AI_BACKEND": BACKEND,
         "XWPE_AI_MODEL": model,
         "XWPE_AI_ENDPOINT": endpoint,
     }
-    form = os.environ.get(TOOL_FORM_VAR)
+    form = environ.get(TOOL_FORM_VAR)
     if form:
-        backend_env["XWPE_AI_TOOL_FORM"] = form
+        env["XWPE_AI_TOOL_FORM"] = form
+    window = environ.get(CONTEXT_VAR)
+    if window:
+        env["XWPE_AI_CONTEXT_TOKENS"] = window
+    return env
+
+
+def run(driver, ctx, model, endpoint):
+    """Run the agent on ``ctx`` with ``model`` served at ``endpoint``."""
+    server_env = backend_env(model, endpoint, os.environ)
     policy = ctx.session.get("policy", POLICY)
-    env = xwpe_common.build_env(ctx.home, ctx.trace_path, policy, backend_env)
+    env = xwpe_common.build_env(ctx.home, ctx.trace_path, policy, server_env)
     return xwpe_common.run_agent(driver, ctx.repo, ctx.home, ctx.trace_path,
                                  env, ctx.deadline_s, ctx.task_text,
                                  ctx.session)

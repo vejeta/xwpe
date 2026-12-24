@@ -565,6 +565,29 @@ def test_a_new_file_outside_is_removed_in_the_folder_judged_not_through_a_link_s
     assert not (judged / "new.c").exists(), "the file that was judged is still in its folder"
 
 
+# @scenario SC-ai-checkpoint-folder-outside-unlisted
+@ROOT0
+def test_a_new_file_outside_goes_though_its_folder_may_not_be_listed_any_more(tmp_path):
+    """out is watched and new.c appears there during the run.  With the review up the folder's bits become
+    write and search only: a file in it can still be removed, and `r` removes it."""
+    out = tmp_path.parent / (tmp_path.name + ".out")
+    out.mkdir()
+    (out / "x.c").write_text("SEED X\n")
+
+    during = lambda trace, s: _replace_then_release(
+        trace, s, tmp_path, lambda: (out / "new.c").write_text("MADE\n"), tmp_path)
+    try:
+        with _auto_run(tmp_path, "snapshot", _wait_command(), args=[str(out / "x.c")], during=during) as (s, t, trace):
+            rows = _messages(s)
+            os.chmod(out, 0o311)
+            _revert_all(s, trace)
+            shown = _screen(s)
+    finally:
+        os.chmod(out, 0o755)
+    assert "3 changes" in rows, "the new file has no row beside the command's two:\n" + rows
+    assert not (out / "new.c").exists(), "the revert left the run's file:\n" + shown
+
+
 def _git_that_fails_after(tmp_path, marker):
     """A `git` ahead on PATH that fails `ls-files` once `marker` exists.  It
     lives in a folder beside the workspace, never inside it: the editor takes

@@ -869,12 +869,6 @@ int wpe_paint_notices_kept(void)
  return paint_notice_n;
 }
 
-/** wpe_paint_box_owed - See we_paint.h. */
-int wpe_paint_box_owed(void)
-{
- return paint_notice_n > 0 && (paint_callbacks > 0 || paint_loop_work > 0 || wpe_paint_in_own_replay());
-}
-
 /**
  * paint_notice_count_line - The line that says what a full store refused.
  * @out: receives it; @n: its bytes; @kind: receives its kind.
@@ -956,11 +950,88 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  * Until the matching wpe_paint_modal_leave, paints wait.  A status line
  * kept until the next key gives way: the box is what the user reads next.
  */
+/* A box said the keys it takes and the bottom row names them: the row is given back when the last box is gone. */
+static int paint_box_row_named;
+/* The words the row names while the box of each slot is up (a literal of the box), or NULL for a box that
+   said none.  Indexed like paint_slot_kind. */
+static const char *paint_box_row_keys[WPE_PAINT_DEPTH_MAX + 1];
+
+/**
+ * paint_box_keys_slot - The slot of the box that is on top, or -1 with no box.
+ *
+ * The read of one key by a box is a slot of its own over the box; the words belong to the box under it.
+ */
+static int paint_box_keys_slot(void)
+{
+ int slot = paint_depth > WPE_PAINT_DEPTH_MAX ? WPE_PAINT_DEPTH_MAX : paint_depth;
+
+ while (slot > 0 && paint_slot_kind[slot] == PAINT_SLOT_READ)
+  slot--;
+ return slot > 0 ? slot : -1;
+}
+
+/** wpe_paint_box_row_keys - See we_paint.h. */
+const char *wpe_paint_box_row_keys(void)
+{
+ int slot = paint_box_keys_slot();
+
+ return slot < 0 ? NULL : paint_box_row_keys[slot];
+}
+/* The keys the box that opens next takes, said before it opened. */
+static const char *paint_box_keys_next;
+
+/** paint_box_row_name - Name the keys of the box that is open on the bottom row. */
+static void paint_box_row_name(const char *keys)
+{
+ if (!paint_desk_known || !paint_desk.box_row_off)
+  return;
+ paint_box_row_named = 1;
+ if (paint_box_keys_slot() >= 0)
+  paint_box_row_keys[paint_box_keys_slot()] = keys;
+ paint_desk.box_row_off(keys);
+}
+
 void wpe_paint_modal_enter(const char *what)
 {
+ if (paint_depth == 0 && paint_desk_known && paint_desk.box_row_new)
+  paint_desk.box_row_new();       /* the outermost box: what the row kept for an earlier one is over */
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
  wpe_paint_depth_up(what, PAINT_SLOT_BOX);
+ if (paint_depth <= WPE_PAINT_DEPTH_MAX)
+  paint_box_row_keys[paint_depth] = NULL;
+ if (paint_box_keys_next)
+ {
+  const char *keys = paint_box_keys_next;
+
+  paint_box_keys_next = NULL;
+  paint_box_row_name(keys);
+ }
+}
+
+/**
+ * wpe_paint_box_keys - A box says the keys it takes; the bottom row names them while it is up.
+ * @keys: the words ("Enter Ok  Esc Close"); they stay valid (a literal).
+ *
+ * Said by a box that is open: the row names them now.  A box that does not say leaves the row as it is (a
+ * menu, a picker and a dialog have their own bar or none): the owner names no key it does not know.
+ */
+void wpe_paint_box_keys(const char *keys)
+{
+ if (keys)
+  paint_box_row_name(keys);
+}
+
+/**
+ * wpe_paint_box_keys_next - The box that opens next takes these keys; NULL forgets what was said.
+ * @keys: the words, as wpe_paint_box_keys, or NULL.
+ *
+ * For a box whose own reader opens it, so it cannot say its keys after it is open.  Whatever depth the
+ * screen is at (a menu may be open), the next box to open gets them; a caller whose box was not drawn says NULL.
+ */
+void wpe_paint_box_keys_next(const char *keys)
+{
+ paint_box_keys_next = keys;
 }
 
 /**
@@ -1026,13 +1097,26 @@ static void wpe_paint_loop_check_read(void)
  */
 void wpe_paint_modal_leave(void)
 {
+ int leaving_box;
+
  if (paint_depth == 0)
  {
   wpe_paint_trace("modal leave unbalanced");
   return;
  }
+ leaving_box = paint_depth <= WPE_PAINT_DEPTH_MAX && paint_slot_kind[paint_depth] != PAINT_SLOT_READ;
+ if (paint_depth <= WPE_PAINT_DEPTH_MAX)
+  paint_box_row_keys[paint_depth] = NULL;
  paint_depth--;
  wpe_paint_trace("modal leave depth=%d", paint_depth);
+ if (leaving_box && paint_depth > 0 && wpe_paint_box_row_keys() && paint_desk_known && paint_desk.box_row_off)
+  paint_desk.box_row_off(wpe_paint_box_row_keys());   /* a box that named its keys is the top again: its words are back */
+ if (paint_depth == 0 && paint_box_row_named)
+ {
+  paint_box_row_named = 0;
+  if (paint_desk_known && paint_desk.box_row_back)
+   paint_desk.box_row_back();     /* the last box is gone: the row names the keys of the state the user is in */
+ }
 }
 
 /**
@@ -1399,6 +1483,14 @@ static int paint_kept_pop(WpeTypedKey *out)
  return 1;
 }
 
+/* The last key the open question read from the store, whole, and whether it
+   is the one just read; and whether the key it read straight from the display
+   came inside a paste, and ended it. */
+static WpeTypedKey  paint_question_last;
+static int          paint_question_last_set;
+static int          paint_question_in_paste;
+static int          paint_question_ends_paste;
+
 /** paint_question_key_at - Where the oldest kept key typed to the open question is, or -1 for none. */
 static int paint_question_key_at(void)
 {
@@ -1425,6 +1517,8 @@ static int paint_question_key_pop(WpeTypedKey *out)
  if (at < 0)
   return 0;
  *out = q[at];
+ paint_question_last = *out;
+ paint_question_last_set = 1;
  paint_popped_key = out->key;
  paint_popped_hold = out->hold;
  memmove(q + at, q + at + 1, (size_t)(paint_kept_n - at - 1) * sizeof *q);
@@ -2090,6 +2184,50 @@ int wpe_paint_held_key(int c)
 }
 
 /**
+ * paint_key_repeats_opener - Is this kept key a repeat of the Enter that opened the question?
+ * @k: the kept key.
+ *
+ * A window display tells a repeat by its hold (no release between the
+ * presses).  A terminal tells nothing: there a held Enter is a series of
+ * equal keys, and paint_drop_opener_repeats asks for two or more.
+ */
+static int paint_key_repeats_opener(const WpeTypedKey *k)
+{
+ if (k->paste_end || k->mouse_k != 0 || k->key != paint_box_opener)
+  return 0;
+ if (paint_opener_hold != WPE_PAINT_NO_HOLD)
+  return paint_opener_hold != 0 && k->hold == paint_opener_hold;
+ return 1;
+}
+
+/**
+ * paint_drop_opener_repeats - Of a held Enter that opened a question, only the first is his.
+ *
+ * What the user gets: Enter that opens a question and is held down while the
+ * question is drawn does not leave a row of empty lines in his text when the
+ * question is gone.  The Enters typed after it, in front of everything else
+ * he typed, and equal to it, are the key repeating, and are dropped.
+ */
+static void paint_drop_opener_repeats(void)
+{
+ int run = 0, at;
+
+ if (!wpe_paint_opens_in_key_turn() || !paint_key_can_answer(paint_box_opener) ||
+     paint_key_is_text(paint_box_opener))
+  return;
+ while (run < paint_kept_n && paint_key_repeats_opener(&paint_kept[paint_kept_head + run]))
+  run++;
+ if (run == 0 || (paint_opener_hold == WPE_PAINT_NO_HOLD && run < 2))
+  return;
+ at = paint_kept_head;
+ memmove(paint_kept + at, paint_kept + at + run, (size_t)(paint_kept_n - run) * sizeof *paint_kept);
+ paint_kept_n -= run;
+ paint_ahead_n = paint_ahead_n > run ? paint_ahead_n - run : 0;
+ paint_counted_n = paint_counted_n > run ? paint_counted_n - run : 0;
+ wpe_paint_trace("question dropped %d repeats of the key that asked it", run);
+}
+
+/**
  * wpe_paint_ask_settle - Let the display finish, and drop what was typed
  * before the question.
  * @ask: the question, its words already drawn.
@@ -2124,6 +2262,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
   paint_desk.settle_typed(wpe_paint_label(ask->what));
  if (paint_desk_known && paint_desk.typed_take && paint_hold_depth == 0)
   paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);   /* so each key dropped is known */
+ paint_drop_opener_repeats();
  if (paint_desk_known)
   ask->dropped = paint_keys_count_kept(&pasted);
  if (paint_desk_known && paint_desk.settle_and_drop)
@@ -2193,19 +2332,117 @@ int wpe_paint_ask_key(WpeAsk *ask)
                              ask->pasted);
  paint_quiet_begin();
  paint_asking++;               /* what is kept for his window waits for the question to close */
+ paint_question_in_paste = 0;
+ paint_question_ends_paste = 0;
  do
  {
+  paint_question_last_set = 0;
   c = wpe_paint_modal_getch();
   streaming = wpe_paint_ask_stream();
   if (streaming)
+  {
    ask->pasted = 1;
+   paint_question_in_paste = 1;
+   if (ask->keeps_letters)
+    wpe_paint_question_keep(c);    /* a pasted key is his text, not an answer */
+  }
  }
  while (streaming);
+ paint_question_ends_paste = paint_question_in_paste;
+ paint_question_in_paste = 0;
  paint_asking--;
  paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)
   paint_desk.question_ends();
  return c;
+}
+
+/* The window the open question was asked from: what it keeps goes to that one. */
+static void *paint_question_for;
+/* How many keys the full store refused while a question stood. */
+static int paint_question_lost;
+
+/**
+ * wpe_paint_question_lost_take - How many keys typed under a question the store refused.
+ *
+ * What the user gets: the bottom row says how many were lost after the kept
+ * keys are used up, so the first of them does not wipe the words.
+ * Return: the count, which is then forgotten.
+ */
+int wpe_paint_question_lost_take(void)
+{
+ int lost = paint_question_lost;
+
+ if (paint_asking > 0 || paint_kept_n > 0)
+  return 0;                   /* the question stands, or kept keys are still to be given back */
+ paint_question_lost = 0;
+ return lost;
+}
+
+/**
+ * wpe_paint_question_window - Name the window an open question was asked from.
+ * @window: it (an opaque FENSTER), or NULL when the question is closed.
+ *
+ * What the user gets: the text kept while a question stood is given to the
+ * window he was typing in, not to one the answer brought up.
+ */
+void wpe_paint_question_window(void *window)
+{
+ paint_question_for = window;
+}
+
+/**
+ * wpe_paint_question_keep - Keep a key a question did not take, for his window.
+ * @c: the key the question's reader returned.
+ *
+ * What the user gets: a question that opened by itself while he typed takes
+ * no plain key as its answer, and nothing he types for his file is lost to it.
+ * The key goes into the store that already keeps what was typed before a
+ * question, after it, in order, and reaches the window he was typing in when
+ * the box is gone.  A key that came inside a paste is kept as pasted text and
+ * the end of the paste with it.  When the store is full the status row says
+ * how many keys were lost.
+ * Return: 1 when the key was kept, 0 when it is no key of his (a click, a new
+ * size, nothing) or the store refused it.
+ */
+int wpe_paint_question_keep(int c)
+{
+ WpeTypedKey k;
+ int before = paint_hold_refused;
+ int ends = paint_question_ends_paste;
+
+ if (c <= 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED || c == WPE_KEYS_KEPT)
+  return 0;
+ if (paint_question_last_set)
+  k = paint_question_last;
+ else
+ {
+  memset(&k, 0, sizeof k);
+  k.key = c;
+  k.pasted = (unsigned char)paint_question_in_paste;
+  if (!paint_question_in_paste && ends)
+   k.pasted = 1;               /* the last key of a paste: the display saw its end */
+ }
+ paint_question_last_set = 0;
+ paint_question_ends_paste = 0;
+ k.for_question = 0;
+ k.window = paint_question_for;
+ paint_kept_add(&k);
+ if (k.pasted && ends)
+ {
+  memset(&k, 0, sizeof k);
+  k.paste_end = 1;
+  k.window = paint_question_for;
+  paint_kept_add(&k);
+ }
+ if (paint_hold_refused > before)
+ {
+  paint_question_lost += paint_hold_refused - before;   /* said when the kept keys are used up */
+  paint_hold_refused = before;
+  return 0;
+ }
+ wpe_paint_trace("question kept a key for his window");
+ return 1;
 }
 
 /**

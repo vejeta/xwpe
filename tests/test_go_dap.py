@@ -16,7 +16,9 @@ import re
 import pytest
 from host_tools import needs
 
-from wpe_driver import WpeSession, expect_until, wait_screen, wait_until
+from wpe_driver import WpeSession, expect_until, wait_screen, wait_trace, wait_until
+
+QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
 ENTRY_WAIT_S = 120  # dlv compiles Go's library and the package, then stops in main
 STEP_WAIT_S = 20    # dlv answers a step, or a watch, by then
@@ -275,12 +277,15 @@ def test_next_error_goes_to_the_line_a_go_build_refused(tmp_path):
     """The compiler's line in Messages is one Next Error can read: from the top
     of the file it goes to the line dlv's build refused."""
     _write_go_module(tmp_path)
-    with WpeSession(str(tmp_path), BROKEN, filename="main.go", wait=2.0) as w:
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), BROKEN, filename="main.go", wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: COMPILER_SAID in _text(w), BUILD_ANSWER_S,
                           what="the compiler's words in Messages"), _text(w)
         assert wait_until(w, lambda: BOX_SAID in _text(w), BUILD_ANSWER_S,
                           what="the box that says what to do"), _text(w)
+        assert wait_trace(w, str(trace), QUIET_LINE, BUILD_ANSWER_S), "the box's second never ended"
         w.key("\r", delay=0.6)                  # the box's Ok
         w.key(CTRL_HOME, delay=0.4)
         assert _status_line_no(w) == 1, _text(w)

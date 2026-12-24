@@ -25,8 +25,10 @@ Run: WPE_BIN=../wpe python -m pytest -v tests/test_lsp_menu.py
 """
 import os
 import pty
+import re
 
 import pyte
+import pytest
 
 import gui_owner
 from host_tools import needs
@@ -34,7 +36,7 @@ from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: e
 from test_utf8_border import SafeScreen
 from wpe_driver import (SERVER_START_HEADING, SERVER_START_RUN_IT, F2_KEY,
                         SAVE_LANDS_S, file_identity, save_is_done,
-                        wait_until)
+                        wait_trace, wait_until)
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
@@ -52,7 +54,7 @@ def _sgr_release(col, row):
 class _Wpe:
     """A wpe session that can open SEVERAL files, screenshot, click and type."""
 
-    def __init__(self, workdir, files, eager=False):
+    def __init__(self, workdir, files, eager=False, env=None, answer_box=True):
         """files: list of (name, body); all are created and opened together.
         eager=False disables the LSP eager-start-on-open so the no-server tests
         (and the Alt-Q-driven ones) keep their old behaviour; the dedicated
@@ -61,8 +63,11 @@ class _Wpe:
         Metals runs the folder's build, so the editor asks once per folder
         before it starts it; these rows test the menu and the server, not
         that box, so the session answers it with Run it as the user would
-        (wpe_driver.SERVER_START_HEADING)."""
-        self._server_box_answered = False
+        (wpe_driver.SERVER_START_HEADING).  @answer_box=False leaves it to
+        the row, which then answers it itself; @env adds to the editor's
+        environment."""
+        self._server_box_answered = not answer_box
+        self._answers_box = answer_box
         self.workdir = workdir
         for name, body in files:
             with open(os.path.join(workdir, name), "w") as fh:
@@ -73,6 +78,7 @@ class _Wpe:
         # The owner starts the editor with no eager language server; the
         # eager row removes that variable.
         extra_env = {} if not eager else {"XWPE_LSP_NO_EAGER": None}
+        extra_env.update(env or {})
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [n for n, _ in files], workdir,
             workdir, self.master_fd, slave, (COLS, ROWS), extra_env=extra_env,
@@ -88,6 +94,8 @@ class _Wpe:
 
     def _answer_server_box(self):
         """Run it, once, while the language server's start box is up."""
+        if not self._answers_box:
+            return
         if SERVER_START_HEADING not in "\n".join(self.screen.display):
             self._server_box_answered = False
             return
@@ -398,20 +406,352 @@ def test_dead_server_does_not_spin(tmp_path, monkeypatch):
     would never appear).  Needs no real Metals."""
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / "metals").write_text("#!/bin/sh\nexit 0\n")
+    ran = tmp_path / "ran"
+    (fake / "metals").write_text("#!/bin/sh\necho ran >> '%s'\nexit 0\n" % ran)
     (fake / "metals").chmod(0o755)
     monkeypatch.setenv("PATH", str(fake) + os.pathsep + os.environ["PATH"])
     w = _Wpe(str(tmp_path), [("Demo.scala", "object Demo\n")], eager=True)
     try:
-        w.drain(5.0)                            # the fake server spawned + died by now
+        # The event the row means: the fake server has run and the editor has
+        # seen it end.  No fixed time stands in for it.
+        assert wait_until(w, lambda: ran.exists() and SERVER_ENDED in "\n".join(w.display()),
+                          tmo=SERVER_ENDS_S,
+                          what="the fake server to have run and ended"), w.text()
         for ch in "HELLO":
             w.key(ch, delay=0.15)
-        w.drain(1.5)
-        body = "\n".join(w.display())
-        assert "HELLO" in body, \
+        assert wait_until(w, lambda: "HELLO" in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="HELLO in the file"), \
             "editor did not accept keys after the server died -- it is spinning\n%s" \
             % w.text()
         assert w.alive(), "wpe died after the language server exited"
+    finally:
+        w.close()
+
+
+# The words of the Messages window when the editor has seen the server end,
+# and the longest the row waits for it.
+SERVER_ENDED = "Language server stopped"
+SERVER_ENDS_S = 30
+# The start box's name, which a test hold names to stop the editor just before
+# the box reads its first key (XWPE_UI_HOLD=<name>=<fifo>).
+START_BOX = "Command from this folder"
+# The ways a user types for his file, one unit each.
+BACKSPACE = "\x7f"
+PASTE_OPEN, PASTE_CLOSE = "\033[200~", "\033[201~"
+# More characters than the store of kept keys holds (WPE_PAINT_KEPT_MAX), and
+# the words the bottom row then says; the kept text is given back first.
+PASTE_TOO_LONG = 70000
+LOST_WORDS = "characters typed while the question was up were lost"
+KEPT_GIVEN_BACK_S = 60
+
+def _fake_server(tmp_path, monkeypatch):
+    """A `metals` first on PATH that ends at once."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "metals").write_text("#!/bin/sh\nexit 0\n")
+    (fake / "metals").chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake) + os.pathsep + os.environ["PATH"])
+
+
+def _held_start_box(tmp_path, monkeypatch, files=(("Demo.scala", "object Demo\n"),)):
+    """(session, trace path, release): a Scala file opened with the start box
+    held just before its first read, the session not answering it.  @files
+    are opened in order; the box is asked when the Scala one opens.
+
+    The editor stops there by the order of events, not by a time, so what the
+    row types next was typed before the box was read."""
+    _fake_server(tmp_path, monkeypatch)
+    fifo = tmp_path / "box.fifo"
+    os.mkfifo(str(fifo))
+    trace = tmp_path / "ui.trace"
+    w = _Wpe(str(tmp_path), list(files), eager=True, answer_box=False,
+             env={"XWPE_UI_TRACE": str(trace), "XWPE_UI_HOLD": "%s=%s" % (START_BOX, fifo)})
+    assert wait_trace(w, trace, "hold %s" % START_BOX, 20), gui_owner.trace_text(trace)
+    keeper = os.open(str(fifo), os.O_RDWR)
+
+    def release():
+        os.write(keeper, b"x")
+        os.close(keeper)
+    return w, trace, release
+
+
+def _the_file_reads(w, text):
+    """True once the editor's window shows @text."""
+    return wait_until(w, lambda: text in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                      what="%r in the file" % text)
+
+
+def _answer_start_box(w, trace):
+    """Run it (Alt and its letter answer at once), and wait for the box to go."""
+    os.write(w.master_fd, SERVER_START_RUN_IT.encode())
+    assert wait_until(w, lambda: SERVER_START_HEADING not in "\n".join(w.display()),
+                      tmo=SERVER_ENDS_S, what="the start box to close")
+
+
+def test_letters_typed_before_during_and_after_the_start_box_reach_the_file(tmp_path, monkeypatch):
+    """The language server's start question opens by itself, at the opening of
+    the file, and takes no plain key: Run it is Alt-R or Tab then Enter.  What
+    he types for his file is not an answer and is not lost: HE before the box
+    is read, LL, a digit, a blank and two Backspaces while it is up, and O
+    after it, are HELLO in his file, in the order he typed them."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        for ch in "HE":
+            w.key(ch, delay=0.1)
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        assert SERVER_START_HEADING in "\n".join(w.display()), w.text()
+        for ch in ("L", "L", "7", " ", BACKSPACE, BACKSPACE, "\u00e9"):
+            w.key(ch, delay=0.15)
+        _answer_start_box(w, trace)
+        w.key("O", delay=0.15)
+        assert _the_file_reads(w, "HELL\u00e9Oobject Demo"), w.text()
+        assert w.alive()
+    finally:
+        w.close()
+
+
+def test_a_return_and_a_paste_typed_while_the_start_box_is_up_reach_the_file(tmp_path, monkeypatch):
+    """Return in the box's first second is a line break of his text, and a
+    paste in brackets is pasted text: neither answers the question and both
+    are in the file when it is gone."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert SERVER_START_HEADING in "\n".join(w.display()), w.text()
+        w.key("\r", delay=0.15)
+        w.key(PASTE_OPEN + "AB" + PASTE_CLOSE, delay=0.3)
+        _answer_start_box(w, trace)
+        assert _the_file_reads(w, "ABobject Demo"), w.text()
+    finally:
+        w.close()
+
+
+TAB = "\t"
+F3_KEY = "\033OR"
+# The box's line once he has typed text: the file it goes to, and what answers.
+HOW_WORDS = "Alt-R runs it, Esc closes this"
+TEXT_WORDS = "Your text goes to Demo.scala. " + HOW_WORDS
+
+
+# A pause long enough to be the second with no key the question waits for: the
+# rule is a time of the user's, and the editor reads the whole while.
+PAUSE_S = 1.4
+
+
+def _wait_quiet_again(w, trace):
+    """The user stops typing for the second the question waits for."""
+    w.drain(PAUSE_S)
+
+
+def _wait_first_quiet(w, trace):
+    """The same, for the question just drawn."""
+    w.drain(PAUSE_S)
+
+
+def _start_box_is_up(w):
+    return SERVER_START_HEADING in "\n".join(w.display())
+
+
+def test_a_tab_in_the_middle_of_a_word_is_his_text(tmp_path, monkeypatch):
+    """Tab typed inside typing, before the quiet second, moves nothing in the
+    box: it is a Tab of his text, like the letters around it."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for ch in ("a", "b", TAB, "c", "d"):
+            w.key(ch, delay=0.15)
+        assert _start_box_is_up(w), w.text()
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: re.search(r"ab\s+cdobject Demo", "\n".join(w.display())),
+                          tmo=SERVER_ENDS_S, what="ab, a Tab and cd in the file"), w.text()
+    finally:
+        w.close()
+
+
+def test_a_tab_a_letter_and_enter_in_his_typing_run_nothing_and_are_all_in_the_file(tmp_path, monkeypatch):
+    """Tab at the start of a line, letters, then Enter: nothing is chosen, the
+    box stays and the file has all of it, the Enter as a line break."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for ch in (TAB, "x", "y", "\r"):
+            w.key(ch, delay=0.15)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: re.search(r"xy[^\n]*\n[^\n]*object Demo", "\n".join(w.display())),
+                          tmo=SERVER_ENDS_S, what="xy, a line break and the text"), w.text()
+    finally:
+        w.close()
+
+
+# The paces a user types at, in seconds between keys: a burst, and slower than the
+# second the box waits for.
+PACES = (0.05, 0.3, 0.9, 1.2, 2.0)
+# Typing that is code, not an answer: a, Enter, Tab, Enter.
+CODE_KEYS = ("a", "\r", TAB, "\r")
+
+
+@pytest.mark.parametrize("pace", PACES)
+def test_code_typed_under_the_start_box_runs_nothing_at_any_pace(tmp_path, monkeypatch, pace):
+    """a, Enter, Tab, Enter at every pace: the first key is text, so Tab and
+    Enter are text for as long as the box stands, nothing answers it, and all of it
+    is in his file when Alt-R answers."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        if pace > 1.0:
+            _wait_first_quiet(w, trace)
+        for ch in CODE_KEYS:
+            w.key(ch, delay=pace)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: re.search(r"a[^\n]*\n[^\n]*\n[^\n]*object Demo", "\n".join(w.display())),
+                          tmo=SERVER_ENDS_S, what="a, a line break, a Tab line and the text"), w.text()
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("pace", PACES)
+def test_tab_tab_enter_on_an_empty_line_runs_nothing_and_is_all_in_the_file(tmp_path, monkeypatch, pace):
+    """Two Tabs and Enter before any other key, at any pace, with a pause
+    before them: no key but Alt with its letter, a click and Esc answers the
+    box, so nothing runs, the box stays, and all three keys are in the file
+    (the indent of two Tabs, then a line break)."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        _wait_first_quiet(w, trace)
+        for key in (TAB, TAB, "\r"):
+            w.key(key, delay=pace)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: _first_text_row_is_blank_and_indented(w), tmo=SERVER_ENDS_S,
+                          what="the Tabs, a line break and the text"), w.text()
+    finally:
+        w.close()
+
+
+def _first_text_row_is_blank_and_indented(w):
+    """The window's first text row holds only the indent of the Tabs and the
+    row below it holds the text: the line break is in the file."""
+    rows = [row for row in w.display() if "object Demo" in row]
+    return len(rows) == 1 and w.display().index(rows[0]) >= 3
+
+
+def test_the_box_says_from_the_start_how_it_is_answered_and_then_where_his_text_goes(tmp_path, monkeypatch):
+    """The box's own line says Alt-R runs it and Esc closes it before any key;
+    after his first key it also names the file his text goes to."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        assert wait_until(w, lambda: HOW_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the box's line about how it is answered"), w.text()
+        w.key("a", delay=0.2)
+        assert wait_until(w, lambda: TEXT_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the box's line about his text"), w.text()
+    finally:
+        w.close()
+
+
+def test_keys_behind_the_first_kept_one_go_where_it_led(tmp_path, monkeypatch):
+    """F3, a name, Enter, ZZ under the box: F3 brings the first window to the
+    front, and ZZ goes where the Enter led, into the file that was opened."""
+    (tmp_path / "one.txt").write_text("one\n")
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for keys in (F3_KEY, "one.txt", "\r", "ZZ"):
+            w.key(keys, delay=0.3)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: _some_window_shows(w, "ZZone"), tmo=SERVER_ENDS_S,
+                          what="ZZ in one.txt"), w.text()
+        assert "ZZobject Demo" not in "\n".join(w.display()), w.text()
+    finally:
+        w.close()
+
+
+def test_a_paste_past_the_stores_room_says_how_many_characters_were_lost(tmp_path, monkeypatch):
+    """More characters pasted under the box than the store keeps: the first
+    ones are in the file, and the bottom row says how many were lost, after
+    the kept text is given back."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        os.write(w.master_fd, (PASTE_OPEN + "a" * PASTE_TOO_LONG + PASTE_CLOSE).encode())
+        assert wait_until(w, lambda: "question kept a key" in gui_owner.trace_text(trace),
+                          tmo=SERVER_ENDS_S, what="the paste to be kept")
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: LOST_WORDS in " ".join(w.display()), tmo=KEPT_GIVEN_BACK_S,
+                          what="the words about the lost characters"), w.text()
+    finally:
+        w.close()
+
+
+def _some_window_shows(w, text):
+    """Say whether a window shows @text, trying Alt-2, 3 and 4 when it is
+    covered: the server's start brings the Scala window up after the keys."""
+    if text in "\n".join(w.display()):
+        return True
+    for digit in "234":
+        w.key("\033" + digit, delay=0.3)
+        if text in "\n".join(w.display()):
+            return True
+    return False
+
+
+def _alt_one_shows(w, text):
+    """Press Alt-1 (the first window) and say whether @text is on the screen:
+    a wait may type, and the editor is busy for a moment after a start."""
+    if text in "\n".join(w.display()):
+        return True
+    w.key("\0331", delay=0.4)
+    return text in "\n".join(w.display())
+
+
+def test_text_typed_under_the_start_box_goes_to_the_window_he_sees(tmp_path, monkeypatch):
+    """Two Scala files on the command line: the box is asked over the first,
+    and the second opens only when it is answered.  What he types is for the
+    window he sees, and that window is in front when the box is gone."""
+    w, trace, release = _held_start_box(
+        tmp_path, monkeypatch, files=(("Demo.scala", "object Demo\n"), ("Other.scala", "object Other\n")))
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for ch in ("Q", "Z"):
+            w.key(ch, delay=0.15)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: "Other.scala" in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the second file to open")
+        assert wait_until(w, lambda: _alt_one_shows(w, "QZobject Demo"), tmo=SERVER_ENDS_S,
+                          what="Alt-1 to show the window he saw under the box"), w.text()
+        assert "QZobject Other" not in "\n".join(w.display()), w.text()
+    finally:
+        w.close()
+
+
+def test_the_key_that_answers_the_start_box_is_not_kept_for_the_file(tmp_path, monkeypatch):
+    """What acts on the box (Alt and its letter) is its answer and no text of
+    his: nothing of it reaches the file."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        os.write(w.master_fd, SERVER_START_RUN_IT.encode())
+        assert wait_until(w, lambda: SERVER_START_HEADING not in "\n".join(w.display()),
+                          tmo=SERVER_ENDS_S, what="the start box to close")
+        assert _the_file_reads(w, "object Demo"), w.text()
+        assert "robject Demo" not in "\n".join(w.display()), w.text()
     finally:
         w.close()
 
@@ -551,7 +891,27 @@ def test_code_action_resolve_named_arguments(tmp_path):
         w.close()
 
 
+# What Metals says on the Messages window when its index is built, and how long a
+# cold start may take; the answer to a definition request has its own bound.
+METALS_INDEXED = "Language server ready."
+METALS_INDEX_S = 400
+METALS_ANSWER_S = 150
+# A cold Metals takes minutes to start on a loaded machine: the row's clock.
+METALS_ROW_S = 700
+# The words in the title of a window that holds a library's source: Metals
+# extracts it from the library's sources jar, under .metals/readonly.
+LIBRARY_TITLE_WORDS = ("sources.jar", ".metals/readonly")
+
+
+def _library_window_is_up(w):
+    """True once a window of a library's source (a sources jar, or the folder
+    Metals extracts it to) is on the screen."""
+    shown = "\n".join(w.display())
+    return any(words in shown for words in LIBRARY_TITLE_WORDS)
+
+
 @needs("metals", "scala-cli")
+@pytest.mark.wpe_row_budget(METALS_ROW_S)
 def test_definition_into_library_source(tmp_path):
     """#213: go-to-definition (Alt-Q D) on a stdlib symbol jumps INTO the library
     source.  Metals extracts those under .metals/readonly (0444), so the window
@@ -565,8 +925,9 @@ def test_definition_into_library_source(tmp_path):
         "    println(\"hi\")\n")])
     try:
         w.key("\033q", delay=0.4)
-        w.key("e", delay=150.0)                 # start Metals + index
-        w.drain(5.0)
+        w.key("e", delay=0.4)                   # start Metals + index
+        assert wait_until(w, lambda: METALS_INDEXED in "\n".join(w.display()),
+                          tmo=METALS_INDEX_S, what="Metals to finish indexing"), w.text()
         assert w.alive(), "wpe died starting Metals"
         w.key("\033s", delay=0.6)               # Find println
         w.key("f", delay=0.6)
@@ -574,7 +935,12 @@ def test_definition_into_library_source(tmp_path):
             w.key(ch, delay=0.05)
         w.key("\r", delay=1.2)
         w.key("\033q", delay=0.4)
-        w.key("d", delay=6.0)                    # Alt-Q D: go to definition
+        w.key("d", delay=0.2)                    # Alt-Q D: go to definition
+        # Metals answers when it has the answer (5 s on a quiet machine): the
+        # row waits for the library window, whose title names the sources.
+        assert wait_until(w, lambda: _library_window_is_up(w), tmo=METALS_ANSWER_S,
+                          what="the library source to open"), \
+            "go-to-def did not land in a stdlib source:\n%s" % w.text()
         body = w.text()
         assert ("def " in body or "package scala" in body), \
             "go-to-def did not land in a stdlib source:\n%s" % body
@@ -588,9 +954,9 @@ def test_definition_into_library_source(tmp_path):
         # an Alt-Q action inside the readonly source must be refused, NOT spawn a
         # second Metals rooted in the cache dir.
         w.key("\033q", delay=0.4)
-        w.key("d", delay=3.0)
-        w.drain(1.0)
-        assert "library source" in w.text() or "project window" in w.text(), \
+        w.key("d", delay=0.2)
+        assert wait_until(w, lambda: "library source" in w.text() or "project window" in w.text(),
+                          tmo=METALS_ANSWER_S, what="the refusal inside the library source"), \
             "Alt-Q inside a readonly library source was not refused:\n%s" % w.text()
         assert w.alive(), "wpe died navigating into a library source"
     finally:

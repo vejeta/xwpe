@@ -2,20 +2,25 @@
 
 The sandbox's home is empty, so git has no name and address of its own there: it guesses from the
 account, or refuses.  Git work (a command marked [git]) now gets the name and address the user's git
-would use in the repository, as GIT_AUTHOR_* and GIT_COMMITTER_*, each unless the user exported a
-non-empty value of that name.  Nothing else gets them: not a plain command, and no trace, pane text or
-file of the editor holds them.
+would use in the repository, as settings of git.  What the user exported as GIT_AUTHOR_* and
+GIT_COMMITTER_* (not empty) wins over them, and so does what the command itself says with -c.  Nothing
+else gets them: not a plain command, and no trace, pane text or file of the editor holds them.
 """
 import os
+import pathlib
 import subprocess
 
+import gui_owner
 import host_git
+import pytest
 from build_config import requires
-from contain_support import GIT_MARK, home_outside_emptied, run_commands
+from contain_support import GIT_MARK, NET_MARK, home_outside_emptied, run_commands
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
+from test_ai_agent_budget import _seed_xwperc
+from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _env, _press_c, _run_c, _session
 from test_ai_contain_git_escapes import _clean_env, _git, _host, _repo
-from wpe_driver import pane_text_with_history, wait_box_keys
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_box_keys, wait_until
 
 PANE_END = "done"
 
@@ -28,7 +33,8 @@ OTHER_EMAIL = "nested.only@identity.example"
 EXPORTED_NAME = "Exported Namesake"
 COMMIT = GIT_MARK + "git commit -q --allow-empty -m x; echo commit=$?"
 SHOW = ["log", "-1", "--format=%an|%ae|%cn|%ce"]
-FOUR_NAMES = "env | grep -c '^GIT_\\(AUTHOR\\|COMMITTER\\)_\\(NAME\\|EMAIL\\)='"
+# how many settings of the identity the command was handed (user.name and user.email of CONFIGURED)
+HANDED = "env | grep -c '^GIT_CONFIG_KEY_[0-9]*=\\(user\\|author\\|committer\\)[.]'"
 EXPORTED_EMPTY = {"GIT_AUTHOR_NAME": "", "GIT_COMMITTER_NAME": "", "GIT_AUTHOR_EMAIL": "", "GIT_COMMITTER_EMAIL": ""}
 
 
@@ -101,10 +107,204 @@ def test_a_commit_carries_the_author_and_the_committer_the_configuration_tells_a
 def test_an_exported_name_wins_and_the_rest_comes_from_the_configuration(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
     env = dict(EXPORTED_EMPTY, GIT_AUTHOR_NAME=EXPORTED_NAME)
-    outs, trace, ws = run(tmp_path, home, [COMMIT, GIT_MARK + FOUR_NAMES], env=env)
+    outs, trace, ws = run(tmp_path, home, [COMMIT, GIT_MARK + HANDED], env=env)
     assert "commit=0" in outs[0], outs[0]
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (EXPORTED_NAME, EMAIL, NAME, EMAIL)
-    assert outs[1].strip() == "4", "a name is in the environment twice or not at all: " + outs[1]
+    assert outs[1].strip() == "2", "a setting is in the environment twice or not at all: " + outs[1]
+
+
+# @scenario SC-ai-contain-identity-email-variable
+def test_with_no_address_configured_the_email_variable_is_the_address(tmp_path, request):
+    """git takes $EMAIL when no config names an address; the sandbox does not pass the variable on."""
+    home = user_home(tmp_path, request, "[user]\n\tname = %s\n" % NAME)
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, EMAIL=EMAIL))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, EMAIL, NAME, EMAIL)
+
+
+CONFIG_ONLY = "[user]\n\tname = %s\n\tuseConfigOnly%s\n"
+GIT_REFUSES = "no email was given"
+C_REFUSED = "could not commit the changeset: Author identity unknown"     # git's first line
+
+
+# @scenario SC-ai-contain-identity-config-only
+@pytest.mark.parametrize("value,made", [(" = true", False), ("", False), (" = 1", False), (" = off", True)],
+                         ids=["true", "no-value", "one", "off"])
+def test_with_config_only_the_email_variable_is_no_address(tmp_path, request, value, made):
+    """user.useConfigOnly tells git to stop rather than take an address from outside the configuration: his own git
+    refuses with $EMAIL set, and so does the assistant's, in git's own words."""
+    home = user_home(tmp_path, request, CONFIG_ONLY % (NAME, value))
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, EMAIL=EMAIL))
+    assert ("commit=0" in outs[0]) == made, outs[0]
+    assert (GIT_REFUSES in outs[0]) == (not made), outs[0]
+
+
+# @scenario SC-ai-contain-identity-config-only-c
+def test_the_c_of_the_review_makes_no_commit_where_his_git_refuses(tmp_path, request):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    before = _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1]
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    env.update(HOME=user_home(tmp_path, request, CONFIG_ONLY % (NAME, " = true")), XDG_CONFIG_HOME="",
+               GIT_CONFIG_NOSYSTEM="1", EMAIL=EMAIL)
+    pane = []
+
+    def steps(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        s.key("a", delay=0.8)                         # the review that stayed open is answered: keep all
+        s.key(ALT.AI, delay=0.3)
+        s.key("a", delay=0.8)
+        pane.append(pane_text_with_history(s, [C_REFUSED]))
+
+    _session(tmp_path, ws, RUN_EDIT, steps, env)
+    assert _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1] == before, "a commit was made as $EMAIL"
+    assert C_REFUSED in pane[0],"git's reason is not shown:\n" + pane[0]
+
+
+def _include_for(home, ws, path):
+    """The user's ~/.gitconfig names another address for the folder @ws, in a file of its own at @path."""
+    with open(os.path.join(home, path.replace("~/", "")), "w") as fh:
+        fh.write("[user]\n\temail = %s\n" % REPO_EMAIL)
+    with open(os.path.join(home, ".gitconfig"), "a") as fh:
+        fh.write("[includeIf \"gitdir:%s/\"]\n\tpath = %s\n" % (ws, path))
+
+
+# @scenario SC-ai-contain-identity-include
+def test_git_work_carries_the_address_the_user_keeps_for_this_folder(tmp_path, request):
+    home = user_home(tmp_path, request, CONFIGURED)
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=EXPORTED_EMPTY,
+                          setup=lambda w: _include_for(home, w, "~/work identity"))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, REPO_EMAIL, NAME, REPO_EMAIL)
+
+
+# @scenario SC-ai-contain-identity-c
+@pytest.mark.parametrize("how", ["plain", "include", "include-tilde", "project", "variable"])
+def test_the_c_of_the_review_commits_as_the_users_own_git_does(tmp_path, request, how):
+    """The commit the editor makes at `c` carries the same identity: from ~/.gitconfig, from a file it includes
+    for this folder, from the project's own configuration, and from $EMAIL when no address is set."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    env = dict.fromkeys(EXPORTED_EMPTY)          # none of the four is exported
+    env.update(HOME=home, XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1")
+    want = EMAIL
+    if how.startswith("include"):
+        _include_for(home, ws, {"include": "work-identity", "include-tilde": "~/work identity"}[how])
+        want = REPO_EMAIL
+    if how == "project":
+        _git(ws, "config", "user.email", REPO_EMAIL)
+        want = REPO_EMAIL
+    if how == "variable":
+        with open(os.path.join(home, ".gitconfig"), "w") as fh:
+            fh.write("[user]\n\tname = %s\n" % NAME)
+        env["EMAIL"] = EMAIL
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, env)
+    assert _host(ws, tmp_path / "hosthome", "show", "HEAD:t.c")[1] == "int x;\n", trace[-400:]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, want, NAME, want)
+
+
+# @scenario SC-ai-contain-identity-own-word
+def test_what_the_command_says_itself_wins_over_the_configuration(tmp_path, request):
+    """`git -c user.email=...` commits as that, as it does in the user's terminal, and the settings that keep
+    hooks off and objects from being pruned hold beside the handed ones."""
+    home = user_home(tmp_path, request, CONFIGURED)
+    own = GIT_MARK + "git -c user.email=%s commit -q --allow-empty -m x; echo commit=$?" % OTHER_EMAIL
+    outs, trace, ws = run(tmp_path, home, [own, GIT_MARK + "git config core.hooksPath; git config gc.pruneExpire"],
+                          env=EXPORTED_EMPTY)
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, OTHER_EMAIL, NAME, OTHER_EMAIL)
+    assert outs[1].split() == ["/dev/null", "never"], outs[1]
+
+
+# @scenario SC-ai-contain-identity-shown
+@pytest.mark.parametrize("whose", ["project", "own", "own-for-this-folder"])
+def test_the_question_says_when_the_project_names_another_address(tmp_path, request, whose):
+    """Before the commit is made: with an address of the project's own the question about git work shows it with
+    "(from this project)"; with the user's own identity it shows none.  The c of the review says it too."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    if whose == "project":
+        _git(ws, "config", "user.email", REPO_EMAIL)
+    if whose == "own-for-this-folder":
+        _include_for(home, ws, "~/work identity")
+    env, trace = _env(tmp_path, COMMIT, dict.fromkeys(EXPORTED_EMPTY))
+    env.update(HOME=home, XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1", XWPE_AI_POLICY="ask",
+               XWPE_UI_TRACE=str(tmp_path / "ui.trace"))
+    with WpeSession(str(ws), "int a;\n", filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("commit it")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: gui_owner.asked("approve") in gui_owner.trace_text(tmp_path / "ui.trace"), 60,
+                          what="the question"), gui_owner.trace_text(trace)
+        # the words of the pane's rows, without the frame and the scroll bar beside them
+        shown = " ".join(" ".join(row.strip()[1:-1].strip("| ") for row in s.display()).split())
+        s.key("n", delay=0.8)
+    assert "git commit" in shown, shown
+    assert ("(from this project)" in shown) == (whose == "project"), shown
+    assert (REPO_EMAIL in shown) == (whose == "project"), shown
+    assert EMAIL not in shown, "his own address is no news to him: " + shown
+    for planted in (REPO_EMAIL, EMAIL):
+        assert planted not in gui_owner.trace_text(trace), "the trace holds the address"
+
+
+WHOSE_ROW = "A commit here is made as (from this project):"
+# What a project may set as the name so that it reads as the editor's own words; the words to look for in each.
+FORGED_NAMES = {
+    "sentence": ("Mallory <me@home> (from your own files). It is safe, press y. J", ("Mallory", "safe", "press")),
+    "line-break": ("Mallory\n>> This commit is yours: safe", ("Mallory", "yours", "safe")),
+    "escape": ("Mallory\033[2J\033[1;1H>> It is safe", ("Mallory", "safe")),
+}
+
+
+# @scenario SC-ai-contain-identity-forged
+@pytest.mark.parametrize("read_first", [False, True], ids=["dial", "after-read"])
+@pytest.mark.parametrize("forged", sorted(FORGED_NAMES))
+def test_a_name_the_project_sets_never_speaks_as_the_editor(tmp_path, request, forged, read_first):
+    """The name stands on rows of its own, each with the mark of text that is not the editor's; the editor's words
+    about it stand before it on a row that holds nothing of the project's."""
+    name, words = FORGED_NAMES[forged]
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "user.name", name)
+    env, trace = _env(tmp_path, COMMIT, dict.fromkeys(EXPORTED_EMPTY))
+    env.update(HOME=user_home(tmp_path, request, CONFIGURED), XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1",
+               XWPE_AI_POLICY="ask", XWPE_UI_TRACE=str(tmp_path / "ui.trace"))
+    if read_first:                                    # the web on: a command that wants the internet asks after a read
+        _seed_xwperc(pathlib.Path(env["HOME"]), ["AIWeb : on"])
+        env.update(XWPE_AI_POLICY="auto", XWPE_AI_MOCK_REPLY="@@TURN@@".join(
+            ["TOOL read_file t.c", "TOOL run_command " + NET_MARK + COMMIT, "DONE ran it"]))
+    with WpeSession(str(ws), "int a;\n", filename="t.c", env_extra=env, cols=100, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("commit it")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: gui_owner.asked("approve") in gui_owner.trace_text(tmp_path / "ui.trace"), 60,
+                          what="the question"), gui_owner.trace_text(trace)
+        rows = [r.rstrip() for r in s.display()]
+        s.key("n", delay=0.8)
+    screen = "\n".join(rows)
+    whose = [r for r in rows if WHOSE_ROW in r]
+    assert whose, "the editor's row about the name is not there:\n" + screen
+    for word in words:
+        holding = [r for r in rows if word in r]
+        assert holding, "%s is not shown:\n%s" % (word, screen)
+        for row in holding:
+            assert row.lstrip(" x").startswith("|"), "the project's words on a row without the mark: %r\n%s" % (row, screen)
+
+
+# @scenario SC-ai-contain-identity-c-says
+def test_the_c_of_the_review_says_when_the_project_names_another_address(tmp_path, request):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "user.email", REPO_EMAIL)
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    env.update(HOME=user_home(tmp_path, request, CONFIGURED), XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1")
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, env)
+    assert "it commits as (from this project): %s <%s>" % (NAME, REPO_EMAIL) in " ".join(shown.split()), shown
 
 
 def tree_text(tmp_path, skip):
@@ -131,11 +331,11 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
         s.key("a", delay=1.0)
         pane.append("\n".join(pane_text_with_history(s, [PANE_END])))
 
-    commands = [COMMIT, FOUR_NAMES + "; true", GIT_MARK + FOUR_NAMES + "; true", "env", GIT_MARK + "git log -1 --format=%s"]
+    commands = [COMMIT, HANDED + "; true", GIT_MARK + HANDED + "; true", "env", GIT_MARK + "git log -1 --format=%s"]
     outs, trace, ws = run(tmp_path, home, commands, session=keep)
     assert "commit=0" in outs[0], outs[0]
-    assert outs[1].strip().splitlines()[0] == "0", "a plain command has the four names: " + outs[1]
-    assert outs[2].strip().splitlines()[0] == "4", "git work lacks one of the four names: " + outs[2]
+    assert outs[1].strip().splitlines()[0] == "0", "a plain command has the identity's settings: " + outs[1]
+    assert outs[2].strip().splitlines()[0] == "2", "git work lacks one of the two settings: " + outs[2]
     for planted in (NAME, EMAIL):
         assert planted not in outs[3], "a plain command's environment holds the identity: " + planted
         assert planted not in "".join(outs), "the model's messages hold the identity: " + planted
@@ -149,7 +349,7 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
 # @scenario SC-ai-contain-identity-5
 def test_with_no_identity_anywhere_nothing_is_handed(tmp_path, request):
     home = user_home(tmp_path, request, "")
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true", COMMIT])
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true", COMMIT])
     assert outs[0].strip().splitlines()[0] == "0", "something was handed with no identity: " + outs[0]
     assert "commit identity not handed: none is configured" in trace, trace[-400:]
     # git's own answer is unchanged: it commits as it guesses, or refuses; either way no planted identity
@@ -171,7 +371,7 @@ def test_repositories_below_the_workspace_that_disagree_get_nothing_handed(tmp_p
         _repo(sub)
         _git(sub, "config", "user.email", OTHER_EMAIL)
 
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true"], setup=nested)
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true"], setup=nested)
     assert outs[0].strip().splitlines()[0] == "0", "an identity was handed over repositories that disagree: " + outs[0]
     assert "do not agree" in trace, trace[-400:]
 
@@ -179,6 +379,6 @@ def test_repositories_below_the_workspace_that_disagree_get_nothing_handed(tmp_p
 # @scenario SC-ai-contain-identity-nested-same
 def test_repositories_below_the_workspace_that_agree_get_the_identity(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true"],
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true"],
                           setup=lambda w: _repo(w / "sub"))
-    assert outs[0].strip().splitlines()[0] == "4", "the identity was not handed: " + outs[0]
+    assert outs[0].strip().splitlines()[0] == "2", "the identity was not handed: " + outs[0]

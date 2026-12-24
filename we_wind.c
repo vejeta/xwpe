@@ -692,6 +692,13 @@ static int e_error_ok_row(const E_ERROR_BOX *e)
    moment: Esc closes the box at once, Enter only once the box has been up a second with no key (an
    Enter before that is not taken, and does not reach the text under the box). */
 #define E_ERROR_UNASKED_HINT "Esc closes this; Enter, after a second"
+/* What the bottom row names under a question box: the keys the box takes (the letters are on its buttons). */
+#define E_MESSAGE_ROW_KEYS " Enter Choose  Tab Next  Esc Cancel"
+/* The same for a question box that has one button only: Tab has nowhere to go. */
+#define E_MESSAGE_OK_ROW_KEYS " Enter Ok  Esc Close"
+/* What the bottom row names under an error box: the keys the box takes. */
+#define E_ERROR_ASKED_ROW_KEYS   " Enter Ok  Esc Close"
+#define E_ERROR_UNASKED_ROW_KEYS " Esc Close  Enter Ok, after a second"
 
 /**
  * e_error_frame - Draw the frame of an error box and keep what it covers.
@@ -1061,6 +1068,19 @@ static void e_notice_rows_free(E_ERROR_BOX *e)
  e->lines = NULL;
 }
 
+/**
+ * e_error_box_open - Open the error box, and say what keys it takes to the bottom row.
+ * @box: the box; @unasked: nobody asked for it (it takes Enter only after its second).
+ */
+static void e_error_box_open(WpeBox *box, int unasked)
+{
+ wpe_box_open(box);
+ if (unasked)
+  wpe_paint_box_keys(E_ERROR_UNASKED_ROW_KEYS);
+ else
+  wpe_paint_box_keys(E_ERROR_ASKED_ROW_KEYS);
+}
+
 /*
       Print error message        */
 static int e_error_run(char *text, int sw, FARBE *f, int unasked)
@@ -1112,7 +1132,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  else if (sw == 2) e.header = "Fatal Error";
 
  e_error_box_init(&box, &e, len);
- wpe_box_open(&box);
+ e_error_box_open(&box, unasked);
  if (unasked)
  {
   wpe_ui_trace("notice box says: %s", E_ERROR_UNASKED_HINT);
@@ -1196,6 +1216,7 @@ static void e_error_box_work(void *data)
  wpe_test_ctx_enter(WPE_TEST_CTX_MESSAGE, NULL);
  e_error_run(say->text, say->sw, say->f, say->unasked);
  wpe_test_ctx_leave();
+ e_row_bar_after_box(WpeEditor);      /* the one place a box of a kept notice ends, at the turn and at Alt-X alike */
 }
 
 /**
@@ -1278,6 +1299,7 @@ static void e_notice_show_kept(char *text, int kind)
  if (kind == E_NOTICE_OK_BOX)
  {
   (void)e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);     /* the user's own key asked for it: the box that wraps, so the reason is read */
+  e_row_bar_after_box(WpeEditor);
   return;
  }
  (void)e_error(text, kind, WpeEditor->fb);
@@ -1690,6 +1712,27 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
 }
 
 /**
+ * e_message_run - Run the box @o of a table, with the bottom row naming the keys it takes.
+ * @o: the box; @t: its buttons; @check: its check box, or NULL; @series: as e_message_box.
+ *
+ * What the user gets: under the box the row names Tab only when there is a second place to go to.  Words
+ * said for a box that was not drawn are forgotten, so no later box gets them.
+ * Return: what the box's reader answered.
+ */
+static int e_message_run(W_OPTSTR *o, const E_MsgTable *t, const E_MsgCheck *check, int series)
+{
+ int ret;
+
+ if (t->count > 1 || check != NULL)
+  wpe_paint_box_keys_next(E_MESSAGE_ROW_KEYS);
+ else
+  wpe_paint_box_keys_next(E_MESSAGE_OK_ROW_KEYS);
+ ret = series == E_MESSAGE_SERIES ? e_opt_kst_series(o) : e_opt_kst_message(o);
+ wpe_paint_box_keys_next(NULL);
+ return ret;
+}
+
+/**
  * e_message_box - The message box: its text and the buttons of a table.
  * @t: the buttons; @title: the frame's title, NULL for "Message"; @str: the
  * text; @f: the window it is shown over; @crsw: the key Enter answers with,
@@ -1766,10 +1809,8 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   ret = E_MESSAGE_NOT_DRAWN;
  }
- else if (series == E_MESSAGE_SERIES)
-  ret = e_opt_kst_series(o);
  else
-  ret = e_opt_kst_message(o);
+  ret = e_message_run(o, t, check, series);
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
   check->on = o->sstr[0]->num;
  freeostr(o);
@@ -2289,6 +2330,26 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
 }
 
 /**
+ * e_startcmd_ask_for_window - Run the question box @o, asked from window @f.
+ *
+ * What the user gets: what he types for his file while the box is up is given
+ * to this window when the box is gone, not to one the answer brought up.
+ * Return: what the box answered.
+ */
+static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
+{
+ ECNT *cn = f->ed;
+ FENSTER *seen = (cn && cn->mxedt >= 1) ? cn->f[cn->mxedt] : f;
+ int ret;
+
+ o->text_to = seen;
+ wpe_paint_question_window(seen);     /* he types into the window he sees under the box */
+ ret = e_opt_kst_message(o);
+ wpe_paint_question_window(NULL);
+ return(ret);
+}
+
+/**
  * e_startcmd_sheet_ask - Draw the box, or one page of it, and ask.
  * @f: the window it was asked from; @v: the view; @s: the drawing.
  *
@@ -2334,7 +2395,7 @@ static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_st
  e_startcmd_add_buttons(o, y + 2 + 2 * s->gap, s->offer_run, v->offer_mine);
  if (paged)
   e_startcmd_add_page_row(o, 2, s);
- ret = e_opt_kst_message(o);
+ ret = e_startcmd_ask_for_window(f, o);
  freeostr(o);
  return(ret);
 }

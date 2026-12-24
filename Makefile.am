@@ -3827,6 +3827,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_late_answer.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
+  tests/test_system_info_fit.py \
   tests/test_lsp_positions.py \
   tests/test_lsp_turn_gap.py \
   tests/test_lsp_server_end.py \
@@ -3854,6 +3855,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_paste_memory.py \
   tests/test_path_cuts.py \
   tests/test_path_debugger.py \
+  tests/test_pause_in_a_wait.py \
   tests/test_path_length.py \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
@@ -3975,6 +3977,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_gdb_long_record.py \
   tests/wayland/test_finish_outermost.py \
   tests/wayland/test_debug_first_stop.py \
+  tests/wayland/test_signal_box_row.py \
   tests/wayland/test_bsp_launch.py \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
@@ -3998,6 +4001,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_lsp_positions.py \
   tests/wayland/test_lsp_turn_gap.py \
   tests/wayland/test_lsp_server_end.py \
+  tests/wayland/test_lsp_start_box_letters.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
@@ -4125,6 +4129,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_gdb_long_record.py \
   tests/x11/test_finish_outermost.py \
   tests/x11/test_debug_first_stop.py \
+  tests/x11/test_signal_box_row.py \
   tests/x11/test_hold_end.py \
   tests/x11/test_hold_end_display.py \
   tests/x11/test_hold_end_key.py \
@@ -4146,6 +4151,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_lsp_turn_gap.py \
   tests/x11/test_lsp_server_end.py \
+  tests/x11/test_lsp_start_box_letters.py \
   tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \

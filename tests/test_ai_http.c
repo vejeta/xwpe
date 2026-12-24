@@ -357,34 +357,23 @@ static void test_reach_tells_a_listening_and_a_refusing_port_apart(void)
        "reach: a refusing port is told, with host and port");
 }
 
-/* The room the request's header gets in the editor, and the guard after it.
- * The guard is wide: the defect wrote at the offset the request line needed
- * (the path's length), not right behind the room. */
-#define HDR_ROOM 8192
-#define HDR_GUARD 2048
-#define HDR_GUARD_BYTE 0x55
-
-/* The bytes of @mem past its first @n were not written. */
-static int guard_intact(const unsigned char *mem, size_t n)
+/* Is the request's text @text of @n bytes ended as one, with the blank line last and nowhere before? */
+static int ends_once(const char *text, size_t n)
 {
- size_t i;
- for (i = n; i < n + HDR_GUARD; i++)
-  if (mem[i] != HDR_GUARD_BYTE)
-   return 0;
- return 1;
+ const char *blank = text ? strstr(text, "\r\n\r\n") : NULL;
+ return blank && strlen(text) == n && blank == text + n - 4;
 }
 
-/* H1: a request line or a header that does not fit the header's room is
- * refused (0), and nothing is written past the room: the guard after the
- * storage keeps its bytes.  A request that fits is built whole. */
-static void test_header_text_bounds(void)
+/* H1: the request's text is as long as its line and headers need: a long path
+ * and a long header (a key of a login service) are in it whole. */
+static void test_header_text_holds_any_length(void)
 {
- static unsigned char mem[HDR_ROOM + HDR_GUARD];
  static char path[9001];
- static char big_header[HDR_ROOM];
+ static char big_header[60000];
  const char *hdrs[2];
  wpe_http_conn c;
- size_t n;
+ char *text;
+ size_t n = 0;
 
  memset(&c, 0, sizeof c);
  strcpy(c.host, "localhost");
@@ -393,28 +382,24 @@ static void test_header_text_bounds(void)
  memset(path, 'a', sizeof path - 1);
  path[0] = '/';
  path[sizeof path - 1] = '\0';
- memset(mem, HDR_GUARD_BYTE, sizeof mem);
- n = wpe_http_header_text((char *) mem, HDR_ROOM, &c, "GET", path, NULL, NULL);
- check(n == 0, "H1: a 9000 byte path is refused");
- check(guard_intact(mem, HDR_ROOM), "H1: nothing written past the room (path)");
+ text = wpe_http_header_text(&n, &c, "GET", path, NULL, NULL);
+ check(ends_once(text, n) && strstr(text, path) != NULL, "H1: a 9000 byte path is in the request whole");
+ free(text);
 
- memset(mem, HDR_GUARD_BYTE, sizeof mem);
- n = wpe_http_header_text((char *) mem, HDR_ROOM, &c, "GET", "/v1/x", NULL, NULL);
- check(n > 0 && n < HDR_ROOM, "H1: a short request is built");
- check(!strncmp((char *) mem, "GET /v1/x HTTP/1.1\r\nHost: localhost:8080\r\n", 42),
-       "H1: its first lines");
- check(n >= 4 && !strcmp((char *) mem + n - 4, "\r\n\r\n"), "H1: it ends with the blank line");
- check(guard_intact(mem, HDR_ROOM), "H1: nothing written past the room (short)");
+ text = wpe_http_header_text(&n, &c, "GET", "/v1/x", NULL, NULL);
+ check(text && !strncmp(text, "GET /v1/x HTTP/1.1\r\nHost: localhost:8080\r\n", 42), "H1: its first lines");
+ check(ends_once(text, n), "H1: it ends with the blank line");
+ free(text);
 
- /* The request line fits; a header does not. */
  memset(big_header, 'h', sizeof big_header - 1);
+ memcpy(big_header, "x-api-key: ", 11);
  big_header[sizeof big_header - 1] = '\0';
  hdrs[0] = big_header;
  hdrs[1] = NULL;
- memset(mem, HDR_GUARD_BYTE, sizeof mem);
- n = wpe_http_header_text((char *) mem, HDR_ROOM, &c, "POST", "/v1/x", hdrs, "{}");
- check(n == 0, "H1: a header that does not fit refuses the request");
- check(guard_intact(mem, HDR_ROOM), "H1: nothing written past the room (header)");
+ text = wpe_http_header_text(&n, &c, "POST", "/v1/x", hdrs, "{}");
+ check(ends_once(text, n) && strstr(text, big_header) != NULL, "H1: a header of 60000 bytes is in the request whole");
+ check(text && strstr(text, "\r\nContent-Length: 2\r\n") != NULL, "H1: and so is the header after it");
+ free(text);
 }
 
 /* A connect reason means the server is gone only when the other end refused
@@ -777,9 +762,9 @@ static void test_an_ipv6_literal_endpoint_is_read_and_written_back(void)
   { "http://[[::1]]/v1", 0, "", 0, 0, "" },
   { "http://[::1@evil.example]/v1", 0, "", 0, 0, "" },
  };
- char host[64], path[64], at[64], hdr[512];
+ char host[64], path[64], at[64], *hdr;
  wpe_http_conn c;
- size_t i;
+ size_t i, len;
  for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
   char msg[200];
   int port = -1, https = -1;
@@ -802,9 +787,10 @@ static void test_an_ipv6_literal_endpoint_is_read_and_written_back(void)
  memset(&c, 0, sizeof c);
  strcpy(c.host, "2001:db8::1");
  c.port = 443;
- check(wpe_http_header_text(hdr, sizeof hdr, &c, "GET", "/v1", NULL, NULL) > 0
-       && strstr(hdr, "\r\nHost: [2001:db8::1]:443\r\n") != NULL,
+ hdr = wpe_http_header_text(&len, &c, "GET", "/v1", NULL, NULL);
+ check(hdr && strstr(hdr, "\r\nHost: [2001:db8::1]:443\r\n") != NULL,
        "the Host header of an IPv6 server has its brackets");
+ free(hdr);
 }
 
 /* One endpoint as its authority is written in a URL, what both readers of an
@@ -1048,7 +1034,7 @@ int main(void)
 
  test_a_long_path_is_read_whole_and_one_not_wanted_is_not_refused();
  test_the_fragment_is_never_part_of_the_request_path();
- test_header_text_bounds();
+ test_header_text_holds_any_length();
  test_a_server_near_is_judged_by_the_hosts_own_judge();
  test_only_a_refused_connect_is_refused();
 

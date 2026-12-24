@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A long symbol in the language server's list (workspace symbols, outline,
+  completion) is cut by the cells it takes, on a whole letter, with "..." at
+  its end.  A symbol of wide letters was cut inside a letter and the box was
+  sized by bytes.  Row: tests/test_lsp_pick_fit.py.
+* System Info wraps a long folder by the cells it takes, on whole letters.  A
+  folder of wide letters was split inside a letter and drawn as stray bytes
+  (\xe6\x97...).  Row: tests/test_system_info_fit.py.
 * The manual and docs/AI.md say how to use the agent with a model on your own
   machine: the server and the steps in Options > AI, the window it was tried
   with, what it did on 15 small tasks (all 45 runs right) and how far that
@@ -137,10 +144,27 @@ Bugs fixed in 1.6.x:
   something else.  What only the build brings is asked after it, between two
   keys and never over a dialog; that box opened by itself, so no plain letter
   answers it, and Enter alone does nothing: its line says to use Alt and the
-  letter, a click, or Tab and then Enter.  A file or a project closed during its build is
+  letter or a click.  A file or a project closed during its build is
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.
+* Text you type while a question that opened by itself is on the screen is no
+  longer lost.  Opening a Scala file asks whether Metals may start; the
+  question takes no plain letter as an answer, but the letters, digits,
+  blanks, Backspaces, Returns and pasted text you typed for your file were
+  thrown away.  They now wait and are in your file, in the order you typed
+  them, when the box is gone.  Every key is text, Tab, Shift-Tab and Enter
+  included, and only Alt with its letter, a click and Esc answer; the box's
+  line says so ("Alt-R runs it, Esc closes this") and, once you have typed,
+  names the file your text goes to.  The text goes to the window you saw
+  under the box.  When too many characters wait, the bottom row says how
+  many were lost, after the rest is in your file.  Rows: tests/test_lsp_menu.py,
+  tests/x11/test_lsp_start_box_letters.py.
+* An Enter held down that opens a question no longer leaves a row of empty
+  lines in your text.  When the question was drawn late, the repeats of the
+  Enter that asked it were kept as line breaks and came out when the box
+  closed.  Of a held Enter the first is yours; the repeats are dropped.  Row:
+  tests/test_question_own_key.py.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,
@@ -177,6 +201,19 @@ Bugs fixed in 1.6.x:
   left a breakpoint on the row that then goes on the row above, and Ctrl-R
   after Ctrl-U took it away.  The breakpoint now leaves with the join, as it
   does for the other keys that join two lines.
+* The commit you make with c in the review took your address from ~/.gitconfig
+  alone: a file you include for some folders only (includeIf, a work address)
+  and $EMAIL were passed over, so the commit carried another address than your
+  own git gives.  It carries the right one now, and so does the assistant's git
+  work.  When the project's own configuration names another person or address
+  than you do, the question about git work and the c of the review show it, the
+  name on a row of its own marked as text of the project.  With
+  user.useConfigOnly set and no address configured, git refuses the commit, as
+  in your terminal.
+* An API key longer than 588 characters (a token of a login service) was cut
+  before it was sent, and the server refused it.  Ok in Options > AI also cut a
+  saved key longer than 255 characters in its file, and a long address, CA file,
+  hook, host command or list of hosts or folders.  All of them stay whole now.
 * The assistant no longer changes the window you type in.  When a task ended
   while you wrote code, its pane or Messages came in front: your letters landed
   in the pane's input row and each Enter sent a line of your code to the model.
@@ -205,6 +242,13 @@ Bugs fixed in 1.6.x:
   underline of a heading (reStructuredText), not a fence.  The assistant's
   tool-call judge and Edit read fences through one function.  Rows:
   tests/test_ai_edit_fence_marks.py.
+* The bottom row under an error or a question box no longer names keys of the
+  window behind it (F8 Step, F7 Trace and the others did nothing there), also
+  after the screen changed size.  The box names its own keys
+  (Esc Close, Enter Ok), a line the editor said stays where it is, and when the
+  last box is gone the row names the keys of the state you are in at once, also
+  after a notice shown when a quit was cancelled.  A program that dies of a
+  signal shows its box with the row naming no stepping keys.
 * A key you type in your file never answers a question of the assistant shown in
   another window.  A command to approve (in the pane) and a review (in Messages)
   used to open by themselves beside your file and take a plain key after a
@@ -2979,6 +3023,15 @@ Changes
   file with no go.mod) are in Messages, Next Error (Alt-T) goes to each line
   of the source, and a box says what to do.  Rows: tests/test_go_dap.py.
 
+* Pause while a debugged program waits (asleep, on a channel, in a read) marks
+  the line of your own source where it waits.  When Pause stops where none of
+  your lines is on the stack (a runtime thread), nothing is marked and the
+  status row says so; the Stack window shows where it stands.
+
+* Pause while a Python script runs a step, Finish or Go to cursor no longer
+  raises KeyboardInterrupt in your script: nothing is sent, the status row
+  says Python stops at its next line, and the command ends there.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 
@@ -3974,7 +4027,8 @@ Changes
   uses in the project, read from git with your config files and includes
   counted; an address you export that is not empty is kept; a project whose
   repositories below it disagree gets none.  Where author.* or committer.*
-  is set, that one is used, as your own git does.  No other command gets
+  is set, that one is used, as your own git does, and what a command says
+  itself (git -c user.email=...) wins over all of them.  No other command gets
   them, and no trace or report holds them.
 
 * The review of your hooks' changes no longer lists the editor's own trace

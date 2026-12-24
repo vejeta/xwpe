@@ -1687,13 +1687,22 @@ the hooks, @file{info}, the submodule and worktree folders are read-only, every
 other name git does not write is read-only too, and no folder above a
 repository's @file{.git} can be renamed away; change those with the edit tool,
 which asks you each time.  A commit that git work makes is made as you: the
-sandbox's home is empty, so the editor hands that command the name and address
-your own git uses in the project (@env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
-@env{GIT_COMMITTER_NAME}, @env{GIT_COMMITTER_EMAIL}), read from git itself with
-your config files and includes counted, and with @code{author.*} and
-@code{committer.*} before @code{user.*}, as git does.  Export one of them, not empty, to
-choose another: yours wins for that name.  Nothing else gets them (not a plain
-command, a hook or an engine) and the editor writes them in no trace or report.
+sandbox's home is empty, so the editor hands that command the names and
+addresses your own git uses in the project (@code{user.*}, @code{author.*} and
+@code{committer.*}), read from git itself with your config files and includes
+counted.  What a command says itself (@samp{git -c user.email=@dots{}}) wins,
+and so does @env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
+@env{GIT_COMMITTER_NAME} or @env{GIT_COMMITTER_EMAIL} when you export it, not
+empty: yours wins for that name.  With no @code{user.email} set, @env{EMAIL} is
+the address, as for your own git; with @code{user.useConfigOnly} on, git
+refuses the commit instead.  A file you include for some folders only
+(@code{includeIf}) counts there.  The commit you make with @key{c} in the
+review, and the hooks it runs, use the same.  When the project's own
+configuration names another person or address than your files do, the question
+about git work and the @key{c} of the review show it, @samp{(from this
+project)}, the name on a row of its own after a bar, as text that is not the
+editor's; at @samp{auto} there is no question.  Nothing else gets them (not a
+plain command or an engine) and the editor writes them in no trace or report.
 The first git work in a project, and the first after a config file changed, asks
 git once for them; if git cannot be asked, or none is configured, or
 repositories below the project give different ones, nothing is handed and git
@@ -2967,9 +2976,13 @@ call and stops after three such replies in a row.
 @subheading How far to trust the number
 
 It is 15 tasks, three runs each, one model and one window: a measure of that
-setup, not a promise for another model.  The window was never full (the largest
-run used about a fifth of it), so what the editor does when a task fills the
-window, folding it and cutting a reply, was not part of the measure.  The
+setup, not a promise for another model.  The window was never full in the 45
+runs (the largest used about a fifth of it).  Two tasks were then run again with
+the window set to 8192 tokens (@code{AIContextTokens}) on the same server: the
+task that fixes a failing @command{make test} folded 7 to 15 times a run and was
+right in 3 of 3 runs, taking 25 to 34 turns instead of 10 to 15; the task with
+questions in the chat never needed to fold and was right in 3 of 3.  Cutting a
+reply to fit was not measured.  The
 questions of @samp{Ask each action} were answered by the test itself in only a
 few rows; whether that dial holds against a model that tries a refused command
 was not measured.  Three runs a task show that a result is not the luck of one

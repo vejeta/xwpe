@@ -1644,6 +1644,71 @@ static void e_key_note_click(WpeTypedKey *k)
 #endif
 }
 
+/* How many kept keys were dropped because the window they were typed to is gone. */
+static int e_key_dropped_for_window;
+/* The first kept key of a run has brought its window to the front. */
+static int e_key_run_fronted;
+
+/**
+ * e_key_window_takes - Is the window a kept key was typed to still there, and in front?
+ * @k: the key the store gave back.
+ *
+ * What the user gets: text typed while a question stood is given to the window
+ * he was typing in, even when the answer brought another one up (the
+ * Messages window of a started server), and is dropped, and counted, when that
+ * window is gone.  A key kept for no window in particular goes to the one in
+ * front, as before.
+ * Return: 1 to give the key on, 0 when it was dropped.
+ */
+static int e_key_window_takes(const WpeTypedKey *k)
+{
+ ECNT *cn = WpeEditor;
+ int i;
+
+ if (k->window == NULL)
+  return(1);
+ for (i = 1; cn != NULL && i <= cn->mxedt; i++)
+  if (cn->f[i] == k->window)
+   break;
+ if (cn == NULL || i > cn->mxedt)
+ {
+  if (!k->paste_end)
+   e_key_dropped_for_window++;
+  return(0);
+ }
+ if (e_key_run_fronted || k->paste_end)
+  return(1);                  /* the keys behind the first go where the ones before them led */
+ e_key_run_fronted = 1;
+ if (i != cn->mxedt)
+ {
+  wpe_ui_trace("kept keys bring their window to the front");
+  e_switch_window(cn->edt[i], cn->f[i]);
+ }
+ return(1);
+}
+
+/**
+ * e_key_say_dropped_for_window - Say how many kept keys the window they were for had lost.
+ */
+static void e_key_say_dropped_for_window(void)
+{
+ char line[E_PAINT_LOST_MAX];
+ int refused = wpe_paint_question_lost_take();
+
+ if (refused > 0)
+ {
+  WPE_FMT_SHOWN(line, "%d characters typed while the question was up were lost", refused);
+  wpe_ui_trace("kept keys refused by the full store: %d", refused);
+  e_status_say_when_free(line);
+ }
+ if (e_key_dropped_for_window == 0)
+  return;
+ WPE_FMT_SHOWN(line, "%d keys typed to a window that is gone were dropped", e_key_dropped_for_window);
+ wpe_ui_trace("kept keys dropped, their window is gone: %d", e_key_dropped_for_window);
+ e_key_dropped_for_window = 0;
+ e_status_say_when_free(line);
+}
+
 /**
  * e_key_given_back - The oldest key a waiting box kept, with what it carried.
  * @c: receives the code.
@@ -1666,8 +1731,12 @@ static int e_key_given_back(int *c)
   if (!wpe_paint_keys_next(&k))
   {
    e_key_paste_back(WPE_PASTE_BACK_DECODER);
+   e_key_run_fronted = 0;         /* the next run of kept keys starts again */
+   e_key_say_dropped_for_window();
    return(0);
   }
+  if (!e_key_window_takes(&k))
+   continue;
   if (!k.paste_end)
    break;
   end = e_key_paste_back(WPE_PASTE_BACK_END);
@@ -1804,7 +1873,31 @@ static int e_paint_take_resize(void)
  */
 static void e_paint_box_opens(void)
 {
+ e_bottom_row_box_opens();
  e_status_drop_held();
+}
+
+/**
+ * e_paint_box_row_off - A box took the screen: the bottom row names no key of the window behind it, only the
+ * keys the box says it takes.  @keys NULL: the row is empty.
+ */
+static void e_paint_box_row_off(const char *keys)
+{
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_bottom_row_text(WpeEditor->fb, keys);
+  e_refresh();
+ }
+}
+
+/**
+ * e_paint_box_row_back - The last box is gone: the row names the keys of the state the user is in, at once.
+ */
+static void e_paint_box_row_back(void)
+{
+ e_bottom_row_box_gone();
+ if (WpeEditor && WpeEditor->mxedt >= 0)
+  e_bottom_bar_repaint(WpeEditor);
 }
 
 /* The test hold: $XWPE_UI_HOLD is "<question>=<fifo>", honoured only while
@@ -2473,7 +2566,6 @@ static void e_paint_show_notice(const char *text, int kind)
  if (kind == E_NOTICE_OK_BOX)
   sw = E_NOTICE_MESSAGE_SW;
  e_error_notice((char *)text, sw, WpeEditor->fb);
- e_row_bar_after_box(WpeEditor);
 }
 
 /**
@@ -2899,7 +2991,8 @@ void e_paint_desk_ready(void)
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
-  e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms
+  e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
+  e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone
  };
 
  wpe_paint_desk_set(&desk);

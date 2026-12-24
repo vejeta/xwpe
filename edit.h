@@ -611,7 +611,8 @@ typedef struct {
                           answers it only after a second of silence */
  int letters_off;      /* ... and whose yes starts a command: no plain letter
                           answers it at all, and Enter only behind his Tab */
- int focus_by_hand;    /* his Tab chose the button under the focus */
+ int text_typed;       /* he typed text under it: the box's line names the file it goes to */
+ FENSTER *text_to;     /* the window that text goes to: the one he saw under the box */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {
@@ -1000,6 +1001,9 @@ COLOR e_n_t_clr(int fb);
 #endif
 POINT e_set_pnt(int x, int y);
 int e_pr_uul(FARBE *fb);
+void e_bottom_row_text(FARBE *fb, const char *text);
+void e_bottom_row_box_opens(void);
+void e_bottom_row_box_gone(void);
 void e_status_paint(FARBE *fb, const char *text);
 void e_status_hold(const char *text);
 int e_status_room(void);
