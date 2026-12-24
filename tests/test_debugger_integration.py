@@ -17369,8 +17369,8 @@ def test_the_end_of_the_program_leaves_a_line_that_waits_on_the_status_row(tmp_p
         assert _status_row_says(w, PAST_BOUND_SAID, START_TIMEOUT_S), _screen(w)
         assert _wait_for(w, lambda: not _children(w, "gdb"), START_TIMEOUT_S), \
             "the session should be over:\n%s" % _screen(w)
-        assert (" Messages " not in _screen(w)) == covered, _screen(w)
-        assert PAST_BOUND_SAID in _bottom_bar(w), \
+        assert _wait_for(w, lambda: (" Messages " not in _screen(w)) == covered, STEP_TIMEOUT_S), _screen(w)
+        assert _status_row_says(w, PAST_BOUND_SAID, STEP_TIMEOUT_S), \
             "the end took the row from a line nobody had read:\n%s" % _screen(w)
         assert any("Program exited with code 0" in row for row in _messages_whole(w)), \
             "the end is in Messages:\n%s" % _screen(w)
