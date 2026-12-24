@@ -2747,6 +2747,43 @@ int e_blck_to_left(FENSTER *f)
  return(0);
 }
 
+/* The cursor below the rows a shift works on, and what is needed to find its
+   character again once they are shifted. */
+typedef struct {
+ int below;            /* the cursor stands below the shifted rows */
+ int own_rows;         /* ... on a line no part of which is shifted */
+ int rows;             /* rows of the text before the shift */
+ int len;              /* the length of the cursor's line then */
+ POINT at;
+ WpeLinePlace place;
+} EShiftCursor;
+
+/** e_shift_cursor_note - Note the cursor of @b before the rows up to @last are shifted. */
+static void e_shift_cursor_note(BUFFER *b, int last, EShiftCursor *c)
+{
+ c->at = b->b;
+ c->below = (last >= 0 && b->b.y > last);
+ c->own_rows = (c->below && b->b.y > wpe_line_last_row(b, last));
+ c->rows = b->mxlines;
+ c->len = e_lines_len_at(b, b->b.y);
+ e_buffer_file_place(b, &b->b, &c->place);
+}
+
+/**
+ * e_shift_cursor_back - Put a cursor noted below the shifted rows back on its
+ * character: with its row when its line is not shifted, else on the row the
+ * character stands on now.
+ */
+static void e_shift_cursor_back(BUFFER *b, const EShiftCursor *c)
+{
+ if (!c->below)
+  return;
+ if (c->own_rows)
+  e_buffer_cursor_set(b, c->at.y + b->mxlines - c->rows, c->at.x);
+ else
+  e_unindent_cursor_keep(b, c->place.line, c->place.byte, c->len);
+}
+
 /**
  * e_shift_run - Shift the lines of the block of window @f by @pieces, as one
  * Undo step that is made whole or not at all.
@@ -2757,7 +2794,7 @@ int e_blck_to_left(FENSTER *f)
  * Ctrl-R as the command left them.
  *
  * The pieces work on a copy of the block's rows, which has no row for a cursor
- * below them.  Ctrl-K U leaves such a cursor on its character here, when a line
+ * below them.  Ctrl-K U leaves such a cursor on its character, also when a line
  * above it takes fewer rows; Ctrl-K I puts the cursor into the block itself.
  * Return: E_BUFFER_OK, or why the lines are as they were (told already).
  */
@@ -2766,18 +2803,17 @@ static int e_shift_run(FENSTER *f, EEditPieces pieces, const char *what, EShift 
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  POINT before = b->b, after;
- WpeLinePlace place;
- int stays = (pieces == e_shift_left_pieces && before.y > e_shift_last_row(s));
- int len = e_lines_len_at(b, before.y), r;
+ EShiftCursor cursor;
+ int r;
 
- e_buffer_file_place(b, &before, &place);
+ e_shift_cursor_note(b, e_shift_last_row(s), &cursor);
  e_buffer_step_begin(b);
  r = e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT, what,
                        pieces, shift);
  if (r == E_BUFFER_OK)
  {
-  if (stays)
-   e_unindent_cursor_keep(b, place.line, place.byte, len);
+  if (pieces == e_shift_left_pieces)
+   e_shift_cursor_back(b, &cursor);
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
  }

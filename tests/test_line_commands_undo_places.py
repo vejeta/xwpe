@@ -88,6 +88,21 @@ def test_ctrl_k_u_leaves_a_cursor_below_the_block_on_its_line(tmp_path, below):
         assert (redone.lines, redone.cursor) == (done.lines, done.cursor), "Redo"
 
 
+@pytest.mark.parametrize("key", ["down", "end"], ids=["row-start", "row-end"])
+def test_ctrl_k_u_that_splits_a_tab_leaves_a_cursor_below_the_block(tmp_path, key):
+    """Ctrl-K U takes four columns off a line that starts with a tab, so four blanks take the tab's place.  The cursor is
+    two lines below, on a line that wraps, at the start or the end of its first row: it stays there.  It went to the
+    blanks."""
+    style = keymap.STYLE_OLD
+    text = "top\n\tone\nmid\n" + "ab " * 30 + "\nend\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 60\n") as s:
+        for k in ("file_start", "down", "block_line", "down", "down", key if key == "end" else "home"):
+            start = s.send(keymap.keys_for(style, k)).win
+        assert start.cursor == (3, len(start.lines[3][1]) if key == "end" else 0) and start.lines[3][0] == "S"
+        done = s.send(keymap.keys_for(style, "block_unindent")).win
+        assert done.lines[1] == ("H", b"    one") and done.cursor == start.cursor, (done.lines, done.cursor)
+
+
 @pytest.mark.parametrize("ending", ["", "\n"], ids=["no-last-break", "last-break"])
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 def test_delete_line_on_the_last_line_goes_to_the_line_above(tmp_path, columns, ending):

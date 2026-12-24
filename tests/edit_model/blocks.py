@@ -938,6 +938,7 @@ def _block_unindent(st, action):
         st.fired.append("block_empty")
         return
     before = Snapshot(st)
+    below = _cursor_below_shift(st)
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
     for i in _block_rows_as_they_go(st, rows):
@@ -950,9 +951,39 @@ def _block_unindent(st, action):
                 _put_back_columns(st, rows, put_back, j - l, i)
             st.mb = (st.mb[0], keep)
     rows.commit()
+    if below is not None:
+        st.y, st.x = _cursor_from_text_end(st, below)
     st.pt = markers
     _commit(st, before, action)
     _shift_places(st, action, before)
+
+
+def _cursor_below_shift(st):
+    """A cursor below the rows Ctrl-K U shifts stays on its character: nothing behind it changes, so its place is
+    counted from the end of the text, in rows when no part of its line is shifted and else in bytes.  None for a
+    cursor on the shifted rows or above them."""
+    last = st.me[0] if st.me[1] > 0 else st.me[0] - 1
+    if last < 0 or st.y <= last:
+        return None
+    line_end = last
+    while st.rows[line_end].end == SOFT and line_end + 1 < len(st.rows):
+        line_end += 1
+    if st.y > line_end:
+        return ("rows", len(st.rows) - st.y, st.x)
+    return ("bytes", sum(len(r.data) for r in st.rows[st.y:]) - st.x, None)
+
+
+def _cursor_from_text_end(st, place):
+    """The place _cursor_below_shift counted, in the rows as they are now."""
+    kind, n, x = place
+    if kind == "rows":
+        return (len(st.rows) - n, x)
+    for y in range(len(st.rows) - 1, -1, -1):
+        size = len(st.rows[y].data)
+        if n <= size:
+            return (y, size - n)
+        n -= size
+    return (0, 0)
 
 
 def _help_marker(st, action, marker):
