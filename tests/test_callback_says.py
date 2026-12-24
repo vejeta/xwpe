@@ -574,6 +574,39 @@ def test_quitting_in_the_burst_of_a_kept_ok_notice_asks_the_save_question_at_onc
         s.key(ESC)
 
 
+LONG_START = "The project file"
+LONG_REASON = "Permission denied"
+
+
+def test_a_kept_ok_notice_too_wide_for_the_screen_keeps_its_start_and_its_reason(tmp_path):
+    """A notice that ends in its reason, wider than the screen, shows its start
+    and its end with the mark between, so "Permission denied" is read."""
+    s, desk = editor(tmp_path, "callback-says:11@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, LONG_START), shown(s)
+        box = shown(s)
+        assert LONG_REASON in box, "the reason at the end of the notice was cut off:\n" + box
+        close_box(s, desk)
+
+
+@pytest.mark.parametrize("how", ["esc", "letter"])
+def test_a_kept_ok_notice_that_left_words_out_is_whole_in_messages(tmp_path, how):
+    """The box had no room for all of it: whatever closes it, Esc or a letter,
+    Messages holds the notice whole, the reason included."""
+    s, desk = editor(tmp_path, "callback-says:11@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, LONG_START), shown(s)
+        if how == "esc":
+            s.key(ESC)
+        else:
+            s.key("z")
+        assert wait_until(s, lambda: LONG_REASON in shown(s) and LONG_START in shown(s), 20,
+                          what="the whole notice in Messages"), shown(s)
+        assert "Messages" in shown(s), shown(s)
+
+
 def test_a_burst_past_the_store_says_how_many_were_left_out(tmp_path):
     """Twelve errors told at once: the store keeps eight and says "4 more
     messages could not be kept" in a box of its own after the last of them."""

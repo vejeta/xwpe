@@ -937,6 +937,25 @@ static int e_error_wait_notice(WpeBox *box)
  return(i == WPE_NOTICE_ASIDE);
 }
 
+/**
+ * e_notice_head_and_end - Fit the words of a notice nobody asked for into @cells cells, keeping both ends.
+ * @out, @n: where they go; @text: the notice; @cells: the room.
+ *
+ * What the user gets: a sentence that ends in its reason ("... could not be opened: Permission denied") is
+ * read to the end in a box that has no room for all of it; the middle is left out, with the mark.
+ */
+static void e_notice_head_and_end(char *out, size_t n, const char *text, int cells)
+{
+ char head[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)], tail[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
+ size_t mark = strlen(WPE_FMT_CUT_MARK), skip = 0;
+
+ (void)wpe_fit_start(head, sizeof head, text, cells / 2);
+ (void)wpe_fit_end(tail, sizeof tail, text, cells - cells / 2 + (int)mark);
+ if (strncmp(tail, WPE_FMT_CUT_MARK, mark) == 0)
+  skip = mark;                                   /* the head's mark stands for the cut: the tail's is the same one */
+ (void)wpe_fmt_shown(out, n, "%s%s", head, tail + skip);
+}
+
 /*
       Print error message        */
 static int e_error_run(char *text, int sw, FARBE *f, int unasked)
@@ -945,6 +964,8 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  E_ERROR_BOX e;
  char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
  int len, i, aside = 0, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
+ char *whole = text;
+ int cut = 0;
 
  fk_cursor(0);
  WpeMouseChangeShape(WpeErrorShape);
@@ -955,8 +976,12 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
   room = E_ERROR_SHOWN_CELLS_MAX;
  if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
  {
-  (void)wpe_fit_start(shown, sizeof shown, text, room);
+  if (unasked)
+   e_notice_head_and_end(shown, sizeof shown, text, room);
+  else
+   (void)wpe_fit_start(shown, sizeof shown, text, room);
   text = shown;
+  cut = 1;
  }
  if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
  if (unasked && sw < 2 && len < wpe_fit_cells(E_ERROR_UNASKED_HINT))
@@ -989,7 +1014,9 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  wpe_box_close(&box);
  fk_cursor(1);
  if (aside)
-  e_notice_record_rest(text);
+  e_notice_record_rest(whole);                                   /* the whole words, not the part the box had room for */
+ else if (unasked && cut)
+  e_d_p_message_behind(whole, WpeEditor->f[WpeEditor->mxedt]);   /* Esc or Enter closed a box that left words out: Messages holds them */
  if (sw == 1)
  {
   e_exit_status_force(sw);   /* the save question's answer is done, the status stays the error's */

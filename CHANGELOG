@@ -2829,7 +2829,9 @@ Changes
   it is kept and shown as the same box when you pause between two keys, never
   inside the task, and it is the box nobody asked for: any key but Esc and
   Enter closes it and does its own work, Enter counts only after its second.
-  Its words are shown on one line. A kept notice may be up to 512 bytes.
+  Its words are shown on one line: one too wide for the screen keeps its
+  start and its end, so the reason is read, and Messages holds it whole.
+  A kept notice may be up to 512 bytes.
   Rows: tests/test_callback_says.py.
 * Esc stops the File Manager's list of a folder with a great many names, and
   Run > Show Definition. A stopped list keeps the names read so far and its
