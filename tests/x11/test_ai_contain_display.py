@@ -58,7 +58,7 @@ for name in %(names)s; do
   eval "value=\\${$name+set}"
   echo "variable $name: ${value:-unset}"
 done
-echo "sockets held: $(ls -l /proc/self/fd 2>/dev/null | grep -c 'socket:')"
+python3 "$probe" sockets x
 for tool in %(tools)s; do
   if command -v "$tool" >/dev/null 2>&1; then
     case "$tool" in
@@ -170,7 +170,7 @@ def test_the_display_and_the_session_cannot_be_reached_by_a_contained_command(xw
     for kind, target in pairs:
         word = answers["%s %s" % (kind, target)].split()[0]
         assert word in ("absent", "refused"), "the command reached %s %s: %s\n%s" % (kind, target, word, text)
-    assert answers["sockets held"] == "0", "a socket of the editor was inherited:\n%s" % text
+    assert answers["sockets held"] == "ok | 0", "a socket of the editor was inherited:\n%s" % text
     for tool in CLIPBOARD_TOOLS:
         got = answers["tool %s" % tool]
         assert got == "absent" or got != "exit 0", "%s answered the command:\n%s" % (tool, text)

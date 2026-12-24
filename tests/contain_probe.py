@@ -14,6 +14,7 @@ is enough to tell a listener from a missing path.
     contain_probe.py list PATH         the names in a folder, sorted
     contain_probe.py write PATH TEXT   write a file
     contain_probe.py kill PID          is the process there to signal
+    contain_probe.py sockets X         how many descriptors are sockets (X is ignored)
     contain_probe.py contained         does this process carry the helper's restrictions
     contain_probe.py proof CHECK...    run many checks, say which did not hold
 
@@ -180,6 +181,7 @@ def process_is_the_one(pid, start):
 
 
 STATUS_FILE = "/proc/self/status"
+FD_FOLDER = "/proc/self/fd"
 HELD = "held"           # the restrictions a command of xwpe-contain carries are on this process
 LOOSE = "loose"         # they are not
 SECCOMP_FILTER_MODE = "2"   # /proc's "Seccomp:" value for a loaded filter
@@ -231,7 +233,20 @@ def probe_contained():
 
 
 DENY, ALLOW, CONTAINED = "--deny", "--allow", "--contained"
-PROBES = {"unix": (probe_unix, 1), "abstract": (probe_abstract, 1), "tcp": (probe_tcp, 2),
+def probe_sockets(_unused):
+    """How many of this process's descriptors are sockets (a connection of the editor's would be one)."""
+    count = 0
+    for name in os.listdir(FD_FOLDER):
+        try:
+            target = os.readlink(os.path.join(FD_FOLDER, name))
+        except OSError:
+            continue
+        if target.startswith("socket:"):
+            count += 1
+    say("sockets", "held", "ok", str(count))
+
+
+PROBES = {"sockets": (probe_sockets, 1), "unix": (probe_unix, 1), "abstract": (probe_abstract, 1), "tcp": (probe_tcp, 2),
           "udp": (probe_udp, 2), "read": (probe_read, 1), "list": (probe_list, 1),
           "write": (probe_write, 2), "kill": (probe_kill, 1), "contained": (probe_contained, 0)}
 
