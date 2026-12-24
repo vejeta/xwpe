@@ -39,8 +39,9 @@ PKG_CONFIG=$(command -v pkg-config 2>/dev/null) \
   || { echo "check-configure-font-stack: SKIP, no pkg-config"; exit $SKIP; }
 export PKG_CONFIG
 
-work=$(mktemp -d "${TMPDIR:-/var/tmp}/xwpe-fontstack.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
+. "$(dirname "$0")/workdir.sh"
+work_dir xwpe-fontstack 1
+work=$WORK
 fail=0
 
 # say_row OK TEXT -- one row's verdict.
