@@ -1883,6 +1883,24 @@ def test_a_block_moved_to_its_own_start_at_a_wrap_leaves_the_cursor(tmp_path):
 
 
 # @scenario SC-edit-model-26
+def test_a_moved_block_is_marked_whole_when_its_last_row_wraps_elsewhere(tmp_path):
+    """Max. Columns 20.  The block runs from the end of "top" to the "-", the cursor is behind the "-": Ctrl-K V puts
+    the "-" before the block.  Without it "dd" and "eeeeee" are one word, which goes to the next row, and the block
+    ends behind "dd" there with the cursor, so Ctrl-K Y takes the whole block and nothing else."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "top\naaaa bbbb cccc dd-eeeeee fff\nend\n", filename="t.c",
+                     xwperc="[General]\nMaxColumn : 20\n") as s:
+        _send_named(s, style, "file_start", "end", "block_begin", "down", "home", *["right"] * 17)
+        before = _send_named(s, style, "block_end", "end")
+        assert (before.mb, before.me, before.cursor) == ((0, 3), (1, 17), (1, 18)), before.lines
+        w = _send_named(s, style, "block_move")
+        assert w.lines[:3] == [("H", b"top-"), ("S", b"aaaa bbbb cccc "), ("H", b"ddeeeeee fff")], w.lines
+        assert (w.mb, w.me, w.cursor) == ((0, 4), (2, 2), (2, 2))
+        w = _send_named(s, style, "block_delete")
+        assert w.lines[:2] == [("H", b"top-eeeeee fff"), ("H", b"end")], w.lines
+
+
+# @scenario SC-edit-model-26
 def test_a_block_shift_with_no_block_changes_nothing_and_leaves_the_begun_block_open(tmp_path):
     """Editor chapter, Blocks: Ctrl-K I and Ctrl-K U need a block; with only the beginning marked nothing is
     shifted and the block stays begun, so a cursor key in the Selection block mode does not end it.  Keys: Ctrl-K B,

@@ -83,6 +83,9 @@ Bugs fixed in 1.6.x:
 * When there was no memory for a copy, the clipboard lost what it held, and Cut
   deleted the block all the same.  Both leave everything as it was now, and the
   status row says so.
+* Ctrl-K V with the cursor on the block's last row, behind the block, could mark
+  the block some letters short, when the row wrapped elsewhere without what had
+  left it.  The next Ctrl-K Y then left those letters behind.
 * A piece moved among equal letters of its row takes a marker on it along.
 * Ctrl-U could put a marker on another row that reads the same, and push on one
   you had set where the text came back.  Ctrl-R takes back what Ctrl-U did with

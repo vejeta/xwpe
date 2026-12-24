@@ -1754,12 +1754,13 @@ static void e_blk_mark_shifted_left(WpeBlockOp *op)
 
 /**
  * e_blk_mark_shifted_right - After the text behind the block went before
- * it: the block ends where the cursor was, and the cursor is at its end.
+ * it: the block ends where the cursor was, and the cursor is at its end, on
+ * the row that text is on now when the line wraps elsewhere without what left it.
  */
 static void e_blk_mark_shifted_right(WpeBlockOp *op)
 {
  POINT begin = e_blk_point_on_rows(op->bv, op->k.kay, op->k.kax + op->n, E_BLK_AT_START);
- POINT end = e_set_pnt(op->k.kex, op->k.key + op->wrapped - 1);
+ POINT end = e_blk_point_on_rows(op->bv, op->k.key + op->wrapped - 1, op->k.kex, E_BLK_AT_END);
 
  e_buffer_block_set(op->bv, &begin, &end);
  e_buffer_cursor_from(op->bv, E_BUFFER_MARK_END);
