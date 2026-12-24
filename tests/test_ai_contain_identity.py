@@ -9,13 +9,16 @@ else gets them: not a plain command, and no trace, pane text or file of the edit
 import os
 import subprocess
 
+import gui_owner
 import host_git
+import pytest
 from build_config import requires
 from contain_support import GIT_MARK, home_outside_emptied, run_commands
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
+from test_ai_contain_d185_commit import RUN_EDIT, _env, _run_c
 from test_ai_contain_git_escapes import _clean_env, _git, _host, _repo
-from wpe_driver import pane_text_with_history, wait_box_keys
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_box_keys, wait_until
 
 PANE_END = "done"
 
@@ -117,6 +120,49 @@ def test_with_no_address_configured_the_email_variable_is_the_address(tmp_path, 
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, EMAIL, NAME, EMAIL)
 
 
+def _include_for(home, ws, path):
+    """The user's ~/.gitconfig names another address for the folder @ws, in a file of its own at @path."""
+    with open(os.path.join(home, path.replace("~/", "")), "w") as fh:
+        fh.write("[user]\n\temail = %s\n" % REPO_EMAIL)
+    with open(os.path.join(home, ".gitconfig"), "a") as fh:
+        fh.write("[includeIf \"gitdir:%s/\"]\n\tpath = %s\n" % (ws, path))
+
+
+# @scenario SC-ai-contain-identity-include
+def test_git_work_carries_the_address_the_user_keeps_for_this_folder(tmp_path, request):
+    home = user_home(tmp_path, request, CONFIGURED)
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=EXPORTED_EMPTY,
+                          setup=lambda w: _include_for(home, w, "~/work identity"))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, REPO_EMAIL, NAME, REPO_EMAIL)
+
+
+# @scenario SC-ai-contain-identity-c
+@pytest.mark.parametrize("how", ["plain", "include", "include-tilde", "project", "variable"])
+def test_the_c_of_the_review_commits_as_the_users_own_git_does(tmp_path, request, how):
+    """The commit the editor makes at `c` carries the same identity: from ~/.gitconfig, from a file it includes
+    for this folder, from the project's own configuration, and from $EMAIL when no address is set."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    env = dict.fromkeys(EXPORTED_EMPTY)          # none of the four is exported
+    env.update(HOME=home, XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1")
+    want = EMAIL
+    if how.startswith("include"):
+        _include_for(home, ws, {"include": "work-identity", "include-tilde": "~/work identity"}[how])
+        want = REPO_EMAIL
+    if how == "project":
+        _git(ws, "config", "user.email", REPO_EMAIL)
+        want = REPO_EMAIL
+    if how == "variable":
+        with open(os.path.join(home, ".gitconfig"), "w") as fh:
+            fh.write("[user]\n\tname = %s\n" % NAME)
+        env["EMAIL"] = EMAIL
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, env)
+    assert _host(ws, tmp_path / "hosthome", "show", "HEAD:t.c")[1] == "int x;\n", trace[-400:]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, want, NAME, want)
+
+
 # @scenario SC-ai-contain-identity-own-word
 def test_what_the_command_says_itself_wins_over_the_configuration(tmp_path, request):
     """`git -c user.email=...` commits as that, as it does in the user's terminal, and the settings that keep
@@ -128,6 +174,50 @@ def test_what_the_command_says_itself_wins_over_the_configuration(tmp_path, requ
     assert "commit=0" in outs[0], outs[0]
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, OTHER_EMAIL, NAME, OTHER_EMAIL)
     assert outs[1].split() == ["/dev/null", "never"], outs[1]
+
+
+# @scenario SC-ai-contain-identity-shown
+@pytest.mark.parametrize("whose", ["project", "own", "own-for-this-folder"])
+def test_the_question_says_when_the_project_names_another_address(tmp_path, request, whose):
+    """Before the commit is made: with an address of the project's own the question about git work shows it with
+    "(from this project)"; with the user's own identity it shows none.  The c of the review says it too."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    if whose == "project":
+        _git(ws, "config", "user.email", REPO_EMAIL)
+    if whose == "own-for-this-folder":
+        _include_for(home, ws, "~/work identity")
+    env, trace = _env(tmp_path, COMMIT, dict.fromkeys(EXPORTED_EMPTY))
+    env.update(HOME=home, XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1", XWPE_AI_POLICY="ask",
+               XWPE_UI_TRACE=str(tmp_path / "ui.trace"))
+    with WpeSession(str(ws), "int a;\n", filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("commit it")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: gui_owner.asked("approve") in gui_owner.trace_text(tmp_path / "ui.trace"), 60,
+                          what="the question"), gui_owner.trace_text(trace)
+        # the words of the pane's rows, without the frame and the scroll bar beside them
+        shown = " ".join(" ".join(row.strip()[1:-1].strip("| ") for row in s.display()).split())
+        s.key("n", delay=0.8)
+    assert "git commit" in shown, shown
+    assert ("(from this project)" in shown) == (whose == "project"), shown
+    assert (REPO_EMAIL in shown) == (whose == "project"), shown
+    assert EMAIL not in shown, "his own address is no news to him: " + shown
+    for planted in (REPO_EMAIL, EMAIL):
+        assert planted not in gui_owner.trace_text(trace), "the trace holds the address"
+
+
+# @scenario SC-ai-contain-identity-c-says
+def test_the_c_of_the_review_says_when_the_project_names_another_address(tmp_path, request):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "user.email", REPO_EMAIL)
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    env.update(HOME=user_home(tmp_path, request, CONFIGURED), XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1")
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, env)
+    assert "it commits as (from this project): %s <%s>" % (NAME, REPO_EMAIL) in " ".join(shown.split()), shown
 
 
 def tree_text(tmp_path, skip):

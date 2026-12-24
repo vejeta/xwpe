@@ -5,6 +5,7 @@
 #include <string.h>
 #include "we_runhash.h"
 #include "we_gitfacts.h"
+#include "we_places.h"
 #include "we_runmark.h"
 
 /* Places and files kept at most: a config that names more is cut, and the
@@ -39,9 +40,33 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nfiles; i++)
   free(f->files[i]);
  free(f->files);
- for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   free(f->git_identity[i]);
+  free(f->user_git_identity[i]);
+ }
  memset(f, 0, sizeof *f);
+}
+
+/** wpe_gitfacts_user_files_done - See we_gitfacts.h. */
+int wpe_gitfacts_user_files_done(WpeGitFacts *f)
+{
+ int i;
+
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
+  free(f->user_git_identity[i]);
+  f->user_git_identity[i] = f->git_identity[i] ? strdup(f->git_identity[i]) : NULL;
+  if (f->git_identity[i] && !f->user_git_identity[i])
+   return -1;
+ }
+ f->user_places = f->n;
+ f->user_places_known = 1;
+ return 0;
+}
+
+/** wpe_gitfacts_read_file - See we_gitfacts.h. */
+const char *wpe_gitfacts_read_file(const WpeGitFacts *f, size_t i)
+{
+ return i < f->n && !f->v[i].runs && !f->v[i].folder ? f->v[i].lex : NULL;
 }
 
 /** wpe_gitfacts_identity - See we_gitfacts.h. */
@@ -311,17 +336,21 @@ static int gf_key_is_include(const char *key)
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
  * is on another branch, and git's own listing does not show it.
- * @f/@value/@dir/@origin_dir: as gf_take_value.  A "~/" include is known only
- * from the listing (git expands it), not from here.
+ * @f/@value/@dir/@origin_dir: as gf_take_value.  The whole value is the path
+ * (a blank is a part of it), and "~/" is the home git takes it for, $HOME.
  */
 static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
 {
- char word[WPE_PATH_SIZE];
- const char *p = value;
+ char path[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
 
- if (!gf_next_word(&p, word, sizeof word) || word[0] == '~')
+ if (!value[0])
   return 0;
- return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, word, 0, 0);
+ if (strncmp(value, "~/", 2) == 0) {
+  if (wpe_user_home(home, sizeof home) != 0 || wpe_path_join(path, sizeof path, home, value + 2) != 0)
+   return 0;
+ } else if (value[0] == '~' || wpe_path_copy(path, sizeof path, value) != 0)
+  return 0;
+ return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, path, 0, 0);
 }
 
 /**
@@ -356,11 +385,22 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
  return 0;
 }
 
+/** gf_is_users_file - Is @file one of the user's own config files, or one that they include (for this folder only, too)? */
+static int gf_is_users_file(const WpeGitFacts *f, const char *file)
+{
+ size_t i;
+
+ for (i = 0; i < f->user_places; i++)
+  if (!f->v[i].runs && !f->v[i].folder && (strcmp(f->v[i].lex, file) == 0 || strcmp(f->v[i].real, file) == 0))
+   return 1;
+ return 0;
+}
+
 /**
  * gf_take_identity - Keep the value of a key of the identity: the listing is in git's order, so the last wins.
- * @f: the facts; @key, @value: one entry.  Return: 0, or -1 out of memory.
+ * @f: the facts; @key, @value: one entry; @file: the file it stands in, or "".  Return: 0, or -1 out of memory.
  */
-static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value)
+static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, const char *file)
 {
  char *copy;
  int i = 0;
@@ -374,6 +414,7 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value)
   return -1;
  free(f->git_identity[i]);
  f->git_identity[i] = copy;
+ f->identity_from_project[i] = f->user_places_known && file[0] && !gf_is_users_file(f, file);
  return 0;
 }
 
@@ -383,28 +424,29 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value)
  */
 static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir)
 {
- char origin_dir[WPE_PATH_SIZE];
+ char origin_dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  char *nl = strchr(entry, '\n');
  const char *value = nl ? nl + 1 : "";
 
- origin_dir[0] = '\0';
+ origin_dir[0] = file[0] = '\0';
  if (nl)
   *nl = '\0';
- if (gf_take_identity(f, entry, value) != 0)
-  return -1;
  if (strncmp(origin, GF_ORIGIN_FILE, sizeof GF_ORIGIN_FILE - 1) == 0) {
   const char *named = origin + sizeof GF_ORIGIN_FILE - 1;
-  char file[WPE_PATH_SIZE];
 
   /* git names the repository's own config relative to where it was asked */
   if (named[0] == '/' ? wpe_path_copy(file, sizeof file, named) != 0
                       : wpe_path_join(file, sizeof file, dir, named) != 0)
-   return gf_take_value(f, entry, value, dir, origin_dir);
+   file[0] = '\0';
+ }
+ if (file[0]) {
   gf_normalise(file);
   if (gf_add_file(f, file) != 0)
    return -1;
   gf_dir_of(file, origin_dir, sizeof origin_dir);
  }
+ if (gf_take_identity(f, entry, value, file) != 0)
+  return -1;
  return gf_take_value(f, entry, value, dir, origin_dir);
 }
 

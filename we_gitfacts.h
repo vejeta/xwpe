@@ -44,7 +44,21 @@ typedef struct WpeGitFacts {
  int failed;                    /* an answer was missing, cut or late: the facts are incomplete */
  char *git_identity[WPE_GIT_IDENTITY_VALUES];  /* the last value of each key of the identity the listing gave
                                    (git's own answer, includes counted), or NULL */
+ char *user_git_identity[WPE_GIT_IDENTITY_VALUES];  /* the same as the user's own files gave it, before the project's
+                                   were read (wpe_gitfacts_user_files_done) */
+ unsigned char identity_from_project[WPE_GIT_IDENTITY_VALUES];  /* 1: the value stands in a file of the project's,
+                                   not in one of the user's or one they include */
+ size_t user_places;            /* the places of @v that came from the user's own files, the first of them */
+ int user_places_known;         /* their listing is taken whole */
 } WpeGitFacts;
+
+/* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
+   not active here counted; else NULL. */
+const char *wpe_gitfacts_read_file(const WpeGitFacts *f, size_t i);
+
+/* The listing of the user's own files is taken: keep the identity it gave, so that a project that names another can
+   be told apart.  0, or -1 out of memory. */
+int wpe_gitfacts_user_files_done(WpeGitFacts *f);
 
 /* The identity git would commit as in the place the facts were asked in: the last value of each key of
    wpe_git_identity_keys, an empty one passed over as git does.  @who receives the texts or NULL, one per key.

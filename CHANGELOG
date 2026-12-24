@@ -201,6 +201,12 @@ Bugs fixed in 1.6.x:
   left a breakpoint on the row that then goes on the row above, and Ctrl-R
   after Ctrl-U took it away.  The breakpoint now leaves with the join, as it
   does for the other keys that join two lines.
+* The commit you make with c in the review took your address from ~/.gitconfig
+  alone: a file you include for some folders only (includeIf, a work address)
+  and $EMAIL were passed over, so the commit carried another address than your
+  own git gives.  It carries the right one now, and so does the assistant's git
+  work.  When the project's own configuration names another person or address
+  than you do, the question about git work and the c of the review show it.
 * An API key longer than 588 characters (a token of a login service) was cut
   before it was sent, and the server refused it.  Ok in Options > AI also cut a
   saved key longer than 255 characters in its file, and a long address, CA file,

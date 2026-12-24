@@ -1677,8 +1677,13 @@ project that leads out counts as outside) and judges where a path really lands:
   includes counted. What a command says itself (`git -c user.email=...`) wins,
   and so does `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` or
   `GIT_COMMITTER_EMAIL` when you export it, not empty. With no `user.email`
-  set, `EMAIL` is the address, as for your own git. Nothing else gets
-  them (not a plain command, a hook or an engine) and the editor writes them in
+  set, `EMAIL` is the address, as for your own git. A file you include for some
+  folders only (`includeIf`) counts there. The commit you make with `c` in the
+  review, and the hooks it runs, use the same. When the project's own
+  configuration names another person or address than your files do, the question
+  about git work and the `c` of the review show it, `(from this project)`; at
+  `auto` there is no question. Nothing else gets
+  them (not a plain command or an engine) and the editor writes them in
   no trace or report. The first git work in a project, and the first after a
   config file changed, asks git once; with no answer, no identity configured, or
   repositories below the project that disagree, nothing is handed. A command's

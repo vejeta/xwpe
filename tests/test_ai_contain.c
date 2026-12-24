@@ -393,11 +393,12 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 {
 	static char *const from[] = { "PATH=/usr/bin", "GIT_AUTHOR_NAME=", "GIT_COMMITTER_NAME=",
 	                              "GIT_AUTHOR_EMAIL=exported@id.example", NULL };
-	static const WpeContainProfile *const work[] = { &wpe_contain_tool_git, &wpe_contain_tool_web_git, NULL };
+	/* git work of the assistant, and the commit the review makes at `c`: five settings of the sandbox come first */
+	static const WpeContainProfile *const work[] = { &wpe_contain_tool_git, &wpe_contain_tool_web_git,
+		&wpe_contain_git_commit, &wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, NULL };
 	static const WpeContainProfile *const other[] = {
-		&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit,
-		&wpe_contain_git_hooks, &wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
-		&wpe_contain_git_facts_user, &wpe_contain_cli_text, &wpe_contain_cli_text_web, &wpe_contain_host_claude,
+		&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_facts,
+		&wpe_contain_git_facts_user,&wpe_contain_cli_text, &wpe_contain_cli_text_web, &wpe_contain_host_claude,
 		&wpe_contain_host_claude_web, &wpe_contain_host_command, &wpe_contain_local_model, &wpe_contain_probe, NULL
 	};
 	static const char *const who[WPE_GIT_IDENTITY_VALUES] = { ID_NAME, ID_EMAIL, NULL, NULL, ID_COMMITTER, NULL };

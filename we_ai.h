@@ -886,6 +886,10 @@ char *wpe_ai_workspace_root(struct FNST *f);
    sandboxed question to git (kept while the config files are untouched); a question that fails, a missing
    identity or nested repositories that disagree hand nothing.  The values reach no trace, pane or report. */
 void  wpe_ai_git_identity_hand(struct FNST *f);
+/* Who a commit in this workspace would be made as when the project's own configuration names another than the
+   user's files do for this folder: "NAME <ADDRESS>", with the committer when that is another, malloc'd; NULL when
+   it does not, or when git could not be asked.  Shown on the screen only: it reaches no trace and no report. */
+char *wpe_ai_git_identity_of_project(struct FNST *f);
 /* The user's own Save wrote a window's file (the outcome says which file and which .bak): during a
    run the review knows it for the editor's own and does not list it as a change of the run. */
 void  wpe_ai_user_saved(struct FNST *f, const WpeWriteOutcome *o);

@@ -10498,33 +10498,41 @@ static int contain_env_set_made(char **vec, size_t *n, char *entry)
  return rc;
 }
 
-/** contain_git_work_settings - How many settings contain_git_work_env gives git (its GIT_CONFIG_COUNT). */
-static int contain_git_work_settings(void)
+/** contain_env_settings - How many settings of git the vector holds already (its GIT_CONFIG_COUNT, from the sandbox's own list). */
+static int contain_env_settings(char *const *vec)
 {
- int i, count = 0;
+ const char *count = contain_env_value(vec, CONTAIN_GIT_SETTING_COUNT);
 
- for (i = 0; contain_git_work_env[i]; i++)
-  count += strncmp(contain_git_work_env[i], CONTAIN_GIT_SETTING_KEY, sizeof CONTAIN_GIT_SETTING_KEY - 1) == 0;
- return count;
+ return count ? atoi(count) : 0;
+}
+
+/** contain_commits - Is @p a git that commits for the user: git work of the assistant, or the review's own commit and its hooks? */
+static int contain_commits(const WpeContainProfile *p)
+{
+ if (p->view != WPE_CONTAIN_VIEW_GIT)
+  return p->with_git;
+ return p->git_form == WPE_CONTAIN_FORM_COMMIT || p->git_form == WPE_CONTAIN_FORM_HOOKS;
 }
 
 /**
- * contain_env_add_identity - The identity git would commit as, for git work and nothing else.
- * @vec, @n: the vector; @p: the profile; @in_sandbox: the command runs in namespaces.  Return: 0, or -1 out of memory.
+ * contain_env_add_identity - The identity git would commit as, for a git that commits and nothing else.
+ * @vec, @n: the vector, git's settings in it already; @p: the profile; @in_sandbox: the command runs in namespaces.
+ * Return: 0, or -1 out of memory.
  *
- * What the user gets: a commit the assistant makes in a repository carries the name and address their own
- * git uses there, even though the sandbox's home is empty.  A plain command, a hook, an engine and the
- * editor's own git get nothing, and neither does a command that is not in the sandbox: its home is the
+ * What the user gets: a commit the assistant makes in a repository, and the one the review makes at `c`, carry
+ * the name and address their own git uses there, even though the sandbox's home is empty and shows none of the
+ * files ~/.gitconfig includes.  A plain command, a hook of the editor's, an engine and the editor's other git
+ * starts get nothing, and neither does a command that is not in the sandbox: its home is the
  * user's own and git reads their configuration by itself, repository by repository.  An exported value
- * that is not empty is kept, each name on its own.  They are handed as settings after those of
- * contain_git_work_env and not as GIT_AUTHOR_* and GIT_COMMITTER_*, so what a command itself says
+ * that is not empty is kept, each name on its own.  They are handed as settings after those the
+ * sandbox gives git and not as GIT_AUTHOR_* and GIT_COMMITTER_*, so what a command itself says
  * (git -c user.email=...) wins as it does in the user's terminal.
  */
 static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p, int in_sandbox)
 {
- int i, settings = contain_git_work_settings(), handed = 0;
+ int i, settings = contain_env_settings(vec), handed = 0;
 
- if (!in_sandbox || !p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
+ if (!in_sandbox || !contain_commits(p))
   return 0;
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   if (!contain_identity[i])
@@ -10590,12 +10598,13 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
  if (in_sandbox && p->with_git && p->view != WPE_CONTAIN_VIEW_GIT &&
      contain_env_append_list(vec, n, contain_git_work_env) != 0)
   return -1;
+ if (p->view == WPE_CONTAIN_VIEW_GIT &&
+     contain_env_append_list(vec, n, p->facts ? contain_git_facts_env : contain_git_view_env(p)) != 0)
+  return -1;
  if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;
- if (contain_env_append_list(vec, n, p->facts ? contain_git_facts_env : contain_git_view_env(p)) != 0)
-  return -1;
  return in_sandbox ? contain_env_add_repo(vec, n, workspace) : 0;
 }
 
