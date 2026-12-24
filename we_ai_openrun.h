@@ -1,0 +1,100 @@
+/* we_ai_openrun.h -- the file that stands on disk while the assistant's run is open.
+
+   A run changes the user's files, and what it changed is shown to him when it is over.  An editor that ends in
+   the middle (a logout, a kill, a crash, the power) cannot show anything, so the checkpoint's folder
+   (we_ai_ckfolder.h) holds a file from the moment the checkpoint is taken: what was in the workspace then
+   (the record's lines, we_ai_ckrec.h) and, added behind it, what the run is known to have done.  The next
+   editor makes the review from it.
+
+   Whose change is a file?  Between the end and the next start the user may have worked in his files.  A file is
+   the run's when its text is the one the run is known to have left there, by its digest; no date says it.
+   Every other changed file is the user's until he says otherwise.
+
+   The text: a first line with the version, the head, the record's lines, a line that ends them, and then one
+   line for each thing learned later, of which the last one about a file counts.  A last line that is cut (the
+   power went) is dropped; anything else that is not right makes the file unreadable, since somebody else may
+   have written it.
+
+   Plain C with the record, the lines and the format owner, so a unit test links it with nothing of the editor. */
+#ifndef WE_AI_OPENRUN_H
+#define WE_AI_OPENRUN_H
+
+#include "we_ai_ckrec.h"
+#include "we_ai_lines.h"
+#include "we_seen.h"
+
+/** The file's name inside a checkpoint's folder. */
+#define WPE_OPENRUN_LEAF "open"
+
+/** What is known of the text of one file. */
+typedef struct {
+ char *path;
+ char  wrote[WPE_LINE_HEX];     /* what the run left there last, "" when that is not known */
+ char  saved[WPE_LINE_HEX];     /* what the user saved there after it, "" for none */
+ char  kept[WPE_LINE_HEX];      /* the text he said yes to in the review, "" for none */
+} WpeOpenRunFile;
+
+/** An open run. */
+typedef struct {
+ char           *root;          /* the workspace */
+ WpeSeen         folder;        /* its look at the checkpoint: is it still that folder? */
+ char           *ref;           /* the checkpoint's commit; NULL for a checkpoint of copies */
+ char           *alternate;     /* the repository's objects, with @ref */
+ long            engine;        /* the pid of the hosted engine, 0 when none runs */
+ char           *engine_start;  /* its start, as we_procid.h writes it */
+ WpeOpenRunFile *file;
+ int             n, cap;
+} WpeOpenRun;
+
+/** What reading the file gave. */
+typedef enum {
+ WPE_OPENRUN_READ,
+ WPE_OPENRUN_OTHER_VERSION,     /* another version of the editor wrote it */
+ WPE_OPENRUN_OTHER_FOLDER,      /* it is of another workspace */
+ WPE_OPENRUN_UNREADABLE         /* it is not whole, or somebody else wrote it */
+} WpeOpenRunRead;
+
+/** What a line behind the head says of a file. */
+typedef enum {
+ WPE_OPENRUN_WROTE = 'w',       /* the run left this text */
+ WPE_OPENRUN_SAVED = 's',       /* the user saved this text while the run worked */
+ WPE_OPENRUN_KEPT  = 'y'        /* the user said yes to this text in the review */
+} WpeOpenRunSays;
+
+/** The file as it is first written: the head and all the record knows.  Malloc'd, NULL out of memory. */
+char *wpe_openrun_text(const WpeOpenRun *o, const WpeCkRecord *r);
+
+/** The line that says @says of the text with the digest @sha at @path.  Malloc'd, NULL out of memory. */
+char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha);
+
+/** The line that says a hosted engine started (@pid and its @start), or with @pid 0 that it ended. */
+char *wpe_openrun_line_engine(long pid, const char *start);
+
+/**
+ * wpe_openrun_read - Read the file back.
+ * @o: receives the run; free it with wpe_openrun_free, whatever this returns.
+ * @text: the file; @root: the workspace the reader is in; @r: a new record begun for it, which receives what the
+ * checkpoint knew.
+ */
+WpeOpenRunRead wpe_openrun_read(WpeOpenRun *o, const char *text, const char *root, WpeCkRecord *r);
+
+/** Is the text with this digest the one the run left at @path, and no save of the user's came after it? */
+int wpe_openrun_is_the_runs(const WpeOpenRun *o, const char *path, const char *sha);
+
+/** Did the user say yes to this very text at @path? */
+int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha);
+
+/**
+ * wpe_openrun_same_folder - Is the workspace still the folder the run was in?
+ * @o: the run; @now: the look at the folder now; @r: the record that was read with it.
+ * Return: 1 when it is, else 0.
+ *
+ * A restart can give the same disk another number.  The folder is the same one when its inode agrees and its
+ * birth time where the system gives one, never by its name; the looks of the record that were made on its old
+ * number are then changed to the new one.
+ */
+int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r);
+
+void wpe_openrun_free(WpeOpenRun *o);
+
+#endif /* WE_AI_OPENRUN_H */
