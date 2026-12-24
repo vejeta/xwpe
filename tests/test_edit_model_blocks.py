@@ -172,6 +172,21 @@ def test_move_takes_the_block_to_the_cursor_and_marks_it_there():
 
 
 # @scenario SC-edit-model-20
+@pytest.mark.parametrize("block,to", [(1, 0), (0, 2)], ids=["up", "down"])
+def test_a_row_moved_among_equal_rows_changes_nothing_and_takes_no_step(block, to):
+    """Rows of a wrapped line that read the same, shorter than Max. Columns would let them be.  One moved past another
+    leaves the text as it was, and the editor then keeps the rows and takes no step: Ctrl-U takes back what was done
+    before the move."""
+    rows = [("S", b"one two x four ")] * 3 + [("H", b"end")]
+    st = _state(rows, width=20)
+    st.mb, st.me = (block, 0), (block + 1, 0)
+    st = _do(_at(st, to, 0), "block_move")
+    assert (_rows(st), len(st.undo)) == (rows, 0)
+    where = to - 1 if to > block else to
+    assert (st.mb, st.me) == ((where, 0), (where + 1, 0))
+
+
+# @scenario SC-edit-model-20
 def test_a_move_with_the_cursor_inside_the_block_is_refused():
     st = _mark(_state(), (0, 2), (2, 3))
     for y, x in ((0, 2), (1, 0), (2, 3)):

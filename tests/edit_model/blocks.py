@@ -712,6 +712,10 @@ def _block_move(st, action):
         one_row or (before.mb[0] == before.me[0] - 1 and before.rows[before.mb[0]].end == SOFT
                     and before.mb[1] >= len(before.rows[before.mb[0]].data)))
     carries = p not in (a, b) and _something_on_the_way(st, before, min(a, p), max(b, p), in_its_row)
+    if not carries and model._text_offsets(before.rows)[0] == model._text_offsets(st.rows)[0]:
+        # a line moved among lines that read the same: no change and no step, so the rows stay as they were cut
+        st.rows = [Row(r.data, r.end, r.ident) for r in before.rows]
+        _land(st, dest, length, _ends_at_a_row_start(before.mb, before.me))
     if carries or [(r.end, r.data) for r in before.rows] != st.lines():
         st.save = st.options.maxchg + 1     # not for a move that leaves everything as it is
     st.fired.append("block_save_count")
