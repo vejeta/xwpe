@@ -1428,7 +1428,7 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
  e_fd_watch(pty_master, POLLIN, NULL, NULL, "the program's output");
 
  e_run_catch_sigint(&old_int);
- e_told_program_begin();
+ e_told_program_begin(E_TOLD_BY_RUN);
  ret = e_run_loop(pty_master, b, mf, &run);
  e_told_program_end();
  wpe_progrow_end();               /* the program can print no more */

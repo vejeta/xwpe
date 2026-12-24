@@ -689,6 +689,10 @@
   {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_the_programs_end_leaves_him_where_he_answers_it", "status": "new", "needs": ["python3", "gdb", "dlv", "go", "rustc", "lldb-dap", "jdb"]},
   {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_the_programs_end_leaves_him_in_the_middle_of_a_line", "status": "new", "needs": ["python3", "gdb", "dlv", "go", "rustc", "lldb-dap", "jdb"]},
   {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_the_end_of_a_run_leaves_him_where_he_answers_it", "status": "new", "needs": ["gcc"]},
-  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_an_end_he_does_not_type_into_shows_his_file", "status": "new", "needs": ["python3"]}
+  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_an_end_he_does_not_type_into_shows_his_file", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_keys_a_run_would_have_had_do_not_close_messages_behind_its_end", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_an_editors_key_stays_one_behind_the_end_under_the_debugger", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_program_a_signal_ends_leaves_him_in_his_line", "status": "new", "needs": ["gcc", "gdb"]},
+  {"id": "SC-debug-178", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_the_way_back_is_said_at_every_width", "status": "new", "needs": ["python3"]}
  ]
 }

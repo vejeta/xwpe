@@ -911,8 +911,9 @@ file, Run and Continue leave you in it.  A stop in the middle of a line you
 type to the program marks the source and leaves you in Messages until you
 press @key{Enter}.  When the program ends while you type to it, in a line or
 with your last key less than a second old, you stay in Messages too: the
-bottom row says that the program has ended, and what you type there goes
-nowhere, neither to a program nor into your source.  The menus,
+bottom row says that the program has ended and which key brings your file
+to the front, and what you type there goes nowhere, neither to a program nor
+into your source.  The menus,
 the function keys and @kbd{Ctrl-F2} stay with the editor, so
 @samp{Debug @result{} Quit} still works while the program waits.  sdb,
 dbx and xdb leave the editor its keys in the same way while the program

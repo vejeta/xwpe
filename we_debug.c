@@ -2105,8 +2105,26 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
   snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, code);
  else
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
- e_told_program_end();
  e_d_say_after_output(msg, f, 0);
+}
+
+/**
+ * e_d_end_in_box - The program ended in a way that is told in a box: a signal
+ * killed it, or it was gone when the debugger was asked.  End the session,
+ * then open the box.
+ * @line: what the box says, one line; @f: the window on top.
+ *
+ * In this order, so the end finds him as the program left him: behind the
+ * box his last key would be old, and the rest of his line his source's.
+ */
+static void e_d_end_in_box(const char *line, FENSTER *f)
+{
+ char said[E_D_LINE_MAX];
+
+ (void)WPE_FMT_SHOWN(said, "%.*s", (int)strcspn(line, "\n"), line);
+ e_d_switch_out(0);
+ e_d_quit(f);
+ e_error(said, 0, WpeEditor->fb);
 }
 
 /**
@@ -3356,7 +3374,6 @@ static void e_d_run_on_gone(void)
  ECNT *cn = e_d_run.cn;
 
  e_d_run_unwatch();
- e_told_program_end();
  e_d_quit(e_d_run_window(cn));
  e_d_dap_say_launch_refusal();           /* then the box, over the bar of an editor with no run */
 }
@@ -4062,6 +4079,16 @@ int e_d_say_no_program(FENSTER *f)
  return(1);
 }
 
+/**
+ * e_d_quit_his - End the session because he said so: he has typed his last to
+ * the program, and goes back to his file.
+ */
+static int e_d_quit_his(FENSTER *f)
+{
+ e_told_program_forget();
+ return(e_d_quit(f));
+}
+
 /** Debug > Quit, and Ctrl-G Q: end the session, or say there is none. */
 int e_d_quit_entry(FENSTER *f)
 {
@@ -4069,7 +4096,7 @@ int e_d_quit_entry(FENSTER *f)
   return(0);
  if (e_d_say_no_session(f))
   return(0);
- return(e_d_quit(f));
+ return(e_d_quit_his(f));
 }
 
 /** Debug > Interrupt, and Ctrl-G I: pause the program, or say why there is none. */
@@ -4109,7 +4136,7 @@ int e_d_q_quit(FENSTER *f)
  int ret = e_message(1, e_d_msg[ERR_QUITDEBUG], f);
 
  if (ret == 'Y')
-  e_d_quit(f);
+  e_d_quit_his(f);
  return(0);
 }
 
@@ -5067,6 +5094,10 @@ static void e_d_session_end(FENSTER *f)
     finished. */
  if (e_d_compile_busy())
   e_d_compile_cancel();
+ /* Every end but his own Quit is the program's or the debugger's, whichever
+    of them says it and in what words: nothing else has to remember this. */
+ if (ran)
+  e_told_program_end();
  end = e_d_died_line(died, sizeof died);
  if (end != E_D_END_DIED)
   died[0] = '\0';
@@ -5261,7 +5292,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
- e_told_program_begin();
+ e_told_program_begin(E_TOLD_BY_DEBUGGER);
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -17672,7 +17703,6 @@ static void e_d_jdb_end_session(FENSTER *f)
  if (e_d_jdb_vm_await_end())
   return;
  e_d_jdb_exit_line(line, sizeof line);
- e_told_program_end();
  e_d_say_after_output(line, f, 0);
  e_d_quit(f);
 }
@@ -26556,17 +26586,10 @@ static int e_d_gdb_stop_ended(FENSTER *f)
   }
  for (i = 0; i < SVLINES - 1; i++)
  {
-  if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGEXIT], E_D_GDB_EXIT_LEAD))
+  if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGEXIT], E_D_GDB_EXIT_LEAD) ||
+      !strncmp(e_d_sp[i], e_d_msg[ERR_PROGTERM], E_D_GDB_TERM_LEAD))
   {
-   e_d_error(e_d_sp[i]);
-   e_d_quit(f);
-   return(1);
-  }
-  if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGTERM], E_D_GDB_TERM_LEAD))
-  {
-   e_told_program_end();
-   e_d_error(e_d_sp[i]);    /* gdb's sentence, with the signal it names */
-   e_d_quit(f);
+   e_d_end_in_box(e_d_sp[i], f);    /* gdb's sentence, with the signal it names */
    return(1);
   }
  }
@@ -26652,17 +26675,10 @@ static int e_d_gs_show_windows(E_D_GA_CTX *st)
 /**
  * e_d_gs_say_no_stack - gdb has no stack: the program is gone.  Say so and
  * end the session, as the reader of `where` always did.
- * @st: the context.
  */
-static void e_d_gs_say_no_stack(E_D_GA_CTX *st)
+static void e_d_gs_say_no_stack(void)
 {
- FENSTER *f = e_d_ga_window();
-
- if (st->no_stack)
-  e_error(e_d_msg[ERR_PROGEXIT], 0, f->fb);
- else
-  e_d_error(e_d_msg[ERR_PROGEXIT]);
- e_d_quit(f);
+ e_d_end_in_box(e_d_msg[ERR_PROGEXIT], e_d_ga_window());
 }
 
 /**
@@ -26712,7 +26728,7 @@ static void e_d_gs_stop_draw(ECNT *cn, E_D_GA_CTX *st)
      (st->need_where && st->where_rows == 0 && !st->unreadable) ||
      e_d_gs_show_windows(st) < 0)
  {
-  e_d_gs_say_no_stack(st);
+  e_d_gs_say_no_stack();
   e_d_gs_free(st);
   return;
  }
@@ -26983,7 +26999,7 @@ static void e_d_gs_windows_show(void *data)
  }
  if (e_d_gs_show_windows(st) < 0)
  {
-  e_d_gs_say_no_stack(st);
+  e_d_gs_say_no_stack();
   e_d_gs_free(st);
   return;
  }
@@ -27070,7 +27086,7 @@ static void e_d_gs_stack_show(void *data)
  }
  ret = e_d_ga.be->show_stack(st);
  if (ret < 0)
-  e_d_gs_say_no_stack(st);
+  e_d_gs_say_no_stack();
  e_d_gs_free(st);
  if (ret == 0)
   e_d_act_schedule();
@@ -27174,7 +27190,7 @@ static void e_d_gs_follow_show(void *data)
   return;
  if (e_d_gs_show_windows(st) < 0)
  {
-  e_d_gs_say_no_stack(st);
+  e_d_gs_say_no_stack();
   e_d_gs_free(st);
   return;
  }
@@ -32479,15 +32495,13 @@ static int e_d_gc_report_line(E_D_GA_CTX *st, FENSTER *f, int i)
 
  if (e_d_gc_said_exit(i))
  {
-  e_d_error(e_d_sp[i]);
-  e_d_quit(f);
+  e_d_end_in_box(e_d_sp[i], f);
   return(E_D_GC_ENDED);
  }
  if (e_deb_type == DEB_SDB &&
      !strncmp(e_d_sp[i], e_d_msg[ERR_PROGTERM], E_D_CLI_TERM_LEAD))
  {
-  e_error(e_d_msg[ERR_PROGTERM], 0, f->fb);
-  e_d_quit(f);
+  e_d_end_in_box(e_d_msg[ERR_PROGTERM], f);
   return(E_D_GC_ENDED);
  }
  if ((said = e_d_gc_signal_words(i)) != NULL)
@@ -34073,8 +34087,7 @@ static int e_d_gm_stop_ended(FENSTER *f)
  if (e_d_session.signal[0])
  {
   (void)WPE_FMT_SHOWN(msg, E_D_EXIT_SIGNAL_FMT, e_d_session.signal);
-  e_error(msg, 0, f->fb);
-  e_d_quit(f);
+  e_d_end_in_box(msg, f);
   return(1);
  }
  (void)WPE_FMT_SHOWN(msg, E_D_EXIT_CODE_FMT, (long)e_d_session.exit_code);

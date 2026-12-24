@@ -22,6 +22,7 @@
 #include "we_testdump.h"
 #include "we_layout.h"   /* how often the screen took a new size */
 #include "we_fmt.h"      /* the owner of a sentence written into storage */
+#include "we_fit.h"      /* the cells a line of the bottom row takes */
 #include "we_traceline.h" /* the buffer owner's trace lines: the one trace writer */
 #include "we_cancel.h"  /* the one owner of the key that ends an activity */
 #include "we_waitline.h" /* the one owner of the waiting lines of Messages */
@@ -261,19 +262,42 @@ void e_pty_send_key(int fd, int key)
 /* What the user types to a program in Messages, whoever started it: the
    debugger or Run.  A program ends when it likes, also under his fingers. */
 #define E_TOLD_QUIET_MS 1000    /* his last key is this old: he types no more */
-#define E_TOLD_ENDED_LINE " The program has ended: what you type here goes nowhere"
+#define E_TOLD_LAST_DIGIT 9     /* Alt with a digit reaches the windows up to this */
+#define E_TOLD_KEY_MAX  32      /* a key's name */
+#define E_TOLD_LINE_MAX 160
+/* The end and the way back to his file, the longest that fits the row. */
+static const char *const E_TOLD_ENDED_FMT[] =
+{
+ " The program has ended: what you type here goes nowhere, %s is your file",
+ " The program has ended, keys go nowhere; %s: your file",
+ " Program ended; %s: your file",
+ " Ended; %s: file"
+};
 
 static struct
 {
+ int by;                        /* E_TOLD_BY_*: who runs it, so whose key is which */
  int line;                      /* characters typed since his last line end */
  int64_t at;                    /* when he typed the last key to it, 0 for none */
  int ended;                     /* it ended under his fingers: he is still in Messages */
 } e_told_program;
 
-/** e_told_program_begin - A program starts: nothing has been typed to it. */
-void e_told_program_begin(void)
+/** e_told_program_forget - He types to it no more: an end finds nobody typing. */
+void e_told_program_forget(void)
 {
- memset(&e_told_program, 0, sizeof e_told_program);
+ e_told_program.line = 0;
+ e_told_program.at = 0;
+ e_told_program.ended = 0;
+}
+
+/**
+ * e_told_program_begin - A program starts: nothing has been typed to it.
+ * @by: E_TOLD_BY_DEBUGGER or E_TOLD_BY_RUN.
+ */
+void e_told_program_begin(int by)
+{
+ e_told_program_forget();
+ e_told_program.by = by;
 }
 
 /**
@@ -324,33 +348,89 @@ int e_told_program_stays(FENSTER *f)
  return(e_told_program.ended);
 }
 
-/** e_told_program_say_ended - Say on the status row that his keys reach no program. */
-void e_told_program_say_ended(FENSTER *f)
+/**
+ * e_told_program_way_back - The key that brings his file to the front.
+ * @cn: the editor; @key, @n: receives its name.
+ *
+ * The number of his topmost file, as its frame shows it; past nine the key
+ * that goes from window to window, in the words of his key style.
+ */
+static void e_told_program_way_back(ECNT *cn, char *key, size_t n)
 {
- e_status_say_until_key(f, E_TOLD_ENDED_LINE);
+ const char *next = wpe_binding_key_name(WPE_ACT_NEXT_WINDOW, wpe_binding_style(cn->edopt));
+ int i;
+
+ for (i = cn->mxedt; i > 0 && e_window_pane(cn->f[i]) != WPE_PANE_FILE; i--)
+  ;
+ if (i > 0 && cn->edt[i] <= E_TOLD_LAST_DIGIT)
+  (void)wpe_fmt_shown(key, n, "Alt-%d", cn->edt[i]);
+ else
+  (void)wpe_fmt_shown(key, n, "%s", next ? next : "Window");
 }
 
-static int e_key_is_program_text(int c);
+/**
+ * e_told_program_say_ended - Say on the status row that the program ended,
+ * that his keys reach none, and how he gets back to his file.
+ */
+void e_told_program_say_ended(FENSTER *f)
+{
+ char key[E_TOLD_KEY_MAX], line[E_TOLD_LINE_MAX];
+ size_t i;
+
+ e_told_program_way_back(f->ed, key, sizeof key);
+ for (i = 0; i < sizeof E_TOLD_ENDED_FMT / sizeof E_TOLD_ENDED_FMT[0]; i++)
+ {
+  (void)WPE_FMT_SHOWN(line, E_TOLD_ENDED_FMT[i], key);
+  if (wpe_fit_cells(line) <= MAXSCOL)
+   break;
+ }
+ e_status_say_until_key(f, line);
+}
+
+static int e_debugged_program_has_key(int c);
+
+/**
+ * e_told_program_had_key - Was @c the program's while it ran?
+ *
+ * Asked of who decides it then: Run gives its program every key a terminal
+ * has bytes for, the debugger what e_debugged_program_has_key says.
+ */
+static int e_told_program_had_key(int c)
+{
+ unsigned char bytes[E_PTY_KEY_BYTES_MAX];
+
+ if (e_told_program.by == E_TOLD_BY_RUN)
+  return(e_pty_key_bytes(c, bytes) > 0);
+ return(e_debugged_program_has_key(c));
+}
 
 /**
  * e_told_program_input - Drop a key typed for a program that has ended.
- * @c: the key; @f: the window on top.
+ * @key: the key, 0 when it was dropped; @f: the window on top.
  *
- * Until he goes to another window or presses a key of the editor's: Enter
- * would open a line of Messages, and he meant the program.
+ * Until he has paused for a second, every key the program would have had:
+ * under Run his Ctrl-W took back a word a moment ago, and it must not close
+ * Messages under the letters that follow.  After that only text, Enter among
+ * it, which would open a line of Messages.  A key of the editor's, or another
+ * window, ends it.
  * Return: 1 when it was dropped, and the status row says so; else 0.
  */
-static int e_told_program_input(int c, FENSTER *f)
+static int e_told_program_input(int *key, FENSTER *f)
 {
+ int types_on = wpe_clock_ms() - e_told_program.at < E_TOLD_QUIET_MS;
+
  if (!e_told_program.ended)
   return(0);
- if (e_window_pane(f) == WPE_PANE_MESSAGES && (e_key_is_program_text(c) || c == CtrlD))
+ if (e_window_pane(f) != WPE_PANE_MESSAGES ||
+     !((types_on && e_told_program_had_key(*key)) || e_debugged_program_has_key(*key)))
  {
-  e_told_program_say_ended(f);
-  return(1);
+  e_told_program.ended = 0;
+  return(0);
  }
- e_told_program.ended = 0;
- return(0);
+ e_told_program.at = wpe_clock_ms();
+ *key = 0;                      /* an Esc would leave the key loop */
+ e_told_program_say_ended(f);
+ return(1);
 }
 
 /** e_key_is_program_text - Is this key text the user typed for the program?
@@ -371,6 +451,16 @@ static int e_key_is_program_text(int c)
  return wpe_code_is_text(c);
 }
 
+/**
+ * e_debugged_program_has_key - Is @c the debugged program's, typed in
+ * Messages while it runs?  Text, and Ctrl-D, which ends its input; every
+ * other key is the editor's all the time.
+ */
+static int e_debugged_program_has_key(int c)
+{
+ return(e_key_is_program_text(c) || c == CtrlD);
+}
+
 #ifdef DEBUGGER
 /**
  * e_debug_console_input - Give the running program a key typed for it.
@@ -389,7 +479,7 @@ static int e_debug_console_input(int c, FENSTER *f)
   return 0;
  if (!e_d_run_takes_typed_text() && !e_d_line_goes_on())
   return 0;
- if (e_key_is_program_text(c) || c == CtrlD)
+ if (e_debugged_program_has_key(c))
  {
   e_d_pty_type(c);
   return 1;
@@ -401,14 +491,15 @@ static int e_debug_console_input(int c, FENSTER *f)
 /**
  * e_program_input - Is this key typed in Messages for a program, one that
  * runs under the debugger or one that has just ended?
+ * @key: the key, 0 when an ended program's was dropped.
  * Return: 1 when it was taken, 0 when it is the editor's.
  */
-static int e_program_input(int c, FENSTER *f)
+static int e_program_input(int *key, FENSTER *f)
 {
- if (e_told_program_input(c, f))
+ if (e_told_program_input(key, f))
   return(1);
 #ifdef DEBUGGER
- return(e_debug_console_input(c, f));
+ return(e_debug_console_input(*key, f));
 #else
  return(0);
 #endif
@@ -3489,7 +3580,7 @@ int e_eingabe(ECNT *e)
    e_refresh();
    continue;
   }
-  if (e_program_input(c, f))
+  if (e_program_input(&c, f))
    continue;
 #ifdef DEBUGGER
   {

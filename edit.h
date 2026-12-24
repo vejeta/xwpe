@@ -1175,7 +1175,11 @@ void e_mouse_flush(void);
 #define E_PTY_CTRL_LAST 26
 int e_pty_key_bytes(int key, unsigned char *buf);
 void e_pty_send_key(int fd, int key);
-void e_told_program_begin(void);
+/* Who runs the program he types to in Messages, and so which keys it gets. */
+#define E_TOLD_BY_DEBUGGER 0
+#define E_TOLD_BY_RUN      1
+void e_told_program_begin(int by);
+void e_told_program_forget(void);
 void e_told_program_key(int key);
 int e_told_program_in_line(void);
 void e_told_program_end(void);

@@ -9,6 +9,7 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_debugged_pr
 import os
 import re
 import shutil
+import signal
 
 import pytest
 
@@ -68,6 +69,10 @@ JAVA = {
 }
 ENDING = dict(DEBUGGERS, jdb=("P.java", JAVA, ("jdb", "javac")))
 GATE_LANG["jdb"] = "java"
+# gdb over MI tells an end by itself as well.
+ENDING["gdb-mi"] = DEBUGGERS["gdb"]
+GATE_LANG["gdb-mi"] = "c"
+ADAPTER["gdb-mi"] = {"XWPE_GDB_INTERFACE": "mi"}
 EACH_END = pytest.mark.parametrize("name", list(ENDING))
 
 
@@ -418,7 +423,12 @@ def _types_on_after_the_end(w, source, end="Program exited", key="x"):
             break
         w.key(key, delay=0.1)
     assert end in _messages(w), _text(w)
+    _is_told_and_types_on(w, source)
+
+
+def _is_told_and_types_on(w, source):
     assert wait_until(w, lambda: GOES_NOWHERE in _bottom(w), SHOW_S, what="that his keys go nowhere"), _text(w)
+    assert "Alt-1 is your file" in _bottom(w), _text(w)
     assert not wait_until(w, lambda: _top_window(w) != "Messages", QUIET_S, what="another window"), _text(w)
     w.key("cd\rquit\r", delay=0.4)
     assert _top_window(w) == "Messages" and GOES_NOWHERE in _bottom(w), _text(w)
@@ -445,6 +455,81 @@ def test_the_end_of_a_run_leaves_him_where_he_answers_it(tmp_path):
         assert _sees(w, "name?", START_S), _text(w)
         w.key("bob\r", delay=0.0)
         _types_on_after_the_end(w, C["asks"], end="--- End output ---")
+
+
+# @scenario SC-debug-178
+def test_keys_a_run_would_have_had_do_not_close_messages_behind_its_end(tmp_path):
+    """Ctrl-W took back a word of his in the program and Esc was the program's: typed right behind the end they do
+    neither of what the editor makes of them.  After a second without a key they are the editor's again."""
+    require("gcc")
+    with WpeSession(str(tmp_path), C["asks"], filename="p.c", wait=2.0) as w:
+        w.key("\033[20;5~", delay=0.5)
+        assert _sees(w, "name?", START_S), _text(w)
+        w.key("bob\r", delay=0.0)
+        for key in ("x",) * int(SHOW_S / 0.1):
+            if "--- End output ---" in _messages(w):
+                break
+            w.key(key, delay=0.1)
+        for key in ("x", CTRL_W, "x", "\033", "x"):
+            w.key(key, delay=0.3)
+        w.key("cd\r", delay=0.3)
+        assert _top_window(w) == "Messages" and GOES_NOWHERE in _bottom(w), _text(w)
+        w._drain(1.5)
+        w.key(CTRL_W, delay=0.6)
+        assert not _messages(w), "Ctrl-W is the editor's again:\n" + _text(w)
+        assert w.saved_text() == C["asks"], "his keys are in his file:\n" + w.text()
+
+
+# @scenario SC-debug-178
+def test_an_editors_key_stays_one_behind_the_end_under_the_debugger(tmp_path):
+    """There Ctrl-W was the editor's all the time."""
+    with _script(tmp_path, PY["asks"]) as w:
+        _go(w, "name?")
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("bob\r", delay=0.0)
+        for _ in range(int(SHOW_S / 0.1)):
+            if GOES_NOWHERE in _bottom(w):
+                break
+            w.key("x", delay=0.1)
+        w.key(CTRL_W, delay=0.6)
+        assert not _messages(w) and _top_window(w) == "his file", _text(w)
+
+
+# @scenario SC-debug-178
+@pytest.mark.parametrize("name", ["gdb", "gdb-mi"])
+def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name):
+    """The box names the signal; when he has closed it he is where he typed."""
+    filename, programs, tools = ENDING[name]
+    require(*tools)
+    gate = program_gate.ProgramGate(tmp_path)
+    source = gate.fill(programs["ticks"], GATE_LANG[name])
+    with _session(tmp_path, name, source, filename) as w:
+        _go(w, "tick 0")
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("half", delay=0.4)
+        program = w.running_below(str(tmp_path / "p.e"))
+        assert len(program) == 1, "%s\n%s" % (program, _text(w))
+        os.kill(program[0], signal.SIGKILL)
+        assert wait_until(w, lambda: "signal SIGKILL" in _text(w), SHOW_S, what="the box"), _text(w)
+        w._drain(1.5)                               # Enter closes a box that has stood for a second
+        w.key("\r", delay=0.5)
+        w.key("x", delay=0.3)
+        _is_told_and_types_on(w, source)
+
+
+# @scenario SC-debug-178
+@pytest.mark.parametrize("cols", [80, 60, 40])
+def test_the_way_back_is_said_at_every_width(tmp_path, cols):
+    with WpeSession(str(tmp_path), PY["asks"], filename="p.py", wait=2.0, cols=cols) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "name?" in _messages(w), START_S, what="the question"), _text(w)
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("bob\rhalf", delay=0.0)
+        for _ in range(int(SHOW_S / 0.1)):
+            if "nded" in _bottom(w):
+                break
+            w.key("x", delay=0.1)
+        assert "ended" in _bottom(w).lower() and "Alt-1" in _bottom(w) and "file" in _bottom(w), _text(w)
 
 
 # @scenario SC-debug-178

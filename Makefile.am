@@ -1725,6 +1725,10 @@ TESTS += test_sessend
 # each counted, so a new promise is read before it is accepted).
 TESTS += tests/check-esc-owner.sh
 
+# One place tells that a program ended while the user typed to it, whichever
+# debugger says so: tests/check-program-end.sh fails on a second one.
+TESTS += tests/check-program-end.sh
+
 # One place where the egress proxy reaches out (we_ai_egress.c): a single
 # connect, after the address judge; lookups only where they wait for nothing;
 # no sleeps; the credential read nowhere else.
@@ -2874,6 +2878,7 @@ EXTRA_DIST = \
   tests/check-session-end.sh \
   tests/session-end.allow \
   tests/check-esc-owner.sh \
+  tests/check-program-end.sh \
   tests/check-egress-owner.sh \
   tests/check-sanitize-owner.sh \
   tests/esc-owner.allow \

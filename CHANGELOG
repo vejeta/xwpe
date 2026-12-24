@@ -56,8 +56,9 @@ Bugs fixed in 1.6.x:
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
 * A program that ends while you type to it leaves you in Messages, under every
   debugger and with Run.  Your source came to the front, and the rest of what
-  you typed was written into it.  The bottom row says that the program has ended
-  and that what you type there goes nowhere.  When your last key is a second old
+  you typed was written into it.  The bottom row says that the program has ended,
+  that what you type there goes nowhere, and which key brings your source back.
+  When your last key is a second old
   and no line is begun, your source comes to the front as before.  Rows:
   test_the_programs_end_leaves_him_where_he_answers_it and the next ones in
   tests/test_debugged_program_terminal.py.
