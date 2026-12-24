@@ -25,7 +25,7 @@ from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
 
 import test_ai_contain_egress as base
 import test_ai_contain_egress_hosts as hosts
-from contain_support import home_outside_emptied
+from contain_support import home_outside_emptied, read_text, see_the_review
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -108,8 +108,19 @@ def _quote(path):
     return "'%s'" % str(path).replace("'", "'\"'\"'")
 
 
+REPORT_FILES = 1            # the files the stand-in engine writes in the workspace: its report
+
+
 class Run:
     """One task for the stand-in hosted command, and what came of it."""
+
+    def _see_the_review_of_the_run(self, s):
+        """The engine ended by itself having written its report: the editor shows what the run changed before
+        the next start, so the row answers that review as a user does, and the second start is a start."""
+        trace = self.ws / "ai.trace"
+        assert wait_until(s, lambda: "question waits for the user" in read_text(trace), NET_WAIT_S,
+                          what="the review of the run"), read_text(trace)[-600:]
+        see_the_review(s, trace, REPORT_FILES)
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
                  ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1,
@@ -150,6 +161,7 @@ class Run:
                 s._drain(3.0)
             for _ in range(turns - 1):                  # a later start of the same session
                 s._drain(0.5)
+                self._see_the_review_of_the_run(s)
                 (self.ws / REPORT).unlink(missing_ok=True)
                 s.key(ALT.AI); s.key("g"); s._drain(0.5)
                 s.key("and again"); s.key("\r", delay=1.0)
