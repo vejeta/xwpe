@@ -16,7 +16,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import ALT, WpeSession, go_to_messages, go_to_the_pane, wait_until
+from wpe_driver import ALT, WpeSession, go_to_the_pane, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -132,7 +132,7 @@ def press(s, key, wait):
     s._read_for(wait, wait)
 
 
-@pytest.mark.parametrize("kind", sorted(k for k in KINDS if k not in ("files", "longwrite")))
+@pytest.mark.parametrize("kind", sorted(k for k in KINDS if k not in ("files", "longwrite", "review", "revert")))   # a review opens by his key alone
 # @scenario SC-ai-turn-39
 def test_every_kind_waits_for_its_second(tmp_path, kind):
     """The answer key at once and held: nothing answers it and it says what to do;
@@ -142,8 +142,6 @@ def test_every_kind_waits_for_its_second(tmp_path, kind):
         # He is in the window that shows the question, so it opens by itself; a box opens over any window.
         if kind in ("run", "hosted"):
             go_to_the_pane(s)
-        elif kind in ("review", "revert"):
-            go_to_messages(s)
         r.ask()
         assert wait_until(s, lambda: SETTLED in r.ai(), 40, what="the question"), r.ai()[-600:]
         for _ in range(HELD_PRESSES + 1):

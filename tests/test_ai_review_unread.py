@@ -15,9 +15,10 @@ import pytest
 import git_questions
 import gui_owner
 from git_standin import KthGit
+from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, Ws
-from wpe_driver import ALT, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, go_to_messages, go_to_the_pane, wait_screen, wait_trace, wait_until
 
 ESC = "\x1b"
 pytestmark = pytest.mark.wpe_row_budget(240)
@@ -112,6 +113,32 @@ def test_the_bottom_row_goes_on_naming_the_key_of_a_review_that_stays(tmp_path, 
         s._drain(6.0)                          # the line "The assistant has finished" stands for a few seconds
         assert ASKS in shown(s).splitlines()[-1], shown(s)
         assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened again by itself"
+
+
+# @scenario SC-ai-review-unread-07
+@pytest.mark.parametrize("window", ["file", "pane", "Messages"])
+@pytest.mark.parametrize("kind", ["builtin", pytest.param("hosted", marks=requires("enable-ai-agent-host"))])
+def test_the_review_of_a_run_never_opens_by_itself(tmp_path, kind, window):
+    """He pressed nothing since he sent the task, in his file, in the pane or in Messages.  The run ends: the bottom
+    row names the key at once, a, r and Enter are the window's and answer nothing, and Alt-A O opens it."""
+    ws = Ws(tmp_path, builtin=WRITES) if kind == "builtin" else Ws(tmp_path, "exits")
+    with ws.start() as s:
+        if window == "Messages":
+            go_to_messages(s)
+        elif window == "pane":
+            go_to_the_pane(s)
+        ws.ask()
+        assert wait_until(s, lambda: ASKS in shown(s).splitlines()[-1], 60, what="the bottom row"), shown(s)
+        after = (ws.dir / "old.txt").read_text()
+        s._drain(2.0)
+        for key in ("a", "r", "\r"):
+            s.key(key, delay=0.4)
+        assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 0, "it opened by itself:\n" + ws.trace()[-1200:]
+        assert (ws.dir / "old.txt").read_text() == after
+        s.key(ESC, delay=0.5)
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back()
 
 
 # @scenario SC-ai-review-unread-06

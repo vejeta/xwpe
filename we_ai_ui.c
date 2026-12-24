@@ -14480,8 +14480,7 @@ static void ai_question_unwait(void)
  * What the assistant changed in his files is shown to him once, whatever ended
  * the run: its own end, his Esc, the engine's exit, a closed window, a limit.
  * Every end that did not show the review owes it here (ai_review_owe).  It
- * opens at the key loop's turn when he is in Messages and typed nothing since
- * his last act, and waits for his key otherwise.  It needs no run and no
+ * waits for his key in whatever window he is.  It needs no run and no
  * window of the run's.  It is on disk from the moment it waits, so leaving the
  * editor, or losing it, keeps it for the next start.  The checkpoint says
  * whether he has seen it (wpe_ai_changeset_unseen). */
@@ -14527,20 +14526,14 @@ static void ai_review_open(void)
 }
 
 /**
- * ai_review_may_open - Is he waiting for the review where it is shown?
+ * ai_review_turn - The key loop's turn after a run ended: say that the owed review waits.
  *
- * What the user gets: he may be typing in his file, and the review's rows and
- * keys are in Messages: a Return of his never answers it nor the dialog of a
- * commit.  The review that follows his own Esc is what he pressed it for: it
- * opens wherever he is, unless he has pressed a key since.
+ * What the user gets: a run ends at a moment he does not choose, and the
+ * review's keys keep and revert files.  It opens by his key alone, in whatever
+ * window he is; the bottom row names the key at once.  The review that follows
+ * his own Esc in the session's box stands before him wherever he is, unless he
+ * has pressed a key since; it takes no plain key either.
  */
-static int ai_review_may_open(void)
-{
- return ai_question_may_open() &&
-        (g_ai_review_follows_key || e_window_pane(e_window_top(WpeEditor)) == WPE_PANE_MESSAGES);
-}
-
-/** ai_review_turn - The key loop's turn after a run ended: open the owed review, or say that it waits. */
 static void ai_review_turn(void *data)
 {
  FENSTER *pane_of = NULL;
@@ -14554,8 +14547,8 @@ static void ai_review_turn(void *data)
   g_ai_review_owed = g_ai_review_follows_key = 0;
   return;
  }
- if (ai_review_may_open()) {
-  g_ai_unasked_next = g_ai_review_follows_key;      /* his key ended the session, it did not ask for this */
+ if (g_ai_review_follows_key && ai_question_may_open()) {
+  g_ai_unasked_next = 1;             /* his key ended the session, it did not ask for this */
   ai_review_open();
   g_ai_unasked_next = 0;
   return;
@@ -14754,9 +14747,9 @@ static int ai_pane_question_is_elsewhere(ECNT *cn)
  * ai_step_asks_elsewhere - Would this step's question open in a window that is not in front?
  * @op: the task whose reply is kept.
  *
- * What the user gets: a review is in Messages and a command's approval in the
- * pane.  While he types in another window they wait and the status row names
- * the key: "yield x;" in his file never runs a command by its y, however long
+ * What the user gets: a command's approval is in the pane.  While he types in
+ * another window it waits and the status row names the key; a review at the
+ * end of a run waits for that key everywhere: "yield x;" in his file never runs a command by its y, however long
  * he had paused.  A box over his window opens as before.
  * Return: 1 when it has to wait for the key.
  */
@@ -14767,7 +14760,7 @@ static int ai_step_asks_elsewhere(const ai_async_op *op)
  if (g_ai_key_gen == op->gen)
   return 0;                          /* Alt-A O: he goes to it */
  if (op->reply_kind == AI_REPLY_FINISH)
-  return op->checkpointed && e_window_pane(e_window_top(op->cn)) != WPE_PANE_MESSAGES;
+  return op->checkpointed;           /* the review at the end opens by his key alone (ai_review_turn) */
  if (op->reply_kind != AI_REPLY_CONV || !op->acc || !ai_pane_question_is_elsewhere(op->cn))
   return 0;
  for (i = 0; i < AI_TOOLS_THAT_ASK; i++)

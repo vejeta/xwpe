@@ -186,8 +186,9 @@ def test_a_key_held_while_his_hooks_run_does_not_accept_their_changes(tmp_path, 
     before = _head(ws, tmp_path)
     env, trace = _env(tmp_path, RUN_EDIT, {gui_owner.KEEP_ANSWER_SILENCE: "1"})
     with OwnWaySession(str(ws), ORIG, filename="t.c", env_extra=env, cols=120, rows=40) as s:
-        go_to_messages(s)
+        s.goes_to_questions = True           # Alt-A O: he goes to the review at the run's end
         _open_review(s, trace)
+        s.goes_to_questions = False
         assert wait_until(s, lambda: gui_owner.QUESTION_QUIET in gui_owner.trace_text(trace), 20, what="its second")
         s.key("c", delay=1.2)
         os.write(s.input_fd, b"\r")

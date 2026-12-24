@@ -17,7 +17,7 @@ import host_git
 import gui_owner
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, OwnWaySession, go_to_messages, typed_bytes, wait_box_keys, wait_trace,
+from wpe_driver import (ALT, OwnWaySession, typed_bytes, wait_box_keys, wait_trace,
                         open_the_waiting_question)
 from gui_owner import REVIEW_SETTLED
 
@@ -85,20 +85,21 @@ def _env(work, delay_ms=0):
     (True, "here"), (True, "error"), (True, "hear c")])
 # @scenario SC-ai-turn-23
 def test_a_word_typed_into_the_review_answers_nothing(tmp_path, with_git, word):
-    """He is in Messages, the window that shows the review, so it opens by itself.
-    The words contain r, a, f and c, the review's own letters.  The first
-    letter that is none of them makes the review unarmed; both files stay as the
-    run wrote them and nothing is reverted or kept by the word."""
+    """He opened the review with its key and types a word.  The words contain r, a, f
+    and c, the review's own letters.  The first letter that is none of them gives
+    the review its second back, so the others are typed inside it; both files stay
+    as the run wrote them and nothing is reverted or kept by the word."""
     work = tmp_path / "ws"
     work.mkdir()
     _workspace(work, with_git)
     trace = _trace_path(work)
-    with OwnWaySession(str(work), T_ORIG, env_extra=_env(work), filename="t.c") as s:
-        go_to_messages(s)
+    env = dict(_env(work), **{gui_owner.KEEP_ANSWER_SILENCE: "1"})      # the second is what this row is about
+    with OwnWaySession(str(work), T_ORIG, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("change two files")
         s.key(RETURN, delay=1.0)
+        open_the_waiting_question(s, 30)
         wait_box_keys(s, trace, REVIEW_SETTLED)
         _type_on(s, word)
         text = _read(trace)
