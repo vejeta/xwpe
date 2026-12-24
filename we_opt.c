@@ -7026,6 +7026,8 @@ static void e_opt_settle_after_reflow(W_OPTSTR *o, struct opt_run *r)
  }
  if (o->guarded)
   wpe_paint_quiet_restart();
+ if (o->ask != NULL)
+  wpe_paint_ask_again(o->ask);       /* a key sent with the new size, before the box was drawn, answers nothing */
 }
 
 /**
