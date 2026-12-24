@@ -3543,6 +3543,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_context.py \
   tests/test_ai_diagnostics.py \
   tests/test_ai_diff_overlay.py \
+  tests/test_ai_edit_block_blanks.py \
   tests/test_ai_edit_blocked_contracts.py \
   tests/test_ai_edit_context_window.py \
   tests/test_ai_edit_contracts.py \

@@ -125,6 +125,13 @@
     {"id": "SC-ai-edit-68", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_a_mark_inside_a_wrapped_line_takes_that_line_whole", "status": "new"},
     {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_one_line_over_the_cap_is_never_sent_whole", "status": "new"},
     {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_a_mark_inside_a_line_over_the_cap_sends_nothing_either", "status": "new"},
-    {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_cursor_on_a_line_over_the_cap_among_short_lines_sends_nothing", "status": "new"}
+    {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_cursor_on_a_line_over_the_cap_among_short_lines_sends_nothing", "status": "new"},
+    {"id": "SC-ai-edit-70", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_pane_names_the_lines_of_the_file_not_the_rows_of_the_screen", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_block_that_ends_in_empty_lines_keeps_them", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_block_of_only_empty_lines_with_a_reply_of_text_is_replaced", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_block_of_only_empty_lines_with_an_empty_reply_is_no_change", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_block_that_ends_in_a_line_of_blanks_keeps_it", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_block_that_begins_with_an_empty_line_keeps_it", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_block_blanks.py::test_a_whole_file_edit_keeps_the_empty_lines_the_file_ends_in", "status": "new"}
   ]
 }

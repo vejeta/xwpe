@@ -164,6 +164,7 @@ def test_a_mark_inside_a_wrapped_line_takes_that_line_whole(tmp_path):
     assert out == want, "the block was not taken as whole lines"
 
 
+# @scenario SC-ai-edit-70
 def test_the_pane_names_the_lines_of_the_file_not_the_rows_of_the_screen(tmp_path):
     """A window of a file over the cap: the pane says which lines were sent, as
     the file counts them (a line of eight rows is one line), the way Go to Line

@@ -1485,21 +1485,89 @@ static char *ai_join_splice(const char *head, int join, const char *snippet, siz
 }
 
 /**
- * ai_trailing_empty_lines - How many empty lines end rows @y0..@y1.
- * @b: the buffer; @y0, @y1: the rows of a block, from a line's first row to a line's last.
+ * ai_trailing_blanks - The bytes of line breaks, blanks and tabs that end @s.
+ * @s: a text; @n: its length.
  *
- * What the user gets: a block of "one" and two empty lines is a block that ends in two, and an Edit of it
- * gives them back.
+ * What the user gets: the reply of an Edit is read with these trimmed (ai_file_text), so a block that ends
+ * in empty lines, or in a line of blanks, gets them back from the block's own text.
  */
-static int ai_trailing_empty_lines(BUFFER *b, int y0, int y1)
+static size_t ai_trailing_blanks(const char *s, size_t n)
 {
- int count = 0, y = y1;
+ size_t w = 0;
 
- while (y >= y0 && wpe_row_len(b, y) == 0 && ai_line_first_row(b, y) == y) {
-  count++;
-  y--;
+ while (w < n && (s[n - 1 - w] == '\n' || s[n - 1 - w] == ' ' || s[n - 1 - w] == '\t'))
+  w++;
+ return w;
+}
+
+/**
+ * ai_blank_lines_len - The bytes of the complete blank lines that begin @s.
+ * @s: a text; @n: its length.  A blank line is blanks and tabs and a line break.
+ */
+static size_t ai_blank_lines_len(const char *s, size_t n)
+{
+ size_t at = 0, i;
+
+ for (;;) {
+  for (i = at; i < n && (s[i] == ' ' || s[i] == '\t'); i++)
+   ;
+  if (i >= n || s[i] != '\n')
+   return at;
+  at = i + 1;
  }
- return count;
+}
+
+/**
+ * ai_reply_with_ends - The reply of an Edit with the ends the user's own text had.
+ * @orig: the text that was sent, whole, with a line break after each line; @reply: the reply, read as text
+ * (ai_file_text trims its trailing breaks and blanks); @drop_last: how many of the last bytes of the
+ * original's end are not given back (1 for a splice, whose join puts a break there).
+ * Return: malloc'd text, or NULL when memory ran out.
+ *
+ * What the user gets: the model's text stands between the ends the text had, whatever the model wrote
+ * there: the empty lines at the start of a block, the empty lines and blanks at its end and at the end of
+ * the file are measured against the user's own bytes, not against a trimmed copy.  A text of nothing but
+ * blanks that the reply fills is replaced by it; one the reply leaves empty stays as it is.
+ */
+static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop_last)
+{
+ size_t ol = strlen(orig), rl = strlen(reply), lead, trail, rlead, at;
+ char *out;
+
+ rl -= ai_trailing_blanks(reply, rl);
+ rlead = ai_blank_lines_len(reply, rl);
+ if (ai_trailing_blanks(orig, ol) == ol) {            /* nothing but blanks */
+  size_t whole = ol > drop_last ? ol - drop_last : 0;
+
+  if (rl > rlead) {
+   out = malloc(rl - rlead + 1);
+   if (out) {
+    memcpy(out, reply + rlead, rl - rlead);
+    out[rl - rlead] = '\0';
+   }
+   return out;
+  }
+  out = malloc(whole + 1);
+  if (out) {
+   memcpy(out, orig, whole);
+   out[whole] = '\0';
+  }
+  return out;
+ }
+ lead = ai_blank_lines_len(orig, ol);
+ trail = ai_trailing_blanks(orig, ol);
+ if (trail < drop_last)
+  drop_last = trail;
+ out = malloc(lead + (rl - rlead) + trail + 1);
+ if (!out) return NULL;
+ memcpy(out, orig, lead);
+ at = lead;
+ memcpy(out + at, reply + rlead, rl - rlead);
+ at += rl - rlead;
+ memcpy(out + at, orig + ol - trail, trail - drop_last);
+ at += trail - drop_last;
+ out[at] = '\0';
+ return out;
 }
 
 /* ai_splice_lines - the whole file with lines [y0..y1] replaced by `snippet`, so
@@ -1511,24 +1579,48 @@ static int ai_trailing_empty_lines(BUFFER *b, int y0, int y1)
 static char *ai_splice_lines(FENSTER *f, int y0, int y1, const char *snippet)
 {
  BUFFER *b = e_window_text(f);
- size_t sl = strlen(snippet), keep = (size_t)ai_trailing_empty_lines(b, y0, y1);
- char *head, *tail, *t, *body;
+ size_t sl;
+ char *head, *tail, *t, *body, *orig = ai_rows_text(b, y0, y1);
  int join = (y0 > 0 && y0 <= b->mxlines && !ai_row_breaks_after(b, y0 - 1));
 
- while (sl > 0 && snippet[sl - 1] == '\n') sl--;   /* one join newline, not two */
- /* A reply is read as text with its trailing breaks trimmed (ai_file_text), so it cannot say that the block
-    ended in empty lines: the block's own empty lines are put back, each as a break before the join's. */
- body = malloc(sl + keep + 1);
+ if (!orig) return NULL;
+ body = ai_reply_with_ends(orig, snippet, 1);       /* the last break of the block's text is the join's */
+ free(orig);
  if (!body) return NULL;
- memcpy(body, snippet, sl);
- memset(body + sl, '\n', keep);
- sl += keep;
+ sl = strlen(body);
  head = ai_rows_text(b, 0, y0 - 1);
  tail = ai_rows_text(b, y1 + 1, b->mxlines - 1);
  t = (head && tail) ? ai_join_splice(head, join, body, sl, tail) : NULL;
  free(head);
  free(tail);
  free(body);
+ return t;
+}
+
+static char *ai_full_file_text(FENSTER *f);
+
+/**
+ * ai_restore_file_end - Give a whole-file reply the end its file had.
+ * @f: the file window; @clean: the reply as ai_file_text made it, trimmed, with one final break.
+ * Return: the reply with the file's own trailing breaks and blanks, malloc'd, or @clean itself when
+ * there is nothing to give back or no memory.
+ *
+ * What the user gets: a file that ends in three empty lines, or in a line of blanks, is not shown as
+ * losing them when the model's reply (read trimmed) says nothing of them.
+ */
+static char *ai_restore_file_end(FENSTER *f, char *clean)
+{
+ char *file = ai_full_file_text(f), *t;
+
+ if (!file) return clean;
+ if (ai_trailing_blanks(file, strlen(file)) == strlen(file)) {   /* a file of nothing but blanks: the reply is the file */
+  free(file);
+  return clean;
+ }
+ t = ai_reply_with_ends(file, clean, 0);
+ free(file);
+ if (!t) return clean;
+ free(clean);
  return t;
 }
 
@@ -14659,6 +14751,8 @@ static void ai_edit_done(ai_async_op *op)
   if (y1 > last) y1 = last;
   full = ai_splice_lines(f, y0, y1, clean);
   if (full) { free(clean); clean = full; }
+ } else {
+  clean = ai_restore_file_end(f, clean);
  }
 
  /* Diff against the complete file, never the capped copy sent to the model:
