@@ -170,7 +170,7 @@ def test_the_reviews_line_is_back_on_the_status_row_when_a_quit_is_taken_back(tm
         assert wait_until(s, target.exists, what="the run's write"), _screen(s)
         assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to name the key"), _screen(s)
         s.key("\033x", delay=0.6)
-        assert wait_screen(s, "Quit xwpe?"), _screen(s)      # unsaved letters, and the review kept for the next start
+        assert wait_screen(s, "NOT saved!"), _screen(s)      # his letters alone: the review is kept for the next start
         s.key("\033", delay=0.4)
         assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to name the key again"), \
             _screen(s)

@@ -162,7 +162,8 @@ def test_step_limit_stops_after_40_tool_turns(tmp_path):
 def test_bogus_policy_env_reads_ask(tmp_path):
     env = _env(tmp_path, "DONE ok", "bogus")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        _start_agent(s, "x", delay=1.5)
+        _start_agent(s, "x", delay=0.3)
+        assert _seen_within(s, "policy: ", TURN_POLL_S), _screen(s)     # the sandbox is tried first
         text = _screen(s)
     assert "policy: ask | %s]" % contain_word() in text, text
     assert "agent policy=ask" in _trace(tmp_path)
@@ -174,7 +175,8 @@ def test_bogus_policy_xwperc_reads_ask(tmp_path):
     env = _env(tmp_path, "DONE ok", "ask")
     del env["XWPE_AI_POLICY"]
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        _start_agent(s, "x", delay=1.5)
+        _start_agent(s, "x", delay=0.3)
+        assert _seen_within(s, "policy: ", TURN_POLL_S), _screen(s)
         text = _screen(s)
     assert "policy: ask | %s]" % contain_word() in text, text
 

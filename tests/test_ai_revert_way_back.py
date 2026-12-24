@@ -102,8 +102,7 @@ def test_the_last_line_counts_a_file_he_saved_from_his_own_window(tmp_path):
         _answer_and_wait(ws, s, "r", 1)
         in_his_file(s)
         s.key("z", delay=0.3)
-        s.key("\033OQ", delay=0.8)            # F2: he saves
-        his = (ws.dir / "t.c").read_text()
+        his = s.saved_text()
         assert "z" in his and "int run;" not in his, his
         _open_the_way_back(ws, s)
         _answer_and_wait(ws, s, "r", 2)
