@@ -961,6 +961,30 @@ def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cu
     assert bad == [], "the editor's rows differ from the reader's rows of the same text: %r" % bad
 
 
+# @scenario SC-edit-model-26
+def test_a_marker_at_the_start_of_a_row_that_undo_takes_away_goes_back_with_its_character(tmp_path):
+    """A marker stays with its character: Ctrl-U of an Enter takes the one line break away that stood before the
+    marker, so the marker goes back by that one byte, onto the end of the row above, and not onto the start of the
+    row behind.  The keys are those a shrunk walk left (Overwrite, no auto-indent)."""
+    from edit_model import option_row
+    from edit_model.oracle import CTRL_U_KEY, DELETE, ENTER, UP
+    rc = "[General]\nOptions2 : 24\nMaxColumn : 118\nTab : 8\nNumUndo : 10\n"
+    with EditSession(str(tmp_path), option_row.FILE_TEXT["mixed"], filename="t.c", xwperc=rc) as s:
+        s.send(["{"])
+        s.send(["}"])
+        s.send([ENTER])
+        s.send([UP])
+        s.send([" "])
+        s.send([DELETE])
+        s.send([ENTER])
+        got = s.send([ctrl("k"), "8"]).win
+        x, y = got.pt[8]
+        assert (y, x) == (1, 0), "marker 8 stands at the start of the new row: %s" % ((y, x),)
+        got = s.send([CTRL_U_KEY]).win
+    x, y = got.pt[8]
+    assert (y, x) == (0, 1), "marker 8 after Ctrl-U: %s, the first row is %r" % ((y, x), [bytes(d) for _e, d in got.lines][:1])
+
+
 def _send_named(s, style, *names):
     got = None
     for n in names:
