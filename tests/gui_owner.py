@@ -435,11 +435,20 @@ SANITIZER_LOG = re.compile(r'(?:^|[:, ])log_path=(?:"([^"]*)"|([^:, ]*))')
 
 
 @functools.lru_cache(maxsize=None)
-def _is_sanitizer_build(path, _size, _mtime):
-    """Was the program at path built with AddressSanitizer?  Read once for a
+def _holds_the_sanitizer(path, _size, _mtime):
+    """Does the program at path ask for AddressSanitizer?  Read once for a
     build: its size and time are part of the question."""
     with open(path, "rb") as fh:
         return SANITIZER_MARK in fh.read()
+
+
+def is_sanitizer_build(program):
+    """Was program built with AddressSanitizer?  False when it cannot be read."""
+    try:
+        found = os.stat(program)
+        return _holds_the_sanitizer(program, found.st_size, found.st_mtime_ns)
+    except OSError:
+        return False
 
 
 def sanitizer_report_path(env):
@@ -453,18 +462,16 @@ def sanitizer_report_env(env, kind, program, log_path):
 
     A report on stderr is painted over by the editor itself.  A row that names
     its own log_path keeps it, and a build with no sanitizer keeps env as it
-    is."""
-    if kind not in SANITIZER_KINDS or env is None or sanitizer_report_path(env):
+    is.  Where the row puts a library in front of the editor (LD_PRELOAD), the
+    sanitizer is told so: it refuses to start behind another library."""
+    if kind not in SANITIZER_KINDS or env is None or not is_sanitizer_build(program):
         return env
-    try:
-        found = os.stat(program)
-        if not _is_sanitizer_build(program, found.st_size, found.st_mtime_ns):
-            return env
-    except OSError:
-        return env
-    options = env.get("ASAN_OPTIONS", "")
-    place = 'log_path="%s.sanitizer"' % os.path.abspath(log_path)
-    return dict(env, ASAN_OPTIONS=options + ":" + place if options else place)
+    options = [env["ASAN_OPTIONS"]] if env.get("ASAN_OPTIONS") else []
+    if env.get("LD_PRELOAD"):
+        options.append("verify_asan_link_order=0")
+    if not sanitizer_report_path(env):
+        options.append('log_path="%s.sanitizer"' % os.path.abspath(log_path))
+    return dict(env, ASAN_OPTIONS=":".join(options))
 
 
 class DisplayDied(OwnerFailure):

@@ -57,12 +57,11 @@ def program(tmp_path_factory):
     return str(built)
 
 
-def _end_of(program, folder, what, options=None):
-    """Run program as the editor on a terminal until it ends; the owner's word on its end."""
+def _end_of(program, folder, what, **more):
+    """Run program as the editor on a terminal until it ends, with @more in its
+    environment; the owner's word on its end."""
     owner = gui_owner.current()
-    env = dict(gui_owner.tool_env())
-    if options:
-        env["ASAN_OPTIONS"] = options
+    env = dict(gui_owner.tool_env(), **more)
     master, slave = pty.openpty()
     try:
         owned = owner.launch([program, what], env, str(folder), str(folder), "wpe", "small " + what, stdio=slave)
@@ -98,9 +97,19 @@ def test_a_run_with_no_fault_is_no_error(program, tmp_path):
 def test_a_row_that_names_its_own_report_file_keeps_it(program, tmp_path):
     """Undefined behaviour is written beside the address reports of the file the row named."""
     mine = tmp_path / "mine"
-    error = _end_of(program, tmp_path, "undefined", "detect_leaks=0:log_path=%s" % mine)
+    error = _end_of(program, tmp_path, "undefined", ASAN_OPTIONS="detect_leaks=0:log_path=%s" % mine)
     assert "hift exponent" in str(error), error
     assert [p for p in os.listdir(tmp_path) if p.startswith("mine.")], os.listdir(tmp_path)
+
+
+@needs("gcc", "fact:sanitizers", "fact:ld-preload")
+def test_a_library_in_front_of_the_editor_does_not_keep_it_from_starting(program, tmp_path):
+    """A row that interposes a library: the program runs, and a fault in it is still reported."""
+    source, library = tmp_path / "front.c", tmp_path / "front.so"
+    source.write_text("int in_front;\n")
+    gui_owner.run_tool(["gcc", "-shared", "-fPIC", "-o", str(library), str(source)], BUILD_S, check=True)
+    assert _end_of(program, tmp_path, "nothing", LD_PRELOAD=str(library)) is None
+    assert "heap-buffer-overflow" in str(_end_of(program, tmp_path, "address", LD_PRELOAD=str(library)))
 
 
 def test_a_build_with_no_sanitizer_keeps_its_environment(tmp_path):

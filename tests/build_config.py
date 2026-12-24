@@ -129,6 +129,15 @@ def skip_reason(words):
     return NOT_BUILT + ", ".join(option_of(w) for w in words)
 
 
+def skip_on_a_sanitizer_build(why):
+    """Skip the row when the editor under test is a sanitizer build, saying @why.
+
+    For a row whose premise such a build cannot meet, never for a fault it
+    reports.  Asked of the binary, whatever name it was given."""
+    if gui_owner.is_sanitizer_build(default_binary()):
+        pytest.skip("not on a sanitizer build: " + why)
+
+
 def requires(*words, binary=None):
     """Mark a module, a class or a test as needing what `words` name.
 

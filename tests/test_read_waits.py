@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 import deep_folder
+from build_config import skip_on_a_sanitizer_build
 from host_tools import require
 from wpe_driver import WpeSession, ALT
 
@@ -64,8 +65,10 @@ def address_space_limit(nbytes):
     """The editor started inside this block cannot map more than nbytes.  The
     limit is on this process only while the block runs; the editor keeps the
     one it started with.  A system that does not enforce the limit (or will
-    not let a process set it) skips the row by the host fact, naming it."""
+    not let a process set it) skips the row by the host fact, naming it.  A
+    sanitizer build maps terabytes before its first line, so no limit fits it."""
     require("fact:address-space-limit")
+    skip_on_a_sanitizer_build("it cannot start under an address-space limit")
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     resource.setrlimit(resource.RLIMIT_AS, (nbytes, hard))
     try:
