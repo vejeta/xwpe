@@ -1372,6 +1372,106 @@ def test_undo_and_redo_of_shift_tab_give_back_the_users_block(tmp_path):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["block_move", "block_copy"])
+def test_a_block_that_begins_at_the_end_of_a_wrapped_row_puts_no_empty_row_in(tmp_path, command):
+    """Max. Columns 20: the block begins at the end of a wrapped row and ends on the last row.  Moved or copied to the
+    start of the text, its first row is the text it holds, not an empty row."""
+    rc = "[General]\nMaxColumn : 20\n"
+    with EditSession(str(tmp_path), "one two three four five six seven\nend\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "end", "block_begin", "down", "down", "home", "right",
+                        "block_end")
+        assert (w.lines[0], w.mb, w.me) == (("S", b"one two three four "), (0, 19), (2, 1)), (w.lines, w.mb, w.me)
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", command)
+    assert w.lines[0] == ("H", b"five six seven"), w.lines
+    assert all(d for _e, d in w.lines), "an empty row: %r" % (w.lines,)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("to_row,want", [(0, b"five six sevenone two three four \nend\n"),
+                                         (2, b"one two three four \nfive six sevenend\n")], ids=["above", "below"])
+def test_a_wrapped_row_moved_away_whole_leaves_no_empty_row_and_keeps_the_break(tmp_path, to_row, want):
+    """Max. Columns 20: all of the second row of a wrapped line is the block.  Moved to the row above or to the line
+    below, it leaves no empty row, the line keeps its break, and Ctrl-U gives the rows back."""
+    rc = "[General]\nMaxColumn : 20\n"
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one two three four five six seven\nend\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, style, "file_start", "down", "home", "block_begin", "end", "block_end", "file_start",
+                        *(["down"] * to_row))
+        first = w.lines
+        assert (w.mb, w.me) == ((1, 0), (1, 14)), (w.lines, w.mb, w.me)
+        w = _send_named(s, style, "block_move")
+        text = b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines)
+        assert text == want, w.lines
+        assert all(d for _e, d in w.lines), "an empty row: %r" % (w.lines,)
+        w = _send_named(s, style, "undo")
+        assert w.lines == first
+
+
+# @scenario SC-edit-model-26
+def test_a_move_to_the_end_of_the_block_itself_changes_nothing(tmp_path):
+    """Max. Columns 20: a block from the end of a wrapped row to the end of the next, the cursor at the block's end:
+    there is nowhere to move it, so the text stays."""
+    rc = "[General]\nMaxColumn : 20\n"
+    with EditSession(str(tmp_path), "one two three four five six seven\nend\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "end", "block_begin", "down", "end", "block_end")
+        assert (w.mb, w.me, w.cursor) == ((0, 19), (1, 14), (1, 14)), (w.mb, w.me, w.cursor)
+        after = _send_named(s, keymap.STYLE_OLD, "block_move")
+    assert after.lines == w.lines
+
+
+# @scenario SC-edit-model-26
+def test_up_from_the_line_enter_opened_at_the_end_of_a_text_keeps_the_column(tmp_path):
+    """Trim on, a last line with no break: Enter, then Up.  The new line goes with its unused indent, and the cursor
+    stands in the column Up gave it, as in a text that ends with a break."""
+    rc = "[General]\nOptions2 : 2328\n"
+    with EditSession(str(tmp_path), "one\n  ab cd\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "down", "home", *(["right"] * 5 + ["delete_word"]))
+        assert w.lines[-1] == ("S", b"  ab "), w.lines
+        s.send(["\r"])
+        w = _send_named(s, keymap.STYLE_OLD, "up")
+    assert w.cursor == (1, 2), (w.lines, w.cursor)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("last,key", [("\t", "backspace"), ("   ", "tab")], ids=["backspace", "tab"])
+def test_the_indent_of_a_last_line_with_no_break_is_made_again(tmp_path, last, key):
+    """The last line holds only blanks and no line break.  Tab and Backspace make its indent again, that of the line
+    above, as one step of Undo; they were refused as "Rows too wide"."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "  one\n%sx\n" % last, filename="t.c",
+                     xwperc="[General]\nOptions2 : 280\n") as s:
+        before = _send_named(s, style, "file_start", "down", "home", *(["right"] * len(last) + ["delete_word"]))
+        assert before.lines[-1] == ("S", last.encode()), before.lines
+        if key == "tab":
+            _send_named(s, style, "home")
+        w = _send_named(s, style, key)
+        assert (w.lines, w.cursor) == ([("H", b"  one"), ("S", b"  ")], (1, 2)), (w.lines, w.cursor)
+        assert _send_named(s, style, "undo").lines == before.lines
+
+
+# @scenario SC-edit-model-26
+def test_a_line_joined_to_a_wrapped_row_gives_its_breakpoint_up_and_ctrl_u_brings_it_back(tmp_path):
+    """Max. Columns 20.  Delete Line on the last row of a wrapped line leaves an empty line below the first row;
+    Backspace there makes the next line, which has a breakpoint, go on that row.  The breakpoint goes with it, so no
+    later Undo can lose it, and Ctrl-U of the Backspace brings it back."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "top\na line of some words that wraps\n\none\nend\n", filename="t.c",
+                     xwperc="[General]\nMaxColumn : 20\n") as s:
+        _send_named(s, style, "file_start", "down", "down", "down", "down", "home")
+        w = s.send(keymap.BREAKPOINT_KEYS[style]).win
+        assert (w.lines[4], w.brp) == (("H", b"one"), [4]), (w.lines, w.brp)
+        w = _send_named(s, style, "file_start", "down", "down", "delete_line")
+        assert w.lines[1:4] == [("S", b"a line of some "), ("H", b""), ("H", b"one")], w.lines
+        assert w.brp == [3], w.brp
+        w = _send_named(s, style, "home", "backspace")
+        assert (w.lines[1:3], w.brp) == ([("S", b"a line of some "), ("H", b"one")], []), (w.lines, w.brp)
+        w = _send_named(s, style, "undo")
+        assert (w.lines[2:4], w.brp) == ([("H", b""), ("H", b"one")], [3]), (w.lines, w.brp)
+        w = _send_named(s, style, "redo")
+        assert w.brp == [], w.brp
+
+
+# @scenario SC-edit-model-26
 def test_ctrl_u_of_an_indented_enter_leaves_the_step_below_it_alone(tmp_path):
     """Always auto-indent and Trim: Backspace joins an empty line with "  x"; the line is then selected, Enter is pressed
     and undone.  Undo and Redo of the Backspace mark nothing, whatever was selected for the Enter in between."""

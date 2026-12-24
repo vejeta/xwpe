@@ -4808,6 +4808,42 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
  }
 }
 
+/* e_indent_replace puts a TAB in, not blanks. */
+#define E_INDENT_TAB 0
+
+/**
+ * e_indent_replace - Take @out bytes out at (@x, @y) of @b and put @blanks
+ * blanks in there, or a TAB for E_INDENT_TAB: how Tab and Backspace indent a
+ * line again.
+ *
+ * A last row with no line break goes with its last byte, and the new indent
+ * would have no row to go in: there it goes in first, behind the old one.
+ */
+static void e_indent_replace(BUFFER *b, SCHIRM *s, int x, int y, int out, int blanks)
+{
+ unsigned char tab = '\t';
+ int put_first = out > 0 && x == 0 && out >= wpe_row_len(b, y) && y == b->mxlines - 1 &&
+                 !wpe_row_ends_line(b, y);
+ int at = x, cursor_x;
+
+ if (put_first)
+ {
+  at = x + out;
+  e_buffer_cursor_set(b, y, at);
+ }
+ else if (out > 0)
+  e_del_nchar(b, s, x, y, out);
+ if (blanks == E_INDENT_TAB)
+  e_ins_nchar(b, s, &tab, at, y, 1);
+ else
+  e_ins_blanks(b, s, at, y, blanks);
+ if (!put_first)
+  return;
+ cursor_x = b->b.x - out;
+ e_del_nchar(b, s, x, y, out);
+ e_buffer_cursor_set(b, y, cursor_x);
+}
+
 /**
  * e_tab_a_ind_pieces - Erase the blanks behind the cursor of @b and put the
  * indent or the TAB in, as @plan says.
@@ -4815,14 +4851,13 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 static void e_tab_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  ETabPlan *p = plan;
- unsigned char tab = '\t';
+ int out = 0, blanks = p->ins_n;
 
  if (p->erase)
-  e_del_nchar(b, s, b->b.x, b->b.y, p->erase_n);
+  out = p->erase_n;
  if (p->ins_tab)
-  e_ins_nchar(b, s, &tab, b->b.x, b->b.y, 1);
- else
-  e_ins_blanks(b, s, b->b.x, b->b.y, p->ins_n);
+  blanks = E_INDENT_TAB;
+ e_indent_replace(b, s, b->b.x, b->b.y, out, blanks);
 }
 
 /**
@@ -4936,10 +4971,7 @@ static void e_del_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  EDelAIndPlan *p = plan;
 
  if (p->reindent)
- {
-  e_del_nchar(b, s, 0, b->b.y, p->del0);
-  e_ins_blanks(b, s, 0, b->b.y, p->blanks);
- }
+  e_indent_replace(b, s, 0, b->b.y, p->del0, p->blanks);
  e_buffer_cursor_set(b, b->b.y, p->x);
  p->taken = p->n;
  if (p->n == E_DEL_A_IND_CHAR)
@@ -5361,12 +5393,14 @@ static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
  * Called after every key while an indent is pending.  The cursor still on
  * the row keeps the indent (the user may type there); once it stands on
  * another row the row is emptied, inside the key's own step, so one Ctrl-U
- * brings the indent back with the key's move.
+ * brings the indent back with the key's move.  A last row with no line break
+ * goes with its indent; the cursor stays where the key put it.
  * Return: 1 when the row was emptied, else 0.
  */
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
 {
  int y = e_auto_indent_pending_row(b);
+ int cursor_y = b->b.y, cursor_x = b->b.x;
 
  if (y < 0 || b->b.y == y)
   return(0);
@@ -5374,6 +5408,8 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  if (wpe_row_len(b, y) == 0)
   return(0);
  e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
+ if (wpe_row_has(b, cursor_y))
+  e_buffer_cursor_set(b, cursor_y, cursor_x);
  return(1);
 }
 

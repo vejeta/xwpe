@@ -484,6 +484,8 @@ def copy_rows(dest, width, y, x, src, block, exclude=()):
     @y0 up to @y1 of @dest are replaced by @built, a list of
     ``(bytes, end, keeps_identity)``, and the block's text has @length bytes."""
     (kay, kax), (key, kex) = block
+    if kay < key and src[kay].end == SOFT and kax >= len(src[kay].data):
+        kay, kax = kay + 1, 0       # the end of a wrapped row is the start of the next (e_blk_begin_on_its_row)
     x = max(0, min(x, len(dest[y].data)))
     n = _continuation(dest, y, exclude)
     cont = _rows_text(dest, y + 1, y + 1 + n)
@@ -650,6 +652,8 @@ def _move_refused(st):
         return True
     if kay == key:
         return False
+    if kax == 0 and st.y == kay - 1 and st.rows[st.y].end == SOFT and st.x >= len(st.rows[st.y].data):
+        return True         # the end of a wrapped row is the start of the next: the block is there already
     if st.y == kay and st.x < kax:
         return False
     if st.y == key and st.x > kex:
@@ -700,7 +704,10 @@ def _take_out_old_block(st, a, b, one_row):
         start = _offset_point(st, a, POINT_AT_START)
         stop = _offset_point(st, b, POINT_AT_END)
         if start[0] == stop[0]:
-            splice_text(st, a, b, b"", first_row=start[0])
+            first = start[0]
+            if first > 0 and start[1] == 0 and stop[1] == len(st.rows[first].data) and st.rows[first - 1].end == SOFT:
+                first -= 1      # the whole row goes: its line is made again from the row above (e_blk_empties_wrapped_row)
+            splice_text(st, a, b, b"", first_row=first)
             return
     splice_text(st, a, b, b"")
 

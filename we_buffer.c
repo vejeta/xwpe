@@ -7130,8 +7130,17 @@ static int buffer_change_run_end(const BUFFER *b, int y)
  return(y);
 }
 
+/* Is row @y an empty line right below a row that goes on without a break?
+   Its line break keeps the next line apart from that row: when the empty
+   line goes, the next line joins, and its breakpoint changes with it. */
+static int buffer_change_row_parts_lines(const BUFFER *b, int y)
+{
+ return(y > 0 && y + 1 < b->mxlines && b->bf[y].len == 0 && buffer_row_ends_line(&b->bf[y]) &&
+        !buffer_row_ends_line(&b->bf[y - 1]));
+}
+
 /* The last row a deletion of @n_out bytes from column @x of row @y can
-   change.  It stays in row @y when that row ends its line and the deletion
+   change. It stays in row @y when that row ends its line and the deletion
    keeps clear of its line break; it pulls words up through the soft rows
    below the last byte taken, and joins the next line when it takes the
    line break. */
@@ -7139,6 +7148,8 @@ static int buffer_change_del_end(const BUFFER *b, int y, int x, int n_out)
 {
  int r = y, off = x + n_out - 1;
 
+ if (n_out <= 0 && buffer_change_row_parts_lines(b, y))
+  return(buffer_change_run_end(b, y + 1));
  if (n_out <= 0)
   return(buffer_change_run_end(b, y));   /* taking nothing out may still wrap the rows again */
  while (r < b->mxlines - 1 && off >= b->bf[r].nrc)
@@ -7712,6 +7723,34 @@ static int buffer_change_line_ends_delta(const BUFFER *b, const Undo *rec)
  return(delta);
 }
 
+/* Take the breakpoint off each row of the change that goes on the row above
+   it now: a Backspace on the empty line below a wrapped row joins the next
+   line to it, and a breakpoint is on a line.  @rec holds the ones that stood
+   there, so Ctrl-U puts them back.  Asked once the change is made, since a
+   row can stop being a line for a moment between its pieces. */
+static void buffer_change_joined_brk_drop(BUFFER *b, const Undo *rec)
+{
+ int *brp = buffer_brp(b);
+ int i, row;
+
+ if (brp == NULL)
+  return;
+ for (row = rec->span; row < rec->span + rec->n_new; row++)
+ {
+  if (row <= 0 || buffer_row_ends_line(&b->bf[row - 1]))
+   continue;
+  for (i = 1; i <= brp[0] && brp[i] != row; i++)
+   ;
+  if (i > brp[0])
+   continue;
+  for (; i < brp[0]; i++)
+   brp[i] = brp[i + 1];
+  brp[0]--;
+  wpe_buffer_lines_moved(b, row, 1, 1, 0, &row, 1, NULL, 0);
+  brp = buffer_brp(b);
+ }
+}
+
 static int buffer_change_close(BUFFER *b, Undo *rec)
 {
  int line_delta;
@@ -7724,6 +7763,7 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
   buffer_change_lists_lost(b);
   return(E_BUFFER_CHANGE_KEPT);
  }
+ buffer_change_joined_brk_drop(b, rec);
  buffer_change_fwd_note(b, rec);
  buffer_change_block_note(b, rec);
  line_delta = buffer_change_line_ends_delta(b, rec);

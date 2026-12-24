@@ -879,7 +879,7 @@ static void e_blk_set_end_at_line(WpeBlockOp *op, int row)
    row taken in has no line break, so the rebuilt line goes on into them and
    the file written is the same. */
 #define WPE_BLK_PARAGRAPH_MAX 64
-#define WPE_BLK_PARTS_MAX (3 + WPE_BLK_PARAGRAPH_MAX)
+#define WPE_BLK_PARTS_MAX (4 + WPE_BLK_PARAGRAPH_MAX)
 
 /**
  * e_blk_part - A run of the bytes of line @y of @b, from column @from up to
@@ -1064,6 +1064,22 @@ static int e_blk_soft_rows_above(const WpeBlockOp *op)
   r--;
  }
  return(n);
+}
+
+/**
+ * e_blk_begin_on_its_row - A block that begins at the end of a wrapped row
+ * begins at the start of the next one, the same place of the text: move or
+ * copy it from there, so no empty part of a row goes in on the screen.
+ */
+static void e_blk_begin_on_its_row(WpeBlockOp *op)
+{
+ WpeBlock *k = &op->k;
+
+ if (k->kay >= k->key || !wpe_row_has(op->bv, k->kay + 1) || k->kax < wpe_row_len(op->bv, k->kay) ||
+     wpe_row_ends_line(op->bv, k->kay))
+  return;
+ k->kay++;
+ k->kax = 0;
 }
 
 /**
@@ -1285,6 +1301,19 @@ static void e_blk_plan_reorder(WpeBlockOp *op)
 }
 
 /**
+ * e_blk_empties_wrapped_row - Does the block of @op take all of a row that
+ * goes on the line of the row above?  Then that line is made again without
+ * it, so no empty row stays on the screen.
+ */
+static int e_blk_empties_wrapped_row(const WpeBlockOp *op)
+{
+ const WpeBlock *k = &op->k;
+
+ return(k->kay == k->key && k->kay > 0 && k->kax == 0 && k->kex >= wpe_row_len(op->bv, k->kay) &&
+        !wpe_row_ends_line(op->bv, k->kay - 1));
+}
+
+/**
  * e_blk_plan_chars_move - Prepare the move of a block inside one line to
  * the cursor on another line (or in another buffer): the characters go in
  * at the cursor and out of their line.
@@ -1305,7 +1334,20 @@ static void e_blk_plan_chars_move(WpeBlockOp *op)
  parts[0] = e_blk_part(op->bz, op->y, 0, op->x);
  parts[1] = e_blk_part(op->bv, k->kay, k->kax, k->kex);
  parts[2] = e_blk_part(op->bz, op->y, op->x, WPE_BLK_TO_END);
+ if (e_blk_empties_wrapped_row(op) && op->bv == op->bz && op->y == k->kay - 1)
+ {
+  parts[3] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);   /* the line's own end */
+  e_blk_set_landed(op, e_blk_put_line(op, op->bz, op->y, 2, parts, 4, k->kay));
+  return;
+ }
  e_blk_set_landed(op, e_blk_put_line(op, op->bz, op->y, 1, parts, 3, op->y));
+ if (e_blk_empties_wrapped_row(op))
+ {
+  parts[0] = e_blk_part(op->bv, k->kay - 1, 0, WPE_BLK_TO_END);
+  parts[1] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);   /* the line's own end */
+  e_blk_put_line(op, op->bv, k->kay - 1, 2, parts, 2, k->kay);
+  return;
+ }
  parts[0] = e_blk_part(op->bv, k->kay, 0, k->kax);
  parts[1] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);
  e_blk_put_line(op, op->bv, k->kay, 1, parts, 2, k->kay);
@@ -1350,6 +1392,18 @@ static void e_blk_plan_shift_right(WpeBlockOp *op)
  parts[1] = e_blk_part(op->bv, k->key, k->kex, op->x);
  parts[2] = e_blk_part(op->bv, k->kay, k->kax, WPE_BLK_TO_END);
  op->wrapped = e_blk_put_parts_at(op, op->bv, e_blk_row_now(op, op->bv, k->kay), 1, parts, 3);
+}
+
+/**
+ * e_blk_drops_before_its_row - Is the block dropped at the end of a wrapped
+ * row that goes on in the block's first row, before the block or right at it?
+ */
+static int e_blk_drops_before_its_row(const WpeBlockOp *op)
+{
+ const WpeBlock *k = &op->k;
+
+ return(op->bv == op->bz && op->y == k->kay - 1 && k->key > k->kay &&
+        op->x >= wpe_row_len(op->bv, op->y) && !wpe_row_ends_line(op->bv, op->y));
 }
 
 /**
@@ -1403,10 +1457,20 @@ static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER
  e_blk_op_begin(op, e_window_screen(f->ed->f[f->ed->mxedt]), bv, bz, kind);
  if (e_blk_is_empty(op->bv, &op->k) || e_blk_cursor_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
+ e_blk_begin_on_its_row(op);
+ if (e_blk_cursor_inside(op, x, y))
+  return(E_BLOCK_NOT_MOVED);
  op->y = y;
  op->x = e_blk_column_on_line(bz, x, y);
  if (op->x < 0)
   return(E_BLOCK_NOT_MOVED);
+ if (e_blk_drops_before_its_row(op))
+ {
+  if (op->k.kax == 0)
+   return(E_BLOCK_NOT_MOVED);   /* it is there already */
+  op->y++;                      /* the end of a wrapped row is the start of the next, the block's first */
+  op->x = x = 0;
+ }
  if (e_blk_plan_move(op, x) != E_BLOCK_MOVED)
   return(E_BLOCK_NOT_MOVED);
  return(e_blk_op_state(op));
@@ -1846,6 +1910,7 @@ static int e_copy_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bs, BUFFER
  e_blk_op_begin(op, e_window_screen(bs->f), bs, bd, kind);
  if (e_blk_is_empty(op->bv, &op->k) || e_blk_copy_lands_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
+ e_blk_begin_on_its_row(op);
  op->y = y;
  op->x = e_blk_column_on_line(bd, x, y);
  if (op->x < 0)
@@ -1971,6 +2036,7 @@ static int e_paste_over_prepare(WpeBlockOp *op, BUFFER *bs, BUFFER *bd, const PO
                                 const POINT *end)
 {
  e_blk_op_begin(op, e_window_screen(bs->f), bs, bd, 0);
+ e_blk_begin_on_its_row(op);
  op->step = E_BUFFER_STEP_NEW;
  if (e_blk_is_empty(op->bv, &op->k))
   return(E_BLOCK_NOT_MOVED);

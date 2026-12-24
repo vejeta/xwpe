@@ -612,6 +612,7 @@ class Step:
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.trims = False       # the key also took an unused auto-indent off (_ai_take_off)
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
         self.marks_at_redo = None  # and when Ctrl-R put it again
         self.redo_pieces = None  # the records the Undo pushed for the Redo, once it ran
@@ -1465,6 +1466,12 @@ def apply(state, action):
         lines.apply_action(st, action)
     if any(r in st.fired for r in NO_BLOCK_END_WRITTEN):
         st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
+    if name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines():
+        st.ai = None            # the same blanks, but now the user's own
+    if name in ("edit_paste", "block_copy", "block_move") and st.ai is not None and (
+            st.lines() != state.lines() or (st.mb, st.me) != (state.mb, state.me)):
+        if _ai_pending_row(state) >= 0:
+            st.ai = None       # text went in on the line: it is no line with only an indent, though its row looks it
     _ai_keep_or_forget(st)
     _ai_take_off(st, state, action)
     if name not in ("undo", "redo"):
@@ -1553,7 +1560,7 @@ def _mark_inside(rows, p):
 VERTICAL_MOVES = ("up", "down", "page_up", "page_down")
 
 
-def _marker_through(a, b, off, stay=False):
+def _marker_through(a, b, off, stay=False, on_row=False):
     """Where byte @off of text @a stands in text @b, which replaced it by the
     runs of a text diff: a byte of a run both texts share goes with it; a
     byte of text that went stands where that text was; a marker at the place
@@ -1575,6 +1582,8 @@ def _marker_through(a, b, off, stay=False):
         return off, False
     if off >= len(a) - suffix and len(a) - suffix > prefix:
         return len(b) - (len(a) - off), False
+    if on_row and len(b) - suffix <= prefix < len(a) - suffix:
+        return prefix, True         # one row unindented: text only went, and the marker stood on it
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal" and i1 <= off < i2:
             return j1 + (off - i1), False
@@ -1686,14 +1695,31 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
     # @row_by_row: a block of rows indented, or a line command.  A row that is still there, by its identity, takes its
     # marker along by its own bytes, wherever it stands now (not a row that wraps: its bytes can be in the next).
     now_at = {r.ident: y for y, r in enumerate(new_rows)} if row_by_row else {}
+    emptied = len(old_rows) == 1 and not old_rows[0].data and stay
     for n, (py, px) in enumerate(st.pt):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
             continue
         off = old_starts[py] + min(px, len(old_rows[py].data))
+        if emptied:         # Ctrl-U brings the whole text back over the empty line: the marker set there stays
+            removed[n] = off
+            moved.append((0, 0))
+            continue
         there = now_at.get(old_rows[py].ident)
+        if (there is not None and old_rows[py].end == HARD and new_rows[there].end == SOFT
+                and (py == 0 or old_rows[py - 1].end == HARD)):
+            # the line wraps now: the marker goes by the bytes of the whole line
+            last = there
+            while last + 1 < len(new_rows) and new_rows[last].end == SOFT:
+                last += 1
+            line = b"".join(r.data for r in new_rows[there:last + 1])
+            col, _gone = _marker_through(old_rows[py].data, line, min(px, len(old_rows[py].data)))
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, new_starts[there] + col))
+            continue
         if there is not None and old_rows[py].end == HARD and new_rows[there].end == HARD:
-            col, _gone = _marker_through(old_rows[py].data, new_rows[there].data, min(px, len(old_rows[py].data)))
+            col, _gone = _marker_through(old_rows[py].data, new_rows[there].data, min(px, len(old_rows[py].data)),
+                                         on_row=True)
             removed[n] = off
             moved.append((there, col))
             continue
@@ -2239,7 +2265,8 @@ def _ai_take_off(st, before_state, action):
     y = _ai_pending_row(st)
     if y < 0 or y == st.y:
         return
-    pushed = len(st.undo) > len(before_state.undo)
+    # by the step, not by the number of them: a full list drops its oldest for the new one
+    pushed = bool(st.undo) and (not before_state.undo or st.undo[-1] is not before_state.undo[-1])
     snap = Snapshot(st)
     st.fired.extend(["trim_auto_indent", "trim_one_step"])
     rows = Rows(st)
@@ -2248,6 +2275,8 @@ def _ai_take_off(st, before_state, action):
     st.ai = None
     if pushed:
         st.undo[-1].after = Snapshot(st)
+        st.undo[-1].redo_cursor = (y, 0)    # the indent goes last, so a Redo ends there
+        st.undo[-1].trims = True
     else:
         st.undo.append(Step(snap, Snapshot(st), action, False, st.ins))
         st.redo = []
@@ -2307,6 +2336,21 @@ def _above_indent_col(rows, line, tabn):
     return 0
 
 
+def _indent_replace(st, rows, x, y, n_out, ins):
+    """e_indent_replace: @n_out bytes at column @x go and @ins comes in there.  A last row with no line break goes with
+    its last byte, so there the new indent goes in first, behind the old one."""
+    if n_out > 0 and x == 0 and n_out >= rows.str_len(y) and y == rows.nlines - 1 and not rows.hard(y):
+        st.x = n_out
+        rows.ins_nchar(ins, n_out, y)
+        cursor_x = st.x - n_out
+        rows.del_nchar(0, y, n_out)
+        st.y, st.x = y, max(0, cursor_x)
+        return
+    if n_out > 0:
+        rows.del_nchar(x, y, n_out)
+    rows.ins_nchar(ins, x, y)
+
+
 def _tab(st, rows):
     """Tab.  Returns True when it is one step whatever the text becomes:
     with auto-indent the blanks erased and the indent put in are recorded
@@ -2324,19 +2368,20 @@ def _tab(st, rows):
     s = rows.content(line)
     fk = _first_nospace(s)
     do_ai = False
+    n_out = 0
     st.tab_erased_to = None
     if fk > -1:
         if st.x > fk:
             do_ai = all(_isspace(c) for c in s[st.x:])
             if do_ai:
-                rows.del_nchar(st.x, line, len(s) - st.x)
+                n_out = len(s) - st.x
                 st.tab_erased_to = (line, len(s))
         else:
             do_ai = True
     else:
         do_ai = True
         if len(s) > 0:
-            rows.del_nchar(st.x, line, len(s) - st.x)
+            n_out = len(s) - st.x
             st.tab_erased_to = (line, len(s))
     if not do_ai:
         ins = b"\t"
@@ -2350,7 +2395,7 @@ def _tab(st, rows):
             ins = b" " * (x + col - cursor_col)
         else:
             ins = b"\t"
-    rows.ins_nchar(ins, st.x, st.y)
+    _indent_replace(st, rows, st.x, st.y, n_out, ins)
     return True
 
 
@@ -2436,8 +2481,7 @@ def _backspace_reindent(st, rows, x0):
         j += 1
     if col != j:
         st.fired.append("backspace_autoindent_detail")
-        rows.del_nchar(0, y, j)
-        rows.ins_nchar(b" " * col, 0, y)
+        _indent_replace(st, rows, 0, y, j, b" " * col)
         bx = col - 1
     found = False
     for jj in range(y - 1, -1, -1):
@@ -2499,6 +2543,8 @@ def _kill_to_eol(st, rows):
     st.fired.append("kill_to_eol")
     y, x = st.y, st.x
     n = rows.str_len(y) - x
+    if n == 0:
+        return                  # nothing to the right of the cursor
     if x == 0 and not rows.hard(y):
         st.fired.append("kill_soft_row_whole")
     rows.del_nchar(x, y, n)
@@ -3226,7 +3272,7 @@ def _view_from_line_record(st, pieces, step):
     (st.mb, st.me), (y, x) = view
     if y >= len(st.rows):       # the row the record names is gone: e_buffer_cursor_set clamps
         y = max(len(st.rows) - 1, 0)
-        x = min(x, len(st.rows[y].data)) if st.rows else 0
+        x = utf8_glyph_floor(st.rows[y].data, x) if st.rows else 0
     st.y, st.x = y, x
 
 
@@ -3344,6 +3390,8 @@ def _redo(st):
         _marks_on_inserted(st, step.before.rows, step.after.rows,
                            (step.after.mb, step.after.me), _acted_at(step))
     _view_from_line_record(st, step.redo_pieces, step)
+    if step.trims and st.mb == st.me:
+        st.mb = st.me = step.redo_cursor
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)
     step.redo_marks = (st.mb, st.me)     # the block this Redo left, for the Undo after it
