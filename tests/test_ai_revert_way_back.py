@@ -90,6 +90,27 @@ def test_a_file_written_since_the_revert_is_left_and_named(tmp_path, engine):
         assert _files(ws) == {"old.txt": "his later work\n", "made1.txt": ws.runs["made1.txt"]}, _files(ws)
 
 
+# @scenario SC-ai-revert-back-08
+def test_the_last_line_counts_a_file_he_saved_from_his_own_window(tmp_path):
+    """The run changed t.c, which is open: he reverts, types in it and saves.  It is left, and the line that ends
+    the way back says how many of all the files came back."""
+    ws = Ws(tmp_path, builtin="TOOL write_file t.c\nint run;\n\n@@END@@TURN@@" + RUNS)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        _answer_and_wait(ws, s, "r", 1)
+        in_his_file(s)
+        s.key("z", delay=0.3)
+        s.key("\033OQ", delay=0.8)            # F2: he saves
+        his = (ws.dir / "t.c").read_text()
+        assert "z" in his and "int run;" not in his, his
+        _open_the_way_back(ws, s)
+        _answer_and_wait(ws, s, "r", 2)
+        assert "brought back: 2 of 3 files" in shown(s), shown(s)
+        assert (ws.dir / "t.c").read_text() == his
+
+
 # @scenario SC-ai-revert-back-03
 def test_a_file_reverted_by_itself_comes_back_too(tmp_path):
     """f, n for one file and y for the other: the one he reverted can be brought back."""
