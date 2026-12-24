@@ -149,7 +149,7 @@ tests/test_debugger_ends.py WS=2
 # its own pause between two rounds keeps it running, the row waits for nothing.
 tests/test_debugger_integration.py WF=1
 tests/test_debugger_watchdog.py WE=2
-tests/test_file_manager_copy.py WS=22
+tests/test_file_manager_copy.py WS=21
 tests/test_file_manager_folder.py WS=20
 tests/test_find_regex_owner.py WS=2
 tests/test_ga68.py WS=2

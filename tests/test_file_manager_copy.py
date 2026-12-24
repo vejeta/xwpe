@@ -66,7 +66,7 @@ PROMPT_ASK_REMOVE = OPT_REKURSIVE | OPT_MOVE_PROMPT | OPT_REMOVE_PROMPT | OPT_PR
 
 SIZE_LIMIT_BLOCKS = 32
 BIG = "x" * 200000 + "\n"
-MODE_WINDOW_BYTES = 64 * 1024 * 1024
+MODE_WINDOW_BYTES = 4096        # a few kilobytes: the Copy is held by the editor's own hold, not made long
 PIPE_WAIT_S = 3.0
 
 
@@ -406,43 +406,52 @@ def test_a_failed_destination_says_so_and_leaks_no_descriptor(tmp_path):
         assert after == before, "leaked %d descriptor(s)" % (len(after) - len(before))
 
 
+COPY_LAND_S = 30.0         # the copy of a few kilobytes is in place long before this
+COPY_HELD = "hold work Copy"
+COPY_HOLDS = 2             # a work is held at its first two looks (we_cancel.c, WORK_HOLDS)
+
+
+def _modes_in(folder, needle):
+    """{name: nine bits and the special bits} of the files of @folder whose name holds @needle."""
+    return {n: stat.S_IMODE(os.stat(os.path.join(folder, n)).st_mode) for n in sorted(os.listdir(folder)) if needle in n}
+
+
 # @scenario SC-unsaved-text-37
 def test_a_copied_file_is_never_readable_by_others(tmp_path):
+    """The editor holds the Copy at its first look (XWPE_UI_HOLD="work Copy=<fifo>"), with the temporary file the
+    copy is written to there in the folder; the row reads its mode while it is held and lets it go on.  Under no
+    umask: a copy that is private only because the umask takes the bits away is not private."""
     wd = str(tmp_path)
+    fifo = str(tmp_path.parent / (tmp_path.name + ".work"))
+    trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
+    os.mkfifo(fifo)
     _seed(wd, DONT_OVERWRITE, {})
-    src = os.path.join(wd, "secret.txt")
-    with open(src, "wb") as fh:
+    with open(os.path.join(wd, "secret.txt"), "wb") as fh:
         fh.write(b"P" * MODE_WINDOW_BYTES)
-    os.chmod(src, 0o600)
-    seen = set()
-    stop = threading.Event()
-
-    def poll():
-        while not stop.is_set():
-            try:
-                names = os.listdir(wd)
-            except OSError:
-                continue
-            for name in names:
-                if name == "leaked.txt" or "xwpe-copy" in name:
-                    try:
-                        seen.add(stat.S_IMODE(os.stat(os.path.join(wd, name)).st_mode))
-                    except OSError:
-                        pass
-
-    with WpeSession(wd, "int main;\n") as s:
-        watcher = threading.Thread(target=poll, daemon=True)
-        watcher.start()
-        try:
+    os.chmod(os.path.join(wd, "secret.txt"), 0o600)
+    env = {"XWPE_UI_TRACE": trace, "XWPE_UI_HOLD": "work Copy=%s" % fifo}
+    old_umask = os.umask(0)
+    try:
+        with WpeSession(wd, "int main;\n", env_extra=env) as s:
             _copy(s, "secret.txt", "leaked.txt")
-            time.sleep(2.0)
-        finally:
-            stop.set()
-            watcher.join(timeout=5)
-        assert s.alive()
-        assert seen, "the copy was never seen"
-        assert not [m for m in seen if m & 0o077], "modes seen: %s" % ["%04o" % m for m in sorted(seen)]
-        assert stat.S_IMODE(os.stat(os.path.join(wd, "leaked.txt")).st_mode) == 0o600
+            held = wpe_driver.wait_trace(s, trace, COPY_HELD)
+            half_made = _modes_in(wd, "xwpe-copy") if held else {}
+            wpe_driver.release_fifo_hold(fifo)
+            held_twice = wpe_driver.wait_trace(s, trace, COPY_HELD, count=COPY_HOLDS)   # asks, and is held, twice
+            half_made.update(_modes_in(wd, "xwpe-copy"))
+            wpe_driver.release_fifo_hold(fifo)
+            landed = gui_owner.holds_within(lambda: os.path.exists(os.path.join(wd, "leaked.txt")),
+                                            "the copy to land as leaked.txt", COPY_LAND_S)
+            assert s.alive()
+    finally:
+        os.umask(old_umask)
+    assert held, "the editor never held the Copy at its first look: %s" % gui_owner.trace_text(trace)[-400:]
+    assert held_twice, "the editor held the Copy once and not at its second look: %s" % gui_owner.trace_text(trace)[-400:]
+    assert half_made, "no temporary copy stood in the folder when the Copy was held: %s" % sorted(os.listdir(wd))
+    wide = ["%04o" % m for m in half_made.values() if m & 0o077]
+    assert not wide, "the copy was open to others while it was made: modes %s" % wide
+    assert landed, "the copy never landed as leaked.txt in %.0f s" % COPY_LAND_S
+    assert stat.S_IMODE(os.stat(os.path.join(wd, "leaked.txt")).st_mode) == 0o600
 
 
 # --- Move ------------------------------------------------------------------------
