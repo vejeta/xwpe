@@ -2073,18 +2073,23 @@ static char *ai_endpoint_prefix(void)
  * right after switching the dialog's Backend radio from an OpenAI provider to
  * Ollama, since the endpoint field is shared) return the Ollama default so the
  * list/chat go to the local server; otherwise NULL to keep the current endpoint
- * (a bare host -- local or a remote Ollama -- is left as-is). */
+ * (a bare host -- local or a remote Ollama -- is left as-is).  An address that
+ * cannot be read here is the user's own and stays as he wrote it, so that the
+ * connection names what is wrong with it; no length of it decides anything. */
 const char *wpe_ai_ollama_endpoint_fixup(const char *url)
 {
- char host[256], path[512];
+ char host[256], *path;
  int port = 0, https = 0;
  size_t l;
  if (!url || !*url) return "http://localhost:11434";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path) != 0)
-  return "http://localhost:11434";
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return NULL;
+ path = wpe_http_path_dup(url);
+ if (!path) return NULL;
  l = strcspn(path, "?");                  /* a query names no API of another kind */
  while (l && path[l - 1] == '/') l--;
- return l ? "http://localhost:11434" : NULL;
+ free(path);
+ if (l) return "http://localhost:11434";
+ return NULL;
 }
 
 /* The key file's name in the configuration folder, without a provider. */

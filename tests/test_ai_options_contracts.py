@@ -435,12 +435,17 @@ def test_a_field_of_the_ai_settings_takes_more_whatever_is_set(tmp_path, name, k
 
 
 # @scenario SC-ai-options-ollama-query
-@pytest.mark.parametrize("tail,kept", [("?team=7", True), ("/?team=7", True), ("/v1", False)])
-def test_ok_keeps_an_ollama_address_with_a_query(tmp_path, tail, kept):
+@pytest.mark.parametrize("address,kept", [
+    ("http://127.0.0.1:1?team=7", True), ("http://127.0.0.1:1/?team=7", True), ("http://127.0.0.1:1/v1", False),
+    ("http://127.0.0.1:1/?team=" + "t" * 485, True), ("http://127.0.0.1:1/?team=" + "t" * 600, True),
+    ("http://127.0.0.1:1?team=" + "t" * 5000, True), ("http://127.0.0.1:1/" + "p" * 600 + "/v1", False),
+    ("http://" + "h" * 300 + ":1", True), ("127.0.0.1:1", True), ("http://127.0.0.1:port", True)],
+    ids=["query", "slash-query", "path", "485", "600", "5000", "long-path", "long-host", "no-scheme", "bad-port"])
+def test_ok_keeps_an_ollama_address_with_a_query(tmp_path, address, kept):
     """Ollama is asked at the root of its server, so Ok puts the local server in place of an address with a
-    path, which is of another kind of server.  A query is no path: that address is the user's."""
+    path, which is of another kind of server.  A query is no path, whatever its length, and an address the
+    editor cannot read is not one to replace: these are the user's."""
     home = str(tmp_path / "home")
-    address = "http://127.0.0.1:1" + tail
     write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + address, "AIPolicy : ask"])
     with session(tmp_path, home) as s:
         open_dialog(s)
