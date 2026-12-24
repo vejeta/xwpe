@@ -43,6 +43,13 @@ Bugs fixed in 1.6.x:
   it.  The server had been sent the rows of the window.  It gets the lines of
   the file now, so its problems, colours, hints and jumps are also on the right
   place in and below such a line.
+* A file you closed, that another program changed, and that you opened again had
+  no marks of the language server's problems, or marks of its old text, until
+  you moved the page.  The server gets the new text when you open the file, and
+  its problems come by themselves.
+* After a rename, a format, an accepted Edit or a file put back, the cursor
+  could stand some characters away from where it was, as it kept its column and
+  not its place in the text.  It stays at its character.
 * On a line longer than Max. Columns, some commands took the row the cursor was
   on for the line.  Ctrl-K I put blanks into the middle of the line, Ctrl-K U
   and Shift-Tab took some out of it, Ctrl-Y (Ctrl-Shift-K in the Modern keys)
