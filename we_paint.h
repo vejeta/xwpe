@@ -92,6 +92,7 @@ typedef struct WpeTypedKey
  int mouse_b;                     /* the buttons down at it (struct mouse b) */
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
+ unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */
  unsigned long hold;              /* the hold of the key when it was taken (key_hold), 0 for none:
                                      it travels with the key, so a repeat read after its release
                                      is still a repeat */

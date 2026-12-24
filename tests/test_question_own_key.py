@@ -43,6 +43,33 @@ def test_a_row_of_confirmations_answered_with_pauses_is_all_taken(tmp_path):
         assert s.disk() == b"b\nb\nb\nb\n", s.disk()
 
 
+def test_a_held_key_dropped_by_the_box_is_not_typed_into_the_file(tmp_path):
+    """The series of a held Enter is dropped by the box, Esc keeps the file,
+    and a letter typed then is the only thing his text gets: none of the held
+    Enters waits behind the box and breaks a line."""
+    work = str(tmp_path)
+    target = os.path.join(work, "x.c")
+    with open(target, "w") as fh:
+        fh.write(OLD_TEXT)
+    with EditSession(work, SEED_TEXT) as s:
+        os.write(s.master_fd, (alt("f") + "a").encode())
+        _next_dump(s, lambda d: d.ctx == "filemanager", "the Save As manager")
+        os.write(s.master_fd, ("x.c" + ENTER).encode())
+        _next_dump(s, lambda d: d.ctx == "message" and OVERWRITE_ASK in _blob(s),
+                   "the overwrite question", WAIT_S)
+        os.write(s.master_fd, (ENTER * 4).encode())
+        _next_dump(s, lambda d: d.ctx == "message" and HELD_WORDS in _blob(s),
+                   "the box to say the key is held", WAIT_S)
+        for keys, ctx in ((alt("n"), "the question to close"), ("\033", "the manager to close")):
+            left = s.last.ctx
+            os.write(s.master_fd, keys.encode())
+            _next_dump(s, lambda d, left=left: d.ctx != left, ctx, WAIT_S)
+        os.write(s.master_fd, ("z" + F2).encode())      # raw: a stray Enter is not one of the keys a row sends
+        wait_for(lambda: s.disk() != SEED_TEXT.encode() or None, "the save", WAIT_S)
+        assert s.disk() == b"z" + SEED_TEXT.encode(), "a held Enter went into the text: %r" % s.disk()
+    assert _read(target) == OLD_TEXT
+
+
 def test_enter_on_the_overwrite_question_answers_it(tmp_path):
     """Save As over a file that exists: the Enter that submitted the name
     opened the box, and a new Enter on its focused button answers it."""

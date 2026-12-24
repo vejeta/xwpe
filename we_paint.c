@@ -1393,6 +1393,54 @@ static int paint_kept_pop(WpeTypedKey *out)
  return 1;
 }
 
+/** paint_question_key_at - Where the oldest kept key typed to the open question is, or -1 for none. */
+static int paint_question_key_at(void)
+{
+ int i;
+
+ for (i = 0; i < paint_kept_n; i++)
+  if (paint_kept[paint_kept_head + i].for_question)
+   return i;
+ return -1;
+}
+
+/**
+ * paint_question_key_pop - Take the oldest kept key typed to the open question.
+ *
+ * What the user gets: the question answers the key he pressed after it was
+ * shown, and what he typed before it stays kept, in order, for his window.
+ * Return: 1 when @out was filled, 0 for none.
+ */
+static int paint_question_key_pop(WpeTypedKey *out)
+{
+ WpeTypedKey *q = paint_kept + paint_kept_head;
+ int at = paint_question_key_at();
+
+ if (at < 0)
+  return 0;
+ *out = q[at];
+ paint_popped_key = out->key;
+ paint_popped_hold = out->hold;
+ memmove(q + at, q + at + 1, (size_t)(paint_kept_n - at - 1) * sizeof *q);
+ paint_kept_n--;
+ if (at < paint_ahead_n)
+  paint_ahead_n--;
+ if (at < paint_counted_n)
+  paint_counted_n--;
+ if (paint_kept_n == 0)
+  paint_kept_head = 0;
+ return 1;
+}
+
+/** paint_question_keys_to_window - Another question opens: what was typed to the last one was typed before it. */
+static void paint_question_keys_to_window(void)
+{
+ int i;
+
+ for (i = 0; i < paint_kept_n; i++)
+  paint_kept[paint_kept_head + i].for_question = 0;
+}
+
 /* What an Esc is to a take: the stop of a waiting box's wait (a hold), or a
    key like any other the editor reads first (the key loop's turn). */
 #define PAINT_TAKE_ESC_STOPS      0
@@ -1626,7 +1674,7 @@ int wpe_paint_keys_kept(void)
 int wpe_paint_keys_next(WpeTypedKey *out)
 {
  if (paint_asking > 0)
-  return 0;          /* a question reads: what is kept is for the window, not its answer */
+  return paint_question_key_pop(out);     /* the other kept keys are for the window, not its answer */
  if (paint_hold_depth > 0)
  {
   if (paint_depth > 0 || wpe_fd_waiting_for() != NULL)
@@ -1956,27 +2004,40 @@ static int paint_held_on = 0;
    when the display follows no release. */
 static unsigned long paint_opener_hold = WPE_PAINT_NO_HOLD;
 
+/** paint_question_keys_take - Keep what the display has typed now as keys typed to the open question. */
+static void paint_question_keys_take(void)
+{
+ int i, before = paint_kept_n;
+
+ paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ for (i = before; i < paint_kept_n; i++)
+  paint_kept[paint_kept_head + i].for_question = 1;
+}
+
 /**
  * paint_next_key_equals - Does the next key to come equal @c, within the held-key pause?
  * @c: the key.
  *
  * The keys already typed are looked at first, then the display is asked for a
  * key within WPE_PAINT_HELD_MS milliseconds (a poll, never a sleep).  The key
- * found stays kept, so the box's next read takes it.
+ * found stays kept, marked as the question's, so the box's next read takes it.
+ * What was typed before the question is his window's and is not looked at.
  * Return: 1 when it is the same key.
  */
 static int paint_next_key_equals(int c)
 {
  const WpeTypedKey *k;
+ int at;
 
  if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
   return 0;
- paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
- if (paint_kept_n == 0 && paint_desk.wait_input && paint_desk.wait_input(WPE_PAINT_HELD_MS))
-  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
- if (paint_kept_n == 0)
+ paint_question_keys_take();
+ if (paint_question_key_at() < 0 && paint_desk.wait_input && paint_desk.wait_input(WPE_PAINT_HELD_MS))
+  paint_question_keys_take();
+ at = paint_question_key_at();
+ if (at < 0)
   return 0;
- k = &paint_kept[paint_kept_head];
+ k = &paint_kept[paint_kept_head + at];
  return k->mouse_k == 0 && !k->paste_end && k->key == c;
 }
 
@@ -2040,6 +2101,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  if (ask->shown)
   return ask->dropped;
  ask->shown = 1;
+ paint_question_keys_to_window();
  paint_box_opener = paint_last_key;
  paint_box_first = 1;
  paint_held_on = 0;
