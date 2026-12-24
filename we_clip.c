@@ -21,32 +21,67 @@ static int e_clip_os_noop(const char *utf8, int len)
 
 int (*e_clip_os_set)(const char *utf8, int len) = e_clip_os_noop;
 
-/* The last hand-over was refused and no Paste has said so yet. */
+/* The last hand-over was refused; the digest of the text the selection held
+   then (E_CLIP_NO_DIGEST when it could not be read). */
+#define E_CLIP_NO_DIGEST 0UL
 static int e_clip_refused_pending;
+static unsigned long e_clip_refused_digest;
+
+/**
+ * e_clip_digest - A digest of a selection's text: its length and a hash.
+ * Return: E_CLIP_NO_DIGEST for no text.
+ */
+static unsigned long e_clip_digest(const char *text, int len)
+{
+ unsigned long h = 1469598103934665603UL;
+ int i;
+
+ if (text == NULL)
+  return(E_CLIP_NO_DIGEST);
+ for (i = 0; i < len; i++)
+  h = (h ^ (unsigned char)text[i]) * 1099511628211UL;
+ return((h ^ (unsigned long)len) | 1UL);
+}
 
 /**
  * e_clip_handover_note - Keep what the writer said of the last Copy or Cut.
  * @handed: E_CLIP_HANDED or E_CLIP_REFUSED.
  *
- * What the user gets: when other programs did not get the copy, the next
- * Paste gives the editor's own copy, never the text another program holds on
- * the selection, and says so.  A copy that was handed over clears it.
+ * What the user gets: when other programs did not get the copy, the Pastes
+ * that follow give the editor's own copy for as long as the selection holds
+ * the text it held at the refusal, and the other program's text as soon as
+ * it holds another one.  A copy that was handed over clears it.
  */
 void e_clip_handover_note(int handed)
 {
+ char *text;
+ int len = 0;
+
  e_clip_refused_pending = (handed == E_CLIP_REFUSED);
+ if (!e_clip_refused_pending)
+  return;
+ text = e_clip_os_get(&len);
+ e_clip_refused_digest = e_clip_digest(text, len);
+ free(text);
 }
 
 /**
- * e_clip_handover_refused_take - Was the last hand-over refused?  Answers once.
- * Return: 1 for the first Paste after a refused hand-over, else 0.
+ * e_clip_handover_own_stands - Is the editor's own copy still the newest?
+ * @text, @len: what the selection holds now, as a Paste read it.
+ *
+ * Does not count Pastes: it is true while the selection's text is the one it
+ * had at the refusal, and ends for good when it is another (even one the same
+ * program copied anew), or was not known then.
+ * Return: 1 to paste the editor's own copy, else 0.
  */
-int e_clip_handover_refused_take(void)
+int e_clip_handover_own_stands(const char *text, int len)
 {
- int was = e_clip_refused_pending;
-
- e_clip_refused_pending = 0;
- return(was);
+ if (text == NULL)
+  return(e_clip_refused_pending);      /* nothing of another program to paste */
+ if (e_clip_refused_pending &&
+     (e_clip_refused_digest == E_CLIP_NO_DIGEST || e_clip_digest(text, len) != e_clip_refused_digest))
+  e_clip_refused_pending = 0;
+ return(e_clip_refused_pending);
 }
 
 /**

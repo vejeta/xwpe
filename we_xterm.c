@@ -2273,8 +2273,6 @@ static void e_x_answer_selection_request(XSelectionRequestEvent *req)
 
  if (!e_x_conn_usable("the selection"))
   return;
- if (!WpeXInfo.selection)
-  return;
  se.type = SelectionNotify;
  se.display = req->display;
  se.requestor = req->requestor;
@@ -2282,7 +2280,9 @@ static void e_x_answer_selection_request(XSelectionRequestEvent *req)
  se.time = req->time;
  se.target = req->target;
  se.property = (req->property == None) ? req->target : req->property;
- if (req->target == WpeXInfo.targets_atom)
+ if (!WpeXInfo.selection)
+  se.property = None;           /* the text is gone (no memory for the last copy): the asker is told, not left waiting */
+ else if (req->target == WpeXInfo.targets_atom)
  {
   Atom targets[3];
   targets[0] = WpeXInfo.targets_atom;

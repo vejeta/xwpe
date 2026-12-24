@@ -64,10 +64,11 @@ extern int (*e_clip_os_set)(const char *utf8, int len);
 
 /* What a Copy or a Cut learned from the writer, kept until the next Paste:
    e_clip_handover_note(E_CLIP_REFUSED) says another program did not get the
-   copy; the next Paste then gives the editor's own copy and not what another
-   program put on the selection meanwhile (e_clip_handover_refused_take). */
+   copy; the Pastes then give the editor's own copy for as long as the
+   selection holds the text it held at the refusal (e_clip_handover_own_stands),
+   and what another program copies after that. */
 void e_clip_handover_note(int handed);
-int  e_clip_handover_refused_take(void);
+int  e_clip_handover_own_stands(const char *text, int len);
 
 /* e_clip_os_get - fetch the OS clipboard for Paste.  Returns a malloc'd,
  * NUL-terminated UTF-8 string (caller frees) and sets *len to its byte length,

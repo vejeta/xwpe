@@ -610,13 +610,15 @@ void e_clip_pull_os_into_buffer(FENSTER *w0)
  char *text;
  int len = 0;
 
- if (e_clip_handover_refused_take())
+ text = e_clip_os_get(&len);
+ if (e_clip_handover_own_stands(text, len))
  {
-  /* Other programs never got the last copy: what they hold now is not newer. */
+  /* Other programs never got the last copy and the selection holds what it held then: the editor's own copy is the newer. */
+  free(text);
   e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], E_SAY_CLIP_OWN_PASTED);
   return;
  }
- if ((text = e_clip_os_get(&len)) == NULL)
+ if (text == NULL)
   return;
  if (e_eol_replace_all(e_window_text(w0), text, E_BUFFER_STEP_NEW, E_EOL_NORMALIZE) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(e_window_text(w0), "the pasted text");

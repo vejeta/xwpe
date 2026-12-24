@@ -1,11 +1,10 @@
-"""A Copy that other programs did not get gives the editor's own copy at the next Paste (native Wayland).
+"""A Copy that other programs did not get gives the editor's own copy at the Pastes that follow, until another program copies (native Wayland).
 
-Another client (wl-copy) owns the selection with its own text.  The editor's
-hand-over of a Copy is refused (XWPE_TEST_FAULT=clip-handover:1, as no memory
-for the data source does), so the selection is still the other client's.  The
-next Paste must give the text the user copied, not that client's.  The terminal
-rows are in tests/test_clip_handover.py, the X11 twin in
-tests/x11/test_clip_handover.py.
+Another client (wl-copy) owns the selection with OLD.  The editor's hand-over
+of a Copy is refused (XWPE_TEST_FAULT=clip-handover:1), so the selection is
+still OLD.  Every Paste gives the user's copy while that selection stands;
+when the client copies NEW, the next Paste gives NEW.  The terminal rows are
+in tests/test_clip_handover.py, the X11 twin in tests/x11/test_clip_handover.py.
 """
 import subprocess
 import time
@@ -16,19 +15,70 @@ from host_tools import needs
 pytestmark = needs("wl-copy", "wl-paste")
 
 REFUSED_ENV = {"XWPE_TEST_FAULT": "clip-handover:1"}
-OTHER = "OTHER_CLIENTS_TEXT"
+OLD = "OLD_CLIENT_TEXT"
+NEW = "NEW_CLIENT_TEXT"
+
+
+def _other_client_copies(xwpe, text):
+    subprocess.run(["wl-copy", text], env=xwpe.env, stderr=subprocess.DEVNULL, timeout=5)
+    time.sleep(0.6)
+
+
+def _mark_whole_and_copy(xwpe):
+    xwpe.key("ctrl+k")
+    xwpe.key("x")
+    xwpe.key("ctrl+c")
+    time.sleep(0.6)
 
 
 @pytest.mark.parametrize("xwpe", [REFUSED_ENV], indirect=True)
-def test_a_paste_after_a_refused_copy_gives_the_own_copy_not_the_other_clients(xwpe):
-    subprocess.run(["wl-copy", OTHER], env=xwpe.env, stderr=subprocess.DEVNULL, timeout=5)
-    time.sleep(0.6)
-    xwpe.key("ctrl+k")
-    xwpe.key("x")                      # Mark Whole
-    xwpe.key("ctrl+c")                 # Copy: the hand-over is refused
+def test_every_paste_after_a_refused_copy_gives_the_own_copy_until_another_client_copies(xwpe):
+    _other_client_copies(xwpe, OLD)
+    _mark_whole_and_copy(xwpe)
+    xwpe.key("ctrl+v")
+    xwpe.key("ctrl+v")
+    xwpe.save()
+    text = xwpe.saved_text()
+    assert OLD not in text, "the other client's old text came at a later Paste: %r" % text[:80]
+    assert text.count("int main") == 3, "the own copy was not pasted at each Paste: %r" % text[:80]
+
+
+@pytest.mark.parametrize("xwpe", [REFUSED_ENV], indirect=True)
+def test_a_new_copy_of_the_other_client_is_pasted_at_the_next_paste(xwpe):
+    _other_client_copies(xwpe, OLD)
+    _mark_whole_and_copy(xwpe)
+    _other_client_copies(xwpe, NEW)
+    xwpe.key("ctrl+v")
+    xwpe.save()
+    text = xwpe.saved_text()
+    assert NEW in text, "the other client's new copy was not pasted: %r" % text[:80]
+    assert OLD not in text
+    assert text.count("int main") == 1, "the own copy came over the new one: %r" % text[:80]
+
+
+@pytest.mark.parametrize("xwpe", [REFUSED_ENV], indirect=True)
+def test_a_client_that_takes_the_keyboard_and_gives_it_back_does_not_end_the_own_copy(xwpe):
+    """The compositor tells the selection again at every keyboard focus; the text is the same."""
+    _other_client_copies(xwpe, OLD)
+    _mark_whole_and_copy(xwpe)
+    subprocess.run(["wl-paste", "-n"], env=xwpe.env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=5)
     time.sleep(0.6)
     xwpe.key("ctrl+v")
     xwpe.save()
     text = xwpe.saved_text()
-    assert OTHER not in text, "the other client's text was pasted over the copy: %r" % text
-    assert text.count("int main") == 2, "the own copy was not pasted: %r" % text
+    assert OLD not in text, "the other client's old text was pasted: %r" % text[:80]
+    assert text.count("int main") == 2, "the own copy was not pasted: %r" % text[:80]
+
+
+@pytest.mark.parametrize("xwpe", [REFUSED_ENV], indirect=True)
+def test_two_copies_of_the_other_client_after_the_refusal_paste_the_last(xwpe):
+    _other_client_copies(xwpe, OLD)
+    _mark_whole_and_copy(xwpe)
+    _other_client_copies(xwpe, "MIDDLE_TEXT")
+    _other_client_copies(xwpe, NEW)
+    xwpe.key("ctrl+v")
+    xwpe.save()
+    text = xwpe.saved_text()
+    assert NEW in text and "MIDDLE_TEXT" not in text, text[:80]
+    assert text.count("int main") == 1, "the own copy came over the new one: %r" % text[:80]
