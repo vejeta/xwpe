@@ -197,7 +197,7 @@ def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypa
         assert "changed since" in screen, screen
         s.open_question_by_key()
         s.key("r", delay=0.8)
-        assert wait_trace(s, trace, "changeset revert", 30), trace.read_text()[-1500:]
+        assert wait_trace(s, trace, gui_owner.REVERT_ALL_DONE, 30), trace.read_text()[-1500:]
     assert early.read_text() == "his own words\n"
 
 

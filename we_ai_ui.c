@@ -13444,6 +13444,7 @@ static int g_ai_review_owed = 0;       /* a run's changes were not shown to him 
 
 static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
 static int g_ai_review_follows_key = 0;   /* his Esc ended the session whose review is owed */
+static int g_ai_review_unlooked = 0;   /* it was owed when an ended engine had gone, and no look said yet whether it has anything in it */
 static int  ai_key_is_enter(int c);
 static int  ai_key_is_text(int c);
 static int  ai_review_waits(void);
@@ -14311,6 +14312,7 @@ static void ai_review_turn(void *data)
  (void)data;
  if (!g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || !e_window_top(WpeEditor))
   return;
+ g_ai_review_unlooked = 0;            /* the next line looks */
  /* it changed nothing: nothing to ask; after his Esc the review still says what was refused or not seen */
  if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0) && !(g_ai_review_follows_key && ai_question_may_open())) {
   g_ai_review_owed = g_ai_review_follows_key = 0;
@@ -28135,6 +28137,7 @@ static void host_farewell_look(void *data)
  if (g_host_farewell_serial == wpe_ai_checkpoint_serial()) {
   wpe_ai_changeset_look_again();
   ai_review_owe();
+  g_ai_review_unlooked = 1;
  }
  if (!g_ai_review_owed)
   g_ai_review_follows_key = 0;
@@ -28166,9 +28169,11 @@ static void host_farewell_wait(void)
   wpe_ai_wait_scope_leave(&scope);
   g_host_farewell_waited = NULL;
  }
- /* the engine may have gone while the task box was open, before a look could say that there is nothing to review */
- if (g_ai_review_owed && !wpe_ai_changeset_has_rows())
+ /* The engine may have gone while the task box was open, before a look could say that there is nothing to review.
+    Any other owed review was looked at when it was owed: a look here would only keep him waiting. */
+ if (g_ai_review_unlooked && g_ai_review_owed && !wpe_ai_changeset_has_rows())
   g_ai_review_owed = g_ai_review_follows_key = 0;      /* it changed nothing: his new task starts */
+ g_ai_review_unlooked = 0;
 }
 
 /** host_farewell_begin - The engine reads the end of its input: look at what it changed when it is gone. */
