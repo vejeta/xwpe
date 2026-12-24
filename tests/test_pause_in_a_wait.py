@@ -214,6 +214,37 @@ def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, comma
         assert "after" in saw or command in ("finish", "to-cursor"), saw
 
 
+# F7 into a call whose first lines are the library's (a frozen module): the step goes on to the
+# script's own next line, with no box about a file the editor cannot open.
+PY_INTO_LIBRARY = ("import codecs\nf = codecs.open(__file__, encoding='utf-8')\n"
+                   "f.close()\nprint('done')\n")
+PY_INTO_IMPORT = "import sys\nimport http.client\nprint(sys.argv)\nprint('done')\n"
+CANT_FIND_FILE = "Can't find file"
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("seed,call_line,next_line",
+                         [(PY_INTO_LIBRARY, 2, 3), (PY_INTO_IMPORT, 2, 3)],
+                         ids=["codecs-open", "import-http"])
+def test_f7_into_a_line_that_runs_library_code_ends_on_the_scripts_own_line(
+        tmp_path, seed, call_line, next_line):
+    """F7 on a call, or on an import, that runs frozen and library code: the
+    step goes on to the script's own next line and shows no library file."""
+    require("python3")
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == call_line, PAUSE_STOP_S,
+                          what="the line that runs library code"), _text(w)
+        w.key(F7, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == next_line, PAUSE_STOP_S,
+                          what="the script's next line"), _text(w)
+        assert CANT_FIND_FILE not in _text(w), _text(w)
+        assert "p.py" in _text(w).split("\n")[1], _text(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
