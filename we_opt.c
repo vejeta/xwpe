@@ -6616,10 +6616,10 @@ static int e_opt_alt_is_his_key(W_OPTSTR *o, int c)
  return(o->guarded && o->letters_off && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
 }
 
-/** e_opt_could_answer - Is this a key that can say yes or no to a question: Enter, a letter or digit, an Alt letter? */
+/** e_opt_could_answer - Is this a key that can say yes or no to a question: Enter, a character of any script, an Alt letter? */
 static int e_opt_could_answer(int c)
 {
- return(c == WPE_CR || (c >= 32 && c < 256) || wpe_key_is_alt_letter(c));
+ return(c == WPE_CR || wpe_code_is_text(c) || wpe_key_is_alt_letter(c));
 }
 
 /**
