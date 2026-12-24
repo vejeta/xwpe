@@ -334,6 +334,13 @@ int e_d_pty_master = -1;
 int e_d_pty_slave = -1;
 char e_d_pty_slave_name[128];
 static int e_d_pty_child_fd = -1;   /* the program's side, by its number in the debugger, which inherits it */
+/* Whether the user answers the program in Messages (e_d_dialogue_stopped). */
+static struct
+{
+ int in_messages;               /* the last stop came while he was in Messages */
+ int put_there;                 /* the session's start put Messages on top, not he */
+ int timer;                     /* until he is taken back, or 0 */
+} e_d_dialogue;
 /* The program's side of the pty was closed by everyone who held it: the
    program and whatever it started have ended.  Set by the readers of the
    master, cleared when the pty is opened or closed. */
@@ -757,6 +764,7 @@ int e_d_pty_type(int key)
 
  if (e_d_pty_master < 0)
   return(-1);
+ e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
  if (key == WPE_DC)
  {
   buf[0] = (unsigned char)e_d_pty_verase();
@@ -3144,6 +3152,65 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
  e_d_pause_report(cn);
 }
 
+/* A user who answers the program in Messages is taken to the source by a stop;
+   when the program goes on he is taken back, so the dialogue is not broken at
+   each stop.  Not at once: a step that is over in no time would show Messages
+   for a moment only. */
+#define E_D_BACK_TO_MESSAGES_MS 150
+#define E_D_BACK_TO_MESSAGES_WHAT "Messages, where the program asks"
+
+/** e_d_dialogue_show - The program still runs: Messages on top again. */
+static void e_d_dialogue_show(void *data)
+{
+ ECNT *cn = WpeEditor;
+
+ (void)data;
+ if (e_d_run_going() && e_window_pane(cn->f[cn->mxedt]) == WPE_PANE_FILE && e_d_find_messages_window())
+  e_p_show_program_output(cn->f[cn->mxedt]);
+}
+
+/** e_d_dialogue_on_timer - The run is no step that is over in no time. */
+static void e_d_dialogue_on_timer(void *data)
+{
+ (void)data;
+ e_d_dialogue.timer = 0;
+ if (e_d_run_going())
+  wpe_paint_request(e_d_dialogue_show, NULL, E_D_BACK_TO_MESSAGES_WHAT);
+}
+
+/**
+ * e_d_dialogue_stopped - A stop came: note whether it finds him in Messages.
+ * @cn: the editor.
+ *
+ * A step that was over before he was taken back changes nothing: he is in
+ * the source because the last stop took him there, not of his own.  Until the
+ * first stop Messages is on top because the session's start put it there;
+ * then only what he typed to the program says that he is in a dialogue.
+ */
+static void e_d_dialogue_stopped(ECNT *cn)
+{
+ if (e_d_dialogue.timer > 0)
+ {
+  wpe_timer_del(e_d_dialogue.timer);
+  e_d_dialogue.timer = 0;
+  return;
+ }
+ e_d_dialogue.in_messages = !e_d_dialogue.put_there && e_window_pane(cn->f[cn->mxedt]) == WPE_PANE_MESSAGES;
+ e_d_dialogue.put_there = 0;
+}
+
+/**
+ * e_d_dialogue_goes_on - The program runs on from a stop: take the user back
+ * to Messages when the stop took him from there.  Anyone else stays in the
+ * window he is in; Run and Continue never bring Messages up by themselves.
+ */
+static void e_d_dialogue_goes_on(void)
+{
+ if (!e_d_dialogue.in_messages || e_d_dialogue.timer > 0 || !e_d_run_takes_typed_text())
+  return;
+ e_d_dialogue.timer = wpe_timer_add(E_D_BACK_TO_MESSAGES_MS, 0, e_d_dialogue_on_timer, NULL);
+}
+
 /**
  * e_d_run_on_stop - The debugger stopped the program: mark where, then
  * tidy up after the run, and go on to the cursor if Go to cursor asked.
@@ -3164,6 +3231,7 @@ static void e_d_run_on_stop(void)
  e_d_run.stop_on_loop = 0;
  if (e_d_run_interrupt_handled(cn))
   return;
+ e_d_dialogue_stopped(cn);
  ops->stopped(e_d_run_window(cn));
  if (e_d_run_going() || e_d_run.stop_on_loop)
   return;
@@ -3336,11 +3404,14 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  int was_going = e_d_run_going();
 
  e_d_run.state = E_D_RUN_GOING;
+ e_d_run.ops = ops;                  /* the bars ask it at once whether the program takes typed text */
  e_d_async_pending = 1;
  if (!was_going)
   e_refresh_editor_bars(WpeEditor);   /* the bar names Pause while it runs */
  if (!was_going && !ops->no_input && out >= 0)    /* the program has a terminal of its own */
   wpe_ui_trace(E_D_RUN_KEYS_TRACE);
+ if (!was_going)
+  e_d_dialogue_goes_on();
  if (out < 0)
   return;
  if (ops->on_output)
@@ -5054,6 +5125,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_leave_steps = 0;
+ e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
+ e_d_dialogue.put_there = 1;
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);

@@ -673,6 +673,10 @@
   {"id": "SC-debug-175", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_nothing_is_sent_to_pdb_before_it_answered_the_hand_over", "status": "new", "needs": ["python3"]},
   {"id": "SC-debug-175", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_script_that_does_not_parse_says_so", "status": "new", "needs": ["python3"]},
   {"id": "SC-debug-175", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_pdbs_restart_keeps_the_scripts_terminal", "status": "new", "needs": ["python3"]},
-  {"id": "SC-debug-175", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_what_a_script_wrote_before_pdb_was_ready_is_shown", "status": "new", "needs": ["python3"]}
+  {"id": "SC-debug-175", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_what_a_script_wrote_before_pdb_was_ready_is_shown", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_what_he_types_in_his_file_is_never_the_programs", "status": "new", "needs": ["python3", "gdb"]},
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_dialogue_in_messages_goes_on_after_a_stop", "status": "new", "needs": ["python3", "gdb"]},
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_running_on_from_his_file_leaves_him_in_it", "status": "new", "needs": ["python3", "gdb"]},
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text", "status": "new", "needs": ["python3", "gdb"]}
  ]
 }

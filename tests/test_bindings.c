@@ -1127,6 +1127,19 @@ static const OldEntry modern_dblst_src[] = {
 static const OldEntry modern_dblst_run[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^Brk Pause", 9, 0, 4, CtrlBrk),
 	ROW("Shift-F5 Stop", 21, 0, 8, SF5) };
+/* The same with where the program's input goes: words, no key and no click. */
+static const OldEntry modern_dblst_run_asks[] = {
+	ROW("F1 Help", 0, 0, 2, F1), ROW("^Brk Pause", 9, 0, 4, CtrlBrk),
+	ROW("Shift-F5 Stop", 21, 0, 8, SF5), ROW("Runs: its input in Messages, Ctrl-G P", 36, 0, 0, 0) };
+static const OldEntry old_dblst_run_asks_o[] = {
+	ROW("F1 Help", 0, 0, 2, F1), ROW("^Brk Pause", 9, 0, 4, CtrlBrk), ROW("^F2 Quit", 21, 0, 3, CF2),
+	ROW("Runs: its input in Messages, Ctrl-G P", 36, 0, 0, 0) };
+static const OldEntry modern_dblst_run_input[] = {
+	ROW("F1 Help", 0, 0, 2, F1), ROW("^Brk Pause", 9, 0, 4, CtrlBrk),
+	ROW("Shift-F5 Stop", 21, 0, 8, SF5), ROW("You type to the program (Ctrl-D ends it)", 36, 0, 0, 0) };
+static const OldEntry old_dblst_run_input_o[] = {
+	ROW("F1 Help", 0, 0, 2, F1), ROW("^Brk Pause", 9, 0, 4, CtrlBrk), ROW("^F2 Quit", 21, 0, 3, CF2),
+	ROW("You type to the program (Ctrl-D ends it)", 36, 0, 0, 0) };
 static const OldEntry old_dblst_src_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F7 Trace", 8, 0, 2, F7), ROW("F8 Step", 17, 0, 2, F8),
 	ROW("F4 Go to cursor", 25, 0, 2, F4), ROW("^F7 Make Watch", 41, 0, 3, CF7),
@@ -1208,6 +1221,8 @@ static const struct {
 	BARS("dblst", dblst_bar, old_dblst_o, old_dblst_u),
 	BARS("dblst_src", dblst_src_bar, old_dblst_src_o, modern_dblst_src),
 	BARS("dblst_run", dblst_run_bar, old_dblst_run_o, modern_dblst_run),
+	BARS("dblst_run_asks", dblst_run_asks_bar, old_dblst_run_asks_o, modern_dblst_run_asks),
+	BARS("dblst_run_input", dblst_run_input_bar, old_dblst_run_input_o, modern_dblst_run_input),
 	BARS("xblst", xblst_bar, old_xblst_o, old_xblst_u),
 	BARS("wblst", wblst_bar, old_wblst_o, old_wblst_u),
 	BARS("rblst", rblst_bar, old_rblst_o, old_rblst_u),

@@ -95,6 +95,7 @@ def _user_screen(w):
 def test_what_he_types_answers_the_programs_question(tmp_path, name):
     with _run(tmp_path, name, "asks") as w:
         _go(w, "name?")
+        w.key(CTRL_G, "p", delay=0.4)               # Messages, where the program asks
         w.key("bob\r", delay=0.3)
         assert _sees(w, "got bob"), "the answer did not reach the program:\n" + _text(w)
         assert _sees(w, "Program exited"), _text(w)
@@ -182,6 +183,120 @@ def test_ctrl_d_elsewhere_does_not_end_the_programs_input(tmp_path, where):
         w.key("ann\r", delay=0.3)
         w.key(CTRL_D, delay=0.3)
         assert _sees(w, "read 4"), "the program does not read any more:\n" + _text(w)
+
+
+# A password prompt echoes nothing, so text that went to the wrong place would be seen nowhere.
+SECRETS = {
+    "pdb": ("p.py", "import getpass\nword = getpass.getpass('secret? ')\nprint('got', word)\n", ("python3",)),
+    "gdb": ("p.c", '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  char *word = getpass("secret? ");\n  printf("got %s\\n", word);\n  return 0;\n}\n', ("gcc", "gdb")),
+}
+IN_HIS_FILE = "Runs: its input in Messages"
+IN_MESSAGES = "You type to the program"
+
+
+def _bottom(w):
+    return w.display()[-1]
+
+
+def _top_window(w):
+    """The name of the window on top: the only one with its buttons drawn."""
+    rows = [row for row in w.display() if "□" in row]
+    return "Messages" if rows and " Messages " in rows[0] else "his file" if rows else None
+
+
+# @scenario SC-debug-176
+@pytest.mark.parametrize("name", list(SECRETS))
+def test_what_he_types_in_his_file_is_never_the_programs(tmp_path, name):
+    filename, source, tools = SECRETS[name]
+    require(*tools)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        _go(w, "secret?")
+        w.key(ALT_1, delay=0.4)
+        assert wait_until(w, lambda: IN_HIS_FILE in _bottom(w), SHOW_S, what="where its input goes"), _text(w)
+        w.key("\033[1;5H", delay=0.2)              # Ctrl-Home
+        w.key("abc\x7f\r", delay=0.4)
+        w.save()
+        assert w.text() == "ab\n" + source, "his text is not in his file:\n" + w.text()
+        w.key(CTRL_G, "p", delay=0.4)
+        assert wait_until(w, lambda: IN_MESSAGES in _bottom(w), SHOW_S, what="that he types to it"), _text(w)
+        w.key("bob\r", delay=0.3)
+        assert _sees(w, "got bob"), "the program got something else:\n" + _text(w)
+
+
+DIALOGUES = {
+    "pdb": ("p.py", "x = 0\na = input('first? ')\ny = 1\nb = input('second? ')\nz = 2\nprint('got', a, b)\n", 3, ("python3",)),
+    "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  char a[9], b[9];\n  printf("first? "); fflush(stdout); scanf("%8s", a);\n  a[8] = 0;\n  printf("second? "); fflush(stdout); scanf("%8s", b);\n  b[8] = 0;\n  printf("got %s %s\\n", a, b);\n  return 0;\n}\n', 6, ("gcc", "gdb")),
+}
+
+
+def _stopped_after_the_first_question(w, name):
+    """A breakpoint behind the first question, which is answered in Messages; the stop shows his file."""
+    line = DIALOGUES[name][2]
+    for _ in range(line - 1):
+        w.key("\033OB", delay=0.05)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=0.5)
+    assert _sees(w, "first?", START_S), _text(w)
+    w.key(CTRL_G, "p", delay=0.4)
+    w.key("one\r", delay=0.3)
+    assert wait_until(w, lambda: w.mark_line() == line, SHOW_S, what="the stop"), _text(w)
+    assert _top_window(w) == "his file", _text(w)
+    return line
+
+
+# @scenario SC-debug-176
+@pytest.mark.parametrize("name", list(DIALOGUES))
+def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
+    filename, source, _, tools = DIALOGUES[name]
+    require(*tools)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        line = _stopped_after_the_first_question(w, name)
+        w.key(F8, delay=0.2)                        # over in no time: he stays in the source
+        assert wait_until(w, lambda: w.mark_line() == line + 1, SHOW_S, what="the step"), _text(w)
+        assert _top_window(w) == "his file", _text(w)
+        w.key(F8, delay=0.2)                        # the second question: he is taken back to it
+        assert wait_until(w, lambda: _top_window(w) == "Messages", SHOW_S, what="Messages on top"), _text(w)
+        w.key("two\r", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() == line + 2, SHOW_S, what="the next stop"), _text(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert _sees(w, "got one two"), _text(w)
+
+
+# @scenario SC-debug-176
+@pytest.mark.parametrize("name", list(DIALOGUES))
+def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
+    filename, source, line, tools = DIALOGUES[name]
+    require(*tools)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        w.key(CTRL_G, "b", delay=0.4) if name == "pdb" else None
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is not None or "first?" in _messages(w), START_S, what="the start"), _text(w)
+        if w.mark_line() is None:
+            w.key(ALT_1, delay=0.3)
+        else:
+            w.key(CTRL_G, "r", delay=0.3)
+        assert _sees(w, "first?"), _text(w)
+        assert not wait_until(w, lambda: _top_window(w) == "Messages", QUIET_S, what="Messages on top"), _text(w)
+
+
+# @scenario SC-debug-176
+@pytest.mark.parametrize("name", list(DIALOGUES))
+def test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text(tmp_path, name):
+    filename, source, line, tools = DIALOGUES[name]
+    require(*tools)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        for _ in range(line - 1):
+            w.key("\033OB", delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "first?", START_S), _text(w)
+        w.key(ALT_1, delay=0.4)
+        w.key("\033[1;5H", delay=0.2)
+        w.key("\r", delay=0.4)                      # one line more above the breakpoint
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("one\r", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() == line + 1, SHOW_S, what="the mark on the moved line"), \
+            "mark on %s:\n%s" % (w.mark_line(), _text(w))
 
 
 # @scenario SC-debug-175

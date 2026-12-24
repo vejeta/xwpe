@@ -185,6 +185,16 @@ bytes, and the cursor and function keys are the xterm sequences (the
 original dropped them).  Ctrl-C still stops the program, in every form a
 terminal sends it, so it is no longer typed into the program byte by byte.
 
+@item Keys typed while a debugged program runs
+@cindex debugged program, keys for it
+Text typed while a program ran under gdb, jdb, sdb, dbx or xdb went to the
+program from any window, your file included; under pdb it went into the
+file, and the script could not be answered.  Now
+one rule holds: what you type in Messages is the program's input, what you
+type in your file is text for the file.  The bottom row says it while the
+program runs.  The reason is a program that asks for a password: it shows
+nothing, so text meant for the file went there unseen.
+
 @item Keys typed while a scrollbar thumb is held
 @cindex scrollbar drag, keys typed during
 @cindex drag, keys typed during

@@ -29,13 +29,18 @@ Bugs fixed in 1.6.x:
   has.  input() asks in Messages and gets what you type there, where the session
   stood still before; what the script prints shows at once and not at the next
   stop; Alt-F5 shows its drawing; and lines of it that look like pdb's own are
-  no longer lost.  What you type while the script runs therefore goes to the
-  script and no longer into the file.  Ctrl-D in Messages ends the input of a
-  program under gdb, jdb or pdb, as in a terminal; in your file it keeps its
-  meaning.  The end line no longer says to look under Ctrl-G P, as the
-  output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
-* A debugged program that prints a lot is no longer held up by the drawing of
-  Messages.  In the graphical editor a megabyte of text took half a minute.
+  no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
+  or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
+  as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* What you type while a debugged program runs goes to the program only when you
+  are in Messages.  Under gdb, jdb, sdb, dbx and xdb it went there from your
+  file too, and to a password prompt unseen.  The bottom row says it all the
+  time the program runs: "Runs: its input in Messages, Ctrl-G P", and in
+  Messages "You type to the program (Ctrl-D ends it)".  When you answer in
+  Messages and a stop takes you to the source, you are back in Messages when
+  the program goes on.  Rows: tests/test_debugged_program_terminal.py.
+* A program that writes a lot no longer holds the editor up in the graphical
+  window.  A megabyte of text took half a minute.
 * A debugger that could not be started is told in one box.  A second one,
   "Can't start Debugger", came behind it.
 * A Python script or an Algol 68 program under the debugger can write to stderr

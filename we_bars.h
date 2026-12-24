@@ -17,6 +17,7 @@ extern WOPT eblst_ai_bar[], eblst_lspai_bar[];
 #endif
 extern WOPT fblst_bar[], mblst_bar[], dblst_bar[];
 extern WOPT dblst_src_bar[], dblst_run_bar[];
+extern WOPT dblst_run_asks_bar[], dblst_run_input_bar[];   /* the program has a terminal: other windows, Messages */
 extern WOPT xblst_bar[], wblst_bar[], rblst_bar[];
 extern WOPT ablst_bar[], sblst_bar[], hblst_bar[];
 extern WOPT gblst_bar[], oblst_bar[];

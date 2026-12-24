@@ -195,6 +195,21 @@ static const WpeBarSpec dblst_run_spec[] = {
  BAR(HELP_EDITOR, "Help", 0), BAR(DEBUG_PAUSE, "Pause", 9),
  BAR2(DEBUG_QUIT, "Quit", 21, "Stop", 21)
 };
+/* The same for a program that has a terminal of its own.  What the user types
+   is the program's in Messages only, so the row says where to go for it in
+   every other window, and in Messages that it is so.  The last entry is words
+   and no key: a click on it does nothing. */
+#define E_RUN_WORDS_X 36
+static const WpeBarSpec dblst_run_asks_spec[] = {
+ BAR(HELP_EDITOR, "Help", 0), BAR(DEBUG_PAUSE, "Pause", 9),
+ BAR2(DEBUG_QUIT, "Quit", 21, "Stop", 21),
+ FIX("Runs: its input in Messages, Ctrl-G P", E_RUN_WORDS_X, 0, 0, 0)
+};
+static const WpeBarSpec dblst_run_input_spec[] = {
+ BAR(HELP_EDITOR, "Help", 0), BAR(DEBUG_PAUSE, "Pause", 9),
+ BAR2(DEBUG_QUIT, "Quit", 21, "Stop", 21),
+ FIX("You type to the program (Ctrl-D ends it)", E_RUN_WORDS_X, 0, 0, 0)
+};
 
 /* The Execute, Write, Read, Add and Show bars. */
 static const WpeBarSpec xblst_spec[] = {
@@ -248,6 +263,7 @@ WOPT eblst_lspai_bar[E_SPEC_LEN(eblst_lspai_spec)];
 WOPT fblst_bar[E_SPEC_LEN(fblst_spec)], mblst_bar[E_SPEC_LEN(mblst_spec)];
 WOPT dblst_bar[E_SPEC_LEN(dblst_spec)];
 WOPT dblst_src_bar[E_SPEC_LEN(dblst_src_spec)], dblst_run_bar[E_SPEC_LEN(dblst_run_spec)];
+WOPT dblst_run_asks_bar[E_SPEC_LEN(dblst_run_asks_spec)], dblst_run_input_bar[E_SPEC_LEN(dblst_run_input_spec)];
 WOPT xblst_bar[E_SPEC_LEN(xblst_spec)], wblst_bar[E_SPEC_LEN(wblst_spec)];
 WOPT rblst_bar[E_SPEC_LEN(rblst_spec)], ablst_bar[E_SPEC_LEN(ablst_spec)];
 WOPT sblst_bar[E_SPEC_LEN(sblst_spec)], hblst_bar[E_SPEC_LEN(hblst_spec)];
@@ -268,6 +284,7 @@ static struct {
 #endif
  E_BUILD(fblst), E_BUILD(mblst), E_BUILD(dblst),
  E_BUILD(dblst_src), E_BUILD(dblst_run),
+ E_BUILD(dblst_run_asks), E_BUILD(dblst_run_input),
  E_BUILD(xblst), E_BUILD(wblst), E_BUILD(rblst), E_BUILD(ablst),
  E_BUILD(sblst), E_BUILD(hblst), E_BUILD(gblst), E_BUILD(oblst)
 #undef E_BUILD

@@ -726,7 +726,7 @@ int main(int argc, char **argv)
    it paints and takes clicks on exactly its own entries. */
 static WOPT *const e_editor_bars[] = {
  eblst_bar, eblst_prog_bar, eblst_lsp_bar,
- dblst_src_bar, dblst_run_bar,
+ dblst_src_bar, dblst_run_bar, dblst_run_asks_bar,
 #ifdef WPE_AI
  eblst_ai_bar, eblst_lspai_bar,
 #endif
@@ -952,6 +952,31 @@ static int e_is_messages_window(FENSTER *f)
 }
 
 /**
+ * e_run_bar_for - The bar of a window while the program runs.
+ * @f: the window.
+ *
+ * What the user gets: where the program's input goes, all the time it runs
+ * and not only after a refused key.  In Messages the row says that he types
+ * to the program, anywhere else that its input is in Messages.  A program
+ * the editor can give no input (a68g, the debug adapters) has the short row.
+ */
+static WOPT *e_run_bar_for(FENSTER *f)
+{
+#ifdef DEBUGGER
+ if (e_d_run_takes_typed_text())
+  return(e_is_messages_window(f) ? dblst_run_input_bar : dblst_run_asks_bar);
+#endif
+ (void)f;
+ return(dblst_run_bar);
+}
+
+/** e_is_run_bar - Is @bar one a window has only while the program runs? */
+static int e_is_run_bar(const WOPT *bar)
+{
+ return(bar == dblst_run_bar || bar == dblst_run_asks_bar || bar == dblst_run_input_bar);
+}
+
+/**
  * e_use_run_bar - Give a debug window the bar that names Pause while the
  * program runs, and its own bar back when the program stops.
  * @f: the window; @running: whether the program runs under the debugger;
@@ -967,10 +992,10 @@ static void e_use_run_bar(FENSTER *f, int running, WOPT *own_bar)
 {
  if (running)
  {
-  f->blst = dblst_run_bar;
-  f->nblst = e_bar_length(dblst_run_bar);
+  f->blst = e_run_bar_for(f);
+  f->nblst = e_bar_length(f->blst);
  }
- else if (f->blst == dblst_run_bar)
+ else if (e_is_run_bar(f->blst))
  {
   f->blst = own_bar;
   f->nblst = e_bar_length(own_bar);
@@ -1091,7 +1116,7 @@ int e_give_debug_bar(FENSTER *f)
   return(0);
 #ifdef DEBUGGER
  if (e_d_program_runs())
-  e_use_editor_bar(f, dblst_run_bar);
+  e_use_editor_bar(f, e_run_bar_for(f));
  else
   e_use_editor_bar(f, dblst_src_bar);
 #endif

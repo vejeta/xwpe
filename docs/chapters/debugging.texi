@@ -398,12 +398,14 @@ F7, F8 and F4 are refused until the program stops; the breakpoint and
 watch keys are not, their changes wait for the stop:
 
 @example
-F1 Help  ^Brk Pause  ^F2 Quit
+F1 Help  ^Brk Pause  ^F2 Quit       Runs: its input in Messages, Ctrl-G P
 @end example
 
 @noindent
-Under gdb the program's output makes Messages the window you type in,
-so Messages shows this bar too while the program runs.  A click on an
+What you type goes to the program in Messages only, and there the bar says
+so: @samp{You type to the program (Ctrl-D ends it)}.  Under a68g and the
+debug adapters, which take no input from the editor, the bar has its first
+three entries only.  A click on an
 entry sends the key it names; a click on @samp{^Brk Pause} pauses the
 program, also in a terminal that sends no Ctrl-Break.  When the session
 ends, the editing keys come back.  In the Modern key style the bar names
@@ -895,9 +897,14 @@ xwpe forwards your keystrokes to the program through the same
 pseudoterminal it uses to capture output, so the program sees a real
 terminal on stdin.  jdb works the same way: the Java program has the
 pty as its terminal, and so does pdb: a script that calls @code{input()}
-asks in Messages.  Under gdb, jdb and pdb, only text goes to the program
-(characters, @key{Enter} and @key{Backspace}) while it runs, and in
-Messages @kbd{Ctrl-D}, which ends its input; the menus,
+asks in Messages.  Only what you type in Messages goes to the program
+(characters, @key{Enter} and @key{Backspace}, and @kbd{Ctrl-D}, which ends
+its input).  In your file it is text for the file, also while the program
+waits: a password prompt shows nothing, and you would not see your text go
+there.  @kbd{Ctrl-G P} takes you to Messages.  When you answered there and a
+stop took you to the source, you are taken back when the program goes on
+and does not stop again at once; from your file, Run and Continue leave you
+in it.  The menus,
 the function keys and @kbd{Ctrl-F2} stay with the editor, so
 @samp{Debug @result{} Quit} still works while the program waits.  sdb,
 dbx and xdb leave the editor its keys in the same way while the program
@@ -914,10 +921,7 @@ editing, deleting or removing all watches is not refused: the list
 changes at once and the values come at the next stop.  Setting,
 removing or removing all breakpoints is not refused: the debugger is told at once, or
 at the next stop under sdb, dbx and xdb, the line hollow until it
-confirms.  Under gdb,
-jdb, pdb, sdb, dbx and xdb, @key{Enter} is text for the program from any
-window, the Stack window included; under a68g it is text for the file
-like the other keys. If the
+confirms.  If the
 program stops while a dialog, a menu, the File Manager, the Window list
 or another window that is not a source window is in front, the stop
 waits.  It is shown, marked in the source, as soon as you are back in a
@@ -1372,6 +1376,33 @@ package that provides @command{javac} and @command{jdb}.
 xwpe auto-selects pdb when opening a @file{.py} file.  No manual
 configuration is needed.  When another debugger was selected, the
 status row says that pdb starts.
+
+A first session, with a script that asks.  Type this into a file
+@file{hello.py}:
+
+@example
+name = input("What is your name? ")
+greeting = "Hello " + name
+print(greeting)
+@end example
+
+@enumerate
+@item
+Go to line 2 and press @kbd{Ctrl-G B}: the script is to stop there.
+@item
+Press @kbd{Ctrl-G R} (Run).  Messages shows @samp{What is your name?}.  The
+bottom row says where the answer goes.
+@item
+Press @kbd{Ctrl-G P} to be in Messages, type a name and press @key{Enter}.
+@item
+The script goes on and stops: you are back in @file{hello.py} and line 2 is
+marked.  Press @kbd{Ctrl-G W}, type @code{name} and press @key{Enter}: the
+Watches window shows the name you typed.
+@item
+Press @key{F8}.  Line 3 is marked, and a watch on @code{greeting} would show
+the whole sentence.  Press @kbd{Ctrl-G R}: the greeting appears in Messages
+and the script ends.
+@end enumerate
 
 pdb differences from gdb:
 

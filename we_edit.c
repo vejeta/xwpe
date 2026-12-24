@@ -278,28 +278,20 @@ static int e_key_is_program_text(int c)
 }
 
 /**
- * e_key_ends_program_input - Is this the key that ends the program's input?
- *
- * Ctrl-D does it in Messages, where the program asks, as in a terminal.  In
- * a window with the user's file it keeps its editor meaning: an end sent by
- * mistake cannot be taken back.
- * @c: the key; @f: the window on top.
- */
-static int e_key_ends_program_input(int c, FENSTER *f)
-{
- return c == CtrlD && e_window_pane(f) == WPE_PANE_MESSAGES;
-}
-
-/**
  * e_debug_console_input - Give the running program a key typed for it.
  * @c: the key; @f: the window on top.
+ *
+ * Messages is where the program asks, so what is typed there is its input,
+ * and Ctrl-D ends it, as in a terminal.  What the user types in his file is
+ * text for the file, whatever runs: a program that asks for a password shows
+ * nothing, and he would not see that his text went there.
  * Return: 1 when the program got it, 0 when it is the editor's.
  */
 static int e_debug_console_input(int c, FENSTER *f)
 {
- if (!e_d_run_takes_typed_text())
+ if (e_window_pane(f) != WPE_PANE_MESSAGES || !e_d_run_takes_typed_text())
   return 0;
- if (e_key_is_program_text(c) || e_key_ends_program_input(c, f))
+ if (e_key_is_program_text(c) || c == CtrlD)
  {
   e_d_pty_type(c);
   return 1;
