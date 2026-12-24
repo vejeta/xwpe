@@ -13,6 +13,7 @@
 #ifndef WE_UTF8_H
 #define WE_UTF8_H
 
+#include <ctype.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -35,6 +36,18 @@ int wcwidth(wchar_t c);
 #define E_UTF8_SURROGATE_LO  0xD800
 #define E_UTF8_SURROGATE_HI  0xDFFF
 #define E_UTF8_LAST_CODEPOINT 0x10FFFF
+
+/**
+ * e_utf8_is_name_byte - Is @c of a name: a letter, a digit, an underscore, or
+ * a byte of a letter beyond ASCII?
+ *
+ * What the user gets: the list of a file's symbols and the cursor that is kept
+ * through a rename take the same bytes for a name, in any script.
+ */
+static inline int e_utf8_is_name_byte(unsigned char c)
+{
+ return isalnum(c) || c == '_' || c >= 0x80;
+}
 
 /**
  * e_utf8_charlen - Bytes a character takes by its first byte alone: 1 for

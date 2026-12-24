@@ -7242,12 +7242,6 @@ static int buffer_rows_end_line(const STRING *rows, int y)
  return(rows[y].s[rows[y].len] == WPE_WR);
 }
 
-/** buffer_is_name_byte - Is @c of a name: a letter, a digit, an underscore, or part of a letter beyond ASCII? */
-static int buffer_is_name_byte(unsigned char c)
-{
- return(isalnum(c) || c == '_' || c >= 0x80);
-}
-
 /** buffer_is_gap_byte - Is @c a blank, a tab or a line break? */
 static int buffer_is_gap_byte(unsigned char c)
 {
@@ -7260,8 +7254,8 @@ static int buffer_word_len(const char *t, int len)
  int (*same)(unsigned char) = NULL;
  int n = 1;
 
- if (buffer_is_name_byte((unsigned char)t[0]))
-  same = buffer_is_name_byte;
+ if (e_utf8_is_name_byte((unsigned char)t[0]))
+  same = e_utf8_is_name_byte;
  else if (buffer_is_gap_byte((unsigned char)t[0]))
   same = buffer_is_gap_byte;
  while (same != NULL && n < len && same((unsigned char)t[n]))

@@ -14,8 +14,6 @@ WeSyntax.c | r6 | while (c != EOF && !isspace(c)) | a byte of the syntax file, f
 WeSyntax.c | r6 | while (c != EOF && isspace(c)); | a byte of the syntax file, from getc
 we_ai_path.c | r6 | kept[n++] = (char)tolower(c); | a byte of a path, not a key
 we_ai_ui.c | r4 | if (!list || c <= 0 || c > 0xff) return 0; | a letter of a list: a byte compared with the byte range
-we_buffer.c | r4 | return(isalnum(c) || c == '' || c >= 0x80); | buffer_is_name_byte: a byte of the buffer's text (a name's letter, or a byte of a letter beyond ASCII), not a key; the argument is an unsigned char
-we_buffer.c | r6 | return(isalnum(c) || c == '' || c >= 0x80); | buffer_is_name_byte: a byte of the buffer's text, not a key; the argument is an unsigned char
 we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, not a key
 we_commands.c | r6 | if (isalpha(c) && prev_letter) | a byte of a command name, not a key
 we_commands.c | r6 | prev_letter = isalpha(c) != 0; | a byte of a command name, not a key
@@ -26,8 +24,8 @@ we_fl_unix.c | r7 | if(!(sw & 1024)) | sw is the file finder's flag word (bit 10
 we_fl_unix.c | r7 | if(!(sw & 512)) | sw is the file finder's flag word (bit 512: go into the folders below), not a key
 we_hfkt.c | r4 | else if (c >= 0xe0 && c <= 0xfe) | a byte of a help file: a Latin-1 or UTF-8 lead byte
 we_opt.c | r6 | return toupper(c) == header[nc]; | a byte of a header name, not a key
-we_symbols.c | r4 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
-we_symbols.c | r6 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
+we_utf8.h | r4 | return isalnum(c) || c == '' || c >= 0x80; | e_utf8_is_name_byte: a byte of a text (a name's letter, or a byte of a letter beyond ASCII), not a key; the argument is an unsigned char
+we_utf8.h | r6 | return isalnum(c) || c == '' || c >= 0x80; | e_utf8_is_name_byte: a byte of a text, not a key; the argument is an unsigned char
 we_synrow.c | r6 | c = toupper(c); | a byte of the text being coloured, not a key
 we_synrow.c | r6 | if (!w->text_seen && !isspace(c) && class != WPE_SYN_COMMENT) | a byte of the text being coloured, not a key
 we_synrow.c | r6 | if (isalpha(c)) | a byte of the text being coloured, not a key

@@ -21,6 +21,7 @@
 
 #include "we_symbols.h"
 #include "we_synrow.h"
+#include "we_utf8.h"      /* what a byte of a name is */
 
 /* ---------------------------------------------------------------------- */
 /* The vocabulary                                                         */
@@ -87,13 +88,6 @@ static const SymVocab VOCAB[] = {
 
 /** The word of the preprocessor that defines a macro, as D2 reads it. */
 static const char SYM_DEFINE_WORD[] = "define";
-
-/** A character a word is made of: a letter, a digit, an underscore, or a
-    byte of a multibyte character. */
-static int sym_is_word_byte(int c)
-{
- return isalnum(c) || c == '_' || c >= 0x80;
-}
 
 /**
  * sym_same_word - Is the text of @len bytes the word @word.
@@ -369,7 +363,7 @@ static int sym_run_end(const unsigned char *cls, int len, int n, int want)
 /** Where the word that starts at @n ends, never past @limit. */
 static int sym_word_end(const unsigned char *s, int limit, int n)
 {
- while (n < limit && sym_is_word_byte(s[n]))
+ while (n < limit && e_utf8_is_name_byte(s[n]))
   n++;
  return n;
 }
@@ -378,7 +372,7 @@ static int sym_word_end(const unsigned char *s, int limit, int n)
     @limit when there is none. */
 static int sym_skip_to_word(const unsigned char *s, int limit, int n)
 {
- while (n < limit && !sym_is_word_byte(s[n]))
+ while (n < limit && !e_utf8_is_name_byte(s[n]))
   n++;
  return n;
 }
@@ -530,7 +524,7 @@ static void sym_lex_operator(SymScan *sc, int row, const unsigned char *s, int n
  SymTok *last = sc->nt ? &sc->tok[sc->nt - 1] : NULL;
 
  if (last && last->kind == TK_OP && last->row == row &&
-     last->col + last->len == n && sym_is_word_byte(s[n]))
+     last->col + last->len == n && e_utf8_is_name_byte(s[n]))
  {
   if (sym_reserve((void **) &sc->arena, &sc->cap_a, 1, sc->na + 2))
   {
@@ -580,11 +574,11 @@ static int sym_keyword_is_word(const WpeSyntaxRule *rule,
                                const unsigned char *cls, const unsigned char *s,
                                int len, int n)
 {
- if (!sym_is_word_byte(s[n]))
+ if (!e_utf8_is_name_byte(s[n]))
   return 0;
  if (n == 0 || cls[n - 1] != WPE_SYN_KEYWORD)
   return 1;
- if (sym_is_word_byte(s[n - 1]))
+ if (e_utf8_is_name_byte(s[n - 1]))
   return 0;
  return !sym_long_operator_at(rule, s, len, n - 1);
 }
@@ -633,7 +627,7 @@ static void sym_lex_row(SymScan *sc, int row, const unsigned char *s,
    }
    break;
   case WPE_SYN_TEXT:
-   if (sym_is_word_byte(s[n]))
+   if (e_utf8_is_name_byte(s[n]))
    {
     end = sym_run_end(cls, len, n, WPE_SYN_TEXT);
     end = sym_word_end(s, end, n);

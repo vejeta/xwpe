@@ -215,7 +215,7 @@ e_lsp_units_make we_lsp_pos.c
 lsp_char_key we_lsp_pos.c
 PCRE2_NOTEOL we_rowfind.c
 ROWFIND_WORD_CHAR we_rowfind.c
-isalnum we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c we_buffer.c
+isalnum we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_errpat.c
 uselocale
 newlocale
 WPE_ROWFIND_STANDIN_BASE we_rowfind.c
