@@ -860,21 +860,23 @@ LONG_TMPDIR_PARTS = 40            # components of the very long TMPDIR
 LONG_TMPDIR_PART = "d" * 40       # each as long as this
 
 
-def test_a_very_long_tmpdir_as_the_second_line_keeps_its_reason(tmp_path):
+@pytest.mark.parametrize("letter", ["d", "\u00e9", "\u6587"])
+def test_a_very_long_tmpdir_as_the_second_line_keeps_its_reason(tmp_path, letter):
     """The kept notice holds 512 bytes: the path is cut in its middle, the words that say why and what to do stay."""
     work = tmp_path / "proj"
     work.mkdir()
     (work / "xwperc").write_text("[General]\nInfoDir : /evil/info\n")
     home = str(tmp_path / "home")
     persist.write_xwperc(home, ["AIContain : strict"])
-    long_dir = str(tmp_path) + ("/" + LONG_TMPDIR_PART) * LONG_TMPDIR_PARTS
-    assert len(long_dir) > 1500, len(long_dir)
+    long_dir = str(tmp_path) + ("/" + letter * len(LONG_TMPDIR_PART)) * LONG_TMPDIR_PARTS
+    assert len(long_dir.encode()) > 1500, len(long_dir)
     env = {"HOME": home, "XDG_CONFIG_HOME": "", "TMPDIR": long_dir}
     with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
         wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
         boxed = box_text(s.display(drain=0.2), "Message")
     assert "set TMPDIR to a folder you can write, with room." in boxed, boxed
     assert "..." in boxed, boxed
+    assert "\ufffd" not in boxed, boxed          # the cut never splits a letter
 
 
 # @scenario SC-optline-34

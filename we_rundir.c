@@ -256,7 +256,8 @@ static void run_record_write(const char *path)
    words after the paths (the reason and what to do) are never what is cut. */
 #define RUN_TROUBLE_NAMED_MAX 110
 #define RUN_TROUBLE_USED_MAX  50
-#define RUN_TROUBLE_MARK      "..."
+#define RUN_UTF8_CONTINUE_MASK 0xC0     /* the bits that tell a continuation byte of a letter ... */
+#define RUN_UTF8_CONTINUE      0x80     /* ... from the first byte of one */
 
 /**
  * run_path_middle - Copy @path, cut in its middle with a mark when it is longer than @max bytes.
@@ -266,15 +267,17 @@ static void run_record_write(const char *path)
  */
 static void run_path_middle(char *out, size_t n, const char *path, size_t max)
 {
- size_t len = strlen(path), head, tail;
+ size_t len = strlen(path), head, from;
 
- if (len <= max || n < max + sizeof RUN_TROUBLE_MARK) {
+ if (len <= max || n < max + sizeof WPE_FMT_CUT_MARK) {
   (void)wpe_fmt_shown(out, n, "%s", path);
   return;
  }
- head = max / 2;
- tail = max - head;
- (void)wpe_fmt_shown(out, n, "%.*s%s%s", (int)head, path, RUN_TROUBLE_MARK, path + len - tail);
+ head = (size_t)wpe_fmt_cut_len(path, max / 2);          /* a letter is never split at either cut */
+ from = len - (max - max / 2);
+ while (path[from] != '\0' && ((unsigned char)path[from] & RUN_UTF8_CONTINUE_MASK) == RUN_UTF8_CONTINUE)
+  from++;
+ (void)wpe_fmt_shown(out, n, "%.*s%s%s", (int)head, path, WPE_FMT_CUT_MARK, path + from);
 }
 
 /**
@@ -284,8 +287,8 @@ static void run_path_middle(char *out, size_t n, const char *path, size_t max)
  */
 static void run_trouble_note(const char *named, const char *why, const char *used)
 {
- char named_shown[RUN_TROUBLE_NAMED_MAX + sizeof RUN_TROUBLE_MARK];
- char used_shown[RUN_TROUBLE_USED_MAX + sizeof RUN_TROUBLE_MARK];
+ char named_shown[RUN_TROUBLE_NAMED_MAX + sizeof WPE_FMT_CUT_MARK];
+ char used_shown[RUN_TROUBLE_USED_MAX + sizeof WPE_FMT_CUT_MARK];
 
  run_path_middle(named_shown, sizeof named_shown, named ? named : "", RUN_TROUBLE_NAMED_MAX);
  run_path_middle(used_shown, sizeof used_shown, used ? used : "", RUN_TROUBLE_USED_MAX);
