@@ -148,6 +148,12 @@ asan_configure() {
 # kept between runs, so a tree that changed since the last copy costs a partial
 # rebuild and not a full one: a stale we-asan tests the editor as it was, and
 # the scenario harness calls this whenever a source file is newer than it.
+# Undefined behaviour is checked beside addresses and ends the editor, as it
+# ends a unit in asan_check: gcc's checker only prints its finding, to the
+# terminal the editor paints, where no row would ever see it.  The object of
+# tests/sanitizer_defaults.c, linked in, writes it beside the address reports.
+# Objects of a build with other flags are cleaned first: make does not know that
+# its flags changed.
 # Returns 0 on success. On failure: prints the failing step to stderr, does not
 # copy we-asan nor touch the wpe-asan/xwpe-asan links, returns non-zero.
 build_asan_binary() {
@@ -160,9 +166,15 @@ build_asan_binary() {
   asan_copy_sources
   asan_bootstrap || { echo "run-tests.sh: asan_bootstrap failed" >&2; return 1; }
   asan_configure || { echo "run-tests.sh: asan_configure failed" >&2; return 1; }
+  build_flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -g -O1 -fno-omit-frame-pointer"
+  if [ "$(cat "$asan_src/build-flags" 2>/dev/null)" != "$build_flags" ]; then
+    (cd "$asan_src" && make clean >/dev/null 2>&1) || :
+    printf '%s\n' "$build_flags" > "$asan_src/build-flags"
+  fi
   (cd "$asan_src" &&
-   make CFLAGS="-fsanitize=address -g -O1 -fno-omit-frame-pointer" \
-        LDFLAGS="-fsanitize=address" >/dev/null) \
+   ${CC:-cc} -std=gnu17 -g -O1 -c -o sanitizer_defaults.o "$top/tests/sanitizer_defaults.c" &&
+   make CFLAGS="$build_flags" \
+        LDFLAGS="-fsanitize=address,undefined $asan_src/sanitizer_defaults.o" >/dev/null) \
     || { echo "run-tests.sh: make failed" >&2; return 1; }
   cp "$asan_src/we" "$top/we-asan"
   ln -sfn we-asan "$top/wpe-asan"  # the name turns programming mode on (see above)
