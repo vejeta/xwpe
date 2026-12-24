@@ -843,7 +843,7 @@ def test_a_debugger_killed_at_a_stop_ends_the_session_without_a_key(tmp_path):
         os.kill(_children(w, "gdb")[0], signal.SIGKILL)
         assert _wait_for(w, lambda: _mark_line(w) is None, STEP_TIMEOUT_S), _screen(w)
         assert _wait_for(w, lambda: said in w.display(drain=0)[-1], STEP_TIMEOUT_S), _screen(w)
-        assert any(said in row for row in _messages_lines(w)), _screen(w)
+        assert _wait_for(w, lambda: any(said in row for row in _messages_lines(w)), STEP_TIMEOUT_S), _screen(w)
         assert not _children(w, "gdb"), "a new gdb was started"
 
 
