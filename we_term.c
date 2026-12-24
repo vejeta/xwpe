@@ -3904,6 +3904,25 @@ static void e_t_keep_handed_output(void)
 }
 
 /**
+ * e_t_blank_last_row - Clear the bottom row of the terminal when the screen took a new size.
+ *
+ * What the user gets: no cell of the old screen stays at the end of the bottom row.  The terminal keeps what it
+ * showed when it shrinks, and the cell at the lower right corner is the one a curses of any system may leave
+ * unwritten (a terminal that cannot take a character there without scrolling).  Clearing the row to its end
+ * writes nothing that scrolls, so that cell is blank at worst, and the editor repaints the row after it.  Not
+ * while the screen is handed to a program: its output stays.
+ */
+static void e_t_blank_last_row(void)
+{
+#ifdef NCURSES
+ if (e_t_term_state == E_T_TERM_HANDED)
+  return;
+ move(LINES - 1, 0);
+ clrtoeol();
+#endif
+}
+
+/**
  * e_t_take_resize - Take the terminal's new size for the editor.
  *
  * ncurses has already called resizeterm() and updated LINES and COLS.  The
@@ -3932,6 +3951,7 @@ static void e_t_take_resize(void)
  e_t_drain_resizes();
  if (e_screen_take(COLS, LINES, &old_scol, &old_slns) != WPE_GRID_CHANGED)
   return;
+ e_t_blank_last_row();
  if (e_t_term_state == E_T_TERM_HANDED || e_work_open())
   wpe_layout_note_resize(old_scol, old_slns);
  else
