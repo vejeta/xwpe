@@ -41,6 +41,7 @@ typedef struct {
  char        after[WPE_KEPT_HEX]; /* the digest of the file as the run left it, "" when it is gone or was not read */
  char       *path;
  int         gone;                /* not in the text: the run took the file away */
+ int         link;                /* not in the text: the run left a link under the name */
  int         pending;             /* not in the text: git holds the old text and it is not copied yet */
 } WpeKeptFile;
 

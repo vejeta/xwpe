@@ -61,6 +61,12 @@ ENGINE = textwrap.dedent('''\
                 import os
                 os.unlink(name)
             sys.exit(3)
+        if MODE == "links":
+            import os
+            os.unlink("old.txt")
+            for name in ("old.txt", "made1.txt"):
+                os.symlink("t.c", name)
+            sys.exit(3)
         write("made%d.txt" % turn, "made\\n", "m%d" % turn)
         write("old.txt", "turn %d\\n" % turn, "o%d" % turn)
         emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE%d" % turn}]}})
@@ -558,6 +564,42 @@ def test_r_leaves_a_link_he_put_in_the_place_of_a_file(tmp_path, git):
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
     assert [(ws.dir / n).is_symlink() for n in ("old.txt", "made1.txt")] == [True, True]
     assert outside.read_text() == HIS
+
+
+# @scenario SC-ai-review-kept-15
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_r_leaves_a_file_he_put_in_the_place_of_a_link_of_the_run(tmp_path, git):
+    ws = Ws(tmp_path, "links", git=git)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        for name in ("old.txt", "made1.txt"):
+            assert (ws.dir / name).is_symlink()
+            (ws.dir / name).unlink()
+            (ws.dir / name).write_text(HIS)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+    left = [(ws.dir / n).read_text() if (ws.dir / n).exists() else None for n in ("old.txt", "made1.txt")]
+    assert left == [HIS, HIS], left
+
+
+# @scenario SC-ai-review-kept-15
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_r_takes_back_the_links_of_the_run_when_nobody_wrote_since(tmp_path, git):
+    ws = Ws(tmp_path, "links", git=git)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+    assert not (ws.dir / "old.txt").is_symlink() and (ws.dir / "old.txt").read_text() == OLD
+    assert not (ws.dir / "made1.txt").is_symlink()
 
 
 # @scenario SC-ai-review-kept-16

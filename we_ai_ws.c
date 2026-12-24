@@ -6698,7 +6698,8 @@ static int ws_is_written_since(const char *path)
  if (now.what != WS_ID_FILE && now.what != WS_ID_LINK) return 0;
  k = wpe_kept_find(&ck_kept, path);
  if (!k || k->gone) return !k || !ws_kept_is_the_copy(k, &now);        /* the run had not touched it, or had removed it */
- if (!k->after[0]) return 0;                                      /* it was no plain file when the run ended, or could not be read */
+ if (k->link) return now.what == WS_ID_FILE && !ws_kept_is_the_copy(k, &now);      /* the run left a link, and a file is there now */
+ if (!k->after[0]) return 0;                                      /* it could not be read when the run ended */
  if (now.what == WS_ID_LINK) return 1;
  return strcmp(now.sha, k->after) != 0 && !ws_kept_is_the_copy(k, &now);
 }
@@ -6889,6 +6890,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  k->mode = WPE_KEPT_NO_MODE;
  ws_ident_take(c->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ k->link = now.what == WS_ID_LINK;
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
  if (c->kind != WPE_CK_STAYED && c->kind != WPE_CK_REMOVED) return;
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
