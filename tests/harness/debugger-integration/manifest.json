@@ -652,6 +652,10 @@
   {"id": "SC-debug-169","requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]},
   {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_pause_in_a_wait_marks_the_users_own_line", "status": "new", "needs": []},
   {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_output_whole.py::test_the_end_of_a_long_output_is_there", "status": "new", "needs": ["dlv", "gdb"]},
-  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_output_whole.py::test_a_megabyte_on_stderr_is_whole", "status": "new", "needs": ["gdb", "dlv", "lldb-dap", "jdb"]}
+  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_output_whole.py::test_a_megabyte_on_stderr_is_whole", "status": "new", "needs": ["gdb", "dlv", "lldb-dap", "jdb"]},
+  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_output_whole.py::test_a_script_that_writes_much_under_pdb_runs_as_in_a_terminal", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_output_whole.py::test_an_algol_program_that_writes_much_to_stderr_runs_as_in_a_terminal", "status": "new", "needs": ["a68g"]},
+  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debugged_output_whole.py::test_a_script_writes_a_megabyte_to_stderr_under_pdb", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-173", "requirement": "What a start and a stop say to the user", "layer": "wayland", "test": "tests/wayland/test_debugged_output_whole.py::test_a_script_writes_a_megabyte_to_stderr_under_pdb", "status": "new", "needs": ["python3"]}
  ]
 }

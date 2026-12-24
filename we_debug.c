@@ -8791,6 +8791,22 @@ static void e_d_exec_fail(void)
 }
 
 /**
+ * e_d_program_shares_errors - Is the debugger's error stream the program's
+ * own too?
+ *
+ * pdb and a68g run the program in their own process, so what it writes to
+ * stderr goes where their errors go.  That stream is then made one with the
+ * output, as "2>&1" makes it in a terminal: it is read all the time, and no
+ * write of the program fails, or waits for ever, for want of room.  Both say
+ * their own refusals on their output.
+ * Return: 1 for pdb and a68g.
+ */
+static int e_d_program_shares_errors(void)
+{
+ return(e_deb_type == DEB_PDB || e_deb_type == DEB_A68G);
+}
+
+/**
  * e_d_child_errors_nonblocking - Say whether the debugger being started
  * writes its errors without waiting for the editor to read them.
  *
@@ -8799,10 +8815,13 @@ static void e_d_exec_fail(void)
  * a long burst of program output then hangs the session or ends it as if
  * the program had exited.  Its errors do not wait, since the editor reads
  * them only between output lines; jdb cannot write either way but waiting.
+ * Never asked of a debugger whose error stream the program shares
+ * (e_d_program_shares_errors): what the program writes to is left as a
+ * terminal is.
  */
 static int e_d_child_errors_nonblocking(void)
 {
- return(e_deb_type != DEB_JDB);
+ return(e_deb_type != DEB_JDB && !e_d_program_shares_errors());
 }
 
 /**
@@ -9888,6 +9907,7 @@ static int e_d_start_on_pipes(FENSTER *f, WpeStartPlan *plan)
  io.group = WPE_CHILD_OWN_SESSION;
  io.die_with_editor = 1;
  io.stderr_nonblocking = e_d_child_errors_nonblocking();
+ io.stderr_to_stdout = e_d_program_shares_errors();
  io.side_pty_slave = e_d_debugger_side_pty();
  io.exec_failed = e_p_msg[ERR_IN_COMMAND];
  ret = e_d_debugger_start(plan, &io);
@@ -9991,7 +10011,8 @@ static int e_d_script_write(char *file, size_t n, char **argv)
  else
   fprintf(fp, "tty > %s\n", npipe[1]);
  e_d_script_command(fp, argv);
- fprintf(fp, " < %s > %s 2> %s\n", npipe[0], npipe[1], npipe[2]);
+ fprintf(fp, " < %s > %s 2> %s%s\n", npipe[0], npipe[1], npipe[2],
+         e_d_program_shares_errors() ? " 2>&1" : "");   /* the editor waits for all three pipes to be opened */
  e_d_script_forget_pid(fp);
  fprintf(fp,
    "echo 'type <Return> to continue' > /dev/tty\nread i < /dev/tty\n");

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A Python script or an Algol 68 program under the debugger can write to stderr
+  as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
+  failed with "write could not complete without blocking", an error the script
+  never gets outside the debugger; in the graphical editor the Python script
+  stood still in the write.  Rows: tests/test_debugged_output_whole.py and its
+  X11 and Wayland rows.
 * The last lines a Go program printed before it ended are shown.  Of 1,000
   lines the last 60 to 100 were missing.  Rows:
   tests/test_debugged_output_whole.py.
