@@ -451,10 +451,10 @@ Bugs fixed in 1.6.x:
   Max. Columns never leaves an accent alone on the next row.  The file keeps
   its bytes.
 * Pasting a big text into a window in the terminal is much faster. The window
-  was drawn again after every pasted character, so 200 kB took about 40
-  seconds of processor time; it is now drawn when the terminal has no more
-  bytes ready and at least every tenth of a second, and the same paste takes
-  about 4. One Ctrl-U takes the whole paste back (it took one letter a key),
+  was drawn again after every pasted character, and the whole screen compared
+  with the terminal's, so 200 kB took about 40 seconds of processor time; both
+  are now done when the terminal has no more bytes ready and at least every
+  tenth of a second, and the same paste takes between 1 and 2. One Ctrl-U takes the whole paste back (it took one letter a key),
   and Ctrl-R puts it again. The text, its line breaks and the cursor are the
   same. Text pasted into a program file goes in as it is: its lines are no
   longer indented a second time on top of their own indent, and its Tabs stay

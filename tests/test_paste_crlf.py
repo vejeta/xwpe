@@ -9,6 +9,8 @@ into that CR's line break (e_t_paste_swallows_lf), while a lone LF -- or
 two of them, a blank line in a Unix paste -- still breaks the line as
 before.
 """
+import re
+
 from wpe_driver import ALT, WpeSession, wait_screen
 
 ESC = "\033"
@@ -52,6 +54,24 @@ def test_a_big_paste_is_not_drawn_after_every_character(tmp_path):
     assert written <= PASTE_PAINT_BYTES_PER_BYTE * len(text), \
         "the editor wrote %d bytes to the terminal for %d pasted: %.1f per byte" % (
             written, len(text), written / len(text))
+
+
+# A showing of the screen puts the terminal's cursor in its place.  When the
+# editor made one for each pasted byte, the cursor went one cell to the right on
+# the wire for each, and the showings were two thirds of the work of a paste.
+CURSOR_RIGHT = re.compile(rb"\x1b\[C")
+PASTED_BYTES_PER_MOVE = 20
+
+
+def test_a_big_paste_does_not_show_the_screen_for_every_character(tmp_path):
+    text = "".join("line %05d abcdefghijklmnopqrstuvwxyz\n" % i for i in range(PASTE_LINES))
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        before = len(s.raw)
+        s.key(PASTE_BEG + text + PASTE_END, delay=0.5)
+        assert wait_screen(s, " %d:1 " % (PASTE_LINES + 1), 60), "the cursor never came to the paste's end"
+        moves = len(CURSOR_RIGHT.findall(bytes(s.raw[before:])))
+    assert moves <= len(text) / PASTED_BYTES_PER_MOVE, \
+        "the cursor was moved %d times for %d pasted bytes" % (moves, len(text))
 
 
 CTRL_U = "\x15"

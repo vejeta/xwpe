@@ -104,7 +104,7 @@ we_startplan.c wpe_startplan_free 65
 we_term.c WpeDllInit 103
 we_term.c e_find_key 96
 we_term.c e_t_initscr 89
-we_term.c e_t_refresh 92
+we_term.c e_t_refresh 90
 we_term.c init_cursor 199
 we_unix.c e_compstr 80
 we_unix.c e_find_files 64

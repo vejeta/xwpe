@@ -393,6 +393,59 @@ static int e_t_paste_pace_asks(int mode, int when)
  return(e_paste_pace_hook());
 }
 
+/* When the reader last showed the screen before a read, and whether it has
+   put a showing off since (e_t_show_for_read). */
+static long s_t_shown_ms = 0;
+static int s_t_show_owed = 0;
+/* The terminal's cursor was not moved to where the editor has it, and a
+   showing is running, whose moves are made (fk_t_locate). */
+static int s_t_move_owed = 0;
+static int s_t_showing = 0;
+
+/**
+ * e_t_paste_puts_off - Does the editor's window take a paste whose text it
+ * paints in turns, so that between them nothing changes on the screen?
+ */
+static int e_t_paste_puts_off(void)
+{
+ return(s_t_decoder_paste && e_paste_pace_hook != NULL);
+}
+
+/** e_t_show_now - Show what the editor painted, and owe nothing more. */
+static void e_t_show_now(void)
+{
+ s_t_show_owed = 0;
+ s_t_shown_ms = (long)wpe_clock_ms();
+ e_refresh();
+}
+
+/**
+ * e_t_show_for_read - The editor is about to read a key: show what it painted.
+ *
+ * What the user gets: a paste of a whole file goes in at the speed its text is
+ * put in.  The window is not painted for a pasted character
+ * (e_paste_defers_paint), and to compare the screen with what the terminal
+ * shows, for each of them, was two thirds of the work of the paste.  So while
+ * such a paste streams the screen is shown every tenth of a second, as often as
+ * its owed paint is asked for, and before the reader waits (e_t_show_owed).
+ */
+static void e_t_show_for_read(void)
+{
+ if (e_t_paste_puts_off() && (long)wpe_clock_ms() < s_t_shown_ms + E_T_PASTE_PACE_MS)
+ {
+  s_t_show_owed = 1;
+  return;
+ }
+ e_t_show_now();
+}
+
+/** e_t_show_owed - The reader is about to wait: show what it put off. */
+static void e_t_show_owed(void)
+{
+ if (s_t_show_owed)
+  e_t_show_now();
+}
+
 /**
  * e_t_paste_end_run - A paste's end is reached: act on it.
  *
@@ -2216,6 +2269,29 @@ static void e_t_shown_cell(int at, const SCREENCELL *cell)
  altschirm[at] = *cell;
 }
 
+/**
+ * e_t_showing_begin - The screen is about to be sent: hide the cursor, and
+ * make the move a streaming paste put off, since the walk over the cells
+ * takes the terminal's cursor to be where the editor has it.
+ */
+static void e_t_showing_begin(void)
+{
+ s_t_showing = 1;
+ if (s_t_move_owed)
+  term_move(cur_x, cur_y);
+ s_t_move_owed = 0;
+ fk_cursor(0);
+}
+
+/** e_t_showing_end - The cells are sent: show the cursor at column @x of row @y, and flush. */
+static void e_t_showing_end(int x, int y)
+{
+ fk_cursor(1);
+ fk_locate(x, y);
+ s_t_showing = 0;
+ term_refresh();
+}
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
@@ -2226,7 +2302,7 @@ int e_t_refresh()
  sigprocmask(SIG_BLOCK, &block, &prev);
  ref_slns = MAXSLNS < LINES ? MAXSLNS : LINES;
  ref_scol = MAXSCOL < COLS  ? MAXSCOL : COLS;
- fk_cursor(0);
+ e_t_showing_begin();
  for(i = 0; i < ref_slns; i++)
   for(j = 0; j < ref_scol; j++)
   {
@@ -2304,9 +2380,7 @@ int e_t_refresh()
     e_t_shown_cell(at, &schirm[at]);
    }
   }
- fk_cursor(1);
- fk_locate(x, y);
- term_refresh();
+ e_t_showing_end(x, y);
  sigprocmask(SIG_SETMASK, &prev, NULL);
  return(0);
 }
@@ -3513,8 +3587,9 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    e_t_given_event(ev, WPE_TOP_CHANGED);
    return(1);
   }
+  e_t_show_owed();
   e_t_paste_note_due();
-  step = e_t_turn_wait(mode, ev, &slept);
+  step =e_t_turn_wait(mode, ev, &slept);
   if (step == E_T_TURN_EVENT)
    return(1);
   if (step == E_T_TURN_NONE)
@@ -4301,7 +4376,7 @@ static int e_t_read_key(int mode)
 #endif
   if (mode == E_T_READ_WAIT)
   {
-   e_refresh();
+   e_t_show_for_read();
    e_t_test_crash_hook();
   }
   if (!e_t_read_turn(mode, &ev))
@@ -4522,9 +4597,24 @@ int e_find_key(int c, int j, int sw)
 }
 #endif
 
+/**
+ * fk_t_locate - Put the terminal's cursor at column @x of row @y.
+ *
+ * While a paste streams between two showings of its text only the place is
+ * kept: the cursor goes there with the text, at the next showing.  Curses
+ * writes to the terminal at every read after a move, one write for each pasted
+ * character.
+ */
 int fk_t_locate(int x, int y)
 {
- if (col_num > 0) 
+ if (!s_t_showing && e_t_paste_puts_off())
+ {
+  cur_x = x;
+  cur_y = y;
+  s_t_move_owed = 1;
+  return(y);
+ }
+ if (col_num > 0)
  {
   fk_colset(e_gt_col(cur_x, cur_y));
 #ifdef NCURSES
