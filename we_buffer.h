@@ -578,7 +578,8 @@ long   e_buffer_test_trim_walked(int reset);
 #define E_BUFFER_FAULT_COMMENT    12   /* "comment": Ctrl-/ and the other comment commands */
 #define E_BUFFER_FAULT_EOL        13   /* "line-breaks": File > Line Breaks */
 #define E_BUFFER_FAULT_CLIPBOARD  14   /* "clipboard": Copy or Cut into the editor's clipboard */
-#define E_BUFFER_FAULT_FIRED       1  /* the token of the action that fired it */
+#define E_BUFFER_FAULT_SETTLE     15   /* "settle": the rows a key fills at its end */
+#define E_BUFFER_FAULT_FIRED       1 /* the token of the action that fired it */
 
 void   e_buffer_test_fault_arm_from_owner(void);
 void   e_buffer_test_fault_arm(int point, int n);

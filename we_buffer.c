@@ -47,7 +47,7 @@ static int buffer_fault_skip = 0;
    (we_testseam.h), in the order of E_BUFFER_FAULT_*, NONE excluded: the
    table's id is the point minus one.  The names a trace prints come from
    the table. */
-#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_CLIPBOARD + 1)
+#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_SETTLE + 1)
 #define BUFFER_FAULT_TIE(point, id) \
  _Static_assert((point) == (int)(id) + 1, "buffer fault point and test seam id differ")
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_MOVE, WPE_TEST_FAULT_BLOCK_MOVE);
@@ -64,6 +64,7 @@ BUFFER_FAULT_TIE(E_BUFFER_FAULT_REPLACE, WPE_TEST_FAULT_REPLACE);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_COMMENT, WPE_TEST_FAULT_COMMENT);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_EOL, WPE_TEST_FAULT_LINE_BREAKS);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_CLIPBOARD, WPE_TEST_FAULT_CLIPBOARD);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_SETTLE, WPE_TEST_FAULT_SETTLE);
 
 /**
  * buffer_fault_name - The name a trace line gives a fault point.
@@ -9120,13 +9121,14 @@ static int buffer_newest_step_pieces(const BUFFER *b)
  */
 int e_buffer_key_settle(BUFFER *b)
 {
- int first, line, last = b->key_last, was_open = b->step_depth > 0;
+ int first, line, last = b->key_last, was_open = b->step_depth > 0, fault;
  const Undo *newest = b->ud;
  unsigned serial = b->text_serial;
  POINT before, after;
 
  if (b->key_first < 0 || newest == NULL)
   return(0);
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_SETTLE);
  if (last >= b->mxlines)
   last = b->mxlines - 1;
  for (first = b->key_first; last >= first; last = line - 1)
@@ -9136,9 +9138,14 @@ int e_buffer_key_settle(BUFFER *b)
   if (line < last || !wpe_row_ends_line(b, line) || (line > 0 && !wpe_row_ends_line(b, line - 1)))
    (void) buffer_settle_line(b, line, last, 1);
  }
+ e_buffer_test_fault_leave(fault);
  b->key_first = b->key_last = -1;
  if (b->ud == newest)
+ {
+  if (!was_open)
+   b->step_depth = b->step_pushed = 0; /* opened for rows there was no memory for: the step is as the key closed it */
   return(b->text_serial != serial);
+ }
  after = b->b;
  before = (newest->flags & E_UNDO_KEY_AT) ? newest->key_at : b->key_at;    /* a paste's first key */
  e_buffer_cursor_view_keep(b, buffer_newest_step_pieces(b), &before, &after);
