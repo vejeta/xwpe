@@ -28283,9 +28283,23 @@ static void host_stop_engine(void)
  g_host_turn = 0;
 }
 
+/**
+ * host_review_window - Give the owed review a window when the session's own was closed.
+ *
+ * Return: 1 when it has one, 0 when no window is open.
+ */
+static int host_review_window(void)
+{
+ if (!g_host_win)
+  g_host_win = e_window_top(g_host_cn);
+ return g_host_win != NULL;
+}
+
 /** host_review_and_end - Show him what the given-up session changed; then the session ends. */
 static void host_review_and_end(void)
 {
+ if (!host_review_window())
+  return;                            /* it is still owed: he opens it from his next window */
  g_host_review_owed = 0;
  ai_review_changes(g_host_win);
  if (g_host)                         /* closing its window ends the session by itself */
@@ -28310,7 +28324,7 @@ static int host_review_waits(void)
 static void host_review_turn(void *data)
 {
  (void)data;
- if (!g_host || !g_host_review_owed) return;
+ if (!g_host || !g_host_review_owed || !host_review_window()) return;
  if (host_review_waits()) {
   ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
   return;
@@ -29184,17 +29198,6 @@ static void ai_chat_input_drop_for_window(FENSTER *closing)
 }
 
 #ifdef WPE_AI_AGENT_HOST
-/** host_window_that_stays - The topmost window but the one that closes (@closing), or NULL when it is the last. */
-static FENSTER *host_window_that_stays(FENSTER *closing)
-{
- int i;
-
- for (i = g_host_cn->mxedt; i > 0; i--)
-  if (g_host_cn->f[i] != closing)
-   return g_host_cn->f[i];
- return NULL;
-}
-
 /**
  * ai_host_drop_for_window - End the hosted agent session anchored to the window.
  * @closing: the window e_window_close is about to free.
@@ -29202,20 +29205,17 @@ static FENSTER *host_window_that_stays(FENSTER *closing)
  * The host renders its events through its anchor window; ending the session
  * here (silently, the pane message would need the window) stops the child and
  * its fd-loop callback before the window is freed.  A session that was given
- * up and waits for its review has no engine any more: the review needs only
- * some window, so it goes on in one that stays, and closing the file loses
+ * up and waits for its review has no engine any more: the review opens in the
+ * window he is in by then (host_review_window), and closing the file loses
  * nothing.
  */
 static void ai_host_drop_for_window(FENSTER *closing)
 {
- FENSTER *stays;
-
  if (!g_host || g_host_win != closing)
   return;
- stays = host_window_that_stays(closing);
- if (g_host_review_owed && stays) {
-  wpe_ai_trace("host review goes on in another window");
-  g_host_win = stays;
+ if (g_host_review_owed) {
+  wpe_ai_trace("host review goes on without its window");
+  g_host_win = NULL;
   return;
  }
  wpe_ai_trace("host target gone");
