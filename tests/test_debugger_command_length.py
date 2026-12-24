@@ -25,6 +25,7 @@ import subprocess
 import pytest
 
 import deep_folder
+from gui_owner import run_tool
 from host_tools import needs
 from wpe_driver import WpeSession
 from test_startplan_debug import CTRL_G, RAN_WAIT, RUN_IT, SETTLE, Folder, _screen, _wait
@@ -108,8 +109,8 @@ class LongFolder(Folder):
 def _gdb_canary(folder, seed):
     """The real gdb, started directly in the folder, runs the program there."""
     (folder.ws / "t.c").write_text(seed)
-    subprocess.run([shutil.which("gcc") or "cc", "-g", "-o", str(folder.ws / "t.e"), str(folder.ws / "t.c")],
-                   check=True, timeout=CANARY_S)
+    run_tool([shutil.which("gcc") or "cc", "-g", "-o", str(folder.ws / "t.e"), str(folder.ws / "t.c")],
+             CANARY_S, check=True)
     env = _clean_env(folder)
     subprocess.run(["gdb", "-q", "-batch", "-ex", "run", str(folder.ws / "t.e")],
                    cwd=str(folder.ws), env=env, timeout=CANARY_S,
