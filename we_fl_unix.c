@@ -479,7 +479,9 @@ typedef struct {
   int         button;           /* drawn as a button, with its letter lit; else as plain text */
   int         hot;              /* the lit letter of a button */
   int         rank;             /* 0 is the last to go when the window is too narrow for all of them */
+  int         key;              /* the key a click on the word gives, 0 for none */
   int         shown;
+  int         x;                /* the column of its first cell, when shown */
 } FmHint;
 
 /**
@@ -494,30 +496,45 @@ typedef struct {
 static int fm_hints_collect(const FLBFFR *b, FmHint *h)
 {
   const char *action = NULL;
-  int n = 0;
+  int n = 0, action_key = 0;
 
-  h[n++] = (FmHint){ b->sw == 5 ? "Esc:Done" : "Esc:Cancel", 0, 0, 1, 0 };
-  h[n++] = (FmHint){ "Alt-C:ChDir", 0, 0, 2, 0 };
+  h[n++] = (FmHint){ b->sw == 5 ? "Esc:Done" : "Esc:Cancel", 0, 0, 1, WPE_ESC, 0, 0 };
+  h[n++] = (FmHint){ "Alt-C:ChDir", 0, 0, 2, AltC, 0, 0 };
   if(b->sw == 1)
+  {
     action = "Alt-R:Read";
+    action_key = AltR;
+  }
   else if(b->sw == 2)
+  {
     action = "Alt-W:Write";
+    action_key = AltW;
+  }
   else if(b->sw == 4)
+  {
     action = "Alt-S:Save";
+    action_key = AltS;
+  }
   else if(b->sw == 3)
+  {
     action = "Alt-E:Exec";
+    action_key = AltE;
+  }
   else if(b->sw == 5)
+  {
     action = "Enter:Add";
+    action_key = AltA;
+  }
   else if(b->sw == 0 && b->prj_sel == FM_PRJ_NEW)
     action = "Enter:Create";             /* Enter on the typed name creates the project */
   else if(b->sw == 0 && b->prj_sel)
     action = "Enter:Select File";        /* Enter moves into the file list to pick a .prj */
   if(action != NULL)
-    h[n++] = (FmHint){ action, 0, 0, 0, 0 };
+    h[n++] = (FmHint){ action, 0, 0, 0, action_key, 0, 0 };
   else if(b->sw == 0)
   {
-    h[n++] = (FmHint){ "MKdir", 1, 1, 3, 0 };
-    h[n++] = (FmHint){ "Attributes", 1, 0, 4, 0 };
+    h[n++] = (FmHint){ "MKdir", 1, 1, 3, AltK, 0, 0 };
+    h[n++] = (FmHint){ "Attributes", 1, 0, 4, AltA, 0, 0 };
   }
   return(n);
 }
@@ -549,12 +566,14 @@ static void fm_hints_pack(FmHint *h, int n, int room)
 }
 
 /**
- * fm_hints_draw - Put the hints that fit on one row of the window.
- * @f: the File Manager; @b: its lists; @y: the row.
+ * fm_hints_place - The hints of this window with their places: the one place the drawing and the mouse ask.
+ * @f: the File Manager; @b: its lists; @h: receives them, the shown ones with their column.
+ * Return: how many hints there are.
+ *
+ * What the user gets: the word a click lands on is the word that is drawn there, at every size.
  */
-static void fm_hints_draw(FENSTER *f, const FLBFFR *b, int y)
+static int fm_hints_place(const FENSTER *f, const FLBFFR *b, FmHint *h)
 {
-  FmHint h[FM_HINTS_MAX];
   int n = fm_hints_collect(b, h), i, x = f->a.x + FM_HINT_LEFT;
 
   fm_hints_pack(h, n, f->e.x - f->a.x - FM_HINT_LEFT);
@@ -562,11 +581,80 @@ static void fm_hints_draw(FENSTER *f, const FLBFFR *b, int y)
   {
     if(!h[i].shown)
       continue;
-    if(h[i].button)
-      e_pr_str(x, y, (char *)h[i].text, f->fb->nz.fb, h[i].hot, -1, f->fb->ns.fb, f->fb->nt.fb);
-    else
-      e_fm_key_hint(f, x, y, (char *)h[i].text);
+    h[i].x = x;
     x += (int)strlen(h[i].text) + FM_HINT_GAP;
+  }
+  return(n);
+}
+
+/**
+ * fm_hint_geometry - The row of the hints and how far above the lower edge the lists end.
+ * @f: the File Manager; @b: its lists; @by: receives the lists' distance from the edge.
+ * Return: the screen row of the hints, 0 when the window has no row for them.
+ *
+ * On a screen of 17 rows or fewer the hints take the last row inside the frame, when the window is high
+ * enough, and the lists end a row higher.
+ */
+static int fm_hint_geometry(const FENSTER *f, const FLBFFR *b, int *by)
+{
+  int key_y = 0;
+
+  *by = 4;
+  if(NUM_LINES_ON_SCREEN <= FM_HINT_ROWS_SHORT)
+  {
+    *by = FM_SHORT_LIST_BELOW - 2;   /* no row of keys: the lists end a row above the edge */
+    if(f->e.y - f->a.y > FM_LEAST_H)
+    {
+      *by = 0;                       /* the keys take the last row inside the frame, the lists end a row higher */
+      key_y = f->e.y - 1;
+    }
+    return(key_y);
+  }
+  if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
+    *by = 2;
+  return(f->e.y - *by);
+}
+
+/**
+ * WpeFileManagerHintKey - The key of the hint that stands on a cell of the File Manager, if any.
+ * @f: the File Manager; @x, @y: a screen cell, as the mouse gives it.
+ * Return: the key the word names, 0 when the cell is no word that a click answers.
+ *
+ * What the user gets: a click on "Alt-S:Save" in a narrow Save As saves, where it stands, and a hint that went
+ * for want of room answers no click.
+ */
+int WpeFileManagerHintKey(FENSTER *f, int x, int y)
+{
+  FLBFFR *b = e_window_files(f);
+  FmHint h[FM_HINTS_MAX];
+  int by, n, i, key_y = fm_hint_geometry(f, b, &by);
+
+  if(key_y <= 0 || y != key_y)
+    return(0);
+  n = fm_hints_place(f, b, h);
+  for(i = 0; i < n; i++)
+    if(h[i].shown && x >= h[i].x && x < h[i].x + (int)strlen(h[i].text))
+      return(h[i].key);
+  return(0);
+}
+
+/**
+ * fm_hints_draw - Put the hints that fit on one row of the window.
+ * @f: the File Manager; @b: its lists; @y: the row.
+ */
+static void fm_hints_draw(FENSTER *f, const FLBFFR *b, int y)
+{
+  FmHint h[FM_HINTS_MAX];
+  int n = fm_hints_place(f, b, h), i;
+
+  for(i = 0; i < n; i++)
+  {
+    if(!h[i].shown)
+      continue;
+    if(h[i].button)
+      e_pr_str(h[i].x, y, (char *)h[i].text, f->fb->nz.fb, h[i].hot, -1, f->fb->ns.fb, f->fb->nt.fb);
+    else
+      e_fm_key_hint(f, h[i].x, y, (char *)h[i].text);
   }
 }
 
@@ -576,31 +664,13 @@ int WpeDrawFileManager(FENSTER * f)
 {
   FLBFFR         *b = e_window_files(f);
   int             i, j;
-  int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4, key_y;
+  int             bx1 = 1, bx2 = 1, bx3 = 1, by, key_y;
 
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
       e_pr_char(i, j, ' ', f->fb->nt.fb);
 
-  if(NUM_LINES_ON_SCREEN <= FM_HINT_ROWS_SHORT)
-  {
-    by = FM_SHORT_LIST_BELOW - 2;   /* no row of keys: the lists end a row above the edge */
-    key_y = 0;
-    if(f->e.y - f->a.y > FM_LEAST_H)
-    {
-      by = 0;                      /* the keys take the last row inside the frame, the lists end a row higher */
-      key_y = f->e.y - 1;
-    }
-  }
-  else
-  {
-    if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
-      by = 2;
-    key_y = f->e.y - by;
-  }
-
-  /* The hints stand a row above the window's lower edge; a short screen has no row for them and they stand on the
-     frame itself, so they are there at every size. */
+  key_y = fm_hint_geometry(f, b, &by);
   if(key_y > 0)
     fm_hints_draw(f, b, key_y);
   if(b->sw == 0 && !b->prj_sel && NUM_LINES_ON_SCREEN > 19)

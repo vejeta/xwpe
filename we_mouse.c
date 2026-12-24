@@ -320,7 +320,7 @@ int WpeMngMouseInFileManager(FENSTER * f)
   extern struct mouse e_mouse;
   ECNT           *cn = f->ed;
   FLBFFR         *b = e_window_files(f);
-  int             i, c = 0, by = 4;
+  int             i, c = 0;
 
   if(e_mouse.y == 0)
     return(e_key_after_release("a click on the menu bar", AltBl, 0));
@@ -354,44 +354,7 @@ int WpeMngMouseInFileManager(FENSTER * f)
     e_eck_mouse(f, 0);
   else
   {
-    if(NUM_LINES_ON_SCREEN <= 17)
-      by = -1;
-    else if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
-      by = 2;
-
-    if(NUM_LINES_ON_SCREEN > 17)
-    {
-      if(e_mouse.y == f->e.y - by && e_mouse.x >= f->a.x + 3
-         && e_mouse.x <= f->a.x + 10)
-        c = WPE_ESC;
-      else if(e_mouse.y == f->e.y - by && e_mouse.x >= f->a.x + 13
-              && e_mouse.x <= f->a.x + 24)
-        c = AltC;
-      else if(b->sw == 1 && NUM_COLS_ON_SCREEN >= 34 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 32)
-        c = AltR;
-      else if(b->sw == 2 && NUM_COLS_ON_SCREEN >= 35 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 33)
-        c = AltW;
-      else if(b->sw == 4 && NUM_COLS_ON_SCREEN >= 34 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 32)
-        c = AltS;
-      else if(b->sw == 4 && NUM_COLS_ON_SCREEN >= 48 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 35 && e_mouse.x <= f->a.x + 46)
-        c = AltY;
-      else if(b->sw == 3 && NUM_COLS_ON_SCREEN >= 37 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 35)
-        c = AltE;
-      else if(b->sw == 5 && NUM_COLS_ON_SCREEN >= 33 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 31)
-        c = AltA;
-      else if(b->sw == 0 && NUM_COLS_ON_SCREEN >= 35 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 27 && e_mouse.x <= f->a.x + 33)
-        c = AltK;
-      else if(b->sw == 0 && NUM_COLS_ON_SCREEN >= 49 && e_mouse.y == f->e.y - by
-              && e_mouse.x >= f->a.x + 36 && e_mouse.x <= f->a.x + 47)
-        c = AltA;
-    }
+    c = WpeFileManagerHintKey(f, e_mouse.x, e_mouse.y);   /* the words drawn on the key row */
     if(b->sw == 0 && NUM_LINES_ON_SCREEN > 19)
     {
       if(e_mouse.y == f->e.y - 2 && e_mouse.x >= f->a.x + 3

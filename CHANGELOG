@@ -55,7 +55,9 @@ Bugs fixed in 1.6.x:
   Alt-E:Exec and so on) was gone.  It now stands on the last row of the window,
   and a word that does not fit is left out whole, the window's own key and
   Cancel last.  At 80 columns the File Manager's "Alt-C:ChDir" was cut short by
-  "MKdir"; it is whole now.  Rows: tests/test_file_manager_key_row.py.
+  "MKdir"; it is whole now.  A click on one of those words answers the key it
+  names, where the word stands at this size; the mouse read fixed columns.
+  Rows: tests/test_file_manager_key_row.py.
 * A Python script or an Algol 68 program under the debugger can write to stderr
   as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
   failed with "write could not complete without blocking", an error the script

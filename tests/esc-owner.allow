@@ -201,7 +201,8 @@ K5|word|we_mouse.c|e_opt_bs_mouse_1|1|compares a screen column with 27, not a ke
 K5|result|we_mouse.c|e_opt_cw_mouse|2|a click the reader reports as the key it stands for
 K5|result|we_mouse.c|e_opt_mouse|1|a click the reader reports as the key it stands for
 K5|result|we_mouse.c|e_rahmen_mouse|1|a click the reader reports as the key it stands for
-K5|result|we_mouse.c|WpeMngMouseInFileManager|2|a click the reader reports as the key it stands for
+K5|result|we_mouse.c|WpeMngMouseInFileManager|1|a click the reader reports as the key it stands for
+K5|result|we_fl_unix.c|fm_hints_collect|1|the key a click on the Esc:Cancel word gives: Esc, as the word says
 K5|result|we_opt.c|e_ad_colors|1|returns the cancelled result code
 K5|result|we_opt.c|e_opt_foreign_key|1|says Esc is a key a question knows, so it is no foreign key
 K5|result|we_opt.c|e_opt_dialog_answer|1|gives a dialog that was not drawn the cancelled result code

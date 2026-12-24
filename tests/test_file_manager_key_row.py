@@ -11,7 +11,7 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_file_manage
 """
 import pytest
 
-from wpe_driver import ALT, WpeSession, wait_screen
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until
 
 SEED = "int main(void){return 0;}\n"
 CANCEL = "Esc:Cancel"
@@ -31,6 +31,53 @@ SIZES = [(80, 24), (80, 15), (50, 15), (40, 24), (40, 15), (30, 24), (30, 15)]
 
 def _screen(s):
     return "\n".join(s.display())
+
+
+def _click_on(s, word, at=None):
+    """Press and release the left button on a letter of @word (the middle unless @at is given), wherever the
+    screen shows it."""
+    for y, line in enumerate(s.display()):
+        x = line.find(word)
+        if x >= 0:
+            col, row = x + (len(word) // 2 if at is None else at), y
+            s.key("\033[<0;%d;%dM" % (col + 1, row + 1), delay=0.2)
+            s.key("\033[<0;%d;%dm" % (col + 1, row + 1), delay=0.5)
+            return
+    raise AssertionError("%r is not on the screen:\n%s" % (word, _screen(s)))
+
+
+# @scenario SC-fm-keyrow-03
+@pytest.mark.parametrize("size", [(80, 24), (80, 15), (40, 15)], ids=["80x24", "80x15", "40x15"])
+def test_a_click_on_the_cancel_word_closes_the_window_wherever_it_stands(tmp_path, size):
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=size[0], rows=size[1], wait=1.5) as s:
+        s.menu(ALT.FILE, "e")
+        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        _click_on(s, CANCEL)
+        assert wait_until(s, lambda: "Directory:" not in _screen(s), 10, what="the window to close"), _screen(s)
+
+
+# @scenario SC-fm-keyrow-03
+@pytest.mark.parametrize("where", ["first", "middle", "last"])
+@pytest.mark.parametrize("size", [(80, 24), (80, 15), (40, 24)], ids=["80x24", "80x15", "40x24"])
+def test_a_click_on_any_letter_of_the_save_word_saves(tmp_path, size, where):
+    word = "Alt-S:Save"
+    at = {"first": 0, "middle": len(word) // 2, "last": len(word) - 1}[where]
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=size[0], rows=size[1], wait=1.5) as s:
+        s.menu(ALT.FILE, "a")
+        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        s.key("new.c", delay=0.5)
+        _click_on(s, word, at)
+        assert wait_until(s, lambda: (tmp_path / "new.c").exists(), 10, what="new.c to be saved"), _screen(s)
+
+
+# @scenario SC-fm-keyrow-03
+@pytest.mark.parametrize("size", [(80, 24), (40, 24)], ids=["80x24", "40x24"])
+def test_a_click_on_the_mkdir_word_makes_the_folder(tmp_path, size):
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=size[0], rows=size[1], wait=1.5) as s:
+        s.menu(ALT.FILE, "m")
+        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        _click_on(s, "MKdir")
+        assert wait_until(s, lambda: (tmp_path / "new.dir").is_dir(), 10, what="the folder new.dir"), _screen(s)
 
 
 # @scenario SC-fm-keyrow-01

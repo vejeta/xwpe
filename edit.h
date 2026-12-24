@@ -1126,6 +1126,7 @@ int e_m3_mouse(void);
 int e_er_mouse(int x, int y, int xx, int yy);
 int e_msg_mouse(int x, int y, int x1, int x2, int yy);
 int WpeMngMouseInFileManager(FENSTER *f);
+int WpeFileManagerHintKey(FENSTER *f, int x, int y);
 int WpeMouseInFileDirList(int k, int sw, FENSTER *f);
 int fl_wnd_mouse(int sw, int k, FLWND *fw);
 int e_lst_mouse(int x, int y, int n, int sw, int max, int nf);

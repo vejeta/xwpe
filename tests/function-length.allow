@@ -54,7 +54,7 @@ we_fl_fkt.c e_read_info 76
 we_fl_unix.c WpeAssemblePath 68
 we_fl_unix.c WpeCreateFileManager 245
 we_fl_unix.c WpeCreateWorkingDirTree 94
-we_fl_unix.c WpeDrawFileManager 104
+we_fl_unix.c WpeDrawFileManager 86
 we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
 we_fl_unix.c WpeHandleFileManager 989
@@ -71,7 +71,7 @@ we_main.c e_ini_farbe 67
 we_main.c main 210
 we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 184
-we_mouse.c WpeMngMouseInFileManager 111
+we_mouse.c WpeMngMouseInFileManager 74
 we_mouse.c WpeMouseInFileDirList 71
 we_mouse.c e_edt_mouse 122
 we_opt.c WpeReadColor 146
