@@ -16,7 +16,9 @@ number nobody reads.
 """
 import os
 
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until, box_text, box_text_if_drawn
+
+NOTICE_TITLE = "Message"     # the box a line of the start that found the row taken is shown in
 
 ESC = "\033"
 ENTER = "\r"
@@ -520,17 +522,21 @@ def test_every_refused_number_of_the_option_file_is_named_in_one_line(tmp_path):
 
 
 # @scenario SC-number-fields-05b
-def test_a_refused_number_is_joined_to_the_line_about_keys_a_project_may_not_set(tmp_path):
+def test_a_refused_number_is_a_line_of_its_own_after_the_line_about_keys_a_project_may_not_set(tmp_path):
     """A start-folder xwperc that tries a user-only key and gives Tab : 0 has
-    one bottom row to say it: the keys first, then the number."""
+    one bottom row: the keys keep it, and the number is said in a box."""
     with open(os.path.join(str(tmp_path), "xwperc"), "w") as fh:
         fh.write("[General]\nTab : 0\n[Programming]\nAIBackend : 1\n")
     with WpeSession(str(tmp_path), SEED, cols=WIDE) as w:
         assert w.alive(), "wpe died at start (exit %s)" % w.exit_code()
-        row = _status_row(w)
-        keys = row.find("may not set")
-        number = row.find(LINE_LEAD + TAB_WORDS % ("0", "0"))
-        assert 0 <= keys < number, "bottom row: %r" % row
+        assert "may not set" in _status_row(w), "bottom row: %r" % _status_row(w)
+        assert LINE_LEAD + TAB_WORDS % ("0", "0") in _notice(w)
+
+
+def _notice(w):
+    """The text of the message box a second line of the start is shown in, once it is up."""
+    wait_until(w, lambda: box_text_if_drawn(w.display(), NOTICE_TITLE), tmo=12, what="the notice box")
+    return box_text(w.display(), NOTICE_TITLE)
 
 
 NARROW = 80                # the usual screen: a sentence per number does not fit
@@ -564,14 +570,14 @@ def test_a_sixty_digit_option_file_number_still_shows_its_key_at_80_columns(tmp_
 # @scenario SC-number-fields-05f
 def test_ignored_keys_and_a_refused_number_at_80_columns_keep_the_head_whole(tmp_path):
     """The line about keys a project's file may not set keeps its head, and the
-    refused number follows it, key named."""
+    refused number is said after it, key named."""
     with open(os.path.join(str(tmp_path), "xwperc"), "w") as fh:
         fh.write("[General]\nTab : 0\n[Programming]\nAIBackend : 1\n")
     with WpeSession(str(tmp_path), SEED, cols=NARROW) as w:
         assert w.alive(), "wpe died at start (exit %s)" % w.exit_code()
         row = _status_row(w)
         assert row.find(HEAD_OF_KEYS_LINE) >= 0, "the head is cut: %r" % row
-        assert row.find("Tab 0") > row.find(HEAD_OF_KEYS_LINE), "bottom row: %r" % row
+        assert "Tab" in _notice(w), "the number is not named"
 
 
 FIVE_KEYS = ("MaxColumn", "Tab", "MaxChanges", "NumUndo", "AutoIndent")
@@ -597,22 +603,30 @@ def _bottom_row_at(tmp_path, folder_rc, user_rc, cols):
 
 # @scenario SC-number-fields-05g
 def test_one_ignored_key_and_three_refused_numbers_at_80_columns(tmp_path):
-    """The long sentence of the keys line and three numbers do not fit 80
-    columns: the keys line takes its short form and every number key is named
-    whole."""
+    """The keys line keeps the row at 80 columns, and the three numbers are
+    each named, with their values, in the box after it."""
     rc = ("[General]\nMaxColumn : 0\nNumUndo : 100\nAutoIndent : -1\n" + IGNORED_ONE)
-    row = _bottom_row_at(tmp_path, rc, None, NARROW)
-    assert row == (HEAD_OF_KEYS_LINE.replace("set", "set:") + " AIBackend; "
-                   "not used: MaxColumn, NumUndo, AutoIndent"), "row: %r" % row
+    with open(os.path.join(str(tmp_path), "xwperc"), "w") as fh:
+        fh.write(rc)
+    with WpeSession(str(tmp_path), SEED, cols=NARROW) as w:
+        assert w.alive(), "wpe died at start (exit %s)" % w.exit_code()
+        assert _status_row(w).strip().startswith(HEAD_OF_KEYS_LINE), "row: %r" % _status_row(w)
+        boxed = _notice(w)
+    for key in ("MaxColumn", "NumUndo", "AutoIndent"):
+        assert key in boxed, "%s missing from %r" % (key, boxed)
 
 
 # @scenario SC-number-fields-05h
 def test_two_ignored_keys_and_one_refused_number_at_80_columns(tmp_path):
-    """The short keys line, and the refused number whole behind it."""
+    """The short keys line on the row, and the refused number in the box."""
     rc = "[General]\nTab : 0\n" + IGNORED_TWO
-    row = _bottom_row_at(tmp_path, rc, None, NARROW)
-    assert row == (HEAD_OF_KEYS_LINE.replace("set", "set:") + " AIBackend AIPolicy; "
-                   "not used: Tab 0"), "row: %r" % row
+    with open(os.path.join(str(tmp_path), "xwperc"), "w") as fh:
+        fh.write(rc)
+    with WpeSession(str(tmp_path), SEED, cols=NARROW) as w:
+        assert w.alive(), "wpe died at start (exit %s)" % w.exit_code()
+        assert _status_row(w).strip() == (HEAD_OF_KEYS_LINE + " (only your own config may): AIBackend AIPolicy"), \
+            "row: %r" % _status_row(w)
+        assert "Tab" in _notice(w)
 
 
 # @scenario SC-number-fields-05m
@@ -654,8 +668,12 @@ def test_five_refused_numbers_with_forty_digit_values_name_every_key_at_80_colum
 
 # @scenario SC-number-fields-05k
 def test_five_refused_numbers_at_40_columns_show_the_keys_from_the_left(tmp_path):
-    row = _bottom_row_at(tmp_path, None, "[General]\n" + FIVE_SHORT, 40)
-    assert row == "xwperc not used: MaxColumn, Tab +3", "row: %r" % row
+    _user_rc(tmp_path, "[General]\n" + FIVE_SHORT)
+    with WpeSession(str(tmp_path), SEED, cols=40) as w:
+        assert w.alive(), "wpe died at start (exit %s)" % w.exit_code()
+        boxed = _notice(w)
+    for key in FIVE_KEYS:
+        assert key in boxed, "%s missing from %r" % (key, boxed)
 
 
 # @scenario SC-number-fields-16

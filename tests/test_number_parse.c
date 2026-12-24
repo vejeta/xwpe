@@ -68,10 +68,20 @@ void e_status_say_until_key(FENSTER *f, const char *text)
 	snprintf(held_by_owner, sizeof held_by_owner, "%s", text);
 }
 
-/* No line is held before the number line in this unit: the door says it as the row does. */
+/* The row is free in this unit: the door says the line on it. */
 void e_status_say_at_start(FENSTER *f, const char *text)
 {
 	e_status_say_until_key(f, text);
+}
+
+/* What was kept for the key loop's turn when the line does not fit the row. */
+static char kept_notice[1024];
+
+WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind)
+{
+	(void)kind;
+	snprintf(kept_notice, sizeof kept_notice, "%s", text);
+	return WPE_NOTICE_KEPT;
 }
 
 static void chk_int(const char *what, long got, long want)
@@ -313,31 +323,25 @@ static void narrow_rows(ECNT *cn)
 	room_columns = 78;
 	e_number_say_refused(cn);
 	chk_str("the keys alone", held_by_owner, keys);
+	/* a row too narrow for the keys: every key is still named, in a notice, and the row is left alone */
+	held_by_owner[0] = '\0';
+	kept_notice[0] = '\0';
 	room_columns = 40;
 	e_number_say_refused(cn);
-	chk_str("whole keys, the rest counted", held_by_owner, "xwperc not used: MaxColumn, Tab +3");
-
-	snprintf(held, sizeof held, "keys line");
-	snprintf(held_short, sizeof held_short, "keys");
-	room_columns = 78;
+	chk_str("the row is not used when the keys do not fit", held_by_owner, "");
+	chk_str("every key is named in the notice", kept_notice, keys);
+	room_columns = 20;
+	kept_notice[0] = '\0';
 	e_number_say_refused(cn);
-	chk_str("the keys after the long keys line", held_by_owner,
-	        "keys line; not used: MaxColumn, Tab, MaxChanges, NumUndo, AutoIndent");
+	chk_str("no key is left out however narrow the row", kept_notice, keys);
 
+	/* the line about keys a project may not set is a line of its own: the numbers' line is the same */
 	snprintf(held, sizeof held, "./xwperc may not set (only your own config may): AIBackend");
 	snprintf(held_short, sizeof held_short, "./xwperc may not set: AIBackend");
+	room_columns = 78;
+	held_by_owner[0] = '\0';
 	e_number_say_refused(cn);
-	chk_str("the short keys line when the long one would not fit", held_by_owner,
-	        "./xwperc may not set: AIBackend; not used: MaxColumn, Tab, MaxChanges +2");
-	room_columns = 52;
-	e_number_say_refused(cn);
-	chk_str("only a count fits", held_by_owner, "./xwperc may not set: AIBackend; 5 numbers not used");
-	room_columns = 50;
-	e_number_say_refused(cn);
-	chk_str("the numbers are left out", held_by_owner, "./xwperc may not set: AIBackend");
-	room_columns = 20;
-	e_number_say_refused(cn);
-	chk_str("the keys line is cut from the right", held_by_owner, "./xwperc may not ...");
+	chk_str("a held keys line does not change the numbers' line", held_by_owner, keys);
 	held[0] = '\0';
 	held_short[0] = '\0';
 }
@@ -408,8 +412,8 @@ static void the_file(void)
 	snprintf(held, sizeof held, "keys line");
 	snprintf(held_short, sizeof held_short, "keys");
 	e_number_say_refused(&cn);
-	chk_str("the joined line", held_by_owner,
-	        "keys line; xwperc: Tab : 0 is not 1 to 99, 5 used (the file keeps 0); "
+	chk_str("the numbers' line of its own", held_by_owner,
+	        "xwperc: Tab : 0 is not 1 to 99, 5 used (the file keeps 0); "
 	        "AutoIndent : -1 is not 0 to 99, 3 used (the file keeps -1)");
 
 	/* a long file text in a sentence is cut where it ends and says so */
@@ -418,7 +422,7 @@ static void the_file(void)
 	                      "123456789012345678901234567890123456789012345678901234567890"), -1);
 	e_number_say_refused(&cn);
 	chk_str("a long text ends in the mark", held_by_owner,
-	        "keys line; xwperc: Tab : 123456789012345678901... is not 1 to 99, 5 used "
+	        "xwperc: Tab : 123456789012345678901... is not 1 to 99, 5 used "
 	        "(the file keeps 123456789012345678901...); "
 	        "AutoIndent : -1 is not 0 to 99, 3 used (the file keeps -1)");
 	chk_int("load Tab 0 back", e_number_load(&cn, WPE_NUM(WPE_NUM_TAB), "0"), -1);
@@ -438,12 +442,6 @@ static void the_file(void)
 	e_number_say_refused(&cn);
 	chk_str("a long value is cut", held_by_owner,
 	        "xwperc not used: MaxColumn 0, Tab 12345678..., NumUndo 100, AutoIndent -1");
-	snprintf(held, sizeof held, "keys line");
-	snprintf(held_short, sizeof held_short, "keys");
-	e_number_say_refused(&cn);
-	chk_str("after a held line", held_by_owner,
-	        "keys line; not used: MaxColumn 0, Tab 12345678..., NumUndo 100, AutoIndent -1");
-
 	narrow_rows(&cn);
 	dos_line_end(&cn);
 

@@ -480,60 +480,29 @@ static int e_number_candidate(char *line, size_t n, ECNT *cn, int joined, int st
  return 1;
 }
 
-/**
- * e_number_join_after_keys - Put the numbers part behind the keys line when both fit.
- * @line: receives the whole line; @n: its size; @numbers: the numbers part;
- * @room: the row's columns.
- *
- * The keys line is owned by the option reader, which gives its long sentence
- * when it fits and its short one when it must.  Return: 1 when both fit.
- */
-static int e_number_join_after_keys(char *line, size_t n, const char *numbers, int room)
-{
- char keys[E_NUMBER_SAY_MAX];
- int avail = room - (int)strlen(E_NUMBER_LINE_JOIN) - (int)strlen(numbers);
- int kind;
-
- if (avail <= 0)
-  return 0;
- kind = e_opt_ignored_line(keys, sizeof keys, avail);
- if (kind != E_OPT_IGNORED_LONG && kind != E_OPT_IGNORED_SHORT)
-  return 0;
- (void)wpe_fmt_shown(line, n, "%s%s%s", keys, E_NUMBER_LINE_JOIN, numbers);
- return 1;
-}
+/* The step of e_number_candidate that names every key, with no value: the shortest form that loses none. */
+#define E_NUMBER_STEP_ALL_KEYS 3
 
 /**
- * e_number_fit_line - Choose the longest form of the line that fits the row.
+ * e_number_fit_line - Choose the longest form of the line that fits the row and names every key.
  * @line: receives it; @n: its size; @cn: the editor's state.
+ * Return: 1 when the form fits the status row, 0 when even the keys alone do not (@line then holds them).
  *
- * The numbers part is the whole sentence for each number when it fits, else
- * the keys with their values, else the keys alone, else as many whole keys
- * as fit and "+N" for the rest, else only how many.  When a project's
- * xwperc also named keys it may not set, that line comes first: its long
- * sentence if both fit, else its short one.  When not even the count fits
- * behind it, the numbers part is left out and the keys line is cut from the
- * right: its head is never cut, and no key name of a number is cut either.
+ * The sentence for each number when it fits, else the keys with their values, else the keys alone.  A
+ * form that leaves a key out ("+N", or only a count) is never chosen: the user must read every name.
  */
-static void e_number_fit_line(char *line, size_t n, ECNT *cn)
+static int e_number_fit_line(char *line, size_t n, ECNT *cn)
 {
- char numbers[E_NUMBER_SAY_MAX];
  int room = e_status_room();
- int joined = e_opt_ignored_line(line, n, room) != E_OPT_IGNORED_NONE;
  int step;
 
- for (step = 0; e_number_candidate(numbers, sizeof numbers, cn, joined, step); step++)
+ for (step = 0; step <= E_NUMBER_STEP_ALL_KEYS; step++)
  {
-  if (!joined && (int)strlen(numbers) <= room)
-  {
-   (void)wpe_fmt_shown(line, n, "%s", numbers);
-   return;
-  }
-  if (joined && e_number_join_after_keys(line, n, numbers, room))
-   return;
+  (void)e_number_candidate(line, n, cn, 0, step);
+  if ((int)strlen(line) <= room)
+   return 1;
  }
- if (!joined)
-  e_number_count_line(line, n, E_NUMBER_COUNT_LEAD);   /* nothing fits: the row cuts it */
+ return 0;
 }
 
 /**
@@ -542,23 +511,20 @@ static void e_number_fit_line(char *line, size_t n, ECNT *cn)
  *
  * At start, a number the file gives that the editor cannot work with is not
  * used, and without a word the user would not know why the editor differs
- * from his file.  One line names each, joined to the line about keys a
- * project's file may not set when there is one, and stays on the bottom row
- * until the next key.  A narrow screen gets the compact form, which still
- * names every key.
+ * from his file.  One line of its own names each: on the bottom row until the
+ * next key when it fits and the row is free, else as a message box, which
+ * wraps.  A narrow screen gets the compact form, which still names every key.
  */
 void e_number_say_refused(ECNT *cn)
 {
  char line[E_NUMBER_SAY_MAX];
- char joined[E_NUMBER_SAY_MAX];
 
  if (e_number_noted_count() == 0 || !cn || !cn->f[0])
   return;
- e_number_fit_line(line, sizeof line, cn);
- if (e_opt_ignored_line(joined, sizeof joined, e_status_room()) != E_OPT_IGNORED_NONE)
-  e_status_say_until_key(cn->f[0], line);   /* the line holds the keys' words too: it replaces theirs */
- else
+ if (e_number_fit_line(line, sizeof line, cn))
   e_status_say_at_start(cn->f[0], line);
+ else
+  (void)wpe_paint_notice_keep(line, E_NOTICE_OK_BOX);
 }
 
 /**

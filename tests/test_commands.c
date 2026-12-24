@@ -41,6 +41,13 @@ void e_status_say_at_start(FENSTER *f, const char *text)
 	(void)text;
 }
 
+WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind)
+{
+	(void)text;
+	(void)kind;
+	return WPE_NOTICE_KEPT;
+}
+
 int e_status_room(void)
 {
 	return 78;
