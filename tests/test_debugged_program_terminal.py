@@ -14,7 +14,7 @@ import pytest
 
 import program_gate
 from host_tools import require
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, wait_until
 
 CTRL_G = "\x07"
 CTRL_D = "\x04"
@@ -397,6 +397,83 @@ def test_a_stop_does_not_take_him_from_the_middle_of_a_line(tmp_path):
         assert _sees(w, "got half done"), _text(w)
         w.key(ALT_1, delay=0.4)
         assert w.saved_text() == source, "the rest is in his file:\n" + w.text()
+
+
+GOES_NOWHERE = "The program has ended: what you type here goes nowhere"
+
+
+def _types_on_after_the_end(w, source, end="Program exited", key="x"):
+    """The program ends while he types to it, a key every 0.1 s: he is still in Messages, the bottom row says that his
+    keys go nowhere, and nothing of his is in his file."""
+    for _ in range(int(SHOW_S / 0.1)):
+        if end in _messages(w):
+            break
+        w.key(key, delay=0.1)
+    assert end in _messages(w), _text(w)
+    assert wait_until(w, lambda: GOES_NOWHERE in _bottom(w), SHOW_S, what="that his keys go nowhere"), _text(w)
+    assert not wait_until(w, lambda: _top_window(w) != "Messages", QUIET_S, what="another window"), _text(w)
+    w.key("cd\rquit\r", delay=0.4)
+    assert _top_window(w) == "Messages" and GOES_NOWHERE in _bottom(w), _text(w)
+    w.key(ALT_1, delay=0.4)
+    assert w.saved_text() == source, "his answers are in his file:\n" + w.text()
+
+
+# @scenario SC-debug-178
+@EACH
+def test_the_programs_end_leaves_him_where_he_answers_it(tmp_path, name):
+    with _run(tmp_path, name, "asks") as w:
+        _go(w, "name?")
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("bob\r", delay=0.0)
+        _types_on_after_the_end(w, DEBUGGERS[name][1]["asks"])
+
+
+# @scenario SC-debug-178
+def test_the_end_of_a_run_leaves_him_where_he_answers_it(tmp_path):
+    """Ctrl-F9, without the debugger: the same."""
+    require("gcc")
+    with WpeSession(str(tmp_path), C["asks"], filename="p.c", wait=2.0) as w:
+        w.key("\033[20;5~", delay=0.5)
+        assert _sees(w, "name?", START_S), _text(w)
+        w.key("bob\r", delay=0.0)
+        _types_on_after_the_end(w, C["asks"], end="--- End output ---")
+
+
+# @scenario SC-debug-178
+@EACH
+def test_the_programs_end_leaves_him_in_the_middle_of_a_line(tmp_path, name):
+    filename, programs, tools = DEBUGGERS[name]
+    require(*tools)
+    gate = program_gate.ProgramGate(tmp_path)
+    source = gate.fill(programs["ticks"], GATE_LANG[name])
+    with _session(tmp_path, name, source, filename) as w:
+        _go(w, "tick 0")
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("half", delay=0.4)
+        assert not wait_until(w, lambda: "Program exited" in _messages(w), QUIET_S, what="the end"), _text(w)
+        for n in (1, 2, 3):                         # his last key is older than a second, and his line is begun
+            gate.open(n)
+        assert _sees(w, "Program exited"), _text(w)
+        _types_on_after_the_end(w, source)
+
+
+# @scenario SC-debug-178
+@pytest.mark.parametrize("how", ["quits", "looks-on", "answered-long-ago"])
+def test_an_end_he_does_not_type_into_shows_his_file(tmp_path, how):
+    """He asks for Quit himself, types nothing, or typed his last whole line seconds ago: he goes on in his source."""
+    gate = program_gate.ProgramGate(tmp_path)
+    with _script(tmp_path, gate.fill(PY["ticks"], "py")) as w:
+        _go(w, "tick 0")
+        w.key(CTRL_G, "p", delay=0.4)
+        if how == "quits":
+            w.key("half", delay=0.4)
+            w.menu(ALT.DEBUG, "q", delay=0.5)
+        if how == "answered-long-ago":
+            w.key("a line\r", delay=0.4)
+            assert not wait_until(w, lambda: "Program exited" in _messages(w), QUIET_S, what="the end"), _text(w)
+        for n in (1, 2, 3):
+            gate.open(n)
+        assert wait_until(w, lambda: _top_window(w) == "his file", SHOW_S, what="his file"), _text(w)
 
 
 # @scenario SC-debug-176

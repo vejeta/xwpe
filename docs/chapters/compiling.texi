@@ -67,7 +67,9 @@ terminal of the program's own; no xterm is spawned.  What you type goes
 to the program (in a terminal, on X11 and on Wayland alike),
 @kbd{Ctrl-C} stops it and everything it started, and a
 program that has stopped reading its input never holds the editor: the
-status row says how much is waiting.  On a system that cannot give the
+status row says how much is waiting.  When it ends while you type to it, you
+stay in Messages and the rest of what you type goes nowhere; the bottom row
+says so.  On a system that cannot give the
 program a terminal, its output still reaches Messages line by line and
 @kbd{Ctrl-C} still stops it, but it gets no input.  A shell script
 (@file{.sh}) is the exception: it runs in a terminal window of its own.

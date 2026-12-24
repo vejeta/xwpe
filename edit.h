@@ -1175,6 +1175,12 @@ void e_mouse_flush(void);
 #define E_PTY_CTRL_LAST 26
 int e_pty_key_bytes(int key, unsigned char *buf);
 void e_pty_send_key(int fd, int key);
+void e_told_program_begin(void);
+void e_told_program_key(int key);
+int e_told_program_in_line(void);
+void e_told_program_end(void);
+int e_told_program_stays(FENSTER *f);
+void e_told_program_say_ended(FENSTER *f);
 int e_d_pty_type(int key);
 void e_d_output_messages_opened(void);
 void e_free_all_pics(ECNT *cn);

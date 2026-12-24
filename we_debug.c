@@ -341,7 +341,6 @@ static struct
  int put_there;                 /* the session's start put Messages on top, not he */
  int timer;                     /* until he is taken back, or 0 */
  unsigned long acts;            /* what he had pressed when the program went on */
- int line;                      /* characters typed to the program since its last line end */
 } e_d_dialogue;
 /* The program's side of the pty was closed by everyone who held it: the
    program and whatever it started have ended.  Set by the readers of the
@@ -795,20 +794,6 @@ static int e_d_pipe_write(const char *s, size_t len)
 #define E_D_PROGRAM_WHAT "the program"
 
 /**
- * e_d_dialogue_typed - Count the line the user is typing to the program.
- * @key: what he typed.  Enter and Ctrl-D hand the line over.
- */
-static void e_d_dialogue_typed(int key)
-{
- if (key == WPE_CR || key == CtrlD)
-  e_d_dialogue.line = 0;
- else if (key != WPE_DC)
-  e_d_dialogue.line++;
- else if (e_d_dialogue.line > 0)
-  e_d_dialogue.line--;
-}
-
-/**
  * e_d_line_goes_on - Is the user in the middle of a line to the program?
  *
  * A stop that comes then does not take him from Messages, and the rest of
@@ -817,7 +802,7 @@ static void e_d_dialogue_typed(int key)
  */
 int e_d_line_goes_on(void)
 {
- return(e_d_program_terminal() >= 0 && e_d_dialogue.line > 0);
+ return(e_d_program_terminal() >= 0 && e_told_program_in_line());
 }
 
 /**
@@ -841,7 +826,7 @@ int e_d_pty_type(int key)
  if (fd < 0)
   return(-1);
  e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
- e_d_dialogue_typed(key);
+ e_told_program_key(key);
  if (key == WPE_DC)
  {
   buf[0] = (unsigned char)e_d_pty_verase();
@@ -2120,6 +2105,7 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
   snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, code);
  else
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
+ e_told_program_end();
  e_d_say_after_output(msg, f, 0);
 }
 
@@ -3370,6 +3356,7 @@ static void e_d_run_on_gone(void)
  ECNT *cn = e_d_run.cn;
 
  e_d_run_unwatch();
+ e_told_program_end();
  e_d_quit(e_d_run_window(cn));
  e_d_dap_say_launch_refusal();           /* then the box, over the bar of an editor with no run */
 }
@@ -5160,7 +5147,8 @@ static void e_d_switch_to_source(ECNT *cn)
 
 /**
  * e_d_session_end_show - Draw how the session ended: the line in Messages,
- * the windows without the debugger's marks, the source window forward, the
+ * the windows without the debugger's marks, the source window forward (he
+ * stays in Messages when the end found him typing to the program there), the
  * editing keys on the bottom row and, for a debugger that died, its line on
  * the status row.
  * @data: unused.
@@ -5177,7 +5165,7 @@ static void e_d_session_end_show(void *data)
  ECNT *cn = WpeEditor;
  FENSTER *top = cn->f[cn->mxedt];
  char died[E_D_DIED_LINE_MAX];
- int say;
+ int say, stays;
 
  (void)data;
  if (!e_d_end_show.kept)
@@ -5194,10 +5182,14 @@ static void e_d_session_end_show(void *data)
  if (e_d_end_show.watches_owed)
   e_d_watches_redraw_after_session(cn);
  e_d_end_show.watches_owed = 0;
- e_d_switch_to_source(cn);
- /* The editing keys come back on the bottom row; painted before the line
+ stays = e_told_program_stays(cn->f[cn->mxedt]);
+ if (!stays)
+  e_d_switch_to_source(cn);
+ /* The editing keys come back on the bottom row; painted before the lines
     below so a debugger that died still has the last word. */
  e_refresh_editor_bars(cn);
+ if (stays)
+  e_told_program_say_ended(cn->f[cn->mxedt]);
  if (died[0])
   e_status_say(cn->f[cn->mxedt], died);
 }
@@ -5269,6 +5261,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
+ e_told_program_begin();
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -10085,7 +10078,6 @@ static void e_d_pty_open(void)
   e_d_pty_slave_name[0] = '\0';
  e_d_pty_child_fd = e_d_pty_slave;
  e_d_pty_hung = 0;
- e_d_dialogue.line = 0;
 }
 
 /**
@@ -12227,7 +12219,6 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  const char *entry_func = e_d_dap_entry_func(lang, program, entry, sizeof entry);
 
  e_d_dap_plan_cancelled = 0;
- e_d_dialogue.line = 0;               /* no line to the program of this session has begun */
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
  if (e_d_dap_takes_terminal(adapter[0]))
@@ -17681,6 +17672,7 @@ static void e_d_jdb_end_session(FENSTER *f)
  if (e_d_jdb_vm_await_end())
   return;
  e_d_jdb_exit_line(line, sizeof line);
+ e_told_program_end();
  e_d_say_after_output(line, f, 0);
  e_d_quit(f);
 }
@@ -26572,6 +26564,7 @@ static int e_d_gdb_stop_ended(FENSTER *f)
   }
   if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGTERM], E_D_GDB_TERM_LEAD))
   {
+   e_told_program_end();
    e_d_error(e_d_sp[i]);    /* gdb's sentence, with the signal it names */
    e_d_quit(f);
    return(1);

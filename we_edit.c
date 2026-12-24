@@ -258,7 +258,101 @@ void e_pty_send_key(int fd, int key)
   wpe_fd_write(fd, buf, (size_t)len, E_PTY_RUN_WHAT, E_PTY_RUN_ENDS);
 }
 
-#ifdef DEBUGGER
+/* What the user types to a program in Messages, whoever started it: the
+   debugger or Run.  A program ends when it likes, also under his fingers. */
+#define E_TOLD_QUIET_MS 1000    /* his last key is this old: he types no more */
+#define E_TOLD_ENDED_LINE " The program has ended: what you type here goes nowhere"
+
+static struct
+{
+ int line;                      /* characters typed since his last line end */
+ int64_t at;                    /* when he typed the last key to it, 0 for none */
+ int ended;                     /* it ended under his fingers: he is still in Messages */
+} e_told_program;
+
+/** e_told_program_begin - A program starts: nothing has been typed to it. */
+void e_told_program_begin(void)
+{
+ memset(&e_told_program, 0, sizeof e_told_program);
+}
+
+/**
+ * e_told_program_key - The program was given @key: count the line he types.
+ * Enter and Ctrl-D hand the line over; a cursor key is no part of one.
+ */
+void e_told_program_key(int key)
+{
+ e_told_program.at = wpe_clock_ms();
+ if (key == WPE_CR || key == CtrlD)
+  e_told_program.line = 0;
+ else if (key == WPE_DC && e_told_program.line > 0)
+  e_told_program.line--;
+ else if (key != WPE_DC && wpe_code_is_text(key))
+  e_told_program.line++;
+}
+
+/** e_told_program_in_line - Is he in the middle of a line to the program? */
+int e_told_program_in_line(void)
+{
+ return(e_told_program.line > 0);
+}
+
+/**
+ * e_told_program_end - The program ended by itself: does it find him typing
+ * to it, in a line or with a key less than a second old?
+ *
+ * What the user gets: no window changes under what he types.  He stays in
+ * Messages, and the rest of his line does not land in his source
+ * (e_told_program_input).
+ */
+void e_told_program_end(void)
+{
+ e_told_program.ended = e_told_program.line > 0 ||
+  (e_told_program.at > 0 && wpe_clock_ms() - e_told_program.at < E_TOLD_QUIET_MS);
+ e_told_program.line = 0;
+}
+
+/**
+ * e_told_program_stays - Does he stay in Messages after such an end?
+ * @f: the window he is in.
+ * Return: 1 when he does, 0 when the caller shows what it always showed.
+ */
+int e_told_program_stays(FENSTER *f)
+{
+ if (e_window_pane(f) != WPE_PANE_MESSAGES)
+  e_told_program.ended = 0;
+ return(e_told_program.ended);
+}
+
+/** e_told_program_say_ended - Say on the status row that his keys reach no program. */
+void e_told_program_say_ended(FENSTER *f)
+{
+ e_status_say_until_key(f, E_TOLD_ENDED_LINE);
+}
+
+static int e_key_is_program_text(int c);
+
+/**
+ * e_told_program_input - Drop a key typed for a program that has ended.
+ * @c: the key; @f: the window on top.
+ *
+ * Until he goes to another window or presses a key of the editor's: Enter
+ * would open a line of Messages, and he meant the program.
+ * Return: 1 when it was dropped, and the status row says so; else 0.
+ */
+static int e_told_program_input(int c, FENSTER *f)
+{
+ if (!e_told_program.ended)
+  return(0);
+ if (e_window_pane(f) == WPE_PANE_MESSAGES && (e_key_is_program_text(c) || c == CtrlD))
+ {
+  e_told_program_say_ended(f);
+  return(1);
+ }
+ e_told_program.ended = 0;
+ return(0);
+}
+
 /** e_key_is_program_text - Is this key text the user typed for the program?
  *
  * While a debugged program runs, what the user types belongs to the program
@@ -277,6 +371,7 @@ static int e_key_is_program_text(int c)
  return wpe_code_is_text(c);
 }
 
+#ifdef DEBUGGER
 /**
  * e_debug_console_input - Give the running program a key typed for it.
  * @c: the key; @f: the window on top.
@@ -3378,6 +3473,8 @@ int e_eingabe(ECNT *e)
    e_refresh();
    continue;
   }
+  if (e_told_program_input(c, f))
+   continue;
 #ifdef DEBUGGER
   if (e_debug_console_input(c, f))
    continue;

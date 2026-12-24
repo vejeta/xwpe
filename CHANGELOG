@@ -54,6 +54,13 @@ Bugs fixed in 1.6.x:
   no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
   or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* A program that ends while you type to it leaves you in Messages, under every
+  debugger and with Run.  Your source came to the front, and the rest of what
+  you typed was written into it.  The bottom row says that the program has ended
+  and that what you type there goes nowhere.  When your last key is a second old
+  and no line is begun, your source comes to the front as before.  Rows:
+  test_the_programs_end_leaves_him_where_he_answers_it and the next ones in
+  tests/test_debugged_program_terminal.py.
 * F8 over os.fork() in a Python script goes to the next line.  The session
   stood still for ever, since the child was debugged too and took the editor's
   commands.  The child runs free now, as under gdb: a breakpoint does not stop

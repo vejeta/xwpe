@@ -1323,8 +1323,10 @@ static void e_run_serve_key(int pty_master, const WpeLoop *run)
   return;
  }
  c = e_run_program_key(c);
- if (c > 0)
-  e_pty_send_key(pty_master, c);
+ if (c <= 0)
+  return;
+ e_told_program_key(c);
+ e_pty_send_key(pty_master, c);
 }
 
 /* What the screen's owner calls the program's run in its trace: while it
@@ -1426,7 +1428,9 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
  e_fd_watch(pty_master, POLLIN, NULL, NULL, "the program's output");
 
  e_run_catch_sigint(&old_int);
+ e_told_program_begin();
  ret = e_run_loop(pty_master, b, mf, &run);
+ e_told_program_end();
  wpe_progrow_end();               /* the program can print no more */
  e_run_release_sigint(&old_int);
  wpe_fd_close(pty_master);
@@ -2581,6 +2585,11 @@ static int e_run_program(ECNT *cn)
  e_view_append(b, estr);
 
  e_view_cursor_to_output_end(b);
+ if (e_told_program_stays(mf))
+ {
+  e_window_raise(cn, mf);          /* he types to it: his next key is not for his source */
+  e_told_program_say_ended(mf);
+ }
  e_cursor(mf, 1);
  e_schirm(mf, 1);
  e_refresh();
