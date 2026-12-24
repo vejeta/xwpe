@@ -39,7 +39,7 @@ from test_startplan_debug import (BOX_TEXT_W, CTRL_G, ENTER, ESC, RUN_IT, SEED_C
                                   _said_in_error_box,
                                   _own_line_joined, _plan_lines, _screen, _wait)
 
-needs_gdb = needs("gcc", "gdb")
+needs_gdb = needs("gcc|cc", "gdb")
 
 INTERFACES = ["cli", "mi"]
 CANARY_S = 40              # a direct gdb run is far inside this
