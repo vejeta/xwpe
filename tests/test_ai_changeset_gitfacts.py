@@ -59,9 +59,10 @@ def _review_rows(tmp_path, ws, files, env=None):
     return _review_all(tmp_path, ws, files, env)[0]
 
 
-def _review_all(tmp_path, ws, files, env=None, pane_words=()):
+def _review_all(tmp_path, ws, files, env=None, pane_words=(), settle=60):
     """As _review_rows, and also the trace text and the pane's lines (paged
-    back until every phrase of @pane_words is in view)."""
+    back until every phrase of @pane_words is in view).  @settle is the
+    seconds the review has to settle."""
     trace = tmp_path / "trace.txt"
     state = tmp_path / "state"
     # one line per command: the text goes through printf %b, its newlines as \n
@@ -78,7 +79,7 @@ def _review_all(tmp_path, ws, files, env=None, pane_words=()):
         s.key("g")
         s.key("write them")
         s.key("\r", delay=1.0)
-        wait_box_keys(s, trace, REVIEW_SETTLED)
+        wait_box_keys(s, trace, REVIEW_SETTLED, tmo=settle)
         assert wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                           what="the Messages window of the review"), "\n".join(s.display())
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
@@ -241,6 +242,9 @@ def _ignore(ws, *patterns):
 
 
 PROJECTS = 100
+# The review of 45 projects asked of a git that sleeps a fifth of a second in each call takes the time of the calls,
+# which no machine shortens: the checkpoint, the identity and the review each ask about every project.
+SLOW_GIT_SETTLE = 400
 
 
 def _projects(ws, n):
@@ -282,7 +286,7 @@ def test_a_hundred_projects_are_asked_about_in_a_few_starts_of_git(tmp_path):
 
 
 # @scenario SC-ai-contain-r5-facts-slow
-@pytest.mark.wpe_row_budget(150)
+@pytest.mark.wpe_row_budget(450)
 def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
     """Each call of git takes a fifth of a second more, as on a network disk: a start asks about fewer
     projects, none runs into the limit that ends a git that hangs, and the run goes on."""
@@ -296,7 +300,7 @@ def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
     (slow / "git").write_text(slow_git % shlex.quote(host_git.real_path()))
     (slow / "git").chmod(0o755)
     env = {"PATH": "%s:%s" % (slow, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(slow)}
-    rows, trace, _ = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], env=env)
+    rows, trace, _ = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], env=env, settle=SLOW_GIT_SETTLE)
     assert "checkpoint stopped" not in trace, trace[-1500:]
     _assert_mark(rows, "p042/tools/pre-commit", "git runs")
     starts = _starts(tmp_path, gui_owner.CHECKPOINT_BOX)
