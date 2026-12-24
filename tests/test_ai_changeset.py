@@ -1467,26 +1467,25 @@ def test_tracked_symlink_replaced_by_file(tmp_path):
 
 
 # @scenario SC-write-owner-H2a-19
-def test_snapshot_revert_refuses_a_link_planted_at_the_name(tmp_path):
+@pytest.mark.parametrize("target", ["there", "gone"])
+def test_snapshot_revert_takes_a_planted_link_away_and_never_follows_it(tmp_path, target):
     """In a plain folder a command plants a link to a file outside at t.c.  The
-    revert refuses it, says so by file and reason, counts the file as kept, and
-    the outside file keeps its bytes."""
+    pane says that r puts the checkpoint's copy back, and it does, as in a git
+    workspace: the link goes, his file is there again as a file, and the
+    outside file keeps its bytes, or is not made when the link led nowhere."""
     victim = _victim(tmp_path)
+    if target == "gone":
+        victim.unlink()
     reply = "TOOL run_command ln -sf %s t.c@@TURN@@DONE ok" % victim
     with _auto_run(tmp_path, "snapshot", reply) as (s, t, trace):
         s.key("r", delay=1.0)
         assert wait_trace(s, trace, REVERT_ALL_DONE, REVERT_WAIT_S), _trace_text(trace)
-        pane = "\n".join(pane_text_with_history(s, ["could not restore", "link"]))
-        shown = "\n".join(s.display(drain=0))
-    assert victim.read_text() == "USER DATA\n", \
-        "the revert wrote into a file outside the workspace:\n" + victim.read_text()
-    assert os.path.islink(t), "the planted link was replaced after all"
-    txt = _trace_text(trace)
-    assert "changeset revert failed" in txt, "the refused restore is not counted:\n" + txt
-    assert "could not restore" in pane and "link" in pane, \
-        "the pane does not name the refusal:\n" + pane
-    assert "ALL changes reverted" not in shown, \
-        "the review claims everything went back:\n" + shown
+    outside = victim.read_text() if victim.exists() else None
+    assert outside == ("USER DATA\n" if target == "there" else None), \
+        "the revert wrote outside the workspace: %r" % outside
+    assert not os.path.islink(t), "the planted link is still there"
+    assert t.read_text() == ORIG, "his file did not come back: %r" % t.read_text()
+    assert "changeset revert failed" not in _trace_text(trace), _trace_text(trace)[-800:]
 
 
 FOLDER_LINK_WORDS = "link has taken the place of a folder"
