@@ -1634,8 +1634,9 @@ def _markers_go_with_the_block(st, before):
     it.  From the block and the cursor of the state @before, not from the texts."""
     text, starts = _text_offsets(before.rows)
     new_text, new_starts = _text_offsets(st.rows)
-    if text == new_text or before.mb[0] < 0:
-        return
+    made = st.undo and (not before.undo or st.undo[-1] is not before.undo[-1])
+    if before.mb[0] < 0 or (text == new_text and not made):
+        return                  # refused, or no change; lines that read the same take their markers along in a step
     a, b = (starts[y] + x for y, x in (before.mb, before.me))
     y, x = before.y, min(before.x, len(before.rows[before.y].data))
     to = starts[y] + x

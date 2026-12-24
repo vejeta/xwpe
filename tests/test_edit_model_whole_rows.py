@@ -99,10 +99,8 @@ def test_whole_rows_of_a_line_go_to_every_place_of_it_and_beside_it_with_no_byte
             ran += 1
             want = _want(text, _offset(lines, *begin), _offset(lines, *end), _offset(lines, *place),
                          command == "block_move")
-            if place == begin or (place[0] == end[0] - 1 and lines[place[0]][0] == "S" and place[1] > 0
-                                  and _offset(lines, *place) == _offset(lines, *end)):
-                want = text         # the cursor shows on the block, at its first character or at the end of its
-                #                     last wrapped row: refused, a copy too
+            if place == begin:
+                want = text         # the cursor is on the block's first character: refused, a copy too
             if _text(win.lines) != want:
                 wrong.append("%r to %r at %r: %r" % (begin, end, place, win.lines))
             if win.ud != before:

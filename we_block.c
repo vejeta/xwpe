@@ -1786,24 +1786,34 @@ static int e_blk_point_before(POINT p, POINT q)
  return(p.y < q.y || (p.y == q.y && p.x < q.x));
 }
 
-/** e_blk_bytes_between - How many bytes of the text stand from @from to @to. */
-static int e_blk_bytes_between(BUFFER *b, POINT from, POINT to)
+/** e_blk_same_place - Are @p and @q the same place of the text? */
+static int e_blk_same_place(BUFFER *b, POINT p, POINT q)
 {
- int n = 0;
-
- to = e_blk_onto_byte(b, to);
- for (from = e_blk_onto_byte(b, from); e_blk_point_before(from, to); from = e_blk_onto_byte(b, from))
- {
-  e_blk_byte_step(b, &from);
-  n++;
- }
- return(n);
+ p = e_blk_onto_byte(b, p);
+ q = e_blk_onto_byte(b, q);
+ return(p.y == q.y && p.x == q.x);
 }
 
 /**
- * e_blk_move_keeps_text - Would the prepared move of a block over several
- * rows leave the text as it is (blank lines moved among blank lines), with
- * no breakpoint on the way?  Then there is nothing for Ctrl-U to give back.
+ * e_blk_way_carries - Does a breakpoint or a marker stand on the text from
+ * @first to @last?  It goes with its line when lines change places.
+ */
+static int e_blk_way_carries(BUFFER *b, POINT first, POINT last)
+{
+ int y;
+
+ for (y = first.y; y <= last.y; y++)
+  if (e_buffer_row_has_breakpoint(b, y))
+   return(1);
+ return(e_buffer_markers_between(b, first.y, first.x, last.y, last.x) != 0);
+}
+
+/**
+ * e_blk_move_keeps_text - Would the prepared move of a block to another
+ * row leave the text as it is (blank lines moved among blank lines), with
+ * no breakpoint and no marker on the way?  Then there is nothing for Ctrl-U to
+ * give back.  Both go with their lines, so where one stands the move is made;
+ * but a block dropped at its own end or start moves nothing at all.
  * @landed: gets the two ends of the block where the move would put it.
  *
  * The block and the text it moves over change places; the text stays the
@@ -1816,32 +1826,37 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
  POINT begin = e_set_pnt(op->k.kax, op->k.kay), end = e_set_pnt(op->k.kex, op->k.key);
  POINT drop = e_set_pnt(op->x, op->y), first = drop, meet = begin, last = end, p, q;
  int down = e_blk_point_before(begin, drop);
- int i, y, n_first, n_second, block, skip = 0;
+ int i, n = 0, n_second = 0, block, skip = 0;
 
- if (op->bv != op->bz || op->k.kay == op->k.key)
-  return(0);
+ if (op->bv != op->bz || (op->k.kay == op->k.key && op->y == op->k.kay))
+  return(0);                    /* inside one row there is one change, which sees by itself that it is none */
+ landed[0] = begin;
+ landed[1] = end;
  if (down)
  {
   first = begin;
   meet = end;
   last = drop;
  }
- for (y = first.y; y <= last.y; y++)
-  if (e_buffer_row_has_breakpoint(b, y))
-   return(0);
- n_first = e_blk_bytes_between(b, first, meet);
- n_second = e_blk_bytes_between(b, meet, last);
- for (i = 0, p = first, q = meet; i < n_first + n_second; i++)
+ if (e_blk_same_place(b, first, meet) || e_blk_same_place(b, meet, last))
+  return(1);
+ /* byte by byte up to the first that differs, so a move over a long way costs nothing here */
+ for (p = first, q = meet; !e_blk_same_place(b, p, last); n++)
  {
-  if (i == n_second)
+  if (n_second == 0 && e_blk_same_place(b, q, last))
+  {
    q = first;
+   n_second = n;
+  }
   if (e_blk_byte_step(b, &p) != e_blk_byte_step(b, &q))
    return(0);
  }
+ if (e_blk_way_carries(b, first, last))
+  return(0);
  block = n_second;
  if (down)
  {
-  block = n_first;
+  block = n - n_second;
   skip = n_second;
  }
  for (i = 0, p = first; i < skip; i++)
@@ -1858,6 +1873,8 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
 /**
  * e_blk_show_kept - A move that leaves the text as it is: mark the block
  * where it would have landed, the cursor behind it, and take no Undo step.
+ * An unused indent on the way is the user's now, as after any other move onto
+ * its line: the next key does not take it off.
  */
 static void e_blk_show_kept(FENSTER *f, const POINT landed[WPE_BLOCK_ENDS])
 {
@@ -1865,12 +1882,13 @@ static void e_blk_show_kept(FENSTER *f, const POINT landed[WPE_BLOCK_ENDS])
 
  e_buffer_block_set(b, &landed[0], &landed[1]);
  e_buffer_cursor_from(b, E_BUFFER_MARK_END);
+ e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);
  e_cursor(f, 1);
  e_schirm(f, 1);
 }
 
 /**
- * e_blk_move_as_rows -Move the block window @f marks to its cursor with the
+ * e_blk_move_as_rows - Move the block window @f marks to its cursor with the
  * records every other key makes: the copies of the lines go in with their
  * breakpoints and the originals leave, each half keeping the rows it
  * replaced, so one Ctrl-U gives the block back where it was and one Ctrl-R
@@ -1967,6 +1985,22 @@ static int e_blk_copy_lands_inside(const WpeBlockOp *op, int x, int y)
   return(y == k->kay && x >= k->kax && x < k->kex);
  return((y > k->kay && y < k->key) || (y == k->kay && x >= k->kax) ||
         (y == k->key && x < k->kex));
+}
+
+/**
+ * e_blk_copy_place_at_end - The cursor at the end of a wrapped row, where the
+ * block ends at the start of the next: that is the block's end, where a copy
+ * may land, though the row it shows on is the block's.  Name it so.
+ */
+static void e_blk_copy_place_at_end(const WpeBlockOp *op, int *x, int *y)
+{
+ const WpeBlock *k = &op->k;
+
+ if (op->bv != op->bz || k->key <= k->kay || k->kex != 0 || *y != k->key - 1 ||
+     *x < wpe_row_len(op->bv, *y) || wpe_row_ends_line(op->bv, *y))
+  return;
+ *y = k->key;
+ *x = 0;
 }
 
 /**
@@ -2072,6 +2106,7 @@ static int e_copy_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bs, BUFFER
                                 int kind)
 {
  e_blk_op_begin(op, e_window_screen(bs->f), bs, bd, kind);
+ e_blk_copy_place_at_end(op, &x, &y);
  if (e_blk_is_empty(op->bv, &op->k) || e_blk_copy_lands_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
  e_blk_begin_on_its_row(op);

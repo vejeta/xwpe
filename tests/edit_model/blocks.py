@@ -397,9 +397,10 @@ def _land(st, start, length, at_row_start=False):
     st.fired.append("block_marks_after")
 
 
-def _commit(st, before, action, undo_marks=None):
-    """Push the one undo step of an action that changed the text."""
-    if [(r.end, r.data) for r in before.rows] != st.lines():
+def _commit(st, before, action, undo_marks=None, always=False):
+    """Push the one undo step of an action that changed the text, or, with
+    @always, only what stands on it."""
+    if always or [(r.end, r.data) for r in before.rows] != st.lines():
         model._push_step(st, before, action, False)
         st.undo[-1].undo_marks = undo_marks
         if not any(r in st.fired for r in model.ONE_STEP_RULES):
@@ -605,11 +606,21 @@ def _undo_marks_before(st, before):
 
 # -- copy, move, delete in the window ------------------------------------------------
 
+def _copy_place(st):
+    """Where a copy goes in: the cursor, or the block's end when the cursor
+    stands at the end of a wrapped row and the block ends at the start of the
+    next (e_blk_copy_place_at_end)."""
+    (kay, _kax), (key, kex) = st.mb, st.me
+    if key > kay and kex == 0 and st.y == key - 1 and st.rows[st.y].end == SOFT and st.x >= len(st.rows[st.y].data):
+        return key, 0
+    return st.y, st.x
+
+
 def _lands_inside(st):
     """e_blk_copy_lands_inside: the cursor, as a copy's destination, falls
     in the block."""
     (kay, kax), (key, kex) = st.mb, st.me
-    y, x = st.y, st.x
+    y, x = _copy_place(st)
     if kay == key:
         return y == kay and kax <= x < kex
     return ((kay < y < key) or (y == kay and x >= kax) or (y == key and x < kex))
@@ -628,15 +639,18 @@ def _block_copy(st, action):
         return
     st.fired.append("block_copy_text")
     before = Snapshot(st)
-    p = _point_offset(st, st.y, st.x)
+    y, x = _copy_place(st)
+    p = _point_offset(st, y, x)
     exclude = set(range(st.mb[0], st.me[0] + 1))
-    y0, y1, built, length = copy_rows(st.rows, st.width, st.y, st.x, list(st.rows),
+    y0, y1, built, length = copy_rows(st.rows, st.width, y, x, list(st.rows),
                                       (st.mb, st.me), exclude)
     _apply_built(st, y0, y1, built)
     _land(st, p, length, _ends_at_a_row_start(before.mb, before.me))
     st.save = st.options.maxchg + 1
     st.fired.append("block_save_count")
     _commit(st, before, action)
+    if (y, x) != before.cursor and _made_a_step(st, before):
+        st.undo[-1].undo_cursor = (y, x)        # the same byte, on the row the copy went in at
     _undo_marks_before(st, before)
 
 
@@ -688,10 +702,26 @@ def _block_move(st, action):
         _take_out_old_block(st, a, b, one_row)
         dest = p - length
     _land(st, dest, length, _ends_at_a_row_start(before.mb, before.me))
-    if one_row or [(r.end, r.data) for r in before.rows] != st.lines():
-        st.save = st.options.maxchg + 1     # not for a block over rows that leaves the text as it is
+    in_its_row = before.cursor[0] == before.me[0] and (
+        one_row or (before.mb[0] == before.me[0] - 1 and before.rows[before.mb[0]].end == SOFT
+                    and before.mb[1] >= len(before.rows[before.mb[0]].data)))
+    carries = not in_its_row and p not in (a, b) and _something_on_the_way(st, before, min(a, p), max(b, p))
+    if in_its_row or carries or [(r.end, r.data) for r in before.rows] != st.lines():
+        st.save = st.options.maxchg + 1     # not for a block moved to another row that leaves everything as it is
     st.fired.append("block_save_count")
-    _commit(st, before, action)
+    _commit(st, before, action, always=carries)
+
+
+def _something_on_the_way(st, before, first, last):
+    """Does a marker or a breakpoint stand on the text a move changes the
+    places of, the bytes [@first, @last)?  It goes with its line, so the move
+    is a change though the text reads the same."""
+    _text, starts = model._text_offsets(before.rows)
+    for y, x in st.pt:                  # the markers are carried after the action: these are the old places
+        if 0 <= y < len(before.rows) and first <= starts[y] + min(x, len(before.rows[y].data)) < last:
+            return True
+    return any(row.ident in st.brp and starts[y] <= last and starts[y] + len(row.data) >= first
+               for y, row in enumerate(before.rows))
 
 
 def _take_out_old_block(st, a, b, one_row):

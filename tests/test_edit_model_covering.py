@@ -148,10 +148,12 @@ def test_a_block_of_whole_rows_is_drawn_from_one_row_to_all_and_goes_to_every_ro
         model.Row(b"end", model.HARD, 5)]
     d = walk.Drawer(random.Random(5))
     runs, places = set(), set()
+    copies_at_its_end = 0       # the cursor at the end of the wrapped row above the block's end
     for _ in range(600):
         st.y = d.rng.randrange(6)
         y, begin, end = st.y, None, None
-        for name, _arg in d._rows_block(st):
+        steps = [name for name, _arg in d._rows_block(st)]
+        for i, name in enumerate(steps):
             y += {"down": 1, "up": -1}.get(name, 0)
             assert 0 <= y < 6
             if name == "block_begin":
@@ -160,9 +162,12 @@ def test_a_block_of_whole_rows_is_drawn_from_one_row_to_all_and_goes_to_every_ro
                 end = y
             elif name in ("block_move", "block_copy"):
                 places.add(y)
+                if (name, steps[i - 1]) == ("block_copy", "end") and y == end - 1 and st.rows[y].end == model.SOFT:
+                    copies_at_its_end += 1
         runs.add((begin, end))
     assert {(a, b) for a in range(1, 5) for b in range(a, 5)} <= runs, sorted(runs)
     assert places == set(range(6))
+    assert copies_at_its_end >= 3, copies_at_its_end
 
 
 # @scenario SC-edit-model-30

@@ -1476,6 +1476,87 @@ def test_blank_lines_moved_among_equal_ones_take_no_undo_step(tmp_path, down):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("block,drop,want", [((2, 3), 6, {1: 4, 2: 5, 3: 2}), ((3, 4), 1, {1: 4, 2: 1, 3: 2})],
+                         ids=["down", "up"])
+def test_blank_lines_moved_among_equal_ones_take_their_markers_along(tmp_path, block, drop, want):
+    """"a", five blank lines, "b", markers 1, 2 and 3 on rows 2, 3 and 4.  The text stays as it was, but the markers go
+    with their lines, those of the block and those it passes: that is a change, and Ctrl-U and Ctrl-R give it back
+    and make it again."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a\n\n\n\n\n\nb\n", filename="t.txt") as s:
+        for n, row in ((1, 2), (2, 3), (3, 4)):
+            _send_named(s, style, "file_start", *(["down"] * row))
+            s.send(keymap.keys_for(style, "marker_set", n))
+        _send_named(s, style, "file_start", *(["down"] * block[0] + ["block_begin"] + ["down"] * 2 + ["block_end"]))
+        w = _send_named(s, style, "file_start", *(["down"] * drop))
+        text = w.lines
+
+        def rows_of(win):
+            return {n: win.pt[n][1] for n in want}
+
+        assert (rows_of(w), w.mb, w.me) == ({1: 2, 2: 3, 3: 4}, (block[0], 0), (block[1] + 1, 0)), (w.pt, w.mb, w.me)
+        w = _send_named(s, style, "block_move")
+        assert (w.lines, w.ud, rows_of(w)) == (text, 1, want), (w.ud, w.pt)
+        w = _send_named(s, style, "undo")
+        assert (w.lines, rows_of(w)) == (text, {1: 2, 2: 3, 3: 4}), w.pt
+        w = _send_named(s, style, "redo")
+        assert (w.lines, rows_of(w)) == (text, want), w.pt
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("marker", [False, True], ids=["plain", "with-a-marker-on-it"])
+def test_a_wrapped_row_moved_to_its_own_end_takes_no_undo_step(tmp_path, marker):
+    """Max. Columns 20.  The block is all of a wrapped row and the cursor at the start of the row below, which is the
+    block's end: nothing moves, so there is no step, and a marker on the row changes nothing in that."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one two three four five six seven\nend\n", filename="t.txt",
+                     xwperc="[General]\nMaxColumn : 20\n") as s:
+        s.send(keymap.keys_for(style, "file_start"))
+        if marker:
+            _send_named(s, style, "right")
+            s.send(keymap.keys_for(style, "marker_set", 1))
+        before = _send_named(s, style, "home", "block_begin", "end", "block_end", "down", "home")
+        assert (before.mb, before.me, before.cursor) == ((0, 0), (0, 19), (1, 0)), (before.mb, before.me, before.cursor)
+        w = _send_named(s, style, "block_move")
+        assert (w.lines, w.ud, w.pt) == (before.lines, 0, before.pt), (w.lines, w.ud, w.pt)
+
+
+# @scenario SC-edit-model-26
+def test_an_unused_indent_blank_lines_are_moved_onto_stays(tmp_path):
+    """Trim on.  Two lines of blanks are the block, Enter above them gives a third with an unused indent, and the block
+    is moved in front of it: the text reads the same and no step is taken.  The line has been written on, as after any
+    other move onto it, so the next key that leaves it does not take its blanks off."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "  a\n  \n  \nb\n", filename="t.c", xwperc="[General]\nOptions2 : 2328\n") as s:
+        _send_named(s, style, "file_start", "down", "home", "block_begin", "down", "down", "home", "block_end",
+                    "file_start", "end")
+        s.send(["\r"])
+        w = _send_named(s, style, "home")
+        text = [("H", b"  a"), ("H", b"  "), ("H", b"  "), ("H", b"  "), ("H", b"b")]
+        assert (w.lines, w.mb, w.me, w.cursor) == (text, (2, 0), (4, 0), (1, 0)), (w.lines, w.mb, w.me, w.cursor)
+        w = _send_named(s, style, "block_move")
+        assert (w.lines, w.ud, w.mb, w.me) == (text, 1, (1, 0), (3, 0)), (w.lines, w.ud, w.mb, w.me)
+        assert _send_named(s, style, "down", "up", "up", "up").lines == text
+
+
+# @scenario SC-edit-model-26
+def test_a_copy_at_the_end_of_a_wrapped_row_where_the_block_ends_goes_in(tmp_path):
+    """Max. Columns 20.  The block ends at the start of a row that goes on the one above, and End puts the cursor at the
+    end of that one: the same place.  Ctrl-K C copies there, as with the cursor at the start of the row below."""
+    style = keymap.STYLE_OLD
+    text = "one two three four five six seven\nend\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 20\n") as s:
+        _send_named(s, style, "file_start", "block_begin", "down", "home", "block_end")
+        w = _send_named(s, style, "up", "end")
+        assert (w.mb, w.me, w.cursor) == ((0, 0), (1, 0), (0, 19)), (w.mb, w.me, w.cursor)
+        first = w.lines
+        w = _send_named(s, style, "block_copy")
+        got = b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines)
+        assert got == b"one two three four one two three four five six seven\nend\n", w.lines
+        assert _send_named(s, style, "undo").lines == first
+
+
+# @scenario SC-edit-model-26
 def test_a_line_moved_among_equal_ones_with_a_breakpoint_takes_its_breakpoint_along(tmp_path):
     """The text stays as it was, but the breakpoint goes with its line: that is a change, and Ctrl-U gives it back."""
     style = keymap.STYLE_OLD
