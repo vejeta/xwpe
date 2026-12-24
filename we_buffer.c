@@ -47,7 +47,7 @@ static int buffer_fault_skip = 0;
    (we_testseam.h), in the order of E_BUFFER_FAULT_*, NONE excluded: the
    table's id is the point minus one.  The names a trace prints come from
    the table. */
-#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_EOL + 1)
+#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_CLIPBOARD + 1)
 #define BUFFER_FAULT_TIE(point, id) \
  _Static_assert((point) == (int)(id) + 1, "buffer fault point and test seam id differ")
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_MOVE, WPE_TEST_FAULT_BLOCK_MOVE);
@@ -63,6 +63,7 @@ BUFFER_FAULT_TIE(E_BUFFER_FAULT_CHANGE_ALL, WPE_TEST_FAULT_CHANGE_ALL);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_REPLACE, WPE_TEST_FAULT_REPLACE);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_COMMENT, WPE_TEST_FAULT_COMMENT);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_EOL, WPE_TEST_FAULT_LINE_BREAKS);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_CLIPBOARD, WPE_TEST_FAULT_CLIPBOARD);
 
 /**
  * buffer_fault_name - The name a trace line gives a fault point.

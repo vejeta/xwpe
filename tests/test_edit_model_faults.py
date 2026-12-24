@@ -159,6 +159,36 @@ def test_a_breakpoint_set_after_a_command_leaves_room_for_the_one_its_undo_gives
     assert finished == 1
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["edit_copy", "edit_cut"])
+def test_a_copy_with_no_memory_leaves_the_clipboard_and_a_cut_the_block(tmp_path, command):
+    """A line is on the clipboard and another block is copied or cut with memory refused at each allocation of the
+    copy.  The clipboard keeps the line, the status row says the copy was not made, and Cut does not delete the
+    block: its text would be nowhere but in Undo.  The same key with memory then does its work."""
+    style = keymap.STYLE_OLD
+    refused = 0
+    for n in range(1, SWEEP_BOUND + 1):
+        folder = tmp_path / ("n%d" % n)
+        folder.mkdir()
+        with EditSession(str(folder), TEXT, filename="t.c", env_extra={"XWPE_TEST_FAULT": "clipboard:%d@2" % n}) as s:
+            for name in ("block_line", "edit_copy", "down", "down", "block_begin", "down", "down", "block_end"):
+                start = _send(s, style, name, None)
+            assert s.last.windows[0].lines[0] == ("H", b"int main(void)"), s.last.windows[0].lines
+            clip = s.last.windows[0].lines
+            got = _send(s, style, command, None)
+            if model.STATUS_NOMEM not in "\n".join(s.display()[-2:]):
+                break
+            refused += 1
+            assert _same_state(got, start), "%s refused at allocation %d changed the window" % (command, n)
+            assert s.last.windows[0].lines == clip, "refused at allocation %d: the clipboard is another" % n
+            got = _send(s, style, command, None)
+            assert s.last.windows[0].lines == [("H", b"    int a = 1;"), ("H", b"    foo(a);"), ("H", b"")]
+            assert (len(got.lines) < len(start.lines)) == (command == "edit_cut")
+    else:
+        pytest.fail("still refused at n=%d" % SWEEP_BOUND)
+    assert refused >= 1
+
+
 @pytest.mark.parametrize("point", sorted(POINTS))
 def test_an_action_is_made_whole_or_not_at_all_at_every_allocation(tmp_path, point):
     style, rc, before_keys, (name, arg) = POINTS[point]

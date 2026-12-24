@@ -442,20 +442,32 @@ static char *e_block_to_text(BUFFER *b, SCHIRM *s)
  return t;
 }
 
+/** What a copy into the clipboard copies: the block window @f marks in @src. */
+typedef struct {
+ BUFFER *src;
+ FENSTER *f;
+} EClipCopy;
+
 /**
- * e_clip_clear - Empty the editor's clipboard before a copy lands in it.
- * @b0: the clipboard's buffer.
+ * e_clip_copy_pieces - Empty the owner's copy of the clipboard @b0 and copy
+ * the block into it.
  *
- * It keeps one empty line that ends with a line break, as it always did,
- * so the copied block lands on a line of its own.  Return: 0, or -1 when
- * memory ran out (the clipboard then keeps what it had).
+ * It keeps one empty line that ends with a line break, as it always did, so
+ * the copied block lands on a line of its own.  Refused for want of memory,
+ * it leaves that to the owner's count: the clipboard then has what it had.
  */
-static int e_clip_clear(BUFFER *b0)
+static void e_clip_copy_pieces(BUFFER *b0, SCHIRM *s, int top, void *plan)
 {
+ EClipCopy *p = plan;
+
  if (e_buffer_clear(b0) != E_BUFFER_OK)
-  return(-1);
+ {
+  e_buffer_shell_refused(b0);
+  return;
+ }
  e_line_make_hard_empty(b0, 0);
- return(0);
+ if (e_copy_block_covered(0, 0, p->src, b0, p->f, 0, NULL) == E_BLOCK_NOMEM)
+  e_buffer_shell_refused(b0);
 }
 
 /**
@@ -470,7 +482,8 @@ int e_edt_del(FENSTER *f)
  f = e_edit_window(f, wpe_action_name(WPE_ACT_EDIT_CUT));
  if (f == NULL)
   return(0);
- e_edt_copy_block(f);
+ if (e_edt_copy_block(f) == E_COPY_NOT_DONE)
+  return(0);                    /* told already; the block stays, since the clipboard has not got it */
  e_blck_del(f);
  return(0);
 }
@@ -504,7 +517,8 @@ int e_edt_copy_block(FENSTER *f)
 {
  BUFFER *b;
  BUFFER *b0 = e_window_text(f->ed->f[0]);
- int i, save;
+ EClipCopy copy;
+ int save;
 
  f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_COPY));
  if (f == NULL)
@@ -520,12 +534,13 @@ int e_edt_copy_block(FENSTER *f)
   return(E_COPY_NOT_DONE);
  if (e_blk_marks_empty(f))
   return(E_COPY_NOTHING_MARKED);
- if (e_clip_clear(b0) != 0 ||
-     e_copy_block_covered(0, 0, b, b0, f, 0, NULL) == E_BLOCK_NOMEM)
- {
-  wpe_buffer_say_nomem(b0, "the copy");
+ /* whole or not at all, said by the owner: a copy with no memory leaves the clipboard as it was */
+ copy.src = b;
+ copy.f = f;
+ if (e_edit_action_run(b0, 0, b0->mxlines - 1, E_BUFFER_FAULT_CLIPBOARD, "the copy", e_clip_copy_pieces,
+                       &copy) != E_BUFFER_OK)
   return(E_COPY_NOT_DONE);
- }
+ e_buffer_block_all(b0);
  f->save = save;
  /* Export to the OS clipboard from the SOURCE selection, not the clip buffer:
     e_buffer_to_text splits a wrapped long line at every buffer segment, so the
@@ -2137,8 +2152,8 @@ static void e_blk_mark_copied(WpeBlockOp *op)
  */
 static int e_blk_copy_fault_point(BUFFER *bd)
 {
- if (bd->history == E_BUFFER_NO_HISTORY)
-  return(E_BUFFER_FAULT_NONE);
+ if (bd->history == E_BUFFER_NO_HISTORY || e_buffer_is_shell(bd))
+  return(E_BUFFER_FAULT_NONE);  /* the clipboard, or its copy, has a point of its own */
  return(E_BUFFER_FAULT_BLOCK_COPY);
 }
 

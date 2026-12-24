@@ -40,9 +40,9 @@ from edit_model.oracle import EditSession  # noqa: E402
 
 BUDGET_ENV = "EDIT_MODEL_FAULT_BUDGET"
 SHORT_BUDGET = (1, 1, 25)
-# The points of the block commands, of a paste over a selection, and of the
-# two replays.
-POINTS = ("block-move", "block-copy", "shift", "help-marks", "replace", "undo", "redo")
+# The points of the block commands, of the copy into the clipboard, of a paste
+# over a selection, and of the two replays.
+POINTS = ("block-move", "block-copy", "clipboard", "shift", "help-marks", "replace", "undo", "redo")
 PER_ACTION = 12
 # An action still refused with 2 to this power allocations granted never goes
 # through.
@@ -71,7 +71,8 @@ def state_of(d):
         return None
     return {"text": list(w.lines), "line breaks": w.eol, "cursor": w.cursor, "block": (w.mb, w.me),
             "markers": list(w.pt), "breakpoints": sorted(w.brp), "undo steps": w.ud, "redo steps": w.rd,
-            "undo records": list(w.recs_ud), "redo records": list(w.recs_rd)}
+            "undo records": list(w.recs_ud), "redo records": list(w.recs_rd),
+            "clipboard": list(d.windows[0].lines) if 0 in d.windows else None}
 
 
 def differs(want, got):
@@ -172,6 +173,9 @@ class Sweep:
                 self.note(t, n, "the refusal did not reach the action", [])
                 return False
             state = state_of(got)
+            if t.point != "clipboard" and start and state:
+                # a Cut whose delete is refused has copied already: the clipboard may hold the block
+                start["clipboard"] = state["clipboard"]
             if not differs(step.state, state) and differs(start, state):
                 return False                     # made, whole
             said = model.STATUS_NOMEM in "\n".join(s.display()[-2:])

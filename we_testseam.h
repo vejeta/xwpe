@@ -62,7 +62,7 @@
 /* The status the editor leaves with when a value is refused at start. */
 #define WPE_TEST_SEAMS_EXIT 2
 
-/* The one place a fault name is written.  The first twelve are the text
+/* The one place a fault name is written.  The first ones, up to CLIPBOARD, are the text
    owner's points, in the order of E_BUFFER_FAULT_* (we_buffer.h), which
    we_buffer.c ties to these ids at compile time.
    X(id, name, takes "@k", built, what N counts) */
@@ -80,6 +80,7 @@
  X(REPLACE, "replace", 1, WPE_SEAM_ALWAYS, "the first edit over a selection: allocations refused from the Nth on") \
  X(COMMENT, "comment", 1, WPE_SEAM_ALWAYS, "the first comment command: allocations refused from the Nth on") \
  X(LINE_BREAKS, "line-breaks", 1, WPE_SEAM_ALWAYS, "the first File > Line Breaks: allocations refused from the Nth on") \
+ X(CLIPBOARD, "clipboard", 1, WPE_SEAM_ALWAYS, "the first copy into the clipboard: allocations refused from the Nth on") \
  X(GRID, "grid", 0, WPE_SEAM_ALWAYS, "the Nth grid take that allocates, that one only") \
  X(PALETTE_IMAGE, "palette-image", 0, WPE_SEAM_CAIRO, "the Nth request for picture memory, that one only") \
  X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it") \

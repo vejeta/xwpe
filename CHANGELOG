@@ -48,6 +48,10 @@ Bugs fixed in 1.6.x:
   of the block now.
 * A block of blank lines moved among blank lines took an Undo step though
   nothing had changed.  It takes none now.
+* When there was no memory for a copy, the clipboard lost what it held, and Cut
+  deleted the block all the same.  Both leave everything as it was now, and the
+  status row says so.
+* A piece moved among equal letters of its row takes a marker on it along.
 * Ctrl-K C copied nothing when the cursor stood at the end of a wrapped row and
   the block ended at the start of the next.
 * Shift-Tab let go of your block when there was no memory to move the line.
