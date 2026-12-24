@@ -764,6 +764,14 @@ cursor at the start of the last line.  As in Turbo Pascal and Borland C++,
 @kbd{Ctrl-T} there now deletes nothing and the cursor stays: there is no
 word and no line to its right.
 
+@item Return at the end of a last line with no line break
+@cindex Return, end of the text
+@kbd{Ctrl-T} on the last word of a file takes the line break of the last
+line with it.  @key{Return} there used to give the line its break and open no
+new line, and with auto-indent the indent went in front of the line itself.
+@key{Return} now opens the line below, indented as at the
+end of any other line, because that is what the key is for.
+
 @item Page Up and Page Down
 @cindex Page Up, Page Down
 The original moved only the cursor a window's height and centred the view

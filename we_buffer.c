@@ -1408,6 +1408,29 @@ static void buffer_marker_highlight(BUFFER *b)
 }
 
 /**
+ * e_buffer_markers_at - Which markers stand at (@y, @x): bit n for marker n.
+ *
+ * At the end of a text with no line break a marker stands on no character,
+ * so nothing carries it: the change that puts text in there asks.
+ */
+unsigned e_buffer_markers_at(BUFFER *b, int y, int x)
+{
+ SCHIRM *s;
+ POINT at;
+ unsigned which = 0;
+ int n;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return(0);
+ at.y = y;
+ at.x = x;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  if (s->pt[n].y >= 0 && buffer_marker_place(b, y, &s->pt[n]) == buffer_marker_place(b, y, &at))
+   which |= 1u << n;
+ return(which);
+}
+
+/**
  * e_buffer_markers_between - Which markers stand from (@y0, @x0) up to,
  * not including, (@y1, @x1): bit n for marker n.
  *
@@ -3341,8 +3364,14 @@ static void buffer_markers_swapped(BUFFER *b, const POINT *was, int y, int n_fir
   else if (was[n].y >= y + n_first && was[n].y < y + n_first + n_second)
    s->pt[n].y -= n_first;
  }
- if (b->step_depth > 0)
-  b->step_mk_named = 1;
+ if (b->step_depth == 0)
+  return;
+ b->step_mk_named = 1;
+ memset(&b->step_places, 0, sizeof b->step_places);
+ b->step_places.top = y;
+ b->step_places.rows_before = b->step_places.rows_after = n_first + n_second;
+ b->step_places.swap_first = n_first;
+ b->step_places.swap_second = n_second;
 }
 
 /**
@@ -7903,6 +7932,7 @@ static void buffer_step_markers_keep(BUFFER *b)
   return;
  memcpy(v->before, b->step_mk, sizeof v->before);
  buffer_markers_get(b, v->after);
+ v->places = b->step_places;
  free(b->ud->mk_view);
  b->ud->mk_view = v;
 }
@@ -7960,6 +7990,7 @@ void e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *to,
   c->bytes += b->bf[i].nrc;
  c->fills = at != NULL;
  c->travel = travel;
+ c->pushed = b->step_pushed;
  if (at != NULL)
   c->at = c->from = c->to = buffer_span_offset(b, c->top, at);
  if (from != NULL && to != NULL)
@@ -8009,6 +8040,8 @@ void e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c)
 
  if (c->top < 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
+ if (b->step_pushed == c->pushed && buffer_keeps_history(b))
+  return;                          /* no text changed and no step was made: Ctrl-U could not bring a marker back */
  end = c->end + b->mxlines - c->lines;
  for (i = c->top; i <= end && i < b->mxlines; i++)
   bytes += b->bf[i].nrc;
@@ -8018,6 +8051,15 @@ void e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c)
   if (c->off[n] != BUFFER_NO_PLACE)
    buffer_span_point(b, c->top, buffer_marker_carried(c, c->off[n], in), &s->pt[n]);
  b->step_mk_named = 1;
+ memset(&b->step_places, 0, sizeof b->step_places);
+ b->step_places.top = c->top;
+ b->step_places.rows_before = c->end - c->top + 1;
+ b->step_places.rows_after = end - c->top + 1;
+ b->step_places.from = c->from;
+ b->step_places.gone = c->to - c->from;
+ b->step_places.at = c->at;
+ b->step_places.in = in;
+ b->step_places.travel = c->travel;
 }
 
 /* Does a step just closed on @b hold several pieces of the user's own
@@ -9397,10 +9439,109 @@ static unsigned buffer_markers_standing(BUFFER *b, const WpeMarkerView *v, int r
  return(mask);
 }
 
+/* The row a marker set since on row @r of two runs that traded places goes
+   to when they trade back (Undo) or again (Redo). */
+static int buffer_place_row_swapped(const WpeMarkerPlaces *p, int replaying, int r)
+{
+ int first = p->swap_first, second = p->swap_second;
+
+ if (replaying == E_BUFFER_REPLAY_UNDO)
+ {
+  first = p->swap_second;
+  second = p->swap_first;
+ }
+ return(r < p->top + first ? r + second : r - first);
+}
+
+/* The byte a marker set since on byte @off goes to when a replay moves the
+   block back (Undo) or again (Redo). */
+static int buffer_place_moved(const WpeMarkerPlaces *p, int replaying, int off)
+{
+ int from = p->from, at = p->at, landed = at < from ? at : at - p->gone;
+
+ if (replaying == E_BUFFER_REPLAY_UNDO)
+ {
+  /* the way back is a move of the block from where it landed to where it was */
+  at = at < from ? from + p->gone : from;
+  from = landed;
+  landed = p->from;
+ }
+ if (off >= from && off < from + p->gone)
+  return(off - from + landed);
+ if (off >= at && off < from)
+  return(off + p->gone);
+ if (off >= from + p->gone && off < at)
+  return(off - p->gone);
+ return(off);
+}
+
+/* The byte a marker set since on byte @off goes to when a replay takes @out
+   bytes out at @from and puts @in back: one at the place stays where the user
+   set it, one behind it keeps its letter. */
+static int buffer_place_replaced(int from, int out, int in, int off)
+{
+ if (off <= from)
+  return(off);
+ if (off < from + out)
+  return(from);
+ return(off - out + in);
+}
+
+/* The bytes the markers the user has set since a step stand on before its
+   replay, from the first row of its places; INT_MIN for the others. */
+static void buffer_markers_since_note(BUFFER *b, const WpeMarkerView *v, int replaying,
+                                      unsigned standing, POINT *now, int *off)
+{
+ int n, rows;
+
+ for (n = 0; n < E_MARKERS; n++)
+  off[n] = BUFFER_NO_PLACE;
+ if (v == NULL || v->places.top < 0 || !buffer_markers_get(b, now))
+  return;
+ rows = (replaying == E_BUFFER_REPLAY_UNDO) ? v->places.rows_after : v->places.rows_before;
+ for (n = 0; n < E_MARKERS; n++)
+  if (!(standing & (1u << n)) && now[n].y >= v->places.top && now[n].y < v->places.top + rows)
+   off[n] = buffer_marker_place(b, v->places.top, &now[n]);
+}
+
+/* After the replay: each of those markers goes on by the places the step
+   names. */
+static void buffer_markers_since_put(BUFFER *b, const WpeMarkerView *v, int replaying,
+                                     const POINT *now, const int *off)
+{
+ const WpeMarkerPlaces *p = &v->places;
+ SCHIRM *s;
+ int n, to;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  if (off[n] == BUFFER_NO_PLACE)
+   continue;
+  if (p->swap_first > 0)
+  {
+   s->pt[n].y = buffer_place_row_swapped(p, replaying, now[n].y);
+   s->pt[n].x = now[n].x;
+   continue;
+  }
+  if (p->travel == E_BUFFER_MARKERS_TRAVEL)
+   to = buffer_place_moved(p, replaying, off[n]);
+  else if (replaying == E_BUFFER_REPLAY_UNDO)
+   to = buffer_place_replaced(p->from, p->in, p->gone, off[n]);
+  else if (p->gone == 0 && off[n] == p->from)
+   to = off[n] + p->in;            /* text put in at a marker pushes it on, the second time too */
+  else
+   to = buffer_place_replaced(p->from, p->gone, p->in, off[n]);
+  buffer_span_point(b, p->top, to, &s->pt[n]);
+ }
+}
+
 /* After a replay that made its step: the markers of @standing go to their
    places on the side the replay reached, and the step it pushed keeps view
    @v for the way back. */
-static void buffer_replay_markers_pass(BUFFER *b, int replaying, WpeMarkerView *v, unsigned standing)
+static void buffer_replay_markers_pass(BUFFER *b, int replaying, WpeMarkerView *v, unsigned standing,
+                                       const POINT *now, const int *off)
 {
  SCHIRM *s;
  Undo *rec;
@@ -9412,6 +9553,7 @@ static void buffer_replay_markers_pass(BUFFER *b, int replaying, WpeMarkerView *
   for (n = 0; n < E_MARKERS; n++)
    if (standing & (1u << n))
     s->pt[n] = (replaying == E_BUFFER_REPLAY_UNDO) ? v->before[n] : v->after[n];
+ buffer_markers_since_put(b, v, replaying, now, off);
  rec = buffer_replay_pushed_head(b);
  if (rec == NULL || b->step_pushed == 0)
  {
@@ -9459,6 +9601,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int view, cursor_view;
  POINT view_at, cursor_before, cursor_after;
  WpeMarkerView *markers;
+ POINT now[E_MARKERS];
+ int since[E_MARKERS];
  unsigned standing;
 
  if (*list == NULL)
@@ -9472,6 +9616,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  cursor_after = (*list)->redo_at;
  markers = (*list)->mk_view;
  standing = buffer_markers_standing(b, markers, replaying);
+ buffer_markers_since_note(b, markers, replaying, standing, now, since);
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);   /* a replay is not typing: no claim survives it */
  fault = e_buffer_test_fault_enter(buffer_replay_fault_point(replaying));
  b->replaying = replaying;
@@ -9489,7 +9634,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
    buffer_replay_view_pass(b, replaying, &view_at);
   if (cursor_view)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
-  buffer_replay_markers_pass(b, replaying, markers, standing);
+  buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
  }
  e_buffer_step_end(b);
  if (b->step_depth > 0)

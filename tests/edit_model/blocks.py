@@ -382,11 +382,17 @@ def _set_marks(st, mb, me):
     st.mb, st.me = mb, me
 
 
-def _land(st, start, length):
+def _ends_at_a_row_start(begin, end):
+    """Does the block over several rows end at the first column of its last one?"""
+    return end[0] > begin[0] and end[1] == 0
+
+
+def _land(st, start, length, at_row_start=False):
     """Mark the text that now stands at offsets [start, start + length) as
-    the block and put the cursor at its end."""
+    the block and put the cursor at its end: the start of a row when the
+    block it was ended at one (@at_row_start)."""
     st.mb = _offset_point(st, start, POINT_AT_START)
-    st.me = _offset_point(st, start + length, POINT_AT_END)
+    st.me = _offset_point(st, start + length, POINT_AT_START if at_row_start else POINT_AT_END)
     st.y, st.x = st.me
     st.fired.append("block_marks_after")
 
@@ -563,7 +569,7 @@ def _paste(st, action):
     src = _model_rows(st.clip)
     y0, y1, built, length = copy_rows(st.rows, st.width, st.y, st.x, src, block)
     _apply_built(st, y0, y1, built)
-    _land(st, p, length)
+    _land(st, p, length, _ends_at_a_row_start(*block))
     st.save = st.options.maxchg + 1
     st.fired.append("block_save_count")
     if st.options.selection:
@@ -618,7 +624,7 @@ def _block_copy(st, action):
     y0, y1, built, length = copy_rows(st.rows, st.width, st.y, st.x, list(st.rows),
                                       (st.mb, st.me), exclude)
     _apply_built(st, y0, y1, built)
-    _land(st, p, length)
+    _land(st, p, length, _ends_at_a_row_start(before.mb, before.me))
     st.save = st.options.maxchg + 1
     st.fired.append("block_save_count")
     _commit(st, before, action)
@@ -670,7 +676,7 @@ def _block_move(st, action):
     else:
         _take_out_old_block(st, a, b, one_row)
         dest = p - length
-    _land(st, dest, length)
+    _land(st, dest, length, _ends_at_a_row_start(before.mb, before.me))
     st.save = st.options.maxchg + 1
     st.fired.append("block_save_count")
     _commit(st, before, action)
@@ -716,7 +722,11 @@ def _block_delete(st, action):
         # it, and from at most WPE_BLK_SOFT_ABOVE_MAX soft rows above when it starts at column 0
         # (e_blk_cut_source, e_blk_soft_rows_above); rows a typed letter left as they are, further up, stay
         # until something rewrites them
-        splice_text(st, a, b, b"", first_row=kay - SOFT_ABOVE_MAX if kax == 0 else kay)
+        if (kax == 0 and kex == 0 and (kay == 0 or st.rows[kay - 1].end == model.HARD)
+                and st.rows[key - 1].end == model.HARD):
+            st.rows = st.rows[:kay] + st.rows[key:]     # whole lines go, and no other one is wrapped again
+        else:
+            splice_text(st, a, b, b"", first_row=kay - SOFT_ABOVE_MAX if kax == 0 else kay)
         st.mb = st.me = _offset_point(st, a, POINT_AT_START)
         st.y, st.x = st.mb
         st.save = st.options.maxchg + 1

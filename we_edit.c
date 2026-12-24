@@ -302,6 +302,7 @@ static int e_key_is_delete_char_letter(int c, int edopt);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
+static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens);
 
 /* The buffer whose Undo step a key opened because an auto-indent is
    pending in it: the key and the taking off of the indent are that step. */
@@ -5126,11 +5127,36 @@ static void e_char_change_close(BUFFER *b, int n)
  */
 int e_car_ret_split(BUFFER *b, SCHIRM *s)
 {
- int x = b->b.x, y = b->b.y, r;
+ return(e_car_ret_split_open(b, s, 0));
+}
 
+/**
+ * e_car_ret_at_text_end - Is the cursor at the end of a last line that has no
+ * line break?
+ */
+static int e_car_ret_at_text_end(BUFFER *b)
+{
+ return(b->b.y == b->mxlines - 1 && b->b.x >= wpe_row_len(b, b->b.y) && !wpe_row_ends_line(b, b->b.y));
+}
+
+/**
+ * e_car_ret_split_open - e_car_ret_split, and with @opens the user's Enter at
+ * the end of a last line that has no line break: the line gets its break and
+ * an empty line opens below it, as at the end of any other last line.
+ */
+static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens)
+{
+ int x = b->b.x, y = b->b.y, r;
+ unsigned at_end = 0;
+
+ (void) s;
+ if (opens)
+  opens = e_car_ret_at_text_end(b);
+ if (opens)
+  at_end = e_buffer_markers_at(b, y, x);
  if (e_buffer_change_refused(b))
   return(E_BUFFER_LOCKED);
- r = e_char_change_open(b, y, x, 0, 1, 'a');
+ r = e_char_change_open(b, y, x, 0, 1 + opens, 'a');
  if (r != E_BUFFER_OK)
   return(r);
  if (e_char_row_missing(b, y, 1, "a line break"))
@@ -5139,6 +5165,8 @@ int e_car_ret_split(BUFFER *b, SCHIRM *s)
   return(E_BUFFER_RANGE);
  }
  r = e_buffer_split_line(b, y, x, E_BUFFER_STEP_COVERED, E_BUFFER_HEAD_WR);
+ if (r == E_BUFFER_OK && opens)
+  r = e_buffer_insert_blank(b, y + 1, E_BUFFER_STEP_COVERED);
  if (r != E_BUFFER_OK)
  {
   e_buffer_change_end(b);
@@ -5147,7 +5175,8 @@ int e_car_ret_split(BUFFER *b, SCHIRM *s)
  }
  if (y < b->mxlines - 1)
   e_buffer_cursor_set(b, y + 1, 0);
- e_char_change_close(b, 1);
+ e_buffer_markers_put_at(b, at_end, y + 1, 0);
+ e_char_change_close(b, 1 + opens);
  return(E_BUFFER_OK);
 }
 
@@ -5198,7 +5227,7 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   e_del_nchar(b, s, 0, b->b.y, wpe_row_len(b, b->b.y));
   e_buffer_cursor_set(b, b->b.y, 0);
  }
- if (e_car_ret_split(b, s) != E_BUFFER_OK || p->indent <= 0)
+ if (e_car_ret_split_open(b, s, 1) != E_BUFFER_OK || p->indent <= 0)
   return;
  e_ins_blanks(b, s, 0, b->b.y, p->indent);
  e_buffer_cursor_set(b, b->b.y, p->indent);
@@ -5541,6 +5570,7 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  int y = p->begin.y - top, x = p->begin.x;
  int left = e_sel_span_bytes(b, p, top), n;
  unsigned on_first_byte = e_buffer_markers_between(b, y, x, p->end.y - top, p->end.x);
+ unsigned behind = e_buffer_markers_at(b, p->end.y - top, p->end.x);
 
  e_buffer_cursor_set(b, y, x);
  while (left > 0 && y < b->mxlines)
@@ -5571,6 +5601,7 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  e_buffer_cursor_set(b, y, x);
  e_sel_insert_piece(b, s, top, p);
  e_buffer_markers_put_at(b, on_first_byte, y, x);
+ e_buffer_markers_put_at(b, behind, b->b.y, b->b.x);     /* what stood behind the selection stands behind the piece */
 }
 
 /**

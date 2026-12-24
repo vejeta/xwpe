@@ -223,6 +223,16 @@ def position_trace_lines(trace):
     return [t for t in trace if any(p in t for p in POSITION_TRACES)]
 
 
+def _same_place(lines, p, q):
+    """Do @p and @q, rows and columns of @lines, name one byte of the text?  They do when they are the same, and when one
+    is the end of a wrapped row and the other the start of the next."""
+    if tuple(p) == tuple(q):
+        return True
+    (y, x), (y1, x1) = sorted((tuple(p), tuple(q)))
+    return (0 <= y and y1 == y + 1 < len(lines) and x1 == 0 and lines[y][0] == "S"
+            and x == len(lines[y][1]))
+
+
 def compare(pred, d, session, action, check_screen, filename=FILENAME):
     """[(field, model's value, editor's value)] for one action; the fields
     the action says it does not predict are left out."""
@@ -237,6 +247,8 @@ def compare(pred, d, session, action, check_screen, filename=FILENAME):
 
     differ(model.F_TEXT, pred.lines(), list(w.lines))
     differ(model.F_CURSOR, (pred.y, pred.x), w.cursor)
+    if _same_place(w.lines, pred.mb, w.mb) and _same_place(w.lines, pred.me, w.me):
+        pred.mb, pred.me = w.mb, w.me       # which of the two rows a mark is on at a wrap is no difference
     differ(model.F_MARKS, (pred.mb, pred.me), (w.mb, w.me))
     # the anchor is the cursor after the key: where the model leaves the cursor to the editor, it is that cursor
     differ(model.F_ANCHOR, w.cursor if model.F_CURSOR in pred.resync_fields else pred.ks, w.ks)

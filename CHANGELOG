@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Enter at the end of a last line with no line break (after Ctrl-T on the last
+  word of a file, for one) opened no new line, and with auto-indent it put the
+  indent in front of the line you were on.  It opens the line below now,
+  indented as at the end of any other line.
+* Ctrl-U of a cut, copied or moved block, and Ctrl-R, leave a marker you set
+  after the command on its letter, or where you set it when the text comes back
+  at that place.  A marker at the very end of the text stays at the end.
+* Ctrl-R of Shift-Tab showed a block you had not marked.
 * In a file with mixed line breaks, Ctrl-U after File > Line Breaks to CR LF
   could say "Undo refused" and forget every change made before.  The change of
   line breaks is now one undo step: Ctrl-U gives the old line breaks back, with

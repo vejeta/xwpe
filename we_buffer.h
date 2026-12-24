@@ -235,6 +235,7 @@ typedef struct {
  int at;               /* where text comes in; from when it takes that text's place */
  int fills;            /* text comes in */
  int travel;           /* E_BUFFER_MARKERS_* */
+ int pushed;           /* the records the open step held */
  int off[E_MARKERS];   /* the byte each marker stands on, or INT_MIN for one outside the rows */
 } WpeMarkerCarry;
 void   e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *to, const POINT *at,
@@ -252,6 +253,7 @@ void   e_buffer_marker_goto(BUFFER *b, int n);
 void   e_buffer_marker_unset(BUFFER *b, int n);
 void   e_buffer_markers_settle(BUFFER *b);
 unsigned e_buffer_markers_between(BUFFER *b, int y0, int x0, int y1, int x1);
+unsigned e_buffer_markers_at(BUFFER *b, int y, int x);
 void   e_buffer_markers_put_at(BUFFER *b, unsigned which, int y, int x);
 void   e_buffer_record_at(Undo *rec, int y, int x);
 void   e_buffer_view_keep(BUFFER *b, WpeReplayView *v);

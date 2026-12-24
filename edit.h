@@ -232,11 +232,22 @@ typedef struct frb {
 /* A block's two ends, its begin and its end. */
 #define WPE_BLOCK_ENDS 2
 
+/* The places of a command's change, as the command named them. */
+typedef struct {
+ int top;                 /* the first row of the line the change begins in, -1 for no places */
+ int rows_before, rows_after;   /* the rows from there to the end of the line it ends in, on each side */
+ int from, gone;           /* the byte from there where text goes, and how many bytes go */
+ int at, in;               /* the byte where text comes in, and how many bytes come */
+ int travel;               /* E_BUFFER_MARKERS_*: what goes comes in there */
+ int swap_first, swap_second;   /* two runs of rows from the top traded places: their lengths, or 0 */
+} WpeMarkerPlaces;
+
 /* Where each marker stood before a step and where the step left it, when the
    command named the places of its change (e_buffer_markers_carry_end). */
 typedef struct {
  POINT before[E_MARKERS];
  POINT after[E_MARKERS];
+ WpeMarkerPlaces places;   /* for a marker the user has set since */
 } WpeMarkerView;
 
 typedef struct undo {
@@ -321,6 +332,7 @@ typedef struct BFF {
  POINT step_mk[E_MARKERS];  /* the markers when the open step began */
  int step_mk_named;         /* its command named the places of its change, so the step keeps
                                the markers' places on both sides */
+ WpeMarkerPlaces step_places;   /* those places */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */
  Undo *change_rec;     /* the record the open change bracket keeps; NULL when it keeps none */

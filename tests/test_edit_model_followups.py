@@ -1029,7 +1029,7 @@ def _send_named(s, style, *names):
 @pytest.mark.parametrize("key,rows,cursor", [
     ("k", [("H", b"ab"), ("S", b"k")], (1, 1)),
     ("\t", [("H", b"ab"), ("S", b"\t")], (1, 1)),
-    ("\r", [("H", b"ab"), ("H", b"")], (1, 0)),
+    ("\r", [("H", b"ab"), ("H", b""), ("S", b"")], (2, 0)),
     ("\033[3~", [("H", b"ab")], (0, 2)),
     ("\x7f", [("H", b"ab")], (0, 2)),
 ], ids=["letter", "tab", "enter", "delete", "backspace"])
@@ -1217,6 +1217,41 @@ def test_a_marker_stays_with_its_character_through_a_command_undo_and_redo(
 
 
 # @scenario SC-edit-model-28
+def test_a_block_moved_among_equal_letters_leaves_the_markers_alone(tmp_path):
+    """The move changes no text and takes no Undo step, so no Ctrl-U could bring a marker back: none of them moves."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a" * 20 + "\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        at = {1: 1, 2: 8, 3: 15}
+        _send_named(s, style, "file_start")
+        for n, col in at.items():
+            _send_named(s, style, "home", *(["right"] * col))
+            s.send([ctrl("k"), str(n)])
+        w = _send_named(s, style, "home", "block_begin", *(["right"] * 4 + ["block_end"] + ["right"] * 8 + ["block_move"]))
+    assert w.ud == 0 and w.mb != (0, 0), "the block did not move, or it took a step: %r" % ((w.ud, w.mb),)
+    assert {n: w.pt[n][0] for n in at} == at, "the markers"
+
+
+# @scenario SC-edit-model-28
+@pytest.mark.parametrize("over", [False, True], ids=["enter", "enter-over-a-selection"])
+def test_a_marker_at_the_end_of_a_text_with_no_break_stands_behind_what_goes_in(tmp_path, over):
+    """The marker stands behind the last letter, where the text ends with no line break.  Enter there, and Enter over a
+    selection that ends there, leave it at the end of the text: on the line that opened."""
+    from edit_model import covering
+    style = keymap.STYLE_OLD
+    rc = next(r for r in covering.load() if r.name == "r010").xwperc()
+    with EditSession(str(tmp_path), "ab\ncd e\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, style, "file_start", "down", "home", "right", "right", "right", "delete_word")
+        assert w.lines[-1] == ("S", b"cd "), w.lines
+        w = s.send([ctrl("k"), "6"]).win
+        assert w.pt[6][::-1] == (1, 3), w.pt[6]
+        if over:
+            _send_named(s, style, "home", "shift_end")
+        w = s.send(["\r"]).win
+    assert len(w.lines) == 3 and w.cursor[0] == 2, (w.lines, w.cursor)
+    assert w.pt[6][::-1] == w.cursor, "the marker %r, the cursor %r" % (w.pt[6][::-1], w.cursor)
+
+
+# @scenario SC-edit-model-28
 def test_undo_of_a_move_leaves_a_marker_set_since_where_the_user_set_it(tmp_path):
     """Marker 6 goes with the moved lines; the user then sets it on another line.  Ctrl-U moves the lines back and
     leaves the marker on the line it was set on."""
@@ -1232,6 +1267,40 @@ def test_undo_of_a_move_leaves_a_marker_set_since_where_the_user_set_it(tmp_path
         w = _send_named(s, style, "undo")
         assert [d for _e, d in w.lines] == [b"one", b"two", b"six", b"ten"]
     assert w.pt[6][::-1] == (3, 2), "the marker the user set on the last line: %r" % (w.pt[6],)
+
+
+# Each: the block (keys from the start of the text), the keys to where the command runs, the command, the keys to where
+# the marker is set after it and its place there, its place after Ctrl-U, and after Ctrl-R again.
+SINCE_CASES = [
+    ("cut-at-the-place", ("down", "block_begin", "down", "down", "block_end"), (), "edit_cut",
+     ("file_start", "down"), (1, 0), (1, 0), (1, 0)),
+    ("cut-behind-it", ("down", "block_begin", "down", "down", "block_end"), (), "edit_cut",
+     ("file_start", "down", "right"), (1, 1), (3, 1), (1, 1)),
+    ("copy-inside-it", ("block_begin", "down", "block_end"), ("down",), "block_copy",
+     ("file_start", "down", "down", "right"), (2, 1), (2, 0), (3, 0)),
+    ("move-on-the-block", ("block_begin", "down", "block_end"), ("down", "down"), "block_move",
+     ("file_start", "down", "down", "right"), (2, 1), (0, 1), (2, 1)),
+]
+
+
+# @scenario SC-edit-model-28
+@pytest.mark.parametrize("name,marked,to,command,then,stood,back,again", SINCE_CASES, ids=[c[0] for c in SINCE_CASES])
+def test_a_marker_set_after_a_command_goes_by_its_places_through_undo_and_redo(
+        tmp_path, name, marked, to, command, then, stood, back, again):
+    """Editor chapter, Markers: a marker the user sets again after a change stays where it was set when Ctrl-U brings text
+    back at that place, and stays with its letter when it stands on another one."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one\ntwo\nsix\nten\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        before = _send_named(s, style, "file_start", *marked).lines
+        w = _send_named(s, style, *(to + (command,)))
+        assert w.lines != before, "the command changed nothing"
+        _send_named(s, style, *then)
+        w = s.send([ctrl("k"), "6"]).win
+        assert w.pt[6][::-1] == stood, "where the marker was set: %r in %r" % (w.pt[6], w.lines)
+        w = _send_named(s, style, "undo")
+        assert (w.lines, w.pt[6][::-1]) == (before, back), "Ctrl-U"
+        w = _send_named(s, style, "redo")
+        assert w.pt[6][::-1] == again, "Ctrl-R in %r" % (w.lines,)
 
 
 # @scenario SC-edit-model-28
@@ -1285,6 +1354,24 @@ def test_a_block_from_the_end_of_a_wrapped_row_to_the_next_one_is_empty(tmp_path
 
 
 # @scenario SC-edit-model-26
+def test_undo_and_redo_of_shift_tab_give_back_the_users_block(tmp_path):
+    """Shift-Tab on a line that begins with a tab and blanks, a block marked on another line: the command marks the
+    cursor's line for its own work, and neither Ctrl-U nor Ctrl-R shows that block to the user."""
+    style = keymap.STYLE_MODERN
+    with EditSession(str(tmp_path), "one\n\t x\nsix\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        _send_named(s, style, "file_start", "block_begin", "right", "right", "block_end", "down", "end")
+        mine = (s.last.win.mb, s.last.win.me)
+        assert mine == ((0, 0), (0, 2)), mine
+        lines = s.last.win.lines
+        w = _send_named(s, style, "unindent")
+        assert w.lines != lines and (w.mb, w.me) == mine, (w.lines, w.mb, w.me)
+        w = _send_named(s, style, "undo")
+        assert w.lines == lines, "Ctrl-U"
+        w = _send_named(s, style, "redo")
+    assert (w.mb, w.me) == mine, "the block after Ctrl-R: %r to %r" % (w.mb, w.me)
+
+
+# @scenario SC-edit-model-26
 def test_ctrl_u_of_an_indented_enter_leaves_the_step_below_it_alone(tmp_path):
     """Always auto-indent and Trim: Backspace joins an empty line with "  x"; the line is then selected, Enter is pressed
     and undone.  Undo and Redo of the Backspace mark nothing, whatever was selected for the Enter in between."""
@@ -1298,6 +1385,31 @@ def test_ctrl_u_of_an_indented_enter_leaves_the_step_below_it_alone(tmp_path):
         w = _send_named(s, style, "undo", "undo", "redo")
     assert w.lines == [("H", b"  x")], w.lines
     assert w.mb == w.me, "Ctrl-R of the Backspace marks a block: %r to %r" % (w.mb, w.me)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("options2,indent", [(2328, b"  "), (24, b"")], ids=["auto-indent", "no-indent"])
+def test_enter_at_the_end_of_a_last_line_with_no_break_opens_the_line_below(tmp_path, options2, indent):
+    """Ctrl-T on the last word of a file takes the line break with it.  The user types on and presses Enter: a new line
+    opens below, indented as the line above, and the line itself is not touched.  Ctrl-U and Ctrl-R go both ways, and
+    the next Enter opens the next line."""
+    style = keymap.STYLE_OLD
+    rc = "[General]\nOptions2 : %d\n" % options2
+    with EditSession(str(tmp_path), "one\n  ab cd\n", filename="t.txt", xwperc=rc) as s:
+        _send_named(s, style, "file_start", "down", "home", *(["right"] * 5))
+        w = _send_named(s, style, "delete_word")
+        assert w.lines[-1] == ("S", b"  ab "), "the last line kept its break: %r" % (w.lines,)
+        before = s.send(["x"]).win.lines
+        w = s.send(["\r"]).win
+        want = [("H", b"one"), ("H", b"  ab x"), ("S", indent)]
+        assert (w.lines, w.cursor) == (want, (2, len(indent))), "after Enter"
+        w = _send_named(s, style, "undo")
+        assert (w.lines, w.cursor) == (before, (1, 6)), "after Ctrl-U"
+        w = _send_named(s, style, "redo")
+        assert w.lines == want, "after Ctrl-R"
+        w = _send_named(s, style, "file_end")
+        w = s.send(["y", "\r"]).win
+        assert w.lines == want[:2] + [("H", indent + b"y"), ("S", indent)], "after the next Enter"
 
 
 # @scenario SC-edit-model-26

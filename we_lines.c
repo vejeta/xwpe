@@ -486,10 +486,13 @@ int e_unindent(FENSTER *f)
  }
  if (len == 0)
   return(0);
+ /* the block the shift works on is not the user's: the step begins and ends with theirs */
+ e_buffer_step_begin(b);
  e_buffer_block_line(b);
  e_blck_to_left(f);
  e_unindent_block_back(b, &at);
  e_unindent_cursor_keep(b, &at, len);
+ e_buffer_step_end(b);
  e_schirm(f, 1);
  return(0);
 }

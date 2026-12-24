@@ -195,7 +195,8 @@ _rule("enter_splits", SOURCE_MANUAL, HELP + ":589",
 _rule("enter_cursor_next_row", SOURCE_CODE, "we_edit.c:2157-2161",
       "After Return the cursor is at the start of the new row.", (F_CURSOR,))
 _rule("enter_soft_end_hardens", SOURCE_CODE, "we_edit.c:2144-2145",
-      "Return at the end of a soft-wrapped row only ends that row.", (F_TEXT,))
+      "Return at the end of a soft-wrapped row only ends that row; at the end "
+      "of a last line with no line break it also opens the line below.", (F_TEXT,))
 _rule("enter_autoindent", SOURCE_MANUAL, HELP + ":2041-2043",
       "With auto-indent the new line is indented to the beginning of the "
       "previous line.", (F_TEXT, F_CURSOR))
@@ -1491,11 +1492,16 @@ def apply(state, action):
             _markers_go_with_the_block(st, state)
         if carried:
             st.pt = saved_pt
+        if (name in ("block_delete", "edit_cut") and st.undo
+                and (not state.undo or st.undo[-1] is not state.undo[-1]) and state.mb != state.me):
+            _markers_in_the_block_close_up(st, state)
     else:
         removed = {}
     _after_key(st, name, pre)
-    if name in ("block_indent", "block_unindent") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
+    if name in ("block_indent", "block_unindent", "unindent") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].after.mb, st.undo[-1].after.me = st.mb, st.me      # the block goes back on its rows last
+        if name == "unindent":      # the line it marks for the shift is not the user's block
+            st.undo[-1].before.mb, st.undo[-1].before.me = state.mb, state.me
     if removed and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].mk_undo = _marker_notes(st, removed)       # a full list drops its oldest step
     if name not in POSITION_NEUTRAL:
@@ -1591,7 +1597,7 @@ def _place_of_change(before, st, name, pre):
         return None                 # a shift or a Change Case: every row of the block, not one place
     pushed = st.undo and (not before.undo or st.undo[-1] is not before.undo[-1])
     if (pushed and st.options.selection and name in SELECTION_REPLACERS
-            and st.undo[-1].undo_marks is not None):
+            and st.undo[-1].undo_marks is not None and before.mb != before.me):
         return st.undo[-1].undo_marks[0]
     if name == "replace_all":
         return None                 # every hit of the text
@@ -1600,6 +1606,17 @@ def _place_of_change(before, st, name, pre):
 
 # The keys that delete the selection or put text in its place.
 SELECTION_REPLACERS = ("type", "enter", "tab", "edit_paste", "delete", "backspace")
+
+
+def _markers_in_the_block_close_up(st, before):
+    """A block deleted or cut: a marker on its text stands where the block began, also when the key took an unused
+    indent elsewhere away with it, which a diff of the texts cannot tell from the block."""
+    text, starts = _text_offsets(before.rows)
+    _new, new_starts = _text_offsets(st.rows)
+    a, b = (starts[y] + x for y, x in (before.mb, before.me))
+    for n, (py, px) in enumerate(before.pt):
+        if 0 <= py < len(starts) and a <= starts[py] + min(px, len(before.rows[py].data)) < b:
+            st.pt[n] = _offset_point(st.rows, new_starts, a)
 
 
 def _markers_go_with_the_block(st, before):
@@ -2143,18 +2160,21 @@ def _enter(st, rows):
             rows.del_nchar(0, y, rows.str_len(y))
         x = st.x = 0
     ln = rows.str_len(y)
+    at_text_end = x == ln and not rows.hard(y) and y == rows.nlines - 1
     if x == ln and not rows.hard(y):
         st.fired.append("enter_soft_end_hardens")
     rows.split_line(y, x)
     rows.count(SAVE_PER_CHAR)
-    opened = y < rows.nlines - 1        # not when the last row only took its break: there is no new line to indent
-    if opened:
+    if at_text_end:             # a last line with no break: it gets one, and the new line opens below it
+        rows.insert_blank(y + 1)
+        rows.count(SAVE_PER_CHAR)
+    if y < rows.nlines - 1:
         st.y, st.x = y + 1, 0
     if trimming:
         if width > 0:
             rows.ins_nchar(b" " * width, 0, st.y)
             st.x = width
-    elif opened and st.flg & FLG_AUTOINDENT:
+    elif st.flg & FLG_AUTOINDENT:
         _enter_indent(st, rows)
     _ai_remember(st, rows)
 
@@ -2364,6 +2384,9 @@ def _backspace(st, rows):
             _backspace_reindent(st, rows, x)
         else:
             rows.del_nchar(nx, y, x - nx)
+            if y >= rows.nlines:        # the last row went whole: the text ends at the row above
+                st.y = rows.nlines - 1
+                st.x = rows.str_len(st.y)
         return False
     st.fired.extend(["backspace_joins", "backspace_cursor_rows"])
     st.y = y - 1
@@ -2429,6 +2452,9 @@ def _backspace_reindent(st, rows, x0):
         n = 1
     st.x = bx
     rows.del_nchar(bx, y, n)
+    if y >= rows.nlines:                # the last row went whole: the text ends at the row above
+        st.y = rows.nlines - 1
+        st.x = rows.str_len(st.y)
 
 
 def _delete(st, rows):
@@ -2538,10 +2564,6 @@ def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
             off -= last - first
         elif off > first:
             off = first
-        here = off - new_starts[point[0]] if point[0] < len(new_rows) else -1
-        if here > 0 and here == len(new_rows[point[0]].data) and new_rows[point[0]].end == SOFT:
-            points.append((point[0], here))     # the end of a soft row is a place of that row: a mark there stays on it
-            continue
         points.append(_offset_point(new_rows, new_starts, off))
     return tuple(points)
 
@@ -2906,6 +2928,8 @@ def _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt):
     the start of the text that comes back (the editor's rule), whatever a diff of the two texts would make of it."""
     if step.undo_marks is None or step.action.name not in ("type", "enter", "tab", "edit_paste"):
         return
+    if step.action.name == "edit_paste" and not st.options.selection:
+        return          # the block that was marked stays: the paste replaced nothing
     (y0, x0), (y1, x1) = step.undo_marks
     before_text, before_starts = _text_offsets(step.before.rows)
     live_text, live_starts = _text_offsets(live_rows)
@@ -2927,7 +2951,8 @@ def _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt):
     marker behind them stays with its character and goes back by those bytes, one inside them goes to where they
     began.  One at the start of the new row of an Enter lands on the end of the row above, not on the start of the row
     behind."""
-    if step.action.name not in ("enter", "block_copy", "edit_paste") or step.undo_marks is not None or step.after.cursor <= step.before.cursor:
+    if (step.action.name not in ("enter", "block_copy", "edit_paste") or step.after.cursor <= step.before.cursor
+            or (step.action.name == "enter" and step.undo_marks is not None)):
         return
     live, live_starts = _text_offsets(live_rows)
     now, _starts = _text_offsets(st.rows)
@@ -3245,9 +3270,9 @@ def _redo(st):
     elif step.action.name == "block_move" and _brings_its_block(step):
         st.fired.append("undo_cursor_behind_text")
         st.y, st.x = step.after.me
-    elif step.action.name in ("block_copy", "edit_paste"):
+    elif step.action.name in ("block_copy", "edit_paste", "block_delete", "edit_cut"):
         st.fired.append("undo_cursor_behind_text")
-        st.y, st.x = step.after.cursor      # behind the copy, wherever a diff of equal bytes would name its end
+        st.y, st.x = step.after.cursor      # behind the copy or where the cut was, wherever a diff would name it
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.before.rows, step.after.rows,
                                          _acted_at(step), last_piece=True,
@@ -3258,8 +3283,9 @@ def _redo(st):
     st.fired.extend(["undo_marks_span"])
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
-        if live_marks == (step.before.mb, step.before.me):
-            st.mb, st.me = step.after.mb, step.after.me     # the block as the key found it: as the key left it, again
+        if live_marks == (step.before.mb, step.before.me) or len(step.pieces or ()) > 1:
+            # the block as the key found it: as the key left it, again; so is that of a Tab made of two pieces
+            st.mb, st.me = step.after.mb, step.after.me
         else:
             _marks_moved_by_replay(st, step, live_rows, step.after.rows, step.after.rows)
     elif step.undo_marks is not None and step.action.name in SELECTION_REPLACERS:
