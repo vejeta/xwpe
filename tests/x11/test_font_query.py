@@ -46,6 +46,7 @@ GENERIC_SETTING = "'monospace 10'"
 TRACE = "ui.trace"
 # The grid the editor takes; the last one is the size its first frame has.
 TAKEN_GRID = re.compile(r"grid (\d+)x(\d+) taken")
+EXPOSE_ANSWERED = "x11 expose answered"
 
 
 def _pid_alive(pid):
@@ -118,9 +119,10 @@ def _grid_under_setting(owner, request, home, answer):
     try:
         assert _find_xwpe_window(timeout=WINDOW_S), \
             "the editor's window did not appear under %s" % answer
-        owner_api.wait_for(lambda: TAKEN_GRID.search(
-            owner_api.trace_text(home / TRACE)),
-            "the grid under %s" % answer, WINDOW_S)
+        # The editor takes a first grid before its font is loaded and the one it keeps after; it
+        # answers the first expose once the window has the grid it keeps.
+        owner_api.wait_for(lambda: EXPOSE_ANSWERED in owner_api.trace_text(home / TRACE),
+            "the editor to answer the expose under %s" % answer, WINDOW_S)
         grids = TAKEN_GRID.findall(owner_api.trace_text(home / TRACE))
     finally:
         owned.end()
