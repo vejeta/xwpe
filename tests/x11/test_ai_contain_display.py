@@ -174,3 +174,53 @@ def test_the_display_and_the_session_cannot_be_reached_by_a_contained_command(xw
     for tool in CLIPBOARD_TOOLS:
         got = answers["tool %s" % tool]
         assert got == "absent" or got != "exit 0", "%s answered the command:\n%s" % (tool, text)
+
+
+# The write the model asks for outside its workspace, answered n in the window: the rows of
+# tests/x11/test_ai_agent_write.py (a file with a second name outside the folder, and one replaced under its
+# window), which run under both backends with the same editor; they are the display's question rows.
+
+BEAT_NAME = "beat"
+# A command and a child of its own that both keep a mark in the workspace until they are ended.
+BEATING = ("sh -c '(while :; do echo child >> beat; sleep 0.2; done) & "
+           "while :; do echo parent >> beat.parent; sleep 0.2; done'")
+BEAT_SETTLE_S = 3.0
+ESC_ENV = _env(BEATING)
+
+
+def _size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return -1
+
+
+def _stays_put(paths, seconds):
+    """A condition for wait_for: none of @paths has grown for @seconds."""
+    state = {"sizes": None, "since": None}
+
+    def check():
+        import time
+        sizes = [_size(p) for p in paths]
+        if sizes != state["sizes"]:
+            state["sizes"], state["since"] = sizes, time.monotonic()
+            return False
+        return time.monotonic() - state["since"] >= seconds
+
+    return check
+
+
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ESC_ENV], indirect=True)
+def test_esc_ends_a_running_contained_command_and_its_children(xwpe):
+    folder = _folder(xwpe)
+    beats = [os.path.join(folder, BEAT_NAME), os.path.join(folder, BEAT_NAME + ".parent")]
+    xwpe.key("alt+a")
+    xwpe.key("g", delay=0.6)
+    xwpe.type("beat")
+    xwpe.key("Return", delay=1.0)
+    wait_for(lambda: all(_size(p) > 0 for p in beats), "the command and its child to be running", WAIT_S)
+    xwpe.key("Escape", delay=1.0)
+    wait_for(_stays_put(beats, BEAT_SETTLE_S), "the command and its child to stop writing", WAIT_S,
+             state_fn=lambda: "%s" % [_size(p) for p in beats])
+    assert xwpe.proc.poll() is None, "xwpe died when Esc ended the command"
