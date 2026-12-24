@@ -3170,6 +3170,7 @@ EXTRA_DIST = \
   tests/test_start_question_boxes.py \
   tests/test_start_question_net.py \
 tests/stubs/slowbuild/gcc \
+  tests/test_commands_narrow_and_wide.py \
   tests/test_compile.py \
   tests/test_make_output.py \
   tests/hold_rows.py \

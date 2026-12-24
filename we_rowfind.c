@@ -909,6 +909,116 @@ int wpe_rowfind_word_char(int cp)
  return((word_answer[byte] & bit) != 0);
 }
 
+/** letter_is_capital - Does the engine take the character @cp for a capital letter, or
+ * for a letter pair with a capital first? */
+static int letter_is_capital(int cp)
+{
+ static pcre2_code *capital;
+ static pcre2_match_data *md;
+ static int tried;
+ PCRE2_SIZE off;
+ int err;
+
+ if (cp < ROWFIND_FIRST_NON_ASCII)
+  return(cp >= 'A' && cp <= 'Z');
+ if (!tried)
+ {
+  tried = 1;
+  capital = pcre2_compile((PCRE2_SPTR) "\\p{Lu}|\\p{Lt}", PCRE2_ZERO_TERMINATED, ROWFIND_PCRE2_OPTIONS, &err, &off,
+                          NULL);
+  md = capital != NULL ? pcre2_match_data_create_from_pattern(capital, NULL) : NULL;
+ }
+ return(md != NULL && bracket_holds(capital, md, cp));
+}
+
+/** letter_down - The small letter of @cp when it is a capital, else @cp. */
+static int letter_down(int cp)
+{
+ return(letter_is_capital(cp) ? wpe_rowfind_fold(cp) : cp);
+}
+
+/* The capitals of the fold table by the small letter each folds to, for the way
+   back: made at the first question, in the order of the small letters. */
+static struct wpe_rowfind_fold_pair capital_of[WPE_ROWFIND_FOLD_TABLE_SIZE];
+static size_t capitals;
+
+/** capital_order - qsort's order of two capitals: by their small letter, then their own. */
+static int capital_order(const void *a, const void *b)
+{
+ const struct wpe_rowfind_fold_pair *p = a, *q = b;
+
+ if (p->image != q->image)
+  return(p->image < q->image ? -1 : 1);
+ return((p->cp > q->cp) - (p->cp < q->cp));
+}
+
+/** capitals_make - Fill capital_of from the table Find folds with. */
+static void capitals_make(void)
+{
+ size_t k;
+
+ for (k = 0; k < WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+  if (letter_is_capital((int)wpe_rowfind_fold_table[k].cp))
+   capital_of[capitals++] = wpe_rowfind_fold_table[k];
+ qsort(capital_of, capitals, sizeof(capital_of[0]), capital_order);
+}
+
+/**
+ * letter_up - The capital of the letter @cp, or @cp when it has none.
+ *
+ * Several letters can share one capital (the two small sigmas), so the way goes
+ * over the fold; of several capitals of one letter the first is its own, the
+ * others are signs that look like it (the Kelvin sign for K).
+ */
+static int letter_up(int cp)
+{
+ int small = wpe_rowfind_fold(cp);
+ size_t low = 0, high;
+
+ if (letter_is_capital(cp))
+  return(cp);
+ if (small >= 'a' && small <= 'z')
+  return(small - 'a' + 'A');
+ if (capitals == 0)
+  capitals_make();
+ for (high = capitals; low < high; )
+ {
+  size_t mid = low + (high - low) / 2;
+
+  if (capital_of[mid].image < (uint32_t)small)
+   low = mid + 1;
+  else
+   high = mid;
+ }
+ return(low < capitals && capital_of[low].image == (uint32_t)small ? (int)capital_of[low].cp : cp);
+}
+
+/**
+ * wpe_letter_change - Make the letter at @s, of which @avail bytes may be read, a
+ * capital (@up) or a small letter, in place.
+ *
+ * What the user gets: Change Case takes a letter of any script for one, and a
+ * byte that is a letter in Latin-1 in a file of that kind.  The few letters whose
+ * other form has another number of bytes stay as they are.
+ * Return: the bytes of the character, changed or not.
+ */
+int wpe_letter_change(unsigned char *s, int avail, int up)
+{
+ unsigned char other[E_UTF8_MAX_BYTES];
+ int n, cp = glyph_char(s, avail, &n), stray = (n == 1 && s[0] >= ROWFIND_FIRST_NON_ASCII), to;
+
+ if (stray)
+  cp = s[0];
+ to = up ? letter_up(cp) : letter_down(cp);
+ if (stray && to > UCHAR_MAX)
+  return(n);
+ if (n == 1)
+  s[0] = (unsigned char)to;
+ else if (to != cp && e_utf8_encode(to, other) == n)
+  memcpy(s, other, (size_t)n);
+ return(n);
+}
+
 /**
  * wpe_word_at - Is the character at byte @x of the text @s, @len bytes long, one
  * of a word?  A byte that is no UTF-8 is a character of its own, a letter when

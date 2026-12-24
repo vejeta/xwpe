@@ -761,7 +761,16 @@ same.
 @cindex undo, change case
 The original changed the case of a block (@kbd{Ctrl-K D}) without
 recording it, so @kbd{Ctrl-U} could not take it back.  It is now one undo
-step, with the breakpoints and the block left where they were.
+step, with the breakpoints and the block left where they were.  The original
+changed letters of ASCII only, so @samp{@~nand@'u} became @samp{@~nAND@'u}; a
+letter of any script changes now, in every locale.  Its headline and
+first-character modes also made a capital of the letter a window happened to
+wrap a line at.  They take the starts of words and of lines.
+
+@item Help marks off
+The original's @kbd{Ctrl-O L} took the marks of a help page out of the row the
+cursor was on.  It takes them out of the whole line, as one action, and the
+cursor stays on its character.
 
 @item Formats, renames and accepted Edits
 @cindex breakpoints, format

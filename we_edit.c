@@ -4400,24 +4400,76 @@ static int e_is_help_mark(unsigned char c)
 }
 
 /**
- * e_help_marks_delete - Ctrl-O L: delete the help file's marks from the
- * cursor's line, so a line copied from a help page reads as plain text.
- * @b, @s: the buffer and its screen.
- *
- * Stops at the first mark that could not be deleted (a window the user
- * cannot change), so a refusal never turns into a loop.
+ * e_help_marks_before - How many help marks the line that begins on row @first
+ * has in its first @bytes bytes.
  */
-static void e_help_marks_delete(BUFFER *b, SCHIRM *s)
+static int e_help_marks_before(BUFFER *b, int first, int bytes)
 {
- int i = 0;
+ int y = first, x = 0, n = 0;
 
- while (i < wpe_row_len(b, b->b.y))
+ for (; bytes > 0; bytes--, x++)
  {
-  if (!e_is_help_mark(wpe_row_byte(b, b->b.y, i)))
-   i++;
-  else if (e_del_nchar(b, s, i, b->b.y, 1) == E_CHAR_REFUSED)
+  while (x >= wpe_row_len(b, y))
+  {
+   y++;
+   x = 0;
+  }
+  n += e_is_help_mark(wpe_row_byte(b, y, x));
+ }
+ return(n);
+}
+
+/**
+ * e_help_marks_delete_pieces - Take the help marks out of the line that begins on
+ * row *@plan of the user's text, on however many rows it stands.
+ * @b: the owner's copy of its rows, whose row 0 is row @top.
+ */
+static void e_help_marks_delete_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
+{
+ int first = *(const int *)plan - top, y = first, x = 0;
+
+ for (;;)
+ {
+  if (x >= wpe_row_len(b, y))
+  {
+   if (!wpe_row_has(b, y + 1) || !wpe_row_is_continuation(b, y + 1))
+    break;
+   y++;
+   x = 0;
+  }
+  else if (!e_is_help_mark(wpe_row_byte(b, y, x)))
+   x++;
+  else if (e_del_nchar(b, s, x, y, 1) == E_CHAR_REFUSED)
    return;
  }
+ (void) e_wrap_settle(b, first, y);
+}
+
+/**
+ * e_help_marks_delete - Ctrl-O L: delete the help file's marks from the
+ * cursor's line, so a line copied from a help page reads as plain text.
+ * @b: the text.
+ *
+ * All of the line, whatever rows the window wraps it over, as one action made
+ * whole or not at all; the cursor stays on its character.
+ */
+static void e_help_marks_delete(BUFFER *b)
+{
+ POINT before = b->b, after;
+ int off, first = e_buffer_line_place(b, &before, &off);
+ int gone = e_help_marks_before(b, first, off);
+
+ if (e_help_marks_before(b, first, e_lines_len_at(b, first)) == 0)
+  return;
+ e_buffer_step_begin(b);
+ if (e_edit_action_run(b, first, wpe_line_last_row(b, first), E_BUFFER_FAULT_HELP_MARKS,
+                       "the deletion of the help marks", e_help_marks_delete_pieces, &first) == E_BUFFER_OK)
+ {
+  e_buffer_cursor_from_offset(b, first, off - gone);
+  after = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
+ }
+ e_buffer_step_end(b);
 }
 
 /**
@@ -4623,7 +4675,7 @@ int e_help_page_end_command(FENSTER *f)
 }
 
 /**
- * e_help_marks_delete_command - Ctrl-O D: remove help marks from this row.
+ * e_help_marks_delete_command - Ctrl-O L: remove the help marks from this line.
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its row stays unchanged before any mark is read.
@@ -4631,15 +4683,10 @@ int e_help_page_end_command(FENSTER *f)
  */
 int e_help_marks_delete_command(FENSTER *f)
 {
- BUFFER *b;
- SCHIRM *s;
-
  f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARKS_DELETE));
  if (f == NULL)
   return(0);
- b = e_window_text(f);
- s = e_window_screen(f);
- e_help_marks_delete(b, s);
+ e_help_marks_delete(e_window_text(f));
  e_schirm(f, 1);
  return(0);
 }
