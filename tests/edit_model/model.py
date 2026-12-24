@@ -615,8 +615,6 @@ class Step:
         self.last_line = False  # that block was the last line, marked as a line
         self.undo_marks = None  # (begin, end) Undo leaves, when the action says
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
-        self.rewrap = False     # Undo puts the bytes back through the wrap, so the
-        #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
         self.keeps_block = False # Undo and Redo give the block of the action itself, not of the moment of the replay
         self.trims = False       # the key also took an unused auto-indent off (_ai_take_off)
@@ -2402,7 +2400,6 @@ def _edit(st, action):
         _push_step(st, before, action, line_record)
         if sel is not None:
             st.undo[-1].undo_marks = sel
-            st.undo[-1].rewrap = any(r.end == SOFT for r in before.rows[sel[0][0]:sel[1][0] + 1])
             # the cursor at the end of the selection it was at; where the key left it after Redo
             st.undo[-1].undo_cursor, st.undo[-1].redo_cursor = before.cursor, (st.y, st.x)
         elif name == "enter" and at_wrap:
@@ -3578,14 +3575,6 @@ def _unmodelled_step(st):
     st.save_known = False
 
 
-def _rewrapped_replay(st):
-    """Ctrl-U or Ctrl-R of a replacement that spanned soft rows: the owner
-    puts the deleted bytes back through the wrap, so the text is the same
-    but the rows soft-wrap where the owner decides, not where they were."""
-    st.fired.append("undo_unmodelled_step")
-    st.resync_fields.update((F_TEXT, F_CURSOR, F_MARKS, F_MARKERS))
-
-
 def _undo(st):
     if _locked(st):
         st.fired.append("locked_keeps_text")
@@ -3621,8 +3610,6 @@ def _undo(st):
     _markers_replayed(st, step, as_left, live_pt, live_rows, undo=True)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
-    if step.rewrap:
-        _rewrapped_replay(st)
     rule = _replay_rule(step)
     deleted = _block_delete_run(step)
     if step.keeps_block and step.undo_marks is not None:
@@ -3771,8 +3758,6 @@ def _redo(st):
                                          _acted_at(step), last_piece=True,
                                          pieces_reversed=step.action.name in HELP_MARK_STEPS)
     st.save_known = False
-    if step.rewrap:
-        _rewrapped_replay(st)
     st.fired.extend(["undo_marks_span"])
     if step.keeps_block:
         st.mb, st.me = step.after.mb, step.after.me

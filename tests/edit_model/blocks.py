@@ -592,8 +592,6 @@ def _paste(st, action):
         _commit(st, before, action, undo_marks=sel)
         if _made_a_step(st, before):
             st.undo[-1].undo_cursor = before.cursor     # at the end of the selection the user made, either one
-            st.undo[-1].rewrap = any(r.end == model.SOFT for r in
-                                     before.rows[sel[0][0]:sel[1][0] + 1])
     else:
         _commit(st, before, action, undo_marks=None)
         _undo_marks_before(st, before)
