@@ -9549,37 +9549,42 @@ static int ai_tilde_pair(const char *open, int run)
 
 /**
  * ai_after_opening_fence - Where a reply's text starts once a leading fence is skipped.
- * @s: the whole reply; @closer: receives the mark of the closing fence to cut ('`', or '~' for a pair).
+ * @s: the whole reply.
  *
  * A model told not to use fences sometimes does anyway ("```c" on a line of
  * its own); the user wants the code, not the fence line.  A reply with no
  * fence is returned from its first byte, leading blanks included, because at
  * a cursor in the middle of a line those blanks may be the completion.
  *
- * Return: a pointer into @s.
+ * Return: where the text starts, and the mark of the closing fence to cut off its end ('`', or '~' for a
+ * pair of tilde fences).
  */
-static const char *ai_after_opening_fence(const char *s, char *closer)
+typedef struct {
+ const char *start;
+ char        closer;
+} ai_opened_text;
+
+static ai_opened_text ai_after_opening_fence(const char *s)
 {
+ ai_opened_text opened = { s, '`' };
  const char *p = s;
  const char *nl;
  char mark;
  size_t run;
- *closer = '`';
  while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
   p++;
  run = wpe_fence_run(p, &mark);                /* the reading every reply reader shares: ticks or tildes */
  if (!run)
-  return s;
+  return opened;
  if (mark == '~')
  {
   if (!ai_tilde_pair(p, (int)run))
-   return s;                                   /* tildes with no partner are his own text (an underline) */
-  *closer = '~';
+   return opened;                              /* tildes with no partner are his own text (an underline) */
+  opened.closer = '~';
  }
  nl = strchr(p, '\n');
- if (!nl)
-  return p + run;
- return nl + 1;
+ opened.start = nl ? nl + 1 : p + run;
+ return opened;
 }
 
 /**
@@ -9636,9 +9641,9 @@ static const char *ai_before_closing_fence(const char *start, const char *end, c
  */
 static char *ai_completion_text(const char *reply)
 {
- char closer;
- const char *start = ai_after_opening_fence(reply, &closer);
- const char *end = ai_before_closing_fence(start, start + strlen(start), closer);
+ ai_opened_text opened = ai_after_opening_fence(reply);
+ const char *start = opened.start;
+ const char *end = ai_before_closing_fence(start, start + strlen(start), opened.closer);
  size_t len = (size_t)(end - start);
  size_t n;
  char *out = malloc(len + 1);
