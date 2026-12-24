@@ -12169,6 +12169,21 @@ def _assert_stays_stopped(w, rnd):
         % (rnd, _screen(w))
 
 
+GDB_ANSWERING = "waiting for gdb to answer"    # the row's words while the editor asks gdb a stop's questions
+
+
+def _stop_won(w, line):
+    """Did the loop's breakpoint stop the program before the change reached it?  No stop
+    within GDB_RACE_RUNS_S is "the program runs on" only when the editor is not asking gdb
+    the questions of a stop: on a loaded machine the stop is read and its answers are late,
+    which the bottom row says, and the row then waits for the mark."""
+    if _wait_for(w, lambda: _mark_line(w) == line, GDB_RACE_RUNS_S):
+        return True
+    if GDB_ANSWERING not in _bottom_bar(w):
+        return False
+    return _wait_for(w, lambda: _mark_line(w) == line, LIVE_STOP_TIMEOUT_S)
+
+
 def _race_round(w, rnd, delay):
     """Continue, and @delay later take the loop's breakpoint off: the
     interrupt the toggle sends races the breakpoint's next stop.  Return
@@ -12176,7 +12191,7 @@ def _race_round(w, rnd, delay):
     line = GDB_RACE_BODY_LINE
     w.key(CTRL_G + "r", delay=delay)
     w.key(CTRL_G + "b", delay=0.3)
-    if _wait_for(w, lambda: _mark_line(w) == line, GDB_RACE_RUNS_S):
+    if _stop_won(w, line):
         _assert_stays_stopped(w, rnd)          # the breakpoint won
         assert line not in _breakpoint_lines(w) + _unconfirmed_lines(w), \
             "round %d: the line was unmarked:\n%s" % (rnd, _screen(w))
