@@ -58,6 +58,7 @@ static EndworkSet endwork_asked_set;
 static EndworkSet endwork_now_set;
 static const char *endwork_line_at[WPE_ENDWORK_KINDS_MAX];
 static const char *endwork_id_at[WPE_ENDWORK_KINDS_MAX];
+static int endwork_count_at[WPE_ENDWORK_KINDS_MAX];
 
 /**
  * endwork_say - Say one line where the editor says its start-up failures.
@@ -117,21 +118,23 @@ static void endwork_kind_line(const WpeEndworkKind *kind, int count,
 
 /**
  * wpe_endwork_say_line - One kind's sentence again, for the screen as it is now.
- * @id: the kind's name (as the question holds it); @out/@n: the storage.
+ * @id: the kind's name (as the question holds it); @count: how much work it had when the question was built
+ * (the question's own counts); @out/@n: the storage.
  * Return: 0, or -1 when no kind of that name is registered.
  *
  * What the user gets: a question that stays open while the terminal changes size says its lines for
  * the new width (the names of the unsaved files that now fit), instead of the copy that was cut for
- * the size it opened at.
+ * the size it opened at.  The facts are not asked again: a kind's count can start a program (the
+ * assistant's review asks git), and the window's edge would stand still while it ran.
  */
-int wpe_endwork_say_line(const char *id, char *out, size_t n)
+int wpe_endwork_say_line(const char *id, int count, char *out, size_t n)
 {
  int i;
 
  for (i = 0; i < endwork_registered; i++)
   if (strcmp(endwork_kinds[i].id, id) == 0)
   {
-   endwork_kind_line(&endwork_kinds[i], endwork_kinds[i].count(), out, n);
+   endwork_kind_line(&endwork_kinds[i], count, out, n);
    return(0);
   }
  return(-1);
@@ -360,6 +363,7 @@ static void endwork_question_build(const EndworkSet *set, int choice,
 
   endwork_line_at[i] = set->lines[i];
   endwork_id_at[i] = kind->id;
+  endwork_count_at[i] = set->counts[i];
   if (kind->fate == WPE_ENDWORK_SAVED)
    saved = 1;
   else if (kind->fate == WPE_ENDWORK_ENDED)
@@ -371,6 +375,7 @@ static void endwork_question_build(const EndworkSet *set, int choice,
  q->title = ENDWORK_TITLE;
  q->ids = endwork_id_at;
  q->lines = endwork_line_at;
+ q->counts = endwork_count_at;
  q->count = set->n;
  q->save_shown = saved;
  q->default_answer = endwork_default_answer(saved, ended);

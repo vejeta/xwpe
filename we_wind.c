@@ -5093,7 +5093,7 @@ static void e_endwork_make_words(void *ud, char *text, size_t text_size, char *l
  for (i = 0; i < q->count; i++)
  {
   /* The sentence is made again for the screen as it is: the owner's copy was cut for the size it opened at. */
-  if (wpe_endwork_say_line(q->ids[i], said, sizeof said) != 0)
+  if (wpe_endwork_say_line(q->ids[i], q->counts[i], said, sizeof said) != 0)
    WPE_FMT_SHOWN(said, "%s", q->lines[i]);
   (void)wpe_fit_start(line, sizeof line, said, e_quit_line_cells());
   if (i == q->choice_at)

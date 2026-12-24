@@ -115,6 +115,7 @@ typedef struct {
  const char *title;
  const char **ids;
  const char **lines;
+ const int *counts;      /* how much work each kind had when the question was built: asked once, kept with it */
  int count;
  int save_shown;
  WpeEndworkAnswer default_answer;
@@ -147,7 +148,7 @@ int  wpe_endwork_register(const WpeEndworkKind *kind);
 
 /* One kind's sentence made again, for the screen as it is now (a question that stays open while the terminal
    changes size).  Return: 0, or -1 when no kind of that name is registered. */
-int  wpe_endwork_say_line(const char *id, char *out, size_t n);
+int  wpe_endwork_say_line(const char *id, int count, char *out, size_t n);
 
 /* How many kinds have work pending: the number of items the question is
    about, 0 when there is nothing to ask. */

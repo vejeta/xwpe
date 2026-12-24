@@ -249,6 +249,26 @@ static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
  return box_answers[at];
 }
 
+/* A box that says its words again for new screen sizes, as the editor's does at a resize: how often it asked
+   a kind for its sentence, and how often the kinds were asked for their counts while it did. */
+#define REWORD_SIZES 3
+static int reword_said, reword_count_calls_before, reword_count_calls_after;
+static char reword_line[WPE_FIT_SIZE(WPE_ENDWORK_LINE_MAX)];
+
+static WpeEndworkAnswer stub_box_rewords(WpeEndworkQuestion *q)
+{
+ int size, i;
+
+ reword_count_calls_before = stub_count_calls[0] + stub_count_calls[1];
+ for (size = 0; size < REWORD_SIZES; size++)
+  for (i = 0; i < q->count; i++) {
+   if (wpe_endwork_say_line(q->ids[i], q->counts[i], reword_line, sizeof reword_line) == 0)
+    reword_said++;
+  }
+ reword_count_calls_after = stub_count_calls[0] + stub_count_calls[1];
+ return WPE_ENDWORK_ANSWER_DROP;
+}
+
 /* What the voice said. */
 #define VOICE_LINES 8
 static char voice_lines[VOICE_LINES][WPE_ENDWORK_LINE_MAX];
@@ -388,6 +408,26 @@ static void test_the_kinds_are_asked_in_registration_order(void)
  chk_int("the saved kind settled", stub_settle_calls[0], 1);
  chk_int("with the answer the box gave", stub_settle_answer[0], 0);
  chk_int("an ended kind has no settle", stub_settle_calls[1], 0);
+ row_end();
+}
+
+/* @scenario SC-editor-end-122 */
+static void test_a_box_made_again_for_a_size_does_not_count_the_work_again(void)
+{
+ row_start();
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_register(1, "ai-review", WPE_ENDWORK_KEPT, STUB_KEEP);
+ stub_count[0] = 2;
+ stub_count[1] = 3;
+ snprintf(stub_says[0], sizeof stub_says[0], "2 files have unsaved changes");
+ snprintf(stub_says[1], sizeof stub_says[1], "3 files wait for your review");
+ reword_said = 0;
+ wpe_endwork_box_set(stub_box_rewords);
+ (void)wpe_endwork_ask();
+ chk_int("each kind's sentence was said again for each size", reword_said, 2 * REWORD_SIZES);
+ chk_int("no kind was asked for its count while the box was made again",
+         reword_count_calls_after - reword_count_calls_before, 0);
+ chk_int("a sentence got the count the question was built with", stub_say_count[1], 3);
  row_end();
 }
 
@@ -872,6 +912,7 @@ int main(void)
   return(2);
  test_the_kinds_are_asked_in_registration_order();
  test_a_kind_with_no_work_has_no_line();
+ test_a_box_made_again_for_a_size_does_not_count_the_work_again();
  test_the_buttons_and_the_default_follow_what_is_pending();
  test_one_unsaved_file_keeps_the_box_it_has_always_had();
  test_the_answer_settles_each_kind_as_its_fate_says();

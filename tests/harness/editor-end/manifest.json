@@ -135,6 +135,6 @@
   {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_ticked_check_box_is_still_ticked_after_the_screen_changed_size", "status": "new"},
   {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_box_is_cut_again_to_a_narrower_screen_and_keeps_its_buttons", "status": "new"},
   {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_enter_on_a_box_the_screen_cut_is_a_cancel_never_a_yes", "status": "new"},
-  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_box_the_screen_cut_has_its_buttons_back_when_it_grows", "status": "new"}
- ]
+  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_box_the_screen_cut_has_its_buttons_back_when_it_grows", "status": "new"},
+  {"id": "SC-editor-end-122", "requirement": "A quit box made again for a new screen size says what is pending from what it asked once", "layer": "c-unit", "test": "test_endwork", "status": "new", "note": "red before: the box asked every kind for its count at every size, and the assistant's kind asks git"} ]
 }
