@@ -89,5 +89,5 @@ def test_policy_toggle_is_quiet_and_persists(tmp_path):
                     env_extra=dict(env), filename="t.c") as s:
         s.key(ALT.AI); s._drain(0.5)
         disp = "\n".join(s.display())
-    assert "Permissions: auto" in disp, \
+    assert "Permission policy: auto" in disp, \
         "the permission level did not persist across sessions:\n" + disp

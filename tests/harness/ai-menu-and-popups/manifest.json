@@ -38,6 +38,7 @@
   {"id": "SC-ai-menu-14", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_engine_contracts.py::test_a_second_alt_g_leaves_the_one_dropdown_as_it_is", "status": "new"},
   {"id": "SC-ai-menu-15", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_engine_contracts.py::test_a_main_menu_alt_letter_opens_that_menu_from_the_dropdown", "status": "new"},
   {"id": "SC-ai-menu-16", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_dropdown_contracts.py::test_esc_and_alt_zero_close_the_dropdown_and_run_nothing", "status": "new"},
+  {"id": "SC-ai-menu-17b", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_dropdown_contracts.py::test_the_key_letter_of_a_row_is_lit_in_its_own_name", "status": "new"},
   {"id": "SC-ai-menu-17", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_dropdown_contracts.py::test_highlight_starts_on_ask_and_down_wraps_from_the_last_row", "status": "new"},
   {"id": "SC-ai-menu-17", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_dropdown_contracts.py::test_end_then_enter_opens_settings_and_home_then_enter_arms_ask", "status": "new"},
   {"id": "SC-ai-menu-18", "requirement": "The dropdown", "layer": "ncurses", "test": "tests/test_ai_menu_dropdown_contracts.py::test_an_unbound_key_keeps_the_dropdown_open", "status": "new"},

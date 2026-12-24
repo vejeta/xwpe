@@ -29817,7 +29817,7 @@ static const struct ai_menu_row {
  { "Agent (tools)",       WPE_ACT_AI_AGENT,        e_ai_agent            },
  { "Build & fix (agent)", WPE_ACT_AI_FIX_BUILD,    e_ai_fix_build        },
  { NULL,                  WPE_ACT_NONE,            NULL                  },   /* separator */
- { "Permissions",         WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
+ { "Permission policy",   WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
  { "Read folders",        WPE_ACT_AI_READ_FOLDERS, e_ai_menu_read_folders },  /* only while a folder is open */
  { "Containment info",    WPE_ACT_AI_CONTAIN_INFO, e_ai_menu_contain_info },
  { "Clear conversation",  WPE_ACT_AI_NEW_SESSION,  e_ai_menu_new_session },
@@ -29924,13 +29924,32 @@ static int ai_menu_dispatch_key(FENSTER *f, int key)
  return 0;
 }
 
+/**
+ * ai_menu_letter_in - Where a row's key letter stands in its name.
+ * @name: the row's name; @key: its letter, in upper case.
+ *
+ * What the user gets: the lit letter is one of the name's own, as in every other menu of the editor, a
+ * capital before a small one ("Agent" for g has only the small one).
+ * Return: the place counted from 0, or -1 when the name does not have it.
+ */
+static int ai_menu_letter_in(const char *name, int key)
+{
+ const char *p = strchr(name, key);
+ int i;
+
+ if (p && key) return (int)(p - name);
+ for (i = 0; name[i]; i++)
+  if (e_toupper(name[i]) == key) return i;
+ return -1;
+}
+
 static int e_ai_menu_items(OPTK *it)
 {
  static char label[AI_MENU_MAXROWS][AI_MENU_TEXTW_MAX + 4];
  static char perm_row[48], grants_row[48];
  int i, k = 0, textw = ai_menu_text_width();
 
- snprintf(perm_row, sizeof perm_row, "Permissions: %s",
+ snprintf(perm_row, sizeof perm_row, "Permission policy: %s",
           wpe_ai_policy_name(e_ai_policy));
  snprintf(grants_row, sizeof grants_row, "Read folders: %d",
           ai_chat_grant_count() + wpe_ai_scope_kept_count());
@@ -29955,7 +29974,9 @@ static int e_ai_menu_items(OPTK *it)
   if (pad < 1)
    pad = 1;
   snprintf(label[k], sizeof label[k], "%s%*s%s", name, pad, "", code);
-  hl = (int)strlen(label[k]) - 1;               /* the letter in "Alt-A X" */
+  hl = ai_menu_letter_in(name, ai_menu_row_key(&ai_menu_rows[i]));
+  if (hl < 0)
+   hl = (int)strlen(label[k]) - 1;              /* a name without its letter: the one in "Alt-A X" */
   it[k] = WpeFillSubmenuItem(label[k], hl, (char)ai_menu_row_key(&ai_menu_rows[i]), ai_menu_rows[i].fkt);
   k++;
  }

@@ -233,7 +233,8 @@ conversation of the window you are in and leaves the others as they are. A run
 you stop with Esc or by quitting keeps its goal and what it had said.
 
 The `Alt-A` menu groups the **actions** above and, below a divider, the quick
-**settings**: *Permissions* (shows and cycles ask/edits/auto), *Clear
+**settings** (the lit letter of a row is its key after `Alt-A`): *Permission
+policy* (shows and cycles ask/edits/auto), *Clear
 conversation* (refused while a reply streams or a task runs: the bar says to
 press Esc first), *Containment info* (`Alt-A i`: prints into the pane the mode
 in force and where it came from, what this system can hold, what the
