@@ -952,6 +952,14 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  */
 /* A box said the keys it takes and the bottom row names them: the row is given back when the last box is gone. */
 static int paint_box_row_named;
+/* The words the row names while that box is up (a literal of the box), or NULL. */
+static const char *paint_box_row_keys;
+
+/** wpe_paint_box_row_keys - See we_paint.h. */
+const char *wpe_paint_box_row_keys(void)
+{
+ return paint_depth > 0 ? paint_box_row_keys : NULL;
+}
 /* The keys the box that opens next takes, said before it opened. */
 static const char *paint_box_keys_next;
 
@@ -961,6 +969,7 @@ static void paint_box_row_name(const char *keys)
  if (!paint_desk_known || !paint_desk.box_row_off)
   return;
  paint_box_row_named = 1;
+ paint_box_row_keys = keys;
  paint_desk.box_row_off(keys);
 }
 
@@ -1071,6 +1080,7 @@ void wpe_paint_modal_leave(void)
  if (paint_depth == 0 && paint_box_row_named)
  {
   paint_box_row_named = 0;
+  paint_box_row_keys = NULL;
   if (paint_desk_known && paint_desk.box_row_back)
    paint_desk.box_row_back();     /* the last box is gone: the row names the keys of the state the user is in */
  }

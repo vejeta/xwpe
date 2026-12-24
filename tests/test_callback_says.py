@@ -152,6 +152,25 @@ def test_the_row_under_a_box_from_the_users_key_names_no_key_of_the_window_and_t
         assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
 
 
+def test_the_row_under_a_box_still_names_the_boxs_keys_after_the_screen_changed_size(tmp_path):
+    """T-row-5: the screen changes size while an error box is up and while the question of Alt-X is up: the
+    repaint of the row names the keys of the box, not the window's."""
+    s, desk = editor(tmp_path, "callback-says:1@1", cols=100, rows=30)
+    with s:
+        desk.ask()
+        check_opens_at_the_turn(s, desk)
+        s.resize(80, 24, delay=1.0)
+        row = bottom_row(s)
+        assert BOX_KEYS in row and BAR_WORDS not in row, "after the resize the row says %r" % row
+        close_box(s, desk)
+        s.key("x", delay=0.5)
+        s.key(ALT_X, delay=1.0)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        s.resize(100, 30, delay=1.0)
+        assert BAR_WORDS not in bottom_row(s), "after the resize the question's row says %r" % bottom_row(s)
+        s.key(ESC, delay=1.0)
+
+
 def test_the_bar_is_back_after_a_notice_shown_when_a_quit_was_cancelled(tmp_path):
     """T-row-3: Alt-X typed in the burst of a kept notice asks to save, Esc cancels the quit and the notice's
     box opens; once it is closed the bar of the state the user is in is back at once."""

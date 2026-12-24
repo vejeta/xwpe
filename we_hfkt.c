@@ -782,6 +782,11 @@ int e_pr_uul(FARBE *fb)
   e_status_bar_row_sync();
   return(0);
  }
+ if (wpe_paint_box_row_keys())
+ {
+  e_bottom_row_text(fb, wpe_paint_box_row_keys());     /* under a box the row names the box's keys, whoever repaints it */
+  return(0);
+ }
  if (e_status_cursor_text(cursor_text, sizeof cursor_text))
  {
   e_status_paint(fb, cursor_text);

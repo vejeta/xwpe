@@ -205,8 +205,9 @@ Bugs fixed in 1.6.x:
   underline of a heading (reStructuredText), not a fence.  The assistant's
   tool-call judge and Edit read fences through one function.  Rows:
   tests/test_ai_edit_fence_marks.py.
-* The bottom row under a box no longer names keys of the window behind it
-  (F8 Step, F7 Trace and the others did nothing there).  A box names its own keys
+* The bottom row under an error or a question box no longer names keys of the
+  window behind it (F8 Step, F7 Trace and the others did nothing there), also
+  after the screen changed size.  The box names its own keys
   (Esc Close, Enter Ok), a line the editor said stays where it is, and when the
   last box is gone the row names the keys of the state you are in at once, also
   after a notice shown when a quit was cancelled.  A program that dies of a

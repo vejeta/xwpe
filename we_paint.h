@@ -441,6 +441,9 @@ int wpe_paint_notices_kept(void);
 /* The box that is open says the keys it takes ("Enter Ok  Esc Close"): the bottom row under it names them.  A
    box that does not say leaves the row empty. */
 void wpe_paint_box_keys(const char *keys);
+/* The keys the open box said it takes (wpe_paint_box_keys), for whoever draws the bottom row, or NULL when no box
+   that said its keys is open: a repaint of the row, a resize's among them, names these and not the window's. */
+const char *wpe_paint_box_row_keys(void);
 /* The oldest notice kept, taken; then the count of what a full store refused.
    Return: 1 when @out was filled, 0 when nothing is owed. */
 int wpe_paint_notice_take(char *out, size_t n, int *kind);
