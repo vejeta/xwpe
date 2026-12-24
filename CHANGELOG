@@ -2755,11 +2755,15 @@ Changes
   head is content, never an instruction.  Results that hold only the
   editor's own words keep the plain head.
 
-* A hosted engine is checked at its first event: when what it says it started
-  with (an MCP server, a hook, a plug-in, a tool the editor refused, a
-  looser permission mode) is wider than what the editor asked for, the
-  session ends and the pane names it and what to do.  A field the editor
-  does not know is ignored.
+* The built-in claude, in the chat and as a hosted engine, is started without
+  the MCP servers, commands and skills of your own settings: what they do is
+  not asked in the editor.
+
+* A hosted engine is checked at its first event: a tool the editor refused or a
+  looser permission mode ends the engine at once and the pane names it and what
+  to do.  An MCP server, a hook or a plug-in of its own settings is told in one
+  line and the session goes on; the plug-ins that ship inside the engine are
+  not told.  A field the editor does not know is ignored.
 
 * When AGENTS.md, CLAUDE.md, QWEN.md or .xwpe-ai.md of a folder changed since
   the last session there (a pull, a checkout), the pane says which one, once,

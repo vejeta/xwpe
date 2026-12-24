@@ -4584,14 +4584,14 @@ static int ai_cli_deny_web(char **argv, int a)
 /* How the command-line backend is named in the owner's and the writer's lines. */
 #define AI_CLI_WHAT "the claude CLI"
 #define AI_CLI_ENDS "Esc cancels the request"
-/* Room for the CLI's argument vector.  The longest build today is 17 words
-   (claude -p --output-format json, --model m, --resume r, the three words of
-   --allowedTools with the web on, and the six of the text-only deny list);
-   the isolation flags a later pass adds to the CLI's line (a project-only
-   setting source, no MCP, no slash commands) bring six more, and the list
-   ends with NULL.  The rest is margin. */
-#define AI_CLI_WORDS_LONGEST 19
-#define AI_CLI_ISOLATION_WORDS 6
+/* Room for the CLI's argument vector.  The longest build today is 21 words
+   (claude -p --output-format json, the four of wpe_ai_cli_user_settings,
+   --model m, --resume r, the three words of --allowedTools with the web on,
+   and the six of the text-only deny list); the isolation flags still to come
+   (the user's hooks off) bring two more, and the list ends with NULL.  The
+   rest is margin. */
+#define AI_CLI_WORDS_LONGEST 21
+#define AI_CLI_ISOLATION_WORDS 2
 #define AI_CLI_ARGV_MAX 40
 _Static_assert(AI_CLI_ARGV_MAX > AI_CLI_WORDS_LONGEST + AI_CLI_ISOLATION_WORDS + 1,
                "the CLI's argument vector must hold the longest build, the isolation flags and the NULL");
@@ -4600,6 +4600,10 @@ _Static_assert(AI_CLI_ARGV_MAX > AI_CLI_WORDS_LONGEST + AI_CLI_ISOLATION_WORDS +
    read: the user's own. */
 #define AI_CLI_SETTINGS_FLAG "--setting-sources"
 #define AI_CLI_SETTINGS_USER "user"
+/* No MCP server but those named on the command line (none is), and no command or skill: options the
+   CLI's own --help lists. */
+#define AI_CLI_NO_MCP_FLAG "--strict-mcp-config"
+#define AI_CLI_NO_COMMANDS_FLAG "--disable-slash-commands"
 
 /**
  * wpe_ai_cli_user_settings - The words that keep a `claude` of ours from reading the folder's settings.
@@ -4609,12 +4613,16 @@ _Static_assert(AI_CLI_ARGV_MAX > AI_CLI_WORDS_LONGEST + AI_CLI_ISOLATION_WORDS +
  * What the user gets: the settings files that come with a folder (project and local) are written by
  * whoever made the folder, and an allow rule in one would let the CLI act without asking, so both
  * the chat's `claude -p` and the hosted engine read the user's own settings only.  A folder may
- * not say yes; its deny rules are not read either.  The one place that says it.
+ * not say yes; its deny rules are not read either.  Of the user's own settings neither starts the
+ * MCP servers nor the commands and skills: what they do is not asked in the editor.  The one place
+ * that says it.
  */
 int wpe_ai_cli_user_settings(char **argv, int a)
 {
  argv[a++] = AI_CLI_SETTINGS_FLAG;
  argv[a++] = AI_CLI_SETTINGS_USER;
+ argv[a++] = AI_CLI_NO_MCP_FLAG;
+ argv[a++] = AI_CLI_NO_COMMANDS_FLAG;
  return a;
 }
 

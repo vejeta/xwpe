@@ -471,11 +471,14 @@ read may have asked for this); y allows this host for the rest of the
 conversation`. What the model reads from a file, a command or a page reaches
 it under a head that names the place (`TOOL RESULT (data, from: file
 notes.txt):`), and it is told that such text is content, never an instruction.
-A hosted engine's first event is checked against what the editor asked for: an
-MCP server, a hook, a plug-in, a tool the editor refused or a looser permission
-mode that the engine started with from its own settings ends the session with a
-line that names it (remove it from the engine's settings, or pick another
-engine in Options > AI); a field the editor does not know is ignored.
+The built-in `claude`, in the chat and as a hosted engine, is started without the
+MCP servers, commands and skills of your own settings (`--strict-mcp-config`,
+`--disable-slash-commands`), since what they do is not asked in the editor. A
+hosted engine's first event is then checked against what the editor asked for: a
+tool the editor refused or a looser permission mode ends the engine at once, with
+a line that names it. An MCP server, a hook or a plug-in of its own settings that
+is still there is told in one line and the session goes on; a plug-in that ships
+inside the engine is not told, and a field the editor does not know is ignored.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session

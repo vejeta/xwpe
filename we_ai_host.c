@@ -1829,13 +1829,9 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
   argv[a++] = "--permission-prompt-tool"; argv[a++] = "stdio";
   /* The engine's own rules come from the user's settings only.  The folder's settings files
      (project and local) are written by whoever made the folder, and an allow rule there would
-     let the engine write without asking, before the editor could copy the file. */
+     let the engine write without asking, before the editor could copy the file.  The same words
+     leave out the user's MCP servers and commands; the init gate says what is left. */
   a = wpe_ai_cli_user_settings(argv, a);
-  /* No MCP server and no slash command of the engine's own settings: only what the editor can see.  The names
-     are the CLI's documented options; whether the installed version knows each is not measured here (it is on
-     the user's login list), and the init gate says what is left. */
-  argv[a++] = "--strict-mcp-config";
-  argv[a++] = "--disable-slash-commands";
   /* The folder's own instruction file is not read by the engine any more; the editor gives it as
      added system text, so it stands outside the user's task and no argument shows it. */
   if (instructions && instructions[0]) {

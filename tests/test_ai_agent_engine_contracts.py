@@ -523,6 +523,25 @@ def test_the_chat_cli_reads_only_the_users_own_settings_too(tmp_path):
     assert argv.index("--setting-sources") < argv.index("--disallowedTools"), argv
 
 
+# @scenario SC-ai-agent-138
+@requires("enable-ai")
+def test_the_chat_cli_starts_without_the_users_mcp_servers_and_commands(tmp_path):
+    """`claude -p` cannot ask, so an MCP server of the user's settings would act with nobody asked.
+    The hosted engine is started with the same two words, from the same function."""
+    rows, argv, facts = _claudecli_agent(tmp_path, "ask")
+    for word in ("--strict-mcp-config", "--disable-slash-commands"):
+        assert argv.count(word) == 1, (word, argv)
+        assert argv.index(word) < argv.index("--disallowedTools"), argv
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
+def test_the_hosted_engine_starts_without_the_users_mcp_servers_and_commands(tmp_path):
+    rows, argv, hf, _, _ = _host_run(tmp_path, "auto")
+    for word in ("--strict-mcp-config", "--disable-slash-commands"):
+        assert argv.count(word) == 1, (word, argv)
+
+
 def _first_turn_sent(tmp_path):
     """The text of the first user turn the stand-in engine was sent."""
     return open(str(tmp_path / "host.stdin")).readline()
