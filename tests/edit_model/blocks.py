@@ -970,7 +970,12 @@ def _cursor_below_shift(st):
         line_end += 1
     if st.y > line_end:
         return ("rows", len(st.rows) - st.y, st.x)
-    return ("bytes", sum(len(r.data) for r in st.rows[st.y:]) - st.x, None)
+    return ("bytes", sum(_row_size(r) for r in st.rows[st.y:]) - st.x, None)
+
+
+def _row_size(row):
+    """The bytes of @row, its line break counted."""
+    return len(row.data) + (1 if row.end == HARD else 0)
 
 
 def _cursor_from_text_end(st, place):
@@ -979,8 +984,8 @@ def _cursor_from_text_end(st, place):
     if kind == "rows":
         return (len(st.rows) - n, x)
     for y in range(len(st.rows) - 1, -1, -1):
-        size = len(st.rows[y].data)
-        if n <= size:
+        size = _row_size(st.rows[y])
+        if n <= size and (n > 0 or st.rows[y].end != HARD):
             return (y, size - n)
         n -= size
     return (0, 0)
