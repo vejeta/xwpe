@@ -2637,10 +2637,7 @@ def _ai_take_off(st, before_state, action):
     st.ai = None
     if pushed:
         st.undo[-1].after = Snapshot(st)
-        # the indent goes last, so a Redo ends there; a command that names its own places keeps them
-        named = (st.undo[-1].keeps_block or st.undo[-1].redo_cursor is not None
-                 or st.undo[-1].action.name in ROWS_RECORD_STEPS)
-        st.undo[-1].redo_cursor = (st.y, st.x) if named else (y, 0)
+        st.undo[-1].redo_cursor = (st.y, st.x)      # the indent goes last, and a Redo ends where the key had ended
         st.undo[-1].trims = True
     else:
         st.undo.append(Step(snap, Snapshot(st), action, False, st.ins))

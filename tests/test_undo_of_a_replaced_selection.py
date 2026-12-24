@@ -99,3 +99,45 @@ def test_undo_gives_the_cursor_back_too(tmp_path, options, key, name, columns):
         assert (w.lines, w.mb, w.me, w.cursor) == before, (w.mb, w.me, w.cursor)
         w = s.send(keymap.keys_for(STYLE, "redo")).win
         assert (w.lines, w.cursor) == done, w.cursor
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [20, 250])
+def test_undo_of_a_paste_marks_the_selection_from_its_first_letter(tmp_path, columns):
+    """The clipboard begins with the same line as the selection it replaces: that line stood still, and yet Undo marks all
+    that was selected."""
+    with EditSession(str(tmp_path), TEXT, filename="t.c",
+                     xwperc="[General]\nOptions2 : 1048\nMaxColumn : %d\n" % columns) as s:
+        def press(*names):
+            for name in names:
+                w = s.send(keymap.keys_for(STYLE, name)).win
+            return w
+        rows = 2 if columns == 20 else 1            # the first line's
+        press("file_start", *["shift_down"] * rows, *["shift_right"] * 6)
+        press("edit_copy", "file_start")
+        before = press(*["shift_down"] * (rows + 1), *["shift_right"] * 3)
+        done = press("edit_paste")
+        assert done.lines[:rows] == before.lines[:rows] and done.lines != before.lines and done.ud == 1
+        w = press("undo")
+        assert (w.lines, w.mb, w.me, w.cursor) == (before.lines, before.mb, before.me, before.cursor), (w.mb, w.me)
+        w = press("redo")
+        assert (w.lines, w.cursor, w.mb == w.me) == (done.lines, done.cursor, True)
+
+
+# @scenario SC-edit-model-26
+def test_redo_of_a_cut_that_took_an_unused_indent_along_ends_where_the_cut_did(tmp_path):
+    """Return indents a new line, nothing is typed there, and Cut takes a block on the line above: the indent goes with
+    the same key.  Redo leaves the cursor where the Cut had left it and not in the emptied line."""
+    style = keymap.STYLE_MODERN
+    with EditSession(str(tmp_path), "ab\n  cd ef\ngh\n", filename="t.c", xwperc="[General]\nOptions2 : 2335\n") as s:
+        def press(*names):
+            for name in names:
+                w = s.send(keymap.keys_for(style, name)).win
+            return w
+        w = press("file_start", "down", "home", "right", "right", "block_begin", "end", "block_end", "enter")
+        assert w.lines[2][1].strip() == b"" and w.lines[2][1], "the new line is indented: %r" % (w.lines,)
+        done = press("edit_cut")
+        assert (done.lines[1][1], done.lines[2][1], done.cursor) == (b"  ", b"", (1, 2)), (done.lines, done.cursor)
+        press("undo")
+        w = press("redo")
+        assert (w.lines, w.cursor) == (done.lines, done.cursor), w.cursor

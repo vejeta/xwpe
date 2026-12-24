@@ -189,7 +189,10 @@ Bugs fixed in 1.6.x:
 * Undo left the cursor behind the text it brought back, so after Delete, Ctrl-T,
   Ctrl-O Y, a cut, a block deleted or moved and Change All it stood elsewhere
   than before the key, and after a selection typed over at times inside it.  One
-  Undo puts it back where it was before the key, for every key.
+  Undo puts it back where it was before the key, for every key.  Undo of a Paste
+  over a selection marks all that was selected, also when both began with the
+  same lines, and Redo of a Cut that took an unused indent along no longer ends
+  in the line of that indent.
 * The last line of the text, marked with Ctrl-K L and copied or moved above
   another line, made one line of the two, and so did Copy or Cut and Paste.
   They stay two lines.  Cut, and Delete Block, left an empty line where that

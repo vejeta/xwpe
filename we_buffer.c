@@ -10823,17 +10823,23 @@ void e_buffer_breakpoint_hand_down(BUFFER *b, int y)
  *
  * A replay reads the places from the newest record.  Without this, Ctrl-U of an
  * indent that also took an unused auto-indent off left the cursor in the
- * indented line and not where the user had it.  Nothing is done for a step
- * whose command named no places.
+ * indented line and not where the user had it, and Ctrl-R of a Cut that did so
+ * ended in the line the indent went from.  A command that named no places gets
+ * them here: where the cursor was as its key was pressed, and where it is now.
  */
 void e_buffer_cursor_view_grow(BUFFER *b)
 {
  const Undo *named = b->ud != NULL ? b->ud->next : NULL;
  POINT before, after = b->b;
 
- if (b->step_pushed < 2 || named == NULL || !(named->flags & E_UNDO_CURSOR_VIEW))
+ if (b->step_pushed < 2 || named == NULL)
   return;
- before = named->undo_at;
+ if (named->flags & E_UNDO_CURSOR_VIEW)
+  before = named->undo_at;
+ else if (named->flags & E_UNDO_KEY_AT)
+  before = named->key_at;
+ else
+  return;
  e_buffer_cursor_view_keep(b, b->step_pushed, &before, &after);
 }
 

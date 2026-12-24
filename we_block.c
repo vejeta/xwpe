@@ -2661,6 +2661,7 @@ static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, co
   e_blk_settle(&op);
   e_selection_end(f);
   e_selection_redo_ends_here(f, e_buffer_step_pieces(bd));
+  e_buffer_selection_block_keep(bd, e_buffer_step_pieces(bd));   /* Ctrl-U marks what was selected, all of it */
  }
  e_buffer_test_fault_leave(fault);
  e_buffer_step_end(bd);
