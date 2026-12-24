@@ -34,6 +34,9 @@ MARK = "HOOKRAN99"
 # logical lines, paged back with PgUp.
 UNDO_NOTE = "Ctrl-U to undo (buffer only)"
 HOOK_STATUS = "status 3"
+# The box over a hook's result that the window cannot take whole.
+NOT_SHOWN_BOX = "could not be shown again"
+BOX_CLOSES = "Esc closes this"
 SEED = "int main(void){return 0;}\n"
 AGENT_TEXT = "int main(void){return 1;}\n"
 EDIT_ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -78,11 +81,21 @@ def _agent_env(home, filename, content, trace):
             "XWPE_AI_MOCK_REPLY": turns, "XWPE_AI_TRACE": str(trace), "HOME": home}
 
 
-def _run_agent_write(s, tmp_path, trace_name):
+def _run_agent_write(s, tmp_path, trace_name, box=None):
     """Ask the agent to rewrite the file, wait for the end-of-run changeset,
-    keep everything, and leave the pane so the file window has the focus."""
+    keep everything, and leave the pane so the file window has the focus.
+    @box: words of the message box the hook's result brings up; it is closed,
+    as a user closes it before he can go to the review.  Messages holds the
+    same words, so the box is known by its own last line: an Esc with no box
+    up would stop the run."""
     s.key(ALT.AI); s.key("g"); s._drain(0.5)
     s.key("rewrite the file"); s.key("\r", delay=0.8)
+    if box:
+        assert wait_screen(s, BOX_CLOSES), "no box came up:\n" + "\n".join(s.display())
+        assert box in "\n".join(s.display()), "\n".join(s.display())
+        assert _wait_trace(s, tmp_path, trace_name, gui_owner.QUESTION_WAITS), _trace(tmp_path, trace_name)
+        s.key(ESC, delay=0.6)
+        s.open_question_by_key()
     wait_box_keys(s, tmp_path / trace_name, gui_owner.REVIEW_SETTLED, 15)
     s.key("a", delay=0.6)                      # keep all -> leave the review
     s.key(ESC, delay=0.6)                      # leave the pane: focus back on the file
@@ -177,7 +190,7 @@ def test_a_file_with_a_zero_byte_after_the_hook_is_not_cut_by_the_next_save(tmp_
     env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
     path = os.path.join(str(tmp_path), "t.c")
     with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
-        _run_agent_write(s, tmp_path, "a.trace")
+        _run_agent_write(s, tmp_path, "a.trace", box=NOT_SHOWN_BOX)
         s.key("Z", delay=0.3)
         s.key(F2_KEY, delay=0.8)
         assert wait_screen(s, "since this window read it"), \
@@ -210,7 +223,7 @@ def test_half_a_failed_hooks_work_is_never_shown_as_the_agents_text(tmp_path):
     env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
     env["XWPE_AI_MOCK_REPLY"] = "TOOL apply_patch t.c\n%s@@END@@TURN@@DONE patched it" % NEAR_PATCH
     with WpeSession(str(tmp_path), _near_the_bound(), env_extra=env, filename="t.c") as s:
-        _run_agent_write(s, tmp_path, "a.trace")
+        _run_agent_write(s, tmp_path, "a.trace", box=NOT_SHOWN_BOX)
         assert _wait_trace(s, tmp_path, "a.trace", "edit hook ran on"), _trace(tmp_path, "a.trace")
         s._drain(0.6)
         shown = "\n".join(s.display())
