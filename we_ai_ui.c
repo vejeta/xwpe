@@ -19095,8 +19095,55 @@ static void ai_consent_remember(void)
 static int ai_menu_has_key(int key);
 static int ai_menu_dispatch_key(FENSTER *f, int key);
 
+static void ai_persist_settings(FENSTER *f);   /* defined with the pane's settings, below */
+
 /**
- * ai_consent_gate - Show the one-time first-use notice before any AI action.
+ * ai_turn_on - Tick Options > AI's "Enable AI assistant" for the user who said yes to the notice.
+ * @f: the window he pressed Alt-A in.
+ *
+ * What the user gets: his yes is the whole step.  The box is ticked in his own file as if he had clicked it,
+ * the bar shows its Alt-A entry, and the action he asked for goes on; unticking the box turns it off again.
+ */
+static void ai_turn_on(FENSTER *f)
+{
+ if (wpe_ai_enabled())
+  return;
+ f->ed->edopt |= ED_AI_ENABLE;
+ e_opt_ai_bit_clicked(f->ed);
+ e_switch_blst(f->ed);
+ e_repaint_desk(f);
+ ai_persist_settings(f);
+ wpe_ai_trace("assistant turned on by the notice");
+}
+
+/** ai_consent_accept - The user said yes: remember it and turn the assistant on. */
+static void ai_consent_accept(FENSTER *f)
+{
+ ai_consent_remember();
+ ai_question_over();
+ ai_turn_on(f);
+}
+
+/** ai_consent_say - The words of the notice: the trust model at the first use, one line when it is only off. */
+static void ai_consent_say(FENSTER *f)
+{
+ if (ai_consent_given()) {
+  ai_pane(f, "The AI assistant is off (the box in Options > AI).", AI_ROLE_MACHINERY, 1);
+  return;
+ }
+ ai_pane(f, "AI assistant -- first use.  It runs LOCALLY by default (Ollama on",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "localhost): nothing leaves your machine unless you point it at a",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "remote backend.  It is opt-in, every edit is previewed, and one",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "Ctrl-U reverts it.", AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
+         AI_ROLE_MACHINERY, 1);
+}
+
+/**
+ * ai_consent_gate - Show the first-use notice before any AI action, and turn the assistant on.
  * @f:        the current window (the notice renders in the AI pane).
  * @pass_key: out; set to the menu letter the user typed (e.g. 'a') when they
  *            answered the notice with a habitual shortcut, else left 0.
@@ -19116,16 +19163,8 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
- if (ai_consent_given()) return 1;
- ai_pane(f, "AI assistant -- first use.  It runs LOCALLY by default (Ollama on",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "localhost): nothing leaves your machine unless you point it at a",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "remote backend.  It is opt-in, every edit is previewed, and one",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "Ctrl-U reverts it.", AI_ROLE_MACHINERY, 1);
- ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
-         AI_ROLE_MACHINERY, 1);
+ if (wpe_ai_enabled() && ai_consent_given()) return 1;
+ ai_consent_say(f);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  ai_pane_ask_settle(f, &ask);
@@ -19137,13 +19176,11 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == 13 || c == '\r' || c == '\n') {
-   ai_consent_remember();
-   ai_question_over();
+   ai_consent_accept(f);
    return 1;
   }
   if (ai_menu_has_key(c)) {          /* habitual Alt-A <letter>: enable + do it */
-   ai_consent_remember();
-   ai_question_over();
+   ai_consent_accept(f);
    if (pass_key) *pass_key = c;
    return 1;
   }
@@ -19181,20 +19218,20 @@ static void ai_say_journal_replay(FENSTER *f)
 /* ======================= Alt-A prefix dispatch ========================== */
 int e_ai_ui_key(FENSTER *f)
 {
- if (!wpe_ai_enabled()) {
-  ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
-  return 0;
- }
- ai_say_journal_replay(f);
+ if (wpe_ai_enabled())
+  ai_say_journal_replay(f);
  /* Alt-A no longer cancels a running task (that surprised users): Esc cancels
     it, and a second action is QUEUED to run after the current one.  Alt-A just
     opens the menu, even while a task runs. */
- /* First use: state the trust model and get an explicit go-ahead once.  If the
-    user answered the notice with a menu shortcut, run that action directly. */
+ /* First use, or the assistant is off: state the trust model and get an
+    explicit go-ahead; the yes turns it on, so nobody is sent to a dialog and
+    back.  If the user answered with a menu shortcut, run that action directly. */
  {
-  int pass = 0;
+  int pass = 0, was_off = !wpe_ai_enabled();
   if (!ai_consent_gate(f, &pass))
    return 0;
+  if (was_off)
+   ai_say_journal_replay(f);
   if (pass && ai_menu_dispatch_key(f, pass))
    return 0;
  }

@@ -402,7 +402,7 @@ def test_no_network_socket_while_assistant_is_off(tmp_path):
         s.key(ALT.AI, delay=0.8)
         disp = screen(s)
         after_altg = inet_sockets(s.proc.pid)
-    assert "AI assistant is off" in disp, "the assistant was not off:\n" + disp
+    assert "enable and continue" in disp, "the assistant was not off:\n" + disp
     assert at_start == [], "a network socket was open at startup: %r" % at_start
     assert after_altg == [], "Alt-A opened a network socket: %r" % after_altg
 

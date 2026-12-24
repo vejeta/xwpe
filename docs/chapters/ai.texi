@@ -92,14 +92,16 @@ nothing: it runs at once on the
 cursor.  Ask has no box: the question is typed in the pane's own input row
 (see the Chat section below).
 
-Then turn it on at run time in one of two ways: tick @samp{Enable AI assistant}
-under @samp{Options}, @samp{AI}, or start with @env{XWPE_AI_ENABLE=1}.  That
+Then turn it on at run time: press @key{Alt-A} and answer @kbd{y} to the
+notice, tick @samp{Enable AI assistant} under @samp{Options}, @samp{AI}, or
+start with @env{XWPE_AI_ENABLE=1}.  That
 dialog exists in both modes of the editor.  @key{Alt-A} and the bar entry
 belong to programming mode (run as @command{wpe} or @command{xwpe}): under
 @command{we} @key{Alt-A} is not bound and the bottom bar keeps its classic
-Search Again slot.  @key{Alt-G} is Go to Line in every mode.  Pressing
-@key{Alt-A} while the assistant is off writes a line in the @samp{AI} pane that
-names that dialog.  With it on
+Search Again slot.  @key{Alt-G} is Go to Line in every mode.  While the
+assistant is off @key{Alt-A} shows the notice, and @kbd{y} ticks the box, saves
+it and goes on to the menu; @kbd{n} leaves it off.  Untick the box to turn the
+assistant off again.  With it on
 a clickable @samp{Alt-A AI} entry appears on the bottom status bar and
 @key{Alt-A} opens the assistant's action menu -- the same way @key{Alt-F} opens
 the @samp{File} menu.  Pick an entry with the arrow keys and @key{Enter}, or

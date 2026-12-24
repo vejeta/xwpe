@@ -17,8 +17,7 @@ ollama pull qwen2.5-coder      # or deepseek-coder, codellama, ...
 # 2. an AI-enabled xwpe
 ./configure --enable-ai && make
 
-# 3. run it, enable the assistant once (Options > AI, "Enable AI assistant"),
-#    then use the Alt-A prefix
+# 3. run it, press Alt-A and answer y once; Alt-A is the assistant's key from then on
 ./wpe
 ```
 
@@ -630,11 +629,10 @@ which (`seccomp=libseccomp` or `seccomp=table`).
 
 ## Turn it on
 
-Enable it at runtime in **Options > AI** (tick "Enable AI assistant"), or set
-`XWPE_AI_ENABLE=1`. The same dialog picks the **backend**, the **model** (via the
+Press **Alt-A** and answer `y` to the notice: that ticks "Enable AI assistant"
+in **Options > AI**, saves it and opens the menu. You can tick the box yourself,
+or set `XWPE_AI_ENABLE=1`; untick it to turn the assistant off. The same dialog picks the **backend**, the **model** (via the
 scrollable picker), and the **permission policy**. "Save Options" persists them.
-Pressing Alt-A while the assistant is off writes a line in the AI pane that
-names this dialog.
 
 The AI pane colours each line by who wrote it, from the colour scheme: your
 own "You:" lines white, the reply in the editor text colour, the machinery
