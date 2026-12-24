@@ -13,11 +13,13 @@ then is the row's.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_review_kept.py
 """
 import os
+import re
 import signal
 import textwrap
 
 import pytest
 
+import git_questions
 import gui_owner
 import host_git
 from build_config import requires
@@ -55,6 +57,9 @@ ENGINE = textwrap.dedent('''\
             for name in glob.glob("f*.txt"):
                 with open(name, "w") as fh:
                     fh.write("new\\n")
+            for name in glob.glob("gone.txt"):
+                import os
+                os.unlink(name)
             sys.exit(3)
         write("made%d.txt" % turn, "made\\n", "m%d" % turn)
         write("old.txt", "turn %d\\n" % turn, "o%d" % turn)
@@ -504,6 +509,55 @@ def test_r_in_the_same_session_leaves_what_was_written_after_the_run(tmp_path, g
     left = {n: (ws.dir / n).read_text() if (ws.dir / n).exists() else None
             for n in ("old.txt", "made1.txt", "his.txt", "new.txt")}
     assert left == dict.fromkeys(left, HIS), left
+
+
+# @scenario SC-ai-review-kept-15
+@requires("enable-ai-agent-host")
+def test_r_leaves_later_work_whose_old_text_is_not_copied_yet(tmp_path):
+    """The old texts are copied a batch at a time.  Whether one is there already says nothing about who wrote
+    last: the files of the second batch, which git does not answer for here, and one the run removed."""
+    ws = Ws(tmp_path, "many", **git_questions.unanswered("kept-texts", 2))
+    names = ["f%02d.txt" % i for i in range(40)]
+    for name in names + ["gone.txt"]:
+        (ws.dir / name).write_text("old\n")
+    ws.git("add", *names, "gone.txt")
+    ws.git("commit", "-q", "-m", "many")
+    his = ["f00.txt", "f39.txt", "gone.txt"]
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert re.search(r"changeset kept files=41 pending=[1-9]", ws.trace()), ws.trace()[-800:]
+        assert not (ws.dir / "gone.txt").exists()
+        for name in his:
+            (ws.dir / name).write_text(HIS)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 60), ws.trace()[-800:]
+    left = {n: (ws.dir / n).read_text() for n in his}
+    assert left == dict.fromkeys(his, HIS), left
+    assert all((ws.dir / n).read_text() == "old\n" for n in names if n not in his)
+
+
+# @scenario SC-ai-review-kept-15
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_r_leaves_a_link_he_put_in_the_place_of_a_file(tmp_path, git):
+    ws = Ws(tmp_path, "exits", git=git)
+    outside = tmp_path / "outside.txt"
+    outside.write_text(HIS)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        for name in ("old.txt", "made1.txt"):
+            (ws.dir / name).unlink()
+            (ws.dir / name).symlink_to(outside)
+        ws.open_it()
+        assert "changed since" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+    assert [(ws.dir / n).is_symlink() for n in ("old.txt", "made1.txt")] == [True, True]
+    assert outside.read_text() == HIS
 
 
 # @scenario SC-ai-review-kept-16

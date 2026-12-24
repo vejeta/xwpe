@@ -3465,10 +3465,11 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
 {
  char *np = ws_strdup(path);
  char row[WPE_PATH_SIZE * 2 + 80];
- int i;
+ int i, same_file;
  if (ws_is_run_backup(path) || ws_is_user_save(path)) { free(np); return; }
- if (*n > 0 && (*c)[*n - 1].kind == WPE_CK_CHANGED_SINCE && strcmp((*c)[*n - 1].path, path) == 0) { free(np); return; }
- if (ws_is_written_since(path)) {      /* one row, and no hunk of it is the run's to take back */
+ same_file = *n > 0 && (*c)[*n - 1].path && strcmp((*c)[*n - 1].path, path) == 0;      /* the next hunk of it: judged already */
+ if (same_file && (*c)[*n - 1].kind == WPE_CK_CHANGED_SINCE) { free(np); return; }
+ if (!same_file && ws_is_written_since(path)) {      /* one row, and no hunk of it is the run's to take back */
   WpeCkVerdict v = wpe_ckrec_verdict_kept(WPE_CK_CHANGED_SINCE, path, WPE_CK_NO_IMAGE);
 
   ws_keep_sentence(&v);
@@ -6680,9 +6681,9 @@ static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, con
  *
  * What the user gets: another program of his, or he himself, may write to a file while its review waits or is
  * open.  The list made when the run ended says how the run left each file, so what was written later is never
- * taken for the run's work: the review names the file and r leaves it.  Only a file with bytes to lose is
- * meant; one that is gone comes back.  While no list is current (a run works, or hooks' fixes were applied)
- * nobody can tell, and the answer is no.
+ * taken for the run's work: the review names the file and r leaves it.  Meant is a file with bytes to lose, or
+ * a link he put there; a name that is gone comes back.  Whether the old text was copied already does not matter.
+ * While no list is current (a run works, or hooks' fixes were applied) nobody can tell, and the answer is no.
  * Return: 1 when it was, else 0.
  */
 static int ws_is_written_since(const char *path)
@@ -6692,13 +6693,13 @@ static int ws_is_written_since(const char *path)
  size_t size;
 
  if (!ck_kept_current || ck_mode == WS_CK_KEPT) return 0;
+ ws_ident_take(path, &now, &size);
+ if (now.what != WS_ID_FILE && now.what != WS_ID_LINK) return 0;
  k = wpe_kept_find(&ck_kept, path);
- if (!k) {                                    /* the run had not touched it */
-  ws_ident_take(path, &now, &size);
-  return now.what == WS_ID_FILE;
- }
- if (k->what != WPE_KEPT_REMOVED && !k->after[0]) return 0;       /* it could not be read when the run ended */
- return ws_kept_judge(k, &now) == WS_KEPT_SINCE && now.what == WS_ID_FILE;
+ if (!k || k->gone) return !k || !ws_kept_is_the_copy(k, &now);        /* the run had not touched it, or had removed it */
+ if (!k->after[0]) return 0;                                      /* it was no plain file when the run ended, or could not be read */
+ if (now.what == WS_ID_LINK) return 1;
+ return strcmp(now.sha, k->after) != 0 && !ws_kept_is_the_copy(k, &now);
 }
 
 /** ws_rows_of_kept_edit - A row per hunk of a file that is as the run left it; one row that says so when a text cannot be read. */
