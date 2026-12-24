@@ -643,6 +643,18 @@ char **StringToStringArray(char *str, int *maxLen, int minWidth, int *anzahl)
  return (s);
 }
 
+/* The rows of a question box that are not text (its frame, the blanks and
+   the buttons: six) and the two the screen keeps for the menu bar and the
+   status row: the text gets what is left.  A notice nobody asked for wraps
+   its words and leaves out their middle by the same rules (e_message_fit_rows). */
+#define E_MESSAGE_FRAME_COLS  8   /* the box is its widest row plus 6, and leaves a column each side */
+#define E_MESSAGE_FRAME_ROWS  8
+#define E_MESSAGE_ELLIPSIS    "..."
+/* Fewer lines than this for the words of a cut question and nobody can tell
+   what is asked: the box then takes Esc alone. */
+#define E_MESSAGE_READABLE_ROWS 3
+static int e_message_fit_rows(char **s, int *anz, int reserved);
+
 /* The error box: its frame is the text's width plus E_ERROR_FRAME_COLS
    columns and E_ERROR_FRAME_ROWS rows.  It is centred as a box one column
    narrower and one row lower, as it has been drawn since 1.5.30a. */
@@ -662,13 +674,24 @@ typedef struct
  int sw;          /* -1 message, 0 error, 1 serious, 2 fatal */
  FARBE *f;
  int unasked;     /* a kept notice shown at the turn: the user did not ask for it */
+ char **lines;    /* the words in rows, wrapped by the message box's rule, or NULL for the one row of @text */
+ int nlines;      /* how many rows @lines holds (1 when there are none) */
 } E_ERROR_BOX;
+
+/**
+ * e_error_ok_row - The row, below the top of the box, of its OK button: one blank
+ * row under the last row of words.
+ * @e: the box's words.
+ */
+static int e_error_ok_row(const E_ERROR_BOX *e)
+{
+ return 3 + (e->nlines > 1 ? e->nlines : 1);
+}
 
 /* What a box nobody asked for says closes it, one row under its button.  It is true from the first
    moment: Esc closes the box at once, Enter only once the box has been up a second with no key (an
    Enter before that is not taken, and does not reach the text under the box). */
 #define E_ERROR_UNASKED_HINT "Esc closes this; Enter, after a second"
-#define E_ERROR_HINT_ROW     5
 
 /**
  * e_error_frame - Draw the frame of an error box and keep what it covers.
@@ -713,17 +736,23 @@ static WpeBoxDrawn e_error_box_draw(WpeBox *box)
  E_ERROR_BOX *e = box->self;
  int xa = box->at.bx_left, xe = box->at.bx_right, ya = box->at.bx_top;
  int text_x = (xe + xa - wpe_fit_cells(e->text))/2;
+ int ok = ya + e_error_ok_row(e), i;
 
  e_error_frame(box);
  if (e->sw < 2)
  {
-  e_pr_text(text_x, ya + 2, e->text, e->f->nt.fb, 0, E_ERROR_NO_HOT,
-            e->f->nt.fb);
-  e_pr_str((xe + xa - 4)/2, ya + 4, " OK ", e->f->nz.fb, 1, -1,
+  if (e->lines != NULL)
+   for (i = 0; i < e->nlines; i++)
+    e_pr_text((xe + xa - wpe_fit_cells(e->lines[i]))/2, ya + 2 + i, e->lines[i],
+              e->f->nt.fb, 0, E_ERROR_NO_HOT, e->f->nt.fb);
+  else
+   e_pr_text(text_x, ya + 2, e->text, e->f->nt.fb, 0, E_ERROR_NO_HOT,
+             e->f->nt.fb);
+  e_pr_str((xe + xa - 4)/2, ok, " OK ", e->f->nz.fb, 1, -1,
     e->f->ns.fb, e->f->nt.fb);
   if (e->unasked)
    e_pr_text((xe + xa - wpe_fit_cells(E_ERROR_UNASKED_HINT))/2,
-             ya + E_ERROR_HINT_ROW, E_ERROR_UNASKED_HINT, e->f->nt.fb, 0,
+             ok + 1, E_ERROR_UNASKED_HINT, e->f->nt.fb, 0,
              E_ERROR_NO_HOT, e->f->nt.fb);
  }
  else
@@ -748,10 +777,12 @@ static void e_error_box_init(WpeBox *box, E_ERROR_BOX *e, int len)
  box->self = e;
  box->draw = e_error_box_draw;
  box->place.anchor = WPE_BOX_CENTRED_SCREEN;
+ int more_rows = e->nlines > 1 ? e->nlines - 1 : 0;      /* the rows of words past the first */
+
  box->place.w = len + E_ERROR_FRAME_COLS;
- box->place.h = E_ERROR_FRAME_ROWS;
+ box->place.h = E_ERROR_FRAME_ROWS + more_rows;
  box->place.centre_w = len + E_ERROR_CENTRE_COLS;
- box->place.centre_h = E_ERROR_CENTRE_ROWS;
+ box->place.centre_h = E_ERROR_CENTRE_ROWS + more_rows;
 }
 
 #if  MOUSE
@@ -764,7 +795,7 @@ static int e_error_click_answer(WpeBox *box)
 {
  extern struct mouse e_mouse;
  int xa = box->at.bx_left, xe = box->at.bx_right, ya = box->at.bx_top;
- int i = e_er_mouse(xa+3, ya,(xe+xa-4)/2, ya+4);
+ int i = e_er_mouse(xa+3, ya,(xe+xa-4)/2, ya + e_error_ok_row(box->self));
 
  if (i == 0 && e_mouse.y == ya && e_mouse.x == xe-2)
   i = WPE_ESC;   /* clicked the title-bar [X] close box -> dismiss */
@@ -938,22 +969,34 @@ static int e_error_wait_notice(WpeBox *box)
 }
 
 /**
- * e_notice_head_and_end - Fit the words of a notice nobody asked for into @cells cells, keeping both ends.
- * @out, @n: where they go; @text: the notice; @cells: the room.
+ * e_notice_rows - The words of a notice nobody asked for as the rows of its box.
+ * @e: the box, whose lines and nlines receive them; @text: the notice; @len: receives the cells of the
+ * widest row; @cut: receives 1 when rows were left out.
  *
- * What the user gets: a sentence that ends in its reason ("... could not be opened: Permission denied") is
- * read to the end in a box that has no room for all of it; the middle is left out, with the mark.
+ * What the user gets: the notice is wrapped by words, as a message box wraps its text (StringToStringArray),
+ * so a sentence that ends in its reason ("... could not be opened: Permission denied") is read whole.  Only
+ * when the rows do not fit the screen the middle is left out, by the message box's own rule, and the first
+ * rows and the last stay.
  */
-static void e_notice_head_and_end(char *out, size_t n, const char *text, int cells)
+static void e_notice_rows(E_ERROR_BOX *e, char *text, int *len, int *cut)
 {
- char head[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)], tail[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
- size_t mark = strlen(WPE_FMT_CUT_MARK), skip = 0;
+ int total;
 
- (void)wpe_fit_start(head, sizeof head, text, cells / 2);
- (void)wpe_fit_end(tail, sizeof tail, text, cells - cells / 2 + (int)mark);
- if (strncmp(tail, WPE_FMT_CUT_MARK, mark) == 0)
-  skip = mark;                                   /* the head's mark stands for the cut: the tail's is the same one */
- (void)wpe_fmt_shown(out, n, "%s%s", head, tail + skip);
+ e->lines = StringToStringArray(text, len, E_ERROR_MIN_TEXT, &e->nlines);
+ total = e->nlines;
+ (void)e_message_fit_rows(e->lines, &e->nlines, E_ERROR_FRAME_ROWS - 1 - E_MESSAGE_FRAME_ROWS);
+ *cut = e->nlines < total;
+}
+
+/** e_notice_rows_free - Give back the rows of a notice's box. */
+static void e_notice_rows_free(E_ERROR_BOX *e)
+{
+ int i;
+
+ for (i = 0; e->lines != NULL && i < e->nlines; i++)
+  FREE(e->lines[i]);
+ FREE(e->lines);
+ e->lines = NULL;
 }
 
 /*
@@ -974,16 +1017,19 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
     sentence) is read whole.  A caller that has more to say says it elsewhere. */
  if (room > E_ERROR_SHOWN_CELLS_MAX)
   room = E_ERROR_SHOWN_CELLS_MAX;
- if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
+ e.lines = NULL;
+ e.nlines = 1;
+ if (unasked && sw < 2)
+  e_notice_rows(&e, text, &len, &cut);
+ else
  {
-  if (unasked)
-   e_notice_head_and_end(shown, sizeof shown, text, room);
-  else
+  if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
+  {
    (void)wpe_fit_start(shown, sizeof shown, text, room);
-  text = shown;
-  cut = 1;
+   text = shown;
+  }
+  if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
  }
- if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
  if (unasked && sw < 2 && len < wpe_fit_cells(E_ERROR_UNASKED_HINT))
   len = wpe_fit_cells(E_ERROR_UNASKED_HINT);       /* the box is as wide as its words */
  e.text = text;
@@ -1012,6 +1058,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  else e_cls(0, ' ');
  box.pic = NULL;
  wpe_box_close(&box);
+ e_notice_rows_free(&e);
  fk_cursor(1);
  if (aside)
   e_notice_record_rest(whole);                                   /* the whole words, not the part the box had room for */
@@ -1168,23 +1215,6 @@ static void e_notice_show_kept(char *text, int kind)
 }
 
 /**
- * e_notice_one_line - The words of a kept Ok notice as one line.
- * @out, @n: where they go; @text: the notice, whose line breaks become blanks.
- *
- * The box of a notice nobody asked for shows one line, cut at the screen's
- * width with the mark.
- */
-void e_notice_one_line(char *out, size_t n, const char *text)
-{
- size_t i;
-
- wpe_fmt_shown(out, n, "%s", text);
- for (i = 0; out[i] != '\0'; i++)
-  if (out[i] == '\n')
-   out[i] = ' ';
-}
-
-/**
  * e_notices_show - The user is quitting: show every kept notice as its box.
  *
  * Alt-X typed in the same burst as a notice makes the turn wait for keys, so
@@ -1209,16 +1239,6 @@ void e_notices_show(void)
   e_notice_show_kept(text, kind);
  }
 }
-
-/* The rows of a question box that are not text (its frame, the blanks and
-   the buttons: six) and the two the screen keeps for the menu bar and the
-   status row: the text gets what is left. */
-#define E_MESSAGE_FRAME_COLS  8   /* the box is its widest row plus 6, and leaves a column each side */
-#define E_MESSAGE_FRAME_ROWS  8
-#define E_MESSAGE_ELLIPSIS    "..."
-/* Fewer lines than this for the words of a cut question and nobody can tell
-   what is asked: the box then takes Esc alone. */
-#define E_MESSAGE_READABLE_ROWS 3
 
 /**
  * e_message_fit_rows - Cut the text of a question to the rows the screen has.

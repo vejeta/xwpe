@@ -57,11 +57,13 @@ class Says(Desk):
         return env
 
 
-def editor(tmp_path, fault, text=None):
+def editor(tmp_path, fault, text=None, cols=None):
     (tmp_path / "main.c").write_text("int main(void){return 0;}\n")
     (tmp_path / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\tmain.c\n")
     desk = Says(tmp_path)
-    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text)), desk
+    if cols is None:
+        return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text)), desk
+    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text), cols=cols), desk
 
 
 QUIET = "a second of silence is over"
@@ -578,15 +580,19 @@ LONG_START = "The project file"
 LONG_REASON = "Permission denied"
 
 
-def test_a_kept_ok_notice_too_wide_for_the_screen_keeps_its_start_and_its_reason(tmp_path):
-    """A notice that ends in its reason, wider than the screen, shows its start
-    and its end with the mark between, so "Permission denied" is read."""
-    s, desk = editor(tmp_path, "callback-says:11@1")
+@pytest.mark.parametrize("cols", [80, 40])
+def test_a_kept_ok_notice_too_wide_for_the_screen_is_shown_whole_wrapped_by_words(tmp_path, cols):
+    """A notice that ends in its reason, wider than the screen, is wrapped over
+    the rows of its box as a message is: the start, the end of the path and the
+    reason are all on the screen, at 80 and at 40 columns."""
+    s, desk = editor(tmp_path, "callback-says:11@1", cols=cols)
     with s:
         desk.ask()
         assert wait_screen(s, LONG_START), shown(s)
         box = shown(s)
         assert LONG_REASON in box, "the reason at the end of the notice was cut off:\n" + box
+        assert "demo.prj" in box, "the end of the path was left out:\n" + box
+        assert "..." not in box, "words were left out of a notice the screen has rows for:\n" + box
         close_box(s, desk)
 
 
@@ -602,18 +608,14 @@ def test_quitting_in_the_burst_of_a_wide_ok_notice_keeps_its_reason(tmp_path):
         assert LONG_REASON in shown(s), "the reason was cut off at quit:\n" + shown(s)
 
 
-@pytest.mark.parametrize("how", ["esc", "letter"])
-def test_a_kept_ok_notice_that_left_words_out_is_whole_in_messages(tmp_path, how):
-    """The box had no room for all of it: whatever closes it, Esc or a letter,
-    Messages holds the notice whole, the reason included."""
+def test_a_kept_ok_notice_closed_by_a_letter_is_whole_in_messages(tmp_path):
+    """A letter closes the box unread and goes into the text: Messages holds the
+    notice whole, the reason included."""
     s, desk = editor(tmp_path, "callback-says:11@1")
     with s:
         desk.ask()
         assert wait_screen(s, LONG_START), shown(s)
-        if how == "esc":
-            s.key(ESC)
-        else:
-            s.key("z")
+        s.key("z")
         assert wait_until(s, lambda: LONG_REASON in shown(s) and LONG_START in shown(s), 20,
                           what="the whole notice in Messages"), shown(s)
         assert "Messages" in shown(s), shown(s)

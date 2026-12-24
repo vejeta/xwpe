@@ -2464,14 +2464,11 @@ static unsigned long e_paint_top_count(void)
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
- char one_line[WPE_PAINT_NOTICE_TEXT];
-
  if (kind == E_NOTICE_OK_BOX)
  {
   /* The box nobody asked for: the notice's own reader, which gives every key
-     but Esc and a late Enter back to the editor.  Its words are one line. */
-  e_notice_one_line(one_line, sizeof one_line, text);
-  e_error_notice(one_line, E_NOTICE_MESSAGE_SW, WpeEditor->fb);
+     but Esc and a late Enter back to the editor.  Its words wrap as a message's. */
+  e_error_notice((char *)text, E_NOTICE_MESSAGE_SW, WpeEditor->fb);
   return;
  }
  e_error_notice((char *)text, kind, WpeEditor->fb);
