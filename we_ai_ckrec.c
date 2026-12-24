@@ -2611,7 +2611,7 @@ WpeCkVerdict wpe_ckrec_verdict_kept(WpeCkVerdictKind kind, const char *path, int
 }
 
 /**
- * wpe_ckrec_kind_is_kept -Is this a kind of verdict that r leaves where the run put it?
+ * wpe_ckrec_kind_is_kept - Is this a kind of verdict that r leaves where the run put it?
  * @kind: a verdict's kind.
  *
  * What the user gets: a file the run moved, linked, replaced or removed with no

@@ -19,6 +19,7 @@ import textwrap
 import pytest
 
 import gui_owner
+import host_git
 from build_config import requires
 from host_tools import needs
 from test_ai_changeset import ORIG, _git_repo
@@ -48,6 +49,12 @@ ENGINE = textwrap.dedent('''\
     turn = 0
     while sys.stdin.readline():
         turn += 1
+        if MODE == "many":
+            import glob
+            for name in glob.glob("f*.txt"):
+                with open(name, "w") as fh:
+                    fh.write("new\\n")
+            sys.exit(3)
         write("made%d.txt" % turn, "made\\n", "m%d" % turn)
         write("old.txt", "turn %d\\n" % turn, "o%d" % turn)
         emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE%d" % turn}]}})
@@ -63,6 +70,7 @@ CTRL_W = "\x17"
 OLD = "as he wrote it\n"
 OWED_S = 90                                   # a look at the changes is a dozen git commands
 QUIT_KIND = "ai-review"
+MANY = 40
 AT_THE_START = "wait for your review"
 
 
@@ -76,11 +84,8 @@ class Ws:
         (self.dir / "engine.py").write_text(ENGINE.replace("@MODE@", mode))
         if git:
             _git_repo(self.dir)
-            import host_git
-            host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "add", "old.txt", "engine.py"],
-                         cwd=self.dir, check=True)
-            host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "more"],
-                         cwd=self.dir, check=True)
+            self.git("add", "old.txt", "engine.py")
+            self.git("commit", "-q", "-m", "more")
         self.top = tmp_path
         self.starts = 0
         self.env = {"HOME": str(tmp_path / "home"), "XDG_STATE_HOME": str(tmp_path / "state"),
@@ -91,6 +96,10 @@ class Ws:
         else:
             self.env.update(XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY=builtin)
         self.env.update(more)
+
+    def git(self, *args):
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+                     cwd=self.dir, check=True)
 
     def start(self):
         self.starts += 1
@@ -229,7 +238,7 @@ def test_no_run_of_the_editors_own_agent_starts_while_the_sessions_turn_runs(tmp
         assert "agent task=" not in ws.trace(), "a second writer started:\n" + ws.trace()[-800:]
 
 
-def _leave_with_the_review_waiting(ws, how):
+def _leave_with_the_review_waiting(ws, how, before=None):
     """The engine wrote, and he has not seen it; he leaves the editor, or it is killed.
 
     "left" and "killed": the engine is gone and the review waits; "live": he
@@ -242,6 +251,8 @@ def _leave_with_the_review_waiting(ws, how):
         else:
             assert wait_trace(s, ws.ai, "host end notice=", 60), ws.trace()[-1500:]
             ws.owed()
+        if before:
+            before()
         if how in ("killed", "ended"):
             assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
             if how == "ended":
@@ -298,6 +309,73 @@ def test_a_file_he_changed_since_is_named_and_left_alone(tmp_path, key):
                           what="the answer"), ws.trace()[-800:]
         assert (ws.dir / "old.txt").read_text() == "his later work\n"
         assert (ws.dir / "made1.txt").exists() == (key == "a")
+
+
+HIS = "his later work\n"
+
+
+# @scenario SC-ai-review-kept-09
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("how", ["left", "live", "killed"])
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_what_he_did_to_a_file_after_the_run_is_his_however_he_leaves(tmp_path, git, how):
+    """Another program of his writes a file while the review waits, or between
+    two turns, and he leaves: the next start knows it is not as the run left it."""
+    ws = Ws(tmp_path, "ends-turns" if how == "live" else "exits", git=git)
+
+    def his_work():
+        assert wait_trace(ws.s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        (ws.dir / "old.txt").write_text(HIS)
+
+    _leave_with_the_review_waiting(ws, how, his_work)
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+        ws.open_it()
+        assert "changed since" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+        assert (ws.dir / "old.txt").read_text() == HIS
+        assert not (ws.dir / "made1.txt").exists()
+
+
+# @scenario SC-ai-review-kept-10
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("how", ["left", "killed"])
+def test_many_files_are_all_there_at_the_next_start(tmp_path, how):
+    """A run that changed forty files: each old text is kept, whether he
+    leaves or the editor is killed as soon as the review waits."""
+    ws = Ws(tmp_path, "many")
+    names = ["f%02d.txt" % i for i in range(MANY)]
+    for name in names:
+        (ws.dir / name).write_text("old %s\r\n" % name)
+    ws.git("add", *names)
+    ws.git("commit", "-q", "-m", "many")
+    _leave_with_the_review_waiting(ws, how)
+    assert all((ws.dir / n).read_text() == "new\n" for n in names)
+    with ws.start() as s:
+        assert wait_screen(s, "%d files" % MANY, 30), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 60), ws.trace()[-800:]
+    wrong = [n for n in names if (ws.dir / n).read_bytes() != b"old %s\r\n" % n.encode()]
+    assert wrong == [], wrong
+
+
+# @scenario SC-ai-review-kept-11
+@requires("enable-ai-agent-host")
+def test_a_copy_that_was_damaged_is_never_written(tmp_path):
+    ws = Ws(tmp_path, "exits")
+    _leave_with_the_review_waiting(ws, "left")
+    folder = tmp_path / "state" / "xwpe" / "checkpoints" / ws.folders()[0]
+    copies = [p for p in folder.iterdir() if p.name.isdigit()]
+    assert [p.read_text() for p in copies] == [OLD], copies
+    copies[0].write_text("")
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+        assert (ws.dir / "old.txt").read_text() == "turn 1\n"
 
 
 # @scenario SC-ai-review-kept-08

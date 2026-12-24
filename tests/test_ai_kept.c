@@ -12,6 +12,7 @@
 #include "linebuf.h"
 
 #define SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define OLD "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 #define HEAD "xwpe-review 1\nroot /w\n"
 #define SETUID_PROGRAM 2541L       /* the number the octal digits 4755 write; no file gets it here */
 
@@ -26,17 +27,17 @@ static void check(const char *row, int ok)
 }
 
 static const WpeKeptFile files[] = {
- { WPE_KEPT_CHANGED, 0, 0644, SHA, "/w/a.c" },
- { WPE_KEPT_MADE, WPE_KEPT_NO_IMAGE, WPE_KEPT_NO_MODE, SHA, "/w/with a space" },
- { WPE_KEPT_REMOVED, 12, 0750, "", "/w/two\nlines\\n" },
- { WPE_KEPT_ALONE, WPE_KEPT_NO_IMAGE, WPE_KEPT_NO_MODE, "", "/w/\xff\xfe" },
+ { .what = WPE_KEPT_CHANGED, .image = 0, .copy = OLD, .mode = 0644, .after = SHA, .path = "/w/a.c" },
+ { .what = WPE_KEPT_MADE, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .after = SHA, .path = "/w/with a space" },
+ { .what = WPE_KEPT_REMOVED, .image = 12, .copy = OLD, .mode = 0750, .path = "/w/two\nlines\\n" },
+ { .what = WPE_KEPT_ALONE, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/\xff\xfe" },
 };
 #define FILES ((int)(sizeof files / sizeof files[0]))
 
 static int same(const WpeKeptFile *a, const WpeKeptFile *b)
 {
  return a->what == b->what && a->image == b->image && a->mode == b->mode &&
-        strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
+        strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
 }
 
 static char *whole_list(void)
@@ -105,21 +106,24 @@ int main(void)
  check("a list with no file", wpe_kept_read(&l, HEAD "end\n") == 0 && l.n == 0);
  wpe_kept_free(&l);
  check("a setuid program's bits are read whole",
-       wpe_kept_read(&l, HEAD "e 1 4755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].mode == SETUID_PROGRAM);
+       wpe_kept_read(&l, HEAD "e 1 " OLD " 4755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].mode == SETUID_PROGRAM);
  wpe_kept_free(&l);
  row_no_list("another version", "xwpe-review 2\nroot /w\nend\n");
  row_no_list("a relative workspace", "xwpe-review 1\nroot w\nend\n");
- row_no_list("a relative name", HEAD "n - - " SHA " a.c\nend\n");
- row_no_list("no name", HEAD "n - - " SHA " \nend\n");
- row_no_list("a kind nobody knows", HEAD "q - - " SHA " /w/a\nend\n");
- row_no_list("changed, with no copy", HEAD "e - - " SHA " /w/a\nend\n");
- row_no_list("removed, with no copy", HEAD "d - - - /w/a\nend\n");
- row_no_list("a copy's number that is none", HEAD "e 1x - " SHA " /w/a\nend\n");
- row_no_list("a negative number", HEAD "e -1 - " SHA " /w/a\nend\n");
- row_no_list("bits past the twelve", HEAD "e 1 17777 " SHA " /w/a\nend\n");
- row_no_list("a short digest", HEAD "e 1 - 0123 /w/a\nend\n");
- row_no_list("a backslash that escapes nothing", HEAD "n - - " SHA " /w/\\q\nend\n");
- row_no_list("words after the end", HEAD "end\nn - - " SHA " /w/a\n");
+ row_no_list("a relative name", HEAD "n - - - " SHA " a.c\nend\n");
+ row_no_list("no name", HEAD "n - - - " SHA " \nend\n");
+ row_no_list("a kind nobody knows", HEAD "q - - - " SHA " /w/a\nend\n");
+ row_no_list("changed, with no copy", HEAD "e - - - " SHA " /w/a\nend\n");
+ row_no_list("removed, with no copy", HEAD "d - - - - /w/a\nend\n");
+ row_no_list("a copy's number that is none", HEAD "e 1x " OLD " - " SHA " /w/a\nend\n");
+ row_no_list("a negative number", HEAD "e -1 " OLD " - " SHA " /w/a\nend\n");
+ row_no_list("a copy with no digest", HEAD "e 1 - - " SHA " /w/a\nend\n");
+ row_no_list("a digest with no copy", HEAD "n - " OLD " - " SHA " /w/a\nend\n");
+ row_no_list("bits past the twelve", HEAD "e 1 " OLD " 17777 " SHA " /w/a\nend\n");
+ row_no_list("a short digest", HEAD "e 1 " OLD " - 0123 /w/a\nend\n");
+ row_no_list("a copy's short digest", HEAD "e 1 0123 - " SHA " /w/a\nend\n");
+ row_no_list("a backslash that escapes nothing", HEAD "n - - - " SHA " /w/\\q\nend\n");
+ row_no_list("words after the end", HEAD "end\nn - - - " SHA " /w/a\n");
  printf("test_ai_kept: %d rows, %d failed\n", rows, fails);
  return fails ? 1 : 0;
 }

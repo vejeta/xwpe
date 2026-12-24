@@ -620,6 +620,8 @@ static unsigned long ck_serial;        /* counts the checkpoints: another number
 static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_ai_kept.h) */
 #define WS_LOOK_NONE (-1)
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
+static int           ck_look_unknown;  /* how many places the last look could not see */
+static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
 static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
@@ -678,7 +680,7 @@ int wpe_ai_checkpoint_active(void) { return ck_mode != 0; }
 /** wpe_ai_changeset_unseen, _seen, _stale, wpe_ai_checkpoint_serial - See we_ai.h. */
 int wpe_ai_changeset_unseen(void) { return ck_mode != WS_CK_NONE && !ck_seen; }
 int wpe_ai_changeset_seen(void) { return ck_mode != WS_CK_NONE && ck_seen; }
-void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; }
+void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; ck_kept_current = 0; }
 unsigned long wpe_ai_checkpoint_serial(void) { return ck_serial; }
 
 /**
@@ -792,7 +794,7 @@ static void ws_ck_settle(void) { ws_ck_set_state(1); }
 /** ws_ck_unsettle - Something was written after the review: the folder waits for the user again. */
 static void ws_ck_unsettle(void)
 {
- ck_look_files = WS_LOOK_NONE;
+ wpe_ai_changeset_stale();
  ws_ck_set_state(0);
 }
 
@@ -836,7 +838,8 @@ static void ck_clear(void)
  ck_mode_paths = NULL; ck_mode_n = ck_mode_cap = 0;
  wpe_kept_free(&ck_kept);
  ck_seen = 0;
- ck_look_files = WS_LOOK_NONE;
+ ck_look_unknown = 0;
+ wpe_ai_changeset_stale();
  ck_leaf[0] = '\0';
  ck_n = 0;
  ck_dirs = NULL; ck_dirs_n = 0;
@@ -1536,7 +1539,8 @@ static void ws_git_room_finish(WpeContainRoom *room, WsGitRoom *use, int answers
  X(COMMIT,        19, "commit") \
  X(FACTS,         20, "facts") \
  X(MARKS,         21, "marks") \
- X(TOOL_IGNORED,  22, "tool-ignored")
+ X(TOOL_IGNORED,  22, "tool-ignored") \
+ X(KEPT_TEXTS,    23, "kept-texts")
 
 #define WS_GITQ_ENUM_ROW(id, number, name) WS_GITQ_##id,
 /** What a start of the editor's git asks. */
@@ -6280,11 +6284,12 @@ static int ws_revert_image(FENSTER *f, const char *path)
 
 /** Room for the name of a copy in the folder. */
 #define WS_KEPT_LEAF_MAX 24
-/* Each text of git's costs a few questions to git.  When the review begins to wait, what this time allows is
-   copied, so the review of a run that changed a hundred files is not held up; the quit copies the rest. */
+/* The old texts git holds are fetched many at a time, in one start of the sandbox.  When the review begins to
+   wait, what this time allows is copied, so the review of a run that changed hundreds of files is not held up;
+   the quit copies the rest. */
 #define WS_KEPT_SOON_MS     2000
+#define WS_KEPT_BATCH       32
 #define WS_KEPT_NO_LIMIT    0
-static long ws_kept_until = WS_KEPT_NO_LIMIT;
 /** Said by a revert of a file that changed after its row was shown. */
 #define WS_KEPT_NOT_AS_LEFT "it is not as the run left it"
 
@@ -6293,7 +6298,7 @@ typedef enum {
  WS_KEPT_AS_LEFT,     /* as the run left it: r may put the old one back */
  WS_KEPT_BACK,        /* it is as it was before the run: nothing to show */
  WS_KEPT_SINCE,       /* it was changed since */
- WS_KEPT_NO_COPY      /* the run changed it and no copy of the old text exists */
+ WS_KEPT_NO_COPY      /* the run changed it and no copy of the old text exists, or the copy was damaged */
 } WsKeptNow;
 
 /** ws_kept_of_real - The entry of the kept list for a file by its real name, NULL when there is none. */
@@ -6318,13 +6323,30 @@ static mode_t ws_kept_mode(const char *real)
 /** ws_kept_is_the_copy - Has the file with this identity the text of the entry's old copy? */
 static int ws_kept_is_the_copy(const WpeKeptFile *k, const WsIdent *now)
 {
+ return now->what == WS_ID_FILE && k->copy[0] && strcmp(k->copy, now->sha) == 0;
+}
+
+/** ws_kept_copy_digest - Read the digest of copy number @image in the folder.  Return: 0, or -1 when it is no file. */
+static int ws_kept_copy_digest(int image, char out[WPE_KEPT_HEX])
+{
  char copy[WPE_PATH_SIZE];
- WsIdent then;
+ WsIdent id;
  size_t size;
 
- if (now->what != WS_ID_FILE || ws_snapshot_path(copy, sizeof copy, k->image) != 0) return 0;
- ws_ident_take(copy, &then, &size);
- return then.what == WS_ID_FILE && strcmp(then.sha, now->sha) == 0;
+ out[0] = '\0';
+ if (ws_snapshot_path(copy, sizeof copy, image) != 0) return -1;
+ ws_ident_take(copy, &id, &size);
+ if (id.what != WS_ID_FILE) return -1;
+ (void)wpe_fmt_shown(out, WPE_KEPT_HEX, "%s", id.sha);
+ return 0;
+}
+
+/** ws_kept_copy_is_whole - Is the entry's copy the text that was put there? */
+static int ws_kept_copy_is_whole(const WpeKeptFile *k)
+{
+ char now[WPE_KEPT_HEX];
+
+ return ws_kept_copy_digest(k->image, now) == 0 && strcmp(now, k->copy) == 0;
 }
 
 /**
@@ -6353,6 +6375,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  case WPE_KEPT_ALONE:
   return WS_KEPT_NO_COPY;
  }
+ if (as_left && k->what != WPE_KEPT_MADE && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
  if (as_left) return WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
  return WS_KEPT_SINCE;
@@ -6450,33 +6473,112 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  return ws_restore_snapshot(f, path);
 }
 
-/**
- * ws_kept_image - The number of the copy of a file's old text in the checkpoint's folder, made when it is not there.
- * @f: any window of the editor; @path: the file.
- * Return: the number, or WPE_KEPT_NO_IMAGE when nothing can give the old text.
- *
- * What the user gets: the text the next start's r writes is the one r would write now, git's too.
- */
-static int ws_kept_image(FENSTER *f, const char *path)
-{
- const WpeKeptFile *had = wpe_kept_find(&ck_kept, path);
- const char *rel = ws_workspace_rel(path);
- char leaf[WS_KEPT_LEAF_MAX];
- WsRestoredText rt;
- WpeWriteOutcome wo;
- int image, made = WPE_KEPT_NO_IMAGE;
+/* The texts `r` would write back for many tracked files, in one start with the store read-only.  For each name of
+   the list the line does what the restore of one file does (ws_git_restored_text, WS_SHOW_LINE_*): a link has no
+   text, the stored bytes are checked against their name, a file whose attributes name a filter comes as git
+   stores it, and any other through its conversions.  A text is in `out/<number>` only when it is whole. */
+#define WS_KEPT_NAMES_LEAF "names"
+#define WS_KEPT_TEXTS_LINE \
+ "cd %s || exit 3; R=%s; O=\"$" WS_ROOM_OUT_VAR "\"; " \
+ "f() { T=$(" WS_GIT_WORD " --literal-pathspecs ls-tree \"$R\" -- \"$2\" 2>/dev/null) || return 0; " \
+ "case \"$T\" in 100*) ;; *) return 0;; esac; " \
+ "I=$(" WS_GIT_WORD " rev-parse --verify \"$R:./$2\" 2>/dev/null) || return 0; " \
+ WS_GIT_WORD " cat-file blob \"$I\" >\"$O/$1.stored\" 2>/dev/null || return 0; " \
+ "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$O/$1.stored\") || return 0; " \
+ "[ \"$H\" = \"$I\" ] || return 0; " \
+ "V=$(" WS_GIT_WORD " --literal-pathspecs check-attr filter -- \"$2\" 2>/dev/null) || return 0; " \
+ "case \"${V##*: }\" in unspecified|unset) " \
+ WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " \"$R:./$2\" >\"$O/$1.stored\" 2>/dev/null || return 0;; esac; " \
+ "cat \"$O/$1.stored\" >\"$O/$1\" || exit 3; }; " \
+ ". \"$" WS_ROOM_IN_VAR "/" WS_KEPT_NAMES_LEAF "\"; exit 0"
 
- if (wpe_ckrec_may_restore(ck_rec, path, &image)) return image;
- if (had && had->image != WPE_KEPT_NO_IMAGE) return had->image;
- if (ck_mode != WS_CK_GIT || !rel) return WPE_KEPT_NO_IMAGE;
- if (ws_kept_until != WS_KEPT_NO_LIMIT && ws_now_ms() > ws_kept_until) return WPE_KEPT_NO_IMAGE;
- ws_git_restored_text(path, rel, 0, &rt);
- if (rt.what == WS_RTEXT_BYTES && ws_image_store_ready(f) == 0) {
-  WPE_FMT_SHOWN(leaf, "%d", ck_n);
-  if (ws_write_state_bytes(ck_leaf, leaf, rt.text, rt.len, &wo) == 0) made = ck_n++;
+/** ws_kept_names - The list a batch reads: one call of the line's function for each file.  NULL when a name does not fit. */
+static char *ws_kept_names(WpeKeptFile *const *file, int n)
+{
+ WpeFmtText t;
+ char quoted[WS_QUOTED_PATH_SIZE];
+ const char *rel;
+ int i;
+
+ wpe_fmt_begin_heap(&t);
+ for (i = 0; i < n; i++) {
+  rel = ws_workspace_rel(file[i]->path);
+  if (!rel || ws_quote_whole(quoted, sizeof quoted, rel) != 0) {
+   free(wpe_fmt_end_heap(&t, NULL));
+   return NULL;
+  }
+  wpe_fmt_add(&t, "f %d %s\n", i, quoted);
  }
- free(rt.text);
- return made;
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
+static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
+{
+ char leaf[WS_KEPT_LEAF_MAX];
+ WpeWriteOutcome wo;
+ WpeCkText digest;
+
+ WPE_FMT_SHOWN(leaf, "%d", ck_n);
+ if (ws_image_store_ready(f) != 0 || ws_write_state_bytes(ck_leaf, leaf, text, len, &wo) != 0) return;
+ ws_text_of_bytes(&digest, text, len);
+ WPE_FMT_SHOWN(k->copy, "%s", digest.hex);
+ k->image = ck_n++;
+ k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
+}
+
+/**
+ * ws_kept_fetch_batch - Copy git's old texts of some files into the checkpoint's folder.
+ * @f: any window of the editor; @file/@n: the entries, at most WS_KEPT_BATCH.
+ * Return: 0 when git answered (a file it gave no text for stays WPE_KEPT_ALONE), -1 when it did not.
+ */
+static int ws_kept_fetch_batch(FENSTER *f, WpeKeptFile *const *file, int n)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)], leaf[WS_KEPT_BATCH][WS_KEPT_LEAF_MAX];
+ char *names = ws_kept_names(file, n);
+ WsRoomInput in = { WS_KEPT_NAMES_LEAF, names, names ? strlen(names) : 0 };
+ WsRoomAnswer ans[WS_KEPT_BATCH];
+ WsGitRoom use;
+ int i, status = 0, rc = -1;
+
+ memset(ans, 0, sizeof ans);
+ memset(&use, 0, sizeof use);
+ for (i = 0; i < n; i++) {
+  WPE_FMT_SHOWN(leaf[i], "%d", i);
+  ans[i].leaf = leaf[i];
+  ans[i].whole_max = WPE_AI_BEFORE_IMAGE_MAX;
+ }
+ use.in = &in; use.nin = 1;
+ use.ans = ans; use.nans = (size_t)n;
+ if (names && ws_quote_whole(q, sizeof q, ck_dir) == 0 &&
+     ws_git_fmt(cmd, sizeof cmd, WS_KEPT_TEXTS_LINE, q, ck_ref) == WPE_FMT_OK) {
+  free(ws_git_run_with(WS_GITQ_KEPT_TEXTS, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
+  if (ws_git_reply_of_done(status) == WS_GIT_YES) rc = 0;
+ }
+ for (i = 0; i < n; i++) {
+  if (rc == 0) file[i]->pending = 0;
+  if (rc == 0 && ans[i].text) ws_kept_store_copy(f, file[i], ans[i].text, ans[i].len);
+  free(ans[i].text);
+ }
+ free(names);
+ return rc;
+}
+
+/**
+ * ws_kept_fetch - Copy the old texts git still holds for the entries of @l.
+ * @f: any window of the editor; @allowed_ms: no batch after the first begins later than this, or WS_KEPT_NO_LIMIT.
+ */
+static void ws_kept_fetch(FENSTER *f, WpeKeptList *l, long allowed_ms)
+{
+ WpeKeptFile *some[WS_KEPT_BATCH];
+ long began = ws_now_ms();
+ int i = 0, n, rc = 0;
+
+ do {
+  for (n = 0; i < l->n && n < WS_KEPT_BATCH; i++)
+   if (l->file[i].pending) some[n++] = &l->file[i];
+  if (n > 0) rc = ws_kept_fetch_batch(f, some, n);
+ } while (rc == 0 && i < l->n && (allowed_ms == WS_KEPT_NO_LIMIT || ws_now_ms() - began < allowed_ms));
 }
 
 /** ws_kept_mode_now - The bits recorded for a file as the review names it, or WPE_KEPT_NO_MODE. */
@@ -6491,8 +6593,33 @@ static long ws_kept_mode_now(const char *path)
  return mode == WPE_WRITE_NO_RECORDED_MODE ? WPE_KEPT_NO_MODE : (long)mode;
 }
 
+/**
+ * ws_kept_old_text - Find where the old text of an entry's file is.
+ * @k: the entry; a copy in the folder is named in it, and one that git holds makes it pending.
+ *
+ * What the user gets: the text the next start's r writes is the one r would write now, git's too.
+ */
+static void ws_kept_old_text(WpeKeptFile *k)
+{
+ const WpeKeptFile *had = wpe_kept_find(&ck_kept, k->path);
+ int image;
+
+ k->mode = ws_kept_mode_now(k->path);
+ if (wpe_ckrec_may_restore(ck_rec, k->path, &image)) {
+  if (ws_kept_copy_digest(image, k->copy) != 0) return;
+ } else if (had && had->image != WPE_KEPT_NO_IMAGE) {
+  image = had->image;
+  WPE_FMT_SHOWN(k->copy, "%s", had->copy);
+ } else {
+  k->pending = ck_mode == WS_CK_GIT && ws_workspace_rel(k->path) && ws_folders_stay_in_tree(k->path);
+  return;
+ }
+ k->image = image;
+ k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
-static void ws_kept_entry(FENSTER *f, const ws_change *c, WpeKeptFile *k)
+static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
  WsIdent now;
  size_t size;
@@ -6507,14 +6634,12 @@ static void ws_kept_entry(FENSTER *f, const ws_change *c, WpeKeptFile *k)
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
  if (c->kind != WPE_CK_STAYED && c->kind != WPE_CK_REMOVED) return;
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
- k->image = ws_kept_image(f, c->path);
- if (k->image == WPE_KEPT_NO_IMAGE) return;
- k->what = now.what == WS_ID_GONE ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
- k->mode = ws_kept_mode_now(c->path);
+ k->gone = now.what == WS_ID_GONE;
+ ws_kept_old_text(k);
 }
 
 /** ws_kept_build - The kept list for the rows of a look.  Return: 0, or -1 out of memory. */
-static int ws_kept_build(FENSTER *f, const ws_change *c, int n, WpeKeptList *l)
+static int ws_kept_build(const ws_change *c, int n, WpeKeptList *l)
 {
  int i;
 
@@ -6523,48 +6648,79 @@ static int ws_kept_build(FENSTER *f, const ws_change *c, int n, WpeKeptList *l)
   WpeKeptFile k;
 
   if (wpe_kept_find(l, c[i].path)) continue;           /* a row for each hunk, an entry for each file */
-  ws_kept_entry(f, &c[i], &k);
+  ws_kept_entry(&c[i], &k);
   if (wpe_kept_add(l, &k) != 0) return -1;
  }
  return 0;
 }
 
-/**
- * ws_kept_write - Keep the review of these rows on disk, for the next start.
- * @f: any window of the editor; @c/@n: the rows of the look just made.
- *
- * What the user gets: the review is in the checkpoint's folder before he is told that it waits,
- * so an editor that is killed loses it no more than one he leaves.  One that cannot be written is
- * in the pane, once for each try, and the review of this session is not touched by it.
- */
-static void ws_kept_write(FENSTER *f, const ws_change *c, int n)
+/** ws_kept_pending - How many entries of the list wait for a text of git's. */
+static int ws_kept_pending(void)
 {
- WpeKeptList l;
- WpeWriteOutcome wo;
- char *text = NULL;
+ int i, n = 0;
 
- memset(&l, 0, sizeof l);
- if (ws_image_store_ready(f) == 0 && ws_kept_build(f, c, n, &l) == 0) text = wpe_kept_text(&l);
- if (text && ws_write_state_file(ck_leaf, WPE_KEPT_LEAF, text, &wo) != 0) {
-  ws_write_failed(f, "keep the review in", ck_snapdir, errno);
-  free(text);
-  text = NULL;
- }
- if (!text) {
-  wpe_kept_free(&l);
-  return;
- }
- free(text);
- wpe_kept_free(&ck_kept);
- ck_kept = l;
- ws_ck_index_write();
- wpe_ai_trace("changeset kept files=%d", l.n);
+ for (i = 0; i < ck_kept.n; i++) n += ck_kept.file[i].pending != 0;
+ return n;
 }
 
-/** ws_kept_forget - The review was shown and answered: the next start does not show it again. */
+/**
+ * ws_kept_write - Write the list into the checkpoint's folder, with the old texts that are not there yet.
+ * @f: any window of the editor; @copy_ms: as ws_kept_fetch.
+ *
+ * What the user gets: the review is on disk before he is told that it waits, so an editor that is
+ * killed loses it no more than one he leaves.  One that cannot be written is in the pane, once for
+ * each try, and the review of this session is not touched by it.
+ */
+static void ws_kept_write(FENSTER *f, long copy_ms)
+{
+ WpeWriteOutcome wo;
+ char *text;
+
+ if (ws_image_store_ready(f) != 0) return;
+ ws_kept_fetch(f, &ck_kept, copy_ms);
+ text = wpe_kept_text(&ck_kept);
+ if (!text) return;
+ if (ws_write_state_file(ck_leaf, WPE_KEPT_LEAF, text, &wo) != 0)
+  ws_write_failed(f, "keep the review in", ck_snapdir, errno);
+ else {
+  ws_ck_index_write();
+  wpe_ai_trace("changeset kept files=%d pending=%d", ck_kept.n, ws_kept_pending());
+ }
+ free(text);
+}
+
+/** ws_kept_forget - No review is kept: it was shown and answered, or there is nothing to show. */
 static void ws_kept_forget(void)
 {
  if (ck_kept.n > 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_KEPT_LEAF);
+ wpe_kept_free(&ck_kept);
+}
+
+/**
+ * ws_kept_take - Make the list from the rows of the look just made, and write it.
+ * @f: any window of the editor; @c/@n: the rows; @copy_ms: as ws_kept_fetch.
+ *
+ * What the user gets: the list says how the run left each file, and it is made once, when the run
+ * has just ended: what he does to a file after that is his, however long the review waits.
+ */
+static void ws_kept_take(FENSTER *f, const ws_change *c, int n, long copy_ms)
+{
+ WpeKeptList l;
+
+ memset(&l, 0, sizeof l);
+ if (n > 0 && ws_kept_build(c, n, &l) != 0) {
+  wpe_kept_free(&l);
+  return;
+ }
+ if (n == 0) {
+  ws_kept_forget();
+  ck_kept_current = 1;
+  return;
+ }
+ wpe_kept_free(&ck_kept);
+ ck_kept = l;
+ ck_kept_current = 1;
+ ws_kept_write(f, copy_ms);
 }
 
 /** What a revert answers for a file that the record says r leaves where the run put it. */
@@ -12859,6 +13015,23 @@ static int ws_count_files(const ws_change *c, int n)
 }
 
 /**
+ * ws_kept_complete - The list was made when the run ended: copy the old texts that are still missing.
+ * @f: any window of the editor; @copy_ms: as ws_kept_fetch.
+ * Return: as ws_look.
+ */
+static int ws_kept_complete(FENSTER *f, long copy_ms)
+{
+ WpeAiWaitScope scope;
+
+ if (ws_kept_pending() > 0) {
+  wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
+  ws_kept_write(f, copy_ms);
+  wpe_ai_wait_scope_leave(&scope);
+ }
+ return ck_kept.n > 0 || ck_look_unknown > 0;
+}
+
+/**
  * ws_look - Look at what the run changed, without a box and without reading a key.
  * @f: any window of the editor; @keep: whether to keep the review on disk for the next start too, and how
  * (WS_LOOK_*).
@@ -12869,21 +13042,22 @@ static int ws_look(FENSTER *f, int keep)
  WpeAiWaitScope scope;
  ws_change *c = NULL;
  int n = 0, unseen;
+ long copy_ms = keep == WS_LOOK_KEEP_SOON ? WS_KEPT_SOON_MS : WS_KEPT_NO_LIMIT;
 
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
+ if (keep != WS_LOOK_ONLY && ck_kept_current)
+  return ws_kept_complete(f, copy_ms);
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
  ws_ids_forget();
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
- ws_kept_until = keep == WS_LOOK_KEEP_SOON ? ws_now_ms() + WS_KEPT_SOON_MS : WS_KEPT_NO_LIMIT;
- if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT) {        /* a kept review is on disk already */
-  if (n > 0) ws_kept_write(f, c, n);
-  else ws_kept_forget();
- }
+ if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT)        /* a kept review is on disk already */
+  ws_kept_take(f, c, n, copy_ms);
  wpe_ai_wait_scope_leave(&scope);
  ck_look_files = ws_count_files(c, n);
+ ck_look_unknown = unseen;
  ws_free_changes(c, n);
  wpe_ai_trace("changeset looked n=%d unknown=%d", n, unseen);
  ws_looked_empty = (n == 0 && unseen == 0);

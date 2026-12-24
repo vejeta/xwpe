@@ -4,7 +4,8 @@
    editor before he answered, or the editor is killed, the checkpoint's folder
    (we_ai_ckfolder.h) keeps the old texts, and this list says what they are for:
    the workspace, and for each file what the run did to it, the number of its old
-   text in the folder, the digest of what the run left, and its permission bits.
+   text in the folder with that text's digest, its permission bits, and the
+   digest of what the run left.
    The next start in that workspace builds the review from it, with no git and
    nothing of the editor that is gone.
 
@@ -35,9 +36,12 @@ typedef enum {
 typedef struct {
  WpeKeptWhat what;
  int         image;               /* the old text's number in the folder, or WPE_KEPT_NO_IMAGE */
+ char        copy[WPE_KEPT_HEX];  /* the digest of that old text, "" with no image: a damaged copy is never written back */
  long        mode;                /* the recorded permission bits, or WPE_KEPT_NO_MODE */
  char        after[WPE_KEPT_HEX]; /* the digest of the file as the run left it, "" when it is gone or was not read */
  char       *path;
+ int         gone;                /* not in the text: the run took the file away */
+ int         pending;             /* not in the text: git holds the old text and it is not copied yet */
 } WpeKeptFile;
 
 typedef struct {

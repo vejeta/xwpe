@@ -87,8 +87,8 @@ static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
 
  if (!name) return -1;
  wpe_fmt_add(t, "%c ", (char)f->what);
- if (f->image == WPE_KEPT_NO_IMAGE) wpe_fmt_add(t, KEPT_NONE " ");
- else                               wpe_fmt_add(t, "%d ", f->image);
+ if (f->image == WPE_KEPT_NO_IMAGE) wpe_fmt_add(t, KEPT_NONE " " KEPT_NONE " ");
+ else                               wpe_fmt_add(t, "%d %s ", f->image, f->copy);
  if (f->mode == WPE_KEPT_NO_MODE)   wpe_fmt_add(t, KEPT_NONE " ");
  else                               wpe_fmt_add(t, "%lo ", (unsigned long)f->mode);
  wpe_fmt_add(t, "%s ", f->after[0] ? f->after : KEPT_NONE);
@@ -150,25 +150,34 @@ static int kept_digest_ok(const char *word)
  return strlen(word) == WPE_KEPT_HEX - 1 && strspn(word, "0123456789abcdef") == WPE_KEPT_HEX - 1;
 }
 
-/** kept_read_file - One file from its line.  Return: 0, or -1 when the line is not whole. */
+/** kept_digest_read - A digest's word, "" for none.  Return: 0, or 1 when it is no digest. */
+static int kept_digest_read(char out[WPE_KEPT_HEX], const char *word)
+{
+ out[0] = '\0';
+ if (strcmp(word, KEPT_NONE) == 0) return 0;
+ if (!kept_digest_ok(word)) return 1;
+ memcpy(out, word, WPE_KEPT_HEX);
+ return 0;
+}
+
+/** kept_read_file - One file from its line. Return: 0, or -1 when the line is not whole. */
 static int kept_read_file(WpeKeptList *l, char *line)
 {
  WpeKeptFile f;
- char *what = kept_word(&line), *image = NULL, *mode = NULL, *after = NULL;
+ char *what = kept_word(&line), *image = NULL, *copy = NULL, *mode = NULL, *after = NULL;
  int bad = 0, rc;
 
  if (what) image = kept_word(&line);
- if (image) mode = kept_word(&line);
+ if (image) copy = kept_word(&line);
+ if (copy) mode = kept_word(&line);
  if (mode) after = kept_word(&line);
  if (!after || !*line || strlen(what) != 1 || !strchr("endx", *what)) return -1;
  memset(&f, 0, sizeof f);
  f.what = (WpeKeptWhat)*what;
  f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
  f.mode = strcmp(mode, KEPT_NONE) ? kept_number(mode, 8, KEPT_MODE_MAX, &bad) : WPE_KEPT_NO_MODE;
- if (strcmp(after, KEPT_NONE)) {
-  if (!kept_digest_ok(after)) return -1;
-  memcpy(f.after, after, WPE_KEPT_HEX);
- }
+ bad |= kept_digest_read(f.copy, copy) | kept_digest_read(f.after, after);
+ bad |= (f.image == WPE_KEPT_NO_IMAGE) != (f.copy[0] == '\0');       /* a copy and its digest come together */
  if (bad || ((f.what == WPE_KEPT_CHANGED || f.what == WPE_KEPT_REMOVED) && f.image == WPE_KEPT_NO_IMAGE)) return -1;
  f.path = kept_plain(line);
  if (!f.path) return -1;

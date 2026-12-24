@@ -12000,6 +12000,7 @@ struct ai_async_op {
  int      http_status;       /* the HTTP status of the last answer that failed          */
  const char *label;          /* spinner label, e.g. "[agent] working"          */
  int      iter, max_iter;
+ int      wrote_last;        /* it writes no more: what a look finds from now on is how it left the files */
  int      checkpointed;      /* this run took its checkpoint: at launch, or before
                                 the first write after the dial was raised        */
  int      stop_asked;        /* a step stopped the run (its checkpoint was stopped):
@@ -12932,10 +12933,29 @@ static void ai_question_forget(ai_async_op *op);   /* with the questions' rule, 
 
 static void ai_review_owe(void);      /* with the questions, below */
 
+/**
+ * ai_run_wrote_last - The run writes no more: the next look says how it left the files.
+ * @op: the run; asked again, nothing changes.
+ *
+ * What the user gets: a command of the run may have written since the last
+ * look, so that one is not used; and what he does to a file after this is his,
+ * however long the review waits.
+ */
+static void ai_run_wrote_last(ai_async_op *op)
+{
+ if (op->wrote_last)
+  return;
+ op->wrote_last = 1;
+ wpe_ai_changeset_stale();
+}
+
 static void ai_op_free(ai_async_op *op)
 {
  ai_run_news_shown();                 /* however it ended, its window closed or not */
- if (op->checkpointed) ai_review_owe();   /* a run that ended without its wrap-up owes him its review */
+ if (op->checkpointed) {              /* a run that ended without its wrap-up owes him its review */
+  ai_run_wrote_last(op);
+  ai_review_owe();
+ }
  ai_question_forget(op);
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
@@ -13614,7 +13634,7 @@ static int ai_dial_passes(int is_run);   /* the dial's owner, below */
  */
 static int ai_plan_proposes(const ai_async_op *op);   /* with Multi-file */
 
-static int ai_step_will_ask(const ai_async_op *op)
+static int ai_step_will_ask(ai_async_op *op)
 {
  int i;
 
@@ -13622,8 +13642,12 @@ static int ai_step_will_ask(const ai_async_op *op)
   return 1;
  if (op->reply_kind == AI_REPLY_FINISH && op->kind && strcmp(op->kind, AI_KIND_PLAN) == 0)
   return ai_plan_proposes(op);
- if (op->reply_kind == AI_REPLY_FINISH)
-  return op->checkpointed && wpe_ai_changeset_keep(op->f, 0);   /* asked when it will wait: it is on disk from then on */
+ if (op->reply_kind == AI_REPLY_FINISH) {
+  if (!op->checkpointed)
+   return 0;
+  ai_run_wrote_last(op);
+  return wpe_ai_changeset_keep(op->f, 0);   /* asked when it will wait: it is on disk from then on */
+ }
  if (op->reply_kind != AI_REPLY_CONV || !op->acc)
   return 0;
  for (i = 0; i < AI_TOOLS_THAT_ASK; i++)
@@ -13768,7 +13792,6 @@ static void ai_review_owe(void)
  if (!wpe_ai_changeset_unseen() || g_ai_review_owed)
   return;
  g_ai_review_owed = 1;
- wpe_ai_changeset_stale();
  wpe_ai_trace("review owed");
  (void)wpe_paint_at_turn(ai_review_turn, NULL, AI_REVIEW_WHAT);   /* refused: the next task or start shows it */
 }
@@ -27289,9 +27312,11 @@ static void e_ai_host_end(const char *why)
   ai_pane(g_host_win, why, AI_ROLE_MACHINERY, 1);
   ai_finished_say(AI_SESSION_ENDED_WORDS);
  }
+ if (g_host_turn)
+  wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
- ai_review_owe();                      /* whatever ended it, what it changed is shown to him */
+ ai_review_owe();                     /* whatever ended it, what it changed is shown to him */
 }
 
 /**
@@ -27720,6 +27745,23 @@ static void host_turn_finish(void)
  wpe_ai_changeset_stale();
 }
 
+static int host_checkpoint_is_its_own(void);   /* with the checkpoint */
+
+/**
+ * host_turn_look - Between two turns: note how the turn left the files.
+ *
+ * What the user gets: he may change a file between two turns and leave the
+ * editor.  The next start then knows that the file is not as the session left
+ * it, and what the session changed is on disk after each of its turns.
+ */
+static void host_turn_look(void *data)
+{
+ (void)data;
+ if (!g_host || g_host_turn || !WpeEditor || !wpe_ai_changeset_unseen() || !host_checkpoint_is_its_own())
+  return;
+ (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
+}
+
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
@@ -27727,6 +27769,7 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
+ (void)wpe_paint_at_turn(host_turn_look, NULL, "the look at what the agent's turn changed");
  if (is_error)
   ai_failed_note(summary);
  ai_finished_say(is_error ? NULL : AI_FINISHED_WORDS);
