@@ -649,6 +649,7 @@
   {"id": "SC-debug-170", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_compiler_the_user_named_is_not_replaced", "status": "new", "needs": ["gcc"]},
   {"id": "SC-debug-171", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_no_c_compiler_says_what_it_looked_for", "status": "new", "needs": []},
   {"id": "SC-debug-171", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_no_cpp_compiler_says_what_it_looked_for", "status": "new", "needs": []},
-  {"id": "SC-debug-169","requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]}
+  {"id": "SC-debug-169","requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]},
+  {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_pause_in_a_wait_marks_the_users_own_line", "status": "new", "needs": []}
  ]
 }

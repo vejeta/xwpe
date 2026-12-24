@@ -2950,6 +2950,11 @@ Changes
   file with no go.mod) are in Messages, Next Error (Alt-T) goes to each line
   of the source, and a box says what to do.  Rows: tests/test_go_dap.py.
 
+* Pause while a debugged program waits (asleep, on a channel, in a read) marks
+  the line of your own source where it waits.  When Pause stops where none of
+  your lines is on the stack (a runtime thread), nothing is marked and the
+  status row says so; the Stack window shows where it stands.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

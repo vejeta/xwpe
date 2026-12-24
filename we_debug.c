@@ -2616,6 +2616,9 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Pausing the program"
 #define E_D_PAUSED_LINE \
  " Paused"
+#define E_D_PAUSED_NO_USER_LINE \
+ " Paused: no line of your own is on the stack (the Stack window shows where)"
+static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 #define E_D_PAUSE_MISSED_LINE \
  " The interrupt did not stop the program: this is its next stop"
 
@@ -2725,7 +2728,9 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (e_d_refusal_said)
   return;
- if (pause == E_D_PAUSE_TAKEN)
+ if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
+ else if (pause == E_D_PAUSE_TAKEN)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
  else
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSE_MISSED_LINE);
@@ -23202,6 +23207,24 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
 }
 
 /**
+ * e_d_dap_pause_leave_unmarked - Pause stopped where no frame is the user's
+ * (a runtime thread, a library with no source here): mark nothing, say so.
+ *
+ * What the user gets: no window of the runtime's source opens and no line of
+ * it is marked; the status row says that none of his lines is on the stack,
+ * and the Stack window lists the frames.  A stop with no frames at all stays
+ * as the adapter gave it.
+ */
+static void e_d_dap_pause_leave_unmarked(void)
+{
+ if (e_d_nframes <= 0)
+  return;
+ g_dap_stop_file[0] = '\0';
+ g_dap_stop_line = -1;
+ g_dap_pause_no_user = 1;
+}
+
+/**
  * e_d_dap_pause_pick - After Pause, move the stop to the user's code.
  *
  * The adapter stops the program wherever it is, often inside the language
@@ -23215,6 +23238,7 @@ static int e_d_dap_pause_pick(void)
 {
  int i;
 
+ g_dap_pause_no_user = 0;
  if (e_d_dap_in_user_code() && g_dap_stop_file[0])
   return(0);
  for (i = 0; i < e_d_nframes; i++)
@@ -23226,6 +23250,7 @@ static int e_d_dap_pause_pick(void)
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
   return(i);
  }
+ e_d_dap_pause_leave_unmarked();
  return(0);
 }
 
