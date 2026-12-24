@@ -289,6 +289,20 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind);
 /* Is the path of a verdict of this kind not there now (so Alt-T has nothing to open)? */
 int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind);
 
+/* The checkpoint's side as text, one line for each thing it knows, so a run that is cut off by the editor's
+   end can be judged by the next editor.  wpe_ckrec_then_lines is all of it, malloc'd, NULL out of memory;
+   wpe_ckrec_path_lines is what is known of one path now ("" for nothing), to be added behind it: the line that
+   comes last counts.  A name may hold any byte. */
+char *wpe_ckrec_then_lines(const WpeCkRecord *r);
+char *wpe_ckrec_path_lines(WpeCkRecord *r, const char *path);
+/* Take one such line, without its line break, into a record begun for the workspace @root.  The text is read
+   as foreign: a line that is not whole, a number out of its range, a name that is not @root or below it (or
+   that has ".." in it) is refused.  0, or -1 when the line was not taken. */
+WPE_CK_RESULT int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *line);
+/* After a restart the system may give a disk another number.  Every look of the checkpoint's side that was
+   made on @from is from now on one made on @to; a look on any other device stays as it is. */
+void wpe_ckrec_change_device(WpeCkRecord *r, dev_t from, dev_t to);
+
 /* What was not reached, each with its cause.  Returns the count. */
 int wpe_ckrec_notes(const WpeCkRecord *r, WpeCkSide side, const WpeCkNote **notes);
 

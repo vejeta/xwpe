@@ -2924,6 +2924,231 @@ static void row_kept_copy_of_a_file(void)
  wpe_ckrec_free(r);
 }
 
+/* ---- the checkpoint's side as lines ------------------------------------------ */
+
+#define DUMP_MAX 16384
+#define HEX_64   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define ODD_NAME "a b\\n\nc.c"           /* a blank, a backslash and a line break in one name */
+
+/** Give a text line by line to a record; the number of lines that were refused. */
+static int take_lines(WpeCkRecord *r, const char *root, const char *text)
+{
+ char *own = strdup(text), *line = own, *next;
+ int refused = 0;
+ if (!own) return -1;
+ for (; *line; line = next) {
+  next = strchr(line, '\n');
+  if (!next) { refused++; break; }
+  *next++ = '\0';
+  if (wpe_ckrec_take_line(r, root, line) != 0) { say_fail("lines", "refused: %s", line); refused++; }
+ }
+ free(own);
+ return refused;
+}
+
+/** Everything the review would say, in one text. */
+static void dump_verdicts(WpeCkRecord *r, char *out, size_t n)
+{
+ const WpeCkVerdict *all;
+ int i, nv = wpe_ckrec_judge_all(r, &all);
+ size_t len = 0;
+ out[0] = '\0';
+ for (i = 0; i < nv && len < n; i++)
+  len += (size_t)snprintf(out + len, n - len, "%s %s<-%s image=%d folder=%d why=%d\n", kind_name((int)all[i].kind),
+                          all[i].path, all[i].from ? all[i].from : "", all[i].image, all[i].is_folder, (int)all[i].why);
+ if (len < n) snprintf(out + len, n - len, "unseen=%d whole=%d\n", wpe_ckrec_unseen(r), wpe_ckrec_whole(r));
+}
+
+/** A record of a workspace with one name of every kind, and what the run then does there. */
+static void lines_workspace(WpeCkRecord *r, const char *w)
+{
+ char p[NAME_MAX_TEST], bak[NAME_MAX_TEST];
+ WpeSeen seen;
+ make_folder(w, "d");
+ make_folder(w, "gone");
+ put_file(w, "held.c", "held\n");
+ put_file(w, "listed.c", "listed\n");
+ put_file(w, "same.c", "same\n");
+ put_file(w, "his.c", "his\n");
+ put_file(w, "told.c", "told\n");
+ put_file(w, "d/in.c", "in\n");
+ put_file(w, "gone/g.c", "g\n");
+ put_file(w, ".hidden", "h\n");
+ put_file(w, ODD_NAME, "odd\n");
+ walk_side(r, WPE_CK_THEN, w);
+ hold_image(r, w, "held.c", 0);
+ path_of(p, sizeof p, w, "d");
+ wpe_ckrec_folder_bits(r, p, 0750);
+ path_of(p, sizeof p, w, "told.c");
+ wpe_ckrec_declare(r, p, NULL);
+ path_of(bak, sizeof bak, w, "held.c.bak");
+ path_of(p, sizeof p, w, "held.c");
+ wpe_ckrec_kept(r, bak, p, WPE_CK_OLD_EDITED, WPE_CK_FROM_TOOL, "git said no");
+ replace_file(w, "his.c", "his own save\n");
+ path_of(p, sizeof p, w, "his.c");
+ if (wpe_seen_look_name(p, 0, &seen) == 0) wpe_ckrec_user_saved(r, p, &seen);
+}
+
+static void lines_run(const char *w)
+{
+ replace_file(w, "held.c", "now and longer\n");
+ remove_file(w, "listed.c");
+ remove_file(w, "gone/g.c");
+ rename_to(w, "d", "e");
+ rename_to(w, ODD_NAME, "plain.c");
+ replace_file(w, "told.c", "written by somebody\n");
+ put_file(w, "made.c", "made\n");
+}
+
+/* @scenario SC-ai-open-run-U01: a record read back from its lines judges as the one that wrote them. */
+static void row_lines_round_trip(int bound)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], *text, *again;
+ static char a[DUMP_MAX], b[DUMP_MAX];
+ WpeCkRecord *r = new_record(bound), *s = new_record(bound);
+ const char *of;
+ mode_t mode = 0;
+ WpeSeen seen;
+ row_folder(w, sizeof w);
+ lines_workspace(r, w);
+ text = wpe_ckrec_then_lines(r);
+ rows++;
+ if (!text || take_lines(s, w, text) != 0) say_fail("lines", "bound %d: a line of the record's own was refused", bound);
+ again = wpe_ckrec_then_lines(s);
+ rows++;
+ if (!text || !again || strcmp(text, again) != 0) say_fail("lines", "bound %d: read and written again:\n%s\n---\n%s", bound, text, again);
+ lines_run(w);
+ walk_side(r, WPE_CK_NOW, w);
+ walk_side(s, WPE_CK_NOW, w);
+ dump_verdicts(r, a, sizeof a);
+ dump_verdicts(s, b, sizeof b);
+ rows++;
+ if (strcmp(a, b) != 0) say_fail("lines", "bound %d: the verdicts differ:\n%s---\n%s", bound, a, b);
+ path_of(p, sizeof p, w, "held.c.bak");
+ of = wpe_ckrec_kept_file(s, p);
+ rows++;
+ if (!of || strcmp(strrchr(of, '/'), "/held.c") != 0) say_fail("lines", "the kept copy is lost: %s", of ? of : "none");
+ path_of(p, sizeof p, w, "his.c");
+ rows++;
+ if (wpe_seen_look_name(p, 0, &seen) != 0 || !wpe_ckrec_user_saved_is(s, p, &seen)) say_fail("lines", "his own save is lost");
+ path_of(p, sizeof p, w, "d");
+ rows++;
+ if (!wpe_ckrec_then_mode(s, p, &mode) || (mode & 07777) != (wpe_ckrec_then_mode(r, p, &mode) ? (mode & 07777) : 0))
+  say_fail("lines", "the folder's bits differ");
+ free(text);
+ free(again);
+ wpe_ckrec_free(r);
+ wpe_ckrec_free(s);
+}
+
+/* @scenario SC-ai-open-run-U02: what the record learns during the run is added behind it, and the last line counts. */
+static void row_lines_of_one_path(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], *text, *more;
+ WpeCkRecord *r = new_record(BOUND_BIG), *s = new_record(BOUND_BIG);
+ int image = WPE_CK_NO_IMAGE;
+ row_folder(w, sizeof w);
+ put_file(w, "a.c", "then\n");
+ walk_side(r, WPE_CK_THEN, w);
+ text = wpe_ckrec_then_lines(r);
+ hold_image(r, w, "a.c", 7);
+ path_of(p, sizeof p, w, "a.c");
+ more = wpe_ckrec_path_lines(r, p);
+ replace_file(w, "a.c", "now and longer\n");
+ rows++;
+ if (!text || !more || take_lines(s, w, text) != 0 || take_lines(s, w, more) != 0) say_fail("path lines", "refused");
+ walk_side(s, WPE_CK_NOW, w);
+ rows++;
+ if (!wpe_ckrec_may_restore(s, p, &image) || image != 7) say_fail("path lines", "the copy taken at the write is not known: %d", image);
+ free(more);
+ path_of(p, sizeof p, w, "nothing.c");
+ more = wpe_ckrec_path_lines(r, p);
+ rows++;
+ if (!more || more[0]) say_fail("path lines", "a path nobody knows has a line: %s", more ? more : "NULL");
+ free(more);
+ free(text);
+ wpe_ckrec_free(r);
+ wpe_ckrec_free(s);
+}
+
+/* @scenario SC-ai-open-run-U03: a line that is not whole, or not of this workspace, is refused and changes nothing. */
+static void row_lines_foreign_text(void)
+{
+#define ENTRY_HEAD "e 2 0 0 0 0 0 0 -1 0 0 0 0 \\e "
+#define ENTRY_LOOK "32768,1,2,3,4,420,5,1,6,7,8,9,0,0,0,0"
+ static const char *const bad[] = {
+  "", " ", "e", "x 1", "z", ENTRY_HEAD ENTRY_LOOK " -",
+  ENTRY_HEAD ENTRY_LOOK " - /elsewhere/a.c",                 /* not below the workspace */
+  ENTRY_HEAD ENTRY_LOOK " - /wspace/a.c",                    /* only its name begins the same */
+  ENTRY_HEAD ENTRY_LOOK " - /ws/../etc/passwd",
+  ENTRY_HEAD ENTRY_LOOK " - /ws/d/..",
+  ENTRY_HEAD ENTRY_LOOK " - /ws//a.c",
+  ENTRY_HEAD ENTRY_LOOK " - ws/a.c",
+  ENTRY_HEAD ENTRY_LOOK " - \\e",
+  ENTRY_HEAD ENTRY_LOOK " - /ws/a.c more",
+  ENTRY_HEAD ENTRY_LOOK " - /ws/a\\x.c",
+  ENTRY_HEAD ENTRY_LOOK " - /ws/a.c\\",
+  ENTRY_HEAD "1,2,3 - /ws/a.c",
+  ENTRY_HEAD ENTRY_LOOK ",1 - /ws/a.c",
+  ENTRY_HEAD "32768,1,2,3,4,420,99999999999999999999,1,6,7,8,9,0,0,0,0 - /ws/a.c",
+  "e 9 0 0 0 0 0 0 -1 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",
+  "e -1 0 0 0 0 0 0 -1 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",
+  "e 3 0 0 0 0 0 0 -1 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",   /* held, and no copy */
+  "e 2 0 0 0 0 0 0 4 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",    /* a copy, and not held */
+  "e 3 0 0 0 0 0 0 999999999999 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",
+  "e 2 0 2 0 0 0 0 -1 0 0 0 0 \\e " ENTRY_LOOK " - /ws/a.c",
+  "e 3 0 0 0 0 0 0 1 0 0 0 0 " HEX_64 "0 " ENTRY_LOOK " - /ws/a.c",
+  "e 3 0 0 0 0 0 0 1 0 0 0 0 abc " ENTRY_LOOK " - /ws/a.c",
+  "k 3 0 \\e /ws/a.bak /etc/passwd", "k 99 0 \\e /ws/a.bak /ws/a", "u - /etc/passwd", "u /ws/a.c", "b 99999 /ws/d",
+  "b 448 /etc", "t /", "c 1 2 3", "c -1 0 0 0 0", "n 1 0 \\e", "n 77 0 \\e /ws" };
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ char *before = wpe_ckrec_then_lines(r), *after, longpath[WPE_PATH_SIZE + 200];
+ size_t i, head;
+ for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+  rows++;
+  if (wpe_ckrec_take_line(r, "/ws", bad[i]) == 0) say_fail("foreign lines", "taken: %s", bad[i]);
+ }
+ head = (size_t)snprintf(longpath, sizeof longpath, "%s", ENTRY_HEAD ENTRY_LOOK " - /ws/");
+ memset(longpath + head, 'a', sizeof longpath - head - 1);
+ longpath[sizeof longpath - 1] = '\0';
+ rows++;
+ if (wpe_ckrec_take_line(r, "/ws", longpath) == 0) say_fail("foreign lines", "a name longer than the system's was taken");
+ after = wpe_ckrec_then_lines(r);
+ rows++;
+ if (!before || !after || strcmp(before, after) != 0) say_fail("foreign lines", "a refused line left something:\n%s", after);
+ rows++;
+ if (wpe_ckrec_take_line(r, "/ws", ENTRY_HEAD ENTRY_LOOK " - /ws/a..b/c...c") != 0) say_fail("foreign lines", "dots inside a name were refused");
+ free(before);
+ free(after);
+ wpe_ckrec_free(r);
+}
+
+/* @scenario SC-ai-open-run-U04: the workspace's disk has another number after a restart; another disk below it has not. */
+static void row_lines_other_device(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], *text;
+ WpeCkRecord *r = new_record(BOUND_BIG), *s = new_record(BOUND_BIG);
+ WpeSeen seen;
+ dev_t here = 0;
+ row_folder(w, sizeof w);
+ put_file(w, "a.c", "then\n");
+ path_of(p, sizeof p, w, "a.c");
+ if (wpe_seen_look_name(p, 0, &seen) == 0) here = seen.seen_dev;
+ walk_side(r, WPE_CK_THEN, w);
+ wpe_ckrec_change_device(r, here, here + 1000);     /* the lines an editor wrote before the restart */
+ text = wpe_ckrec_then_lines(r);
+ if (!text || take_lines(s, w, text) != 0) say_fail("device", "refused");
+ wpe_ckrec_change_device(s, here + 2000, here);
+ walk_side(s, WPE_CK_NOW, w);
+ expect_kind("device: another disk's number is left alone", s, w, "a.c", WPE_CK_CANNOT_SAY);
+ wpe_ckrec_change_device(s, here + 1000, here);
+ walk_side(s, WPE_CK_NOW, w);
+ expect_kind("device: the workspace's own number follows, nothing changed", s, w, "a.c", ROW_NO_VERDICT);
+ free(text);
+ wpe_ckrec_free(r);
+ wpe_ckrec_free(s);
+}
+
 int main(void)
 {
  if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
@@ -2998,6 +3223,11 @@ int main(void)
  row_old_reason_is_kept();
  row_old_too_large_is_no_copy();
  row_kept_copy_of_a_file();
+ row_lines_round_trip(BOUND_BIG * 10);
+ row_lines_round_trip(BOUND_SMALL);
+ row_lines_of_one_path();
+ row_lines_foreign_text();
+ row_lines_other_device();
  remove_test_folder();
  fails += test_dir_failures;
  printf("test_ai_ckrec: %d checks, %d failed\n", rows, fails);

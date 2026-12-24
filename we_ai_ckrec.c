@@ -7,6 +7,7 @@
    never from "the name is not in the before list". */
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1650,7 +1651,475 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
  return i >= 0 && wpe_seen_judge(&r->saves[i].seen, now) == WPE_SEEN_SAME;
 }
 
-/* ---- the judge ------------------------------------------------------------- */
+/* ---- the checkpoint's side as lines ------------------------------------------
+   A line is a letter and words with one blank between them.  A word never holds a blank, a line break or a
+   lone backslash: those are escaped, and a word with nothing in it is written as an escape too.  Numbers are
+   decimal.  The letters: c the side's counts, t the folder a tool listed, n a place not reached, b a folder's
+   permission bits, e a name, k a copy a write kept beside a file, u a file the user's own save wrote. */
+
+/** The most words a line has, and the numbers of a look. */
+#define CK_LINE_WORDS 24
+#define CK_LOOK_NUMBERS 16
+/** A look that is not known. */
+#define CK_NO_LOOK "-"
+/** The largest number of an image or a count that is read. */
+#define CK_LINE_COUNT_MAX 100000000LL
+
+/** ck_out_word - Add a blank and a word, escaped. */
+static void ck_out_word(WpeFmtText *t, const char *word)
+{
+ wpe_fmt_add(t, " ");
+ if (!word[0]) wpe_fmt_add(t, "\\e");
+ for (; *word; word++) {
+  if (*word == '\\') wpe_fmt_add(t, "\\\\");
+  else if (*word == '\n') wpe_fmt_add(t, "\\n");
+  else if (*word == ' ') wpe_fmt_add(t, "\\s");
+  else wpe_fmt_add_bytes(t, word, 1);
+ }
+}
+
+/** ck_out_number - Add a blank and a number. */
+static void ck_out_number(WpeFmtText *t, long long v)
+{
+ wpe_fmt_add(t, " %lld", v);
+}
+
+/** ck_out_look - Add a look as one word: its numbers with commas between. */
+static void ck_out_look(WpeFmtText *t, const WpeSeen *s)
+{
+ if (!s->known) {
+  wpe_fmt_add(t, " " CK_NO_LOOK);
+  return;
+ }
+ wpe_fmt_add(t, " %lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld", (long long)s->seen_kind, (long long)s->seen_dev,
+             (long long)s->seen_ino, (long long)s->seen_uid, (long long)s->seen_gid, (long long)s->seen_mode,
+             (long long)s->seen_size, (long long)s->seen_nlink);
+ wpe_fmt_add(t, ",%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld", (long long)s->seen_ctime.tv_sec, (long long)s->seen_ctime.tv_nsec,
+             (long long)s->seen_mtime.tv_sec, (long long)s->seen_mtime.tv_nsec, (long long)s->seen_has_birth,
+             (long long)s->seen_birth_trust, (long long)s->seen_birth.tv_sec, (long long)s->seen_birth.tv_nsec);
+}
+
+/** ck_out_entry - The line of one name. */
+static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
+{
+ wpe_fmt_add(t, "e");
+ ck_out_number(t, e->state);
+ ck_out_number(t, e->why);
+ ck_out_number(t, e->is_folder);
+ ck_out_number(t, e->folder);
+ ck_out_number(t, e->hidden);
+ ck_out_number(t, e->ignored);
+ ck_out_number(t, e->root_link);
+ ck_out_number(t, e->image);
+ ck_out_number(t, e->declared);
+ ck_out_number(t, e->told_after);
+ ck_out_number(t, e->declared_absent);
+ ck_out_number(t, e->late);
+ ck_out_word(t, e->text.known ? e->text.hex : "");
+ ck_out_look(t, &e->seen);
+ ck_out_look(t, &e->declared_seen);
+ ck_out_word(t, e->path);
+ wpe_fmt_add(t, "\n");
+}
+
+/** ck_out_kept - The line of one kept copy. */
+static void ck_out_kept(WpeFmtText *t, const CkKept *k)
+{
+ wpe_fmt_add(t, "k");
+ ck_out_number(t, k->why);
+ ck_out_number(t, k->from);
+ ck_out_word(t, k->reason);
+ ck_out_word(t, k->bak);
+ ck_out_word(t, k->of);
+ wpe_fmt_add(t, "\n");
+}
+
+/** ck_out_save - The line of one save of the user's. */
+static void ck_out_save(WpeFmtText *t, const CkUserSave *s)
+{
+ wpe_fmt_add(t, "u");
+ ck_out_look(t, &s->seen);
+ ck_out_word(t, s->path);
+ wpe_fmt_add(t, "\n");
+}
+
+/** ck_out_side - The lines that belong to no single name: the counts, the tool's folder, the places not reached, the bits. */
+static void ck_out_side(WpeFmtText *t, const WpeCkRecord *r)
+{
+ const CkSide *s = &r->side[WPE_CK_THEN];
+ int i;
+
+ wpe_fmt_add(t, "c");
+ ck_out_number(t, s->counted);
+ ck_out_number(t, s->hidden_counted);
+ ck_out_number(t, s->hidden_noted);
+ ck_out_number(t, s->bound_noted);
+ ck_out_number(t, s->cause);
+ wpe_fmt_add(t, "\n");
+ if (r->tool_root[WPE_CK_THEN]) {
+  wpe_fmt_add(t, "t");
+  ck_out_word(t, r->tool_root[WPE_CK_THEN]);
+  wpe_fmt_add(t, "\n");
+ }
+ for (i = 0; i < r->nnotes[WPE_CK_THEN]; i++) {
+  const WpeCkNote *n = &r->notes[WPE_CK_THEN][i];
+
+  wpe_fmt_add(t, "n");
+  ck_out_number(t, n->why);
+  ck_out_number(t, n->count);
+  ck_out_word(t, n->reason);
+  ck_out_word(t, n->where);
+  wpe_fmt_add(t, "\n");
+ }
+ for (i = 0; i < r->nbits; i++) {
+  wpe_fmt_add(t, "b");
+  ck_out_number(t, r->bits[i].bits);
+  ck_out_word(t, r->bits[i].path);
+  wpe_fmt_add(t, "\n");
+ }
+}
+
+/**
+ * wpe_ckrec_then_lines - All the checkpoint knows, as lines (we_ai_ckrec.h).
+ *
+ * What the user gets: an editor that is ended in the middle of the assistant's work, by a logout or the power,
+ * leaves on disk what the next one needs to say what the work changed.
+ */
+char *wpe_ckrec_then_lines(const WpeCkRecord *r)
+{
+ const CkSide *s = &r->side[WPE_CK_THEN];
+ WpeFmtText t;
+ int i;
+
+ wpe_fmt_begin_heap(&t);
+ ck_out_side(&t, r);
+ for (i = 0; i < s->n; i++) ck_out_entry(&t, &s->e[i]);
+ for (i = 0; i < r->nkept; i++) ck_out_kept(&t, &r->kept[i]);
+ for (i = 0; i < r->nsaves; i++) ck_out_save(&t, &r->saves[i]);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** wpe_ckrec_path_lines - What is known of one path now, as lines (we_ai_ckrec.h). */
+char *wpe_ckrec_path_lines(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ WpeFmtText t;
+ const CkEntry *e;
+ int i;
+
+ if (ckrec_spell(path, p, sizeof p) != 0) return NULL;
+ wpe_fmt_begin_heap(&t);
+ e = ck_find(r, WPE_CK_THEN, p);
+ if (e) ck_out_entry(&t, e);
+ for (i = 0; i < r->nkept; i++)
+  if (strcmp(r->kept[i].of, p) == 0) ck_out_kept(&t, &r->kept[i]);
+ i = ck_saves_find(r, p);
+ if (i >= 0) ck_out_save(&t, &r->saves[i]);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** The words of a line being read; @bad is set by the first one that is not what it should be. */
+typedef struct {
+ char       *word[CK_LINE_WORDS];
+ int         n, at, bad;
+ const char *root;
+} CkLine;
+
+/** ck_in_plain - Undo the escapes of a word, in place.  Return: 0, or -1 when it is not an escaped word. */
+static int ck_in_plain(char *word)
+{
+ char *to = word;
+
+ if (!word[0]) return -1;
+ if (strcmp(word, "\\e") == 0) {
+  word[0] = '\0';
+  return 0;
+ }
+ for (; *word; word++) {
+  if (*word != '\\') { *to++ = *word; continue; }
+  word++;
+  if (*word == '\\') *to++ = '\\';
+  else if (*word == 'n') *to++ = '\n';
+  else if (*word == 's') *to++ = ' ';
+  else return -1;
+ }
+ *to = '\0';
+ return 0;
+}
+
+/** ck_in_split - Cut a line into its words, in place.  Return: 0, or -1 when a word is empty, wrong, or one too many. */
+static int ck_in_split(CkLine *l, char *text)
+{
+ char *next;
+
+ for (; text; text = next) {
+  next = strchr(text, ' ');
+  if (next) *next++ = '\0';
+  if (l->n == CK_LINE_WORDS || ck_in_plain(text) != 0) return -1;
+  l->word[l->n++] = text;
+ }
+ return 0;
+}
+
+/** ck_in_word - The next word, "" with @bad set when the line has no more. */
+static const char *ck_in_word(CkLine *l)
+{
+ if (l->at < l->n) return l->word[l->at++];
+ l->bad = 1;
+ return "";
+}
+
+/** ck_in_value - A whole decimal number between @least and @most at @word, ended by @end; else 0 with @bad set. */
+static long long ck_in_value(CkLine *l, const char **word, char end, long long least, long long most)
+{
+ char *stop;
+ long long v;
+
+ errno = 0;
+ v = strtoll(*word, &stop, 10);
+ if (stop == *word || *stop != end || errno == ERANGE || v < least || v > most) {
+  l->bad = 1;
+  return 0;
+ }
+ *word = stop + (end != '\0');
+ return v;
+}
+
+/** ck_in_number - The next word as a number between @least and @most. */
+static int ck_in_number(CkLine *l, long long least, long long most)
+{
+ const char *word = ck_in_word(l);
+
+ return (int)ck_in_value(l, &word, '\0', least, most);
+}
+
+/** ck_in_yes - The next word as 0 or 1. */
+static int ck_in_yes(CkLine *l) { return ck_in_number(l, 0, 1); }
+
+/** ck_path_below - Is this the workspace or a name below it, spelled as the record spells, with no ".." in it? */
+static int ck_path_below(const char *path, const char *root)
+{
+ char p[WPE_PATH_SIZE];
+ size_t n = strlen(root);
+ const char *dots;
+
+ if (ckrec_spell(path, p, sizeof p) != 0 || strcmp(p, path) != 0) return 0;
+ if (strncmp(path, root, n) != 0 || (path[n] && path[n] != '/' && n > 1)) return 0;
+ for (dots = strstr(path, "/.."); dots; dots = strstr(dots + 1, "/.."))
+  if (dots[3] == '/' || dots[3] == '\0') return 0;
+ return 1;
+}
+
+/** ck_in_path - The next word as a name in the workspace. */
+static const char *ck_in_path(CkLine *l)
+{
+ const char *word = ck_in_word(l);
+
+ if (!ck_path_below(word, l->root)) l->bad = 1;
+ return word;
+}
+
+/** ck_in_look - The next word as a look. */
+static void ck_in_look(CkLine *l, WpeSeen *s)
+{
+ const char *word = ck_in_word(l);
+ long long v[CK_LOOK_NUMBERS];
+ int i;
+
+ memset(s, 0, sizeof *s);
+ if (strcmp(word, CK_NO_LOOK) == 0) return;
+ for (i = 0; i < CK_LOOK_NUMBERS && !l->bad; i++)
+  v[i] = ck_in_value(l, &word, i + 1 < CK_LOOK_NUMBERS ? ',' : '\0', LLONG_MIN, LLONG_MAX);
+ if (l->bad) return;
+ s->known = 1;
+ s->seen_kind = (mode_t)v[0];
+ s->seen_dev = (dev_t)v[1];
+ s->seen_ino = (ino_t)v[2];
+ s->seen_uid = (uid_t)v[3];
+ s->seen_gid = (gid_t)v[4];
+ s->seen_mode = (mode_t)v[5];
+ s->seen_size = (off_t)v[6];
+ s->seen_nlink = (nlink_t)v[7];
+ s->seen_ctime.tv_sec = (time_t)v[8];
+ s->seen_ctime.tv_nsec = (long)v[9];
+ s->seen_mtime.tv_sec = (time_t)v[10];
+ s->seen_mtime.tv_nsec = (long)v[11];
+ s->seen_has_birth = v[12] != 0;
+ s->seen_birth_trust = v[13] >= WPE_SEEN_BIRTH_KERNEL && v[13] <= WPE_SEEN_BIRTH_ANY_WAY
+                        ? (WpeSeenBirthTrust)v[13] : WPE_SEEN_BIRTH_ANY_WAY;
+ s->seen_birth.tv_sec = (time_t)v[14];
+ s->seen_birth.tv_nsec = (long)v[15];
+}
+
+/** ck_in_digest - The next word as a text's digest, or as none. */
+static void ck_in_digest(CkLine *l, WpeCkText *t)
+{
+ const char *word = ck_in_word(l);
+
+ memset(t, 0, sizeof *t);
+ if (!word[0]) return;
+ if (strlen(word) != WPE_CK_TEXT_HEX - 1 || strspn(word, "0123456789abcdef") != WPE_CK_TEXT_HEX - 1) {
+  l->bad = 1;
+  return;
+ }
+ WPE_FMT_SHOWN(t->hex, "%s", word);
+ t->known = 1;
+}
+
+/** ck_in_over - Was the line whole: every word right, and none left? */
+static int ck_in_over(const CkLine *l) { return !l->bad && l->at == l->n; }
+
+/** ck_take_entry - A name's line. */
+static int ck_take_entry(WpeCkRecord *r, CkLine *l)
+{
+ CkEntry in, *e;
+ const char *path;
+ char *own;
+
+ memset(&in, 0, sizeof in);
+ in.state = (CkState)ck_in_number(l, CK_UNKNOWN, CK_HELD);
+ in.why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+ in.is_folder = ck_in_yes(l);
+ in.folder = (CkFolder)ck_in_number(l, CK_F_NONE, CK_F_UNREAD);
+ in.hidden = ck_in_yes(l);
+ in.ignored = ck_in_yes(l);
+ in.root_link = ck_in_yes(l);
+ in.image = ck_in_number(l, WPE_CK_NO_IMAGE, CK_LINE_COUNT_MAX);
+ in.declared = ck_in_yes(l);
+ in.told_after = ck_in_yes(l);
+ in.declared_absent = ck_in_yes(l);
+ in.late = ck_in_yes(l);
+ ck_in_digest(l, &in.text);
+ ck_in_look(l, &in.seen);
+ ck_in_look(l, &in.declared_seen);
+ path = ck_in_path(l);
+ if (!ck_in_over(l) || (in.state == CK_HELD) != (in.image != WPE_CK_NO_IMAGE)) return -1;
+ e = ck_put(r, WPE_CK_THEN, path, NULL);
+ if (!e) return -1;
+ own = e->path;
+ *e = in;
+ e->path = own;
+ return 0;
+}
+
+/** ck_take_kept - A kept copy's line. */
+static int ck_take_kept(WpeCkRecord *r, CkLine *l)
+{
+ WpeCkOld why = (WpeCkOld)ck_in_number(l, WPE_CK_OLD_NOTHING, WPE_CK_OLD_ASK_TOOL);
+ WpeCkSource from = (WpeCkSource)ck_in_number(l, WPE_CK_FROM_IMAGE, WPE_CK_FROM_TOOL);
+ const char *reason = ck_in_word(l), *bak = ck_in_path(l), *of = ck_in_path(l);
+
+ if (!ck_in_over(l)) return -1;
+ wpe_ckrec_kept(r, bak, of, why, from, reason);
+ return 0;
+}
+
+/** ck_take_save - The line of a save of the user's. */
+static int ck_take_save(WpeCkRecord *r, CkLine *l)
+{
+ WpeSeen seen;
+ const char *path;
+
+ ck_in_look(l, &seen);
+ path = ck_in_path(l);
+ if (!ck_in_over(l)) return -1;
+ wpe_ckrec_user_saved(r, path, &seen);
+ return 0;
+}
+
+/** ck_take_counts - The line of the side's counts. */
+static int ck_take_counts(WpeCkRecord *r, CkLine *l)
+{
+ CkSide *s = ck_side(r, WPE_CK_THEN);
+ int counted = ck_in_number(l, 0, CK_LINE_COUNT_MAX), hidden = ck_in_number(l, 0, CK_LINE_COUNT_MAX);
+ int hidden_noted = ck_in_yes(l), bound_noted = ck_in_yes(l);
+ int cause = ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+
+ if (!ck_in_over(l)) return -1;
+ s->counted = counted;
+ s->hidden_counted = hidden;
+ s->hidden_noted = hidden_noted;
+ s->bound_noted = bound_noted;
+ s->cause = (WpeCkWhy)cause;
+ return 0;
+}
+
+/** ck_take_note - The line of a place that was not reached.  The place may be words and not a name. */
+static int ck_take_note(WpeCkRecord *r, CkLine *l)
+{
+ WpeCkWhy why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+ int count = ck_in_number(l, 0, CK_LINE_COUNT_MAX);
+ const char *reason = ck_in_word(l), *where = ck_in_word(l);
+
+ if (!ck_in_over(l)) return -1;
+ ck_note(r, WPE_CK_THEN, why, where, reason, count);
+ return 0;
+}
+
+/** ck_take_folder - The line of the tool's folder (@bits 0) or of a folder's permission bits. */
+static int ck_take_folder(WpeCkRecord *r, CkLine *l, int bits)
+{
+ int mode = bits ? ck_in_number(l, 0, 07777) : 0;
+ const char *path = ck_in_path(l);
+
+ if (!ck_in_over(l)) return -1;
+ if (bits) wpe_ckrec_folder_bits(r, path, (mode_t)mode);
+ else wpe_ckrec_tool_begin(r, WPE_CK_THEN, path);
+ return 0;
+}
+
+/** ck_take_words - Give a line's words to the reader of its letter. */
+static int ck_take_words(WpeCkRecord *r, CkLine *l)
+{
+ const char *letter = ck_in_word(l);
+
+ if (strcmp(letter, "e") == 0) return ck_take_entry(r, l);
+ if (strcmp(letter, "k") == 0) return ck_take_kept(r, l);
+ if (strcmp(letter, "u") == 0) return ck_take_save(r, l);
+ if (strcmp(letter, "c") == 0) return ck_take_counts(r, l);
+ if (strcmp(letter, "n") == 0) return ck_take_note(r, l);
+ if (strcmp(letter, "b") == 0) return ck_take_folder(r, l, 1);
+ if (strcmp(letter, "t") == 0) return ck_take_folder(r, l, 0);
+ return -1;
+}
+
+/** wpe_ckrec_take_line - Take one line of the text back (we_ai_ckrec.h). */
+int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *line)
+{
+ char *own = ckrec_strdup(line);
+ CkLine l;
+ int rc = -1;
+
+ if (!own) return -1;
+ memset(&l, 0, sizeof l);
+ l.root = root;
+ if (ck_in_split(&l, own) == 0) rc = ck_take_words(r, &l);
+ free(own);
+ if (rc == 0) r->judged = 0;
+ return rc;
+}
+
+/** ck_device - Give one look the disk's new number. */
+static void ck_device(WpeSeen *s, dev_t from, dev_t to)
+{
+ if (s->known && s->seen_dev == from) s->seen_dev = to;
+}
+
+/** wpe_ckrec_change_device - The disk of the workspace has another number since the restart (we_ai_ckrec.h). */
+void wpe_ckrec_change_device(WpeCkRecord *r, dev_t from, dev_t to)
+{
+ CkSide *s = ck_side(r, WPE_CK_THEN);
+ int i;
+
+ for (i = 0; i < s->n; i++) {
+  ck_device(&s->e[i].seen, from, to);
+  ck_device(&s->e[i].declared_seen, from, to);
+ }
+ for (i = 0; i < r->nsaves; i++) ck_device(&r->saves[i].seen, from, to);
+ r->judged = 0;
+}
+
+/* ---- the judge------------------------------------------------------------- */
 
 /** What the rules decided about one name present now. */
 typedef struct {
