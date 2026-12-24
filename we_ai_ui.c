@@ -1320,6 +1320,9 @@ static char *ai_current_file_text(FENSTER *f)
  return t;
 }
 
+static int ai_line_first_row(BUFFER *b, int y);   /* the first and last row of a line: below */
+static int ai_line_last_row(BUFFER *b, int y);
+
 /* ai_block_range - the marked block as a whole-line range [*y0..*y1], or 0 if
    there is no active selection.  Edit works line-granular (it diffs and splices
    whole lines), so a partial-line mark is widened to the lines it touches; a
@@ -1334,7 +1337,8 @@ static int ai_block_range(FENSTER *f, int *y0, int *y1)
  if (b < a) b = a;
  if (a < 0) a = 0;
  if (b > e_window_text(f)->mxlines - 1) b = e_window_text(f)->mxlines - 1;
- *y0 = a; *y1 = b;
+ *y0 = ai_line_first_row(e_window_text(f), a);   /* a mark inside a wrapped line takes that line whole */
+ *y1 = ai_line_last_row(e_window_text(f), b);
  return 1;
 }
 
@@ -1419,13 +1423,50 @@ static char *ai_full_file_text(FENSTER *f)
  return ai_lines_text(f, 0, e_window_text(f)->mxlines - 1);
 }
 
-/* ai_line_bytes - what line y costs in the context sent to the model: the
-   line and its '\n'. */
+/* ai_line_bytes - what row y costs in the context sent to the model: its bytes,
+   and a '\n' only when the row ends its line.  A row the editor folded from a
+   line wider than Max. Columns goes on with the next row and has no break. */
 static size_t ai_line_bytes(BUFFER *b, int y)
 {
  int ll = wpe_row_len(b, y);
  if (ll < 0) ll = 0;
+ if (wpe_row_stored(b, y) && !wpe_row_ends_line(b, y))
+  return (size_t)ll;
  return (size_t)ll + 1;
+}
+
+/**
+ * ai_line_first_row - The first row of the line row @y belongs to.
+ * @b: the buffer; @y: a row.
+ *
+ * A line wider than Max. Columns is several rows and only the last has the
+ * line's end: what Edit sends and splices is made of lines, so a window or a
+ * block begins at a row this gives and ends at one ai_line_last_row gives.
+ */
+static int ai_line_first_row(BUFFER *b, int y)
+{
+ while (y > 0 && wpe_row_is_continuation(b, y))
+  y--;
+ return y;
+}
+
+/** ai_line_last_row - The last row of the line row @y belongs to (the one that ends it). */
+static int ai_line_last_row(BUFFER *b, int y)
+{
+ while (y < b->mxlines - 1 && wpe_row_stored(b, y) && !wpe_row_ends_line(b, y))
+  y++;
+ return y;
+}
+
+/** ai_rows_bytes - What rows @y0..@y1 cost in the context sent to the model. */
+static size_t ai_rows_bytes(BUFFER *b, int y0, int y1)
+{
+ size_t used = 0;
+ int y;
+
+ for (y = y0; y <= y1; y++)
+  used += ai_line_bytes(b, y);
+ return used;
 }
 
 /**
@@ -1469,19 +1510,28 @@ static void ai_context_window(FENSTER *f, int *y0, int *y1)
  size_t used;
  if (cur < 0) cur = 0;
  if (cur > last) cur = last;
- lo = hi = cur;
- used = ai_line_bytes(b, cur);
+ lo = ai_line_first_row(b, cur);
+ hi = ai_line_last_row(b, cur);
+ used = ai_rows_bytes(b, lo, hi);
  do {
+  int next;
+
   grew = 0;
-  if (hi < last && used + ai_line_bytes(b, hi + 1) <= AI_CTX_MAX) {
-   hi++;
-   used += ai_line_bytes(b, hi);
-   grew = 1;
+  if (hi < last) {
+   next = ai_line_last_row(b, hi + 1);
+   if (used + ai_rows_bytes(b, hi + 1, next) <= AI_CTX_MAX) {
+    used += ai_rows_bytes(b, hi + 1, next);
+    hi = next;
+    grew = 1;
+   }
   }
-  if (lo > 0 && used + ai_line_bytes(b, lo - 1) <= AI_CTX_MAX) {
-   lo--;
-   used += ai_line_bytes(b, lo);
-   grew = 1;
+  if (lo > 0) {
+   next = ai_line_first_row(b, lo - 1);
+   if (used + ai_rows_bytes(b, next, lo - 1) <= AI_CTX_MAX) {
+    used += ai_rows_bytes(b, next, lo - 1);
+    lo = next;
+    grew = 1;
+   }
   }
  } while (grew);
  *y0 = lo;
