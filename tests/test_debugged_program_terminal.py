@@ -102,6 +102,29 @@ def test_what_he_types_answers_the_programs_question(tmp_path, name):
         assert w.text() == DEBUGGERS[name][1]["asks"], "the answer went into the file"
 
 
+# @scenario SC-debug-176
+def test_the_first_session_of_the_manual(tmp_path):
+    """hello.py of the manual's Python section, key by key; the row says who is typed to before he presses anything."""
+    source = 'name = input("What is your name? ")\ngreeting = "Hello " + name\nprint(greeting)\n'
+    with _script(tmp_path, source) as w:
+        w.key("\033OB", delay=0.2)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "What is your name?", START_S), _text(w)
+        assert wait_until(w, lambda: IN_MESSAGES in _bottom(w), SHOW_S, what="that he types to it"), _text(w)
+        w.key("Ann\r", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() == 2, SHOW_S, what="line 2"), _text(w)
+        w.key(CTRL_G, "w", delay=0.6)
+        w.key("name\r", delay=0.5)
+        assert wait_until(w, lambda: "name: 'Ann'" in _text(w), SHOW_S, what="the watch"), _text(w)
+        w.key(F8, delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() == 3, SHOW_S, what="line 3"), _text(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert wait_until(w, lambda: "Program exited with code 0" in _text(w), SHOW_S, what="the end"), _text(w)
+        w.key(CTRL_G, "p", delay=0.4)
+        assert _sees(w, "Hello Ann"), _text(w)
+
+
 # @scenario SC-debug-174
 @EACH
 def test_a_loops_text_shows_while_it_runs(tmp_path, name):

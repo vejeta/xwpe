@@ -3735,6 +3735,19 @@ static void e_d_messages_show_output(void *data)
 }
 
 /**
+ * e_d_switch_line_gives_way - The program prints while it runs: the line that
+ * named the debugger of the file's language leaves the bottom row.
+ *
+ * What the user gets: the first question of his script stands in Messages and
+ * the row says where its answer goes, without a key pressed first.
+ */
+static void e_d_switch_line_gives_way(void)
+{
+ if (e_status_drop_held_line(E_D_SWITCH_PDB_LINE) || e_status_drop_held_line(E_D_SWITCH_JDB_LINE))
+  wpe_paint_request(e_d_bars_after_run_show, WpeEditor, "the bar of a program that prints");
+}
+
+/**
  * e_d_on_pty_readable - The program printed while it runs: show it.
  * @fd: the pty master; @data: unused.
  *
@@ -3747,6 +3760,7 @@ static void e_d_messages_show_output(void *data)
 static void e_d_on_pty_readable(int fd, void *data)
 {
  (void)data;
+ e_d_switch_line_gives_way();
  e_d_pty_take(E_D_READS_PER_WAKE);   /* the door asks for the paint */
  e_d_pty_unwatch_if_hung(fd);
 }

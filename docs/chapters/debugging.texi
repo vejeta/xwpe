@@ -438,7 +438,7 @@ The debugger follows the file's language.  When a @file{.java} or
 @file{.py} file needs another debugger than the one selected, the
 status row says which one starts, for example @samp{Python file:
 switching to pdb debugger.}, and the line stays there until you press
-a key.  Nothing has to be dismissed.
+a key or the program prints.  Nothing has to be dismissed.
 
 Press @key{Esc} to end a debugger that is slow to answer.  Messages
 then says @samp{gdb start cancelled}.  A debugger that is silent for
@@ -1392,18 +1392,19 @@ print(greeting)
 @item
 Go to line 2 and press @kbd{Ctrl-G B}: the script is to stop there.
 @item
-Press @kbd{Ctrl-G R} (Run).  Messages shows @samp{What is your name?}.  The
-bottom row says where the answer goes.
+Press @kbd{Ctrl-G R} (Run).  Messages shows @samp{What is your name?} and is
+the window you are in; the bottom row says that you type to the program.
+(When it says @samp{Runs: its input in Messages}, press @kbd{Ctrl-G P}.)
 @item
-Press @kbd{Ctrl-G P} to be in Messages, type a name and press @key{Enter}.
+Type a name and press @key{Enter}.
 @item
 The script goes on and stops: you are back in @file{hello.py} and line 2 is
 marked.  Press @kbd{Ctrl-G W}, type @code{name} and press @key{Enter}: the
 Watches window shows the name you typed.
 @item
 Press @key{F8}.  Line 3 is marked, and a watch on @code{greeting} would show
-the whole sentence.  Press @kbd{Ctrl-G R}: the greeting appears in Messages
-and the script ends.
+the whole sentence.  Press @kbd{Ctrl-G R}: the script runs to its end.
+@kbd{Ctrl-G P} shows the greeting in Messages.
 @end enumerate
 
 pdb differences from gdb:

@@ -679,6 +679,7 @@
   {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_running_on_from_his_file_leaves_him_in_it", "status": "new", "needs": ["python3", "gdb"]},
   {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text", "status": "new", "needs": ["python3", "gdb"]},
   {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_letters_typed_after_a_continue_all_go_where_they_began", "status": "new", "needs": ["python3"]},
-  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_stop_does_not_take_him_from_the_middle_of_a_line", "status": "new", "needs": ["python3"]}
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_a_stop_does_not_take_him_from_the_middle_of_a_line", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-176", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugged_program_terminal.py::test_the_first_session_of_the_manual", "status": "new", "needs": ["python3"]}
  ]
 }
