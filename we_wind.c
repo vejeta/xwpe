@@ -2370,6 +2370,22 @@ static void e_startcmd_share_with_gap(const e_startcmd_view *v, int nrows, int o
   share->command = 1;
 }
 
+/* Set while the command behind a build asks for what it starts after it (e_startplan_ahead). */
+static int e_startplan_asks_ahead;
+
+/**
+ * e_startcmd_is_guarded - Does a plain key have to wait for a quiet second in this question?
+ *
+ * What the user gets: Ctrl-F9 and the debugger's Run take a while, so he goes
+ * on typing right after the key.  The box is up at that key, before the build,
+ * and no letter of his text answers it; nor of the text he types when the box
+ * comes in a later turn.  A box with nothing to wait for answers at once.
+ */
+static int e_startcmd_is_guarded(void)
+{
+ return(e_startplan_asks_ahead || !wpe_paint_opens_in_key_turn());
+}
+
 /**
  * e_startcmd_show_rows - Draw the box and ask, the plan's lines already rows.
  * @f: the window it was asked from; @v: what to show, as
@@ -2435,7 +2451,7 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  e_startcmd_add_own(o, y, own_text, own_drawn);
  snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
  e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
- o->guarded = !wpe_paint_opens_in_key_turn();
+ o->guarded = e_startcmd_is_guarded();
  o->guard_row = y + own_shown + 1;       /* the row under Folder: */
  e_startcmd_add_buttons(o, y + own_shown + 2 + 2 * gap, whole, v->offer_mine);
  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");
@@ -3177,7 +3193,6 @@ typedef struct
 } EStartAhead;
 static EStartAhead e_startplan_given[E_STARTPLAN_AHEAD_MAX];
 static int e_startplan_nahead;
-static int e_startplan_asks_ahead;
 
 /** e_startplan_ahead_free - Free one answer. */
 static void e_startplan_ahead_free(EStartAhead *a)

@@ -50,8 +50,10 @@ Bugs fixed in 1.6.x:
 * Run (Ctrl-F9), Install (Alt-L) and a debugger that builds first ask about a
   folder's command before the build, at your key, and Cancel builds nothing.
   The question used to open when the build ended, while you were typing
-  something else.  What only the build brings is asked after it, between two
-  keys and never over a dialog.  A file or a project closed during its build is
+  something else.  What you type on right after that key does not answer it: a
+  letter or Enter counts only after a second with no key, while Esc, Alt with a
+  letter and a click answer at once.  What only the build brings is asked
+  after it, between two keys and never over a dialog.  A file or a project closed during its build is
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.

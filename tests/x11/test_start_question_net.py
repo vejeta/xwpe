@@ -1,7 +1,7 @@
 """The start question takes a plain key only after a second of silence, on X11.
 
-The question that asks before a folder's Arguments reach gdb opens after the
-program is built.  A user who types on meanwhile ("here is", Enter, Tab, a held
+The question that asks before a folder's Arguments reach gdb opens at the
+debugger's key, before the build.  A user who types on ("here is", Enter, Tab, a held
 key) must not run the program with them: the question takes a plain key only
 after a second in which no key was read, Esc and Alt with a letter answer at
 once, and a user who waits answers with his first key.  Both key styles run.
@@ -19,7 +19,7 @@ from test_startplan_debug import (ASK_WAIT_S, RAN_WAIT_S, SESSION, SETTLE_S, _tr
 
 BURST_KEYS = 20                # keys sent in a row, with no wait between them
 SILENCE_S = 1.4                # a second in which no key was read, and a little more
-# A compiler that takes three seconds, first on the PATH: the question opens late.
+# A compiler that takes three seconds, first on the PATH: he types on while it builds.
 SLOW_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "stubs", "slowbuild")
 SLOW_PATH = "%s:/usr/local/bin:/usr/bin:/bin" % os.path.normpath(SLOW_BIN)
 BORLAND = dict(SESSION, PATH=SLOW_PATH)

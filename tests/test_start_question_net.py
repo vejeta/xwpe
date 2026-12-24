@@ -1,14 +1,15 @@
 """The start question takes a plain key only after a second of silence.
 
 A folder's command is asked about before it runs ("Run it" for the Arguments a
-start folder sets).  The question opens after a build, and a user who types on
-meanwhile used to answer it with a letter, an Enter or a Tab of his text: the
-plain letter of a button is its answer.  The question the program opens for him
-now takes a plain key, Enter included, only after a second in which no key of
+start folder sets).  The question opens at the key of Run and of the debugger,
+before a build that takes a while, and a user who types on for his file would
+answer it with a letter, an Enter or a Tab of his text: the plain letter of a
+button is its answer, and the answer is kept for the folder.  That question
+takes a plain key, Enter included, only after a second in which no key of
 any kind was read, counted from its opening; a key that comes sooner is
 dropped and costs the wait, and the box says how to go on.  Esc and Alt with a
-letter answer at once, and so does a question that opened at the very moment
-of his own key.  Rows are run with both key styles.  The graphical twins are
+letter answer at once, and so does a question with nothing to wait for behind
+it.  Rows are run with both key styles.  The graphical twins are
 tests/x11/test_start_question_net.py and tests/wayland/test_start_question_net.py.
 """
 import os
@@ -22,12 +23,13 @@ from test_startplan_debug import (CTRL_G, ESC, RUN_IT, SEED_C, SETTLE, BOX_WAIT,
                                   _screen, _wait)
 
 needs_gdb = needs("gcc", "gdb")
-# A compiler that takes three seconds, first on the PATH: the question opens late.
+# A compiler that takes three seconds, first on the PATH: he types on while it builds.
 SLOW_BIN = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "stubs", "slowbuild"))
 WAIT_WORDS = "Wait a second, then press it again"
 ASKED = "startcmd ask debug/gdb"
 SILENCE_S = 1.3            # a second of no key at all, and a little more
+CTRL_F9 = "\033[20;5~"
 KEYS = ["borland", "modern"]
 # What a user types on with: each is one unit that is repeated every 70 ms.
 TYPING = {
@@ -102,6 +104,51 @@ def test_typing_on_answers_nothing(tmp_path, what, keys):
 
 # @scenario SC-debug-115
 @needs_gdb
+@pytest.mark.parametrize("command", [CTRL_F9, CTRL_G + "r"], ids=["run", "debugger"])
+def test_code_typed_right_after_the_key_approves_nothing(tmp_path, command):
+    """Ctrl-F9 or Ctrl-G R, and at once a line of code with its Enter: the
+    question is still open, nothing is kept for the folder, nothing is built
+    and the folder's command does not start."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        s.key(command, delay=0.0)
+        for letter in "here is run\r":
+            s.key(letter, delay=0.07)
+        assert _wait(s, lambda: "startcmd ask" in folder.traced(), BOX_WAIT), folder.traced()
+        s._drain(SETTLE)
+        screen = _screen(s)
+        answered = "startcmd answer" in folder.traced()
+        s.key(ESC, delay=0.8)
+        assert _wait(s, lambda: "startcmd answer" in folder.traced(), BOX_WAIT), folder.traced()
+    assert not answered, "his text answered the question:\n" + folder.traced()
+    assert "Command from ./xwperc" in screen and "Run it" in screen, screen
+    assert folder.records() == [], "an answer was kept: %s" % folder.records()
+    assert not (folder.ws / "t.e").exists() and not folder.ran.exists()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_an_answer_that_was_kept_can_be_taken_back(tmp_path):
+    """Run it is kept for the folder; without the folder's line in the file of
+    the answers the next start asks again, in the same session."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path, slow=False) as s:
+        s.key(CTRL_F9, delay=0.5)
+        assert _wait(s, lambda: "startcmd ask" in folder.traced(), BOX_WAIT), folder.traced()
+        s.key(RUN_IT, delay=0.5)
+        assert _wait(s, lambda: folder.records() != [], BOX_WAIT), folder.traced()
+        assert _wait(s, lambda: "0 errors" in _screen(s), BOX_WAIT), _screen(s)
+        s._drain(SETTLE)
+        kept = [l for l in folder.store.read_text().splitlines() if str(folder.ws) not in l]
+        folder.store.write_text("".join(l + "\n" for l in kept))
+        s.key(CTRL_F9, delay=0.5)
+        again = _wait(s, lambda: folder.traced().count("startcmd ask") == 2, BOX_WAIT)
+        s.key(ESC, delay=0.8)
+    assert again, "the answer still counts after its line was deleted:\n" + folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
 @pytest.mark.parametrize("keys", KEYS)
 def test_a_paste_answers_nothing(tmp_path, keys):
     """A bracketed paste before and after the question opens is text."""
@@ -122,14 +169,14 @@ def test_a_paste_answers_nothing(tmp_path, keys):
 @needs_gdb
 @pytest.mark.parametrize("gap", [0.0, 0.15, 0.5])
 def test_a_user_who_begins_to_type_as_it_opens_answers_nothing(tmp_path, gap):
-    """He types "here", the box opens, and he goes on @gap seconds later: the
+    """The box opens, he types "here", and he goes on @gap seconds later: the
     second of silence is counted from his last key, so "run" answers nothing."""
     folder = Folder(tmp_path)
     with _session(folder, tmp_path) as s:
         _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
         for letter in "here":
             s.key(letter, delay=0.1)
-        assert _asked(s, folder), folder.traced()
         if gap:
             s._read_for(gap, gap)      # real time: the wait scale would make half a second a full one, which answers
         for letter in "run":
@@ -218,9 +265,9 @@ def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
 @pytest.mark.parametrize("how", ["esc", "click"])
 def test_the_silence_of_one_question_is_not_carried_to_the_next(tmp_path, how):
     """The first question is read for 1.5 s and refused (Esc, or a click on
-    Cancel); the next one, opened by a build that takes three seconds, is
-    counted from its own opening: an r 0.1 s after it opens is a key typed for
-    the file, and answers nothing.  Started by a function key (F5 of the modern
+    Cancel, which builds nothing); the next one is counted from its own
+    opening: an r 0.1 s after it opens is a key typed for the file, and
+    answers nothing.  Started by a function key (F5 of the modern
     keys), which is no letter and so does not start the count again."""
     folder = Folder(tmp_path)
     with _session(folder, tmp_path, "modern") as s:
@@ -236,7 +283,7 @@ def test_the_silence_of_one_question_is_not_carried_to_the_next(tmp_path, how):
             for tail in "Mm":
                 s.key("\033[<0;%d;%d%s" % (x, y + 1, tail), delay=0.2)
         assert _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT), folder.traced()
-        (folder.ws / "t.e").unlink()          # built again, so the question comes after the build's wait
+        assert not (folder.ws / "t.e").exists(), "Cancel built the program"
         _start(s, "modern")
         assert _wait(s, lambda: folder.traced().count(ASKED) >= 2, BOX_WAIT), folder.traced()
         s.key("r", delay=0.5)

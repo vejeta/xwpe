@@ -231,7 +231,9 @@ question looks like this:
 
 @table @samp
 @item Run it
-(@kbd{Alt-R}) runs the folder's command, and remembers that.
+(@kbd{Alt-R}) runs the folder's command, and remembers that.  To take it
+back, delete the folder's line in the file @file{start-commands}, named
+below: the next start asks again.
 @item Use mine
 (@kbd{Alt-U}, and @key{Enter}, as the focus starts there) runs your own
 command instead, and remembers that.
@@ -265,13 +267,13 @@ you closed the file or the project meanwhile, nothing starts and the bottom
 row says so.  A start that nobody waits for is not asked about at all: it does
 not start, and a message says how to start it.
 
-A question that opens by itself (a build ended and the question follows)
-takes a plain key, @key{Enter} included, only after a second in which you
+A question that opens by itself (a build ended and the question follows),
+and the one Run, Install or the debugger asks before a build, takes a plain key, @key{Enter} included, only after a second in which you
 pressed no key at all, counted from the moment it opened, so text you are
 typing for the file never answers it.  A key that comes sooner is dropped
 and the box says to wait a second and press it again.  @key{Esc}, @key{Alt}
-with a letter and a click answer at once.  A question that opens in the turn
-of your own key answers at once.
+with a letter and a click answer at once.  Any other question that opens in
+the turn of your own key takes a plain key at once.
 
 For a build (@kbd{Alt-M}, @kbd{Alt-C}, and a project's build) the question
 is about the whole build at once, not only the compiler: where the
