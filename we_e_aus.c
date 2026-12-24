@@ -6,6 +6,7 @@
 /* GNU General Public License, see the file COPYING.      */
 
 #include "edit.h"
+#include "we_fieldview.h"
 #include "we_rowread.h"
 #include "progr.h"
 
@@ -501,54 +502,6 @@ static void wpe_field_memory_keep(WpeFieldMemory *m, int fresh, int caret, int s
  m->scroll = scroll;
 }
 
-/* The columns of a field that hold no text left of its caret: the two edge marks and the caret's own. */
-#define E_FIELD_EDGES_AND_CARET 3
-
-/**
- * e_field_start_before - The first byte to show so that a place is the last one the field reaches.
- * @t: the text; @l: its bytes; @at: the place, a byte offset; @width: the field's columns.
- *
- * Return: the earliest character from which @at still fits, 0 when the text fits from its start.
- */
-static int e_field_start_before(unsigned char *t, int l, int at, int width)
-{
- int from = at;
-
- while (from > 0)
- {
-  int prev = e_utf8_prev(t, from, l);
-
-  if (e_utf8_visual_width(t, prev, at) > width - E_FIELD_EDGES_AND_CARET)
-   break;
-  from = prev;
- }
- return(from);
-}
-
-/**
- * e_field_first_shown - Which part of a long text a field shows.
- * @t: the text; @l: its bytes; @from: the first byte shown until now; @caret: the caret's byte;
- * @width: the field's columns.
- *
- * What the user gets: the text moves only as far as his caret needs, so End shows the end of what he
- * typed and typing goes on beside the letters before it.  When the text gets shorter the hidden part
- * comes back, and the field is never nearly empty while text stands left of it.
- * Return: the first byte to show.
- */
-static int e_field_first_shown(unsigned char *t, int l, int from, int caret, int width)
-{
- int least = e_field_start_before(t, l, caret, width);
- int most = e_field_start_before(t, l, l, width);
-
- if (caret < from)
-  from = caret;
- if (from < least)
-  from = least;
- if (from > most)
-  from = most;
- return(from);
-}
-
 /**
  * wpe_field_memory_go_on - The field opens with a text of the user's own, to go on with.
  * @m: the field's memory; @text: the text it opens with; @width: its columns.
@@ -562,7 +515,7 @@ void wpe_field_memory_go_on(WpeFieldMemory *m, const char *text, int width)
 {
  int l = (int)strlen(text);
 
- wpe_field_memory_keep(m, 0, l, e_field_start_before((unsigned char *)text, l, l, width));
+ wpe_field_memory_keep(m, 0, l, wpe_fieldview_start_before((const unsigned char *)text, l, l, width));
 }
 
 /**
@@ -780,11 +733,10 @@ static void e_field_show_text(unsigned char *tmp, int x, int y, int ja,
                               int jc, int l, int n, int ft, int fs, int first)
 {
  int vcur = e_utf8_visual_width(tmp, ja, jc);
- int vtot = e_utf8_visual_width(tmp, ja, l);
 
  e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
  e_pr_char(x, y, ja > 0 ? MCL : ' ', ft);
- e_pr_char(x+n-1, y, vtot > n-2 ? MCR : ' ', ft);
+ e_pr_char(x+n-1, y, wpe_fieldview_goes_on(tmp, l, ja, n) ? MCR : ' ', ft);
  fk_locate(x+vcur+1, y);
 #ifdef NEWSTYLE
  e_make_xrect(x, y, x+n-1, y, 1);
@@ -867,12 +819,12 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   {
    first = taken.fresh;           /* the edit a resize interrupted goes on */
    jc = taken.caret;
-   ja = e_field_first_shown(tmp, l, taken.scroll, jc, n);     /* the field may be narrower now */
+   ja = wpe_fieldview_first_shown(tmp, l, taken.scroll, jc, n);    /* the field may be narrower now */
   }
  }
  e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
  left_mark = (ja > 0 ? MCL : ' ');
- right_mark = (ja > 0 && e_utf8_visual_width(tmp, ja, l) > n-2 ? MCR : ' ');
+ right_mark = (ja > 0 && wpe_fieldview_goes_on(tmp, l, ja, n) ? MCR : ' ');
  e_pr_char(x, y, left_mark, ft);
  e_pr_char(x+n-1, y, right_mark, ft);
  vcur = e_utf8_visual_width(tmp, ja, jc);
@@ -1064,7 +1016,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    else if (c == CtrlN) c = CDO;
    return(c);
   }
-  ja = e_field_first_shown(tmp, l, ja, jc, n);
+  ja = wpe_fieldview_first_shown(tmp, l, ja, jc, n);
   first = 0;
   e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first);
  }

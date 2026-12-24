@@ -365,6 +365,7 @@ noinst_HEADERS = \
   we_traceline.h \
   we_fit.h \
   we_shown.h \
+  we_fieldview.h \
   we_netroutes.h \
   we_numtext.h \
   we_errpat.h \
@@ -2152,6 +2153,12 @@ TESTS += test_shown
 test_shown_SOURCES = tests/test_shown.c tests/linebuf.h we_shown.h we_utf8.h
 test_shown_CFLAGS = $(TEST_CFLAGS)
 
+# The part of a long text a one-line field shows (we_fieldview.h): a key looks at a field's width, not at the text.
+check_PROGRAMS += test_fieldview
+TESTS += test_fieldview
+test_fieldview_SOURCES = tests/test_fieldview.c tests/linebuf.h we_fieldview.h we_shown.h we_utf8.h
+test_fieldview_CFLAGS = $(TEST_CFLAGS)
+
 # One layout path for every box: the layout owner (we_layout.c).
 # tests/check-box-layout.sh fails when a box's place is computed outside
 # the owner, a display lays the windows out on its own, or a background is
@@ -2876,6 +2883,7 @@ EXTRA_DIST = \
   tests/test_fmt.c \
   tests/test_fit.c \
   tests/test_shown.c \
+  tests/test_fieldview.c \
   tests/test_shown_bidi.py \
   tests/test_fit_oracle.py \
   tests/data/path-fit-cases.tsv \
