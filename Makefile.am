@@ -3518,6 +3518,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_chat_web.py \
   tests/test_ai_chosen_names.py \
   tests/test_ai_claudecli_live.py \
+  tests/test_ai_claudecli_init_gate.py \
   tests/test_ai_claudecli_stale_model.py \
   tests/test_ai_claudecli_web.py \
   tests/test_ai_claude_workspace_header.py \

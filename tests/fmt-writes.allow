@@ -169,7 +169,7 @@ FMT|we_child.c|wpe_child_report_trace|2|move
 FMT|we_child.c|wpe_child_tty_prepare_pty|1|move
 FMT|we_contain.c|contain_env_add_path|1|move
 FMT|we_contain.c|contain_note_make|1|move
-FMT|we_contain.c|wpe_contain_notice_once|1|move
+FMT|we_contain.c|wpe_contain_notice_web_once|1|move
 FMT|we_contain.c|wpe_contain_plan_make|1|move
 FMT|we_contain.c|contain_report_text|2|move
 FMT|we_contain.c|wpe_contain_resolve|1|move

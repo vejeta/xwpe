@@ -2,9 +2,13 @@
 
 `claude -p --output-format json` writes one object with no start-up record, so the gate the hosted agent has
 (we_ai_hostinit.c) saw nothing of a one-shot chat, edit or completion.  The request now asks for the event
-stream, and its first record, the engine's own account of its tools and permission mode, is judged: an engine
-that started with a tool the editor refused, or a looser permission mode, gives no answer and the pane says why.
-The stand-in below writes the records a real engine writes.
+stream, and its first record, the engine's own account of its tools and permission mode, is judged against what
+the request asked when it was made: an engine that started with a tool the request denied, or a looser
+permission mode, gives no answer, is ended at that record, and the pane says why.
+
+The stand-in writes the records a real engine writes.  It waits at two gates, named pipes the row opens when it
+wants the engine to go on: one before its record (so the row can turn the web switch while the engine runs) and
+one after it (so a row can tell that an engine ended at its record never went on).  No clock decides anything.
 """
 import json
 import os
@@ -17,8 +21,10 @@ pytestmark = requires("enable-ai")
 
 REPLY = "the stand-in's answer, shown only when its start was clean"
 ASKED = "hello"
-PAUSE_S = 4                    # how long the stand-in waits after its start-up record before it does more
 SEED = "int main(void){return 0;}\n"
+TOGGLE_WEB = "\033w"           # Alt-W in Options > AI
+DIALOG_OK = "\033o"            # Alt-O
+GATE_WAIT_S = 15
 
 
 def _record(**fields):
@@ -28,63 +34,98 @@ def _record(**fields):
     return base
 
 
-def _stand_in(tmp_path, init, lead_s=0):
-    """A `claude` that writes @init, then an assistant record, then the result, as stream-json lines; it also
-    keeps the words it was started with."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    argv = tmp_path / "argv.txt"
-    stub = bindir / "claude"
-    lines = [json.dumps(init),
-             json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
-             json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": REPLY})]
-    # The start-up record first, then a pause, then what the engine does next (it leaves a mark), then the rest.
-    stub.write_text("#!/bin/sh\necho \"$*\" > %s\ncat > /dev/null\nsleep %s\ncat <<'EOF_FIRST'\n%s\nEOF_FIRST\nsleep %s\n"
-                    "touch %s\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
-                    % (argv, lead_s, lines[0], PAUSE_S, tmp_path / "did-more", "\n".join(lines[1:])))
-    stub.chmod(0o755)
-    return bindir, argv
+class Engine:
+    """The stand-in `claude`: where it keeps its words, its pid and its two gates."""
+
+    def __init__(self, tmp_path, init, lead_gate=False):
+        self.dir = tmp_path
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        self.argv = tmp_path / "argv.txt"
+        self.pid = tmp_path / "pid.txt"
+        self.lead = tmp_path / "lead.gate"
+        self.more = tmp_path / "more.gate"
+        self.did_more = tmp_path / "did-more"
+        os.mkfifo(self.lead)
+        os.mkfifo(self.more)
+        lines = [json.dumps(init),
+                 json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
+                 json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": REPLY})]
+        wait_lead = "read _ < %s\n" % self.lead if lead_gate else ""
+        script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\ncat > /dev/null\n%s"
+                  "cat <<'EOF_FIRST'\n%s\nEOF_FIRST\nread _ < %s\ntouch %s\n"
+                  "cat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
+                  % (self.argv, self.pid, wait_lead, lines[0], self.more, self.did_more, "\n".join(lines[1:])))
+        stub = self.bin / "claude"
+        stub.write_text(script)
+        stub.chmod(0o755)
+
+    def env(self, **extra):
+        env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default",
+               "XWPE_AI_TRACE": str(self.dir / "ai.trace"),
+               "PATH": str(self.bin) + ":" + os.environ.get("PATH", ""),
+               "XWPE_AI_CONTAIN_PATH_ALLOW": str(self.bin)}
+        env.update(extra)
+        return env
+
+    def open_gate(self, session, gate, until=None):
+        """Let the engine pass @gate: write to the pipe once the engine is reading it.  With @until, give up as
+        soon as that is true (the engine was ended and will never read).  True when it passed."""
+        def tried():
+            if until is not None and until():
+                return True
+            try:
+                fd = os.open(str(gate), os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                return False             # nobody reads it yet
+            os.write(fd, b"go\n")
+            os.close(fd)
+            return True
+        return wait_until(session, tried, GATE_WAIT_S, what="the stand-in to wait at its gate")
+
+    def still_there(self):
+        try:
+            os.kill(int(self.pid.read_text()), 0)
+        except (OSError, ValueError):
+            return False
+        return True
+
+
+def _trace(tmp_path):
+    path = tmp_path / "ai.trace"
+    return path.read_text() if path.exists() else ""
+
+
+def _start_chat(s):
+    s.key(ALT.AI)
+    s.key("a")
+    s.key(ASKED)
+    s.key("\r", delay=1.0)
 
 
 def _ask(tmp_path, init, web="0"):
-    bindir, argv = _stand_in(tmp_path, init)
-    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default",
-           "XWPE_AI_WEB": web, "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
-           "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-           "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key(ALT.AI)
-        s.key("a")
-        s.key(ASKED)
-        s.key("\r", delay=1.0)
-        assert wait_until(s, argv.exists, 15, what="the stand-in claude to be started")
-        wait_until(s, lambda: "chat done" in _trace(tmp_path), 15, what="the end of the turn")
+    """One question to the stand-in, the web switch @web; (screen, its words, the trace)."""
+    eng = Engine(tmp_path, init)
+    with WpeSession(str(tmp_path), SEED, env_extra=eng.env(XWPE_AI_WEB=web)) as s:
+        _start_chat(s)
+        assert wait_until(s, eng.argv.exists, 15, what="the stand-in claude to be started")
+        done = lambda: "chat done" in _trace(tmp_path)
+        assert eng.open_gate(s, eng.more, until=done), "the engine reached neither its second gate nor its end"
+        assert wait_until(s, done, 15, what="the end of the turn")
         screen = "\n".join(s.display())
-    return screen, argv.read_text(), _trace(tmp_path)
-
-
-LEAD_S = 6                     # how long the stand-in waits before its record, for the switch to be turned
-OPTIONS_AI = (ALT.OPTIONS, "i")
-TOGGLE_WEB = "\033w"           # Alt-W in Options > AI
-DIALOG_OK = "\033o"            # Alt-O
+    return screen, eng.argv.read_text(), _trace(tmp_path)
 
 
 def _ask_turning_the_web(tmp_path, tools, web_at_start):
     """Ask once with the switch @web_at_start (saved in xwperc, so the dialog can turn it), turn it the other way
-    in Options > AI while the engine waits to write its record, and return the screen after the turn."""
-    bindir, argv = _stand_in(tmp_path, _record(tools=tools), lead_s=LEAD_S)
+    in Options > AI while the engine waits before its record, then let the engine go on; the screen at the end."""
+    eng = Engine(tmp_path, _record(tools=tools), lead_gate=True)
     cfg = tmp_path / ".config" / "xwpe"
     cfg.mkdir(parents=True, exist_ok=True)
     (cfg / "xwperc").write_text("[Programming]\nAIWeb : %s\n" % ("on" if web_at_start else "off"))
-    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default",
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-           "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key(ALT.AI)
-        s.key("a")
-        s.key(ASKED)
-        s.key("\r", delay=1.0)
-        assert wait_until(s, argv.exists, 15, what="the stand-in claude to be started")
+    with WpeSession(str(tmp_path), SEED, env_extra=eng.env()) as s:
+        _start_chat(s)
+        assert wait_until(s, eng.argv.exists, 15, what="the stand-in claude to be started")
         s.key(ALT.OPTIONS)
         s.key("i", delay=1.0)
         assert wait_screen(s, "AI settings"), "\n".join(s.display(drain=0))
@@ -93,7 +134,10 @@ def _ask_turning_the_web(tmp_path, tools, web_at_start):
         want = "AIWeb : %s" % ("off" if web_at_start else "on")
         assert wait_until(s, lambda: want in (cfg / "xwperc").read_text(), 10, what="the saved switch to turn"), \
             "the switch was not turned while the engine ran: " + (cfg / "xwperc").read_text()
-        assert wait_until(s, lambda: "chat done" in _trace(tmp_path), 30, what="the end of the turn")
+        assert eng.open_gate(s, eng.lead), "the engine never waited at its first gate"
+        done = lambda: "chat done" in _trace(tmp_path)
+        assert eng.open_gate(s, eng.more, until=done), "the engine reached neither its second gate nor its end"
+        assert wait_until(s, done, 30, what="the end of the turn")
         return "\n".join(s.display())
 
 
@@ -112,11 +156,6 @@ def test_the_web_turned_on_while_the_engine_runs_does_not_let_a_web_tool_pass(tm
     screen = _ask_turning_the_web(tmp_path, ["Read", "WebSearch"], web_at_start=False)
     assert REPLY not in screen, "a web tool passed because the switch was turned meanwhile:\n" + screen
     assert "WebSearch" in screen, "the pane does not say which tool:\n" + screen
-
-
-def _trace(tmp_path):
-    path = tmp_path / "ai.trace"
-    return path.read_text() if path.exists() else ""
 
 
 # @scenario SC-ai-contain-p4b-env
@@ -153,21 +192,15 @@ def test_with_the_web_on_at_the_start_a_web_tool_is_what_was_asked_for(tmp_path)
 
 # @scenario SC-ai-contain-p4b-env
 def test_an_engine_with_a_refused_tool_is_ended_at_its_first_record(tmp_path):
-    """The refusal comes with the first record, not with the end of the reply: the engine is ended there, so what
-    it would have done after it (the stand-in's mark, a pause later) never happens."""
-    bindir, argv = _stand_in(tmp_path, _record(tools=["Read", "WebSearch"]))
-    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli", "XWPE_AI_MODEL": "default", "XWPE_AI_WEB": "0",
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-           "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key(ALT.AI)
-        s.key("a")
-        s.key(ASKED)
-        s.key("\r", delay=1.0)
-        assert wait_screen(s, "WebSearch", PAUSE_S - 1), "the refusal did not come before the engine's pause ended:\n" \
-            + "\n".join(s.display())
-        s._drain(PAUSE_S + 2)
-    assert not (tmp_path / "did-more").exists(), "the engine went on after its start-up record"
+    """The refusal comes with the first record, not with the end of the reply: the engine is ended there.  The
+    stand-in waits at its second gate, which this row never opens, so only the editor can end it."""
+    eng = Engine(tmp_path, _record(tools=["Read", "WebSearch"]))
+    with WpeSession(str(tmp_path), SEED, env_extra=eng.env(XWPE_AI_WEB="0")) as s:
+        _start_chat(s)
+        assert wait_screen(s, "WebSearch", GATE_WAIT_S), "the refusal never came:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: not eng.still_there(), GATE_WAIT_S, what="the engine to be ended"), \
+            "the engine was left running after its start-up record"
+    assert not eng.did_more.exists(), "the engine went on after its start-up record"
 
 
 # @scenario SC-ai-contain-p4b-env

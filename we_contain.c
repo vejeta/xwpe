@@ -11765,18 +11765,20 @@ static const WpeContainProfile *contain_engine_profile(int engine)
 }
 
 /**
- * contain_engine_profile_web - The profile the engine is really started under, the web switch counted.
- * @engine: as for contain_engine_profile; @web: the web switch is on.
+ * contain_engine_net_said - The network the pane says an engine gets, the web switch counted.
+ * @cli: the report of the engine's profile; @engine: as for contain_engine_profile; @web: the web switch is on.
  *
  * What the user gets: what the pane says of the engine's network is what the start gives it.  The claude
- * engines' start takes the open-network profile while the switch is on (no proxy, so no egress line), and the
- * sentence read the endpoint profile whatever the switch said.
+ * engine's start takes the open network while the switch is on (no proxy, so no egress line), and the sentence
+ * read the endpoint whatever the switch said.  The profile is picked where the engine is started; only its
+ * word is said here.
+ * Return: the report's net word, "open" in place of "endpoint" when the switch is on.
  */
-static const WpeContainProfile *contain_engine_profile_web(int engine, int web)
+static const char *contain_engine_net_said(const WpeContainReport *cli, int engine, int web)
 {
- if (web && engine != WPE_CONTAIN_IN_USE_COMMAND)
-  return &wpe_contain_cli_text_web;
- return contain_engine_profile(engine);
+ if (web && engine != WPE_CONTAIN_IN_USE_COMMAND && strcmp(cli->net, "endpoint") == 0)
+  return "open";
+ return cli->net;
 }
 
 /**
@@ -12117,14 +12119,14 @@ int wpe_contain_info_line(int index, char *buf, size_t n)
 
 /**
  * contain_notice_engine_net - How the engine's network is said in the notice.
- * @cli: the report of the engine's profile.
+ * @net: the engine's net word (contain_engine_net_said).
  * Return: the words that follow "the files you can read".
  */
-static const char *contain_notice_engine_net(const WpeContainReport *cli)
+static const char *contain_notice_engine_net(const char *net)
 {
- if (strcmp(cli->net, "endpoint") == 0)
+ if (strcmp(net, "endpoint") == 0)
   return CONTAIN_NOTICE_ENGINE_NET_ENDPOINT;
- if (strcmp(cli->net, "open") == 0)
+ if (strcmp(net, "open") == 0)
   return CONTAIN_NOTICE_ENGINE_NET_OPEN;
  return CONTAIN_NOTICE_ENGINE_NET_FREE;
 }
@@ -12198,14 +12200,16 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
 const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web)
 {
  char line[400];
+ const char *net;
  WpeContainReport tool, cli;
 
  wpe_contain_report(&wpe_contain_tool, &tool);
- wpe_contain_report(contain_engine_profile_web(engine, web), &cli);
+ wpe_contain_report(contain_engine_profile(engine), &cli);
+ net = contain_engine_net_said(&cli, engine, web);
  /* Said once, and again only when the network the next engine gets is not the one last said: a switch turned
     between two questions changes it, and the sentence of the first start would be untrue of the second. */
  if (contain_notice_said &&
-     !(tool.held && contain_notice_engine_said(&tool, &cli, engine) && strcmp(cli.net, contain_notice_net) != 0))
+     !(tool.held && contain_notice_engine_said(&tool, &cli, engine) && strcmp(net, contain_notice_net) != 0))
   return NULL;
  if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, &cli, engine))
   return NULL;                 /* the user's own command not held is said by the note for a hosted program */
@@ -12215,9 +12219,9 @@ const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web
   return buf;
  }
  if (contain_notice_engine_said(&tool, &cli, engine)) {
-  snprintf(contain_notice_net, sizeof contain_notice_net, "%s", cli.net);
+  WPE_FMT_SHOWN(contain_notice_net, "%s", net);
   wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
-  snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(&cli));
+  snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(net));
   return buf;
  }
  contain_notice_unchecked(&tool, buf, n);

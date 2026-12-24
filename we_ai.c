@@ -6494,6 +6494,38 @@ int wpe_ai_stream_thought_only(const wpe_ai_stream *st)
  return st && st->think_used && !st->got_content;
 }
 
+/**
+ * ai_claudecli_pump - Read what the CLI has written, judge its start-up record as it comes, parse the end.
+ * @st: the request's stream; @cb, @ud: where the reply goes; @done: set to 1 when the reply is whole.
+ * Return: 0.
+ */
+static int ai_claudecli_pump(wpe_ai_stream *st, void (*cb)(const char *delta, void *ud), void *ud, int *done)
+{
+ char buf[4096];
+
+ for (;;) {
+  ssize_t r = read(st->out_fd, buf, sizeof buf);
+  if (r > 0) {
+   wpe_http_stream_push(&st->hs, buf, (size_t)r);
+   ai_claudecli_watch_init(st);
+   if (st->eof) break;                     /* the engine was ended at its start-up record */
+  }
+  else if (r == 0) { st->eof = 1; wpe_http_stream_eof(&st->hs); break; }
+  else {
+   if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+   st->eof = 1; wpe_http_stream_eof(&st->hs); break;
+  }
+ }
+ if (st->eof && !st->done) {                 /* whole reply in; parse .result */
+  char *delta = NULL;
+  ai_parse_claudecli(st, st->hs.body ? st->hs.body : "", &delta, &st->had_error);
+  if (delta) { if (*delta && cb) cb(delta, ud); free(delta); }
+  st->done = 1;
+ }
+ *done = st->done;
+ return 0;
+}
+
 int wpe_ai_stream_pump(wpe_ai_stream *st,
                        void (*cb)(const char *delta, void *ud), void *ud,
                        int *done)
@@ -6505,29 +6537,8 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
 
  if (st->abandoned)
   return -1;
- if (st->is_subproc) {                        /* claudecli: read the child pipe */
-  for (;;) {
-   ssize_t r = read(st->out_fd, buf, sizeof buf);
-   if (r > 0) {
-    wpe_http_stream_push(&st->hs, buf, (size_t)r);
-    ai_claudecli_watch_init(st);
-    if (st->eof) break;                     /* the engine was ended at its start-up record */
-   }
-   else if (r == 0) { st->eof = 1; wpe_http_stream_eof(&st->hs); break; }
-   else {
-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
-    st->eof = 1; wpe_http_stream_eof(&st->hs); break;
-   }
-  }
-  if (st->eof && !st->done) {                 /* whole reply in; parse .result */
-   char *delta = NULL;
-   ai_parse_claudecli(st, st->hs.body ? st->hs.body : "", &delta, &st->had_error);
-   if (delta) { if (*delta && cb) cb(delta, ud); free(delta); }
-   st->done = 1;
-  }
-  *done = st->done;
-  return 0;
- }
+ if (st->is_subproc)                          /* claudecli: read the child pipe */
+  return ai_claudecli_pump(st, cb, ud, done);
 
  if (ai_stream_overdue(st))
   return ai_stream_fail_overdue(st);

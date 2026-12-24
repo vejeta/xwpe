@@ -8,7 +8,6 @@
 # were when the check came in; no function was split for it.
 we_ai.c ai_config_apply_env 83
 we_ai.c ai_parse_line 77
-we_ai.c wpe_ai_stream_pump 76
 we_ai_budget.c bg_bounded_list 79
 we_ai_host.c host_handle_line 109
 we_ai_taint.c taint_read_line 83
