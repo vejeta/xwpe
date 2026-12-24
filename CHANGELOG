@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* File > Line Breaks to CR LF left the ^M of lines that had held a CR on the
+  screen until the window was drawn again, though the text no longer had it.
 * Block > Delete that joined two lines into one that wraps left the cursor some
   letters before the place they met, so the next letter went in the wrong
   place.  Block > Move of several lines back inside their first line left the

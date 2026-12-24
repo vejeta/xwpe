@@ -3468,7 +3468,8 @@ int e_pr_filetype(FENSTER *f)
  * The style is the line-ending owner's; this is the window's part: a window
  * that is not a text file, or is closed to changes, keeps its style (a closed
  * window says why), and the frame shows the new letter and the modified star
- * at once, so the user sees what the next Save will write.
+ * at once, so the user sees what the next Save will write.  The text is drawn
+ * again too: the ^M a line ended with goes when its CR becomes part of the break.
  * Return: 0, as a menu command does.
  */
 int e_window_eol_toggle(FENSTER *f)
@@ -3479,6 +3480,7 @@ int e_window_eol_toggle(FENSTER *f)
   return(0);
  if (e_eol_change(b, e_eol_other(b)))
  {
+  e_schirm(f, 1);
   e_pr_filetype(f);
   e_zlsplt(f);
  }

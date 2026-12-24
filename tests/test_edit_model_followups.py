@@ -840,7 +840,7 @@ def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, 
 
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("row_name,seed,steps,fields", [
-    ("r003", 5, 105, ("cursor",)),("r052", 4, 88, ("cursor",)),
+    ("r003", 5, 105, ("cursor",)), ("r052", 4, 88, ("cursor",)),
     ("r064", 3, 106, ("cursor",)), ("r070", 4, 116, ("cursor",)),
     ("r010", 4, 58, ("marks",)), ("r013", 3, 57, ("marks",)), ("r026", 4, 72, ("marks",)), ("r047", 3, 138, ("marks",)),
     ("r057", 4, 32, ("marks",)), ("r062", 6, 119, ("marks",)), ("r075", 1, 102, ("marks",)),
@@ -1110,6 +1110,22 @@ def test_a_block_of_lines_moved_back_in_its_first_line_leaves_the_cursor_at_its_
                         "up", "up", "left", "block_move")
     assert [d for _e, d in w.lines] == [b"acdef", b"xy", b"zzbz"], w.lines
     assert (w.mb, w.me, w.cursor) == ((0, 1), (2, 2), (2, 2)), "the block and the cursor at its end"
+
+
+# @scenario SC-edit-model-26
+def test_the_cr_a_new_line_break_style_takes_goes_from_the_screen_too(tmp_path):
+    """A file read as LF shows the CR one line ends with as ^M.  File > Line Breaks to CR LF makes that CR part of the
+    break, and the window shows the text it holds at once.  A letter comes first: the first menu of a session draws the
+    whole desk again and hides what a later one leaves."""
+    from edit_model import render
+    with EditSession(str(tmp_path), "one\r\ntwo\nsix\n", filename="t.txt") as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "down")
+        w = s.send(["Z"]).win
+        assert w.lines[0] == ("H", b"one\r"), "the file was not read as LF: %r" % (w.lines,)
+        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "eol_toggle")).win
+        assert w.lines[0] == ("H", b"one"), "the CR stayed in the text: %r" % (w.lines,)
+        bad = render.screen_disagreements(w.lines, w.view, 8, s.display(), False)
+    assert bad == [], bad
 
 
 # @scenario SC-edit-model-26
