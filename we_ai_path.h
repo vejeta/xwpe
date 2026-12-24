@@ -66,6 +66,10 @@ int wpe_scope_classify(const char *root, const char *const *grants, int ngrants,
                        const char *path, int access, char *real, size_t sz);
 int wpe_path_lands_outside(const char *root, const char *path, char *real, size_t sz);
 int wpe_path_is_protected(const char *rroot, const char *rpath);
+/* A place a program runs from can be a link, or hold one: does it lead to the resolved file @rpath?  For one place,
+   and for every protected name at the top of a folder. */
+int wpe_path_leads_to(const char *place, const char *rpath);
+int wpe_path_protected_top_leads_to(const char *top, const char *rpath);
 
 /* What git says about one write in a repository the workspace is the top of:
    1 when git runs or reads the file (its hooks folder, a config file, a script

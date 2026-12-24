@@ -141,7 +141,7 @@ INFO_LINES = 6
 @pytest.mark.parametrize("xwpe", [UNSUPERVISED_ENV], indirect=True)
 def test_a_sandbox_without_its_helper_says_partial_under_x11(xwpe):
     _ask_the_agent(xwpe, "first task")
-    _wait_trace(xwpe, TRACE_NAME, "agent containment=contained (partial)")
+    _wait_trace(xwpe, TRACE_NAME, "agent containment=contained (no helper)")
     assert xwpe.proc.poll() is None, "xwpe died saying its commands are partly held"
 
 

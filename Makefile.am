@@ -2647,6 +2647,9 @@ EXTRA_DIST = \
   tests/test_ai_contain_floor.py \
   tests/test_ai_contain_floor_review.py \
   tests/test_ai_contain_words.py \
+  tests/test_ai_contain_caches.py \
+  tests/test_ai_contain_hooks_own.py \
+  tests/test_ai_yes_covers.py \
   tests/test_ai_contain_names.py \
   tests/test_ai_contain_lookups.py \
   tests/test_ai_contain_identity.py \
@@ -3457,6 +3460,7 @@ tests/stubs/slowbuild/gcc \
   tests/one_row_incoherent.py \
   tests/terminfo.py \
   tests/test_ai_advanced_dialog.py \
+  tests/test_ai_advanced_limit.py \
   tests/test_ai_agent_answer.py \
   tests/test_ai_agent_budget.py \
   tests/test_ai_agent_dial_contracts.py \
@@ -3620,6 +3624,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
+  tests/test_ai_host_farewell.py \
   tests/test_ai_held_from_before.py \
   tests/test_ai_host_nudge.py \
   tests/test_ai_host_review_turn.py \

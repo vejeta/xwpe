@@ -402,7 +402,7 @@ def test_no_network_socket_while_assistant_is_off(tmp_path):
         s.key(ALT.AI, delay=0.8)
         disp = screen(s)
         after_altg = inet_sockets(s.proc.pid)
-    assert "AI assistant is off" in disp, "the assistant was not off:\n" + disp
+    assert "enable and continue" in disp, "the assistant was not off:\n" + disp
     assert at_start == [], "a network socket was open at startup: %r" % at_start
     assert after_altg == [], "Alt-A opened a network socket: %r" % after_altg
 
@@ -896,7 +896,7 @@ def test_rewritten_key_file_is_made_private(tmp_path):
 # @scenario SC-ai-runtime-14
 def test_cut_current_file_is_marked_in_prompt_and_said_in_pane(tmp_path):
     lines = ["/* line %05d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx */" % i
-             for i in range(250)]
+             for i in range(2500)]       # more than any model's prompt has room for
     srv = OpenAIServer()
     try:
         with WpeSession(str(tmp_path), "\n".join(lines) + "\n",

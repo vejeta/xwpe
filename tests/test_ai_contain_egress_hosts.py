@@ -4,7 +4,7 @@ The editor's proxy knows the hosts of the Claude engines.  An engine whose
 hosts it cannot know (the user's own hosted command) and a connector the user
 wants for the Claude CLI (mcp-proxy.anthropic.com) reach their hosts only when
 the user names them, once, in his own config file (key AIEgressHosts, field
-"Allowed hosts (Alt-L)" in Options > AI > Advanced).  A project folder cannot
+"Only these hosts (Alt-L)" in Options > AI > Advanced).  A project folder cannot
 name them.  An entry that would let more through than a host name does (a
 wildcard, a port, a private address) is dropped, and the editor says why.
 
@@ -183,12 +183,71 @@ def _host_command_run(tmp_path, listener, hosts, targets):
     return base._results(tmp_path), pane
 
 
-# @scenario SC-ai-contain-p4c-command-empty
+# @scenario SC-ai-contain-p4c-command-own
 @requires("enable-ai-agent-host")
-def test_a_hosted_command_with_no_hosts_named_has_no_network_and_the_pane_says_so(tmp_path):
+def test_a_hosted_command_with_no_list_has_the_users_own_network(tmp_path):
+    """As in his terminal: no proxy of the editor's, and a server on this machine (a local model) answers."""
     listener = base.Listener()
     try:
         got, pane = _host_command_run(tmp_path, listener, "", _targets(LISTED))
+    finally:
+        listener.close()
+    assert got.get("no_proxy") == "1", "the editor put a proxy before the user's own command: %s" % got
+    assert got.get("direct_listener") != "fail" and listener.accepted == 1, \
+        "the hosted command did not reach the server on this machine: %s" % got
+    assert NO_HOSTS_LINE not in pane, pane
+
+
+ABSTRACT_ENGINE = textwrap.dedent('''\
+    import json, os, socket, sys
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect("\\0" + sys.argv[1])
+        said = "REACHED"
+    except OSError as e:
+        said = "refused %d" % e.errno
+    open(os.path.join(os.getcwd(), "abstract.txt"), "w").write(said + "\\n")
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "tried"})
+''')
+
+
+# @scenario SC-ai-contain-p4c-command-abstract
+@requires("enable-ai-agent-host")
+@needs("fact:landlock-6")
+def test_the_users_own_network_does_not_open_the_desktops_abstract_sockets(tmp_path):
+    """X11 and some buses listen on a name no folder hides.  A program that reached one could type into the
+    user's windows, so it is refused though the network is his own."""
+    name = "xwpe-test-abstract-%d" % os.getpid()
+    work, home = tmp_path / "work", tmp_path / "home"
+    work.mkdir()
+    home.mkdir()
+    script = work / "engine.py"
+    script.write_text(ABSTRACT_ENGINE)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
+           "XWPE_AI_HOST_CMD": "%s %s %s" % (sys.executable, script, name)}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as desk:
+        desk.bind("\0" + name)
+        desk.listen(1)
+        with WpeSession(str(work), SEED, env_extra=env) as s:
+            s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
+            s.key("try it\r", delay=1.0)
+            assert wait_until(s, lambda: (work / "abstract.txt").exists(), NET_WAIT_S,
+                              what="the engine's answer"), "\n".join(s.display())
+    said = (work / "abstract.txt").read_text()
+    assert said.startswith("refused"), "the hosted command reached a socket of the desktop: " + said
+
+
+# @scenario SC-ai-contain-p4c-command-empty
+@requires("enable-ai-agent-host")
+def test_a_list_with_no_host_in_it_closes_the_network_and_the_pane_says_so(tmp_path):
+    """The user meant to narrow it: a list whose words are all dropped is no reason to open everything."""
+    listener = base.Listener()
+    try:
+        got, pane = _host_command_run(tmp_path, listener, "*.example.test", _targets(LISTED))
     finally:
         listener.close()
     assert got.get("no_proxy") != "1", "the hosted command was given no proxy to go through: %s" % got
@@ -434,7 +493,7 @@ def test_the_allowed_hosts_field_shows_the_key_and_saves_what_is_typed(tmp_path)
     with WpeSession(str(tmp_path), SEED, env_extra=_env_for_options(tmp_path), filename="t.c") as s:
         _open_advanced(s)
         shown = "\n".join(s.display())
-        assert "Allowed hosts (Alt-L)" in shown and LISTED in shown, \
+        assert "Only these hosts (Alt-L)" in shown and LISTED in shown, \
             "the field is not on the dialog with the listed host:\n" + shown
         _type_hosts_and_confirm(s, TYPED)       # the first key replaces what the field held
     text = (cfg / "xwperc").read_text()

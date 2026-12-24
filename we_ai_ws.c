@@ -622,6 +622,7 @@ static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
 static int           ck_look_unknown;  /* how many places the last look could not see */
 static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
+static int           ck_look_again;    /* something may have been written after that list: the next look reads the files, and the list stays */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
 static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
@@ -680,7 +681,9 @@ int wpe_ai_checkpoint_active(void) { return ck_mode != 0; }
 /** wpe_ai_changeset_unseen, _seen, _stale, wpe_ai_checkpoint_serial - See we_ai.h. */
 int wpe_ai_changeset_unseen(void) { return ck_mode != WS_CK_NONE && !ck_seen; }
 int wpe_ai_changeset_seen(void) { return ck_mode != WS_CK_NONE && ck_seen; }
-void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; ck_kept_current = 0; }
+void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; ck_kept_current = 0; ck_look_again = 0; }
+/** wpe_ai_changeset_look_again - See we_ai.h. */
+void wpe_ai_changeset_look_again(void) { ck_look_files = WS_LOOK_NONE; ck_look_again = ck_kept_current; }
 unsigned long wpe_ai_checkpoint_serial(void) { return ck_serial; }
 
 /**
@@ -1577,6 +1580,15 @@ static WsGitReply ws_git_reply_of(int status)
  if (status == WPE_FACE_EXIT_REFUSED) return WS_GIT_REFUSED;
  ws_git_last_stopped = wpe_ai_wait_scope_stopped_by_key();
  return WS_GIT_UNANSWERED;
+}
+
+/* How git ends when it cannot read what it was asked about: a broken config, a folder that is no repository. */
+#define WS_GIT_EXIT_FATAL 128
+
+/** ws_git_said_fatal - Did git itself end the question, not a sandbox, a limit or a key?  Its next start would say the same. */
+static int ws_git_said_fatal(int status)
+{
+ return status == WS_GIT_EXIT_FATAL;
 }
 
 /**
@@ -4590,8 +4602,8 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
  * user's own options (an IncludePath he set before a folder's xwperc was
  * applied; a folder's own IncludePath only feeds the build and is never a read
  * grant, so opening a stranger's folder cannot widen what the assistant reads),
- * the roots the user wrote into xwperc (AIReadRoots, never written by the
- * editor on its own), and the folders the user answered "Yes for this folder"
+ * the roots the user keeps in xwperc (AIReadRoots: he writes them there, or
+ * answers "always" in a read box), and the folders the user answered "Yes for this folder"
  * for in this session.  Only the last kind is kept here; it ends with the
  * session. */
 #define WS_GRANT_MAX WPE_AI_GRANTS_MAX
@@ -4724,14 +4736,20 @@ static void ws_grants_clear(WpeConv *c)
  * The root of the disk holds every file, so opening it would switch the scope
  * off for reads rather than widen it; the classifier gives such a grant no
  * weight from any source, and the read box does not offer it.  A folder that
- * cannot be followed is not offered either.
+ * cannot be followed is not offered either, nor one that the sandbox hides as
+ * a place of credentials or that holds one: there each read is asked about.
  * Return: 1 when the folder can be granted.
  */
 int wpe_ai_scope_can_grant(const char *dir)
 {
- char real[WPE_PATH_RESOLVED_MAX];
+ char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX], named[WPE_PATH_SIZE];
+
  if (!dir || !dir[0]) return 0;
  if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return 0;
+ if (wpe_user_home(named, sizeof named) == 0 && wpe_path_resolve(named, home, sizeof home) == WPE_PATH_RESOLVED &&
+     wpe_path_lies_in(real, home))
+  return 0;                                                /* his home, or a folder above it */
+ if (wpe_contain_holds_credentials(real)) return 0;        /* his home, ~/.config, ~/.ssh: this read only, or no */
  return strcmp(real, "/") != 0;
 }
 
@@ -4783,6 +4801,109 @@ void wpe_ai_scope_grant_withdraw(int i)
  memmove(c->grants + i, c->grants + i + 1, (size_t)(c->ngrants - i - 1) * sizeof *c->grants);
  c->ngrants--;
  c->grants[c->ngrants] = NULL;
+}
+
+/**
+ * wpe_ai_scope_can_keep - May this folder be opened for reading in every session?
+ * @dir: the folder a read box would offer, absolute.
+ *
+ * What the user gets: "always" is offered for a folder, never for his whole home (it holds his keys and his
+ * mail) or for a name with a colon, which the key's list cannot hold.
+ * Return: 1 when it can be kept.
+ */
+int wpe_ai_scope_can_keep(const char *dir)
+{
+ char real[WPE_PATH_RESOLVED_MAX];
+
+ if (!wpe_ai_scope_can_grant(dir)) return 0;
+ return wpe_path_resolve(dir, real, sizeof real) == WPE_PATH_RESOLVED && !strpbrk(real, ":\n\r");
+}
+
+/**
+ * ws_kept_nth - Where the @i-th folder of AIReadRoots starts.
+ * @len: receives its length.  Return: its first byte, NULL when there is none.
+ */
+static const char *ws_kept_nth(int i, size_t *len)
+{
+ const char *p = e_ai_read_roots;
+
+ while (p && *p) {
+  size_t n = strcspn(p, ":");
+
+  if (n > 0 && i-- == 0) {
+   *len = n;
+   return p;
+  }
+  p += n + (p[n] == ':');
+ }
+ return NULL;
+}
+
+int wpe_ai_scope_kept_count(void)
+{
+ size_t len;
+ int n = 0;
+
+ while (ws_kept_nth(n, &len))
+  n++;
+ return n;
+}
+
+char *wpe_ai_scope_kept_at(int i)
+{
+ size_t len;
+ const char *p = ws_kept_nth(i, &len);
+
+ return p ? wpe_fmt_dup_bytes(p, len) : NULL;
+}
+
+/**
+ * wpe_ai_scope_keep - Add a folder to the ones the assistant may read in every session.
+ * @dir: the folder, absolute, as the user was shown it.
+ *
+ * The place the folder leads to is what is kept, as for a session's grant.  The caller saves the options.
+ * Return: 0 when it is in the list, -1 when it cannot be.
+ */
+int wpe_ai_scope_keep(const char *dir)
+{
+ char real[WPE_PATH_RESOLVED_MAX], *grown;
+ size_t len;
+ const char *p;
+ int i;
+
+ if (!wpe_ai_scope_can_keep(dir) || wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return -1;
+ for (i = 0; (p = ws_kept_nth(i, &len)) != NULL; i++)
+  if (strlen(real) == len && !strncmp(p, real, len)) return 0;
+ if (e_ai_read_roots && *e_ai_read_roots)
+  grown = wpe_fmt_dup("%s:%s", e_ai_read_roots, real);
+ else
+  grown = wpe_fmt_dup("%s", real);
+ if (!grown) return -1;
+ free(e_ai_read_roots);
+ e_ai_read_roots = grown;
+ return 0;
+}
+
+/**
+ * wpe_ai_scope_kept_remove - Take one folder out of the ones kept for every session.
+ * @i: its position.  Return: 0 when it is gone, -1 when there is none or memory is out.
+ */
+int wpe_ai_scope_kept_remove(int i)
+{
+ size_t len, head;
+ const char *p = ws_kept_nth(i, &len), *rest;
+ char *left;
+
+ if (!p) return -1;
+ head = (size_t)(p - e_ai_read_roots);
+ rest = p + len + (p[len] == ':');
+ while (!*rest && head > 0 && e_ai_read_roots[head - 1] == ':')
+  head--;                                          /* the last one takes the colon before it along */
+ left = wpe_fmt_dup("%.*s%s", (int)head, e_ai_read_roots, rest);
+ if (!left) return -1;
+ free(e_ai_read_roots);
+ e_ai_read_roots = left;
+ return 0;
 }
 
 /**
@@ -5219,7 +5340,10 @@ static int ws_protect_home(int where, int access, const char *root, const char *
 }
 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+static int ws_protect_git_places(int where, int access, const char *root, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
+static void ws_projects_say_partial(FENSTER *f);
+static void ws_projects_forget(void);
 
 /* Which repositories the identity a git is handed must hold for. */
 #define WS_IDENTITY_THIS_ONE   0
@@ -5307,6 +5431,8 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
  where = ws_protect_home(where, access, rp, resolved);
+ where = ws_protect_git_places(where, access, rp, resolved);
+ ws_projects_say_partial(f);
  ws_facts_say_given_up(f);                       /* a question to git this judgement gave up: the pane says what the mark means */
  lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
@@ -8071,13 +8197,13 @@ static int ws_hook_time_limit(void)
 /**
  * ws_hook_wait_begin - Make the run's room and start the hooks on the loop.
  * @w: the wait; @cmd: the line (ws_hook_command); @stage: the stage the hooks start from;
- * @use: the answers the run leaves.
+ * @use: the answers the run leaves; @own: with the user's own network and his home to read, as he asked.
  * Return: 0 when the hooks run, -1 when they could not be started (the room is dropped).
  *
  * The third maker of a room: the same steps as ws_git_run_with (prepare, line, give), the start made
  * on the loop and not waited for here.
  */
-static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use)
+static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use, int own)
 {
  const WpeContainRoom *read_only[3] = { &stage->room, NULL, NULL };
  char *line;
@@ -8093,7 +8219,7 @@ static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *sta
  ws_hook_words(&w->words);
  wpe_ai_wait_run_init(&w->run);
  wpe_contain_start_gives(&w->room, read_only);
- w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), wpe_ai_wait_run_done, &w->run);
+ w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), own, wpe_ai_wait_run_done, &w->run);
  wpe_contain_start_gives(NULL, NULL);
  free(line);
  if (!w->run.cap) {
@@ -8174,7 +8300,7 @@ static int ws_hook_read_result(FENSTER *f, ws_change *c, int n, WsStage *stage, 
 /**
  * ws_hook_run - Run the user's hooks in the private copy, and wait for them in the box.
  * @f: any window of the editor; @c/@n: the changeset on screen; @stage: the stage, published;
- * @r: receives what happened.
+ * @own: with the user's own network and his home to read (he asked for it after a refusal); @r: receives what happened.
  * Return: 0 when the run ended by itself and what the hooks left is known, -1 otherwise
  * (@r->refused says a hook or git refused, @r->how says stopped or timed out, @r->said has what it printed).
  *
@@ -8182,7 +8308,7 @@ static int ws_hook_read_result(FENSTER *f, ws_change *c, int n, WsStage *stage, 
  * reviewed bytes, and whatever they write goes away with the copy.  Esc stops them.  A refusal still
  * yields the changed files, so the user can review fixes without taking the refused commit.
  */
-static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const char *typed, WsHookRun *r)
+static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const char *typed, int own, WsHookRun *r)
 {
  char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE];
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
@@ -8197,7 +8323,7 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
  }
  ws_hook_room_use(&use, answers, &ask, stage);
  ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* a hook that signs the message off names the same person */
- if (ws_hook_wait_begin(&w, cmd, stage, &use) != 0) {
+ if (ws_hook_wait_begin(&w, cmd, stage, &use, own) != 0) {
   if (wpe_ai_capture_start_errno() == ECANCELED) {
    r->how = WS_HOOKS_STOPPED;                 /* Esc ended the wait for the command the user stopped: said as a stop */
    r->said = ws_strdup("");
@@ -8283,26 +8409,141 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
  return said;
 }
 
-/** The note the box ends with: what a hook manager that must download its tools can do. */
-#define WS_HOOK_REPORT_NOTE \
- "Hooks run without network and with a private home. If a hook manager must download its tools, " \
- "run git commit once yourself, then press c again."
+/* ---- the files the hooks run that a run of the assistant changed ------------------------------------
+   With g the user's hooks have his network and can read his home.  A hook the assistant has just written would
+   have them too, so g is not offered while such a file waits for a commit of his: he reads it first.  The files
+   are noted when a review marks them ("git runs", "git reads") and forgotten when the review took them back or
+   his commit has them. */
+static WpeContainList ws_hook_touched;
+static int ws_hook_touched_lost;             /* one could not be noted: memory was refused */
+/* What stands for the file when git could not say which files it runs, or there was no memory to keep its name. */
+#define WS_HOOK_TOUCHED_UNKNOWN "a file that git could not be asked about"
+
+/** ws_hook_touched_note - A run of the assistant changed @path, which git or a hook runs or reads. */
+static void ws_hook_touched_note(const char *path)
+{
+ if (wpe_contain_list_add(&ws_hook_touched, path) != 0) ws_hook_touched_lost = 1;
+}
+
+/** ws_hook_touched_name - The first such file as the box names it, or NULL when none waits. */
+static const char *ws_hook_touched_name(void)
+{
+ if (ws_hook_touched.n > 0) return ws_path_under_root(ws_hook_touched.v[0], ck_dir);
+ return ws_hook_touched_lost ? WS_HOOK_TOUCHED_UNKNOWN : NULL;
+}
+
+/** ws_hook_touched_marks - Note the rows of a review that git or a hook runs. */
+static void ws_hook_touched_marks(const ws_change *c, const char *const *marks, int n, int incomplete)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (marks[i] && (!strcmp(marks[i], WPE_RUNMARK_GIT) || !strcmp(marks[i], WPE_RUNMARK_GITCFG)))
+   ws_hook_touched_note(c[i].path);
+ if (incomplete && n > 0) ws_hook_touched_note(WS_HOOK_TOUCHED_UNKNOWN);
+}
+
+/** ws_hook_touched_forget_rows - His r took every row of this review back: those files are his again. */
+static void ws_hook_touched_forget_rows(const ws_change *c, int n)
+{
+ size_t k, kept;
+ int i;
+
+ for (i = 0; i < n; i++) {
+  for (k = kept = 0; k < ws_hook_touched.n; k++)
+   if (strcmp(ws_hook_touched.v[k], c[i].path) == 0) free(ws_hook_touched.v[k]);
+   else ws_hook_touched.v[kept++] = ws_hook_touched.v[k];
+  ws_hook_touched.n = kept;
+ }
+}
+
+/** ws_hook_touched_forget - His commit has the changes: no file waits any more. */
+static void ws_hook_touched_forget(void)
+{
+ wpe_contain_list_free(&ws_hook_touched);
+ ws_hook_touched_lost = 0;
+}
+
+/* The hooks a commit runs, by git's names. */
+static const char *const ws_commit_hooks[] = { "pre-commit", "prepare-commit-msg", "commit-msg", NULL };
+/* The hook files of a commit here, "a, b", as git named their folder for the review that is up; "" when it did not. */
+static char *ws_hook_files;
+
+/** ws_hook_files_take - Keep the names of the hook files a commit runs, for the box that offers to run them again. */
+static void ws_hook_files_take(const WpeGitFacts *facts)
+{
+ char path[WPE_PATH_SIZE];
+ WpeFmtText t;
+ size_t i;
+ int k, said = 0;
+
+ wpe_fmt_begin_heap(&t);
+ for (i = 0; i < facts->n; i++)
+  for (k = 0; facts->v[i].folder && facts->v[i].runs && ws_commit_hooks[k]; k++)
+   if (wpe_path_join(path, sizeof path, facts->v[i].lex, ws_commit_hooks[k]) == 0 && access(path, X_OK) == 0)
+    wpe_fmt_add(&t, "%s%s", said++ ? ", " : "", ws_path_under_root(path, ck_dir));
+ free(ws_hook_files);
+ ws_hook_files = wpe_fmt_end_heap(&t, NULL);
+}
+
+/** The note the box ends with: what they ran without, and the key that gives it to them once. */
+#define WS_HOOK_REPORT_NOTE_FMT \
+ "They%s%s%s ran without network and with an empty home. If that is why they failed, g runs them again with " \
+ "your network and your home (to read, your logins hidden), for this commit only. The project stays a copy either way. " \
+ "The hooks run the project with the assistant's changes in it."
+/** The same when the assistant changed what they run: there is no g. */
+#define WS_HOOK_REPORT_NOTE_TOUCHED_FMT \
+ "They ran without network and with an empty home. The assistant changed %s, which your hooks run, since your last " \
+ "commit here, so they are not given your network and home. Read it, and commit in your terminal if it is right."
+/** The same box after that second run: there is nothing more to give them here. */
+#define WS_HOOK_REPORT_NOTE_OWN \
+ "They ran with your network and your home, but the places that keep your logins (~/.ssh, ~/.npmrc, ~/.netrc " \
+ "and the like) stay hidden here. A hook that needs one of them fails: commit in your shell then."
+#define WS_HOOK_REPORT_KEY_OWN 'G'
+
+/**
+ * ws_hook_report_note - The words the box ends with, and whether it offers g.
+ * @own: the run had his network and home; @offer: receives 1 when g is offered.
+ * Return: the malloc'd words, or NULL out of memory (then there is no box, and no g).
+ */
+static char *ws_hook_report_note(int own, int *offer)
+{
+ const char *touched = ws_hook_touched_name();
+
+ *offer = 0;
+ if (own) return strdup(WS_HOOK_REPORT_NOTE_OWN);
+ if (touched) {
+  wpe_ai_trace("changeset hooks no g: %s", touched);
+  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_TOUCHED_FMT, touched);
+ }
+ *offer = 1;
+ if (!ws_hook_files || !ws_hook_files[0]) return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, "", "", "");
+ return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, " (", ws_hook_files, ")");
+}
 
 /**
  * ws_hook_report_output - Show everything the editor kept of what the hooks printed, in the one box.
- * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption.
+ * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption;
+ * @own: this was the run with the user's own network and home.
  *
  * What the user gets: Messages shows the last lines only; here the whole kept output is reachable (Home
- * shows its first line), opened on its end, with the note that hooks run without network.  Esc closes it.
- * The box reads no key that writes anything.
+ * shows its first line), opened on its end, with the note that says what the hooks ran without.  Esc closes it;
+ * g, the one other key, runs them again with it.  g is an answer like any that acts: a key typed before the
+ * box was there is dropped, and Enter answers nothing.
+ * Return: 1 when the user asked for that second run.
  */
-static void ws_hook_report_output(FENSTER *f, const char *said, const char *title)
+static int ws_hook_report_output(FENSTER *f, const char *said, const char *title, int own)
 {
  WpeBoxRows *rows = wpe_box_rows_new();
- WpeBoxAsk ask = { "review-hook-output", " Esc closes ", NULL, "", "", 0, 1, WPE_BOX_ALL, 0 };
- int sec = rows ? wpe_box_section(rows, NULL) : -1;
+ WpeBoxAsk ask = { "review-hook-output", " g run with your network and home  Esc closes ", NULL, "G", "G", 0, 1, WPE_BOX_ALL, 1 };
+ int sec = rows ? wpe_box_section(rows, NULL) : -1, key = WPE_ESC, offer;
+ char *note = ws_hook_report_note(own, &offer);
  const char *p = said;
 
+ if (!offer) {
+  ask.hint = " Esc closes ";
+  ask.accept = ask.free_keys = "";
+ }
  while (sec >= 0 && p && *p) {
   size_t len = strcspn(p, "\n");
 
@@ -8310,9 +8551,11 @@ static void ws_hook_report_output(FENSTER *f, const char *said, const char *titl
   p += len;
   if (*p == '\n') p++;
  }
- if (sec >= 0) sec = wpe_box_line(rows, sec, WS_HOOK_REPORT_NOTE, strlen(WS_HOOK_REPORT_NOTE), f->fb->db.fb) == 0 ? sec : -1;
- if (sec >= 0) (void)wpe_ai_box_ask(f, rows, title, &ask);
+ if (sec >= 0) sec = note && wpe_box_line(rows, sec, note, strlen(note), f->fb->db.fb) == 0 ? sec : -1;
+ if (sec >= 0) key = wpe_ai_box_ask(f, rows, title, &ask);
  wpe_box_rows_free(rows);
+ free(note);
+ return offer && key == WS_HOOK_REPORT_KEY_OWN;
 }
 
 /**
@@ -8351,19 +8594,20 @@ static void ws_say_hooks_refused_words(FENSTER *f, const WsHookRun *r)
 
 /**
  * ws_say_hooks_refused - Tell the user a hook refused the commit, with what it printed.
- * @f: any window of the editor; @r: the run.
+ * @f: any window of the editor; @r: the run; @own: as ws_hook_report_output.
  *
  * What the user gets: the end of the hook's own words in Messages and its last line in the pane, the
  * whole kept output in a box, and nothing staged, committed or changed in the real repository.
+ * Return: 1 when the user asked to run them again with his own network and home.
  */
-static void ws_say_hooks_refused(FENSTER *f, const WsHookRun *r)
+static int ws_say_hooks_refused(FENSTER *f, const WsHookRun *r, int own)
 {
  char reason[600];
 
  ws_say_hooks_refused_words(f, r);
  ws_last_line(r->said, reason, sizeof reason);
  ws_say_failed(f, "commit", "the changeset", reason);
- ws_hook_report_output(f, r->said, " Your hooks refused the commit ");
+ return ws_hook_report_output(f, r->said, " Your hooks refused the commit ", own);
 }
 
 /**
@@ -8404,43 +8648,43 @@ static void ws_say_commit_failed(FENSTER *f, const WsHookRun *r)
 
 /**
  * ws_say_hooks_outcome - Say why the hooks' run gave no commit: three outcomes, three sentences, three trace lines.
- * @f: any window of the editor; @r: the run, which ended in no accepted commit.
+ * @f: any window of the editor; @r: the run, which ended in no accepted commit; @own: as ws_hook_report_output.
  *
  * What the user gets: a run they stopped, a run the limit stopped (with the option that sets a longer
  * one), and a refusal with the hook's own words are never taken for one another.
+ * Return: 1 when the user asked to run the hooks again with his own network and home.
  */
-static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
+static int ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r, int own)
 {
  char line[WPE_AI_REFUSAL_LINE_MAX];
 
  if (r->how == WS_HOOKS_STOPPED) {
   wpe_ai_trace("changeset hooks stopped");
   wpe_ai_message("[AI] you stopped your hooks: not committed", f);
-  return;
+  return 0;
  }
  if (r->how == WS_HOOKS_TIMED_OUT) {
   wpe_ai_trace("changeset hooks timed out");
   WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed.", ws_hook_time_limit());
   wpe_ai_message(line, f);
-  wpe_ai_message("AIToolTimeout sets a longer limit.", f);
-  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. AIToolTimeout sets a longer limit.",
+  wpe_ai_message("Command limit in Options > AI > Advanced sets a longer one.", f);
+  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. Command limit in Options > AI > Advanced sets a longer one.",
                 ws_hook_time_limit());
   wpe_ai_pane_error(f, line);
   if (ws_text_lines(r->said) > 0) {
    (void)ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES);
-   ws_hook_report_output(f, r->said, " Your hooks did not end in time ");
+   return ws_hook_report_output(f, r->said, " Your hooks did not end in time ", own);
   }
-  return;
+  return 0;
  }
- if (r->refused) {
-  ws_say_hooks_refused(f, r);
-  return;
- }
+ if (r->refused)
+  return ws_say_hooks_refused(f, r, own);
  if (r->commit_failed) {
   ws_say_commit_failed(f, r);
-  return;
+  return 0;
  }
  ws_say_failed(f, "check", "the commit in a copy", "your hooks' run could not be read back");
+ return 0;
 }
 
 /* ---- the hooks' question: what the hooks changed, shown whole in the one box -----------------------
@@ -11319,6 +11563,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
  if (made.index_lost)
   ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring the index to it in your shell (the mixed reset).");
  wpe_ai_message("[AI] committed", f);
+ ws_hook_touched_forget();
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
  return 1;
 }
@@ -11356,12 +11601,16 @@ static int ws_hooks_present(void);
  * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
  * @f: any window of the editor; @c/@n: the rows; @msg: the commit message; @stage/@where: the stage and the head.
  * Return: 1 when the commit was made, 0 when it was not.
+ *
+ * What the user gets: hooks that fail for want of the network or of a file of his home do not leave him stuck.
+ * The box that shows their words offers to run them once more with both; the project is a copy in that run too,
+ * what they changed is asked about as always, and the next commit starts closed again.
  */
 static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg, WsStage *stage, const WsCommitWhere *where)
 {
  WsHookRun run;
  WsApplyPlan plan;
- int chose, ok = 0;
+ int chose, ok = 0, own, failed;
 
  ws_apply_plan_init(&plan);
  memset(&run, 0, sizeof run);
@@ -11380,13 +11629,15 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
   ws_hook_run_free(&run);
   return ok;
  }
- if (ws_hook_run(f, c, n, stage, msg, &run) != 0) {
-  ws_say_hooks_outcome(f, &run);
-  goto end;
- }
- if (run.refused && (!run.changed || run.unread || run.nch == 0)) {
-  ws_say_hooks_outcome(f, &run);
-  goto end;
+ for (own = 0; ; own = 1) {
+  failed = ws_hook_run(f, c, n, stage, msg, own, &run) != 0 ||
+           (run.refused && (!run.changed || run.unread || run.nch == 0));
+  if (!failed)
+   break;
+  if (!ws_say_hooks_outcome(f, &run, own))
+   goto end;
+  wpe_ai_trace("changeset hooks again own=1");
+  ws_hook_run_free(&run);
  }
  if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) wpe_ai_message("[AI] your hooks ran", f);
  chose = ws_commit_decide(f, &run, c, n, where, &plan);
@@ -11529,10 +11780,12 @@ static void ws_file_run_facts(const char *path, int *exec, int *shebang)
    repository: GIT_DIR names a folder that is not one, so nothing local is read. */
 #define WS_GIT_FACTS_USER_ARGS "config --list --show-origin -z --includes"
 #define WS_GIT_FACTS_REPO_CONFIG "config --list --show-origin -z --includes"
-#define WS_GIT_FACTS_REPO_HOOKS "rev-parse --path-format=absolute --git-path hooks"
+#define WS_GIT_FACTS_REPO_HOOKS "rev-parse --path-format=absolute --git-path hooks " WPE_GITFACTS_STATE_PATHS
 #define WS_GIT_FACTS_NO_REPO ".no-repository"
 /* The line the review and the pane say when git's answer could not be had. */
 #define WS_GIT_FACTS_FAILED "[AI] the files your git runs could not be listed: files git runs may be unmarked below"
+
+static int ws_git_answer_refused;         /* the last ws_git_answer got git's own refusal, not an answer that was lost */
 
 /**
  * ws_git_answer - Ask git a question and take its whole answer.
@@ -11555,6 +11808,7 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  int status = 0, framed;
 
  *len = 0;
+ ws_git_answer_refused = 0;
  if (user_files)
   framed = ws_git_fmt(cmd, sizeof cmd, "cd \"$" WS_ROOM_OUT_VAR "\" && GIT_DIR=\"$" WS_ROOM_OUT_VAR "/" WS_GIT_FACTS_NO_REPO
                       "\" GIT_CEILING_DIRECTORIES=/ " WS_GIT_HOST_WORD " %s > " WS_OUT_ANSWER " 2>/dev/null", git_args) == WPE_FMT_OK;
@@ -11565,6 +11819,7 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  ws_git_answer_use(&use, &ans, &ask);
  out = ws_git_run_with(WS_GITQ_FACTS, cmd, &status, user_files ? WS_GIT_KIND_FACTS_USER : WS_GIT_KIND_FACTS_REPO, WPE_CONTAIN_SIGN_NONE, &use);
  free(out);
+ ws_git_answer_refused = ws_git_said_fatal(status);
  if (ws_git_reply_of_done(status) != WS_GIT_YES) {
   ws_hash_keep_unread(ws_git_reply_of_done(status));
   free(ans.text);
@@ -11708,11 +11963,22 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  return rc;
 }
 
-static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_t len, const char *dir);
+/** What git said once about the user's own config files, for every repository asked after it. */
+typedef struct { char *text; size_t len; int refused; } WsUserAnswer;
+
+/** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
+static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
+{
+ if (user->refused) wpe_gitfacts_refuse(facts);
+ else if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
+          wpe_gitfacts_user_files_done(facts) != 0)
+  wpe_gitfacts_fail(facts);
+}
 
 /**
  * ws_facts_take_user_files - Ask git which of the user's own config files it reads.
- * @facts: receives their places; @dir: the workspace a relative origin is read against.
+ * @facts: receives their places; @dir: the workspace a relative origin is read against;
+ * @user: receives the answer itself, the caller's to free.
  *
  * Asked first, outside any repository and with the editor's own GIT_CONFIG_*
  * variables, so the files ~/.gitconfig, the config folder's file, the system
@@ -11720,26 +11986,15 @@ static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_
  * read-only to the question asked inside each repository: the sandbox's own
  * empty home hides them from it otherwise.
  */
-static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
-{
- size_t len;
- char *buf = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &len);
-
- ws_facts_take_user_answer(facts, buf, len, dir);
- free(buf);
-}
-
-/**
- * ws_facts_take_user_answer - Take git's answer about the user's own files, and show them to the next question.
- * @facts: receives their places; @buf/@len: the answer, or NULL when there was none; @dir: as above.
- */
-static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_t len, const char *dir)
+static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUserAnswer *user)
 {
  size_t i, n = 0;
  const char **files;
 
- if (!buf) { wpe_gitfacts_fail(facts); return; }
- if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0 || wpe_gitfacts_user_files_done(facts) != 0) wpe_gitfacts_fail(facts);
+ user->text = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &user->len);
+ user->refused = ws_git_answer_refused;
+ ws_facts_give_user_files(facts, user, dir);
+ if (!user->text) return;
  files = calloc(facts->n + 1, sizeof *files);
  if (!files) { wpe_gitfacts_fail(facts); return; }
  for (i = 0; i < facts->n; i++)
@@ -11751,22 +12006,27 @@ static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_
 /**
  * ws_facts_take_repository - Ask git, inside one repository, where its hooks
  * are and what its config says.
- * @facts: receives the places; @dir: where git is asked (an outer repository
+ * @facts: receives the places; @own: facts of this repository alone that receive them too, or NULL;
+ * @dir: where git is asked (an outer repository
  * is asked from the workspace: the sandbox shows nothing above it); @top: the
  * work tree a relative path of the answer is read against.
  */
-static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const char *top)
+static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const char *dir, const char *top)
 {
- size_t len;
- char *buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
+ WpeGitFacts *into[2] = { facts, own };
+ size_t len, unused, i;
+ char *config, *hooks = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &unused);
+ int refused = ws_git_answer_refused;
 
- if (!buf) wpe_gitfacts_fail(facts);
- else if (wpe_gitfacts_take_hooks(facts, buf, dir) != 0) wpe_gitfacts_fail(facts);
- free(buf);
- buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
- if (!buf) wpe_gitfacts_fail(facts);
- else if (wpe_gitfacts_take_config(facts, buf, len, top) != 0) wpe_gitfacts_fail(facts);
- free(buf);
+ config = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
+ refused = refused && ws_git_answer_refused;
+ for (i = 0; i < 2 && into[i]; i++)
+  if (refused) wpe_gitfacts_refuse(into[i]);
+  else if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
+      wpe_gitfacts_take_config(into[i], config, len, top) != 0)
+   wpe_gitfacts_fail(into[i]);
+ free(hooks);
+ free(config);
 }
 
 /** One repository whose git is asked what it reads and runs. */
@@ -11866,15 +12126,23 @@ static void ws_facts_each(const WsFactsPlace *place, int n, WsFactsEach each, vo
  wpe_ai_wait_part(NULL);
 }
 
-/** ws_facts_take_answer - Put what git said of one repository into the facts; ask for it alone when a batch had no answer. */
-static void ws_facts_take_answer(WpeGitFacts *facts, const WsFactsPlace *place, const WsFactsAnswer *a)
+/**
+ * ws_facts_take_answer - Put what git said of one repository into the facts; ask for it alone when a batch had no answer.
+ * @facts/@own: as ws_facts_take_repository.
+ */
+static void ws_facts_take_answer(WpeGitFacts *facts, WpeGitFacts *own, const WsFactsPlace *place, const WsFactsAnswer *a)
 {
+ WpeGitFacts *into[2] = { facts, own };
+ int i;
+
  if (!a) {
-  ws_facts_take_repository(facts, place->dir, place->top);
+  ws_facts_take_repository(facts, own, place->dir, place->top);
   return;
  }
- if (wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
- if (wpe_gitfacts_take_config(facts, a->config, a->len, place->top) != 0) wpe_gitfacts_fail(facts);
+ for (i = 0; i < 2 && into[i]; i++)
+  if (wpe_gitfacts_take_hooks(into[i], a->hooks, place->dir) != 0 ||
+      wpe_gitfacts_take_config(into[i], a->config, a->len, place->top) != 0)
+   wpe_gitfacts_fail(into[i]);
 }
 
 /**
@@ -11914,10 +12182,11 @@ static void ws_facts_give_up(const char *rroot, int how)
  ws_facts_give_up_how = how;
 }
 
-/** ws_facts_is_given_up - Was the question to git about @rroot ended in this task? */
+/** ws_facts_is_given_up - Was the question to git about @rroot, or about a folder that holds it or that it holds, ended in this task? */
 static int ws_facts_is_given_up(const char *rroot)
 {
- return ws_facts_given_up[0] && strcmp(ws_facts_given_up, rroot) == 0;
+ return ws_facts_given_up[0] && (strcmp(ws_facts_given_up, rroot) == 0 || wpe_path_lies_in(ws_facts_given_up, rroot) ||
+                                 wpe_path_lies_in(rroot, ws_facts_given_up));
 }
 
 /**
@@ -11942,10 +12211,25 @@ static void ws_facts_say_given_up(FENSTER *f)
  wpe_ai_pane_error(f, line);
 }
 
+/* Whether the look for the workspace's repositories stopped at its bound, and the pane said so in this task. */
+enum { WS_PARTIAL_NO, WS_PARTIAL_TO_SAY, WS_PARTIAL_SAID };
+static int ws_projects_partial;
+#define WS_PARTIAL_LINE "[agent] this workspace holds more folders or git repositories than the editor looks at: a write to a hooks folder that a project past them shares is not asked about."
+
+/** ws_projects_say_partial - Say, once a task, that not every repository of the workspace was looked at.  @f: the window whose pane shows it. */
+static void ws_projects_say_partial(FENSTER *f)
+{
+ if (ws_projects_partial != WS_PARTIAL_TO_SAY || !f || wpe_end_requested()) return;
+ ws_projects_partial = WS_PARTIAL_SAID;
+ wpe_ai_pane_error(f, WS_PARTIAL_LINE);
+}
+
 /** wpe_ai_task_begins - See we_ai.h. */
 void wpe_ai_task_begins(void)
 {
  WPE_FMT_SHOWN(ws_facts_given_up, "%s", "");
+ ws_projects_partial = WS_PARTIAL_NO;
+ ws_projects_forget();
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
 }
 
@@ -11963,12 +12247,14 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  WpeAiWaitScope scope;
  WpeGitFacts f;
  const WpeGitFacts *kept = NULL;
+ WsUserAnswer user;
  int how;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
  wpe_gitfacts_init(&f);
- ws_facts_take_user_files(&f, rroot);
- ws_facts_take_repository(&f, rroot, rroot);
+ ws_facts_take_user_files(&f, rroot, &user);
+ ws_facts_take_repository(&f, NULL, rroot, rroot);
+ free(user.text);
  wpe_contain_facts_files_set(NULL, 0);
  how = wpe_ai_wait_scope_leave(&scope);
  if (how == WPE_AI_WAIT_WHOLE)
@@ -12008,7 +12294,228 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath)
   kept = ws_facts_ask_for_write(rroot);
   if (!kept) return -1;
  }
+ if (kept->held) return -1;                    /* git cannot read the repository now: every write in it asks */
  return wpe_gitfacts_mark(kept, rpath) != NULL;
+}
+
+/* ---- what git runs or reads anywhere in the workspace ----------------------------------
+
+   A project's hooks folder, a script its config names and a config it includes can lie outside the project, and
+   his own ~/.gitconfig can name a place in the workspace.  Every repository the scan finds is asked once, its answer
+   is kept with the others (we_gitfacts.h), and a write is looked up in all of them.  The list of repositories holds
+   until a command ran: only a command, or a hosted engine at work, makes one. */
+
+/* The key the answer about the user's own files is kept under: no repository has it. */
+#define WS_PROJECTS_USER ""
+
+typedef enum {
+ WS_PROJECT_KNOWN,     /* git's answer is kept, or is asked for at the next write */
+ WS_PROJECT_REFUSED,   /* git never could read it: it runs nothing there, for the user neither */
+ WS_PROJECT_UNHEARD    /* the answer was lost (a limit, a sandbox that did not start): what git runs there is not known */
+} WsProjectState;
+typedef struct { char *dir; WsProjectState state; } WsProject;   /* where git is asked, and what came of it */
+static struct {
+ char root[WPE_PATH_SIZE];                                  /* the workspace the list is of; "": none was made */
+ unsigned commands;                                         /* the commands watched when it was made */
+ WsProject *v;
+ size_t n;
+} ws_projects;
+
+/** ws_projects_forget - Drop the list of repositories: the next write looks for them again. */
+static void ws_projects_forget(void)
+{
+ size_t i;
+
+ for (i = 0; i < ws_projects.n; i++) free(ws_projects.v[i].dir);
+ free(ws_projects.v);
+ memset(&ws_projects, 0, sizeof ws_projects);
+}
+
+/** ws_projects_add - Put a repository at the end of the list, which has room for it.  Return: 1, or 0 out of memory. */
+static int ws_projects_add(const char *dir)
+{
+ char *copy = ws_strdup(dir);
+
+ if (!copy) return 0;
+ ws_projects.v[ws_projects.n++].dir = copy;
+ return 1;
+}
+
+/**
+ * ws_projects_find - Have the list of the workspace's repositories, looking for them when a command ran since.
+ * @rroot: the resolved workspace.  Return: 0, or -1 when the look could not be made.
+ *
+ * The first of the list is the user's own files, which name places whether there is a repository or not.
+ */
+static int ws_projects_find(const char *rroot)
+{
+ WpeGitScan s;
+ size_t i;
+ int running, whole;
+ unsigned commands = wpe_gitwatch_commands(&running);
+
+ if (!running && ws_projects.n && ws_projects.commands == commands && strcmp(ws_projects.root, rroot) == 0) return 0;
+ ws_projects_forget();
+ whole = wpe_git_scan(rroot, &s) == 0 && wpe_path_copy(ws_projects.root, sizeof ws_projects.root, rroot) == 0 &&
+         (ws_projects.v = calloc(s.n + 1, sizeof *ws_projects.v)) != NULL && ws_projects_add(WS_PROJECTS_USER);
+ for (i = 0; whole && i < s.n; i++)
+  whole = ws_projects_add(s.v[i].top[0] ? s.v[i].top : s.v[i].gitdir);
+ if (s.partial && ws_projects_partial != WS_PARTIAL_SAID) ws_projects_partial = WS_PARTIAL_TO_SAY;
+ wpe_git_scan_free(&s);
+ ws_projects.commands = commands;
+ if (whole) return 0;
+ ws_projects_forget();
+ return -1;
+}
+
+/**
+ * ws_projects_keep - Keep what git said of one repository of the list.
+ * @p: the repository, or the user's own files; @f: the facts, taken over here.
+ *
+ * A repository git cannot read (a broken config) keeps the last answer it gave.  One that never gave any is not
+ * asked about again until a command ran, and a write inside it asks the user by the project's own rule.  An
+ * answer that was lost is no "nothing there": every write of the workspace asks until a command ran.
+ */
+static void ws_projects_keep(WsProject *p, WpeGitFacts *f)
+{
+ if (wpe_gitfacts_cache_put(p->dir, f)) return;
+ p->state = f->refused ? WS_PROJECT_REFUSED : WS_PROJECT_UNHEARD;
+ wpe_ai_trace("gitfacts of a repository %s dir=%s", f->refused ? "refused" : "lost", p->dir);
+ wpe_gitfacts_free(f);
+}
+
+/** The repositories a write has to ask about: @project[i] is the one of @place[i]. */
+typedef struct {
+ const WsUserAnswer *user;
+ WsFactsPlace       *place;
+ WsProject         **project;
+ int                 n;
+} WsProjectsAsk;
+
+/** ws_projects_take - Keep what git said of one of them (WsFactsEach; @data: a WsProjectsAsk).  Return: 1 to ask no more, the wait was stopped. */
+static int ws_projects_take(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer)
+{
+ const WsProjectsAsk *ask = data;
+ WpeGitFacts f;
+
+ if (wpe_ai_wait_scope_over()) return 1;
+ wpe_gitfacts_init(&f);
+ ws_facts_give_user_files(&f, ask->user, place->top);
+ ws_facts_take_answer(&f, NULL, place, answer);
+ ws_projects_keep(ask->project[place - ask->place], &f);
+ return 0;
+}
+
+/** ws_projects_stale - Find the ones whose answer is not kept, or whose config changed.  Return: 0, or -1 out of memory. */
+static int ws_projects_stale(WsProjectsAsk *ask)
+{
+ size_t i;
+
+ ask->place = calloc(ws_projects.n + 1, sizeof *ask->place);
+ ask->project = calloc(ws_projects.n + 1, sizeof *ask->project);
+ if (!ask->place || !ask->project) return -1;
+ for (i = 0; i < ws_projects.n; i++) {
+  WsProject *p = &ws_projects.v[i];
+
+  if (p->state != WS_PROJECT_KNOWN || wpe_gitfacts_cache_get(p->dir)) continue;
+  /* a repository above is asked from the workspace: the sandbox shows nothing above it */
+  ask->place[ask->n].dir = wpe_path_lies_in(ws_projects.root, p->dir) ? p->dir : ws_projects.root;
+  ask->place[ask->n].top = p->dir;
+  ask->project[ask->n++] = p;
+ }
+ return 0;
+}
+
+/**
+ * ws_projects_ask - Ask git about every repository of the list whose answer is not kept, or whose config changed.
+ * Return: 0, or -1 when Esc, the tool limit or the editor's end cut the questions.
+ *
+ * What the user gets: one box and one Esc for all of them, and only the first write after a change waits.
+ */
+static int ws_projects_ask(void)
+{
+ WpeAiWaitScope scope;
+ WpeGitFacts f;
+ WsUserAnswer user = { NULL, 0, 0 };
+ WsProjectsAsk ask = { &user, NULL, NULL, 0 };
+ int how, users, known = ws_projects_stale(&ask);
+
+ if (known != 0 || ask.n == 0) {
+  free(ask.place);
+  free(ask.project);
+  return known;
+ }
+ users = ask.project[0]->dir[0] == '\0';       /* the first of the list is the user's own files: no repository to ask in */
+ wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+ wpe_gitfacts_init(&f);
+ ws_facts_take_user_files(&f, WS_PROJECTS_USER, &user);
+ if (users && !wpe_ai_wait_scope_over()) ws_projects_keep(ask.project[0], &f);
+ else wpe_gitfacts_free(&f);
+ ws_facts_each(ask.place + users, ask.n - users, ws_projects_take, &ask);
+ free(user.text);
+ wpe_contain_facts_files_set(NULL, 0);
+ how = wpe_ai_wait_scope_leave(&scope);
+ wpe_ai_trace("gitfacts of the workspace's repositories asked=%d of=%d", ask.n, (int)ws_projects.n);
+ free(ask.place);
+ free(ask.project);
+ if (how == WPE_AI_WAIT_WHOLE) return 0;
+ ws_facts_give_up(ws_projects.root, how);
+ ws_projects_forget();
+ return -1;
+}
+
+/** ws_in_a_git_folder - Does the file lie in a git folder of the workspace, whatever the folder's name is? */
+static int ws_in_a_git_folder(const char *rroot, const char *rpath)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ size_t n = strlen(rroot);
+
+ if (wpe_path_copy(dir, sizeof dir, rpath) != 0) return 1;                    /* it cannot be told: ask */
+ while ((slash = strrchr(dir, '/')) != NULL && slash != dir && (size_t)(slash - dir) >= n) {
+  *slash = '\0';
+  if (wpe_git_has_shape(dir)) return 1;
+ }
+ return 0;
+}
+
+/** ws_hooks_lead_to - Does a hooks folder of git's answer hold a hook that is a link to the file? */
+static int ws_hooks_lead_to(const WpeGitFacts *facts, const char *rpath)
+{
+ size_t i;
+
+ for (i = 0; i < facts->n; i++)
+  if (facts->v[i].folder && facts->v[i].runs && wpe_path_leads_to(facts->v[i].lex, rpath)) return 1;
+ return 0;
+}
+
+/**
+ * ws_protect_git_places - Mark a write that lands where the git of any project of the workspace finds what it runs or reads.
+ * @where: the scope's answer; @access: the access judged; @root: the workspace; @rpath: where the write really
+ * lands, or an empty string when it could not be told.
+ *
+ * What the user gets: a hooks folder his projects share, a script his ~/.gitconfig names, a config a project
+ * includes, a bare repository or a git folder kept beside its project asks at every dial, wherever it lies.
+ * Return: WPE_SCOPE_PROTECTED for such a write, also when the questions to git were stopped; else @where unchanged.
+ */
+static int ws_protect_git_places(int where, int access, const char *root, const char *rpath)
+{
+ char rroot[WPE_PATH_RESOLVED_MAX];
+ size_t i;
+
+ if (access != WPE_SCOPE_WRITE || where != WPE_SCOPE_INSIDE || !rpath[0]) return where;
+ if (wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED) return WPE_SCOPE_PROTECTED;
+ if (ws_in_a_git_folder(rroot, rpath) || ws_facts_is_given_up(rroot)) return WPE_SCOPE_PROTECTED;
+ if (ws_projects_find(rroot) != 0 || ws_projects_ask() != 0) return WPE_SCOPE_PROTECTED;
+ for (i = 0; i < ws_projects.n; i++) {
+  const WsProject *p = &ws_projects.v[i];
+  const WpeGitFacts *kept;
+
+  if (p->dir[0] && wpe_path_protected_top_leads_to(p->dir, rpath)) return WPE_SCOPE_PROTECTED;
+  if (p->state == WS_PROJECT_REFUSED) continue;
+  kept = wpe_gitfacts_cache_get(p->dir);        /* none: it was lost, or a config changed in this moment */
+  if (!kept || wpe_gitfacts_mark(kept, rpath) || ws_hooks_lead_to(kept, rpath)) return WPE_SCOPE_PROTECTED;
+ }
+ return where;
 }
 
 /** ws_text_same - Are two optional texts the same (both missing, or equal)? */
@@ -12036,8 +12543,7 @@ static int ws_identity_same(const char *const a[WPE_GIT_IDENTITY_VALUES], const 
 typedef struct {
  const char        *rroot;     /* the workspace */
  const char *const *who;       /* the identity */
- char              *user;      /* git's answer about the user's own files, asked once: each repository starts from it */
- size_t             user_len;
+ const WsUserAnswer *user;     /* git's answer about the user's own files, asked once: each repository starts from it */
  int                agree;
 } WsIdentityAsk;
 
@@ -12049,8 +12555,8 @@ static int ws_identity_repository_agrees(void *data, const WsFactsPlace *place, 
  const char *there[WPE_GIT_IDENTITY_VALUES];
 
  wpe_gitfacts_init(&f);
- ws_facts_take_user_answer(&f, ask->user, ask->user_len, ask->rroot);
- ws_facts_take_answer(&f, place, answer);
+ ws_facts_give_user_files(&f, ask->user, ask->rroot);
+ ws_facts_take_answer(&f, NULL, place, answer);
  wpe_gitfacts_identity(&f, there);
  ask->agree = !f.failed && ws_identity_same((const char *const *)there, ask->who);
  wpe_gitfacts_free(&f);
@@ -12071,7 +12577,8 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
  WpeAiWaitScope scope;
  WpeGitFacts shown;
  WsFactsPlace *place;
- WsIdentityAsk ask = { rroot, who, NULL, 0, 1 };
+ WsUserAnswer user = { NULL, 0, 0 };
+ WsIdentityAsk ask = { rroot, who, &user, 1 };
  int n;
 
  if (wpe_git_scan(rroot, &s) != 0)
@@ -12081,13 +12588,12 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
   ask.agree = 0;
  if (ask.agree && n > 0) {
   wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
-  ask.user = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &ask.user_len);
   wpe_gitfacts_init(&shown);
-  ws_facts_take_user_answer(&shown, ask.user, ask.user_len, rroot);      /* the files are shown to the question below */
+  ws_facts_take_user_files(&shown, rroot, &user);      /* the files are shown to the question below */
   wpe_gitfacts_free(&shown);
   ws_facts_each(place, n, ws_identity_repository_agrees, &ask);
   wpe_contain_facts_files_set(NULL, 0);
-  free(ask.user);
+  free(user.text);
   if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE)
    ask.agree = 0;
  }
@@ -12125,7 +12631,7 @@ static const WpeGitFacts *ws_identity_facts(const char *root, char rroot[WPE_PAT
  kept = wpe_gitfacts_cache_get(rroot);
  if (!kept && !ws_facts_is_given_up(rroot))
   kept = ws_facts_ask_for_write(rroot);
- return kept;
+ return kept && !kept->held ? kept : NULL;
 }
 
 /* Where each value of a commit's identity comes from, in git's order: the variable, its own key, the general one. */
@@ -12229,10 +12735,20 @@ static void ws_identity_hand(const char *root, int nested)
   wpe_ai_trace("commit identity handed: %d of %d values", found, WPE_GIT_IDENTITY_VALUES);
 }
 
-/** ws_facts_put - Put one repository's answer beside the others (WsFactsEach; @data: the facts).  Return: 0. */
+/** Where the answers of a look at every repository go: all of them together, and each kept for the writes of the run. */
+typedef struct { WpeGitFacts *facts; const WsUserAnswer *user; } WsFactsCollect;
+
+/** ws_facts_put - Put one repository's answer beside the others, and keep it (WsFactsEach; @data: a WsFactsCollect).  Return: 0. */
 static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer)
 {
- ws_facts_take_answer(data, place, answer);
+ WsFactsCollect *to = data;
+ WpeGitFacts own;
+
+ wpe_gitfacts_init(&own);
+ ws_facts_give_user_files(&own, to->user, place->top);
+ ws_facts_take_answer(to->facts, &own, place, answer);
+ /* the workspace's own answer is kept by its first write: a command's sandbox holds what is kept for its folder */
+ if (strcmp(place->top, ck_dir) == 0 || !wpe_gitfacts_cache_put(place->top, &own)) wpe_gitfacts_free(&own);
  return 0;
 }
 
@@ -12242,22 +12758,27 @@ static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnsw
  *
  * What the user gets: the review marks a hook, a config file or a script that
  * git would run for the user, wherever git finds it (a hooks folder moved by
- * core.hooksPath, an include, an alias), as git itself reads it.
+ * core.hooksPath, an include, an alias), as git itself reads it.  Each project's
+ * answer is kept, too, so that the run's writes need not ask git again.
  */
 static void ws_facts_collect(WpeGitFacts *facts)
 {
  WpeGitScan s;
+ WsUserAnswer user;
+ WsFactsCollect to = { facts, &user };
  WsFactsPlace *place;
  int n;
 
  wpe_gitfacts_init(facts);
+ ws_projects_forget();
  if (wpe_git_scan(ck_dir, &s) != 0) { wpe_gitfacts_fail(facts); return; }
  if (s.partial) wpe_gitfacts_fail(facts);
- ws_facts_take_user_files(facts, ck_dir);
+ ws_facts_take_user_files(facts, ck_dir, &user);
  place = ws_facts_places(&s, ck_dir, 0, &n);
- if (place) ws_facts_each(place, n, ws_facts_put, facts);
+ if (place) ws_facts_each(place, n, ws_facts_put, &to);
  else wpe_gitfacts_fail(facts);
  free(place);
+ free(user.text);
  wpe_git_scan_free(&s);
  wpe_contain_facts_files_set(NULL, 0);
 }
@@ -12865,7 +13386,9 @@ static const char **ws_mark_rows(const ws_change *c, int n, int *incomplete)
   marks[i] = wpe_gitfacts_mark(&facts, c[i].path);
   if (!marks[i]) marks[i] = wpe_runmark_of(ws_path_under_root(c[i].path, ck_dir), exec, shebang);
  }
+ ws_hook_files_take(&facts);
  wpe_gitfacts_free(&facts);
+ ws_hook_touched_marks(c, marks, n, *incomplete);
  return marks;
 }
 
@@ -13421,6 +13944,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
     return WS_REVIEW_AGAIN;
    }
    if (not_reverted == 0) ws_ck_settle();
+   if (not_reverted == 0) ws_hook_touched_forget_rows(c, n);
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {
@@ -13620,14 +14144,16 @@ static int ws_look(FENSTER *f, int keep)
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
- if (keep != WS_LOOK_ONLY && ck_kept_current)
+ if (keep != WS_LOOK_ONLY && ck_kept_current && !ck_look_again)
   return ws_kept_complete(f, keep);
  ws_look_enter(&scope, keep);
  ws_ids_forget();
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
  ws_round_unread();
- if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
+ if (keep != WS_LOOK_ONLY && ck_look_again)
+  ck_look_again = 0;               /* the list says how the turn left the files: what was written after it is judged by it */
+ else if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
      !(ws_round_git_silent() && ck_kept.n > 0)) {        /* what git did say before is more than its silence */
   ws_kept_take(f, c, n, keep);
   if (ws_round_git_silent()) ck_kept_current = 0;        /* another look may see more */

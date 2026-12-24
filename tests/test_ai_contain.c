@@ -550,11 +550,11 @@ static void test_only_a_commit_signed_with_ssh_keeps_the_agent_socket(void)
 /* Every profile the owner exports; tests/check-contain-env-names.sh fails when one is missing here. */
 static const WpeContainProfile *const every_profile[] = {
 	&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_tool_git, &wpe_contain_tool_web_git,
-	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks,
+	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks, &wpe_contain_git_hooks_own,
 	&wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
 	&wpe_contain_git_facts_user, &wpe_contain_probe, &wpe_contain_cli_text,
 	&wpe_contain_host_claude, &wpe_contain_cli_text_web, &wpe_contain_host_claude_web,
-	&wpe_contain_host_command, &wpe_contain_local_model, NULL
+	&wpe_contain_host_command, &wpe_contain_host_command_own, &wpe_contain_local_model, NULL
 };
 
 /* @scenario SC-ai-contain-env-owner */
@@ -650,6 +650,13 @@ static void test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says
 	for (i = 0; hooks[i]; i++)
 		chk_true(hooks[i]->name, hooks[i]->net == WPE_CONTAIN_NET_OFF);
 	chk_true("the hooks form is the hooks' form", wpe_contain_git_hooks.git_form == WPE_CONTAIN_FORM_HOOKS);
+	chk_true("closed as it comes: no network, no home",
+	         wpe_contain_git_hooks.net == WPE_CONTAIN_NET_OFF && !wpe_contain_git_hooks.home_read);
+	chk_true("the run the user asks for differs by the network and the home alone: the same copy, the same form",
+	         wpe_contain_git_hooks_own.net == WPE_CONTAIN_NET_USER && wpe_contain_git_hooks_own.home_read &&
+	         wpe_contain_git_hooks_own.git_form == wpe_contain_git_hooks.git_form &&
+	         wpe_contain_git_hooks_own.view == wpe_contain_git_hooks.view &&
+	         wpe_contain_git_hooks_own.signing == wpe_contain_git_hooks.signing);
 }
 
 /* @scenario SC-ai-contain-05 */
@@ -3329,6 +3336,27 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	chk_true("and nothing is there for it", wpe_gitfacts_cache_get(ws) == NULL);
 	wpe_gitfacts_free(&f);
 	wpe_gitfacts_cache_clear();
+	snprintf(inc, sizeof inc, "%s/HEAD", root);
+	snprintf(big, sizeof big, "%s/hk\n%s\n", ws, inc);       /* the hooks folder, and a file the answer hangs on */
+	wpe_gitfacts_init(&f);
+	chk("the hooks folder and the file are taken", wpe_gitfacts_take_hooks(&f, big, ws), 0);
+	chk("that file is no place of git's", (long)f.n, 1);
+	chk_true("the answer is kept while the file is not there", wpe_gitfacts_cache_put(ws, &f) && wpe_gitfacts_cache_get(ws));
+	mk_file(inc, "ref: refs/heads/a\n");
+	chk_true("the file is made: the answer is stale", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_refuse(&f);
+	kept = wpe_gitfacts_cache_put(ws, &f);
+	chk_true("git refuses now: its last answer is held", kept && kept->held && kept->n == 1);
+	chk_true("a held answer is given back", wpe_gitfacts_cache_get(ws) == kept);
+	mk_file(inc, "ref: refs/heads/b\n");
+	chk_true("until a file changes again", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_cache_clear();
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_refuse(&f);
+	chk_true("a refusal with no answer before it holds nothing", wpe_gitfacts_cache_put(ws, &f) == NULL);
+	wpe_gitfacts_free(&f);
+	wpe_gitfacts_cache_clear();
 	rm_tree(root);
 }
 
@@ -5413,9 +5441,10 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 	static const char *const home[] = {
 		".azure", ".vault-token", ".terraform.d", ".bash_history", ".zsh_history", ".python_history",
 		".local/share/fish/fish_history", ".psql_history", ".mysql_history", ".node_repl_history",
-		"snap/firefox", NULL
+		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
+		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
 	};
-	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL };
+	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)
@@ -6588,10 +6617,16 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	wpe_contain_report(&wpe_contain_cli_text, &claude);
 	chk("the user's own hosted command is held where it is sandboxed", command.held, 1);
 	chk("an engine with its login in the home is not", claude.held, 0);
-	chk_true("the header says contained for the first",
+	wpe_contain_egress_hosts_set("a.example.test");
+	chk_true("the header says contained for the first, its network narrowed by a list",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained") == 0);
-	chk_true("and partial for the second",
-	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (partial)") == 0);
+	wpe_contain_egress_hosts_set(NULL);
+	chk_true("and that its files are, when the network is the user's own",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained (files; your network)") == 0);
+	chk_true("and that its network is held for the second",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (engine: network held)") == 0);
+	chk_true("the same for that engine as the hosted agent",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "contained (engine: network held)") == 0);
 	wpe_contain_notice_reset();
 	chk_true("a held hosted command gets no 'not held yet' notice",
 	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_COMMAND) == NULL);
@@ -6644,6 +6679,37 @@ static void test_the_engine_notice_says_the_open_network_while_the_web_switch_is
 	wpe_contain_notice_reset();
 }
 
+/* @scenario SC-ai-contain-bar-of-the-engine */
+static void test_the_bar_speaks_of_the_program_that_starts(void)
+{
+	static const char *const forces[] = { "", WPE_CONTAIN_FORCE_NO_BWRAP, WPE_CONTAIN_FORCE_NO_PASTA, WPE_CONTAIN_FORCE_NONE };
+	static const int engines[] = { WPE_CONTAIN_IN_USE_ENGINE, WPE_CONTAIN_IN_USE_HOSTED, WPE_CONTAIN_IN_USE_COMMAND };
+	char line[300], what[120];
+	size_t i, k;
+	int web;
+
+	clear_settings();
+	for (i = 0; i < sizeof forces / sizeof forces[0]; i++) {
+		setenv(WPE_CONTAIN_ENV_FORCE, forces[i], 1);
+		wpe_contain_system_forget();
+		wpe_contain_notice_reset();
+		for (k = 0; k < sizeof engines / sizeof engines[0]; k++)
+			for (web = 0; web < 2; web++) {
+				const char *bar = wpe_contain_flash_line(line, sizeof line, web, engines[k]);
+
+				snprintf(what, sizeof what, "force=%s engine=%d web=%d", forces[i], engines[k], web);
+				chk_true(what, !bar || (strcmp(bar, wpe_contain_word(engines[k])) == 0 && !strstr(bar, "net off")));
+			}
+	}
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_BWRAP, 1);
+	wpe_contain_system_forget();
+	chk_true("a hosted engine without bubblewrap runs bare, and the word says so",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), WPE_CONTAIN_WORD_BARE) == 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
+	wpe_contain_notice_reset();
+}
+
 /* @scenario SC-ai-contain-hosted-bare-word */
 static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained(void)
 {
@@ -6665,11 +6731,17 @@ static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_containe
 	wpe_contain_system_forget();
 	wpe_contain_system(&sys);
 	if (sys.namespaces) {
-		chk_true("bubblewrap without passt: the program is not sandboxed either",
+		chk_true("bubblewrap without passt: the user's command has his network, and its files are held",
+		         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_FILES) == 0);
+		chk("so nothing says it is not sandboxed",
+		    wpe_contain_hosted_note_once(&wpe_contain_host_command_own, line, sizeof line), 0);
+		wpe_contain_egress_hosts_set("a.example.test");
+		chk_true("with a list its network cannot be made: the program is not sandboxed",
 		         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_BARE) == 0);
 		chk_true("and the bar does not flash the tool profile's words for it",
 		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_COMMAND) &&
 		         strcmp(line, WPE_CONTAIN_WORD_BARE) == 0);
+		wpe_contain_egress_hosts_set(NULL);
 		chk_true("while the assistant's own commands are still said to be held",
 		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) != NULL);
 	}
@@ -6953,6 +7025,14 @@ static void test_the_user_is_told_when_the_hosted_command_has_no_hosts_and_what_
 	         strstr(note, "*.example.test (wildcard)") != NULL &&
 	         wpe_contain_egress_note(&wpe_contain_cli_text, note, sizeof note) != NULL &&
 	         strstr(note, "*.example.test (wildcard)") != NULL);
+	chk_true("a list, also one of dropped words only, narrows the user's command to the proxy",
+	         wpe_contain_host_command_now() == &wpe_contain_host_command);
+	wpe_contain_egress_hosts_set(" , ");
+	chk_true("no list leaves it the user's own network, with its files held as before",
+	         wpe_contain_host_command_now() == &wpe_contain_host_command_own &&
+	         wpe_contain_host_command_own.net == WPE_CONTAIN_NET_USER &&
+	         wpe_contain_host_command_own.view == wpe_contain_host_command.view &&
+	         wpe_contain_host_command_own.engine == wpe_contain_host_command.engine);
 	wpe_contain_egress_hosts_set(NULL);
 	setenv(WPE_CONTAIN_ENV_EGRESS_HOSTS, "b.example.test", 1);
 	chk_true("the environment's list counts as naming a host",
@@ -7043,8 +7123,8 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 		return;
 	}
 	chk_true("the commands are held: contained", strcmp(wpe_contain_word(0), "contained") == 0);
-	chk_true("with an engine in use that is not held: partial",
-	         strcmp(wpe_contain_word(1), "contained (partial)") == 0);
+	chk_true("with an engine in use that is not held: what it has",
+	         strcmp(wpe_contain_word(1), sys.pasta ? "contained (engine: network held)" : "contained (engine: as in your terminal)") == 0);
 	chk_true("the bar says the namespaces and the network",
 	         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) &&
 	         strcmp(line, "contained: namespaces, net off") == 0);
@@ -7073,9 +7153,11 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	         strstr(line, "net=off") && strstr(line, "pid=ns") && strstr(line, "credentials=none"));
 	wpe_contain_notice_reset();
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NAIVE_PID1, 1);
-	chk_true("a sandbox without its helper is only partly contained",
-	         strcmp(wpe_contain_word(0), "contained (partial)") == 0);
+	chk_true("a sandbox without its helper says so",
+	         strcmp(wpe_contain_word(0), "contained (no helper)") == 0);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	chk_true("a hosted agent there runs as in a terminal: a plain word, no alarm",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "not sandboxed") == 0);
 	chk_true("a system that cannot hold them says UNCONTAINED", strcmp(wpe_contain_word(0), "UNCONTAINED") == 0);
 	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) == NULL);
 	wpe_contain_notice_reset();
@@ -11540,6 +11622,7 @@ int main(int argc, char **argv)
 	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
 	test_the_engine_notice_says_the_open_network_while_the_web_switch_is_on();
 	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
+	test_the_bar_speaks_of_the_program_that_starts();
 	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
 	test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself();
 	test_a_changed_word_is_its_own_outcome_and_forgets_nothing();

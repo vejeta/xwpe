@@ -202,9 +202,10 @@ void        wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud);
 /* The session id the CLI reported (for --resume), or "" if none yet. */
 const char *wpe_host_session_id(wpe_host *h);
 
-/* Terminate the child (if alive), reap it without blocking the editor, and free
-   the handle. */
-void        wpe_host_free(wpe_host *h);
+/* End the child (if alive), reap it without blocking the editor, and free the
+   handle.  @at_rest: no turn is going, so it gets the end of its input and a
+   moment to write what it keeps; else it is ended at once. */
+void        wpe_host_free(wpe_host *h, int at_rest);
 
 #endif /* WPE_AI_AGENT_HOST */
 #endif /* WE_AI_HOST_H */

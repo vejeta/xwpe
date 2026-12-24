@@ -38,7 +38,9 @@ K4|word|ai_wait_words|we_ai_ui.c|AI_ASKS_SHORT_FMT|1|the row of a waiting questi
 K4|word|ai_wait_words|we_ai_ui.c|AI_REVIEW_SHORT_FMT|1|the same row for the review that waits, short form
 K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
 K4|loop|ws_look_enter|we_ai_ws.c|WS_LEAVING_KEYS|1|the key row of the box shown while the editor ends: Esc leaves without the review
-K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
+K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|2|the output box's key rows, with and without its second run: Esc closes it
+K5|result|we_ai_ui.c|ai_off_key|1|the key after the notice of an assistant that is off, handed over by the key loop: Esc is the no, nothing runs and nothing waits
+K5|result|we_ai_ws.c|ws_hook_report_output|1|the answer of a box that could not be shown: closed, nothing asked for
 K5|result|we_paint.c|paint_keys_take_all|2|takes what a long work's keys are, and tells the first Esc (Ctrl-C for a folder operation) that stops it; the presses before it go
 K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the key that stops a waiting box, folded as every box's key is; a pasted byte never is
 K5|result|we_paint.c|wpe_paint_key_answers_at_once|1|says that Esc and a click answer a guarded question at once, whatever was typed before it
@@ -75,6 +77,10 @@ K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL|1|the assistant's prompt box: Es
 K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL_SHORT|1|the assistant's prompt box in a narrow terminal: Esc is its Cancel
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT|1|the folder scope box: Esc is no
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT_ONCE|1|the folder scope box asked again: Esc is no
+K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT_KEEP|1|the folder scope box when the folder can be kept: Esc is no
+K4|loop|ai_diff_box_show|we_ai_ui.c|ai_diff_hunk_hint|2|the hunk review's key rows: Esc drops every hunk
+K4|claim|the assistant's task|we_ai_ui.c|ai_adv_add_limit|1|the words beside the command limit: Esc ends a command that runs
+K5|result|we_ai_ui.c|ai_diff_review_hunk|2|the review's answer for Esc, a closed box and one that could not be shown: drop everything
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_FREE_HINT|1|the folder scope box while its keys that grant are closed: Esc is no
 K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_HINT|1|the plan review box: Esc cancels
 K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_FREE_HINT|1|the plan review box while Apply all is closed: Esc cancels

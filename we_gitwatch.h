@@ -55,6 +55,10 @@ int  wpe_gitwatch_end(WpeGitWatch *w, WpeGitSayFn say, void *data);
 
 void wpe_gitwatch_free(WpeGitWatch *w);
 
+/* How many commands were watched since the editor started; @running: receives 1 while one of them is not over.
+   What was learned of the workspace's repositories holds while the number stays and none is running. */
+unsigned wpe_gitwatch_commands(int *running);
+
 /* The journal: the start's record, on disk, for an editor that ends without
    running the look (SIGKILL, a crash, the power).  Written whole before the
    command starts (a temporary name, fsync, rename), read back strictly by the
