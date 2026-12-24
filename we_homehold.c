@@ -45,6 +45,9 @@ static const char *const hold_link_folders[] = {
  ".local/share/systemd", NULL
 };
 
+/* The folders of start files looked through for a link into a project (~/dotfiles). */
+static const char *const hold_feeds_folders[] = { ".config", ".ssh", NULL };
+
 /* Start files that are read for the files and PATH folders they name. */
 static const char *const hold_start_files[] = {
  ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv",
@@ -861,9 +864,6 @@ static int hold_home_look(const char *real, WpeHomeHold *h)
  }
  return 0;
 }
-
-/* The folders of start files looked through for a link into a project. */
-static const char *const hold_feeds_folders[] = { ".config", ".ssh", NULL };
 
 /**
  * hold_feeds_look - Look for a link of the home's start files that leads into a project.
