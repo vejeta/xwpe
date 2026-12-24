@@ -236,19 +236,20 @@ char *e_ai_last_session_id;         /* likewise */
  * tool's command line is always an id of the shape the tool gives, whether it
  * came from a saved conversation or from the tool's own answer; a word that
  * is not one (a flag, a forged file's choice) is dropped and the next turn
- * simply starts a fresh conversation.
+ * simply starts a fresh conversation.  @s may be the slot's own word.
  */
 void wpe_ai_resume_id_take(char **slot, const char *s)
 {
- free(*slot);
+ char *old = *slot;
+
  *slot = NULL;
- if (s == NULL || *s == '\0')
-  return;
- if (!wpe_ai_session_id_valid(s)) {
-  wpe_ai_trace("resume id refused");
-  return;
+ if (s != NULL && *s != '\0') {
+  if (wpe_ai_session_id_valid(s))
+   *slot = ai_strdup(s);
+  else
+   wpe_ai_trace("resume id refused");
  }
- *slot = ai_strdup(s);
+ free(old);
 }
 
 /**
