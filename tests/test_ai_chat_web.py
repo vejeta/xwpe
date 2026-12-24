@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+from wpe_driver import (OwnWaySession, WpeSession, ALT, WPE_BIN, pane_text_with_history,
                         answer_yes_to_questions, contain_word, wait_screen, wait_trace, wait_until, web_word)
 
 SEED = "int main(void){return 0;}\n"
@@ -338,7 +338,7 @@ def test_first_web_search_is_not_enabled_by_a_key_typed_before_the_notice(tmp_pa
         _seed_xwperc(tmp_path, ["AISearchURL : " + _search_url(port)])
         env = _mock_env(tmp_path, reply, policy="auto",
                         **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 1500))
-        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        with OwnWaySession(str(tmp_path), SEED, env_extra=env) as s:   # nothing presses Alt-A O for him
             s.key(ALT.AI); s.key("a", delay=0.6)
             _ask(s, "what is new?", delay=0.3)
             s.key("bc", delay=0.3)                  # he types on while the reply comes
