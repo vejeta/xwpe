@@ -43,6 +43,13 @@ Bugs fixed in 1.6.x:
   window.  A megabyte of text took half a minute.
 * A debugger that could not be started is told in one box.  A second one,
   "Can't start Debugger", came behind it.
+* The File Manager windows (File Manager, Save As, Execute, Read Block, New
+  Project, Open Project) name their keys on a short screen.  On 17 rows or fewer
+  the row with Esc:Cancel, Alt-C:ChDir and the window's own key (Alt-S:Save,
+  Alt-E:Exec and so on) was gone.  It now stands on the last row of the window,
+  and a word that does not fit is left out whole, the window's own key and
+  Cancel last.  At 80 columns the File Manager's "Alt-C:ChDir" was cut short by
+  "MKdir"; it is whole now.  Rows: tests/test_file_manager_key_row.py.
 * A Python script or an Algol 68 program under the debugger can write to stderr
   as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
   failed with "write could not complete without blocking", an error the script

@@ -456,65 +456,141 @@ static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
   fm_label_draw(f, f->a.x + b->xda, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL, b->dw->stopped, 3);
 }
 
+#define FM_HINT_LEFT   4        /* the column of the first hint, from the window's left edge */
+#define FM_HINT_GAP    3        /* the blanks between two hints */
+#define FM_HINTS_MAX   5
+#define FM_HINT_ROWS_SHORT 17   /* a screen of this many rows or fewer has no row for the hints: they stand on the frame */
+
+/** One word that names a key of the File Manager at the bottom of its window. */
+typedef struct {
+  const char *text;
+  int         button;           /* drawn as a button, with its letter lit; else as plain text */
+  int         hot;              /* the lit letter of a button */
+  int         rank;             /* 0 is the last to go when the window is too narrow for all of them */
+  int         shown;
+} FmHint;
+
+/**
+ * fm_hints_collect - The hints this window has, in the order they stand.
+ * @b: the window's lists, which say what kind of window it is; @h: receives them.
+ * Return: how many.
+ *
+ * What the user gets: Cancel (or Done), ChDir and the window's own action (Read, Save, Execute, Select ...),
+ * and for the File Manager itself MKdir and Attributes.  The action and Cancel are the last to go when the
+ * window is narrow, then ChDir.
+ */
+static int fm_hints_collect(const FLBFFR *b, FmHint *h)
+{
+  const char *action = NULL;
+  int n = 0;
+
+  h[n++] = (FmHint){ b->sw == 5 ? "Esc:Done" : "Esc:Cancel", 0, 0, 1, 0 };
+  h[n++] = (FmHint){ "Alt-C:ChDir", 0, 0, 2, 0 };
+  if(b->sw == 1)
+    action = "Alt-R:Read";
+  else if(b->sw == 2)
+    action = "Alt-W:Write";
+  else if(b->sw == 4)
+    action = "Alt-S:Save";
+  else if(b->sw == 3)
+    action = "Alt-E:Exec";
+  else if(b->sw == 5)
+    action = "Enter:Add";
+  else if(b->sw == 0 && b->prj_sel == FM_PRJ_NEW)
+    action = "Enter:Create";             /* Enter on the typed name creates the project */
+  else if(b->sw == 0 && b->prj_sel)
+    action = "Enter:Select File";        /* Enter moves into the file list to pick a .prj */
+  if(action != NULL)
+    h[n++] = (FmHint){ action, 0, 0, 0, 0 };
+  else if(b->sw == 0)
+  {
+    h[n++] = (FmHint){ "MKdir", 1, 1, 3, 0 };
+    h[n++] = (FmHint){ "Attributes", 1, 0, 4, 0 };
+  }
+  return(n);
+}
+
+/**
+ * fm_hints_pack - Choose the hints that fit whole.
+ * @h: the hints; @n: how many; @room: the cells the row has.
+ *
+ * What the user gets: a hint is shown whole or not at all; the ones that go are the lowest in rank, so the
+ * window's action and Cancel stay as long as anything does.  Their keys work whether they are shown or not.
+ */
+static void fm_hints_pack(FmHint *h, int n, int room)
+{
+  int rank, i, used = 0;
+
+  for(i = 0; i < n; i++)
+    h[i].shown = 0;
+  for(rank = 0; rank < FM_HINTS_MAX; rank++)
+    for(i = 0; i < n; i++)
+    {
+      int need = (int)strlen(h[i].text) + (used > 0 ? FM_HINT_GAP : 0);
+
+      if(h[i].rank == rank && used + need <= room)
+      {
+        h[i].shown = 1;
+        used += need;
+      }
+    }
+}
+
+/**
+ * fm_hints_draw - Put the hints that fit on one row of the window.
+ * @f: the File Manager; @b: its lists; @y: the row.
+ */
+static void fm_hints_draw(FENSTER *f, const FLBFFR *b, int y)
+{
+  FmHint h[FM_HINTS_MAX];
+  int n = fm_hints_collect(b, h), i, x = f->a.x + FM_HINT_LEFT;
+
+  fm_hints_pack(h, n, f->e.x - f->a.x - FM_HINT_LEFT);
+  for(i = 0; i < n; i++)
+  {
+    if(!h[i].shown)
+      continue;
+    if(h[i].button)
+      e_pr_str(x, y, (char *)h[i].text, f->fb->nz.fb, h[i].hot, -1, f->fb->ns.fb, f->fb->nt.fb);
+    else
+      e_fm_key_hint(f, x, y, (char *)h[i].text);
+    x += (int)strlen(h[i].text) + FM_HINT_GAP;
+  }
+}
+
 /* drawing out the file-manager,
    first buttons, than the dir tree and file list */
 int WpeDrawFileManager(FENSTER * f)
 {
   FLBFFR         *b = e_window_files(f);
   int             i, j;
-  int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4;
+  int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4, key_y;
 
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
       e_pr_char(i, j, ' ', f->fb->nt.fb);
 
-  if(NUM_LINES_ON_SCREEN <= 17)
-    by = FM_SHORT_LIST_BELOW - 2;   /* no row of keys: the lists end a row above the edge */
-  else if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
-    by = 2;
-
-  if(NUM_LINES_ON_SCREEN > 17)
+  if(NUM_LINES_ON_SCREEN <= FM_HINT_ROWS_SHORT)
   {
-    /* For Add-to-project, Esc keeps the added files and returns to the
-       project window, so label it Done rather than Cancel. */
-    if(b->sw == 5)
-      e_fm_key_hint(f, f->a.x + 4, f->e.y - by, "Esc:Done");
-    else
-      e_fm_key_hint(f, f->a.x + 4, f->e.y - by, "Esc:Cancel");
-    e_fm_key_hint(f, f->a.x + 17, f->e.y - by, "Alt-C:ChDir");
-
-    if(b->sw == 1 && NUM_COLS_ON_SCREEN >= 34)
-      e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Alt-R:Read");
-    else if(b->sw == 2 && NUM_COLS_ON_SCREEN >= 35)
-      e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Alt-W:Write");
-    else if(b->sw == 4 && NUM_COLS_ON_SCREEN >= 34)
-      e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Alt-S:Save");
-    else if(b->sw == 3 && NUM_COLS_ON_SCREEN >= 37)
-      e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Alt-E:Exec");
-    else if(b->sw == 5 && NUM_COLS_ON_SCREEN >= 33)
-      e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Enter:Add");
-    else if(b->sw == 0 && b->prj_sel)
+    by = FM_SHORT_LIST_BELOW - 2;   /* no row of keys: the lists end a row above the edge */
+    key_y = 0;
+    if(f->e.y - f->a.y > FM_LEAST_H)
     {
-      if(NUM_COLS_ON_SCREEN >= 33)
-      {
-        if(b->prj_sel == FM_PRJ_NEW)
-          /* New Project: Enter on the typed name creates the project. */
-          e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Enter:Create");
-        else
-          /* Open Project: Enter moves into the file list to pick a .prj. */
-          e_fm_key_hint(f, f->a.x + 31, f->e.y - by, "Enter:Select File");
-      }
-    }
-    else if(b->sw == 0)
-    {
-      if(NUM_COLS_ON_SCREEN >= 35)
-        e_pr_str((f->a.x + 28), f->e.y - by, "MKdir", f->fb->nz.fb, 1, -1,
-                 f->fb->ns.fb, f->fb->nt.fb);
-      if(NUM_COLS_ON_SCREEN >= 49)
-        e_pr_str((f->a.x + 37), f->e.y - by, "Attributes", f->fb->nz.fb, 0, -1,
-                 f->fb->ns.fb, f->fb->nt.fb);
+      by = 0;                      /* the keys take the last row inside the frame, the lists end a row higher */
+      key_y = f->e.y - 1;
     }
   }
+  else
+  {
+    if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
+      by = 2;
+    key_y = f->e.y - by;
+  }
+
+  /* The hints stand a row above the window's lower edge; a short screen has no row for them and they stand on the
+     frame itself, so they are there at every size. */
+  if(key_y > 0)
+    fm_hints_draw(f, b, key_y);
   if(b->sw == 0 && !b->prj_sel && NUM_LINES_ON_SCREEN > 19)
   {
     e_pr_str((f->a.x + 4), f->e.y - 2, "Move", f->fb->nz.fb, 0, -1,

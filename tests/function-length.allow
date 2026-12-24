@@ -54,7 +54,7 @@ we_fl_fkt.c e_read_info 76
 we_fl_unix.c WpeAssemblePath 68
 we_fl_unix.c WpeCreateFileManager 245
 we_fl_unix.c WpeCreateWorkingDirTree 94
-we_fl_unix.c WpeDrawFileManager 130
+we_fl_unix.c WpeDrawFileManager 104
 we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
 we_fl_unix.c WpeHandleFileManager 989

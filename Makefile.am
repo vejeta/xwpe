@@ -3862,6 +3862,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_file_manager_copy.py \
   tests/test_file_manager_folder.py \
   tests/test_file_manager_layout.py \
+  tests/test_file_manager_key_row.py \
   tests/test_file_manager_names.py \
   tests/test_file_manager_rows.py \
   tests/test_file_manager_typeahead.py \

@@ -329,7 +329,7 @@ we_debug.c:e_lsp_menu_items:* 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_ui_inlay:* 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_ui_semantic:* 1 not yet generated from the table, K-d1
 we_debug.c:e_scala_pin_jdk:* 2 not yet generated from the table, K-d1
-we_fl_unix.c:WpeDrawFileManager:* 5 not yet generated from the table, K-d1
+we_fl_unix.c:fm_hints_collect:STR 5 not yet generated from the table, K-d1
 we_lsp.c:-:* 1 not yet generated from the table, K-d1
 we_prog.c:e_d_pane_takes_key:WPE_CR 2 not yet in the table, context editing (K-d1)
 we_prog.c:e_make_multifile_hint:* 1 not yet generated from the table, K-d1
