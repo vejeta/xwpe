@@ -64,6 +64,7 @@ we_ai_ui.c:ai_mp_key:* 1 dialog field editing
 we_ai_ui.c:ai_pick_move:* 6 dialog field editing
 we_ai_ui.c:e_ai_prompt:* 10 dialog field editing
 we_ai_ws.c:ws_review_answer:* 1 dialog field editing
+we_ai_ws.c:ws_back_review:WPE_ESC 1 the cancel key has its own owner
 we_ai_ws.c:ws_review_commit_asked:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
 we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys

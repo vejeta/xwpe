@@ -621,6 +621,7 @@ static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_
 #define WS_LOOK_NONE (-1)
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
 static int           ck_look_unknown;  /* how many places the last look could not see */
+static int           ck_places_said;   /* how many places it could not open the review he read last named */
 static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
@@ -826,6 +827,7 @@ void wpe_ai_checkpoint_folders_sweep(void)
 }
 
 static void ws_answered_forget(void);
+static void ws_back_forget(void);
 
 static void ck_clear(void)
 {
@@ -834,6 +836,7 @@ static void ck_clear(void)
  ck_rec = NULL;
  ws_sentences_forget();
  ws_answered_forget();
+ ws_back_forget();
  ws_hash_forget();
  ws_store_drop();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
@@ -7060,6 +7063,140 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
 
 /** What a revert answers for a file that the record says r leaves where the run put it. */
 #define WS_REVERT_KEPT 1
+
+/* ---- the way back from a revert -------------------------------------------
+   r is a decision he can take back.  Before a file is put back, the text that
+   goes away is kept in the run's folder beside the old ones, and a second list
+   says for each file how to bring it back.  When the review is over the
+   checkpoint that is held becomes a kept review of that list (ws_back_begin),
+   so the way back is a revert like any other, with its rule for a file that was
+   written since, and it can be taken back in its turn. */
+static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind);
+
+static WpeKeptList ws_back;          /* the list, while the files are put back */
+static int         ck_back_way;       /* what the held list undoes: 0 none, else WS_BACK_* */
+#define WS_BACK_REVERTED 1            /* his revert: r brings the assistant's work back */
+#define WS_BACK_BROUGHT  2            /* that in its turn: r reverts it again */
+
+/** ws_back_forget - Another checkpoint takes the place: there is no way back any more. */
+static void ws_back_forget(void)
+{
+ wpe_kept_free(&ws_back);
+ ck_back_way = 0;
+}
+
+/** ws_back_before - Read what is about to go away.  @k: its entry; @text/@len: its bytes, NULL when there are none to keep. */
+static void ws_back_before(const char *path, WpeKeptFile *k, char **text, size_t *len)
+{
+ WpeReadOutcome ro;
+ WsIdent now;
+ size_t size;
+
+ memset(k, 0, sizeof *k);
+ k->path = (char *)path;              /* the list copies it */
+ k->image = WPE_KEPT_NO_IMAGE;
+ k->mode = WPE_KEPT_NO_MODE;
+ k->what = WPE_KEPT_ALONE;
+ *text = NULL;
+ *len = 0;
+ ws_ident_take(path, &now, &size);
+ if (now.what == WS_ID_GONE) k->what = WPE_KEPT_MADE;        /* the revert makes it: the way back takes it away */
+ if (now.what != WS_ID_FILE) return;
+ k->mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
+ *text = ws_read_before_image(path, len, &ro);
+}
+
+/** ws_back_after - The file is back: note how to undo that. */
+static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
+{
+ WsIdent now;
+ size_t size;
+
+ if (wpe_kept_find(&ws_back, k->path)) return;
+ ws_ident_take(k->path, &now, &size);
+ if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ k->gone = now.what == WS_ID_GONE;
+ if (text) {
+  ws_kept_store_copy(f, k, text, len);
+  if (k->image == WPE_KEPT_NO_IMAGE) return;
+ } else if (k->what != WPE_KEPT_MADE || now.what != WS_ID_FILE) return;
+ if (!ws_back.root && wpe_kept_begin(&ws_back, ck_rdir) != 0) return;
+ if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for %s", k->path);
+}
+
+/** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
+static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
+{
+ WpeKeptFile way;
+ char *text;
+ size_t len;
+ int rc;
+
+ ws_back_before(path, &way, &text, &len);
+ rc = ws_revert_path(f, path, kind);
+ if (rc == 0) ws_back_after(f, &way, text, len);
+ free(text);
+ return rc;
+}
+
+/** ws_back_too_large - Name, before he answers, the files whose text r would take away for good. */
+static void ws_back_too_large(FENSTER *f, const ws_change *c, int n)
+{
+ char line[WPE_PATH_SIZE + 32];
+ struct stat st;
+ int i, said = 0;
+
+ for (i = 0; i < n; i++) {
+  if (i > 0 && strcmp(c[i].path, c[i - 1].path) == 0) continue;
+  if (wpe_ckrec_kind_is_kept(c[i].kind) || lstat(c[i].path, &st) != 0) continue;
+  if (S_ISREG(st.st_mode) && st.st_size <= WPE_AI_BEFORE_IMAGE_MAX) continue;
+  if (!said) wpe_ai_message("[AI] r cannot be taken back for:", f);
+  said = 1;
+  WPE_FMT_SHOWN(line, S_ISREG(st.st_mode) ? "   (too large) %s" : "   (no plain file) %s", ws_path_under_root(c[i].path, ck_dir));
+  wpe_ai_message(line, f);
+ }
+}
+
+/**
+ * ws_back_begin - The review is over and files were put back: hold the way back in the checkpoint's place.
+ *
+ * What the user gets: Alt-A O offers it until his next task takes a checkpoint
+ * or he leaves the editor.  It is no review he owes: nothing waits for it and
+ * nothing asks for it.
+ * Return: 1 when there is a way back, 0 when nothing was put back.
+ */
+static int ws_back_begin(void)
+{
+ WpeCkRecord *fresh;
+
+ if (ws_back.n == 0) return 0;
+ fresh = ws_new_record();
+ if (!fresh) return 0;
+ ws_kept_forget();
+ ws_answered_forget();
+ ws_hash_forget();
+ ws_store_drop();
+ wpe_ckrec_free(ck_rec);
+ ck_rec = fresh;
+ wpe_ckrec_hold_root(ck_rec, ck_dir);
+ ck_kept = ws_back;
+ memset(&ws_back, 0, sizeof ws_back);
+ ck_mode = WS_CK_KEPT;
+ ck_seen = 1;
+ ck_places_said = 0;
+ ck_back_way = ck_back_way == WS_BACK_REVERTED ? WS_BACK_BROUGHT : WS_BACK_REVERTED;
+ wpe_ai_changeset_stale();
+ ws_ck_settle();                      /* nothing waits: the folder goes with the next checkpoint or the editor */
+ wpe_ai_trace("changeset way back files=%d way=%d", ck_kept.n, ck_back_way);
+ return 1;
+}
+
+/** wpe_ai_changeset_back - See we_ai.h. */
+int wpe_ai_changeset_back(int *brought)
+{
+ *brought = ck_back_way == WS_BACK_BROUGHT;
+ return ck_back_way ? ck_kept.n : 0;
+}
 
 /**
  * ws_revert_path - Put one file back the way the checkpoint found it.
@@ -13293,6 +13430,16 @@ static void ws_say_not_reverted(FENSTER *f, int left)
  * Esc stops the loop at the file it is on, the files after it stay as the run wrote them, and one line says
  * how many.  The review is then shown again.
  */
+/** ws_back_say_done - What came of bringing his reverted files back. */
+static void ws_back_say_done(FENSTER *f, int back, int left)
+{
+ char line[128];
+
+ if (left > 0) WPE_FMT_SHOWN(line, "[AI] brought back: %d of %d files, the others stay as they are", back, back + left);
+ else WPE_FMT_SHOWN(line, "[AI] brought back: %d file%s", back, back == 1 ? "" : "s");
+ wpe_ai_message(line, f);
+}
+
 static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_reverted)
 {
  WpeAiWaitScope scope;
@@ -13313,7 +13460,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
    break;
   }
   if (pass > 0 && ck_mode == WS_CK_GIT && i >= ahead) ahead = ws_restore_ahead_fetch(c, n, i);
-  rc = ws_revert_path(f, c[i].path, c[i].kind);
+  rc = ws_revert_and_note(f, c[i].path, c[i].kind);
   if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
    ws_list_push(&kept, &nk, &kc, ws_strdup(c[i].path));
@@ -13324,7 +13471,8 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
  wpe_ai_wait_scope_leave(&scope);
  *not_reverted = nb + nk;                  /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
- if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
+ if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, nb + nk);
+ else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
  wpe_ai_free_list(seen, ns);
@@ -13346,7 +13494,7 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
  int rc;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
- rc = ws_revert_path(f, path, kind);
+ rc = ws_revert_and_note(f, path, kind);
  wpe_ai_wait_scope_leave(&scope);
  return rc;
 }
@@ -13522,6 +13670,59 @@ static int ws_review_leaves(FENSTER *f)
  wpe_ai_message("[AI] left for later: nothing more was kept or reverted", f);
  wpe_ai_trace("changeset review left");
  return WS_REVIEW_LATER;
+}
+
+/** ws_back_show - The files of the way back, a row for each, and its keys. */
+static void ws_back_show(FENSTER *f)
+{
+ int i, reverted = ck_back_way == WS_BACK_REVERTED;
+ char line[WPE_PATH_SIZE + 64];
+
+ wpe_ai_message(reverted ? "[AI] you reverted these:" : "[AI] you brought these back:", f);
+ for (i = 0; i < ck_kept.n; i++) {
+  WsIdent now;
+  WsKeptNow stands = ws_kept_judge(&ck_kept.file[i], &now);
+  const char *how = stands == WS_KEPT_AS_LEFT ? "" : stands == WS_KEPT_BACK ? " (done)" : " (changed since: r leaves it)";
+
+  WPE_FMT_SHOWN(line, "   %s%s", ws_path_under_root(ck_kept.file[i].path, ck_dir), how);
+  wpe_ai_message(line, f);
+ }
+ wpe_ai_message(reverted ? "   r = bring them back" : "   r = REVERT them again", f);
+ wpe_ai_message("   Esc = leave them so", f);
+}
+
+/**
+ * ws_back_review - He opened the way back from his revert: r takes it, Esc leaves things as they are.
+ * @f: any window of the editor.
+ *
+ * What the user gets: a revert of everything is not the end of the assistant's
+ * work.  A file that he or another program wrote since is named and left
+ * alone, as in every review.
+ */
+static void ws_back_review(FENSTER *f)
+{
+ WpeAsk ask = WPE_ASK("review");
+ ws_change *c = NULL;
+ int n = 0, not_done = 0;
+
+ ws_ids_forget();
+ ws_collect_changes(&c, &n);
+ ws_back_show(f);
+ ws_ask_settle(f, &ask);
+ wpe_ai_trace("changeset review settled");
+ wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_can_wait();
+ for (;;) {
+  int k = ws_review_key(f, &ask);
+
+  if (k == WPE_AI_KEY_ELSEWHERE || k == WPE_ESC) break;
+  if (k != 'R') { wpe_ai_question_not_mine(k); continue; }
+  if (!wpe_ai_question_may_answer(k)) continue;
+  (void)ws_revert_all(f, c, n, 0, &not_done);
+  (void)ws_back_begin();
+  break;
+ }
+ ws_free_changes(c, n);
 }
 
 /* The review's keys in one line for the bottom row, and the form for a narrow screen. */
@@ -13712,7 +13913,7 @@ static int ws_kept_complete(FENSTER *f, int keep)
 /* Why the last round or look did not see everything, or WPE_CK_WHY_NONE; how many places it could not open; and
    how many the review he read last named. */
 static WpeCkWhy ck_unread_why = WPE_CK_WHY_NONE;
-static int      ck_unread_places, ck_places_said;
+static int      ck_unread_places;
 
 /** ws_note_was_there - Did the checkpoint already fail to reach this place? */
 static int ws_note_was_there(const WpeCkNote *now)
@@ -13987,6 +14188,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  ws_say_ignored_made(f, *c, *n);
  ws_say_quiet_changed(f, *c, *n);
  wpe_ai_trace("changeset n=%d unknown=%d", *n, *unseen);
+ ws_back_too_large(f, *c, *n);
  ws_show_review_keys(f);
  return *n;
 }
@@ -14074,6 +14276,7 @@ int wpe_ai_changeset_review(FENSTER *f)
  ws_left_by_esc = 0;
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
+ if (ck_back_way) { ws_back_review(f); return 0; }
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;
@@ -14095,7 +14298,7 @@ int wpe_ai_changeset_review(FENSTER *f)
   if (answer == WS_REVIEW_LATER) return 0;       /* not seen yet: it is owed, and kept on disk, as before */
   if (answer != WS_REVIEW_AGAIN) {
    if (ws_round_git_silent()) ws_review_stays(f);                 /* he answered what he saw */
-   else ws_review_over();
+   else if (!ws_back_begin()) ws_review_over();
    return kept;
   }
  }

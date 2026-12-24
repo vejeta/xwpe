@@ -48,6 +48,7 @@ K4|word|Esc|we_opt.c|e_opt_text_words|2|the line of a question that opened by it
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai_ui.c|ai_question_opens_in|2|the pane line of a question that opened unarmed: Esc refuses it, and leaves a review for later
 K4|claim|the assistant's task|we_ai_ws.c|ws_show_review_keys|1|the review's own rows: Esc is read by its loop (ws_review_answer) and leaves it for later
+K4|claim|the assistant's task|we_ai_ws.c|ws_back_show|1|the rows of the way back from a revert: Esc is read by its loop (ws_back_review)
 K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_LINE|1|the same key, on the bottom row at a key the review does not know
 K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_SHORT|1|the same words for a narrow screen
 K4|claim|the assistant's task|we_ai_ui.c|AI_UNASKED_FMT|1|the rows of a review that stands where he asked for a task: his Esc is read by the review's loop, which leaves it unanswered
@@ -142,6 +143,7 @@ K5|result|we_ai_ui.c|e_ai_prompt|2|reads the prompt box's result, not a key
 K5|loop|we_ai_ws.c|ws_ask_file_by_file|2|the file-by-file review reads its keys: Esc leaves it
 K5|result|we_ai_ws.c|ws_hook_ask_each|1|file by file: Esc stops asking, the files not yet answered are no
 K5|loop|we_ai_ws.c|ws_review_answer|1|the review's key reader: Esc is its answer
+K5|loop|we_ai_ws.c|ws_back_review|1|the key reader of the way back from a revert: Esc leaves the files as they are
 K5|word|we_bindings.c|-|5|the key table's own rows name the key (Ctrl-K Ctrl-C, the comment chord, is a fifth)
 K5|word|we_bindings.c|wpe_legacy_key|1|folds Ctrl-[ to the key it is, under a key protocol
 K5|result|we_block.c|e_blck_read|1|returns the cancelled result code

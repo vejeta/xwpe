@@ -393,6 +393,10 @@ Bugs fixed in 1.6.x:
   you open the review with Alt-A O or a click.
   With a review on the screen, Alt-A and another letter does what it says (Alt-A a
   goes to the chat) and the review goes on waiting.
+* A revert of the assistant's changes can be taken back.  r took its texts away
+  for good; now Alt-A O and r bring them back, new files too, until your next
+  task.  A file you wrote since is left alone, and one too large to keep is named
+  before you answer.
 * Esc leaves every review of the assistant's changes for later.  It kept all of
   them when you had opened the review yourself, and r was gone.  Now only a keeps
   and only r reverts; Esc under f leaves the files not yet asked about, and your

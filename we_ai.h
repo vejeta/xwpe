@@ -1079,6 +1079,9 @@ int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter wh
  * (it was stopped, or did not answer) or a place could not be opened: only a
  * review that was seen whole is over. */
 int   wpe_ai_changeset_review(struct FNST *f);
+/* How many files the way back from his last revert holds, 0 when there is none.  @brought: receives 1 when they
+ * were brought back already and the way back reverts them again. */
+int   wpe_ai_changeset_back(int *brought);
 /* He left the last review for later with Esc: it is not over (wpe_ai_changeset_unseen). */
 int   wpe_ai_changeset_left(void);
 /* Why the last round of the review did not see everything ("git did not answer"), "" when it did. */

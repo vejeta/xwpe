@@ -13566,6 +13566,32 @@ static void ai_review_put_aside(FENSTER *f)
   ai_question_unwait();
 }
 
+/**
+ * ai_back_say - Say how to take a revert back, right after it.
+ *
+ * What the user gets: r is not the end of the assistant's work.  The line
+ * names the key and stands under the revert's own line; nothing waits for it.
+ */
+static void ai_back_say(FENSTER *f)
+{
+ char key[AI_KEY_LABEL_MAX], line[120];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+ int brought, files = wpe_ai_changeset_back(&brought);
+
+ if (files <= 0 || !label)
+  return;
+ WPE_FMT_SHOWN(line, "[AI] %s, then r: %s", label, brought ? "reverts them again" : "brings the assistant's texts back");
+ wpe_ai_message(line, f);
+}
+
+/** ai_back_offered - Is there a revert to take back, and nothing at work that could hold other changes? */
+static int ai_back_offered(void)
+{
+ int brought;
+
+ return wpe_ai_changeset_back(&brought) > 0 && !wpe_ai_busy() && !wpe_ai_host_turn_active();
+}
+
 static int ai_menu_dispatch_key(FENSTER *f, int key);
 
 /** ai_put_off_turn - At the key loop's turn: do what the key that left the review does. */
@@ -13608,6 +13634,10 @@ static void ai_review_changes(FENSTER *f)
  g_ai_net_elsewhere = 0;
  g_ai_unasked_next = 0;                /* there was nothing to show */
  ai_question_over();
+ if (letter && !wpe_ai_changeset_unseen()) {        /* the way back from a revert: nothing is owed */
+  (void)wpe_paint_at_turn(ai_put_off_turn, (void *)(intptr_t)letter, "what your key does");
+  return;
+ }
  if (letter) {
   ai_review_put_off(letter);
   return;
@@ -13621,6 +13651,7 @@ static void ai_review_changes(FENSTER *f)
   return;
  }
  ai_behind_review_set(0, NULL, NULL);
+ ai_back_say(f);
  ai_task_box_due();
 }
 
@@ -16596,6 +16627,12 @@ static int e_ai_menu_open_question(FENSTER *f)
 {
  void *gen;
 
+ if (!ai_question_waits() && ai_back_offered()) {        /* nothing waits: the way back from his last revert */
+  g_ai_review_owed = 1;
+  ai_question_acted();
+  ai_review_opens_by_key();
+  return 0;
+ }
  if (!ai_question_waits()) {
   wpe_ai_flash(f, AI_NO_QUESTION_LINE);
   return 0;
@@ -30435,7 +30472,7 @@ static int ai_menu_row_shown(const struct ai_menu_row *r)
  if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
- if (r->fkt == e_ai_menu_open_question) return ai_question_waits();
+ if (r->fkt == e_ai_menu_open_question) return ai_question_waits() || ai_back_offered();
  return 1;
 }
 

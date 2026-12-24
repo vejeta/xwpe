@@ -2801,7 +2801,12 @@ for @kbd{Alt-A O}, and your next task puts it aside on disk.  Under @kbd{f} each
 file asks @kbd{y} keep or @kbd{n} revert; @key{Esc} there leaves that file and
 those not yet asked about for later, and what you answered stands: a file you
 kept is not listed again.  @key{Enter}, @key{Space} and any other key answer
-nothing, and the bottom row names the review's keys.  The commit holds the listed files that git tracked before the run or that the
+nothing, and the bottom row names the review's keys.  A revert can be taken back:
+the texts it takes away are kept beside the old ones, and @samp{Messages} says
+@samp{[AI] Alt-A O, then r: brings the assistant's texts back}.  It holds for
+@kbd{r} and for each file under @kbd{f}, until your next task takes its
+checkpoint or you leave the editor; a file written since is left and named.  A
+file too large to keep (over 4 MB), or a link, is named before you answer.  The commit holds the listed files that git tracked before the run or that the
 run created, and nothing else: a file you had untracked or ignored is named
 as left out of the commit, and an edit of yours made before the run stays
 uncommitted where you left it.  The commit needs git 2.31 or later: with an
