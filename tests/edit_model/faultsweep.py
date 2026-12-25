@@ -107,6 +107,14 @@ def made_but_for_the_rows(want, got):
             and _by_bytes(want) == _by_bytes(got))
 
 
+def made_with_its_rows_filled_later(want, got):
+    """Is @got the state @want, all the user has of it, with only the records of its Undo step cut otherwise?  The command
+    ran out of memory at the rows of its seams, and the end of the key, which is no part of the command, filled them
+    (e_buffer_key_settle): they went into the command's record and are no record of their own."""
+    return (want is not None and got is not None and want["undo records"] != got["undo records"]
+            and all(want[k] == got[k] for k in want if k != "undo records"))
+
+
 class _Recorder(lockstep.Walk):
     """A walk that keeps the keys it typed, step by step."""
 
@@ -151,6 +159,7 @@ class Sweep:
         self.style = row.style
         self.whole = False                       # the last try made the action whole, its rows filled
         self.rows_left = 0                       # tries where only the rows were left (made_but_for_the_rows)
+        self.rows_later = 0                      # tries where the end of the key filled them (made_with_its_rows_filled_later)
         self.wrong = []
 
     @contextlib.contextmanager
@@ -211,6 +220,10 @@ class Sweep:
                 self.rows_left += 1
                 self.undo_and_redo_are_right(s, t, n, start, state)
                 return False                     # made; only its rows were not filled
+            if differs(start, state) and made_with_its_rows_filled_later(step.state, state):
+                self.rows_later += 1
+                self.undo_and_redo_are_right(s, t, n, start, state)
+                return False                     # made, and its rows filled as the key ended
             said = model.STATUS_NOMEM in "\n".join(s.display()[-2:])
             bad = differs(start, state)
             if not said and not bad and not differs(step.state, start):
@@ -285,7 +298,7 @@ class Sweep:
     def result(self):
         return {"walk": self.name, "steps": len(self.steps), "sessions": self.sessions, "refusals": self.refusals,
                 "actions": sorted([p, a, n] for (p, a), n in self.actions.items()), "sampled": self.sampled,
-                "made, rows not filled": self.rows_left, "most allocations": self.most, "lost": [list(x) for x in self.lost], "wrong": self.wrong}
+                "made, rows not filled": self.rows_left, "made, rows filled at the key's end": self.rows_later, "most allocations": self.most, "lost": [list(x) for x in self.lost], "wrong": self.wrong}
 
 
 def main():

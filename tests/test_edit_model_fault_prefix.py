@@ -46,3 +46,24 @@ def test_the_sweep_names_what_a_refusal_changed():
     for field, other in (("text", [("S", b"ab")]), ("markers", [(1, 0)]), ("undo records", [])):
         assert faultsweep.differs(state, dict(state, **{field: other})) == [field]
     assert faultsweep.differs(state, None) == ["the window"]
+
+
+STATE = {"text": [("S", b"alpha "), ("H", b"beta")], "line breaks": 0, "cursor": (1, 2), "block": ((0, 0), (1, 2)),
+         "markers": [(0, 1)], "breakpoints": [0], "undo steps": 2, "redo steps": 0, "undo records": ["a", "b"],
+         "redo records": [], "clipboard": [("H", b"beta")]}
+
+
+# @scenario SC-edit-model-33
+def test_only_the_cut_of_the_records_may_differ_when_the_end_of_the_key_filled_the_rows():
+    """A command whose rows were filled as the key ended is right with one record less in its step; with anything else of
+    what the user has changed as well, a letter or a place, it is a loss and stays one."""
+    one_record = dict(STATE, **{"undo records": ["a"]})
+    assert faultsweep.made_with_its_rows_filled_later(STATE, one_record)
+    changed = {"text": [("S", b"alpha "), ("H", b"betA")], "line breaks": 1, "cursor": (1, 1), "block": ((0, 0), (1, 1)),
+               "markers": [(0, 2)], "breakpoints": [], "undo steps": 1, "redo steps": 1, "redo records": ["r"],
+               "clipboard": []}
+    assert set(changed) == set(STATE) - {"undo records"}, "every field has its loss here"
+    for field, other in changed.items():
+        assert not faultsweep.made_with_its_rows_filled_later(STATE, dict(one_record, **{field: other})), field
+    assert not faultsweep.made_with_its_rows_filled_later(STATE, dict(STATE)), "that is made whole"
+    assert not faultsweep.made_with_its_rows_filled_later(STATE, None)
