@@ -100,8 +100,9 @@ def test_two_clears_in_a_row_do_not_take_what_the_other_editor_says_next(tmp_pat
 
 # @scenario SC-ai-agent-186
 def test_a_clear_that_cannot_reach_the_disk_says_so(tmp_path):
-    """Another editor holds the record for longer than a clear waits: the clear is made here, the line says that it is
-    NOT on the disk, and nothing was written; the next try, with the record free, writes it."""
+    """Another editor holds the record: the clear is made here and nothing waits (the editor takes keys at once), the
+    line says that it is NOT on the disk yet, and nothing was written; when the record is let go the clear reaches the
+    disk by itself, on the loop's timer, with no key pressed."""
     ws = tmp_path
     with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
         _ask(a, "question one", True, 1)
@@ -112,15 +113,56 @@ def test_a_clear_that_cannot_reach_the_disk_says_so(tmp_path):
         try:
             a.key(ALT.AI)
             a.key("n", delay=0.8)
-            assert wait_until(a, lambda: "NOT on the disk" in "\n".join(a.display()), WAIT_S,
+            assert wait_until(a, lambda: "NOT on the disk yet" in "\n".join(a.display()), WAIT_S,
                               what="the line that says the clear is not on the disk")
             assert "question one" in " ".join(_turns(ws)), "the record was written while it was locked"
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
-        a.key(ALT.AI)
-        a.key("n", delay=0.8)                           # the record is free: the clear reaches the disk
-        assert wait_until(a, lambda: _record(ws) is None, WAIT_S, what="the clear to reach the disk")
+        assert wait_until(a, lambda: _record(ws) is None, WAIT_S,
+                          what="the clear to reach the disk when the record was let go")
+
+
+# @scenario SC-ai-agent-186
+def test_a_save_that_found_the_record_held_is_made_when_it_lets_go_with_no_key_pressed(tmp_path):
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            _ask(a, "question two", False, 2)           # he types on at once: the editor does not stop for the lock
+            assert "question two" not in " ".join(_turns(ws)), "the turn was written while the record was held"
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        assert wait_until(a, lambda: "question two" in " ".join(_turns(ws)), WAIT_S,
+                          what="the turn to be saved when the record was let go")
+    turns = " ".join(_turns(ws))
+    assert "question one" in turns and "question two" in turns, turns
+
+
+# @scenario SC-ai-agent-186
+def test_an_editor_that_ends_while_the_record_is_held_says_the_conversation_could_not_be_kept(tmp_path):
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            _ask(a, "question two", False, 2)
+            a.key("\033")                               # leave the pane, then end the editor while the record is held
+            a.key("\033x", delay=0.8)
+            a.ended_within(30)
+            assert "could not be kept" in " ".join(" ".join(a.display()).split()), "\n".join(a.display())
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+    assert "question two" not in " ".join(_turns(ws)), "the held record was written"
 
 
 # @scenario SC-ai-agent-186

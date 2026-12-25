@@ -1272,6 +1272,9 @@ void  wpe_conv_reset(WpeConv *c);
 /* 1 when the last clear of this conversation could not be written to the disk (the record was busy for a while, or the
    write failed): the pane says that it is NOT cleared there. */
 int   wpe_conv_clear_unsaved(const WpeConv *c);
+/* As the editor ends: one last try, with no wait, for each save or clear that found the record held by another editor.
+   A notice is kept (printed after the display's end) when one still could not be made.  Return: how many were held. */
+int   wpe_conv_flush_pending(void);
 /* The next request of the CLI backend resumes this conversation's session id, and no other's. */
 void  wpe_conv_arm_cli(WpeConv *c);
 /* Add a turn to the conversation.  The role is one of the two the editor

@@ -1705,6 +1705,9 @@ static void e_exit_session(int keep_work)
  wpe_end_deadline_cancel();  /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
+#ifdef WPE_AI
+ (void)wpe_conv_flush_pending();   /* a save or a clear that found the record held: one last try, with no wait */
+#endif
  e_exit_teardown();
  e_notices_print_kept();  /* after the display's end, where the user can read them */
  wpe_run_folder_end();    /* last: the teardown above still writes below it */

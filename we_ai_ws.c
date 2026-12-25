@@ -5590,7 +5590,9 @@ struct WpeConv {
                                 ones, each with the name of its moment (we_ai_record.c); its turns are the arrays below */
  char   last_seen[WPE_REC_NAME_MAX]; /* the name of the newest turn this editor saw in the file, "" for none */
  unsigned name_count;        /* makes a name unique among the names this editor makes */
- int    clear_unsaved;       /* the last clear could not be written to the disk: the pane says so */
+ int    clear_unsaved;       /* the last clear is not on the disk yet (another editor held the record): the pane says so */
+ int    save_pending;        /* a save found the record held by another editor: it is tried again on the loop's timer */
+ int    clear_pending;       /* a clear found the record held: the same */
  int    declined;            /* a hosted talk: the engine could not go on with its kept session, so it is not offered again by
                                 itself in this editor (not kept in the file: another editor offers it as usual) */
  int    file_seen;           /* this editor read or wrote the file: a file gone later was taken away by another editor */
@@ -18608,7 +18610,8 @@ static WpeConv *conv_slot_for(const char *place)
   if (!ws_convs[i].in_use) at = i;
  if (at < 0)                                          /* all kept: the oldest at rest goes (it was saved when its run ended) */
   for (i = 0; i < WS_CONV_MAX; i++)
-   if (ws_convs[i].held == 0 && (at < 0 || ws_convs[i].used < ws_convs[at].used)) at = i;
+   if (ws_convs[i].held == 0 && !ws_convs[i].save_pending && !ws_convs[i].clear_pending &&   /* what waits for the record is not let go */
+       (at < 0 || ws_convs[i].used < ws_convs[at].used)) at = i;
  if (at < 0) return NULL;
  if (ws_convs[at].in_use) conv_note_let_go(ws_convs[at].place);
  conv_empty(&ws_convs[at]);
@@ -18694,7 +18697,6 @@ WpeConv *wpe_conv_open_hosted(FENSTER *f, const char *engine)
 
 #define WS_LOCK_NONE (-1)     /* there is no folder yet to lock: this editor is the first to write */
 #define WS_LOCK_BUSY (-2)     /* another editor holds the lock */
-static int ws_record_lock_wait(void);
 static void ws_record_lock_give(int fd);
 
 /**
@@ -18753,50 +18755,39 @@ static int ws_clear_file(const char *leaf)
  return rc != 0 ? -1 : had;
 }
 
+static void ws_retry_arm(void);
+static int ws_record_lock_take(void);
+
+/** The place whose hosted talks a clear still has to take from the disk: another editor held the record. "" for none. */
+static char ws_hosted_clear_place[WPE_PATH_SIZE];
+
 /**
- * wpe_conv_clear_hosted - Take away the talks with every hosted engine in this window's folder or project.
- * @f: the window; @failed: receives how many records could not be removed.
- * Return: how many talks were removed.
- *
- * What the user gets: "Clear conversation" clears what he said to a hosted engine of this folder too, the file and
- * the engine's session word, whichever engine it was: nothing of his words stays on the disk for a later /resume.
- * A talk a live session holds is emptied in memory as well.
+ * ws_hosted_clear_disk - Clear the files of the talks with hosted engines of @place, once, with the record's lock.
+ * @failed: counts the files that could not be cleared.
+ * Return: how many talks were cleared, or WS_CLEAR_BUSY when another editor holds the record (nothing was written).
  */
-int wpe_conv_clear_hosted(FENSTER *f, int *failed)
+#define WS_CLEAR_BUSY (-1)
+static int ws_hosted_clear_disk(const char *place, int *failed)
 {
- char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE], head[WS_LEAF_MAX], path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ char head[WS_LEAF_MAX], leaf[WS_LEAF_MAX], path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(WS_READ_WHAT);
  WpeReadOutcome o;
  struct dirent *e;
- DIR *d;
+ DIR *d = NULL;
  char *slash;
  size_t hl;
- int removed = 0, i, lock;
+ int removed = 0, lock = ws_record_lock_take();
 
- if (failed) *failed = 0;
- if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return 0;
- hl = strlen(place);
- for (i = 0; i < WS_CONV_MAX; i++) {                      /* a talk in memory goes empty, its file is removed below */
-  size_t pl = strlen(ws_convs[i].place);
-  if (!ws_convs[i].in_use || !ws_convs[i].engine[0] || pl <= hl + 1) continue;
-  if (ws_convs[i].place[pl - hl - 1] != '\n' || strcmp(ws_convs[i].place + pl - hl, place) != 0) continue;
-  conv_empty(&ws_convs[i]);
-  if (ws_convs[i].held == 0) memset(&ws_convs[i], 0, sizeof ws_convs[i]);
+ if (lock == WS_LOCK_BUSY) return WS_CLEAR_BUSY;
+ if (WPE_FMT_WHOLE(head, WS_HOSTED_LEAF_PREFIX "%lu-", wpe_place_hash(place)) == WPE_FMT_OK &&
+     WPE_FMT_WHOLE(leaf, "%s%s", head, "x") == WPE_FMT_OK &&
+     ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) == 0 &&
+     wpe_path_copy(dir, sizeof dir, path) == 0 && (slash = strrchr(dir, '/')) != NULL) {
+  *slash = '\0';
+  d = wpe_read_folder(dir, &ask, &o);
  }
- lock = ws_record_lock_wait();
- if (lock == WS_LOCK_BUSY) {                              /* not cleared on the disk: the caller says so */
-  if (failed) (*failed)++;
-  return 0;
- }
- if (WPE_FMT_WHOLE(head, WS_HOSTED_LEAF_PREFIX "%lu-", wpe_place_hash(place)) != WPE_FMT_OK) return 0;
- if (WPE_FMT_WHOLE(leaf, "%s%s", head, "x") != WPE_FMT_OK) return 0;
- if (ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) != 0) return 0;
- if (wpe_path_copy(dir, sizeof dir, path) != 0 || !(slash = strrchr(dir, '/'))) return 0;
- *slash = '\0';
- d = wpe_read_folder(dir, &ask, &o);
- if (!d) { ws_record_lock_give(lock); return 0; }
  hl = strlen(head);
- while ((e = readdir(d)) != NULL) {
+ while (d && (e = readdir(d)) != NULL) {
   size_t n = strlen(e->d_name);
   int had;
   if (n <= hl || strncmp(e->d_name, head, hl) != 0 || n < 8 || strcmp(e->d_name + n - 8, ".session") != 0) continue;
@@ -18804,9 +18795,44 @@ int wpe_conv_clear_hosted(FENSTER *f, int *failed)
   if (had < 0) { if (failed) (*failed)++; }
   else removed += had;
  }
- closedir(d);
+ if (d) closedir(d);
  ws_record_lock_give(lock);
  return removed;
+}
+
+/**
+ * wpe_conv_clear_hosted - Take away the talks with every hosted engine in this window's folder or project.
+ * @f: the window; @failed: receives how many records could not be cleared (or are waiting for another editor).
+ * Return: how many talks were cleared.
+ *
+ * What the user gets: "Clear conversation" clears what he said to a hosted engine of this folder too, the file and
+ * the engine's session word, whichever engine it was: nothing of his words stays on the disk for a later /resume.
+ * A talk a live session holds is emptied in memory as well.  When another editor holds the record the clear is
+ * made as soon as it lets go (the loop's timer), and at the editor's end once more; nothing waits meanwhile.
+ */
+int wpe_conv_clear_hosted(FENSTER *f, int *failed)
+{
+ char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
+ size_t hl;
+ int removed, i;
+
+ if (failed) *failed = 0;
+ if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return 0;
+ hl = strlen(place);
+ for (i = 0; i < WS_CONV_MAX; i++) {                      /* a talk in memory goes empty, its file is cleared below */
+  size_t pl = strlen(ws_convs[i].place);
+  if (!ws_convs[i].in_use || !ws_convs[i].engine[0] || pl <= hl + 1) continue;
+  if (ws_convs[i].place[pl - hl - 1] != '\n' || strcmp(ws_convs[i].place + pl - hl, place) != 0) continue;
+  conv_empty(&ws_convs[i]);
+  if (ws_convs[i].held == 0) memset(&ws_convs[i], 0, sizeof ws_convs[i]);
+ }
+ removed = ws_hosted_clear_disk(place, failed);
+ if (removed != WS_CLEAR_BUSY) return removed;
+ if (wpe_path_copy(ws_hosted_clear_place, sizeof ws_hosted_clear_place, place) != 0)   /* the record is held: the clear is made when it lets go */
+  ws_hosted_clear_place[0] = '\0';
+ ws_retry_arm();
+ if (failed) (*failed)++;                                 /* the caller says it is not on the disk yet */
+ return 0;
 }
 
 /** wpe_conv_program - See we_ai.h. */
@@ -19040,7 +19066,7 @@ static void ws_say_locked(WpeConv *c, FENSTER *f)
 {
  if (c->unkept_told || !f) return;
  c->unkept_told = 1;
- wpe_ai_pane_error(f, "the conversation is being saved by another editor; this turn is kept here and saved with the next one");
+ wpe_ai_pane_error(f, "the conversation is being saved by another editor; this turn is kept here and saved as soon as it lets go");
 }
 
 /**
@@ -19178,22 +19204,6 @@ static void conv_merge_with_file(WpeConv *c, int clearing)
  ws_session_in_free(&in);
 }
 
-/** WS_LOCK_TRIES - How often a clear tries the record's lock, and the wait between tries: a clear may not be left for later. */
-#define WS_LOCK_TRIES    20
-#define WS_LOCK_TRY_MS   10
-
-/** ws_record_lock_wait - The record's lock, tried again for a short bounded while.  Return: as ws_record_lock_take. */
-static int ws_record_lock_wait(void)
-{
- int i, lock = ws_record_lock_take();
-
- for (i = 1; lock == WS_LOCK_BUSY && i < WS_LOCK_TRIES; i++) {
-  (void)poll(NULL, 0, WS_LOCK_TRY_MS);
-  lock = ws_record_lock_take();
- }
- return lock;
-}
-
 /**
  * conv_write_locked - Join with the file, keep the written file as small as the reader takes, and write it.
  * @clearing: the save of a clear.  The record's lock is held.  Return: 0, or the write's failure (@wo says).
@@ -19240,6 +19250,8 @@ void wpe_conv_save(WpeConv *c, FENSTER *f)
  if (lock == WS_LOCK_BUSY) {                    /* another editor is writing: nothing is lost, the next save joins */
   wpe_ai_trace("session save waits: the record is locked by another editor");
   ws_say_locked(c, f);
+  c->save_pending = 1;                          /* tried again on the loop's timer, and once more at the editor's end */
+  ws_retry_arm();
   return;
  }
  if (conv_write_locked(c, 0, &wo) != 0) {
@@ -19248,6 +19260,7 @@ void wpe_conv_save(WpeConv *c, FENSTER *f)
   return;
  }
  ws_record_lock_give(lock);
+ c->save_pending = 0;                           /* this save wrote all that waited */
  wpe_ai_trace("session save %s cli=%zu n=%d", wo.path, c->cli ? strlen(c->cli) : (size_t)0, c->n);   /* the word stays out of the trace */
 }
 
@@ -19262,9 +19275,9 @@ int wpe_conv_clear_unsaved(const WpeConv *c)
  * @c: the conversation.
  *
  * What the user gets: a clear is never left for a later save: the file holds a clear with a name of its own (and no
- * turns), so an editor that had not heard of it cannot write the old talk back.  A busy record is tried again for a
- * short while; if it still cannot be written the editor says the conversation is NOT cleared on the disk
- * (wpe_conv_clear_unsaved).
+ * turns), so an editor that had not heard of it cannot write the old talk back.  One try is made, and nothing waits:
+ * when another editor holds the record the clear is kept here (wpe_conv_clear_unsaved says so) and made as soon as it
+ * lets go, on the loop's timer, and at the editor's end once more (wpe_conv_flush_pending).
  */
 void wpe_conv_reset(WpeConv *c)
 {
@@ -19277,12 +19290,94 @@ void wpe_conv_reset(WpeConv *c)
  conv_empty(c);                         /* the long results the model could read back and the folders granted go with it */
  wpe_rec_clear(&c->rec, name);
  c->clear_unsaved = 0;
+ c->save_pending = 0;                   /* what waited to be saved was cleared with the rest */
  if (ws_cli_owner == c) wpe_conv_arm_cli(c);
- lock = ws_record_lock_wait();
- if (lock == WS_LOCK_BUSY || conv_write_locked(c, 1, &wo) != 0)
-  c->clear_unsaved = 1;
- if (lock != WS_LOCK_BUSY) ws_record_lock_give(lock);
- wpe_ai_trace("session reset%s", c->clear_unsaved ? ": NOT written to the disk" : "");
+ lock = ws_record_lock_take();
+ if (lock == WS_LOCK_BUSY) {
+  c->clear_pending = c->clear_unsaved = 1;
+  ws_retry_arm();
+ } else {
+  c->clear_pending = 0;
+  if (conv_write_locked(c, 1, &wo) != 0) c->clear_unsaved = 1;
+  ws_record_lock_give(lock);
+ }
+ wpe_ai_trace("session reset%s", c->clear_unsaved ? ": not on the disk yet" : "");
+}
+
+/* ---- what waits for the record's lock: one try on the loop's timer, never a wait ---- */
+
+/** How long the loop leaves what waits for the record before it tries again (milliseconds). */
+#define WS_RETRY_MS 250
+
+static int ws_retry_timer = WPE_TIMER_NONE;
+
+/** ws_waits - Does a save or a clear wait for the record's lock? */
+static int ws_waits(void)
+{
+ int i;
+
+ for (i = 0; i < WS_CONV_MAX; i++)
+  if (ws_convs[i].in_use && (ws_convs[i].save_pending || ws_convs[i].clear_pending)) return 1;
+ return ws_hosted_clear_place[0] != '\0';
+}
+
+/**
+ * ws_try_waiting - Make, once, what waited for the record's lock, for each one the lock is free for.
+ * Return: how many are still waiting because the record is held.
+ *
+ * The last state of a conversation wins (what is written is joined with the file by the names of its turns); a clear is
+ * written as a clear.  A write that fails for another reason is said by the trace and let go: waiting would not mend it.
+ */
+static int ws_try_waiting(void)
+{
+ WpeWriteOutcome wo;
+ int i, lock, held = 0;
+
+ for (i = 0; i < WS_CONV_MAX; i++) {
+  WpeConv *c = &ws_convs[i];
+  if (!c->in_use || !(c->save_pending || c->clear_pending)) continue;
+  lock = ws_record_lock_take();
+  if (lock == WS_LOCK_BUSY) { held++; continue; }
+  if (conv_write_locked(c, c->clear_pending, &wo) != 0)
+   wpe_ai_trace("session retry failed: %s", wo.path);
+  else
+   c->clear_unsaved = 0;
+  c->save_pending = c->clear_pending = 0;
+  ws_record_lock_give(lock);
+ }
+ if (ws_hosted_clear_place[0]) {
+  if (ws_hosted_clear_disk(ws_hosted_clear_place, NULL) == WS_CLEAR_BUSY) held++;
+  else ws_hosted_clear_place[0] = '\0';
+ }
+ return held;
+}
+
+/** ws_retry_fire - The loop's timer for what waits: try, and wait for the next turn when the record is still held. */
+static void ws_retry_fire(void *data)
+{
+ (void)data;
+ ws_retry_timer = WPE_TIMER_NONE;               /* a one-shot is gone once it has run */
+ if (ws_try_waiting() > 0)
+  ws_retry_arm();
+}
+
+/** ws_retry_arm - Arm the loop's timer for what waits, once. */
+static void ws_retry_arm(void)
+{
+ if (ws_retry_timer != WPE_TIMER_NONE) return;
+ ws_retry_timer = wpe_timer_add(WS_RETRY_MS, 0, ws_retry_fire, NULL);
+ if (ws_retry_timer < 0) ws_retry_timer = WPE_TIMER_NONE;
+}
+
+/** wpe_conv_flush_pending - See we_ai.h. */
+int wpe_conv_flush_pending(void)
+{
+ int held = ws_try_waiting();
+
+ if (held > 0)
+  (void)wpe_paint_notice_keep("the conversation with the assistant could not be kept: another editor held its record to the end",
+                              E_NOTICE_OK_BOX);
+ return held;
 }
 
 #endif /* WPE_AI */

@@ -31366,8 +31366,8 @@ static int ai_turn_running(void)
 
 #define AI_CLEARED_LINE " AI conversation cleared for this workspace"
 #define AI_CLEARED_HOSTED_LINE AI_CLEARED_LINE ", and the hosted talk too"
-#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk could NOT be removed"
-#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here, but NOT on the disk: another editor holds its record"
+#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared on the disk yet (another editor holds it, or it could not be written)"
+#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here, but NOT on the disk yet: another editor holds its record, it is written as soon as it lets go"
 
 /**
  * ai_clear_hosted_talks - Clear the talks with every hosted engine of this folder, and say what was done.

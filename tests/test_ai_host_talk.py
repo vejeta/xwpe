@@ -507,8 +507,9 @@ def test_a_resume_that_could_not_go_on_does_not_spoil_the_talks_that_follow(tmp_
 
 
 # @scenario SC-ai-agent-51
-def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one(tmp_path):
-    """Another editor holds the record's lock: the turn is not lost, the pane says it waits, and the next turn writes both."""
+def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_when_the_record_lets_go(tmp_path):
+    """Another editor holds the record's lock: the turn is not lost, the pane says it waits, and it is written when the
+    record is let go, on the loop's timer, with no other turn typed."""
     ws = _first_run(tmp_path)
     folder = ws / ".local" / "state" / "xwpe" / "ai"
     fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
@@ -516,17 +517,15 @@ def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one
     try:
         with _editor(ws, env_extra=_env(ws, "one")) as s:
             _type_goal(s, "goal held back")
-            assert wait_screen(s, "saved with the next one", tmo=WAIT_S), \
-                "the pane does not say the turn waits:\n" + "\n".join(s.display())
+            assert wait_until(s, lambda: "being saved by another editor" in
+                              " ".join(" ".join(pane_text_with_history(s, ["another editor"])).split()),
+                              WAIT_S, what="the line that says the turn waits"), "\n".join(s.display())
             assert "goal held back" not in json.dumps(_talk_of_the_engine(ws)), "the turn was written while locked"
             fcntl.flock(fd, fcntl.LOCK_UN)
-            _type_goal(s, "goal after the lock")
-            assert wait_until(s, lambda: "goal after the lock" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
-                              what="the next turn to be saved")
+            assert wait_until(s, lambda: "goal held back" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                              what="the turn to be saved when the record was let go")
     finally:
         os.close(fd)
-    texts = json.dumps(_talk_of_the_engine(ws))
-    assert "goal held back" in texts, "the turn that waited was lost: %s" % texts
 
 
 # @scenario SC-ai-agent-51
