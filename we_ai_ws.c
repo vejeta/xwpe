@@ -9961,6 +9961,8 @@ static char *ws_hook_report_note(int own, int *offer)
 
 #define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
 
+#define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
+
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
  "( cd \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\" && find . -type f -exec sh -c " \
@@ -9975,7 +9977,10 @@ static char *ws_hook_report_note(int own, int *offer)
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && " \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
- " --pathspec-file-nul 2>&1"
+ " --pathspec-file-nul 2>&1; R=$?; " \
+ /* what the index holds of the listed files when the line ends: the settle takes back only entries still so */ \
+ "if [ $R -eq 0 ]; then xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
+ " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\"; fi; exit $R"
 
 static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
 
@@ -10081,12 +10086,54 @@ static char *ws_hookcmt_nul_list(char *const *names, int n, const char *carried,
  return buf;
 }
 
+/**
+ * ws_hookcmt_untouched - The listed files whose entry in the index is still the one the commit line left.
+ * @after/@alen: what the line recorded of the listed files' entries at its end; @len: receives the length.
+ * Return: the malloc'd NUL separated list of `:(top,literal)path`, or NULL when there is none or git did not say.
+ *
+ * What the user gets: after our commit the editor puts back the entry a formatter hook's staging left, and only
+ * that.  An entry with any other mode, blob or stage is his (he staged the file again, perhaps after editing it)
+ * and stays staged.
+ */
+static char *ws_hookcmt_untouched(const char *after, size_t alen, size_t *len)
+{
+ size_t clen, at, ct, total = 0, off = 0;
+ char *now, *list;
+ const size_t prefix = strlen(WS_STAGE_LITERAL_TOP);
+
+ *len = 0;
+ if (!after || alen == 0) return NULL;
+ now = ws_hookcmt_ask("ls-files -s -z", &clen);
+ if (!now) return NULL;
+ list = malloc(alen + prefix * (alen / 4 + 1) + 1);
+ if (!list) { free(now); return NULL; }
+ for (at = 0; at < alen; at += strlen(after + at) + 1) {
+  const char *rec = after + at, *tab = strchr(rec, '\t');
+
+  if (!tab) continue;
+  for (ct = 0; ct < clen; ct += strlen(now + ct) + 1)
+   if (strcmp(now + ct, rec) == 0) {
+    size_t l = strlen(tab + 1) + 1;
+
+    memcpy(list + off, WS_STAGE_LITERAL_TOP, prefix);
+    memcpy(list + off + prefix, tab + 1, l);
+    off += prefix + l;
+    total = off;
+    break;
+   }
+ }
+ free(now);
+ if (total == 0) { free(list); return NULL; }
+ *len = total;
+ return list;
+}
+
 /** What the editor keeps of one run of the commit line from its start to what is told after its end. */
 typedef struct {
  WsHookNames     names;
  WpeContainRoom  room;            /* the line's start room: its `out/new` names the files it made known to git */
  WsGitRoom       use;
- WsRoomAnswer    answers[1];
+ WsRoomAnswer    answers[2];      /* `new` and `after` of the line's out/ */
  WpeReadAsk      ask;
  char            old_head[WS_OBJECT_ID_ROOM];
  int             leader;
@@ -10102,8 +10149,10 @@ static void ws_hookcmt_use(WsHookCommit *a)
  memset(a->answers, 0, sizeof a->answers);
  a->answers[0].leaf = WS_HOOKCMT_NEW_LEAF;
  a->answers[0].ask = &a->ask;
+ a->answers[1].leaf = WS_HOOKCMT_AFTER_LEAF;
+ a->answers[1].ask = &a->ask;
  a->use.ans = a->answers;
- a->use.nans = 1;
+ a->use.nans = 2;
 }
 
 /**
@@ -10204,19 +10253,15 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
   "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
   WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
  static const char was_made[] =
-  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only -- "
-  "< \"$" WS_ROOM_IN_VAR "/names\" > \"$" WS_ROOM_OUT_VAR "/mm\"; fi; "
-  "if [ -s \"$" WS_ROOM_OUT_VAR "/mm\" ]; then GIT_LITERAL_PATHSPECS=1 xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only HEAD -- "
-  "< \"$" WS_ROOM_OUT_VAR "/mm\" > \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
-  "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
-  WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then " WS_GIT_WORD " reset -q --pathspec-from-file=\"$" WS_ROOM_IN_VAR
+  "/names\" --pathspec-file-nul 2>&1; fi";
  WsRoomInput in[2];
  char *names, *gone = NULL;
  size_t nlen = 0, glen = 0, nin = 0;
  int rc;
 
- if (made) names = ws_hookcmt_nul_list(a->names.listed, a->names.nlisted, NULL, 0, &nlen);
+ if (made) names = ws_hookcmt_untouched(a->answers[1].text, a->answers[1].len, &nlen);
  else {
   names = ws_hookcmt_nul_list(NULL, 0, a->answers[0].text, a->answers[0].len, &nlen);
   gone = ws_hookcmt_nul_list(a->names.extra, a->names.nextra, NULL, 0, &glen);
@@ -10285,12 +10330,63 @@ static void ws_hookcmt_free(WsHookCommit *a)
 {
  if (a->room.path[0]) ws_git_room_finish(&a->room, NULL, 0);     /* a run that was never settled */
  free(a->answers[0].text);
+ free(a->answers[1].text);
  ws_hookcmt_names_free(&a->names);
  free(a);
 }
 
-/** The stopped run whose git part waits for the user's next act (Alt-A O, a commit); NULL when none. */
-static WsHookCommit *ws_hook_pending;
+/** The stopped runs whose git part waits for the user's next act (Alt-A O, a commit), one for each review folder. */
+#define WS_HOOK_PENDING_MAX 8
+static WsHookCommit *ws_hook_pending[WS_HOOK_PENDING_MAX];
+
+/** ws_hookcmt_pending_in - The stopped run of the review folder @dir, or NULL when it has none. */
+static WsHookCommit *ws_hookcmt_pending_in(const char *dir)
+{
+ int i;
+
+ for (i = 0; i < WS_HOOK_PENDING_MAX; i++)
+  if (ws_hook_pending[i] && strcmp(ws_hook_pending[i]->review_dir, dir) == 0) return ws_hook_pending[i];
+ return NULL;
+}
+
+/** ws_hookcmt_pending_has - Is @a still a stopped run of the table (it may have been settled since)? */
+static int ws_hookcmt_pending_has(const WsHookCommit *a)
+{
+ int i;
+
+ for (i = 0; a && i < WS_HOOK_PENDING_MAX; i++)
+  if (ws_hook_pending[i] == a) return 1;
+ return 0;
+}
+
+/** ws_hookcmt_pending_room - Is there a place in the table for one more stopped run? */
+static int ws_hookcmt_pending_room(void)
+{
+ int i;
+
+ for (i = 0; i < WS_HOOK_PENDING_MAX; i++)
+  if (!ws_hook_pending[i]) return 1;
+ return 0;
+}
+
+/** ws_hookcmt_pending_put - Keep @a as the stopped run of its folder.  Return: 0, or -1 when the table is full. */
+static int ws_hookcmt_pending_put(WsHookCommit *a)
+{
+ int i;
+
+ for (i = 0; i < WS_HOOK_PENDING_MAX; i++)
+  if (!ws_hook_pending[i]) { ws_hook_pending[i] = a; return 0; }
+ return -1;
+}
+
+/** ws_hookcmt_pending_drop - @a is settled: it is no longer in the table. */
+static void ws_hookcmt_pending_drop(const WsHookCommit *a)
+{
+ int i;
+
+ for (i = 0; i < WS_HOOK_PENDING_MAX; i++)
+  if (ws_hook_pending[i] == a) ws_hook_pending[i] = NULL;
+}
 
 /**
  * ws_hookcmt_gone - Nothing holds the output of the stopped hooks any more: say so, ask nothing of git.
@@ -10299,13 +10395,12 @@ static WsHookCommit *ws_hook_pending;
  * program of theirs still runs), and which act shows what they left.  Called from the descriptors: it asks the
  * children's owner once and writes one line, and starts no git, waits for nothing and reads no key.
  */
-static void ws_hookcmt_gone(void *unused)
+static void ws_hookcmt_gone(void *run)
 {
- WsHookCommit *a = ws_hook_pending;
+ WsHookCommit *a = run;
  char line[WPE_AI_REFUSAL_LINE_MAX];
 
- (void)unused;
- if (!a) return;
+ if (!ws_hookcmt_pending_has(a)) return;               /* it was settled meanwhile */
  a->over = 1;
  wpe_ai_trace("changeset hooks output gone rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (wpe_child_rest_gone(a->leader))
@@ -10326,16 +10421,15 @@ static void ws_hookcmt_gone(void *unused)
  */
 static int ws_hookcmt_settle_pending(FENSTER *f)
 {
- WsHookCommit *a = ws_hook_pending;
+ WsHookCommit *a = ws_hookcmt_pending_in(ck_dir);         /* each folder has its own: this one's only */
 
  if (!a || !f) return 0;
- if (strcmp(a->review_dir, ck_dir) != 0) return 0;         /* the review of another folder: settled when it is the one shown */
  wpe_ai_trace("changeset hooks settle pending rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (!wpe_child_rest_gone(a->leader)) {
   ws_say_notice(f, "[AI] a program of your stopped hooks still runs: whether the commit was made is not known yet.");
   return 1;
  }
- ws_hook_pending = NULL;
+ ws_hookcmt_pending_drop(a);
  (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
  ws_hookcmt_free(a);
  return 0;
@@ -10400,8 +10494,12 @@ static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
  char question[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE + 80], staged[WPE_PATH_SIZE], *gitdir;
  int staged_count;
 
- if (ws_hook_pending) {
-  ws_say_failed(f, "commit", "the changeset", "the hooks you stopped before are not settled yet");
+ if (ws_hookcmt_pending_in(ck_dir)) {          /* only a run pending in this folder shuts it out */
+  ws_say_failed(f, "commit", "the changeset", "the hooks you stopped before are not settled yet: Alt-A O opens the review and settles them");
+  return 0;
+ }
+ if (!ws_hookcmt_pending_room()) {
+  ws_say_failed(f, "commit", "the changeset", "hooks you stopped in other folders are still not settled: settle them there first");
   return 0;
  }
  gitdir = ws_git_dir();
@@ -10485,8 +10583,8 @@ static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere 
  if (!ws_hookcmt_agreed(f, stage)) return 0;
  a = ws_hookcmt_begin(f, stage, where, &w);
  if (!a) return 0;
- ws_hook_pending = a;
- wpe_ai_capture_on_gone(w.run.cap, ws_hookcmt_gone, NULL);
+ (void)ws_hookcmt_pending_put(a);                      /* ws_hookcmt_agreed saw to it that there is a place */
+ wpe_ai_capture_on_gone(w.run.cap, ws_hookcmt_gone, a);
  how = ws_hook_wait_run(&w);
  a->room = w.room;
  a->why = how == WS_HOOKS_STOPPED ? "stopped" : "out of time";
@@ -10500,7 +10598,7 @@ static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere 
   free(w.run.result);
   return 0;                                           /* a stays in ws_hook_pending */
  }
- ws_hook_pending = NULL;
+ ws_hookcmt_pending_drop(a);
  made = ws_hookcmt_settle(f, a, how, w.run.status, w.run.result);
  free(w.run.result);
  ws_hookcmt_free(a);

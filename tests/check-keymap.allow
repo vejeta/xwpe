@@ -79,6 +79,7 @@ we_ai_ws.c:ws_back_review:WPE_ESC 1 the cancel key has its own owner
 we_ai_ws.c:ws_review_commit_asked:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
 we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys
+we_ai_ws.c:ws_hookcmt_agreed:STR 1 not yet generated from the table, K-d1
 we_ai_wait.c:ai_wait_keys:WPE_ESC 1 the cancel key has its own owner
 we_ai_wait.c:ai_wait_keys:WPE_RESIZE 1 not yet in the table, context assistant wait (K-d1)
 we_paint.c:wpe_paint_keys_wait_key:WPE_RESIZE 1 the screen owner reads for a loop

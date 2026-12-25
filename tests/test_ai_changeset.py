@@ -1258,10 +1258,12 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
         assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
-        pane = pane_text_with_history(s, ["git did not say whether your repository has a commit hook",
+        pane = pane_text_with_history(s, ["did not say whether your repository has a commit hook",
                                           "cannot run it in a private copy"])
-    text = "\n".join(pane)
-    assert "git did not say whether your repository has a commit hook" in text, text
+    # The sentence breaks where the pane is wide enough, and the break depends on the length of the folder's name
+    # in the line before it: the rows are joined as one text, and the words asked for start after the first one.
+    text = " ".join(" ".join(pane).split())
+    assert "did not say whether your repository has a commit hook" in text, text
     assert "cannot run it in a private copy" not in text, text      # what it says of a hook that is there
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
 
@@ -1390,6 +1392,24 @@ def test_a_new_file_stays_new_and_unstaged_when_the_hook_refuses(tmp_path):
     assert r["end"], r["trace"]
     assert r["log"] == "seed\n", "a commit was made past a refusing hook:\n" + r["log"]
     assert "?? n.c" in r["status"] and " A n.c" not in r["status"], "n.c is not back as it was:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_file_he_staged_and_edited_again_after_a_stopped_commit_keeps_its_staging(tmp_path):
+    """The commit was made and the post-commit hook was stopped.  Before his next act he stages t.c himself and
+    edits it again (`MM`).  Settling the stopped run takes back only an entry the commit line left; an entry
+    with another blob is his, and stays staged."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages_and_edits(p):
+        (p / "t.c").write_text("int staged_by_him;\n")
+        host_git.run([*host_git.IDENTITY, "add", "t.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (p / "t.c").write_text("int edited_after;\n")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, esc_on=started, hook_name="post-commit",
+                             after_stop=he_stages_and_edits)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "MM t.c" in r["status"].splitlines(), r["status"]
 
 
 # @scenario SC-ai-agent-63
