@@ -11308,6 +11308,7 @@ static int ws_apply_item_write(FENSTER *f, const WsApplyPlan *p, WsApplyItem *it
  close(fd);
  if (rc != 0) return -1;
  it->written = 1;
+ ws_rest_refresh(it->full);              /* he took the hook's fix: the editor wrote it for him */
  ws_reload_window(f, it->full);
  return 0;
 }
@@ -11397,6 +11398,7 @@ static int ws_apply_item_put_back(FENSTER *f, const WsApplyPlan *p, WsApplyItem 
  close(fd);
  if (rc == 0) {
   it->written = 0;
+  ws_rest_refresh(it->full);
   ws_reload_window(f, it->full);
  }
  return rc;

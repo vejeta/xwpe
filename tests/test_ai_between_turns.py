@@ -9,6 +9,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_between_turns.py
 """
 import pytest
 
+import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, OWED_S, Ws
@@ -39,6 +40,9 @@ def _first_turn(ws, answer, looks=True):
     ws.opens()
     s.open_question_by_key()
     ws.answer(answer)
+    if answer == "c":                     # the dialog of the message is up
+        assert wait_until(s, lambda: "ommit message" in shown(s), OWED_S, what="the message's box"), shown(s)
+        return
     done = "changeset keep all" if answer == "a" else "changeset revert all"
     assert wait_until(s, lambda: done in ws.trace(), OWED_S, what="his answer"), ws.trace()[-1200:]
 
@@ -82,6 +86,31 @@ def test_what_changed_between_two_turns_is_named_once_at_the_next_task(tmp_path,
         assert "4 files changed while no turn ran: engine.py, gone.txt, made1.txt and 1 more. They are not in the next review." \
             in said, said
         assert said.count(LINE) == 1, said
+
+
+# @scenario SC-ai-between-turns-04
+@requires("enable-ai-agent-host")
+def test_a_fix_of_his_hook_that_he_took_is_not_named(tmp_path):
+    """He commits the review, his pre-commit hook adds a line to old.txt, and he presses a in its box: the editor
+    writes the file for him, as with his Save."""
+    ws = Ws(tmp_path)
+    hook = ws.dir / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho formatted >> old.txt\ngit add old.txt\n")
+    hook.chmod(0o755)
+    with ws.start() as s:
+        _first_turn(ws, "c")
+        s.key("his message", delay=0.3)
+        s.key("\r", delay=0.5)
+        assert wait_until(s, lambda: "box review-hook-apply settled" in ws.trace(), OWED_S, what="the hook's box"), \
+            ws.trace()[-1200:]
+        assert wait_until(s, lambda: gui_owner.QUESTION_QUIET in
+                          ws.trace().rpartition("box review-hook-apply settled")[2], OWED_S, what="its second"), shown(s)
+        s.key("a", delay=0.5)
+        assert wait_until(s, lambda: "changeset commit end" in ws.trace(), OWED_S, what="the commit"), ws.trace()[-1200:]
+        assert (ws.dir / "old.txt").read_text().endswith("formatted\n"), ws.trace()[-1200:]
+        _second_task(ws)
+        assert _compared(ws) == "0", ws.trace()[-1500:]
+        assert LINE not in _said(s), _said(s)
 
 
 # @scenario SC-ai-between-turns-02
