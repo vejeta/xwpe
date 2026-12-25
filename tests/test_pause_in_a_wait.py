@@ -951,6 +951,7 @@ C_READS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  char
 PAUSE_AGAIN_CASES = [
     ("gdb-cli", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "cli"}, ("gcc", "gdb")),
     ("gdb-mi", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "mi"}, ("gcc", "gdb")),
+    ("dlv", "main.go", GO_SLEEP, {}, ("dlv", "go")),
 ]
 
 
@@ -966,7 +967,8 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: "RDY" in _text(w) and "Pause" in w.display()[-1], PAUSE_START_S,
+        assert wait_until(w, lambda: ("RDY" in _text(w) or filename != "p.c")
+                          and "Pause" in w.display()[-1], PAUSE_START_S,
                           what="the program waits in its call"), _text(w)
         w.key(CTRL_G, "i")
         assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
