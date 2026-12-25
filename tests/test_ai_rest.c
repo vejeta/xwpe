@@ -26,7 +26,7 @@ static const char *at(const char *name)
 {
  static char path[1024];
 
- snprintf(path, sizeof path, "%s/%s", dir, name);
+ if (test_path_join(path, sizeof path, dir, name) != 0) path[0] = '\0';
  return path;
 }
 
