@@ -530,8 +530,9 @@ def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_when_the_record_l
 
 # @scenario SC-ai-agent-51
 def test_a_clear_refused_because_the_record_is_held_leaves_the_hosted_talk_whole_and_offered(tmp_path):
-    """Another editor holds the record: Clear conversation changes nothing (not the talk on the disk, not what the talk
-    had read, not the offer of /resume) and says to press again; /resume still goes on with the kept session."""
+    """Another editor holds the record: Clear conversation changes nothing (the talk on the disk, the offer of /resume)
+    and says to press again; /resume still goes on with the kept session, with what it had read read again first (the
+    question about a fetch still comes: see test_what_the_session_had_read_is_read_again_before_the_resumed_engine_starts)."""
     ws = _first_run(tmp_path, mode="read")
     (path, before), = _talk_of_the_engine(ws)
     folder = ws / ".local" / "state" / "xwpe" / "ai"
@@ -542,7 +543,7 @@ def test_a_clear_refused_because_the_record_is_held_leaves_the_hosted_talk_whole
             s._drain(0.5)
             s.key(ALT.AI)
             s.key("n", delay=0.8)
-            assert wait_until(s, lambda: "Press again" in " ".join(s.display()), WAIT_S,
+            assert wait_until(s, lambda: "press again" in " ".join(s.display()), WAIT_S,
                               what="the line that says the clear was not made"), "\n".join(s.display())
             (path, now), = _talk_of_the_engine(ws)
             assert now == before, "a refused clear changed the talk on the disk"

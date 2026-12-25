@@ -31366,9 +31366,9 @@ static int ai_turn_running(void)
 
 #define AI_CLEARED_LINE " AI conversation cleared for this workspace"
 #define AI_CLEARED_HOSTED_LINE AI_CLEARED_LINE ", and the hosted talk too"
-#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared (its file could not be written)"
-#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here but NOT on the disk (it could not be written)"
-#define AI_CLEAR_HELD_LINE " NOT cleared: another editor is saving. Press again"
+#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared: cannot write its file"
+#define AI_CLEAR_HELD_LINE " NOT cleared, press again: another editor is saving"
+#define AI_CLEAR_NOT_WRITTEN_FMT " NOT cleared: cannot write %s"
 
 /**
  * ai_clear_hosted_talks - Clear the talks with every hosted engine of this folder, and say what was done.
@@ -31389,10 +31389,29 @@ static void ai_clear_hosted_talks(FENSTER *f)
   wpe_ai_flash(f, AI_CLEARED_LINE);
 }
 
+/**
+ * ai_say_clear_not_written - Say that Clear conversation was not made because the file of the talk cannot be written.
+ * @f: the window.  The line names the file by its last two parts, so it fits the row; "NOT cleared" comes first.
+ */
+static void ai_say_clear_not_written(FENSTER *f)
+{
+ char line[WPE_PATH_SIZE + 60];
+ const char *file = wpe_conv_clear_failed_file(), *cut = strrchr(file, '/');
+
+ if (cut && cut > file) {
+  const char *before = cut;
+  while (before > file && before[-1] != '/') before--;
+  file = before;
+ }
+ (void) WPE_FMT_SHOWN(line, AI_CLEAR_NOT_WRITTEN_FMT, *file ? file : "the state folder");
+ wpe_ai_flash(f, line);
+}
+
 /* Forget the workspace conversation so the next request starts fresh.  Confirmed
  * with a status-line flash, so it never opens the pane just to report it.  While
  * a turn runs the request is refused with a flash of its own: nothing changes on
- * disk or in memory, and the line tells the user Esc cancels the turn first. */
+ * disk or in memory, and the line tells the user Esc cancels the turn first.  So it
+ * is when another editor holds the record or the file cannot be written ("NOT cleared"). */
 static int e_ai_menu_new_session(FENSTER *f)
 {
  WpeConv *conv;
@@ -31406,7 +31425,12 @@ static int e_ai_menu_new_session(FENSTER *f)
   return 0;
  }
  conv = wpe_conv_open(f);           /* THIS window's folder's talk: another folder's is left as it is */
- wpe_conv_reset(conv);
+ if (!wpe_conv_reset(conv)) {       /* the file cannot be written: the talk stays whole, and so does what it had read */
+  wpe_conv_close(conv);
+  wpe_conv_clear_end();
+  ai_say_clear_not_written(f);
+  return 0;
+ }
  ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
  ai_taint_follow_session(conv);     /* the state of THIS window's folder, not of the one last used */
  wpe_ai_taint_begin(NULL);          /* what the chat read is no longer in the conversation it holds (a live engine keeps its own) */
@@ -31414,8 +31438,6 @@ static int e_ai_menu_new_session(FENSTER *f)
  wpe_conv_close(conv);
  ai_clear_hosted_talks(f);
  wpe_conv_clear_end();
- if (wpe_conv_clear_unsaved(conv))
-  wpe_ai_flash(f, AI_CLEARED_NOT_ON_DISK_LINE);
  return 0;
 }
 

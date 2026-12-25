@@ -113,7 +113,7 @@ def test_a_clear_is_done_or_not_done_and_a_held_record_says_press_again(tmp_path
         try:
             a.key(ALT.AI)
             a.key("n", delay=0.8)
-            assert wait_until(a, lambda: "Press again" in "\n".join(a.display()), WAIT_S,
+            assert wait_until(a, lambda: "press again" in "\n".join(a.display()), WAIT_S,
                               what="the line that says the clear was not made"), "\n".join(a.display())
             assert "question one" in " ".join(_turns(ws)), "the record was changed while it was locked"
         finally:
@@ -122,6 +122,67 @@ def test_a_clear_is_done_or_not_done_and_a_held_record_says_press_again(tmp_path
         a.key(ALT.AI)
         a.key("n", delay=0.8)                           # the record is free: the same key clears it
         assert wait_until(a, lambda: _record(ws) is None, WAIT_S, what="the clear to reach the disk")
+
+
+# @scenario SC-ai-agent-186
+def test_a_clear_whose_file_cannot_be_written_leaves_the_talk_whole_and_says_which_file(tmp_path):
+    """The file first, then the memory: the state folder cannot be written, so nothing is cleared, here or on the disk:
+    the line says "NOT cleared: cannot write" and names the file, and the next question still sees the talk."""
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        os.chmod(folder, 0o500)
+        try:
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)
+            assert wait_until(a, lambda: "NOT cleared: cannot write" in " ".join(" ".join(a.display()).split()), WAIT_S,
+                              what="the line that says the clear was not made"), "\n".join(a.display())
+            assert "question one" in " ".join(_turns(ws)), "the talk on the disk was changed"
+        finally:
+            os.chmod(folder, 0o700)
+        _ask(a, "question two", False, 2)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)) and "question two" in " ".join(_turns(ws)),
+                          WAIT_S, what="the talk to go on whole"), " ".join(_turns(ws))
+
+
+# @scenario SC-ai-agent-186
+def test_with_no_state_folder_a_clear_is_made_in_memory_and_that_is_the_truth(tmp_path):
+    ws = tmp_path
+    blocker = ws / "blocker"
+    blocker.write_text("a file, not a folder\n")
+    env = dict(ENV, XDG_STATE_HOME=str(blocker / "state"))
+    with WpeSession(str(ws), TEXT, env_extra=env) as a:
+        _ask(a, "question one", True, 1)
+        a.key(ALT.AI)
+        a.key("n", delay=0.8)
+        assert wait_until(a, lambda: "cleared" in " ".join(a.display()), WAIT_S, what="the clear's line"), "\n".join(a.display())
+        assert "NOT cleared" not in " ".join(a.display()), "a clear with nothing on the disk was refused"
+
+
+# @scenario SC-ai-agent-186
+def test_the_refusal_keeps_its_words_at_40_columns_and_what_was_read_still_counts(tmp_path):
+    """"NOT cleared" and "press again" are both on the row at 40 columns, and the refused clear leaves the talk's read set
+    as it was: what the talk read is still in the file after its next turn."""
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    env = dict(ENV, XWPE_AI_POLICY="auto", XWPE_AI_MOCK_REPLY="TOOL read_file notes.txt@@TURN@@mock answer")
+    with WpeSession(str(ws), TEXT, env_extra=env, cols=40) as a:
+        _ask(a, "read the notes", True, 1)
+        assert wait_until(a, lambda: "notes.txt" in str((_file(ws) or {}).get("read", "")), WAIT_S, what="the read to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)
+            assert wait_until(a, lambda: "press again" in " ".join(a.display()), WAIT_S, what="the refusal"), "\n".join(a.display())
+            assert "NOT cleared" in " ".join(a.display()), "\n".join(a.display())
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        assert "notes.txt" in str((_file(ws) or {}).get("read", "")), "what was read was lost by the refused clear"
 
 
 # @scenario SC-ai-agent-186

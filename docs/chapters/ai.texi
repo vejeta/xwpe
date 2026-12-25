@@ -2640,7 +2640,8 @@ was made.  When another editor holds the file, nothing waits: a turn is kept her
 and saved, on the loop's timer, as soon as it lets go; at the editor's end it is
 tried once more, and a line printed after the display's end says when the
 conversation could not be kept.  A clear is done or not done: when the file is
-held the line says @samp{NOT cleared: another editor is saving. Press again} and
+held the line says @samp{NOT cleared, press again: another editor is saving} (or
+@samp{NOT cleared: cannot write <file>} when the file cannot be written) and
 nothing is changed, here or on the disk.  A
 version of the editor from before this one, open at the same time, loses none of
 its turns nor yours; it may bring back a turn you had cleared.  An answer longer

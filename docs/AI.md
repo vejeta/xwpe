@@ -537,8 +537,8 @@ name in the file (no turns, no words), so an editor that had not heard of it can
 write the old talk back, whatever number of times it was made. If another editor
 holds the file nothing waits: a turn is kept here and saved as soon as it lets go,
 is tried once more as the editor ends, and a line after the display's end says when
-it could not be kept; a clear is done or not done: "NOT cleared: another editor is
-saving. Press again" changes nothing, here or on the disk. A version of the editor from before this
+it could not be kept; a clear is done or not done: "NOT cleared, press again: another
+editor is saving" (or "NOT cleared: cannot write <file>") changes nothing, here or on the disk. A version of the editor from before this
 one, open at the same time, loses none of its turns nor yours; it may bring back a
 turn you had cleared, and its own words after a clear are kept. An answer longer than
 64 KiB is kept cut, with a line that says so. Clear conversation (Alt-A N) clears

@@ -124,6 +124,8 @@ T3|we_ai_ws.c|conv_push|tid|1|sized|the arrays were grown to n + 1 just above, t
 T2|we_ai_ws.c|conv_empty|last_seen|1|fixed|no turn seen in the file is a NUL at 0
 T2|we_ai_ws.c|conv_note_last_seen|last_seen|1|fixed|no turn seen in the file is a NUL at 0
 T2|we_ai_ws.c|ws_clear_file|place|1|fixed|a place that cannot be copied is a NUL at 0
+T2|we_ai_ws.c|wpe_conv_reset|path|1|fixed|a file whose path cannot be made is a NUL at 0
+T2|we_ai_ws.c|wpe_conv_reset|ws_clear_failed_file|2|fixed|no file named is a NUL at 0
 T3|we_ai_ws.c|wpe_ai_scope_folder_of|dir|3|fixed|no folder is a NUL at 0, and the folder of a file at the top is "/"
 T3|we_ai_ws.c|wpe_ai_scope_judge|real|1|fixed|no other place is a NUL at 0
 T3|we_ai_ws.c|wpe_ai_window_hook_copy|tmp|1|checked|a name as long as the room is refused before the copy is made (strlen(full) >= sz)
