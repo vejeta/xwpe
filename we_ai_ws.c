@@ -10224,7 +10224,7 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
  use.in = in;
  use.nin = nin;
  wpe_contain_hooks_real_files(1);
- how = ws_hook_wait_begin(&w, cmd, NULL, &use);
+ how = ws_hook_wait_begin(&w, cmd, NULL, &use, 0);
  wpe_contain_hooks_real_files(0);
  if (how != 0) return -1;
  how = ws_hook_wait_run(&w);
@@ -10614,7 +10614,7 @@ static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommit
  WPE_FMT_SHOWN(a->ck_leaf, "%s", ck_leaf);
  ws_hookcmt_use(a);
  wpe_contain_hooks_real_files(1);
- if (ws_hook_wait_begin(w, cmd, stage, &a->use) != 0) {
+ if (ws_hook_wait_begin(w, cmd, stage, &a->use, 0) != 0) {
   wpe_contain_hooks_real_files(0);
   ws_hookcmt_free(a);
   ws_say_failed(f, "run", "your hooks", "they could not be started");
