@@ -82,6 +82,11 @@ def differs(want, got):
     return [k for k in want if want[k] != got[k]]
 
 
+def all_but_the_records(names):
+    """Of what differs, all that the user can see: how a step is cut into records is not."""
+    return [n for n in names if n not in ("undo records", "redo records")]
+
+
 def _byte_of(lines, place):
     return None if place[0] < 0 else lockstep.logical_offset(lines, *place)
 
@@ -160,6 +165,7 @@ class Sweep:
         self.whole = False                       # the last try made the action whole, its rows filled
         self.rows_left = 0                       # tries where only the rows were left (made_but_for_the_rows)
         self.rows_later = 0                      # tries where the end of the key filled them (made_with_its_rows_filled_later)
+        self.known = {}                          # step -> what Undo and Redo leave there (undisturbed)
         self.wrong = []
 
     @contextlib.contextmanager
@@ -218,11 +224,11 @@ class Sweep:
                 return False                     # made, whole
             if made_but_for_the_rows(step.state, state):
                 self.rows_left += 1
-                self.undo_and_redo_are_right(s, t, n, start, state)
+                self.undo_and_redo_are_right(s, t, n, start, rows_filled=False)
                 return False                     # made; only its rows were not filled
             if differs(start, state) and made_with_its_rows_filled_later(step.state, state):
                 self.rows_later += 1
-                self.undo_and_redo_are_right(s, t, n, start, state)
+                self.undo_and_redo_are_right(s, t, n, start, rows_filled=True)
                 return False                     # made, and its rows filled as the key ended
             said = model.STATUS_NOMEM in "\n".join(s.display()[-2:])
             bad = differs(start, state)
@@ -240,18 +246,35 @@ class Sweep:
                 self.note(t, n, "the same key after the refusal gave another", bad)
             return True
 
-    def undo_and_redo_are_right(self, s, t, n, start, made):
-        """The command was made and its rows were not filled: one Undo gives back the rows, the markers and the
-        breakpoints it found, one Redo what it left."""
-        for name, want, keys in (("undo", start, ("text", "markers", "breakpoints", "undo steps")),
-                                 ("redo", made, ("text", "cursor", "markers", "breakpoints", "undo steps"))):
-            got = state_of(s.send(keymap.keys_for(self.style, name)))
-            if name == "undo" and made["undo steps"] <= start["undo steps"]:
-                keys = keys[:-1]        # a full list dropped its oldest step for the new one
-            bad = ["the window"] if got is None else [k for k in keys if got[k] != want[k]]
-            if bad:
-                self.note(t, n, "made without its rows filled, and then the %s is wrong" % name, bad)
-                return
+    def undisturbed(self, t):
+        """What an Undo, and then a Redo, leave after the command of @t with all the memory it wants."""
+        if t.step not in self.known:
+            with self.session(t.point, 1, NEVER) as s:
+                for step in self.steps[:t.step + 1]:
+                    self.type(s, step)
+                self.known[t.step] = [state_of(s.send(keymap.keys_for(self.style, name))) for name in ("undo", "redo")]
+        return self.known[t.step]
+
+    def undo_and_redo_are_right(self, s, t, n, start, rows_filled):
+        """The command was made though it ran out of memory at its rows.  One Undo gives back the text it found, and it and
+        one Redo leave all the user has as they leave it after the command with its memory; without @rows_filled a line
+        may stand on other rows after the Redo."""
+        undone, redone = self.undisturbed(t)
+        got = state_of(s.send(keymap.keys_for(self.style, "undo")))
+        bad = all_but_the_records(differs(undone, got))
+        if got is not None and got["text"] != start["text"] and "text" not in bad:
+            bad.append("text")
+        if not bad:
+            got = state_of(s.send(keymap.keys_for(self.style, "redo")))
+            if rows_filled or redone is None or got is None:
+                bad = all_but_the_records(differs(redone, got))
+            else:
+                bad = differs(_by_bytes(redone), _by_bytes(got))
+            name = "redo"
+        else:
+            name = "undo"
+        if bad:
+            self.note(t, n, "made without memory for its rows, and then the %s is wrong" % name, bad)
 
     def note(self, t, n, what, fields):
         self.wrong.append({"walk": self.name, "step": t.step, "action": self.steps[t.step].name, "point": t.point,
