@@ -1718,11 +1718,17 @@ static int e_blk_drops_before_its_row(const WpeBlockOp *op)
 /**
  * e_blk_cursor_inside - Is the cursor inside the block it would move?  The
  * block cannot be moved into itself.
+ *
+ * A block that ends at the end of a wrapped row ends at the start of the next row,
+ * too: with the cursor there it is where it would go.
  */
 static int e_blk_cursor_inside(const WpeBlockOp *op, int x, int y)
 {
  const WpeBlock *k = &op->k;
 
+ if (op->bv == op->bz && y == k->key + 1 && x == 0 && k->kex >= wpe_row_len(op->bv, k->key) &&
+     wpe_row_is_continuation(op->bv, y))
+  return(1);
  return(op->bv == op->bz && y >= k->kay && y <= k->key && x >= k->kax && x <= k->kex);
 }
 

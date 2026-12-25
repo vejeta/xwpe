@@ -228,7 +228,8 @@ Bugs fixed in 1.6.x:
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or
-  deleted as a block and Ctrl-U brought it back.
+  deleted as a block and Ctrl-U brought it back, and when it ended where the line
+  wraps and was moved onto its own end.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * The last line of a text, pasted at the end, left a marker set there in front
