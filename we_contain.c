@@ -5311,7 +5311,7 @@ static int contain_links_hidden_is_private(DIR *d, ContainLinkPick *const *run, 
   return 0;
  if (wpe_read_entry_look(d, name, &s) != 0)
   return 1;
- return !(S_ISREG(s.seen_kind) && s.seen_size == 0);
+ return !(wpe_seen_known(&s) && S_ISREG(wpe_seen_kind(&s)) && wpe_seen_size(&s) == 0);
 }
 
 /**
