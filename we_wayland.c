@@ -1404,6 +1404,8 @@ static void wl_ptr_enqueue_here(int code)
  ev.code = code;
  ev.x = WpeRender.font_width > 0 ? g_ptr_px / WpeRender.font_width : e_mouse.x;
  ev.y = WpeRender.font_height > 0 ? g_ptr_py / WpeRender.font_height : e_mouse.y;
+ if (code < 0)
+  wpe_ui_trace("wayland pointer %d,%d is cell %d,%d of %dx%d", g_ptr_px, g_ptr_py, ev.x, ev.y, MAXSCOL, MAXSLNS);
  wl_active_mods(&ctrl, &shift, &alt);
  ev.k = (shift ? E_MOUSE_MOD_SHIFT : 0) | (ctrl ? E_MOUSE_MOD_CTRL : 0) |
         (alt ? E_MOUSE_MOD_ALT : 0);

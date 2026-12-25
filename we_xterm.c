@@ -2024,6 +2024,24 @@ static void e_x_click_modifiers(unsigned int key_b)
 }
 
 /**
+ * e_x_note_pointer_cell - Take the cell under a ButtonPress as the click's place.
+ * @press: the ButtonPress.
+ *
+ * What the user gets: the click lands on the cell that is drawn under the
+ * pointer, at any window size.  The grid starts at the window's top left
+ * corner and a cell is the font's, so the cell is the pixel divided by the
+ * font's cell; the place is traced, so a test can compare it with the
+ * pixel it sent.
+ */
+static void e_x_note_pointer_cell(const XButtonEvent *press)
+{
+ e_mouse.x = press->x / WpeXInfo.font_width;
+ e_mouse.y = press->y / WpeXInfo.font_height;
+ wpe_ui_trace("x11 pointer %d,%d is cell %d,%d of %dx%d", press->x, press->y, e_mouse.x, e_mouse.y,
+              MAXSCOL, MAXSLNS);
+}
+
+/**
  * e_x_press_counts - Is a queued press something the user pressed?
  * @report: a KeyPress or a ButtonPress.
  *
@@ -2863,8 +2881,7 @@ int e_x_getch()
     if (c != 0)
      return(c);
     e_x_click_modifiers(report.xbutton.state);
-    e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
-    e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
+    e_x_note_pointer_cell(&report.xbutton);
     c = 0;
     if (report.xbutton.button == 1) c |= 1;
     if (report.xbutton.button == 2) c |= 2;
@@ -2924,8 +2941,7 @@ static int e_x_take_press(int *key)
  if (report.type == ButtonPress)
  {
   e_x_click_modifiers(report.xbutton.state);
-  e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
-  e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
+  e_x_note_pointer_cell(&report.xbutton);
   c = 0;
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
