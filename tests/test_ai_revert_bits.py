@@ -20,7 +20,7 @@ from mode_premise import folder_mode_is_obeyed
 from test_ai_host_review_turn import shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import AT_THE_START, Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
@@ -224,6 +224,74 @@ def test_f_opens_a_folder_and_then_asks_about_what_is_in_it(tmp_path):
             assert "d/in.txt:1: [AI] +1 -1" in shown(s), shown(s)
             ws.answer("r")
             assert wait_until(s, lambda: (ws.dir / "d/in.txt").read_text() == "his\n", 40, what="the text"), shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-23
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("he_opens", [False, True], ids=["r-opens-it", "he-opened-it"])
+def test_at_the_next_start_a_closed_folder_is_not_seen(tmp_path, he_opens):
+    """Nobody looked into it before the editor ended.  The start counts what the list has, also when no file of it
+    can be told changed, and r never says ALL."""
+    ws = _with_folder(tmp_path, True)
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+        if he_opens:
+            (ws.dir / "d").chmod(0o755)
+        with ws.start() as s:
+            assert wait_screen(s, "1 file waits for your review", 30), shown(s)
+            ws.open_it() if not he_opens else s.open_question_by_key()
+            assert wait_screen(s, "not seen", 40), shown(s)
+            if not he_opens:
+                ws.answer("r")
+                assert wait_until(s, lambda: _bits(ws.dir / "d") == 0o755, 40, what="the folder"), shown(s)
+                assert wait_screen(s, "reverted;", 20), shown(s)
+            assert ALL not in shown(s) and "no files changed" not in shown(s), shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-24
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes into every folder")
+def test_what_the_run_did_in_a_read_only_folder_goes_back_and_it_stays_read_only(tmp_path):
+    ws = _workspace(tmp_path, True, "chmod 755 d; rm d/in.txt; echo run > d/made.txt; chmod 555 d", {"b.txt": ("b\n", 0o644)})
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "in.txt").write_text("his\n")
+    ws.commit("d/in.txt")
+    (ws.dir / "d").chmod(0o555)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("r")
+            assert wait_screen(s, ALL[:20], 40), shown(s)
+            assert [p.name for p in (ws.dir / "d").iterdir()] == ["in.txt"], shown(s)
+            assert (ws.dir / "d" / "in.txt").read_text() == "his\n" and _bits(ws.dir / "d") == 0o555
+            _open_again(ws)
+            ws.answer("r")
+            assert wait_until(s, (ws.dir / "d" / "made.txt").exists, 40, what="the way back"), shown(s)
+            assert wait_until(s, lambda: not (ws.dir / "d" / "in.txt").exists(), 20, what="the way back"), shown(s)
+            assert _bits(ws.dir / "d") == 0o555
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-25
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+def test_what_could_not_be_read_is_not_said_as_a_change_of_git_attributes(tmp_path):
+    ws = _with_folder(tmp_path, True)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            said = pane_text_with_history(s, ["could not be checked"])
+            text = " ".join(" ".join(line.strip().lstrip("|") for line in said).split())      # the pane wraps with "| "
+            assert "a folder or a file could not be read, so what the run did" in text, text
+            assert "this run changed a git attributes" not in text, text
     finally:
         _open_folders(ws)
 

@@ -8306,16 +8306,60 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for %s", k->path);
 }
 
+/** A read-only folder of his that a revert made writable for one file. */
+typedef struct { char path[WPE_PATH_SIZE]; mode_t bits; } WsFolderLent;
+
+/**
+ * ws_folder_lend - Let the revert make or take away a name in a folder of his that is read-only.
+ * @path: the file; @kind: as ws_revert_path; @lent: receives the folder and its bits, for ws_folder_give_back.
+ * Return: 1 when the folder was made writable, else 0: nothing to do, or the system refuses and the revert says why.
+ *
+ * What the user gets: a read-only folder keeps its files from an accident, not from coming back.  It is read-only
+ * again after each file.  A text that is written into the file that is there needs none of this.
+ */
+static int ws_folder_lend(const char *path, WpeCkVerdictKind kind, WsFolderLent *lent)
+{
+ WpeModeKept kept;
+ WpeSeen look;
+ mode_t bits;
+ char *slash;
+
+ if (kind == WPE_CK_BITS || (kind != WPE_CK_CREATED && ws_bits_now(path, &bits, &look))) return 0;
+ if (!ws_workspace_rel(path) || !ws_folders_stay_in_tree(path) || wpe_path_copy(lent->path, sizeof lent->path, path) != 0) return 0;
+ slash = strrchr(lent->path, '/');
+ *slash = '\0';
+ if (!ws_bits_folder_now(lent->path, &lent->bits, &look)) return 0;
+ if (faccessat(AT_FDCWD, lent->path, W_OK, AT_EACCESS) == 0 || errno != EACCES || (lent->bits & S_IWUSR)) return 0;
+ if (wpe_write_put_bits_back(lent->path, &look, lent->bits | S_IWUSR | S_IXUSR, &kept) != 0) return 0;
+ wpe_ai_trace("changeset revert into a read-only folder %s %04o", lent->path, (unsigned)lent->bits);
+ return 1;
+}
+
+/** ws_folder_give_back - The folder is read-only as before. */
+static void ws_folder_give_back(FENSTER *f, const WsFolderLent *lent)
+{
+ WpeModeKept kept;
+ WpeSeen look;
+ mode_t now;
+ int err = ESTALE;
+
+ if (ws_bits_folder_now(lent->path, &now, &look)) err = wpe_write_put_bits_back(lent->path, &look, lent->bits, &kept);
+ if (err != 0) (void)ws_revert_failed(f, "restore the permissions of", lent->path, strerror(err));
+}
+
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
 static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
  WpeKeptFile way;
+ WsFolderLent folder;
  char *text;
  size_t len;
- int rc;
+ int rc, lent;
 
  ws_back_before(path, kind, &way, &text, &len);
+ lent = ws_folder_lend(path, kind, &folder);
  rc = ws_revert_path(f, path, kind);
+ if (lent) ws_folder_give_back(f, &folder);
  if (rc == 0) ws_back_after(f, &way, text, len);
  free(text);
  return rc;
@@ -14849,15 +14893,17 @@ static void ws_hash_review_guard(void)
 #define WS_ATTRS_WORDS_MAX 400
 
 /**
- * ws_attrs_ignored_only_unread - Is the editor's git ignoring the attributes only because a list was not read?
+ * ws_attrs_unread_words - Why the editor's git ignores the attributes although no change of them was seen.
  *
- * What the user gets: the review and `c` tell a run that changed a file steering git from a git that could
- * not list the ignored files (the sandbox that holds git could not be started, or git did not answer).
- * Return: 1 when no file that steers git was seen to change and the list was unread.
+ * What the user gets: the review and `c` tell a run that changed a file steering git from what could not be
+ * read: a git that could not list the ignored files, or a folder nobody can enter.  What was not read is
+ * said as not read, never as changed.
+ * Return: the words, or NULL when a file that steers git was seen to change.
  */
-static int ws_attrs_ignored_only_unread(void)
+static const char *ws_attrs_unread_words(void)
 {
- return !ck_hash_steer_seen && ck_hash_unread != WS_GIT_YES;
+ if (ck_hash_steer_seen) return NULL;
+ return ck_hash_unread != WS_GIT_YES ? ws_git_reply_words(ck_hash_unread) : "a folder or a file could not be read";
 }
 
 /**
@@ -14871,11 +14917,11 @@ static int ws_attrs_ignored_only_unread(void)
 static void ws_say_commit_refused_attrs(FENSTER *f)
 {
  char line[WS_ATTRS_WORDS_MAX];
+ const char *unread = ws_attrs_unread_words();
 
- if (ws_attrs_ignored_only_unread() &&
+ if (unread &&
      WPE_FMT_WHOLE(line, "[AI] not committed: %s, so what the run did to how git stores files could not be checked. "
-                         "Look at the change, then commit with git yourself.",
-                   ws_git_reply_words(ck_hash_unread)) == WPE_FMT_OK) {
+                         "Look at the change, then commit with git yourself.", unread) == WPE_FMT_OK) {
   ws_say_notice(f, line);
   return;
  }
@@ -14934,19 +14980,20 @@ static void ws_hash_rows_add(ws_change **c, int *n, int *cap)
  *
  * What the user gets: when a run changed what steers the editor's own git, the
  * review shows files as git stores them, not as the user's filters would show
- * them, and one line says why: the run's change, or a git that could not list the
- * ignored files (never the run's doing).
+ * them, and one line says why: the run's change, or what could not be read (never
+ * said as the run's doing).
  */
 static void ws_say_attrs_ignored(FENSTER *f)
 {
  static char run_line[] =
   "[AI] this run changed a git attributes or filter setting: the review shows your files without your filters";
  char unread_line[WS_ATTRS_WORDS_MAX];
+ const char *unread = ws_attrs_unread_words();
 
  if (!wpe_contain_git_attrs_ignored()) return;
- if (ws_attrs_ignored_only_unread() &&
+ if (unread &&
      WPE_FMT_WHOLE(unread_line, "[AI] %s, so what the run did to how git stores files could not be checked: the review shows "
-                                "your files without your filters", ws_git_reply_words(ck_hash_unread)) == WPE_FMT_OK) {
+                                "your files without your filters", unread) == WPE_FMT_OK) {
   wpe_ai_message(unread_line, f);
   wpe_ai_pane_error(f, unread_line);
  } else {
