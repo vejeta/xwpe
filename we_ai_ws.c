@@ -9962,7 +9962,7 @@ static char *ws_hook_report_note(int own, int *offer)
 #define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
 
 #define WS_ADDED_LEAF "added"          /* the same names in the checkpoint's folder, for as long as the run is not settled */
-#define WS_HOOKCMT_AFTER_LEAF "after"/* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
+#define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
 
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
@@ -9975,8 +9975,7 @@ static char *ws_hook_report_note(int own, int *offer)
  /* the listed files git does not know: asked of git, never taken from the review's marks */ \
  "xargs -0 -n 1 sh -c '" WS_GIT_WORD " ls-files --error-unmatch -- \"$1\" >/dev/null 2>&1 || printf \"%%s\\0\" \"$1\"' sh < " \
  WS_STAGE_FILE(WS_STAGE_LIST_TOP) " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\"; " \
- /* their names are in the checkpoint's folder before git knows them: an editor that is killed in the hooks leaves
-    them to the next start (ws_added_settle).  A copy that fails stops no commit. */ \
+ /* the names are in the checkpoint's folder before git knows them, for ws_added_settle; a copy that fails stops no commit */ \
  "[ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || { cat \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" > %s; } 2>/dev/null; " \
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && " \
