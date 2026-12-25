@@ -5331,13 +5331,17 @@ static size_t contain_links_entries(const char *folder, ContainLinkPick *const *
  size_t count = 0;
 
  *private = (d == NULL);
+ errno = 0;
  while (d && (e = readdir(d)) != NULL) {
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
    continue;
   count++;
   if (e->d_name[0] == '.' && contain_links_hidden_is_private(d, run, n, folder, e->d_name))
    *private = 1;
+  errno = 0;                 /* a failed look at an entry is not the listing's failure */
  }
+ if (d && errno != 0)
+  *private = 1;              /* the listing stopped on an error, not at its end: what is left unread is not known */
  if (d)
   closedir(d);
  return count;
