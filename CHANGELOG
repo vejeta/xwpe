@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* What changed in your files between two tasks of a hosted engine, while no turn
+  ran, was in no review and nobody said so.  The pane names those files now, as
+  your next task starts.
 * A y at a question of the assistant whose text goes on below the box says
   "Read to the end first: PgDn".  It could say "Press y again in a second",
   which did not help.

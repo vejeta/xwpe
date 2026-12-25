@@ -29219,6 +29219,8 @@ static void host_turn_look(void *data)
   return;
  wpe_ai_checkpoint_run_rests();
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
+ if (g_host && !g_host_turn)
+  wpe_ai_rest_begins();
 }
 
 static void host_ev_result(const char *summary, int is_error, void *ud)
@@ -31054,7 +31056,7 @@ void wpe_ai_host_interrupt(void)
  */
 static int host_next_turn_covered(FENSTER *f)
 {
- char stopped[AI_CK_SENTENCE_MAX];
+ char stopped[AI_CK_SENTENCE_MAX], changed[WPE_AI_REFUSAL_LINE_MAX];
  int goes_on;
 
  if (host_checkpoint_is_its_own() && !wpe_ai_changeset_seen())
@@ -31069,7 +31071,9 @@ static int host_next_turn_covered(FENSTER *f)
  }
  if (!goes_on && stopped[0])
   ai_pane(f, stopped, AI_ROLE_MACHINERY, 1);
- return goes_on;
+ if (goes_on && wpe_ai_rest_ends(changed, sizeof changed) && g_host)
+  ai_pane(f, changed, AI_ROLE_MACHINERY, 1);
+ return goes_on && g_host;
 }
 
 /* Room for the hosted engine's echo of the user's task in the pane. */

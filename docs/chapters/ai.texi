@@ -3025,7 +3025,15 @@ the texts it takes away are kept beside the old ones, and @samp{Messages} says
 @kbd{r} and for each file under @kbd{f}, until your next task takes its
 checkpoint or you leave the editor, and neither asks about it; a file written
 since is left and named.  A file too large to keep (over 4 MB), or a link, is
-named before you answer.  The commit holds the listed files that git tracked before the run or that the
+named before you answer.
+
+A hosted engine lives on between two of your tasks.  When files changed in that
+time, by the engine, your own git or any other program, the pane names them as
+your next task starts: @samp{2 files changed while no turn ran: a.c, b.c. They
+are not in the next review.}  A file you saved in the editor or put back with
+@kbd{r} is not among them, nor one that git ignores.  Without git nothing is said.
+
+The commit holds the listed files that git tracked before the run or that the
 run created, and nothing else: a file you had untracked or ignored is named
 as left out of the commit, and an edit of yours made before the run stays
 uncommitted where you left it.  The commit needs git 2.31 or later: with an

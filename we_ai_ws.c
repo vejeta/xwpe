@@ -737,6 +737,7 @@ static void ws_sentences_forget(void);
 static void ws_store_drop(void);
 static void ws_hash_forget(void);
 static void ws_hash_record_then(void);
+static void ws_rest_refresh(const char *path);
 static void ws_cut_forget(void);
 static void ws_bits_forget(void);
 static void ws_bits_note_tracked(char *const *names, int n);
@@ -1604,7 +1605,8 @@ static void ws_git_room_finish(WpeContainRoom *room, WsGitRoom *use, int answers
  X(MARKS,         21, "marks") \
  X(TOOL_IGNORED,  22, "tool-ignored") \
  X(KEPT_TEXTS,    23, "kept-texts") \
- X(TAKE_UP,       24, "take-up")
+ X(TAKE_UP,       24, "take-up") \
+ X(REST,          25, "rest")
 
 #define WS_GITQ_ENUM_ROW(id, number, name) WS_GITQ_##id,
 /** What a start of the editor's git asks. */
@@ -3818,6 +3820,8 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  WpeCkText now;
  size_t size;
  (void)f;
+ if (o && o->path[0]) ws_rest_refresh(o->path);
+ if (o && o->bak_path[0]) ws_rest_refresh(o->bak_path);
  if (!ck_rec || !ck_mode || !o || !o->path[0] || wpe_seen_look_name(o->path, 0, &after) != 0) return;
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
@@ -8371,6 +8375,7 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  rc = ws_revert_path(f, path, kind);
  if (lent) ws_folder_give_back(f, &folder);
  if (rc == 0) ws_back_after(f, &way, text, len);
+ if (rc == 0) ws_rest_refresh(path);
  free(text);
  return rc;
 }
@@ -16177,6 +16182,197 @@ static void ws_kept_rest_turn(void *data)
  if (!ck_kept_current || had == 0 || !WpeEditor) return;
  (void)ws_kept_complete(e_window_top(WpeEditor), WS_LOOK_KEEP_SOON);
  if (ws_kept_pending() < had) ws_kept_rest_due();
+}
+
+/* ---- the files between two turns of a hosted engine ----
+   The engine lives on between two turns and may write; so may his git, or any other program.  Nobody can
+   tell whose a change is, so none is claimed for the engine and none is in a review.  The files are looked
+   at as the turn ends and again as the next one takes its checkpoint, and what differs is named once. */
+
+/** One file that is not as the last commit has it, or that git does not track, and how it was. */
+typedef struct {
+ char   *path;
+ WpeSeen seen;          /* not known: no file was there */
+} WsRestFile;
+
+typedef struct {
+ WsRestFile   *file;
+ int           n;
+ unsigned long serial;  /* the checkpoint the turn wrote under; 0 when nobody looked */
+} WsRest;
+
+static WsRest ws_rest;
+
+#define WS_REST_SHOWN 3     /* how many names the line has before "and N more" */
+
+static int ws_rest_cmp(const void *a, const void *b)
+{
+ return strcmp(((const WsRestFile *)a)->path, ((const WsRestFile *)b)->path);
+}
+
+static void ws_rest_free(WsRest *r)
+{
+ int i;
+
+ for (i = 0; i < r->n; i++) free(r->file[i].path);
+ free(r->file);
+ memset(r, 0, sizeof *r);
+}
+
+/** ws_rest_add - Look at one file and put it into the list.  Return: 0, or -1 when memory ran out. */
+static int ws_rest_add(WsRest *r, const char *path)
+{
+ WsRestFile *grown = realloc(r->file, (size_t)(r->n + 1) * sizeof *grown);
+
+ if (!grown) return -1;
+ r->file = grown;
+ grown[r->n].path = ws_strdup(path);
+ if (!grown[r->n].path) return -1;
+ if (wpe_seen_look_name(path, 0, &grown[r->n].seen) != 0) wpe_seen_forget(&grown[r->n].seen);
+ r->n++;
+ return 0;
+}
+
+/** ws_rest_find - The entry of a path in a sorted list, or NULL. */
+static WsRestFile *ws_rest_find(const WsRest *r, const char *path)
+{
+ WsRestFile key;
+
+ key.path = (char *)path;
+ return r->n > 0 ? bsearch(&key, r->file, (size_t)r->n, sizeof key, ws_rest_cmp) : NULL;
+}
+
+/**
+ * ws_rest_take - List the files that are not as the last commit has them, and look at each.
+ * Return: 0, or -1 when git did not name them all (@r is empty then).
+ */
+static int ws_rest_take(WsRest *r)
+{
+ static const char *const lists[] = {
+  "diff --relative --name-only --no-renames --ignore-submodules=dirty -z HEAD -- .",
+  "ls-files --others --exclude-standard -z -- ."
+ };
+ char **names;
+ size_t l;
+ int i, n, bad = 0;
+
+ memset(r, 0, sizeof *r);
+ for (l = 0; l < sizeof lists / sizeof lists[0] && !bad; l++) {
+  if (ws_git_list(lists[l], &names, &n, WS_GITQ_REST) != WS_GIT_YES) { bad = 1; break; }
+  for (i = 0; i < n && !bad; i++) {
+   if (wpe_own_path_passes(ck_dir, ws_path_under_root(names[i], ck_dir))) continue;
+   bad = ws_rest_add(r, names[i]) != 0;
+  }
+  wpe_ai_free_list(names, n);
+ }
+ if (bad) {
+  ws_rest_free(r);
+  return -1;
+ }
+ if (r->n > 0) qsort(r->file, (size_t)r->n, sizeof *r->file, ws_rest_cmp);
+ return 0;
+}
+
+/**
+ * ws_rest_refresh - The editor itself changed this file for him: it is as he knows it.
+ *
+ * What the user gets: a file he saved or put back with r is not named to him as changed by somebody.
+ */
+static void ws_rest_refresh(const char *path)
+{
+ WsRestFile *had = ws_rest_find(&ws_rest, path);
+
+ if (!ws_rest.serial) return;
+ if (had) {
+  if (wpe_seen_look_name(path, 0, &had->seen) != 0) wpe_seen_forget(&had->seen);
+ } else if (ws_rest_add(&ws_rest, path) == 0)
+  qsort(ws_rest.file, (size_t)ws_rest.n, sizeof *ws_rest.file, ws_rest_cmp);
+ else
+  ws_rest_free(&ws_rest);                /* the list is not whole any more: nothing is said from it */
+}
+
+/** wpe_ai_rest_begins - See we_ai.h. */
+void wpe_ai_rest_begins(void)
+{
+ WpeAiWaitScope scope;
+
+ ws_rest_free(&ws_rest);
+ if (ck_mode != WS_CK_GIT) return;
+ ws_look_enter(&scope, WS_LOOK_ONLY);
+ if (ws_rest_take(&ws_rest) == 0) ws_rest.serial = ck_serial;
+ wpe_ai_wait_scope_leave(&scope);
+ wpe_ai_trace("between two turns begins files=%d", ws_rest.serial ? ws_rest.n : -1);
+}
+
+/** ws_rest_changed - Is this file proved to be another than it was? */
+static int ws_rest_changed(const WpeSeen *then, const WpeSeen *now)
+{
+ if (!wpe_seen_known(then) || !wpe_seen_known(now)) return wpe_seen_known(then) != wpe_seen_known(now);
+ return wpe_seen_judge_untouched(then, now) == WPE_SEEN_OTHER;
+}
+
+/**
+ * ws_rest_differs - Name the files that changed since the turn ended.
+ * @now: the files as they are; @names: receives them, by name, borrowed from the two lists.
+ * Return: how many, or -1 when memory ran out.
+ */
+static int ws_rest_differs(const WsRest *now, const char ***names)
+{
+ const char **l = malloc((size_t)(now->n + ws_rest.n + 1) * sizeof *l);
+ WpeSeen seen;
+ int i, n = 0;
+
+ *names = l;
+ if (!l) return -1;
+ for (i = 0; i < now->n; i++) {
+  const WsRestFile *had = ws_rest_find(&ws_rest, now->file[i].path);
+
+  if (!had || ws_rest_changed(&had->seen, &now->file[i].seen)) l[n++] = now->file[i].path;
+ }
+ for (i = 0; i < ws_rest.n; i++) {       /* it is as the last commit has it now, or gone */
+  const WsRestFile *had = &ws_rest.file[i];
+
+  if (ws_rest_find(now, had->path)) continue;
+  if (wpe_seen_look_name(had->path, 0, &seen) != 0) wpe_seen_forget(&seen);
+  if (ws_rest_changed(&had->seen, &seen)) l[n++] = had->path;
+ }
+ return n;
+}
+
+/** ws_rest_sentence - Write the line that names them. */
+static void ws_rest_sentence(char *out, size_t n, const char *const *names, int count)
+{
+ int i, shown = count < WS_REST_SHOWN ? count : WS_REST_SHOWN;
+ WpeFmtText t;
+
+ wpe_fmt_begin_shown(&t, out, n);
+ wpe_fmt_add(&t, "[agent] %d %s changed while no turn ran: ", count, count == 1 ? "file" : "files");
+ for (i = 0; i < shown; i++) wpe_fmt_add(&t, "%s%s", i ? ", " : "", ws_path_under_root(names[i], ck_dir));
+ if (count > shown) wpe_fmt_add(&t, " and %d more", count - shown);
+ wpe_fmt_add(&t, ". %s not in the next review.", count == 1 ? "It is" : "They are");
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) out[0] = '\0';
+}
+
+/** wpe_ai_rest_ends - See we_ai.h. */
+int wpe_ai_rest_ends(char *line, size_t n)
+{
+ WpeAiWaitScope scope;
+ const char **names = NULL;
+ WsRest now;
+ int count = 0;
+
+ (void)wpe_fmt_shown(line, n, "%s", "");
+ if (ck_mode == WS_CK_GIT && ws_rest.serial && ws_rest.serial + 1 == ck_serial) {
+  ws_look_enter(&scope, WS_LOOK_ONLY);
+  if (ws_rest_take(&now) == 0) count = ws_rest_differs(&now, &names);
+  wpe_ai_wait_scope_leave(&scope);
+  if (count > 0) ws_rest_sentence(line, n, names, count);
+  free(names);
+  ws_rest_free(&now);
+  wpe_ai_trace("between two turns changed=%d", count);
+ }
+ ws_rest_free(&ws_rest);
+ return count > 0;
 }
 
 /** wpe_ai_changeset_keep - See we_ai.h. */

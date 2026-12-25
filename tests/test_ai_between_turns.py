@@ -1,0 +1,111 @@
+"""Assistant: files that change between two turns of a hosted engine are named at his next task.
+
+The engine of a session lives on between two turns and may write; so may his git, or any other
+program.  Such a change belongs to no turn, so no review has it.  The pane names the files once, as
+his next task starts, and says whose they are not: they are in no review.  A file he saved in the
+editor or put back with r is not named, and neither is one that git ignores.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_between_turns.py
+"""
+import pytest
+
+from build_config import requires
+from test_ai_host_review_turn import in_his_file, shown
+from test_ai_review_kept import OLD, OWED_S, Ws
+from wpe_driver import ALT, F2_KEY, wait_until
+
+pytestmark = pytest.mark.wpe_row_budget(150)
+
+LINE = "changed while no turn ran"
+NOTED = "between two turns begins files="
+COMPARED = "between two turns changed="
+
+
+def _said(s):
+    """The words of the pane, which stands to the right of Messages, its wrapped rows joined."""
+    rows = [r.rpartition("xx")[2].strip().rstrip("xa^v\u25ae").strip() for r in shown(s).split("\n") if "xx" in r]
+    return " ".join(" ".join(r.removeprefix("| ") for r in rows).split())
+
+
+def _first_turn(ws, answer, looks=True):
+    """A turn that writes two files; the engine lives on, and he answers the review of it."""
+    s = ws.s
+    ws.ask()
+    noted = (lambda: NOTED in ws.trace()) if looks else (lambda: "changeset looked" in ws.trace())
+    assert wait_until(s, noted, OWED_S, what="the look at the turn's end"), ws.trace()[-1200:]
+    in_his_file(s)
+    s.key(ALT.AI, delay=0.4)
+    s.key("b", delay=1.0)                 # Build & fix: the session's review comes first
+    ws.opens()
+    s.open_question_by_key()
+    ws.answer(answer)
+    done = "changeset keep all" if answer == "a" else "changeset revert all"
+    assert wait_until(s, lambda: done in ws.trace(), OWED_S, what="his answer"), ws.trace()[-1200:]
+
+
+def _second_task(ws):
+    s = ws.s
+    in_his_file(s)
+    ws.ask("once more")
+    assert wait_until(s, lambda: "WROTE2" in shown(s) or "WROTE2" in ws.trace(), OWED_S, what="the second turn"), \
+        ws.trace()[-1200:] + shown(s)
+
+
+def _compared(ws):
+    return ws.trace().partition(COMPARED)[2].partition("\n")[0]
+
+
+# @scenario SC-ai-between-turns-01
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("answer", ["a", "r"])
+def test_what_changed_between_two_turns_is_named_once_at_the_next_task(tmp_path, answer):
+    """A tracked file written, a new one made and one removed, by a program that is not the editor.  What he saved
+    himself, what r put back and what git ignores are not among them, and the next review has none of them."""
+    ws = Ws(tmp_path)
+    (ws.dir / "gone.txt").write_text("it goes\n")
+    (ws.dir / ".gitignore").write_text("*.log\n")
+    ws.commit("gone.txt", ".gitignore")
+    with ws.start() as s:
+        _first_turn(ws, answer)
+        in_his_file(s)
+        s.key("X", delay=0.3)
+        s.key(F2_KEY, delay=1.0)
+        assert (ws.dir / "t.c").read_text().startswith("X"), shown(s)
+        (ws.dir / "engine.py").write_text((ws.dir / "engine.py").read_text() + "# more\n")
+        (ws.dir / "new.txt").write_text("new\n")
+        (ws.dir / "gone.txt").unlink()
+        (ws.dir / "run.log").write_text("ignored\n")
+        _second_task(ws)
+        assert _compared(ws) == "3", ws.trace()[-1500:]
+        said = _said(s)
+        assert "3 files changed while no turn ran: engine.py, gone.txt, new.txt. They are not in the next review." \
+            in said, said
+        assert said.count(LINE) == 1, said
+
+
+# @scenario SC-ai-between-turns-02
+@requires("enable-ai-agent-host")
+def test_the_line_names_three_files_and_counts_the_rest(tmp_path):
+    ws = Ws(tmp_path)
+    with ws.start() as s:
+        _first_turn(ws, "a")
+        for i in range(5):
+            (ws.dir / ("n%d.txt" % i)).write_text("new\n")
+        _second_task(ws)
+        assert "5 files changed while no turn ran: n0.txt, n1.txt, n2.txt and 2 more. They are" in _said(s), _said(s)
+
+
+# @scenario SC-ai-between-turns-03
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("git", [True, False], ids=["nothing-changed", "no-git"])
+def test_nothing_is_said_where_there_is_nothing_to_say(tmp_path, git):
+    """No file changed; or no git keeps the workspace, so nobody can tell all that changed."""
+    ws = Ws(tmp_path, git=git)
+    with ws.start() as s:
+        _first_turn(ws, "r", looks=git)
+        assert (ws.dir / "old.txt").read_text() == OLD or not git, ws.trace()[-800:]
+        if not git:
+            (ws.dir / "new.txt").write_text("new\n")
+        _second_task(ws)
+        assert LINE not in _said(s), _said(s)
+        assert _compared(ws) == ("0" if git else ""), ws.trace()[-1500:]

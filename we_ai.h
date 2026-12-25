@@ -817,6 +817,13 @@ unsigned long wpe_ai_checkpoint_serial(void);
  * he stopped it: he leaves without it. */
 #define WPE_AI_KEEP_CUT (-1)
 int  wpe_ai_changeset_keep(struct FNST *f, int whole);
+/* A turn of a hosted engine ended, and the engine lives on: look at the files, so that what changes before
+ * his next task can be named.  Only where git keeps the workspace. */
+void wpe_ai_rest_begins(void);
+/* His next task has its checkpoint: which files changed since that look, but by his own Save or r?  @line receives
+ * the words, that they are in no review and not whose they are: his git or any program may have written them.
+ * Return: 1 when there is something to say. */
+int  wpe_ai_rest_ends(char *line, size_t n);
 /* How many files the unseen review names, from the last look when the run did not write since. */
 int  wpe_ai_changeset_files(void);
 /* 1 when nobody could count them: a command of the run holds the workspace, so git is not asked now, or
