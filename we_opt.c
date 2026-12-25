@@ -6629,7 +6629,9 @@ static WpeNetKey e_opt_net_key(W_OPTSTR *o, int c)
   return(WPE_NET_KEY_RESIZE);
  if (c == WPE_ESC)
   return(WPE_NET_KEY_CLOSE);
- if (c < 0 || (alt && (mine || e_opt_names_a_choice(o, c))) || e_opt_turns_page(o, c))
+ if (e_opt_turns_page(o, c))
+  return(WPE_NET_KEY_PAGE);
+ if (c < 0 || (alt && (mine || e_opt_names_a_choice(o, c))))
   return(WPE_NET_KEY_NAMED);
  if (!mine && wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
   return(WPE_NET_KEY_PREFIX);
@@ -6666,7 +6668,7 @@ static WpeNetKeyFacts e_opt_net_facts(W_OPTSTR *o, WpeNetKey key, int c)
  q.whole = !(at >= 0 && o->bstr[at]->costs && e_opt_ask_scrolls(o) && e_opt_unseen(o));  /* the button refuses it and names PgDn */
  q.keeps_text = e_opt_keeps_typing(o);
  q.typing = o->after_foreign;
- q.held = key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_RESIZE && !q.prefix &&
+ q.held = key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_PAGE && key != WPE_NET_KEY_RESIZE && !q.prefix &&
           !o->guarded && o->ask != NULL && !o->ask->series && wpe_paint_held_key(c);
  return(q);
 }
@@ -6689,8 +6691,8 @@ static int e_opt_net_take(W_OPTSTR *o, int c)
  o->not_at_once = q.state == WPE_NET_OWN ? step.state == WPE_NET_AWAKE : o->not_at_once && !q.quiet;
  if (key == WPE_NET_KEY_FOREIGN && !q.prefix)
   o->after_foreign = 1;
- else if (q.quiet)
-  o->after_foreign = 0;
+ else if (q.quiet || step.act == WPE_NET_MOVES)
+  o->after_foreign = 0;                  /* he moves in the box: the Alt letter behind that is said to it */
  switch (step.act)
  {
   case WPE_NET_PREFIX_ON:
