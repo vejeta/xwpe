@@ -3346,8 +3346,10 @@ Changes
   thousand of them bubblewrap refused the line and no command of the assistant
   started.  When many links lead into the children of one folder of the same
   tree, and most of what that folder holds is such packages, the folder is now
-  shown once, read-only, in place of them.  A folder that holds other things,
-  your home, or a place your credentials are kept in is not shown for it.
+  shown once, read-only, in place of them.  A folder of which more than half is
+  something else, or that holds hidden files or folders of yours that no link
+  leads to (.env, .ssh), is not shown whole, nor is the folder above it; neither
+  are your home or a place your credentials are kept in.
   Past what bubblewrap takes, the pane says the command was not started and
   why, before it starts.  Rows: tests/test_ai_contain.c,
   tests/test_ai_contain_path_links.py.

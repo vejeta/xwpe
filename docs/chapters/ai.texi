@@ -1942,7 +1942,9 @@ deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
 ghcup, pipx, uv, Homebrew).  When many such links lead into the children of
 one folder of that tree (Homebrew's @file{Cellar}) and most of what the folder
 holds is such packages, the folder is shown once, read-only, in place of them;
-a folder that holds other things is not.  If the sandbox's command line would
+a folder of which more than half is something else, or that holds hidden files
+or folders that no link leads to (@file{.env}, @file{.ssh}), is not shown
+whole, and neither is the folder above it.  If the sandbox's command line would
 still be longer than bubblewrap takes (9000 words), the command is not
 started and the pane says so.  A link that leads anywhere else
 (@file{~/.local/bin/tool -> ~/mytools/tool}, @file{~/bin/t ->

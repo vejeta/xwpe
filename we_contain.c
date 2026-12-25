@@ -5136,6 +5136,7 @@ typedef struct {
  char *place;       /* the place the link's program is shown as */
  int   alone;       /* the program alone, with nothing around it: counted as a narrowing */
  int   folded;      /* shown through a folder above it instead */
+ int   refused;     /* a folder above it was looked at and refused: no folder further up shows it */
 } ContainLinkPick;
 
 typedef struct {
@@ -5195,6 +5196,7 @@ static int contain_picks_add(ContainLinkPicks *k, const char *place, int alone)
   return -1;
  k->v[k->n].alone = alone;
  k->v[k->n].folded = 0;
+ k->v[k->n].refused = 0;
  k->n++;
  return 0;
 }
@@ -5281,20 +5283,60 @@ static int contain_links_up(const char *place, int levels, const char *tree, cha
 }
 
 /**
- * contain_links_entries - How many entries a folder has (not "." and "..").  Return: the count.
+ * contain_links_leads_into - Does one of the sorted picks @run[0..n) lie in or is it @folder/@name?
  */
-static size_t contain_links_entries(const char *folder)
+static int contain_links_leads_into(ContainLinkPick *const *run, size_t n, const char *folder, const char *name)
+{
+ char entry[WPE_PATH_SIZE];
+ size_t i;
+
+ if (wpe_path_join(entry, sizeof entry, folder, name) != 0)
+  return 0;
+ for (i = 0; i < n; i++)
+  if (contain_inside(run[i]->place, entry))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_links_hidden_is_private - Is the entry @name of @folder, which begins with a dot, something of the user's own?
+ * Return: 0 when a link leads into it or it is an empty file (a marker, as .keep), 1 otherwise.
+ */
+static int contain_links_hidden_is_private(ContainLinkPick *const *run, size_t n, const char *folder, const char *name)
+{
+ char entry[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (contain_links_leads_into(run, n, folder, name))
+  return 0;
+ if (wpe_path_join(entry, sizeof entry, folder, name) != 0 || lstat(entry, &st) != 0)
+  return 1;
+ return !(S_ISREG(st.st_mode) && st.st_size == 0);
+}
+
+/**
+ * contain_links_entries - How many entries a folder has (not "." and "..").
+ * @folder: the folder; @run[0..n): the picks under it; @private: set to 1 when it holds an entry whose name begins
+ * with a dot that no link leads to and that is no empty file (.env, .ssh: what a package store does not hold).
+ * Return: the count.
+ */
+static size_t contain_links_entries(const char *folder, ContainLinkPick *const *run, size_t n, int *private)
 {
  DIR *d = opendir(folder);
  struct dirent *e;
- size_t n = 0;
+ size_t count = 0;
 
- while (d && (e = readdir(d)) != NULL)
-  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
-   n++;
+ *private = 0;
+ while (d && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  count++;
+  if (e->d_name[0] == '.' && contain_links_hidden_is_private(run, n, folder, e->d_name))
+   *private = 1;
+ }
  if (d)
   closedir(d);
- return n;
+ return count;
 }
 
 /**
@@ -5322,17 +5364,24 @@ static size_t contain_links_children(ContainLinkPick *const *run, size_t n, cons
  * contain_links_fold_run - Show @parent once, read-only, in place of the sorted picks @run[0..n) under it.
  * Return: 0, or -1 out of memory.
  *
- * Only a store of packages: the folder lies inside the PATH folder's own tree and is not the tree; at
- * least half of its entries hold a place a link leads to already; and the place gate allows it, so it
- * is neither a home, nor a folder above one, nor one that holds a place the masks hide (that one stays
- * as it is, each place by itself, with the hidden places hidden).
+ * Only a store of packages: the folder lies inside the PATH folder's own tree and is not the tree; many of
+ * its entries (CONTAIN_LINKS_MANY) hold a place a link leads to, and they are at least half of what it
+ * holds; it holds no entry whose name begins with a dot that no link leads to unless that is an empty
+ * file (.env, .ssh: the user's own things); and the place gate allows it, so it is neither a home, nor a
+ * folder above one, nor one that holds a place the masks hide.  Otherwise the places stay as they are,
+ * each by itself, and no folder above this one shows them whole either: what a level refused is not
+ * shown by the level above it, whatever the numbers are there.
  */
 static int contain_links_fold_run(WpeContainView *v, ContainLinkPick *const *run, size_t n, const char *parent)
 {
- size_t kids = contain_links_children(run, n, parent), entries = contain_links_entries(parent), i;
+ int private;
+ size_t kids = contain_links_children(run, n, parent), entries = contain_links_entries(parent, run, n, &private), i;
 
- if (kids * 2 < entries || !contain_link_gate(v, parent))
+ if (kids < CONTAIN_LINKS_MANY || kids * 2 < entries || private || !contain_link_gate(v, parent)) {
+  for (i = 0; i < n; i++)
+   run[i]->refused = 1;
   return 0;
+ }
  if (contain_list_add_existing(&v->ro, parent))
   return -1;
  for (i = 0; i < n; i++)
@@ -5355,7 +5404,7 @@ static int contain_links_fold_level(WpeContainView *v, ContainLinkPicks *k, cons
  if (!sorted)
   return -1;
  for (i = 0; i < k->n; i++)
-  if (!k->v[i].folded)
+  if (!k->v[i].folded && !k->v[i].refused)
    sorted[m++] = &k->v[i];
  qsort(sorted, m, sizeof *sorted, contain_links_by_place);
  for (from = 0; from < m && rc == 0; from = to) {

@@ -1925,8 +1925,10 @@ project that leads out counts as outside) and judges where a path really lands:
   to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).
   When many such links lead into the children of one folder of that tree
   (Homebrew's `Cellar`) and most of what the folder holds is such packages,
-  the folder is shown once, read-only, in place of them; a folder that holds
-  other things is not. If the sandbox's command line would still be longer
+  the folder is shown once, read-only, in place of them; a folder of which
+  more than half is something else, or that holds hidden files or folders that
+  no link leads to (`.env`, `.ssh`), is not shown whole, and neither is the
+  folder above it. If the sandbox's command line would still be longer
   than bubblewrap takes (9000 words), the command is not started and the pane
   says so. A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
   `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
