@@ -356,6 +356,29 @@ static void start_and_end_rules(void)
  chk_fit("start fits", run_start("short", 20), "short", 0);
 }
 
+#define ACCENTED_COUNT 100     /* letters, each with an acute accent after it: one cell each */
+#define ACCENTED_ROOM  56      /* the cells of a pick row */
+
+/* A row of letters with accents is cut by the cells it takes, whole letters, with the mark. */
+static void accented_letters_are_cut_with_the_mark(void)
+{
+ static char text[ACCENTED_COUNT * 3 + 1];
+ char want[ACCENTED_ROOM * 3 + 1];
+ WpeFit f;
+ int i, kept = ACCENTED_ROOM - 3;
+
+ for (i = 0; i < ACCENTED_COUNT; i++)
+  memcpy(text + i * 3, "e\xcc\x81", 3);
+ text[ACCENTED_COUNT * 3] = '\0';
+ for (i = 0; i < kept; i++)
+  memcpy(want + i * 3, "e\xcc\x81", 3);
+ strcpy(want + kept * 3, "...");
+ f = run_start(text, ACCENTED_ROOM);
+ chk_str("accented letters", out, want);
+ chk_int("accented letters cut", f.cut, 1);
+ chk_int("accented letters cells", f.cells, ACCENTED_ROOM);
+}
+
 #define ENTER_PATH "/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes"
 
 static WpeFit enter_line(int cells)
@@ -818,6 +841,7 @@ int main(void)
   ROW(control_bytes_are_written_out),
   ROW(stray_and_c1_bytes_are_written_out),
   ROW(start_and_end_rules),
+  ROW(accented_letters_are_cut_with_the_mark),
   ROW(line_keeps_the_reason),
   ROW(line_keep_wins_over_the_giving_part),
   ROW(line_of_keep_parts_too_wide_is_cut_and_says_so),

@@ -39240,6 +39240,9 @@ static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz);
 
 /* The most cells a row of the pick dialog takes. */
 #define E_LSP_PICK_ROW_CELLS 56
+/* The room of a made row, and the longest tail that stays after a name (a file's base name and a line). */
+#define E_LSP_PICK_ROW_STORE WPE_FIT_SIZE(E_LSP_PICK_ROW_CELLS)
+#define E_LSP_PICK_TAIL_MAX  300
 
 /* Copy `src` into `dst` (capacity `sz`), clipping past `maxw` cells with the
    cut mark so an over-long row never spills past the pick dialog's border
@@ -39254,6 +39257,28 @@ static int e_lsp_fit_row(char *dst, size_t sz, const char *src, int maxw)
 static int e_lsp_widest(int a, int b)
 {
  return(a > b ? a : b);
+}
+
+/**
+ * e_lsp_pick_row - Make a row of the pick list from a name and what follows it.
+ * @dst: WPE_FIT_SIZE(E_LSP_PICK_ROW_CELLS) bytes; @name: the server's name for the entry; @tail: what stays
+ * after it ("  -  file:line", "  (line 3)").
+ *
+ * What the user gets: a long name is cut on a whole letter and ends in the cut mark, and the file and line
+ * after it stay, so no row ends in the middle of what the user reads.  A name made of letters with accents
+ * is cut by the cells it takes, not by the bytes of a buffer.
+ */
+static void e_lsp_pick_row(char *dst, const char *name, const char *tail)
+{
+ WpeFitPart parts[2];
+
+ parts[0].text = name ? name : "?";
+ parts[0].how = WPE_FIT_START;
+ parts[0].keep_tail = 0;
+ parts[1].text = tail;
+ parts[1].how = WPE_FIT_KEEP;
+ parts[1].keep_tail = 0;
+ (void)wpe_fit_line(dst, WPE_FIT_SIZE(E_LSP_PICK_ROW_CELLS), E_LSP_PICK_ROW_CELLS, parts, 2);
 }
 
 /* Compose the pick dialog's window title into `dst`: the action title, plus a
@@ -40027,7 +40052,8 @@ static int e_lsp_ui_codelens(FENSTER *f)
  */
 static void e_lsp_lenses_show(FENSTER *f, const e_lsp_ask_t *a)
 {
- static char rows[E_LSP_ROWS_MAX][E_LSP_PICK_ROW_MAX];
+ static char rows[E_LSP_ROWS_MAX][E_LSP_PICK_ROW_STORE];
+ char tail[E_LSP_PICK_TAIL_MAX];
  const char *labels[E_LSP_ROWS_MAX];
  int i, sel;
 
@@ -40038,8 +40064,8 @@ static void e_lsp_lenses_show(FENSTER *f, const e_lsp_ask_t *a)
  }
  for (i = 0; i < a->n; i++)
  {
-  snprintf(rows[i], sizeof(rows[i]), "%s  (line %d)",
-           a->rows[i].name ? a->rows[i].name : "?", a->rows[i].line + 1);
+  snprintf(tail, sizeof tail, "  (line %d)", a->rows[i].line + 1);
+  e_lsp_pick_row(rows[i], a->rows[i].name, tail);
   labels[i] = rows[i];
  }
  sel = e_lsp_pick(f, "Code lenses - Enter to go", labels, a->n);
@@ -40109,7 +40135,8 @@ static int e_lsp_ui_workspace_symbols(FENSTER *f)
  */
 static void e_lsp_symbols_show(FENSTER *f, const e_lsp_ask_t *a)
 {
- static char rows[E_LSP_ROWS_MAX][E_LSP_PICK_ROW_MAX];
+ static char rows[E_LSP_ROWS_MAX][E_LSP_PICK_ROW_STORE];
+ char tail[E_LSP_PICK_TAIL_MAX];
  const char *labels[E_LSP_ROWS_MAX];
  int keep[E_LSP_ROWS_MAX];
  const char *jumpfile, *base;
@@ -40122,8 +40149,8 @@ static void e_lsp_symbols_show(FENSTER *f, const e_lsp_ask_t *a)
   if (e_lsp_symbol_is_help(r->path))
    continue;                        /* skip Metals help/command hints */
   base = r->path ? e_d_dap_basename(r->path) : "(this file)";
-  snprintf(rows[m], sizeof(rows[m]), "%s  -  %s:%d",
-           r->name ? r->name : "?", base, r->line + 1);
+  snprintf(tail, sizeof tail, "  -  %s:%d", base, r->line + 1);
+  e_lsp_pick_row(rows[m], r->name, tail);
   labels[m] = rows[m];
   keep[m] = i;
   m++;

@@ -66,7 +66,7 @@ def _shown_picker(tmp_path, monkeypatch, label, labels=None):
     return screen
 
 
-@pytest.mark.parametrize("name", [WIDE * 30, "x" * 90], ids=["wide", "ascii"])
+@pytest.mark.parametrize("name", [WIDE * 30, "x" * 90, ACCENT * 100], ids=["wide", "ascii", "accent"])
 def test_a_symbol_longer_than_the_row_is_cut_on_a_whole_character(tmp_path, monkeypatch, name):
     """A label of 90 cells or more is cut to the row's cells and ends in the
     cut mark; no stray byte is drawn and the frame of the box stays straight."""
