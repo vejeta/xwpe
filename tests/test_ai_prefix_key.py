@@ -22,7 +22,7 @@ ALT_K = "\033k"                 # Run > Execute Make
 GOTO_BOX = "Goto Line Number"
 AI_MENU_ROW = "Ask (chat)"
 MAKE_WAIT_S = 20.0
-FIRST_USE_NOTICE = "Enable AI assistant"
+FIRST_USE_NOTICE = "AI assistant -- first use."
 
 
 def _screen(s):
@@ -67,7 +67,7 @@ def test_alt_a_with_the_assistant_off_offers_to_enable_it(tmp_path):
         shown = _screen(s)
         s.key("\033", delay=0.3)
     assert FIRST_USE_NOTICE in shown, "Alt-A showed no first-use notice:\n" + shown
-    assert "press Alt-A again" in shown, "the notice does not name Alt-A:\n" + shown
+    assert "Alt-A opens a menu" in shown, "the notice does not name Alt-A:\n" + shown
 
 
 # @scenario SC-ai-menu-02

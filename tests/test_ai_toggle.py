@@ -17,14 +17,14 @@ pytestmark = requires("enable-ai")
 
 # @scenario SC-ai-menu-22
 def test_ai_disabled_shows_hint(tmp_path):
-    # No XWPE_AI_ENABLE -> the assistant is OFF.  Alt-A explains how to enable it.
+    # No XWPE_AI_ENABLE -> the assistant is OFF.  Alt-A shows the notice of the first use and the key that enables it.
     env = {"XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env) as s:
         s.key(ALT.AI)                    # Alt-A with AI disabled
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "is off" in disp, "disabled hint not shown:\n" + disp
+    assert "first use." in disp and "Enter / y = enable" in disp, "the notice was not shown:\n" + disp
 
 
 # @scenario SC-ai-menu-03
