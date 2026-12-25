@@ -1096,15 +1096,18 @@ def _help_marker(st, action, marker):
     st.fired.extend(["help_markers", "help_markers_detail", "help_markers_one_step"])
     before = Snapshot(st)
     rows = Rows(st)
-    markers = list(st.pt)     # the marks go in on a copy of the rows: the markers wait
-    at = _point_offset(st, kay, kax)
+    at, end = _point_offset(st, kay, kax), _point_offset(st, key, kex)
+    # a marker keeps its letter: each of the two marks that goes in at it or before it pushes it on
+    markers = list(st.pt)
+    offs = [_point_offset(st, y, min(x, len(st.rows[y].data))) if 0 <= y < len(st.rows) else None for y, x in markers]
     rows.ins_nchar(bytes([HELP_END]), kex, key)
     rows.commit()
     y, x = _offset_point(st, at, POINT_AT_START)       # the end mark can wrap the row, the block's first word with it
     rows = Rows(st)
     rows.ins_nchar(bytes([marker]), x, y)
     rows.commit()
-    st.pt = markers
+    st.pt = [_offset_point(st, off + (off >= at) + (off >= end), POINT_AT_START) if off is not None else p
+             for off, p in zip(offs, markers)]
     _commit(st, before, action)
 
 
