@@ -105,11 +105,19 @@ scan_dir() {
     n=$((n + 1))
     scan_c "$f" "${f##*/}"
   done
-  for f in "$1"/*.py "$1"/*/*.py; do
+  # The Python files go to one run of the scanner: it takes any number of them, and a run for each of
+  # the 1283 files of the tree was most of this script's time.
+  dir=$1
+  set --
+  for f in "$dir"/*.py "$dir"/*/*.py; do
     [ -f "$f" ] || continue
     n=$((n + 1))
-    scan_py "$f" "${f#"$1"/}"
+    case ${f#"$dir"/} in procinfo.py|gui_owner.py) continue ;; esac
+    set -- "$@" "$f"
   done
+  if [ -n "$PYTHON_OK" ] && [ $# -gt 0 ]; then
+    python3 -I "$HERE/check_child_state.py" "$@" | sed "s|^$dir/||"
+  fi
   echo "$n" > "$WORK/count"
 }
 
