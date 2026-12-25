@@ -675,6 +675,8 @@ block on it: after @key{Delete} or @kbd{Ctrl-T} it had moved, and after
 @kbd{Ctrl-K Y} it stood at the block, wherever you had been.  One @kbd{Ctrl-U}
 now puts it back where it was before the key, for every key, because taking a
 key back should leave nothing of it.  The text that came back is still marked.
+@kbd{Ctrl-R} puts the cursor where the key had left it, also behind a letter
+typed over another, so that typing goes on as if nothing had been undone.
 
 @item The mark Undo leaves
 @cindex undo, mark of the returned text

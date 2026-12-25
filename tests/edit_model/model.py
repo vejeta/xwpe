@@ -3411,7 +3411,7 @@ def _replay_cursor(step, redo=False):
         start, end = nums[8:10], nums[10:12]
     else:
         start, end = nums[4:6], nums[6:8]
-    return start if change in "ap" else end
+    return start if change == "a" or (change == "p" and not redo) else end
 
 
 def _block_delete_run(step):
@@ -3816,12 +3816,11 @@ def _redo(st):
     step.mk_undo = _marker_notes(st, removed)
     if step.redo_cursor is not None:
         st.y, st.x = step.redo_cursor
+    elif _is_overwrite_step(step):
+        st.y, st.x = step.after.cursor       # behind the letter, where the key left it; not read from the record
     elif _replay_cursor(step, redo=True) is not None:
         st.fired.append("replay_cursor_from_records")
         st.y, st.x = _replay_cursor(step, redo=True)
-    elif _is_overwrite_step(step):
-        st.y, st.x = step.before.cursor      # the byte goes back over where the cursor was
-        st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
     elif step.action.name == "block_move" and _brings_its_block(step):
         st.fired.append("undo_cursor_behind_text")
         st.y, st.x = step.after.me

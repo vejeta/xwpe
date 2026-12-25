@@ -6427,7 +6427,10 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
  buffer_block_close(b);
  if (rec->change == 'a' || rec->change == 'p')
  {
-  e_buffer_cursor_set(b, rec->start_back.y, rec->start_back.x);
+  if (rec->change == 'p' && b->replaying == E_BUFFER_REPLAY_REDO)
+   e_buffer_cursor_set(b, rec->end_back.y, rec->end_back.x);     /* behind the letter, as the key left it */
+  else
+   e_buffer_cursor_set(b, rec->start_back.y, rec->start_back.x);
   buffer_change_rows_block_back(b, rec);
   return;
  }
