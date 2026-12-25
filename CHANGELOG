@@ -34,8 +34,10 @@ Bugs fixed in 1.6.x:
 * When a hosted engine could not be started, a file that you or another program
   changed in those seconds was shown as the assistant's change to review.
   Nothing of the assistant ran, so there is nothing to review now.
-* The review of what a run changed never opens by itself.  The bottom row names
-  its key, Alt-A O, as the run ends, whatever window you are in.
+* The review of what a run changed waits for its key, Alt-A O, and the bottom row
+  names that key as the run ends, whatever window you are in.  Only the Esc that
+  ends a session shows it at once, and there too no letter you type keeps or
+  reverts anything before Alt-A O.
 * Every question of the assistant takes your keys in the same way: the command,
   the write, the plan, the review and its files, the hooks and a hosted engine.
   "why not" typed at a question no longer refuses with its n.  In the review file

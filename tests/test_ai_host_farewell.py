@@ -107,8 +107,10 @@ def test_an_engine_at_rest_writes_down_its_conversation(tmp_path, how):
 
 
 def _the_review_stands_before_him(s, trace):
-    """It came by itself, in the place of what he asked for: it takes no plain letter."""
+    """It came by itself, in the place of what he asked for: it takes no plain letter, and the bottom row names the
+    key that lets it."""
     assert wait_trace(s, trace, gui_owner.QUESTION_UNASKED, 30), trace.read_text()[-1500:]
+    assert wait_screen(s, "The review: Alt-A O answers it", tmo=10), "\n".join(s.display())
 
 
 def _end_and_open_the_review(s, trace, side):
