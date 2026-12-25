@@ -189,6 +189,89 @@ def test_a_folder_the_run_closed_is_opened_and_what_is_in_it_judged(tmp_path, gi
         _open_folders(ws)
 
 
+def _he_was_in(ws, *folders, name="his.txt", closes=True):
+    """He opens the folders the run closed, changes what is in the last one, and closes them again."""
+    for folder in folders:
+        (ws.dir / folder).chmod(0o755)
+    last = ws.dir / folders[-1]
+    (last / name).write_text("mine\n")
+    if (last / "in.txt").exists():
+        (last / "in.txt").write_text("mine too\n")
+    for folder in reversed(folders if closes else ()):
+        (ws.dir / folder).chmod(0)
+
+
+# @scenario SC-ai-revert-bits-30
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@GIT
+@pytest.mark.parametrize("when", ["before-the-review", "while-it-is-open", "left-open", "nested"])
+def test_what_he_did_in_a_folder_the_run_had_closed_is_his(tmp_path, git, when):
+    """The folder is closed again and has the bits the run gave it: only that somebody touched it tells of him."""
+    folders = ("d", "d/deep") if when == "nested" else ("d",)
+    ws = _with_folder(tmp_path, git, CLOSES if when == "nested" else "echo run > d/in.txt; chmod 000 d")
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            if when != "while-it-is-open":
+                _he_was_in(ws, *folders, closes=when != "left-open")
+            ws.open_it()
+            if when == "while-it-is-open":
+                _he_was_in(ws, *folders)
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+            assert wait_screen(s, "[AI] Alt-A O", 20) or wait_screen(s, "kept", 5), shown(s)
+            assert ALL not in shown(s), shown(s)
+            _open_folders(ws)
+            assert (ws.dir / folders[-1] / "his.txt").read_text() == "mine\n", shown(s)
+            assert (ws.dir / folders[-1] / "in.txt").read_text() == "mine too\n", shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-31
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@GIT
+def test_a_file_he_put_into_a_folder_the_run_made_and_closed_stays(tmp_path, git):
+    ws = _workspace(tmp_path, git, "mkdir m; echo made > m/made.txt; chmod 000 m; echo run > b.txt", {"b.txt": ("b\n", 0o644)})
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            _he_was_in(ws, "m")
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+            (ws.dir / "m").chmod(0o755)
+            assert (ws.dir / "m" / "his.txt").read_text() == "mine\n", shown(s)
+    finally:
+        (ws.dir / "m").chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-32
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+def test_the_reverts_own_opening_is_not_taken_for_his(tmp_path):
+    """f opens d, he leaves the review for later and comes back: what is in d is the run's still, and r takes it back."""
+    ws = _with_folder(tmp_path, True)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("f")
+            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            s._drain(1.6)                     # past the quiet second of the question
+            s.key("n", delay=0.8)
+            ws.opens(count=2)
+            s.key("\033", delay=0.8)
+            s.open_question_by_key()
+            ws.opens(count=3)
+            ws.answer("r")
+            assert wait_screen(s, ALL[:20], 60), shown(s)
+            assert [(ws.dir / name).read_text() for name in IN_D] == ["his\n", "his\n"]
+            assert _bits(ws.dir / "d") == 0o755 and _bits(ws.dir / "d/deep") == 0o755
+    finally:
+        _open_folders(ws)
+
+
 # @scenario SC-ai-revert-bits-20
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @GIT
