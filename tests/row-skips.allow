@@ -48,6 +48,7 @@ tests/test_ai_tls.py WQ=1
 # says nothing a row can read about the field's room, so the row judges the
 # path's length before it runs.  Trigger: the first red.
 tests/test_ai_workspace_protected.py WQ=1
+tests/test_bar_debug_windows.py WQ=1
 tests/test_box_layout.py WQ=1
 tests/test_child_signals.py WQ=1
 tests/test_compile_and_messages.py WQ=1
