@@ -597,8 +597,8 @@ test_winkind_open_CFLAGS = $(TEST_CFLAGS)
 if HAVE_ASAN_UNITS
 check_PROGRAMS += test_winlife_poison
 test_winlife_poison_SOURCES = tests/test_winlife_poison.c we_winkind.c tests/stub_write_window.c
-test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
-test_winlife_poison_LDFLAGS = -fsanitize=address
+test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer $(ASAN_UNIT_PIE_CFLAGS)
+test_winlife_poison_LDFLAGS = -fsanitize=address $(ASAN_UNIT_PIE_LDFLAGS)
 # The step this system needs after the link before a sanitizer program runs
 # (configure's ASAN_UNIT_RUN_PREP: paxctl +a on NetBSD, ":" elsewhere).  The
 # objects and libraries are appended to this command, so the step runs from a
