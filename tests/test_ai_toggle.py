@@ -37,7 +37,7 @@ def test_altb_is_still_the_block_menu(tmp_path):
         s.key(ALT.BLOCK)                 # Alt-B -> Block menu, not the AI
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "is off" not in disp, "Alt-B wrongly reached the AI:\n" + disp
+    assert "first use." not in disp and "Ask (chat)" not in disp, "Alt-B wrongly reached the AI:\n" + disp
     assert "Mark" in disp, "Alt-B did not open the Block menu:\n" + disp
 
 
