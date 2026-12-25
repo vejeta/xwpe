@@ -8325,12 +8325,16 @@ static int ws_folder_lend(const char *path, WpeCkVerdictKind kind, WsFolderLent 
  char *slash;
 
  if (kind == WPE_CK_BITS || (kind != WPE_CK_CREATED && ws_bits_now(path, &bits, &look))) return 0;
- if (!ws_workspace_rel(path) || !ws_folders_stay_in_tree(path) || wpe_path_copy(lent->path, sizeof lent->path, path) != 0) return 0;
- slash = strrchr(lent->path, '/');
- *slash = '\0';
+ if (!ws_workspace_rel(path) || wpe_path_copy(lent->path, sizeof lent->path, path) != 0) return 0;
+ do {                                 /* the run may have removed the file's folder too: the nearest one that is there is written to */
+  slash = strrchr(lent->path, '/');
+  *slash = '\0';
+ } while (strlen(lent->path) > strlen(ck_dir) && access(lent->path, F_OK) != 0 && errno == ENOENT);
+ if (strcmp(lent->path, ck_dir) != 0 && !ws_folders_stay_in_tree(lent->path)) return 0;
  if (!ws_bits_folder_now(lent->path, &lent->bits, &look)) return 0;
  if (faccessat(AT_FDCWD, lent->path, W_OK, AT_EACCESS) == 0 || errno != EACCES || (lent->bits & S_IWUSR)) return 0;
- if (wpe_write_put_bits_back(lent->path, &look, lent->bits | S_IWUSR | S_IXUSR, &kept) != 0) return 0;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_WRITE_OTHER_OWNER) != 0 ||
+     wpe_write_put_bits_back(lent->path, &look, lent->bits | S_IRWXU, &kept) != 0) return 0;
  wpe_ai_trace("changeset revert into a read-only folder %s %04o", lent->path, (unsigned)lent->bits);
  return 1;
 }

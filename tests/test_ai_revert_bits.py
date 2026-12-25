@@ -281,6 +281,26 @@ def test_what_the_run_did_in_a_read_only_folder_goes_back_and_it_stays_read_only
         (ws.dir / "d").chmod(0o755)
 
 
+# @scenario SC-ai-revert-bits-26
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes into every folder")
+@pytest.mark.parametrize("bits", [0o555, 0o111], ids=["read-only", "enter-only"])
+def test_a_folder_the_run_removed_in_a_read_only_folder_comes_back(tmp_path, bits):
+    ws = _workspace(tmp_path, True, "chmod 755 d; rm -r d/e; chmod %o d" % bits, {"b.txt": ("b\n", 0o644)})
+    (ws.dir / "d" / "e" / "f").mkdir(parents=True)
+    (ws.dir / "d" / "e" / "f" / "in.txt").write_text("his\n")
+    ws.commit("d/e/f/in.txt")
+    (ws.dir / "d").chmod(bits)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("r")
+            assert wait_screen(s, "everted", 40), shown(s)
+            assert wait_until(s, (ws.dir / "d" / "e" / "f" / "in.txt").exists, 20, what="the file"), shown(s)
+            assert (ws.dir / "d" / "e" / "f" / "in.txt").read_text() == "his\n" and _bits(ws.dir / "d") == bits
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
 # @scenario SC-ai-revert-bits-25
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 def test_what_could_not_be_read_is_not_said_as_a_change_of_git_attributes(tmp_path):
