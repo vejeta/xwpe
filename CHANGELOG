@@ -190,7 +190,11 @@ Bugs fixed in 1.6.x:
   several rows did not mark the text it brought back, Ctrl-R of Return did not
   mark the new line, and Ctrl-R of Delete or Backspace could mark a letter that
   only moved up from the row below.  They mark now what they mark in a short
-  line.
+  line.  Return at the end of a block that ends where the line wraps took the
+  new line into the block.
+* The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
+  brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
+  shows only its own text now.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * Return at the end of a wrapped row left a marker set there behind the text it

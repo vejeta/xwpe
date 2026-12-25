@@ -2398,7 +2398,9 @@ def _edit(st, action):
     elif name == "enter":
         at_wrap = st.x == 0 and rows.goes_on(st.y)
         if at_wrap:             # the end of the row above is the same place: it gets the break, no empty row comes
+            wrap = (st.y, st.x)
             st.y, st.x = st.y - 1, rows.str_len(st.y - 1)
+            st.mb, st.me = ((st.y, st.x) if p == wrap else p for p in (st.mb, st.me))   # the block's ends go along
         _enter(st, rows)
     elif name == "tab":
         recorded = _tab(st, rows)
@@ -3292,6 +3294,12 @@ def _replay_sign(st, step, his):
     st.block_sign = (marked or step.sign) and st.mb < st.me
 
 
+def _earlier_sign_ends(st, step):
+    """The mark an earlier Undo or Redo left on its text ends when the next one begins, unless the step began with it."""
+    if st.sign_was and not step.sign:
+        st.mb = st.me = (st.y, st.x)
+
+
 def _block_sign_ends(st):
     last = len(st.rows) - 1
     if st.me[0] > last >= 0:
@@ -3624,6 +3632,7 @@ def _undo(st):
         return
     step = st.undo.pop()
     st.redo.append(step)
+    _earlier_sign_ends(st, step)
     live_rows = st.rows
     live_marks = (st.mb, st.me)
     step.marks_at_undo = live_marks
@@ -3758,6 +3767,7 @@ def _redo(st):
         return
     step = st.redo.pop()
     st.undo.append(step)
+    _earlier_sign_ends(st, step)
     live_rows = st.rows
     live_marks = (st.mb, st.me)
     step.marks_at_redo = live_marks

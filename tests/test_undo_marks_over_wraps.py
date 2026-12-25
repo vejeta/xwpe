@@ -32,12 +32,18 @@ def _places(w):
     return (b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines), cursor, (begin, last) if begin != last else None)
 
 
-def _after_each_key(folder, columns, text, key, arg, x):
+def _after_keys(folder, columns, text, before, keys):
+    """The places after each of @keys, pressed behind @before."""
     folder.mkdir()
     with EditSession(str(folder), text, filename="t.txt", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
-        s.send(keymap.keys_for(STYLE, "right") * x)
-        return [_places(s.send(keymap.keys_for(STYLE, *k)).win)
-                for k in ((key, arg), ("undo", None), ("redo", None), ("undo", None))]
+        for k in before:
+            s.send(keymap.keys_for(STYLE, *k))
+        return [_places(s.send(keymap.keys_for(STYLE, *k)).win) for k in keys]
+
+
+def _after_each_key(folder, columns, text, key, arg, x):
+    return _after_keys(folder, columns, text, [("right", None)] * x,
+                       [(key, arg), ("undo", None), ("redo", None), ("undo", None)])
 
 
 # @scenario SC-edit-model-26
@@ -47,3 +53,28 @@ def test_the_block_after_undo_and_redo_is_on_the_same_letters_when_the_line_wrap
     narrow = _after_each_key(tmp_path / "narrow", 12, text, key, arg, x)
     assert narrow == _after_each_key(tmp_path / "wide", 250, text, key, arg, x)
     assert narrow[1][0] == text.encode(), "Undo gives the text back"
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [12, 250])
+@pytest.mark.parametrize("second", ["delete", "delete_word", "kill_to_eol"])
+def test_the_mark_of_an_earlier_redo_ends_and_is_no_block_later(tmp_path, second, columns):
+    """The letter the first Redo marked stayed marked after the second, which brought no text, and then for good: a Ctrl-K Y
+    much later deleted it."""
+    first, last, below = _after_keys(tmp_path / "w", columns, WORDS,
+                                     [("right", None)] * 3 + [("type", b"x"), (second, None), ("undo", None), ("undo", None)],
+                                     [("redo", None), ("redo", None), ("down", None)])
+    assert first[2] == (3, 4), "the letter that came back is marked"
+    assert last[2] is None and below[2] is None
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("begin,end,at_end", [(9, 12, True), (0, 12, True), (12, 14, False)])
+def test_enter_at_an_end_of_the_block_that_stands_at_a_wrap(tmp_path, begin, end, at_end):
+    """The break falls on the side of the block it falls on in a line on one row."""
+    before = ([("right", None)] * begin + [("block_begin", None)] + [("right", None)] * (end - begin) + [("block_end", None)]
+              + [("left", None)] * (0 if at_end else end - begin))
+    keys = [("enter", None), ("undo", None), ("redo", None)]
+    narrow = _after_keys(tmp_path / "narrow", 12, EQUAL, before, keys)
+    assert narrow == _after_keys(tmp_path / "wide", 250, EQUAL, before, keys)
+    assert narrow[0][2] == ((begin, end) if at_end else (begin, end + 1))

@@ -11203,6 +11203,27 @@ static void buffer_replay_places(BUFFER *b, int replaying, const Undo *says)
  buffer_replay_block_kind(b, replaying, b->replay_marked && !own_view, says->flags & E_UNDO_BLOCK_KINDS);
 }
 
+/* A replay begins: the mark an earlier one left on the text it brought ends, so
+   each Ctrl-U and Ctrl-R shows only its own and none becomes a block that stays
+   when the cursor leaves.  A step that began with such a mark (@kinds) finds it.
+   @was: receives the block, for a replay that is refused.  Return: 1 if it ended. */
+static int buffer_replay_sign_end(BUFFER *b, int kinds, POINT *was)
+{
+ SCHIRM *s = b->f != NULL ? e_window_screen(b->f) : NULL;
+
+ if (s == NULL || !s->block_sign || (kinds & E_UNDO_BLOCK_SIGN) || !buffer_block_get(b, was))
+  return(0);
+ e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+ return(1);
+}
+
+/* The replay was refused: the mark stands as it did. */
+static void buffer_replay_sign_back(BUFFER *b, const POINT *was)
+{
+ buffer_block_set(b, was);
+ e_window_screen(b->f)->block_sign = 1;
+}
+
 /* One step back (Undo) or forward (Redo), whole or not at all.  Its
    records are taken off their list only once the step was made: a step
    refused for want of memory leaves them, the user's lines, marks,
@@ -11214,7 +11235,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  Undo says;                  /* what the step's newest record says of the places on both sides */
  WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
- int since[E_MARKERS];
+ int since[E_MARKERS], sign_ended;
+ POINT sign[WPE_BLOCK_ENDS];
  unsigned standing;
 
  if (*list == NULL)
@@ -11223,6 +11245,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  b->replay_moved = 0;
  b->replay_marked = 0;
  says = **list;
+ sign_ended = buffer_replay_sign_end(b, says.flags, sign);
  markers = says.mk_view;
  if (markers == NULL && buffer_markers_get(b, now) && buffer_markers_any(now))
   markers = made = buffer_marker_view_new();     /* no marker stood when the step was made */
@@ -11246,6 +11269,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  }
  else
   free(made);                /* refused: the record is as it was */
+ if (r != E_BUFFER_OK && sign_ended)
+  buffer_replay_sign_back(b, sign);
  e_buffer_step_end(b);
  if (b->step_depth > 0)
   b->step_pushed = 0;        /* the key's own step made none of these: its end must not write on the user's older one */
