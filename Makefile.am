@@ -3917,6 +3917,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_file_drag_wide.py \
   tests/test_file_manager_close.py \
   tests/test_file_manager_copy.py \
+  tests/test_file_manager_questions.py \
+  tests/test_fm_save_as_ways_out.py \
   tests/test_file_manager_folder.py \
   tests/test_file_manager_layout.py \
   tests/test_file_manager_key_row.py \
