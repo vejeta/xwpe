@@ -4059,6 +4059,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_wpe_driver_readers.py \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
+  tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \
   tests/test_write_owner.py \
   tests/test_xdg.py \

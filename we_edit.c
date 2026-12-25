@@ -4015,6 +4015,20 @@ static void e_delete_line_key(BUFFER *b)
  e_buffer_step_end(b);
 }
 
+/** e_same_place - Do @p and @q name one place of the text?  The end of a wrapped row
+    is the start of the next. */
+static int e_same_place(const BUFFER *b, const POINT *p, const POINT *q)
+{
+ int row, p_off, q_off;
+
+ if (p->y == q->y && p->x == q->x)
+  return(1);
+ if (!wpe_row_has(b, p->y) || !wpe_row_has(b, q->y))
+  return(0);
+ row = e_buffer_line_place(b, p, &p_off);
+ return(row == e_buffer_line_place(b, q, &q_off) && p_off == q_off);
+}
+
 /**
  * e_shift_extend_block - After a Shift key moved the cursor, the block runs
  * from the end that stays to the cursor.
@@ -4022,15 +4036,17 @@ static void e_delete_line_key(BUFFER *b)
  * The end that stays is the one the user did not move: the block's other end
  * when the key started from one end of a block, the anchor (where the cursor
  * was when the key came) otherwise.  Both ends land on characters, whole.
+ * An end of the block at a wrap is where the cursor is, whichever of the two
+ * rows names it.
  */
 static void e_shift_extend_block(BUFFER *b, SCHIRM *s)
 {
  int fixed;
- int block_is_set = (s->mark_begin.y != s->mark_end.y || s->mark_begin.x != s->mark_end.x);
+ int block_is_set = !e_same_place(b, &s->mark_begin, &s->mark_end);
 
- if (s->ks.y == s->mark_begin.y && s->ks.x == s->mark_begin.x && block_is_set)
+ if (block_is_set && e_same_place(b, &s->ks, &s->mark_begin))
   fixed = E_BUFFER_MARK_END;
- else if (s->ks.y == s->mark_end.y && s->ks.x == s->mark_end.x && block_is_set)
+ else if (block_is_set && e_same_place(b, &s->ks, &s->mark_end))
   fixed = E_BUFFER_MARK_BEGIN;
  else
   fixed = E_BUFFER_MARK_ANCHOR;
@@ -5149,6 +5165,59 @@ int FindFirstNospaceChar(BUFFER *b, int line)
 
 /****************************************/
 
+/* What e_line_byte gives past the end of the line. */
+#define E_LINE_BYTE_NONE (-1)
+
+/**
+ * e_line_byte - Byte @k of the line that starts at row @y, on whichever row the
+ * window shows it, or E_LINE_BYTE_NONE behind the line's last one.
+ * @end: where the line is to end at the latest (the place Enter breaks it at), or
+ * NULL.
+ *
+ * What the user gets: an indent is that of the line.  In a narrow window a long
+ * word can leave nothing but the blanks on a line's first row, and that line is no
+ * blank one.
+ */
+static int e_line_byte(const BUFFER *b, int y, int k, const POINT *end)
+{
+ int len;
+
+ for (;; y++)
+ {
+  len = wpe_row_len(b, y);
+  if (end != NULL && y == end->y)
+   len = end->x;
+  if (k < len)
+   return(wpe_row_byte(b, y, k));
+  if ((end != NULL && y == end->y) || !wpe_row_is_continuation(b, y + 1))
+   return(E_LINE_BYTE_NONE);
+  k -= len;
+ }
+}
+
+/** e_line_indent - How many blanks the line that starts at row @y begins with. */
+static int e_line_indent(const BUFFER *b, int y)
+{
+ int k = 0;
+
+ while (isspace(e_line_byte(b, y, k, NULL)))
+  k++;
+ return(k);
+}
+
+/**
+ * e_line_indent_col - The column behind the first @k bytes of the line that starts
+ * at row @y, a tab counted to the next tab stop, as if the line stood on one row.
+ */
+static int e_line_indent_col(const BUFFER *b, int y, int k)
+{
+ int i, col = 0;
+
+ for (i = 0; i < k; i++)
+  col = e_line_byte(b, y, i, NULL) == '\t' ? (col / b->cn->tabn + 1) * b->cn->tabn : col + 1;
+ return(col);
+}
+
 /**
  * e_tab_a_ind_above_col - The screen column where the nearest line above
  * row @line that has text starts its text.
@@ -5164,9 +5233,14 @@ static int e_tab_a_ind_above_col(BUFFER *b, int line)
 
  for (row = line - 1; row >= 0; row--)
  {
-  k = FindFirstNospaceChar(b, row);
-  if (k > -1 && !wpe_row_is_continuation(b, row))
+  if (wpe_row_is_continuation(b, row))
+   continue;
+  k = e_line_indent(b, row);
+  if (e_line_byte(b, row, k, NULL) == E_LINE_BYTE_NONE)
+   continue;
+  if (k < wpe_row_len(b, row))
    return(e_buffer_col_of(b, row, k));
+  return(e_line_indent_col(b, row, k));
  }
  return(0);
 }
@@ -5263,6 +5337,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
  int line, x, cursor_col;
+ int first, in_line;  /* the row the cursor's line starts on, and the byte of the line the cursor is at */
  int do_auto_indent = 0;
  int first_nospace_k;
  int line_ends;       /* the line ends with this row: blanks at its end are the line's last */
@@ -5319,13 +5394,16 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
   }
  }
 
- if (!do_auto_indent || wpe_row_is_continuation(b, line))
+ first = e_buffer_line_place(b, &b->b, &in_line);
+ if (!do_auto_indent || (first != line && in_line > e_line_indent(b, first)))
   return;                       /* insert TAB char */
 
  /* the columns, not the bytes, are compared: a tab in the indent covers
     several columns and one byte */
- x = e_tab_a_ind_above_col(b, b->b.y);
+ x = e_tab_a_ind_above_col(b, first);
  cursor_col = e_buffer_col_of(b, b->b.y, b->b.x);
+ if (first != line)             /* the line wraps behind its blanks, and the cursor stands there */
+  cursor_col = e_line_indent_col(b, first, in_line);
 
  if (cursor_col < x)
  {
@@ -5456,7 +5534,7 @@ typedef struct {
  */
 static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
 {
- int i = 1, j = -1, k, x = b->b.x, y = b->b.y;
+ int i = 1, j = -1, k, first, x = b->b.x, y = b->b.y;
 
  p->reindent = 0;
  p->del0 = 0;
@@ -5480,9 +5558,10 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
    {
     if (wpe_row_is_continuation(b, j))
      continue;
-    for (i = 0, k = 0; k < wpe_row_len(b, j) && isspace(wpe_row_byte(b, j, k)); k++)
-     i = wpe_row_byte(b, j, k) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
-    if (k < wpe_row_len(b, j) && wpe_row_byte(b, j, k) != '#' && i <= x)
+    k = e_line_indent(b, j);
+    first = e_line_byte(b, j, k, NULL);
+    i = e_line_indent_col(b, j, k);
+    if (first != E_LINE_BYTE_NONE && first != '#' && i <= x)
     {
      i = x - i + 1;
      x -= i - 1;
@@ -5559,17 +5638,6 @@ static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key)
 }
 
 /**
- * e_row_byte_within - The byte @k of row @y of @b, read as a row of @len
- * bytes: a byte at or past @len reads as the end of the row.
- */
-static int e_row_byte_within(BUFFER *b, int y, int k, int len)
-{
- if (k >= len)
-  return('\0');
- return(wpe_row_byte(b, y, k));
-}
-
-/**
  * e_car_a_ind_width - How far Enter indents the line it makes when it
  * breaks row @y at byte @head_len.
  *
@@ -5583,21 +5651,20 @@ static int e_row_byte_within(BUFFER *b, int y, int k, int len)
  */
 static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
 {
- int i, j = y + 1, k, len;
+ int i, j = y + 1, k;
+ POINT head;
 
+ head.y = y;
+ head.x = head_len;
  do
  {
   j--;
   while (wpe_row_is_continuation(b, j))
    j--;
-  len = wpe_row_len(b, j);
-  if (j == y)
-   len = head_len;
-  for (i = 0, k = 0;
-    k < len && (isspace(wpe_row_byte(b, j, k)) || e_row_byte_within(b, j, i, len) == '{'); k++)
-   i = wpe_row_byte(b, j, k) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
- } while (j > 0 && e_row_byte_within(b, j, k, len) == '#');
- if (k == len && k > 0 && wpe_row_byte(b, j, k - 1) == '{')
+  for (i = 0, k = 0; isspace(e_line_byte(b, j, k, &head)) || e_line_byte(b, j, i, &head) == '{'; k++)
+   i = e_line_byte(b, j, k, &head) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
+ } while (j > 0 && e_line_byte(b, j, k, &head) == '#');
+ if (k > 0 && e_line_byte(b, j, k, &head) == E_LINE_BYTE_NONE && e_line_byte(b, j, k - 1, &head) == '{')
   i--;
  return(i);
 }

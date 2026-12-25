@@ -944,6 +944,11 @@ class Rows:
     def content(self, y):
         return bytes(self.bufs[y][:self.str_len(y)])
 
+    def line_content(self, y):
+        """The bytes of the line that starts at row @y, on however many rows: a line whose first row holds only its
+        blanks is no blank line."""
+        return b"".join(self.content(r) for r in range(y, self.line_last(y) + 1))
+
     def commit(self):
         """Write the buffers back into the state's rows."""
         self.st.rows = [Row(self.content(y), HARD if self.hard(y) else SOFT, self.ids[y])
@@ -2360,10 +2365,10 @@ def _shift_marks(st):
     st.fired.append("shift_marks_detail")
     ks = st.ks
     cur = (st.y, st.x)
-    has_block = st.mb != st.me
-    if ks == st.mb and has_block:
+    has_block = not same_place(st.rows, st.mb, st.me)
+    if has_block and same_place(st.rows, ks, st.mb):
         fixed = st.me
-    elif ks == st.me and has_block:
+    elif has_block and same_place(st.rows, ks, st.me):
         fixed = st.mb
     else:
         fixed = ks
@@ -2683,7 +2688,7 @@ def _enter_indent(st, rows):
         j -= 1
         while rows.goes_on(j):          # the line's indent, not that of the row it wrapped to
             j -= 1
-        s = rows.content(j)
+        s = rows.line_content(j)
         i = k = 0
         while k < len(s) and (_isspace(s[k]) or (i < len(s) and s[i] == BRACE_OPEN)):
             if not _isspace(s[k]) or s[k] == TAB:
@@ -2716,7 +2721,7 @@ def _above_indent_col(rows, line, tabn):
     for ln in range(line - 1, -1, -1):
         if rows.goes_on(ln):
             continue
-        t = rows.content(ln)
+        t = rows.line_content(ln)
         k = _first_nospace(t)
         if k > -1:
             return visual_col(t, k, tabn)
@@ -2771,11 +2776,13 @@ def _tab(st, rows):
         if len(s) > 0 and line_ends:
             n_out = len(s) - st.x
             st.tab_erased_to = (line, len(s))
-    if not do_ai or rows.goes_on(line):
+    first = rows.line_first(line)
+    before = b"".join(rows.content(r) for r in range(first, line)) + s[:st.x]
+    if not do_ai or (first != line and before.strip(b" \t\r\v\f")):
         ins = b"\t"
-    else:
-        x = _above_indent_col(rows, st.y, tabn)
-        cursor_col = visual_col(s, st.x, tabn)
+    else:                       # in the line's indent, also right behind it where the line wraps there
+        x = _above_indent_col(rows, first, tabn)
+        cursor_col = visual_col(before, len(before), tabn)
         col = st.options.autoindent_col
         if cursor_col < x:
             ins = b" " * (x - cursor_col)
@@ -2875,7 +2882,7 @@ def _backspace_reindent(st, rows, x0):
     for jj in range(y - 1, -1, -1):
         if rows.goes_on(jj):
             continue
-        t = rows.content(jj)
+        t = rows.line_content(jj)
         i = k = 0
         while k < len(t) and _isspace(t[k]):
             i = _tab_col(i, t[k], tabn)
