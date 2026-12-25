@@ -75,9 +75,11 @@ def _py_hold(forever):
             ' or os.path.exists(@@DIR@@ + "/closed"))')
     passed = "" if forever else (
         '; open(@@DIR@@ + "/passed-%d" % @@N@@, "w").close()')
+    # Not a list in brackets: Python 3.12's pdb stops on its line once for
+    # each turn of the loop, and the wait is one step in every Python.
     return ('    open(@@DIR@@ + "/arrived-%d" % @@N@@, "w").close();'
-            ' [time.sleep(' + str(GATE_POLL_MS / 1000.0) + ') for _ in iter('
-            'lambda: ' + wait + ', False)]' + passed)
+            ' list(map(time.sleep, iter(lambda: ' + str(GATE_POLL_MS / 1000.0) +
+            ' if ' + wait + ' else None, None)))' + passed)
 
 
 def _java_hold(forever):
