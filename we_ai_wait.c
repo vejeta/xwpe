@@ -734,6 +734,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
  ai_wait_row_say();
  if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
+  wpe_ai_trace("%s wait stopped by key", ai_wait_words_in_use()->trace);     /* the Esc was read: a row releases what it held after this line */
   ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
   return WPE_AI_WAIT_STOPPED;
  }

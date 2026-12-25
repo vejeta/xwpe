@@ -1197,6 +1197,12 @@ def box_said_seconds(trace_text, family, seconds):
     return any(l.startswith(prefix) and l.endswith("(%d s)" % seconds) for l in trace_text.splitlines())
 
 
+def box_stopped_line():
+    """The trace line (the end of it, whichever family waits) that says the box read the Esc and stopped the
+    wait: a git held by a row is let go after it, never by a fixed time."""
+    return " wait stopped by key"
+
+
 def box_deaf_line(family):
     """The trace line that says the wait of @family stopped listening for keys until its second ends."""
     return "%s wait deaf" % family.trace

@@ -1279,13 +1279,20 @@ def _around(trace, needle, before=14, after=3):
 
 
 def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None,
-                         esc_on=None, hook_name="pre-commit", quit_instead=False, after_stop=None):
+                         esc_on=None, hook_name="pre-commit", quit_instead=False, after_stop=None, sub=None):
     """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
     @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
-    seed commit; returns what the question said, the pane and Messages text, git's status and its log."""
+    seed commit; @sub: the project is this folder below the repository's top (its own t.c is committed);
+    returns what the question said, the pane and Messages text, git's status and its log."""
     _git_repo(tmp_path)
     g = lambda *a: host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *a], cwd=tmp_path,
                                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    work = tmp_path / sub if sub else tmp_path
+    if sub:
+        work.mkdir()
+        (work / "t.c").write_text(ORIG)
+        g("add", "%s/t.c" % sub)
+        g("commit", "-q", "-m", "sub")
     if setup:
         setup(tmp_path, g)
     hk = tmp_path / ".git" / "hooks" / hook_name
@@ -1294,14 +1301,14 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
     files = files or {"t.c": T_NEW}
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
-    turns = ["TOOL write_file %s\n%s@@END" % (tmp_path / n, text) for n, text in files.items()]
+    turns = ["TOOL write_file %s\n%s@@END" % (work / n, text) for n, text in files.items()]
     reply = "@@TURN@@".join(turns + ["DONE rewrote it"])
     env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
            "XDG_STATE_HOME": str(state), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
     out = {}
-    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+    with WpeSession(str(work), ORIG, env_extra=env) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("rewrite it")
@@ -1521,6 +1528,34 @@ def test_the_stopped_hooks_are_settled_by_the_review_before_the_editor_can_be_qu
     assert "changeset hooks end" in r["trace"], "nothing settled the stopped hooks before the editor closed"
     assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
     assert " M t.c" in r["status"], r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_formatter_hook_is_put_right_when_the_project_is_a_folder_below_the_top(tmp_path):
+    """The project is repo/sub.  A formatter hook changes sub/t.c and stages it; after the commit nothing of the
+    file is left staged beside the commit (no `MM`): the entries are named from the repository's top, whatever
+    folder the project is."""
+    r = _hooks_on_real_files(tmp_path, "echo '/* fmt */' >> sub/t.c\ngit add sub/t.c\nexit 0\n", sub="sub")
+    assert r["end"], r["trace"]
+    assert r["log"].splitlines()[0] != "sub", "no commit was made:\n" + r["log"]
+    assert not [l for l in r["status"].splitlines() if l[3:] == "sub/t.c"], "the index is not put right:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_new_file_he_staged_and_then_deleted_keeps_his_staged_text(tmp_path):
+    """After Esc he stages n.c himself and deletes the file.  The editor takes away only an entry that is still
+    its own intent to add; his staged text is not in that class, whatever the work tree now says."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages_and_deletes(p):
+        host_git.run([*host_git.IDENTITY, "add", "n.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (p / "n.c").unlink()
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, after_stop=he_stages_and_deletes)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "AD n.c" in r["status"].splitlines(), r["status"]
+    assert _git_out(tmp_path, "show", ":n.c") == U_NEW, "his staged text is gone"
 
 
 # @scenario SC-ai-agent-63

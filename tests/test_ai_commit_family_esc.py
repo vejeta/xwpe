@@ -18,11 +18,12 @@ from build_config import requires
 from contain_support import steps_budget
 from host_tools import needs
 from git_standin import KthGit
+from gui_owner import box_stopped_line
 from test_ai_capture_keys import _run, _ui_lines
 from test_ai_contain_d185_commit import ORIG, RUN_EDIT, _env, _open_review
 from test_ai_contain_d185_hooks import ESC, SLOW
 from test_ai_contain_round13 import _head, _hooks
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, wait_trace, wait_until
 
 pytestmark = [
     requires("enable-ai"),
@@ -103,7 +104,10 @@ def test_an_esc_at_each_of_the_first_starts_of_a_commit_stops_it(tmp_path, k):
             s.key("\r", delay=0.1)
         assert wait_until(s, lambda: git.held_pids() or _ended(trace), 60, what="the hold"), _screen(s)
         s._drain(1.6)                                   # past the quiet second: the box is up
-        s.key("\033", delay=0.5)
+        s.key("\033", delay=0.1)
+        # the git is let go once the editor says it read the Esc: a fixed time between the two let a slow editor
+        # see the end of the held git first, and go on to the message with the Esc still unread
+        assert wait_trace(s, trace, box_stopped_line(), 60), _screen(s)
         git.release()
         assert wait_until(s, lambda: _ended(trace), 60, what="the end of the commit"), _screen(s)
         assert "Commit message" not in _screen(s), _screen(s)

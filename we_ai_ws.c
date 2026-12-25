@@ -10103,7 +10103,7 @@ static char *ws_hookcmt_untouched(const char *after, size_t alen, size_t *len)
 
  *len = 0;
  if (!after || alen == 0) return NULL;
- now = ws_hookcmt_ask("ls-files -s -z", &clen);
+ now = ws_hookcmt_ask("ls-files -s -z --full-name -- ':(top)'", &clen);   /* named from the top, as the line recorded them */   /* named from the top, as the line recorded them */
  if (!now) return NULL;
  list = malloc(alen + prefix * (alen / 4 + 1) + 1);
  if (!list) { free(now); return NULL; }
@@ -10246,7 +10246,7 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
     so no length of names stops it. */
  static const char not_made[] =
   "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=AD -- "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
   "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
   "if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- "
   "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
