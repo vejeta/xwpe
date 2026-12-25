@@ -22,7 +22,8 @@ from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, wait_box_keys,
                         pane_text_with_history, pane_logical_lines, pane_rows_if_drawn)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
-from test_ai_changeset import _git_repo, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing, _trace_text
+from test_ai_changeset import (_git_repo, NOT_HIS_FILE, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing,
+                               _trace_text)
 
 ROW_BUDGET_S = 300     # a row here runs a review or several questions: many git reads on a busy machine
 
@@ -262,13 +263,13 @@ def test_the_folder_lists_the_files_it_holds_copies_of(tmp_path):
 
 
 def test_a_revert_that_failed_is_not_an_answer_and_the_folder_stays_unreviewed(tmp_path):
-    """The file is made read-only once the review waits: r cannot restore it, the change stays, and the
-    folder still says unreviewed after the editor ends.
+    """The file is another user's and read-only once the review waits: r cannot restore it, the change
+    stays, and the folder still says unreviewed after the editor ends.
 
     Red before: a failed revert settled the folder, and it went."""
     (tmp_path / "t.c").write_text(ORIG)
     trace = _trace(tmp_path)
-    with _session(tmp_path, _rewrite_reply(tmp_path)) as s:
+    with _session(tmp_path, _rewrite_reply(tmp_path), NOT_HIS_FILE) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("rewrite it")
