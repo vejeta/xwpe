@@ -566,6 +566,17 @@ static int seen_time_later(const struct timespec *a, const struct timespec *b)
  return(a->tv_nsec > b->tv_nsec);
 }
 
+/**
+ * wpe_seen_changed_by_then - Was an object last changed no later than another one?  (we_seen.h)
+ *
+ * The change time moves with every write, whichever name or open descriptor it goes through, and no program can set
+ * it back.  The same moment counts: a command writes a file and closes its folder within one tick of the clock.
+ */
+int wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark)
+{
+ return(wpe_seen_known(s) && wpe_seen_known(mark) && !seen_time_later(&s->seen_ctime, &mark->seen_ctime));
+}
+
 /** Can the birth time of these two looks only have gone back between them? */
 static int seen_birth_went_back_only(const WpeSeen *a, const WpeSeen *b)
 {

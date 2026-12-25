@@ -1141,7 +1141,8 @@ folder that the run closed before it reads what is in it, and then puts that bac
 as well; @kbd{f} shows the review again with the files of the folder.  When you
 opened that folder yourself after the run, even if you closed it again, nobody can
 tell what in it is yours: the files are listed as @samp{changed since}, and @kbd{r}
-leaves them.  When a folder cannot be opened, the last line names it.  A file of yours that is
+leaves them.  The same holds for a file in it that was changed after the run in
+another way, for example by a program that still had it open.  When a folder cannot be opened, the last line names it.  A file of yours that is
 read-only gets its old text back and stays read-only.  In a read-only folder of
 yours @kbd{r} puts back what the run removed and takes away what it made, and the
 folder is read-only again.

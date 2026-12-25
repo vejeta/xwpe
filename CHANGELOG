@@ -570,7 +570,9 @@ Bugs fixed in 1.6.x:
   what is in it.  The review said nothing of such a folder in a git repository, and r
   said "ALL changes reverted".  A folder that stays closed is named in the last line.
   When you were in that folder after the run, what is in it is named and left alone,
-  also when you closed the folder again.
+  also when you closed the folder again.  So is a file you changed without opening the
+  folder (a program that still had it open, another name of the file), and one the run
+  had made unreadable.
   A read-only file that the run rewrote has its text back and stays read-only, and so
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the

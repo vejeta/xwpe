@@ -136,6 +136,9 @@ off_t wpe_seen_size(const WpeSeen *s);
 time_t wpe_seen_mtime(const WpeSeen *s);
 int  wpe_seen_same_text_stamps(const WpeSeen *a, const WpeSeen *b);
 int  wpe_seen_coarse_time(const WpeSeen *s);
+/* 1 when the object of @s was last changed (its text, its bits, its names) no later than that of @mark.  Two objects:
+   a file that was written before its folder was closed, by the look at the folder.  0 when a look is missing. */
+int  wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);
