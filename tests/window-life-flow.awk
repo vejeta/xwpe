@@ -331,24 +331,13 @@ BEGIN { nt = 0; nn = 0; roots = 0 }
  }
  line = blank_c($0, 0)
  if (line ~ /^[ \t]*#/) next
- for (i = 1; i <= length(line); i++) {
-  c = substr(line, i, 1)
-  if (c ~ /[A-Za-z0-9_]/) {
-   s = c
-   while (i < length(line) && substr(line, i + 1, 1) ~ /[A-Za-z0-9_]/) {
-    i++; s = s substr(line, i, 1)
-   }
-   tok[++nt] = s; source_line[nt] = FNR
-  } else if (c !~ /[ \t\r]/) {
-   d = substr(line, i + 1, 1)
-   if ((c == "-" && d == ">") || (c == "=" && d == "=") ||
-       (c == "!" && d == "=") || (c == "<" && d == "=") ||
-       (c == ">" && d == "=") || (c == "&" && d == "&") ||
-       (c == "|" && d == "|") || (c == "+" && d == "+") ||
-       (c == "-" && d == "-")) { s = c d; i++ }
-   else s = c
-   tok[++nt] = s; source_line[nt] = FNR
-  }
+ # A token is a run of letters, digits and "_", or one of the nine two-character operators, or any
+ # other character that is no blank.  The regular expression finds the next one where the awk is
+ # fastest; a character at a time cost most of the script's time on the awk of the BSDs.
+ rest = line
+ while (match(rest, /[A-Za-z0-9_]+|->|==|!=|<=|>=|&&|[|][|]|[+][+]|--|[^ \t\r]/)) {
+  tok[++nt] = substr(rest, RSTART, RLENGTH); source_line[nt] = FNR
+  rest = substr(rest, RSTART + RLENGTH)
  }
 }
 END {

@@ -138,8 +138,18 @@ count_lines() {
 scan_tree() {
   scan_mode=$1
   scan_dir=$2
+  # What a file must spell for the analysis to have anything to say about it (tests/window-life-flow.awk).
+  # Taken from the raw text, which spells all that the blanked text does: a file without the words is not
+  # parsed, and the parse is most of the script's time.
+  case $scan_mode in
+    flow|candidates) scan_words='e_window_close|e_window_discard|e_recover_into_clipboard|WpeSaveAsTranscript|e_edit_drop_window|e_edit_refuse_file' ;;
+    walks) scan_words='->[[:space:]]*f[[:space:]]*[[]' ;;
+    declarations) scan_words='FENSTER|FNST' ;;
+    *) scan_words= ;;
+  esac
   for scan_file in "$scan_dir"/*.c "$scan_dir"/*.h; do
     [ -f "$scan_file" ] || continue
+    if [ -n "$scan_words" ] && ! grep -Eq -e "$scan_words" "$scan_file"; then continue; fi
     awk -v mode="$scan_mode" -f "$HERE/blank-c.awk" \
       -f "$HERE/window-life-flow.awk" "$scan_file"
   done
