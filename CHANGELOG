@@ -64,6 +64,10 @@ Bugs fixed in 1.6.x:
   and no line is begun, your source comes to the front as before.  Rows:
   test_the_programs_end_leaves_him_where_he_answers_it and the next ones in
   tests/test_debugged_program_terminal.py.
+* A box that your next letter closes while you are in Messages leaves you there.
+  Your source came to the front and got the letters behind it, as when a signal
+  ended a program you were typing to.  Row:
+  test_a_program_a_signal_ends_leaves_him_in_his_line.
 * F8 over os.fork() in a Python script goes to the next line.  The session
   stood still for ever, since the child was debugged too and took the editor's
   commands.  The child runs free now, as under gdb: a breakpoint does not stop

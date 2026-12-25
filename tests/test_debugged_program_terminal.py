@@ -497,8 +497,9 @@ def test_an_editors_key_stays_one_behind_the_end_under_the_debugger(tmp_path):
 
 # @scenario SC-debug-178
 @pytest.mark.parametrize("name", ["gdb", "gdb-mi"])
-def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name):
-    """The box names the signal; when he has closed it he is where he typed."""
+@pytest.mark.parametrize("how", ["reads-the-box", "types-into-it"])
+def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name, how):
+    """The box names the signal; when he has closed it, or a letter of his has, he is where he typed."""
     filename, programs, tools = ENDING[name]
     require(*tools)
     gate = program_gate.ProgramGate(tmp_path)
@@ -511,9 +512,11 @@ def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name):
         assert len(program) == 1, "%s\n%s" % (program, _text(w))
         os.kill(program[0], signal.SIGKILL)
         assert wait_until(w, lambda: "signal SIGKILL" in _text(w), SHOW_S, what="the box"), _text(w)
-        w._drain(1.5)                               # Enter closes a box that has stood for a second
-        w.key("\r", delay=0.5)
-        w.key("x", delay=0.3)
+        if how == "reads-the-box":
+            w._drain(1.5)                           # Enter closes a box that has stood for a second
+            w.key("\r", delay=0.5)
+        for letter in "xyz":
+            w.key(letter, delay=0.1)
         _is_told_and_types_on(w, source)
 
 
