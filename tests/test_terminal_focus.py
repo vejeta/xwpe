@@ -5,11 +5,10 @@ and Wayland the same is held by test_ai_question_focus.py.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_terminal_focus.py
 """
-import subprocess
-
 import pytest
 
 import gui_owner
+import terminfo
 from build_config import requires
 from host_tools import needs
 from test_ai_question_two_keys import QUESTIONS, Asked
@@ -50,21 +49,21 @@ def test_the_reports_are_no_keys(tmp_path):
         assert s.saved_text().startswith("abcdone"), s.saved_text()
 
 
+def _page_up_is_the_report(source):
+    """The entry of a console whose Page Up is ESC [ I and that knows no focus reports."""
+    lines = [", ".join(c for c in line.split(", ") if not c.strip().startswith(("kpp=", "kxIN=", "kxOUT=")))
+             for line in source.split("\n") if not line.startswith("#")]
+    return "\n".join(line.rstrip() if line.rstrip().endswith(",") else line.rstrip() + "," for line in lines
+                     if line.strip()) + "\n\tkpp=\\E[I,\n"
+
+
 # @scenario SC-term-focus-03
 @needs("infocmp", "tic")
 def test_page_up_stays_page_up_where_it_is_the_same_sequence(tmp_path):
     """On an SCO or an old FreeBSD console ESC [ I is Page Up: such a terminal is not asked, and the key scrolls."""
-    entry = subprocess.run(["infocmp", "-x", "xterm-256color"], capture_output=True, text=True, check=True).stdout
-    entry = "\n".join(line for line in entry.split("\n") if not line.startswith("#"))
-    names, _, caps = entry.partition(",\n")
-    caps = "\n".join("\t" + ", ".join(c for c in line.strip().split(", ") if not c.startswith(("kpp=", "kxIN=", "kxOUT=")))
-                     for line in caps.split("\n") if line.strip())
-    source = tmp_path / "sco.ti"
-    source.write_text("sco-like|a console whose Page Up is ESC [ I,\n\tkpp=\\E[I,\n" + caps + "\n")
-    base = tmp_path / "terminfo"
-    subprocess.run(["tic", "-x", "-o", str(base), str(source)], check=True, capture_output=True)
+    database = terminfo.private_database(tmp_path / "console", edit=_page_up_is_the_report)
     text = "".join("line %d\n" % i for i in range(1, 120))
-    with WpeSession(str(tmp_path), text, env_extra={"TERM": "sco-like", "TERMINFO": str(base)}) as s:
+    with WpeSession(str(tmp_path), text, env_extra=terminfo.environment(database)) as s:
         assert ASKED not in bytes(s.raw), "a console whose key it is was asked for the reports"
         s.key("\x1b[6~", delay=0.4)
         s.key("\x1b[6~", delay=0.4)
