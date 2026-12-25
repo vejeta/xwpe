@@ -99,3 +99,29 @@ def test_the_key_row_shows_what_fits_whole_and_keeps_cancel_and_the_action(tmp_p
             if extra is not None:
                 assert extra in shown, "%s is not in the key row:\n%s" % (extra, shown)
         assert "Alt-C:ChDi " not in shown and "Alt-C:ChDi\n" not in shown, "ChDir is cut:\n" + shown
+
+
+F1 = "\033OP"
+PAGE_DOWN = "\033[6~"
+TOO_LOW = (30, 12)         # a window with no room for its key row: its list rows stay (a decision of 2026-12-25)
+HELP_PAGES = 4
+
+
+# @scenario SC-fm-keyrow-04
+def test_a_window_too_low_for_its_key_row_is_named_by_the_bottom_bar_and_by_f1(tmp_path):
+    """Save As on 30x12 has no key row: the bottom bar names Help, the window's own key (Save) and Quit, and F1
+    opens the file-manager's help, which names the window's keys (Alt-N, Alt-F, ...) a page or two down."""
+    cols, rows = TOO_LOW
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=cols, rows=rows, wait=1.5) as s:
+        s.menu(ALT.FILE, "a")
+        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        assert CANCEL not in _screen(s), "the window has a key row after all:\n" + _screen(s)
+        bar = s.display()[-1]
+        assert "F1 Help" in bar and "Save" in bar and "Quit" in bar, repr(bar)
+        s.key(F1, delay=0.8)
+        assert wait_screen(s, "file-manager", tmo=10), _screen(s)
+        for _ in range(HELP_PAGES):
+            if "Alt-N" in _screen(s):
+                break
+            s.key(PAGE_DOWN, delay=0.4)
+        assert "Alt-N" in _screen(s), "the help does not name the window's keys:\n" + _screen(s)
