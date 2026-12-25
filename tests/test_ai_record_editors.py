@@ -162,15 +162,13 @@ def test_with_no_state_folder_a_clear_is_made_in_memory_and_that_is_the_truth(tm
 
 
 # @scenario SC-ai-agent-186
-def test_the_refusal_keeps_its_words_at_40_columns_and_what_was_read_still_counts(tmp_path):
-    """"NOT cleared" and "press again" are both on the row at 40 columns, and the refused clear leaves the talk's read set
-    as it was: what the talk read is still in the file after its next turn."""
+def test_the_refusal_keeps_its_words_at_40_columns(tmp_path):
+    """"NOT cleared" and "press again" are both on the row at 40 columns, where the rest of the line is cut.  (That what
+    the talk read still counts after a refusal is pinned by test_ai_clear_read_still.py, by the question itself.)"""
     ws = tmp_path
-    (ws / "notes.txt").write_text("ordinary notes\n")
-    env = dict(ENV, XWPE_AI_POLICY="auto", XWPE_AI_MOCK_REPLY="TOOL read_file notes.txt@@TURN@@mock answer")
-    with WpeSession(str(ws), TEXT, env_extra=env, cols=40) as a:
-        _ask(a, "read the notes", True, 1)
-        assert wait_until(a, lambda: "notes.txt" in str((_file(ws) or {}).get("read", "")), WAIT_S, what="the read to be kept")
+    with WpeSession(str(ws), TEXT, env_extra=ENV, cols=40) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
         folder = ws / ".local" / "state" / "xwpe" / "ai"
         fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -182,7 +180,6 @@ def test_the_refusal_keeps_its_words_at_40_columns_and_what_was_read_still_count
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
-        assert "notes.txt" in str((_file(ws) or {}).get("read", "")), "what was read was lost by the refused clear"
 
 
 # @scenario SC-ai-agent-186

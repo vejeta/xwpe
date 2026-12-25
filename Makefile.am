@@ -3721,6 +3721,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_box.py \
   tests/test_ai_host_talk.py \
   tests/test_ai_record_editors.py \
+  tests/test_ai_clear_read_still.py \
   tests/test_ai_host_ask_next.py \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
