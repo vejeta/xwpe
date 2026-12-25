@@ -28,6 +28,7 @@
 #include "we_ai_lines.h"
 #include "we_ai_openrun.h"
 #include "we_ai_rest.h"
+#include "we_ai_pace.h"
 #include "we_ai_taint.h"
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
@@ -13648,21 +13649,6 @@ static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
  return 1;
 }
 
-/* A start of many questions is meant to take a fifth of the time that ends one, so one slow project among
- * them, or a machine that gets busy, does not end it; and it asks at most so many times what the last one did. */
-#define WS_FACTS_START_MS   (WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND / 5)
-#define WS_FACTS_GROWTH     8
-
-/** ws_facts_next - How many repositories the next start asks about, when @k of them took @ms. */
-static int ws_facts_next(int k, long ms)
-{
- long most = (long)k * WS_FACTS_GROWTH, fit = ms > 0 ? (long)k * WS_FACTS_START_MS / ms : most;
-
- if (fit > most) fit = most;
- if (fit > WS_BATCH_FILES) fit = WS_BATCH_FILES;
- return fit < 1 ? 1 : (int)fit;
-}
-
 /**
  * ws_facts_each - Ask git what it reads and runs in each of these repositories: the one place that asks many.
  * @place/@n: the repositories; @each/@data: takes the answers, one by one, in their order.
@@ -13670,8 +13656,9 @@ static int ws_facts_next(int k, long ms)
  * What the user gets: a folder with a hundred projects below it is looked at in a few starts of git and not in
  * two hundred, and a long look says which project it is at.  One that gave no answer beside the others is
  * asked alone, so a project with a broken config costs the others nothing.  The first is asked by itself, and
- * the time each start took says how many the next one asks (ws_facts_next): on a slow disk or a busy machine a
- * start asks fewer and does not run into the limit that ends a git that hangs.
+ * the time each start took says how many the next one asks (we_ai_pace.c): a git that is slow with every project
+ * is asked about fewer and does not run into the limit that ends a git that hangs, and a machine that is slow to
+ * start git at all is asked about many.
  */
 static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *data)
 {
@@ -13679,8 +13666,10 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
  WsFactsAnswer a;
  char part[48];
  int from, i, k, next = 1, stop = 0;
- long begun;
+ long took;
+ WpePace pace;
 
+ wpe_pace_begin(&pace, WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND, WS_BATCH_FILES);
  for (from = 0; !stop && from < n; from += k) {
   k = n - from < next ? n - from : next;
   if (n > WS_BATCH_FILES) {
@@ -13689,9 +13678,11 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
   }
   memset(&got, 0, sizeof got);
   for (i = from; i < from + k; i++) ws_facts_before(&place[i], NULL);
-  begun = ws_now_ms();
+  took = ws_now_ms();
   if (n > 1) (void)ws_facts_batch(place + from, k, &got);
-  next = ws_facts_next(k, ws_now_ms() - begun);
+  took = ws_now_ms() - took;
+  next = wpe_pace_next(&pace, k, took);
+  if (n > 1) wpe_ai_trace("gitfacts start from=%d asked=%d of=%d ms=%ld next=%d", from, k, n, took, next);
   for (i = 0; !stop && i < k; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
   for (i = from; i < from + k; i++) wpe_gitfacts_before_free(&place[i].before);
   ws_batch_free(&got);

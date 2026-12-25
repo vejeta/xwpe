@@ -257,8 +257,32 @@ def _projects(ws, n):
     return names
 
 
-def _starts(tmp_path, family):
-    return len(gui_owner.family_starts(tmp_path / "trace.txt", family))
+TRIED_MS = 4000                   # a first start under it is followed by one of two projects (we_ai_pace.c)
+
+
+def _looks(trace, projects):
+    """Each look at the @projects: the sizes of its starts and what each took.  How many starts there are is for the
+    machine to say, and its rule has a unit of its own (test_ai_pace); here every start asks what the rule said
+    after the one before, each project is asked about once, and a look does not stay at one project."""
+    looks = []
+    for line in re.findall(r"gitfacts start from=(\d+) asked=(\d+) of=(\d+) ms=(\d+) next=(\d+)", trace):
+        start, asked, of, ms, following = (int(word) for word in line)
+        if start == 0:
+            looks.append([])
+        looks[-1].append((start, asked, of, ms, following))
+    looks = [look for look in looks if look[0][2] >= projects]
+    for look in looks:
+        rule = 1
+        at = 0
+        for start, asked, of, ms, following in look:
+            assert (start, asked) == (at, min(rule, of - at)), look
+            at += asked
+            rule = following
+        assert at == look[0][2], "the look ended before its last project: %s" % look
+        if look[0][3] < TRIED_MS:
+            assert look[1][1] == 2, "a look that stays at one project: %s" % look
+        assert len(look) < at or look[0][3] >= TRIED_MS, look
+    return looks
 
 
 # @scenario SC-ai-contain-r5-facts-many
@@ -277,10 +301,7 @@ def test_a_hundred_projects_are_asked_about_in_a_few_starts_of_git(tmp_path):
     rows, trace, _ = _review_all(tmp_path, ws, [], env={"XWPE_AI_MOCK_REPLY": "@@TURN@@".join(turns), "HOME": str(home)})
     _assert_mark(rows, "p042/tools/pre-commit", "git runs")
     assert "commit identity handed" in trace, trace[-1500:]
-    starts = {name: _starts(tmp_path, box) for name, box in
-              (("checkpoint", gui_owner.CHECKPOINT_BOX), ("identity", gui_owner.WRITE_FACTS_BOX),
-               ("review", gui_owner.ROUND_BOX))}
-    assert all(0 < n < PROJECTS / 2 for n in starts.values()), starts
+    assert len(_looks(trace, PROJECTS)) >= 3, "the checkpoint, the identity and the review each look at them all"
     if "checkpoint wait open" in trace:      # a quick machine shows no box
         assert re.search(r"checkpoint wait said looking at project \d+ of 101 ", trace), "the box does not say how many"
 
@@ -303,8 +324,7 @@ def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
     rows, trace, _ = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], env=env, settle=SLOW_GIT_SETTLE)
     assert "checkpoint stopped" not in trace, trace[-1500:]
     _assert_mark(rows, "p042/tools/pre-commit", "git runs")
-    starts = _starts(tmp_path, gui_owner.CHECKPOINT_BOX)
-    assert 0 < starts < 45, "each project had a start of its own: %d" % starts
+    assert _looks(trace, 45), trace[-1500:]
 
 
 # @scenario SC-ai-contain-r5-facts-broken
