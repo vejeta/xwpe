@@ -1,32 +1,86 @@
-"""A click on Quit of the bottom bar ends the editor (X11).
+"""A click lands on the cell that is drawn under the pointer, at any window size (X11).
+
+The window is made smaller, larger, and a height that is no multiple of the font's cell; then a cell of the text is
+clicked and the editor says (XWPE_UI_TRACE) the cell it took, which must be the pixel divided by the font's cell, and
+a click on the word Quit of the bottom bar, where the bar is drawn now, ends the editor.
 
 The terminal rows (tests/test_bar_fit_narrow.py, tests/test_bar_more_windows.py) carry the sizes and the keys, and
-tests/x11/test_bar_fit_narrow.py the packing on a small window.  This row holds that the graphical display's pointer
-reaches the entry as the bar is drawn: a click on the word Quit, where the bar stands, ends the editor.
+tests/x11/test_bar_fit_narrow.py the packing on a small window.
+
+The editor takes the new size when it reads its next key, so the row sends one (Esc) after the resize and reads the
+dump that answers it: the dump the session held before is the old size's, and a click aimed with it misses.
 
 The Wayland twin runs the body of this module (tests/wayland/test_bar_click_quit.py).
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_bar_click_quit.py
 """
+import re
+
 import pytest
 
 import gui_owner as owner_api
 from edit_model.gui_session import GuiEditSession
 from test_box_layout import CELL_H, CELL_W
 
-ENV = {"XWPE_TEST_STATE_DUMP": True}
+TRACE = "ui.trace"
+ENV = {"XWPE_UI_TRACE": TRACE, "XWPE_TEST_STATE_DUMP": True}
 QUIT = "Alt-X Quit"
 END_WAIT_S = 10.0
+TRACE_WAIT_S = 10.0
+TEXT_CELL = (5, 2)
+FAR_FROM_RIGHT, FAR_FROM_BOTTOM = 4, 4     # the second cell: inside the text, near the right and bottom edges
+ESC = "\033"
+TOOK = re.compile(r"(?:x11|wayland) pointer (-?\d+),(-?\d+) is cell (-?\d+),(-?\d+) of (\d+)x(\d+)")
+# window sizes in pixels: smaller, larger, a multiple of the cell, and sizes that are no multiple
+SIZES = {"smaller": (420, 250), "larger": (900, 500), "whole cells": (640, 408), "odd": (701, 333)}
+
+
+def _resize(xwpe, width, height, trace):
+    """The resize request of this backend's own door; the editor's grid must follow."""
+    if hasattr(xwpe, "wid"):
+        xwpe.door.resize(xwpe.wid, width, height)
+        return
+    from resize_owner import resize_window
+    resize_window(xwpe, width, height, trace)
+
+
+def _clicks(xwpe, tmp_path):
+    """The clicks the editor has traced so far: (pixel x, pixel y, cell x, cell y, columns, rows)."""
+    with open(str(tmp_path / TRACE)) as fh:
+        return [tuple(int(v) for v in found) for found in TOOK.findall(fh.read())]
+
+
+def _click_and_read(xwpe, tmp_path, px, py):
+    """Click at (@px, @py) and return the place the editor says it took."""
+    before = len(_clicks(xwpe, tmp_path))
+    xwpe.click(px, py, delay=0.3)
+    owner_api.wait_for(lambda: len(_clicks(xwpe, tmp_path)) > before, "the editor to say where it took the click",
+                       TRACE_WAIT_S)
+    return _clicks(xwpe, tmp_path)[before]
 
 
 # @scenario SC-bar-fit-13
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
-def test_a_click_on_quit_of_the_bar_ends_the_editor(xwpe):
+@pytest.mark.parametrize("size", list(SIZES))
+def test_a_click_lands_on_the_cell_drawn_under_the_pointer_after_a_resize(xwpe, tmp_path, size):
     ses = GuiEditSession(xwpe, "t.c")
-    dump = ses.send([], timeout=20)
+    _resize(xwpe, *SIZES[size], str(tmp_path / TRACE))
+    dump = ses.send([ESC], timeout=20)
     row = max(dump.screen)
+    col, text_row = TEXT_CELL
+    px, py = col * CELL_W + CELL_W // 2, text_row * CELL_H + CELL_H // 2
+    took_x, took_y, cell_x, cell_y, cols, rows = _click_and_read(xwpe, tmp_path, px, py)
+    assert (cell_x, cell_y) == (col, text_row), \
+        "the pixel %d,%d is cell %d,%d and the editor took %d,%d" % (px, py, col, text_row, cell_x, cell_y)
+    assert rows == row + 1, "the editor's grid has %d rows and the screen %d" % (rows, row + 1)
+    far_col, far_row = cols - FAR_FROM_RIGHT, rows - FAR_FROM_BOTTOM      # a cell far from the origin
+    px, py = far_col * CELL_W + CELL_W // 2, far_row * CELL_H + CELL_H // 2
+    took_x, took_y, cell_x, cell_y, _, _ = _click_and_read(xwpe, tmp_path, px, py)
+    assert (cell_x, cell_y) == (far_col, far_row), \
+        "the pixel %d,%d is cell %d,%d and the editor took %d,%d" % (px, py, far_col, far_row, cell_x, cell_y)
+    dump = ses.send([ESC], timeout=20)
     bar = dump.screen[row]
     assert QUIT in bar, "Quit is not on the bottom row: %r" % bar
-    col = bar.index(QUIT) + len(QUIT) // 2
-    xwpe.click(col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2, delay=0.5)
+    qcol = bar.index(QUIT) + len(QUIT) // 2
+    xwpe.click(qcol * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2, delay=0.5)
     owner_api.wait_for(lambda: xwpe.proc.poll() is not None, "the click on Quit to end the editor", END_WAIT_S)
