@@ -19,8 +19,8 @@
 
 SRCDIR=${srcdir:-.}
 [ "$1" = --srcdir ] && SRCDIR=$2
-W=$(mktemp -d "${TMPDIR:-/tmp}/program-end.XXXXXX") || exit 1
-trap 'rm -rf "$W"' EXIT HUP INT TERM
+. "$(dirname "$0")/workdir.sh"
+work_dir program-end 1
 
 # calls FILE: "function name" for each call the rules ask about; a definition
 # starts in the first column and is followed by its brace.
@@ -47,20 +47,20 @@ judge() {
 }
 
 others=$(ls "$SRCDIR"/we_*.c | grep -vE '/we_(debug|prog|edit)\.c$')
-judge "$SRCDIR/we_debug.c" "$SRCDIR/we_prog.c" $others > "$W/found"
+judge "$SRCDIR/we_debug.c" "$SRCDIR/we_prog.c" $others > "$WORK/found"
 
 # The canaries: a site that tells the end by itself, one that opens the box
 # itself, and a session's end that forgot the call are each found.
-awk '{ print } /^static void e_d_say_program_exited\(/ { d = 1 } d && /^{/ { print " e_told_program_end();"; d = 0 }' "$SRCDIR/we_debug.c" > "$W/one.c"
-awk '{ print } /^static void e_d_say_program_exited\(/ { d = 1 } d && /^{/ { print " e_error(e_d_msg[ERR_PROGTERM], 0, f->fb);"; d = 0 }' "$SRCDIR/we_debug.c" > "$W/two.c"
-grep -v '^ *e_told_program_end();' "$SRCDIR/we_debug.c" > "$W/three.c"
+awk '{ print } /^static void e_d_say_program_exited\(/ { d = 1 } d && /^{/ { print " e_told_program_end();"; d = 0 }' "$SRCDIR/we_debug.c" > "$WORK/one.c"
+awk '{ print } /^static void e_d_say_program_exited\(/ { d = 1 } d && /^{/ { print " e_error(e_d_msg[ERR_PROGTERM], 0, f->fb);"; d = 0 }' "$SRCDIR/we_debug.c" > "$WORK/two.c"
+grep -v '^ *e_told_program_end();' "$SRCDIR/we_debug.c" > "$WORK/three.c"
 for canary in one two three; do
-  judge "$W/$canary.c" "$SRCDIR/we_prog.c" > "$W/seen"
-  [ -s "$W/seen" ] || echo "canary $canary is not found: the scan is blind" >> "$W/found"
+  judge "$WORK/$canary.c" "$SRCDIR/we_prog.c" > "$WORK/seen"
+  [ -s "$WORK/seen" ] || echo "canary $canary is not found: the scan is blind" >> "$WORK/found"
 done
 
-if [ -s "$W/found" ]; then
-  cat "$W/found"
+if [ -s "$WORK/found" ]; then
+  cat "$WORK/found"
   echo "check-program-end: FAIL"
   exit 1
 fi
