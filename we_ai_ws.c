@@ -13611,15 +13611,14 @@ typedef struct {
 /** Takes the answer of place @i (NULL: ask for it alone).  Return: 0 to go on, else no more are wanted. */
 typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer);
 
-/* Both questions of many repositories in one start.  Each text ends with WS_FACTS_WHOLE behind a NUL: git ends every
-   word of its list with a NUL, and neither the file a setting is in nor its name begins with a dot, so a text that
-   was cut never ends so. */
-#define WS_FACTS_WHOLE '.'
+/* Both questions of many repositories in one start.  An answer gets its name when it is whole: of a start that
+   was cut, each is there or is not, and no text has to say it (a project's config may end in any byte). */
 #define WS_FACTS_LINE \
  "O=\"$" WS_ROOM_OUT_VAR "\"; f() { (cd \"$2\" && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_HOOKS " >\"$O/$1.hooks\" 2>/dev/null && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
- "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\" && printf .; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+ "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1.part\" && " \
+ "mv \"$O/$1.part\" \"$O/$1\" || exit 3; }" WS_BATCH_RUN
 #define WS_FACTS_PART_FMT "looking at project %d of %d"
 
 /** ws_facts_before - Note the files of a repository before git is asked about it.  @last: the answer that was not kept, or NULL. */
@@ -13652,26 +13651,19 @@ static WsGitReply ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts 
  return reply;
 }
 
-/**
- * ws_facts_split - Find the two answers in what the batch gave for a place.  Return: 1, or 0 when they are not whole.
- *
- * The mark at the end is no part of them.
- */
+/** ws_facts_split - Find the two answers in what the batch gave for a place.  Return: 1, or 0 when it gave none. */
 static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
 {
- size_t len = got->len[i];
- char *text = got->text[i], *nul;
+ const char *text = got->text[i], *nul = text ? memchr(text, '\0', got->len[i]) : NULL;
 
- if (!text || got->what[i] != WS_BATCH_FACTS) return 0;
- if (len < 2 || text[len - 1] != WS_FACTS_WHOLE || text[len - 2] != '\0') return 0;
- nul = memchr(text, '\0', len);
+ if (!nul || got->what[i] != WS_BATCH_FACTS) return 0;
  a->hooks = text;
  a->config = nul + 1;
- a->len = len - 1 - (size_t)(nul + 1 - text);
+ a->len = got->len[i] - (size_t)(nul + 1 - text);
  return 1;
 }
 
-/** ws_facts_done - How many of the @k places of a start that was cut git was done with: up to the last whole answer. */
+/** ws_facts_done - How many of the @k places of a start that was cut git was done with: up to the last answer. */
 static int ws_facts_done(const WsBatchTexts *got, int k)
 {
  WsFactsAnswer a;
