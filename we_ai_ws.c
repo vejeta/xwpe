@@ -742,6 +742,8 @@ static void ws_hash_record_then(void);
 static void ws_rest_refresh(const char *path);
 static void ws_cut_forget(void);
 static void ws_bits_forget(void);
+static void ws_left_folders_forget(void);
+static void ws_opened_forget(void);
 static void ws_bits_note_tracked(char *const *names, int n);
 static int  ws_bits_then(const char *path, mode_t *bits);
 static int  ws_bits_of_his(const char *path, mode_t *bits);
@@ -899,6 +901,8 @@ static void ck_clear(void)
  ws_store_drop();
  ws_cut_forget();
  ws_bits_forget();
+ ws_left_folders_forget();
+ ws_opened_forget();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
  wpe_ai_free_list(ck_mode_paths, ck_mode_n);
  ck_mode_paths = NULL; ck_mode_n = ck_mode_cap = 0;
@@ -4897,9 +4901,117 @@ static void ws_look_for_closed(void)
 static char **ws_opened;             /* opened since the last look: what is in them is how the run left it */
 static int    ws_opened_n, ws_opened_cap;
 
+static char **ws_unsure;             /* opened since the last look too, but somebody may have been in them: nothing in them is known to be the run's */
+static int    ws_unsure_n, ws_unsure_cap;
+
+/** A folder whose bits the run changed, as the look at the run's end found it. */
+typedef struct { char *path; WpeSeen look; } WsLeftFolder;
+
+static WsLeftFolder *ws_left_folders;
+static int           ws_left_folders_n;
+
+/** ws_left_folders_forget - Another look, or another checkpoint, takes the place. */
+static void ws_left_folders_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_left_folders_n; i++) free(ws_left_folders[i].path);
+ free(ws_left_folders);
+ ws_left_folders = NULL;
+ ws_left_folders_n = 0;
+}
+
+/** ws_left_folder - The remembered look of a folder, or NULL when none was taken. */
+static WsLeftFolder *ws_left_folder(const char *path)
+{
+ int i;
+
+ for (i = 0; i < ws_left_folders_n; i++) if (strcmp(ws_left_folders[i].path, path) == 0) return &ws_left_folders[i];
+ return NULL;
+}
+
+/** ws_left_folder_note - Remember a folder as it is now: nobody but the run and the revert has touched it.  Without memory it stays unknown. */
+static void ws_left_folder_note(const char *path)
+{
+ WsLeftFolder *left = ws_left_folder(path), *grown;
+ WpeSeen look;
+
+ if (wpe_seen_look_name(path, 0, &look) != 0) return;
+ if (!left) {
+  grown = realloc(ws_left_folders, ((size_t)ws_left_folders_n + 1) * sizeof *grown);
+  if (!grown) return;
+  ws_left_folders = grown;
+  left = &grown[ws_left_folders_n];
+  left->path = ws_strdup(path);
+  if (!left->path) return;
+  ws_left_folders_n++;
+ }
+ left->look = look;
+}
+
+/**
+ * ws_left_folders_take - The run has ended: remember each folder whose bits it changed, as it is now.
+ * @c/@n: the rows of the look.
+ *
+ * What the user gets: r can tell a folder nobody has touched since from one he opened and closed again himself.
+ */
+static void ws_left_folders_take(const ws_change *c, int n)
+{
+ int i;
+
+ ws_left_folders_forget();
+ for (i = 0; i < n; i++) if (c[i].folder) ws_left_folder_note(c[i].path);
+}
+
+/**
+ * ws_folder_is_as_left - Has nobody touched this folder since the run ended?
+ * @path: the folder; @now: a look at it, taken before the revert changes anything of it.
+ * Return: 1 when it is the same folder, untouched; 0 when it is not, or no look says how the run left it.
+ */
+static int ws_folder_is_as_left(const char *path, const WpeSeen *now)
+{
+ const WsLeftFolder *left = ws_left_folder(path);
+
+ return left && wpe_seen_judge_untouched(&left->look, now) == WPE_SEEN_SAME;
+}
+
+/**
+ * ws_opened_add - The revert opens a folder: may what is in it be taken for the run's?
+ * @path: the folder; @before: the look at it before it was opened.
+ *
+ * Nobody can write into a folder that is closed.  To open one is to change its bits, and that shows in its look, so
+ * he was not in it when it is as the run left it.  With any other folder nothing is sure: each file in it is judged as
+ * in an open folder, where a file that the look at the run's end did not know is his.
+ */
+static void ws_opened_add(const char *path, const WpeSeen *before)
+{
+ if (ws_folder_is_as_left(path, before))
+  ws_list_push(&ws_opened, &ws_opened_n, &ws_opened_cap, ws_strdup(path));
+ else {
+  ws_list_push(&ws_unsure, &ws_unsure_n, &ws_unsure_cap, ws_strdup(path));
+  wpe_ai_trace("changeset folder was touched since the run %s", path);
+ }
+}
+
+/** ws_is_below_one - Is a name in one of these folders? */
+static int ws_is_below_one(char *const *folder, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++) {
+  size_t len = strlen(folder[i]);
+
+  if (strncmp(path, folder[i], len) == 0 && path[len] == '/') return 1;
+ }
+ return 0;
+}
+
 /** ws_opened_forget - The look was made. */
 static void ws_opened_forget(void)
 {
+ wpe_ai_free_list(ws_unsure, ws_unsure_n);
+ ws_unsure = NULL;
+ ws_unsure_n = ws_unsure_cap = 0;
  wpe_ai_free_list(ws_opened, ws_opened_n);
  ws_opened = NULL;
  ws_opened_n = ws_opened_cap = 0;
@@ -4908,14 +5020,7 @@ static void ws_opened_forget(void)
 /** ws_is_just_opened - Is a file in a folder the revert has just opened?  Nobody could write there before that. */
 static int ws_is_just_opened(const char *path)
 {
- int i;
-
- for (i = 0; i < ws_opened_n; i++) {
-  size_t len = strlen(ws_opened[i]);
-
-  if (strncmp(path, ws_opened[i], len) == 0 && path[len] == '/') return 1;
- }
- return 0;
+ return ws_is_below_one(ws_opened, ws_opened_n, path) && !ws_is_below_one(ws_unsure, ws_unsure_n, path);
 }
 
 /** ws_bits_look_tracked - At the review: the files git tracked at the checkpoint, by its own index. */
@@ -8109,6 +8214,7 @@ static void ws_opened_take_over(ws_change *c, int n)
 
  for (i = 0; ws_opened_n > 0 && ck_kept_current && ck_mode != WS_CK_KEPT && i < n; i++) {
   if (!ws_is_just_opened(c[i].path) || wpe_kept_find(&ck_kept, c[i].path)) continue;
+  if (c[i].folder) ws_left_folder_note(c[i].path);      /* a closed one inside it: nobody could reach that either */
   ws_kept_entry(&c[i], &k);
   if (wpe_kept_add(&ck_kept, &k) != 0) wpe_ai_trace("changeset opened folder: no memory for %s", c[i].path);
  }
@@ -8230,6 +8336,7 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
  wpe_kept_free(&ck_kept);
  ck_kept = l;
  ck_kept_current = 1;
+ ws_left_folders_take(c, n);
  ws_kept_say_open();
  ws_kept_write(f, keep);
 }
@@ -8325,7 +8432,7 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
 }
 
 /** A read-only folder of his that a revert made writable for one file. */
-typedef struct { char path[WPE_PATH_SIZE]; mode_t bits; } WsFolderLent;
+typedef struct { char path[WPE_PATH_SIZE]; mode_t bits; int as_left; } WsFolderLent;
 
 /**
  * ws_folder_lend - Let the revert make or take away a name in a folder of his that is read-only.
@@ -8351,6 +8458,7 @@ static int ws_folder_lend(const char *path, WpeCkVerdictKind kind, WsFolderLent 
  if (strcmp(lent->path, ck_dir) != 0 && !ws_folders_stay_in_tree(lent->path)) return 0;
  if (!ws_bits_folder_now(lent->path, &lent->bits, &look)) return 0;
  if (faccessat(AT_FDCWD, lent->path, W_OK, AT_EACCESS) == 0 || errno != EACCES || (lent->bits & S_IWUSR)) return 0;
+ lent->as_left = ws_folder_is_as_left(lent->path, &look);
  if (ws_revert_opens(lent->path, &look, lent->bits | S_IRWXU, &kept) != 0) return 0;
  wpe_ai_trace("changeset revert into a read-only folder %s %04o", lent->path, (unsigned)lent->bits);
  return 1;
@@ -8366,6 +8474,7 @@ static void ws_folder_give_back(FENSTER *f, const WsFolderLent *lent)
 
  if (ws_bits_folder_now(lent->path, &now, &look)) err = wpe_write_put_bits_back(lent->path, &look, lent->bits, &kept);
  if (err != 0) (void)ws_revert_failed(f, "restore the permissions of", lent->path, strerror(err));
+ if (lent->as_left) ws_left_folder_note(lent->path);      /* the revert's own change of it is not his */
 }
 
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
@@ -8523,7 +8632,7 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  if (err != 0) return ws_revert_failed(f, "restore the permissions of", path, strerror(err));
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
  if (wpe_seen_kind(&look) == S_IFDIR) {
-  if (ws_bits_open_a_folder(was, now)) ws_list_push(&ws_opened, &ws_opened_n, &ws_opened_cap, ws_strdup(path));
+  if (ws_bits_open_a_folder(was, now)) ws_opened_add(path, &look);
   return 0;
  }
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
@@ -16267,7 +16376,7 @@ static int ws_opened_look(FENSTER *f)
  ws_change *c = NULL;
  int n = 0;
 
- if (ws_opened_n == 0) return 0;
+ if (ws_opened_n == 0 && ws_unsure_n == 0) return 0;
  ws_look_again(f, &c, &n);
  ws_free_changes(c, n);
  return 1;

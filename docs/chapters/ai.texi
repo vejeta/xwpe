@@ -1138,8 +1138,10 @@ the owner of a file are not looked at.
 
 A folder has such a row too, @samp{folder mode 0755 to 0000}.  @kbd{r} opens a
 folder that the run closed before it reads what is in it, and then puts that back
-as well; @kbd{f} shows the review again with the files of the folder.  When a
-folder cannot be opened, the last line names it.  A file of yours that is
+as well; @kbd{f} shows the review again with the files of the folder.  When you
+opened that folder yourself after the run, even if you closed it again, nobody can
+tell what in it is yours: the files are listed as @samp{changed since}, and @kbd{r}
+leaves them.  When a folder cannot be opened, the last line names it.  A file of yours that is
 read-only gets its old text back and stays read-only.  In a read-only folder of
 yours @kbd{r} puts back what the run removed and takes away what it made, and the
 folder is read-only again.
