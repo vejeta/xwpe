@@ -64,8 +64,9 @@ def test_enter_indents_like_the_whole_line_it_ends(tmp_path, above, indent):
 @pytest.mark.parametrize("key", ["shift_right", "shift_left"])
 @pytest.mark.parametrize("before", [
     RIGHT * 12 + ["kill_to_eol", "undo"],
+    RIGHT * 12 + ["delete_word_left", "undo"],
     RIGHT * 9 + ["block_begin"] + RIGHT * 3 + ["block_end"],
-], ids=["mark-of-an-undo", "block"])
+], ids=["mark-in-front", "mark-behind", "block"])
 def test_a_shift_key_at_the_end_of_a_block_at_a_wrap_moves_that_end(tmp_path, before, key):
     text = "a" * 31 + "\nend\n"
     narrow = _after(tmp_path / "narrow", 12, text, before + [key])

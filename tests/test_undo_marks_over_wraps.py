@@ -69,6 +69,17 @@ def test_the_mark_of_an_earlier_redo_ends_and_is_no_block_later(tmp_path, second
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("take", ["edit_cut", "block_delete"])
+def test_undo_of_a_cut_of_an_undo_mark_gives_a_mark_back_and_no_block(tmp_path, take):
+    """The letter Redo brought back is only marked by the editor.  Cut and brought back by Undo it is that again, and it is
+    not marked any more once the cursor has gone; it stayed a block, and a Ctrl-K Y much later deleted it."""
+    back, away = _after_keys(tmp_path / "w", 250, WORDS,
+                             [("right", None), ("type", b"x"), ("undo", None), ("redo", None), (take, None)],
+                             [("undo", None), ("file_end", None)])
+    assert back[2] == (1, 2) and away[2] is None
+
+
+# @scenario SC-edit-model-26
 def test_enter_at_the_end_of_an_undo_mark_at_a_wrap_ends_the_mark(tmp_path):
     """The letter Redo brought back ends where the line wraps.  After Enter there nothing is marked, now or later."""
     before = [("right", None)] * 11 + [("type", b"a"), ("undo", None), ("redo", None)]

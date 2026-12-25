@@ -1574,7 +1574,8 @@ def apply(state, action):
         st.block_last_line = was_last_line
     elif name in ("block_copy", "block_move", "block_delete", "edit_cut"):
         st.block_last_line = False
-    if name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines():
+    if (name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines()
+            and not _tab_shifts_lines(state)):      # a Tab over lines that are all blank does nothing
         st.ai = None            # the same blanks, but now the user's own
     if name in ("edit_paste", "block_copy", "block_move") and st.ai is not None and (
             st.lines() != state.lines() or (st.mb, st.me) != (state.mb, state.me)):
@@ -1605,6 +1606,15 @@ def apply(state, action):
                                               or (name == "tab" and not _tab_replaces_a_selection(state))))
         if name == "block_move" and not carried:
             _markers_go_with_the_block(st, state)
+        if name == "replace_all" and not carried:
+            _markers_on_lines_with_hits(st, state)
+        if (name == "edit_paste" and not carried and state.clip == state.clip_last_line
+                and pre == (len(state.rows) - 1, len(state.rows[-1].data))):
+            # a last line goes in below the text's end: its break takes a marker there down, as Enter does
+            st.pt = [st.mb if same_place(state.rows, p, pre) else q for p, q in zip(state.pt, st.pt)]
+        elif name == "edit_paste" and not carried and state.options.selection and (0, 0) <= state.mb < state.me:
+            # what replaces the selection is no text put in at a marker: one on the selection is on its first byte
+            st.pt = [state.mb if state.mb <= tuple(p) < state.me else q for p, q in zip(state.pt, st.pt)]
         if (name in ("block_indent", "block_unindent") or (name == "tab" and _tab_shifts_lines(state))) and not carried:
             _markers_on_shifted_lines(st, state)
         if carried:
@@ -1728,6 +1738,8 @@ def _place_of_change(before, st, name, pre):
         return st.undo[-1].undo_marks[0]
     if name == "replace_all":
         return None                 # every hit of the text
+    if name == "edit_paste" and st.options.selection and (0, 0) <= before.mb < before.me:
+        return before.mb            # a paste over the selection
     return pre
 
 
@@ -1892,6 +1904,23 @@ def _markers_on_shifted_lines(st, before):
             # on one row has gone by its row already)
             to = min(byte, blanks + put_in) if byte < blanks else byte + put_in
             st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + to)
+
+
+def _markers_on_lines_with_hits(st, before):
+    """Change All in a line that wraps: a marker goes by the bytes of its line, whatever row it stands on now."""
+    old, new = _lines_of(before.rows), _lines_of(st.rows)
+    if len(old) != len(new):        # a hit or its replacement holds a line break
+        return
+    starts, new_starts = _text_offsets(before.rows)[1], _text_offsets(st.rows)[1]
+    for n, (py, px) in enumerate(before.pt):
+        if not 0 <= py < len(starts):
+            continue
+        at = max(k for k, (first, _data) in enumerate(old) if first <= py)
+        (first, data), (to, now) = old[at], new[at]
+        if before.rows[first].end == SOFT or st.rows[to].end == SOFT:
+            byte, _gone = _marker_through(data, now, starts[py] - starts[first] + min(px, len(before.rows[py].data)),
+                                          on_row=True)
+            st.pt[n] = _offset_point(st.rows, new_starts, new_starts[to] + byte)
 
 
 def _markers_go_with_the_block(st, before):
@@ -2439,10 +2468,8 @@ def _edit(st, action):
             # letters of several rows: one step of several pieces, Undo behind the text it gives back
             step = st.undo[-1]
             step.undo_cursor, step.redo_cursor = st.word_cut, (st.y, st.x)
-            text, starts = _text_offsets(before.rows)
-            end = starts[st.word_cut[0]] + st.word_cut[1]
-            gone = len(text) - len(_text_offsets(st.rows)[0])
-            step.undo_marks = (_offset_point(before.rows, starts, end - gone), st.word_cut)
+            at = _text_offsets(st.rows)[1][st.y] + st.x         # the text in front of the cursor is as it was
+            step.undo_marks = (_offset_point(before.rows, _text_offsets(before.rows)[1], at), st.word_cut)
             step.keeps_block = step.marks_what_went = True
         elif name == "delete_line":
             # the manual: Ctrl-U puts the cursor back where it was, and Ctrl-R where the key left it.  Said here and
@@ -2502,6 +2529,8 @@ def _replace_selection(st, rows, action, sel):
     elif name == "enter":
         _enter(st, rows)
         if below is not None and st.y > by and below not in rows.ids[:st.y]:
+            if st.ai is not None and st.ai[0] == rows.ids[st.y]:
+                st.ai = (below, st.ai[1])       # with the indent this Return put on it
             rows.ids[st.y] = below      # the line the selection ended in front of stands there as before
     # a bookmark goes with its text from the rows the key began with to the
     # rows it ended with (step: _follow_markers); the half-way row with the
@@ -3273,7 +3302,7 @@ def _acted_at(step):
     if not 0 <= y < len(starts):
         return None
     at = starts[y] + x
-    if step.action.name == "backspace":
+    if step.action.name in ("backspace", "delete_word_left"):       # they take what stands before the cursor
         at -= max(0, len(before) - len(_text_offsets(step.after.rows)[0]))
     return at
 

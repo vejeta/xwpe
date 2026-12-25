@@ -10004,6 +10004,7 @@ static int buffer_replay_on_a_shell(WpeBufferTxn *t, BUFFER *b, const Undo *rec,
   return(r);
  }
  buffer_shell_seed(shell, v, &rec->b, top, n);
+ buffer_block_kind_pass(b, shell);      /* the record is to say whether the block was only the mark of an Undo */
  e_buffer_step_begin(shell);
  wpe_buffer_replay_on_shell(shell, e_window_screen(shell->f), rec, top);
  e_buffer_step_end(shell);

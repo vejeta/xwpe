@@ -5165,11 +5165,19 @@ int FindFirstNospaceChar(BUFFER *b, int line)
 
 /****************************************/
 
+/* Where e_line_byte is in the line it reads: on row @y, with @before bytes of the
+   line on the rows above.  It starts as {the line's first row, 0} and goes on from
+   where it was, so a line of many rows is read once and not once a byte. */
+typedef struct {
+ int y;
+ int before;
+} ELineReader;
+
 /* What e_line_byte gives past the end of the line. */
 #define E_LINE_BYTE_NONE (-1)
 
 /**
- * e_line_byte - Byte @k of the line that starts at row @y, on whichever row the
+ * e_line_byte - Byte @k of the line that @r reads, on whichever row the
  * window shows it, or E_LINE_BYTE_NONE behind the line's last one.
  * @end: where the line is to end at the latest (the place Enter breaks it at), or
  * NULL.
@@ -5178,31 +5186,46 @@ int FindFirstNospaceChar(BUFFER *b, int line)
  * word can leave nothing but the blanks on a line's first row, and that line is no
  * blank one.
  */
-static int e_line_byte(const BUFFER *b, int y, int k, const POINT *end)
+static int e_line_byte(const BUFFER *b, ELineReader *r, int k, const POINT *end)
 {
  int len;
 
- for (;; y++)
+ while (k < r->before)
  {
-  len = wpe_row_len(b, y);
-  if (end != NULL && y == end->y)
+  r->y--;
+  r->before -= wpe_row_len(b, r->y);
+ }
+ for (;; r->y++)
+ {
+  len = wpe_row_len(b, r->y);
+  if (end != NULL && r->y == end->y)
    len = end->x;
-  if (k < len)
-   return(wpe_row_byte(b, y, k));
-  if ((end != NULL && y == end->y) || !wpe_row_is_continuation(b, y + 1))
+  if (k - r->before < len)
+   return(wpe_row_byte(b, r->y, k - r->before));
+  if ((end != NULL && r->y == end->y) || !wpe_row_is_continuation(b, r->y + 1))
    return(E_LINE_BYTE_NONE);
-  k -= len;
+  r->before += len;
  }
 }
 
 /** e_line_indent - How many blanks the line that starts at row @y begins with. */
 static int e_line_indent(const BUFFER *b, int y)
 {
+ ELineReader r = {y, 0};
  int k = 0;
 
- while (isspace(e_line_byte(b, y, k, NULL)))
+ while (isspace(e_line_byte(b, &r, k, NULL)))
   k++;
  return(k);
+}
+
+/** e_line_first - The byte behind the @k blanks (e_line_indent) of the line that
+    starts at row @y, or E_LINE_BYTE_NONE for a line of blanks. */
+static int e_line_first(const BUFFER *b, int y, int k)
+{
+ ELineReader r = {y, 0};
+
+ return(e_line_byte(b, &r, k, NULL));
 }
 
 /**
@@ -5211,10 +5234,11 @@ static int e_line_indent(const BUFFER *b, int y)
  */
 static int e_line_indent_col(const BUFFER *b, int y, int k)
 {
+ ELineReader r = {y, 0};
  int i, col = 0;
 
  for (i = 0; i < k; i++)
-  col = e_line_byte(b, y, i, NULL) == '\t' ? (col / b->cn->tabn + 1) * b->cn->tabn : col + 1;
+  col = e_line_byte(b, &r, i, NULL) == '\t' ? (col / b->cn->tabn + 1) * b->cn->tabn : col + 1;
  return(col);
 }
 
@@ -5236,7 +5260,7 @@ static int e_tab_a_ind_above_col(BUFFER *b, int line)
   if (wpe_row_is_continuation(b, row))
    continue;
   k = e_line_indent(b, row);
-  if (e_line_byte(b, row, k, NULL) == E_LINE_BYTE_NONE)
+  if (e_line_first(b, row, k) == E_LINE_BYTE_NONE)
    continue;
   if (k < wpe_row_len(b, row))
    return(e_buffer_col_of(b, row, k));
@@ -5559,7 +5583,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
     if (wpe_row_is_continuation(b, j))
      continue;
     k = e_line_indent(b, j);
-    first = e_line_byte(b, j, k, NULL);
+    first = e_line_first(b, j, k);
     i = e_line_indent_col(b, j, k);
     if (first != E_LINE_BYTE_NONE && first != '#' && i <= x)
     {
@@ -5652,6 +5676,7 @@ static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key)
 static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
 {
  int i, j = y + 1, k;
+ ELineReader at, at_col;        /* for byte @k, and for the byte of column @i */
  POINT head;
 
  head.y = y;
@@ -5661,10 +5686,12 @@ static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
   j--;
   while (wpe_row_is_continuation(b, j))
    j--;
-  for (i = 0, k = 0; isspace(e_line_byte(b, j, k, &head)) || e_line_byte(b, j, i, &head) == '{'; k++)
-   i = e_line_byte(b, j, k, &head) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
- } while (j > 0 && e_line_byte(b, j, k, &head) == '#');
- if (k > 0 && e_line_byte(b, j, k, &head) == E_LINE_BYTE_NONE && e_line_byte(b, j, k - 1, &head) == '{')
+  at.y = at_col.y = j;
+  at.before = at_col.before = 0;
+  for (i = 0, k = 0; isspace(e_line_byte(b, &at, k, &head)) || e_line_byte(b, &at_col, i, &head) == '{'; k++)
+   i = e_line_byte(b, &at, k, &head) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
+ } while (j > 0 && e_line_byte(b, &at, k, &head) == '#');
+ if (k > 0 && e_line_byte(b, &at, k, &head) == E_LINE_BYTE_NONE && e_line_byte(b, &at, k - 1, &head) == '{')
   i--;
  return(i);
 }
