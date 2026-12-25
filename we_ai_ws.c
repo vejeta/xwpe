@@ -4894,8 +4894,12 @@ static int    ws_opened_n, ws_opened_cap;
 static char **ws_unsure;             /* opened since the last look too, but somebody may have been in them: nothing in them is known to be the run's */
 static int    ws_unsure_n, ws_unsure_cap;
 
-/** A folder whose bits the run changed, as the look at the run's end found it. */
-typedef struct { char *path; WpeSeen look; } WsLeftFolder;
+/** A folder whose bits the run changed, or a file it left unreadable, as the look at the run's end found it. */
+typedef struct {
+ char   *path;
+ WpeSeen left;            /* how the run left it: what was changed later than this is not the run's */
+ WpeSeen look;            /* the same, or as the revert itself left it since: with any other look somebody touched it */
+} WsLeftFolder;
 
 static WsLeftFolder *ws_left_folders;
 static int           ws_left_folders_n;
@@ -4934,6 +4938,7 @@ static void ws_left_folder_note(const char *path)
   left = &grown[ws_left_folders_n];
   left->path = ws_strdup(path);
   if (!left->path) return;
+  left->left = look;
   ws_left_folders_n++;
  }
  left->look = look;
@@ -4950,7 +4955,7 @@ static void ws_left_folders_take(const ws_change *c, int n)
  int i;
 
  ws_left_folders_forget();
- for (i = 0; i < n; i++) if (c[i].folder) ws_left_folder_note(c[i].path);
+ for (i = 0; i < n; i++) if (c[i].folder || ws_bits_forbid_reading(c[i].path)) ws_left_folder_note(c[i].path);
 }
 
 /**
@@ -4969,13 +4974,14 @@ static int ws_folder_is_as_left(const char *path, const WpeSeen *now)
  * ws_opened_add - The revert opens a folder: may what is in it be taken for the run's?
  * @path: the folder; @before: the look at it before it was opened.
  *
- * Nobody can write into a folder that is closed.  To open one is to change its bits, and that shows in its look, so
- * he was not in it when it is as the run left it.  With any other folder nothing is sure: each file in it is judged as
- * in an open folder, where a file that the look at the run's end did not know is his.
+ * Nobody can write into a folder that lets nobody in.  To open one is to change its bits, and that shows in its look,
+ * so he was not in it when it is as the run left it.  One that anybody may enter (an x bit) was never closed: a file in
+ * it can be saved by its name.  With any other folder nothing is sure: each file in it is judged as in an open
+ * folder, where a file that the look at the run's end did not know is his.
  */
 static void ws_opened_add(const char *path, const WpeSeen *before)
 {
- if (ws_folder_is_as_left(path, before))
+ if (ws_folder_is_as_left(path, before) && (wpe_seen_mode(before) & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0)
   ws_list_push(&ws_opened, &ws_opened_n, &ws_opened_cap, ws_strdup(path));
  else {
   ws_list_push(&ws_unsure, &ws_unsure_n, &ws_unsure_cap, ws_strdup(path));
@@ -4983,17 +4989,21 @@ static void ws_opened_add(const char *path, const WpeSeen *before)
  }
 }
 
-/** ws_is_below_one - Is a name in one of these folders? */
-static int ws_is_below_one(char *const *folder, int n, const char *path)
+/** ws_nearest_above - The innermost of these folders a name is in, or NULL. */
+static const char *ws_nearest_above(char *const *folder, int n, const char *path)
 {
+ const char *nearest = NULL;
+ size_t longest = 0;
  int i;
 
  for (i = 0; i < n; i++) {
   size_t len = strlen(folder[i]);
 
-  if (strncmp(path, folder[i], len) == 0 && path[len] == '/') return 1;
+  if (strncmp(path, folder[i], len) != 0 || path[len] != '/' || (nearest && len <= longest)) continue;
+  nearest = folder[i];
+  longest = len;
  }
- return 0;
+ return nearest;
 }
 
 /** ws_opened_forget - The look was made. */
@@ -5007,10 +5017,22 @@ static void ws_opened_forget(void)
  ws_opened_n = ws_opened_cap = 0;
 }
 
-/** ws_is_just_opened - Is a file in a folder the revert has just opened?  Nobody could write there before that. */
+/**
+ * ws_is_just_opened - Is this the run's, although the look at the run's end did not see it?
+ * @path: a file or a folder that is there.
+ *
+ * It is when the innermost folder the revert opened on the way to it was nobody's since the run ended, and it was
+ * itself changed no later than the run closed that folder.  A program that had the file open, and one that writes
+ * through another name of it, need not enter the folder: only the file's own look tells of them.
+ */
 static int ws_is_just_opened(const char *path)
 {
- return ws_is_below_one(ws_opened, ws_opened_n, path) && !ws_is_below_one(ws_unsure, ws_unsure_n, path);
+ const char *opened = ws_nearest_above(ws_opened, ws_opened_n, path), *unsure = ws_nearest_above(ws_unsure, ws_unsure_n, path);
+ const WsLeftFolder *folder = opened ? ws_left_folder(opened) : NULL;
+ WpeSeen look;
+
+ if (!folder || (unsure && strlen(unsure) > strlen(opened))) return 0;
+ return wpe_seen_look_name(path, 0, &look) == 0 && wpe_seen_changed_by_then(&look, &folder->left);
 }
 
 /** ws_bits_look_tracked - At the review: the files git tracked at the checkpoint, by its own index. */
@@ -5051,9 +5073,10 @@ static int ws_bits_are_his(const char *path, mode_t now)
 {
  const WpeKeptFile *k;
 
- if (!ck_kept_current || ck_mode == WS_CK_KEPT || ck_bits_cut || ws_is_just_opened(path)) return 0;
+ if (!ck_kept_current || ck_mode == WS_CK_KEPT || ck_bits_cut) return 0;
  k = wpe_kept_find(&ck_kept, path);
- return !k || (k->left == WPE_KEPT_NO_MODE ? !k->gone : (long)now != k->left);
+ if (!k) return !ws_is_just_opened(path);
+ return (k->left == WPE_KEPT_NO_MODE ? !k->gone : (long)now != k->left);
 }
 
 /** ws_bits_of_his - The bits he gave a file himself since the run: a revert of its text leaves them.  Return: 1, or 0. */
@@ -7938,6 +7961,17 @@ static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, con
 }
 
 /**
+ * ws_unread_is_written_since - The same of a file nobody could read when the run ended: there is no text to compare.
+ * Its look tells, when one was taken: with another one somebody wrote to the file or changed its bits.
+ */
+static int ws_unread_is_written_since(const char *path)
+{
+ WpeSeen look;
+
+ return ws_left_folder(path) && wpe_seen_look_name(path, 0, &look) == 0 && !ws_folder_is_as_left(path, &look);
+}
+
+/**
  * ws_is_written_since - Did somebody write this file after the run had ended, in this session?
  * @path: a file as the review names it.
  *
@@ -7954,13 +7988,14 @@ static int ws_is_written_since(const char *path)
  WsIdent now;
  size_t size;
 
- if (!ck_kept_current || ck_mode == WS_CK_KEPT || ws_is_just_opened(path)) return 0;
+ if (!ck_kept_current || ck_mode == WS_CK_KEPT) return 0;
+ k = wpe_kept_find(&ck_kept, path);
+ if (k && !k->gone && !k->link && !k->after[0]) return ws_unread_is_written_since(path);
  ws_ident_take(path, &now, &size);
  if (now.what != WS_ID_FILE && now.what != WS_ID_LINK) return 0;
- k = wpe_kept_find(&ck_kept, path);
- if (!k || k->gone) return !k || !ws_kept_is_the_copy(k, &now);        /* the run had not touched it, or had removed it */
+ if (!k) return !ws_is_just_opened(path);                         /* the run had not touched it, or nobody could see that */
+ if (k->gone) return !ws_kept_is_the_copy(k, &now);               /* the run had removed it */
  if (k->link) return now.what == WS_ID_FILE && !ws_kept_is_the_copy(k, &now);      /* the run left a link, and a file is there now */
- if (!k->after[0]) return 0;                                      /* it could not be read when the run ended */
  if (now.what == WS_ID_LINK) return 1;
  return strcmp(now.sha, k->after) != 0 && !ws_kept_is_the_copy(k, &now);
 }
@@ -8203,7 +8238,7 @@ static void ws_opened_take_over(ws_change *c, int n)
 
  for (i = 0; ws_opened_n > 0 && ck_kept_current && ck_mode != WS_CK_KEPT && i < n; i++) {
   if (!ws_is_just_opened(c[i].path) || wpe_kept_find(&ck_kept, c[i].path)) continue;
-  if (c[i].folder) ws_left_folder_note(c[i].path);      /* a closed one inside it: nobody could reach that either */
+  if (c[i].folder || ws_bits_forbid_reading(c[i].path)) ws_left_folder_note(c[i].path);      /* a closed one inside it: as the look at the run's end */
   ws_kept_entry(&c[i], &k);
   if (wpe_kept_add(&ck_kept, &k) != 0) wpe_ai_trace("changeset opened folder: no memory for %s", c[i].path);
  }
@@ -8594,9 +8629,23 @@ static int ws_bits_are_back(const char *path)
 }
 
 /**
+ * ws_revert_text_stays - Say that r gave a file its permissions back and left its text, which was written after the run.
+ * @f: any window of the editor; @path: the file.  Return: WS_REVERT_KEPT.
+ */
+static int ws_revert_text_stays(FENSTER *f, const char *path)
+{
+ char *line = wpe_fmt_dup("%s has its permissions back.  Its text was changed since the run ended: it stays.", path);
+
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert left the text of %s: changed since the run ended", path);
+ return WS_REVERT_KEPT;
+}
+
+/**
  * ws_revert_bits - Put the permission bits of a file back, while it has those the run left.
  * @f: any window of the editor; @path: the file.
- * Return: 0 when it has the bits it had, -1 when it keeps the others (said in the pane).
+ * Return: 0 when it has the bits it had, -1 when it keeps the others (said in the pane), WS_REVERT_KEPT when its text stays.
  *
  * What the user gets: a script runs again, a private file is private again, and a file the run made unreadable
  * can be read: the file need not be opened for it.  Two names of one file are put right by the first.  Bits he
@@ -8607,7 +8656,8 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  WpeModeKept kept;
  WpeSeen look;
  mode_t was, left, now;
- int err, unread = ck_mode == WS_CK_GIT && ws_bits_forbid_reading(path);
+ int err, closed = ws_bits_forbid_reading(path), unread = ck_mode == WS_CK_GIT && closed;
+ int his_text = closed && ws_is_written_since(path);      /* asked before the revert changes it */
 
  if (!ws_bits_wanted(path, &was, &left)) return 0;
  if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
@@ -8623,6 +8673,8 @@ static int ws_revert_bits(FENSTER *f, const char *path)
   if (ws_bits_open_a_folder(was, now)) ws_opened_add(path, &look);
   return 0;
  }
+ if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
+ if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
   return ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
  return 0;

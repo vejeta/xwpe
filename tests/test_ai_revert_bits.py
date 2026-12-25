@@ -191,6 +191,7 @@ def test_a_folder_the_run_closed_is_opened_and_what_is_in_it_judged(tmp_path, gi
 
 def _he_was_in(ws, *folders, name="his.txt", closes=True):
     """He opens the folders the run closed, changes what is in the last one, and closes them again."""
+    folder_mode_is_obeyed(str(ws.dir.parent), 0)
     for folder in folders:
         (ws.dir / folder).chmod(0o755)
     last = ws.dir / folders[-1]
@@ -202,7 +203,6 @@ def _he_was_in(ws, *folders, name="his.txt", closes=True):
 
 
 # @scenario SC-ai-revert-bits-30
-@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @GIT
 @pytest.mark.parametrize("when", ["before-the-review", "while-it-is-open", "left-open", "nested"])
 def test_what_he_did_in_a_folder_the_run_had_closed_is_his(tmp_path, git, when):
@@ -246,6 +246,55 @@ def test_a_file_he_put_into_a_folder_the_run_made_and_closed_stays(tmp_path, git
             assert (ws.dir / "m" / "his.txt").read_text() == "mine\n", shown(s)
     finally:
         (ws.dir / "m").chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-33
+@GIT
+@pytest.mark.parametrize("bits, way", [("000", "open-before"), ("000", "other-name"), ("000", "nested"),
+                                       ("100", "by-name"), ("111", "by-name"), ("300", "by-name")])
+def test_text_he_wrote_without_opening_the_folder_is_his(tmp_path, git, bits, way):
+    """Nothing of the folder tells of it: only the file itself was changed later than the run left the folder."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    closes = CLOSES if way == "nested" else "echo run > d/in.txt; chmod %s d" % bits
+    ws = _with_folder(tmp_path, git, closes)
+    changed = ws.dir / ("d/deep/in.txt" if way == "nested" else "d/in.txt")
+    outside = tmp_path / "outside.txt"
+    os.link(changed, outside)
+    try:
+        with open(changed, "a") as before, ws.start() as s:
+            ws.ask()
+            ws.owed()
+            with before if way == "open-before" else open(changed if way == "by-name" else outside, "a") as his:
+                his.write("mine\n")
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+            assert wait_screen(s, "kept", 20), shown(s)
+            assert ALL not in shown(s), shown(s)
+            _open_folders(ws)
+            assert changed.read_text() == "run\nmine\n", shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-34
+@GIT
+def test_text_he_wrote_into_a_file_the_run_made_unreadable_is_his(tmp_path, git):
+    """The look at the run's end could not read the file; its change time tells that somebody wrote to it since."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _workspace(tmp_path, git, "echo run > key.txt; chmod 000 key.txt", {"key.txt": ("his\n", 0o644)})
+    with open(ws.dir / "key.txt", "a") as before, ws.start() as s:
+        ws.ask()
+        ws.owed()
+        before.write("mine\n")
+        before.flush()
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        assert wait_screen(s, "kept", 20), shown(s)
+        assert ALL not in shown(s), shown(s)
+        (ws.dir / "key.txt").chmod(0o644)
+        assert (ws.dir / "key.txt").read_text() == "run\nmine\n", shown(s)
 
 
 # @scenario SC-ai-revert-bits-32

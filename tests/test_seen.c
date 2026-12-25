@@ -615,6 +615,26 @@ static void table_judge_contradicted(void)
  chk_is("contradicted: then later than now", wpe_seen_judge_contradicted(&then, &now), WPE_SEEN_UNSURE);
 }
 
+/** A file written before the mark was changed by then, one of the same moment too, one written after it was not. */
+static void table_changed_by_then(void)
+{
+ WpeSeen file, mark, none;
+
+ memset(&none, 0, sizeof none);
+ rec_base(&mark);
+ rec_base(&file);
+ chk_int("the same moment", wpe_seen_changed_by_then(&file, &mark), 1);
+ file.seen_ctime.tv_nsec = BASE_NSEC - 1;
+ chk_int("a tick before", wpe_seen_changed_by_then(&file, &mark), 1);
+ file.seen_ctime.tv_nsec = BASE_NSEC + 1;
+ chk_int("a tick after", wpe_seen_changed_by_then(&file, &mark), 0);
+ file.seen_ctime.tv_sec = BASE_CTIME + 1;
+ file.seen_ctime.tv_nsec = 0;
+ chk_int("a second after", wpe_seen_changed_by_then(&file, &mark), 0);
+ chk_int("no look of the file", wpe_seen_changed_by_then(&none, &mark), 0);
+ chk_int("no look of the folder", wpe_seen_changed_by_then(&file, &none), 0);
+}
+
 /** Row 1: every line of the judge, with no file system involved. */
 static void test_the_table(void)
 {
@@ -623,6 +643,7 @@ static void test_the_table(void)
  table_step_c();
  table_step_d();
  table_after_own_change();
+ table_changed_by_then();
  table_judge_proved();
  table_judge_contradicted();
  table_unknown();
