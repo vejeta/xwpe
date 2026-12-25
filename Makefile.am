@@ -3822,6 +3822,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_bottom_bar_fit.py \
   tests/test_bar_fit_narrow.py \
   tests/test_bar_run_input.py \
+  tests/test_bar_more_windows.py \
   tests/x11/test_bar_fit_narrow.py \
   tests/wayland/test_bar_fit_narrow.py \
   tests/test_box_layout_loops.py \

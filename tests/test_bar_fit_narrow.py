@@ -36,10 +36,10 @@ CLICK_ROW = 24
 
 
 @contextlib.contextmanager
-def _window(tmp_path, name, cols, rows=24):
-    """A session with the window @name up, on a screen of @cols by @rows."""
+def _window(tmp_path, name, cols, rows=24, env=None):
+    """A session with the window @name up, on a screen of @cols by @rows, with @env added to its environment."""
     menu, row, filename = WINDOWS[name]
-    with WpeSession(str(tmp_path), SEED, filename=filename, cols=cols, rows=rows, wait=1.5) as s:
+    with WpeSession(str(tmp_path), SEED, filename=filename, cols=cols, rows=rows, wait=1.5, env_extra=env) as s:
         if menu:
             s.menu("\033" + menu, row)
         yield s
