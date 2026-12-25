@@ -1,7 +1,7 @@
 """The editor is killed while the user's hooks run in a commit of the review, where there is no private copy.
 
 The commit had made the run's new files known to git (`git add -N`).  When the hook then refuses, nobody was left to
-take that back: ` A new.c` stayed in the index, and `git stash` refused to work.  The names are in the checkpoint's
+take that back: ` A new.c` stayed in the index, and a stash refused to work.  The names are in the checkpoint's
 folder, and the next start takes back what is still only an intent to add when he opens the review.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_commit_killed.py

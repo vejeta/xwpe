@@ -10522,7 +10522,7 @@ static int ws_hookcmt_settle(FENSTER *f, WsHookCommit *a, int how, int status, c
  int ours, made;
 
  ws_git_room_finish(&a->room, &a->use, 1);                  /* reads `new`, drops the room */
- a->room.path[0] = '\0';
+ memset(&a->room, 0, sizeof a->room);                       /* the room is gone: nothing of it is dropped twice */
  ours = ws_hookcmt_ours(a);
  if (ours == 1) ws_hookcmt_reset(a, 1);
  else if (ours == 0) ws_hookcmt_reset(a, 0);
