@@ -85,6 +85,23 @@ def test_the_next_start_takes_back_what_a_killed_commit_had_marked(tmp_path, he_
         assert not ws.left(), "the names are still kept"
 
 
+# @scenario SC-ai-commit-killed-04
+@pytest.mark.parametrize("he_stages", [False, True], ids=["deleted", "staged-and-deleted"])
+def test_the_mark_of_a_deleted_file_goes_and_staged_bytes_stay(tmp_path, he_stages):
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    ws.hook_goes_on()
+    if he_stages:
+        ws.git("add", NEW[0])
+    (ws.dir / NEW[0]).unlink()
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        assert wait_until(s, lambda: ws.status(NEW[1]) == ["??"], 30, what="the other mark to go"), ws.status()
+        assert ws.status(NEW[0]) == (["AD"] if he_stages else []), ws.status()
+
+
 # @scenario SC-ai-commit-killed-02
 def test_while_the_hook_still_works_the_names_wait(tmp_path):
     """git holds the index: nothing is taken back and the pane says so; the next Alt-A O does it."""

@@ -10288,7 +10288,11 @@ static int ws_added_take_back(const char *dir, const char *names, size_t nlen, c
  static const char not_made[] =
   "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
   "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
-  "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
+  "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; "
+  /* a mark whose file he deleted holds the empty blob; a file he staged and then deleted holds his bytes, and stays */
+  "E=$(" WS_GIT_WORD " hash-object -t blob /dev/null); export E; xargs -0 -n 1 sh -c 'P=${1#\":(top,literal)\"}; "
+  "[ -e \"$P\" ] || [ -h \"$P\" ] || { set -- \"$P\" $(" WS_GIT_WORD " --literal-pathspecs ls-files -s -- \"$P\"); "
+  "[ \"$3\" != \"$E\" ] || printf \"%%s\\0\" \"$P\"; }' sh < \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
   "if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- "
   "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
   "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
