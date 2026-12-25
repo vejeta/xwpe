@@ -279,9 +279,8 @@ def _looks(trace, projects):
             at += asked
             rule = following
         assert at == look[0][2], "the look ended before its last project: %s" % look
-        if look[0][3] < TRIED_MS:
-            assert look[1][1] == 2, "a look that stays at one project: %s" % look
-        assert len(look) < at or look[0][3] >= TRIED_MS, look
+        # one project took so long that two are not tried: a start with none says what a start costs
+        assert look[1][1] == (2 if look[0][3] <= TRIED_MS else 0), "a look that stays at one project: %s" % look
     return looks
 
 

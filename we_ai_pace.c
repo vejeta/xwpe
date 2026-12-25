@@ -8,10 +8,13 @@
 #define PACE_SHARE 5
 #define PACE_REST  3
 /* With one size known nobody can tell the two parts apart.  Twice the size takes twice the time at the most, and
-   it is tried when that is four fifths of the limit or less. */
+   it is tried when that is four fifths of the limit or less.  When one project alone took longer than that allows, a
+   start with none is made: it takes no longer than the last one, and says what a start costs.  Two projects tried
+   there could run into the limit, and a start that does ends the question, and the run that waits for it. */
 #define PACE_TRY_NUM 4
 #define PACE_TRY_DEN 5
 #define PACE_GROWTH  2
+#define PACE_NONE    (-1) /* no start yet: a start may ask about none */
 #define PACE_SAME    3    /* so many starts more of one size, and the one of another size is too old to go by */
 
 /** wpe_pace_begin - See we_ai_pace.h. */
@@ -20,6 +23,7 @@ void wpe_pace_begin(WpePace *p, long limit_ms, int most)
  memset(p, 0, sizeof *p);
  p->limit_ms = limit_ms;
  p->most = most;
+ p->size = p->other_size = PACE_NONE;
 }
 
 /**
@@ -56,7 +60,7 @@ static void pace_note(WpePace *p, int k, long ms)
   p->other_ms = p->ms;
   p->same = 0;
  } else if (++p->same >= PACE_SAME) {
-  p->other_size = 0;
+  p->other_size = PACE_NONE;
   p->same = 0;
  }
  p->size = k;
@@ -66,16 +70,18 @@ static void pace_note(WpePace *p, int k, long ms)
 /** wpe_pace_next - See we_ai_pace.h. */
 int wpe_pace_next(WpePace *p, int k, long ms)
 {
- long next = (long)k * PACE_GROWTH, fits;
+ long next = k > 0 ? (long)k * PACE_GROWTH : PACE_GROWTH, fits;
 
  if (ms >= p->limit_ms) {
-  if (!p->ran_out || k < p->ran_out) p->ran_out = k;
+  if (k > 0 && (!p->ran_out || k < p->ran_out)) p->ran_out = k;
   next = k / 2;
  } else {
   pace_note(p, k, ms);
-  if (ms >= p->limit_ms / PACE_SHARE) {                      /* under it twice as many fit in any case */
-   if (p->other_size > 0) fits = pace_fits(p);
-   else fits = ms * PACE_GROWTH <= p->limit_ms / PACE_TRY_DEN * PACE_TRY_NUM ? next : k;
+  if (k == 0 || ms >= p->limit_ms / PACE_SHARE) {            /* under it twice as many fit in any case */
+   if (p->other_size != PACE_NONE) fits = pace_fits(p);
+   else if (ms * PACE_GROWTH <= p->limit_ms / PACE_TRY_DEN * PACE_TRY_NUM) fits = next;
+   else if (k == 1 && p->ran_out != 1) return 0;
+   else fits = k;
    if (fits < next) next = fits;
   }
  }

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "linebuf.h"
 #include "../we_ai_pace.h"
 
 #define LIMIT_MS 10000
@@ -64,6 +65,7 @@ static const struct {
  { "a quick machine",                  { 100, 5 },    PROJECTS, { 0, 0 },      8,  260,  "1 2 4 8 16 32 32 6 " },
  { "a busy machine",                   { 1700, 10 },  PROJECTS, { 0, 0 },      8,  2020, "1 2 4 8 16 32 32 6 " },
  { "a machine whose starts take 4 s",  { 3900, 10 },  PROJECTS, { 0, 0 },      8,  4220, "1 2 4 8 16 32 32 6 " },
+ { "a machine whose starts take 4.5 s", { 4500, 10 }, PROJECTS, { 0, 0 },      9,  4820, "1 0 2 4 8 16 32 32 6 " },
  { "a slow git",                       { 300, 200 },  PROJECTS, { 0, 0 },      11, 4300, "1 2 4 8 16 10 10 10 10 20 10 " },
  { "a slow git on a busy machine",     { 1700, 200 }, PROJECTS, { 0, 0 },      12, 5700, "1 2 4 8 10 10 10 10 20 10 10 6 " },
  { "a quick one that gets busy",       { 100, 5 },    15,       { 1700, 10 },  8,  2020, "1 2 4 8 16 32 32 6 " },
@@ -83,6 +85,16 @@ static void the_table(void)
   check(table[i].what, ok);
   if (!ok) fprintf(stderr, "  %d starts, the longest %ld ms: %s\n", l.starts, l.longest, l.sizes);
  }
+}
+
+/** slow_projects - Five seconds each: one at a time, no start is lost, and the starts with none cost little. */
+static void slow_projects(void)
+{
+ Machine m = { 100, 5000 };
+ Look l = look(m, PROJECTS, PROJECTS, m);
+
+ check("projects of five seconds each are asked one by one", l.biggest == 1 && l.ran_out == 0 && l.longest == 5100);
+ check("and the starts with none are a few", l.starts <= PROJECTS + PROJECTS / 3);
 }
 
 /** at_the_limit - A start that ran out: half of it, and never that size again. */
@@ -129,10 +141,14 @@ static void every_machine(void)
  for (each = 0; fixed + each < LIMIT_MS; each += each < 100 ? 5 : 100) {
   Machine m = { fixed, each };
   Look l = look(m, PROJECTS, PROJECTS, m);
-  long alone = fixed + each;
+  long alone = fixed + each, most = fixed + (LIMIT_MS - fixed) / 3;    /* two thirds of what a start leaves stay free */
 
+  if (most < TRIED_MS) most = TRIED_MS;
+  if (most < alone) most = alone;
   check("no start runs into the limit", l.ran_out == 0);
-  check("no start comes near it unless one project does", l.longest <= (alone > TRIED_MS ? alone : TRIED_MS));
+  check("no start comes near it unless a start alone, or one project, does", l.longest <= most);
+  if (alone < TRIED_MS && each <= 15)
+   check("nor does one of nearly eight seconds", l.biggest == MOST);
   if (alone <= TRIED_MS / 2 && each <= 50)
    check("a dear start does not keep the size small", l.biggest == MOST);
  }
@@ -141,6 +157,7 @@ static void every_machine(void)
 int main(void)
 {
  the_table();
+ slow_projects();
  at_the_limit();
  a_burst();
  every_machine();

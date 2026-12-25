@@ -2464,7 +2464,7 @@ test_ai_rest_CFLAGS = $(TEST_CFLAGS)
 # How many projects the next start of git asks about (we_ai_pace.c): quick, busy and slow machines, and a grid of them.
 check_PROGRAMS += test_ai_pace
 TESTS += test_ai_pace
-test_ai_pace_SOURCES = tests/test_ai_pace.c we_ai_pace.c
+test_ai_pace_SOURCES = tests/test_ai_pace.c tests/linebuf.h we_ai_pace.c
 test_ai_pace_CFLAGS = $(TEST_CFLAGS)
 # What a key does at a question (we_askkey.c): every state, key and fact.
 check_PROGRAMS += test_askkey
