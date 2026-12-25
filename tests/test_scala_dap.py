@@ -129,15 +129,15 @@ BREAK_LINE = 6
 START_S = 150            # a build server, cold, before scaling
 PROGRAM_ENDS_S = 10      # the program ends within this after Quit
 POLL_S = 0.2
-def _jvm(workdir):
-    """The program the build server's JVM runs as for the session in
-    @workdir: the java the editor said it chose in its trace.  A row that
-    asks before the editor has said fails here, never waits on a program it
-    could not recognise."""
-    chosen = server_program(workdir)
+def _jvm(w):
+    """The program the build server's JVM runs as for the session @w: the
+    java the editor said it chose in the trace the session was given (the
+    session owns which file that is).  A row that asks before the editor has
+    said fails here, never waits on a program it could not recognise."""
+    chosen = w.server_program()
     assert chosen is not None, \
         "the editor wrote no %r line to its trace in %s" \
-        % (SERVER_JDK_KEY, workdir)
+        % (SERVER_JDK_KEY, w.workdir)
     return chosen
 
 
@@ -164,7 +164,7 @@ def _stopped_with_its_program(w, workdir):
     w.key(CTRL_G, "r", delay=1.0)
     assert _drain_until(w, lambda: _mark_line(w) == BREAK_LINE, START_S), \
         "the session should stop at line %d:\n%s" % (BREAK_LINE, _text(w))
-    programs = procinfo.processes_running(_jvm(workdir), workdir)
+    programs = procinfo.processes_running(_jvm(w), workdir)
     assert len(programs) == 1, \
         "one program JVM should run in %s (found %s)" % (workdir, programs)
     return programs[0], procinfo.parent_of(programs[0])
@@ -195,7 +195,7 @@ def test_quit_ends_the_scala_program(tmp_path):
             w.menu(ALT.DEBUG, "q", delay=0.5)
             assert _drain_until(
                 w, lambda: not procinfo.children_running(
-                    server, _jvm(workdir), workdir),
+                    server, _jvm(w), workdir),
                 PROGRAM_ENDS_S), \
                 "the program (pid %d) should end on Quit:\n%s" \
                 % (program, _text(w))
@@ -220,7 +220,7 @@ def test_sigterm_to_the_editor_ends_the_scala_program(tmp_path):
             os.kill(w.proc.pid, signal.SIGTERM)
             assert _wait_until(
                 lambda: not procinfo.children_running(
-                    server, _jvm(workdir), workdir),
+                    server, _jvm(w), workdir),
                 PROGRAM_ENDS_S), \
                 "the program (pid %d) should end with the editor" % program
     finally:
@@ -257,7 +257,7 @@ def _no_program_left(w, workdir, server):
     editor is drained while it still has a terminal to drain."""
     if w.alive() and w.master_fd >= 0:
         w._drain(POLL_S)
-    return not procinfo.children_running(server, _jvm(workdir), workdir)
+    return not procinfo.children_running(server, _jvm(w), workdir)
 
 
 # @scenario SC-debug-47
@@ -297,7 +297,7 @@ def test_a_killed_editors_test_leaves_no_scala_program(tmp_path):
             program, server = _stopped_with_its_program(w, workdir)
         finally:
             w.close()
-        left = procinfo.children_running(server, _jvm(workdir), workdir)
+        left = procinfo.children_running(server, _jvm(w), workdir)
         assert not left, \
             "the session's close left its program running under the build " \
             "server %d: %s" % (server, left)
