@@ -20,7 +20,8 @@
 # Rule 4: wpe_contain_env_name_refused asks contain_sandbox_owns_name.
 # Rule 5: every `#define X "NAME=..."` names a variable that is in the built
 #         names, in a registered table or under an owned prefix (the endpoint's
-#         own two entries are exempt: a lane is never given the endpoint).
+#         own two entries are in the built names, so a lane cannot set them
+#         either: no name is exempt from this rule).
 # Rule 6: no name set by a registered table is spelled again in the built names.
 # Rule 7: the writer: contain_env_build and the functions it calls give the
 #         child an entry only through contain_env_set, which replaces an entry
