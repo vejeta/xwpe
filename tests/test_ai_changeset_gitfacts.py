@@ -257,7 +257,8 @@ def _projects(ws, n):
     return names
 
 
-TRIED_MS = 4000                   # a first start under it is followed by one of two projects (we_ai_pace.c)
+GIT_HANGS_MS = 10000              # a start that takes this long is ended
+TRIED_MS = 4000                  # a first start under it is followed by one of two projects (we_ai_pace.c)
 
 
 def _looks(trace, projects):
@@ -265,18 +266,19 @@ def _looks(trace, projects):
     machine to say, and its rule has a unit of its own (test_ai_pace); here every start asks what the rule said
     after the one before, each project is asked about once, and a look does not stay at one project."""
     looks = []
-    for line in re.findall(r"gitfacts start from=(\d+) asked=(\d+) of=(\d+) ms=(\d+) next=(\d+)", trace):
-        start, asked, of, ms, following = (int(word) for word in line)
+    for line in re.findall(r"gitfacts start from=(\d+) asked=(\d+) of=(\d+) ms=(\d+) next=(\d+) over=(\d+)", trace):
+        start, asked, of, ms, following, over = (int(word) for word in line)
         if start == 0:
             looks.append([])
-        looks[-1].append((start, asked, of, ms, following))
+        looks[-1].append((start, asked, of, ms, following, over))
     looks = [look for look in looks if look[0][2] >= projects]
     for look in looks:
         rule = 1
         at = 0
-        for start, asked, of, ms, following in look:
+        for start, asked, of, ms, following, over in look:
             assert (start, asked) == (at, min(rule, of - at)), look
-            at += asked
+            assert over == asked or (asked > 1 and ms >= GIT_HANGS_MS), look       # only a start that was cut leaves some
+            at += over
             rule = following
         assert at == look[0][2], "the look ended before its last project: %s" % look
         # one project took so long that two are not tried: a start with none says what a start costs
@@ -301,7 +303,11 @@ def test_a_hundred_projects_are_asked_about_in_a_few_starts_of_git(tmp_path):
     _assert_mark(rows, "p042/tools/pre-commit", "git runs")
     assert "commit identity handed" in trace, trace[-1500:]
     assert len(_looks(trace, PROJECTS)) >= 3, "the checkpoint, the identity and the review each look at them all"
-    if "checkpoint wait open" in trace:      # a quick machine shows no box
+    # The box opens after a second and says its words again each second: a quick machine shows none, or shows it
+    # when the projects are over.  Two seconds of starts that began under it are enough to read the words.
+    boxed = trace.partition("checkpoint wait open")[2].partition("gitfacts start from=0 ")[0]
+    under_the_box = re.findall(r"gitfacts start .*of=101 ms=(\d+)", boxed)[1:]
+    if sum(int(ms) for ms in under_the_box) > 2000:
         assert re.search(r"checkpoint wait said looking at project \d+ of 101 ", trace), "the box does not say how many"
 
 
@@ -324,6 +330,59 @@ def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
     assert "checkpoint stopped" not in trace, trace[-1500:]
     _assert_mark(rows, "p042/tools/pre-commit", "git runs")
     assert _looks(trace, 45), trace[-1500:]
+
+
+def _git_that_sleeps_in(tmp_path, seconds, *projects):
+    """A stand-in for git, and its environment: it sleeps in each of @projects and is quick everywhere else."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    text = '#!/bin/sh\ncase "$PWD" in */%s) sleep %s;; esac\nexec %s "$@"\n' % (
+        "|*/".join(projects), seconds, shlex.quote(host_git.real_path()))
+    (folder / "git").write_text(program_gate.sleeping_program(
+        text, "the row proves what a git that is slow in some projects costs: its own sleep is the subject"))
+    (folder / "git").chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+# @scenario SC-ai-contain-r5-facts-cut
+@pytest.mark.wpe_row_budget(450)
+def test_a_start_of_several_that_runs_out_does_not_end_his_run(tmp_path):
+    """The workspace itself is quick, the two projects below it take six seconds each: the start that asks about both
+    is cut at ten.  The first of the two was answered in it and is not asked again, the other is asked alone, and the
+    run begins and has its review."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    for name in ("one", "two"):
+        (ws / name).mkdir()
+        _git(ws / name, "init", "-q")
+    env = _git_that_sleeps_in(tmp_path, 3, "one", "two")
+    rows, trace, _ = _review_all(tmp_path, ws, [("notes.txt", "x\n")], env=env, settle=SLOW_GIT_SETTLE)
+    assert "checkpoint stopped" not in trace, trace[-1500:]
+    assert _row(rows, "notes.txt"), "\n".join(rows)
+    cut = [start for look in _looks(trace, 3) for start in look if start[3] >= GIT_HANGS_MS]
+    assert cut and all(over == asked - 1 for _, asked, _, _, _, over in cut), trace[-3000:]
+
+
+# @scenario SC-ai-contain-r5-facts-hangs
+@pytest.mark.wpe_row_budget(200)
+def test_one_project_alone_that_runs_out_ends_the_question(tmp_path):
+    """A git that hangs in one project: asked alone it is cut at ten seconds, and the run does not begin."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "only").mkdir()
+    _git(ws / "only", "init", "-q")
+    trace = tmp_path / "trace.txt"
+    env = _git_that_sleeps_in(tmp_path, 60, "only")
+    env.update(XWPE_AI_ENABLE="1", XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY="TOOL run_command touch made@@TURN@@DONE ok",
+               XWPE_AI_POLICY="auto", XWPE_AI_TRACE=str(trace), XDG_STATE_HOME=str(tmp_path / "state"))
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("write them")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: "checkpoint stopped by=limit" in _trace_text(trace), 120, what="the limit"), \
+            _trace_text(trace)[-1500:]
+    assert not (ws / "made").exists()
 
 
 # @scenario SC-ai-contain-r5-facts-broken

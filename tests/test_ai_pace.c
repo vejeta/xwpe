@@ -74,6 +74,7 @@ static const struct {
 };
 #define TABLE ((int)(sizeof table / sizeof table[0]))
 
+/* @scenario SC-ai-contain-r5-facts-pace */
 static void the_table(void)
 {
  int i;
@@ -132,6 +133,95 @@ static void a_burst(void)
  check("and many again", biggest == MOST);
 }
 
+/* ---- a load that jumps: each start takes from a quarter of its time to four times as long ---- */
+
+#define LOOKS 4000
+
+static unsigned long dice;
+
+/** jumped - What @ms is under a load that jumps.  The dice are the same in every run of this test. */
+static long jumped(long ms)
+{
+ static const int of_ten[] = { 5, 7, 10, 14, 20 };
+ int i;
+
+ for (i = 0; i < 2; i++) {
+  dice = (dice * 1103515245UL + 12345UL) & 0x7fffffffUL;
+  ms = ms * of_ten[(dice >> 16) % 5] / 10;
+ }
+ return ms;
+}
+
+typedef struct { int lost, starts; long longest_s, all_s; } Load;
+
+/** before - The rule before: all of a start's time was the projects', and any start that ran out ended the look. */
+static int before(int k, long ms)
+{
+ long most = (long)k * 8, fit = ms > 0 ? (long)k * (LIMIT_MS / 5) / ms : most;
+
+ if (fit > most) fit = most;
+ if (fit > MOST) fit = MOST;
+ return fit < 1 ? 1 : (int)fit;
+}
+
+/** under_load - Many looks at 101 projects on @m; a look is lost when a start that ends it ran out. */
+static Load under_load(Machine m, int old)
+{
+ WpePace p;
+ Load l;
+ int look_no, at, k, next, over, lost;
+ long ms, all;
+
+ memset(&l, 0, sizeof l);
+ dice = 20261225UL;
+ for (look_no = 0; look_no < LOOKS; look_no++) {
+  wpe_pace_begin(&p, LIMIT_MS, MOST);
+  for (at = 0, next = 1, all = 0, lost = 0; !lost && at < PROJECTS; at += over) {
+   k = PROJECTS - at < next ? PROJECTS - at : next;
+   ms = jumped(m.fixed + k * m.each);
+   over = k;
+   if (ms >= LIMIT_MS) {             /* what was answered before the cut is kept; here: nothing */
+    ms = LIMIT_MS;
+    lost = old || k == 1;
+    over = 0;
+   }
+   next = old ? before(k, ms) : wpe_pace_next(&p, k, ms);
+   all += ms;
+   l.starts++;
+  }
+  l.lost += lost;
+  if (lost) continue;                /* it ended early: its time is no time of a look */
+  l.all_s += all / 1000;
+  if (all / 1000 > l.longest_s) l.longest_s = all / 1000;
+ }
+ return l;
+}
+
+/** a_load_that_jumps - No more looks are lost than under the rule before, and he waits no longer. */
+static void a_load_that_jumps(int say)
+{
+ static const struct { const char *what; Machine m; } on[] = {
+  { "quick",                       { 100, 5 } },
+  { "1.7 s a start",               { 1700, 10 } },
+  { "slow git, 0.2 s each",        { 300, 200 } },
+  { "slow git on a busy machine",  { 1700, 200 } },
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof on / sizeof on[0]; i++) {
+  Load was = under_load(on[i].m, 1), is = under_load(on[i].m, 0);
+
+  check(on[i].what, is.lost <= was.lost);
+  was.all_s /= LOOKS - was.lost;
+  is.all_s /= LOOKS - is.lost;
+  check("a look that ends takes about as long as before, or less", is.all_s <= was.all_s + 1 + was.all_s / 4);
+  if (say)
+   printf("%-27s before: %4d of %d lost, %2d starts, %3ld s, at most %3ld s;  now: %4d lost, %2d starts, %3ld s, at most %3ld s\n",
+          on[i].what, was.lost, LOOKS, was.starts / LOOKS, was.all_s, was.longest_s,
+          is.lost, is.starts / LOOKS, is.all_s, is.longest_s);
+ }
+}
+
 /** every_machine - A grid of machines that stay as they are. */
 static void every_machine(void)
 {
@@ -154,12 +244,14 @@ static void every_machine(void)
  }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+ (void)argv;
  the_table();
  slow_projects();
  at_the_limit();
  a_burst();
+ a_load_that_jumps(argc > 1);        /* with a word: the table */
  every_machine();
  if (fails) { fprintf(stderr, "test_ai_pace: %d of %d failed\n", fails, rows); return 1; }
  printf("test_ai_pace: %d checks\n", rows);

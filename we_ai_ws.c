@@ -1330,6 +1330,7 @@ typedef struct {
  WsRoomAnswer *ans; size_t nans;         /* files of `out/` read back */
  WpeContainRoom *keep;                   /* the checkpoint's: sealed into this store, not dropped */
  const WpeContainRoom *held;             /* the commit's stage: shown read-only, named by $WS_STAGE, or NULL */
+ int cut_too;                            /* read `ans` also when the start did not end well: the caller tells what is whole */
 } WsGitRoom;
 
 /** The checkpoint's store: what its objects and its index were written into, shown read-only to the reads after it. */
@@ -1858,7 +1859,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  *status = st;
  if (ws_git_reply_of(st) == WS_GIT_REFUSED) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;
  ws_git_trace_reply(q, st, out);
- ws_git_room_finish(&room, use, st == 0);
+ ws_git_room_finish(&room, use, st == 0 || (use && use->cut_too));
  return out;
 }
 
@@ -4017,12 +4018,12 @@ static void ws_batch_free(WsBatchTexts *got)
  * ws_git_batch - Ask git one question about many files in one start.
  * @q: the question; @cmd: its line, which ends with WS_BATCH_RUN; @kind: WS_GIT_KIND_*; @rel/@n: the files,
  * relative to the workspace (or the projects' folders), at most WS_BATCH_FILES; @got: receives the texts, for
- * ws_batch_free.
- * Return: YES when git was started and ended well, else REFUSED or UNANSWERED with no text.
+ * ws_batch_free; @cut_too: 1 to have what a start that was cut had written, for a caller that can tell a whole text.
+ * Return: YES when git was started and ended well, else REFUSED or UNANSWERED, with no text but for @cut_too.
  *
  * What the user gets: a review of fifty changed files is there about as soon as one of a single file.
  */
-static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, int kind, const char *const *rel, int n, WsBatchTexts *got)
+static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, int kind, const char *const *rel, int n, WsBatchTexts *got, int cut_too)
 {
  char leaf[WS_BATCH_FILES][WS_BATCH_LEAF_MAX], *names = ws_batch_names(rel, n);
  WsRoomInput in = { WS_BATCH_NAMES_LEAF, names, names ? strlen(names) : 0 };
@@ -4042,6 +4043,7 @@ static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, int kind, const char *
  }
  use.in = &in; use.nin = 1;
  use.ans = ans; use.nans = (size_t)n;
+ use.cut_too = cut_too;
  free(ws_git_run_with(q, cmd, &status, kind, WPE_CONTAIN_SIGN_NONE, &use));
  free(names);
  for (i = 0; i < n; i++) {
@@ -4056,7 +4058,7 @@ static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, int kind, const char *
  }
  reply = ws_git_reply_of_done(status);
  if (reply == WS_GIT_YES) return reply;
- ws_batch_free(got);
+ if (reply == WS_GIT_REFUSED || !cut_too) ws_batch_free(got);
  return reply == WS_GIT_REFUSED ? reply : WS_GIT_UNANSWERED;
 }
 
@@ -4260,7 +4262,7 @@ static int ws_diffs_ahead(char *const *names, int nn, int from, WsDiffAhead *d, 
  if (k < 2 || ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      ws_git_fmt(cmd, sizeof cmd, WS_DIFFS_LINE, q, wpe_contain_git_diff_flags(), ck_ref, ck_ref) != WPE_FMT_OK)
   return i;
- reply = ws_git_batch(WS_GITQ_DIFF, cmd, WS_GIT_KIND_READ, rel, k, &got);
+ reply = ws_git_batch(WS_GITQ_DIFF, cmd, WS_GIT_KIND_READ, rel, k, &got, 0);
  if (reply == WS_GIT_REFUSED) *unread = reply;
  if (reply != WS_GIT_YES) return i;
  while (k-- > 0) {
@@ -7342,7 +7344,7 @@ static int ws_git_old_texts(const char *const *rel, int n, WsBatchTexts *got)
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      ws_git_fmt(cmd, sizeof cmd, WS_OLD_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK)
   return -1;
- return ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, WS_GIT_KIND_READ, rel, n, got) == WS_GIT_YES ? 0 : -1;
+ return ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, WS_GIT_KIND_READ, rel, n, got, 0) == WS_GIT_YES ? 0 : -1;
 }
 
 /** The old texts fetched for the next files of a revert of all of them. */
@@ -13609,12 +13611,15 @@ typedef struct {
 /** Takes the answer of place @i (NULL: ask for it alone).  Return: 0 to go on, else no more are wanted. */
 typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer);
 
-/* Both questions of many repositories in one start. */
+/* Both questions of many repositories in one start.  Each text ends with WS_FACTS_WHOLE behind a NUL: git ends every
+   word of its list with a NUL, and neither the file a setting is in nor its name begins with a dot, so a text that
+   was cut never ends so. */
+#define WS_FACTS_WHOLE '.'
 #define WS_FACTS_LINE \
  "O=\"$" WS_ROOM_OUT_VAR "\"; f() { (cd \"$2\" && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_HOOKS " >\"$O/$1.hooks\" 2>/dev/null && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
- "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+ "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\" && printf .; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
 #define WS_FACTS_PART_FMT "looking at project %d of %d"
 
 /** ws_facts_before - Note the files of a repository before git is asked about it.  @last: the answer that was not kept, or NULL. */
@@ -13625,28 +13630,54 @@ static void ws_facts_before(WsFactsPlace *place, const WpeGitFacts *last)
  if (last) wpe_gitfacts_before_answer(&place->before, last);
 }
 
-/** ws_facts_batch - Ask about the next places in one start.  Return: 0, or -1 when git did not answer. */
-static int ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts *got)
+/**
+ * ws_facts_batch - Ask about the next places in one start.  @got: what git was done with, also when the start was cut.
+ *
+ * What the user gets: only one project alone that takes too long counts as a git that hangs.  A start with several,
+ * or with none, that takes too long was asked too much for the machine of now, and does not end what waits for it.
+ * Return: as ws_git_batch.
+ */
+static WsGitReply ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts *got)
 {
  const char *dir[WS_BATCH_FILES];
  char cmd[WS_GIT_COMMAND_SIZE(1)];
+ WsGitReply reply;
  int i;
 
  for (i = 0; i < n; i++) dir[i] = place[i].dir;
- if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE) != WPE_FMT_OK) return -1;
- return ws_git_batch(WS_GITQ_FACTS, cmd, WS_GIT_KIND_FACTS_REPO, dir, n, got) == WS_GIT_YES ? 0 : -1;
+ if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
+ wpe_ai_wait_late_ends(n == 1);
+ reply = ws_git_batch(WS_GITQ_FACTS, cmd, WS_GIT_KIND_FACTS_REPO, dir, n, got, 1);
+ wpe_ai_wait_late_ends(1);
+ return reply;
 }
 
-/** ws_facts_split - Find the two answers in what the batch gave for a place.  Return: 1, or 0 when they are not whole. */
+/**
+ * ws_facts_split - Find the two answers in what the batch gave for a place.  Return: 1, or 0 when they are not whole.
+ *
+ * The mark at the end is no part of them.
+ */
 static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
 {
- const char *text = got->text[i], *nul = text ? memchr(text, '\0', got->len[i]) : NULL;
+ size_t len = got->len[i];
+ char *text = got->text[i], *nul;
 
- if (!nul || got->what[i] != WS_BATCH_FACTS) return 0;
+ if (!text || got->what[i] != WS_BATCH_FACTS) return 0;
+ if (len < 2 || text[len - 1] != WS_FACTS_WHOLE || text[len - 2] != '\0') return 0;
+ nul = memchr(text, '\0', len);
  a->hooks = text;
  a->config = nul + 1;
- a->len = got->len[i] - (size_t)(nul + 1 - text);
+ a->len = len - 1 - (size_t)(nul + 1 - text);
  return 1;
+}
+
+/** ws_facts_done - How many of the @k places of a start that was cut git was done with: up to the last whole answer. */
+static int ws_facts_done(const WsBatchTexts *got, int k)
+{
+ WsFactsAnswer a;
+
+ while (k > 0 && !ws_facts_split(got, k - 1, &a)) k--;
+ return k;
 }
 
 /**
@@ -13658,19 +13689,22 @@ static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
  * asked alone, so a project with a broken config costs the others nothing.  The first is asked by itself, and
  * the time each start took says how many the next one asks (we_ai_pace.c): a git that is slow with every project
  * is asked about fewer and does not run into the limit that ends a git that hangs, and a machine that is slow to
- * start git at all is asked about many.
+ * start git at all is asked about many.  A start of several that runs into it all the same is asked again in
+ * smaller ones, from the first project git was not done with.
  */
 static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *data)
 {
  WsBatchTexts got;
  WsFactsAnswer a;
  char part[48];
- int from, i, k, next = 1, stop = 0;
+ int from, i, k, over, next = 1, stop = 0;
  long took;
+ const long limit = WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND;
+ WsGitReply reply;
  WpePace pace;
 
- wpe_pace_begin(&pace, WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND, WS_BATCH_FILES);
- for (from = 0; !stop && from < n; from += k) {
+ wpe_pace_begin(&pace, limit, WS_BATCH_FILES);
+ for (from = 0; !stop && from < n; from += over) {
   k = n - from < next ? n - from : next;
   if (n > WS_BATCH_FILES) {
    WPE_FMT_SHOWN(part, WS_FACTS_PART_FMT, from + 1, n);
@@ -13679,11 +13713,12 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
   memset(&got, 0, sizeof got);
   for (i = from; i < from + k; i++) ws_facts_before(&place[i], NULL);
   took = ws_now_ms();
-  if (n > 1) (void)ws_facts_batch(place + from, k, &got);
+  reply = n > 1 ? ws_facts_batch(place + from, k, &got) : WS_GIT_UNANSWERED;
   took = ws_now_ms() - took;
   next = wpe_pace_next(&pace, k, took);
-  if (n > 1) wpe_ai_trace("gitfacts start from=%d asked=%d of=%d ms=%ld next=%d", from, k, n, took, next);
-  for (i = 0; !stop && i < k; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
+  over = reply == WS_GIT_UNANSWERED && k > 1 && took >= limit &&!wpe_ai_wait_scope_over() ? ws_facts_done(&got, k) : k;
+  if (n > 1) wpe_ai_trace("gitfacts start from=%d asked=%d of=%d ms=%ld next=%d over=%d", from, k, n, took, next, over);
+  for (i = 0; !stop && i < over; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
   for (i = from; i < from + k; i++) wpe_gitfacts_before_free(&place[i].before);
   ws_batch_free(&got);
  }

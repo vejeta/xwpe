@@ -73,7 +73,8 @@ int wpe_pace_next(WpePace *p, int k, long ms)
  long next = k > 0 ? (long)k * PACE_GROWTH : PACE_GROWTH, fits;
 
  if (ms >= p->limit_ms) {
-  if (k > 0 && (!p->ran_out || k < p->ran_out)) p->ran_out = k;
+  if (k == 0) k = 1;                 /* a start alone takes that long: one project at a time, and no start with none again */
+  if (!p->ran_out || k < p->ran_out) p->ran_out = k;
   next = k / 2;
  } else {
   pace_note(p, k, ms);
