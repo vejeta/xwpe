@@ -69,7 +69,25 @@ def test_the_mark_of_an_earlier_redo_ends_and_is_no_block_later(tmp_path, second
 
 
 # @scenario SC-edit-model-26
-@pytest.mark.parametrize("begin,end,at_end", [(9, 12, True), (0, 12, True), (12, 14, False)])
+def test_enter_at_the_end_of_an_undo_mark_at_a_wrap_ends_the_mark(tmp_path):
+    """The letter Redo brought back ends where the line wraps.  After Enter there nothing is marked, now or later."""
+    before = [("right", None)] * 11 + [("type", b"a"), ("undo", None), ("redo", None)]
+    keys = [("enter", None), ("down", None)]
+    narrow = _after_keys(tmp_path / "narrow", 12, EQUAL, before, keys)
+    assert narrow[0][2] is None and narrow[1][2] is None
+    assert narrow[0] == _after_keys(tmp_path / "wide", 250, EQUAL, before, keys)[0]
+
+
+# @scenario SC-edit-model-26
+def test_a_block_ctrl_k_b_left_open_at_a_wrap_is_still_open_after_enter(tmp_path):
+    before = [("right", None)] * 12 + [("block_begin", None), ("enter", None)] + [("right", None)] * 2
+    narrow = _after_keys(tmp_path / "narrow", 12, EQUAL, before, [("block_end", None)])
+    assert narrow == _after_keys(tmp_path / "wide", 250, EQUAL, before, [("block_end", None)])
+    assert narrow[0][2] == (12, 15)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("begin,end,at_end",[(9, 12, True), (0, 12, True), (12, 14, False)])
 def test_enter_at_an_end_of_the_block_that_stands_at_a_wrap(tmp_path, begin, end, at_end):
     """The break falls on the side of the block it falls on in a line on one row."""
     before = ([("right", None)] * begin + [("block_begin", None)] + [("right", None)] * (end - begin) + [("block_end", None)]

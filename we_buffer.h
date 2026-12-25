@@ -237,6 +237,7 @@ void   e_buffer_block_between(BUFFER *b, int from_a, int from_b);
 void   e_buffer_block_open(BUFFER *b);
 int    e_buffer_block_sign_end(BUFFER *b);
 void   e_buffer_mark_carry(BUFFER *b, int which, int y, int x);
+void   e_buffer_block_ends_renamed(BUFFER *b, const POINT *from, const POINT *to);
 void   e_buffer_block_carry(BUFFER *b, const POINT *begin, const POINT *end);
 int    e_buffer_block_is_last_line(BUFFER *b);
 int    e_buffer_row_below_last(BUFFER *b);

@@ -5809,17 +5809,6 @@ static void e_break_settle(BUFFER *b)
   (void) e_wrap_settle(b, y - 1, y - 1);
 }
 
-/* The cursor went from @wrap, the start of a wrapped row, to the end of the row
-   above, the same place in the text: an end of the block at that place goes along,
-   so the break falls on the side of the block it falls on in a line on one row. */
-static void e_block_ends_to_cursor(BUFFER *b, const SCHIRM *s, const POINT *wrap)
-{
- if (s->mark_begin.y == wrap->y && s->mark_begin.x == wrap->x)
-  e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, b->b.y, b->b.x);
- if (s->mark_end.y == wrap->y && s->mark_end.x == wrap->x)
-  e_buffer_mark_set(b, E_BUFFER_MARK_END, b->b.y, b->b.x);
-}
-
 /**
  * e_car_ret - Enter: break the line at the cursor, then auto-indent.
  * @b: the buffer; @s: its screen.
@@ -5842,7 +5831,7 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
  if (at_wrap)
  {
   e_buffer_cursor_set(b, before.y - 1, wpe_row_len(b, before.y - 1));
-  e_block_ends_to_cursor(b, s, &before);
+  e_buffer_block_ends_renamed(b, &before, &b->b);     /* so the break falls on the side it falls on in one row */
  }
  y = e_edit_action_row(b, b->b.y);
  plan.indent = 0;

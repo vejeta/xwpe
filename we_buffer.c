@@ -1318,6 +1318,27 @@ void e_buffer_mark_carry(BUFFER *b, int which, int y, int x)
 }
 
 /**
+ * e_buffer_block_ends_renamed - The place @from, the start of a wrapped row, is
+ * called @to now, the end of the row above: an end of the block there is as well.
+ *
+ * It is the same place, so the block stays what it was: one Ctrl-K B left open, the
+ * mark of an Undo, or the user's.
+ */
+void e_buffer_block_ends_renamed(BUFFER *b, const POINT *from, const POINT *to)
+{
+ static const int ends[] = {E_BUFFER_MARK_BEGIN, E_BUFFER_MARK_END};
+ POINT *p;
+ int i;
+
+ for (i = 0; i < WPE_BLOCK_ENDS; i++)
+ {
+  p = buffer_mark_at(b, ends[i]);
+  if (p != NULL && p->y == from->y && p->x == from->x)
+   *p = *to;
+ }
+}
+
+/**
  * e_buffer_block_carry - Put the block from @begin to @end because its lines
  * moved there (Move Line, Tab over the lines): e_buffer_block_set for a command
  * that took the block along, with the rule of e_buffer_mark_carry.
