@@ -15,6 +15,7 @@ import re
 
 import pytest
 
+import gui_owner
 from host_tools import needs
 from test_startcmd import (BOX_TITLE, BOX_WAIT, BUILD_WAIT, ESC, FAKE_SCALA_CLI, Folder, RUN_IT, SCALA_SEED,
                            _executable, _open_project, _screen)
@@ -206,6 +207,20 @@ def test_a_control_byte_in_the_debuggers_arguments_starts_nothing(tmp_path):
     assert not (folder.ws / "ran").exists()
 
 
+def _seconds_over(folder):
+    """How many times the question has had its second with no key."""
+    return folder.trace.read_text(errors="replace").count(gui_owner.QUESTION_READS_KEYS)
+
+
+def _alt_r_too_early(s, folder):
+    """Alt-R where Run it is not offered: it answers nothing, and the question takes its second anew."""
+    assert wait_until(s, lambda: _seconds_over(folder) > 0, 10, what="the question's second"), _screen(s)
+    had = _seconds_over(folder)
+    s.key(RUN_IT, delay=0.4)
+    assert wait_until(s, lambda: _seconds_over(folder) > had, 10, what="its second anew"), _screen(s)
+    assert BOX_TITLE in _screen(s) and not (folder.ws / "ran").exists(), "Alt-R ran a command he has not read to its end"
+
+
 # @scenario SC-start-whole-02
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("size", [(80, 24), (60, 15), (40, 12)], ids=lambda z: "%dx%d" % z)
@@ -217,16 +232,14 @@ def test_alt_r_before_the_last_page_starts_nothing(tmp_path, size):
     with _session(folder, *size) as s:
         _ask(s, press)
         assert _page(s)[1] > 1, "it fits, so the row proves nothing:\n" + _screen(s)
-        s.key(RUN_IT, delay=0.4)
-        assert BOX_TITLE in _screen(s) and not ran.exists(), _screen(s)
+        _alt_r_too_early(s, folder)
         _, offered = read_to_run_it(s)
         assert offered, _screen(s)
         last = _page(s)[0]
         s.key(PGUP, delay=0.2)
         assert wait_until(s, lambda: _page(s)[0] == last - 1, 10, what="the page before"), _screen(s)
         assert "Run it" not in "\n".join(_box(s)), _screen(s)
-        s.key(RUN_IT, delay=0.4)
-        assert not ran.exists(), "Alt-R ran a command from a page that does not end it"
+        _alt_r_too_early(s, folder)
         s.key(PGDN, delay=0.2)
         assert wait_until(s, lambda: _page(s)[0] == last, 10, what="the last page again"), _screen(s)
         s.key(RUN_IT, delay=0.4)

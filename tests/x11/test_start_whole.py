@@ -35,6 +35,20 @@ def _asked(folder, times):
     return _wait(lambda: _trace(folder).count("ask Command from") >= times, ASK_WAIT_S)
 
 
+def _seconds_over(folder):
+    """How many times the question has had its second with no key."""
+    return _trace(folder).count(gui_owner.QUESTION_READS_KEYS)
+
+
+def _alt_r_too_early(folder, xwpe):
+    """Alt-R where Run it is not offered: it runs nothing, and the question takes its second anew."""
+    assert _wait(lambda: _seconds_over(folder) > 0, ASK_WAIT_S), _trace(folder)
+    had = _seconds_over(folder)
+    xwpe.key("alt+r", delay=0.5)
+    assert _wait(lambda: _seconds_over(folder) > had, ASK_WAIT_S), _trace(folder)
+    assert RUN not in _trace(folder), "Alt-R ran what was not read to its end"
+
+
 # @scenario SC-start-whole-05
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("xwpe", [LONG_SESSION], indirect=True)
@@ -44,8 +58,7 @@ def test_the_pages_of_a_question_are_turned_and_run_it_is_on_the_last(tmp_path, 
     assert _asked(tmp_path, 1), _trace(tmp_path)
     pages = _pages(tmp_path)[-1][1]
     assert pages > 1, "it fits, so the row proves nothing: " + _trace(tmp_path)
-    xwpe.key("alt+r", delay=0.5)
-    assert RUN not in _trace(tmp_path), "Alt-R ran what was not read to its end"
+    _alt_r_too_early(tmp_path, xwpe)
     for page in range(2, pages + 1):
         xwpe.key("Page_Down", delay=0.2)
         assert _asked(tmp_path, page), _trace(tmp_path)
