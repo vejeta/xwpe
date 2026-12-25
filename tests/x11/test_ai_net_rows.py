@@ -27,8 +27,9 @@ def test_a_text_puts_a_question_to_sleep_and_its_key_wakes_it(xwpe, answer):
     _start(xwpe, "g")
     wait_for(lambda: SETTLED in h.ai(), "the question to be settled", WAIT_S)
     wait_for(lambda: QUIET in h.ai(), "a second without a key", WAIT_S)
-    xwpe.type("why not")
+    xwpe.key_now("w")                      # alone: letters that a busy editor reads in one piece are a paste
     wait_for(lambda: ASLEEP in h.ai(), "the question to fall asleep", WAIT_S)
+    xwpe.type("hy not")
     xwpe.key_now("y")
     assert not holds_within(lambda: h.made("ONE") or "agent done" in h.ai(), "an answer", 1.5), h.ai()[-800:]
     xwpe.key("alt+a", delay=0.4)
