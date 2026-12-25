@@ -3664,6 +3664,8 @@ static int e_d_run_begin(FENSTER *f, const E_D_RUN_OPS *ops, int start_brk)
  e_d_run.start_brk = start_brk;
  e_d_run.goto_line = 0;
  e_d_run.pause = E_D_PAUSE_NONE;
+ e_d_run.stop_on_loop = 0;       /* a run that goes is no stop being judged: the interrupt reaches it */
+ e_d_run.stop_held = 0;
  e_d_run_new_command();
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;

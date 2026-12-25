@@ -942,6 +942,43 @@ def test_pause_after_a_step_ended_says_the_program_is_stopped_under_an_adapter(
                           what="the word of a Pause at a stopped program"), _text(w)
 
 
+# A Pause while a request RUNS goes out as an interrupt, whatever the step before it was: the program
+# waits for good in a library call (read, sleep), Pause stops it, F8 runs on (a finish that never
+# returns), and the second Pause stops it again.  A Pause is kept only when no request runs.
+C_READS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  char c;\n  long n;\n"
+           "  printf(\"R\" \"DY\\n\");\n  fflush(stdout);\n  n = read(0, &c, 1);\n"
+           "  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
+PAUSE_AGAIN_CASES = [
+    ("gdb-cli", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "cli"}, ("gcc", "gdb")),
+    ("gdb-mi", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "mi"}, ("gcc", "gdb")),
+]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,text,env,tools",
+                         [pytest.param(*c, id=c[0]) for c in PAUSE_AGAIN_CASES])
+def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, filename, text, env, tools):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w) and "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program waits in its call"), _text(w)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the first Pause's stop"), _text(w)
+        w.key(F8)                                     # runs on: the call never returns
+        assert wait_until(w, lambda: "Pause" in w.display()[-1] and "Paused" not in w.display()[-1],
+                          PAUSE_STOP_S, what="the step runs"), _text(w)
+        w.key(CTRL_G, "i")                            # a request runs: the interrupt goes out
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the second Pause's stop"), _text(w)
+
+
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
 C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"
