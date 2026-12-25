@@ -146,6 +146,11 @@ jobs:
         timeout-minutes: 2
         run: grep -h '^REPORT session-end' test_fdloop.log || echo "no REPORT lines in test_fdloop.log"
 
+      - name: Print whether a session leader's last unread text is kept
+        if: always()
+        timeout-minutes: 2
+        run: grep -h '^REPORT leader-end' test_child.log || echo "no REPORT line in test_child.log"
+
       - name: make check (the tests that need a toolchain)
         # LSP/DAP server tests SKIP when their server is absent. But GitHub's
         # macOS runner ships rust-analyzer + cargo, so test_lsp_rust runs instead

@@ -28,6 +28,7 @@
 #include <signal.h>
 #include <time.h>
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -108,6 +109,10 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 /* A child that holds its pty as its controlling terminal until it is ended. */
 #define TTY_HOLDER_SCRIPT  "echo up; sleep 30"
 #define HOLDER_SAYS        "up"
+/* A session's leader that writes and ends at once. */
+#define LAST_WORDS         "last words"
+#define LAST_WORDS_SCRIPT  "echo " LAST_WORDS
+#define LAST_WORDS_WAIT_MS 300   /* it has ended: what is there is there */
 /* A shell that starts a sleeper in its group, says its pid, and waits. */
 #define BACKGROUND_SLEEPER "sleep 30 & echo $!; wait"
 /* A child that ends after the first one's report has begun to wait. */
@@ -2190,6 +2195,38 @@ static void test_a_tty_fd_is_left_open_for_its_caller(void)
 	close(master);
 }
 
+/* The text a session's leader wrote last, read only after its end: Linux
+ * keeps it, FreeBSD throws it away.  What this system does is printed, a
+ * REPORT line the CI shows, and never asserted: the editor cannot change it.
+ * The slave stays open here, as it does in the editor under gdb. */
+/* @scenario SC-child-tty-12 */
+static void test_what_a_session_leader_wrote_last_is_measured(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	struct utsname u;
+	char *argv[4], buf[READ_PID_MAX * 4], name[SIDE_PTY_NAME_MAX];
+	const char *kept = "lost";
+	int master, slave;
+
+	chk("a pty", wpe_child_pty_make(&master, &slave, name, sizeof name), 0);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, LAST_WORDS_SCRIPT);
+	spec.io = WPE_CHILD_IO_TTY_PATH;
+	spec.tty_fd = slave;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	loop_until_ended(&r, 1, TTY_WAIT_MS);
+	chk("it ended well", exit_code(r.status), 0);
+	read_until(master, buf, sizeof buf, LAST_WORDS, LAST_WORDS_WAIT_MS);
+	if (strstr(buf, LAST_WORDS) != NULL)
+		kept = "kept";
+	if (uname(&u) != 0)
+		snprintf(u.sysname, sizeof u.sysname, "unknown");
+	printf("REPORT leader-end sys=%s unread-text=%s\n", u.sysname, kept);
+	close(slave);
+	close(master);
+}
+
 /* The Run menu's program on a terminal the kernel refuses it still runs, on
  * the pty, and the refusal is read there first: Messages says why. */
 /* @scenario SC-child-tty-08 */
@@ -3279,6 +3316,7 @@ int main(int argc, char **argv)
 	run_row(test_the_sentence_names_the_folder_fitted_for_its_row);
 	run_row(test_the_parent_keeps_no_slave_after_a_pty_start);
 	run_row(test_a_tty_fd_is_left_open_for_its_caller);
+	run_row(test_what_a_session_leader_wrote_last_is_measured);
 	run_row(test_a_program_that_may_run_without_says_so_and_runs);
 	run_row(test_the_handlers_end_every_child_and_its_group);
 	run_row(test_a_child_in_the_editors_group_is_signalled_alone);
