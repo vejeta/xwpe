@@ -19,6 +19,7 @@ SEED = "int main(void){return 0;}\n"
 VICTIM = "victim.txt"
 CROSS = "✕"
 ESC = "\033"
+F10 = "\033[21~"                   # the menu bar
 CLICK_LEFT = "\033[<0;%d;%dM"
 RELEASE = "\033[<0;%d;%dm"
 
@@ -64,7 +65,14 @@ def test_a_file_removed_after_the_save_as_window_was_closed_by_its_cross_goes_to
 def test_a_file_removed_after_save_options_with_the_save_as_window_up_goes_to_the_wastebasket(tmp_path):
     with _session(tmp_path) as s:
         _save_as(s)
-        s.menu(ALT.OPTIONS, "s", delay=1.0)        # Options > Save Options: its question
+        # Alt-O does not open the menu from the window (it types into the name); F10 and a click on Options do.
+        s.key(F10, delay=1.0)
+        col = s.display()[0].index("Options")
+        s.key(CLICK_LEFT % (col + 3, 1), delay=0.2)
+        s.key(RELEASE % (col + 3, 1), delay=0.8)
+        s.key("\033[B", delay=0.4)                 # from Adjust Colors to Save Options
+        s.key("\r", delay=1.0)
+        assert wait_screen(s, "Save Option File", tmo=10), "Save Options did not ask:\n" + _screen(s)
         s.key(ESC, delay=0.8)                      # leaves the question
         s.key(ESC, delay=0.8)                      # leaves the window
         assert wait_until(s, lambda: "Directory:" not in _screen(s), 10, what="the window to close"), _screen(s)
