@@ -6711,6 +6711,25 @@ static void test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whol
 }
 
 /* @scenario SC-ai-contain-many-packages */
+static void test_a_store_that_cannot_be_listed_is_not_shown_whole(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, 0);				/* 40 packages: a store by its links */
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	chmod(store, 0311);					/* it can be walked through but not listed */
+	mp_view(&v, root);
+	chk_true("what cannot be listed is not known to be packages: not shown whole", !mp_shown(&v, store));
+	wpe_contain_view_free(&v);
+	chmod(store, 0755);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-many-packages */
 static void test_a_hidden_place_under_a_store_stays_hidden(void)
 {
 	WpeContainView v;
@@ -12279,6 +12298,7 @@ int main(int argc, char **argv)
 	test_a_store_refused_for_what_it_holds_does_not_come_in_through_the_folder_above_it();
 	test_a_refused_store_does_not_come_in_through_a_folder_whose_other_packages_make_up_its_count();
 	test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whole();
+	test_a_store_that_cannot_be_listed_is_not_shown_whole();
 	test_a_hidden_place_under_a_store_stays_hidden();
 	test_a_link_turned_elsewhere_between_two_starts_is_judged_anew();
 	test_a_command_starts_with_two_thousand_packages_and_is_refused_in_words_past_the_limit();

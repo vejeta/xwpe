@@ -5130,7 +5130,8 @@ static int contain_link_unshown(WpeContainView *v, const char *link, const char 
  * arguments read from the descriptor are added to the same count (total_parsed_argc, checked at each one).
  */
 #define CONTAIN_LINKS_MANY   32     /* places under one folder that make it worth showing the folder once */
-#define CONTAIN_LINKS_CLIMB  2      /* folders above a link's place looked at for that folder (a package's version, then the store) */
+#define CONTAIN_LINKS_READ_WHAT "folder of packages"   /* the noun of the sentence a refused listing would say */
+#define CONTAIN_LINKS_CLIMB  2     /* folders above a link's place looked at for that folder (a package's version, then the store) */
 
 typedef struct {
  char *place;       /* the place the link's program is shown as */
@@ -5302,36 +5303,39 @@ static int contain_links_leads_into(ContainLinkPick *const *run, size_t n, const
  * contain_links_hidden_is_private - Is the entry @name of @folder, which begins with a dot, something of the user's own?
  * Return: 0 when a link leads into it or it is an empty file (a marker, as .keep), 1 otherwise.
  */
-static int contain_links_hidden_is_private(ContainLinkPick *const *run, size_t n, const char *folder, const char *name)
+static int contain_links_hidden_is_private(DIR *d, ContainLinkPick *const *run, size_t n, const char *folder, const char *name)
 {
- char entry[WPE_PATH_SIZE];
- struct stat st;
+ WpeSeen s;
 
  if (contain_links_leads_into(run, n, folder, name))
   return 0;
- if (wpe_path_join(entry, sizeof entry, folder, name) != 0 || lstat(entry, &st) != 0)
+ if (wpe_read_entry_look(d, name, &s) != 0)
   return 1;
- return !(S_ISREG(st.st_mode) && st.st_size == 0);
+ return !(S_ISREG(s.seen_kind) && s.seen_size == 0);
 }
 
 /**
  * contain_links_entries - How many entries a folder has (not "." and "..").
  * @folder: the folder; @run[0..n): the picks under it; @private: set to 1 when it holds an entry whose name begins
- * with a dot that no link leads to and that is no empty file (.env, .ssh: what a package store does not hold).
+ * with a dot that no link leads to and that is no empty file (.env, .ssh: what a package store does not hold), or
+ * when it cannot be listed (read through the owner of reads as a folder that is no link: what a folder holds that
+ * cannot be seen is not known to be packages).
  * Return: the count.
  */
 static size_t contain_links_entries(const char *folder, ContainLinkPick *const *run, size_t n, int *private)
 {
- DIR *d = opendir(folder);
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(CONTAIN_LINKS_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(folder, &ask, &o);
  struct dirent *e;
  size_t count = 0;
 
- *private = 0;
+ *private = (d == NULL);
  while (d && (e = readdir(d)) != NULL) {
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
    continue;
   count++;
-  if (e->d_name[0] == '.' && contain_links_hidden_is_private(run, n, folder, e->d_name))
+  if (e->d_name[0] == '.' && contain_links_hidden_is_private(d, run, n, folder, e->d_name))
    *private = 1;
  }
  if (d)
