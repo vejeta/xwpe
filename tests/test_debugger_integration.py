@@ -4806,6 +4806,21 @@ THREAD_MAIN_LINE = 11       # pthread_create(...);  where Run first stops
 THREAD_SIGNALS = {"SIGSEGV": "*(volatile int *)0 = 1;", "SIGABRT": "abort();"}
 
 
+def _compiler_with_threads(tmp_path):
+    """The environment in which the editor's compiler links the thread
+    library.  The BSDs keep it apart from libc and want it named, as a user
+    does in his compiler options."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name in ("gcc", "cc"):
+        real = shutil.which(name)
+        if real:
+            tool = bindir / name
+            tool.write_text('#!/bin/sh\nexec "%s" "$@" -lpthread\n' % real)
+            tool.chmod(0o755)
+    return {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+
+
 # @scenario SC-debug-01
 @pytest.mark.parametrize("signal_name", sorted(THREAD_SIGNALS))
 def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
@@ -4815,7 +4830,8 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
     "Program exited." with no box)."""
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_SIGNALS[signal_name]
-    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5) as w:
+    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
+                    env_extra=_compiler_with_threads(tmp_path)) as w:
         _go_to_line(w, THREAD_MAIN_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -4844,7 +4860,8 @@ THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
 def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_BODY_STATEMENT
-    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5) as w:
+    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
+                    env_extra=_compiler_with_threads(tmp_path)) as w:
         _go_to_line(w, THREAD_SIGNAL_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
