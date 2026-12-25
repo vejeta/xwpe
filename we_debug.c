@@ -27568,18 +27568,86 @@ static int e_d_gu_height_cmd(char *cmd, size_t n, void *ctx)
 #define E_D_LC_MESSAGES       "LC_MESSAGES"
 #define E_D_LC_CTYPE          "LC_CTYPE"
 
+#define E_D_GDB_SHOWENV_FMT    "show environment %s"
+#define E_D_GDBMI_SHOWENV_FMT  "-interpreter-exec console \"show environment %s\""
+#define E_D_GU_ENV_REFUSED_LINE \
+ " A locale variable of yours holds a quote, a backslash or a control character: the program gets gdb's value"
+#define E_D_GU_ENV_N           3
+static const char *const e_d_gu_env_names[E_D_GU_ENV_N] =
+{
+ E_D_LC_ALL, E_D_LC_MESSAGES, E_D_LC_CTYPE
+};
+static int e_d_gu_env_untouched[E_D_GU_ENV_N];   /* gdb still holds what it was started with */
+
+/**
+ * e_d_gu_env_query_cmd - Ask gdb what it holds of a locale variable now.
+ * @cmd, @n: the buffer; @i: which of e_d_gu_env_names.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ *
+ * His ~/.gdbinit is read after gdb started: a value it sets is his, and the
+ * set-up leaves it for his program as it is.
+ */
+static int e_d_gu_env_query_cmd(char *cmd, size_t n, int i)
+{
+ const char *fmt = E_D_GDB_SHOWENV_FMT;
+
+ if (e_d_gdbmi_on())
+  fmt = E_D_GDBMI_SHOWENV_FMT;
+ return(wpe_fmt_whole(cmd, n, fmt, e_d_gu_env_names[i]) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_gu_env_untouched_by - Is the variable in gdb's answer what the plan gave
+ * gdb at its start (or none, where it gave none)?
+ * @text: gdb's answer to "show environment NAME"; @name: the variable.
+ */
+static int e_d_gu_env_untouched_by(const char *text, const char *name)
+{
+ const char *given = wpe_startplan_gdb_locale_given(name);
+ char lead[E_D_LINE_MAX];
+ const char *at, *end;
+
+ if (WPE_FMT_WHOLE(lead, "%s = ", name) != WPE_FMT_OK)
+  return(0);
+ at = strstr(text, lead);
+ if (!at)
+  return(given == NULL);           /* not defined: untouched when none was given */
+ at += strlen(lead);
+ end = at + strcspn(at, "\n\\\"");       /* the line's end, or an MI string's escape */
+ if (!given)
+  return(0);
+ return((size_t)(end - at) == strlen(given) && !strncmp(at, given, strlen(given)));
+}
+
+static int e_d_gu_env_answered(const E_D_ANSWER *ans, int i)
+{
+ e_d_gu_env_untouched[i] = e_d_gu_env_untouched_by(ans->text ? ans->text : "", e_d_gu_env_names[i]);
+ return(E_D_STEP_NEXT);
+}
+
 /**
  * e_d_gu_program_env_cmd - The command that gives his program his own value of
- * a locale variable.
- * @cmd, @n: the buffer; @name: the variable.
- * Return: 1, or 0 for a command the buffer would not hold whole.
+ * a locale variable, where gdb still holds what the plan gave it.
+ * @cmd, @n: the buffer; @i: which of e_d_gu_env_names.
+ * Return: 1, or 0 for no command: gdb's value was changed since (his own
+ * ~/.gdbinit), or the value cannot be sent whole (a quote or a backslash, which
+ * MI's quotes cannot carry, or a control character, which would end the line
+ * and start another command): the program then keeps what gdb holds.
  */
-static int e_d_gu_program_env_cmd(char *cmd, size_t n, const char *name)
+static int e_d_gu_program_env_cmd(char *cmd, size_t n, int i)
 {
+ const char *name = e_d_gu_env_names[i];
  const char *value = getenv(name);
+ const char *c;
 
- if (value && strpbrk(value, E_D_GDBMI_NOT_QUOTED))
-  return(0);                       /* a value MI's quotes could not carry: his own is left */
+ if (!e_d_gu_env_untouched[i])
+  return(0);
+ for (c = value; c && *c; c++)
+  if (iscntrl((unsigned char)*c) || strchr(E_D_GDBMI_NOT_QUOTED, *c))
+  {
+   e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], E_D_GU_ENV_REFUSED_LINE);
+   return(0);
+  }
  if (e_d_gdbmi_on() && value)
   return(wpe_fmt_whole(cmd, n, E_D_GDBMI_SETENV_FMT, name, value) == WPE_FMT_OK);
  if (e_d_gdbmi_on())
@@ -27589,22 +27657,65 @@ static int e_d_gu_program_env_cmd(char *cmd, size_t n, const char *name)
  return(wpe_fmt_whole(cmd, n, E_D_GDB_UNSETENV_FMT, name) == WPE_FMT_OK);
 }
 
+#define E_D_GU_ENV_ALL       0
+#define E_D_GU_ENV_MESSAGES  1
+#define E_D_GU_ENV_CTYPE     2
+
+static int e_d_gu_ask_all_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_env_query_cmd(cmd, n, E_D_GU_ENV_ALL));
+}
+
+static int e_d_gu_ask_all_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ return(e_d_gu_env_answered(ans, E_D_GU_ENV_ALL));
+}
+
 static int e_d_gu_env_all_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_ALL));
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_GU_ENV_ALL));
+}
+
+static int e_d_gu_ask_messages_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_env_query_cmd(cmd, n, E_D_GU_ENV_MESSAGES));
+}
+
+static int e_d_gu_ask_messages_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ return(e_d_gu_env_answered(ans, E_D_GU_ENV_MESSAGES));
 }
 
 static int e_d_gu_env_messages_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_MESSAGES));
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_GU_ENV_MESSAGES));
+}
+
+static int e_d_gu_ask_ctype_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_env_query_cmd(cmd, n, E_D_GU_ENV_CTYPE));
+}
+
+static int e_d_gu_ask_ctype_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ return(e_d_gu_env_answered(ans, E_D_GU_ENV_CTYPE));
 }
 
 static int e_d_gu_env_ctype_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_CTYPE));
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_GU_ENV_CTYPE));
 }
 
 /* gdb's settings, then every breakpoint of the user's.  A set-up given up
@@ -27616,8 +27727,11 @@ static const E_D_STEP e_d_gdb_set_up_steps[] =
  { e_d_gu_width_cmd,   e_d_gs_ignore_answer },
  { e_d_gu_height_cmd,  e_d_gs_ignore_answer },
  { e_d_gu_tty_cmd,     e_d_gs_ignore_answer },
+ { e_d_gu_ask_all_cmd, e_d_gu_ask_all_answered },
  { e_d_gu_env_all_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_ask_messages_cmd, e_d_gu_ask_messages_answered },
  { e_d_gu_env_messages_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_ask_ctype_cmd, e_d_gu_ask_ctype_answered },
  { e_d_gu_env_ctype_cmd, e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,  e_d_gb_remove_answered },
  { e_d_gb_add_cmd,     e_d_gu_add_answered, e_d_gu_add_failed },
@@ -33339,8 +33453,11 @@ static const E_D_STEP e_d_gdbmi_set_up_steps[] =
  { e_d_gm_width_cmd,    e_d_gs_ignore_answer },
  { e_d_gm_height_cmd,   e_d_gs_ignore_answer },
  { e_d_gm_tty_cmd,      e_d_gs_ignore_answer },
+ { e_d_gu_ask_all_cmd,  e_d_gu_ask_all_answered },
  { e_d_gu_env_all_cmd,  e_d_gs_ignore_answer },
+ { e_d_gu_ask_messages_cmd, e_d_gu_ask_messages_answered },
  { e_d_gu_env_messages_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_ask_ctype_cmd, e_d_gu_ask_ctype_answered },
  { e_d_gu_env_ctype_cmd, e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,   e_d_gb_remove_answered },
  { e_d_gb_add_cmd,      e_d_gu_add_answered, e_d_gu_add_failed },

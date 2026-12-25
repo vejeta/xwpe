@@ -1150,6 +1150,38 @@ def test_gdb_speaks_c_and_his_program_keeps_his_language(tmp_path, interface):
             "his program should see his own locale variables:\n" + _text(w)
 
 
+LOCALE_ROWS = {
+    # his own ~/.gdbinit sets LC_ALL: that is his, and his program sees it
+    "init": ({}, "set environment LC_ALL C.UTF-8\n", "LC=C.UTF-8|-|-", False),
+    # a value with a newline is no command of gdb's: it is not sent, and the program keeps what gdb holds
+    "newline": ({"LC_MESSAGES": "de\nshell touch HARM"}, "", "LC=-|C|-", True),
+}
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+@pytest.mark.parametrize("name", sorted(LOCALE_ROWS))
+def test_gdb_locale_set_up_leaves_his_own_gdbinit_and_sends_no_command_of_his_values(
+        tmp_path, interface, name):
+    require("gcc", "gdb")
+    user, init, wanted, harm_is_watched = LOCALE_ROWS[name]
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gdbinit").write_text(init)
+    env = {"XWPE_GDB_INTERFACE": interface, "HOME": str(home),
+           "LC_ALL": None, "LC_MESSAGES": None, "LC_CTYPE": None}
+    env.update(user)
+    with WpeSession(str(tmp_path), C_LOCALE_PRINT, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_START_S,
+                          what="the end of the program"), _text(w)
+        assert wanted in _text(w), "his program should see %s:\n%s" % (wanted, _text(w))
+    assert not (tmp_path / "HARM").exists(), "a value of his ran as a command of gdb's"
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_f8_after_a_signal_in_raise_stops_on_the_next_line_of_his(tmp_path, interface):

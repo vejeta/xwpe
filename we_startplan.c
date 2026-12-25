@@ -1832,6 +1832,40 @@ static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
 }
 
 /**
+ * startplan_gdb_ctype - The character set gdb is given: the editor's LC_ALL,
+ * which decided it, else its LC_CTYPE.
+ * Return: the value, or NULL when the editor's locale names none.
+ */
+static const char *startplan_gdb_ctype(void)
+{
+ const char *ctype = getenv(STARTPLAN_LC_ALL);
+
+ if (!ctype || !*ctype)
+  ctype = getenv(STARTPLAN_LC_CTYPE);
+ if (!ctype || !*ctype)
+  return NULL;
+ return ctype;
+}
+
+/**
+ * wpe_startplan_gdb_locale_given - What gdb's own environment holds of a locale
+ * variable at its start, as the plan gave it.
+ * @name: LC_ALL, LC_MESSAGES or LC_CTYPE.
+ * Return: the value, or NULL when gdb is given none.
+ *
+ * The debugger's set-up gives his program his own values back, but only where
+ * gdb still holds these: a value his ~/.gdbinit set since is his, and stays.
+ */
+const char *wpe_startplan_gdb_locale_given(const char *name)
+{
+ if (!strcmp(name, STARTPLAN_LC_MESSAGES))
+  return "C";
+ if (!strcmp(name, STARTPLAN_LC_CTYPE))
+  return startplan_gdb_ctype();
+ return NULL;
+}
+
+/**
  * startplan_env_english - Put gdb's messages in C and keep its character set.
  * @out: the child's vector; @n: its length so far.
  * Return: the new length.
@@ -1841,12 +1875,10 @@ static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
  */
 static size_t startplan_env_english(char **out, size_t n)
 {
- const char *ctype = getenv(STARTPLAN_LC_ALL);
+ const char *ctype = startplan_gdb_ctype();
 
  out[n++] = (char *)STARTPLAN_MESSAGES_C;
- if (!ctype || !*ctype)
-  ctype = getenv(STARTPLAN_LC_CTYPE);
- if (!ctype || !*ctype)
+ if (!ctype)
   return n;
  if (WPE_FMT_WHOLE(startplan_lc_ctype_entry, "%s=%s", STARTPLAN_LC_CTYPE, ctype) != WPE_FMT_OK)
   return n;

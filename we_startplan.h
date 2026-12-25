@@ -392,6 +392,7 @@ int wpe_startplan_adapter_terminal(WpeStartPlan *p, const char *tool, const char
 int wpe_startplan_is_gdb_pin(const char *line);
 int wpe_startplan_guarded(const WpeStartPlan *p);
 int wpe_startplan_env_count(const WpeStartPlan *p);
+const char *wpe_startplan_gdb_locale_given(const char *name);
 const char *wpe_startplan_env_at(const WpeStartPlan *p, int index);
 int wpe_startplan_editor_inputs(const WpeStartPlan *p);
 int wpe_startplan_input_outcome(const WpeStartPlan *p, int index);
