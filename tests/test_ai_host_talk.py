@@ -529,6 +529,34 @@ def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_when_the_record_l
 
 
 # @scenario SC-ai-agent-51
+def test_a_clear_refused_because_the_record_is_held_leaves_the_hosted_talk_whole_and_offered(tmp_path):
+    """Another editor holds the record: Clear conversation changes nothing (not the talk on the disk, not what the talk
+    had read, not the offer of /resume) and says to press again; /resume still goes on with the kept session."""
+    ws = _first_run(tmp_path, mode="read")
+    (path, before), = _talk_of_the_engine(ws)
+    folder = ws / ".local" / "state" / "xwpe" / "ai"
+    fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with _editor(ws, env_extra=_env(ws, "one")) as s:
+            s._drain(0.5)
+            s.key(ALT.AI)
+            s.key("n", delay=0.8)
+            assert wait_until(s, lambda: "Press again" in " ".join(s.display()), WAIT_S,
+                              what="the line that says the clear was not made"), "\n".join(s.display())
+            (path, now), = _talk_of_the_engine(ws)
+            assert now == before, "a refused clear changed the talk on the disk"
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    _mode(ws, "")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "ANSWER-", tmo=WAIT_S), "/resume was no longer offered after the refused clear"
+    assert "--resume " + ONE_WORD in (ws / "argv.txt").read_text()
+
+
+# @scenario SC-ai-agent-51
 def test_the_save_of_one_editor_keeps_what_the_other_editor_read(tmp_path):
     """Two editors on the folder: B's session reads a file while A's turn is held; A's save joins the two records
     and what B read stays (the set only grows), with the turns of both."""

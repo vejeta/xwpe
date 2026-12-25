@@ -1272,6 +1272,10 @@ void  wpe_conv_reset(WpeConv *c);
 /* 1 when the last clear of this conversation could not be written to the disk (the record was busy for a while, or the
    write failed): the pane says that it is NOT cleared there. */
 int   wpe_conv_clear_unsaved(const WpeConv *c);
+/* A clear holds the record's lock from begin to end: one try, no wait.  0 when another editor holds the record: nothing
+   is to be changed then, and the line says "press again".  With no state folder there is no lock and begin succeeds. */
+int   wpe_conv_clear_begin(void);
+void  wpe_conv_clear_end(void);
 /* As the editor ends: one last try, with no wait, for each save or clear that found the record held by another editor.
    A notice is kept (printed after the display's end) when one still could not be made.  Return: how many were held. */
 int   wpe_conv_flush_pending(void);

@@ -2636,11 +2636,12 @@ tries it once more when you ask.  The talk is kept as it was.  Two editors on on
 read stays read for as long as it lives, also after the other editor cleared.
 A clear is a note with a name of its own in the file (no turns, no words), so an
 editor that had not heard of it cannot write the old talk back, however often it
-was made.  When another editor holds the file, nothing waits: a turn or a clear
-is kept here and made, on the loop's timer, as soon as it lets go (and the line
-says that a clear is @strong{not} on the disk yet); at the editor's end it is
+was made.  When another editor holds the file, nothing waits: a turn is kept here
+and saved, on the loop's timer, as soon as it lets go; at the editor's end it is
 tried once more, and a line printed after the display's end says when the
-conversation could not be kept.  A
+conversation could not be kept.  A clear is done or not done: when the file is
+held the line says @samp{NOT cleared: another editor is saving. Press again} and
+nothing is changed, here or on the disk.  A
 version of the editor from before this one, open at the same time, loses none of
 its turns nor yours; it may bring back a turn you had cleared.  An answer longer
 than 64 KiB is kept cut, with a line that says so.

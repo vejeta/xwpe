@@ -31366,8 +31366,9 @@ static int ai_turn_running(void)
 
 #define AI_CLEARED_LINE " AI conversation cleared for this workspace"
 #define AI_CLEARED_HOSTED_LINE AI_CLEARED_LINE ", and the hosted talk too"
-#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared on the disk yet (another editor holds it, or it could not be written)"
-#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here, but NOT on the disk yet: another editor holds its record, it is written as soon as it lets go"
+#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared (its file could not be written)"
+#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here but NOT on the disk (it could not be written)"
+#define AI_CLEAR_HELD_LINE " NOT cleared: another editor is saving. Press again"
 
 /**
  * ai_clear_hosted_talks - Clear the talks with every hosted engine of this folder, and say what was done.
@@ -31400,6 +31401,10 @@ static int e_ai_menu_new_session(FENSTER *f)
   wpe_ai_flash(f, AI_CLEAR_REFUSED_LINE);
   return 0;
  }
+ if (!wpe_conv_clear_begin()) {     /* another editor holds the record: nothing is changed, here or on the disk */
+  wpe_ai_flash(f, AI_CLEAR_HELD_LINE);
+  return 0;
+ }
  conv = wpe_conv_open(f);           /* THIS window's folder's talk: another folder's is left as it is */
  wpe_conv_reset(conv);
  ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
@@ -31408,6 +31413,7 @@ static int e_ai_menu_new_session(FENSTER *f)
  wpe_conv_set_read(conv, NULL);
  wpe_conv_close(conv);
  ai_clear_hosted_talks(f);
+ wpe_conv_clear_end();
  if (wpe_conv_clear_unsaved(conv))
   wpe_ai_flash(f, AI_CLEARED_NOT_ON_DISK_LINE);
  return 0;
