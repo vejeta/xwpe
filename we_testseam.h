@@ -126,7 +126,7 @@
  X(RESTORE, "restore", 0, WPE_SEAM_ALWAYS, "the restore of the old content after a failed write fails with EIO (we_write.c)") \
  X(SWAP_BAK, "swap-bak", 0, WPE_SEAM_ALWAYS, "another file takes the backup's name before the restore looks at it (we_write.c)") \
  X(WINDOW_FROM_PIPE, "window-from-pipe", 0, WPE_SEAM_ALWAYS, "a file window starts as one read from a pipe (we_write.c)") \
- X(WRITE_OTHER_OWNER, "write-other-owner", 0, WPE_SEAM_ALWAYS, "the replaced file looks owned by another user (we_write.c)") \
+ X(WRITE_OTHER_OWNER, "write-other-owner", 0, WPE_SEAM_ALWAYS, "the file looks owned by another user (we_write.c; a revert, we_ai_ws.c)") \
  X(WRITE_REPLACEMENT_CHECK_NO, "write-replacement-check-no", 0, WPE_SEAM_ALWAYS, "the look that asks whether a replaced file may be asked about says no (we_write.c)") \
  X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
  X(SAVE_SLOW, "save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every 64 rows of a window's Save, as on a slow disk, and the end of the editor is looked for there (we_write.c)") \

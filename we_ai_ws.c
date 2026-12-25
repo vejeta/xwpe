@@ -7065,7 +7065,7 @@ static int ws_restore_unshut(const char *real, const WpeWriteExpect *x, mode_t *
 
  if (!x->exists || !x->regular || faccessat(AT_FDCWD, real, W_OK, AT_EACCESS) == 0 || errno != EACCES) return 0;
  *shut = wpe_seen_mode(&x->seen) & WS_MODE_BITS;
- if (*shut & S_IWUSR || wpe_write_put_bits_back(real, &x->seen, *shut | S_IWUSR, &kept) != 0) {
+ if (*shut & S_IWUSR || wpe_test_fault_count(WPE_TEST_FAULT_WRITE_OTHER_OWNER) != 0 || wpe_write_put_bits_back(real, &x->seen, *shut | S_IWUSR, &kept) != 0) {
   *shut = 0;
   return 0;
  }

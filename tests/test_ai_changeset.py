@@ -186,12 +186,16 @@ def _wait_trace_moving(s, trace, needle):
     return bool(ended) and needle in _trace_text(trace)
 
 
+# A file of the workspace looks owned by another user: the system refuses to change its bits.
+NOT_HIS_FILE = {"XWPE_TEST_FAULT": "write-other-owner:1"}
+
+
 def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
     """A revert that could not write the file says so instead of claiming it did.
 
     The workspace is not a git tree, so the checkpoint is snapshot copies and
-    the revert writes the file itself.  The file is made read-only once the
-    review is waiting for its key: the restore is refused, the file keeps the
+    the revert writes the file itself.  The file is read-only and looks owned by
+    another user (r writes into a read-only file of his own) once the review is waiting for its key: the restore is refused, the file keeps the
     change, and the pane names the file and the reason the system gave.  The
     review's own summary must not say everything went back.
     """
@@ -207,6 +211,7 @@ def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
         "XWPE_AI_POLICY": "auto",
         "XWPE_AI_TRACE": str(trace),
         "XDG_STATE_HOME": str(tmp_path / "state"),   # where the copies go
+        **NOT_HIS_FILE,
     }
     with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
         s.key(ALT.AI)
@@ -281,7 +286,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
     The workspace is a git tree, so the checkpoint is a git ref and putting a
     file back means reading its old content from git (`git show <ref>:<file>`)
     and writing it into the very file, which keeps its inode, its other names
-    and its permission bits.  The file is made read-only once the review waits
+    and its permission bits.  The file is read-only and another user's once the review waits
     for its key: the write is refused in the system's own words, and the file
     keeps the change.  The pane must name the file and carry that reason, and
     the review's summary must count the file instead of claiming that
@@ -303,6 +308,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
         "XWPE_AI_MOCK_REPLY": reply,
         "XWPE_AI_POLICY": "auto",
         "XWPE_AI_TRACE": str(trace),
+        **NOT_HIS_FILE,
     }
     try:
         with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
@@ -311,7 +317,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
             s.key("rewrite it")
             s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
             wait_box_keys(s, trace, REVIEW_SETTLED)
-            t.chmod(0o444)                   # the restore cannot write the file now
+            t.chmod(0o444)                  # the restore cannot write the file now
             s.key("r", delay=1.0)            # r = revert all
             assert wait_trace(s, trace, REVERT_ALL_DONE, 30), \
                 "the revert never ran:\n" + _trace_text(trace)
