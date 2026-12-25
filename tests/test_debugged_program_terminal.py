@@ -713,7 +713,7 @@ CHILD_ENDS = {"exits": ("    os._exit(0)\n", 0), "sys-exit": ("    sys.exit(3)\n
               "breakpoint": ("    breakpoint()\n    os._exit(4)\n", 4)}
 
 
-# @scenario SC-debug-177
+# @scenario SC-debug-179
 @pytest.mark.parametrize("how", list(CHILD_ENDS))
 def test_f8_steps_over_a_fork_and_the_child_runs_free(tmp_path, how):
     """The child is not debugged: it runs to its end as in a terminal, and every F8 marks his next line in the parent."""
