@@ -20,7 +20,8 @@ HELP, PAUSE = "F1 Help", "Pause"
 QUIT_WORDS = ("Quit", "Stop")          # the Borland bar says Quit, the Modern one Stop
 SENTENCES = {"his file": IN_HIS_FILE, "messages": IN_MESSAGES}
 CLICK_ROW = 24
-EDITING_BAR = "Search"                 # the editor's own bar is back when the session has ended
+EDITING_BAR = "F2 Save"                # the editor's own bar is back when the session has ended; "Search" does not fit at 40
+QUIT_QUESTION = "Quit Debugger"        # what a click on Quit asks, with Yes, No and Cancel
 
 
 @contextlib.contextmanager
@@ -59,7 +60,10 @@ def test_a_click_on_quit_ends_the_session_where_it_is_drawn(tmp_path, cols):
         x = bar.rindex(word) + len(word) // 2
         w.key("\033[<0;%d;%dM" % (x + 1, CLICK_ROW), delay=0.2)
         w.key("\033[<0;%d;%dm" % (x + 1, CLICK_ROW), delay=0.5)
-        assert wait_until(w, lambda: PAUSE not in _bottom(w), SHOW_S, what="the session to end"), _text(w)
+        assert wait_until(w, lambda: QUIT_QUESTION in _text(w), SHOW_S, what="the question that ends the session"), _text(w)
+        w.key("y", delay=0.3)                       # Yes
+        assert wait_until(w, lambda: EDITING_BAR in _bottom(w) and PAUSE not in _bottom(w), SHOW_S,
+                          what="the editing bar again, the session ended"), _text(w)
 
 
 # @scenario SC-bar-fit-09
