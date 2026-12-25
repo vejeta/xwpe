@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(HERE) not in sys.path:
     sys.path.insert(0, os.path.dirname(HERE))
 
-from edit_model import keymap, model, option_row, selfcheck, walk  # noqa: E402
+from edit_model import keymap, keytable, model, option_row, selfcheck, walk  # noqa: E402
 from edit_model.oracle import (ESC, ChannelMiscount, ChannelTimeout,  # noqa: E402
                                EditSession)
 from edit_model.render import render_disk, screen_disagreements  # noqa: E402
@@ -443,6 +443,8 @@ class Walk:
         weights = {k: v for k, v in (weights or walk.WEIGHTS).items()
                    if keymap.available(self.style, k)}
         self.drawer = walk.Drawer(self.rng, weights)
+        self.key_rng = random.Random("keys-%s-%d" % (row.name if row is not None else self.style, seed))
+        self.key_choices = {}       # action -> the other keys the editor's table has for it (second_key)
         self.coverage = coverage if coverage is not None else walk.Coverage()
         self.levels = row.levels() if row is not None else {}
         self.disagreements = []
@@ -470,7 +472,23 @@ class Walk:
             return list(option_row.BREAKPOINT_KEYS_MODERN)
         if name in PRELUDE_ONLY:
             return list(PRELUDE_ONLY[name])
-        return keymap.keys_for(self.style, name, arg, locked)
+        return self.second_key(name) or keymap.keys_for(self.style, name, arg, locked)
+
+    def second_key(self, name):
+        """Another key the editor's table has for the action @name, half of the times one of them is there, else None.
+        The draw is not the drawer's, so a seed gives the same actions as before these keys; which key was pressed
+        stands in the history."""
+        if self.row is None or self.session_factory is not None or not os.access(keytable.TOOL, os.X_OK):
+            # the walks of one key style and the graphical twins press the keys they always did, and so does every walk
+            # where the table's tool is not built (the tests of an installed package)
+            return None
+        if name not in self.key_choices:
+            first = keymap.keys_for(self.style, name) if name in keytable.ACTIONS_WALKED else None
+            self.key_choices[name] = [k for k in keytable.keys_of(self.style, name) if k != first] if first else []
+        choices = self.key_choices[name]
+        if not choices or self.key_rng.random() < 0.5:
+            return None
+        return list(self.key_rng.choice(choices))
 
     def run(self):
         rc = self.row.xwperc() if self.row is not None else keymap.xwperc_for(self.style)
@@ -552,6 +570,8 @@ class Walk:
         st.view = s.last.win.view
         pred = model.apply(st, action)
         self.history.append(name if arg is None else "%s %r" % (name, arg))
+        if keys in self.key_choices.get(name, ()):
+            self.history[-1] += " by %r" % "".join(keys)
         self.coverage.add(name, self.levels)
         try:
             d = s.send(keys)

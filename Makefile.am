@@ -3453,6 +3453,7 @@ tests/stubs/slowbuild/gcc \
   tests/edit_model/__init__.py \
   tests/edit_model/inventory.py \
   tests/edit_model/keymap.py \
+  tests/edit_model/keytable.py \
   tests/edit_model/lockstep.py \
   tests/edit_model/model.py \
   tests/edit_model/option_row.py \
@@ -3898,6 +3899,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_keytable.py \
   tests/test_edit_model_lines.py \
   tests/test_edit_model_wrap_keys.py \
   tests/test_edit_model_gui_keys.py \
