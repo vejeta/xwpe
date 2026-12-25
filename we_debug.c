@@ -2785,9 +2785,10 @@ static int e_d_refusal_said;
  * program has stopped.
  * @cn: the editor.
  *
- * The user reads "Paused" when the interrupt stopped the program, and that
- * the interrupt missed when the stop was another one (the program handles
- * SIGINT itself, or a breakpoint came first).  A session the stop ended
+ * The user reads "Paused" when the interrupt stopped the program, and also
+ * when the stop that came first is his step's own (he pressed Pause during
+ * the step and is stopped); that the interrupt missed when the stop was
+ * another one (the program handles SIGINT itself).  A session the stop ended
  * says nothing.  When the debugger refused a breakpoint at this same stop its
  * words stay on the row: the pause shows in the marked line, the refusal
  * shows nowhere else.
@@ -2801,6 +2802,8 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (e_d_refusal_said)
   return;
+ if (pause == E_D_PAUSE_ASKED && e_d_step_open)
+  pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
  if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
  else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
@@ -14230,14 +14233,10 @@ int e_d_pause(FENSTER *f)
   return(0);
  if (e_d_pause_refused(f))
   return(0);
- if (e_d_run.pause == E_D_PAUSE_ASKED)
- {
-  e_d_say_pausing(f);
-  return(0);
- }
  if (!e_d_run_signal_is_safe())
  {
-  e_d_say_pausing(f);              /* the command stops at its next line, which is the Pause */
+  e_d_run.pause = E_D_PAUSE_TAKEN;   /* the command stops at its next line, which is the Pause's */
+  e_d_say_pausing(f);
   return(0);
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)

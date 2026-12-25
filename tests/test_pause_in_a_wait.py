@@ -209,6 +209,8 @@ def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, comma
                                       or "Paused" in _text(w))
                           and PYTHON_ASKED not in _text(w),
                           PAUSE_STOP_S, what="the stop after the wait"), _text(w)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the row that says his Pause was taken"), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: (tmp_path / "saw").exists()
                           and "end" in (tmp_path / "saw").read_text().split(),
@@ -979,6 +981,34 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
         w.key(CTRL_G, "i")                            # a request runs: the interrupt goes out
         assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
                           what="the second Pause's stop"), _text(w)
+
+
+# He presses Pause during a short step and the step's own stop comes first: he is stopped, and the row
+# says "Paused" (not that the interrupt missed); no second stop is owed, the next F8 is one line.
+C_SHORT_STEPS = ("#include <stdio.h>\n\nint main(void)\n{\n  long n = 0;\n  n++;\n  n++;\n  n++;\n"
+                 "  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_pause_during_a_short_step_says_paused_and_owes_no_stop(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SHORT_STEPS, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        first = w.mark_line()
+        w.key(F8 + CTRL_G + "i")                      # the step and a Pause behind it, in one write
+        assert wait_until(w, lambda: w.mark_line() not in (None, first), PAUSE_STOP_S,
+                          what="the step's stop"), _text(w)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the row that says Paused"), _text(w)
+        assert "did not stop" not in w.display()[-1], _text(w)
+        stopped_on = w.mark_line()
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == stopped_on + 1, PAUSE_STOP_S,
+                          what="one line more, no stop owed"), _text(w)
 
 
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
