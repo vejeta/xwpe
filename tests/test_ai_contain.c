@@ -6604,6 +6604,66 @@ static void test_a_store_refused_for_what_it_holds_does_not_come_in_through_the_
 	hv_restore(root);
 }
 
+/** mp_beside - lib/Cellar holds MP_FEW packages and what @why says; beside it, directly in lib/, MP_FEW packages
+ * of their own (lib/directNN/1.0/bin): enough for lib/ to look like a store by its count. */
+static void mp_beside(const char *root, int why_hidden)
+{
+	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
+	int i;
+
+	hv_dirs(root, MP_BASE "/bin");
+	for (i = 0; i < MP_FEW; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/pkg%04d", i);
+		hv_link(root, target, name);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/direct%02d/1.0/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/direct%02d/1.0/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/direct%02d", i);
+		hv_link(root, target, name);
+	}
+	if (why_hidden) {
+		mp_text(root, MP_BASE "/lib/Cellar/.env", "TOKEN=1\n");
+		return;
+	}
+	for (i = 0; i < MP_OTHERS; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/mine%04d", i);
+		hv_dirs(root, rel);
+	}
+	mp_text(root, MP_BASE "/lib/Cellar/mine0007/note.txt", "private notes\n");
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_refused_store_does_not_come_in_through_a_folder_whose_other_packages_make_up_its_count(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], above[PATH_MAX], note[PATH_MAX], env[PATH_MAX];
+	int why;
+
+	for (why = 0; why < 2; why++) {
+		if (hv_tree(root, sizeof root))
+			return;
+		hv_environment(root);
+		mp_beside(root, why);
+		hv_path(above, sizeof above, root, MP_BASE "/lib");
+		hv_path(note, sizeof note, root, MP_BASE "/lib/Cellar/mine0007/note.txt");
+		hv_path(env, sizeof env, root, MP_BASE "/lib/Cellar/.env");
+		mp_view(&v, root);
+		chk_true(why ? "with a hidden file in the store, lib/ is not shown" : "with other folders in the store, lib/ is not shown",
+		         !mp_shown(&v, above));
+		chk_true("the private notes of the refused store are not readable", !mp_covers(&v, note));
+		chk_true("nor its .env", !mp_covers(&v, env));
+		wpe_contain_view_free(&v);
+		hv_restore(root);
+	}
+}
+
 /* @scenario SC-ai-contain-many-packages */
 static void test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whole(void)
 {
@@ -12217,6 +12277,7 @@ int main(int argc, char **argv)
 	test_the_links_of_a_store_of_packages_show_the_store_once();
 	test_a_folder_that_is_not_mostly_links_is_not_shown_for_them();
 	test_a_store_refused_for_what_it_holds_does_not_come_in_through_the_folder_above_it();
+	test_a_refused_store_does_not_come_in_through_a_folder_whose_other_packages_make_up_its_count();
 	test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whole();
 	test_a_hidden_place_under_a_store_stays_hidden();
 	test_a_link_turned_elsewhere_between_two_starts_is_judged_anew();

@@ -5360,6 +5360,17 @@ static size_t contain_links_children(ContainLinkPick *const *run, size_t n, cons
  return kids;
 }
 
+/** contain_links_refused_inside - Does a place a lower level refused to show whole lie inside @parent? */
+static int contain_links_refused_inside(const ContainLinkPicks *k, const char *parent)
+{
+ size_t i;
+
+ for (i = 0; i < k->n; i++)
+  if (k->v[i].refused && contain_inside(k->v[i].place, parent))
+   return 1;
+ return 0;
+}
+
 /**
  * contain_links_fold_run - Show @parent once, read-only, in place of the sorted picks @run[0..n) under it.
  * Return: 0, or -1 out of memory.
@@ -5370,14 +5381,18 @@ static size_t contain_links_children(ContainLinkPick *const *run, size_t n, cons
  * file (.env, .ssh: the user's own things); and the place gate allows it, so it is neither a home, nor a
  * folder above one, nor one that holds a place the masks hide.  Otherwise the places stay as they are,
  * each by itself, and no folder above this one shows them whole either: what a level refused is not
- * shown by the level above it, whatever the numbers are there.
+ * shown by the level above it, whatever the numbers are there: a folder is not shown whole when a place
+ * a lower level refused lies inside it, even if the places of other packages make up its count.
  */
-static int contain_links_fold_run(WpeContainView *v, ContainLinkPick *const *run, size_t n, const char *parent)
+static int contain_links_fold_run(WpeContainView *v, const ContainLinkPicks *k, ContainLinkPick *const *run, size_t n,
+                                  const char *parent)
 {
- int private;
- size_t kids = contain_links_children(run, n, parent), entries = contain_links_entries(parent, run, n, &private), i;
+ int holds_hidden_of_the_user;
+ size_t kids = contain_links_children(run, n, parent), i;
+ size_t entries = contain_links_entries(parent, run, n, &holds_hidden_of_the_user);
 
- if (kids < CONTAIN_LINKS_MANY || kids * 2 < entries || private || !contain_link_gate(v, parent)) {
+ if (kids < CONTAIN_LINKS_MANY || kids * 2 < entries || holds_hidden_of_the_user ||
+     contain_links_refused_inside(k, parent) || !contain_link_gate(v, parent)) {
   for (i = 0; i < n; i++)
    run[i]->refused = 1;
   return 0;
@@ -5414,7 +5429,7 @@ static int contain_links_fold_level(WpeContainView *v, ContainLinkPicks *k, cons
   while (to < m && contain_links_up(sorted[to]->place, levels, tree, next, sizeof next) && strcmp(next, parent) == 0)
    to++;
   if (to - from >= CONTAIN_LINKS_MANY)
-   rc = contain_links_fold_run(v, sorted + from, to - from, parent);
+   rc = contain_links_fold_run(v, k, sorted + from, to - from, parent);
  }
  free(sorted);
  return rc;
