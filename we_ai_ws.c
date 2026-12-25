@@ -7050,6 +7050,13 @@ static int ws_folder_in_the_way(int dirfd, const char *leaf, const char *path)
  return gone == 1 ? 0 : -1;
 }
 
+/** ws_revert_opens - Give a read-only file or folder, as it was just seen, the bits a revert needs.  Return: 0, or the errno: another owner's stays shut. */
+static int ws_revert_opens(const char *path, const WpeSeen *look, mode_t bits, WpeModeKept *kept)
+{
+ if (wpe_test_fault_count(WPE_TEST_FAULT_REVERT_NOT_HIS) != 0) return EPERM;
+ return wpe_write_put_bits_back(path, look, bits, kept);
+}
+
 /**
  * ws_restore_unshut - Let the revert write into a file of his that is read-only.
  * @real: the file; @x: what was just seen at its name; @shut: receives the bits it had.
@@ -7065,7 +7072,7 @@ static int ws_restore_unshut(const char *real, const WpeWriteExpect *x, mode_t *
 
  if (!x->exists || !x->regular || faccessat(AT_FDCWD, real, W_OK, AT_EACCESS) == 0 || errno != EACCES) return 0;
  *shut = wpe_seen_mode(&x->seen) & WS_MODE_BITS;
- if (*shut & S_IWUSR || wpe_test_fault_count(WPE_TEST_FAULT_WRITE_OTHER_OWNER) != 0 || wpe_write_put_bits_back(real, &x->seen, *shut | S_IWUSR, &kept) != 0) {
+ if (*shut & S_IWUSR || ws_revert_opens(real, &x->seen, *shut | S_IWUSR, &kept) != 0) {
   *shut = 0;
   return 0;
  }
@@ -8333,8 +8340,7 @@ static int ws_folder_lend(const char *path, WpeCkVerdictKind kind, WsFolderLent 
  if (strcmp(lent->path, ck_dir) != 0 && !ws_folders_stay_in_tree(lent->path)) return 0;
  if (!ws_bits_folder_now(lent->path, &lent->bits, &look)) return 0;
  if (faccessat(AT_FDCWD, lent->path, W_OK, AT_EACCESS) == 0 || errno != EACCES || (lent->bits & S_IWUSR)) return 0;
- if (wpe_test_fault_count(WPE_TEST_FAULT_WRITE_OTHER_OWNER) != 0 ||
-     wpe_write_put_bits_back(lent->path, &look, lent->bits | S_IRWXU, &kept) != 0) return 0;
+ if (ws_revert_opens(lent->path, &look, lent->bits | S_IRWXU, &kept) != 0) return 0;
  wpe_ai_trace("changeset revert into a read-only folder %s %04o", lent->path, (unsigned)lent->bits);
  return 1;
 }

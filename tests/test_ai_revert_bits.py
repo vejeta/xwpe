@@ -25,6 +25,7 @@ from wpe_driver import pane_text_with_history, wait_screen, wait_until
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 ALL = "ALL changes reverted"
+NOT_READ = "a folder or a file could not be read, so what the run did to how git stores files could not be checked"
 
 
 def _bits(path):
@@ -308,9 +309,8 @@ def test_what_could_not_be_read_is_not_said_as_a_change_of_git_attributes(tmp_pa
     try:
         with ws.start() as s:
             _reviewed(ws)
-            said = pane_text_with_history(s, ["could not be checked"])
-            text = " ".join(" ".join(line.strip().lstrip("|") for line in said).split())      # the pane wraps with "| "
-            assert "a folder or a file could not be read, so what the run did" in text, text
+            text = "\n".join(pane_text_with_history(s, [NOT_READ]))
+            assert NOT_READ in text, text
             assert "this run changed a git attributes" not in text, text
     finally:
         _open_folders(ws)

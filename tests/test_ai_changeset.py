@@ -187,7 +187,7 @@ def _wait_trace_moving(s, trace, needle):
 
 
 # A file of the workspace looks owned by another user: the system refuses to change its bits.
-NOT_HIS_FILE = {"XWPE_TEST_FAULT": "write-other-owner:1"}
+NOT_HIS_FILE = {"XWPE_TEST_FAULT": "revert-not-his:1"}
 
 
 def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
