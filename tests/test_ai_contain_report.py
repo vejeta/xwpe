@@ -100,10 +100,12 @@ def test_strict_on_a_system_that_holds_nothing_says_the_sandbox_that_holds_git_c
 
     Red on the base: the start is the plan's refusal, which ends with status 127 and no sentence at the
     checkpoint, so the user is told nothing of why only the open files are kept.
+    The run writes a file: one that only answers takes no checkpoint.
     """
     ws = tmp_path / "ws"
     _repo(ws)
-    env = agent_env(tmp_path, "DONE ok", XWPE_AI_CONTAIN="strict", XWPE_AI_CONTAIN_FORCE="none")
+    writes = "TOOL write_file %s\nint n;\n@@END@@TURN@@DONE ok" % (ws / "n.c")
+    env = agent_env(tmp_path, writes, XWPE_AI_CONTAIN="strict", XWPE_AI_CONTAIN_FORCE="none")
     trace = tmp_path / "ai.trace"
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
