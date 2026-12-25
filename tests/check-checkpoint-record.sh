@@ -219,8 +219,7 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
 #   ck_bits_names       git's list of that look: which names the table is about
 #   ws_opened           the folders a revert has just opened, until the look that follows: no path of a run
-<<<<<<< HEAD
-#   ws_rest             how the files were as a turn of a hosted engine ended (we_ai_rest.c's own table), to name at his
+#   ws_rest            how the files were as a turn of a hosted engine ended (we_ai_rest.c's own table), to name at his
 #                       next task what changed since; no review, no revert and no commit reads it
 #   ws_unsure           those of them somebody may have been in since the run ended, until the same look
 #   ws_left_folders     how the run left the folders whose bits it changed: whether he was in one since, no verdict on a path
