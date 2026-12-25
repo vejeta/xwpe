@@ -225,6 +225,8 @@ Bugs fixed in 1.6.x:
   deleted as a block and Ctrl-U brought it back.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
+* The last line of a text, pasted at the end, left a marker set there in front
+  of it when the line wraps, and pushed it on when it does not.  It pushes it on.
 * Return at the end of a wrapped row left a marker set there behind the text it
   was on.  The marker goes down with the text, as in the middle of a row.
 * The keys that delete a word (Ctrl-O T and Ctrl-T; Ctrl-Backspace, Alt-Backspace

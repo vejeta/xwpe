@@ -761,6 +761,7 @@ static void e_paste_last_line_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  BUFFER *b0 = plan;
  WpeBlockOp op;
  int last = b->mxlines - 1;
+ unsigned at_end = e_buffer_markers_at(b, last, wpe_row_len(b, last));
 
  (void) s;
  /* the row behind the break ends as the last one did; an empty text needs none, the line is all of it */
@@ -777,6 +778,7 @@ static void e_paste_last_line_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  }
  e_blk_mark_copied(&op);
  e_blk_settle(&op);
+ e_buffer_markers_put_at(b, at_end, b->b.y, b->b.x);     /* text put in at a marker pushes it on, on however many rows */
 }
 
 /**

@@ -1608,11 +1608,8 @@ def apply(state, action):
             _markers_go_with_the_block(st, state)
         if name == "replace_all" and not carried:
             _markers_on_lines_with_hits(st, state)
-        if (name == "edit_paste" and not carried and state.clip == state.clip_last_line
-                and pre == (len(state.rows) - 1, len(state.rows[-1].data))):
-            # a last line goes in below the text's end: its break takes a marker there down, as Enter does
-            st.pt = [st.mb if same_place(state.rows, p, pre) else q for p, q in zip(state.pt, st.pt)]
-        elif name == "edit_paste" and not carried and state.options.selection and (0, 0) <= state.mb < state.me:
+        if (name == "edit_paste" and not carried and st.lines() != state.lines()
+                and state.options.selection and (0, 0) <= state.mb < state.me):
             # what replaces the selection is no text put in at a marker: one on the selection is on its first byte
             st.pt = [state.mb if state.mb <= tuple(p) < state.me else q for p, q in zip(state.pt, st.pt)]
         if (name in ("block_indent", "block_unindent") or (name == "tab" and _tab_shifts_lines(state))) and not carried:

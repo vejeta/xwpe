@@ -401,6 +401,15 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
  return u->bytes;
 }
 
+/** wpe_col_behind_blank - The column behind the blank @byte that stands at column @col: the next tab stop
+    for a tab (@tabn columns apart), else one on. */
+static inline int wpe_col_behind_blank(int col, int byte, int tabn)
+{
+ if (byte == '\t')
+  return (col / tabn + 1) * tabn;
+ return col + 1;
+}
+
 /**
  * wpe_row_edge - Where a walk of row @y starts when the @edge leftmost cells
  * of the window are scrolled off it.

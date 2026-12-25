@@ -68,6 +68,25 @@ def test_the_mark_of_an_earlier_redo_ends_and_is_no_block_later(tmp_path, second
     assert last[2] is None and below[2] is None
 
 
+# @scenario SC-edit-model-28
+def test_a_last_line_pasted_at_the_end_pushes_a_marker_there_on_when_it_wraps(tmp_path):
+    """The marker went behind a line that fits one row and in front of one that wraps."""
+    seen = []
+    for columns in (12, 250):
+        folder = tmp_path / str(columns)
+        folder.mkdir()
+        with EditSession(str(folder), "ab\n\nalpha beta gamma", filename="t.txt",
+                         xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+            for key in ("file_end", "block_line", "edit_cut", "file_end"):
+                s.send(keymap.keys_for(STYLE, key))
+            s.send(keymap.keys_for(STYLE, "marker_set", 3))
+            for key in ("edit_paste", "undo", "redo"):
+                w = s.send(keymap.keys_for(STYLE, key)).win
+                x, y = w.pt[3]
+                seen.append((columns, key, len(w.lines) - 1 - y, w.lines[y][1][x:]))
+    assert [(k, up, rest) for _c, k, up, rest in seen] == [("edit_paste", 0, b""), ("undo", 0, b""), ("redo", 0, b"")] * 2
+
+
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("take", ["edit_cut", "block_delete"])
 def test_undo_of_a_cut_of_an_undo_mark_gives_a_mark_back_and_no_block(tmp_path, take):

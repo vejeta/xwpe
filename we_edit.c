@@ -4041,12 +4041,12 @@ static int e_same_place(const BUFFER *b, const POINT *p, const POINT *q)
  */
 static void e_shift_extend_block(BUFFER *b, SCHIRM *s)
 {
- int fixed;
- int block_is_set = !e_same_place(b, &s->mark_begin, &s->mark_end);
+ const POINT key = s->ks, begin = s->mark_begin, end = s->mark_end;
+ int fixed, block_is_set = !e_same_place(b, &begin, &end);
 
- if (block_is_set && e_same_place(b, &s->ks, &s->mark_begin))
+ if (block_is_set && e_same_place(b, &key, &begin))
   fixed = E_BUFFER_MARK_END;
- else if (block_is_set && e_same_place(b, &s->ks, &s->mark_end))
+ else if (block_is_set && e_same_place(b, &key, &end))
   fixed = E_BUFFER_MARK_BEGIN;
  else
   fixed = E_BUFFER_MARK_ANCHOR;
@@ -5238,8 +5238,30 @@ static int e_line_indent_col(const BUFFER *b, int y, int k)
  int i, col = 0;
 
  for (i = 0; i < k; i++)
-  col = e_line_byte(b, &r, i, NULL) == '\t' ? (col / b->cn->tabn + 1) * b->cn->tabn : col + 1;
+  col = wpe_col_behind_blank(col, e_line_byte(b, &r, i, NULL), b->cn->tabn);
  return(col);
+}
+
+/**
+ * e_cursor_indent_col - May Tab indent the cursor's line from where the cursor is?
+ * @col: receives the column the cursor stands at in the line.
+ *
+ * On a line's first row always.  On a row further down only right behind the blanks
+ * the line begins with, where the window wrapped it.
+ * Return: 0 when the row is the middle of the line, where Tab is a character.
+ */
+static int e_cursor_indent_col(BUFFER *b, int *col)
+{
+ POINT at = b->b;
+ int in_line, first = e_buffer_line_place(b, &at, &in_line);
+
+ if (first == at.y)
+ {
+  *col = e_buffer_col_of(b, at.y, at.x);
+  return(1);
+ }
+ *col = e_line_indent_col(b, first, in_line);
+ return(in_line <= e_line_indent(b, first));
 }
 
 /**
@@ -5361,7 +5383,6 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
  int line, x, cursor_col;
- int first, in_line;  /* the row the cursor's line starts on, and the byte of the line the cursor is at */
  int do_auto_indent = 0;
  int first_nospace_k;
  int line_ends;       /* the line ends with this row: blanks at its end are the line's last */
@@ -5418,16 +5439,12 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
   }
  }
 
- first = e_buffer_line_place(b, &b->b, &in_line);
- if (!do_auto_indent || (first != line && in_line > e_line_indent(b, first)))
+ if (!do_auto_indent || !e_cursor_indent_col(b, &cursor_col))
   return;                       /* insert TAB char */
 
  /* the columns, not the bytes, are compared: a tab in the indent covers
     several columns and one byte */
- x = e_tab_a_ind_above_col(b, first);
- cursor_col = e_buffer_col_of(b, b->b.y, b->b.x);
- if (first != line)             /* the line wraps behind its blanks, and the cursor stands there */
-  cursor_col = e_line_indent_col(b, first, in_line);
+ x = e_tab_a_ind_above_col(b, wpe_line_first_row(b, line));
 
  if (cursor_col < x)
  {
@@ -6127,7 +6144,7 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
  if (at_wrap)
  {
   e_buffer_cursor_set(b, before.y - 1, wpe_row_len(b, before.y - 1));
-  e_buffer_block_ends_renamed(b, &before, &b->b);     /* so the break falls on the side it falls on in one row */
+  e_buffer_block_ends_to_cursor(b, &before);     /* so the break falls on the side it falls on in one row */
  }
  y = e_edit_action_row(b, b->b.y);
  plan.indent = 0;

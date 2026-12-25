@@ -1318,13 +1318,13 @@ void e_buffer_mark_carry(BUFFER *b, int which, int y, int x)
 }
 
 /**
- * e_buffer_block_ends_renamed - The place @from, the start of a wrapped row, is
- * called @to now, the end of the row above: an end of the block there is as well.
+ * e_buffer_block_ends_to_cursor - The cursor went from @from, the start of a wrapped
+ * row, to the end of the row above: an end of the block there goes along.
  *
  * It is the same place, so the block stays what it was: one Ctrl-K B left open, the
  * mark of an Undo, or the user's.
  */
-void e_buffer_block_ends_renamed(BUFFER *b, const POINT *from, const POINT *to)
+void e_buffer_block_ends_to_cursor(BUFFER *b, const POINT *from)
 {
  static const int ends[] = {E_BUFFER_MARK_BEGIN, E_BUFFER_MARK_END};
  POINT *p;
@@ -1334,7 +1334,7 @@ void e_buffer_block_ends_renamed(BUFFER *b, const POINT *from, const POINT *to)
  {
   p = buffer_mark_at(b, ends[i]);
   if (p != NULL && p->y == from->y && p->x == from->x)
-   *p = *to;
+   *p = b->b;
  }
 }
 
