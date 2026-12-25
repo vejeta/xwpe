@@ -72,13 +72,14 @@ def test_what_changed_between_two_turns_is_named_once_at_the_next_task(tmp_path,
         s.key(F2_KEY, delay=1.0)
         assert (ws.dir / "t.c").read_text().startswith("X"), shown(s)
         (ws.dir / "engine.py").write_text((ws.dir / "engine.py").read_text() + "# more\n")
+        (ws.dir / "made1.txt").write_text("written again\n")      # the turn made it; r took it away
         (ws.dir / "new.txt").write_text("new\n")
         (ws.dir / "gone.txt").unlink()
         (ws.dir / "run.log").write_text("ignored\n")
         _second_task(ws)
-        assert _compared(ws) == "3", ws.trace()[-1500:]
+        assert _compared(ws) == "4", ws.trace()[-1500:]
         said = _said(s)
-        assert "3 files changed while no turn ran: engine.py, gone.txt, new.txt. They are not in the next review." \
+        assert "4 files changed while no turn ran: engine.py, gone.txt, made1.txt and 1 more. They are not in the next review." \
             in said, said
         assert said.count(LINE) == 1, said
 

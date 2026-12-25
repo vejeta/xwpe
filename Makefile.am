@@ -178,7 +178,7 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES    = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_lines.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
+AI_SOURCES   = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_lines.c we_ai_rest.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record
 AI_TLS_CHECK    = test_ai_tls_live
@@ -425,6 +425,7 @@ noinst_HEADERS = \
   we_ai_kept.h \
   we_ai_bits.h \
   we_ai_lines.h \
+  we_ai_rest.h \
   we_ai_openrun.h \
   we_askkey.h \
   we_ai_opgen.h \
@@ -2454,6 +2455,11 @@ check_PROGRAMS += test_ai_bits
 TESTS += test_ai_bits
 test_ai_bits_SOURCES = tests/test_ai_bits.c tests/linebuf.h we_testseam.c we_ai_bits.c we_ai_lines.c we_seen.c we_read.c we_places.c we_path.c we_fmt.c
 test_ai_bits_CFLAGS = $(TEST_CFLAGS)
+# What changed between two turns of a hosted engine (we_ai_rest.c): made, written, removed, put back, and the line.
+check_PROGRAMS += test_ai_rest
+TESTS += test_ai_rest
+test_ai_rest_SOURCES = tests/test_ai_rest.c tests/linebuf.h tests/testdir.h we_testseam.c we_ai_rest.c we_seen.c we_fmt.c
+test_ai_rest_CFLAGS = $(TEST_CFLAGS)
 # What a key does at a question (we_askkey.c): every state, key and fact.
 check_PROGRAMS += test_askkey
 TESTS += test_askkey
@@ -2783,6 +2789,7 @@ EXTRA_DIST = \
   tests/test_ai_review_asked_task.py \
   tests/test_ai_review_engine_writes.py \
   tests/test_ai_revert_way_back.py \
+  tests/test_ai_between_turns.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \

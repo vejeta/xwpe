@@ -217,7 +217,9 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
 #   ck_bits_names       git's list of that look: which names the table is about
 #   ws_opened           the folders a revert has just opened, until the look that follows: no path of a run
-FILE_SCOPE_ALLOWED="ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+#   ws_rest             how the files were as a turn of a hosted engine ended (we_ai_rest.c's own table), to name at his
+#                       next task what changed since; no review, no revert and no commit reads it
+FILE_SCOPE_ALLOWED="ws_rest ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

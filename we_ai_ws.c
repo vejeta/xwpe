@@ -27,6 +27,7 @@
 #include "we_ai_kept.h"
 #include "we_ai_lines.h"
 #include "we_ai_openrun.h"
+#include "we_ai_rest.h"
 #include "we_ai_taint.h"
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
@@ -16189,64 +16190,21 @@ static void ws_kept_rest_turn(void *data)
    tell whose a change is, so none is claimed for the engine and none is in a review.  The files are looked
    at as the turn ends and again as the next one takes its checkpoint, and what differs is named once. */
 
-/** One file that is not as the last commit has it, or that git does not track, and how it was. */
-typedef struct {
- char   *path;
- WpeSeen seen;          /* not known: no file was there */
-} WsRestFile;
+static WpeRest       ws_rest;
+static unsigned long ws_rest_serial;     /* the checkpoint the turn wrote under; 0 when nobody looked */
 
-typedef struct {
- WsRestFile   *file;
- int           n;
- unsigned long serial;  /* the checkpoint the turn wrote under; 0 when nobody looked */
-} WsRest;
-
-static WsRest ws_rest;
-
-#define WS_REST_SHOWN 3     /* how many names the line has before "and N more" */
-
-static int ws_rest_cmp(const void *a, const void *b)
+/** ws_rest_forget - No list stands: nothing is said from it. */
+static void ws_rest_forget(void)
 {
- return strcmp(((const WsRestFile *)a)->path, ((const WsRestFile *)b)->path);
-}
-
-static void ws_rest_free(WsRest *r)
-{
- int i;
-
- for (i = 0; i < r->n; i++) free(r->file[i].path);
- free(r->file);
- memset(r, 0, sizeof *r);
-}
-
-/** ws_rest_add - Look at one file and put it into the list.  Return: 0, or -1 when memory ran out. */
-static int ws_rest_add(WsRest *r, const char *path)
-{
- WsRestFile *grown = realloc(r->file, (size_t)(r->n + 1) * sizeof *grown);
-
- if (!grown) return -1;
- r->file = grown;
- grown[r->n].path = ws_strdup(path);
- if (!grown[r->n].path) return -1;
- if (wpe_seen_look_name(path, 0, &grown[r->n].seen) != 0) wpe_seen_forget(&grown[r->n].seen);
- r->n++;
- return 0;
-}
-
-/** ws_rest_find - The entry of a path in a sorted list, or NULL. */
-static WsRestFile *ws_rest_find(const WsRest *r, const char *path)
-{
- WsRestFile key;
-
- key.path = (char *)path;
- return r->n > 0 ? bsearch(&key, r->file, (size_t)r->n, sizeof key, ws_rest_cmp) : NULL;
+ wpe_rest_free(&ws_rest);
+ ws_rest_serial = 0;
 }
 
 /**
  * ws_rest_take - List the files that are not as the last commit has them, and look at each.
  * Return: 0, or -1 when git did not name them all (@r is empty then).
  */
-static int ws_rest_take(WsRest *r)
+static int ws_rest_take(WpeRest *r)
 {
  static const char *const lists[] = {
   "diff --relative --name-only --no-renames --ignore-submodules=dirty -z HEAD -- .",
@@ -16261,16 +16219,13 @@ static int ws_rest_take(WsRest *r)
   if (ws_git_list(lists[l], &names, &n, WS_GITQ_REST) != WS_GIT_YES) { bad = 1; break; }
   for (i = 0; i < n && !bad; i++) {
    if (wpe_own_path_passes(ck_dir, ws_path_under_root(names[i], ck_dir))) continue;
-   bad = ws_rest_add(r, names[i]) != 0;
+   bad = wpe_rest_add(r, names[i]) != 0;
   }
   wpe_ai_free_list(names, n);
  }
- if (bad) {
-  ws_rest_free(r);
-  return -1;
- }
- if (r->n > 0) qsort(r->file, (size_t)r->n, sizeof *r->file, ws_rest_cmp);
- return 0;
+ if (bad) wpe_rest_free(r);
+ wpe_rest_done(r);
+ return bad ? -1 : 0;
 }
 
 /**
@@ -16280,15 +16235,8 @@ static int ws_rest_take(WsRest *r)
  */
 static void ws_rest_refresh(const char *path)
 {
- WsRestFile *had = ws_rest_find(&ws_rest, path);
-
- if (!ws_rest.serial) return;
- if (had) {
-  if (wpe_seen_look_name(path, 0, &had->seen) != 0) wpe_seen_forget(&had->seen);
- } else if (ws_rest_add(&ws_rest, path) == 0)
-  qsort(ws_rest.file, (size_t)ws_rest.n, sizeof *ws_rest.file, ws_rest_cmp);
- else
-  ws_rest_free(&ws_rest);                /* the list is not whole any more: nothing is said from it */
+ if (ws_rest_serial && wpe_rest_again(&ws_rest, path) != 0)
+  ws_rest_forget();                      /* the list is not whole any more */
 }
 
 /** wpe_ai_rest_begins - See we_ai.h. */
@@ -16296,61 +16244,12 @@ void wpe_ai_rest_begins(void)
 {
  WpeAiWaitScope scope;
 
- ws_rest_free(&ws_rest);
+ ws_rest_forget();
  if (ck_mode != WS_CK_GIT) return;
  ws_look_enter(&scope, WS_LOOK_ONLY);
- if (ws_rest_take(&ws_rest) == 0) ws_rest.serial = ck_serial;
+ if (ws_rest_take(&ws_rest) == 0) ws_rest_serial = ck_serial;
  wpe_ai_wait_scope_leave(&scope);
- wpe_ai_trace("between two turns begins files=%d", ws_rest.serial ? ws_rest.n : -1);
-}
-
-/** ws_rest_changed - Is this file proved to be another than it was? */
-static int ws_rest_changed(const WpeSeen *then, const WpeSeen *now)
-{
- if (!wpe_seen_known(then) || !wpe_seen_known(now)) return wpe_seen_known(then) != wpe_seen_known(now);
- return wpe_seen_judge_untouched(then, now) == WPE_SEEN_OTHER;
-}
-
-/**
- * ws_rest_differs - Name the files that changed since the turn ended.
- * @now: the files as they are; @names: receives them, by name, borrowed from the two lists.
- * Return: how many, or -1 when memory ran out.
- */
-static int ws_rest_differs(const WsRest *now, const char ***names)
-{
- const char **l = malloc((size_t)(now->n + ws_rest.n + 1) * sizeof *l);
- WpeSeen seen;
- int i, n = 0;
-
- *names = l;
- if (!l) return -1;
- for (i = 0; i < now->n; i++) {
-  const WsRestFile *had = ws_rest_find(&ws_rest, now->file[i].path);
-
-  if (!had || ws_rest_changed(&had->seen, &now->file[i].seen)) l[n++] = now->file[i].path;
- }
- for (i = 0; i < ws_rest.n; i++) {       /* it is as the last commit has it now, or gone */
-  const WsRestFile *had = &ws_rest.file[i];
-
-  if (ws_rest_find(now, had->path)) continue;
-  if (wpe_seen_look_name(had->path, 0, &seen) != 0) wpe_seen_forget(&seen);
-  if (ws_rest_changed(&had->seen, &seen)) l[n++] = had->path;
- }
- return n;
-}
-
-/** ws_rest_sentence - Write the line that names them. */
-static void ws_rest_sentence(char *out, size_t n, const char *const *names, int count)
-{
- int i, shown = count < WS_REST_SHOWN ? count : WS_REST_SHOWN;
- WpeFmtText t;
-
- wpe_fmt_begin_shown(&t, out, n);
- wpe_fmt_add(&t, "[agent] %d %s changed while no turn ran: ", count, count == 1 ? "file" : "files");
- for (i = 0; i < shown; i++) wpe_fmt_add(&t, "%s%s", i ? ", " : "", ws_path_under_root(names[i], ck_dir));
- if (count > shown) wpe_fmt_add(&t, " and %d more", count - shown);
- wpe_fmt_add(&t, ". %s not in the next review.", count == 1 ? "It is" : "They are");
- if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) out[0] = '\0';
+ wpe_ai_trace("between two turns begins files=%d", ws_rest_serial ? ws_rest.n : -1);
 }
 
 /** wpe_ai_rest_ends - See we_ai.h. */
@@ -16358,20 +16257,20 @@ int wpe_ai_rest_ends(char *line, size_t n)
 {
  WpeAiWaitScope scope;
  const char **names = NULL;
- WsRest now;
+ WpeRest now;
  int count = 0;
 
  (void)wpe_fmt_shown(line, n, "%s", "");
- if (ck_mode == WS_CK_GIT && ws_rest.serial && ws_rest.serial + 1 == ck_serial) {
+ if (ck_mode == WS_CK_GIT && ws_rest_serial && ws_rest_serial + 1 == ck_serial) {
   ws_look_enter(&scope, WS_LOOK_ONLY);
-  if (ws_rest_take(&now) == 0) count = ws_rest_differs(&now, &names);
+  if (ws_rest_take(&now) == 0) count = wpe_rest_differs(&ws_rest, &now, &names);
   wpe_ai_wait_scope_leave(&scope);
-  if (count > 0) ws_rest_sentence(line, n, names, count);
+  if (count > 0) wpe_rest_sentence(line, n, names, count, ck_dir);
   free(names);
-  ws_rest_free(&now);
+  wpe_rest_free(&now);
   wpe_ai_trace("between two turns changed=%d", count);
  }
- ws_rest_free(&ws_rest);
+ ws_rest_forget();
  return count > 0;
 }
 
