@@ -9961,7 +9961,8 @@ static char *ws_hook_report_note(int own, int *offer)
 
 #define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
 
-#define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
+#define WS_ADDED_LEAF "added"          /* the same names in the checkpoint's folder, for as long as the run is not settled */
+#define WS_HOOKCMT_AFTER_LEAF "after"/* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
 
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
@@ -9974,6 +9975,9 @@ static char *ws_hook_report_note(int own, int *offer)
  /* the listed files git does not know: asked of git, never taken from the review's marks */ \
  "xargs -0 -n 1 sh -c '" WS_GIT_WORD " ls-files --error-unmatch -- \"$1\" >/dev/null 2>&1 || printf \"%%s\\0\" \"$1\"' sh < " \
  WS_STAGE_FILE(WS_STAGE_LIST_TOP) " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\"; " \
+ /* their names are in the checkpoint's folder before git knows them: an editor that is killed in the hooks leaves
+    them to the next start (ws_added_settle).  A copy that fails stops no commit. */ \
+ "[ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || { cat \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" > %s; } 2>/dev/null; " \
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && " \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
@@ -10140,6 +10144,7 @@ typedef struct {
  int             moved;           /* the branch is not at the review's head any more (set by ws_hookcmt_ours) */
  int             over;            /* nothing holds the stopped hooks' output any more (ws_hookcmt_gone) */
  char            review_dir[WPE_PATH_SIZE];   /* the folder of the review this run belongs to: it is settled only there */
+ char            ck_leaf[WS_LEAF_MAX];   /* its checkpoint's folder, which holds `added` until the run is settled */
  const char     *why;            /* "stopped" or "out of time", for the look after a stop */
 } WsHookCommit;
 
@@ -10230,6 +10235,8 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
 }
 
 
+static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen);
+
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
  * @a: the run; @made: the commit is ours (reset the listed paths, so a formatter hook's `git add` does not leave
@@ -10237,13 +10244,48 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
  */
 static void ws_hookcmt_reset(const WsHookCommit *a, int made)
 {
- /* No commit was made: take away what the commit line did and the user did not do since.  An entry that
-    is still an intent to add shows as an added file in the work tree's own diff; one he staged since (his own
-    `git add`) does not, and stays.  A removal of a path under a new folder goes only while it is still a
-    staged removal.  Our commit was made: a listed file changed both between the index and the work tree and
+ /* Our commit was made: a listed file changed both between the index and the work tree and
     between HEAD and the index is the staging a formatter hook left at the bytes before it; a file he staged
     whole since is the same in the index and the work tree, and stays staged.  The lists are read from files,
     so no length of names stops it. */
+ static const char was_made[] =
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then " WS_GIT_WORD " reset -q --pathspec-from-file=\"$" WS_ROOM_IN_VAR
+  "/names\" --pathspec-file-nul 2>&1; fi";
+ WsRoomInput in;
+ char *names, *gone;
+ size_t nlen = 0, glen = 0;
+ int rc = 0;
+
+ if (made) {
+  names = ws_hookcmt_untouched(a->answers[1].text, a->answers[1].len, &nlen);
+  in.leaf = "names";
+  in.bytes = names;
+  in.len = nlen;
+  if (names) rc = ws_hookcmt_git(a->review_dir, was_made, &in, 1);
+  if (names) wpe_ai_trace("changeset hooks reset made=1 status=%d", rc);
+  free(names);
+  rc = 0;                               /* git knows the new files for good */
+ } else {
+  gone = ws_hookcmt_nul_list(a->names.extra, a->names.nextra, NULL, 0, &glen);
+  rc = ws_added_take_back(a->review_dir, a->answers[0].text, a->answers[0].len, gone, glen);
+  free(gone);
+ }
+ if (rc == 0) wpe_write_own_remove(WPE_OWN_STATE, a->ck_leaf, WS_ADDED_LEAF);      /* the next start has nothing to do */
+}
+
+/**
+ * ws_added_take_back - No commit was made: take away what the commit line did and the user did not do since.
+ * @dir: the folder of the review; @names/@nlen: the files the line made known to git, as it wrote them down;
+ * @gone/@glen: the paths under a new folder whose removal it staged, or NULL.
+ * Return: 0, or git's status when it could not (another git holds the index, git did not start).
+ *
+ * An entry that is still an intent to add shows as an added file in the work tree's own diff; one he staged since
+ * (his own `git add`) does not, and stays.  A removal goes only while it is still a staged removal.  The lists are
+ * read from files, so no length of names stops it.
+ */
+static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen)
+{
  static const char not_made[] =
   "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
   "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
@@ -10252,28 +10294,41 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
   "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
   "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
   WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
- static const char was_made[] =
-  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then " WS_GIT_WORD " reset -q --pathspec-from-file=\"$" WS_ROOM_IN_VAR
-  "/names\" --pathspec-file-nul 2>&1; fi";
  WsRoomInput in[2];
- char *names, *gone = NULL;
- size_t nlen = 0, glen = 0, nin = 0;
+ size_t nin = 0;
  int rc;
 
- if (made) names = ws_hookcmt_untouched(a->answers[1].text, a->answers[1].len, &nlen);
- else {
-  names = ws_hookcmt_nul_list(NULL, 0, a->answers[0].text, a->answers[0].len, &nlen);
-  gone = ws_hookcmt_nul_list(a->names.extra, a->names.nextra, NULL, 0, &glen);
- }
- if (names) { in[nin].leaf = "names"; in[nin].bytes = names; in[nin].len = nlen; nin++; }
- if (gone) { in[nin].leaf = "gone"; in[nin].bytes = gone; in[nin].len = glen; nin++; }
- if (nin) {
-  rc = ws_hookcmt_git(a->review_dir, made ? was_made : not_made, in, nin);
-  wpe_ai_trace("changeset hooks reset made=%d status=%d", made, rc);
- }
+ if (names && nlen) { in[nin].leaf = "names"; in[nin].bytes = names; in[nin].len = nlen; nin++; }
+ if (gone && glen) { in[nin].leaf = "gone"; in[nin].bytes = gone; in[nin].len = glen; nin++; }
+ if (nin == 0) return 0;
+ rc = ws_hookcmt_git(dir, not_made, in, nin);
+ wpe_ai_trace("changeset hooks reset made=0 status=%d", rc);
+ return rc;
+}
+
+/**
+ * ws_added_settle - The review of an earlier start is opened: was that editor killed in the hooks of a commit?
+ * @f: any window of the editor.
+ *
+ * What the user gets: the new files that commit had made known to git, and that were never committed, are unknown to
+ * git again, so `git stash` works and his next commit does not name them.  One he has staged himself since stays
+ * staged; one that was committed after all is no intent to add any more.  While another git holds the index the
+ * names wait for the next time he opens the review.
+ */
+static void ws_added_settle(FENSTER *f)
+{
+ char path[WPE_PATH_SIZE], *names;
+ WpeReadOutcome o;
+ size_t len = 0;
+
+ if (ck_mode != WS_CK_KEPT || ck_back_way || ws_open_path(WS_ADDED_LEAF, path, sizeof path) != 0 || access(path, F_OK) != 0) return;
+ names = ws_read_before_image(path, &len, &o);
+ if (!names) return;
+ if (len == 0 || names[len - 1] != '\0' || ws_added_take_back(ck_dir, names, len, NULL, 0) != 0) {
+  wpe_ai_pane_error(f, "an earlier editor ended while your hooks ran in a commit; its new files are still marked in your "
+                       "index (git add -N): git did not take that back now, the next Alt-A O tries again");
+ } else wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_ADDED_LEAF);
  free(names);
- free(gone);
 }
 
 /** The words of the end of a run that did not end by itself: what the head says. */
@@ -10532,11 +10587,14 @@ static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
 static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommitWhere *where, WsHookWait *w)
 {
  char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qh[WS_QUOTED_PATH_SIZE], qs[WS_QUOTED_PATH_SIZE];
+ char added[WPE_PATH_SIZE] = "/dev/null", qa[WS_QUOTED_PATH_SIZE];
  WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
  WsHookCommit *a;
 
+ if (ws_open_path(WS_ADDED_LEAF, added, sizeof added) != 0) WPE_FMT_SHOWN(added, "%s", "/dev/null");      /* no folder: nothing is written down */
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qh, sizeof qh, where->head) != 0 ||
-     ws_quote_whole(qs, sizeof qs, where->sym) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKCMT_FMT, q, qh, qs) != WPE_FMT_OK) {
+     ws_quote_whole(qs, sizeof qs, where->sym) != 0 || ws_quote_whole(qa, sizeof qa, added) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, WS_HOOKCMT_FMT, q, qh, qs, qa) != WPE_FMT_OK) {
   ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
   return NULL;
  }
@@ -10549,6 +10607,7 @@ static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommit
  a->ask = readask;
  WPE_FMT_SHOWN(a->old_head, "%s", where->head);
  WPE_FMT_SHOWN(a->review_dir, "%s", ck_dir);
+ WPE_FMT_SHOWN(a->ck_leaf, "%s", ck_leaf);
  ws_hookcmt_use(a);
  wpe_contain_hooks_real_files(1);
  if (ws_hook_wait_begin(w, cmd, stage, &a->use) != 0) {
@@ -17894,6 +17953,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
   ws_review_stays(f);
   return 0;
  }
+ ws_added_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;

@@ -3383,8 +3383,10 @@ Changes
   and says so when another git moved your branch meanwhile.  Before this, a
   formatter hook that staged its own work left the old bytes of the file
   staged beside the new ones, and a branch moved during the hooks was
-  reported as a refusal of git.
-  Rows: tests/test_ai_changeset.py.
+  reported as a refusal of git.  When the editor is killed while your hooks run
+  and they then refuse, Alt-A O at the next start takes the new files out of
+  your index again; one you staged yourself since stays staged.
+  Rows: tests/test_ai_changeset.py, tests/test_ai_commit_killed.py.
 * On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
   it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told
   which folders it may load scripts from, and the start used to stop with "No
