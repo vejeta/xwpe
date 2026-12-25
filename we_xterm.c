@@ -2035,8 +2035,8 @@ static void e_x_click_modifiers(unsigned int key_b)
  */
 static void e_x_note_pointer_cell(const XButtonEvent *press)
 {
- e_mouse.x = press->x / WpeXInfo.font_width;
- e_mouse.y = press->y / WpeXInfo.font_height;
+ e_mouse.x = wpe_pixel_to_cell(press->x, WpeXInfo.font_width);
+ e_mouse.y = wpe_pixel_to_cell(press->y, WpeXInfo.font_height);
  wpe_ui_trace("x11 pointer %d,%d is cell %d,%d of %dx%d", press->x, press->y, e_mouse.x, e_mouse.y,
               MAXSCOL, MAXSLNS);
 }

@@ -1043,6 +1043,21 @@ static inline int e_toupper(int c)
   return (c >= 0 && c <= 0xff) ? toupper(c) : c;
 }
 #endif
+/**
+ * wpe_pixel_to_cell - The column or row a pixel of the window is in.
+ * @pixel: the pixel's x or y, counted from the window's top left corner.
+ * @cell_size: the font's cell width or height in pixels, more than zero.
+ *
+ * What the user gets: a click on the first pixel of a cell and on its last
+ * are both taken in that cell, on X11 and on Wayland alike, because the
+ * grid starts at the corner of the window and a cell is the font's.  It is
+ * the quotient, never a rounding: the last pixel is not the next cell.
+ * Return: the cell's number.
+ */
+static inline int wpe_pixel_to_cell(int pixel, int cell_size)
+{
+  return pixel / cell_size;
+}
 int e_num_kst(char *s, int num, const WpeNumberType *type, FENSTER *f, int n, int sw);
 COLOR e_s_x_clr(int f, int b);
 COLOR e_n_x_clr(int fb);
