@@ -27,6 +27,7 @@ ENV = {"XWPE_UI_TRACE": TRACE, "XWPE_TEST_STATE_DUMP": True}
 QUIT = "Alt-X Quit"
 END_WAIT_S = 10.0
 TRACE_WAIT_S = 10.0
+DRAW_WAIT_S = 10.0               # the editor draws the new size by itself; a look at once may be before it did
 TEXT_CELL = (5, 2)
 FAR_FROM_RIGHT, FAR_FROM_BOTTOM = 4, 4     # the second cell: inside the text, near the right and bottom edges
 ESC = "\033"
@@ -104,8 +105,8 @@ def test_a_click_lands_on_the_cell_drawn_under_the_pointer_after_a_resize(xwpe, 
     width, height = SIZES[size]
     cols, rows = width // CELL_W, height // CELL_H
     # no key between the resize and the click: the screen is drawn for the new size already
-    assert (rows - 1) * CELL_H in _colour_changes(xwpe.screenshot(), 5 * CELL_W), \
-        "the bottom row is not drawn at y=%d before any key" % ((rows - 1) * CELL_H)
+    owner_api.wait_for(lambda: (rows - 1) * CELL_H in _colour_changes(xwpe.screenshot(), 5 * CELL_W),
+                       "the bottom row to be drawn at y=%d with no key pressed" % ((rows - 1) * CELL_H), DRAW_WAIT_S)
     far_col, far_row = cols - FAR_FROM_RIGHT, rows - FAR_FROM_BOTTOM      # a cell far from the origin
     px, py = far_col * CELL_W + CELL_W // 2, far_row * CELL_H + CELL_H // 2
     _, _, cell_x, cell_y, took_cols, took_rows = _click_and_read(xwpe, tmp_path, px, py)   # the first event
