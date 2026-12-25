@@ -129,8 +129,8 @@ def test_a_checkpoint_walk_does_not_enter_a_folder_swapped_for_a_link(tmp_path):
     (sub / "inner.txt").write_text("INNER\n")
     env = {"XWPE_TEST_FAULT": "ai-walk-swap-before-enter:1",
            "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(tree.out)}
-    server, boxes, screen, trace, results = _agent_run(
-        tree, ["TOOL read_file %s" % (tree.ws / "in.txt")], "auto", [], env_extra=env)
+    writes = "TOOL write_file %s\nnew\n@@END" % (tree.ws / "new.txt")     # a run that only reads takes no checkpoint
+    server, boxes, screen, trace, results = _agent_run(tree, [writes], "auto", [], env_extra=env)
     assert server.done(), screen
     assert "walk refused a folder that became a link" in trace, trace
 

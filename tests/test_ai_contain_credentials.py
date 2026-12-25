@@ -28,8 +28,7 @@ from build_config import requires
 from contain_support import steps_budget
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, \
-    pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys, \
-    open_the_waiting_question
+    pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys
 from gui_owner import REVIEW_SETTLED
 
 pytestmark = requires("enable-ai")
@@ -389,17 +388,13 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
             "the pane's frame was never drawn whole:\n" + "\n".join(s.display())
         # The first run ends after the mock's delay.  The pane is read back once the run
         # has ended: while it works, its status line ticks and its rows arrive, and a page
-        # read at one moment is not the page below it read at another.
-        assert wait_until(s, lambda: "changeset empty" in _read(tmp_path / "ai.trace")
-                          or "question waits for the user" in _read(tmp_path / "ai.trace"), 20,
+        # read at one moment is not the page below it read at another.  A run that only
+        # answers takes no checkpoint, so no review comes behind it.
+        assert wait_until(s, lambda: "agent end reason=" in _read(tmp_path / "ai.trace"), 20,
                           what="the end of the first run"), _read(tmp_path / "ai.trace")
         text = "\n".join(pane_text_with_history(
             s, ["containment on this system", "fs=none", "net=uncontrolled",
                 "NOT held", "files you can read"]))
-        # Paging the pane back pressed keys, so its review waits to be opened, empty as
-        # it is; the second request starts when it is over.
-        if "changeset empty" not in _read(tmp_path / "ai.trace"):
-            open_the_waiting_question(s)
         _run_agent(s, "second task")
         assert wait_screen(s, "[agent] task: second task", 8), \
             "the second run never started:\n" + "\n".join(s.display())

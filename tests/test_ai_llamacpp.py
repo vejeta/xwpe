@@ -330,13 +330,17 @@ def test_the_advice_names_the_setting_that_caps(tmp_path, server):
     assert "llama-server -c" not in pane and "AIContextTokens" not in pane, pane
 
 
+SHORT_ROWS = 22          # a pane of so few rows does not hold what the refused task says
+
+
 # @scenario SC-ai-agent-150
 @pytest.mark.parametrize("letter", ["g", "f"])
 def test_the_editor_reads_keys_after_a_task_that_did_not_fit(tmp_path, server, letter):
     """Nothing was sent, so there was no stream to let go of: the keyboard is still the editor's.  He types in his
     file, a click and Alt-A A take him to the pane, and PgUp scrolls it."""
     (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
-    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, server(entry=vllm_entry(4096)))) as s:
+    env = _env(tmp_path, server(entry=vllm_entry(4096)))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, rows=SHORT_ROWS) as s:
         s.key(ALT.AI); s.key(letter, delay=0.5)
         s.key("read the data file"); s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "refuse reason=window", POLL_S), _trace(tmp_path)
@@ -348,8 +352,9 @@ def test_the_editor_reads_keys_after_a_task_that_did_not_fit(tmp_path, server, l
             assert " AI " in next(r for r in s.display() if "✕" in r), "not in the pane:\n" + "\n".join(s.display())
             below = read_pane(s)
             s.key("\033[5~", delay=0.5)
-            if letter == "g":                      # beside Messages the pane is narrow and longer than its window
+            if letter == "g":                      # its text is longer than its window
                 assert read_pane(s) != below, "PgUp does not scroll the pane:\n" + "\n".join(s.display())
+            s.key("\033[6~", delay=0.5)            # PgDn: at its end again for the next way in
             s.key("\033[17~", delay=0.5)           # F6: on to another window
 
 
