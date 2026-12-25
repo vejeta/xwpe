@@ -18813,13 +18813,16 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 /**
  * ai_mp_row_cols - The screen columns a reason row takes.
  * @row: the row's text.
+ *
+ * What the user gets: the box is as wide as the words are drawn, a letter with its accents in the cell of
+ * the letter (the same unit the wrap cuts the row by), not one cell for each code point.
  */
 static int ai_mp_row_cols(const char *row)
 {
  int col = 0, i = 0, cols;
 
  while (row[i]) {
-  i += ai_pane_glyph_cols(row + i, col, &cols);
+  i += ai_pane_unit_cols(row + i, INT_MAX, col, &cols);
   col += cols;
  }
  return col;

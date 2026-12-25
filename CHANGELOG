@@ -3376,6 +3376,14 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A long name in a language server's list (workspace symbols, code lenses) is
+  cut on a whole letter and ends in the cut mark, with the file and line after
+  it kept, also when its letters carry accents.  Before, a name of accented
+  letters was cut by the bytes of a buffer and lost the mark.  The box that
+  says why no model was listed is as wide as its words are drawn: a letter
+  with an accent no longer counts as two cells.  Rows:
+  tests/test_lsp_pick_fit.py, tests/test_ai_model_reason_cells.py.
+
 * While another program writes much to the disk (a build, a copy), the assistant's
   questions to git about where your hooks are and what your repository's settings
   are no longer wait until all of it is written, and the checkpoint and review no

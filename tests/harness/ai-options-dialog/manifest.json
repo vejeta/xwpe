@@ -339,6 +339,13 @@
    "status": "covered"
   },
   {
+   "id": "SC-ai-model-reason-cells",
+   "requirement": "The box that says why no model was listed is as wide as its longest row is drawn: a letter with an accent is one cell",
+   "layer": "ncurses",
+   "test": "tests/test_ai_model_reason_cells.py::test_the_reason_box_is_as_wide_as_its_longest_row_is_drawn",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-22",
    "requirement": "Model picker",
    "layer": "ncurses",
