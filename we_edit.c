@@ -3302,14 +3302,24 @@ static int e_window_full(FENSTER *f, int n)
  * Up, Down, Page Up and Page Down (with or without Shift) land on the
  * remembered screen column, so a trip through a short row and back ends
  * where it started.  Every other key makes the column it lands on the one
- * to remember.
+ * to remember.  The key table says which keys they are, so Ctrl-P and Ctrl-N of
+ * the Borland keys are among them; in Alt-J's mode those are characters of the text.
+ * @f: the window the key went to.
  */
-static int e_key_is_vertical_move(int c)
+static int e_key_is_vertical_move(FENSTER *f, int c)
 {
- int key = wpe_key_unshifted(c);
-
- return(key >= 0 && (key == wpe_key_unshifted(CUP) || key == wpe_key_unshifted(CDO) ||
-                     key == wpe_key_unshifted(BUP) || key == wpe_key_unshifted(BDO)));
+ if (c >= 0 && c < ' ' && f->ins > 1 && f->ins != WPE_INS_READONLY)
+  return(0);
+ switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_CURSOR))
+ {
+  case WPE_ACT_CURSOR_UP:
+  case WPE_ACT_CURSOR_DOWN:
+  case WPE_ACT_PAGE_UP:
+  case WPE_ACT_PAGE_DOWN:
+   return(1);
+  default:
+   return(0);
+ }
 }
 
 /**
@@ -3695,7 +3705,7 @@ weiter:
    redraw = e_key_leaves(e, b, &indent_step);
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
    e_cursor(f, 1);
-   if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
+   if (!e_key_is_vertical_move(f, c)) b->clsv = b->cl;
    if (!e_paste_defers_paint(e, f))
    {
     if (redraw)

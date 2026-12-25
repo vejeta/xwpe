@@ -225,6 +225,8 @@ Bugs fixed in 1.6.x:
   another line or by too much or too little, so what was saved hung on the
   width of the window.  They read the whole line.  A Shift key pressed at an end of the block where a line wraps moves
   that end, as elsewhere.
+* Ctrl-P and Ctrl-N of the Borland keys forgot the column on the way through a
+  short line.  They keep it, as Up and Down do.
 * Ctrl-R of a letter typed over another left the cursor in front of it, so the
   next letter went over the one just redone.  The cursor stands behind it, as
   when it was typed.

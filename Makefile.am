@@ -4077,6 +4077,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
   tests/test_redo_of_an_overwrite.py \
+  tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \
   tests/test_write_owner.py \
