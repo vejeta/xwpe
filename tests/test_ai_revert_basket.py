@@ -21,7 +21,7 @@ from build_config import requires
 from seen_premise import reports_birth_time
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import ALT_X, Ws
-from wpe_driver import wait_screen, wait_trace, wait_until
+from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_until
 
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
 
@@ -295,6 +295,68 @@ def test_a_file_linked_in_from_a_store_does_not_go_in(tmp_path, git):
         assert sorted(_in_basket(ws)) == ["ws-reverted/n.txt"] + ([] if told else ["ws-reverted/p.js"]), _in_basket(ws)
         assert not (ws.dir / "p.js").exists(), screen
         assert (tmp_path / "store" / "p.js").read_text() == "a package\n"
+
+
+def _loose_over_a_tracked_one(tmp_path, then="", remove=None):
+    """git has d/a.txt; loose.txt it does not have, and the run moves that over the first."""
+    ws = _ws(tmp_path, "mv loose.txt d/a.txt" + then, remove=remove)
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "a.txt").write_text("the old one\n")
+    ws.commit("d/a.txt")
+    (ws.dir / "loose.txt").write_text(HIS)
+    return ws
+
+
+# @scenario SC-ai-revert-basket-19
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("sandbox", [True, False], ids=["sandbox", "no-sandbox"])
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, closed, sandbox):
+    """His only copy: in an open folder it goes into the wastebasket and the old text is back, in a closed one, where no
+    row showed it, it stays.  Where the system does not tell when a file was made, the way back alone has it."""
+    ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
+    if sandbox:
+        del ws.env["XWPE_AI_CONTAIN_FORCE"]
+    told = reports_birth_time(tmp_path)
+    try:
+        with ws.start() as s:
+            _review(ws)
+            screen = _r(ws)
+            text = (ws.dir / "d" / "a.txt").read_text()
+            if not told:
+                assert text == "the old one\n", screen
+                return
+            assert ALL not in screen, screen
+            if closed:
+                assert text == HIS and "kept" in screen and not _in_basket(ws), screen
+                return
+            assert text == "the old one\n" and _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+            assert "1 older file in the wastebasket" in screen and "new file" not in screen.split("reverted;")[1], screen
+            named = "It is in the wastebasket, in ws-reverted."
+            assert named in " ".join("\n".join(pane_text_with_history(s, [named])).split()), shown(s)
+            _again(ws)
+            _r(ws, 2)
+            assert (ws.dir / "d" / "a.txt").read_text() == HIS, shown(s)
+            _again(ws)
+            _r(ws, 3)
+            assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", shown(s)
+        assert _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
+# @scenario SC-ai-revert-basket-20
+@pytest.mark.parametrize("why", ["in-the-way", "for-good"])
+def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
+    ws = _loose_over_a_tracked_one(tmp_path, remove="now" if why == "for-good" else None)
+    if why == "in-the-way":
+        _basket(ws).write_text("a file is in the way\n")
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        told = reports_birth_time(tmp_path)
+        assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
+        assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
 
 
 @pytest.fixture

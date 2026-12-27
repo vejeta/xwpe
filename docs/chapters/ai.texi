@@ -1169,7 +1169,9 @@ one folder for each review, named after the project (@file{proj-reverted}, then
 @file{proj-reverted-2}), at the paths they had, and two rows after the last line say so.
 @kbd{Alt-A O}, then @kbd{r}, takes them out again.  A file whose text the assistant wrote
 with its own tools does not go there, nor does one that was linked in and stands where it
-came from.  When @code{Options > File Manager} says that
+came from.  A file of yours that the run moved over a tracked one goes there too before
+the old text comes back, and the pane names it; when the wastebasket cannot have it, it
+stays where it is and counts as kept.  When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
 When your home is on another disk than the project, a file over 64 MB, and what goes over
 256 MB in one review, stays where it is, and the pane names it.  @kbd{Esc} ends such a copy:

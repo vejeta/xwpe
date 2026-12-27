@@ -605,7 +605,9 @@ Bugs fixed in 1.6.x:
   ("proj-reverted"), at the paths they had.  One of them can be yours: a command may have
   moved it in from another disk.  When the File Manager deletes for good, r does too and
   says so.  What the assistant wrote with its own tools is not kept there.  The quit asks
-  about the wastebasket only when it holds something you removed yourself.  Rows:
+  about the wastebasket only when it holds something you removed yourself.  A file of
+  yours that git does not have, and that a command moved over one it has, goes there too
+  before the old text comes back; r wrote over it, and it was the only one.  Rows:
   tests/test_ai_revert_basket.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took

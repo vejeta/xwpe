@@ -8105,6 +8105,7 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
    text the assistant wrote itself does not: it is in the run's record.  When his File Manager deletes for good, r does. */
 static WpeFileOpHeap ws_heap = { .fd = -1 };
 static int           ws_heap_in;        /* since the last line about it: files that went in */
+static int           ws_heap_his;       /* and files of his that stood in the place of an old one */
 static int           ws_heap_deleted;   /* and files that were deleted for good */
 static int           ws_heap_took;      /* the file r is at went in */
 static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
@@ -8201,9 +8202,15 @@ static void ws_heap_say(FENSTER *f)
 {
  char line[WPE_NAME_SIZE + 120];
 
- if (ws_heap_in > 0 && ws_heap.fd >= 0) {
-  WPE_FMT_SHOWN(line, "[AI] %d new file%s in the wastebasket", ws_heap_in, ws_heap_in == 1 ? "" : "s");
-  wpe_ai_message(line, f);
+ if (ws_heap_in + ws_heap_his > 0 && ws_heap.fd >= 0) {
+  if (ws_heap_in > 0) {
+   WPE_FMT_SHOWN(line, "[AI] %d new file%s in the wastebasket", ws_heap_in, ws_heap_in == 1 ? "" : "s");
+   wpe_ai_message(line, f);
+  }
+  if (ws_heap_his > 0) {
+   WPE_FMT_SHOWN(line, "[AI] %d older file%s in the wastebasket", ws_heap_his, ws_heap_his == 1 ? "" : "s");
+   wpe_ai_message(line, f);
+  }
   WPE_FMT_SHOWN(line, "   in %s", ws_heap.name);
   wpe_ai_message(line, f);
   if (WpeEditor && FM_EMPTIES_AT_EXIT(WpeEditor->flopt)) wpe_ai_message("   until you quit", f);
@@ -8214,8 +8221,8 @@ static void ws_heap_say(FENSTER *f)
   wpe_ai_message(line, f);
   wpe_ai_message("   as Options > File Manager says", f);
  }
- wpe_ai_trace("revert basket files=%d deleted=%d", ws_heap_in, ws_heap_deleted);
- ws_heap_in = ws_heap_deleted = 0;
+ wpe_ai_trace("revert basket files=%d his=%d deleted=%d", ws_heap_in, ws_heap_his, ws_heap_deleted);
+ ws_heap_in = ws_heap_his = ws_heap_deleted = 0;
 }
 
 /** ws_heap_settle - The review of an earlier start is opened: did that editor's revert put files into the wastebasket? */
@@ -9647,6 +9654,36 @@ static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown
  return WS_REVERT_KEPT;
 }
 
+/**
+ * ws_his_goes_to_basket - Before r writes the old text at a name, put his file that the run moved there into the wastebasket.
+ * @f: any window of the editor; @path: the file.
+ * Return: 0 when it is in there and the name is free, WS_REVERT_KEPT when it stays as it is (said), -1 when Esc stopped it (said).
+ *
+ * What the user gets: a command moved a file git does not have over one it has.  He wants the old one back, and his
+ * own text with it: it was the only one, and the way back has it for a while only.
+ */
+static int ws_his_goes_to_basket(FENSTER *f, const char *path)
+{
+ char leaf[WPE_PATH_SIZE], *line;
+ WpeSeen look;
+ int dirfd, rc = -1;
+
+ if (!ws_basket_wanted())
+  return ws_revert_his_stays(f, path, "would be deleted for good, as Options > File Manager says");
+ if (ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 0) <= 0) return -1;
+ if (wpe_seen_look_at(dirfd, leaf, 0, &look) == 0) rc = ws_take_judged(f, path, dirfd, leaf, &look, 0);
+ close(dirfd);
+ if (rc != 0 && ws_heap_stopped) return -1;
+ if (rc != 0) return ws_revert_his_stays(f, path, "did not go into the wastebasket");
+ ws_heap_in--;                             /* it is no new file: it has a line of its own */
+ ws_heap_his++;
+ line = wpe_fmt_dup("%s was older than the run, which had put it in the place of the file that is back now.  It is in the wastebasket, in %s.", path, ws_heap.name);
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert put his file into the basket %s", path);
+ return 0;
+}
+
 /** ws_say_put_back_unseen - The old text took the place of one nobody had seen: the run's, or one of his that the run moved there. */
 static void ws_say_put_back_unseen(FENSTER *f, const char *path)
 {
@@ -9691,19 +9728,22 @@ static void ws_shown_met_ignored(FENSTER *f)
  */
 static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
- int rc = 0, take_away = kind == WPE_CK_CREATED, image;
- if (ws_is_run_backup(path)) return 0;       /* the price of a write, not the run's work */
+ int rc = 0, take_away = kind == WPE_CK_CREATED, image, his;
+ if (ws_is_run_backup(path)) return 0;      /* the price of a write, not the run's work */
  if (kind == WPE_CK_BITS) return ws_revert_bits(f, path);
  if ((take_away || wpe_ckrec_kind_is_kept(kind)) && !ws_was_shown(path)) return ws_revert_never_shown(f, path);
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
- if (!take_away && !ws_was_shown(path) && ws_is_his_in_its_place(path))
-  return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
+ his = !take_away && ws_is_his_in_its_place(path);
+ if (his && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
+ if (his) rc = ws_his_goes_to_basket(f, path);
+ if (rc != 0) return rc;
  if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  else if (ck_mode == WS_CK_KEPT) rc = ws_revert_kept(f, path);
+ if (rc != 0 && his && ws_heap_give_back(f, path) > 0) ws_heap_his--;      /* the old text did not come: his file stands there again */
  if (rc != 0) return rc;
  if (!ws_was_shown(path)) ws_say_put_back_unseen(f, path);
  if (!take_away) ws_reload_window(f, path);
