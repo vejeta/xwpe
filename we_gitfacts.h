@@ -114,6 +114,14 @@ int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len,
 int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir,
                                     const char *written);
 
+/* Does the listing hold a "%(prefix)/" path while git has not said what it puts
+   there?  Ask it before the listing is taken: a path that needs it and has none
+   marks the facts incomplete. */
+int wpe_gitfacts_needs_prefix(const char *listing, size_t len);
+/* What git puts for "%(prefix)/": its answer, "" when it keeps the words as they
+   are, NULL when it gave none. */
+void wpe_gitfacts_prefix_set(const char *prefix);
+
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);
 

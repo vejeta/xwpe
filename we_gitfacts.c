@@ -1,6 +1,7 @@
 /* we_gitfacts.c -- what git itself says it runs or reads.  See we_gitfacts.h. */
 #include <ctype.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -34,6 +35,8 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_SYSTEM_CONFIG   "/etc/gitconfig"
 /* The name a repository's git folder, or the file that names it, has in its work tree. */
 #define GF_DOTGIT          ".git"
+/* The start of a path git takes for the folder it is installed in. */
+#define GF_PREFIX_WORD     "%(prefix)/"
 /* How the keys begin, as git prints them, of the includes a later checkout or a new remote turns on. */
 #define GF_BRANCH_INCLUDE  "includeif.onbranch:"
 #define GF_REMOTE_INCLUDE  "includeif.hasconfig:"
@@ -462,19 +465,73 @@ static int gf_key_is_include(const char *key)
  return strncmp(key, "include", 7) == 0 && n >= 5 && strcmp(key + n - 5, ".path") == 0;
 }
 
+/* What git puts for "%(prefix)/" at the start of a path, as it said it: "" when it takes the words as they are.
+   gf_prefix_known 0: it has not said. */
+static char gf_prefix[WPE_PATH_SIZE];
+static int gf_prefix_known;
+
+/** wpe_gitfacts_prefix_set - See we_gitfacts.h. */
+void wpe_gitfacts_prefix_set(const char *prefix)
+{
+ gf_prefix_known = prefix && wpe_path_copy(gf_prefix, sizeof gf_prefix, prefix) == 0;
+}
+
+/** wpe_gitfacts_needs_prefix - See we_gitfacts.h. */
+int wpe_gitfacts_needs_prefix(const char *listing, size_t len)
+{
+ const size_t n = sizeof GF_PREFIX_WORD - 1;
+ size_t i;
+
+ for (i = 0; !gf_prefix_known && i + n <= len; i++)
+  if (memcmp(listing + i, GF_PREFIX_WORD, n) == 0)
+   return 1;
+ return 0;
+}
+
 /**
- * gf_untilde - A path of a config with its "~/" put as the home git takes it for, $HOME.
- * @out/@sz: receive it.  Return: 0, or -1 for another user's home ("~name") and a path that does not fit.
+ * gf_home_of - The home "~name" stands for: $HOME for "~", that account's for another.
+ * @name/@n: the name, without the "~".  Return: 0, or -1 when there is none (git then stops too).
  */
-static int gf_untilde(const char *word, char *out, size_t sz)
+static int gf_home_of(const char *name, size_t n, char *out, size_t sz)
+{
+ char who[WPE_PATH_SIZE];
+ const struct passwd *pw;
+
+ if (n == 0)
+  return wpe_user_home(out, sz);
+ if (n >= sizeof who)
+  return -1;
+ memcpy(who, name, n);
+ who[n] = '\0';
+ pw = getpwnam(who);
+ return pw && pw->pw_dir ? wpe_path_copy(out, sz, pw->pw_dir) : -1;
+}
+
+/**
+ * gf_expand - A path of a config as git takes it: "~/" and "~name/" are homes, "%(prefix)/" is where git is
+ * installed.
+ * @f: marked incomplete when git has not said where that is; @out/@sz: receive the path.
+ * Return: 0, or -1 when it cannot be told.
+ */
+static int gf_expand(WpeGitFacts *f, const char *word, char *out, size_t sz)
 {
  char home[WPE_PATH_SIZE];
+ size_t n;
 
+ if (strncmp(word, GF_PREFIX_WORD, sizeof GF_PREFIX_WORD - 1) == 0) {
+  if (!gf_prefix_known) {
+   f->failed = 1;
+   return -1;
+  }
+  return gf_prefix[0] ? wpe_path_join(out, sz, gf_prefix, word + sizeof GF_PREFIX_WORD - 1)
+                      : wpe_path_copy(out, sz, word);
+ }
  if (word[0] != '~')
   return wpe_path_copy(out, sz, word);
- if (word[1] != '/' || wpe_user_home(home, sizeof home) != 0)
+ n = strcspn(word + 1, "/");
+ if (gf_home_of(word + 1, n, home, sizeof home) != 0)
   return -1;
- return wpe_path_join(out, sz, home, word + 2);
+ return word[1 + n] ? wpe_path_join(out, sz, home, word + 2 + n) : wpe_path_copy(out, sz, home);
 }
 
 /**
@@ -524,7 +581,7 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
 
  if (!value[0])
   return 0;
- if (gf_untilde(value, path, sizeof path) != 0)
+ if (gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
   return -1;
@@ -544,7 +601,7 @@ static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir
 {
  char path[WPE_PATH_SIZE];
 
- if (!value[0] || gf_untilde(value, path, sizeof path) != 0)
+ if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, dir, path, 1, 1) != 0)
   return -1;
@@ -576,7 +633,7 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
   if (first && w[0] == '!')
    w++;                         /* an alias that runs a shell command */
   first = 0;
-  if (!w[0] || w[0] == '-' || w[0] == '$' || gf_untilde(w, whole, sizeof whole) != 0)
+  if (!w[0] || w[0] == '-' || w[0] == '$' || w[0] == '%' || gf_expand(f, w, whole, sizeof whole) != 0)
    continue;
   w = whole;
   if (gf_add_relative(f, dir, w, 0, 1) != 0 ||

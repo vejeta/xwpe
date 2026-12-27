@@ -14544,9 +14544,34 @@ static void ws_user_answer_free(WsUserAnswer *user)
  memset(user, 0, sizeof *user);
 }
 
+/* Asks git what it puts for "%(prefix)/" at the start of a path. */
+#define WS_GIT_PREFIX_ARGS "-c 'xwpe.prefix=%(prefix)/' config --type=path --get xwpe.prefix"
+
+/**
+ * ws_git_prefix_learn - Ask git where it is installed, when a listing needs it and it has not said.
+ * @listing: git's listing of a config, or NULL.
+ *
+ * What the user gets: a hooks folder or an include written "%(prefix)/..." is asked about like any other.  A
+ * config with no such path costs no start of git.
+ */
+static void ws_git_prefix_learn(const char *listing, size_t len)
+{
+ size_t n;
+ char *out;
+
+ if (!listing || !wpe_gitfacts_needs_prefix(listing, len)) return;
+ out = ws_git_answer("", WS_GIT_PREFIX_ARGS, 1, &n);
+ if (!out) return;
+ for (n = strcspn(out, "\r\n"); n > 1 && out[n - 1] == '/'; n--) {}
+ out[n] = '\0';
+ wpe_gitfacts_prefix_set(out[0] == '/' ? out : "");
+ free(out);
+}
+
 /** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
 static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
 {
+ ws_git_prefix_learn(user->text, user->len);
  if (user->refused) wpe_gitfacts_refuse(facts);
  else if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
           wpe_gitfacts_user_files_done(facts) != 0)
@@ -14731,6 +14756,7 @@ static int ws_included_ask(const char *dir, const char *top, const char *file, W
  if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
  text = ws_included_text(dir, file, "--includes", &len);
  if (!text) return ws_git_answer_refused ? 0 : -1;
+ ws_git_prefix_learn(text, len);
  ok = ws_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
  free(text);
  return ok ? 0 : -1;
@@ -14785,6 +14811,7 @@ static int ws_included_show(const char *dir, const char *top, const char *file, 
  text = ws_included_text(dir, real, "--no-includes", &len);
  wpe_contain_facts_file_also(NULL);
  if (!text) return -1;
+ ws_git_prefix_learn(text, len);
  ok = ws_listings_add(&kept->listing, text, len) == 0 &&
       wpe_gitfacts_take_hidden_config(found, text, len, top, file) == 0;
  free(text);
@@ -14833,6 +14860,7 @@ static int ws_included_listings(const char *dir, const char *top, const char *co
  size_t i;
  int ok;
 
+ ws_git_prefix_learn(config, len);
  wpe_gitfacts_init(&seen);
  wpe_gitfacts_init(&outside);
  ok = wpe_gitfacts_take_config(&seen, config, len, top) == 0;

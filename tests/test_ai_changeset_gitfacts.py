@@ -744,6 +744,39 @@ def test_an_ordinary_file_beside_another_branchs_config_is_not_asked_about(tmp_p
     assert (ws / "notes.txt").read_text() == SCRIPT
 
 
+def _way_by(start, target):
+    """@target as git's "~name/" or "%(prefix)/" spell it: the word and the way from there."""
+    if start == "name":
+        user = pwd.getpwuid(os.getuid())
+        return "~%s/%s" % (user.pw_name, os.path.relpath(os.path.realpath(str(target)), os.path.realpath(user.pw_dir)))
+    said = host_git.run(["config", "--file", "/dev/stdin", "--type=path", "a.b"], input="[a]\n\tb = %(prefix)/x\n",
+                        stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.strip()
+    return "%%(prefix)/%s" % os.path.relpath(os.path.realpath(str(target)), os.path.realpath(os.path.dirname(said)))
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("start", ["name", "prefix"])
+@pytest.mark.parametrize("what", ["the-include", "the-hooks-folder"])
+def test_a_hooks_folder_spelled_as_git_expands_it_asks(tmp_path, what, start):
+    """git takes "~name/" for that account's home and "%(prefix)/" for where it is installed.  An include or a
+    hooks folder for another branch written so is learned too."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    named = str(home / "feat.cfg")
+    folder = str(ws / "shared")
+    if what == "the-include":
+        named = _way_by(start, named)
+    else:
+        folder = _way_by(start, folder)
+    (home / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % folder)
+    _git(ws, "config", "includeIf.onbranch:feat.path", named)
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
 # @scenario SC-ai-contain-r5-facts-hooks
 def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
     """A git older than 2.31 does not know --path-format.  The hooks folder is learned from such a git all the same:
