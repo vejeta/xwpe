@@ -8680,6 +8680,82 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  return 0;
 }
 
+/* ---- what the review has shown -------------------------------------------
+   r takes a file away only when a row of the review named it.  It opens folders the run had closed, and what it meets
+   in them nobody has seen: a new file there can be the run's, or one of his that the run moved in, and neither its
+   times nor the folder's tell which.  Such a file stays, and is named and counted.  An old text the checkpoint holds is
+   put back all the same, and the pane names the file: the way back has the text that was there. */
+static struct {
+ char **name;             /* sorted; the files of the rows, and the new files git ignores that were there to be seen */
+ int    n, cap;
+ int    on;               /* 1 while r is at work: an answer about one file is about a file he was shown */
+ int    met;              /* ignored files met in the folders r opened: they have no row */
+} ws_shown;
+
+/** ws_shown_forget - r is over. */
+static void ws_shown_forget(void)
+{
+ wpe_ai_free_list(ws_shown.name, ws_shown.n);
+ memset(&ws_shown, 0, sizeof ws_shown);
+}
+
+/** ws_shown_take - r begins: what did the review show?  @c/@n: its rows. */
+static void ws_shown_take(const ws_change *c, int n)
+{
+ const char **made;
+ int i, ignored = ck_mode == WS_CK_KEPT ? 0 : wpe_ckrec_ignored_made(ck_rec, &made);
+
+ ws_shown_forget();
+ for (i = 0; i < n; i++) if (i == 0 || strcmp(c[i].path, c[i - 1].path) != 0) ws_list_push(&ws_shown.name, &ws_shown.n, &ws_shown.cap, ws_strdup(c[i].path));
+ for (i = 0; i < ignored; i++) ws_list_push(&ws_shown.name, &ws_shown.n, &ws_shown.cap, ws_strdup(made[i]));
+ for (i = 0; ck_back_way && i < ck_kept.n; i++) ws_list_push(&ws_shown.name, &ws_shown.n, &ws_shown.cap, ws_strdup(ck_kept.file[i].path));      /* ws_back_show names each */
+ if (ignored > 0) free(made);
+ if (ws_shown.n > 0) qsort(ws_shown.name, (size_t)ws_shown.n, sizeof *ws_shown.name, ws_bits_name_order);
+ ws_shown.on = 1;
+}
+
+/** ws_was_shown - Has the review named this file? */
+static int ws_was_shown(const char *path)
+{
+ return !ws_shown.on || (ws_shown.n > 0 && bsearch(&path, ws_shown.name, (size_t)ws_shown.n, sizeof *ws_shown.name, ws_bits_name_order) != NULL);
+}
+
+/** ws_revert_never_shown - Say that r leaves a file it met in a folder it opened.  Return: WS_REVERT_KEPT. */
+static int ws_revert_never_shown(FENSTER *f, const char *path)
+{
+ char *line = wpe_fmt_dup("%s was in a closed folder, so the review had not shown it.  It stays.", path);
+
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert left %s: the review had not shown it", path);
+ return WS_REVERT_KEPT;
+}
+
+/** ws_say_put_back_unseen - The old text took the place of one nobody had seen: the run's, or one of his that the run moved there. */
+static void ws_say_put_back_unseen(FENSTER *f, const char *path)
+{
+ char *line = wpe_fmt_dup("%s was in a closed folder, so the review had not shown it.  Its old text is back; "
+                          "take the revert back to have the other one.", path);
+
+ if (line) wpe_ai_pane_note(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert put back unseen %s", path);
+}
+
+/** ws_shown_met_ignored - Name and count the files git ignores that are in the folders r has opened: no row is about them. */
+static void ws_shown_met_ignored(FENSTER *f)
+{
+ const char **made;
+ int i, n = ck_mode == WS_CK_KEPT ? 0 : wpe_ckrec_ignored_made(ck_rec, &made);
+
+ for (i = 0; i < n; i++) {
+  if (ws_was_shown(made[i])) continue;
+  (void)ws_revert_never_shown(f, made[i]);
+  ws_shown.met++;
+ }
+ if (n > 0) free(made);
+}
+
 /**
  * ws_revert_path - Put one file back the way the checkpoint found it.
  * @f: any window of the editor; @path: the file to put back;
@@ -8692,6 +8768,7 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  * could not be written back, and a checkpoint that holds no before image of the
  * file at all.  A file the record says was moved, linked, replaced or removed
  * with no copy is not touched: it is WS_REVERT_KEPT, and the pane has said why.
+ * Nor is a new file that no row of the review named (ws_was_shown).
  * Return: 0 when the file is back, -1 when it kept the change, WS_REVERT_KEPT
  * when it was left alone on purpose.
  */
@@ -8700,6 +8777,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  int rc = 0, take_away = kind == WPE_CK_CREATED, image;
  if (ws_is_run_backup(path)) return 0;       /* the price of a write, not the run's work */
  if (kind == WPE_CK_BITS) return ws_revert_bits(f, path);
+ if ((take_away || wpe_ckrec_kind_is_kept(kind)) && !ws_was_shown(path)) return ws_revert_never_shown(f, path);
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
@@ -8708,6 +8786,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  else if (ck_mode == WS_CK_KEPT) rc = ws_revert_kept(f, path);
  if (rc != 0) return rc;
+ if (!ws_was_shown(path)) ws_say_put_back_unseen(f, path);
  if (!take_away) ws_reload_window(f, path);
  wpe_ai_trace("changeset revert %s", path);
  return 0;
@@ -15637,6 +15716,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
  int m = 0, left, round;
 
  memset(&first, 0, sizeof first);
+ ws_shown_take(c, n);
  for (round = 0; round < WS_FOLDERS_DEEP && ws_folders_first(f, c, n, &first) > 0; round++) {
   ws_free_changes(again, m);
   ws_look_again(f, &again, &m);
@@ -15644,7 +15724,9 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
   c = again;
   n = m;
  }
+ if (round > 0) ws_shown_met_ignored(f);
  left = ws_revert_rows(f, c, n, unseen, &first, not_reverted);
+ ws_shown_forget();
  ws_free_changes(again, m);
  wpe_ai_free_list(first.refused, first.n);
  return left;
@@ -15673,7 +15755,7 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, const WsF
 {
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
- int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, at, i, pass, ahead = 0;
+ int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, at, i, pass, ahead = 0, met = ws_shown.met;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  /* Three sweeps: what the run made goes first (a file or a link it put where a folder was), so a
@@ -15705,14 +15787,14 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, const WsF
  }
  ws_restore_ahead_drop();
  wpe_ai_wait_scope_leave(&scope);
- *not_reverted = nb + nk;                  /* a revert that failed or kept a file is no answer */
+ *not_reverted = nb + nk + met;            /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
  if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, first->opened + ns - nb - nk, ck_kept.n - (first->opened + ns - nb - nk));
- else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
+ else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met, unseen);     /* never "ALL changes reverted" over files a stop left */
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
  wpe_ai_free_list(seen, ns);
- wpe_ai_trace("changeset revert all failed=%d kept=%d left=%d", nb, nk, left);
+ wpe_ai_trace("changeset revert all failed=%d kept=%d left=%d", nb, nk + met, left);
  return left;
 }
 
