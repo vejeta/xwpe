@@ -586,6 +586,18 @@ Bugs fixed in 1.6.x:
   changes reverted".  Bits you changed after the run stay.  A file that the run made
   unreadable hid every other change in a git repository: git gave up at it.  Rows:
   tests/test_ai_revert_bits.py.
+* An editor that was killed soon after a run over many files keeps all of them for r
+  at the next start: in a git repository the old texts are read from what the
+  checkpoint holds.  Before, r left most of them ("336 kept").  The list of what a run
+  changed is on disk sooner, and the wait after a run over many files is shorter.
+  Rows: tests/test_ai_open_run_after.py.
+* A folder that a command of the assistant made and closed (chmod 000) is a row of the
+  review, "new folder, closed".  r leaves it and names it, for nobody has seen what is
+  in it; f opens it and shows that.  In a git repository nothing named it.
+* r gives back a whole folder tree, whatever a command of the assistant removed in it,
+  made in it and closed: it opens the closed and read-only folders on its way, and
+  each has its own mode again at the end.  Empty folders the command made go too; they
+  stayed below "ALL changes reverted".  Rows: tests/test_ai_revert_trees.py.
 * r opens a folder that a command of the assistant closed (chmod 000) and puts back
   what is in it.  The review said nothing of such a folder in a git repository, and r
   said "ALL changes reverted".  A folder that stays closed is named in the last line.
@@ -599,6 +611,21 @@ Bugs fixed in 1.6.x:
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the
   review said "this run changed a git attributes or filter setting".
+* In a project that is a folder below the top of its git repository, the review lists the
+  new text of a file whose mode a command changed too.  It was compared with a file of
+  the same name at the top, and could be missing.  Rows: tests/test_ai_revert_bits.py.
+* A file of yours that a command moved into the project from outside is no longer taken
+  for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
+  it away, and it was the only one.  Files that a package tool linked in from its store
+  still go with r, while the store has them.  Rows: tests/test_ai_revert_bits.py.
+* The review calls no file removed that is still there: in a folder that a command left
+  at mode 0400 (its names can be read, its files cannot) all of them were "removed, no
+  copy" when there was no git.  Rows: tests/test_ai_revert_bits.py.
+* "ALL changes reverted" is said only after a new look at the files.  It was also said
+  when you had kept a file with y before, and without git when you took a revert back
+  and reverted again.  What is left is counted, and the pane names it.  A link that a
+  command made again to the same place is no change: the review listed it, and without
+  git r counted it as kept.  Rows: tests/test_ai_revert_bits.py.
 * In a review read file by file (f), Enter goes on past a file that is only named
   ("r leaves it. Enter = next").  From the second question on Enter did nothing there,
   and only Esc got you out.  Rows: tests/test_ai_open_run.py.

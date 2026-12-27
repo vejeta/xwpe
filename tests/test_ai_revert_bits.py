@@ -18,6 +18,7 @@ import gui_owner
 import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
+from seen_premise import reports_birth_time
 from test_ai_host_review_turn import shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import AT_THE_START, Ws
@@ -278,6 +279,38 @@ def test_text_he_wrote_without_opening_the_folder_is_his(tmp_path, git, bits, wa
         _open_folders(ws)
 
 
+# @scenario SC-ai-revert-bits-39
+@pytest.mark.parametrize("bits, he", [("100", "nobody"), ("111", "nobody")] +
+                         [(bits, he) for bits in ("300", "311") for he in ("nobody", "new-file", "moved-in", "link-in")])
+def test_a_folder_left_with_an_x_bit_goes_back_but_for_what_he_did(tmp_path, bits, he):
+    """The names in it cannot be listed, and with an x bit he can still work in it by name.  With nobody there r is whole."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; echo new > d/new.txt; chmod %s d" % bits)
+    his = ws.dir / "d" / "his.txt"
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            if he == "new-file":
+                his.write_text("mine\n")
+            elif he != "nobody":
+                (tmp_path / "old.txt").write_text("mine\n")
+                os.utime(tmp_path / "old.txt", (1, 1))
+                (os.rename if he == "moved-in" else os.link)(tmp_path / "old.txt", his)
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+            assert wait_screen(s, "kept", 20) and ALL not in shown(s), shown(s)      # new.txt: no row had named it
+            _open_folders(ws)
+            assert (ws.dir / "d/new.txt").read_text() == "new\n", shown(s)
+            if he == "nobody":
+                assert (ws.dir / "d/in.txt").read_text() == "his\n", shown(s)
+            else:
+                assert his.read_text() == "mine\n", shown(s)
+    finally:
+        _open_folders(ws)
+
+
 # @scenario SC-ai-revert-bits-34
 @GIT
 def test_text_he_wrote_into_a_file_the_run_made_unreadable_is_his(tmp_path, git):
@@ -294,8 +327,147 @@ def test_text_he_wrote_into_a_file_the_run_made_unreadable_is_his(tmp_path, git)
         assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
         assert wait_screen(s, "kept", 20), shown(s)
         assert ALL not in shown(s), shown(s)
+        if git:
+            text = "\n".join(pane_text_with_history(s, ["Its text may have been changed since the run ended"]))
+            assert "Its text may have been changed since the run ended" in text, text
         (ws.dir / "key.txt").chmod(0o644)
         assert (ws.dir / "key.txt").read_text() == "run\nmine\n", shown(s)
+
+
+def _r_and_its_last_line(ws, count):
+    """r at the open review; the screen once the revert number `count` is through."""
+    ws.answer("r")
+    assert wait_until(ws.s, lambda: ws.trace().count("changeset revert all failed=") >= count, 60, what="the revert"), shown(ws.s)
+    ws.s._drain(0.5)
+    return shown(ws.s)
+
+
+# @scenario SC-ai-revert-bits-35
+@GIT
+def test_a_second_r_says_all_only_of_files_that_are_back(tmp_path, git):
+    """r, the way back, r again.  Without git nobody has the old text of what is in d: it is still the run's after both,
+    and the second r, which has only the list of the first, must not call that ALL."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            first = _r_and_its_last_line(ws, 1)
+            assert (ALL in first) == git, first
+            _open_again(ws)
+            _r_and_its_last_line(ws, 2)
+            assert wait_screen(s, "brought back", 20), shown(s)
+            _open_again(ws)
+            _r_and_its_last_line(ws, 3)
+            assert _bits(ws.dir / "d") == 0o755, shown(s)
+            texts = [(ws.dir / name).read_text() for name in IN_D]
+            assert texts == (["his\n"] * 2 if git else ["run\n"] * 2)
+            rows = shown(s).split("brought back")[-1]
+            assert (ALL in rows) == git, rows
+            assert git or "reverted; 2 kept" in rows, rows
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-37
+def test_a_second_r_counts_a_file_without_an_old_text(tmp_path):
+    """The same with no folder and no mode in it: without git nobody has the old text of a file too large to copy."""
+    ws = _workspace(tmp_path, False, "echo run > a.txt; echo new > new.txt", {"a.txt": ("a" * 4000001, 0o644)})
+    with ws.start() as s:
+        _reviewed(ws)
+        for count, there in ((1, False), (2, True), (3, False)):
+            if count > 1:
+                _open_again(ws)
+            screen = _r_and_its_last_line(ws, count)
+            assert (ws.dir / "new.txt").exists() == there and (ws.dir / "a.txt").read_text() == "run\n", screen
+        assert ALL not in screen and "reverted; 1 kept" in screen.split("brought back")[-1], screen
+
+
+# @scenario SC-ai-revert-bits-36
+@GIT
+def test_a_file_he_kept_is_not_in_all(tmp_path, git):
+    """He keeps the first file with y, leaves the rest for later, and takes that back with r: one file is the run's still."""
+    ws = _workspace(tmp_path, git, "chmod 755 a.txt; chmod 755 b.txt", {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    with ws.start() as s:
+        _reviewed(ws)
+        ws.answer("f")
+        assert wait_screen(s, "a.txt ?  y = keep", 20), shown(s)
+        s._drain(1.6)                         # past the quiet second of the question
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "b.txt ?  y = keep", 20), shown(s)
+        s._drain(1.6)
+        s.key("\033", delay=0.8)
+        _open_again(ws)
+        _r_and_its_last_line(ws, 1)
+        assert _bits(ws.dir / "a.txt") == 0o755 and _bits(ws.dir / "b.txt") == 0o644, shown(s)
+        assert ALL not in shown(s) and "reverted; 1 kept" in shown(s), shown(s)
+
+
+# @scenario SC-ai-revert-bits-43
+@pytest.mark.parametrize("command", ["echo run > t.txt; chmod 755 t.txt", "echo run > t.txt"], ids=["text-and-mode", "text"])
+def test_a_project_below_the_top_of_its_repository_hides_no_change(tmp_path, command):
+    """The top has a file of the same name with the old text: git's hash of a relative name is that one's, not his.
+    A sandbox shows git only the project, so the row is without one."""
+    ws = _workspace(tmp_path, False, command, {"t.txt": ("his\n", 0o644)})
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "no-bwrap"
+    (tmp_path / "t.txt").write_text("his\n")
+    top = lambda *words: host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *words], cwd=tmp_path, check=True)
+    top("init", "-q")
+    top("add", "t.txt", "ws/t.txt")
+    top("commit", "-q", "-m", "seed")
+    with ws.start() as s:
+        assert re.search(r"t\.txt:1: (\[runs\] )?\[AI\] \+1 -1", _reviewed(ws)), shown(s)
+        assert ALL in _r_and_its_last_line(ws, 1), shown(s)
+        assert (ws.dir / "t.txt").read_text() == "his\n" and _bits(ws.dir / "t.txt") == 0o644
+
+
+# @scenario SC-ai-revert-bits-40
+@pytest.mark.parametrize("command", ["ln -sfn b.txt l", "ln -sfn nowhere l", "rm l", "rm l; echo run > l"],
+                         ids=["other-target", "no-target", "removed", "a-file-now"])
+def test_all_is_said_of_a_link_that_is_back(tmp_path, command):
+    """r gives a committed link its target again: nothing of the run is left, and the look after r must see that."""
+    ws = _workspace(tmp_path, True, command, {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    (ws.dir / "l").symlink_to("a.txt")
+    ws.commit("l")
+    with ws.start() as s:
+        _reviewed(ws)
+        screen = _r_and_its_last_line(ws, 1)
+        assert os.readlink(ws.dir / "l") == "a.txt", screen
+        assert ALL in screen, screen + ws.trace()[-3000:]
+
+
+# @scenario SC-ai-revert-bits-41
+@GIT
+def test_a_link_set_again_to_the_same_place_is_no_change(tmp_path, git):
+    """A command that makes his links anew changes nothing for him: no row, and nothing is kept."""
+    ws = _workspace(tmp_path, git, "ln -sfn a.txt l; echo run > b.txt", {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    (ws.dir / "l").symlink_to("a.txt")
+    if git:
+        ws.commit("l")
+    was = os.lstat(ws.dir / "l").st_ino, os.lstat(ws.dir / "l").st_ctime_ns
+    with ws.start() as s:
+        screen = _reviewed(ws)
+        assert (os.lstat(ws.dir / "l").st_ino, os.lstat(ws.dir / "l").st_ctime_ns) != was, "the command made no new link"
+        assert "b.txt:1:" in screen and "l:1:" not in screen.replace("tool:1:", ""), screen
+        screen = _r_and_its_last_line(ws, 1)
+        assert ALL in screen and (ws.dir / "b.txt").read_text() == "b\n", screen
+
+
+# @scenario SC-ai-revert-bits-38
+@GIT
+def test_a_folder_that_only_lists_its_names_has_no_removed_files(tmp_path, git):
+    """Mode 0400: the names can be read and nothing of the files can.  They are there, so the review calls none removed."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git, "chmod 400 d")
+    try:
+        with ws.start() as s:
+            screen = _reviewed(ws)
+            assert "d:1: [AI] folder mode 0755 to 0400" in screen and "in.txt:1:" not in screen, screen
+            ws.answer("r")
+            assert wait_screen(s, ALL[:20], 60), shown(s)
+            assert _bits(ws.dir / "d") == 0o755 and [(ws.dir / name).read_text() for name in IN_D] == ["his\n", "his\n"]
+    finally:
+        _open_folders(ws)
 
 
 HIS_NOTES = "my notes\n"
@@ -377,6 +549,160 @@ def test_his_file_from_another_file_system_stays(tmp_path, git):
             _open_folders(ws)
 
 
+# @scenario SC-ai-revert-bits-47
+@GIT
+@pytest.mark.parametrize("how", ["mv ../out/notes.txt d/", "mv ../out/notes.txt d/; chmod 555 d", "mv ../out/notes.txt ."],
+                         ids=["open", "read-only", "top"])
+def test_a_file_older_than_the_run_is_not_the_runs(tmp_path, git, how):
+    """In an open folder the review has a row for it.  It was made before the run began: the run moved it here.  Where
+    the system does not tell when a file was made, it reads as a new one."""
+    told = reports_birth_time(tmp_path)
+    ws =_with_folder(tmp_path, git, how + "; echo run > new.txt")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
+    at = ws.dir / ("notes.txt" if how.endswith(" .") else "d/notes.txt")
+    try:
+        with ws.start() as s:
+            screen = _reviewed(ws)
+            assert "notes.txt:1: [AI] " + ("moved here" if told else "new file") in screen and "new.txt:1: [AI] new file" in screen, screen
+            screen = _r_and_its_last_line(ws, 1)
+            if not told:
+                return
+            assert at.read_text() == HIS_NOTES and not (ws.dir / "new.txt").exists(), screen
+            assert "reverted; 1 kept" in screen and ALL not in screen, screen
+    finally:
+        _open_folders(ws)
+
+
+def _store(tmp_path, names):
+    """A folder beside the project with files older than the run, as a package tool's store."""
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in names:
+        (out / name).write_text(HIS_NOTES + name)
+    return out
+
+
+# @scenario SC-ai-revert-bits-49
+@GIT
+def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
+    """A package tool links thousands of older files into the project: the store still has them, so r clears them
+    away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again.
+    Where the system does not tell when a file was made, all of them read as new ones, and r takes them.  There the
+    second name of p3 is another file to r once the first is gone, for its change time moved: it may stay, and is named."""
+    told = reports_birth_time(tmp_path)
+    names = ["p1", "p2", "p3"]
+    ws = _with_folder(tmp_path, git, "mkdir -p m/q; ln ../out/p1 m/; ln ../out/p2 m/q/; ln ../out/p3 .; ln ../out/p3 m/again; mv ../out/his d/")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    out = _store(tmp_path, [*names, "his"])
+    with ws.start():
+        screen = _reviewed(ws)
+        assert "his:1: [AI] " + ("moved here" if told else "new file") in screen, screen
+        assert screen.count("[AI] new file") == (4 if told else 5), screen
+        if not told:
+            screen = _r_and_its_last_line(ws, 1)
+            assert not (ws.dir / "m" / "p1").exists() and not (ws.dir / "m" / "q").exists(), screen
+            assert not (ws.dir / "p3").exists() or ("p3: " in screen and ALL not in screen), screen
+            assert [(out / n).read_text() for n in names] == [HIS_NOTES + n for n in names]
+            return
+        for count in (1, 3):
+            screen = _r_and_its_last_line(ws, count)
+            assert not (ws.dir / "m").exists() and not (ws.dir / "p3").exists(), screen
+            assert (ws.dir / "d" / "his").read_text() == HIS_NOTES + "his", screen
+            assert "reverted; 1 kept" in screen and ALL not in screen, screen
+            assert [(out / n).read_text() for n in names] == [HIS_NOTES + n for n in names]
+            if count == 1:
+                _open_again(ws)
+                _r_and_its_last_line(ws, 2)
+                assert (ws.dir / "m" / "q" / "p2").read_text() == HIS_NOTES + "p2", shown(ws.s)
+                _open_again(ws)
+
+
+ALL_NAMES_HERE = {"moved-then-linked": "mv ../out/his a.txt; ln a.txt z.txt", "both-moved": "mv ../out/his a.txt; mv ../out/his2 z.txt"}
+
+
+# @scenario SC-ai-revert-bits-50
+@GIT
+@pytest.mark.parametrize("how", list(ALL_NAMES_HERE))
+def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
+    """Each of the two names shows that the file has another one, and r would take both.  Where the system does not tell
+    when a file was made, both read as new ones."""
+    told = reports_birth_time(tmp_path)
+    ws = _with_folder(tmp_path, git, ALL_NAMES_HERE[how] + "; echo run > new.txt")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    out = _store(tmp_path, ["his"])
+    if how == "both-moved":
+        os.link(out / "his", out / "his2")
+    with ws.start():
+        screen = _reviewed(ws)
+        assert (screen.count("[AI] moved here"), screen.count("[AI] new file")) == ((2, 1) if told else (0, 3)), screen
+        if not told:
+            return
+        screen = _r_and_its_last_line(ws, 1)
+        assert [(ws.dir / n).read_text() for n in ("a.txt", "z.txt")] == [HIS_NOTES + "his"] * 2, screen
+        assert not (ws.dir / "new.txt").exists() and "reverted; 2 kept" in screen, screen
+
+
+# @scenario SC-ai-revert-bits-51
+@GIT
+@pytest.mark.parametrize("when", ["open-review", "next-start"])
+def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when):
+    """The store is cleared between the look and r: the name in the project is the last one.  Where the system does not
+    tell when a file was made, its change time says so in the open review; the next start takes it for the run's."""
+    told = reports_birth_time(tmp_path)
+    ws = _with_folder(tmp_path, git, "ln ../out/p1 .; ln ../out/p2 .")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    out = _store(tmp_path, ["p1", "p2"])
+    with ws.start() as s:
+        _reviewed(ws)
+        if when == "next-start":
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+        else:
+            (out / "p1").unlink()
+            screen = _r_and_its_last_line(ws, 1)
+    if when == "next-start":
+        (out / "p1").unlink()
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r_and_its_last_line(ws, 1)
+    stays = told or when == "open-review"
+    assert (ws.dir / "p1").exists() == stays and not (ws.dir / "p2").exists() and (out / "p2").exists(), screen
+    assert not stays or ((ws.dir / "p1").read_text() == HIS_NOTES + "p1" and ALL not in screen), screen
+
+
+# @scenario SC-ai-revert-bits-48
+@GIT
+@pytest.mark.parametrize("when", ["in-the-run", "after-the-run"])
+def test_the_next_start_tells_his_older_file_from_the_runs(tmp_path, git, when):
+    """The editor is killed.  What counts is when the run's checkpoint was taken, not when the next editor started: the
+    run's own file goes, his stays."""
+    ws = _with_folder(tmp_path, git, "mv ../out/notes.txt d/; echo run > new.txt" + ("; " + HOLDS if when == "in-the-run" else ""))
+    os.mkfifo(ws.dir / "go")                      # nobody writes to it: the run waits until it is killed
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
+    told = reports_birth_time(tmp_path)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "new.txt").exists, 40, what="the run's file"), shown(s)
+        if when == "after-the-run":
+            ws.owed()
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
+        ws.open_it()
+        screen = _r_and_its_last_line(ws, 1)
+        assert not told or (ws.dir / "d" / "notes.txt").read_text() == HIS_NOTES, screen
+        assert ALL not in screen or not told, screen
+        assert when == "in-the-run" or not (ws.dir / "new.txt").exists(), screen
+
+
 # @scenario SC-ai-revert-bits-46
 @GIT
 def test_the_runs_new_file_in_a_folder_it_closed_is_named_and_kept(tmp_path, git):
@@ -427,9 +753,25 @@ def test_the_reverts_own_opening_is_not_taken_for_his(tmp_path):
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @GIT
 def test_a_folder_that_stays_closed_is_named_in_the_last_line(tmp_path, git):
-    """He gave the folder other bits since, so r leaves them, and nobody can enter it."""
-    folder_mode_is_obeyed(str(tmp_path), 0)
+    """The system does not let him change it: it is another user's."""
     ws = _with_folder(tmp_path, git, "chmod 000 d; echo run > b.txt")
+    ws.env.update({"XWPE_TEST_FAULT": "revert-not-his:1"})
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("r")
+            assert wait_screen(s, "[AI] d stays closed", 40), shown(s)
+            assert ALL not in shown(s) and _bits(ws.dir / "d") == 0, shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-27
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+def test_a_folder_he_closed_himself_since_keeps_his_mode_and_what_is_in_it(tmp_path):
+    """He touched it: nobody can tell what in it is his, so it stays and is named."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; chmod 000 d")
     try:
         with ws.start() as s:
             ws.ask()
@@ -437,10 +779,92 @@ def test_a_folder_that_stays_closed_is_named_in_the_last_line(tmp_path, git):
             (ws.dir / "d").chmod(0o200)
             ws.open_it()
             ws.answer("r")
-            assert wait_screen(s, "[AI] d stays closed", 40), shown(s)
+            assert wait_screen(s, "kept", 60), shown(s)
             assert ALL not in shown(s) and _bits(ws.dir / "d") == 0o200, shown(s)
+            _open_folders(ws)
+            assert (ws.dir / "d" / "in.txt").read_text() == "run\n"
     finally:
         _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-28
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("how", ["git", "no-git", "f", "next-start"])
+def test_a_folder_the_run_made_and_closed_is_named_and_shown_before_it_goes(tmp_path, how):
+    """git says nothing of a folder it cannot enter.  Nobody has seen what is in it: r names it and leaves it, f opens
+    it and the review shows its files, and only then r takes them away."""
+    ws = _workspace(tmp_path, how != "no-git", "mkdir -p new/in; echo x > new/in/made.txt; chmod 000 new", {"b.txt": ("b\n", 0o644)})
+    try:
+        with ws.start() as s:
+            if how == "next-start":
+                ws.ask()
+                ws.owed()
+                assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+                s.kill_editor(signal.SIGKILL)
+                assert s.ended_within(30) is not None
+            else:
+                assert "new:1: [AI] new folder, closed" in _reviewed(ws), shown(s)
+            if how == "f":
+                ws.answer("f")
+                assert wait_screen(s, "new ?  y = keep  n = revert", 20), shown(s)
+                s._drain(1.6)                 # past the quiet second of the question
+                s.key("n", delay=0.8)
+                ws.opens(count=2)
+                assert "new/in/made.txt:1: [AI] new file" in shown(s), shown(s)
+            if how in ("no-git", "git"):
+                ws.answer("r")
+                assert wait_screen(s, "[AI] new stays closed", 40), shown(s)
+                assert _bits(ws.dir / "new") == 0
+                (ws.dir / "new").chmod(0o755)
+                assert (ws.dir / "new" / "in" / "made.txt").exists(), "r took away what nobody had seen"
+                return
+            if how == "f":
+                ws.answer("r")
+                assert wait_until(s, lambda: not (ws.dir / "new").exists(), 40, what="the folder to go"), shown(s)
+                assert wait_screen(s, ALL[:20], 20), shown(s)
+                return
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            assert "new:1: [AI] new folder, closed" in shown(s), shown(s)
+            ws.answer("r")
+            assert wait_screen(s, "[AI] new stays closed", 40), shown(s)
+            assert _bits(ws.dir / "new") == 0
+    finally:
+        if (ws.dir / "new").exists():
+            (ws.dir / "new").chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-42
+@pytest.mark.parametrize("where, made", [("empty", "mkdir new; chmod 000 new"),
+                                         ("ignored", "mkdir -p ign/new; echo x > ign/new/a.txt; chmod 000 ign/new"),
+                                         ("nested", "mkdir -p new/in; echo x > new/in/a.txt; chmod 000 new/in new")])
+def test_a_closed_new_folder_is_never_in_all(tmp_path, where, made):
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _workspace(tmp_path, True, made + "; echo run > b.txt", {"b.txt": ("b\n", 0o644), ".gitignore": ("ign/\n", 0o644)})
+    name = "ign/new" if where == "ignored" else "new"
+    if where == "ignored":
+        (ws.dir / "ign").mkdir()
+        (ws.dir / "ign" / "his.txt").write_text("his\n")
+    try:
+        with ws.start() as s:
+            assert name + ":1: [AI] new folder, closed" in _reviewed(ws), shown(s)
+            if where == "empty":
+                ws.answer("f")
+                assert wait_screen(s, "?  y = keep  n = revert", 20), shown(s)
+                s._drain(1.6)                 # past the quiet second of the question
+                s.key("y" if "b.txt ?" in shown(s) else "n", delay=0.8)
+                s._drain(1.6)
+                s.key("n", delay=0.8)
+                assert wait_until(s, lambda: not (ws.dir / "new").exists(), 20, what="the empty folder to go"), shown(s)
+                return
+            screen = _r_and_its_last_line(ws, 1)
+            assert wait_screen(s, "stays closed", 20) and ALL not in shown(s), screen
+            assert (ws.dir / "b.txt").read_text() == "b\n" and _bits(ws.dir / name) == 0, screen
+    finally:
+        for folder in (name, "new/in"):
+            if (ws.dir / folder).exists():
+                (ws.dir / folder).chmod(0o755)
 
 
 # @scenario SC-ai-revert-bits-21

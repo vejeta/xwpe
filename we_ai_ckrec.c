@@ -55,6 +55,7 @@ typedef struct {
  int      late;           /* HELD: the image was taken at the first write, not at the checkpoint */
  WpeCkText text;         /* HELD: the digest of the image's bytes, when the caller gave it */
  WpeSeen  seen;
+ char    *leads_to;       /* a link: where it leads, malloc'd; NULL when it could not be read */
 } CkEntry;
 
 /** What a tool (git) said of the text the checkpoint holds for one path. */
@@ -104,8 +105,12 @@ typedef struct {
  WpeCkWhy cause;          /* why nothing at all was reached, when that is so */
 } CkSide;
 
+/** An object by its device and number. */
+typedef struct { unsigned long long dev, ino; } CkObject;
+
 struct WpeCkRecord {
  WpeCkAsk      ask;
+ WpeSeenMoment began;       /* the run comes after it: what was made before is not the run's work */
  CkSide        side[2];
  char         *tool_root[2]; /* the folder a tool listed, so a listed name's folders are known */
  char         *held_root;    /* the workspace folder: the caller holds it open and checks it itself */
@@ -125,6 +130,8 @@ struct WpeCkRecord {
  int           nsaves, saves_cap;
  CkFolderBits *bits;       /* the permission bits the checkpoint saw on folders, whatever lists them */
  int           nbits, bits_cap;
+ CkObject     *objects;    /* while the judge runs: ck_objects_list, NULL until it is asked for */
+ int           nobjects;
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -250,7 +257,10 @@ static CkEntry *ck_put(WpeCkRecord *r, WpeCkSide side, const char *path, int *cr
 static void ck_side_free(CkSide *s)
 {
  int i;
- for (i = 0; i < s->n; i++) free(s->e[i].path);
+ for (i = 0; i < s->n; i++) {
+  free(s->e[i].path);
+  free(s->e[i].leads_to);
+ }
  free(s->e);
  free(s->order);
  memset(s, 0, sizeof *s);
@@ -363,6 +373,26 @@ static int ck_then_knows(WpeCkRecord *r, const char *path)
  return t && ck_seen_state(t);
 }
 
+/** ck_note_leads_to - Keep where a link leads: it is all that a link holds.  @is_link: 0 for anything else, which leads nowhere. */
+static void ck_note_leads_to(CkEntry *e, int is_link)
+{
+ char place[WPE_PATH_SIZE];
+ ssize_t len;
+
+ free(e->leads_to);
+ e->leads_to = NULL;
+ if (!is_link) return;
+ len = readlink(e->path, place, sizeof place);
+ if (len <= 0 || (size_t)len >= sizeof place) return;
+ e->leads_to = strndup(place, (size_t)len);
+}
+
+/** ck_is_same_link - Were both looks at a link that leads to the same place?  Then nothing changed for the user, although a new link may have been made. */
+static int ck_is_same_link(const CkEntry *then, const CkEntry *now)
+{
+ return then->leads_to && now->leads_to && strcmp(then->leads_to, now->leads_to) == 0;
+}
+
 /**
  * ck_add_entry - Note one entry a folder listed.
  * @r/@side: the record and the moment; @path: spelled; @seen: its look;
@@ -381,6 +411,7 @@ static CkEntry *ck_add_entry(WpeCkRecord *r, WpeCkSide side, const char *path, c
  e->seen = *seen;
  e->is_folder = wpe_seen_kind(seen) == S_IFDIR;
  e->hidden = hidden;
+ ck_note_leads_to(e, wpe_seen_kind(seen) == S_IFLNK);
  if (created) r->judged = 0;
  return e;
 }
@@ -524,7 +555,8 @@ static int ck_walk_subs(WpeCkRecord *r, WpeCkSide side, const char *root, char *
  *
  * What the user gets: a file the run makes in a deeper folder is found; a
  * folder that cannot be read is on record with the reason, and so is one the
- * bound cut.  A folder's own entries are read before any subfolder, so a
+ * bound cut, and one that lists its names but lets nobody look at them (mode
+ * 0400): its files are not taken for removed.  A folder's own entries are read before any subfolder, so a
  * deep tree spends the bound below it and not the files beside the open one.
  */
 static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const char *root, int below)
@@ -534,14 +566,17 @@ static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const ch
  DIR *d = wpe_read_folder(dir, &ask, &ro);
  struct dirent *de;
  char **subs = NULL;
- int nsubs = 0, scap = 0, stopped = 0, k;
+ int nsubs = 0, scap = 0, stopped = 0, refused = 0, k;
  if (!d) { ck_folder_refused(r, side, dir, &ro, below); return 0; }
  while ((de = readdir(d))) {
   char path[WPE_PATH_SIZE];
   WpeSeen seen;
   if (ck_side(r, side)->counted >= ck_bound(r)) { stopped = 1; break; }
   if (wpe_own_is_dot_entry(de->d_name)) continue;
-  if (wpe_read_entry_look(d, de->d_name, &seen) != 0) continue;
+  if (wpe_read_entry_look(d, de->d_name, &seen) != 0) {
+   if (errno != ENOENT) refused = errno;      /* a name that is there and cannot be looked at; ENOENT: it went meanwhile */
+   continue;
+  }
   if (ck_join(dir, de->d_name, path, sizeof path) != 0) continue;
   if (wpe_own_is_hidden(dir, de->d_name)) { ck_walk_hidden(r, side, path, &seen); continue; }
   ck_walk_entry(r, side, path, &seen, &subs, &nsubs, &scap);
@@ -549,6 +584,10 @@ static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const ch
  closedir(d);
  ck_set_folder(r, side, dir, stopped ? CK_F_CUT : CK_F_LISTED);
  if (stopped) ck_bound_reached(r, side, root);
+ else if (refused) {
+  wpe_read_outcome_errno(&ro, refused);
+  ck_folder_refused(r, side, dir, &ro, below);
+ }
  stopped = ck_walk_subs(r, side, root, subs, nsubs, stopped);
  for (k = 0; k < nsubs; k++) free(subs[k]);
  free(subs);
@@ -693,6 +732,11 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder)
  * held by descriptor by the caller, whose check also lets a workspace reached
  * through the user's own link keep working when that link is retargeted.
  */
+void wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then)
+{
+ wpe_seen_moment_of_birth(&r->began, then);
+}
+
 void wpe_ckrec_hold_root(WpeCkRecord *r, const char *root)
 {
  char p[WPE_PATH_SIZE];
@@ -710,6 +754,7 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask)
  WpeCkRecord *r = calloc(1, sizeof *r);
  if (!r) return NULL;
  r->ask = *ask;
+ wpe_seen_moment_now(&r->began);
  return r;
 }
 
@@ -2060,6 +2105,57 @@ static CkUnder ck_judge_under(WpeCkRecord *r, const char *path, const CkEntry **
  return CK_UNDER_UNSAID;
 }
 
+/** ck_has_more_names - Did an object have more than @n names when it was looked at?  It says nothing of which object it is. */
+static int ck_has_more_names(const WpeSeen *s, int n)
+{
+ return wpe_seen_nlink(s) > (nlink_t)n;
+}
+
+static int ck_object_cmp(const void *a, const void *b)
+{
+ const CkObject *x = a, *y = b;
+ if (x->dev != y->dev) return x->dev < y->dev ? -1 : 1;
+ return x->ino == y->ino ? 0 : x->ino < y->ino ? -1 : 1;
+}
+
+/** ck_objects_list - The objects with more than one name that the look saw, one entry for each name it saw, in order. */
+static void ck_objects_list(WpeCkRecord *r)
+{
+ CkSide *s = ck_side(r, WPE_CK_NOW);
+ int i;
+ r->objects = malloc(((size_t)s->n + 1) * sizeof *r->objects);
+ r->nobjects = 0;
+ for (i = 0; r->objects && i < s->n; i++) {
+  const CkEntry *e = &s->e[i];
+  if (!ck_seen_state(e) || e->is_folder || !wpe_seen_known(&e->seen) || !ck_has_more_names(&e->seen, 1)) continue;
+  (void)wpe_seen_object_key(&e->seen, &r->objects[r->nobjects].dev, &r->objects[r->nobjects].ino);
+  r->nobjects++;
+ }
+ if (r->nobjects > 1) qsort(r->objects, (size_t)r->nobjects, sizeof *r->objects, ck_object_cmp);
+}
+
+/**
+ * ck_is_named_elsewhere - Has a file that came in a name in a place the look did not see?
+ *
+ * What the user gets: r clears an install that was linked from a store, and leaves a file whose every name the run
+ * moved in or made here.  Names the look saw are counted, for r takes them all.
+ * Return: 1 when it has one; 0 when it has none, for a folder, and without memory to count.
+ */
+static int ck_is_named_elsewhere(WpeCkRecord *r, const CkEntry *now)
+{
+ CkObject one;
+ int i, lo = 0, hi, here = 0;
+ if (now->is_folder || !ck_has_more_names(&now->seen, 1)) return 0;
+ if (!r->objects) ck_objects_list(r);
+ if (!r->objects || !wpe_seen_object_key(&now->seen, &one.dev, &one.ino)) return 0;
+ for (hi = r->nobjects; lo < hi; ) {      /* the first entry of the object */
+  int mid = (lo + hi) / 2;
+  if (ck_object_cmp(&r->objects[mid], &one) < 0) lo = mid + 1; else hi = mid;
+ }
+ for (i = lo; i < r->nobjects && ck_object_cmp(&r->objects[i], &one) == 0; i++) here++;
+ return ck_has_more_names(&now->seen, here);
+}
+
 /** Rules two and three for a present object that is not what the checkpoint listed under its name. */
 static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
 {
@@ -2073,7 +2169,11 @@ static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  }
  switch (ck_judge_under(r, now->path, &from, &c->why)) {
  case CK_UNDER_MOVED:  c->kind = WPE_CK_MOVED; c->from = (CkEntry *)from; return;
- case CK_UNDER_ABSENT: c->kind = WPE_CK_CREATED; return;
+ /* A file older than the run came from a place the checkpoint did not look at: it has no known old name.  While it
+    still has one there, the run linked it (a package tool does, from its store), and only this name is the run's. */
+ case CK_UNDER_ABSENT:
+  c->kind = wpe_seen_made_before(&now->seen, &r->began) && !ck_is_named_elsewhere(r, now) ? WPE_CK_MOVED : WPE_CK_CREATED;
+  return;
  case CK_UNDER_UNSAID: c->kind = WPE_CK_CANNOT_SAY; return;
  }
 }
@@ -2136,7 +2236,7 @@ static void ck_judge_present(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  if (then && then->state == CK_UNKNOWN) { c->kind = WPE_CK_CANNOT_SAY; c->why = then->why; return; }
  if (then && ck_seen_state(then)) {
   int same_kind = then->is_folder == now->is_folder;
-  if (then->state == CK_HELD) { c->kind = WPE_CK_STAYED; return; }
+  if (then->state == CK_HELD || ck_is_same_link(then, now)) { c->kind = WPE_CK_STAYED; return; }
   if (same_kind && ck_not_other(then, now)) { ck_judge_same_object(then, now, c); return; }
   ck_judge_object(r, now, c);
   c->object = c->kind;
@@ -2640,6 +2740,8 @@ int wpe_ckrec_judge_all(WpeCkRecord *r, const WpeCkVerdict **v)
  calls = calloc((size_t)now->n + 1, sizeof *calls);
  if (!calls) { *v = NULL; return 0; }
  ck_judge_now_names(r, calls);
+ free(r->objects);
+ r->objects = NULL;
  if (ck_emit_present(r, calls, &cap) != 0 || ck_emit_then_names(r, &cap) != 0) {
   free(calls);
   ck_drop_verdicts(r);
@@ -2688,7 +2790,17 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
  if (leaf) looked = wpe_seen_look_at(dirfd, leaf, 0, &fresh);
  else looked = wpe_seen_look_name(p, 0, &fresh);
  if (looked != 0) return 0;
+ if (wpe_seen_made_before(&fresh, &r->began) && !ck_has_more_names(&fresh, 1)) return 0;      /* its other name went since */
  return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
+}
+
+int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path)
+{
+ WpeCkVerdict v;
+ CkEntry *now;
+ if (!wpe_ckrec_verdict_of(r, path, &v) || v.kind != WPE_CK_CREATED) return 0;
+ now = ck_find(r, WPE_CK_NOW, v.path);
+ return now && wpe_seen_made_before(&now->seen, &r->began);
 }
 
 /**
@@ -3131,6 +3243,9 @@ static int ck_sentence_unreadable(char *out, size_t n, const WpeCkVerdict *v)
  */
 static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
 {
+ if (!v->from && (v->is_folder || v->object == WPE_CK_MOVED))
+  return ck_say(out, n,"%s was replaced by something older than the run, which the run moved here, and the "
+                  "checkpoint holds no copy of the old one. r leaves it.", v->path);
  if (v->is_folder)
   return ck_say(out, n,"%s, a folder, was replaced by the folder %s, which the run moved here. "
                   "r leaves it.", v->path, v->from);
@@ -3190,6 +3305,9 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
   return ck_say(out, n,"removed by the run: %s. The checkpoint holds no copy of it, so r cannot "
                   "put it back.", v->path);
  case WPE_CK_MOVED:
+  if (!v->from)
+   return ck_say(out, n,"moved here by the run: %s. It is older than the run and came from a place the checkpoint "
+                   "did not look at. r leaves it where it is.", v->path);
   return ck_say(out, n,"moved by the run: %s is now %s. r leaves it where it is.", from, v->path);
  case WPE_CK_MOVED_HIDDEN:
   return ck_say(out, n,"moved by the run: %s is now %s, a hidden name the review does not list. "

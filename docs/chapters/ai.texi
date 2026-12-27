@@ -1136,13 +1136,22 @@ and not that when @code{core.fileMode} is off; the review says how many files ha
 mode the commit does not hold.  Access control lists, extended attributes and
 the owner of a file are not looked at.
 
-A folder has such a row too, @samp{folder mode 0755 to 0000}.  @kbd{r} opens a
-folder that the run closed before it reads what is in it, and then puts that back
-as well; @kbd{f} shows the review again with the files of the folder.  When you
-opened that folder yourself after the run, even if you closed it again, nobody can
-tell what in it is yours: the files are listed as @samp{changed since}, and @kbd{r}
-leaves them.  The same holds for a file in it that was changed after the run in
-another way, for example by a program that still had it open.
+A folder has such a row too, @samp{folder mode 0755 to 0000}.  While @kbd{r} works
+it opens for itself each folder that is closed or read-only, whoever closed it, and
+puts back what is in it.  At the end each folder gets the mode it had before the
+run, or the mode you gave it since.  This also holds when a file could not be put
+back; after an editor that was killed in the middle, @kbd{Alt-A O} at the next start
+does it.  A folder that the run made goes with the last file in it.
+@kbd{f} shows the review again with the files of a folder that it opened.  When a
+folder cannot be opened, the last line names it.  A file of yours that is
+read-only gets its old text back and stays read-only.
+
+When you opened a folder that the run had closed, even if you closed it again,
+nobody can tell what in it is yours: the files are listed as @samp{changed since},
+and @kbd{r} leaves them.  The same holds for a file in it that was changed after the
+run in another way, for example by a program that still had it open.  A file that
+the run made unreadable gets its mode back; when it may have been changed since, its
+text stays and the pane says so.
 
 @kbd{r} takes a file away only when a row of the review named it.  In a folder that
 it has to open first it can meet a new file that nobody has seen: one the run made, or
@@ -1152,10 +1161,9 @@ then shows its files, and @kbd{r} takes them away.  When @kbd{r} puts the old te
 file in such a folder back, the pane names that file too; @kbd{Alt-A O}, then @kbd{r},
 brings the text that was there.
 
-When a folder cannot be opened, the last line names it.  A file of yours that is
-read-only gets its old text back and stays read-only.  In a read-only folder of
-yours @kbd{r} puts back what the run removed and takes away what it made, and the
-folder is read-only again.
+A folder that the run made and closed is listed as @samp{new folder, closed}.  Nobody
+has seen what is in it, so @kbd{r} leaves it and the last line names it; @kbd{f}
+opens it, and the review shows its files.
 
 @cindex AI, quitting while the assistant works
 A quit while the assistant is at work (a request, a command it runs, Build &
@@ -2990,7 +2998,13 @@ The checkpoint and the review keep one record of every path they saw, and
 judge a file by the object behind its name, not by the spelling.  A file of
 yours that the run renamed, alone or with its folder, in a plain folder or in a
 git tree (an untracked or an ignored one), is the same file under a new name:
-its row reads @samp{moved here} and @kbd{r} keeps it.  A file the run removed
+its row reads @samp{moved here} and @kbd{r} keeps it.  So does a file that was made
+before the run began and that the checkpoint did not see, for example one that a command
+without a sandbox moved in from another folder; where the system does not tell when a
+file was made, or when the move was from another disk, it reads @samp{new file}.  A file
+that was linked in, as a package tool does it from its store, and still has a name outside
+the project reads @samp{new file} too: @kbd{r} takes the name in the project away, and the
+file stays where it came from.  A file the run removed
 reads @samp{removed} and @kbd{r} writes the checkpoint's copy back, or
 @samp{removed, no copy} when the checkpoint holds none; a file the run made
 unreadable reads @samp{not readable now}, and the pane gives the system's
@@ -3016,7 +3030,9 @@ bottom row names the keys that answer.  When all of it is in view, @key{PgUp},
 @key{PgDn} and the arrows scroll the pane, so the sentence can be read before
 the answer.  The mouse wheel scrolls the window under the pointer in any case.  The last line after @kbd{r} reads @samp{ALL changes
 reverted to the checkpoint} only when nothing was kept and nothing was left
-unseen; otherwise it counts both.
+unseen; otherwise it counts both.  For that the files are read once more after
+@kbd{r}: a file that you kept with @kbd{y} before, or one whose old text nobody has,
+is counted and named, also when you take the revert back and revert again.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit
