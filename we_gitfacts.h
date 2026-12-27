@@ -59,6 +59,9 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
+ char **branch;                 /* the config files git takes for some branch only ("includeIf.onbranch"): their
+                                   values are asked for, since his next checkout makes them count */
+ size_t nbranch;
 } WpeGitFacts;
 
 /* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
@@ -94,6 +97,11 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
    against @dir and against the folder of the file the value came from) is a place
    git runs.  An include's own path is read, not run.  0, or -1 out of memory. */
 int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+
+/* The listing of one file of @f->branch, as wpe_gitfacts_take_config, except that
+   the identity git commits as is left as it is: that file does not count now.
+   0, or -1 out of memory. */
+int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);

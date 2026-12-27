@@ -14632,6 +14632,93 @@ static const char *ws_git_hooks_words(const char *dir)
  return ws_git_is_old > 0 ? WS_GIT_FACTS_REPO_HOOKS_OLD : WS_GIT_FACTS_REPO_HOOKS;
 }
 
+/** The listings of the files a repository's config takes for a branch only, one after another. */
+typedef struct {
+ char  *text;
+ size_t len;
+} WsBranchListings;
+
+/** ws_branch_listings_add - Put one listing behind the others.  Return: 0, or -1 out of memory. */
+static int ws_branch_listings_add(WsBranchListings *all, const char *text, size_t len)
+{
+ char *grown;
+
+ if (!len) return 0;
+ grown = realloc(all->text, all->len + len);
+ if (!grown) return -1;
+ memcpy(grown + all->len, text, len);
+ all->text = grown;
+ all->len += len;
+ return 0;
+}
+
+/**
+ * ws_branch_file_ask - Ask git for the values of one file that counts on some branch.
+ * @found: takes them, so that a further such file they name is asked about too; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none, and git's own "I cannot read
+ * this" is not held against the repository: on that branch git would stop before it runs a hook.
+ */
+static int ws_branch_file_ask(const char *dir, const char *top, const char *file, WpeGitFacts *found,
+                              WsBranchListings *all)
+{
+ char quoted[WS_QUOTED_PATH_SIZE], words[WS_QUOTED_PATH_SIZE + sizeof "config --file  " WS_GIT_FACTS_REPO_CONFIG];
+ struct stat st;
+ char *text;
+ size_t len;
+ int ok;
+
+ if (stat(file, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+ if (ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
+     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z --includes", quoted) != WPE_FMT_OK)
+  return -1;
+ text = ws_git_answer(dir, words, 0, &len);
+ if (!text) return ws_git_answer_refused ? 0 : -1;
+ ok = ws_branch_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
+ free(text);
+ return ok ? 0 : -1;
+}
+
+/**
+ * ws_branch_listings - The values of the files this repository's config takes for a branch only.
+ * @config/@len: the listing git gave; @all: receives theirs, free all->text.
+ * Return: 0, or -1 when one could not be had.
+ *
+ * What the user gets: a hooks folder such a file names is asked about before he checks that branch out.  A
+ * repository with no such include costs no start of git.
+ */
+static int ws_branch_listings(const char *dir, const char *top, const char *config, size_t len, WsBranchListings *all)
+{
+ WpeGitFacts found;
+ size_t i;
+ int ok;
+
+ wpe_gitfacts_init(&found);
+ ok = wpe_gitfacts_take_config(&found, config, len, top) == 0;
+ for (i = 0; ok && i < found.nbranch; i++)
+  ok = ws_branch_file_ask(dir, top, found.branch[i], &found, all) == 0;
+ wpe_gitfacts_free(&found);
+ return ok ? 0 : -1;
+}
+
+/**
+ * ws_facts_take_answers - Put what git said of one repository into the facts.
+ * @facts/@own: as ws_facts_take_repository; @hooks/@config: the two answers, NULL for one that could not be had.
+ */
+static void ws_facts_take_answers(WpeGitFacts *facts, WpeGitFacts *own, const char *dir, const char *top,
+                                  const char *hooks, const char *config, size_t len)
+{
+ WpeGitFacts *into[2] = { facts, own };
+ WsBranchListings branch = { NULL, 0 };
+ int i, whole = hooks && config && ws_branch_listings(dir, top, config, len, &branch) == 0;
+
+ for (i = 0; i < 2 && into[i]; i++)
+  if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
+      wpe_gitfacts_take_config(into[i], config, len, top) != 0 ||
+      wpe_gitfacts_take_branch_config(into[i], branch.text, branch.len, top) != 0 || !whole)
+   wpe_gitfacts_fail(into[i]);
+ free(branch.text);
+}
+
 /**
  * ws_facts_take_repository - Ask git, inside one repository, where its hooks
  * are and what its config says.
@@ -14650,11 +14737,10 @@ static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const
 
  config = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
  refused = refused && ws_git_answer_refused;
- for (i = 0; i < 2 && into[i]; i++)
-  if (refused) wpe_gitfacts_refuse(into[i]);
-  else if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
-      wpe_gitfacts_take_config(into[i], config, len, top) != 0)
-   wpe_gitfacts_fail(into[i]);
+ if (!refused)
+  ws_facts_take_answers(facts, own, dir, top, hooks, config, len);
+ for (i = 0; refused && i < 2 && into[i]; i++)
+  wpe_gitfacts_refuse(into[i]);
  free(hooks);
  free(config);
 }
@@ -14791,17 +14877,11 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
  */
 static void ws_facts_take_answer(WpeGitFacts *facts, WpeGitFacts *own, const WsFactsPlace *place, const WsFactsAnswer *a)
 {
- WpeGitFacts *into[2] = { facts, own };
- int i;
-
  if (!a) {
   ws_facts_take_repository(facts, own, place->dir, place->top);
   return;
  }
- for (i = 0; i < 2 && into[i]; i++)
-  if (wpe_gitfacts_take_hooks(into[i], a->hooks, place->dir) != 0 ||
-      wpe_gitfacts_take_config(into[i], a->config, a->len, place->top) != 0)
-   wpe_gitfacts_fail(into[i]);
+ ws_facts_take_answers(facts, own, place->dir, place->top, a->hooks, a->config, a->len);
 }
 
 /**

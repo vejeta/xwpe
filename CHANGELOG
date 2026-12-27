@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant could write without asking into a hooks folder that your git
+  settings name for another branch (includeIf "onbranch:"), where the hook runs
+  once you check that branch out.  It asks now.
 * With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
   into your hooks folder without asking when its name has a space: the editor
   asked git in words that this git does not know.

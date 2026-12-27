@@ -1496,11 +1496,13 @@ with the reason @samp{! writes into the editor's own folders (its sessions,
 checkpoints, run records and approved commands): @var{path}}.  Under
 @code{ask} every write is asked with its diff and path, and the box has no
 reason row.
-Not covered: a @code{core.hooksPath} set in your global git config, or
-in a file the repository's config includes (@code{[include]},
-@code{[includeIf]}), is not followed, and neither is a repository whose
-top is above the workspace; the hooks folder those name is protected
-only if it is @file{.git}, @file{.husky} or another name above.
+A hooks folder is followed where git's settings put it: your global git
+config, and the files a config includes, also the ones it takes for another
+branch only (@code{includeIf "onbranch:..."}).  Not covered: a file outside
+the workspace that only the repository's own config includes is not read, and
+neither is a repository whose top is above the workspace; the hooks folder
+those name is protected only if it is @file{.git}, @file{.husky} or another
+name above.
 
 @item Reads
 @code{read_file}, @code{list_dir}, @code{grep} and @code{glob} run unasked

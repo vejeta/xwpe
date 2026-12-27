@@ -576,6 +576,52 @@ def _old_git(tmp_path):
     return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
 
 
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("folder,through", [("shared", False), ("my hooks", False), ("shared", True)],
+                         ids=["plain", "blank-in-the-name", "included-again"])
+def test_a_hooks_folder_of_another_branch_asks(tmp_path, folder, through):
+    """The config takes a file for the branch feat only, and the branch checked out is another one.  The hooks
+    folder that file names runs as soon as the user is on feat, so a write into it asks now."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / folder).mkdir()
+    _git(ws, "config", "includeIf.onbranch:feat.path", "../feat.cfg")
+    named = "[core]\n\thooksPath = %s\n" % folder
+    if through:
+        (ws / "more.cfg").write_text(named)
+        named = "[include]\n\tpath = more.cfg\n"
+    (ws / "feat.cfg").write_text(named)
+    txt = _write_at_auto(tmp_path, ws, "%s/pre-commit" % folder)
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / folder / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp_path):
+    """As above with ~/.gitconfig taking, for feat only, a file of the home."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    (home / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    (home / ".gitconfig").write_text('[includeIf "onbranch:feat"]\n\tpath = feat.cfg\n')
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home)})
+    assert "agent write protected" in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_an_ordinary_file_beside_another_branchs_config_is_not_asked_about(tmp_path):
+    """The control: the file taken for feat names a hooks folder; a file outside it is written without a question,
+    and the name and address that file gives are not taken for the ones git commits as here."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "includeIf.onbranch:feat.path", "../feat.cfg")
+    (ws / "feat.cfg").write_text("[core]\n\thooksPath = shared\n[user]\n\tname = feat\n\temail = f@f\n")
+    txt = _write_at_auto(tmp_path, ws, "notes.txt")
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+
+
 # @scenario SC-ai-contain-r5-facts-hooks
 def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
     """A git older than 2.31 does not know --path-format.  A hooks folder with a blank in its name is learned from
