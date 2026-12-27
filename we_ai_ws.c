@@ -16323,11 +16323,13 @@ static int ws_review_key(FENSTER *f, WpeAsk *ask)
 {
  for (;;) {  int raw = wpe_ai_question_key(ask);
   if (raw == WPE_AI_KEY_ELSEWHERE) return raw;
-  if (!wpe_ai_pane_browse_key(f, raw)) return e_toupper(raw);
+  if (!wpe_ai_question_browse_key(f, raw)) return e_toupper(raw);
  }
 }
 
 /** ws_file_say_keys - A key a file's question does not know: the bottom row says the ones it does. */
+static int ws_review_first_row;      /* the row of Messages the review shown last begins with */
+
 static void ws_file_say_keys(void *self)
 {
  wpe_ai_flash((FENSTER *)self, "y = keep, n = revert, Esc = later");
@@ -16577,6 +16579,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  ws_ask_settle(f, &ask);
  wpe_ai_question_opens_in_messages(f);
  wpe_ai_question_is(&is);
+ wpe_ai_question_rows_from(ws_review_first_row);
  wpe_ai_question_can_wait();          /* as the questions about the other files */
  for (;;) {
   int k = ws_review_key(f, &ask);
@@ -16623,6 +16626,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   ws_ask_settle(f, &ask);
   wpe_ai_question_opens_in_messages(f);
   wpe_ai_question_is(&is);
+  wpe_ai_question_rows_from(ws_review_first_row);
   wpe_ai_question_can_wait();
   for (;;) {
    int kk = ws_review_key(f, &ask);
@@ -16867,6 +16871,8 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  wpe_ai_question_opens_in_messages(f);
  wpe_ai_question_is(&is);
  wpe_ai_question_can_wait();
+ wpe_ai_question_rows_from(ws_review_first_row);
+ wpe_ai_question_show_rows();
  for (;;) {
   int k = ws_review_key(f, &ask);
 
@@ -17995,6 +18001,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  int facts_incomplete = 0;
 
  ws_review_rows_read(f, c, n, unseen, &marks, &facts_incomplete);
+ ws_review_first_row = wpe_ai_messages_rows();
  if (ws_cut.shown) ws_say_cut_off(f, ws_count_files(*c, *n));
  ws_say_review_header(f, *n, *unseen);
  ws_say_attrs_ignored(f);

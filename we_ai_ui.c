@@ -13302,7 +13302,9 @@ static unsigned long g_ai_key_gen = 0;
 static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
 static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
-static int g_ai_net_unread_said = 0;      /* a yes came before all it covers was on the screen */
+#define AI_NO_ROWS (-1)
+static int g_ai_net_rows_from = AI_NO_ROWS;   /* the row of Messages the open question's rows begin with */
+static int g_ai_net_unread_said = 0;     /* a yes came before all it covers was on the screen */
 static int g_ai_net_unasked = 0;          /* the review stands where he asked for a task, not armed: his keys are text */
 static int g_ai_unasked_next = 0;         /* the review that opens next is such a one */
 static int g_ai_net_can_wait = 0;         /* the open question may be left for later, not answered */
@@ -13430,6 +13432,7 @@ static void ai_net_end(void)
  g_ai_net_moved = 0;
  g_ai_net_typing = 0;
  g_ai_net_settle_pending = 0;
+ g_ai_net_rows_from = AI_NO_ROWS;
  g_ai_net_repeat_key = 0;
  g_ai_net_unread_said = 0;
  g_ai_net_in_pane = 0;
@@ -14380,6 +14383,133 @@ int wpe_ai_question_key(WpeAsk *ask)
 void wpe_ai_question_can_wait(void)
 {
  g_ai_net_can_wait = 1;
+}
+
+/* ---- the rows of a question in Messages, when they are more than the window shows ---- */
+
+static FENSTER *ai_messages_window(FENSTER *f);      /* with the run's Messages, below */
+
+/** wpe_ai_messages_rows - See we_ai_box.h. */
+int wpe_ai_messages_rows(void)
+{
+ FENSTER *wf = ai_messages_window(e_window_top(WpeEditor));
+
+ return wf ? e_window_text(wf)->mxlines : 0;
+}
+
+/** ai_window_rows - The rows of text a window shows. */
+static int ai_window_rows(const FENSTER *wf)
+{
+ return wf->e.y - wf->a.y - 1;
+}
+
+/**
+ * ai_window_scroll_to - Show a window from its row @top on.
+ * @wf: the window, in front or behind others.
+ *
+ * What the user gets: the text moves and nothing else does.  The place he works at in a file of his is not
+ * changed; in Messages, which he does not write in, the caret comes along, so the view is not pulled back.
+ */
+static void ai_window_scroll_to(FENSTER *wf, int top)
+{
+ SCHIRM *s = e_window_screen(wf);
+ BUFFER *b = e_window_text(wf);
+ int rows = ai_window_rows(wf);
+
+ if (top > b->mxlines - rows) top = b->mxlines - rows;
+ if (top < 0) top = 0;
+ if (top == s->c.y)
+  return;
+ s->c.y = top;
+ if (e_window_pane(wf) == WPE_PANE_MESSAGES && (b->b.y < top || b->b.y >= top + rows))
+  e_buffer_cursor_set(b, b->b.y < top ? top : top + rows - 1, 0);
+ e_window_show_written(wf);
+}
+
+/** ai_window_under_pointer - The window the pointer is over, the one in front of those there, or NULL. */
+static FENSTER *ai_window_under_pointer(void)
+{
+ extern struct mouse e_mouse;
+ int i;
+
+ for (i = WpeEditor->mxedt; i > 0; i--) {
+  FENSTER *wf = WpeEditor->f[i];
+
+  if (e_mouse.x >= wf->a.x && e_mouse.x <= wf->e.x && e_mouse.y >= wf->a.y && e_mouse.y <= wf->e.y)
+   return wf;
+ }
+ return NULL;
+}
+
+/** ai_question_rows_window - Messages, when the open question's rows are more than it shows, else NULL. */
+static FENSTER *ai_question_rows_window(void)
+{
+ FENSTER *wf = g_ai_net_rows_from == AI_NO_ROWS ? NULL : ai_messages_window(e_window_top(WpeEditor));
+
+ return wf && e_window_text(wf)->mxlines - g_ai_net_rows_from > ai_window_rows(wf) ? wf : NULL;
+}
+
+/** wpe_ai_question_rows_from - See we_ai_box.h. */
+void wpe_ai_question_rows_from(int first)
+{
+ g_ai_net_rows_from = first;
+}
+
+/** wpe_ai_question_show_rows - See we_ai_box.h. */
+void wpe_ai_question_show_rows(void)
+{
+ FENSTER *wf = ai_question_rows_window();
+
+ if (!wf)
+  return;
+ ai_window_scroll_to(wf, g_ai_net_rows_from);
+ wpe_ai_trace("question shows its rows from the first");
+ if (wpe_ai_question_armed())
+  ai_question_names_keys(WPE_NET_KEY_MOVE);     /* the rows that say its keys are at the end, out of view */
+}
+
+/** ai_browse_top - Which row is the first to show after this key?  @top: receives it.  Return: 0 for a key that moves nothing. */
+static int ai_browse_top(const FENSTER *wf, int first, int c, int *top)
+{
+ int page = ai_window_rows(wf) - 1;
+
+ if (page < 1) page = 1;
+ *top = e_window_screen(wf)->c.y;
+ switch (c) {
+ case BUP:  *top -= page; return 1;
+ case BDO:  *top += page; return 1;
+ case CUP:  --*top; return 1;
+ case CDO:  ++*top; return 1;
+ case POS1: *top = first; return 1;
+ case ENDE: *top = e_window_text(wf)->mxlines; return 1;
+ default:   return 0;
+ }
+}
+
+/** wpe_ai_question_browse_key - See we_ai_box.h. */
+int wpe_ai_question_browse_key(FENSTER *f, int c)
+{
+ FENSTER *wf;
+ int top;
+
+ if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN) {
+  int lines = c == WPE_SCROLL_UP ? -WPE_WHEEL_LINES : WPE_WHEEL_LINES;
+
+  wf = ai_window_under_pointer();
+  if (wf && wf == ai_pane_existing(f->ed))
+   ai_pane_scroll(wf, lines);
+  else if (wf)
+   ai_window_scroll_to(wf, e_window_screen(wf)->c.y + lines);
+  return 1;
+ }
+ wf = ai_question_rows_window();
+ if (!wf)
+  return wpe_ai_pane_browse_key(f, c);
+ if (!ai_browse_top(wf, g_ai_net_rows_from, c, &top))
+  return 0;
+ ai_window_scroll_to(wf, top);
+ ai_question_names_keys(WPE_NET_KEY_MOVE);
+ return 1;
 }
 
 /**

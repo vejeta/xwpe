@@ -2797,6 +2797,9 @@ EXTRA_DIST = \
   tests/test_ai_review_engine_writes.py \
   tests/test_ai_revert_way_back.py \
   tests/test_ai_between_turns.py \
+  tests/test_ai_review_list.py \
+  tests/x11/test_ai_review_list.py \
+  tests/wayland/test_ai_review_list.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \

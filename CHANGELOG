@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The list of a review of many files stood at its end, and nothing scrolled it:
+  you could not read the first files before you answered.  It stands at its
+  first row now, PgUp, PgDn, the arrows, Home and End scroll it, and the mouse
+  wheel scrolls the window under the pointer.
 * A run in a folder with many projects below it could take minutes to start on a
   busy machine: git was started for each project alone.  It is asked about many
   in one start again, however slow a start is.

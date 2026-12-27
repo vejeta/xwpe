@@ -2877,11 +2877,11 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
+    e_x_note_pointer_cell(&report.xbutton);      /* a wheel step has a place too: the window under it scrolls */
     c = e_x_wheel_key(report.xbutton.button);
     if (c != 0)
      return(c);
     e_x_click_modifiers(report.xbutton.state);
-    e_x_note_pointer_cell(&report.xbutton);
     c = 0;
     if (report.xbutton.button == 1) c |= 1;
     if (report.xbutton.button == 2) c |= 2;

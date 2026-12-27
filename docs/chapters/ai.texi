@@ -2999,9 +2999,12 @@ sandbox that holds git that could not be started then (the sentence says
 which).  Each is a
 pane sentence (the first few, then a count; every one is in the trace) and one
 @samp{Messages} line, @samp{[AI] 2 not seen (the pane says why)}, and the
-header counts them.  The review waits for its key with the pane on screen, and
-@key{PgUp}, @key{PgDn} and the arrows scroll the pane, so the sentence can be
-read before the answer.  The last line after @kbd{r} reads @samp{ALL changes
+header counts them.  The review waits for its key with the pane on screen.  When
+its list is longer than @samp{Messages} shows, it stands at its first row, and
+@key{PgUp}, @key{PgDn}, the arrows, @key{Home} and @key{End} scroll it; the
+bottom row names the keys that answer.  When all of it is in view, @key{PgUp},
+@key{PgDn} and the arrows scroll the pane, so the sentence can be read before
+the answer.  The mouse wheel scrolls the window under the pointer in any case.  The last line after @kbd{r} reads @samp{ALL changes
 reverted to the checkpoint} only when nothing was kept and nothing was left
 unseen; otherwise it counts both.
 
