@@ -217,6 +217,7 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #                       by; it holds no file of the run, and no verdict, copy or revert reads it
 #   ck_bits             the permission bits of the files git tracked at the checkpoint (we_ai_bits.h owns the table): bits
 #                       alone, about names git's list gives; no verdict on a path is made from it
+#   ck_objects          which objects the files git tracked were: numbers alone, asked only whether r may write over an older file
 #   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
 #   ck_bits_names       git's list of that look: which names the table is about
 #   ws_opened           the folders a revert has just opened, until the look that follows: no path of a run
@@ -230,7 +231,7 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #   ws_back_made        the folders of the run a revert took away, with their bits, for the way back
 #   ws_new_closed       the folders the run made and closed, as the walk of this look met them: each has a row and a note
 #   ws_shown            the files the review named, while r is at work: r takes no other one away; it says nothing of what became of a path
-FILE_SCOPE_ALLOWED="ws_shown ws_new_closed ws_ways ws_back_made ws_remains ws_rest ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
+FILE_SCOPE_ALLOWED="ws_shown ws_new_closed ws_ways ws_back_made ws_remains ws_rest ws_opened ck_bits ck_objects ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

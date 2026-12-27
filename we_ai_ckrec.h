@@ -282,6 +282,8 @@ WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);
+/* Was the file of this look made before the run began?  No where the system tells no birth time. */
+int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look);
 /* Did the run give this new name to a file that is older than the run and has another name elsewhere?  Its text is not
    the run's; r takes the name away while the other one stands. */
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);

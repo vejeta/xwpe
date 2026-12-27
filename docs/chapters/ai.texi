@@ -1157,7 +1157,9 @@ text stays and the pane says so.
 it has to open first it can meet a new file that nobody has seen: one the run made, or
 one of yours that the run moved there.  Such a file stays, the last line counts it as
 kept, and the pane names it.  To have it go, answer @kbd{f} for the folder: the review
-then shows its files, and @kbd{r} takes them away.  When @kbd{r} puts the old text of a
+then shows its files, and @kbd{r} takes them away.  A file of yours that the run
+moved over a tracked one in such a folder stays too, where the system tells when a
+file was made.  When @kbd{r} puts the old text of a
 file in such a folder back, the pane names that file too; @kbd{Alt-A O}, then @kbd{r},
 brings the text that was there.
 

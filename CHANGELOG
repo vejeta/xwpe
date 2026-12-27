@@ -586,7 +586,9 @@ Bugs fixed in 1.6.x:
   folder (a program that still had it open, another name of the file), and one the run
   had made unreadable.  r takes a file away only when the review showed it: a new one it
   meets in such a folder can be yours, moved there by the command, so it stays and is
-  named.  f opens the folder and shows its files.
+  named.  f opens the folder and shows its files.  A file of yours that the command moved
+  over a tracked one there stays and is named too: r wrote the old text over it, and
+  said ALL.
   A read-only file that the run rewrote has its text back and stays read-only, and so
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the

@@ -2794,6 +2794,11 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
  return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
 }
 
+int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_made_before(look, &r->began);
+}
+
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path)
 {
  WpeCkVerdict v;

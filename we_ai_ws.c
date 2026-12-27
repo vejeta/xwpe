@@ -4691,9 +4691,59 @@ static void ws_bits_rows_forget(void)
  ck_bits_names_n = 0;
 }
 
+/** Which object a file is on this system. */
+typedef struct { unsigned long long dev, ino; } WsObject;
+static WsObject  *ck_objects;                    /* those of the tracked files at the checkpoint, sorted */
+static int        ck_objects_n, ck_objects_cap;
+
+/** ws_object_order - Two objects, for qsort and bsearch. */
+static int ws_object_order(const void *a, const void *b)
+{
+ const WsObject *x = a, *y = b;
+
+ if (x->dev != y->dev) return x->dev < y->dev ? -1 : 1;
+ return (x->ino > y->ino) - (x->ino < y->ino);
+}
+
+/** ws_object_note - Remember which object a tracked file is.  Return: 0, or -1 out of memory. */
+static int ws_object_note(const WpeSeen *look)
+{
+ WsObject o;
+
+ if (!wpe_seen_object_key(look, &o.dev, &o.ino)) return 0;
+ if (ck_objects_n == ck_objects_cap) {
+  int cap = ck_objects_cap ? ck_objects_cap * 2 : 1024;
+  WsObject *grown = realloc(ck_objects, (size_t)cap * sizeof *grown);
+
+  if (!grown) return -1;
+  ck_objects = grown;
+  ck_objects_cap = cap;
+ }
+ ck_objects[ck_objects_n++] = o;
+ return 0;
+}
+
+/** ws_object_was_tracked - Was this object a file git tracked at the checkpoint, under whatever name? */
+static int ws_object_was_tracked(const WpeSeen *look)
+{
+ WsObject o;
+
+ return ck_objects_n > 0 && wpe_seen_object_key(look, &o.dev, &o.ino) &&
+        bsearch(&o, ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order) != NULL;
+}
+
+/** ws_objects_forget - Nobody can say which objects the checkpoint saw. */
+static void ws_objects_forget(void)
+{
+ free(ck_objects);
+ ck_objects = NULL;
+ ck_objects_n = ck_objects_cap = 0;
+}
+
 /** ws_bits_forget - Another checkpoint takes the place. */
 static void ws_bits_forget(void)
 {
+ ws_objects_forget();
  wpe_bits_free(&ck_bits);
  ws_bits_rows_forget();
  free(ck_bits_rows);
@@ -4816,7 +4866,7 @@ static int ws_bits_time_over(int i, long began)
 }
 
 /**
- * ws_bits_note_tracked - At the checkpoint: note the bits of the files git tracks.
+ * ws_bits_note_tracked - At the checkpoint: note the bits of the files git tracks, and which objects they are.
  * @names/@n: git's list, which was asked for anyway.
  */
 static void ws_bits_note_tracked(char *const *names, int n)
@@ -4828,9 +4878,11 @@ static void ws_bits_note_tracked(char *const *names, int n)
 
  ws_bits_forget();
  for (i = 0; i < n && !ck_bits.cut; i++) {
-  if (ws_bits_now(names[i], &bits, &look) && wpe_bits_add(&ck_bits, names[i], bits) != 0) ck_bits.cut = 1;
+  if (ws_bits_now(names[i], &bits, &look) && (wpe_bits_add(&ck_bits, names[i], bits) != 0 || ws_object_note(&look) != 0)) ck_bits.cut = 1;
   if (ws_bits_time_over(i, began)) ck_bits.cut = 1;
  }
+ if (ck_bits.cut) ws_objects_forget();           /* some of them say nothing: a file that is not among them may be one of his all the same */
+ if (ck_objects_n > 0) qsort(ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
  wpe_bits_settle(&ck_bits);
  wpe_ai_trace("bits noted files=%ld others=%d cut=%d ms=%ld", ck_bits.looked, ck_bits.n, ck_bits.cut, ws_now_ms() - began);
 }
@@ -9162,6 +9214,9 @@ static int ws_revert_text_stays(FENSTER *f, const char *path)
  return WS_REVERT_KEPT;
 }
 
+static int ws_is_his_in_its_place(const char *path);
+static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown);
+
 /**
  * ws_revert_bits - Put the permission bits of a file back, while it has those the run left.
  * @f: any window of the editor; @path: the file.
@@ -9193,6 +9248,8 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
  if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
  if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
+ if (unread && ws_is_his_in_its_place(path))
+  return ws_revert_his_stays(f, path, "could not be read, so the review had not shown its text");
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
   return ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
  return 0;
@@ -9249,6 +9306,37 @@ static int ws_revert_never_shown(FENSTER *f, const char *path)
  return WS_REVERT_KEPT;
 }
 
+/**
+ * ws_is_his_in_its_place - Is the file at a tracked name one of his that the run put there?
+ *
+ * It is older than the run, and the checkpoint saw no such object, or holds no text of it: a file git ignores, or one
+ * from outside.  A file the run wrote into is older too, but the checkpoint saw it at its name.  Where the system tells
+ * no birth time, or the checkpoint could not look at every file, the answer is no.
+ */
+static int ws_is_his_in_its_place(const char *path)
+{
+ WpeSeen look, then;
+ WpeCkWhy why;
+
+ if (ck_mode != WS_CK_GIT || ck_objects_n == 0 || wpe_seen_look_name(path, 0, &look) != 0) return 0;
+ if (!wpe_ckrec_is_older_than_run(ck_rec, &look) || ws_object_was_tracked(&look)) return 0;
+ return wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) != WPE_CK_THEN_HELD;
+}
+
+/**
+ * ws_revert_his_stays - Say that r leaves a file of his that nobody had seen in the place of another one.
+ * @unshown: why the review had not shown it.  Return: WS_REVERT_KEPT.
+ */
+static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown)
+{
+ char *line = wpe_fmt_dup("%s %s.  It is older than the run, which put it in the place of the file that was there: it stays.", path, unshown);
+
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert left %s: older than the run", path);
+ return WS_REVERT_KEPT;
+}
+
 /** ws_say_put_back_unseen - The old text took the place of one nobody had seen: the run's, or one of his that the run moved there. */
 static void ws_say_put_back_unseen(FENSTER *f, const char *path)
 {
@@ -9300,6 +9388,8 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
+ if (!take_away && !ws_was_shown(path) && ws_is_his_in_its_place(path))
+  return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
  if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
