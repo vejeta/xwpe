@@ -59,8 +59,9 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
- char **branch;                 /* the config files git takes for some branch only ("includeIf.onbranch"): their
-                                   values are asked for, since his next checkout makes them count */
+ char **branch;                 /* the config files git takes for some branch or remote only ("includeIf.onbranch",
+                                   "includeIf.hasconfig"): their values are asked for, since his next checkout or
+                                   remote makes them count */
  size_t nbranch;
 } WpeGitFacts;
 

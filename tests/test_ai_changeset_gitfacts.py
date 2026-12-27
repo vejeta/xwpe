@@ -597,6 +597,20 @@ def test_a_hooks_folder_of_another_branch_asks(tmp_path, folder, through):
 
 
 # @scenario SC-ai-contain-r5-facts-include
+def test_a_hooks_folder_taken_once_a_remote_is_added_asks(tmp_path):
+    """The config takes a file for repositories with a certain remote (includeIf "hasconfig:remote.*.url:") and
+    there is none yet: the folder that file names asks all the same, since adding the remote makes it count."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "shared").mkdir()
+    _git(ws, "config", "includeIf.hasconfig:remote.*.url:https://example.invalid/**.path", "../remote.cfg")
+    (ws / "remote.cfg").write_text("[core]\n\thooksPath = shared\n")
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
 def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp_path):
     """As above with ~/.gitconfig taking, for feat only, a file of the home."""
     ws, home = tmp_path / "ws", tmp_path / "home"

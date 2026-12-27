@@ -34,8 +34,9 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_SYSTEM_CONFIG   "/etc/gitconfig"
 /* The name a repository's git folder, or the file that names it, has in its work tree. */
 #define GF_DOTGIT          ".git"
-/* How the key of an include for a branch begins, as git prints it. */
+/* How the keys begin, as git prints them, of the includes a later checkout or a new remote turns on. */
 #define GF_BRANCH_INCLUDE  "includeif.onbranch:"
+#define GF_REMOTE_INCLUDE  "includeif.hasconfig:"
 /* The key the answer about the user's own files alone is kept under: no repository has it. */
 #define GF_USERS_OWN       ""
 
@@ -468,10 +469,14 @@ static int gf_untilde(const char *word, char *out, size_t sz)
  return wpe_path_join(out, sz, home, word + 2);
 }
 
-/** gf_key_is_for_a_branch - Is the include one git follows on some branch only?  (git prints the section lower case.) */
-static int gf_key_is_for_a_branch(const char *key)
+/**
+ * gf_key_is_for_later - Is the include one git may begin to follow without a config changing for it: on another
+ * branch, or once there is a certain remote?  (git prints the section lower case.)
+ */
+static int gf_key_is_for_later(const char *key)
 {
- return strncmp(key, GF_BRANCH_INCLUDE, sizeof GF_BRANCH_INCLUDE - 1) == 0;
+ return strncmp(key, GF_BRANCH_INCLUDE, sizeof GF_BRANCH_INCLUDE - 1) == 0 ||
+        strncmp(key, GF_REMOTE_INCLUDE, sizeof GF_REMOTE_INCLUDE - 1) == 0;
 }
 
 /** gf_add_branch_file - Remember a file git takes for a branch only, once.  Return: 0, or -1 out of memory. */
@@ -515,7 +520,7 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
   return -1;
- if (!gf_key_is_for_a_branch(key))
+ if (!gf_key_is_for_later(key))
   return 0;
  if (path[0] == '/')
   return gf_add_branch_file(f, path);

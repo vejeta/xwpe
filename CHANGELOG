@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The same for a hooks folder that your git settings take only once the project
+  has a certain remote (includeIf "hasconfig:remote..."): a write there asks.
 * The assistant could write without asking into a hooks folder that your git
   settings name for another branch (includeIf "onbranch:"), where the hook runs
   once you check that branch out.  It asks now.
