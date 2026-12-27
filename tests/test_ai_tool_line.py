@@ -17,7 +17,7 @@ import pytest
 import deep_folder
 import program_gate
 from build_config import requires
-from wpe_driver import WpeSession, ALT, expect_until, wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_pane_words, wait_until
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20          # seconds on an idle machine; the driver stretches it
@@ -321,14 +321,13 @@ def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
         s.key("\r", delay=1.0)
         expect_until(s, lambda: "agent tool=run_command" in _trace(tmp_path), TURN_POLL_S,
                      "agent tool=run_command")
-        # The record line is drawn as the command is started; the row waits for its end to be on the
-        # screen, and reads what is there when it is not (the line is cut and not marked).
-        whole = wait_until(s, lambda: "ZQXEND" in _compact("\n".join(s.display(drain=0))), TURN_POLL_S,
-                           what="the end of the command's record line")
+        # The record line is drawn as the command is started; the row waits for its end to be in the pane.
+        # Where the pane breaks the line depends on the length of the row's folder, so the pane's rows are
+        # read joined: a break inside the word is not a cut.
+        whole = wait_pane_words(s, "ZQXEND", TURN_POLL_S)
         screen = "\n".join(s.display(drain=0))
     assert "[agent]" in screen, "the record line is not on the screen:\n" + screen
-    assert whole and "ZQXEND" in _compact(screen), \
-        "finding 9: the [agent] record lines of a 700-byte command end at 640 bytes, no mark"
+    assert whole, "finding 9: the [agent] record lines of a 700-byte command end at 640 bytes, no mark:\n" + screen
 
 
 # @scenario SC-ai-tool-line-D6
