@@ -41,6 +41,10 @@ Bugs fixed in 1.6.x:
   taller than the screen scrolls now, a ^ or a v in its frame says that there is
   more, and the letters of all its rows work.  The menus of the menu bar, which
   such a screen did not show at all, do the same.
+* With Python 3.12 or older, a module of yours that does not parse ended the
+  debugging with "pdb ended unexpectedly (exit status 1)".  It says your error
+  now, "Uncaught SyntaxError: invalid syntax (mymodule.py, line 1)", as it does
+  with a newer Python.
 * On FreeBSD, Finish function (Ctrl-G F) in the function a thread was started
   with ran the thread out of it, and the session then waited for gdb without
   end.  It says now that the frame is the outermost one, and stays there.

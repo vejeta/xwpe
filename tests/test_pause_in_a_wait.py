@@ -410,17 +410,57 @@ def test_a_script_that_ends_is_told_as_plain_python_ends_it(tmp_path, name):
         assert not (tmp_path / "his-print-ran").exists(), "a function of his was called"
 
 
+# A python3 whose pdb does what Python's own did up to 3.12: a SyntaxError is printed and pdb itself ends with status 1,
+# where a later pdb stops in the post mortem.
+PDB_ENDS_ITSELF_SOURCE = r'''#!%s
+import os
+import sys
+
+if sys.argv[1:3] != ["-m", "pdb"]:
+    os.execv(sys.executable, [sys.executable] + sys.argv[1:])
+import pdb
+import traceback
+
+
+def run_or_end(self, target, run=pdb.Pdb._run, os=os, sys=sys, traceback=traceback):   # pdb empties __main__
+    try:
+        run(self, target)
+    except SyntaxError:
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
+
+
+pdb.Pdb._run = run_or_end
+sys.argv = [pdb.__file__] + sys.argv[3:]
+pdb.main()
+''' % sys.executable
+
+
 # @scenario SC-debug-45
-def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path):
-    """A SyntaxError begins with the file and line rows: the row says the line with the class."""
+@pytest.mark.parametrize("pdb", ["this-pdb", "pdb-that-ends-itself"])
+def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path, pdb):
+    """A SyntaxError begins with the file and line rows: the row says the line with the class, also when pdb ended with
+    it (Python up to 3.12), and never that pdb ended unexpectedly."""
     require("python3")
     (tmp_path / "hismod.py").write_text("x = =\n")
-    with WpeSession(str(tmp_path), "import hismod\n", filename="p.py", wait=1.5) as w:
+    env = {}
+    if pdb == "pdb-that-ends-itself":
+        stand_in = tmp_path / "bin" / "python3"
+        stand_in.parent.mkdir()
+        stand_in.write_text(PDB_ENDS_ITSELF_SOURCE)
+        stand_in.chmod(0o755)
+        env["PATH"] = str(stand_in.parent) + ":" + os.environ.get("PATH", "")
+    with WpeSession(str(tmp_path), "import hismod\n", filename="p.py", wait=1.5, env_extra=env) as w:
         _run_pdb_to_its_end(w)
         assert wait_until(w, lambda: "Uncaught SyntaxError: invalid syntax (hismod.py, line 1)"
-                          in _text(w), PAUSE_STOP_S, what="the class and the place on the row"), \
+                          in w.display()[-1], PAUSE_STOP_S, what="the class and the place on the row"), \
             _text(w)
-        assert wait_until(w, lambda: '  File "' in _text(w), PAUSE_STOP_S,   # the row is as long as the path
+        assert "ended unexpectedly" not in _text(w), _text(w)
+        # what Python printed stays in Messages: the row of the file, or, one line more below it, the row under that
+        shown = '  File "' if pdb == "this-pdb" else "    x = ="
+        assert wait_until(w, lambda: shown in _text(w), PAUSE_STOP_S,
                           what="the file and line in Messages"), _text(w)
 
 

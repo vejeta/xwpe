@@ -4992,6 +4992,14 @@ int e_d_quit_basic(FENSTER *f)
    ends. */
 static int e_d_output_closed = 0;
 
+/* The error of his that pdb ended with, in the words of its stop ("Uncaught
+   SyntaxError: ..."), or "".  Taken anew as each session ends, and kept
+   after it: the line may be said once the system has reported pdb's end. */
+static char e_d_died_error[E_D_DIED_LINE_MAX] = "";
+#define E_D_PDB_ERROR_STATUS 1       /* what pdb exits with after it */
+
+static void e_d_pdb_take_ending_error(char *out, size_t n);   /* (with pdb's stops) */
+
 /**
  * e_d_note_output_closed - Record that the debugger's output ended.
  *
@@ -5111,11 +5119,17 @@ static int e_d_exit_status_number(int status)
  * e_d_died_line_of - The line for a debugger @label that ended unasked.
  * @out, @n: receives it; @status_known: whether @status holds its wait
  * status.
+ *
+ * pdb up to Python 3.12 ends itself when a file of his does not parse: he
+ * reads his error then, with its file and line, and not that pdb failed.
  */
 static void e_d_died_line_of(char *out, size_t n, const char *label,
                              int status_known, int status)
 {
- if (status_known)
+ if (e_d_died_error[0] && status_known && WIFEXITED(status) &&
+     WEXITSTATUS(status) == E_D_PDB_ERROR_STATUS)
+  (void)wpe_fmt_shown(out, n, "%s", e_d_died_error);
+ else if (status_known)
   snprintf(out, n, E_D_DIED_FMT, label, e_d_exit_status_number(status));
  else
   snprintf(out, n, E_D_DIED_NO_STATUS, label);
@@ -5139,6 +5153,7 @@ static int e_d_died_line(char *out, size_t n)
   return(e_d_dap_died_line(out, n));
  if (!e_d_debugger_died_unasked())
   return(E_D_END_NORMAL);
+ e_d_pdb_take_ending_error(e_d_died_error, sizeof e_d_died_error);
  snprintf(e_d_dbg.label, sizeof e_d_dbg.label, "%s", e_d_start_label());
  if (e_d_debugger_status(&status))
  {
@@ -18787,6 +18802,71 @@ static void e_d_gp_keep_words(char *text)
   if (line[0])
    (void)WPE_FMT_SHOWN(g_pdb_uncaught_more[g_pdb_uncaught_n_more++], "%s", line);
  }
+}
+
+/* How the last row begins of what Python prints for a file that does not
+   parse, and the row before it that names the file and the line. */
+static const char *const e_d_pdb_parse_errors[] =
+{ "SyntaxError: ", "IndentationError: ", "TabError: " };
+#define E_D_PDB_FILE_ROW "  File \""
+
+/**
+ * e_d_pdb_row_is_parse_error - Does this row name one of the errors of a
+ * file that does not parse?
+ */
+static int e_d_pdb_row_is_parse_error(const char *row)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof e_d_pdb_parse_errors / sizeof e_d_pdb_parse_errors[0]; i++)
+  if (!strncmp(row, e_d_pdb_parse_errors[i], strlen(e_d_pdb_parse_errors[i])))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_pdb_take_ending_error - The error that made pdb end by itself, from
+ * the last rows it printed on the program's terminal.
+ * @out, @n: receives the words of its stop, with the file and line, or "".
+ *
+ * Up to Python 3.12 pdb prints a SyntaxError of his and exits; a later one
+ * stops at it.  He reads the same line in both.  Only the very last rows
+ * count: a SyntaxError he printed and went on from is not why pdb ended.
+ */
+static void e_d_pdb_take_ending_error(char *out, size_t n)
+{
+ char tail[E_D_LINE_MAX * 2];
+ char *row, *next, *file_row = NULL, *last = NULL;
+ int from, i;
+ size_t len = 0;
+
+ out[0] = '\0';
+ if (e_deb_type != DEB_PDB)
+  return;
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ if (!e_d_prog_output || e_d_prog_output_len <= 0)
+  return;
+ from = e_d_prog_output_len - (int)(sizeof tail - 1);
+ for (i = (from > 0) ? from : 0;
+      i < e_d_prog_output_len && len < sizeof tail - 1; i++)
+  if (e_d_prog_output[i] != '\r' && e_d_prog_output[i] != '\0')
+   tail[len++] = e_d_prog_output[i];
+ while (len > 0 && tail[len - 1] == '\n')
+  len--;
+ tail[len] = '\0';
+ for (row = tail; row; row = next)
+ {
+  next = strchr(row, '\n');
+  if (next)
+   next++;
+  if (!strncmp(row, E_D_PDB_FILE_ROW, strlen(E_D_PDB_FILE_ROW)))
+   file_row = row;
+  last = row;
+ }
+ if (!file_row || !e_d_pdb_row_is_parse_error(last))
+  return;
+ e_d_gp_keep_words(file_row);
+ (void)wpe_fmt_shown(out, n, "%s", g_pdb_uncaught_words);
 }
 
 static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
