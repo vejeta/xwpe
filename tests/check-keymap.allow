@@ -79,6 +79,8 @@ we_ai_ws.c:ws_back_review:WPE_ESC 1 the cancel key has its own owner
 we_ai_ws.c:ws_review_commit_asked:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
 we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys
+we_ai_ws.c:ws_hookcmt_agreed:STR 1 not yet generated from the table, K-d1
+we_ai_ws.c:ws_added_settle:STR 1 not yet generated from the table, K-d1
 we_ai_wait.c:ai_wait_keys:WPE_ESC 1 the cancel key has its own owner
 we_ai_wait.c:ai_wait_keys:WPE_RESIZE 1 not yet in the table, context assistant wait (K-d1)
 we_paint.c:wpe_paint_keys_wait_key:WPE_RESIZE 1 the screen owner reads for a loop
@@ -90,6 +92,8 @@ we_paint.c:wpe_paint_key_answers_at_once:WPE_ESC 1 the cancel key has its own ow
 we_paint.c:wpe_paint_key_answers_at_once:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_keys_next:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
+we_ai_ui.c:ai_browse_top:* 6 AI pane text keys
+we_ai_ui.c:wpe_ai_question_browse_key:* 3 AI pane text keys
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys
 we_block.c:e_blck_read:* 1 dialog field editing
 we_block.c:e_changecase_dialog:* 9 dialog field editing
@@ -263,7 +267,6 @@ we_wind.c:e_sv_window:* 2 dialog field editing
 we_winkind.c:e_window_close_top:* 1 dialog field editing
 
 # ---- not yet in the table: the editor's own keys (context editing) ---------
-we_edit.c:e_key_is_vertical_move:* 4 not yet in the table, context editing (K-d1)
 we_edit.c:e_paste_byte_is_control:WPE_CR 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_paste_byte_is_control:WPE_TAB 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:ENTF 1 not yet in the table, context editing (K-d1)
@@ -387,7 +390,8 @@ we_menue.c:WpeHandleSubmenu_run:CUP 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:ENDE 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:POS1 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_CR 2 menu navigation
-we_menue.c:WpeHandleSubmenu_run:WPE_ESC 9 menu navigation
+we_menue.c:WpeHandleSubmenu_run:WPE_ESC 8 menu navigation
+we_menue.c:WpeSubmenuScrolls:* 2 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_RESIZE 1 menu navigation
 we_paint.c:wpe_paint_letter_getch:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_key_read:WPE_RESIZE 1 the screen owner reads for a loop

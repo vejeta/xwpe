@@ -332,6 +332,14 @@ static int ai_wait_over(void)
 
 static char ai_wait_part[48];      /* what a long family is at now, said in place of its words; "" for none */
 
+static int ai_wait_late_goes_on;    /* the command being waited for may run out of its time: its caller asks again */
+
+/** wpe_ai_wait_late_ends - See we_ai_wait.h. */
+void wpe_ai_wait_late_ends(int ends)
+{
+ ai_wait_late_goes_on = !ends;
+}
+
 /** wpe_ai_wait_part - See we_ai_wait.h. */
 void wpe_ai_wait_part(const char *words)
 {
@@ -726,6 +734,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
  ai_wait_row_say();
  if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
+  wpe_ai_trace("%s wait stopped by key", ai_wait_words_in_use()->trace);     /* the Esc was read: a row releases what it held after this line */
   ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
   return WPE_AI_WAIT_STOPPED;
  }
@@ -803,12 +812,13 @@ static int ai_wait_loop(WpeAiWaitRun *r)
  * ai_wait_end_run - The wait is over: what its level and its command are left as.
  * @r: the run; @how: how the wait ended.
  *
- * A command that ran out of time marks only the level it was started in; a command still going after a stop
+ * A command that ran out of time marks only the level it was started in, and not that one when its caller asks
+ * again in smaller parts (wpe_ai_wait_late_ends); a command still going after a stop
  * is cancelled, with nobody called back.
  */
 static void ai_wait_end_run(WpeAiWaitRun *r, int how)
 {
- if (how == WPE_AI_WAIT_LATE && r->level) ai_level_mark(r->level, WPE_AI_WAIT_LATE);
+ if (how == WPE_AI_WAIT_LATE && r->level && !ai_wait_late_goes_on) ai_level_mark(r->level, WPE_AI_WAIT_LATE);
  if (how != WPE_AI_WAIT_WHOLE && how != WPE_AI_WAIT_LATE && r->cap) {
   wpe_ai_capture_cancel(r->cap);
   r->cap = NULL;

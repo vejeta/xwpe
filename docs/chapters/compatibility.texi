@@ -491,6 +491,13 @@ keep a dropdown at its old place after the screen changed size.  xwpe draws
 the selected entry and the dropdown again, moving the dropdown left when
 its right edge would otherwise leave the screen.  The reason: the menu you
 are navigating must remain visible and every complete row usable.
+
+@item A menu with more rows than the screen
+The original did not draw such a menu.  xwpe shows the rows that fit and
+scrolls them with the arrows, @key{Home}, @key{End} and the wheel; a @samp{^}
+or a @samp{v} in the frame says that there are more, and a click on it goes
+there.  The letter of a row runs it whether the row is in view or not.  The
+reason: a terminal in a split window is often lower than a menu.
 @end table
 
 @section What a question answers when its box is not drawn
@@ -675,6 +682,8 @@ block on it: after @key{Delete} or @kbd{Ctrl-T} it had moved, and after
 @kbd{Ctrl-K Y} it stood at the block, wherever you had been.  One @kbd{Ctrl-U}
 now puts it back where it was before the key, for every key, because taking a
 key back should leave nothing of it.  The text that came back is still marked.
+@kbd{Ctrl-R} puts the cursor where the key had left it, also behind a letter
+typed over another, so that typing goes on as if nothing had been undone.
 
 @item The mark Undo leaves
 @cindex undo, mark of the returned text

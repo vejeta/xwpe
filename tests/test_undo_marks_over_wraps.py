@@ -68,6 +68,19 @@ def test_the_mark_of_an_earlier_redo_ends_and_is_no_block_later(tmp_path, second
     assert last[2] is None and below[2] is None
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("text,x,take", [(EQUAL, 12, "backspace"), ("alpha beta gamma delta epsilon\nend\n", 11, "delete_word_left")],
+                         ids=["backspace", "word-left"])
+def test_move_block_at_the_end_of_an_undo_mark_at_a_wrap_is_no_move(tmp_path, text, x, take):
+    """The mark ends where the cursor stands, at the end of a wrapped row and at the start of the next.  The move onto its own
+    end made a step, and the Undo of that left the mark for good."""
+    before = [("right", None)] * x + [(take, None), ("undo", None)]
+    keys = [("block_move", None), ("undo", None), ("file_end", None)]
+    narrow = _after_keys(tmp_path / "narrow", 12, text, before, keys)
+    assert narrow == _after_keys(tmp_path / "wide", 250, text, before, keys)
+    assert narrow[2][2] is None, "nothing is marked when the cursor has gone"
+
+
 # @scenario SC-edit-model-28
 def test_a_last_line_pasted_at_the_end_pushes_a_marker_there_on_when_it_wraps(tmp_path):
     """The marker went behind a line that fits one row and in front of one that wraps."""

@@ -26,29 +26,49 @@
 # as one string joins these lines, then splits that string once with
 # split(all, ch, "") and indexes the array (tests/check-sh-idiom.sh holds the
 # rule).
-function blank_c(line, mode,   out, n, i, c, d, instr, q) {
+function blank_c(line, mode,   out, n, i, k, c, d, q, qstop, rest) {
   # Most lines hold nothing to blank, or are wholly inside a comment: no
   # walk over their characters.
   if (blank_incom) { if (!index(line, "*/")) return "" }
   else if (!index(line, "/") && !index(line, "\"") && !index(line, "\047")) return line
-  out = ""; n = length(line); i = 1; instr = 0
+  out = ""; n = length(line); i = 1
   while (i <= n) {
-    c = substr(line, i, 1); d = substr(line, i, 2)
-    if (blank_incom) { if (d == "*/") { blank_incom = 0; i += 2 } else i++; continue }
-    if (instr) {
-      if (c == "\\") { if (mode == 1) out = out substr(line, i, 2); i += 2; continue }
-      if (c == q) { if (mode != 2) out = out c; instr = 0 }
-      else if (mode == 1) out = out c
-      i++; continue
-    }
-    if (d == "/*") { blank_incom = 1; out = out " "; i += 2; continue }
-    if (d == "//") break
-    if (c == "\"" || c == "\047") {
-      instr = 1; q = c; i++
-      if (mode == 2) out = out " "; else out = out c
+    if (blank_incom) {
+      k = index(substr(line, i), "*/")
+      if (k == 0) return out
+      blank_incom = 0; i += k + 1
       continue
     }
-    out = out c; i++
+    # The text up to the next character that can begin a comment or a literal
+    # is taken in one piece: the regular expression runs where the awk is
+    # fastest, and a character at a time is only for those characters.
+    rest = substr(line, i)
+    k = match(rest, "[/\"\047]")
+    if (k == 0) return out rest
+    out = out substr(rest, 1, k - 1)
+    i += k - 1
+    c = substr(line, i, 1)
+    if (c == "/") {
+      d = substr(line, i + 1, 1)
+      if (d == "*") { blank_incom = 1; out = out " "; i += 2; continue }
+      if (d == "/") return out
+      out = out c; i++
+      continue
+    }
+    q = c; i++
+    if (mode == 2) out = out " "; else out = out c
+    if (q == "\"") qstop = "[\\\\\"]"; else qstop = "[\\\\\047]"
+    while (i <= n) {
+      rest = substr(line, i)
+      k = match(rest, qstop)
+      if (k == 0) { if (mode == 1) out = out rest; i = n + 1; break }
+      if (mode == 1) out = out substr(rest, 1, k - 1)
+      i += k - 1
+      if (substr(line, i, 1) == "\\") { if (mode == 1) out = out substr(line, i, 2); i += 2; continue }
+      if (mode != 2) out = out q
+      i++
+      break
+    }
   }
   return out
 }

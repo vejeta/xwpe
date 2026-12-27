@@ -20,6 +20,21 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The list of a review of many files stood at its end, and nothing scrolled it:
+  you could not read the first files before you answered.  It stands at its
+  first row now, PgUp, PgDn, the arrows, Home and End scroll it, and the mouse
+  wheel scrolls the window under the pointer.
+* A run in a folder with many projects below it could take minutes to start on a
+  busy machine: git was started for each project alone.  It is asked about many
+  in one start again, however slow a start is.
+* What changed in your files between two tasks of a hosted engine, while no turn
+  ran, was in no review and nobody said so.  The pane names those files now, as
+  your next task starts.
+* On a terminal of 15 rows or fewer, Alt-A O did not open the assistant's
+  review: the row of that key was below the end of the menu.  A menu that is
+  taller than the screen scrolls now, a ^ or a v in its frame says that there is
+  more, and the letters of all its rows work.  The menus of the menu bar, which
+  such a screen did not show at all, do the same.
 * A y at a question of the assistant whose text goes on below the box says
   "Read to the end first: PgDn".  It could say "Press y again in a second",
   which did not help.
@@ -219,10 +234,16 @@ Bugs fixed in 1.6.x:
   another line or by too much or too little, so what was saved hung on the
   width of the window.  They read the whole line.  A Shift key pressed at an end of the block where a line wraps moves
   that end, as elsewhere.
+* Ctrl-P and Ctrl-N of the Borland keys forgot the column on the way through a
+  short line.  They keep it, as Up and Down do.
+* Ctrl-R of a letter typed over another left the cursor in front of it, so the
+  next letter went over the one just redone.  The cursor stands behind it, as
+  when it was typed.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or
-  deleted as a block and Ctrl-U brought it back.
+  deleted as a block and Ctrl-U brought it back, and when it ended where the line
+  wraps and was moved onto its own end.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * The last line of a text, pasted at the end, left a marker set there in front
@@ -3347,18 +3368,46 @@ Changes
   questions to git about where your hooks are and what your repository's settings
   are no longer wait until all of it is written, and the checkpoint and review no
   longer wait for it at each git they start.
+* A folder on your PATH made of links into packages (Homebrew's bin, with its
+  Cellar) used to give the sandbox a place for each package: with a few
+  thousand of them bubblewrap refused the line and no command of the assistant
+  started.  When many links lead into the children of one folder of the same
+  tree, and most of what that folder holds is such packages, the folder is now
+  shown once, read-only, in place of them.  A folder of which more than half is
+  something else, or that holds hidden files or folders of yours that no link
+  leads to (.env, .ssh), is not shown whole, nor is the folder above it; neither
+  are your home or a place your credentials are kept in.
+  Past what bubblewrap takes, the pane says the command was not started and
+  why, before it starts.  Rows: tests/test_ai_contain.c,
+  tests/test_ai_contain_path_links.py.
 * On a system that cannot make the private copy the review's hooks run in (macOS,
   a Linux without bubblewrap, or the assistant's containment set to Off), `c` no
   longer runs the hooks, the staging and a commit on your own files.  A commit
   that git refused (a locked branch) used to leave the listed files staged in
   your index, and a commit that went through was made twice.  Where the
   repository has no commit hook, `c` makes the one commit and a refusal leaves
-  the index as it was; where it has one, the pane says the editor will not run
-  it there and to commit in your shell.  An Esc while the editor looks for a
-  hook stops the commit and says so; the pane no longer says that the
-  repository has a hook when it has none, and when git does not say, the pane
-  says that.
-  Rows: tests/test_ai_changeset.py.
+  the index as it was.  Where it has one (husky, pre-commit), `c` asks once, in
+  words, that the hooks run on your own files there; on yes it makes one commit
+  with them, of the reviewed files, and a hook that refuses leaves your index as
+  it was and its words are in Messages.  A hook the run itself wrote or changed
+  is never run on that question: commit in your shell.  An Esc while the editor
+  looks for a hook stops the commit and says so, and when git does not say
+  whether there is a hook, the pane says that.  The commit is a plain
+  `git commit --only` of the reviewed files: what you had staged of other files
+  stays staged, a new file the assistant made is put back as untracked when a
+  hook refuses, a formatter hook that stages its work leaves nothing staged
+  twice, and when you had staged another version of a reviewed file the
+  question names it.  A merge, cherry-pick or revert in progress is refused
+  before the question.  After Esc the status row says, without a key of yours,
+  when nothing of your hooks holds their output any more; your next commit or
+  Alt-A O then says whether the commit was made and puts the index right,
+  and says so when another git moved your branch meanwhile.  Before this, a
+  formatter hook that staged its own work left the old bytes of the file
+  staged beside the new ones, and a branch moved during the hooks was
+  reported as a refusal of git.  When the editor is killed while your hooks run
+  and they then refuse, Alt-A O at the next start takes the new files out of
+  your index again; one you staged yourself since stays staged.
+  Rows: tests/test_ai_changeset.py, tests/test_ai_commit_killed.py.
 * On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
   it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told
   which folders it may load scripts from, and the start used to stop with "No

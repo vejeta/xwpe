@@ -461,6 +461,8 @@ typedef struct
   int nm;
   int prefix;
   int count;
+  int view;                     /* rows the box shows; fewer than count on a low screen */
+  int top;                      /* the first of them */
   int n;
   int nold;
   int resize_may_close;
@@ -481,17 +483,83 @@ static void WpeSubmenuPaintRow(WpeSubmenuBox *menu, int n, int selected)
 {
   WpeBox *box = &menu->box;
   int x = box->at.bx_left;
-  int y = box->at.bx_top + n + 1;
+  int y = box->at.bx_top + n - menu->top + 1;
   int right = box->at.bx_right;
   FENSTER *f = menu->f;
   OPTK *row = &menu->fopt[n];
 
+  if(n < menu->top || n >= menu->top + menu->view)
+    return;
   if(selected)
     e_pr_str_scan(x + 3, y, row->t, f->fb->mz.fb, row->x, 1,
                   f->fb->mz.fb, x + 2, right - 2);
   else
     e_pr_str_scan(x + 3, y, row->t, f->fb->mt.fb, row->x, 1,
                   f->fb->ms.fb, x + 2, right - 2);
+}
+
+/**
+ * WpeSubmenuPaintRows - Paint the rows in view, and say where more are.
+ * @menu: the dropdown; its row @menu->n is the chosen one.
+ *
+ * What the user gets: on a screen too low for the whole menu the rows scroll
+ * with the highlight, and a ^ or a v in the frame says that there are more.
+ */
+static void WpeSubmenuPaintRows(WpeSubmenuBox *menu)
+{
+  WpeBox *box = &menu->box;
+  int colour = menu->f->fb->mr.fb, i;
+  int side = box->at.bx_right - 1;      /* the frame's own column; the shadow is behind it */
+
+  for(i = menu->top; i < menu->top + menu->view; i++)
+    WpeSubmenuPaintRow(menu, i, i == menu->n);
+  if(menu->view >= menu->count)
+    return;
+  e_pr_char(side, box->at.bx_top + 1,
+            menu->top > 0 ? '^' : RE6, colour);
+  e_pr_char(side, box->at.bx_bottom - 1,
+            menu->top + menu->view < menu->count ? 'v' : RE6, colour);
+}
+
+/**
+ * WpeSubmenuShowRow - Move the highlight from row @nold to row @n.
+ * @menu: the dropdown.
+ *
+ * A row out of view comes into view: the rows scroll by as little as it takes.
+ */
+static void WpeSubmenuShowRow(WpeSubmenuBox *menu, int n, int nold)
+{
+  int top = menu->top;
+
+  menu->n = n;
+  if(n < top)
+    top = n;
+  else if(n >= top + menu->view)
+    top = n - menu->view + 1;
+  if(top != menu->top)
+  {
+    menu->top = top;
+    if(menu->box.fits)
+      WpeSubmenuPaintRows(menu);
+    return;
+  }
+  if(nold < menu->count && nold >= 0)
+    WpeSubmenuPaintRow(menu, nold, 0);
+  WpeSubmenuPaintRow(menu, n, 1);
+}
+
+/**
+ * WpeSubmenuRowBeyond - The next row out of view, for a step of the wheel or a click on a mark.
+ * @menu: the dropdown; @step: +1 for the rows below, -1 for those above; @n: the row highlighted.
+ * Return: the row to highlight, which comes into view; @n when there is none on that side.
+ */
+static int WpeSubmenuRowBeyond(WpeSubmenuBox *menu, int step, int n)
+{
+  int i = step > 0 ? menu->top + menu->view : menu->top - 1;
+
+  while(i >= 0 && i < menu->count && !WpeSubmenuRowSelectable(menu->fopt, i))
+    i += step;                  /* a divider is not a row to rest on */
+  return i >= 0 && i < menu->count ? i : n;
 }
 
 /**
@@ -508,7 +576,6 @@ static void WpeSubmenuPaintRow(WpeSubmenuBox *menu, int n, int selected)
 static WpeBoxDrawn WpeSubmenuDraw(WpeBox *box)
 {
   WpeSubmenuBox *menu = box->self;
-  int i;
 
   if(!box->fits)
   {
@@ -518,10 +585,27 @@ static WpeBoxDrawn WpeSubmenuDraw(WpeBox *box)
   }
   if(wpe_box_dropdown_frame(box, menu->f->fb->mt.fb, menu->f->fb->mr.fb) != 0)
     return WPE_BOX_NO_MEMORY;
-  for(i = 0; i < menu->count; i++)
-    WpeSubmenuPaintRow(menu, i, 0);
-  WpeSubmenuPaintRow(menu, menu->n, 1);
+  WpeSubmenuPaintRows(menu);
   return WPE_BOX_DRAWN;
+}
+
+/* Rows of the screen a dropdown's rows cannot have: the menu bar, the status
+   row and the two of its own frame (the place rules of we_layout.c). */
+#define WPE_SUBMENU_TAKEN_ROWS 4
+/* A box that would show fewer rows than this is not drawn; its letters work. */
+#define WPE_SUBMENU_VIEW_MIN   3
+
+/**
+ * WpeSubmenuRowsThatFit - How many of a dropdown's rows the screen has room for.
+ * @count: its rows.
+ * Return: @count when they all fit, or when so few would that the box is not
+ * drawn at all (WpeSubmenuDraw).
+ */
+static int WpeSubmenuRowsThatFit(int count)
+{
+  int rows = MAXSLNS - WPE_SUBMENU_TAKEN_ROWS;
+
+  return rows < count && rows >= WPE_SUBMENU_VIEW_MIN ? rows : count;
 }
 
 /**
@@ -540,6 +624,7 @@ static void WpeSubmenuBoxInit(WpeSubmenuBox *menu, int xa, int ya, int xe, int y
   menu->nm = nm;
   menu->prefix = prefix;
   menu->count = ye - ya - 1;
+  menu->view = WpeSubmenuRowsThatFit(menu->count);
   menu->fopt = fopt;
   menu->f = f;
   menu->n = WpeSubmenuFirstRow(fopt, menu->count);
@@ -547,7 +632,7 @@ static void WpeSubmenuBoxInit(WpeSubmenuBox *menu, int xa, int ya, int xe, int y
   menu->box.self = menu;
   menu->box.draw = WpeSubmenuDraw;
   menu->box.place.w = xe - xa + 1;
-  menu->box.place.h = ye - ya + 1;
+  menu->box.place.h = menu->view + 2;
   menu->box.place.x_hint = xa;
   if(WpeSubmenuHangsFromBar(nm))
   {
@@ -642,17 +727,14 @@ typedef struct
 static void WpeSubmenuTrackRow(WpeSubmenuTrack *t)
 {
   extern struct mouse e_mouse;
-  int i = e_mouse.y - t->ya - 1;
+  int i = e_mouse.y - t->ya - 1 + t->menu->top;
 
   if(WpeSubmenuRowSelectable(t->fopt, i))
     t->n = i;
   if(t->nold == t->n)
     return;
-  if(t->nold < t->count && t->nold >= 0)
-    WpeSubmenuPaintRow(t->menu, t->nold, 0);
-  WpeSubmenuPaintRow(t->menu, t->n, 1);
+  WpeSubmenuShowRow(t->menu, t->n, t->nold);
   t->nold = t->n;
-  t->menu->n = t->n;
   e_refresh();
 }
 
@@ -715,7 +797,7 @@ static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
      e_mouse.x > t->xa && e_mouse.x < t->xe)
   {
     /* no bar menu has a divider today; a dropdown that gains one keeps it open */
-    if(WpeSubmenuRowSelectable(t->fopt, e_mouse.y - t->ya - 1))
+    if(WpeSubmenuRowSelectable(t->fopt, e_mouse.y - t->ya - 1 + t->menu->top))
     {
       /* a tap lets go in the read that pressed: no step of the hold named
          the row, so the row let go on is the one that runs, not the one
@@ -936,6 +1018,43 @@ static int WpeSubmenuPressIsOnRows(int xa, int ya, int xe, int ye)
 }
 
 /**
+ * WpeSubmenuMarkPressed - Is the press on the ^ or the v that says there are more rows?
+ * @menu: the dropdown.
+ * Return: -1 for the ^, +1 for the v, else 0.
+ */
+static int WpeSubmenuMarkPressed(const WpeSubmenuBox *menu)
+{
+  extern struct mouse e_mouse;
+  const WpeBoxRect *at = &menu->box.at;
+
+  if(menu->view >= menu->count || e_mouse.x != at->bx_right - 1)
+    return(0);
+  if(e_mouse.y == at->bx_top + 1 && menu->top > 0)
+    return(-1);
+  return(e_mouse.y == at->bx_bottom - 1 && menu->top + menu->view < menu->count);
+}
+
+/**
+ * WpeSubmenuScrolls - Does this scroll a dropdown that is taller than the screen?
+ * @menu: the dropdown; @c: what was read, 0 when it is used up; @n: the row highlighted, updated.
+ * Return: 1 for a step of the wheel and for a press on one of the two marks.
+ */
+static int WpeSubmenuScrolls(WpeSubmenuBox *menu, int *c, int *n)
+{
+  int step = *c == WPE_SCROLL_UP ? -1 : *c == WPE_SCROLL_DOWN;
+
+  if(menu->view >= menu->count)
+    return(0);
+  if(*c == -1 && (step = WpeSubmenuMarkPressed(menu)) != 0)
+    (void)e_hold_until_release("a click on a menu's mark");
+  if(step == 0)
+    return(0);
+  *n = WpeSubmenuRowBeyond(menu, step, *n);
+  *c = 0;
+  return(1);
+}
+
+/**
  * WpeSubmenuRowPressed - Handle a press inside the rows of the open dropdown:
  * follow it, then run, close, switch or stay.
  * @t: the tracking state; @menu: the open dropdown; @xa, @ya, @xe, @ye: its
@@ -972,6 +1091,15 @@ static int WpeSubmenuRowPressed(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
 
 #endif
 
+/** WpeSubmenuCorners - Where the owner put the box: its four corners. */
+static void WpeSubmenuCorners(const WpeSubmenuBox *menu, int *xa, int *ya, int *xe, int *ye)
+{
+  *xa = menu->box.at.bx_left;
+  *ya = menu->box.at.bx_top;
+  *xe = menu->box.at.bx_right;
+  *ye = menu->box.at.bx_bottom;
+}
+
 /* sub menu box; @prefix is the key that opened a dropdown hanging from no
    bar menu (0 for the bar menus) */
 static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int prefix,
@@ -999,6 +1127,8 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
   if(drawn != WPE_BOX_DRAWN)
     return(WPE_SUBMENU_CLOSED);
   menu.resize_may_close = 1;
+  if(menu.view < count)         /* fewer rows than asked for: the box is where the owner put it */
+    WpeSubmenuCorners(&menu, &xa, &ya, &xe, &ye);
 
 #if MOUSE
   /* show the actual changes */
@@ -1018,11 +1148,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
   {
     if(nold != n)
     {
-      /* check whether nold is in the range of the available items and unselect it */
-      if(nold < count && nold >= 0)
-        WpeSubmenuPaintRow(&menu, nold, 0);
-      /* draw the newly selected item */
-      WpeSubmenuPaintRow(&menu, n, 1);
+      WpeSubmenuShowRow(&menu, n, nold);
       /* save the selection */
       nold = n;
     }
@@ -1030,7 +1156,10 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
 #if MOUSE
     if(c != MBKEY)
     {
-      if((c = e_toupper(WpeMenuGetch())) == -1)
+      c = e_toupper(WpeMenuGetch());
+      if(WpeSubmenuScrolls(&menu, &c, &n))
+        continue;                      /* the menu scrolled and stays */
+      if(c == -1)
       {
         if(WpeSubmenuPressIsOnRows(xa, ya, xe, ye))
         {
@@ -1040,7 +1169,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
             return(left);
           continue;                    /* a row let go on runs, else the keys */
         }
-        c = e_m2_mouse(xa, ya, xe, ye, fopt);
+        c = e_m2_mouse(xa, ya, xe, ye, fopt + menu.top);
         if(WpeSubmenuIsOwnTitle(c, nm))
         {
           left = WpeSubmenuOwnTitleClicked(&track, &menu, &n, &nold, &c);
@@ -1063,10 +1192,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
         WpeSubmenuClose(&menu);
         return(WPE_SUBMENU_CLOSED);
       }
-      xa = menu.box.at.bx_left;
-      ya = menu.box.at.bx_top;
-      xe = menu.box.at.bx_right;
-      ye = menu.box.at.bx_bottom;
+      WpeSubmenuCorners(&menu, &xa, &ya, &xe, &ye);
       nold = n;
       continue;
     }
@@ -1101,9 +1227,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     if(c == Alt0)
       c = WPE_ESC;
 
-    if(i > ye - ya)
-      c = WPE_ESC;
-    else if(c == WPE_CR)     /* submenu item accepted */
+    if(c == WPE_CR)     /* submenu item accepted */
     {
       if(!WpeSubmenuRowSelectable(fopt, n))
         continue;                       /* a divider runs nothing */

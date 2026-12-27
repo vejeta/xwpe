@@ -99,9 +99,10 @@ def test_two_clears_in_a_row_do_not_take_what_the_other_editor_says_next(tmp_pat
 
 
 # @scenario SC-ai-agent-186
-def test_a_clear_that_cannot_reach_the_disk_says_so(tmp_path):
-    """Another editor holds the record for longer than a clear waits: the clear is made here, the line says that it is
-    NOT on the disk, and nothing was written; the next try, with the record free, writes it."""
+def test_a_clear_is_done_or_not_done_and_a_held_record_says_press_again(tmp_path):
+    """Another editor holds the record: the clear is not made, here or on the disk, and nothing waits (the editor takes
+    keys at once); the line says "NOT cleared ... Press again", the talk is still there, and when the record is let go
+    the same key clears it."""
     ws = tmp_path
     with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
         _ask(a, "question one", True, 1)
@@ -112,15 +113,115 @@ def test_a_clear_that_cannot_reach_the_disk_says_so(tmp_path):
         try:
             a.key(ALT.AI)
             a.key("n", delay=0.8)
-            assert wait_until(a, lambda: "NOT on the disk" in "\n".join(a.display()), WAIT_S,
-                              what="the line that says the clear is not on the disk")
-            assert "question one" in " ".join(_turns(ws)), "the record was written while it was locked"
+            assert wait_until(a, lambda: "press again" in "\n".join(a.display()), WAIT_S,
+                              what="the line that says the clear was not made"), "\n".join(a.display())
+            assert "question one" in " ".join(_turns(ws)), "the record was changed while it was locked"
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
         a.key(ALT.AI)
-        a.key("n", delay=0.8)                           # the record is free: the clear reaches the disk
+        a.key("n", delay=0.8)                           # the record is free: the same key clears it
         assert wait_until(a, lambda: _record(ws) is None, WAIT_S, what="the clear to reach the disk")
+
+
+# @scenario SC-ai-agent-186
+def test_a_clear_whose_file_cannot_be_written_leaves_the_talk_whole_and_says_which_file(tmp_path):
+    """The file first, then the memory: the state folder cannot be written, so nothing is cleared, here or on the disk:
+    the line says "NOT cleared: cannot write" and names the file, and the next question still sees the talk."""
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        os.chmod(folder, 0o500)
+        try:
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)
+            assert wait_until(a, lambda: "NOT cleared: cannot write" in " ".join(" ".join(a.display()).split()), WAIT_S,
+                              what="the line that says the clear was not made"), "\n".join(a.display())
+            assert "question one" in " ".join(_turns(ws)), "the talk on the disk was changed"
+        finally:
+            os.chmod(folder, 0o700)
+        _ask(a, "question two", False, 2)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)) and "question two" in " ".join(_turns(ws)),
+                          WAIT_S, what="the talk to go on whole"), " ".join(_turns(ws))
+
+
+# @scenario SC-ai-agent-186
+def test_with_no_state_folder_a_clear_is_made_in_memory_and_that_is_the_truth(tmp_path):
+    ws = tmp_path
+    blocker = ws / "blocker"
+    blocker.write_text("a file, not a folder\n")
+    env = dict(ENV, XDG_STATE_HOME=str(blocker / "state"))
+    with WpeSession(str(ws), TEXT, env_extra=env) as a:
+        _ask(a, "question one", True, 1)
+        a.key(ALT.AI)
+        a.key("n", delay=0.8)
+        assert wait_until(a, lambda: "cleared" in " ".join(a.display()), WAIT_S, what="the clear's line"), "\n".join(a.display())
+        assert "NOT cleared" not in " ".join(a.display()), "a clear with nothing on the disk was refused"
+
+
+# @scenario SC-ai-agent-186
+def test_the_refusal_keeps_its_words_at_40_columns(tmp_path):
+    """"NOT cleared" and "press again" are both on the row at 40 columns, where the rest of the line is cut.  (That what
+    the talk read still counts after a refusal is pinned by test_ai_clear_read_still.py, by the question itself.)"""
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV, cols=40) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)
+            assert wait_until(a, lambda: "press again" in " ".join(a.display()), WAIT_S, what="the refusal"), "\n".join(a.display())
+            assert "NOT cleared" in " ".join(a.display()), "\n".join(a.display())
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+# @scenario SC-ai-agent-186
+def test_a_save_that_found_the_record_held_is_made_when_it_lets_go_with_no_key_pressed(tmp_path):
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            _ask(a, "question two", False, 2)           # he types on at once: the editor does not stop for the lock
+            assert "question two" not in " ".join(_turns(ws)), "the turn was written while the record was held"
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        assert wait_until(a, lambda: "question two" in " ".join(_turns(ws)), WAIT_S,
+                          what="the turn to be saved when the record was let go")
+    turns = " ".join(_turns(ws))
+    assert "question one" in turns and "question two" in turns, turns
+
+
+# @scenario SC-ai-agent-186
+def test_an_editor_that_ends_while_the_record_is_held_says_the_conversation_could_not_be_kept(tmp_path):
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            _ask(a, "question two", False, 2)
+            a.key("\033")                               # leave the pane, then end the editor while the record is held
+            a.key("\033x", delay=0.8)
+            a.ended_within(30)
+            assert "could not be kept" in " ".join(" ".join(a.display()).split()), "\n".join(a.display())
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+    assert "question two" not in " ".join(_turns(ws)), "the held record was written"
 
 
 # @scenario SC-ai-agent-186

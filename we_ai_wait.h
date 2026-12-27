@@ -91,6 +91,15 @@ int wpe_ai_wait_work_begins(void);
 int wpe_ai_wait_leave_insists(void);
 
 /**
+ * wpe_ai_wait_late_ends - Does a command that runs out of its time end the family it belongs to?
+ * @ends: 0 before a command whose caller asks again in smaller parts; 1 after it, as it always is.
+ *
+ * What the user gets: his task begins although one start was too big for the machine of now.  Esc ends the family
+ * in any case.
+ */
+void wpe_ai_wait_late_ends(int ends);
+
+/**
  * wpe_ai_wait_part - Say what a long family is at now, in place of its words, until NULL or its end.
  * @words: such as "looking at project 64 of 400"; it stands before the seconds.
  *

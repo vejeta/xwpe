@@ -199,14 +199,16 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ws_restore_ahead    git's old texts of the next files of one revert, fetched together: each is used once by the
 #                       restore of its file and dropped when the revert ends; it decides nothing about a path
 #   sess                the assistant's one session (its conversation, not a path)
+#   ws_hook_pending     the one run of the user's hooks that he stopped, kept until his next act settles what they
+#                       left in his index: the paths it added to git for the commit (never a record of the review)
 #   ws_back            the way back from a revert, while the files are put back: a list of we_ai_kept.c's own kind
 #                       that becomes ck_kept when the review is over; it decides nothing about the revert itself
 #   ws_answered         the files he said yes to in a review he left for later: his answer, not a record of the run
-#   ck_aside            the folders of the reviews put aside for another task: where each is on disk, and no path of a
+#   ck_aside           the folders of the reviews put aside for another task: where each is on disk, and no path of a
 #                       run; the list in the folder is read by the one reader of a kept review
 #   ws_cut              a run of an editor that ended in the middle: what its file says (we_ai_openrun.h owns the text) and the
 #                       list of its last look; the names are the record's, which is read back from the same file
-#   ws_hook_touched     the files the hooks run that a review marked, until the user commits: it outlives the
+#   ws_hook_touched    the files the hooks run that a review marked, until the user commits: it outlives the
 #                       record of one run on purpose, and decides one thing, whether g is offered; no verdict,
 #                       copy or revert reads it
 #   ws_hook_files       the names of the hook files, one text for one box
@@ -217,10 +219,12 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
 #   ck_bits_names       git's list of that look: which names the table is about
 #   ws_opened           the folders a revert has just opened, until the look that follows: no path of a run
+#   ws_rest            how the files were as a turn of a hosted engine ended (we_ai_rest.c's own table), to name at his
+#                       next task what changed since; no review, no revert and no commit reads it
 #   ws_unsure           those of them somebody may have been in since the run ended, until the same look
 #   ws_left_folders     how the run left the folders whose bits it changed: whether he was in one since, no verdict on a path
 #   ws_shown            the files the review named, while r is at work: r takes no other one away; it says nothing of what became of a path
-FILE_SCOPE_ALLOWED="ws_shown ws_unsure ws_left_folders ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+FILE_SCOPE_ALLOWED="ws_shown ws_rest ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

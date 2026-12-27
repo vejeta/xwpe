@@ -507,8 +507,9 @@ def test_a_resume_that_could_not_go_on_does_not_spoil_the_talks_that_follow(tmp_
 
 
 # @scenario SC-ai-agent-51
-def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one(tmp_path):
-    """Another editor holds the record's lock: the turn is not lost, the pane says it waits, and the next turn writes both."""
+def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_when_the_record_lets_go(tmp_path):
+    """Another editor holds the record's lock: the turn is not lost, the pane says it waits, and it is written when the
+    record is let go, on the loop's timer, with no other turn typed."""
     ws = _first_run(tmp_path)
     folder = ws / ".local" / "state" / "xwpe" / "ai"
     fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
@@ -516,17 +517,44 @@ def test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one
     try:
         with _editor(ws, env_extra=_env(ws, "one")) as s:
             _type_goal(s, "goal held back")
-            assert wait_screen(s, "saved with the next one", tmo=WAIT_S), \
-                "the pane does not say the turn waits:\n" + "\n".join(s.display())
+            assert wait_until(s, lambda: "being saved by another editor" in
+                              " ".join(" ".join(pane_text_with_history(s, ["another editor"])).split()),
+                              WAIT_S, what="the line that says the turn waits"), "\n".join(s.display())
             assert "goal held back" not in json.dumps(_talk_of_the_engine(ws)), "the turn was written while locked"
             fcntl.flock(fd, fcntl.LOCK_UN)
-            _type_goal(s, "goal after the lock")
-            assert wait_until(s, lambda: "goal after the lock" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
-                              what="the next turn to be saved")
+            assert wait_until(s, lambda: "goal held back" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                              what="the turn to be saved when the record was let go")
     finally:
         os.close(fd)
-    texts = json.dumps(_talk_of_the_engine(ws))
-    assert "goal held back" in texts, "the turn that waited was lost: %s" % texts
+
+
+# @scenario SC-ai-agent-51
+def test_a_clear_refused_because_the_record_is_held_leaves_the_hosted_talk_whole_and_offered(tmp_path):
+    """Another editor holds the record: Clear conversation changes nothing (the talk on the disk, the offer of /resume)
+    and says to press again; /resume still goes on with the kept session, with what it had read read again first (the
+    question about a fetch still comes: see test_what_the_session_had_read_is_read_again_before_the_resumed_engine_starts)."""
+    ws = _first_run(tmp_path, mode="read")
+    (path, before), = _talk_of_the_engine(ws)
+    folder = ws / ".local" / "state" / "xwpe" / "ai"
+    fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with _editor(ws, env_extra=_env(ws, "one")) as s:
+            s._drain(0.5)
+            s.key(ALT.AI)
+            s.key("n", delay=0.8)
+            assert wait_until(s, lambda: "press again" in " ".join(s.display()), WAIT_S,
+                              what="the line that says the clear was not made"), "\n".join(s.display())
+            (path, now), = _talk_of_the_engine(ws)
+            assert now == before, "a refused clear changed the talk on the disk"
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    _mode(ws, "")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "ANSWER-", tmo=WAIT_S), "/resume was no longer offered after the refused clear"
+    assert "--resume " + ONE_WORD in (ws / "argv.txt").read_text()
 
 
 # @scenario SC-ai-agent-51

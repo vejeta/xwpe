@@ -35,6 +35,7 @@ QUESTIONS = {
     "tool-ignored": 22,
     "kept-texts": 23,
     "take-up": 24,
+    "rest": 25,
 }
 
 FAULT_VAR = "XWPE_TEST_FAULT"

@@ -738,7 +738,6 @@ def _block_move(st, action):
     p = _point_offset(st, st.y, st.x)
     if p in (a, b):             # it is there already, whichever of the two names a wrap has the cursor stands on
         st.fired.append("block_move_into_itself")
-        st.y, st.x = st.me
         return
     st.fired.append("block_move_text")
     st.resync_fields.add(model.F_BREAKPOINTS)

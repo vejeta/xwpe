@@ -75,6 +75,31 @@ AS_IF([test "x$have_asan_units" = xyes && test "x$cross_compiling" != xyes], [
 ])
 AC_SUBST([ASAN_UNIT_RUN_PREP])
 
+# A sanitizer program that does not run as linked may run when it is built
+# without PIE: FreeBSD's ASLR refuses a position independent program under
+# the sanitizer ("not compatible with enabled ASLR and binaries compiled with
+# PIE") and has no mark of the program's own to turn it off.  Measured, not
+# named by system: the flags are kept only where the unmarked program does not
+# run and the one built without PIE then runs.
+ASAN_UNIT_PIE_CFLAGS=
+ASAN_UNIT_PIE_LDFLAGS=
+AS_IF([test "x$asan_run_prep" = "xit does not run"], [
+  AC_MSG_CHECKING([whether a sanitizer program runs when built without PIE])
+  ace_nopie_LDFLAGS="$LDFLAGS"
+  CFLAGS="$ace_save_CFLAGS -fsanitize=address -fno-pie"
+  LDFLAGS="$ace_nopie_LDFLAGS -fsanitize=address -no-pie"
+  asan_nopie=no
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])], [
+    AS_IF([./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1], [asan_nopie=yes])])
+  CFLAGS="$ace_save_CFLAGS"
+  LDFLAGS="$ace_nopie_LDFLAGS"
+  AS_IF([test "x$asan_nopie" = xyes],
+    [ASAN_UNIT_PIE_CFLAGS=-fno-pie; ASAN_UNIT_PIE_LDFLAGS=-no-pie])
+  AC_MSG_RESULT([$asan_nopie])
+])
+AC_SUBST([ASAN_UNIT_PIE_CFLAGS])
+AC_SUBST([ASAN_UNIT_PIE_LDFLAGS])
+
 # The flag that makes an executable export its own functions to the dynamic
 # linker, so a C test's hook of a C library function (tests/interpose.h) can
 # be found by dladdr under the name the compiler bound it to.  GNU ld, lld,

@@ -13302,7 +13302,9 @@ static unsigned long g_ai_key_gen = 0;
 static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
 static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
-static int g_ai_net_unread_said = 0;      /* a yes came before all it covers was on the screen */
+#define AI_NO_ROWS (-1)
+static int g_ai_net_rows_from = AI_NO_ROWS;   /* the row of Messages the open question's rows begin with */
+static int g_ai_net_unread_said = 0;     /* a yes came before all it covers was on the screen */
 static int g_ai_net_unasked = 0;          /* the review stands where he asked for a task, not armed: his keys are text */
 static int g_ai_unasked_next = 0;         /* the review that opens next is such a one */
 static int g_ai_net_can_wait = 0;         /* the open question may be left for later, not answered */
@@ -13430,6 +13432,7 @@ static void ai_net_end(void)
  g_ai_net_moved = 0;
  g_ai_net_typing = 0;
  g_ai_net_settle_pending = 0;
+ g_ai_net_rows_from = AI_NO_ROWS;
  g_ai_net_repeat_key = 0;
  g_ai_net_unread_said = 0;
  g_ai_net_in_pane = 0;
@@ -14380,6 +14383,133 @@ int wpe_ai_question_key(WpeAsk *ask)
 void wpe_ai_question_can_wait(void)
 {
  g_ai_net_can_wait = 1;
+}
+
+/* ---- the rows of a question in Messages, when they are more than the window shows ---- */
+
+static FENSTER *ai_messages_window(FENSTER *f);      /* with the run's Messages, below */
+
+/** wpe_ai_messages_rows - See we_ai_box.h. */
+int wpe_ai_messages_rows(void)
+{
+ FENSTER *wf = ai_messages_window(e_window_top(WpeEditor));
+
+ return wf ? e_window_text(wf)->mxlines : 0;
+}
+
+/** ai_window_rows - The rows of text a window shows. */
+static int ai_window_rows(const FENSTER *wf)
+{
+ return wf->e.y - wf->a.y - 1;
+}
+
+/**
+ * ai_window_scroll_to - Show a window from its row @top on.
+ * @wf: the window, in front or behind others.
+ *
+ * What the user gets: the text moves and nothing else does.  The place he works at in a file of his is not
+ * changed; in Messages, which he does not write in, the caret comes along, so the view is not pulled back.
+ */
+static void ai_window_scroll_to(FENSTER *wf, int top)
+{
+ SCHIRM *s = e_window_screen(wf);
+ BUFFER *b = e_window_text(wf);
+ int rows = ai_window_rows(wf);
+
+ if (top > b->mxlines - rows) top = b->mxlines - rows;
+ if (top < 0) top = 0;
+ if (top == s->c.y)
+  return;
+ s->c.y = top;
+ if (e_window_pane(wf) == WPE_PANE_MESSAGES && (b->b.y < top || b->b.y >= top + rows))
+  e_buffer_cursor_set(b, b->b.y < top ? top : top + rows - 1, 0);
+ e_window_show_written(wf);
+}
+
+/** ai_window_under_pointer - The window the pointer is over, the one in front of those there, or NULL. */
+static FENSTER *ai_window_under_pointer(void)
+{
+ extern struct mouse e_mouse;
+ int i;
+
+ for (i = WpeEditor->mxedt; i > 0; i--) {
+  FENSTER *wf = WpeEditor->f[i];
+
+  if (e_mouse.x >= wf->a.x && e_mouse.x <= wf->e.x && e_mouse.y >= wf->a.y && e_mouse.y <= wf->e.y)
+   return wf;
+ }
+ return NULL;
+}
+
+/** ai_question_rows_window - Messages, when the open question's rows are more than it shows, else NULL. */
+static FENSTER *ai_question_rows_window(void)
+{
+ FENSTER *wf = g_ai_net_rows_from == AI_NO_ROWS ? NULL : ai_messages_window(e_window_top(WpeEditor));
+
+ return wf && e_window_text(wf)->mxlines - g_ai_net_rows_from > ai_window_rows(wf) ? wf : NULL;
+}
+
+/** wpe_ai_question_rows_from - See we_ai_box.h. */
+void wpe_ai_question_rows_from(int first)
+{
+ g_ai_net_rows_from = first;
+}
+
+/** wpe_ai_question_show_rows - See we_ai_box.h. */
+void wpe_ai_question_show_rows(void)
+{
+ FENSTER *wf = ai_question_rows_window();
+
+ if (!wf)
+  return;
+ ai_window_scroll_to(wf, g_ai_net_rows_from);
+ wpe_ai_trace("question shows its rows from the first");
+ if (wpe_ai_question_armed())
+  ai_question_names_keys(WPE_NET_KEY_MOVE);     /* the rows that say its keys are at the end, out of view */
+}
+
+/** ai_browse_top - Which row is the first to show after this key?  @top: receives it.  Return: 0 for a key that moves nothing. */
+static int ai_browse_top(const FENSTER *wf, int first, int c, int *top)
+{
+ int page = ai_window_rows(wf) - 1;
+
+ if (page < 1) page = 1;
+ *top = e_window_screen(wf)->c.y;
+ switch (c) {
+ case BUP:  *top -= page; return 1;
+ case BDO:  *top += page; return 1;
+ case CUP:  --*top; return 1;
+ case CDO:  ++*top; return 1;
+ case POS1: *top = first; return 1;
+ case ENDE: *top = e_window_text(wf)->mxlines; return 1;
+ default:   return 0;
+ }
+}
+
+/** wpe_ai_question_browse_key - See we_ai_box.h. */
+int wpe_ai_question_browse_key(FENSTER *f, int c)
+{
+ FENSTER *wf;
+ int top;
+
+ if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN) {
+  int lines = c == WPE_SCROLL_UP ? -WPE_WHEEL_LINES : WPE_WHEEL_LINES;
+
+  wf = ai_window_under_pointer();
+  if (wf && wf == ai_pane_existing(f->ed))
+   ai_pane_scroll(wf, lines);
+  else if (wf)
+   ai_window_scroll_to(wf, e_window_screen(wf)->c.y + lines);
+  return 1;
+ }
+ wf = ai_question_rows_window();
+ if (!wf)
+  return wpe_ai_pane_browse_key(f, c);
+ if (!ai_browse_top(wf, g_ai_net_rows_from, c, &top))
+  return 0;
+ ai_window_scroll_to(wf, top);
+ ai_question_names_keys(WPE_NET_KEY_MOVE);
+ return 1;
 }
 
 /**
@@ -29219,6 +29349,8 @@ static void host_turn_look(void *data)
   return;
  wpe_ai_checkpoint_run_rests();
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
+ if (g_host && !g_host_turn)
+  wpe_ai_rest_begins();
 }
 
 static void host_ev_result(const char *summary, int is_error, void *ud)
@@ -31054,7 +31186,7 @@ void wpe_ai_host_interrupt(void)
  */
 static int host_next_turn_covered(FENSTER *f)
 {
- char stopped[AI_CK_SENTENCE_MAX];
+ char stopped[AI_CK_SENTENCE_MAX], changed[WPE_AI_REFUSAL_LINE_MAX];
  int goes_on;
 
  if (host_checkpoint_is_its_own() && !wpe_ai_changeset_seen())
@@ -31069,7 +31201,9 @@ static int host_next_turn_covered(FENSTER *f)
  }
  if (!goes_on && stopped[0])
   ai_pane(f, stopped, AI_ROLE_MACHINERY, 1);
- return goes_on;
+ if (goes_on && wpe_ai_rest_ends(changed, sizeof changed) && g_host)
+  ai_pane(f, changed, AI_ROLE_MACHINERY, 1);
+ return goes_on && g_host;
 }
 
 /* Room for the hosted engine's echo of the user's task in the pane. */
@@ -31362,8 +31496,9 @@ static int ai_turn_running(void)
 
 #define AI_CLEARED_LINE " AI conversation cleared for this workspace"
 #define AI_CLEARED_HOSTED_LINE AI_CLEARED_LINE ", and the hosted talk too"
-#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk could NOT be removed"
-#define AI_CLEARED_NOT_ON_DISK_LINE " AI conversation cleared here, but NOT on the disk: another editor holds its record"
+#define AI_CLEARED_HOSTED_FAILED_LINE " AI conversation cleared; a hosted talk is NOT cleared: cannot write its file"
+#define AI_CLEAR_HELD_LINE " NOT cleared, press again: another editor is saving"
+#define AI_CLEAR_NOT_WRITTEN_FMT " NOT cleared: cannot write %s"
 
 /**
  * ai_clear_hosted_talks - Clear the talks with every hosted engine of this folder, and say what was done.
@@ -31384,10 +31519,29 @@ static void ai_clear_hosted_talks(FENSTER *f)
   wpe_ai_flash(f, AI_CLEARED_LINE);
 }
 
+/**
+ * ai_say_clear_not_written - Say that Clear conversation was not made because the file of the talk cannot be written.
+ * @f: the window.  The line names the file by its last two parts, so it fits the row; "NOT cleared" comes first.
+ */
+static void ai_say_clear_not_written(FENSTER *f)
+{
+ char line[WPE_PATH_SIZE + 60];
+ const char *file = wpe_conv_clear_failed_file(), *cut = strrchr(file, '/');
+
+ if (cut && cut > file) {
+  const char *before = cut;
+  while (before > file && before[-1] != '/') before--;
+  file = before;
+ }
+ (void) WPE_FMT_SHOWN(line, AI_CLEAR_NOT_WRITTEN_FMT, *file ? file : "the state folder");
+ wpe_ai_flash(f, line);
+}
+
 /* Forget the workspace conversation so the next request starts fresh.  Confirmed
  * with a status-line flash, so it never opens the pane just to report it.  While
  * a turn runs the request is refused with a flash of its own: nothing changes on
- * disk or in memory, and the line tells the user Esc cancels the turn first. */
+ * disk or in memory, and the line tells the user Esc cancels the turn first.  So it
+ * is when another editor holds the record or the file cannot be written ("NOT cleared"). */
 static int e_ai_menu_new_session(FENSTER *f)
 {
  WpeConv *conv;
@@ -31396,16 +31550,24 @@ static int e_ai_menu_new_session(FENSTER *f)
   wpe_ai_flash(f, AI_CLEAR_REFUSED_LINE);
   return 0;
  }
+ if (!wpe_conv_clear_begin()) {     /* another editor holds the record: nothing is changed, here or on the disk */
+  wpe_ai_flash(f, AI_CLEAR_HELD_LINE);
+  return 0;
+ }
  conv = wpe_conv_open(f);           /* THIS window's folder's talk: another folder's is left as it is */
- wpe_conv_reset(conv);
+ if (!wpe_conv_reset(conv)) {       /* the file cannot be written: the talk stays whole, and so does what it had read */
+  wpe_conv_close(conv);
+  wpe_conv_clear_end();
+  ai_say_clear_not_written(f);
+  return 0;
+ }
  ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
  ai_taint_follow_session(conv);     /* the state of THIS window's folder, not of the one last used */
  wpe_ai_taint_begin(NULL);          /* what the chat read is no longer in the conversation it holds (a live engine keeps its own) */
  wpe_conv_set_read(conv, NULL);
  wpe_conv_close(conv);
  ai_clear_hosted_talks(f);
- if (wpe_conv_clear_unsaved(conv))
-  wpe_ai_flash(f, AI_CLEARED_NOT_ON_DISK_LINE);
+ wpe_conv_clear_end();
  return 0;
 }
 
@@ -31746,8 +31908,10 @@ int e_ai_menu(FENSTER *f)
  xe = xa + w;
  ye = MAXSLNS - 2;                        /* bottom edge just above the bar...   */
  ya = ye - (n + 1);                       /* ...so the list opens upward         */
- if (ya < 1)
+ if (ya < 1) {                            /* too low a screen for all of them: the engine shows what fits and scrolls */
   ya = 1;
+  ye = ya + n + 1;
+ }
  g_ai_menu_open = 1;                      /* the row keeps naming Alt-A O: the menu's O opens the question */
  verdict = ai_menu_run_dropdown(items, xa, ya, xe, ye, f);
  g_ai_menu_open = 0;

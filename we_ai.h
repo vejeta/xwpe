@@ -385,6 +385,13 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
+/* The process number of the command's leader, kept so the owner of the children can be asked
+   (wpe_child_rest_gone) whether it and its group have ended after the capture was cancelled; 0 for none. */
+int   wpe_ai_capture_leader(const wpe_ai_capture *c);
+/* Ask to be told, once, when a run that is cancelled has nothing left holding its output (end of file of the
+   pipe every program of the command inherits).  Called at once when the output had ended already.  The call
+   may come from the loop's descriptors: it only asks for work, it starts nothing. */
+void  wpe_ai_capture_on_gone(wpe_ai_capture *c, void (*fn)(void *ud), void *ud);
 
 /* The waiting box (we_ai_ui.c): the title, one body row and the key row on the border, three rows in all.
  * It reads no key.  The caller says the body again as it changes, lays the box out again after a resize
@@ -817,6 +824,13 @@ unsigned long wpe_ai_checkpoint_serial(void);
  * he stopped it: he leaves without it. */
 #define WPE_AI_KEEP_CUT (-1)
 int  wpe_ai_changeset_keep(struct FNST *f, int whole);
+/* A turn of a hosted engine ended, and the engine lives on: look at the files, so that what changes before
+ * his next task can be named.  Only where git keeps the workspace. */
+void wpe_ai_rest_begins(void);
+/* His next task has its checkpoint: which files changed since that look, but by his own Save or r?  @line receives
+ * the words, that they are in no review and not whose they are: his git or any program may have written them.
+ * Return: 1 when there is something to say. */
+int  wpe_ai_rest_ends(char *line, size_t n);
 /* How many files the unseen review names, from the last look when the run did not write since. */
 int  wpe_ai_changeset_files(void);
 /* 1 when nobody could count them: a command of the run holds the workspace, so git is not asked now, or
@@ -1253,11 +1267,18 @@ void  wpe_conv_hold(WpeConv *c);
 void  wpe_conv_close(WpeConv *c);
 /* Keep it in the file of its own place; @f is only for saying the save failed. */
 void  wpe_conv_save(WpeConv *c, struct FNST *f);
-/* Clear it and take its file away. */
-void  wpe_conv_reset(WpeConv *c);
-/* 1 when the last clear of this conversation could not be written to the disk (the record was busy for a while, or the
-   write failed): the pane says that it is NOT cleared there. */
-int   wpe_conv_clear_unsaved(const WpeConv *c);
+/* Clear it: the file first, then the memory.  1 when it was cleared; 0 when the record is held or the file cannot be
+   written, and then nothing is changed (the talk stays whole). */
+int   wpe_conv_reset(WpeConv *c);
+/* The file the last refused clear could not write, "" when the record was held instead. */
+const char *wpe_conv_clear_failed_file(void);
+/* A clear holds the record's lock from begin to end: one try, no wait.  0 when another editor holds the record: nothing
+   is to be changed then, and the line says "press again".  With no state folder there is no lock and begin succeeds. */
+int   wpe_conv_clear_begin(void);
+void  wpe_conv_clear_end(void);
+/* As the editor ends: one last try, with no wait, for each save that found the record held by another editor.  A notice
+   is kept (printed after the display's end) when one still could not be made.  Return: how many were not kept. */
+int   wpe_conv_flush_pending(void);
 /* The next request of the CLI backend resumes this conversation's session id, and no other's. */
 void  wpe_conv_arm_cli(WpeConv *c);
 /* Add a turn to the conversation.  The role is one of the two the editor

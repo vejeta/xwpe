@@ -37,7 +37,8 @@ typedef enum {
  WPE_NET_KEY_CLICK_ON,      /* a click on the window that shows it */
  WPE_NET_KEY_RESIZE,
  WPE_NET_KEY_NAMED,         /* Alt with the letter of one of its buttons, or a click on it: nobody types that for a text */
- WPE_NET_KEY_FOREIGN,       /* a Ctrl key or an Alt letter that is none of its: it may be half a key of another editor */
+ WPE_NET_KEY_PAGE,          /* turns a page of a question that is cut in pages: it says nothing to it, and he has to read it */
+ WPE_NET_KEY_FOREIGN,      /* a Ctrl key or an Alt letter that is none of its: it may be half a key of another editor */
  WPE_NET_KEY_OTHER,         /* a function key, a click beside it */
  WPE_NET_KEYS
 } WpeNetKey;

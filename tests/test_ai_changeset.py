@@ -23,9 +23,10 @@ from build_config import requires
 from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_command, wait_screen, wait_settled, wait_trace, wait_until, \
-    without_own_paths
+    without_own_paths, PaneFrameNotWhole
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
+import gui_owner
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -1127,16 +1128,18 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path, held):
 
 
 # @scenario SC-ai-agent-63
-def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private_copy(tmp_path):
+@pytest.mark.parametrize("answer,hook_exit", [("y", 0), ("y", 1), ("n", 0)],
+                         ids=["yes-hook-passes", "yes-hook-refuses", "no"])
+def test_a_commit_hook_runs_once_on_the_users_files_only_when_he_says_so(tmp_path, answer, hook_exit):
     """Where the system cannot make the private copy the hooks run in (macOS, a Linux without
-    bubblewrap), a repository with a commit hook is not committed to by the editor: the hook, and the
-    staging and the commit it would do first, would be done on the user's own files and index.  The
-    pane says why, no commit is made, nothing is staged and the hook did not run."""
+    bubblewrap), `c` in a repository with a commit hook asks once what will happen.  On yes it makes one
+    commit with the hook, and the hook ran once; a hook that refuses leaves no commit and nothing staged
+    in the real index; on no the hook never runs and nothing is staged."""
     t = tmp_path / "t.c"
     _git_repo(tmp_path)
     ran = tmp_path / "hook-ran"
     hook = tmp_path / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\ntouch '%s'\nexit 0\n" % ran)
+    hook.write_text("#!/bin/sh\necho ran >> '%s'\necho 'hook said no' >&2\nexit %d\n" % (ran, hook_exit))
     hook.chmod(0o755)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
@@ -1153,16 +1156,27 @@ def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
-        refused = wait_trace(s, trace, "changeset not committed", 30)
-        pane = pane_text_with_history(s, ["could not commit the changeset: ", "your repository has a commit hook",
-                                          "private copy"])
-    assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)
-    text = "\n".join(pane)
-    assert "your repository has a commit hook" in text and "private copy" in text, text
-    assert not ran.exists(), "the hook ran on the user's own files"
-    assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
-    assert "M  t.c" not in _git_out(tmp_path, "status", "--porcelain"), \
-        "the real index was staged:\n" + _git_out(tmp_path, "status", "--porcelain")
+        asked = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
+        screen = " ".join(" ".join(r.strip(" x") for r in s.display()).split())
+        s.key(answer, delay=1.0)
+        end = wait_trace(s, trace, "changeset commit end", 60)
+    assert asked, "the question about the hooks never came:\n" + _trace_text(trace)
+    assert "run on your own files" in screen, screen
+    assert end, "the commit never ended:\n" + _trace_text(trace)
+    status = _git_out(tmp_path, "status", "--porcelain")
+    commits = _git_out(tmp_path, "log", "--oneline").count("\n")
+    if answer == "y" and hook_exit == 0:
+        assert ran.read_text() == "ran\n", "the hook did not run exactly once: %r" % ran.read_text()
+        assert commits == 2, "no commit was made:\n" + _git_out(tmp_path, "log", "--oneline")
+        assert not any(l[3:] == "t.c" for l in status.splitlines()), "t.c is not committed whole:\n" + status
+    elif answer == "y":
+        assert ran.read_text() == "ran\n"
+        assert commits == 1, "a commit was made past a hook that refused"
+    else:
+        assert not ran.exists(), "the hook ran though the user said no"
+        assert commits == 1
+    if not (answer == "y" and hook_exit == 0):
+        assert "M  t.c" not in status, "the real index was staged:\n" + status
 
 
 HOOKS_QUESTION_START = 3      # the commit's third git after the review: its version, the stage, then the question about hooks
@@ -1244,12 +1258,359 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
         assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
-        pane = pane_text_with_history(s, ["git did not say whether your repository has a commit hook",
+        pane = pane_text_with_history(s, ["did not say whether your repository has a commit hook",
                                           "cannot run it in a private copy"])
-    text = "\n".join(pane)
-    assert "git did not say whether your repository has a commit hook" in text, text
+    # The sentence breaks where the pane is wide enough, and the break depends on the length of the folder's name
+    # in the line before it: the rows are joined as one text, and the words asked for start after the first one.
+    text = " ".join(" ".join(pane).split())
+    assert "did not say whether your repository has a commit hook" in text, text
     assert "cannot run it in a private copy" not in text, text      # what it says of a hook that is there
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
+
+
+def _hooks_lines(trace):
+    return "\n".join(l for l in trace.splitlines() if "changeset hooks" in l or "review settled" in l)
+
+
+def _around(trace, needle, before=14, after=3):
+    lines = trace.splitlines()
+    at = [i for i, l in enumerate(lines) if needle in l]
+    return lines[max(0, at[0] - before):at[0] + after] if at else ["(no %r in the trace)" % needle]
+
+
+def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None,
+                         esc_on=None, hook_name="pre-commit", quit_instead=False, after_stop=None, sub=None):
+    """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
+    @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
+    seed commit; @sub: the project is this folder below the repository's top (its own t.c is committed);
+    returns what the question said, the pane and Messages text, git's status and its log."""
+    _git_repo(tmp_path)
+    g = lambda *a: host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *a], cwd=tmp_path,
+                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    work = tmp_path / sub if sub else tmp_path
+    if sub:
+        work.mkdir()
+        (work / "t.c").write_text(ORIG)
+        g("add", "%s/t.c" % sub)
+        g("commit", "-q", "-m", "sub")
+    if setup:
+        setup(tmp_path, g)
+    hk = tmp_path / ".git" / "hooks" / hook_name
+    hk.write_text("#!/bin/sh\n" + hook)
+    hk.chmod(0o755)
+    files = files or {"t.c": T_NEW}
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    turns = ["TOOL write_file %s\n%s@@END" % (work / n, text) for n, text in files.items()]
+    reply = "@@TURN@@".join(turns + ["DONE rewrote it"])
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
+           "XDG_STATE_HOME": str(state), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    out = {}
+    with WpeSession(str(work), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key(ENTER_KEY, delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key(ENTER_KEY, delay=1.0)
+        if answer is None:
+            out["asked"] = False
+            out["end"] = wait_trace(s, trace, wait_for or "changeset not committed", 30)
+        else:
+            out["asked"] = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
+            out["question"] = " ".join(" ".join(r.strip(" x") for r in s.display()).split())
+            s.key(answer, delay=1.0)
+            if esc_on:
+                assert wait_until(s, lambda: esc_on.exists(), 30, what="the hook to start")
+                s.owned.refresh_tree()                   # note the hooks' processes while they run
+                s.key(chr(27), delay=1.0)
+                # No key of his from here: the editor says by itself that the hooks have ended.
+                out["gone"] = wait_trace(s, trace, "changeset hooks output gone", 60)
+                out["sentence"] = wait_trace(s, trace, "changeset hooks said [AI] your stopped hooks have ended", 15)
+                out["read_again"] = wait_trace(s, trace, "changeset review settled", 90, count=2)  # it reads again after the stop
+                if after_stop:
+                    after_stop(tmp_path)                  # what he does in his shell before his next act
+                try:
+                    out["screen_after_stop"] = "\n".join(r.rstrip() for r in s.display() if r.strip())
+                except AssertionError as shown:     # the frame of the pane is drawn in two steps; the words stay
+                    out["screen_after_stop"] = str(shown)[:1500]
+                if quit_instead:
+                    # Esc = later lets the review box go (the review reads again when it was stopped meanwhile and
+                    # may need a second Esc); Alt-X then asks the quit's question.  A key the box does not know
+                    # answers nothing, so he leaves the review first, as a user does.
+                    for _ in range(3):
+                        s.key(ESC, delay=2.0)
+                        s.key("\033x", delay=2.0)
+                        out["screen_after_quit"] = "\n".join(r.rstrip() for r in s.display(drain=0) if r.strip())
+                        if "Quit xwpe?" in out["screen_after_quit"]:
+                            break
+                    s.key(ENTER_KEY, delay=1.0)           # and Enter takes the answer that loses nothing: save
+                    out["end"] = wait_until(s, lambda: not s.alive(), 60, what="the editor to close")
+                else:
+                    s.key(ALT.AI)
+                    s.key("o", delay=2.0)                 # Alt-A O answers the question that waits
+                    s.key("c", delay=1.5)                 # his next act: a commit settles first what they left
+                    s.key(ENTER_KEY, delay=1.0)
+                    out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
+                    out["asked_again"] = wait_trace(s, trace, "changeset hooks asked", 60, count=2)   # it comes again
+                    try:
+                        s.key("n", delay=1.0)             # and he declines the question about the hooks
+                    except PaneFrameNotWhole:             # its box covers a corner of the pane's frame: the key was sent
+                        pass
+                    s._drain(1.0)
+            else:
+                out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
+        if after_question:
+            after_question(s)
+        s._drain(0.5)
+        if s.alive():
+            out["pane"] = "\n".join(pane_text_with_history(s, ["not committed", "branch moved", "committed", "refused"]))
+            out["messages"] = "\n".join(_messages_now(s))
+        else:
+            out["pane"] = out["messages"] = ""
+    noise = ("?? .xwpe/", "?? wpe.log", "?? t.c.ESV")        # what the editor itself leaves in the folder
+    out["status"] = "".join(l + "\n" for l in _git_out(tmp_path, "status", "--porcelain").splitlines()
+                            if l not in noise)
+    out["log"] = _git_out(tmp_path, "log", "--format=%s")
+    out["trace"] = _trace_text(trace)
+    return out
+
+
+# @scenario SC-ai-agent-63
+def test_a_formatter_hook_that_stages_its_work_leaves_no_second_version_staged(tmp_path):
+    """A hook that formats the file and runs `git add` leaves the index at the bytes before it; after
+    the commit only the user's own staged files may remain staged."""
+    r = _hooks_on_real_files(
+        tmp_path, "echo '/* fmt */' >> t.c\ngit add t.c\nexit 0\n",
+        setup=lambda p, g: ((p / "other.c").write_text("int o;\n"), g("add", "other.c")))
+    assert r["end"], r["trace"]
+    assert r["log"].splitlines()[0] != "seed", "no commit was made:\n" + r["log"]
+    assert r["status"] == "A  other.c\n", "the index is not as the user had it:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_new_file_stays_new_and_unstaged_when_the_hook_refuses(tmp_path):
+    """A file the assistant created is made known to git for the commit (`add -N`); when a hook refuses,
+    it is put back as it was: untracked, not an intent-to-add entry."""
+    r = _hooks_on_real_files(tmp_path, "echo no >&2\nexit 1\n", files={"t.c": T_NEW, "n.c": U_NEW})
+    assert r["end"], r["trace"]
+    assert r["log"] == "seed\n", "a commit was made past a refusing hook:\n" + r["log"]
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], "n.c is not back as it was:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_file_he_staged_and_edited_again_after_a_stopped_commit_keeps_its_staging(tmp_path):
+    """The commit was made and the post-commit hook was stopped.  Before his next act he stages t.c himself and
+    edits it again (`MM`).  Settling the stopped run takes back only an entry the commit line left; an entry
+    with another blob is his, and stays staged."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages_and_edits(p):
+        (p / "t.c").write_text("int staged_by_him;\n")
+        host_git.run([*host_git.IDENTITY, "add", "t.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (p / "t.c").write_text("int edited_after;\n")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, esc_on=started, hook_name="post-commit",
+                             after_stop=he_stages_and_edits)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "MM t.c" in r["status"].splitlines(), r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_the_users_other_staged_files_stay_staged_through_the_commit(tmp_path):
+    """`git commit --only` takes the reviewed files and leaves what the user staged himself."""
+    r = _hooks_on_real_files(
+        tmp_path, "exit 0\n", setup=lambda p, g: ((p / "other.c").write_text("int o;\n"), g("add", "other.c")))
+    assert r["log"].splitlines()[0] != "seed", r["log"]
+    assert r["status"] == "A  other.c\n", r["status"]
+    assert "other.c" not in _git_out(tmp_path, "show", "--name-only", "--format=").split()
+
+
+# @scenario SC-ai-agent-63
+def test_the_question_names_a_reviewed_file_the_user_had_staged_another_version_of(tmp_path):
+    """The commit takes the disk's bytes of a reviewed file; the staged version of it is gone.  The
+    question says which file that is."""
+    def stage_mine(p, g):
+        (p / "t.c").write_text("int main(void){return 5;}\n")
+        g("add", "t.c")
+        (p / "t.c").write_text(ORIG)
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", setup=stage_mine)
+    assert r["asked"], r["trace"]
+    assert "staged version of t.c" in r["question"], r["question"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_head_moved_by_another_git_during_the_hooks_is_said_and_nothing_is_ours(tmp_path):
+    """A `reset --soft` during the hooks moves the branch; no commit of ours is in it, and the editor says
+    so in its own words, not that git refused."""
+    def two_commits(p, g):
+        (p / "x.c").write_text("int x;\n")
+        g("add", "x.c")
+        g("commit", "-q", "-m", "second")
+    r = _hooks_on_real_files(tmp_path, "git update-ref HEAD HEAD~1\nexit 0\n", setup=two_commits)
+    assert r["end"], r["trace"]
+    assert "branch moved while the hooks ran" in (r["pane"] + r["messages"]), r["pane"] + r["messages"]
+
+
+# @scenario SC-ai-agent-63
+@pytest.mark.parametrize("which,made", [("pre-commit", False), ("post-commit", True)],
+                         ids=["esc-in-pre-commit", "esc-in-post-commit"])
+def test_an_esc_while_the_hooks_work_leaves_no_lock_and_says_what_git_did(tmp_path, which, made):
+    """Esc stops the commit line.  In a pre-commit git leaves nothing (no lock, no commit, the new file back
+    as untracked); in a slow post-commit the commit is made and the index is in step with it.  The words come
+    from git's head after the group has ended, never from a guess."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nexec tail -f /dev/null\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, hook_name=which)
+    git = tmp_path / ".git"
+    assert r["end"], "the stopped hooks were never settled:\n" + _hooks_lines(r["trace"]) + "\n" + r.get("screen_after_stop", "")
+    assert not (git / "index.lock").exists(), "the stop left index.lock"
+    assert not list(git.glob("next-index-*.lock")), "the stop left a temporary index"
+    said = r["pane"] + r["messages"]
+    if made:
+        assert r["log"].splitlines()[0] != "seed", r["log"]
+        assert not any(l.endswith(" t.c") or l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
+        assert "after the commit was made" in said, said
+    else:
+        assert r["log"] == "seed\n", r["log"]
+        assert "?? n.c" in r["status"] and " A n.c" not in r["status"], \
+            r["status"] + "\n".join(_around(r["trace"], "count unknown"))
+        assert "nothing was committed by the editor" in said, said
+
+
+# @scenario SC-ai-agent-63
+def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_path):
+    """A new file the user had already staged is known to git, so the editor does not make it known and
+    does not take it away: after a refusing hook his staged entry is as he left it."""
+    def mine(p, g):
+        (p / "n.c").write_text("int mine;\n")
+        g("add", "n.c")
+    r = _hooks_on_real_files(tmp_path, "exit 1\n", files={"n.c": U_NEW}, setup=mine)
+    assert r["end"], r["trace"]
+    assert r["log"] == "seed\n", r["log"]
+    assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
+
+
+# `set -m` puts the background job in a process group of its own: the stop ends the hook's group and not it.
+GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
+
+
+# @scenario SC-ai-agent-63
+def test_the_editor_says_by_itself_when_a_program_of_the_stopped_hooks_has_ended(tmp_path):
+    """A hook leaves a program of its own that outlives the stop and holds the hooks' output for 3 s.  With no key
+    of his, the status row then says that the stopped hooks have ended; his next act (Alt-A O) settles what git
+    did: no commit, the new file back as untracked."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW}, esc_on=started)
+    assert r["gone"], "the editor never noticed that nothing held the hooks' output:\n" + r["trace"][-1500:]
+    assert r["sentence"], "the status row never said that the hooks have ended"
+    assert r["end"], "the next act did not settle the stopped run:\n" + _hooks_lines(r["trace"]) + "\n" + r.get("screen_after_stop", "")
+    assert r["log"] == "seed\n", r["log"]
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_the_stopped_hooks_are_settled_by_the_review_before_the_editor_can_be_quit(tmp_path):
+    """He stops the hooks, leaves the review for later and quits.  The review's next round, which Esc runs,
+    has settled the stopped run before the quit can be asked (the review box holds his keys until then): no
+    commit, no lock, and the new file the assistant made is untracked again, not left as an intent-to-add
+    entry in his index."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, quit_instead=True)
+    git = tmp_path / ".git"
+    assert r["end"], "the editor did not close:\n" + r.get("screen_after_quit", "")
+    assert not (git / "index.lock").exists() and not list(git.glob("next-index-*.lock")), "a lock was left"
+    assert r["log"] == "seed\n", r["log"]
+    assert "changeset hooks end" in r["trace"], "nothing settled the stopped hooks before the editor closed"
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
+    assert " M t.c" in r["status"], r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_formatter_hook_is_put_right_when_the_project_is_a_folder_below_the_top(tmp_path):
+    """The project is repo/sub.  A formatter hook changes sub/t.c and stages it; after the commit nothing of the
+    file is left staged beside the commit (no `MM`): the entries are named from the repository's top, whatever
+    folder the project is."""
+    r = _hooks_on_real_files(tmp_path, "echo '/* fmt */' >> sub/t.c\ngit add sub/t.c\nexit 0\n", sub="sub")
+    assert r["end"], r["trace"]
+    assert r["log"].splitlines()[0] != "sub", "no commit was made:\n" + r["log"]
+    assert not [l for l in r["status"].splitlines() if l[3:] == "sub/t.c"], "the index is not put right:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_new_file_he_staged_and_then_deleted_keeps_his_staged_text(tmp_path):
+    """After Esc he stages n.c himself and deletes the file.  The editor takes away only an entry that is still
+    its own intent to add; his staged text is not in that class, whatever the work tree now says."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages_and_deletes(p):
+        host_git.run([*host_git.IDENTITY, "add", "n.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (p / "n.c").unlink()
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, after_stop=he_stages_and_deletes)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "AD n.c" in r["status"].splitlines(), r["status"]
+    assert _git_out(tmp_path, "show", ":n.c") == U_NEW, "his staged text is gone"
+
+
+# @scenario SC-ai-agent-63
+def test_a_file_he_stages_in_his_shell_after_the_stop_stays_staged(tmp_path):
+    """After Esc he runs `git add n.c` himself.  The editor takes away only the entry it made (an intent to
+    add); his own staging of the file is not touched when the stopped run is settled."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def he_stages(p):
+        host_git.run([*host_git.IDENTITY, "add", "n.c"], cwd=p, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, after_stop=he_stages)
+    assert r["end"], _hooks_lines(r["trace"])
+    assert "A  n.c" in r["status"].splitlines(), r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_the_question_counts_the_reviewed_files_he_had_staged(tmp_path):
+    """Two reviewed files of which he staged a version: the question says so for both, not for the first only."""
+    def stage_two(p, g):
+        for name in ("t.c", "u.c"):
+            (p / name).write_text("int staged_%s;\n" % name[0])
+        (p / "u.c").write_text("int staged_u;\n")
+        g("add", "t.c", "u.c")
+        (p / "t.c").write_text(ORIG)
+        (p / "u.c").write_text(U_ORIG)
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", files={"t.c": T_NEW, "u.c": U_NEW}, setup=stage_two)
+    assert r["asked"], r["trace"]
+    assert "1 more file" in r["question"], r["question"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_merge_in_progress_is_refused_before_the_question(tmp_path):
+    """git refuses a partial commit during a merge: the editor says so at once and asks nothing."""
+    def merging(p, g):
+        (p / ".git" / "MERGE_HEAD").write_text(_git_out(p, "rev-parse", "HEAD"))
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", setup=merging, answer=None)
+    assert not r["asked"]
+    assert "finish or abort it first" in (r["pane"] + r["messages"]), r["pane"] + r["messages"]
+    assert r["log"] == "seed\n"
+
+
+# @scenario SC-ai-agent-63
+def test_names_that_look_like_patterns_are_committed_exactly(tmp_path):
+    """A listed file called `a[b].c` is one file, not a pattern; the user's `ab.c` is left alone."""
+    def friend(p, g):
+        (p / "ab.c").write_text("int ab;\n")
+        g("add", "ab.c")
+        g("commit", "-q", "-m", "ab")
+        (p / "ab.c").write_text("int ab2;\n")        # his own unstaged edit
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", files={"a[b].c": U_NEW}, setup=friend)
+    shown = _git_out(tmp_path, "show", "--name-only", "--format=").split()
+    assert shown == ["a[b].c"], shown
+    assert " M ab.c" in r["status"], r["status"]
 
 
 # --- the assistant's write is a Save; the revert puts back what the file was ---

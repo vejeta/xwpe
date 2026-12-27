@@ -109,6 +109,8 @@ WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
   step.act = WPE_NET_ANSWERS;                  /* Esc refuses or leaves for later, however it stands */
  else if (key == WPE_NET_KEY_NAMED)
   step.act = net_named(q);
+ else if (key == WPE_NET_KEY_PAGE)
+  step.act = WPE_NET_MOVES;                    /* at once, also right behind a key it does not know */
  else if (q->state == WPE_NET_ASLEEP)
   net_asleep(q, key, &step);
  else if (q->held)

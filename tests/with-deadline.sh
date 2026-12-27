@@ -7,6 +7,11 @@
 # command's own status.  Portable POSIX sh (it runs under dash and bash, on
 # Linux, macOS and the BSDs), no timeout(1) needed.
 #
+# A command that ends within its time but took WITH_DEADLINE_SLOW_AFTER seconds
+# or more (20 unless set) prints "SLOW: <command> took N s of the S s it is
+# given" after its own output, so the log of a run that passed shows the
+# script that is growing toward the limit.
+#
 # Used as the automake test runner: LOG_COMPILER="tests/with-deadline.sh 600",
 # so a test that hangs ends with a line saying which one, and the rest of
 # `make check` still runs.
@@ -77,6 +82,7 @@ secs=$1
 shift
 
 grace=${WITH_DEADLINE_GRACE:-2}
+SLOW_AFTER=${WITH_DEADLINE_SLOW_AFTER:-20}
 case $grace in
 *[!0-9]* | "") grace=2 ;;
 esac
@@ -182,6 +188,7 @@ if [ "$group" -gt 0 ]; then
 	way=$(group_way)
 fi
 
+started=$(date +%s)
 case $way in
 jobctl) set -m 2>/dev/null; "$@" < /dev/null & ;;
 setsid) setsid "$@" & ;;
@@ -271,5 +278,11 @@ if [ -e "$flag/fired" ]; then
 	[ -s "$flag/running" ] && cat "$flag/running"
 	echo "TIMEOUT: $* after $secs s"
 	exit 124
+fi
+# A command that took long says so in its own log, with the limit beside it, so that one that grows is
+# seen in the logs of a run that passed, before a slower machine ends it at the limit.
+elapsed=$(( $(date +%s) - started ))
+if [ "$elapsed" -ge "$SLOW_AFTER" ]; then
+	echo "SLOW: $* took $elapsed s of the $secs s it is given"
 fi
 exit "$rc"

@@ -69,6 +69,13 @@ blank() {
   strip_cached "$2" "$1"
 }
 
+# slice FIRST LAST FILE - lines FIRST to LAST of FILE.  It stops reading at LAST: a scan asks for a function
+# of a file of tens of thousands of lines, hundreds of times for each canary, and a filter that read to
+# the end each time took most of the script's time.
+slice() {
+  sed -n "$1,$2p;$2q" "$3"
+}
+
 # spans FILE - one line per function: "name TAB first line TAB last line", by brace depth.
 spans() {
   blank "$1" 2 | awk '
@@ -124,7 +131,7 @@ scan() {
 ui_body() {
   awk -F'\t' -v n="$1" '$1 == n { print $2 " " $3 }' "$WORK/ui.spans" | {
     read -r first last
-    [ -n "$first" ] && awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1"
+    [ -n "$first" ] && slice "$first" "$last" "$WORK/ui.m1"
   }
 }
 
@@ -134,7 +141,7 @@ scan_a3() {
   while IFS='	' read -r name first last; do
     case $name in host_*) ;; *) continue ;; esac
     nhost=$((nhost + 1))
-    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    slice "$first" "$last" "$WORK/ui.m1" > "$WORK/body"
     if [ "$name" != host_write_confirm ] && grep -Eq 'ai_diff_confirm_write' "$WORK/body"; then
       printf 'A3\t%s\tasks about a write with ai_diff_confirm_write, which only host_write_confirm may\n' "$name" >> "$WORK/found"
     fi
@@ -155,7 +162,7 @@ scan_a4() {
   users=
   while IFS='	' read -r name first last; do
     case $name in host_*) ;; *) continue ;; esac
-    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    slice "$first" "$last" "$WORK/ui.m1" > "$WORK/body"
     grep -Eq 'ai_agent_approve[ 	]*\(' "$WORK/body" && users="$users $name"
   done < "$WORK/ui.spans"
   [ "$users" = " host_dial_decides" ] ||
@@ -180,7 +187,7 @@ scan_a6() {
   users=
   while IFS='	' read -r name first last; do
     case $name in host_*) ;; *) continue ;; esac
-    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    slice "$first" "$last" "$WORK/ui.m1" > "$WORK/body"
     grep -Eq 'ai_slurp_file[a-z_]*' "$WORK/body" && users="$users $name"
   done < "$WORK/ui.spans"
   [ "$users" = " host_act_old_text" ] ||
@@ -210,7 +217,7 @@ scan_a7() {
   while IFS='	' read -r name from to; do
     case $name in host_*) ;; *) continue ;; esac
     [ "$name" = host_outcome_of ] && continue
-    awk -v a="$from" -v b="$to" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    slice "$from" "$to" "$WORK/ui.m1" > "$WORK/body"
     if grep -Eq "$phrase|HOST_NOTHING_" "$WORK/body"; then
       printf 'A7\t%s\twords or names what did not happen, which only host_outcome_of may\n' "$name" >> "$WORK/found"
     fi
@@ -226,7 +233,8 @@ scan_a7() {
 # a1: the literal, once, in the one function, with the request's own object.
 scan_a1() {
   : > "$WORK/a1.hits"
-  for f in "$1"/*.c; do
+  # Only a file that spells the literal at all can have it outside a comment: the others are not blanked.
+  for f in $(grep -l 'updatedInput' "$1"/*.c); do
     blank "$f" 1 | awk -v file="$(basename "$f")" '/"updatedInput"/ { print file "\t" FNR }' >> "$WORK/a1.hits"
   done
   hits=$(wc -l < "$WORK/a1.hits" | tr -d ' ')
@@ -255,7 +263,7 @@ scan_a2() {
   while IFS='	' read -r name first last; do
     case $name in host_act_*) ;; *) continue ;; esac
     nread=$((nread + 1))
-    if awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/host.m1" | grep -Eq "$banned"; then
+    if slice "$first" "$last" "$WORK/host.m1" | grep -Eq "$banned"; then
       printf 'A2\t%s\tbuilds or changes a json object, the request is read only\n' "$name" >> "$WORK/found"
     fi
   done < "$WORK/host.spans"
@@ -265,7 +273,7 @@ scan_a2() {
   [ -n "$from" ] && to=$(awk -v f="$from" 'NR > f && /host_answer_permission[ \t]*\(/ { print NR; exit }' "$WORK/host.m1")
   if [ -z "$from" ] || [ -z "$to" ]; then
     printf 'A2\tscan\tthe can_use_tool test or the answer call was not found (the scan is blind)\n' >> "$WORK/found"
-  elif awk -v a="$from" -v b="$to" 'NR >= a && NR <= b' "$WORK/host.m1" | grep -Eq "$banned"; then
+  elif slice "$from" "$to" "$WORK/host.m1" | grep -Eq "$banned"; then
     printf 'A2\tcan_use_tool\tthe request is built or changed between its test and its answer\n' >> "$WORK/found"
   fi
 }
@@ -275,7 +283,7 @@ tools_of_ui() {
   fn=$(awk -F'\t' '$1 == "ai_host_tool_class" { print $2 " " $3 }' "$WORK/ui.spans")
   [ -n "$fn" ] || return
   set -- $fn
-  awk -v a="$1" -v b="$2" 'NR >= a && NR <= b' "$WORK/ui.m1" | grep 'HOST_TOOL_CLASS_WRITE' |
+  slice "$1" "$2" "$WORK/ui.m1" | grep 'HOST_TOOL_CLASS_WRITE' |
     grep -o 'HOST_TOOL_[A-Z]*)' | tr -d ')' | while read -r macro; do
       grep -E "^#define[ 	]+$macro[ 	]+\"" "$WORK/ui.m1" | sed 's/^[^"]*"\([^"]*\)".*/\1/'
     done
@@ -286,7 +294,7 @@ tools_of_host() {
   fn=$(awk -F'\t' '$1 == "host_is_edit_tool" { print $2 " " $3 }' "$WORK/host.spans")
   [ -n "$fn" ] || return
   set -- $fn
-  awk -v a="$1" -v b="$2" 'NR >= a && NR <= b' "$WORK/host.m1" | grep -o '"[A-Za-z]*"' | tr -d '"'
+  slice "$1" "$2" "$WORK/host.m1" | grep -o '"[A-Za-z]*"' | tr -d '"'
 }
 
 # a5: each write tool has host_act_read_<lower> and a line of the table naming both.

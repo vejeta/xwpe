@@ -2035,8 +2035,8 @@ static void e_x_click_modifiers(unsigned int key_b)
  */
 static void e_x_note_pointer_cell(const XButtonEvent *press)
 {
- e_mouse.x = press->x / WpeXInfo.font_width;
- e_mouse.y = press->y / WpeXInfo.font_height;
+ e_mouse.x = wpe_pixel_to_cell(press->x, WpeXInfo.font_width);
+ e_mouse.y = wpe_pixel_to_cell(press->y, WpeXInfo.font_height);
  wpe_ui_trace("x11 pointer %d,%d is cell %d,%d of %dx%d", press->x, press->y, e_mouse.x, e_mouse.y,
               MAXSCOL, MAXSLNS);
 }
@@ -2877,11 +2877,11 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
+    e_x_note_pointer_cell(&report.xbutton);      /* a wheel step has a place too: the window under it scrolls */
     c = e_x_wheel_key(report.xbutton.button);
     if (c != 0)
      return(c);
     e_x_click_modifiers(report.xbutton.state);
-    e_x_note_pointer_cell(&report.xbutton);
     c = 0;
     if (report.xbutton.button == 1) c |= 1;
     if (report.xbutton.button == 2) c |= 2;

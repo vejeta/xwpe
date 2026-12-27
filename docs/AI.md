@@ -534,9 +534,11 @@ Two editors on
 one folder keep each other's turns, and what a session read stays read for as long
 as it lives, also after the other editor cleared; a clear is a note with its own
 name in the file (no turns, no words), so an editor that had not heard of it cannot
-write the old talk back, whatever number of times it was made. If the file is busy
-for a moment the clear is tried again, and if it still cannot be written the line
-says the talk is NOT cleared on the disk. A version of the editor from before this
+write the old talk back, whatever number of times it was made. If another editor
+holds the file nothing waits: a turn is kept here and saved as soon as it lets go,
+is tried once more as the editor ends, and a line after the display's end says when
+it could not be kept; a clear is done or not done: "NOT cleared, press again: another
+editor is saving" (or "NOT cleared: cannot write <file>") changes nothing, here or on the disk. A version of the editor from before this
 one, open at the same time, loses none of its turns nor yours; it may bring back a
 turn you had cleared, and its own words after a clear are kept. An answer longer than
 64 KiB is kept cut, with a line that says so. Clear conversation (Alt-A N) clears
@@ -1923,7 +1925,14 @@ project that leads out counts as outside) and judges where a path really lands:
   in your own git config is recommended. A program on your `PATH` that is a
   link is followed only inside the folder tree its own `bin` folder belongs
   to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).
-  A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
+  When many such links lead into the children of one folder of that tree
+  (Homebrew's `Cellar`) and most of what the folder holds is such packages,
+  the folder is shown once, read-only, in place of them; a folder of which
+  more than half is something else, or that holds hidden files or folders that
+  no link leads to (`.env`, `.ssh`), is not shown whole, and neither is the
+  folder above it. If the sandbox's command line would still be longer
+  than bubblewrap takes (9000 words), the command is not started and the pane
+  says so. A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
   `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
   home), or into a settings folder or a place your credentials are kept in,
   is not followed: the program is not found and the folder it leads to is

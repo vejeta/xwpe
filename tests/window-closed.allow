@@ -6,6 +6,7 @@
 we_ai_ws.c|r1|wpe_ai_window_is_editable_file|1|which files the assistant may edit
 we_buffer.c|r1|buffer_closed_to_user|1|the backstop's own predicate
 we_edit.c|r1|e_key_inserts_text|1|which control keys count as text in which ins mode
+we_edit.c|r1|e_key_is_vertical_move|1|which control keys count as text in which ins mode: in Alt-J's mode they make their column the one to keep
 we_fl_fkt.c|r1|e_saveall|1|a read-only window is never offered for saving
 we_fl_unix.c|r1|WpeHandleFileManager|1|the File Manager's Save button
 we_mouse.c|r1|e_edt_mouse|1|Help link navigation, not an edit refusal

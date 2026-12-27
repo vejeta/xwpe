@@ -1952,7 +1952,14 @@ deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
 @samp{explicit} in your own git config is recommended.  A program on your
 @env{PATH} that is a link is followed only inside the folder tree its own
 @file{bin} folder belongs to (npm's @file{bin/x -> ../lib/node_modules/...},
-ghcup, pipx, uv, Homebrew).  A link that leads anywhere else
+ghcup, pipx, uv, Homebrew).  When many such links lead into the children of
+one folder of that tree (Homebrew's @file{Cellar}) and most of what the folder
+holds is such packages, the folder is shown once, read-only, in place of them;
+a folder of which more than half is something else, or that holds hidden files
+or folders that no link leads to (@file{.env}, @file{.ssh}), is not shown
+whole, and neither is the folder above it.  If the sandbox's command line would
+still be longer than bubblewrap takes (9000 words), the command is not
+started and the pane says so.  A link that leads anywhere else
 (@file{~/.local/bin/tool -> ~/mytools/tool}, @file{~/bin/t ->
 ~/src/t/build/t}, a link in a folder in @file{/tmp} to a file of your home), or
 into a settings folder or a place your credentials are kept in, is not
@@ -2642,8 +2649,13 @@ tries it once more when you ask.  The talk is kept as it was.  Two editors on on
 read stays read for as long as it lives, also after the other editor cleared.
 A clear is a note with a name of its own in the file (no turns, no words), so an
 editor that had not heard of it cannot write the old talk back, however often it
-was made; a busy file is tried again for a moment, and if it still cannot be
-written the line says that the talk is @strong{not} cleared on the disk.  A
+was made.  When another editor holds the file, nothing waits: a turn is kept here
+and saved, on the loop's timer, as soon as it lets go; at the editor's end it is
+tried once more, and a line printed after the display's end says when the
+conversation could not be kept.  A clear is done or not done: when the file is
+held the line says @samp{NOT cleared, press again: another editor is saving} (or
+@samp{NOT cleared: cannot write <file>} when the file cannot be written) and
+nothing is changed, here or on the disk.  A
 version of the editor from before this one, open at the same time, loses none of
 its turns nor yours; it may bring back a turn you had cleared.  An answer longer
 than 64 KiB is kept cut, with a line that says so.
@@ -2997,9 +3009,12 @@ sandbox that holds git that could not be started then (the sentence says
 which).  Each is a
 pane sentence (the first few, then a count; every one is in the trace) and one
 @samp{Messages} line, @samp{[AI] 2 not seen (the pane says why)}, and the
-header counts them.  The review waits for its key with the pane on screen, and
-@key{PgUp}, @key{PgDn} and the arrows scroll the pane, so the sentence can be
-read before the answer.  The last line after @kbd{r} reads @samp{ALL changes
+header counts them.  The review waits for its key with the pane on screen.  When
+its list is longer than @samp{Messages} shows, it stands at its first row, and
+@key{PgUp}, @key{PgDn}, the arrows, @key{Home} and @key{End} scroll it; the
+bottom row names the keys that answer.  When all of it is in view, @key{PgUp},
+@key{PgDn} and the arrows scroll the pane, so the sentence can be read before
+the answer.  The mouse wheel scrolls the window under the pointer in any case.  The last line after @kbd{r} reads @samp{ALL changes
 reverted to the checkpoint} only when nothing was kept and nothing was left
 unseen; otherwise it counts both.
 
@@ -3031,7 +3046,15 @@ the texts it takes away are kept beside the old ones, and @samp{Messages} says
 @kbd{r} and for each file under @kbd{f}, until your next task takes its
 checkpoint or you leave the editor, and neither asks about it; a file written
 since is left and named.  A file too large to keep (over 4 MB), or a link, is
-named before you answer.  The commit holds the listed files that git tracked before the run or that the
+named before you answer.
+
+A hosted engine lives on between two of your tasks.  When files changed in that
+time, by the engine, your own git or any other program, the pane names them as
+your next task starts: @samp{2 files changed while no turn ran: a.c, b.c. They
+are not in the next review.}  A file you saved in the editor or put back with
+@kbd{r} is not among them, nor one that git ignores.  Without git nothing is said.
+
+The commit holds the listed files that git tracked before the run or that the
 run created, and nothing else: a file you had untracked or ignored is named
 as left out of the commit, and an edit of yours made before the run stays
 uncommitted where you left it.  The commit needs git 2.31 or later: with an

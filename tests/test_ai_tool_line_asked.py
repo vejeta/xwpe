@@ -161,7 +161,23 @@ def test_A2_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(tmp_path
     assert _strays(tmp_path) == [], "something painted under the question box"
 
 
-HELD_PGDN = 4            # a held PgDn arrives as several presses in one write
+# @scenario SC-ai-tool-line-A2
+def test_A2_a_page_turns_right_behind_a_key_the_box_does_not_know(tmp_path):
+    """Ctrl-T says nothing to the box; the PgDn right behind it answers nothing either, so it turns the page."""
+    cmd = _command(tmp_path, 3000)
+    with _session(tmp_path, cmd, SMALL_SCREEN) as s:
+        _asked(tmp_path, s, cmd)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
+        first = _without_key_row(_screen(s))
+        s.key("\x14", delay=0.05)
+        s.key(PGDN, delay=0.4)
+        assert _without_key_row(_screen(s)) != first, "the PgDn was lost:\n" + _screen(s)
+        s.key("n", delay=0.8)
+        _finish(tmp_path, s)
+    assert not (tmp_path / HEAD).exists(), "a denied command ran"
+
+
+HELD_PGDN = 4           # a held PgDn arrives as several presses in one write
 
 
 # @scenario SC-ai-tool-line-A2

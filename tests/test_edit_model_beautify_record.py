@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("pyte")
 
 import procinfo  # noqa: E402
+from build_config import skip_on_a_sanitizer_build  # noqa: E402
 from edit_model import keymap  # noqa: E402
 from edit_model.oracle import DOWN, RIGHT, EditSession, alt  # noqa: E402
 
@@ -125,5 +126,6 @@ def test_a_very_long_line_in_a_long_text_asks_for_little_memory(tmp_path):
         done = s.send(["\x0b", "f"], timeout=60).win
         peak = procinfo.peak_resident_kb(s.proc.pid)
         assert done.lines[0][1] == b"int f(int a) {  if (a) {  a = 1;  } return a;  }" and done.ud == 1
-        assert peak is None or peak < 300 * 1024, "%d MB" % (peak // 1024)      # None: only Linux says it
         assert s.send(keymap.keys_for(keymap.STYLE_OLD, "undo", None), timeout=60).win.lines == before.lines
+    skip_on_a_sanitizer_build("it holds freed memory back, so its peak is not the editor's")
+    assert peak is None or peak < 300 * 1024, "%d MB" % (peak // 1024)      # None: only Linux says it

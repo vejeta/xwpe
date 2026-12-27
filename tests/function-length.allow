@@ -70,7 +70,7 @@ we_main.c FARBE_Init 61
 we_main.c e_ini_farbe 67
 we_main.c main 210
 we_menue.c WpeHandleMainmenu 106
-we_menue.c WpeHandleSubmenu_run 184
+we_menue.c WpeHandleSubmenu_run 180
 we_mouse.c WpeMngMouseInFileManager 74
 we_mouse.c WpeMouseInFileDirList 71
 we_mouse.c e_edt_mouse 122

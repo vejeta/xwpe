@@ -355,12 +355,14 @@ scan_git_place() {
 }
 # Rule 14: the functions that show a place the editor derived call the gate.
 check_derived_gate() {
-  for fn in contain_path_folder_add contain_link_target_add contain_link_candidate contain_link_gate; do
+  for fn in contain_path_folder_add contain_link_target_add contain_link_usable contain_links_fold_run contain_link_gate; do
     body=$(awk -v f="$fn" '$0 ~ "^static int " f "\\(" { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
-    # a link's target goes through contain_link_candidate, which asks contain_link_gate, which asks
-    # contain_place_gate once for each folder
-    [ "$fn" = contain_link_target_add ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_candidate/contain_place_gate/g')
-    [ "$fn" = contain_link_candidate ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
+    # a link's target goes through contain_link_usable, which asks contain_link_gate, which asks
+    # contain_place_gate once for each folder; the folder shown for many of them (contain_links_fold_run)
+    # asks contain_link_gate too
+    [ "$fn" = contain_link_target_add ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_usable/contain_place_gate/g')
+    [ "$fn" = contain_link_usable ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
+    [ "$fn" = contain_links_fold_run ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
     case $body in
       *contain_place_gate*) ;;
       *) echo "we_contain.c: $fn shows a derived place without contain_place_gate" ;;
@@ -374,7 +376,7 @@ check_derived_gate() {
 check_link_tree_first() {
   awk '/^static int contain_link_target_add\(/ { on = 1 } on { print } on && /^}/ { exit }' we_contain.c |
     awk '/contain_link_tree\(/ && !tree { tree = NR }
-         /contain_list_add_existing\(/ && !add { add = NR }
+         /contain_picks_add\(/ && !add { add = NR }
          END { if (!tree || (add && add < tree))
                  print "we_contain.c: contain_link_target_add shows a PATH link target before contain_link_tree" }'
 }
@@ -1682,12 +1684,12 @@ EOF
     echo "check-contain-sites: the look-bracket scan names a bracketed look" >&2
     bad=1
   fi
-  printf 'static int contain_link_target_add(WpeContainView *v)\n{\n contain_list_add_existing(&v->ro, x);\n if (!contain_link_tree(v)) return 0;\n return contain_link_gate(v);\n}\n' > "$T/g/we_contain.c"
+  printf 'static int contain_link_target_add(WpeContainView *v)\n{\n contain_picks_add(k, x, 0);\n if (!contain_link_tree(v)) return 0;\n return contain_link_gate(v);\n}\n' > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_link_tree_first)" ]; then
     echo "check-contain-sites: the link-tree scan does not see a target shown before its tree is asked (blind)" >&2
     bad=1
   fi
-  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n if (!contain_link_tree(v)) return 0;\n if (contain_link_candidate(v)) return 0;\n return contain_list_add_existing(&v->ro, x);\n}\nstatic int contain_link_candidate(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_verify(v);\n}\n' > "$T/g/we_contain.c"
+  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n if (!contain_link_tree(v)) return 0;\n if (contain_link_usable(v)) return 0;\n return contain_picks_add(k, x, 0);\n}\nstatic int contain_link_usable(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_links_fold_run(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_verify(v);\n}\n' > "$T/g/we_contain.c"
   if [ -n "$(cd "$T/g" && check_derived_gate)" ] || [ -n "$(cd "$T/g" && check_view_checked)" ]; then
     echo "check-contain-sites: the gate or view-check scan names a function that calls it" >&2
     bad=1

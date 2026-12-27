@@ -43,9 +43,10 @@ def test_esc_after_the_close_button_paints_the_whole_screen_again(window_closer,
     xwpe.type(TYPED)
     plain = xwpe.screenshot()
     _asked(window_closer, xwpe, plain)
-    xwpe.key("Escape")
-    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
-             "the screen to be as it was before the question", ANSWER_S)
+    # An Esc sent as soon as the question shows can be one the editor drops: it drops what was typed
+    # before the compositor answered the question's paint, so that a key typed before he saw the
+    # question never answers it (wl keys dropped=1 in the trace).  The row presses it as the others do.
+    _give_up(xwpe, _plain_again(xwpe, plain), "the screen to be as it was before the question")
     assert xwpe.proc.poll() is None
 
 

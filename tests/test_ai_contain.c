@@ -297,7 +297,8 @@ static char *const polluted[] = {
 	"ENV=/tmp/evil.sh", "GIT_DIR=/elsewhere", "GIT_SSH_COMMAND=evil",
 	"GIT_AUTHOR_NAME=a", "GIT_COMMITTER_EMAIL=a@x", "HTTPS_PROXY=http://127.0.0.1:3",
 	"MY_ENGINE_TOKEN=secret", "XWPE_STUB_LOG=/tmp/log", "UNRELATED=1",
-	"AWS_SECRET_ACCESS_KEY=" MARKER, "GH_TOKEN=" MARKER, NULL
+	"AWS_SECRET_ACCESS_KEY=" MARKER, "GH_TOKEN=" MARKER,
+	"GLIBC_TUNABLES=glibc.malloc.check=3", "GCONV_PATH=/tmp/evil-gconv", NULL
 };
 
 static void clear_settings(void)
@@ -336,7 +337,7 @@ static void test_a_command_gets_a_built_environment_not_the_editors(void)
 		"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "GIT_DIR",
 		"GIT_SSH_COMMAND", "MY_ENGINE_TOKEN", "XWPE_STUB_LOG", "UNRELATED",
-		"HTTPS_PROXY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", NULL
+		"HTTPS_PROXY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "GLIBC_TUNABLES", "GCONV_PATH", NULL
 	};
 	static const WpeContainProfile *const plain[] = {
 		&wpe_contain_tool, &wpe_contain_hook, &wpe_contain_git,
@@ -522,13 +523,17 @@ static void test_the_users_lists_add_names_but_never_a_key_or_a_preload(void)
 	wpe_contain_env_free(t);
 	wpe_contain_host_names_set(NULL);
 
-	wpe_contain_keep_names_set("UNRELATED,LD_LIBRARY_PATH,ANTHROPIC_API_KEY,LD_PRELOAD,SSH_AUTH_SOCK");
+	wpe_contain_keep_names_set("UNRELATED,LD_LIBRARY_PATH,ANTHROPIC_API_KEY,LD_PRELOAD,SSH_AUTH_SOCK,"
+	                           "GLIBC_TUNABLES,GCONV_PATH,LOCPATH");
 	t = wpe_contain_env_make(&wpe_contain_tool, polluted, "/nonexistent-ws");
 	chk_true("AIContainEnv adds a name to every profile", has(t, "UNRELATED") != NULL);
 	chk_true("LD_LIBRARY_PATH is kept when named", has(t, "LD_LIBRARY_PATH") != NULL);
 	chk_true("a provider key named there is still dropped", has(t, "ANTHROPIC_API_KEY") == NULL);
 	chk_true("LD_PRELOAD named there is still dropped", has(t, "LD_PRELOAD") == NULL);
 	chk_true("the agent socket named there is still dropped", has(t, "SSH_AUTH_SOCK") == NULL);
+	chk_true("the C library's tunables named there are still dropped", has(t, "GLIBC_TUNABLES") == NULL);
+	chk_true("the library's modules and locales named there are still dropped",
+	         has(t, "GCONV_PATH") == NULL && has(t, "LOCPATH") == NULL);
 	wpe_contain_env_free(t);
 	wpe_contain_keep_names_set(NULL);
 
@@ -6433,12 +6438,551 @@ static void test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_fol
 	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
 	wpe_contain_test_gate_counts(&lookups, &calls);
 	chk("the homes, the XDG bases and the configuration home are read once for the view", (long)lookups, 1);
-	chk("each folder of the tree the links lead into is judged once", (long)calls, SC_DIRS_ALLOWED);
-	chk_true("and what the gate allowed is shown", v.ro.n >= SC_DIRS_ALLOWED + 1);
+	chk("each folder of the tree the links lead into is judged once, and the folder that holds them all once more",
+	    (long)calls, SC_DIRS_ALLOWED + 1);
+	chk_true("and, being most of what that folder holds, it is shown in place of them", v.ro.n < SC_DIRS_ALLOWED);
 	chk("every link into the home, outside the tree, is in the not-shown list", (long)v.links_unshown.n,
 	    SC_LINKS_REFUSED);
 	wpe_contain_view_free(&v);
 	hv_restore(root);
+}
+
+#define MP_BASE        "opt/brew"      /* a package manager's own tree: bin/ holds a link for each package of Cellar/ */
+#define MP_PACKAGES    2000            /* the finding's count: bubblewrap refused the line */
+#define MP_FEW         40              /* enough to be a store, few enough to make by hand */
+#define MP_OTHERS      160             /* entries of the store no link leads to */
+#define MP_TIMES_MAX   3
+
+/** mp_store - Make the tree MP_BASE: @linked packages, each a folder Cellar/pkgNNNN/bin with a program and a link
+ * bin/pkgNNNN to it, and @others entries of Cellar/ no link leads to. */
+static void mp_store(const char *root, int linked, int others)
+{
+	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
+	int i;
+
+	hv_dirs(root, MP_BASE "/bin");
+	hv_dirs(root, MP_BASE "/Cellar");
+	for (i = 0; i < linked; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/Cellar/pkg%04d/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/Cellar/pkg%04d/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/pkg%04d", i);
+		hv_link(root, target, name);
+	}
+	for (i = 0; i < others; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/Cellar/other%04d", i);
+		hv_dirs(root, rel);
+	}
+}
+
+/** mp_shown - Is @path one of the places the view shows read-only? */
+static int mp_shown(const WpeContainView *v, const char *path)
+{
+	size_t i;
+
+	for (i = 0; i < v->ro.n; i++)
+		if (strcmp(v->ro.v[i], path) == 0)
+			return 1;
+	return 0;
+}
+
+/** mp_covers - Does a place the view shows read-only hold @path (or is it)? */
+static int mp_covers(const WpeContainView *v, const char *path)
+{
+	size_t i, n;
+
+	for (i = 0; i < v->ro.n; i++) {
+		n = strlen(v->ro.v[i]);
+		if (strncmp(v->ro.v[i], path, n) == 0 && (path[n] == '\0' || path[n] == '/'))
+			return 1;
+	}
+	return 0;
+}
+
+/** mp_view - A view of the tree for the PATH folder MP_BASE/bin, its PATH links shown. */
+static void mp_view(WpeContainView *v, const char *root)
+{
+	char folder[PATH_MAX];
+
+	hv_view(v, root);
+	v->host_files = 0;
+	hv_path(folder, sizeof folder, root, MP_BASE "/bin");
+	chk("the PATH folder is shown", wpe_contain_test_path_folder_add(v, folder), 0);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_the_links_of_a_store_of_packages_show_the_store_once(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX], one[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_PACKAGES, 0);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	hv_path(one, sizeof one, root, MP_BASE "/Cellar/pkg0007");
+	mp_view(&v, root);
+	chk_true("the store is shown, once", mp_shown(&v, store));
+	chk_true("and no package of it by itself", !mp_shown(&v, one));
+	chk_true("so the places are a handful, not two thousand", v.ro.n < 8);
+	chk("nothing was left out", (long)v.links_unshown.n, 0);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_folder_that_is_not_mostly_links_is_not_shown_for_them(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX], one[PATH_MAX], other[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, MP_OTHERS);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	hv_path(one, sizeof one, root, MP_BASE "/Cellar/pkg0007");
+	hv_path(other, sizeof other, root, MP_BASE "/Cellar/other0007");
+	mp_view(&v, root);
+	chk_true("the folder holding other things is not shown", !mp_shown(&v, store));
+	chk_true("the other things are not shown", !mp_shown(&v, other));
+	chk_true("each package is, by itself, as before", mp_shown(&v, one));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** mp_text - Make @path (below the tree) a file holding @text. */
+static void mp_text(const char *root, const char *rel, const char *text)
+{
+	char path[PATH_MAX];
+
+	hv_path(path, sizeof path, root, rel);
+	mk_file(path, text);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_store_refused_for_what_it_holds_does_not_come_in_through_the_folder_above_it(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX], above[PATH_MAX], note[PATH_MAX], token[PATH_MAX];
+	int i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, MP_BASE "/bin");
+	for (i = 0; i < MP_FEW; i++) {			/* 40 packages and 160 other folders: not a store */
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/pkg%04d", i);
+		hv_link(root, target, name);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/note.txt", i);
+		mp_text(root, rel, "private notes\n");
+	}
+	for (i = 0; i < MP_OTHERS; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/mine%04d", i);
+		hv_dirs(root, rel);
+	}
+	hv_dirs(root, MP_BASE "/lib/settings");
+	mp_text(root, MP_BASE "/lib/settings/token", "SECRET\n");
+	hv_path(above, sizeof above, root, MP_BASE "/lib");
+	hv_path(token, sizeof token, root, MP_BASE "/lib/settings/token");
+	hv_path(note, sizeof note, root, MP_BASE "/lib/Cellar/mine0007");
+	mp_view(&v, root);
+	chk_true("the folder above the refused store is not shown for it", !mp_shown(&v, above));
+	chk_true("what lies beside the store there is not readable", !mp_covers(&v, token));
+	chk_true("nor are the folders of the user's own in the store", !mp_covers(&v, note));
+	hv_path(rel, sizeof rel, root, MP_BASE "/lib/Cellar/pkg0007");
+	chk_true("each package is shown by itself, as before", mp_shown(&v, rel));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** mp_beside - lib/Cellar holds MP_FEW packages and what @why says; beside it, directly in lib/, MP_FEW packages
+ * of their own (lib/directNN/1.0/bin): enough for lib/ to look like a store by its count. */
+static void mp_beside(const char *root, int why_hidden)
+{
+	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
+	int i;
+
+	hv_dirs(root, MP_BASE "/bin");
+	for (i = 0; i < MP_FEW; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/pkg%04d/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/pkg%04d", i);
+		hv_link(root, target, name);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/direct%02d/1.0/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/lib/direct%02d/1.0/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/direct%02d", i);
+		hv_link(root, target, name);
+	}
+	if (why_hidden) {
+		mp_text(root, MP_BASE "/lib/Cellar/.env", "TOKEN=1\n");
+		return;
+	}
+	for (i = 0; i < MP_OTHERS; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/lib/Cellar/mine%04d", i);
+		hv_dirs(root, rel);
+	}
+	mp_text(root, MP_BASE "/lib/Cellar/mine0007/note.txt", "private notes\n");
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_refused_store_does_not_come_in_through_a_folder_whose_other_packages_make_up_its_count(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], above[PATH_MAX], note[PATH_MAX], env[PATH_MAX];
+	int why;
+
+	for (why = 0; why < 2; why++) {
+		if (hv_tree(root, sizeof root))
+			return;
+		hv_environment(root);
+		mp_beside(root, why);
+		hv_path(above, sizeof above, root, MP_BASE "/lib");
+		hv_path(note, sizeof note, root, MP_BASE "/lib/Cellar/mine0007/note.txt");
+		hv_path(env, sizeof env, root, MP_BASE "/lib/Cellar/.env");
+		mp_view(&v, root);
+		chk_true(why ? "with a hidden file in the store, lib/ is not shown" : "with other folders in the store, lib/ is not shown",
+		         !mp_shown(&v, above));
+		chk_true("the private notes of the refused store are not readable", !mp_covers(&v, note));
+		chk_true("nor its .env", !mp_covers(&v, env));
+		wpe_contain_view_free(&v);
+		hv_restore(root);
+	}
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whole(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX], env[PATH_MAX], key[PATH_MAX], one[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, MP_FEW - 10);		/* 40 packages and 30 other folders, with the two hidden things below: more than half packages */
+	mp_text(root, MP_BASE "/Cellar/.env", "TOKEN=1\n");
+	hv_dirs(root, MP_BASE "/Cellar/.ssh");
+	mp_text(root, MP_BASE "/Cellar/.ssh/id_rsa", "KEY\n");
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	hv_path(env, sizeof env, root, MP_BASE "/Cellar/.env");
+	hv_path(key, sizeof key, root, MP_BASE "/Cellar/.ssh/id_rsa");
+	hv_path(one, sizeof one, root, MP_BASE "/Cellar/pkg0007");
+	mp_view(&v, root);
+	chk_true("the store with a hidden file of the user's is not shown whole", !mp_shown(&v, store));
+	chk_true("so its .env cannot be read", !mp_covers(&v, env));
+	chk_true("nor its .ssh", !mp_covers(&v, key));
+	chk_true("each package is shown by itself", mp_shown(&v, one));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, MP_FEW - 10);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	mp_text(root, MP_BASE "/Cellar/.keep", "");				/* an empty marker file is no secret */
+	mp_view(&v, root);
+	chk_true("an empty marker file does not stop the store from being shown", mp_shown(&v, store));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, MP_FEW - 10);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	hv_dirs(root, MP_BASE "/Cellar/.hidden-folder/bin");		/* a hidden folder no link leads to */
+	mp_view(&v, root);
+	chk_true("a hidden folder no link leads to stops it", !mp_shown(&v, store));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_store_that_cannot_be_listed_is_not_shown_whole(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, 0);				/* 40 packages: a store by its links */
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	chmod(store, 0311);					/* it can be walked through but not listed */
+	mp_view(&v, root);
+	chk_true("what cannot be listed is not known to be packages: not shown whole", !mp_shown(&v, store));
+	wpe_contain_view_free(&v);
+	chmod(store, 0755);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_hidden_place_under_a_store_stays_hidden(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX], hidden[PATH_MAX], folder[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, 0);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	hv_path(hidden, sizeof hidden, root, MP_BASE "/Cellar/secret");
+	hv_dirs(root, MP_BASE "/Cellar/secret");
+	hv_view(&v, root);
+	v.host_files = 0;
+	v.mask_probe_made = 1;
+	wpe_contain_list_add(&v.mask_probe, hidden);
+	hv_path(folder, sizeof folder, root, MP_BASE "/bin");
+	chk("the PATH folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	chk_true("the store that holds the hidden place is not shown", !mp_shown(&v, store));
+	chk_true("nor is the hidden place", !mp_covers(&v, hidden));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_link_turned_elsewhere_between_two_starts_is_judged_anew(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], store[PATH_MAX], name[PATH_MAX], target[PATH_MAX], rel[PATH_MAX];
+	int i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	mp_store(root, MP_FEW, 0);
+	hv_path(store, sizeof store, root, MP_BASE "/Cellar");
+	mp_view(&v, root);
+	chk_true("the first start shows the store", mp_shown(&v, store));
+	wpe_contain_view_free(&v);
+	for (i = 0; i < MP_FEW; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/bin/pkg%04d", i);
+		hv_path(name, sizeof name, root, rel);
+		unlink(name);
+		hv_path(target, sizeof target, root, "home/h.txt");
+		mk_file(target, "x");
+		hv_link(root, target, rel);
+	}
+	mp_view(&v, root);
+	chk_true("the second start shows no store: the links lead out of the tree", !mp_shown(&v, store));
+	chk("each link is said to be left out", (long)v.links_unshown.n, MP_FEW);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** mp_plan - Make the plan of the assistant's command in the workspace with the PATH folder MP_BASE/bin first.
+ * Return: 1 when a plan was made with bubblewrap in it (then @plan holds it), 0 when this machine has none. */
+static int mp_plan_for(WpeContainPlan *plan, const char *root, const WpeContainProfile *profile)
+{
+	WpeChildSpec spec;
+	char ws[PATH_MAX], path[PATH_MAX * 2];
+	char *argv[] = { "/bin/true", NULL };
+
+	hv_path(ws, sizeof ws, root, "ws");
+	snprintf(path, sizeof path, "%s/" MP_BASE "/bin:/usr/bin:/bin", root);
+	setenv("PATH", path, 1);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	unsetenv(WPE_CONTAIN_ENV_MODE);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+	wpe_contain_system_forget();
+	memset(&spec, 0, sizeof spec);
+	memset(plan, 0, sizeof *plan);
+	spec.argv = argv;
+	spec.cwd = ws;
+	spec.stderr_to_stdout = 1;          /* as the assistant's command is started: its errors with its output */
+	return wpe_contain_plan_make(plan, profile, &spec) == 0;
+}
+
+/** mp_plan - mp_plan_for the assistant's command. */
+static int mp_plan(WpeContainPlan *plan, const char *root)
+{
+	return mp_plan_for(plan, root, &wpe_contain_tool);
+}
+
+/** mp_args - The words of the plan's wrapped command line. */
+static size_t mp_args(const WpeContainPlan *plan)
+{
+	size_t n = 0;
+
+	while (plan->wrap && plan->wrap[n])
+		n++;
+	return n;
+}
+
+/** mp_scatter - Make @n packages that are each in a folder of their own below MP_BASE, so no folder holds many. */
+static void mp_scatter(const char *root, int n)
+{
+	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
+	int i;
+
+	hv_dirs(root, MP_BASE "/bin");
+	for (i = 0; i < n; i++) {
+		snprintf(rel, sizeof rel, MP_BASE "/s%04d/p/bin", i);
+		hv_dirs(root, rel);
+		snprintf(rel, sizeof rel, MP_BASE "/s%04d/p/bin/prog", i);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, MP_BASE "/bin/p%04d", i);
+		hv_link(root, target, name);
+	}
+}
+
+/** mp_git_rows - The editor's own git views (read, commit, hooks) in a workspace that is a repository, each with a room
+ * of its own, with two thousand packages on the PATH: the line is short, as for the assistant's command. */
+static void mp_git_rows(const char *root)
+{
+	static const struct { const WpeContainProfile *p; const char *name; } views[] = {
+		{ &wpe_contain_git, "the read of the repository" }, { &wpe_contain_git_commit, "the commit" },
+		{ &wpe_contain_git_hooks, "the hooks" }, { &wpe_contain_git_facts, "the question about the repository" },
+	};
+	WpeContainPlan plan;
+	WpeContainRoom room;
+	char ws[PATH_MAX], text[160];
+	size_t i;
+
+	hv_path(ws, sizeof ws, root, "ws/.git/objects");
+	hv_dirs(root, "ws/.git/objects");
+	hv_dirs(root, "ws/.git/refs/heads");
+	hv_path(ws, sizeof ws, root, "ws/.git/HEAD");
+	mk_file(ws, "ref: refs/heads/main\n");
+	for (i = 0; i < sizeof views / sizeof views[0]; i++) {
+		memset(&room, 0, sizeof room);
+		if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
+			printf("SKIP: no room can be made here, the git views are not planned\n");
+			return;
+		}
+		wpe_contain_start_gives(&room, NULL);
+		snprintf(text, sizeof text, "%s has the short line with two thousand packages on the PATH", views[i].name);
+		chk_true(text, mp_plan_for(&plan, root, views[i].p) && plan.wrap != NULL && plan.child.refusal == NULL &&
+		         mp_args(&plan) < 400);
+		wpe_contain_start_gives(NULL, NULL);
+		wpe_contain_plan_free(&plan);
+		wpe_contain_room_drop(&room);
+	}
+}
+
+#define MP_SCATTERED 5000      /* three words of the line for each: more than bubblewrap takes */
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_a_command_starts_with_two_thousand_packages_and_is_refused_in_words_past_the_limit(void)
+{
+	WpeContainPlan plan;
+	char root[PATH_MAX], saved[PATH_MAX * 4];
+	const char *old = getenv("PATH");
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	snprintf(saved, sizeof saved, "%s", old ? old : "/usr/bin:/bin");
+	mp_store(root, MP_PACKAGES, 0);
+	if (!mp_plan(&plan, root) || (!plan.wrap && !plan.child.refusal)) {
+		printf("SKIP: no sandbox view on this machine, the PATH of thousands of packages is not planned\n");
+	} else {
+		chk_true("the command with two thousand packages on the PATH has its line", plan.wrap != NULL);
+		chk_true("and the line is short", mp_args(&plan) < 400);
+		chk_true("and nothing refused it", plan.child.refusal == NULL);
+		wpe_contain_plan_free(&plan);
+		chk_true("a command that may run git has the same short line",
+		         mp_plan_for(&plan, root, &wpe_contain_tool_git) && plan.wrap != NULL && mp_args(&plan) < 400);
+		wpe_contain_plan_free(&plan);
+		mp_git_rows(root);
+	}
+	wpe_contain_plan_free(&plan);
+	mp_scatter(root, MP_SCATTERED);
+	if (mp_plan(&plan, root) && (plan.wrap || plan.child.refusal)) {
+		chk_true("a line past bubblewrap's limit is not made", plan.wrap == NULL);
+		chk_true("the start is refused in words, before it begins", plan.child.refusal != NULL &&
+		         strstr(plan.child.refusal, "bubblewrap takes at most 9000") != NULL);
+	}
+	wpe_contain_plan_free(&plan);
+	wpe_contain_system_forget();
+	setenv("PATH", saved, 1);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-chain-environment */
+static void test_the_whole_chain_of_a_start_gets_the_built_environment_not_the_editors(void)
+{
+	static const char *const names[] = {
+		"GLIBC_TUNABLES", "GCONV_PATH", "LOCPATH", "NLSPATH", "LD_LIBRARY_PATH", "LD_DEBUG", "LD_AUDIT",
+		"MALLOC_PERTURB_", "MALLOC_CHECK_", "MALLOC_ARENA_MAX", "BWRAP_ARGS", "BWRAP_DEBUG", "TMPDIR_OF_THE_EDITOR", NULL
+	};
+	WpeContainPlan plan;
+	char root[PATH_MAX], saved[PATH_MAX * 4], what[160];
+	const char *old = getenv("PATH");
+	int i, held = 0;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	snprintf(saved, sizeof saved, "%s", old ? old : "/usr/bin:/bin");
+	for (i = 0; names[i]; i++)
+		setenv(names[i], "from-the-editor", 1);
+	if (!mp_plan(&plan, root) || !plan.child.envp) {
+		printf("SKIP: no sandbox view on this machine, the environment of the chain is not planned\n");
+	} else {
+		/* the child path hands this vector to pasta, bubblewrap and the helper's stage 2 alike (we_child.c: environ = envp) */
+		for (i = 0; names[i]; i++) {
+			snprintf(what, sizeof what, "the chain does not get %s from the editor", names[i]);
+			chk_true(what, has((char **)plan.child.envp, names[i]) == NULL);
+			held += has((char **)plan.child.envp, names[i]) != NULL;
+		}
+		chk("so none of them reaches a program before the locks", held, 0);
+	}
+	wpe_contain_plan_free(&plan);
+	for (i = 0; names[i]; i++)
+		unsetenv(names[i]);
+	wpe_contain_system_forget();
+	setenv("PATH", saved, 1);
+	hv_restore(root);
+}
+
+#define MP_TIME_ROWS 3
+static const int mp_time_n[MP_TIME_ROWS] = { 50, 400, 2000 };
+
+/* @scenario SC-ai-contain-many-packages */
+static void test_the_start_with_many_packages_is_timed(void)
+{
+	WpeContainPlan plan;
+	char root[PATH_MAX], saved[PATH_MAX * 4];
+	const char *old = getenv("PATH");
+	struct timespec t0, t1;
+	int row;
+
+	snprintf(saved, sizeof saved, "%s", old ? old : "/usr/bin:/bin");
+	for (row = 0; row < MP_TIME_ROWS; row++) {
+		if (hv_tree(root, sizeof root))
+			return;
+		hv_environment(root);
+		mp_store(root, mp_time_n[row], 0);
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		if (!mp_plan(&plan, root)) {
+			printf("SKIP: no sandbox view on this machine, the start is not timed\n");
+			hv_restore(root);
+			break;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		printf("TIME: %d packages: the plan of one start took %ld ms (%zu words)\n", mp_time_n[row],
+		       (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000), mp_args(&plan));
+		wpe_contain_plan_free(&plan);
+		wpe_contain_system_forget();
+		hv_restore(root);
+	}
+	setenv("PATH", saved, 1);
 }
 
 /* @scenario SC-ai-contain-path-link-note-unit */
@@ -11749,6 +12293,17 @@ int main(int argc, char **argv)
 	test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
+	test_the_links_of_a_store_of_packages_show_the_store_once();
+	test_a_folder_that_is_not_mostly_links_is_not_shown_for_them();
+	test_a_store_refused_for_what_it_holds_does_not_come_in_through_the_folder_above_it();
+	test_a_refused_store_does_not_come_in_through_a_folder_whose_other_packages_make_up_its_count();
+	test_a_store_that_holds_hidden_things_of_the_users_is_not_shown_whole();
+	test_a_store_that_cannot_be_listed_is_not_shown_whole();
+	test_a_hidden_place_under_a_store_stays_hidden();
+	test_a_link_turned_elsewhere_between_two_starts_is_judged_anew();
+	test_a_command_starts_with_two_thousand_packages_and_is_refused_in_words_past_the_limit();
+	test_the_whole_chain_of_a_start_gets_the_built_environment_not_the_editors();
+	test_the_start_with_many_packages_is_timed();
 	test_the_links_left_out_are_said_once_with_their_folder_and_the_key_to_list_it();
 	test_a_bin_folder_whose_tree_is_a_hidden_place_or_holds_one_gives_its_links_nothing();
 	test_the_editors_own_hook_start_keeps_no_link_note();

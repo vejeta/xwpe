@@ -42,6 +42,9 @@ OpenBSD's base gdb is 6.3 and cannot take that setting, so the start stops and
 says the gdb is too old. `pkg_add gdb` installs the newer one as `egdb`, and the
 editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
 
+On FreeBSD the last text of a program that prints and ends at once can be
+missing under gdb; stop it with a breakpoint on its last line to read it all.
+
 The BSDs' own `make` cannot read the dependency files automake writes, so
 build with `gmake` and `--disable-dependency-tracking`.
 

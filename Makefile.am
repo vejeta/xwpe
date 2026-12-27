@@ -178,7 +178,7 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES    = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_lines.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
+AI_SOURCES   = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record
 AI_TLS_CHECK    = test_ai_tls_live
@@ -425,6 +425,8 @@ noinst_HEADERS = \
   we_ai_kept.h \
   we_ai_bits.h \
   we_ai_lines.h \
+  we_ai_rest.h \
+  we_ai_pace.h \
   we_ai_openrun.h \
   we_askkey.h \
   we_ai_opgen.h \
@@ -595,8 +597,8 @@ test_winkind_open_CFLAGS = $(TEST_CFLAGS)
 if HAVE_ASAN_UNITS
 check_PROGRAMS += test_winlife_poison
 test_winlife_poison_SOURCES = tests/test_winlife_poison.c we_winkind.c tests/stub_write_window.c
-test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
-test_winlife_poison_LDFLAGS = -fsanitize=address
+test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer $(ASAN_UNIT_PIE_CFLAGS)
+test_winlife_poison_LDFLAGS = -fsanitize=address $(ASAN_UNIT_PIE_LDFLAGS)
 # The step this system needs after the link before a sanitizer program runs
 # (configure's ASAN_UNIT_RUN_PREP: paxctl +a on NetBSD, ":" elsewhere).  The
 # objects and libraries are appended to this command, so the step runs from a
@@ -2454,6 +2456,16 @@ check_PROGRAMS += test_ai_bits
 TESTS += test_ai_bits
 test_ai_bits_SOURCES = tests/test_ai_bits.c tests/linebuf.h we_testseam.c we_ai_bits.c we_ai_lines.c we_seen.c we_read.c we_places.c we_path.c we_fmt.c
 test_ai_bits_CFLAGS = $(TEST_CFLAGS)
+# What changed between two turns of a hosted engine (we_ai_rest.c): made, written, removed, put back, and the line.
+check_PROGRAMS += test_ai_rest
+TESTS += test_ai_rest
+test_ai_rest_SOURCES = tests/test_ai_rest.c tests/linebuf.h tests/testdir.h we_testseam.c we_ai_rest.c we_seen.c we_fmt.c
+test_ai_rest_CFLAGS = $(TEST_CFLAGS)
+# How many projects the next start of git asks about (we_ai_pace.c): quick, busy and slow machines, and a grid of them.
+check_PROGRAMS += test_ai_pace
+TESTS += test_ai_pace
+test_ai_pace_SOURCES = tests/test_ai_pace.c tests/linebuf.h we_ai_pace.c
+test_ai_pace_CFLAGS = $(TEST_CFLAGS)
 # What a key does at a question (we_askkey.c): every state, key and fact.
 check_PROGRAMS += test_askkey
 TESTS += test_askkey
@@ -2774,6 +2786,7 @@ EXTRA_DIST = \
   tests/test_ai_revert_bits.py \
   tests/test_ai_openrun.c \
   tests/test_ai_open_run.py \
+  tests/test_ai_commit_killed.py \
   tests/test_ai_question_no_window.py \
   tests/test_ai_open_run_after.py \
   tests/test_askkey.c \
@@ -2783,6 +2796,10 @@ EXTRA_DIST = \
   tests/test_ai_review_asked_task.py \
   tests/test_ai_review_engine_writes.py \
   tests/test_ai_revert_way_back.py \
+  tests/test_ai_between_turns.py \
+  tests/test_ai_review_list.py \
+  tests/x11/test_ai_review_list.py \
+  tests/wayland/test_ai_review_list.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \
@@ -2841,6 +2858,8 @@ EXTRA_DIST = \
   tests/x11/test_editor_end_evidence.py \
   tests/x11/test_close_request.py \
   tests/wayland/test_close_request.py \
+  tests/x11/test_close_request_save_as.py \
+  tests/wayland/test_close_request_save_as.py \
   tests/x11/test_editor_end.py \
   tests/test_dialog_focus.py \
   tests/test_editor_end_changed.py \
@@ -3357,6 +3376,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_menu_help.py \
   tests/wayland/test_keymap.py \
   tests/wayland/test_menu_nav.py \
+  tests/wayland/test_menu_low_screen.py \
   tests/wayland/test_editor_options.py \
   tests/wayland/test_number_fields.py \
   tests/x11/conftest.py \
@@ -3437,6 +3457,7 @@ tests/stubs/slowbuild/gcc \
   tests/edit_model/__init__.py \
   tests/edit_model/inventory.py \
   tests/edit_model/keymap.py \
+  tests/edit_model/keytable.py \
   tests/edit_model/lockstep.py \
   tests/edit_model/model.py \
   tests/edit_model/option_row.py \
@@ -3707,6 +3728,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_box.py \
   tests/test_ai_host_talk.py \
   tests/test_ai_record_editors.py \
+  tests/test_ai_clear_read_still.py \
   tests/test_ai_host_ask_next.py \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
@@ -3881,6 +3903,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_keytable.py \
   tests/test_edit_model_lines.py \
   tests/test_edit_model_wrap_keys.py \
   tests/test_edit_model_gui_keys.py \
@@ -3975,6 +3998,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_macos_platform.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
+  tests/test_menu_low_screen.py \
   tests/test_menu_run.py \
   tests/test_modern_keys.py \
   tests/test_opt_dialog_buttons.py \
@@ -4059,6 +4083,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_wpe_driver_readers.py \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
+  tests/test_redo_of_an_overwrite.py \
+  tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \
   tests/test_write_owner.py \
@@ -4327,6 +4353,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_lsp_start_box_letters.py \
   tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
+  tests/x11/test_menu_low_screen.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
   tests/x11/test_palette_symbols.py \

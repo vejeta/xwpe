@@ -11122,7 +11122,7 @@ def test_the_program_under_gdb_does_not_inherit_ignored_signals(tmp_path):
 PY_SIGMASK_PROG = (
     "import subprocess\n"
     "out = subprocess.run([{sigstate!r}], capture_output=True, text=True).stdout\n"
-    "ignored = [l for l in out.splitlines() if l.startswith('IGNORED:')][0].split()\n"
+    "ignored = out[out.index('IGNORED:'):].splitlines()[0].split()\n"
     "open('sigmask.txt', 'w').write('SIGINT_IGNORED=%d' % int('INT' in ignored))\n"
     "x = 1\n"
 )

@@ -182,96 +182,123 @@ function banned_at(p,   i, n, a, w) {
     }
 }
 
-{ src[NR] = $0 }
 
-END {
-    n = NR
-    code = ""
-    pos = 0
-    incom = 0
-    instr = ""
-    for (ln = 1; ln <= n; ln++) {
-        s = src[ln] "\n"
-        L = length(s)
-        for (i = 1; i <= L; i++) {
-            c = substr(s, i, 1)
-            if (incom) {
-                if (c == "*" && substr(s, i + 1, 1) == "/") { incom = 0; i++ }
-                continue
+# The scan is one pass over the source, a line at a time, and keeps only the
+# text of the function it is in: the stripped text of a whole source is
+# hundreds of kilobytes, and an awk whose substr() walks a string from its
+# start (the one true awk with UTF-8 text does) would take the square of that
+# for every character it looks at.  A function is a few thousand characters.
+
+# Keep one character of the stripped text: in the head of the next function
+# (what stands between the last ";" or "}" of the top level and its "{"), or
+# in the text of the function being read.
+function keep(c, ln) {
+    if (depth == 0) { head = head c; return }
+    if (track) { ftext = ftext c; lineof[++flen] = ln }
+}
+
+# The "{" at the top level opens a function when the text before it ends in
+# a ")" whose "(" is preceded by the function's name.
+function open_function(c, ln,   k, dd, ch) {
+    k = length(head)
+    while (k > 0 && substr(head, k, 1) ~ /[ \t]/) k--
+    fname = ""
+    if (substr(head, k, 1) == ")") {
+        dd = 0
+        for (; k > 0; k--) {
+            ch = substr(head, k, 1)
+            if (ch == ")") dd++
+            else if (ch == "(") { dd--; if (dd == 0) break }
+        }
+        fname = name_before(head, k - 1)
+    }
+    head = ""
+    track = (fname != "")
+    if (track) { ftext = c; flen = 1; lineof[1] = ln }
+}
+
+# The "}" that closes a function at the top level: judge its text.
+function close_function(   p, ch, q, d) {
+    if (track) {
+        code = ftext
+        fstart = 1
+        fend = flen
+        if ((only == "" || fname ~ only) && !in_list(fname, allowed) && writes(fstart, fend)) {
+            curfn = fname
+            for (p = fstart; p <= fend; p++) {
+                ch = substr(code, p, 1)
+                if (ch == "\"" || ch == "'") {
+                    q = ch
+                    for (p++; p <= fend; p++) {
+                        d = substr(code, p, 1)
+                        if (d == "\\") { p++; continue }
+                        if (d == q) break
+                    }
+                    continue
+                }
+                if (!is_idc(ch)) continue
+                if (p > 1 && is_idc(substr(code, p - 1, 1))) continue
+                if (word_at(code, p, "opt_file")) { cur_var = "opt_file"; seen = 1; judge(p, fname) }
+                else if (word_at(code, p, "fp")) { cur_var = "fp"; seen = 1; judge(p, fname) }
+                else if (seen) banned_at(p)
             }
-            if (instr != "") {
-                code = code c; lineof[++pos] = ln
-                if (c == "\\") { code = code substr(s, i + 1, 1); lineof[++pos] = ln; i++ }
-                else if (c == instr) instr = ""
-                continue
-            }
-            if (c == "/" && substr(s, i + 1, 1) == "*") { incom = 1; i++; continue }
-            if (c == "/" && substr(s, i + 1, 1) == "/") break
-            if (c == "\"" || c == "'") instr = c
-            if (c == "\n") c = " "
-            code = code c; lineof[++pos] = ln
+            seen = 0
         }
     }
-    total = length(code)
-    depth = 0
-    fstart = 0
+    track = 0
     fname = ""
-    for (i = 1; i <= total; i++) {
-        c = substr(code, i, 1)
-        if (c == "\"" || c == "'") {
-            q = c
-            for (i++; i <= total; i++) {
-                d = substr(code, i, 1)
-                if (d == "\\") { i++; continue }
-                if (d == q) break
-            }
+    ftext = ""
+    flen = 0
+    head = ""
+}
+
+# One character of the stripped text: braces and parentheses count only
+# outside a literal, and a literal ends at its own quote, a backslash taking
+# the character after it.
+function feed(c, ln) {
+    if (q2 != "") {
+        keep(c, ln)
+        if (esc2) esc2 = 0
+        else if (c == "\\") esc2 = 1
+        else if (c == q2) q2 = ""
+        return
+    }
+    if (c == "\"" || c == "'") { q2 = c; esc2 = 0; keep(c, ln); return }
+    if (c == "{") {
+        if (depth == 0) open_function(c, ln)
+        else keep(c, ln)
+        depth++
+    } else if (c == "}") {
+        if (depth > 0) keep(c, ln)
+        depth--
+        if (depth == 0) close_function()
+    } else {
+        keep(c, ln)
+        if (c == ";" && depth == 0) head = ""
+    }
+}
+
+{
+    s = $0 "\n"
+    L = length(s)
+    for (i = 1; i <= L; i++) {
+        c = substr(s, i, 1)
+        if (incom) {
+            if (c == "*" && substr(s, i + 1, 1) == "/") { incom = 0; i++ }
             continue
         }
-        if (c == "{") {
-            if (depth == 0) {
-                # a function: the name before the "(" that the preceding ")" closes
-                k = i - 1
-                while (k > 0 && substr(code, k, 1) ~ /[ \t]/) k--
-                if (substr(code, k, 1) == ")") {
-                    dd = 0
-                    for (; k > 0; k--) {
-                        ch = substr(code, k, 1)
-                        if (ch == ")") dd++
-                        else if (ch == "(") { dd--; if (dd == 0) break }
-                    }
-                    fname = name_before(code, k - 1)
-                    fstart = i
-                } else fname = ""
-            }
-            depth++
-        } else if (c == "}") {
-            depth--
-            if (depth == 0 && fname != "") {
-                fend = i
-                if ((only == "" || fname ~ only) && !in_list(fname, allowed) && writes(fstart, fend)) {
-                    curfn = fname
-                    for (p = fstart; p <= fend; p++) {
-                        ch = substr(code, p, 1)
-                        if (ch == "\"" || ch == "'") {
-                            q = ch
-                            for (p++; p <= fend; p++) {
-                                d = substr(code, p, 1)
-                                if (d == "\\") { p++; continue }
-                                if (d == q) break
-                            }
-                            continue
-                        }
-                        if (!is_idc(ch)) continue
-                        if (p > 1 && is_idc(substr(code, p - 1, 1))) continue
-                        if (word_at(code, p, "opt_file")) { cur_var = "opt_file"; seen = 1; judge(p, fname) }
-                        else if (word_at(code, p, "fp")) { cur_var = "fp"; seen = 1; judge(p, fname) }
-                        else if (seen) banned_at(p)
-                    }
-                    seen = 0
-                }
-                fname = ""
-            }
+        if (instr != "") {
+            feed(c, NR)
+            if (c == "\\") { feed(substr(s, i + 1, 1), NR); i++ }
+            else if (c == instr) instr = ""
+            continue
         }
+        if (c == "/" && substr(s, i + 1, 1) == "*") { incom = 1; i++; continue }
+        if (c == "/" && substr(s, i + 1, 1) == "/") break
+        if (c == "\"" || c == "'") instr = c
+        if (c == "\n") c = " "
+        feed(c, NR)
     }
-    exit (bad > 0)
 }
+
+END { exit (bad > 0) }

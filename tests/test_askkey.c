@@ -97,7 +97,12 @@ static const struct {
  { "Alt-Y while he types for his window",   ASLEEP, "wht", WPE_NET_KEY_NAMED, WPE_NET_ANSWERS,    ASLEEP },
  { "Alt-Y right behind Alt-Q",              AWAKE, "why",  WPE_NET_KEY_NAMED, WPE_NET_WAITS,      AWAKE },
  { "Alt-Y a second behind Alt-Q",           AWAKE, "whyq", WPE_NET_KEY_NAMED, WPE_NET_ANSWERS,    AWAKE },
- { "Ctrl-Q at his own",                     OWN,   "whe",  WPE_NET_KEY_FOREIGN, WPE_NET_NAMES_KEYS, AWAKE },
+ { "a page's key right behind Alt-R",       AWAKE, "why",  WPE_NET_KEY_PAGE,  WPE_NET_MOVES,      AWAKE },
+ { "a page's key while he types for his window", ASLEEP, "wht", WPE_NET_KEY_PAGE, WPE_NET_MOVES,  ASLEEP },
+ { "a page's key at his own",               OWN,   "whe",  WPE_NET_KEY_PAGE,  WPE_NET_MOVES,      OWN },
+ { "PgDn, an arrow, the wheel behind Ctrl-Q", AWAKE, "why", WPE_NET_KEY_MOVE, WPE_NET_MOVES,      AWAKE },
+ { "the same at one that came by itself",   AWAKE, "wy",   WPE_NET_KEY_MOVE,  WPE_NET_MOVES,      AWAKE },
+ { "Ctrl-Q at his own",                    OWN,   "whe",  WPE_NET_KEY_FOREIGN, WPE_NET_NAMES_KEYS, AWAKE },
  { "Ctrl-Y for his window",                 ASLEEP, "wht", WPE_NET_KEY_FOREIGN, WPE_NET_HIS_TEXT, ASLEEP },
  { "an arrow for his window",               ASLEEP, "wht", WPE_NET_KEY_MOVE,  WPE_NET_HIS_TEXT,   ASLEEP },
  { "F2 for his window",                     ASLEEP, "wht", WPE_NET_KEY_OTHER, WPE_NET_HIS_TEXT,   ASLEEP },
@@ -156,10 +161,14 @@ static void one_cell(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
  if (key == WPE_NET_KEY_NAMED && !q->prefix)
   check("Alt and a button's letter answer at any pace but behind a key it does not know",
         (step.act == WPE_NET_ANSWERS) == (q->state == ASLEEP || !q->typing || q->quiet));
+ if (key == WPE_NET_KEY_PAGE && !q->prefix)
+  check("a page turns at once, however it stands", step.act == WPE_NET_MOVES && step.state == q->state);
+ if (key == WPE_NET_KEY_MOVE && !q->prefix && !q->held && q->state != ASLEEP)
+  check("he moves in it at once, whatever he typed before", step.act == WPE_NET_MOVES && step.state == q->state);
  if (key == WPE_NET_KEY_FOREIGN || key == WPE_NET_KEY_TEXT || key == WPE_NET_KEY_MOVE || key == WPE_NET_KEY_OTHER)
   check("a key that says nothing never answers", step.act != WPE_NET_ANSWERS);
  if (q->state == ASLEEP && q->keeps_text && !q->prefix && key != WPE_NET_KEY_PREFIX && key != WPE_NET_KEY_CLOSE &&
-     key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_CLICK_ON && key != WPE_NET_KEY_RESIZE && key != WPE_NET_KEY_EARLY)
+     key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_PAGE && key != WPE_NET_KEY_CLICK_ON && key != WPE_NET_KEY_RESIZE && key != WPE_NET_KEY_EARLY)
   check("no key of his is lost where his text is kept", step.act == WPE_NET_HIS_TEXT);
  if (of_alt_a)
   check("a key of Alt-A never answers", step.act != WPE_NET_ANSWERS && step.prefix == 0);
