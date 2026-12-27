@@ -51,54 +51,35 @@ CFLAGS="$ace_save_CFLAGS"
 AC_MSG_RESULT([$have_asan_units])
 AM_CONDITIONAL([HAVE_ASAN_UNITS], [test "x$have_asan_units" = xyes])
 
-# What a sanitizer program needs after its link before it can run.  NetBSD's
-# PaX ASLR stops one at its start ("not compatible with enabled ASLR") unless
-# the program's own ELF note turns ASLR off for it, which paxctl +a writes.
-# Measured, not named by system: a program that does not run is marked with
-# paxctl when there is one, and the mark becomes the step after the link of
-# every sanitizer unit only when the marked program then runs.  ":" (nothing)
-# where the program runs as linked, or when cross-compiling.
+# What a sanitizer program needs after its link before it can run.  The
+# address layout randomisation of NetBSD and FreeBSD stops one at its start
+# ("not compatible with enabled ASLR") unless the program's own ELF note turns
+# it off, which paxctl +a writes on NetBSD and elfctl -e +noaslr on FreeBSD
+# (building without PIE is refused the same way there).  Measured, not named
+# by system: a program that does not run is marked by the first of the two
+# that there is, and the mark becomes the step after the link of every
+# sanitizer unit only when the marked program then runs.  ":" (nothing) where
+# the program runs as linked, or when cross-compiling.
 ASAN_UNIT_RUN_PREP=:
 AS_IF([test "x$have_asan_units" = xyes && test "x$cross_compiling" != xyes], [
   AC_PATH_PROG([PAXCTL], [paxctl], [], [$PATH$PATH_SEPARATOR/usr/sbin$PATH_SEPARATOR/sbin])
+  AC_PATH_PROG([ELFCTL], [elfctl], [], [$PATH$PATH_SEPARATOR/usr/bin$PATH_SEPARATOR/usr/sbin])
   AC_MSG_CHECKING([what a sanitizer program needs before it runs])
   CFLAGS="$CFLAGS -fsanitize=address"
   asan_run_prep="it does not link"
   AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])], [
-    AS_IF([./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1], [asan_run_prep=nothing],
-      [test -n "$PAXCTL" && "$PAXCTL" +a conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1 &&
-         ./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1],
-        [asan_run_prep="paxctl +a"; ASAN_UNIT_RUN_PREP="$PAXCTL +a"],
-      [asan_run_prep="it does not run"])])
+    AS_IF([./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1], [asan_run_prep=nothing], [
+      asan_run_prep="it does not run"
+      AS_IF([test -n "$PAXCTL" && "$PAXCTL" +a conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1 &&
+             ./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1],
+            [asan_run_prep="paxctl +a"; ASAN_UNIT_RUN_PREP="$PAXCTL +a"],
+            [test -n "$ELFCTL" && "$ELFCTL" -e +noaslr conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1 &&
+             ./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1],
+            [asan_run_prep="elfctl -e +noaslr"; ASAN_UNIT_RUN_PREP="$ELFCTL -e +noaslr"])])])
   CFLAGS="$ace_save_CFLAGS"
   AC_MSG_RESULT([$asan_run_prep])
 ])
 AC_SUBST([ASAN_UNIT_RUN_PREP])
-
-# A sanitizer program that does not run as linked may run when it is built
-# without PIE: FreeBSD's ASLR refuses a position independent program under
-# the sanitizer ("not compatible with enabled ASLR and binaries compiled with
-# PIE") and has no mark of the program's own to turn it off.  Measured, not
-# named by system: the flags are kept only where the unmarked program does not
-# run and the one built without PIE then runs.
-ASAN_UNIT_PIE_CFLAGS=
-ASAN_UNIT_PIE_LDFLAGS=
-AS_IF([test "x$asan_run_prep" = "xit does not run"], [
-  AC_MSG_CHECKING([whether a sanitizer program runs when built without PIE])
-  ace_nopie_LDFLAGS="$LDFLAGS"
-  CFLAGS="$ace_save_CFLAGS -fsanitize=address -fno-pie"
-  LDFLAGS="$ace_nopie_LDFLAGS -fsanitize=address -no-pie"
-  asan_nopie=no
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])], [
-    AS_IF([./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1], [asan_nopie=yes])])
-  CFLAGS="$ace_save_CFLAGS"
-  LDFLAGS="$ace_nopie_LDFLAGS"
-  AS_IF([test "x$asan_nopie" = xyes],
-    [ASAN_UNIT_PIE_CFLAGS=-fno-pie; ASAN_UNIT_PIE_LDFLAGS=-no-pie])
-  AC_MSG_RESULT([$asan_nopie])
-])
-AC_SUBST([ASAN_UNIT_PIE_CFLAGS])
-AC_SUBST([ASAN_UNIT_PIE_LDFLAGS])
 
 # The flag that makes an executable export its own functions to the dynamic
 # linker, so a C test's hook of a C library function (tests/interpose.h) can
