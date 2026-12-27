@@ -95,7 +95,9 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
     """Python's pdb stops a script when its handler runs, which in time.sleep is
     a moment after the key: the status row says at once that Python stops when
     it reaches its next line, never a KeyboardInterrupt into the script, and the
-    stop marks the line of the sleep and says Paused."""
+    stop marks where pdb says the script is.  The handler runs when the sleep has
+    ended: Python 3.14 says the line of the sleep then, Python 3.12 the one after
+    it, and that line has not run."""
     require("python3")
     with WpeSession(str(tmp_path), PY_SLEEP, filename="p.py", wait=2.0) as w:
         w.key(CTRL_G, "r", delay=1.0)                     # the session opens
@@ -105,8 +107,9 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
         w.key(CTRL_G, "i", delay=0.5)
         assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] or w.mark_line() is not None,
                           PAUSE_STOP_S, what="the words that say Python stops at its next line"), _text(w)
-        assert wait_until(w, lambda: w.mark_line() == PY_SLEEP_LINE, PAUSE_STOP_S,
-                          what="the mark on the line of the sleep"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the stop"), _text(w)
+        assert w.mark_line() in (PY_SLEEP_LINE, PY_SLEEP_LINE + 1), _text(w)
+        assert not [row for row in w.display() if row.strip("x\u2502 ") == "after"], _text(w)     # Messages: it has not run
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 

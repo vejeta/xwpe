@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The manual says where Pause stops a Python script that sleeps: on the line of
+  the sleep, or under Python 3.12 on the line after it, when the sleep is over.
 * Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
   past your function, often to the end of the program, and so did F8 after a
   Pause in a call such as read_line.  They stop on your line, as with gdb.
