@@ -20,6 +20,7 @@ from test_ai_contain_d185 import HOOK_WRITES_ON, QUIT_KEYS, RUN_EDIT, _env, _hoo
 from test_ai_capture_wait import (APPROVED, LOOK_AFTER_WORDS, _command_at_its_read, _index_questions, _launch,
                                   _look_after_held, _release_command, _wait_words)
 from test_child_ends import _open_file
+from test_window_kind import open_file_manager_modern
 
 ESC = "\033"
 ASK_S = 15                      # the most the quit's question takes to come, before the scale
@@ -61,17 +62,24 @@ def _commit_with_a_hanging_hook(tmp_path, env_more=None, unsaved=True):
     return ws, env, trace
 
 
-def _review_open(s, tmp_path, trace, unsaved=True):
+def _open_file_modern(s, name):
+    """Open @name through the File Manager of the modern style, where F3 is Search again."""
+    open_file_manager_modern(s)
+    s.key(name, delay=0.6)
+    s.key("\r", delay=1.2)
+
+
+def _review_open(s, tmp_path, trace, unsaved=True, open_file=_open_file):
     """Open a second file and change it (when @unsaved), then run the assistant's edit up to its review."""
     if unsaved:
-        _open_file(s, UNSAVED)
+        open_file(s, UNSAVED)
         s.key("Z", delay=0.4)
     _open_review(s, trace, "run it", 1)
 
 
-def _hooks_box_up(s, tmp_path, trace, unsaved=True):
+def _hooks_box_up(s, tmp_path, trace, unsaved=True, open_file=_open_file):
     """The review is open; start the hooks and wait for their box."""
-    _review_open(s, tmp_path, trace, unsaved)
+    _review_open(s, tmp_path, trace, unsaved, open_file)
     s.key("c", delay=1.2)
     s.key("\r", delay=1.2)
     assert wait_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, what="the hooks' room journal")
@@ -135,7 +143,7 @@ def test_ctrl_q_in_the_hooks_box_of_the_modern_style_asks_the_quit(tmp_path):
     """The modern style's Quit is Ctrl-Q: the box asks the key table which key is Quit, so it hears it."""
     ws, env, trace = _commit_with_a_hanging_hook(tmp_path, {"XWPE_KEYS": "modern"})
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        _hooks_box_up(s, tmp_path, trace)
+        _hooks_box_up(s, tmp_path, trace, open_file=_open_file_modern)
         s.key(CTRL_Q, delay=1.0)
         assert _question(s, ASK_S), "Ctrl-Q in the hooks box of the modern style asked nothing:\n" + _blob(s)
 
