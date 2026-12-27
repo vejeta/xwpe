@@ -2544,6 +2544,21 @@ static pid_t e_d_debugger_pid_read(void)
 }
 
 /**
+ * e_d_signal_debugger - Send @sig to the debugger alone, never to its
+ * program's group: in the terminal editor the debugger is the editor's own
+ * child; in the graphical editors the child is the helper script and the
+ * debugger is what the script recorded, started by exec so that it is one
+ * process.
+ * Return: 0 when the signal was sent, -1 when there is no debugger.
+ */
+static int e_d_signal_debugger(int sig)
+{
+ if (!WpeIsXwin())
+  return(wpe_child_signal_pid(&e_d_dbg.child, sig));
+ return(wpe_child_signal_named(&e_d_dbg.child, e_d_debugger_pid_read(), sig));
+}
+
+/**
  * e_d_interrupt_debugger - Pause the running program by sending SIGINT to
  * the debugger, as Ctrl-C does in a shell.
  *
@@ -2551,19 +2566,29 @@ static pid_t e_d_debugger_pid_read(void)
  * reports "Program interrupted" at the line the program is on, a68g asks
  * whether to terminate (answered by e_d_a68g_keep_running_after_interrupt),
  * and sdb, dbx and xdb report the interrupt in their own words.  The user
- * gets the stop marked on the line the program was running.  The signal
- * goes to the debugger alone, never to its program's group.  In the
- * terminal editor the debugger is the editor's own child; in the graphical
- * editors the child is the helper script and the debugger is what the
- * script recorded, started by exec so that it is one process.
+ * gets the stop marked on the line the program was running.
  * Return: 0 when the signal was sent, -1 when there is no debugger.
  */
 static int e_d_interrupt_debugger(void)
 {
- if (!WpeIsXwin())
-  return(wpe_child_signal_pid(&e_d_dbg.child, SIGINT));
- return(wpe_child_signal_named(&e_d_dbg.child, e_d_debugger_pid_read(),
-                               SIGINT));
+ return(e_d_signal_debugger(SIGINT));
+}
+
+/**
+ * e_d_pdb_interrupt - Pause or a breakpoint change under pdb.
+ *
+ * The script runs in pdb's own process, and Ctrl-C's signal is pdb's only
+ * while a "continue" runs: during a step or Finish it would reach the
+ * script as a KeyboardInterrupt.  Those runs are stopped by SIGURG, which
+ * the hand-over at the start gives to pdb's own handler
+ * (E_D_PDB_HAND_FMT) and which does nothing to a process that has none.
+ * The user gets the script stopped on its next line, whatever key set it
+ * going, and his Ctrl-C handler is left alone.
+ * Return: 0 when the signal was sent, -1 when there is no debugger.
+ */
+static int e_d_pdb_interrupt(void)
+{
+ return(e_d_signal_debugger(e_d_run.cont ? SIGINT : SIGURG));
 }
 
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
@@ -14391,22 +14416,6 @@ static void e_d_say_pausing(FENSTER *f)
 }
 
 /**
- * e_d_run_signal_is_safe - May the editor send the interrupt signal to the
- * session now?
- *
- * pdb takes SIGINT for itself only after a continue; while a step, Finish,
- * Until or Go to cursor runs the user's code, the same signal reaches his
- * program as a KeyboardInterrupt and can end it or run his handler.  Such a
- * command stops at its next line anyway, so nothing is sent then.  Every
- * other backend stops on its signal.
- * Return: 1 when the signal may be sent.
- */
-static int e_d_run_signal_is_safe(void)
-{
- return(e_deb_type != DEB_PDB || e_d_run.cont != NULL);
-}
-
-/**
  * e_d_pause_in_step - Pause pressed inside one of his steps while no request
  * of it runs: before its first request is sent, or with a stop read and not
  * shown yet, or between two requests of its way out of a library; or after
@@ -14430,6 +14439,20 @@ static int e_d_pause_in_step(FENSTER *f)
  return(1);
 }
 
+/* Step Into under pdb. */
+#define E_D_PDB_STEP "s\n"
+
+/**
+ * e_d_run_is_pdb_step_in - Is the run a Step Into under pdb?
+ *
+ * It stops by itself at the next line or call, so it needs no signal; and it
+ * must get none, since Step Into would stop inside pdb's own handler.
+ */
+static int e_d_run_is_pdb_step_in(void)
+{
+ return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
+}
+
 /**
  * e_d_pause_send - Ask the debugger to stop the program that runs now, and say
  * so on the status row.
@@ -14437,9 +14460,9 @@ static int e_d_pause_in_step(FENSTER *f)
  */
 static void e_d_pause_send(FENSTER *f)
 {
- if (!e_d_run_signal_is_safe())
+ if (e_d_run_is_pdb_step_in())
  {
-  e_d_run.pause = E_D_PAUSE_TAKEN;   /* the command stops at its next line, which is the Pause's */
+  e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
   e_d_say_pausing(f);
   return;
  }
@@ -18948,7 +18971,7 @@ static const E_D_RUN_OPS e_d_pdb_ops =
  e_d_line_output_fd,
  e_d_pdb_feed,
  e_d_pdb_stopped,
- e_d_interrupt_debugger,
+ e_d_pdb_interrupt,
  NULL,
  NULL,
  NULL,
@@ -20709,9 +20732,8 @@ static int e_d_gdb_step_go(FENSTER *f, const char *cmd)
  return(e_d_ga_go_step(f, cmd, NULL));
 }
 
-/* pdb's step commands. */
+/* pdb's step commands (E_D_PDB_STEP is defined with e_d_say_pausing). */
 #define E_D_PDB_NEXT "n\n"
-#define E_D_PDB_STEP "s\n"
 
 /**
  * e_d_pdb_step_go - F7 or F8 under pdb: step from the innermost frame,
@@ -29862,6 +29884,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      It runs free, as under gdb (child).  When its script is over it comes
      back into pdb.py, whose first word there ends it with the status it has
      in a terminal (over).
+   - SIGURG runs pdb's own Ctrl-C handler, so Pause stops a step or Finish
+     on its next line without sending Ctrl-C into the script
+     (e_d_pdb_interrupt); a forked child gets the default back.
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
@@ -29892,6 +29917,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " m.print=over\\n" \
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
+ " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "def after(stop,line):\\n" \
  " del d.postcmd\\n" \
  " sys.stdin=tty()\\n" \
@@ -29902,6 +29928,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " d.stdout=os.fdopen(os.dup(1),'w',1,encoding=o.encoding,errors=o.errors)\\n" \
  " for n in 0,1,2: os.dup2(%d,n)\\n" \
  " os.close(%d)\\n" \
+ " s=__import__('signal')\\n" \
+ " s.signal(s.SIGURG,d.sigint_handler)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
  " if hasattr(os,'register_at_fork'): os.register_at_fork(after_in_child=child)\\n" \

@@ -3545,8 +3545,9 @@ Changes
   status row says so; the Stack window shows where it stands.
 
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
-  raises KeyboardInterrupt in your script: nothing is sent, the status row
-  says Python stops at its next line, and the command ends there.
+  raises KeyboardInterrupt in your script, and stops on your script's next
+  line, also in an endless loop that a Step Over or Finish would never come
+  back from. It used to say Python stops at its next line and never stopped.
 
 * F8 off the end of a function of yours that a library calls (a comparator
   for qsort or a sort, a callback) steps out of the library to your code

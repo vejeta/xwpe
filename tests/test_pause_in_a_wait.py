@@ -1895,3 +1895,65 @@ def test_a_session_of_one_language_then_a_start_of_another(tmp_path, first, seco
         assert wait_until(w, lambda: "Paused" in _text(w) or PYTHON_ASKED in _text(w),
                           PAUSE_STOP_S, what="Pause's own words"), _text(w)
         assert NO_LINE_WORDS not in _text(w), _text(w)
+
+
+# A loop that never ends, entered by a call: pdb runs it to the end of the call for Step Over,
+# Finish and Go to cursor, so only Pause brings the user back.  Both headers are two lines.
+PY_SPIN = "%sdef f():\n    n = 0\n    while True:\n        n += 1\nf()\nprint('never')\n"
+SPIN_HEADERS = {
+    "plain": "import sys\nimport os\n",
+    "own-handler": "import signal\nsignal.signal(2, lambda *a: open('handled', 'w'))\n",
+}
+SPIN_CALL_LINE = 7
+SPIN_LOOP_LINES = (5, 6)
+SPIN_AFTER_LINE = 8
+SPINNING_S = 1.5          # the command is well inside the loop by then
+
+
+def _step_to(w, key, lines):
+    """Press @key until the mark is on one of @lines."""
+    for _ in range(12):
+        if w.mark_line() in lines:
+            return
+        was = w.mark_line()
+        w.key(key, delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() != was, PAUSE_STOP_S, what="a step"), _text(w)
+    assert w.mark_line() in lines, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("command", ["over", "finish", "to-cursor"])
+@pytest.mark.parametrize("header", sorted(SPIN_HEADERS))
+def test_pause_brings_back_a_python_loop_that_a_step_runs_through(tmp_path, header, command):
+    """Step Over, Finish or Go to cursor into an endless loop, then Pause: pdb
+    stops on a line of the loop, the script gets no KeyboardInterrupt, its own
+    Ctrl-C handler is not run, and it can be stepped on from there."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_SPIN % SPIN_HEADERS[header], filename="p.py",
+                    wait=1.5) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        _step_to(w, F8, (SPIN_CALL_LINE,))
+        if command == "over":
+            w.key(F8, delay=0.3)
+        elif command == "finish":
+            _step_to(w, F7, SPIN_LOOP_LINES)
+            w.key(CTRL_G, "f", delay=0.3)
+        else:
+            w.key("\033s", delay=0.5)           # Search > Go to Line
+            w.key("g", delay=0.6)
+            w.key(str(SPIN_AFTER_LINE))
+            w.key("\r", delay=0.6)
+            w.key(CTRL_G, "u", delay=0.3)
+        w._drain(SPINNING_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1]
+                          and w.mark_line() in SPIN_LOOP_LINES,
+                          PAUSE_STOP_S, what="the stop inside the loop"), _text(w)
+        was = w.mark_line()
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in SPIN_LOOP_LINES and w.mark_line() != was,
+                          PAUSE_STOP_S, what="the next step in the loop"), _text(w)
+        assert "KeyboardInterrupt" not in _text(w), _text(w)
+        assert not (tmp_path / "handled").exists()
