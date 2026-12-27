@@ -310,8 +310,9 @@ def _wait_for(w, predicate, timeout):
         return True
     if DLV_BUILDING not in _screen(w):
         return False
-    wait_until(w, lambda: predicate() or DLV_BUILDING not in _screen(w),
-               GO_BUILD_CEILING_S)
+    if not wait_until(w, lambda: predicate() or DLV_BUILDING not in _screen(w),
+                      GO_BUILD_CEILING_S):
+        return False
     return bool(wait_until(w, predicate, timeout) or predicate())
 
 
