@@ -19,7 +19,8 @@
 
 #define AI_WAIT_TICK_MS        1000   /* the slice of one turn of the wait, at most */
 #define AI_WAIT_EMPTY_WAKES    2      /* input wakes in a row that took no key, before the rest of the slice is waited quietly */
-#define AI_WAIT_KEYS_PER_WAKE  64     /* the most keys taken in one turn */
+#define AI_WAIT_WORK_LOOK_MS   50     /* work without a command looks at the keys this often, however often it asks */
+#define AI_WAIT_KEYS_PER_WAKE  64    /* the most keys taken in one turn */
 #define AI_WAIT_SLICE_SLACK_MS 50     /* a timeout this much short of its slice means the loop had nothing to wait on */
 #define AI_WAIT_STALL_MS       2000   /* a turn, or a quiet time with no box, this much past its due time is said once in the trace */
 /* The test seam wait-key-queued (we_testseam.h): one Esc handed over without a readable descriptor. */
@@ -713,6 +714,43 @@ static int ai_wait_serve_timed(void)
 }
 
 /**
+ * ai_wait_look_up - The part of a turn that waits for nothing: the display, the box when it is due, its keys, the seconds.
+ * @r: the run, whose count of empty wakes the keys keep.
+ * Return: 1 when Esc was among the keys: every level is marked stopped.
+ */
+static int ai_wait_look_up(WpeAiWaitRun *r)
+{
+ int resized = ai_wait_serve_timed();
+ WpeAiWaitScope *owner = ai_level_voicing();
+
+ ai_wait_quiet_seen();
+ if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
+ ai_wait_row_say();
+ if (!ai_wait_box_owner || !ai_wait_boxed(r, resized)) return 0;   /* the keys belong to the owner whether its box opened or not */
+ wpe_ai_trace("%s wait stopped by key", ai_wait_words_in_use()->trace);     /* the Esc was read: a row releases what it held after this line */
+ ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
+ return 1;
+}
+
+/** wpe_ai_wait_scope_work - See we_ai_wait.h. */
+int wpe_ai_wait_scope_work(void)
+{
+ static long looked_ms;
+ WpeAiWaitRun none;
+ long now;
+
+ if (!ai_level_matching()) return 0;
+ if (wpe_end_requested()) ai_wait_mark_all(WPE_AI_WAIT_ENDING);
+ now = ai_wait_now_ms();
+ if (!wpe_ai_wait_scope_over() && now - looked_ms >= AI_WAIT_WORK_LOOK_MS) {
+  looked_ms = now;
+  wpe_ai_wait_run_init(&none);
+  (void)ai_wait_look_up(&none);
+ }
+ return wpe_ai_wait_scope_over();
+}
+
+/**
  * ai_wait_turn - One turn of the wait.
  * @r: the run.
  * Return: WPE_AI_WAIT_WHOLE to go on waiting, or the outcome that ends it (WPE_AI_WAIT_STOPPED).
@@ -726,18 +764,10 @@ static int ai_wait_serve_timed(void)
  */
 static int ai_wait_turn(WpeAiWaitRun *r)
 {
- int resized = ai_wait_serve_timed(), rc;
- WpeAiWaitScope *owner = ai_level_voicing();
+ int rc;
  long slice, t0;
 
- ai_wait_quiet_seen();
- if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
- ai_wait_row_say();
- if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
-  wpe_ai_trace("%s wait stopped by key", ai_wait_words_in_use()->trace);     /* the Esc was read: a row releases what it held after this line */
-  ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
-  return WPE_AI_WAIT_STOPPED;
- }
+ if (ai_wait_look_up(r)) return WPE_AI_WAIT_STOPPED;
  r->woke_for_input = 0;
  slice = ai_wait_slice();
  t0 = ai_wait_now_ms();

@@ -1396,6 +1396,18 @@ void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after)
  if (after && after->known) x->wrote = *after;
 }
 
+int wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex)
+{
+ char p[WPE_PATH_SIZE];
+ WpeCkText asked;
+ const CkTexts *x;
+
+ if (ckrec_spell(path, p, sizeof p) != 0 || (x = ck_texts_find(r, p)) == NULL) return 0;
+ memset(&asked, 0, sizeof asked);
+ asked.known = hex[0] != '\0' && WPE_FMT_WHOLE(asked.hex, "%s", hex) == WPE_FMT_OK;
+ return ck_same_text(&x->wrote, &asked);
+}
+
 /** What one old-text question has found so far. */
 typedef struct {
  WpeCkRecord     *r;

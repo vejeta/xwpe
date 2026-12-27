@@ -128,6 +128,15 @@ int wpe_ai_wait_start_refused(void);
  */
 const char *wpe_ai_wait_start_family(int waited);
 
+/**
+ * wpe_ai_wait_scope_work - Work of a family that runs no command (the copy of a large file) looks up.
+ *
+ * What the user gets: the same box with its seconds, and the same Esc, as while a command runs.  Asked before each
+ * part of the work; it reads the keys now and then and waits for nothing.  Outside every level it does nothing.
+ * Return: 1 when the family is over and the work has to give up, else 0.
+ */
+int wpe_ai_wait_scope_work(void);
+
 /** wpe_ai_wait_depth - The waits on the stack now. */
 int wpe_ai_wait_depth(void);
 

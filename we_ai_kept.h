@@ -50,6 +50,8 @@ typedef struct {
  char       *path;
  int         gone;                /* not in the text: the run took the file away */
  int         link;                /* not in the text: the run left a link under the name */
+ int         in_basket;           /* not in the text: r moved it to the wastebasket, and the way back takes it from there */
+ int         own_text;            /* not in the text: the assistant wrote this text itself, it is in the run's record */
  int         lost;                /* not in the text: r can put the old text back now, and could not at the next start */
  int         pending;             /* git holds the old text and it is not copied yet: the run is known to have changed the
                                      file, and with git's part of the open run r still puts the text back */

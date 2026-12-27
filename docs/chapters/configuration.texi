@@ -623,7 +623,8 @@ kept and the status row says how many were copied and how many were left.
 @item Alt-W
 Deleted files and folders are moved to the wastebasket.  A file or folder of
 the same name already there is kept, and the new one is named
-@file{a.txt.1}.
+@file{a.txt.1}.  The new files that a revert of the assistant's changes takes
+away go there too, in a folder of their own.
 @item Alt-A
 Files are permanently deleted (with confirmation).  A folder asks once in
 the @samp{Delete Directory} dialog whether to ask for each file.
@@ -648,7 +649,8 @@ Always use symbolic links.
 Prompt to delete the wastebasket contents on exit.  The question is a
 check box, @samp{Empty wastebasket (N)}, in the one box
 @kbd{Alt-X} asks (@kbd{E} ticks it), off unless you tick it, so nothing
-is deleted by a quit that just presses a button.
+is deleted by a quit that just presses a button.  A wastebasket that holds
+nothing but what reverts of the assistant's changes put there is not asked about.
 @item Alt-E
 Automatically empty the wastebasket on exit.
 @item Alt-L

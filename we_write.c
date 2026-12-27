@@ -119,6 +119,23 @@ static int write_error_number(int err)
  return(err != 0 ? err : EIO);
 }
 
+#define WRITE_MS_PER_S      1000L
+#define WRITE_NS_PER_MS     1000000L
+
+/** write_test_slow - A test seam of a slow disk: spend its N milliseconds; none when it is not armed. */
+static void write_test_slow(WpeTestFault seam)
+{
+ long ms = wpe_test_fault_count(seam);
+ struct timespec left;
+
+ if (ms <= 0)
+  return;
+ left.tv_sec = ms / WRITE_MS_PER_S;
+ left.tv_nsec = (ms % WRITE_MS_PER_S) * WRITE_NS_PER_MS;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
+}
+
 /**
  * write_copy_fd_sum - Copy what is left of one descriptor to another, and
  * add the bytes to a digest as they go.
@@ -136,6 +153,7 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
  char buf[WPE_WRITE_COPY_CHUNK];
  ssize_t got, put;
  size_t done;
+ int full_at = (stoppable ? wpe_test_fault_count(WPE_TEST_FAULT_COPY_NO_ROOM) : 0);
 
  if (read_failed != NULL)
   *read_failed = 0;
@@ -143,8 +161,12 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
  {
   if (write_end_watch != NULL)
    write_end_tick(NULL);          /* a Save's backup copy: the end may be asked for now */
+  if (stoppable)
+   write_test_slow(WPE_TEST_FAULT_COPY_SLOW);
   if (stoppable && wpe_write_work_stop != NULL && wpe_write_work_stop())
    return(ECANCELED);
+  if (full_at > 0 && --full_at == 0)
+   return(ENOSPC);
   got = read(from, buf, sizeof buf);
   if (got < 0 && errno == EINTR)
    continue;
@@ -3848,8 +3870,6 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
 #define WRITE_CUT_SUB       "cut-saves"
 #define WRITE_CUT_NOTE_MAX  (2 * WPE_PATH_SIZE + 2)
 #define WRITE_CUT_LEAF_MAX  24
-#define WRITE_MS_PER_S      1000L
-#define WRITE_NS_PER_MS     1000000L
 
 /** What the editor told this owner about its end (wpe_write_set_end_hooks). */
 static int  (*write_end_asked)(void);
@@ -3939,15 +3959,8 @@ static void write_end_notice(WriteEndWatch *w)
  */
 static void write_end_slow_disk(const WriteEndWatch *w)
 {
- long ms = wpe_test_fault_count(WPE_TEST_FAULT_SAVE_SLOW);
- struct timespec left;
-
- if (ms <= 0 || w->path == NULL)
-  return;
- left.tv_sec = ms / WRITE_MS_PER_S;
- left.tv_nsec = (ms % WRITE_MS_PER_S) * WRITE_NS_PER_MS;
- while (nanosleep(&left, &left) != 0 && errno == EINTR)
-  ;
+ if (w->path != NULL)
+  write_test_slow(WPE_TEST_FAULT_SAVE_SLOW);
 }
 
 /**

@@ -50,6 +50,8 @@
 #include "we_fmt.h"
 #include "we_seen.h"
 #include "we_testseam.h"
+#include "we_fileop.h"
+#include "options.h"
 
 #include <stdlib.h>
 #include <stdarg.h>
@@ -627,6 +629,8 @@ static int           ck_seen;
 static unsigned long ck_serial;        /* counts the checkpoints: another number is another run's */
 static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_ai_kept.h) */
 static int           ck_back_way;      /* what the held list undoes: 0 none, else WS_BACK_* */
+#define WS_BACK_REVERTED 1             /* his revert: r brings the assistant's work back */
+#define WS_BACK_BROUGHT  2             /* that in its turn: r reverts it again */
 #define WS_LOOK_NONE (-1)
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
 static int           ck_look_unknown;  /* how many places the last look could not see */
@@ -1079,6 +1083,14 @@ static void ws_name_own_place(WpeOwnKind kind, WpeOwnHow how)
  if (wpe_own_dir(kind, NULL, how, &own, &o) == 0) wpe_own_place(own.path);
 }
 
+/** ws_name_wastebasket - The wastebasket is no part of a project that is the home folder: no review lists it.  One that is not there is not made. */
+static void ws_name_wastebasket(void)
+{
+ char home[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (wpe_user_home(home, sizeof home) == 0 && wpe_path_join(path, sizeof path, home, WPE_FILEOP_WASTEBASKET) == 0) wpe_own_place(path);
+}
+
 /**
  * ws_name_own_places - Name the folders the editor keeps its own files in, once per run.
  *
@@ -1096,6 +1108,7 @@ static void ws_name_own_places(void)
 {
  ws_name_own_place(WPE_OWN_STATE, WPE_OWN_MAKE);
  ws_name_own_place(WPE_OWN_RUN, WPE_OWN_LOOK);
+ ws_name_wastebasket();
 }
 
 /**
@@ -8086,6 +8099,145 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
  return rc;
 }
 
+/* ---- what r takes away goes to the wastebasket ---------------------------
+   A new file can be one of his that a command moved in from another disk: nothing tells it from the run's.  So a file
+   r takes away goes where he looks for a file that is gone, into one folder for each review (wpe_fileop_heap_take).  A
+   text the assistant wrote itself does not: it is in the run's record.  When his File Manager deletes for good, r does. */
+static WpeFileOpHeap ws_heap = { .fd = -1 };
+static int           ws_heap_in;        /* since the last line about it: files that went in */
+static int           ws_heap_deleted;   /* and files that were deleted for good */
+static int           ws_heap_took;      /* the file r is at went in */
+static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
+#define WS_HEAP_LEAF "basket"            /* the folder's name, in the checkpoint's folder, for an editor that is killed */
+
+/** ws_basket_wanted - Does he want what is removed in the wastebasket?  Options > File Manager says it. */
+static int ws_basket_wanted(void)
+{
+ return WpeEditor == NULL || (WpeEditor->flopt & FM_REMOVE_INTO_WB) != 0;
+}
+
+/** ws_heap_ready - Have this review's folder in the wastebasket, and its name written down before a file goes in.  Return: 0, or -1 (said). */
+static int ws_heap_ready(FENSTER *f, const char *path)
+{
+ WpeFileOpOutcome o;
+ char at[WPE_PATH_SIZE];
+ const char *slash = strrchr(ck_dir, '/');
+
+ if (ws_heap.fd >= 0) return 0;
+ if (wpe_fileop_heap_make(&ws_heap, slash && slash[1] ? slash + 1 : "home", &o) != 0)
+  return ws_revert_failed(f, "move to the wastebasket", path, strerror(o.err ? o.err : EIO));
+ ws_name_wastebasket();                    /* it may be new, and the project may be the home */
+ if (ws_open_path(WS_HEAP_LEAF, at, sizeof at) == 0 && wpe_journal_write_whole(at, ws_heap.name, strlen(ws_heap.name)) != 0)
+  wpe_ai_trace("revert basket: not written down %s", ws_heap.name);
+ wpe_ai_trace("revert basket %s", ws_heap.path);
+ return 0;
+}
+
+/** ws_heap_refused - Say why a file did not go into the wastebasket: it stays.  Return: -1. */
+static int ws_heap_refused(FENSTER *f, const char *path, const WpeFileOpOutcome *o)
+{
+ if (o->step == WPE_FILEOP_STEP_CHANGED && o->dst[0])
+  return ws_revert_failed(f, "tell whose the file is that took the name of", path, ws_heap.name);
+ if (o->step == WPE_FILEOP_STEP_CHANGED) return ws_revert_left_since(f, path);
+ ws_heap_stopped = o->step == WPE_FILEOP_STEP_STOPPED;
+ if (ws_heap_stopped) return ws_revert_failed(f, "move to the wastebasket", path, "stopped");
+ if (o->err == EFBIG) {
+  char why[120];
+
+  WPE_FMT_SHOWN(why, "that is another disk, and r copies at most %lld MB a file and %lld MB in all",
+                WPE_FILEOP_HEAP_FILE_MAX >> 20, WPE_FILEOP_HEAP_ALL_MAX >> 20);
+  return ws_revert_failed(f, "move to the wastebasket", path, why);
+ }
+ return ws_revert_failed(f, "move to the wastebasket", path, strerror(o->err ? o->err : EIO));
+}
+
+/**
+ * ws_take_judged - Take away the file r has judged, through the folder it holds open.
+ * @f: any window of the editor; @path: the file; @dirfd/@leaf: where it is; @judged: the look it was judged by;
+ * @own_text: its text is the assistant's own, or is held elsewhere: the wastebasket does not need it.
+ * Return: 0 when it is gone from its place, -1 when it stays (said).
+ */
+static int ws_take_judged(FENSTER *f, const char *path, int dirfd, const char *leaf, const WpeSeen *judged, int own_text)
+{
+ const char *rel = ws_workspace_rel(path);
+ WpeFileOpOutcome o;
+
+ ws_heap_took = 0;
+ if (own_text || !ws_basket_wanted()) {
+  if (wpe_write_unlink_at(dirfd, leaf) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
+  if (!own_text) ws_heap_deleted++;
+  return 0;
+ }
+ if (ws_heap_ready(f, path) != 0) return -1;
+ if (wpe_fileop_heap_take(&ws_heap, dirfd, leaf, rel ? rel : leaf, judged, &o) != 0) return ws_heap_refused(f, path, &o);
+ ws_heap_in++;
+ ws_heap_took = 1;
+ return 0;
+}
+
+/**
+ * ws_heap_give_back - The way back: take a file out of the wastebasket again.
+ * Return: 1 when it is back; 0 when it is not there as r left it, and its copy has to do; -1 when Esc stopped it (said).
+ */
+static int ws_heap_give_back(FENSTER *f, const char *path)
+{
+ const char *rel = ws_workspace_rel(path);
+ WpeFileOpOutcome o;
+ char leaf[WPE_PATH_SIZE];
+ int dirfd, rc;
+
+ if (ws_heap.fd < 0 || !rel || ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1) <= 0) return 0;
+ rc = wpe_fileop_heap_give(&ws_heap, rel, dirfd, leaf, &o);
+ close(dirfd);
+ ws_heap_stopped = rc != 0 && o.step == WPE_FILEOP_STEP_STOPPED;
+ if (rc != 0) return ws_heap_stopped ? ws_revert_failed(f, "restore", path, "stopped") : 0;
+ if (ws_heap.files <= 0) wpe_fileop_heap_close(&ws_heap);
+ wpe_ai_trace("revert basket gave back %s", path);
+ return 1;
+}
+
+/** ws_heap_say - The rows after r: where the new files are that it took away.  Short ones, whole in a narrow Messages. */
+static void ws_heap_say(FENSTER *f)
+{
+ char line[WPE_NAME_SIZE + 120];
+
+ if (ws_heap_in > 0 && ws_heap.fd >= 0) {
+  WPE_FMT_SHOWN(line, "[AI] %d new file%s in the wastebasket", ws_heap_in, ws_heap_in == 1 ? "" : "s");
+  wpe_ai_message(line, f);
+  WPE_FMT_SHOWN(line, "   in %s", ws_heap.name);
+  wpe_ai_message(line, f);
+  if (WpeEditor && FM_EMPTIES_AT_EXIT(WpeEditor->flopt)) wpe_ai_message("   until you quit", f);
+ }
+ if (ws_heap.files <= 0) wpe_fileop_heap_close(&ws_heap);      /* nothing went in: no empty folder stays */
+ if (ws_heap_deleted > 0) {
+  WPE_FMT_SHOWN(line, "[AI] %d new file%s deleted for good", ws_heap_deleted, ws_heap_deleted == 1 ? "" : "s");
+  wpe_ai_message(line, f);
+  wpe_ai_message("   as Options > File Manager says", f);
+ }
+ wpe_ai_trace("revert basket files=%d deleted=%d", ws_heap_in, ws_heap_deleted);
+ ws_heap_in = ws_heap_deleted = 0;
+}
+
+/** ws_heap_settle - The review of an earlier start is opened: did that editor's revert put files into the wastebasket? */
+static void ws_heap_settle(FENSTER *f)
+{
+ char at[WPE_PATH_SIZE], line[WPE_NAME_SIZE + 120], *text = NULL;
+ WpeFileOpOutcome o;
+ const char *why;
+ size_t len;
+
+ if (ck_mode != WS_CK_KEPT || ck_back_way || ws_heap.fd >= 0 || ws_open_path(WS_HEAP_LEAF, at, sizeof at) != 0 ||
+     wpe_journal_read(at, &text, &len, &why) != 0) return;
+ if (wpe_fileop_heap_open(&ws_heap, text, &o) == 0) {
+  ws_heap.files = 1;                       /* so many that it is never taken for an empty one */
+  wpe_ai_message("[AI] an earlier revert was cut off", f);
+  wpe_ai_message("   what it took: in the wastebasket", f);
+  WPE_FMT_SHOWN(line, "   in %s", ws_heap.name);
+  wpe_ai_message(line, f);
+ }
+ free(text);
+}
+
 /**
  * ws_take_away_snapshot - Take away one file the record proves the run made.
  * @f: any window of the editor; @path: the file.
@@ -8094,20 +8246,24 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
 static int ws_take_away_snapshot(FENSTER *f, const char *path)
 {
  WpeCkVerdict v;
+ WsIdent now;
+ WpeSeen judged;
  char leaf[WPE_PATH_SIZE];
+ size_t size;
  int dirfd, opened, rc;
 
  opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf, 0);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "remove", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
- if (!wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
+ ws_ident_take(path, &now, &size);
+ if (wpe_seen_look_at(dirfd, leaf, 0, &judged) != 0 || !wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
   close(dirfd);
   return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
  }
- rc = wpe_write_unlink_at(dirfd, leaf);
+ rc = ws_take_judged(f, path, dirfd, leaf, &judged, wpe_ckrec_is_linked_in(ck_rec, path) ||
+                     (now.what == WS_ID_FILE && ws_ident_look_same(&now, &judged) && wpe_ckrec_is_wrote(ck_rec, path, now.sha)));
  close(dirfd);
- if (rc != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
- return 0;
+ return rc;
 }
 
 /**
@@ -8250,7 +8406,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  case WPE_KEPT_BITS:
   return WS_KEPT_BACK;               /* its text is no matter: the row about the bits is made by ws_rows_of_kept_bits */
  }
- if (as_left && k->what != WPE_KEPT_MADE && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
+ if (as_left && k->what != WPE_KEPT_MADE && !k->in_basket && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
  if (as_left) return k->asks ? WS_KEPT_ASKS : WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
  return WS_KEPT_SINCE;
@@ -8406,9 +8562,10 @@ static int ws_kept_take_away(FENSTER *f, const char *path, const WpeKeptFile *k,
   close(dirfd);
   return ws_revert_left_since(f, path);
  }
- rc = wpe_write_unlink_at(dirfd, leaf);
+ /* The way back removes again what the run had removed and r brought back: the checkpoint's copy holds that text. */
+ rc = ws_take_judged(f, path, dirfd, leaf, &look, k->own_text || k->linked_in || ck_back_way == WS_BACK_REVERTED);
  close(dirfd);
- return rc == 0 ? 0 : ws_revert_failed(f, "remove", path, strerror(errno));
+ return rc;
 }
 
 /**
@@ -8421,6 +8578,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  const WpeKeptFile *k = wpe_kept_find(&ck_kept, path);
  WsIdent now;
  WsKeptNow stands;
+ int back;
 
  if (!k) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  if (!ws_workspace_rel(path)) return ws_revert_failed(f, "restore", path, WS_KEPT_OUTSIDE);
@@ -8429,6 +8587,8 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (stands == WS_KEPT_BACK) return 0;
  if (stands != WS_KEPT_AS_LEFT && stands != WS_KEPT_ASKS) return ws_revert_left_since(f, path);      /* one that asks comes here by his word alone */
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
+ if (k->in_basket && (back = ws_heap_give_back(f, path)) != 0) return back > 0 ? 0 : -1;
+ if (!ws_kept_copy_is_whole(k)) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  return ws_restore_snapshot(f, path);
 }
 
@@ -8765,8 +8925,6 @@ static void ws_remains_add(const char *path, int made, int said);
 static int  ws_remains_fresh;        /* what is left of the run was read since the last file was put back */
 
 static WpeKeptList ws_back;        /* the list, while the files are put back */
-#define WS_BACK_REVERTED 1            /* his revert: r brings the assistant's work back */
-#define WS_BACK_BROUGHT  2            /* that in its turn: r reverts it again */
 
 /** ws_back_forget - Another checkpoint takes the place: there is no way back any more. */
 static void ws_back_forget(void)
@@ -8774,6 +8932,7 @@ static void ws_back_forget(void)
  wpe_kept_free(&ws_back);
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
+ wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
  ck_back_way = 0;
 }
 
@@ -8838,8 +8997,10 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
  if (ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
  k->gone = now.what == WS_ID_GONE;
- if (text) {
-  ws_kept_store_copy(f, k, text, len);
+ k->in_basket = k->gone && ws_heap_took;
+ if (text) ws_kept_store_copy(f, k, text, len);
+ if (k->in_basket) k->what = WPE_KEPT_REMOVED;      /* one too large to copy comes back too */
+ else if (text) {
   if (k->image == WPE_KEPT_NO_IMAGE) return;
  } else if (k->what != WPE_KEPT_MADE || now.what != WS_ID_FILE) return;
  if (!ws_back.root && wpe_kept_begin(&ws_back, ck_rdir) != 0) return;
@@ -9022,6 +9183,19 @@ static void ws_made_folders_go(const char *path)
  if (rootfd >= 0) close(rootfd);
 }
 
+/** ws_text_is_the_runs_own - Did the assistant write itself what is at this path now?  In a way back the list has it from the first revert. */
+static int ws_text_is_the_runs_own(const char *path)
+{
+ const WpeKeptFile *k = ck_back_way ? wpe_kept_find(&ck_kept, path) : NULL;
+ WsIdent now;
+ size_t size;
+
+ if (ck_back_way) return k && k->own_text;
+ if (ck_mode == WS_CK_KEPT) return 0;
+ ws_ident_take(path, &now, &size);
+ return now.what == WS_ID_FILE && wpe_ckrec_is_wrote(ck_rec, path, now.sha);
+}
+
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
 static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
@@ -9032,6 +9206,8 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
 
  ws_ways_to(path);
  ws_back_before(path, kind, &way, &text, &len);
+ way.own_text = ws_text_is_the_runs_own(path);
+ ws_heap_took = ws_heap_stopped = 0;
  rc = ws_revert_path(f, path, kind);
  ws_remains_fresh = 0;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
@@ -9040,6 +9216,14 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  if (rc == 0) ws_rest_refresh(path);
  free(text);
  return rc;
+}
+
+/** ws_is_linked_in - Did the run link this new file in from a place where it still has a name?  Said by the list, or by the look. */
+static int ws_is_linked_in(const char *path)
+{
+ const WpeKeptFile *k = wpe_kept_find(&ck_kept, path);
+
+ return k ? k->linked_in : wpe_ckrec_is_linked_in(ck_rec, path);
 }
 
 /** ws_back_too_large - Name, before he answers, the files whose text r would take away for good. */
@@ -9053,6 +9237,7 @@ static void ws_back_too_large(FENSTER *f, const ws_change *c, int n)
   if (i > 0 && strcmp(c[i].path, c[i - 1].path) == 0) continue;
   if (c[i].kind == WPE_CK_BITS || wpe_ckrec_kind_is_kept(c[i].kind) || lstat(c[i].path, &st) != 0) continue;
   if (S_ISREG(st.st_mode) && st.st_size <= WPE_AI_BEFORE_IMAGE_MAX) continue;
+  if (c[i].kind == WPE_CK_CREATED && ws_basket_wanted() && !ws_is_linked_in(c[i].path)) continue;      /* it comes back from the wastebasket */
   if (!said) wpe_ai_message("[AI] r cannot be taken back for:", f);
   said = 1;
   WPE_FMT_SHOWN(line, S_ISREG(st.st_mode) ? "   (too large) %s" : "   (no plain file) %s", ws_path_under_root(c[i].path, ck_dir));
@@ -17288,6 +17473,10 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
   }
   if (pass > 0 && ck_mode == WS_CK_GIT && i >= ahead) ahead = ws_restore_ahead_fetch(c, n, i);
   rc = ws_revert_and_note(f, c[i].path, c[i].kind);
+  if (ws_heap_stopped) {
+   left = ws_files_unreached(c, n, 0, seen, ns);
+   break;
+  }
   if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
    ws_list_push(&kept, &nk, &kc, ws_strdup(c[i].path));
@@ -17301,6 +17490,7 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
  if (left > 0) ws_say_not_reverted(f, left);
  if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, ck_kept.n - (ns - nb - nk));
  else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met, unseen);     /* never "ALL changes reverted" over files a stop left */
+ ws_heap_say(f);
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
  wpe_ai_free_list(seen, ns);
@@ -17425,6 +17615,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  wpe_ai_free_list(seen, ns);
  if (left) ws_say_kept_unseen(f, left);
  if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
+ ws_heap_say(f);
  wpe_ai_message("[AI] file-by-file review done", f);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
  *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
@@ -18980,6 +19171,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
   return 0;
  }
  ws_added_settle(f);
+ ws_heap_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;

@@ -14,6 +14,9 @@
 #define FM_DELETE_AT_EXIT     0x0004
 #define FM_PROMPT_DELETE      0x0008
 /* FM_DONT_DELETE */
+/* The wastebasket is emptied as the editor ends, and nothing is asked. */
+#define FM_EMPTIES_AT_EXIT(flopt) \
+  (((flopt) & (FM_DELETE_AT_EXIT | FM_PROMPT_DELETE)) == FM_DELETE_AT_EXIT)
 
 #define FM_MOVE_OVERWRITE     0x0010
 #define FM_MOVE_PROMPT        0x0020

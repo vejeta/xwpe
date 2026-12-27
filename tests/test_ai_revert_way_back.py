@@ -206,8 +206,12 @@ def test_the_next_task_ends_the_way_back_without_a_question(tmp_path):
 
 # @scenario SC-ai-revert-back-05
 def test_a_file_too_large_to_keep_is_named_before_he_answers(tmp_path):
-    """The run made a file over the bound: the review says, before any key, that r cannot be taken back for it."""
+    """The run made a file over the bound: the review says, before any key, that r cannot be taken back for it.  So it is
+    when his File Manager deletes for good; from the wastebasket a file of any size comes back."""
     ws = Ws(tmp_path, builtin="TOOL run_command head -c %d /dev/zero > big.bin; echo made > made1.txt@@TURN@@DONE ok" % TOO_LARGE)
+    cfg = tmp_path / "home" / ".config" / "xwpe"
+    cfg.mkdir(parents=True)
+    (cfg / "xwperc").write_text("[General]\nOptions1 : %d\n" % 0x1120)      # Remove: no confirmation (options.h)
     with ws.start() as s:
         ws.ask()
         ws.owed()

@@ -68,8 +68,8 @@
  */
 void wpe_own_begin(const char *workspace);
 
-/* The most places one run keeps.  The review names two kinds today (the
-   state folder and the run folder); the rest is room, not a promise. */
+/* The most places one run keeps.  The review names three today (the state
+   folder, the run folder and the wastebasket); the rest is room, not a promise. */
 #define WPE_OWN_PLACES_MAX 4
 
 /**

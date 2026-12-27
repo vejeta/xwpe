@@ -211,6 +211,8 @@ const char *wpe_ckrec_old_reason(WpeCkRecord *r, const char *path);
 /* The run's own write left this text at the path (the bytes the editor wrote, or for the hosted
    engine the file as it was when the engine's result came back).  @after not known: forget it. */
 void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after);
+/* Is this digest that of the text the run's own last write left at the path?  Then the text is in the run's record. */
+int  wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex);
 /* THE question: where is the text that a write to @path is about to replace?  @look is the look of
    the file as it is now (as for wpe_ckrec_then_of: a file the run moved is found by its object,
    and a look that is not known says no file is there), @now the digest of its bytes (not known:
