@@ -59,6 +59,8 @@ typedef struct {
                                      saw what is in it, and while the look is the same nobody was in there */
  int         linked_in;           /* the run gave a file that is older than itself this name, and it has another one
                                      outside: r takes it away only while it still has that one */
+ int         his_over;            /* 'o' in the text, as CHANGED: what stands there is a file of the user's that the run
+                                     moved over the old one, so r keeps it before the old text comes back */
 } WpeKeptFile;
 
 typedef struct {

@@ -345,6 +345,37 @@ def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, close
         (ws.dir / "d").chmod(0o755)
 
 
+# @scenario SC-ai-revert-basket-21
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("end", ["killed", "he-quit"])
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_at_the_next_start_his_text_over_a_tracked_file_is_kept_too(tmp_path, closed, end):
+    """Another editor shows the review: it opens the closed folder for its look, so the file has a row there too."""
+    ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
+    told = reports_birth_time(tmp_path)
+    try:
+        with ws.start() as s:
+            if end == "killed":
+                ws.ask()
+                ws.owed()
+                assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+                s.kill_editor(signal.SIGKILL)
+            else:
+                _review(ws)
+                s.key(ESC, delay=1.0)
+                s.key(ALT_X, delay=1.0)
+            assert s.ended_within(60) is not None, shown(s)
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r(ws)
+            text = (ws.dir / "d" / "a.txt").read_text()
+            assert text == "the old one\n", screen
+            assert not told or _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
 # @scenario SC-ai-revert-basket-20
 @pytest.mark.parametrize("why", ["in-the-way", "for-good"])
 def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):

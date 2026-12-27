@@ -130,6 +130,15 @@ int main(void)
        wpe_kept_read(&l, HEAD2 "m - - 644 755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].what == WPE_KEPT_BITS &&
        l.file[0].mode == 0644 && l.file[0].left == 0755);
  wpe_kept_free(&l);
+ /* @scenario SC-ai-revert-basket-U01: his file in the place of an old one is known at the next start */
+ check("his file over an old one",
+       wpe_kept_read(&l, HEAD2 "o 1 " OLD " 644 - " SHA " /w/a\nO 1 " OLD " 644 - " SHA " /w/b\nend\n") == 0 && l.n == 2 &&
+       l.file[0].what == WPE_KEPT_CHANGED && l.file[0].his_over && !l.file[0].asks && l.file[1].his_over && l.file[1].asks);
+ text = wpe_kept_text(&l);
+ check("and it is written back", text && strstr(text, "\no 1 ") && strstr(text, "\nO 1 "));
+ free(text);
+ wpe_kept_free(&l);
+ row_no_list("his file over an old one with no copy", HEAD2 "o - - 644 - " SHA " /w/a\nend\n");
  /* @scenario SC-ai-revert-bits-U05: a look that stopped at its limit is said again at the next start */
  check("a look that stopped at its limit",
        wpe_kept_read(&l, HEAD2 "stopped 0 2000\nn - - - - " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.stopped[0] == 0 && l.stopped[1] == 2000);

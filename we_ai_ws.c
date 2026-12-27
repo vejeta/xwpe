@@ -757,6 +757,10 @@ static int  ws_bits_differ(const char *path);
 static int  ws_is_just_opened(const char *path);
 static int  ws_bits_name_order(const void *a, const void *b);
 static int  ws_folder_is_the_runs(const char *path);
+static int  ws_is_his_in_its_place(const char *path);
+static int  ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown);
+static int  ws_his_goes_to_basket(FENSTER *f, const char *path);
+static int  ws_his_came_back(FENSTER *f, const char *path, int rc);
 static void ws_visit_new_closed(const char *path, void *data);
 static void ws_new_closed_forget(void);
 static int  ws_bits_now(const char *path, mode_t *bits, WpeSeen *look);
@@ -2582,6 +2586,8 @@ static int ws_image_store_ready(FENSTER *f)
 #define WS_OPEN_STEER_LEAF "steer"
 /** The permission bits of the files git tracked then (we_ai_bits.h). */
 #define WS_OPEN_BITS_LEAF "bits"
+/** Which objects those files were. */
+#define WS_OPEN_OBJECTS_LEAF "objects"
 #define WS_OPEN_NOT_WHOLE \
  "[AI] if the editor is killed during this run, its next start cannot name every file the run changed: what it needs could not be written."
 /** A line that the write after it relies on is on the disk before that write. */
@@ -2614,6 +2620,7 @@ static void ws_cut_forget(void)
 
 static char *ws_hash_steer_text(void);
 static char *ws_bits_text(void);
+static char *ws_objects_text(void);
 
 /** ws_open_path - The path of a file of the open run in the checkpoint's folder.  Return: 0, or -1. */
 static int ws_open_path(const char *leaf, char *out, size_t n)
@@ -2715,6 +2722,16 @@ static int ws_open_steer_write(void)
  return rc;
 }
 
+/** ws_open_objects_write - Put down which objects the files git tracks are, so that the next editor too knows his file in the place of one. */
+static void ws_open_objects_write(void)
+{
+ char path[WPE_PATH_SIZE], *text = ws_objects_text();
+
+ if (text && (ws_open_path(WS_OPEN_OBJECTS_LEAF, path, sizeof path) != 0 || wpe_journal_write_whole(path, text, strlen(text)) != 0))
+  wpe_ai_trace("open run: the tracked objects could not be written");
+ free(text);
+}
+
 /** ws_open_bits_write - Put the permission bits of the files git tracks into the folder.  Return: 0, or -1. */
 static int ws_open_bits_write(void)
 {
@@ -2744,6 +2761,7 @@ static void ws_open_begin(FENSTER *f)
  if (ck_mode == WS_CK_GIT) base = ws_open_base_write();
  if (ck_mode == WS_CK_GIT && ws_open_steer_write() != 0) wpe_ai_trace("open run: what steers git is not whole");
  if (ck_mode == WS_CK_GIT && ws_open_bits_write() != 0) wpe_ai_trace("open run: the permission bits could not be written");
+ if (ck_mode == WS_CK_GIT) ws_open_objects_write();
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
@@ -2765,6 +2783,7 @@ static void ws_open_end(void)
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_STEER_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BITS_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_OBJECTS_LEAF);
 }
 
 /** wpe_ai_checkpoint_run_over - See we_ai.h. */
@@ -4712,6 +4731,7 @@ static void ws_bits_rows_forget(void)
 typedef struct { unsigned long long dev, ino; } WsObject;
 static WsObject  *ck_objects;                    /* those of the tracked files at the checkpoint, sorted */
 static int        ck_objects_n, ck_objects_cap;
+static unsigned long long ck_objects_dev;        /* they were read back: only those of this file system are known; else 0 */
 
 /** ws_object_order - Two objects, for qsort and bsearch. */
 static int ws_object_order(const void *a, const void *b)
@@ -4722,12 +4742,9 @@ static int ws_object_order(const void *a, const void *b)
  return (x->ino > y->ino) - (x->ino < y->ino);
 }
 
-/** ws_object_note - Remember which object a tracked file is.  Return: 0, or -1 out of memory. */
-static int ws_object_note(const WpeSeen *look)
+/** ws_object_add - One more object.  Return: 0, or -1 out of memory. */
+static int ws_object_add(const WsObject *o)
 {
- WsObject o;
-
- if (!wpe_seen_object_key(look, &o.dev, &o.ino)) return 0;
  if (ck_objects_n == ck_objects_cap) {
   int cap = ck_objects_cap ? ck_objects_cap * 2 : 1024;
   WsObject *grown = realloc(ck_objects, (size_t)cap * sizeof *grown);
@@ -4736,17 +4753,26 @@ static int ws_object_note(const WpeSeen *look)
   ck_objects = grown;
   ck_objects_cap = cap;
  }
- ck_objects[ck_objects_n++] = o;
+ ck_objects[ck_objects_n++] = *o;
  return 0;
 }
 
-/** ws_object_was_tracked - Was this object a file git tracked at the checkpoint, under whatever name? */
+/** ws_object_note - Remember which object a tracked file is.  Return: 0, or -1 out of memory. */
+static int ws_object_note(const WpeSeen *look)
+{
+ WsObject o;
+
+ return wpe_seen_object_key(look, &o.dev, &o.ino) ? ws_object_add(&o) : 0;
+}
+
+/** ws_object_was_tracked - Was this object a file git tracked at the checkpoint, under whatever name?  Yes for one nobody can tell of. */
 static int ws_object_was_tracked(const WpeSeen *look)
 {
  WsObject o;
 
- return ck_objects_n > 0 && wpe_seen_object_key(look, &o.dev, &o.ino) &&
-        bsearch(&o, ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order) != NULL;
+ if (ck_objects_n == 0 || !wpe_seen_object_key(look, &o.dev, &o.ino)) return 1;
+ if (ck_objects_dev && o.dev != ck_objects_dev) return 1;
+ return bsearch(&o, ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order) != NULL;
 }
 
 /** ws_objects_forget - Nobody can say which objects the checkpoint saw. */
@@ -4755,6 +4781,57 @@ static void ws_objects_forget(void)
  free(ck_objects);
  ck_objects = NULL;
  ck_objects_n = ck_objects_cap = 0;
+ ck_objects_dev = 0;
+}
+
+/** The first and the last line of the objects as text. */
+#define WS_OBJECTS_FIRST "xwpe tracked objects 1\n"
+#define WS_OBJECTS_LAST  "end\n"
+
+/**
+ * ws_objects_text - The objects for the next editor, malloc'd; NULL when there are none.
+ *
+ * A restart can give the disk another number, so the numbers are those of the project's own file system alone.
+ */
+static char *ws_objects_text(void)
+{
+ WpeFmtText t;
+ WpeSeen root;
+ WsObject here;
+ int i;
+
+ if (ck_objects_n == 0 || wpe_seen_look_name(ck_rdir, 0, &root) != 0 || !wpe_seen_object_key(&root, &here.dev, &here.ino)) return NULL;
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, WS_OBJECTS_FIRST);
+ for (i = 0; i < ck_objects_n; i++)
+  if (ck_objects[i].dev == here.dev) wpe_fmt_add(&t, "%llx\n", ck_objects[i].ino);
+ wpe_fmt_add(&t, WS_OBJECTS_LAST);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** ws_objects_take - The objects from their text.  Return: 0, or -1 when it is not whole: then nobody can say. */
+static int ws_objects_take(const char *text)
+{
+ const char *at = text + sizeof WS_OBJECTS_FIRST - 1;
+ WpeSeen root;
+ WsObject here;
+ char *end;
+
+ ws_objects_forget();
+ if (strncmp(text, WS_OBJECTS_FIRST, sizeof WS_OBJECTS_FIRST - 1) != 0 || wpe_seen_look_name(ck_rdir, 0, &root) != 0 ||
+     !wpe_seen_object_key(&root, &here.dev, &here.ino)) return -1;
+ while (isxdigit((unsigned char)*at) && strcmp(at, WS_OBJECTS_LAST) != 0) {
+  here.ino = strtoull(at, &end, 16);
+  if (*end != '\n' || ws_object_add(&here) != 0) break;
+  at = end + 1;
+ }
+ if (strcmp(at, WS_OBJECTS_LAST) != 0) {
+  ws_objects_forget();
+  return -1;
+ }
+ if (ck_objects_n > 0) qsort(ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
+ ck_objects_dev = here.dev;
+ return 0;
 }
 
 /** ws_bits_forget - Another checkpoint takes the place. */
@@ -4986,6 +5063,10 @@ static void ws_bits_read_back(void)
  ws_bits_forget();
  if (ws_open_path(WS_OPEN_BITS_LEAF, path, sizeof path) == 0 && wpe_journal_read(path, &text, &len, &why) == 0 &&
      (strlen(text) != len || wpe_bits_read(&ck_bits, text, ck_rdir, ck_dir) != 0)) wpe_ai_trace("open run: the permission bits cannot be read");
+ free(text);
+ text = NULL;
+ if (ws_open_path(WS_OPEN_OBJECTS_LEAF, path, sizeof path) == 0 && wpe_journal_read(path, &text, &len, &why) == 0 &&
+     (strlen(text) != len || ws_objects_take(text) != 0)) wpe_ai_trace("open run: the tracked objects cannot be read");
  free(text);
 }
 
@@ -8596,7 +8677,9 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
  if (k->in_basket && (back = ws_heap_give_back(f, path)) != 0) return back > 0 ? 0 : -1;
  if (!ws_kept_copy_is_whole(k)) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- return ws_restore_snapshot(f, path);
+ if (!k->his_over) return ws_restore_snapshot(f, path);
+ back = ws_his_goes_to_basket(f, path);
+ return back != 0 ? back : ws_his_came_back(f, path, ws_restore_snapshot(f, path));
 }
 
 /** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
@@ -8741,6 +8824,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
  k->gone = now.what == WS_ID_GONE;
  ws_kept_old_text(k);
+ k->his_over = !k->gone && ws_is_his_in_its_place(c->path);
 }
 
 /**
@@ -9531,9 +9615,6 @@ static int ws_revert_text_stays(FENSTER *f, const char *path)
  return WS_REVERT_KEPT;
 }
 
-static int ws_is_his_in_its_place(const char *path);
-static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown);
-
 /**
  * ws_revert_bits - Put the permission bits of a file back, while it has those the run left.
  * @f: any window of the editor; @path: the file.
@@ -9684,6 +9765,13 @@ static int ws_his_goes_to_basket(FENSTER *f, const char *path)
  return 0;
 }
 
+/** ws_his_came_back - The old text was to follow, and @rc says how that went: when it did not come, his file stands there again.  Return: @rc. */
+static int ws_his_came_back(FENSTER *f, const char *path, int rc)
+{
+ if (rc != 0 && ws_heap_give_back(f, path) > 0) ws_heap_his--;
+ return rc;
+}
+
 /** ws_say_put_back_unseen - The old text took the place of one nobody had seen: the run's, or one of his that the run moved there. */
 static void ws_say_put_back_unseen(FENSTER *f, const char *path)
 {
@@ -9743,7 +9831,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  else if (ck_mode == WS_CK_KEPT) rc = ws_revert_kept(f, path);
- if (rc != 0 && his && ws_heap_give_back(f, path) > 0) ws_heap_his--;      /* the old text did not come: his file stands there again */
+ if (his) rc = ws_his_came_back(f, path, rc);
  if (rc != 0) return rc;
  if (!ws_was_shown(path)) ws_say_put_back_unseen(f, path);
  if (!take_away) ws_reload_window(f, path);
