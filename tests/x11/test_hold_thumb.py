@@ -1,7 +1,8 @@
 """A window's scrollbar thumb dragged with the button held (X11).
 
 The thumb drag follows the pointer through the one owner of held buttons
-(we_hold.c, e_hold_follow): the editor sleeps between the pointer's moves, so
+(we_hold.c, e_hold_follow_retracking, the form that takes the track again
+after a new size): the editor sleeps between the pointer's moves, so
 a request to end it is served with the thumb held, the editor uses no CPU
 while the pointer rests, and a key typed ends the drag where it stands.  Native
 Wayland runs the same rows (tests/wayland/test_hold_thumb.py); the terminal's
