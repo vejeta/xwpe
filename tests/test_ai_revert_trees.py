@@ -49,7 +49,7 @@ class Tree:
 
     def _mess(self):
         rng, now = self.rng, dict(self.was)
-        lines = ["chmod -R u+rwx t"]
+        lines, made, left = ["chmod -R u+rwx t"], [], {}
 
         def folders():
             return [n for n in now if now[n][1] is None]
@@ -65,16 +65,22 @@ class Tree:
                 name = rng.choice(inner)
                 lines.append("rm -rf %s" % name)
                 now = {n: v for n, v in now.items() if n != name and not n.startswith(name + "/")}
+                made = [n for n in made if not n.startswith(name + "/")]
             elif what == "write" and files:
                 lines.append("echo run %d > %s" % (i, rng.choice(files)))
             elif what == "make":
-                lines.append("echo made > %s/made%d.txt" % (rng.choice(folders()), i))
+                made.append("%s/made%d.txt" % (rng.choice(folders()), i))
+                lines.append("echo made > %s" % made[-1])
             elif what == "make in a new folder":
                 name = "%s/new%d" % (rng.choice(folders()), i)
+                made += [name, name + "/made.txt"]
                 lines.append("mkdir %s; echo made > %s/made.txt" % (name, name))
         for name in sorted(now, reverse=True):          # what is in a folder before the folder
             if rng.random() < 0.6:
-                lines.append("chmod %s %s" % (rng.choice(LEFT_FOLDERS if now[name][1] is None else LEFT_FILES), name))
+                left[name] = rng.choice(LEFT_FOLDERS if now[name][1] is None else LEFT_FILES)
+                lines.append("chmod %s %s" % (left[name], name))
+        shut = [n for n in left if now[n][1] is None and left[n] in ("000", "111")]
+        self.unseen = {n for n in made if any(n.startswith(top + "/") for top in shut)}
         return "\n".join(lines) + "\n"
 
     def plant(self, top):
@@ -136,6 +142,14 @@ def _differs(was, now):
                      for n in sorted(set(was) | set(now)) if was.get(n) != now.get(n))
 
 
+def _differs_but_for_the_unseen(tree, ws):
+    """The tree against the one before the run.  What the run made in a folder it closed had no row: it is there still."""
+    now = tree.seen(ws.dir)
+    gone = sorted(n for n in tree.unseen if n not in now)
+    return "\n".join(["%s was taken away, and no row had named it" % n for n in gone] +
+                     [_differs(tree.was, {n: v for n, v in now.items() if n not in tree.unseen})]).strip()
+
+
 def _owed_lists(ws):
     at = ws.top / "state" / "xwpe" / "checkpoints"
     return [d for d in at.iterdir() if (d / "ways").exists()] if at.exists() else []
@@ -153,9 +167,9 @@ def test_r_gives_back_the_whole_tree(tmp_path, seed):
             ws.open_it()
             ws.answer("r")
             assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 90, what="the revert"), shown(s)
-            differs = _differs(tree.was, tree.seen(ws.dir))
+            differs = _differs_but_for_the_unseen(tree, ws)
             assert not differs, "seed %d\n%s\n%s%s" % (seed, differs, tree.script, shown(s))
-            assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+            assert wait_screen(s, "reverted; " if tree.unseen else "ALL changes reverted", 20), shown(s)
             assert not _owed_lists(ws), "the list of the opened folders is still there"
     finally:
         _open_all(ws.dir)
@@ -175,7 +189,7 @@ def test_the_way_back_and_back_again_give_whole_trees(tmp_path, seed):
             ws.answer("r")
             for turn, (want, words) in enumerate(((tree.was, "ALL"), (ran, "brought back"), (tree.was, "ALL")), 1):
                 assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 90, what="r %d" % turn), shown(s)
-                differs = _differs(want, tree.seen(ws.dir))
+                differs = _differs_but_for_the_unseen(tree, ws) if want is tree.was else _differs(want, tree.seen(ws.dir))
                 assert not differs, "turn %d\n%s\n%s%s" % (turn, differs, tree.script, shown(s))
                 if turn == 3:
                     break

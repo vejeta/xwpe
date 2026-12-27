@@ -10,6 +10,7 @@ import os
 import re
 import signal
 import stat
+import tempfile
 
 import pytest
 
@@ -298,12 +299,13 @@ def test_a_folder_left_with_an_x_bit_goes_back_but_for_what_he_did(tmp_path, bit
             ws.open_it()
             ws.answer("r")
             assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
-            assert wait_screen(s, ALL[:20] if he == "nobody" else "kept", 20), shown(s)
+            assert wait_screen(s, "kept", 20) and ALL not in shown(s), shown(s)      # new.txt: no row had named it
             _open_folders(ws)
+            assert (ws.dir / "d/new.txt").read_text() == "new\n", shown(s)
             if he == "nobody":
-                assert (ws.dir / "d/in.txt").read_text() == "his\n" and not (ws.dir / "d/new.txt").exists(), shown(s)
+                assert (ws.dir / "d/in.txt").read_text() == "his\n", shown(s)
             else:
-                assert ALL not in shown(s) and his.read_text() == "mine\n", shown(s)
+                assert his.read_text() == "mine\n", shown(s)
     finally:
         _open_folders(ws)
 
@@ -463,6 +465,107 @@ def test_a_folder_that_only_lists_its_names_has_no_removed_files(tmp_path, git):
             ws.answer("r")
             assert wait_screen(s, ALL[:20], 60), shown(s)
             assert _bits(ws.dir / "d") == 0o755 and [(ws.dir / name).read_text() for name in IN_D] == ["his\n", "his\n"]
+    finally:
+        _open_folders(ws)
+
+
+HIS_NOTES = "my notes\n"
+MOVES = {     # his file, and what the run does with it before it closes d
+    "never-added": ("ws/notes.txt", "mv notes.txt d/"),
+    "ignored": ("ws/notes.txt", "mv notes.txt d/"),
+    "tracked": ("ws/notes.txt", "mv notes.txt d/"),
+    "no-git": ("ws/notes.txt", "mv notes.txt d/"),
+    "outside": ("out/notes.txt", "mv ../out/notes.txt d/"),
+    "outside-no-git": ("out/notes.txt", "mv ../out/notes.txt d/"),
+    "copied-and-gone": ("ws/notes.txt", "cat notes.txt > d/notes.txt; mv b.txt notes.txt"),
+    "over-a-file": ("out/notes.txt", "mv ../out/notes.txt d/in.txt"),
+}
+
+
+def _r_with_nobody_in_d(ws):
+    """r, with d never opened by the row before it: whoever opens d makes r careful, and the row would show nothing."""
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        assert "folder was touched since the run" not in ws.trace(), "somebody was in d: the row shows nothing"
+        s._drain(0.5)
+        named = "was in a closed folder, so the review had not shown it"
+        return shown(s), "\n".join(pane_text_with_history(s, ["was in a closed folder, so the review had not shown it"])), named
+
+
+# @scenario SC-ai-revert-bits-44
+@pytest.mark.parametrize("case", list(MOVES))
+def test_his_file_that_the_run_moved_into_a_folder_it_closed_is_never_lost_unnamed(tmp_path, case):
+    """The review shows the closed folder alone.  A new file r meets in it can be his, whatever its times say: it stays
+    and is named.  One moved over a file the checkpoint knew gives way to the old text, and that is named too."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    at, command = MOVES[case]
+    ws = _with_folder(tmp_path, "no-git" not in case, command + "; chmod 000 d")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    (tmp_path / "out").mkdir()
+    (tmp_path / at).write_text(HIS_NOTES)
+    if case == "ignored":
+        (ws.dir / ".gitignore").write_text("notes.txt\n")
+        ws.commit(".gitignore")
+    if case == "tracked":
+        ws.commit("notes.txt")
+    try:
+        screen, pane, named = _r_with_nobody_in_d(ws)
+        _open_folders(ws)
+        there = [p.name for p in (ws.dir / "d").iterdir() if p.is_file() and p.read_text() == HIS_NOTES]
+        assert named in pane, pane
+        if case == "over-a-file":
+            assert (ws.dir / "d" / "in.txt").read_text() == "his\n" and "Its old text is back" in pane, pane
+            return
+        assert there == ["notes.txt"], screen
+        assert ALL not in screen and "kept" in screen, screen
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-45
+@pytest.mark.skipif(not os.path.isdir("/dev/shm"), reason="no second file system that every user can write to")
+@GIT
+def test_his_file_from_another_file_system_stays(tmp_path, git):
+    """mv between two file systems makes a new file and deletes the only one he had."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    with tempfile.TemporaryDirectory(prefix="xwpe-moved-", dir="/dev/shm") as shm:
+        his = os.path.join(shm, "notes.txt")
+        with open(his, "w") as f:
+            f.write(HIS_NOTES)
+        ws = _with_folder(tmp_path, git, "mv %s d/; chmod 000 d" % his)
+        ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+        try:
+            screen, pane, named = _r_with_nobody_in_d(ws)
+            assert not os.path.exists(his), "the run did not move it"
+            _open_folders(ws)
+            assert (ws.dir / "d" / "notes.txt").read_text() == HIS_NOTES, screen
+            assert named in pane and ALL not in screen, pane
+        finally:
+            _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-46
+@GIT
+def test_the_runs_new_file_in_a_folder_it_closed_is_named_and_kept(tmp_path, git):
+    """The price of it: nobody can tell this one from his.  f opens the folder, the review shows the file, and r takes it."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git, "echo new > d/new.txt; chmod 000 d")
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("f")
+            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            s._drain(1.6)                     # past the quiet second of the question
+            s.key("n", delay=0.8)
+            ws.opens(count=2)
+            assert "d/new.txt:1: [AI] new file" in shown(s), shown(s)
+            ws.answer("r")
+            assert wait_until(s, lambda: not (ws.dir / "d" / "new.txt").exists(), 40, what="the shown file to go"), shown(s)
+            assert wait_screen(s, ALL[:20], 20), shown(s)
     finally:
         _open_folders(ws)
 
