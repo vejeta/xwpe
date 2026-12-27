@@ -549,12 +549,12 @@ def _write_at_auto(tmp_path, ws, target, env=None):
         s.key("g")
         s.key("write it")
         s.key("\r")
-        wait_until(s, lambda: any(w in _trace_text(trace) for w in (boxed, "agent tool write_file", RUN_DONE)), 60,
-                   what="the box of the write, or the write")
+        assert wait_until(s, lambda: any(w in _trace_text(trace) for w in (boxed, RUN_DONE, REVIEW_SETTLED)), 60,
+                          what="the box of the write, or the end of the run"), _trace_text(trace)[-1500:]
         if boxed in _trace_text(trace):
             s.key("n", delay=0.8)
-        wait_until(s, lambda: RUN_DONE in _trace_text(trace) or REVIEW_SETTLED in _trace_text(trace), 60,
-                   what="the end of the run")
+        assert wait_until(s, lambda: RUN_DONE in _trace_text(trace) or REVIEW_SETTLED in _trace_text(trace), 60,
+                          what="the end of the run"), _trace_text(trace)[-1500:]
     return _trace_text(trace)
 
 
