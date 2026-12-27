@@ -40,6 +40,7 @@ ASK_FAILED_LINE = "Could not ask the language server."
 RELEASE_LINE = b"go\n"
 NOT_READING_LINE = "the language server is not reading its input"
 INPUT_LOST_LINE = "Language server stopped reading its input"
+ERROR_BOX_TITLE = " Error "
 TYPED = "zq"
 # Far more than a pipe holds, so the didOpen fills it.
 BIG_LINES = 20000
@@ -313,8 +314,10 @@ def test_alt_q_restarts_a_server_that_closed_its_input(tmp_path):
                 % _screen(w)
             w.key("\033", delay=0.6)
             _ask_hover(w)
-            assert _wait_for(w, lambda: INPUT_LOST_LINE in _screen(w),
-                             SAID_S), \
+            # The answer to the key is a box; the Messages line alone, which
+            # the server's end also writes, is not an answer.
+            assert _wait_for(w, lambda: ERROR_BOX_TITLE in _screen(w)
+                             and INPUT_LOST_LINE in _screen(w), SAID_S), \
                 "the box should say why the server is gone:\n%s" % _screen(w)
             assert ASK_FAILED_LINE not in _screen(w), \
                 "the box should name the cause, not 'could not ask':\n%s" \
