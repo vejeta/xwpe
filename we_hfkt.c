@@ -9,6 +9,7 @@
 #include "we_fdloop.h"
 #include "we_fit.h"
 #include "we_fmt.h"
+#include "we_rowkey.h"
 
 /**
  * e_num_kst - A box with one number field and Ok and Cancel.
@@ -211,6 +212,7 @@ void e_status_paint(FARBE *fb, const char *text)
  e_pr_text(E_STATUS_FIRST_COL, MAXSLNS - 1, shown, fb->ms.fb, 0,
            E_STATUS_NO_HOT, fb->ms.fb);
  e_status_frame(fit.cells);
+ e_row_keys_drawn(text, shown, E_STATUS_FIRST_COL);
  FREE(shown);
 }
 

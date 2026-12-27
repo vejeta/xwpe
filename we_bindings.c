@@ -1032,19 +1032,34 @@ int wpe_key_is_alt_letter(int c)
  return(0);
 }
 
-const char *wpe_binding_key_name(WpeAction action, int style)
+/** wpe_named_row - The row whose key names @action in @style: the bar's, else the first menu row, else the first. */
+static const WpeBinding *wpe_named_row(WpeAction action, int style)
 {
- static char name[64];
  const WpeBinding *row = wpe_find_row(action, style, WPE_ROW_BAR);
 
  if (!row)
   row = wpe_find_row(action, style, WPE_ROW_MENU);
  if (!row)
   row = wpe_find_row(action, style, 0);
+ return(row);
+}
+
+const char *wpe_binding_key_name(WpeAction action, int style)
+{
+ static char name[64];
+ const WpeBinding *row = wpe_named_row(action, style);
+
  if (!row)
   return(NULL);
  wpe_doc_name(row, name, sizeof name);
  return(name);
+}
+
+int wpe_binding_key_code(WpeAction action, int style)
+{
+ const WpeBinding *row = wpe_named_row(action, style);
+
+ return(row ? row->code : 0);
 }
 
 const char *wpe_binding_run_key(int edopt)

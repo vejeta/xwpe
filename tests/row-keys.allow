@@ -1,0 +1,11 @@
+# row-keys.allow -- functions that say a line on the bottom row and name a key
+# that is not one the line tells the user to press, or whose key another
+# function gives.
+#
+# Read by tests/check-row-keys.sh.  FILE | FUNCTION | REASON
+we_ai_ui.c | ai_question_wait_say | the line with the key stands through ai_wait_words, which gives it at every look; the other one names none
+we_ai_ui.c | ai_off_ask | the keys are named in the pane; the row says only that the assistant is off
+we_ai_ui.c | e_ai_menu_read_folders | Enter is named in the title of the list, which takes its own clicks
+we_debug.c | e_d_run_say_own_sigint | Ctrl-C is what the program handles, not a key to press
+we_fl_unix.c | fm_progress | the copy looks at the keyboard between two files and reads no click
+we_lsp.c | lsp_say_given_up | the sentence goes through the callback e_lsp_rq_notice (we_debug.c), which gives the key

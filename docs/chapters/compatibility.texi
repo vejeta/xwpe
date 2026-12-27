@@ -245,7 +245,10 @@ runs it, letting go on another title opens that title's dropdown and
 letting go anywhere else closes the menu (a divider runs nothing, and a
 menu opened by a key, such as F10, Alt-F, Alt-A or Alt-Q, follows a press on
 a row the same way); a click on another
-title under an open dropdown switches menus at the press.  The arrow
+title under an open dropdown switches menus at the press.  A key that a line on
+the bottom row names (@samp{Alt-A O to answer}) is clicked as an entry of the
+bar is, on the key or on what the line says it does; a line that names two
+keys has a place for each, and the rest of the line does nothing.  The arrow
 buttons of a window's scrollbars move one step on a click and, held for a
 short moment, repeat at a steady pace, the pointer resting or moving, and
 stop at the release or a new size.

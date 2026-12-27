@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A key that a line on the bottom row names ("The assistant asks: Alt-A O to
+  answer") can be clicked, as the entries of the bar can; the click did nothing.
+  A line that names two keys has a place for each.
+* The bottom row went on naming the keys of a review under "file by file" and
+  after the answer.  It names those of the question that is open.
 * The list of a review of many files stood at its end, and nothing scrolled it:
   you could not read the first files before you answered.  It stands at its
   first row now, PgUp, PgDn, the arrows, Home and End scroll it, and the mouse

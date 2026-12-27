@@ -10,6 +10,7 @@
 
 #include "messages.h"
 #include "edit.h"
+#include "we_rowkey.h"
 #include "we_rowread.h"
 #include "WeExpArr.h"
 #include "progr.h"
@@ -16406,12 +16407,17 @@ static int ws_review_key(FENSTER *f, WpeAsk *ask)
  }
 }
 
-/** ws_file_say_keys - A key a file's question does not know: the bottom row says the ones it does. */
 static int ws_review_first_row;      /* the row of Messages the review shown last begins with */
 
+#define WS_FILE_KEYS_LINE "y = keep, n = revert, Esc = later"
+
+/** ws_file_say_keys - A key a file's question does not know: the bottom row says the ones it does. */
 static void ws_file_say_keys(void *self)
 {
- wpe_ai_flash((FENSTER *)self, "y = keep, n = revert, Esc = later");
+ static const WpeRowKey keys[] = { { "y =", 'y', 0 }, { "n =", 'n', 0 }, { "Esc =", WPE_ESC, 0 } };
+
+ e_row_keys(WS_FILE_KEYS_LINE, keys, E_ROW_KEYS_N(keys));
+ wpe_ai_flash((FENSTER *)self, WS_FILE_KEYS_LINE);
 }
 
 /**
@@ -16933,7 +16939,17 @@ static void ws_back_review(FENSTER *f)
 /** ws_review_say_keys - A key the review does not know: the bottom row says the ones it does, until his next key. */
 static void ws_review_say_keys(void *self)
 {
- wpe_ai_flash((FENSTER *)self, MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT);
+ static const WpeRowKey keys[] = {
+  { "a = keep", 'a', 0 }, { "r = REVERT", 'r', 0 }, { "f = file", 'f', 0 }, { "Esc = later", WPE_ESC, 0 }
+ };
+ static const WpeRowKey short_keys[] = {
+  { "a keep", 'a', 0 }, { "r revert", 'r', 0 }, { "f by file", 'f', 0 }, { "Esc later", WPE_ESC, 0 }
+ };
+ const char *line = MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT;
+
+ e_row_keys(WS_REVIEW_KEYS_LINE, keys, E_ROW_KEYS_N(keys));
+ e_row_keys(WS_REVIEW_KEYS_SHORT, short_keys, E_ROW_KEYS_N(short_keys));
+ wpe_ai_flash((FENSTER *)self, line);
  wpe_ai_trace("changeset review says its keys");
 }
 

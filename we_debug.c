@@ -7,6 +7,7 @@
 
 #include "messages.h"
 #include "edit.h"
+#include "we_rowkey.h"
 #include "we_rowread.h"
 #include "progr.h"
 #include "we_fdloop.h"
@@ -14073,6 +14074,9 @@ static const char *e_d_running_line(void)
  */
 static void e_d_running_refusal_say(FENSTER *f)
 {
+ static const WpeRowKey keys[] = { { "Ctrl-D", CtrlD, 0 }, { "^F2", CF2, 0 } };
+
+ e_row_keys(E_D_RUNNING_LINE, keys, E_ROW_KEYS_N(keys));
  e_status_say_until_key(f, e_d_running_line());
 }
 
@@ -18339,9 +18343,12 @@ static int e_d_pdb_say_end(FENSTER *f, const char *text)
  */
 static int e_d_pdb_step_out_of_internal(FENSTER *f)
 {
+ static const WpeRowKey keys[] = { { "F7", F7, 0 }, { "F8", F8, 0 } };
+
  if (++e_d_pdb_run.internal_steps > E_D_PDB_INTERNAL_STEPS_MAX)
  {
   e_d_switch_out(0);
+  e_row_keys(E_D_PDB_INTERNAL_LINE, keys, E_ROW_KEYS_N(keys));
   e_status_say(f, E_D_PDB_INTERNAL_LINE);
   return(0);
  }
@@ -22122,11 +22129,13 @@ static int e_d_source_is_users(const char *file)
  */
 static void e_d_stop_leaves_his_line(FENSTER *f)
 {
+ static const WpeRowKey enter = { "Enter", WPE_CR, 0 };
  ECNT *cn = f->ed;
 
  if (!e_d_find_messages_window())
   return;
  e_p_show_program_output(f);
+ e_row_keys(E_D_STOPPED_IN_LINE, &enter, 1);
  e_status_say_until_key(cn->f[cn->mxedt], E_D_STOPPED_IN_LINE);
 }
 
@@ -24086,6 +24095,15 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
  " Still in code that is not yours: F8 steps on, F4 runs to a line of yours"
 static int g_dap_say_stands;      /* the bound ended a step out: the row says where he stands */
 
+/** e_d_stands_in_library_say - Say that the bound of a step out was reached, with the two keys that go on. */
+static void e_d_stands_in_library_say(ECNT *cn)
+{
+ static const WpeRowKey keys[] = { { "F8", F8, 0 }, { "F4", F4, 0 } };
+
+ e_row_keys(E_D_STANDS_IN_LIBRARY_LINE, keys, E_ROW_KEYS_N(keys));
+ e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+}
+
 /**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
@@ -24599,7 +24617,7 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
  if (g_dap_say_stands)
  {
   g_dap_say_stands = 0;
-  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+  e_d_stands_in_library_say(cn);
  }
  e_d_act_schedule();
 }
@@ -27429,7 +27447,7 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
  {
   e_d_leave_steps = 0;
   e_d_step_close();
-  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+  e_d_stands_in_library_say(cn);
   return(1);
  }
  if (e_d_gdbmi_on())
@@ -37193,12 +37211,14 @@ static void e_lsp_rq_waiting_clear(void)
  */
 static void e_lsp_rq_notice(const char *msg, void *io)
 {
+ static const WpeRowKey again = { "Alt-Q", AltQ, 0 };
  char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
 
  (void)io;
  e_lsp_rq.waiting_painted = 0;
  e_d_wait_line_forget(&e_lsp_rq.kept);
  snprintf(line, sizeof line, " %s", msg);
+ e_row_keys(line, &again, 1);
  if (e_status_keep_until_free(line))
   return;                       /* drawn when the screen is the editor's */
  e_status_say_until_key(e_lsp_rq_window(), line);

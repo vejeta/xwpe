@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
+#include "we_rowkey.h"
 #include "we_rowread.h"
 #include "we_testdump.h"
 #include "we_paint.h"
@@ -3585,11 +3586,13 @@ void e_build_record_say(FENSTER *f, int what)
  /* Each failure is said once a session. */
  static const char not_read[] = "build record not read: the next F9 builds everything again";
  static const char not_saved[] = "build record not saved: the next F9 builds everything again";
+ static const WpeRowKey build = { "F9", F9, 0 };
  static int said[E_BUILT_NOT_SAVED + 1];
 
  if (what < E_BUILT_NOT_READ || what > E_BUILT_NOT_SAVED || said[what])
   return;
  said[what] = 1;
+ e_row_keys(what == E_BUILT_NOT_READ ? not_read : not_saved, &build, 1);
  if (what == E_BUILT_NOT_READ)
   e_startcmd_say(f, not_read);
  else
@@ -4463,6 +4466,14 @@ int e_close_buffer(BUFFER *b)
  return(0);
 }
 
+/** e_row_save_key - Give the status row the Save key that @line names, so a click on it saves. */
+static void e_row_save_key(ECNT *cn, const char *line, const char *name)
+{
+ WpeRowKey save = { name, wpe_binding_key_code(WPE_ACT_SAVE, wpe_binding_style(cn->edopt)), 0 };
+
+ e_row_keys(line, &save, 1);
+}
+
 /**
  * e_close_say_save_first - Tell the user how to keep text that came from a
  * pipe, when he asked to save it as the window closes.
@@ -4483,6 +4494,7 @@ void e_close_say_save_first(FENSTER *f)
   (void)WPE_FMT_SHOWN(text, "This window is not a file: save it with %s first", key);
  else
   (void)WPE_FMT_SHOWN(text, "This window has no name: save it with %s first, and name it", key);
+ e_row_save_key(f->ed, text, key);
  e_status_say_until_key(f, text);
 }
 
@@ -4530,6 +4542,7 @@ void e_save_blocked_say(ECNT *cn, FENSTER *f, int why)
  (void)wpe_fit_path(name, sizeof name, f->datnam, E_BLOCK_NAME_CELLS, 0);
  (void)WPE_FMT_SHOWN(text, "%s changed since this window read it and was not written: %s asks what to do",
                      name, key);
+ e_row_save_key(cn, text, key);
  e_status_say_until_key(f, text);
 }
 

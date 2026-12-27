@@ -360,7 +360,7 @@ we_prog.c:e_d_pane_takes_key:WPE_CR 2 not yet in the table, context editing (K-d
 we_prog.c:e_make_multifile_hint:* 1 not yet generated from the table, K-d1
 we_prog.c:e_run_with_pty:* 1 not yet generated from the table, K-d1
 we_term.c:init_cursor:* 3 not yet generated from the table, K-d1
-we_wind.c:e_build_record_say:STR 2 not yet generated from the table, K-d1
+we_wind.c:e_build_record_say:STR 3 not yet generated from the table, K-d1
 # ---- the menu bar's and the drop-downs' own keys ---------------------------
 we_menus.c:-:* 11 menu navigation
 we_menue.c:WpeHandleMainmenu:AltX 1 menu navigation
@@ -469,6 +469,28 @@ we_cancel.c:e_cancel_key_bit:CtrlC 1 the cancel key has its own owner
 we_paint.c:paint_keys_take_all:CtrlC 2 the cancel key has its own owner
 we_cancel.c:e_cancel_key_bit:WPE_ESC 1 the cancel key has its own owner
 we_cancel.c:e_cancel_is_next:WPE_ESC 1 the cancel key has its own owner
+
+# ---- the key a line of the bottom row names, given to the row for a click ---
+we_ai_ui.c:ai_wait_keys_open:WPE_ESC 1 a key the line names, for a click on it
+we_ai_ui.c:ai_wait_keys_leave:WPE_ESC 1 a key the line names, for a click on it
+we_ai_ui.c:ai_opt_engine_say:STR 2 a key the line names, for a click on it
+we_ai_ui.c:ai_chat_input_act:WPE_CR 1 a key the line names, for a click on it
+we_ai_ws.c:ws_file_say_keys:WPE_ESC 1 a key the line names, for a click on it
+we_ai_ws.c:ws_review_say_keys:WPE_ESC 2 a key the line names, for a click on it
+we_debug.c:e_d_running_refusal_say:CF2 1 a key the line names, for a click on it
+we_debug.c:e_d_running_refusal_say:CtrlD 1 a key the line names, for a click on it
+we_debug.c:e_d_running_refusal_say:STR 1 a key the line names, for a click on it
+we_debug.c:e_d_pdb_step_out_of_internal:F7 1 a key the line names, for a click on it
+we_debug.c:e_d_pdb_step_out_of_internal:F8 1 a key the line names, for a click on it
+we_debug.c:e_d_pdb_step_out_of_internal:STR 1 a key the line names, for a click on it
+we_debug.c:e_d_stop_leaves_his_line:WPE_CR 1 a key the line names, for a click on it
+we_debug.c:e_d_stands_in_library_say:F4 1 a key the line names, for a click on it
+we_debug.c:e_d_stands_in_library_say:F8 1 a key the line names, for a click on it
+we_debug.c:e_d_stands_in_library_say:STR 1 a key the line names, for a click on it
+we_debug.c:e_lsp_rq_notice:AltQ 1 a key the line names, for a click on it
+we_debug.c:e_lsp_rq_notice:STR 1 a key the line names, for a click on it
+we_edit.c:e_told_program_way_back:Alt1 1 a key the line names, for a click on it
+we_wind.c:e_build_record_say:F9 1 a key the line names, for a click on it
 
 # ---- the display's self-test table -----------------------------------------
 we_wayland.c:wl_keytest:* 66 self-test table

@@ -10,6 +10,7 @@
 
 #include "messages.h"
 #include "edit.h"
+#include "we_rowkey.h"
 #include "we_rowread.h"
 #include "WeExpArr.h"
 #include "progr.h"
@@ -2045,6 +2046,30 @@ static FENSTER *ai_top_window(const FENSTER *f)
 #define AI_HIDDEN_LINE_MAX     400
 
 static const char *ai_live_key_label(int action, char *buf, size_t n);
+static int ai_menu_style(void);                   /* with the menu, below */
+
+/**
+ * ai_row_key - The two presses of an Alt-A key, for a line of the status row that names it.
+ * @name: the key as the line spells it; @action: what its letter does.
+ */
+static WpeRowKey ai_row_key(const char *name, int action)
+{
+ WpeRowKey k;
+
+ k.words = name;
+ k.key = wpe_binding_key_code(WPE_ACT_AI_PREFIX, ai_menu_style());
+ k.then = wpe_binding_first_code((WpeAction)action, ai_menu_style(), WPE_CTX_PREFIX_AI);
+ return k;
+}
+
+/** ai_row_key_give - Give the status row the Alt-A key that @line names, so a click on it is that key. */
+static void ai_row_key_give(const char *line, const char *name, int action)
+{
+ WpeRowKey k = ai_row_key(name, action);
+
+ e_row_keys(line, &k, 1);
+}
+
 static char g_ai_failed_why[AI_FAILED_WHY_MAX];   /* why the task that is ending failed, "" when nothing says */
 static int g_ai_finished_stands = 0;   /* the status row's standing line is one of the words above */
 
@@ -2162,6 +2187,7 @@ static void ai_finished_say(const char *words)
   WPE_FMT_SHOWN(line, "%s: %s to go to it", words ? words : AI_FAILED_WORDS, key);
  WPE_FMT_SHOWN(g_ai_failed_why, "%s", "");
  wpe_ai_trace("status row says %s", line);
+ ai_row_key_give(line, key, WPE_ACT_AI_ASK);
  if (e_debug_bar_wanted(WpeEditor)) {
   e_status_say_when_free(line);            /* until his next key: the row names the stepping keys he works with */
   return;
@@ -2199,6 +2225,7 @@ static void ai_pane_tell_hidden(FENSTER *f, const char *line)
  if (!ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
   return;
  WPE_FMT_SHOWN(say, "%s - %s shows the pane", line, key);       /* the row keeps the end of a line too long for it */
+ ai_row_key_give(say, key, WPE_ACT_AI_ASK);
  e_status_say_when_free(say);
 }
 
@@ -8447,6 +8474,7 @@ static void ai_chat_type_char(FENSTER *wf, int c)
  */
 static void ai_chat_input_act(FENSTER *wf, enum ai_chat_key_action action, int c)
 {
+ static const WpeRowKey enter = { "Enter", WPE_CR, 0 };
  int too_soon = ai_pane_key_too_soon(action == AI_KEY_SEND);
 
  switch (action) {
@@ -8457,6 +8485,7 @@ static void ai_chat_input_act(FENSTER *wf, enum ai_chat_key_action action, int c
  case AI_KEY_SEND:
   if (too_soon) {
    wpe_ai_trace("chat Enter not sent: the pane has just come in front");
+   e_row_keys(AI_UNCOVERED_LINE, &enter, 1);
    e_status_say_when_free(AI_UNCOVERED_LINE);
    return;
   }
@@ -12442,7 +12471,6 @@ static void ai_op_feed_gauge(ai_async_op *op)
 /* ----- what the wait says: the glue of the owner we_ai_live.c ------------ */
 
 static void ai_spin_end(ai_spin *sp, ECNT *cn);   /* with the task's end, below */
-static int  ai_menu_style(void);                  /* with the menu, below */
 static const char *ai_live_key_label(int action, char *buf, size_t n);   /* with the choices of the wait, below */
 static int  ai_live_retry_state(ai_async_op *op); /* with the retry, below */
 static int  ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in);
@@ -13330,8 +13358,9 @@ static int g_ai_question_from = -1;       /* the number of the window he left to
 /* The words of the line that says a question waits, and the key that opens it.  The key works in a text
    window; with a list, the File Manager, a dialog or the palette on top Alt-A is another key's, so the row
    says to leave first.  The row asks ai_wait_words again whenever the user's place changes. */
-#define AI_ASKS_SHORT_FMT "The assistant asks: Esc, then %s"
-#define AI_REVIEW_SHORT_FMT "Review waits: Esc, then %s"
+#define AI_LEAVE_FIRST "Esc, then "
+#define AI_ASKS_SHORT_FMT "The assistant asks: " AI_LEAVE_FIRST "%s"
+#define AI_REVIEW_SHORT_FMT "Review waits: " AI_LEAVE_FIRST "%s"
 static const char *g_ai_wait_fmt;           /* the line with the key, as it is in a text window */
 static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
 static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
@@ -13352,6 +13381,30 @@ static void ai_wait_compose(const char *fmt, const char *label, int with_count)
   WPE_FMT_SHOWN(g_ai_wait_words, fmt, g_ai_wait_count, label);
  else
   WPE_FMT_SHOWN(g_ai_wait_words, fmt, label);
+}
+
+/** ai_wait_keys_open - Give the row the keys of the line in the words buffer: Alt-A O, and Esc when it names it too. */
+static void ai_wait_keys_open(void)
+{
+ WpeRowKey keys[2] = { { NULL, 0, 0 }, { "Esc", WPE_ESC, 0 } };
+
+ keys[0] = ai_row_key(g_ai_wait_label, WPE_ACT_AI_OPEN_QUESTION);
+ e_row_keys(g_ai_wait_words, keys, strstr(g_ai_wait_words, "Esc") ? 2 : 1);
+}
+
+/**
+ * ai_wait_keys_leave - Give the row the key of a line that says to leave first.
+ *
+ * What the user gets: Alt-A is the box's own key where this line stands, so a click on "Esc, then Alt-A O" is
+ * the Esc; when he is out, the line names Alt-A O alone and the next click there opens the question.
+ */
+static void ai_wait_keys_leave(void)
+{
+ char both[E_ROW_WORDS_MAX];
+ WpeRowKey leave = { both, WPE_ESC, 0 };
+
+ WPE_FMT_SHOWN(both, AI_LEAVE_FIRST "%s", g_ai_wait_label);
+ e_row_keys(g_ai_wait_words, &leave, 1);
 }
 
 /** ai_desk_empty - Has he closed every window?  There is nothing to leave with Esc then, and Alt-A works at once. */
@@ -13384,9 +13437,14 @@ static const char *ai_wait_words(void)
   said = strlen(g_ai_wait_words);
   if (g_ai_wait_age[0] && MAXSCOL >= AI_WAIT_AGE_COLS)
    (void)wpe_fmt_shown(g_ai_wait_words + said, sizeof g_ai_wait_words - said, " (left %s ago)", g_ai_wait_age);
+  ai_wait_keys_open();
   return g_ai_wait_words;
  }
  ai_wait_compose(g_ai_wait_short_fmt, g_ai_wait_label, 0);
+ if (strstr(g_ai_wait_words, AI_LEAVE_FIRST))
+  ai_wait_keys_leave();
+ else
+  ai_wait_keys_open();
  return g_ai_wait_words;
 }
 
@@ -13415,6 +13473,22 @@ static void ai_question_line_over(void)
  WPE_FMT_SHOWN(g_ai_question_line, "%s", "");
 }
 
+static int g_ai_flash_keys;          /* the flash on the bottom row names the open question's keys */
+
+/**
+ * ai_question_keys_off_row - The question whose keys the bottom row names is over, or another takes its place.
+ *
+ * What the user gets: the row never names, and a click never presses, a key of a question that is not there
+ * any more; a letter of it would go into his text.
+ */
+static void ai_question_keys_off_row(void)
+{
+ if (!g_ai_flash_keys)
+  return;
+ g_ai_flash_keys = 0;
+ wpe_ai_flash_clear(WpeEditor ? e_window_top(WpeEditor) : NULL);
+}
+
 /**
  * ai_net_end - A question's state ends: the next one begins from nothing.
  *
@@ -13439,6 +13513,7 @@ static void ai_net_end(void)
  g_ai_net_unasked = 0;
  g_ai_net_can_wait = 0;
  g_ai_net_elsewhere = 0;
+ ai_question_keys_off_row();
  ai_question_line_over();
 }
 
@@ -14093,6 +14168,7 @@ static int ai_key_is_text(int c)
 /** wpe_ai_question_is - See we_ai_box.h. */
 void wpe_ai_question_is(const WpeAiQuestion *q)
 {
+ ai_question_keys_off_row();
  g_ai_net_is = *q;
  if (q->part)
   g_ai_net_his = 1;                    /* its second is its own, though: the state stays as it opened */
@@ -14292,6 +14368,7 @@ static void ai_question_names_keys(WpeNetKey key)
   wpe_ai_trace("question ignored an Enter");
  if (g_ai_net_is.say_keys)
   g_ai_net_is.say_keys(g_ai_net_is.self);
+ g_ai_flash_keys = g_ai_net_is.say_keys != NULL;
 }
 
 /** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
@@ -20157,6 +20234,7 @@ static void ai_opt_engine_say(void)
 #ifdef WPE_AI_AGENT_HOST
  own = wpe_host_command();
 #endif
+ ai_row_key_give(AI_AGENT_FOLLOWS_SAY, "Alt-A g", WPE_ACT_AI_AGENT);
  if (!own || !*own) {
   e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);
   return;
@@ -20166,6 +20244,7 @@ static void ai_opt_engine_say(void)
  for (at = own + n; at > own && at[-1] != '/'; at--)
   ;                                          /* the program's own name, without its folder */
  line = wpe_fmt_dup(AI_AGENT_FOLLOWS_COMMAND_FMT, (int)(own + n - at), at);
+ ai_row_key_give(line, "Alt-A g", WPE_ACT_AI_AGENT);
  e_status_say_when_free(line ? line : AI_AGENT_FOLLOWS_SAY);
  free(line);
 }
@@ -22457,6 +22536,7 @@ static void ai_flash_draw(void *data)
  if (!f || !e_window_is_open(g_ai_flash_ask.cn, f)) return;
  e_blk(MAXSCOL, 0, MAXSLNS - 1, f->fb->mt.fb);                 /* clear the bar row */
  e_pr_str(AI_FLASH_COL, MAXSLNS - 1, g_ai_flash_ask.msg, f->fb->ms.fb, -1, -1, f->fb->ms.fb, f->fb->mt.fb);
+ e_row_keys_drawn(g_ai_flash_ask.msg, g_ai_flash_ask.msg, AI_FLASH_COL);
  e_refresh();
  g_ai_flash_active = 1;
 }
@@ -22488,6 +22568,7 @@ void wpe_ai_flash(FENSTER *f, const char *msg)
 {
  int n;
  if (!f || !f->fb) return;
+ g_ai_flash_keys = 0;
  n = (int)strlen(msg);
  if (n > MAXSCOL - AI_FLASH_MARGIN) n = MAXSCOL - AI_FLASH_MARGIN;
  if (n > AI_FLASH_MSG_MAX - 1) n = AI_FLASH_MSG_MAX - 1;
