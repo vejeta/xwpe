@@ -19,7 +19,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300),
               pytest.mark.skipif(os.getuid() == 0, reason="root enters and writes every folder")]
@@ -220,6 +220,31 @@ def test_the_folders_the_run_made_go_with_their_files(tmp_path, git, his):
             assert (ws.dir / "x" / "his.txt").read_text() == "mine\n"
         else:
             assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+
+
+# @scenario SC-ai-revert-tree-05
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_an_empty_folder_of_his_in_one_of_the_runs_is_named(tmp_path, git):
+    """No review can show an empty folder, so the last line counts the folder that stays for it, once, and each r again."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir -p x/y; echo n > x/y/a.txt; echo n > x/y/b.txt; echo n > x/c.txt@@TURN@@DONE ok")
+    said = "Not put back: %s still has what the run left, or a later change." % (ws.dir / "x" / "y")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        (ws.dir / "x" / "y" / "his").mkdir()
+        ws.open_it()
+        for turn in (1, 2, 3):
+            ws.answer("r")
+            assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 60, what="r %d" % turn), shown(s)
+            assert (ws.dir / "x" / "y" / "his").is_dir() and (ws.dir / "x" / "c.txt").exists() == (turn == 2), shown(s)
+            if turn != 2:
+                assert wait_screen(s, "reverted; 1 kept, 0 not seen", 20), shown(s)
+                assert said in " ".join("\n".join(pane_text_with_history(s, [said])).split()), shown(s)
+            if turn < 3:
+                reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+                s.open_question_by_key()
+                ws.opens(count=reviews + 1)
+        (ws.dir / "x" / "y" / "his").rmdir()
 
 
 # @scenario SC-ai-revert-tree-03

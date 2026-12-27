@@ -1245,6 +1245,20 @@ void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const cha
  ck_note(r, side, why, where, reason, 0);
 }
 
+int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side)
+{
+ int i, most = 0;
+
+ for (i = 0; i < r->nnotes[side]; i++)
+  if (r->notes[side][i].why == WPE_CK_WHY_BOUND && r->notes[side][i].count > most) most = r->notes[side][i].count;
+ return most;
+}
+
+void wpe_ckrec_stopped_then(WpeCkRecord *r, WpeCkSide side, const char *root, int count)
+{
+ if (count > 0) ck_note(r, side, WPE_CK_WHY_BOUND, root, NULL, count);
+}
+
 /** wpe_ckrec_image_lost - A before image the checkpoint cannot read back. */
 void wpe_ckrec_image_lost(WpeCkRecord *r, const char *path, const WpeReadOutcome *o)
 {

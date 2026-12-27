@@ -255,6 +255,10 @@ void wpe_ckrec_now_begin(WpeCkRecord *r);
 /* A place the "now" side could not reach, and why. */
 void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const char *where,
                          const WpeReadOutcome *o);
+/* How many files one side had listed when it stopped at its limit, 0 when it listed all; and the same said again in the
+   record of a review that was kept. */
+int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side);
+void wpe_ckrec_stopped_then(WpeCkRecord *r, WpeCkSide side, const char *root, int count);
 /* A before image that cannot be read back. */
 void wpe_ckrec_image_lost(WpeCkRecord *r, const char *path, const WpeReadOutcome *o);
 

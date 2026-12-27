@@ -60,6 +60,9 @@ typedef struct {
  char        *root;               /* the workspace */
  WpeKeptFile *file;
  int          n, cap;
+ int          stopped[2];         /* how many files the checkpoint and the review had listed when they stopped at their
+                                     limit, 0 when they listed all: the review says at the next start too that not
+                                     everything was seen */
 } WpeKeptList;
 
 /** Begin a list for the workspace @root.  Return: 0, or -1 out of memory. */

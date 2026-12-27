@@ -11,6 +11,8 @@
 #define KEPT_FIRST_FORM "xwpe-review 1"      /* without the bits as the run left them: still read */
 #define KEPT_LAST_LINE  "end"
 #define KEPT_ROOT       "root "
+#define KEPT_STOPPED    "stopped "           /* only when a look stopped at its limit */
+#define KEPT_FILES_MAX  1000000000L
 #define KEPT_NONE       "-"
 #define KEPT_CAP_FIRST  16
 #define KEPT_MODE_MAX   07777L
@@ -150,6 +152,7 @@ char *wpe_kept_text(const WpeKeptList *l)
   wpe_fmt_add_bytes(&t, root, strlen(root));
   wpe_fmt_add_bytes(&t, "\n", 1);
  }
+ if (l->stopped[0] > 0 || l->stopped[1] > 0) wpe_fmt_add(&t, KEPT_STOPPED "%d %d\n", l->stopped[0], l->stopped[1]);
  for (i = 0; i < l->n && !failed; i++) failed = kept_add_file(&t, &l->file[i]) != 0;
  wpe_fmt_add(&t, KEPT_LAST_LINE "\n");         /* a list cut short is no list */
  free(root);
@@ -235,6 +238,18 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
  return rc;
 }
 
+/** kept_read_stopped - The line of the looks that stopped at their limit.  Return: 0, or -1 when it is not whole. */
+static int kept_read_stopped(WpeKeptList *l, char *line)
+{
+ char *then = kept_word(&line);
+ int bad = 0;
+
+ if (!then) return -1;
+ l->stopped[0] = (int)kept_number(then, 10, KEPT_FILES_MAX, &bad);
+ l->stopped[1] = (int)kept_number(line, 10, KEPT_FILES_MAX, &bad);
+ return bad ? -1 : 0;
+}
+
 /** kept_read_lines - The whole text, whose line breaks are cut in place. */
 static int kept_read_lines(WpeKeptList *l, char *text)
 {
@@ -254,6 +269,10 @@ static int kept_read_lines(WpeKeptList *l, char *text)
   }
   if (at < 2) continue;
   if (!strcmp(line, KEPT_LAST_LINE)) return *next ? -1 : 0;
+  if (at == 2 && !strncmp(line, KEPT_STOPPED, sizeof KEPT_STOPPED - 1)) {
+   if (kept_read_stopped(l, line + sizeof KEPT_STOPPED - 1) != 0) return -1;
+   continue;
+  }
   if (kept_read_file(l, line, first_form) != 0) return -1;
  }
  return -1;

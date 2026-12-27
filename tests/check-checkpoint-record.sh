@@ -226,12 +226,13 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #   ws_unsure           those of them somebody may have been in since the run ended, until the same look
 #   ws_left_folders     how the run left the folders whose bits it changed: whether he was in one since, no verdict on a path
 #   ws_remains          the rows a look after the revert still found: what the last line counts once the way back took the record's place
+#   ws_stays            the run's folders that held something when a file in them went, until the look after the revert
 #   ws_ways             the folders the revert at work opened and the bits each is owed (we_ai_ways.h owns the list): empty
 #                       before and after a revert
 #   ws_back_made        the folders of the run a revert took away, with their bits, for the way back
 #   ws_new_closed       the folders the run made and closed, as the walk of this look met them: each has a row and a note
 #   ws_shown            the files the review named, while r is at work: r takes no other one away; it says nothing of what became of a path
-FILE_SCOPE_ALLOWED="ws_shown ws_new_closed ws_ways ws_back_made ws_remains ws_rest ws_opened ck_bits ck_objects ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
+FILE_SCOPE_ALLOWED="ws_shown ws_new_closed ws_ways ws_back_made ws_stays ws_remains ws_rest ws_opened ck_bits ck_objects ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

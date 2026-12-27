@@ -110,6 +110,7 @@ static void row_no_list(const char *row, const char *text)
 int main(void)
 {
  WpeKeptList l;
+ char *text;
 
  row_reads_back();
  row_cut();
@@ -127,6 +128,15 @@ int main(void)
        wpe_kept_read(&l, HEAD2 "m - - 644 755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].what == WPE_KEPT_BITS &&
        l.file[0].mode == 0644 && l.file[0].left == 0755);
  wpe_kept_free(&l);
+ /* @scenario SC-ai-revert-bits-U05: a look that stopped at its limit is said again at the next start */
+ check("a look that stopped at its limit",
+       wpe_kept_read(&l, HEAD2 "stopped 0 2000\nn - - - - " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.stopped[0] == 0 && l.stopped[1] == 2000);
+ text = wpe_kept_text(&l);
+ check("and it is written back", text && strstr(text, "\nstopped 0 2000\nn "));
+ free(text);
+ wpe_kept_free(&l);
+ row_no_list("a limit with one number", HEAD2 "stopped 2000\nend\n");
+ row_no_list("a limit that is no number", HEAD2 "stopped 0 x\nend\n");
  row_no_list("bits alone, with none before", HEAD2 "m - - - 755 " SHA " /w/a\nend\n");
  row_no_list("bits alone, with none after", HEAD2 "m - - 644 - " SHA " /w/a\nend\n");
  row_no_list("bits alone in the first form", HEAD "m - - 644 " SHA " /w/a\nend\n");

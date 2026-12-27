@@ -8357,6 +8357,8 @@ static void ws_collect_kept(ws_change **c, int *n, int *cap)
  int i;
 
  wpe_ckrec_now_begin(ck_rec);
+ wpe_ckrec_stopped_then(ck_rec, WPE_CK_THEN, ck_dir, ck_kept.stopped[WPE_CK_THEN]);
+ wpe_ckrec_stopped_then(ck_rec, WPE_CK_NOW, ck_dir, ck_kept.stopped[WPE_CK_NOW]);
  for (i = 0; i < ck_kept.n; i++) {
   const WpeKeptFile *k = &ck_kept.file[i];
   WsIdent now;
@@ -8559,12 +8561,20 @@ static void ws_opened_take_over(ws_change *c, int n)
  ws_opened_forget();
 }
 
+/** ws_kept_stopped - The list says which look stopped at its limit: the next start has no checkpoint that could tell. */
+static void ws_kept_stopped(WpeKeptList *l)
+{
+ l->stopped[WPE_CK_THEN] = wpe_ckrec_stopped(ck_rec, WPE_CK_THEN);
+ l->stopped[WPE_CK_NOW] = wpe_ckrec_stopped(ck_rec, WPE_CK_NOW);
+}
+
 /** ws_kept_build - The kept list for the rows of a look.  Return: 0, or -1 out of memory. */
 static int ws_kept_build(const ws_change *c, int n, WpeKeptList *l)
 {
  int i;
 
  if (wpe_kept_begin(l, ck_rdir) != 0) return -1;
+ ws_kept_stopped(l);
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
@@ -8900,6 +8910,34 @@ static int ws_folder_is_the_runs(const char *path)
  return ck_mode != WS_CK_KEPT && ck_hash_then_ok && !wpe_ckrec_then_mode(ck_rec, path, &bits);
 }
 
+static char **ws_stays;              /* the run's folders that held something when a file in them went */
+static int    ws_stays_n;
+
+/** ws_stays_forget - They are in the list of what is left, or another checkpoint takes the place. */
+static void ws_stays_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++) free(ws_stays[i]);
+ free(ws_stays);
+ ws_stays = NULL;
+ ws_stays_n = 0;
+}
+
+/** ws_folder_stays - A folder the run made cannot go now: another file of the run may still be in it, or something of his. */
+static void ws_folder_stays(const char *path)
+{
+ char **grown;
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++) if (strcmp(ws_stays[i], path) == 0) return;
+ grown = realloc(ws_stays, ((size_t)ws_stays_n + 1) * sizeof *grown);
+ if (!grown) return;
+ ws_stays = grown;
+ ws_stays[ws_stays_n] = ws_strdup(path);
+ if (ws_stays[ws_stays_n]) ws_stays_n++;
+}
+
 /**
  * ws_made_folders_go - A file the run made was taken away: its folder goes too when the run made it and it is empty now.
  * @path: the file.
@@ -8922,7 +8960,11 @@ static void ws_made_folders_go(const char *path)
   *slash = '\0';
   rel = ws_workspace_rel(at);
   if (!rel || !ws_folder_is_the_runs(at) || !ws_bits_folder_now(at, &bits, &look) ||
-      wpe_path_copy(made[0], sizeof made[0], rel) != 0 || wpe_write_folders_remove(rootfd, made, 1) != 1) break;
+      wpe_path_copy(made[0], sizeof made[0], rel) != 0) break;
+  if (wpe_write_folders_remove(rootfd, made, 1) != 1) {
+   ws_folder_stays(at);
+   break;
+  }
   (void)wpe_ways_set(&ws_back_made, at, bits, bits);
   wpe_ai_trace("changeset revert took away the folder %s", at);
  }
@@ -8983,6 +9025,7 @@ static void ws_remains_forget(void)
 {
  int i;
 
+ ws_stays_forget();
  for (i = 0; i < ws_remains_n; i++) free(ws_remains[i].path);
  free(ws_remains);
  ws_remains = NULL;
@@ -9020,6 +9063,36 @@ static int ws_is_as_put_back(const WpeKeptFile *k)
  return now.what == WS_ID_FILE && strcmp(now.sha, k->after) == 0;
 }
 
+/** ws_stays_for_another - Does this folder stay for a file in the list, or for a folder in it that stays itself? */
+static int ws_stays_for_another(char *folder)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ for (i = 0; i < ws_remains_n; i++) if (ws_nearest_above(&folder, 1, ws_remains[i].path)) return 1;
+ for (i = 0; i < ws_stays_n; i++)
+  if (strcmp(ws_stays[i], folder) != 0 && ws_nearest_above(&folder, 1, ws_stays[i]) && ws_bits_folder_now(ws_stays[i], &bits, &look)) return 1;
+ return 0;
+}
+
+/**
+ * ws_remains_folders - The folders the run made that are still there.
+ *
+ * What the user gets: a folder that stays because of something of his in it, which may be an empty folder that no
+ * review can show, is named.  One that stays for a file that is in the list is not counted a second time.
+ */
+static void ws_remains_folders(void)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++)
+  if (ws_bits_folder_now(ws_stays[i], &bits, &look) && !ws_stays_for_another(ws_stays[i])) ws_remains_add(ws_stays[i], 1, 0);
+ ws_stays_forget();
+}
+
 /**
  * ws_remains_look - Complete the list of what is left of the run, now that his files were put back.
  *
@@ -9041,6 +9114,7 @@ static void ws_remains_look(void)
  }
  for (i = 0; i < ws_back.n; i++)
   if (!ws_is_as_put_back(&ws_back.file[i])) ws_remains_add(ws_back.file[i].path, ws_back.file[i].gone, 0);
+ ws_remains_folders();
  ws_remains_fresh = 1;
  wpe_ai_trace("changeset left after the revert files=%d unseen=%d", ws_remains_n, ws_remains_unseen);
 }
@@ -18408,6 +18482,7 @@ static int ws_cut_list_make(FENSTER *f, const ws_change *c, int n)
  int rc;
 
  if (wpe_kept_begin(&l, ck_rdir) != 0) return -1;
+ ws_kept_stopped(&l);
  rc = ws_cut.by_name ? ws_cut_list_names(&l) : ws_cut_list_rows(c, n, &l);
  if (rc != 0) {
   wpe_kept_free(&l);

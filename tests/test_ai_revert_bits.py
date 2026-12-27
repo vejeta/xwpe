@@ -530,6 +530,41 @@ def test_his_file_that_the_run_moved_into_a_folder_it_closed_is_never_lost_unnam
         _open_folders(ws)
 
 
+MANY = 2100      # more than the look at a project without git lists
+
+
+# @scenario SC-ai-revert-bits-55
+@pytest.mark.wpe_row_budget(300)
+@pytest.mark.parametrize("how", ["ln", "mv"])
+@pytest.mark.parametrize("later", [False, True], ids=["now", "next-start"])
+def test_a_look_that_stopped_at_its_limit_never_ends_in_all(tmp_path, how, later):
+    """r takes away or keeps what the review listed, and the last line says that there is more, also after a kill."""
+    ws = _with_folder(tmp_path, False, "%s ../out/tree m" % {"ln": "cp -rl", "mv": "mv"}[how])
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    tree = tmp_path / "out" / "tree"
+    tree.mkdir(parents=True)
+    for i in range(MANY):
+        (tree / ("p%04d" % i)).write_text(HIS_NOTES)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        if later:
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 60, what="the list on disk"), ws.trace()[-800:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+        else:
+            ws.open_it()
+            screen = _r_and_its_last_line(ws, 1)
+    if later:
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r_and_its_last_line(ws, 1)
+    left = len(list((ws.dir / "m").iterdir()))
+    assert left >= MANY - 2000 and ALL not in screen and "not seen" in screen, (left, screen)
+    assert "0 not seen" not in screen, screen
+
+
 # @scenario SC-ai-revert-bits-54
 @pytest.mark.skipif(os.getuid() == 0, reason="root reads every file")
 def test_his_file_that_the_run_put_in_the_place_of_another_and_made_unreadable_keeps_its_text(tmp_path):
