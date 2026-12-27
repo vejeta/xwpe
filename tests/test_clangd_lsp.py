@@ -213,11 +213,13 @@ def test_inlay_toggle_defers_instead_of_freezing_when_empty(tmp_path):
     say it will fill once indexing finishes -- it must NOT block the editor on a
     fixed wait and then give up with 'none for this file yet'.
 
-    Regression: the toggle used to call e_lsp_wait_diagnostics(...,8000) -- an 8s
-    SYNCHRONOUS wait -- on an empty first fetch, then leave the overlay OFF if it
-    was still empty.  For a cold Metals (minutes to index) that was an 8s freeze
-    AND a dead end.  The fix is event-driven: turn ON immediately, mark the
-    snapshot stale, and let the async fd-loop re-pull when the server publishes.
+    Regression: the toggle used to wait 8 s SYNCHRONOUSLY for the server's
+    diagnostics on an empty first fetch, then leave the overlay OFF if it was
+    still empty.  For a cold Metals (minutes to index) that was an 8s freeze
+    AND a dead end.  The toggle (e_lsp_ui_inlay) is event-driven: it turns ON
+    immediately, sends the fetch, and lets the async fd-loop re-pull when the
+    server publishes.  The blocking wait is not linked into the editor any
+    more; only the C tests of the engine have it.
 
     The message text is the deterministic proxy: the old path printed
     'Inlay hints: none for this file yet' and left it OFF; the new path prints
@@ -256,12 +258,12 @@ def test_inlay_toggle_defers_instead_of_freezing_when_empty(tmp_path):
 def test_altq_menu_brackets_the_lsp_modal_guard(tmp_path):
     """Opening the Alt-Q action menu suspends the async LSP fd-loop's painting.
 
-    The menu (and every dialog/picker/rename) is an e_opt_kst popup that draws a
-    box over the editor but pushes NO window, so a window check cannot see it.
-    e_opt_kst therefore brackets its input loop with the screen owner's
-    wpe_paint_modal_enter/leave, and wpe_paint_idle returns false while the
-    depth is non-zero -- that is what stops a streamed Metals diagnostic / status repaint
-    from drawing under the open box and corrupting it.
+    The menu is a dropdown box drawn over the editor that pushes NO window, so
+    a window check cannot see it.  Opening a box (wpe_box_open) registers it
+    with the screen owner's wpe_paint_modal_enter, closing it leaves, and
+    wpe_paint_idle returns false while the depth is non-zero -- that is what
+    stops a streamed Metals diagnostic / status repaint from drawing under the
+    open box and corrupting it.
 
     The race itself (a server message landing in the exact window the box is up)
     is timing-sensitive and not reliably reproducible headless, so this asserts
