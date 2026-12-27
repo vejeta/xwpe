@@ -13652,7 +13652,15 @@ static struct {
                               has not returned; 0 when that is not known */
  int out_depth;            /* a way out to an instruction: how many frames
                               the stack holds there; 0 without one       */
+ int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
+ long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
+
+/* A Pause that finds Go's runtime goes on at most this often and this long:
+   he feels no more than a second, and then reads that no line is his. */
+#define E_D_DAP_PAUSES_AGAIN_MAX 20
+#define E_D_DAP_PAUSES_AGAIN_MS  1000
+#define E_D_DAP_DLV_TOOL         "dlv"
 
 static int e_d_dap_go(const char *verb);   /* (with the stops of a step) */
 
@@ -13899,6 +13907,8 @@ static void e_d_dap_stopped(FENSTER *f)
   e_d_dap_stopped_by_pause(f);
   return;
  }
+ if (g_dap_run.pauses_again > 0)
+  e_d_run.pause = E_D_PAUSE_NONE;  /* his Pause went on and met a stop of its own cause: that is what he sees */
  if (first && e_d_dap_runs_on_from_start())
  {
   e_d_dap_run_on(f, "continue");
@@ -13954,6 +13964,7 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
  g_dap_run.runtime_steps = 0;
+ g_dap_run.pauses_again = 0;
  ret = e_d_run_hand_over(f, e_d_dap_run_ops(), 0);
  if (e_d_run_going())
   e_d_run_on_answer(g_dap_run_fd, NULL);
@@ -13974,6 +13985,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.runtime_steps = 0;
+ g_dap_run.pauses_again = 0;
  if (e_d_dap_go(verb) != 0)
   return(e_d_quit(f));
  return(e_d_run_hand_over(f, e_d_dap_run_ops(), 0));
@@ -25191,6 +25203,34 @@ static void e_d_dc_stop_show(void *data)
 }
 
 static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on from the stop being judged */
+static int e_d_dap_leave_pauses;                    /* and the Pause is asked again */
+
+/**
+ * e_d_dap_pause_goes_on - Did Pause catch a Go program inside its runtime for
+ * a moment, so that it is to go on and be paused again?
+ * @st: the stop, its stacks read.
+ *
+ * Go interrupts a goroutine with signals of its own and moves it through its
+ * scheduler.  A stop there is told by dlv with a stack that leaves out his
+ * function, although the program is in it: he would read that no line is his.
+ * dlv's step out does not leave that place.  A program that waits in a call
+ * has his line on some stack and is never let go on.
+ * Return: 1 when it is; not more often or longer than E_D_DAP_PAUSES_AGAIN_*.
+ */
+static int e_d_dap_pause_goes_on(const E_D_DAP_CTX *st)
+{
+ long now = e_d_ga_now_ms(NULL);
+
+ if (!st->pause || !g_dap_pause_no_user || e_d_nframes == 0 ||
+     strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL))
+  return(0);
+ if (g_dap_run.pauses_again == 0)
+  g_dap_run.pauses_until = now + E_D_DAP_PAUSES_AGAIN_MS;
+ if (g_dap_run.pauses_again >= E_D_DAP_PAUSES_AGAIN_MAX || now >= g_dap_run.pauses_until)
+  return(0);
+ g_dap_run.pauses_again++;
+ return(1);
+}
 
 /**
  * e_d_dap_leave_lifted - The stop of a way out is judged and not his: send
@@ -25200,7 +25240,9 @@ static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on 
 static void e_d_dap_leave_lifted(void)
 {
  ECNT *cn = e_d_run.cn;
+ int pauses = e_d_dap_leave_pauses;
 
+ e_d_dap_leave_pauses = 0;
  e_d_run.stop_on_loop = 0;           /* the run goes on, and its next stop is judged anew */
  if (e_d_pause_kept)
  {
@@ -25210,6 +25252,8 @@ static void e_d_dap_leave_lifted(void)
   return;
  }
  e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
+ if (pauses && g_dap && e_dap_pause_again(g_dap) == 0)
+  e_d_run.pause = E_D_PAUSE_ASKED;
 }
 
 /**
@@ -25235,6 +25279,9 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dap_stop_tail(cn, 0);
   return;
  }
+ e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);
+ if (e_d_dap_leave_pauses)
+  st->leave_verb = E_D_DAP_VERB_ON;
  if (st->leave_verb)
  {
   (void)WPE_FMT_SHOWN(e_d_dap_leave_verb, "%s", st->leave_verb);

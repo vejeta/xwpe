@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Pause in a Go program that computes, on a busy machine, said now and then that
+  no line of your own is on the stack, and marked none.  It marks your line.
 * The manual says where Pause stops a Python script that sleeps: on the line of
   the sleep, or under Python 3.12 on the line after it, when the sleep is over.
 * Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran

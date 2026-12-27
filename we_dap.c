@@ -46,6 +46,9 @@
    as the end of a step. */
 #define DAP_REASON_ADDRESS "instruction breakpoint"
 #define DAP_REASON_STEP    "step"
+#define DAP_PAUSE_HIS      1    /* the user's: the next stop is the pause     */
+#define DAP_PAUSE_AGAIN    2    /* e_dap_pause_again's: unless the adapter
+                                   gives the stop another cause              */
 #define DAP_NO_BP_ID        0
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
@@ -226,7 +229,7 @@ struct e_dap_session {
  int           run;           /* DAP_RUN_*                                  */
  int           stop_pending;  /* a stop came while the start was not done   */
  int           stop_reported; /* on_stopped fired; the pump says STOPPED     */
- int           pause_pending; /* pause sent: the next stop is the pause      */
+ int           pause_pending; /* DAP_PAUSE_*: pause sent, its stop is awaited */
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
  char          stop_desc[DAP_STOP_WORDS_MAX]; /* the adapter's description of the stop */
@@ -1279,9 +1282,9 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
  */
 static void dap_note_stop_reason(e_dap_session *s, const char *why)
 {
- if (s->pause_pending)
+ if (s->pause_pending == DAP_PAUSE_HIS)
   why = DAP_REASON_PAUSE;
- else if (why && !strcmp(why, DAP_REASON_PAUSE))
+ else if (!s->pause_pending && why && !strcmp(why, DAP_REASON_PAUSE))
   why = DAP_REASON_BREAKPOINT;
  else if (why && s->out_at[0] && !strcmp(why, DAP_REASON_ADDRESS))
   why = DAP_REASON_STEP;               /* the way out is at its end */
@@ -4313,7 +4316,24 @@ int e_dap_pause(e_dap_session *s)
  json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
  if (dap_send_owned(s, "pause", args, DAP_REQ_PAUSE) == DAP_NO_SEQ)
   return -1;
- s->pause_pending = 1;
+ s->pause_pending = DAP_PAUSE_HIS;
+ return 0;
+}
+
+/**
+ * e_dap_pause_again - Ask once more for the stop of the user's Pause, after
+ * the program was let go on from a place that shows nothing of theirs.
+ * @s: the session.
+ *
+ * A stop of another cause that comes first (a breakpoint, a panic) is told
+ * with the adapter's own reason: it is not the one the Pause made.
+ * Return: 0 when sent, -1 when the program is not running.
+ */
+int e_dap_pause_again(e_dap_session *s)
+{
+ if (e_dap_pause(s) != 0)
+  return -1;
+ s->pause_pending = DAP_PAUSE_AGAIN;
  return 0;
 }
 
