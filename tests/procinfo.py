@@ -1503,30 +1503,6 @@ STATUS_MASK_LINES = {"SigIgn": SIGSTATE_IGNORED, "SigBlk": SIGSTATE_BLOCKED}
 SIGNAL_NUMBERS = range(1, 65)
 
 
-GDB_KILL_STOP = "Program received signal SIGKILL"
-GDB_KILL_END = "Program terminated with signal SIGKILL"
-
-
-def gdb_stops_at_a_kill(tmp_path):
-    """Whether this system's gdb reports a SIGKILL first as a stop, with the
-    program still there, and its end only after a continue (FreeBSD), or at
-    once as the end (Linux).  Asked of gdb itself, with no editor."""
-    folder = tmp_path / "kill-in-gdb"
-    folder.mkdir()
-    source = folder / "k.c"
-    source.write_text("#include <signal.h>\n#include <unistd.h>\n"
-                      "int main(void) { kill(getpid(), SIGKILL); return 0; }\n")
-    cc = shutil.which("gcc") or shutil.which("cc")
-    subprocess.run([cc, "-o", str(folder / "k"), str(source)], check=True,
-                   timeout=TOOL_TIMEOUT_S)
-    said = subprocess.run(["gdb", "-nx", "-batch", "-ex", "run", str(folder / "k")],
-                          stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, timeout=TOOL_TIMEOUT_S)
-    words = said.stdout + said.stderr
-    assert (GDB_KILL_STOP in words) != (GDB_KILL_END in words), words
-    return GDB_KILL_STOP in words
-
-
 def sigstate_program(tmp_path):
     """The path of tests/sigstate, which prints "IGNORED: INT PIPE ..." and
     "BLOCKED: CHLD ..." for the signals the process it is started as ignores

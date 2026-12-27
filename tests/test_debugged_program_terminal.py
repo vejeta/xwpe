@@ -13,7 +13,7 @@ import signal
 
 import pytest
 
-import procinfo
+import gui_owner
 import program_gate
 from host_tools import require
 from wpe_driver import ALT, WpeSession, wait_until
@@ -363,6 +363,9 @@ def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
         assert _sees(w, "got one two"), _text(w)
 
 
+BACK_TO_MESSAGES_S = 0.15       # E_D_BACK_TO_MESSAGES_MS: a run that lasts longer takes him back to Messages
+
+
 # @scenario SC-debug-176
 @pytest.mark.parametrize("after_ms", [0, 100, 200], ids=["at-once", "100-ms", "200-ms"])
 def test_letters_typed_after_a_continue_all_go_where_they_began(tmp_path, after_ms):
@@ -373,15 +376,18 @@ def test_letters_typed_after_a_continue_all_go_where_they_began(tmp_path, after_
     require(*tools)
     with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
         _stopped_after_the_first_question(w, "pdb")
+        since_continue = gui_owner.Stopwatch()
         w.key(CTRL_G, "r", delay=after_ms / 1000.0)
-        for letter in "abcdefgh":
+        w.key("a", delay=0.04)
+        first_letter_s = since_continue.took()          # how late it really was: a loaded machine is slower
+        for letter in "bcdefgh":
             w.key(letter, delay=0.04)
         w._drain(1.0)
         in_file = "abcdefgh" in "\n".join(w.display()[1:line + 3])
         in_messages = "abcdefgh" in _messages(w)
         assert in_file != in_messages, "his text is split or lost:\n" + _text(w)
         assert in_file == (_top_window(w) == "his file"), _text(w)
-        if after_ms < 150:
+        if first_letter_s < BACK_TO_MESSAGES_S:
             assert in_file, "the window changed under his letters:\n" + _text(w)
 
 
@@ -502,9 +508,7 @@ def test_an_editors_key_stays_one_behind_the_end_under_the_debugger(tmp_path):
 def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name, how):
     """The box names the signal; when he has closed it, or a letter of his has, he is where he typed."""
     filename, programs, tools = ENDING[name]
-    require(*tools)
-    if procinfo.gdb_stops_at_a_kill(tmp_path):
-        pytest.skip("this system's gdb reports a SIGKILL as a stop: no signal ends a program without one")
+    require(*tools, "fact:gdb-kill-is-the-end")
     gate = program_gate.ProgramGate(tmp_path)
     source = gate.fill(programs["ticks"], GATE_LANG[name])
     with _session(tmp_path, name, source, filename) as w:

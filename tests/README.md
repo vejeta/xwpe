@@ -120,7 +120,9 @@ builds and runs a program with the address and undefined-behaviour checkers; `lo
 system's cc writes a program named by 252 bytes; `stub-host`; `file-holders`: /proc or
 lsof can say which processes hold a file open; `read-count`: /proc/<pid>/io
 counts the read calls of a process; `make-names-its-line`: make
-writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not).  The
+writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not;
+`gdb-kill-is-the-end`: gdb reports a SIGKILL at once as the program's end, which
+FreeBSD's reports first as a stop).  The
 skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
 switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
 `python3 tests/host_tools.py --facts` prints every fact of the machine.  A row

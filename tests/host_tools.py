@@ -901,7 +901,36 @@ def _ask_sanitizers():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-LONG_PROGRAM_STEM = 250     # a program named by this many bytes and ".e": the longest a source's name can make
+KILLED_PROGRAM = ("#include <signal.h>\n#include <unistd.h>\n"
+                  "int main(void) { kill(getpid(), SIGKILL); return 0; }\n")
+GDB_KILL_IS_THE_END = "Program terminated with signal SIGKILL"
+GDB_KILL_IS_A_STOP = "Program received signal SIGKILL"
+
+
+def _ask_gdb_kill_is_the_end():
+    """`yes` when gdb reports a SIGKILL at once as the program's end (Linux); FreeBSD's gdb reports it first as
+    a stop, with the program still there."""
+    cc = shutil.which("gcc") or shutil.which("cc")
+    gdb = shutil.which("gdb")
+    if not cc or not gdb:
+        return MISSING_FORMAT % ("gdb" if cc else "C compiler")
+    with tempfile.TemporaryDirectory(prefix="xwpe-fact-") as folder:
+        source = os.path.join(folder, "killed.c")
+        program = os.path.join(folder, "killed")
+        with open(source, "w") as fh:
+            fh.write(KILLED_PROGRAM)
+        if _run_status([cc, "-o", program, source]) != 0:
+            return "no: the cc did not build the program"
+        said = os.path.join(folder, "said")
+        _run_status(["/bin/sh", "-c", 'exec "$0" -nx -batch -ex run "$1" > "$2" 2>&1', gdb, program, said])
+        with open(said, encoding="utf-8", errors="replace") as fh:
+            words = fh.read()
+    if GDB_KILL_IS_A_STOP in words:
+        return "no: gdb reports a SIGKILL first as a stop, and the end after a continue"
+    return YES if GDB_KILL_IS_THE_END in words else "no: gdb names neither a stop nor an end"
+
+
+LONG_PROGRAM_STEM = 250    # a program named by this many bytes and ".e": the longest a source's name can make
 
 
 def _ask_long_program_name():
@@ -1297,6 +1326,7 @@ FACTS = collections.OrderedDict([
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
+    ("gdb-kill-is-the-end", Fact(_ask_gdb_kill_is_the_end, "gdb reports a SIGKILL at once as the program's end")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -1323,6 +1353,7 @@ DECLARABLE = {
     "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
+    "gdb-kill-is-the-end": "this system's gdb does not report a SIGKILL at once as the program's end: %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
     "read-count": "this host keeps no count of the read calls of a process: %s",
 }

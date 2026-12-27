@@ -10802,7 +10802,6 @@ def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
     guess why.  Where gdb reports the kill as a stop first, he reads it
     there, on its line, and again at the end."""
     _need("gcc", "gdb")
-    stop_first = procinfo.gdb_stops_at_a_kill(tmp_path)
     with WpeSession(str(tmp_path), KILLED_C_PROG, filename="p.c",
                     wait=1.5) as w:
         w.key(CTRL_G, "r", delay=1.0)
@@ -10812,16 +10811,16 @@ def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
         assert _wait_for(w, lambda: SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
             "the box should name the signal that killed the program:\n%s" \
             % _screen(w)
+        stop_first = "received signal " + SIGNAL_WORD in _screen(w)
         w.key("\r", delay=0.5)
         if stop_first:
             assert _wait_for(w, lambda: _mark_line(w) == KILLED_LINE,
                              STEP_TIMEOUT_S), \
                 "the kill is a stop here, on its line:\n%s" % _screen(w)
             w.key(CTRL_G, "r", delay=0.5)
-            assert _wait_for(w, lambda: "terminated" in _screen(w),
-                             START_TIMEOUT_S), \
-                "the box should say that the program was ended:\n%s" % _screen(w)
-            assert SIGNAL_WORD in _screen(w), _screen(w)
+            assert _wait_for(w, lambda: "terminated" in _screen(w)
+                             and SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
+                "the box should say what ended the program:\n%s" % _screen(w)
             w.key("\r", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "the session should end with the program:\n%s" % _screen(w)
