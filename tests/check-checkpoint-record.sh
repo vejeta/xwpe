@@ -56,7 +56,8 @@
 #     we_ai_ckrec.c compiles with -Wswitch-enum.
 #  i  Identity is not decided here.  In we_ai_ckrec.c a comparison of two strings
 #     (strcmp and its kin) is named only by the functions that order and look up
-#     paths, and wpe_seen_size only by ck_maybe_copy.
+#     paths, wpe_seen_size only by ck_maybe_copy, and wpe_seen_nlink only by
+#     ck_has_more_names, which tells whether a file has a name elsewhere, not which it is.
 #  n  A quiet name skipped without asking whether it was written.  In we_ai_ckrec.c
 #     ck_emit_present and ck_emit_then_names read neither member `ignored` nor
 #     `hidden`: they ask ck_is_own_name (the editor's own names, never a row) and
@@ -313,8 +314,8 @@ function name_seen(fn, tok, kind,   body) {
     hit("i", fn, kind " of " tok " outside the functions that order and look up paths")
   if (is_ck && tok == "wpe_seen_size" && fn != "ck_maybe_copy")
     hit("i", fn, "wpe_seen_size outside ck_maybe_copy")
-  if (is_ck && tok == "wpe_seen_nlink")
-    hit("i", fn, "wpe_seen_nlink: identity is not decided from a link count")
+  if (is_ck && tok == "wpe_seen_nlink" && fn != "ck_has_more_names")
+    hit("i", fn, "wpe_seen_nlink outside ck_has_more_names: identity is not decided from a link count")
   if (is_ck && tok == "wpe_seen_kind" && !(fn in KC_SET))
     hit("i", fn, "wpe_seen_kind outside the functions that make an entry")
   if (is_ck_or_ws && (tok in X_SET)) hit("a", fn, kind " of " tok)

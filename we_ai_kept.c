@@ -82,9 +82,10 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmg"
-#define KEPT_LETTERS_ASKS "ENDXMG"
+#define KEPT_LETTERS      "endxmgl"
+#define KEPT_LETTERS_ASKS "ENDXMGL"
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
+#define KEPT_LINKED_IN    'l'          /* WPE_KEPT_MADE, a name for a file that has another one elsewhere */
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
@@ -92,6 +93,7 @@ static char kept_letter(const WpeKeptFile *f)
  const char *at = strchr(KEPT_LETTERS, (char)f->what);
 
  if (f->pending && f->what == WPE_KEPT_ALONE) at = strchr(KEPT_LETTERS, KEPT_IN_GIT);
+ if (f->linked_in && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_LINKED_IN);
  if (at && !f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
@@ -106,6 +108,8 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  f->what = (WpeKeptWhat)(at ? KEPT_LETTERS[at - KEPT_LETTERS_ASKS] : *word);
  f->pending = (char)f->what == KEPT_IN_GIT;
  if (f->pending) f->what = WPE_KEPT_ALONE;
+ f->linked_in = (char)f->what == KEPT_LINKED_IN;
+ if (f->linked_in) f->what = WPE_KEPT_MADE;
  return 0;
 }
 

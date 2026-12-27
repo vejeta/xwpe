@@ -596,7 +596,8 @@ Bugs fixed in 1.6.x:
   the same name at the top, and could be missing.  Rows: tests/test_ai_revert_bits.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
-  it away, and it was the only one.  Rows: tests/test_ai_revert_bits.py.
+  it away, and it was the only one.  Files that a package tool linked in from its store
+  still go with r, while the store has them.  Rows: tests/test_ai_revert_bits.py.
 * The review calls no file removed that is still there: in a folder that a command left
   at mode 0400 (its names can be read, its files cannot) all of them were "removed, no
   copy" when there was no git.  Rows: tests/test_ai_revert_bits.py.

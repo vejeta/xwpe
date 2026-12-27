@@ -282,6 +282,9 @@ WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);
+/* Did the run give this new name to a file that is older than the run and has another name elsewhere?  Its text is not
+   the run's; r takes the name away while the other one stands. */
+int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);
 /* May a revert put the checkpoint's copy back?  Gives the image's number. */
 WPE_CK_RESULT int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image);
 /* How many places were left unseen: notes of both moments and paths nobody

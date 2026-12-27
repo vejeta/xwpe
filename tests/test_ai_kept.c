@@ -39,12 +39,14 @@ static const WpeKeptFile files[] = {
  { .what = WPE_KEPT_ALONE, .pending = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0644, .left = WPE_KEPT_NO_MODE, .after = SHA, .path = "/w/in git still" },
  { .what = WPE_KEPT_ALONE, .pending = 1, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0644, .left = WPE_KEPT_NO_MODE, .path = "/w/in git, maybe his" },
  { .what = WPE_KEPT_BITS, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0644, .left = SETUID_PROGRAM, .after = SHA, .path = "/w/setuid" },
+ { .what = WPE_KEPT_MADE, .linked_in = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .after = SHA, .path = "/w/from a store" },
+ { .what = WPE_KEPT_MADE, .linked_in = 1, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/from a store, maybe his" },
 };
 #define FILES ((int)(sizeof files / sizeof files[0]))
 
 static int same(const WpeKeptFile *a, const WpeKeptFile *b)
 {
- return a->what == b->what && a->asks == b->asks && a->pending == b->pending && a->image == b->image && a->mode == b->mode && a->left == b->left &&
+ return a->what == b->what && a->asks == b->asks && a->pending == b->pending && a->linked_in == b->linked_in && a->image == b->image && a->mode == b->mode && a->left == b->left &&
         strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
 }
 

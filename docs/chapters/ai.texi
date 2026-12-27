@@ -3002,7 +3002,9 @@ its row reads @samp{moved here} and @kbd{r} keeps it.  So does a file that was m
 before the run began and that the checkpoint did not see, for example one that a command
 without a sandbox moved in from another folder; where the system does not tell when a
 file was made, or when the move was from another disk, it reads @samp{new file}.  A file
-the run removed
+that was linked in, as a package tool does it from its store, and still has a name outside
+the project reads @samp{new file} too: @kbd{r} takes the name in the project away, and the
+file stays where it came from.  A file the run removed
 reads @samp{removed} and @kbd{r} writes the checkpoint's copy back, or
 @samp{removed, no copy} when the checkpoint holds none; a file the run made
 unreadable reads @samp{not readable now}, and the pane gives the system's

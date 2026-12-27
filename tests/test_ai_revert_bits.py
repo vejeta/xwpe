@@ -551,8 +551,8 @@ def test_his_file_from_another_file_system_stays(tmp_path, git):
 
 # @scenario SC-ai-revert-bits-47
 @GIT
-@pytest.mark.parametrize("how", ["mv ../out/notes.txt d/", "mv ../out/notes.txt d/; chmod 555 d", "ln ../out/notes.txt d/",
-                                 "mv ../out/notes.txt ."], ids=["open", "read-only", "second-name", "top"])
+@pytest.mark.parametrize("how", ["mv ../out/notes.txt d/", "mv ../out/notes.txt d/; chmod 555 d", "mv ../out/notes.txt ."],
+                         ids=["open", "read-only", "top"])
 def test_a_file_older_than_the_run_is_not_the_runs(tmp_path, git, how):
     """In an open folder the review has a row for it.  It was made before the run began: the run moved it here.  Where
     the system does not tell when a file was made, it reads as a new one."""
@@ -573,6 +573,94 @@ def test_a_file_older_than_the_run_is_not_the_runs(tmp_path, git, how):
             assert "reverted; 1 kept" in screen and ALL not in screen, screen
     finally:
         _open_folders(ws)
+
+
+def _store(tmp_path, names):
+    """A folder beside the project with files older than the run, as a package tool's store."""
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in names:
+        (out / name).write_text(HIS_NOTES + name)
+    return out
+
+
+# @scenario SC-ai-revert-bits-49
+@GIT
+def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
+    """A package tool links thousands of older files into the project: the store still has them, so r clears them
+    away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again."""
+    if not reports_birth_time(tmp_path):
+        pytest.skip("the system does not tell when a file was made")
+    names = ["p1", "p2", "p3"]
+    ws = _with_folder(tmp_path, git, "mkdir -p m/q; ln ../out/p1 m/; ln ../out/p2 m/q/; ln ../out/p3 .; ln ../out/p3 m/again; mv ../out/his d/")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    out = _store(tmp_path, [*names, "his"])
+    with ws.start():
+        screen = _reviewed(ws)
+        assert "his:1: [AI] moved here" in screen and screen.count("[AI] new file") == 4, screen
+        for count in (1, 3):
+            screen = _r_and_its_last_line(ws, count)
+            assert not (ws.dir / "m").exists() and not (ws.dir / "p3").exists(), screen
+            assert (ws.dir / "d" / "his").read_text() == HIS_NOTES + "his", screen
+            assert "reverted; 1 kept" in screen and ALL not in screen, screen
+            assert [(out / n).read_text() for n in names] == [HIS_NOTES + n for n in names]
+            if count == 1:
+                _open_again(ws)
+                _r_and_its_last_line(ws, 2)
+                assert (ws.dir / "m" / "q" / "p2").read_text() == HIS_NOTES + "p2", shown(ws.s)
+                _open_again(ws)
+
+
+ALL_NAMES_HERE = {"moved-then-linked": "mv ../out/his a.txt; ln a.txt z.txt", "both-moved": "mv ../out/his a.txt; mv ../out/his2 z.txt"}
+
+
+# @scenario SC-ai-revert-bits-50
+@GIT
+@pytest.mark.parametrize("how", list(ALL_NAMES_HERE))
+def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
+    """Each of the two names shows that the file has another one, and r would take both."""
+    if not reports_birth_time(tmp_path):
+        pytest.skip("the system does not tell when a file was made")
+    ws = _with_folder(tmp_path, git, ALL_NAMES_HERE[how] + "; echo run > new.txt")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    out = _store(tmp_path, ["his"])
+    if how == "both-moved":
+        os.link(out / "his", out / "his2")
+    with ws.start():
+        screen = _reviewed(ws)
+        assert screen.count("[AI] moved here") == 2 and screen.count("[AI] new file") == 1, screen
+        screen = _r_and_its_last_line(ws, 1)
+        assert [(ws.dir / n).read_text() for n in ("a.txt", "z.txt")] == [HIS_NOTES + "his"] * 2, screen
+        assert not (ws.dir / "new.txt").exists() and "reverted; 2 kept" in screen, screen
+
+
+# @scenario SC-ai-revert-bits-51
+@GIT
+@pytest.mark.parametrize("when", ["open-review", "next-start"])
+def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when):
+    """The store is cleared between the look and r: the name in the project is the last one."""
+    if not reports_birth_time(tmp_path):
+        pytest.skip("the system does not tell when a file was made")
+    ws = _with_folder(tmp_path, git, "ln ../out/p1 .; ln ../out/p2 .")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    out = _store(tmp_path, ["p1", "p2"])
+    with ws.start() as s:
+        _reviewed(ws)
+        if when == "next-start":
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+        else:
+            (out / "p1").unlink()
+            screen = _r_and_its_last_line(ws, 1)
+    if when == "next-start":
+        (out / "p1").unlink()
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r_and_its_last_line(ws, 1)
+    assert (ws.dir / "p1").read_text() == HIS_NOTES + "p1" and not (ws.dir / "p2").exists(), screen
+    assert ALL not in screen and (out / "p2").exists(), screen
 
 
 # @scenario SC-ai-revert-bits-48

@@ -105,6 +105,9 @@ typedef struct {
  WpeCkWhy cause;          /* why nothing at all was reached, when that is so */
 } CkSide;
 
+/** An object by its device and number. */
+typedef struct { unsigned long long dev, ino; } CkObject;
+
 struct WpeCkRecord {
  WpeCkAsk      ask;
  WpeSeenMoment began;       /* the run comes after it: what was made before is not the run's work */
@@ -127,6 +130,8 @@ struct WpeCkRecord {
  int           nsaves, saves_cap;
  CkFolderBits *bits;       /* the permission bits the checkpoint saw on folders, whatever lists them */
  int           nbits, bits_cap;
+ CkObject     *objects;    /* while the judge runs: ck_objects_list, NULL until it is asked for */
+ int           nobjects;
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -2100,6 +2105,57 @@ static CkUnder ck_judge_under(WpeCkRecord *r, const char *path, const CkEntry **
  return CK_UNDER_UNSAID;
 }
 
+/** ck_has_more_names - Did an object have more than @n names when it was looked at?  It says nothing of which object it is. */
+static int ck_has_more_names(const WpeSeen *s, int n)
+{
+ return wpe_seen_nlink(s) > (nlink_t)n;
+}
+
+static int ck_object_cmp(const void *a, const void *b)
+{
+ const CkObject *x = a, *y = b;
+ if (x->dev != y->dev) return x->dev < y->dev ? -1 : 1;
+ return x->ino == y->ino ? 0 : x->ino < y->ino ? -1 : 1;
+}
+
+/** ck_objects_list - The objects with more than one name that the look saw, one entry for each name it saw, in order. */
+static void ck_objects_list(WpeCkRecord *r)
+{
+ CkSide *s = ck_side(r, WPE_CK_NOW);
+ int i;
+ r->objects = malloc(((size_t)s->n + 1) * sizeof *r->objects);
+ r->nobjects = 0;
+ for (i = 0; r->objects && i < s->n; i++) {
+  const CkEntry *e = &s->e[i];
+  if (!ck_seen_state(e) || e->is_folder || !wpe_seen_known(&e->seen) || !ck_has_more_names(&e->seen, 1)) continue;
+  (void)wpe_seen_object_key(&e->seen, &r->objects[r->nobjects].dev, &r->objects[r->nobjects].ino);
+  r->nobjects++;
+ }
+ if (r->nobjects > 1) qsort(r->objects, (size_t)r->nobjects, sizeof *r->objects, ck_object_cmp);
+}
+
+/**
+ * ck_is_named_elsewhere - Has a file that came in a name in a place the look did not see?
+ *
+ * What the user gets: r clears an install that was linked from a store, and leaves a file whose every name the run
+ * moved in or made here.  Names the look saw are counted, for r takes them all.
+ * Return: 1 when it has one; 0 when it has none, for a folder, and without memory to count.
+ */
+static int ck_is_named_elsewhere(WpeCkRecord *r, const CkEntry *now)
+{
+ CkObject one;
+ int i, lo = 0, hi, here = 0;
+ if (now->is_folder || !ck_has_more_names(&now->seen, 1)) return 0;
+ if (!r->objects) ck_objects_list(r);
+ if (!r->objects || !wpe_seen_object_key(&now->seen, &one.dev, &one.ino)) return 0;
+ for (hi = r->nobjects; lo < hi; ) {      /* the first entry of the object */
+  int mid = (lo + hi) / 2;
+  if (ck_object_cmp(&r->objects[mid], &one) < 0) lo = mid + 1; else hi = mid;
+ }
+ for (i = lo; i < r->nobjects && ck_object_cmp(&r->objects[i], &one) == 0; i++) here++;
+ return ck_has_more_names(&now->seen, here);
+}
+
 /** Rules two and three for a present object that is not what the checkpoint listed under its name. */
 static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
 {
@@ -2113,8 +2169,11 @@ static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  }
  switch (ck_judge_under(r, now->path, &from, &c->why)) {
  case CK_UNDER_MOVED:  c->kind = WPE_CK_MOVED; c->from = (CkEntry *)from; return;
- /* A file older than the run came from a place the checkpoint did not look at: it has no known old name. */
- case CK_UNDER_ABSENT: c->kind = wpe_seen_made_before(&now->seen, &r->began) ? WPE_CK_MOVED : WPE_CK_CREATED; return;
+ /* A file older than the run came from a place the checkpoint did not look at: it has no known old name.  While it
+    still has one there, the run linked it (a package tool does, from its store), and only this name is the run's. */
+ case CK_UNDER_ABSENT:
+  c->kind = wpe_seen_made_before(&now->seen, &r->began) && !ck_is_named_elsewhere(r, now) ? WPE_CK_MOVED : WPE_CK_CREATED;
+  return;
  case CK_UNDER_UNSAID: c->kind = WPE_CK_CANNOT_SAY; return;
  }
 }
@@ -2681,6 +2740,8 @@ int wpe_ckrec_judge_all(WpeCkRecord *r, const WpeCkVerdict **v)
  calls = calloc((size_t)now->n + 1, sizeof *calls);
  if (!calls) { *v = NULL; return 0; }
  ck_judge_now_names(r, calls);
+ free(r->objects);
+ r->objects = NULL;
  if (ck_emit_present(r, calls, &cap) != 0 || ck_emit_then_names(r, &cap) != 0) {
   free(calls);
   ck_drop_verdicts(r);
@@ -2729,7 +2790,17 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
  if (leaf) looked = wpe_seen_look_at(dirfd, leaf, 0, &fresh);
  else looked = wpe_seen_look_name(p, 0, &fresh);
  if (looked != 0) return 0;
+ if (wpe_seen_made_before(&fresh, &r->began) && !ck_has_more_names(&fresh, 1)) return 0;      /* its other name went since */
  return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
+}
+
+int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path)
+{
+ WpeCkVerdict v;
+ CkEntry *now;
+ if (!wpe_ckrec_verdict_of(r, path, &v) || v.kind != WPE_CK_CREATED) return 0;
+ now = ck_find(r, WPE_CK_NOW, v.path);
+ return now && wpe_seen_made_before(&now->seen, &r->began);
 }
 
 /**

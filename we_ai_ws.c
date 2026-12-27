@@ -8322,10 +8322,10 @@ static void ws_collect_kept(ws_change **c, int *n, int *cap)
 
 /**
  * ws_kept_take_away - Take away a file the run made, while it is still the one the run left.
- * @f: any window of the editor; @path: the file; @judged: its identity, read just now.
+ * @f: any window of the editor; @path: the file; @k: its entry; @judged: its identity, read just now.
  * Return: 0 when it is gone, -1 when it stays (said in the pane).
  */
-static int ws_kept_take_away(FENSTER *f, const char *path, const WsIdent *judged)
+static int ws_kept_take_away(FENSTER *f, const char *path, const WpeKeptFile *k, const WsIdent *judged)
 {
  char leaf[WPE_PATH_SIZE];
  WpeSeen look;
@@ -8333,7 +8333,8 @@ static int ws_kept_take_away(FENSTER *f, const char *path, const WsIdent *judged
 
  if (opened < 0) return -1;
  if (!opened) return ws_revert_failed(f, "remove", path, WS_OUTSIDE_WORKSPACE);
- if (wpe_seen_look_at(dirfd, leaf, 0, &look) != 0 || !ws_ident_look_same(judged, &look)) {
+ if (wpe_seen_look_at(dirfd, leaf, 0, &look) != 0 || !ws_ident_look_same(judged, &look) ||
+     (k->linked_in && wpe_seen_nlink(&look) < 2)) {      /* the other name went since: this one is the last */
   close(dirfd);
   return ws_revert_left_since(f, path);
  }
@@ -8359,7 +8360,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  stands = ws_kept_judge(k, &now);
  if (stands == WS_KEPT_BACK) return 0;
  if (stands != WS_KEPT_AS_LEFT && stands != WS_KEPT_ASKS) return ws_revert_left_since(f, path);      /* one that asks comes here by his word alone */
- if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, &now);
+ if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
  return ws_restore_snapshot(f, path);
 }
 
@@ -8478,6 +8479,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
   k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
+ k->linked_in = k->what == WPE_KEPT_MADE && wpe_ckrec_is_linked_in(ck_rec, c->path);
  if (c->kind != WPE_CK_STAYED && c->kind != WPE_CK_REMOVED) return;
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
  k->gone = now.what == WS_ID_GONE;
