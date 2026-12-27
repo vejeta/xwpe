@@ -139,6 +139,14 @@ int  wpe_seen_coarse_time(const WpeSeen *s);
 /* 1 when the object of @s was last changed (its text, its bits, its names) no later than that of @mark.  Two objects:
    a file that was written before its folder was closed, by the look at the folder.  0 when a look is missing. */
 int  wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark);
+/* A moment, as the kernel stamps new objects with it. */
+typedef struct { struct timespec moment_at; } WpeSeenMoment;
+void wpe_seen_moment_now(WpeSeenMoment *m);
+/* The moment the object of @s was made; when the system does not tell it, a moment that nothing was made before. */
+void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s);
+/* 1 when the object of @s was made before @m, by a birth time only the kernel sets: whoever made it, it was not
+   somebody who began after @m.  0 when it was made later, or the system does not tell. */
+int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);

@@ -18,6 +18,7 @@ import gui_owner
 import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
+from seen_premise import reports_birth_time
 from test_ai_host_review_turn import shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import AT_THE_START, Ws
@@ -546,6 +547,61 @@ def test_his_file_from_another_file_system_stays(tmp_path, git):
             assert named in pane and ALL not in screen, pane
         finally:
             _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-47
+@GIT
+@pytest.mark.parametrize("how", ["mv ../out/notes.txt d/", "mv ../out/notes.txt d/; chmod 555 d", "ln ../out/notes.txt d/",
+                                 "mv ../out/notes.txt ."], ids=["open", "read-only", "second-name", "top"])
+def test_a_file_older_than_the_run_is_not_the_runs(tmp_path, git, how):
+    """In an open folder the review has a row for it.  It was made before the run began: the run moved it here.  Where
+    the system does not tell when a file was made, it reads as a new one."""
+    told = reports_birth_time(tmp_path)
+    ws =_with_folder(tmp_path, git, how + "; echo run > new.txt")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
+    at = ws.dir / ("notes.txt" if how.endswith(" .") else "d/notes.txt")
+    try:
+        with ws.start() as s:
+            screen = _reviewed(ws)
+            assert "notes.txt:1: [AI] " + ("moved here" if told else "new file") in screen and "new.txt:1: [AI] new file" in screen, screen
+            screen = _r_and_its_last_line(ws, 1)
+            if not told:
+                return
+            assert at.read_text() == HIS_NOTES and not (ws.dir / "new.txt").exists(), screen
+            assert "reverted; 1 kept" in screen and ALL not in screen, screen
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-48
+@GIT
+@pytest.mark.parametrize("when", ["in-the-run", "after-the-run"])
+def test_the_next_start_tells_his_older_file_from_the_runs(tmp_path, git, when):
+    """The editor is killed.  What counts is when the run's checkpoint was taken, not when the next editor started: the
+    run's own file goes, his stays."""
+    ws = _with_folder(tmp_path, git, "mv ../out/notes.txt d/; echo run > new.txt" + ("; " + HOLDS if when == "in-the-run" else ""))
+    os.mkfifo(ws.dir / "go")                      # nobody writes to it: the run waits until it is killed
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
+    told = reports_birth_time(tmp_path)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "new.txt").exists, 40, what="the run's file"), shown(s)
+        if when == "after-the-run":
+            ws.owed()
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
+        ws.open_it()
+        screen = _r_and_its_last_line(ws, 1)
+        assert not told or (ws.dir / "d" / "notes.txt").read_text() == HIS_NOTES, screen
+        assert ALL not in screen or not told, screen
+        assert when == "in-the-run" or not (ws.dir / "new.txt").exists(), screen
 
 
 # @scenario SC-ai-revert-bits-46

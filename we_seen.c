@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -575,6 +576,34 @@ static int seen_time_later(const struct timespec *a, const struct timespec *b)
 int wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark)
 {
  return(wpe_seen_known(s) && wpe_seen_known(mark) && !seen_time_later(&s->seen_ctime, &mark->seen_ctime));
+}
+
+/**
+ * wpe_seen_moment_now - Take the present moment.  @m: receives it.
+ *
+ * The kernel stamps an object with a clock that stands still between two ticks; the fine clock is ahead of it, and a
+ * file made just after the moment would look older than it.  So the coarse one is asked where there is one.
+ */
+void wpe_seen_moment_now(WpeSeenMoment *m)
+{
+#ifdef CLOCK_REALTIME_COARSE
+ if (clock_gettime(CLOCK_REALTIME_COARSE, &m->moment_at) == 0) return;
+#endif
+ if (clock_gettime(CLOCK_REALTIME, &m->moment_at) != 0) memset(m, 0, sizeof *m);
+}
+
+void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s)
+{
+ memset(m, 0, sizeof *m);
+ if (wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL) m->moment_at = s->seen_birth;
+}
+
+/** wpe_seen_made_before - Is an object older than a moment?  (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
+int wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m)
+{
+ if (!wpe_seen_known(s) || !s->seen_has_birth || s->seen_birth_trust != WPE_SEEN_BIRTH_KERNEL) return(0);
+ if (s->seen_birth.tv_nsec == 0) return(s->seen_birth.tv_sec < m->moment_at.tv_sec);
+ return(seen_time_later(&m->moment_at, &s->seen_birth));
 }
 
 /** Can the birth time of these two looks only have gone back between them? */

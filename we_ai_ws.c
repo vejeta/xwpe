@@ -18000,12 +18000,16 @@ static WsLeft ws_cut_read(FENSTER *f, const char *folder, WpeAiLeftReview *left)
  WpeOpenRunRead got = WPE_OPENRUN_UNREADABLE;
  WsLeft what = WS_LEFT_NOTHING;
  const char *why;
+ WpeSeen made_then;
  WpeOpenRun o;
  size_t len;
 
  if (wpe_path_join(path, sizeof path, folder, WPE_OPENRUN_LEAF) != 0 || wpe_journal_read(path, &text, &len, &why) != 0)
   return WS_LEFT_NOTHING;
  rec = ws_new_record();
+ memset(&made_then, 0, sizeof made_then);
+ (void)wpe_seen_look_name(folder, 0, &made_then);      /* the checkpoint made this folder before the run began */
+ if (rec) wpe_ckrec_began_with(rec, &made_then);
  memset(&o, 0, sizeof o);
  if (rec && strlen(text) == len) got = wpe_openrun_read(&o, text, ck_rdir, rec);
  free(text);

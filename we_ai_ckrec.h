@@ -137,6 +137,9 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask);
 /* The workspace folder the caller holds open and checks itself; every other
    watched root is checked after the run. */
 void         wpe_ckrec_hold_root(WpeCkRecord *r, const char *root);
+/* A record made at a later start speaks of a run that began before it: @then is a look at something that was made when
+   that run's checkpoint was taken.  Without its birth no file counts as older than the run. */
+void         wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then);
 void         wpe_ckrec_free(WpeCkRecord *r);
 
 /* Fill one side: every watched folder is given to the walk. */

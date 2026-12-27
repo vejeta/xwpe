@@ -107,6 +107,7 @@ typedef struct {
 
 struct WpeCkRecord {
  WpeCkAsk      ask;
+ WpeSeenMoment began;       /* the run comes after it: what was made before is not the run's work */
  CkSide        side[2];
  char         *tool_root[2]; /* the folder a tool listed, so a listed name's folders are known */
  char         *held_root;    /* the workspace folder: the caller holds it open and checks it itself */
@@ -726,6 +727,11 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder)
  * held by descriptor by the caller, whose check also lets a workspace reached
  * through the user's own link keep working when that link is retargeted.
  */
+void wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then)
+{
+ wpe_seen_moment_of_birth(&r->began, then);
+}
+
 void wpe_ckrec_hold_root(WpeCkRecord *r, const char *root)
 {
  char p[WPE_PATH_SIZE];
@@ -743,6 +749,7 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask)
  WpeCkRecord *r = calloc(1, sizeof *r);
  if (!r) return NULL;
  r->ask = *ask;
+ wpe_seen_moment_now(&r->began);
  return r;
 }
 
@@ -2106,7 +2113,8 @@ static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  }
  switch (ck_judge_under(r, now->path, &from, &c->why)) {
  case CK_UNDER_MOVED:  c->kind = WPE_CK_MOVED; c->from = (CkEntry *)from; return;
- case CK_UNDER_ABSENT: c->kind = WPE_CK_CREATED; return;
+ /* A file older than the run came from a place the checkpoint did not look at: it has no known old name. */
+ case CK_UNDER_ABSENT: c->kind = wpe_seen_made_before(&now->seen, &r->began) ? WPE_CK_MOVED : WPE_CK_CREATED; return;
  case CK_UNDER_UNSAID: c->kind = WPE_CK_CANNOT_SAY; return;
  }
 }
@@ -3164,6 +3172,9 @@ static int ck_sentence_unreadable(char *out, size_t n, const WpeCkVerdict *v)
  */
 static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
 {
+ if (!v->from && (v->is_folder || v->object == WPE_CK_MOVED))
+  return ck_say(out, n,"%s was replaced by something older than the run, which the run moved here, and the "
+                  "checkpoint holds no copy of the old one. r leaves it.", v->path);
  if (v->is_folder)
   return ck_say(out, n,"%s, a folder, was replaced by the folder %s, which the run moved here. "
                   "r leaves it.", v->path, v->from);
@@ -3223,6 +3234,9 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
   return ck_say(out, n,"removed by the run: %s. The checkpoint holds no copy of it, so r cannot "
                   "put it back.", v->path);
  case WPE_CK_MOVED:
+  if (!v->from)
+   return ck_say(out, n,"moved here by the run: %s. It is older than the run and came from a place the checkpoint "
+                   "did not look at. r leaves it where it is.", v->path);
   return ck_say(out, n,"moved by the run: %s is now %s. r leaves it where it is.", from, v->path);
  case WPE_CK_MOVED_HIDDEN:
   return ck_say(out, n,"moved by the run: %s is now %s, a hidden name the review does not list. "

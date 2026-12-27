@@ -635,6 +635,38 @@ static void table_changed_by_then(void)
  chk_int("no look of the folder", wpe_seen_changed_by_then(&file, &none), 0);
 }
 
+/** A file is older than a moment only by a birth the kernel alone sets, and a birth in whole seconds only by a whole second. */
+static void table_made_before(void)
+{
+ WpeSeen file;
+ WpeSeenMoment m = { { BASE_CTIME, BASE_NSEC } };
+
+ rec_base(&file);
+ file.seen_has_birth = 1;
+ file.seen_birth_trust = WPE_SEEN_BIRTH_KERNEL;
+ file.seen_birth.tv_sec = BASE_CTIME;
+ file.seen_birth.tv_nsec = BASE_NSEC - 1;
+ chk_int("made a tick before", wpe_seen_made_before(&file, &m), 1);
+ file.seen_birth_trust = WPE_SEEN_BIRTH_BACK_ONLY;
+ chk_int("a birth its owner can set back", wpe_seen_made_before(&file, &m), 0);
+ file.seen_birth_trust = WPE_SEEN_BIRTH_KERNEL;
+ file.seen_birth.tv_nsec = BASE_NSEC;
+ chk_int("made in the same tick", wpe_seen_made_before(&file, &m), 0);
+ file.seen_birth.tv_nsec = 0;
+ chk_int("whole seconds, the same second", wpe_seen_made_before(&file, &m), 0);
+ file.seen_birth.tv_sec = BASE_CTIME - 1;
+ chk_int("whole seconds, the second before", wpe_seen_made_before(&file, &m), 1);
+ wpe_seen_moment_of_birth(&m, &file);
+ chk_int("not before its own birth", wpe_seen_made_before(&file, &m), 0);
+ file.seen_birth.tv_sec--;
+ chk_int("an older one is", wpe_seen_made_before(&file, &m), 1);
+ file.seen_has_birth = 0;
+ chk_int("no birth is told", wpe_seen_made_before(&file, &m), 0);
+ wpe_seen_moment_of_birth(&m, &file);
+ file.seen_has_birth = 1;
+ chk_int("nothing is before a moment nobody told", wpe_seen_made_before(&file, &m), 0);
+}
+
 /** Row 1: every line of the judge, with no file system involved. */
 static void test_the_table(void)
 {
@@ -644,6 +676,7 @@ static void test_the_table(void)
  table_step_d();
  table_after_own_change();
  table_changed_by_then();
+ table_made_before();
  table_judge_proved();
  table_judge_contradicted();
  table_unknown();

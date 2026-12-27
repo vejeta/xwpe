@@ -2420,7 +2420,8 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
     assert (out / "v.txt").exists(), "the revert removed a file of the folder the link leads to"
     txt = _trace_text(trace)
     assert "changeset revert failed %s" % (ln / "t.c") in txt, txt
-    assert "changeset revert failed %s" % (ln / "v.txt") in txt, txt
+    if not reports_birth_time(tmp_path):          # else it is older than the run: "moved here", and r never tries
+        assert "changeset revert failed %s" % (ln / "v.txt") in txt, txt
     assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
 
 
