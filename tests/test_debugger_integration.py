@@ -10153,13 +10153,15 @@ def test_pause_under_pdb_with_a_breakpoint_shows_the_scripts_line_not_pdbs(
 
 # A script with a frame under the loop's, holding a local the loop's frame
 # has not: a watch on it reads only in the frame the Stack window selected.
+# The file is written by its descriptor: open() for text runs a line of Python's
+# own codecs at each turn, and a Pause that falls there has that frame on top.
 PY_NESTED_PROG = (
-    "import time\n"
+    "import os, time\n"
     "print('ready', flush=True)\n"
     "def tick(path):\n"
+    "    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)\n"
     "    while True:\n"
-    "        with open(path, 'a') as f:\n"
-    "            f.write('x')\n"
+    "        os.write(fd, b'x')\n"
     "        time.sleep(0.2)\n"
     "def outer(path):\n"
     "    marker = 77\n"
