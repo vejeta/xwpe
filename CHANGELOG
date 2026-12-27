@@ -3544,6 +3544,12 @@ Changes
   your lines is on the stack (a runtime thread), nothing is marked and the
   status row says so; the Stack window shows where it stands.
 
+* A breakpoint belongs to the file it was set in. The list kept the file's
+  name only: in a subfolder, with the window closed before the session
+  started, a Python script did not stop on it, and two files of the same name
+  in two folders showed each other's marks and stopped at each other's lines.
+  A project now writes a file in one of its subfolders as folder/name.
+
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
   raises KeyboardInterrupt in your script, and stops on your script's next
   line, also in an endless loop that a Step Over or Finish would never come

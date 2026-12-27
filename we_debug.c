@@ -7283,6 +7283,103 @@ int e_make_stack(FENSTER *f)
    return(e_d_frame_follow(f, b));
 }
 /*******************************************************/
+/* ---- which file a breakpoint is in ---- */
+
+/* The list keeps each breakpoint's file by its whole path, so it stays in
+   that file when its window is closed, and two files named alike in two
+   folders keep their own. */
+
+/**
+ * e_d_brk_is_file - Is the list's @file the file at @path?
+ *
+ * The same file reached over a link is the same file.  A name without a
+ * folder is what a project written by an earlier version holds when the
+ * project's folder has no such file: it stands for that name in any folder.
+ * Return: 1 when it is.
+ */
+static int e_d_brk_is_file(const char *file, const char *path)
+{
+ char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+
+ if (!strcmp(file, path))
+  return(1);
+ if (file[0] && !strchr(file, DIRC))
+  return(!strcmp(file, e_ds_file_last_name(path)));
+ if (!realpath(file, a) || !realpath(path, b))
+  return(0);
+ return(!strcmp(a, b));
+}
+
+/**
+ * e_d_brk_window_path - The whole path of the file window @f holds, or its
+ * name alone when the two do not fit.
+ * @f: the window; @out, @n: receives the path.
+ * Return: @out, or NULL for a window that holds no file of the user's.
+ */
+static const char *e_d_brk_window_path(const FENSTER *f, char *out, size_t n)
+{
+ const char *name = e_window_file_name(f);
+
+ if (name == NULL ||
+     (wpe_path_join(out, n, f->dirct, name) && wpe_path_copy(out, n, name)))
+  return(NULL);
+ return(out);
+}
+
+/**
+ * e_d_brk_window_shows - Does window @f show the list's file @file?
+ */
+static int e_d_brk_window_shows(const FENSTER *f, const char *file)
+{
+ char path[WPE_PATH_SIZE];
+
+ return(e_d_brk_window_path(f, path, sizeof path) != NULL &&
+        e_d_brk_is_file(file, path));
+}
+
+/**
+ * e_d_brk_project_path - The whole path of a file a project's breakpoint
+ * names: a relative name is taken from the project's folder.
+ * @name: the name in the project file.
+ * Return: a new string the caller frees, or NULL when memory ran out.
+ */
+static char *e_d_brk_project_path(const char *name)
+{
+ char path[WPE_PATH_SIZE];
+ char *dir = name[0] == DIRC ? NULL : e_prj_dir();
+ int whole;
+
+ whole = dir != NULL && !wpe_path_join(path, sizeof path, dir, name) &&
+         (strchr(name, DIRC) || access(path, F_OK) == 0);
+ FREE(dir);
+ return(WpeStrdup(whole ? path : name));
+}
+
+/**
+ * e_d_brk_project_name - How a project names the breakpoint file @file: from
+ * the project's folder when it is in it, so the project can be moved, else by
+ * its whole path.  A path with the list's separator ";" in it cannot be
+ * written and goes by its name alone.
+ * @file: the list's name for it.
+ * Return: a part of @file.
+ */
+const char *e_d_brk_project_name(const char *file)
+{
+ char *dir = e_prj_dir();
+ size_t len = dir ? strlen(dir) : 0;
+ const char *name = file;
+
+ if (len > 0 && !strncmp(file, dir, len) && file[len] == DIRC)
+  name = file + len + 1;
+ else if (len > 0 && dir[len - 1] == DIRC && !strncmp(file, dir, len))
+  name = file + len;
+ FREE(dir);
+ if (strchr(name, ';'))
+  name = e_ds_file_last_name(file);
+ return(name);
+}
+
+/*******************************************************/
 /** resyncing schirm - screen output with breakpoints **/
 
 int e_brk_schirm(FENSTER *f)
@@ -7296,7 +7393,7 @@ int e_brk_schirm(FENSTER *f)
  s->brp[0]=0;
  for(i=0;i<e_d_nbrpts;i++)
  {
-  if(e_window_title_is(f, e_d_sbrpts[i]))
+  if(e_d_brk_window_shows(f, e_d_sbrpts[i]))
   {
    for(n=1;n<= (s->brp[0]);n++) if(e_d_ybrpts[i]==(s->brp[n])) break;
    if(n>s->brp[0]) 
@@ -7355,15 +7452,18 @@ int e_d_reinit_brks(FENSTER * f,char * prj)
             command of its own: that breakpoint is not taken */
          if(line>0 && e_d_sendable(f, name, E_D_NOT_SENT_FILE)) {
 /**** hopefully we have filename and line number ****/
-           files[n]=name;
+           files[n]=e_d_brk_project_path(name);
            rows[n]=line;
-           n++;
+           if (files[n] != NULL)
+            n++;
          }
        }
      }
      name+=e+1;
    }
    e_d_brk_list_replace(f->ed, files, rows, n);
+   while (n > 0)
+    FREE(files[--n]);
    FREE(files);
    FREE(rows);
    FREE(prj2);
@@ -7407,6 +7507,8 @@ typedef struct
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
+static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
 static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id);
 static void e_d_brk_disarm_all(ECNT *cn);
@@ -7580,7 +7682,8 @@ static int e_d_brk_index_of(const char *file, int line)
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
-  if (e_d_ybrpts[i] == line && !strcmp(e_d_sbrpts[i], file))
+  if (e_d_ybrpts[i] == line && !e_d_brk_is_start_entry(i) &&
+      e_d_brk_is_file(e_d_sbrpts[i], file))
    return(i);
  return(-1);
 }
@@ -7588,7 +7691,7 @@ static int e_d_brk_index_of(const char *file, int line)
 /**
  * e_d_brk_drawn_hollow - Is the breakpoint on @line of @file drawn as the
  * outline of the red bar, because the debugger has not confirmed it?
- * @file: the window's file name; @line: 1-based.
+ * @f: the window that paints it; @line: 1-based.
  *
  * Asked by the line painter, so the user sees at a glance which marks the
  * debugger really has and which wait for the next stop or were refused.
@@ -7596,13 +7699,14 @@ static int e_d_brk_index_of(const char *file, int line)
  * solid, as it always was.
  * Return: 1 for a hollow one.
  */
-int e_d_brk_drawn_hollow(const char *file, int line)
+int e_d_brk_drawn_hollow(const FENSTER *f, int line)
 {
+ char path[WPE_PATH_SIZE];
  int i;
 
- if (!e_d_session_runs())
+ if (!e_d_session_runs() || !e_d_brk_window_path(f, path, sizeof path))
   return(0);
- i = e_d_brk_index_of(file, line);
+ i = e_d_brk_index_of(path, line);
  if (i < 0)
   return(0);
  return(e_d_brk_state[i] != E_D_BRK_VERIFIED);
@@ -7641,6 +7745,8 @@ static char e_d_place_why[E_D_BRK_MSG_MAX];
 static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
                         char *place, size_t n)
 {
+ if (syntax != E_D_SYNTAX_PDB && syntax != E_D_SYNTAX_JDB)
+  file = e_d_brk_name(syntax, file);
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
 }
@@ -7694,6 +7800,43 @@ typedef struct
 
 static E_D_BRK_GONE *e_d_brk_gone;
 static int e_d_brk_ngone;
+
+/**
+ * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
+ * called, so the breakpoint is set, and cleared, in the one the user marked:
+ * its name alone, as a program's debug data has it; its whole path when the
+ * list also knows a file of that name in another folder; and for gdb, which
+ * matches the end of a path, the path from the debugged program's folder for
+ * a file in a subfolder of it.
+ * @syntax: how the debugger reads a place; @file: the list's name for it.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
+{
+ const char *name = e_ds_file_last_name(file);
+ char main_path[WPE_PATH_SIZE];
+ const char *folder_end;
+ size_t len;
+ int i;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (strcmp(e_d_sbrpts[i], file) &&
+      !strcmp(e_ds_file_last_name(e_d_sbrpts[i]), name))
+   return(file);
+ for (i = 0; i < e_d_brk_ngone; i++)
+  if (strcmp(e_d_brk_gone[i].file, file) &&
+      !strcmp(e_ds_file_last_name(e_d_brk_gone[i].file), name))
+   return(file);
+ if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
+     e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) &&
+     (folder_end = strrchr(main_path, DIRC)) != NULL)
+ {
+  len = folder_end - main_path + 1;
+  if (!strncmp(file, main_path, len))
+   return(file + len);
+ }
+ return(name);
+}
 
 /**
  * e_d_brk_must_wait - Does a breakpoint change have to wait for the next
@@ -8102,7 +8245,7 @@ static BUFFER *e_d_brk_buffer_of(const char *file)
  int g;
 
  for (g = cn->mxedt; g > 0; g--)
-  if (e_window_title_is(cn->f[g], file))
+  if (e_d_brk_window_shows(cn->f[g], file))
    return(e_window_text(cn->f[g]));
  return(NULL);
 }
@@ -8163,7 +8306,9 @@ static int e_d_brk_list_add(const char *file, int line)
  */
 static int e_d_brk_toggle_off(FENSTER *f, int line)
 {
- int i = e_d_brk_index_of(f->datnam, line);
+ char path[WPE_PATH_SIZE];
+ int i = e_d_brk_window_path(f, path, sizeof path) ?
+         e_d_brk_index_of(path, line) : -1;
  int tells = e_d_swtch && e_d_brk_route_tells();
  int id;
 
@@ -8177,7 +8322,7 @@ static int e_d_brk_toggle_off(FENSTER *f, int line)
   return(0);
  if (tells)
   return(e_d_brk_route(f->ed));
- return(e_d_brk_disarm(f->ed, f->datnam, line, id));
+ return(e_d_brk_disarm(f->ed, path, line, id));
 }
 
 /**
@@ -8193,7 +8338,10 @@ static int e_d_brk_toggle_off(FENSTER *f, int line)
  */
 static int e_d_brk_toggle_on(FENSTER *f, int line)
 {
- if (e_d_brk_list_add(f->datnam, line) < 0)
+ char path[WPE_PATH_SIZE];
+
+ if (!e_d_brk_window_path(f, path, sizeof path) ||
+     e_d_brk_list_add(path, line) < 0)
  {
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
@@ -8238,7 +8386,7 @@ static int e_d_brk_lines_dropped(const char *file, int lo, int hi,
 
  for (i = e_d_nbrpts - 1; i >= 0; i--)
  {
-  if (strcmp(e_d_sbrpts[i], file))
+  if (e_d_brk_is_start_entry(i) || !e_d_brk_is_file(e_d_sbrpts[i], file))
    continue;
   row = e_d_ybrpts[i] - 1;
   hit = (row >= lo && row < hi);
@@ -8297,8 +8445,8 @@ static void e_d_brk_revive_moved(const char *file, int from)
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!strcmp(e_d_sbrpts[i], file) && e_d_ybrpts[i] - 1 >= from &&
-      e_d_brk_unsent(i))
+  if (!e_d_brk_is_start_entry(i) && e_d_brk_is_file(e_d_sbrpts[i], file) &&
+      e_d_ybrpts[i] - 1 >= from && e_d_brk_unsent(i))
    e_d_brk_gone_revive(i);
 }
 
@@ -8325,7 +8473,8 @@ static int e_d_brk_lines_shifted(const char *file, int y, int n_del, int delta,
     on rows the change kept still have their line read again: a join that
     leaves the rows as many puts the code on another line of the file. */
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!strcmp(e_d_sbrpts[i], file) && e_d_ybrpts[i] - 1 >= y)
+  if (!e_d_brk_is_start_entry(i) && e_d_brk_is_file(e_d_sbrpts[i], file) &&
+      e_d_ybrpts[i] - 1 >= y)
   {
    if (moved == 0 && (b = e_d_brk_buffer_of(file)) != NULL)
     lineof = e_buffer_line_table(b, &nrows);
@@ -8536,7 +8685,7 @@ void e_d_brk_rows_of_lines(FENSTER *f)
  if (b == NULL)
   return;
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!e_d_brk_is_start_entry(i) && e_window_title_is(f, e_d_sbrpts[i]) &&
+  if (!e_d_brk_is_start_entry(i) && e_d_brk_window_shows(f, e_d_sbrpts[i]) &&
       e_d_lbrpts[i] > 0)
    e_d_ybrpts[i] = e_buffer_row_of_line(b, e_d_lbrpts[i]) + 1;
 }
@@ -8570,7 +8719,7 @@ static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n)
   if (e_d_swtch)
    e_d_brk_gone_revive(i);
   for (g = cn->mxedt; g > 0; g--)
-   if (e_window_title_is(cn->f[g], files[k]))
+   if (e_d_brk_window_shows(cn->f[g], files[k]))
     e_brk_schirm(cn->f[g]);
  }
  e_d_brk_route(cn);
@@ -8612,15 +8761,17 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
                             const int *rows_removed, int n_removed,
                             const int *rows_added, int n_added)
 {
+ char path[WPE_PATH_SIZE];
  const char *file;
  int changed, touched;
 
  if (b == NULL || b->f == NULL || e_window_file_name(b->f) == NULL)
   return;
- file = e_window_file_name(b->f);
- e_d_keys_lines_moved(&e_d_kept, NULL, file, y + n_del, n_ins - n_del);
+ e_d_keys_lines_moved(&e_d_kept, NULL, e_window_file_name(b->f), y + n_del,
+                      n_ins - n_del);
  if (e_d_nbrpts == 0 && n_added == 0)
   return;
+ file = e_d_brk_window_path(b->f, path, sizeof path);
  changed = e_d_lines_kept_in_place(n_del, n_ins);
  touched = e_d_brk_lines_dropped(file, y + changed, y + n_del, rows_removed,
                                  n_removed);
@@ -21145,7 +21296,8 @@ static int e_d_user_brk_on(const char *file, int line)
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
-  if (e_d_lbrpts[i] == line && !strcmp(e_d_sbrpts[i], file))
+  if (e_d_lbrpts[i] == line && !e_d_brk_is_start_entry(i) &&
+      e_d_brk_is_file(e_d_sbrpts[i], file))
    return(1);
  return(0);
 }
@@ -21356,14 +21508,10 @@ static void e_d_dap_say_answer_at_stop(int i)
  */
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs)
 {
- char path[WPE_PATH_SIZE], a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
 
  e_d_brk_path_of(cn, name, path, sizeof(path));
- if (!strcmp(path, abs))
-  return(1);
- if (!realpath(path, a) || !realpath(abs, b))
-  return(0);
- return(!strcmp(a, b));
+ return(e_d_brk_is_file(path, abs));
 }
 
 /**
@@ -21434,9 +21582,9 @@ static int e_d_brk_line_send(int set, const char *file, const char *path,
  * @cn: the editor; @file: the name the breakpoint list keeps;
  * @out, @size: receives the path.
  *
- * The window that shows the file gives its directory, so a breakpoint in a
- * file opened from elsewhere is set in that file; a file no window shows is
- * named as the list has it.
+ * The list keeps the whole path.  A name without a folder (an older
+ * project's) takes the folder of the window that shows it, and is named as
+ * the list has it when none does.
  */
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size)
 {
@@ -21830,6 +21978,23 @@ static struct {
 } e_d_goto_target;
 
 /**
+ * e_d_goto_path - The whole path of the file Go to cursor was pressed in, as
+ * the breakpoint list keeps a file.
+ * Return: it, until the next call; "" when no file was taken.
+ */
+static const char *e_d_goto_path(void)
+{
+ static char path[WPE_PATH_SIZE];
+
+ if (!e_d_goto_target.file[0] ||
+     wpe_path_join(path, sizeof path, e_d_goto_target.dirct,
+                   e_d_goto_target.file) &&
+     wpe_path_copy(path, sizeof path, e_d_goto_target.file))
+  path[0] = '\0';
+ return(path);
+}
+
+/**
  * e_d_goto_take_target - Remember the file of the window Go to cursor was
  * pressed in.
  * @f: that window.
@@ -21854,15 +22019,10 @@ static void e_d_goto_take_target(FENSTER *f)
  */
 static void e_d_cursor_brk_aim(int line)
 {
- char *full;
-
  snprintf(e_d_cursor_brk.file, sizeof(e_d_cursor_brk.file), "%s",
-          e_d_goto_target.file);
- full = e_mkfilename(e_d_goto_target.dirct, e_d_goto_target.file);
+          e_d_goto_path());
  snprintf(e_d_cursor_brk.path, sizeof(e_d_cursor_brk.path), "%s",
-          full ? full : e_d_goto_target.file);
- if (full)
-  FREE(full);
+          e_d_cursor_brk.file);
  e_d_cursor_brk.line = line;
  e_d_cursor_brk.id = 0;
 }
@@ -21887,7 +22047,7 @@ static void e_d_dap_add_start_cursor(void)
 {
  if (e_d_goto_start_line <= 0 || !g_dap)
   return;
- if (e_d_user_brk_on(e_d_goto_target.file, e_d_goto_start_line))
+ if (e_d_user_brk_on(e_d_goto_path(), e_d_goto_start_line))
   return;
  e_d_cursor_brk_aim(e_d_goto_start_line);
  if (e_dap_add_breakpoint(g_dap, e_d_cursor_brk.path, e_d_cursor_brk.line) < 0)
@@ -21907,7 +22067,7 @@ static void e_d_dap_add_start_cursor(void)
  */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 {
- if (!e_d_user_brk_on(e_d_goto_target.file, line))
+ if (!e_d_user_brk_on(e_d_goto_path(), line))
  {
   e_d_cursor_brk_aim(line);
   if (!e_d_cursor_brk_told())
@@ -21930,7 +22090,7 @@ static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 static int e_d_cursor_brk_went_with_start(int line)
 {
  return(e_d_cursor_brk.set && e_d_cursor_brk.line == line &&
-        !strcmp(e_d_cursor_brk.file, e_d_goto_target.file));
+        !strcmp(e_d_cursor_brk.file, e_d_goto_path()));
 }
 
 /**
@@ -21950,7 +22110,7 @@ static int e_d_run_to_cursor_line(FENSTER *f, int line)
 {
  int ret;
 
- if (e_d_user_brk_on(e_d_goto_target.file, line))
+ if (e_d_user_brk_on(e_d_goto_path(), line))
   return(e_deb_run(f));
  if (!e_d_cursor_brk_went_with_start(line))
  {
@@ -22001,7 +22161,7 @@ static int e_d_gdb_run_to_line(FENSTER *f, int line)
 
  if (e_d_goto_target.file[0])
  {
-  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, e_d_goto_target.file,
+  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, e_d_goto_path(),
                       line, str, sizeof(str)))
   {
    e_d_ga_notice(e_d_place_why, NULL);     /* the program is not resumed */
