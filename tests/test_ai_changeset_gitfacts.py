@@ -778,6 +778,17 @@ def test_a_hooks_folder_spelled_as_git_expands_it_asks(tmp_path, what, start):
 
 
 # @scenario SC-ai-contain-r5-facts-hooks
+def test_an_old_gits_printed_option_is_not_taken_for_the_hooks_folder(tmp_path):
+    """An old git prints an option it does not know back as a line of its answer.  It is not asked with one, so no
+    folder of that name is taken for the hooks folder."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "--path-format=absolute").mkdir()
+    txt = _write_at_auto(tmp_path, ws, "--path-format=absolute/notes.txt", env=_old_git(tmp_path))
+    assert "agent write protected" not in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
 def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
     """A git older than 2.31 does not know --path-format.  The hooks folder is learned from such a git all the same:
     here one the setting names by the account's home, as ~name/, so a write into it asks."""
