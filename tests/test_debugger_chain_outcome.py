@@ -28,11 +28,16 @@ from test_startplan_debug import (CTRL_G, SEED_C, RUN_IT, USE_MINE, RAN_WAIT, SE
                                   _debug_box, _screen, _wait)
 from test_startplan_pdb_jdb_apart import (PdbFolder, STOP_S, ENTER, _stopped,
                                           _traced_sends, needs_pdb)
-from test_startplan_gdb_apart import GdbFolder, needs_gdb
+from test_startplan_gdb_apart import GdbFolder
+from host_tools import gdb_program, needs
+
+# Every row here goes past the box, so gdb is one the editor starts.
+needs_gdb = needs("gcc|cc", "gdb", "fact:gdb-safe-path")
 
 NOTICE_BOX = "Message"     # the title of the box a debugger's refusal is shown in
 PROMPT_S = 8              # a quarter second of silence is far inside this
 ASAN_SLOW = 1.0
+BUILD_S = 60              # the build of a program of a few lines, by the row itself
 
 
 def _text(screen):
@@ -265,9 +270,10 @@ class HeldGdb:
         os.mkfifo(self.go)
         bindir = tmp_path / "held-bin"
         bindir.mkdir()
-        gdb = bindir / "gdb"
+        name = gdb_program()
+        gdb = bindir / name
         gdb.write_text("#!/bin/sh\n: > '%s'\nread -r go < '%s'\nexec '%s' \"$@\"\n"
-                       % (self.up, self.go, shutil.which("gdb")))
+                       % (self.up, self.go, shutil.which(name)))
         gdb.chmod(0o755)
         env = dict(folder.env(), PATH="%s:%s" % (bindir, os.environ.get("PATH", "")))
         self.session = WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env)
@@ -380,7 +386,8 @@ def test_gdb_a_program_without_debug_information_is_no_refusal(tmp_path):
     with HeldGdb(folder, tmp_path) as held:
         s = held.s
         held.start_and_hold(folder.ws / "t.e")          # the build would write over it any sooner
-        shutil.copy("/usr/bin/true", str(folder.ws / "t.e"))
+        subprocess.run([shutil.which("gcc") or shutil.which("cc"), "-s", "-o", str(folder.ws / "t.e"),
+                        str(folder.ws / "t.c")], check=True, timeout=BUILD_S)
         held.let_go()
         assert _wait(s, lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
             folder.traced()

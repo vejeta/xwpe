@@ -930,6 +930,34 @@ def _ask_gdb_kill_is_the_end():
     return YES if GDB_KILL_IS_THE_END in words else "no: gdb names neither a stop nor an end"
 
 
+def gdb_program():
+    """The name of the gdb the editor starts here, as we_platform.h has it: OpenBSD's own gdb is 6.3 and its
+    package installs egdb, which goes first there when it is installed.  A stand-in for gdb goes by this name."""
+    if sys.platform.startswith("openbsd") and shutil.which("egdb"):
+        return "egdb"
+    return "gdb"
+
+
+def _gdb_takes(command):
+    """`yes` when the gdb the editor starts takes one command, else why not."""
+    gdb = shutil.which(gdb_program())
+    if not gdb:
+        return MISSING_FORMAT % "gdb"
+    if _run_status([gdb, "-nx", "-batch", "-ex", command]) == 0:
+        return YES
+    return "no: %s refuses `%s`" % (os.path.basename(gdb), command)
+
+
+def _ask_gdb_safe_path():
+    """`yes` when gdb can be told which folders it may load scripts from (7.5 or later); the editor starts no other."""
+    return _gdb_takes("set auto-load safe-path /")
+
+
+def _ask_gdb_python():
+    """`yes` when gdb was built with Python; NetBSD's own was not."""
+    return _gdb_takes("python pass")
+
+
 LONG_PROGRAM_STEM = 250    # a program named by this many bytes and ".e": the longest a source's name can make
 
 
@@ -1327,6 +1355,8 @@ FACTS = collections.OrderedDict([
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("gdb-kill-is-the-end", Fact(_ask_gdb_kill_is_the_end, "gdb reports a SIGKILL at once as the program's end")),
+    ("gdb-safe-path", Fact(_ask_gdb_safe_path, "gdb can be told which folders it may load scripts from")),
+    ("gdb-python", Fact(_ask_gdb_python, "gdb runs Python scripts")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -1354,6 +1384,8 @@ DECLARABLE = {
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "gdb-kill-is-the-end": "this system's gdb does not report a SIGKILL at once as the program's end: %s",
+    "gdb-safe-path": "this system's gdb is older than 7.5, which the editor refuses to start: %s",
+    "gdb-python": "this system's gdb was built without Python: %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
     "read-count": "this host keeps no count of the read calls of a process: %s",
 }
