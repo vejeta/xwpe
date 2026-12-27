@@ -7,6 +7,7 @@
 
 #include "messages.h"
 #include "edit.h"
+#include "we_rowkey.h"
 #include "we_rowread.h"
 #include "progr.h"
 #include "we_fdloop.h"
@@ -407,6 +408,7 @@ static void e_d_gm_deliver_overlong(const char *head, size_t kept,
                                     size_t dropped, void *io);   /* (below) */
 static void e_d_ga_run_begins(void);         /* the program runs again */
 static int  e_d_ga_pause_takes_sync(FENSTER *f);
+static int  e_d_ga_go_pending(void);         /* a run waits for gdb's answers */
 static void e_d_ga_owe_settle(int owed);     /* interrupts gdb may answer */
 static int  e_d_ga_at_stop(void);            /* gdb stopped, nothing asked */
 static int  e_d_ga_brk_sync(ECNT *cn);       /* tell gdb the list's changes */
@@ -2190,6 +2192,201 @@ static int e_d_gdb_follow_up_after_finish(void)
 /* The line the run's reader hands to the answer, reused per line. */
 static E_D_LINE e_d_run_line;
 
+/* ---- an interrupt gdb took for itself ---- */
+
+/* gdb's answer to an interrupt that did not reach the program: "Quit" under MI,
+   a prompt with no words from the line interface.  It says it at
+   its prompt, before it has read the command that lets the program go on, and
+   also when the interrupt cut that command short: the same words, and in the
+   first case the program is about to run with no interrupt left to stop it.
+   So the run asks: gdb reads the question behind the command, and answers it
+   only when nothing runs. */
+#define E_D_GDB_QUIT       "Quit"
+#define E_D_RUNS_MARK      "xwpe-nothing-runs-"
+#define E_D_RUNS_ASK_FMT   "echo " E_D_RUNS_MARK "%d\\n\n"
+#define E_D_RUNS_DIGITS    12     /* room for the question's number */
+
+/* What gdb says when it has read Finish's command, before the program runs. */
+#define E_D_GDB_FINISH_LEAD "Run till exit"
+
+/* What the last line gdb wrote during the run was. */
+#define E_D_SAID_NOTHING   0   /* none since its last prompt, but that a command was read */
+#define E_D_SAID_STOP      1   /* words of its own: a prompt behind them is a stop */
+#define E_D_SAID_QUIT      2   /* its answer to an interrupt */
+#define E_D_SAID_MARK      3   /* its answer to the question */
+
+static const char *e_d_prompt_text(void);   /* (below) */
+
+static struct
+{
+ int sent;                 /* the interrupts sent since the program was let go */
+ int asked;                /* the questions sent during this run */
+ int back;                 /* the newest of them that was answered */
+ int stopped;              /* the program's stop was read before the answer */
+ int said;                 /* E_D_SAID_* */
+} e_d_runs;
+
+/** e_d_runs_forget - A command lets the program go on: nothing is asked yet. */
+static void e_d_runs_forget(void)
+{
+ memset(&e_d_runs, 0, sizeof e_d_runs);
+}
+
+/** e_d_runs_open - Is the answer to the newest question still to come? */
+static int e_d_runs_open(void)
+{
+ return(e_d_runs.asked > e_d_runs.back);
+}
+
+/**
+ * e_d_runs_cut_short - Did the interrupt end the command before the program
+ * ran?  The user is stopped where he stood, and his Pause did it.
+ */
+static int e_d_runs_cut_short(void)
+{
+ return(e_d_runs.asked > 0 && !e_d_runs_open() && !e_d_runs.stopped);
+}
+
+/**
+ * e_d_runs_drop_old - At a stop, no interrupt sent before the program was let
+ * go is owed any more: one that waited in the program would have been its
+ * first stop.  Without this an extra press of Pause would be owed for the rest
+ * of the session, and a SIGINT the program raises itself taken for it.
+ */
+static void e_d_runs_drop_old(void)
+{
+ if (e_deb_type == DEB_GDB && e_d_run.int_owed > e_d_runs.sent)
+  e_d_run.int_owed = e_d_runs.sent;
+}
+
+/** e_d_runs_ask - Ask gdb, behind what it has not read yet, whether nothing runs. */
+static void e_d_runs_ask(void)
+{
+ char cmd[sizeof E_D_RUNS_ASK_FMT + E_D_RUNS_DIGITS];
+
+ if (WPE_FMT_WHOLE(cmd, E_D_RUNS_ASK_FMT, e_d_runs.asked + 1) != WPE_FMT_OK)
+  return;
+ if (e_d_send_cmd(cmd) != WPE_FD_WRITE_REFUSED)
+  e_d_runs.asked++;
+}
+
+/**
+ * e_d_runs_quit - gdb took an interrupt of the run for itself.
+ *
+ * The user pressed Pause and the program is to stop, whether gdb had read the
+ * command or not: the question goes out and the interrupt once more.  With the
+ * program known to be stopped nothing is interrupted any more; only a question
+ * the interrupt took away is asked again, so this always comes to an end.
+ */
+static void e_d_runs_quit(void)
+{
+ if (e_d_run.int_owed > 0)
+  e_d_run.int_owed--;
+ if (e_d_runs.stopped || e_d_runs.back > 0)
+ {
+  if (e_d_runs_open())
+   e_d_runs_ask();
+  return;
+ }
+ e_d_out_clear();                /* what gdb said of a command it gave up is no stop */
+ e_d_runs_ask();
+ (void)e_d_run_interrupt(e_d_run.interrupt_for);
+}
+
+/**
+ * e_d_runs_line_is_quit - Is this line gdb's answer to an interrupt, and
+ * nothing else?
+ * @line: gdb's words, their line end allowed.
+ *
+ * The whole line has to be that word, behind the sign a newer gdb puts before
+ * its errors: a stop shows a line of his source, and the start his arguments,
+ * and either may end in the same word.
+ */
+static int e_d_runs_line_is_quit(const char *line)
+{
+ while (*line == ' ' || !isascii((unsigned char)*line))
+  line++;
+ return(strcspn(line, "\r\n") == sizeof E_D_GDB_QUIT - 1 &&
+        !strncmp(line, E_D_GDB_QUIT, sizeof E_D_GDB_QUIT - 1));
+}
+
+/**
+ * e_d_runs_said - Note what a line of the run's answer is.
+ * @line: gdb's words, their line end allowed.
+ * Return: 1 for an answer to an interrupt or to the question, which is no part
+ * of the stop.
+ */
+static int e_d_runs_said(const char *line)
+{
+ size_t mark = sizeof E_D_RUNS_MARK - 1;
+
+ if (!strncmp(line, E_D_RUNS_MARK, mark))
+ {
+  e_d_runs.back = atoi(line + mark);
+  e_d_runs.said = E_D_SAID_MARK;
+  return(1);
+ }
+ if (e_d_run.interrupt_for != E_D_INT_NONE && e_d_runs_line_is_quit(line))
+ {
+  e_d_runs.said = E_D_SAID_QUIT;
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_d_runs_wordless_is_quit - Is a prompt with no words before it gdb's answer
+ * to an interrupt?  The line interface says "Quit" on its error output, which
+ * is another pipe, so the prompt comes alone; a stop always has words.  MI
+ * says it on the pipe that is read here, and shows prompts of its own.
+ */
+static int e_d_runs_wordless_is_quit(void)
+{
+ return(e_deb_type == DEB_GDB && !e_d_gdbmi_on() && e_d_run.interrupt_for != E_D_INT_NONE);
+}
+
+/**
+ * e_d_runs_prompt - gdb shows its prompt during the run.
+ * Return: 1 when the run's answer goes on behind it.
+ */
+static int e_d_runs_prompt(void)
+{
+ int said = e_d_runs.said;
+
+ e_d_runs.said = E_D_SAID_NOTHING;
+ if (said == E_D_SAID_QUIT || (said == E_D_SAID_NOTHING && e_d_runs_wordless_is_quit()))
+  e_d_runs_quit();
+ else if (said == E_D_SAID_STOP)
+  e_d_runs.stopped = 1;
+ return(e_d_runs_open());
+}
+
+/**
+ * e_d_runs_line - What a line of gdb's line interface says of the run, the
+ * prompts glued before it taken first.
+ * @line: the line.  sdb, dbx and xdb, read by the same reader, are never asked.
+ * Return: the line behind those prompts, or NULL when it is no part of the
+ * stop.
+ */
+static const char *e_d_runs_line(const char *line)
+{
+ const char *prompt = e_d_prompt_text();
+ size_t len = strlen(prompt);
+
+ if (e_deb_type != DEB_GDB)
+  return(line);
+ while (!strncmp(line, prompt, len))
+ {
+  (void)e_d_runs_prompt();
+  line += len;
+ }
+ if (e_d_runs_said(line))
+  return(NULL);
+ if (strcspn(line, "\r\n") > 0 && strncmp(line, E_D_GDB_FINISH_LEAD, sizeof E_D_GDB_FINISH_LEAD - 1))
+  e_d_runs.said = E_D_SAID_STOP;
+ return(line);
+}
+
 /**
  * e_d_line_feed_stop - The prompt came: the program stopped.
  * @prompt: E_D_PROMPT_KEPT to keep the prompt as the newest answer line,
@@ -2218,6 +2415,7 @@ static int e_d_line_feed_stop(int prompt)
  */
 static int e_d_line_feed_answer(int prompt, int (*own)(const char *line))
 {
+ const char *line;
  int ret;
 
  for (;;)
@@ -2227,12 +2425,20 @@ static int e_d_line_feed_answer(int prompt, int (*own)(const char *line))
    return(E_D_FEED_GOING);
   if (ret == E_D_NB_END)
    return(E_D_FEED_GONE);
+  if (ret == E_D_NB_PROMPT && e_d_runs_prompt())
+   continue;                     /* gdb's answer to an interrupt: the program is no less about to run */
   if (ret == E_D_NB_PROMPT)
    return(e_d_line_feed_stop(prompt));
-  if (own && own((const char *)e_d_run_line.s))
+  line = e_d_runs_line((const char *)e_d_run_line.s);
+  if (!line)
    continue;
-  if (e_d_run_line.s[0])
-   e_d_out_keep((char *)e_d_run_line.s);
+  if (own && own(line))
+  {
+   e_d_runs.said = E_D_SAID_NOTHING;
+   continue;
+  }
+  if (line[0])
+   e_d_out_keep((char *)line);
  }
 }
 
@@ -2784,9 +2990,10 @@ static int e_d_refusal_said;
  * program has stopped.
  * @cn: the editor.
  *
- * The user reads "Paused" when the interrupt stopped the program, and that
- * the interrupt missed when the stop was another one (the program handles
- * SIGINT itself, or a breakpoint came first).  A session the stop ended
+ * The user reads "Paused" when the interrupt stopped the program, and also
+ * when the stop that came first is his step's own (he pressed Pause during
+ * the step and is stopped); that the interrupt missed when the stop was
+ * another one (the program handles SIGINT itself).  A session the stop ended
  * says nothing.  When the debugger refused a breakpoint at this same stop its
  * words stay on the row: the pause shows in the marked line, the refusal
  * shows nowhere else.
@@ -2800,6 +3007,8 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (e_d_refusal_said)
   return;
+ if (pause == E_D_PAUSE_ASKED && e_d_step_open)
+  pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
  if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
  else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
@@ -2860,6 +3069,7 @@ static int e_d_run_interrupt(int why)
  }
  e_d_run.interrupt_for = why;
  e_d_run.int_taken = 0;
+ e_d_runs.sent++;
  if (e_d_run_counts_interrupts())
   e_d_run.int_owed++;
  return(0);
@@ -2984,6 +3194,11 @@ static int e_d_run_stop_was_interrupt(void)
 
  if (!ops->interrupt_stop)
   return(0);
+ if (e_d_runs_cut_short())
+ {
+  e_d_pause_taken();             /* he is stopped where he stood */
+  return(1);
+ }
  if (e_d_run.int_owed <= 0 && !e_d_run.int_taken)
   return(0);
  if (!ops->interrupt_stop(e_d_run.int_taken))
@@ -3007,6 +3222,7 @@ static void e_d_run_settle(ECNT *cn)
 {
  const E_D_RUN_OPS *ops = e_d_run.ops;
 
+ e_d_runs_drop_old();
  if (e_d_run.int_owed <= 0)
   return;
  if (!ops->settle)
@@ -3197,8 +3413,8 @@ static int e_d_run_interrupt_handled(ECNT *cn)
   return(e_d_run_send_again());
  if (!intr && e_d_run.interrupt_for == E_D_INT_SYNC)
   e_d_run_check_own_sigint();
- if (!intr)
-  e_d_run_settle(cn);
+ if (!intr || e_deb_type == DEB_GDB)
+  e_d_run_settle(cn);            /* gdb still answers an interrupt sent after the one that stopped the program */
  e_d_run.interrupt_for = E_D_INT_NONE;
  e_d_run.int_taken = 0;
  return(0);
@@ -3558,6 +3774,7 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  */
 static int e_d_run_watch(const E_D_RUN_OPS *ops)
 {
+ e_d_runs_forget();
  e_d_ga_run_begins();
  e_d_dr_run_begins();
  if (e_fd_watch(ops->answer_fd(), POLLIN, e_d_run_on_answer, NULL,
@@ -13250,7 +13467,10 @@ static struct {
  int kind;                 /* E_D_DAP_ON_STOP_*                          */
  int first;                /* the run is the start's: its stop is the
                               program's start                          */
- int runtime_steps;        /* runtime stops F8 has run past so far       */
+ int runtime_steps;        /* runtime stops F8 or Finish has run past    */
+ int finish_depth;         /* Finish: how many frames the stack holds, his
+                              function and its callers, while the function
+                              has not returned; 0 when that is not known */
 } g_dap_run;
 
 /**
@@ -14073,6 +14293,9 @@ static const char *e_d_running_line(void)
  */
 static void e_d_running_refusal_say(FENSTER *f)
 {
+ static const WpeRowKey keys[] = { { "Ctrl-D", CtrlD, 0 }, { "^F2", CF2, 0 } };
+
+ e_row_keys(E_D_RUNNING_LINE, keys, E_ROW_KEYS_N(keys));
  e_status_say_until_key(f, e_d_running_line());
 }
 
@@ -14186,8 +14409,9 @@ static int e_d_run_signal_is_safe(void)
 /**
  * e_d_pause_in_step - Pause pressed inside one of his steps while no request
  * of it runs: before its first request is sent, or with a stop read and not
- * shown yet, or between two requests of its way out of a library.  There is
- * no program to interrupt then.
+ * shown yet, or between two requests of its way out of a library; or after
+ * Finish, Run or Go to cursor while the debugger still answers what the
+ * editor asks it first.  There is no program to interrupt then.
  * @f: the window the key was pressed in.
  *
  * The row says "Pausing" at once; the stop of the step is shown as the Pause's
@@ -14197,13 +14421,37 @@ static int e_d_run_signal_is_safe(void)
  */
 static int e_d_pause_in_step(FENSTER *f)
 {
- if (!e_d_step_open)
+ if (!e_d_step_open && !e_d_ga_go_pending())
   return(0);
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
  e_d_pause_kept = 1;
  e_d_say_pausing(f);
  return(1);
+}
+
+/**
+ * e_d_pause_send - Ask the debugger to stop the program that runs now, and say
+ * so on the status row.
+ * @f: the window the row belongs to.
+ */
+static void e_d_pause_send(FENSTER *f)
+{
+ if (!e_d_run_signal_is_safe())
+ {
+  e_d_run.pause = E_D_PAUSE_TAKEN;   /* the command stops at its next line, which is the Pause's */
+  e_d_say_pausing(f);
+  return;
+ }
+ if (e_d_run.interrupt_for == E_D_INT_SYNC)
+  e_d_pause_takes_over_sync();
+ else if (e_d_run_interrupt(E_D_INT_PAUSE) < 0)
+ {
+  e_status_say(f, E_D_PAUSE_FAILED_LINE);
+  return;
+ }
+ e_d_run.pause = E_D_PAUSE_ASKED;
+ e_d_say_pausing(f);
 }
 
 /**
@@ -14226,25 +14474,7 @@ int e_d_pause(FENSTER *f)
   return(0);
  if (e_d_pause_refused(f))
   return(0);
- if (e_d_run.pause == E_D_PAUSE_ASKED)
- {
-  e_d_say_pausing(f);
-  return(0);
- }
- if (!e_d_run_signal_is_safe())
- {
-  e_d_say_pausing(f);              /* the command stops at its next line, which is the Pause */
-  return(0);
- }
- if (e_d_run.interrupt_for == E_D_INT_SYNC)
-  e_d_pause_takes_over_sync();
- else if (e_d_run_interrupt(E_D_INT_PAUSE) < 0)
- {
-  e_status_say(f, E_D_PAUSE_FAILED_LINE);
-  return(0);
- }
- e_d_run.pause = E_D_PAUSE_ASKED;
- e_d_say_pausing(f);
+ e_d_pause_send(f);
  return(0);
 }
 
@@ -18339,9 +18569,12 @@ static int e_d_pdb_say_end(FENSTER *f, const char *text)
  */
 static int e_d_pdb_step_out_of_internal(FENSTER *f)
 {
+ static const WpeRowKey keys[] = { { "F7", F7, 0 }, { "F8", F8, 0 } };
+
  if (++e_d_pdb_run.internal_steps > E_D_PDB_INTERNAL_STEPS_MAX)
  {
   e_d_switch_out(0);
+  e_row_keys(E_D_PDB_INTERNAL_LINE, keys, E_ROW_KEYS_N(keys));
   e_status_say(f, E_D_PDB_INTERNAL_LINE);
   return(0);
  }
@@ -20265,13 +20498,15 @@ static int e_d_frame_show(FENSTER *f, BUFFER *b)
 /**
  * e_d_finish_frame - The frame Finish function returns from.
  *
- * pdb's "return" acts on the selected frame; jdb's "step up", a68g's
- * "finish" and DAP's stepOut on the innermost one.
+ * jdb's "step up" and a68g's "finish" act on the innermost one.  Under pdb and
+ * a debug adapter it is the frame the mark stands in: the one he chose in the
+ * Stack window, or after a Pause the innermost one of his, with the frames of
+ * the library the program waits in inside it.
  * Return: the frame's index.
  */
 static int e_d_finish_frame(void)
 {
- if (e_deb_type == DEB_PDB)
+ if (e_deb_type == DEB_PDB || e_deb_type == DEB_DAP)
   return(e_d_nstack);
  return(0);
 }
@@ -20281,12 +20516,21 @@ static int e_d_finish_frame(void)
  * @index: the frame, 0 innermost.
  *
  * main has nothing to return to: the language runtime that called it is
- * not the user's code.
+ * not the user's code.  A debug adapter names every frame of the stack, so
+ * there a library between a callback of his and his own code (a sort, a
+ * thread pool) is no end: his caller is the next frame of his.
  * Return: 1 when the frame is the outermost one.
  */
 static int e_d_frame_is_outermost(int index)
 {
- return(index + 1 >= e_d_nframes || !e_d_frames[index + 1].user);
+ int i;
+
+ if (e_deb_type != DEB_DAP)
+  return(index + 1 >= e_d_nframes || !e_d_frames[index + 1].user);
+ for (i = index + 1; i < e_d_nframes; i++)
+  if (e_d_frames[i].user)
+   return(0);
+ return(1);
 }
 
 /**
@@ -20372,6 +20616,23 @@ static int e_d_finish_send(FENSTER *f)
 }
 
 /**
+ * e_d_dap_finish_note_depth - Remember how deep the function Finish returns
+ * from lies, from the stack just read.
+ * @from: its frame.
+ *
+ * An adapter steps out of the innermost function only.  After a Pause that is
+ * one of the library the program waits in, so the run goes on out until his
+ * own function has returned (e_d_dap_after_step).  A stack longer than the
+ * editor reads has no known depth: there the first stop in his code is shown.
+ */
+static void e_d_dap_finish_note_depth(int from)
+{
+ g_dap_run.finish_depth = 0;
+ if (e_d_nframes < E_D_FRAMES_MAX)
+  g_dap_run.finish_depth = e_d_nframes - from;
+}
+
+/**
  * e_d_finish_to_caller - Finish function (Ctrl-G F) under pdb, jdb, a68g and
  * the debug adapters.
  * @f: the source window.
@@ -20387,16 +20648,18 @@ static int e_d_finish_to_caller(FENSTER *f)
 
  if (e_deb_type == DEB_DAP && g_dap_first)
   return(e_d_dap_finish(f));      /* the program is not stopped yet */
- from = e_d_finish_frame();
  if (e_deb_type == DEB_DAP && e_d_dap_program_ended())
   return(e_d_dap_end_session(f));
  if (e_d_collect_frames(f->ed) == -1)
   return(e_d_quit(f));
+ from = e_d_finish_frame();        /* from the stack as it is now */
  if (e_d_frame_is_outermost(from))
  {
   e_d_say_finish_outermost(f);
   return(0);
  }
+ if (e_deb_type == DEB_DAP)
+  e_d_dap_finish_note_depth(from);
  e_d_delbreak(f);
  e_d_switch_out(1);
  e_d_nstack = 0;
@@ -22122,11 +22385,13 @@ static int e_d_source_is_users(const char *file)
  */
 static void e_d_stop_leaves_his_line(FENSTER *f)
 {
+ static const WpeRowKey enter = { "Enter", WPE_CR, 0 };
  ECNT *cn = f->ed;
 
  if (!e_d_find_messages_window())
   return;
  e_p_show_program_output(f);
+ e_row_keys(E_D_STOPPED_IN_LINE, &enter, 1);
  e_status_say_until_key(cn->f[cn->mxedt], E_D_STOPPED_IN_LINE);
 }
 
@@ -24053,7 +24318,10 @@ static int e_d_dap_panic_entry_in_his_function(void)
         e_d_dap_frame_is_users(&e_d_frames[0]));
 }
 
-/* What a stop after a step means (F8, over): the one place that says it.
+/* What a stop after a step means (F8, over, and Finish function): the one
+ * place that says it.  Finish has one row more, before (b): while the function
+ * it was asked in has not returned, the stop is left by a STEP OUT, wherever
+ * it stands; and at (d) it is SHOWN.
  *
  *   the stop is        | frame 0     | a frame of his below | it is
  *   -------------------+-------------+----------------------+------------------
@@ -24086,6 +24354,28 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
  " Still in code that is not yours: F8 steps on, F4 runs to a line of yours"
 static int g_dap_say_stands;      /* the bound ended a step out: the row says where he stands */
 
+/** e_d_stands_in_library_say - Say that the bound of a step out was reached, with the two keys that go on. */
+static void e_d_stands_in_library_say(ECNT *cn)
+{
+ static const WpeRowKey keys[] = { { "F8", F8, 0 }, { "F4", F4, 0 } };
+
+ e_row_keys(E_D_STANDS_IN_LIBRARY_LINE, keys, E_ROW_KEYS_N(keys));
+ e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+}
+
+/**
+ * e_d_dap_step_out_again - The stop is left by one more step out, up to the
+ * bound; at the bound it is shown and the row says where he stands.
+ * Return: E_D_AFTER_STEP_OUT or _SHOW.
+ */
+static int e_d_dap_step_out_again(void)
+{
+ if (g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
+  return(E_D_AFTER_STEP_OUT);
+ g_dap_say_stands = 1;
+ return(E_D_AFTER_STEP_SHOW);
+}
+
 /**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
@@ -24093,21 +24383,18 @@ static int g_dap_say_stands;      /* the bound ended a step out: the row says wh
  */
 static int e_d_dap_after_step(void)
 {
- int i;
+ int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
+ if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
+ if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
+  return(e_d_dap_step_out_again());               /* his function has not returned yet */
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
   if (e_d_dap_frame_is_users(&e_d_frames[i]))
-  {
-   if (g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
-    return(E_D_AFTER_STEP_OUT);                   /* (c) */
-   g_dap_say_stands = 1;
-   return(E_D_AFTER_STEP_SHOW);
-  }
- return(E_D_AFTER_STEP_GO_ON);                    /* (d) */
+   return(e_d_dap_step_out_again());              /* (c) */
+ return(finish ? E_D_AFTER_STEP_SHOW : E_D_AFTER_STEP_GO_ON);      /* (d) */
 }
 
 /* What the steps of an adapter's stop or watches learn. */
@@ -24599,7 +24886,7 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
  if (g_dap_say_stands)
  {
   g_dap_say_stands = 0;
-  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+  e_d_stands_in_library_say(cn);
  }
  e_d_act_schedule();
 }
@@ -25784,12 +26071,15 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
-/* step: the program's buffered output, which a pty holds until a line end */
+/* step: the program's buffered output, which a pty holds until a line end.
+   gdb lets the program run for it, so it is left for the next stop while an
+   interrupt (a second press of Pause) may still wait in the program: it would
+   end the call inside the C library, and the next Run would stop there. */
 
 static int e_d_gs_flush_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- if (e_d_pty_master < 0)
+ if (e_d_pty_master < 0 || e_d_run.int_owed > 0)
   return(0);
  snprintf(cmd, n, "%s", E_D_GDB_FLUSH);
  return(1);
@@ -27429,7 +27719,7 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
  {
   e_d_leave_steps = 0;
   e_d_step_close();
-  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+  e_d_stands_in_library_say(cn);
   return(1);
  }
  if (e_d_gdbmi_on())
@@ -28399,6 +28689,19 @@ static int e_d_gg_run_not_sent(FENSTER *f)
 }
 
 /**
+ * e_d_gg_send_kept_pause - The program has just been started: a Pause pressed
+ * while the debugger was still asked what its start needs stops it now.
+ * @f: the window on top.
+ */
+static void e_d_gg_send_kept_pause(FENSTER *f)
+{
+ if (!e_d_pause_kept || !e_d_run_going())
+  return;
+ e_d_pause_kept = 0;
+ e_d_pause_send(f);
+}
+
+/**
  * e_d_gg_run_now - Send "r" or "c" and hand the run to the controller,
  * which reads the line that says the run began.
  * @go: the context.
@@ -28416,6 +28719,7 @@ static int e_d_gg_run_now(E_D_GA_GO *go)
  e_d_swtch = 3;            /* pdb's first run is a Continue: it says nothing */
  e_d_gg_awaits_its_line(go);
  ret = e_d_run_hand_over_continue(f, e_d_run_ops_of_backend(), go->start_brk);
+ e_d_gg_send_kept_pause(f);
  if (go->goto_line > 0 && e_d_run_going() && e_d_run.ops->run_to_line)
   e_d_run.goto_line = go->goto_line;
  return(ret);
@@ -28464,6 +28768,8 @@ static int e_d_gg_go_on_now(E_D_GA_GO *go)
  */
 static int e_d_gg_hand_over(E_D_GA_GO *go)
 {
+ if (go->how != E_D_GO_START && e_d_gdb_pause_kept_instead(go->cn))
+  return(0);                     /* Pause came before the command went out: it does not go */
  if (e_d_gg_is_first_run_of_pdb(go) && e_d_pdb_first_place_is_the_stop(go->first_step))
   snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_GP_WHERE_CMD);
  if (go->how == E_D_GO_ON)
@@ -28570,8 +28876,6 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_ga.be->pause_instead(go->cn);
   return;
  }
- if ((go->how == E_D_GO_STEP || go->how == E_D_GO_FINISH) && e_d_gdb_pause_kept_instead(go->cn))
-  return;
  e_d_gg_hand_over(go);
  /* A kept watch edit behind a kept motion key may run while the program
     does: it does not wait for the next stop. */
@@ -33565,6 +33869,15 @@ static int e_d_gm_fell_back(E_D_GA_GO *go)
 
 /* ---- a stop under MI ---- */
 
+/** e_d_gm_settle_cmd - Interrupts were sent beyond the one that stopped the program: let gdb answer them first. */
+static int e_d_gm_settle_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (e_d_run.int_owed <= 0)
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_SETTLE_CMD) == WPE_FMT_OK);
+}
+
 static int e_d_gm_flush_cmd(char *cmd, size_t n, void *ctx)
 {
  return(e_d_gs_flush_cmd(cmd, n, ctx));
@@ -33803,10 +34116,14 @@ static int e_d_gm_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 /* The answers of a stop the user is shown: the program's buffered output,
    the frames and the mark, after Pause the user's frame selected, the Stack
    window, the watches, then the breakpoints changed while it ran and the
-   start breakpoint.  No settle step: an interrupt that met gdb at its
-   prompt is answered without a number, which no request waits for. */
+   start breakpoint.  First, after a second press of Pause, a question that
+   gdb answers behind the interrupts it still has: one of them would end the
+   call that writes the program's output, inside the C library.  No prompt is
+   counted: an interrupt that met gdb at its prompt is answered without a
+   number, which no request waits for. */
 static const E_D_STEP e_d_gdbmi_stop_steps[] =
 {
+ { e_d_gm_settle_cmd, e_d_gs_ignore_answer },
  { e_d_gm_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_frames_cmd, e_d_gm_frames_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -33916,11 +34233,35 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_set_interrupt(&e_d_session, e_d_run.interrupt_for);
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
+ e_d_runs.stopped = 1;
  e_d_gm.finished = reason && !strcmp(reason, E_D_GDBMI_FINISHED);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
   (void)WPE_FMT_SHOWN(e_d_gm_addr, "%s", e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR));
+}
+
+/**
+ * e_d_gm_says_of_the_run - Is this gdb's answer to an interrupt or to the
+ * question whether anything runs?
+ * @words: a record's words, or NULL.
+ */
+static int e_d_gm_says_of_the_run(const char *words)
+{
+ if (!words)
+  return(0);
+ return(e_d_runs_said(words));
+}
+
+/**
+ * e_d_gm_prompt_ends - gdb over MI shows its prompt during a run: is the run
+ * over, with a stop, a refusal, or a command the interrupt cut short?
+ */
+static int e_d_gm_prompt_ends(void)
+{
+ if (e_d_runs_prompt())
+  return(0);
+ return(e_d_gm.stop_seen || e_d_gm.run_failed || e_d_runs_cut_short());
 }
 
 /**
@@ -33934,6 +34275,8 @@ static void e_d_gm_take_result(const E_GDBMI_RECORD *r)
   e_d_gdb_awaits_forget();
   return;
  }
+ if (!strcmp(r->klass, E_D_GDBMI_CLASS_ERROR) && e_d_gm_says_of_the_run(e_gdbmi_get(r, "msg")))
+  return;                        /* the interrupt cut the command short: the question tells what runs */
  if (!strcmp(r->klass, E_D_GDBMI_CLASS_ERROR))
  {
   e_ds_take_mi_record(&e_d_session, r);
@@ -33950,8 +34293,10 @@ static int e_d_gm_take_line(const char *line)
  E_GDBMI_RECORD *r = &e_d_gdbmi_rec;
 
  if (e_gdbmi_is_prompt(line, strlen(line)))
-  return(e_d_gm.stop_seen || e_d_gm.run_failed);
+  return(e_d_gm_prompt_ends());
  if (!e_d_gm_read_line(line, r))
+  return(0);
+ if ((r->kind == E_GDBMI_K_LOG || r->kind == E_GDBMI_K_CONSOLE) && e_d_gm_says_of_the_run(e_gdbmi_stream_text(r)))
   return(0);
  if (r->kind == E_GDBMI_K_EXEC && !strcmp(r->klass, E_D_GDBMI_CLASS_STOP))
   e_d_gm_take_stop(r);
@@ -37193,12 +37538,14 @@ static void e_lsp_rq_waiting_clear(void)
  */
 static void e_lsp_rq_notice(const char *msg, void *io)
 {
+ static const WpeRowKey again = { "Alt-Q", AltQ, 0 };
  char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
 
  (void)io;
  e_lsp_rq.waiting_painted = 0;
  e_d_wait_line_forget(&e_lsp_rq.kept);
  snprintf(line, sizeof line, " %s", msg);
+ e_row_keys(line, &again, 1);
  if (e_status_keep_until_free(line))
   return;                       /* drawn when the screen is the editor's */
  e_status_say_until_key(e_lsp_rq_window(), line);

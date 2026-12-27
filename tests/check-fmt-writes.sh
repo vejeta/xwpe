@@ -623,11 +623,23 @@ scan_file() {
         directive(line, NR)
         cont = (line ~ /\\[ \t]*$/); next
       }
+      # The line is taken in pieces: the text up to the next quote, bracket, ";", "{" or "}" goes
+      # into the unit at once, and only those characters are looked at one by one.  A character at a
+      # time was 580000 steps for we_debug.c, 11 s on the awk of the BSDs.
       n = length(line)
-      for (i = 1; i <= n; i++) {
-        c = substr(line, i, 1)
-        if (cur == "" && c ~ /[ \t]/) continue
-        if (cur == "") first = NR
+      i = 1
+      while (i <= n) {
+        rest = substr(line, i)
+        if (cur == "") {
+          if (match(rest, /^[ \t]+/)) { i += RLENGTH; rest = substr(line, i) }
+          if (rest == "") break
+          first = NR
+        }
+        k = match(rest, "[][(){};\"\047]")
+        if (k == 0) { cur = cur rest; break }
+        cur = cur substr(rest, 1, k - 1)
+        c = substr(rest, k, 1)
+        i += k
         if (c == "\"" || c == "\047") { cur = cur c; continue }
         if (c == "(" || c == "[") paren++
         else if (c == ")" || c == "]") { if (paren > 0) paren-- }

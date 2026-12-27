@@ -1,0 +1,157 @@
+"""Finish function under a debug adapter returns from the function the mark stands in.
+
+A program asks and waits in a library call of his function; Pause marks his line.  The frames of the library lie
+inside it, and Finish function looked at the innermost one of them only: it said "not meaningful in the outermost
+frame" in a function that main had called, and did nothing.  What he expects: he answers, HIS function returns, and
+the mark stands on the line that called it, however many functions of the library return on the way.  In main, paused
+in the same way, there is no caller, and the line that says so is right.  The same for a function of his that a
+library calls (a sort's comparison): his caller is the next line of his below the library.
+
+Nothing here is timed: the program waits for what the row types in Messages.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_finish_out_of_a_library.py
+"""
+import pytest
+
+from host_tools import require
+from wpe_driver import WpeSession, wait_until
+
+CTRL_G = "\x07"
+DOWN = "\033OB"
+OUTERMOST = "Finish function: not meaningful in the outermost frame."
+START_S, STOP_S = 90, 20
+
+GO = ("package main\n\nimport \"fmt\"\n\nfunc waits() int {\n\tvar s string\n\tfmt.Scanln(&s)\n\treturn len(s)\n}\n\n"
+      "func main() {\n\tn := waits()\n\tfmt.Println(\"after\", n)\n}\n")
+GO_MAIN = "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tvar s string\n\tfmt.Scanln(&s)\n\tfmt.Println(\"after\", len(s))\n}\n"
+GO_SORT = ("package main\n\nimport (\n\t\"fmt\"\n\t\"sort\"\n)\n\n"
+           "func main() {\n\ta := []int{2, 1}\n\tsort.Slice(a, func(i, j int) bool {\n\t\tx := a[i] < a[j]\n\t\treturn x\n\t})\n"
+           "\tfmt.Println(\"after\", a)\n}\n")
+# The C library's read, called as it is: read_line goes through a generic of Rust's library that is compiled into the
+# program without its lines, and lldb never stops when it steps out into such a function (F8 is the same there).
+RUST = ("extern \"C\" { fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }\nfn waits() -> isize {\n    let mut b = [0u8; 64];\n"
+        "    let n = unsafe { read(0, b.as_mut_ptr(), 64) };\n    n - 1\n}\nfn main() {\n    let n = waits();\n"
+        "    println!(\"after {}\", n);\n}\n")
+RUST_MAIN = ("extern \"C\" { fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }\nfn main() {\n    let mut b = [0u8; 64];\n"
+             "    let n = unsafe { read(0, b.as_mut_ptr(), 64) };\n    println!(\"after {}\", n - 1);\n}\n")
+RUST_SORT = ("fn main() {\n    let mut a = vec![2, 1];\n    a.sort_by(|x, y| {\n        let o = x.cmp(y);\n        o\n    });\n"
+             "    println!(\"after {:?}\", a);\n}\n")
+
+ADAPTERS = {"dlv": ("main.go", ("dlv", "go"), {}),
+            "gdb-dap": ("main.rs", ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+            "lldb-dap": ("main.rs", ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"})}
+# The source; the line the program waits on, or the callback's; and the lines the mark may stand on after Finish: the
+# call's, or the one behind it for an adapter whose step out ends at the end of the call's line.
+WAITS = {"go": (GO, 7, (12, 13)), "rs": (RUST, 4, (8, 9))}
+IN_MAIN = {"go": (GO_MAIN, 7, ()), "rs": (RUST_MAIN, 4, ())}
+SORTS = {"go": (GO_SORT, 11, (10, 14)), "rs": (RUST_SORT, 4, (3, 7))}
+# inner() at the breakpoint, middle() that called it five lines below, and main.
+GO_NESTED = ("package main\n\nimport \"fmt\"\n\nfunc inner(n int) int {\n\tn++\n\treturn n\n}\n\nfunc middle(n int) int {\n"
+             "\tm := inner(n)\n\treturn m * 2\n}\n\nfunc main() {\n\tr := middle(1)\n\tfmt.Println(\"after\", r)\n}\n")
+RUST_NESTED = ("fn inner(n: i32) -> i32 {\n    let m = n + 1;\n    m\n}\n\nfn middle(n: i32) -> i32 {\n    let m = inner(n);\n"
+               "    m * 2\n}\n\nfn main() {\n    let r = middle(1);\n    println!(\"after {}\", r);\n}\n")
+NESTED = {"go": (GO_NESTED, 6, (16, 17)), "rs": (RUST_NESTED, 2, (12, 13))}
+MIDDLE_IS_BELOW = 5
+EACH = pytest.mark.parametrize("adapter", list(ADAPTERS))
+
+
+def _text(w):
+    return "\n".join(w.display())
+
+
+def _session(tmp_path, adapter, programs):
+    """The editor on the adapter's program, the line of interest and the caller's lines."""
+    filename, tools, env = ADAPTERS[adapter]
+    require(*tools)
+    source, line, callers = programs[filename.rsplit(".", 1)[1]]
+    if filename.endswith(".go"):
+        (tmp_path / "go.mod").write_text("module waits\n\ngo 1.21\n")
+    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0, env_extra=env, rows=40), line, callers
+
+
+def _runs(w):
+    return "Pause" in w.display()[-1] and w.mark_line() is None
+
+
+def _paused_where_it_waits(w, line):
+    """Past the stop at the start of main until the program runs, and Pause: his own @line is marked."""
+    w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() is not None, START_S, what="the stop at the start"), _text(w)
+    w.key(CTRL_G, "r", delay=0.5)
+
+    def paused():
+        """Pressed while it was still on its way to the wait, Pause stops elsewhere: it goes on, and once more."""
+        if w.mark_line() == line and "Paused" in w.display()[-1]:
+            return True
+        w.key(CTRL_G, "i" if _runs(w) else "r", delay=0.7)
+        return False
+    assert wait_until(w, paused, STOP_S, what="Paused on line %d" % line), _text(w)
+
+
+def _stopped_at_his_breakpoint(w, line):
+    for _ in range(line - 1):
+        w.key(DOWN, delay=0.05)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() is not None, START_S, what="the first stop"), _text(w)
+    if w.mark_line() != line:
+        w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="his breakpoint"), _text(w)
+
+
+# @scenario SC-debug-181
+@EACH
+def test_finish_after_a_pause_returns_from_his_own_function(tmp_path, adapter):
+    session, line, callers = _session(tmp_path, adapter, WAITS)
+    with session as w:
+        _paused_where_it_waits(w, line)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: _runs(w), STOP_S, what="the program to run on"), _text(w)
+        assert OUTERMOST not in _text(w), _text(w)
+        w.key(CTRL_G, "p", delay=0.5)                  # Messages, where he answers
+        w.key("four\r", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark on the caller"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "after 4" in _text(w), STOP_S, what="the program to go on"), _text(w)
+
+
+# @scenario SC-debug-181
+@EACH
+def test_finish_after_a_pause_in_main_says_it_is_the_outermost(tmp_path, adapter):
+    session, line, _ = _session(tmp_path, adapter, IN_MAIN)
+    with session as w:
+        _paused_where_it_waits(w, line)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: OUTERMOST in _text(w), STOP_S, what="the line that says so"), _text(w)
+        assert w.mark_line() == line, _text(w)
+
+
+# @scenario SC-debug-181
+@EACH
+def test_finish_returns_from_the_frame_chosen_in_the_stack_window(tmp_path, adapter):
+    """inner() is stopped, he chooses middle() in the Stack window and the mark goes there: middle() returns, to main."""
+    session, line, callers = _session(tmp_path, adapter, NESTED)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert wait_until(w, lambda: " Stack " in _text(w), STOP_S, what="the Stack window"), _text(w)
+        w.key(DOWN, delay=0.3)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == line + MIDDLE_IS_BELOW, STOP_S, what="the mark in middle()"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark in main"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+@EACH
+def test_finish_in_a_function_a_library_calls_goes_to_his_own_caller(tmp_path, adapter):
+    session, line, callers = _session(tmp_path, adapter, SORTS)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        w.key(CTRL_G, "b", delay=0.4)                 # no second stop in it
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark on his caller"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+        assert OUTERMOST not in _text(w), _text(w)

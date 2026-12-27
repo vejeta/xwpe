@@ -162,7 +162,11 @@ where the program was, and the green bar goes to the innermost frame
 whose source you have, not to the library code the program sleeps in.
 That frame is gdb's selected one, so watches on its locals show their
 values, and the next F8 or F7 finishes the interrupted call and stops on
-the next line of your code.
+the next line of your code.  Pause may follow F7, F8, Run or Finish
+function at once.  When gdb takes the interrupt for itself (it says
+@samp{Quit}), because the program does not run yet, xwpe sends it again; when
+the command has not gone out, or the interrupt cut it short, you stay where
+you stood and the row says @samp{Paused}.
 pdb stops inside its own signal handler, so the bar goes to the frame
 below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
@@ -245,7 +249,10 @@ current function returns and the green bar lands in the caller.  gdb
 runs @code{finish}; pdb runs @code{return} and then @code{up}, so the
 bar is on the line of the call; jdb runs @code{step up}; a debug
 adapter runs @code{stepOut}; a68g runs @code{finish}, which stops on
-the caller's next line, the one after the call.  In the outermost frame,
+the caller's next line, the one after the call.  Under a debug adapter the
+function is the one the bar stands in, also after a Pause in a library call
+it made and after you chose it in the Stack window, and the caller is your own code, also when a library stands between
+(a comparator that a sort calls).  In the outermost frame,
 @code{main} or a script's top level, there is no caller to return to:
 Messages says @samp{Finish function: not meaningful in the outermost
 frame.} and the session stays where it was.
@@ -1200,7 +1207,11 @@ Run/Continue (@kbd{Ctrl-G R}), Step Over (@kbd{F8}), Step Into (@kbd{F7}),
 watches (@kbd{Ctrl-G W}, evaluated with the DAP @code{evaluate} request),
 Show stack (@kbd{Ctrl-G K}, the @code{stackTrace} request), Finish function
 (@kbd{Ctrl-G F}, @code{stepOut}) and Quit (@kbd{Ctrl-G Q}) all work as with
-gdb.  Quit asks the adapter to end the program and waits for its answer
+gdb.  @command{lldb-dap} (lldb 21) does not stop when it steps out into a
+function of Rust's library that was compiled into your program without its
+lines (@code{std::fs::read}): after a Pause in such a call, F8 and Finish
+function run on to the next breakpoint or the end, so set one, or press
+Pause again.  Quit asks the adapter to end the program and waits for its answer
 and its exit, up to a few seconds for an adapter that does not answer
 (@command{lldb-dap} takes about a second), so no program is left
 running.  An adapter that names its program (gdb does, Bloop does not)

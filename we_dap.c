@@ -1079,6 +1079,31 @@ static void dap_locate(e_dap_session *s)
   dap_tell_stopped(s, NULL, 0);
 }
 
+/* How lldb writes a function of a module: "main.dbg`main". */
+#define DAP_LLDB_MODULE_MARK '`'
+
+/**
+ * dap_frame_file - The source file of a stack frame, or NULL when it has none.
+ * @fr: the frame, as the adapter sent it.
+ *
+ * lldb-dap gives a function without source its disassembly as a source of the
+ * adapter's own (sourceReference), under a made-up name beside the program:
+ * "/his/folder/main.dbg`main".  There is no such file: it is not his code, no
+ * window opens on it, and no box says that it cannot be found.  gdb sets a
+ * sourceReference too, for a library's file that is not on this machine;
+ * that name is a real one and is kept for the Stack window.
+ * Return: the path, borrowed from @fr.
+ */
+static const char *dap_frame_file(struct json_object *fr)
+{
+ struct json_object *src = obj_obj(fr, "source");
+ const char *path = obj_str(src, "path");
+
+ if (path && obj_int(src, "sourceReference", 0) > 0 && strchr(path, DAP_LLDB_MODULE_MARK))
+  return NULL;
+ return path;
+}
+
 /**
  * dap_locate_answered - The stop's stackTrace was answered: tell the host.
  * @s: the session; @m: the response.
@@ -1087,6 +1112,7 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
 {
  struct json_object *frames = obj_obj(obj_obj(m, "body"), "stackFrames");
  struct json_object *fr0;
+ const char *path;
 
  if (s->run != DAP_RUN_LOCATING)
   return;
@@ -1098,8 +1124,8 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
  }
  fr0 = json_object_array_get_idx(frames, 0);
  s->frame_id = obj_int(fr0, "id", 0);
- dap_tell_stopped(s, obj_str(obj_obj(fr0, "source"), "path"),
-                  obj_int(fr0, "line", 0));
+ path = dap_frame_file(fr0);
+ dap_tell_stopped(s, path, path ? obj_int(fr0, "line", 0) : 0);
 }
 
 /**
@@ -2653,12 +2679,11 @@ static int dap_run_consume(e_dap_session *s)
  */
 static void dap_frame_from_json(struct json_object *fr, e_dap_frame *out)
 {
- struct json_object *src = obj_obj(fr, "source");
  const char *name = obj_str(fr, "name");
- const char *path = obj_str(src, "path");
+ const char *path = dap_frame_file(fr);
 
  out->id = obj_int(fr, "id", 0);
- out->line = obj_int(fr, "line", 0);
+ out->line = path ? obj_int(fr, "line", 0) : 0;
  snprintf(out->name, sizeof(out->name), "%s", name ? name : "??");
  snprintf(out->path, sizeof(out->path), "%s", path ? path : "");
 }

@@ -584,29 +584,44 @@ scan_file() {
     # next one, a statement of several lines joined with blanks, the line
     # number that of its first token.  A preprocessor line is its own
     # statement.
-    function feed_statements(line,   n, i, c, s, quote) {
+    function feed_statements(line,   n, i, k, c, s, quote, qstop, rest) {
       if (line ~ /^[ \t]*#/) {
         stmt_emit()
         s = line; sub(/^[ \t]+/, "", s)
         one_statement(s, NR)
         return
       }
+      # The line is taken in pieces, up to the next character that ends a statement or opens or closes a
+      # literal: a character at a time was most of this scan on the awk of the BSDs.
       n = length(line)
       quote = ""
-      for (i = 1; i <= n; i++) {
-        c = substr(line, i, 1)
+      i = 1
+      while (i <= n) {
+        rest = substr(line, i)
         # a string or a character constant is not code: a ";", "{" or "}" in
         # one ends no statement (a literal does not span lines)
         if (quote != "") {
-          stmt = stmt c
-          if (c == "\\") { i++; stmt = stmt substr(line, i, 1) }
-          else if (c == quote) quote = ""
+          k = match(rest, qstop)
+          if (k == 0) { stmt = stmt rest; break }
+          stmt = stmt substr(rest, 1, k)
+          c = substr(rest, k, 1)
+          i += k
+          if (c == "\\") { stmt = stmt substr(line, i, 1); i++ }
+          else quote = ""
           continue
         }
-        if (c == "\"" || c == "\047") { quote = c; if (stmt == "") first = NR; stmt = stmt c; continue }
-        if (c == ";" || c == "{" || c == "}") { stmt = stmt c; stmt_emit(); continue }
-        if (stmt == "" && c !~ /[ \t]/) first = NR
-        if (stmt != "" || c !~ /[ \t]/) stmt = stmt c
+        if (stmt == "") {
+          if (match(rest, /^[ \t]+/)) { i += RLENGTH; continue }
+          if (substr(rest, 1, 1) !~ /[;{}]/) first = NR
+        }
+        k = match(rest, "[\"\047;{}]")
+        if (k == 0) { stmt = stmt rest; break }
+        stmt = stmt substr(rest, 1, k)
+        c = substr(rest, k, 1)
+        i += k
+        if (c == "\"") { quote = c; qstop = "[\\\\\"]" }
+        else if (c == "\047") { quote = c; qstop = "[\\\\\047]" }
+        else stmt_emit()
       }
       if (stmt != "") stmt = stmt " "
     }

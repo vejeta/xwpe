@@ -469,11 +469,16 @@ int wpe_paint_ending(void)
  * before it and swallows every key that is not its answer, so a burst typed as
  * the notice arrives would be lost to it.  Every key counts, a box's own
  * answer included: a second notice opens only after a pause, so a doubled
- * Return does not dismiss a box nobody read.
+ * Return does not dismiss a box nobody read.  One more click where he clicked a
+ * key of the bottom row is no new thing he does: a double click on the key that
+ * opens a question opens it as one click does.
+ * @c: the key, negative for a click.
  */
-static void paint_key_seen(void)
+static void paint_key_seen(int c)
 {
  paint_key_ms = wpe_clock_ms();
+ if (c < 0 && paint_desk_known && paint_desk.click_is_again && paint_desk.click_is_again())
+  return;
  paint_user_events++;
 }
 
@@ -536,7 +541,7 @@ static void paint_key_noted(int c, int reads)
     another editor (Ctrl-Q Y); before the second has passed, every key does. */
  if (!silent || !paint_key_only_moves(c))
   paint_quiet_ticks = 0;
- paint_key_seen();
+ paint_key_seen(c);
 }
 
 /**
@@ -1519,7 +1524,7 @@ static void paint_kept_add(const WpeTypedKey *k)
  }
  paint_kept[paint_kept_head + paint_kept_n] = *k;
  paint_kept_n++;
- paint_key_seen();
+ paint_key_seen(k->key);
 }
 
 /** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
