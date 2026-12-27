@@ -401,6 +401,23 @@ def test_a_link_set_again_to_the_same_place_is_no_change(tmp_path, git):
         assert ALL in screen and (ws.dir / "b.txt").read_text() == "b\n", screen
 
 
+# @scenario SC-ai-revert-bits-38
+@GIT
+def test_a_folder_that_only_lists_its_names_has_no_removed_files(tmp_path, git):
+    """Mode 0400: the names can be read and nothing of the files can.  They are there, so the review calls none removed."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git, "chmod 400 d")
+    try:
+        with ws.start() as s:
+            screen = _reviewed(ws)
+            assert "d:1: [AI] folder mode 0755 to 0400" in screen and "in.txt:1:" not in screen, screen
+            ws.answer("r")
+            assert wait_screen(s, ALL[:20], 60), shown(s)
+            assert _bits(ws.dir / "d") == 0o755 and [(ws.dir / name).read_text() for name in IN_D] == ["his\n", "his\n"]
+    finally:
+        _open_folders(ws)
+
+
 # @scenario SC-ai-revert-bits-32
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 def test_the_reverts_own_opening_is_not_taken_for_his(tmp_path):

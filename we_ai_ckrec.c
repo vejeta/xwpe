@@ -549,7 +549,8 @@ static int ck_walk_subs(WpeCkRecord *r, WpeCkSide side, const char *root, char *
  *
  * What the user gets: a file the run makes in a deeper folder is found; a
  * folder that cannot be read is on record with the reason, and so is one the
- * bound cut.  A folder's own entries are read before any subfolder, so a
+ * bound cut, and one that lists its names but lets nobody look at them (mode
+ * 0400): its files are not taken for removed.  A folder's own entries are read before any subfolder, so a
  * deep tree spends the bound below it and not the files beside the open one.
  */
 static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const char *root, int below)
@@ -559,14 +560,17 @@ static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const ch
  DIR *d = wpe_read_folder(dir, &ask, &ro);
  struct dirent *de;
  char **subs = NULL;
- int nsubs = 0, scap = 0, stopped = 0, k;
+ int nsubs = 0, scap = 0, stopped = 0, refused = 0, k;
  if (!d) { ck_folder_refused(r, side, dir, &ro, below); return 0; }
  while ((de = readdir(d))) {
   char path[WPE_PATH_SIZE];
   WpeSeen seen;
   if (ck_side(r, side)->counted >= ck_bound(r)) { stopped = 1; break; }
   if (wpe_own_is_dot_entry(de->d_name)) continue;
-  if (wpe_read_entry_look(d, de->d_name, &seen) != 0) continue;
+  if (wpe_read_entry_look(d, de->d_name, &seen) != 0) {
+   if (errno != ENOENT) refused = errno;      /* a name that is there and cannot be looked at; ENOENT: it went meanwhile */
+   continue;
+  }
   if (ck_join(dir, de->d_name, path, sizeof path) != 0) continue;
   if (wpe_own_is_hidden(dir, de->d_name)) { ck_walk_hidden(r, side, path, &seen); continue; }
   ck_walk_entry(r, side, path, &seen, &subs, &nsubs, &scap);
@@ -574,6 +578,10 @@ static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const ch
  closedir(d);
  ck_set_folder(r, side, dir, stopped ? CK_F_CUT : CK_F_LISTED);
  if (stopped) ck_bound_reached(r, side, root);
+ else if (refused) {
+  wpe_read_outcome_errno(&ro, refused);
+  ck_folder_refused(r, side, dir, &ro, below);
+ }
  stopped = ck_walk_subs(r, side, root, subs, nsubs, stopped);
  for (k = 0; k < nsubs; k++) free(subs[k]);
  free(subs);
