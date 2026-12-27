@@ -117,13 +117,20 @@ static int test_path_join(char *out, size_t n, const char *dir, const char *name
  * special-bit row in it would then fail for the system's group rule and not
  * for the editor's.  Any user may give a folder it owns a group it is in.
  *
+ * BASE may end in slashes, as the TMPDIR of macOS does: DIR never holds an
+ * empty part, which the editor refuses in a path that it reads from a record.
+ *
  * Return: 0, or -1.
  */
 static int test_dir_make_under(const char *base, char *dir, size_t n, const char *prefix)
 {
  struct stat st;
  gid_t me = getegid();
- int len = snprintf(dir, n, "%s/%s.XXXXXX", base, prefix);
+ int base_len = (int)strlen(base), len;
+
+ while (base_len > 0 && base[base_len - 1] == '/')
+  base_len--;
+ len = snprintf(dir, n, "%.*s/%s.XXXXXX", base_len, base, prefix);
 
  if (len < 0 || (size_t)len >= n)
  {
