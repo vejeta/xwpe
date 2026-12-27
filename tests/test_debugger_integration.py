@@ -288,11 +288,31 @@ def _breakpoint_lines(w):
     return w.breakpoint_lines()
 
 
+# What the status row says while dlv builds and launches the package, and
+# how long that may take before the toolchain counts as stuck.  A row's
+# HOME is new, so its Go build cache is cold: that build took 3.3 s at
+# load 30 (0.4 s warm) and 26 s with 20 of them on four cores, so this
+# bounds a broken toolchain, not a slow one.
+DLV_BUILDING = "dlv building"
+GO_BUILD_CEILING_S = 120
+
+
 def _wait_for(w, predicate, timeout):
     """Drain the editor until predicate() holds or the scaled timeout ends.
     The wait is the driver's (wait_until): its look is one unscaled turn, so
-    a line the editor shows for a second is seen at any wait scale."""
-    return wait_until(w, predicate, timeout) or predicate()
+    a line the editor shows for a second is seen at any wait scale.
+
+    @timeout is the budget for the editor.  When it ends while the status row
+    says dlv is building, that time was the Go toolchain's: the editor shows
+    it with its seconds and lets it run until Esc.  The wait then goes on to
+    the build's end, and @timeout counts anew from there."""
+    if wait_until(w, predicate, timeout) or predicate():
+        return True
+    if DLV_BUILDING not in _screen(w):
+        return False
+    wait_until(w, lambda: predicate() or DLV_BUILDING not in _screen(w),
+               GO_BUILD_CEILING_S)
+    return bool(wait_until(w, predicate, timeout) or predicate())
 
 
 def _screen(w):
@@ -7085,27 +7105,11 @@ def test_a_project_keeps_the_file_line_of_a_breakpoint_below_a_wrapped_line(tmp_
 # and a later Ctrl-G R must run to the end without stopping there again.
 GOTO_TIMEOUT_S = 25         # a JVM, a build or an adapter, before scaling
 SCALA_START_TIMEOUT_S = 150 # a build server, cold, before scaling
-# What the status row says while dlv builds and launches the package, and
-# how long that may take before the toolchain counts as stuck.  A row's
-# HOME is new, so its Go build cache is cold: that build took 3.3 s at
-# load 30 (0.4 s warm), so this bounds a broken toolchain, not a slow one.
-DLV_BUILDING = "dlv building"
-GO_BUILD_CEILING_S = 120
 
 
 def _dlv_stops_on(w, line):
-    """Wait for dlv's stop on @line.  While the status row says dlv is
-    building, the time is the Go toolchain's and dlv's: the editor shows
-    it with its seconds and lets it run until Esc, so GOTO_TIMEOUT_S, the
-    budget for the editor, counts only before and after it."""
-    stopped = lambda: _mark_line(w) == line
-    building = lambda: DLV_BUILDING in _screen(w)
-    if not _wait_for(w, lambda: stopped() or building(), GOTO_TIMEOUT_S):
-        return False
-    if building():
-        assert _wait_for(w, lambda: not building(), GO_BUILD_CEILING_S), \
-            "dlv should end its build:\n%s" % _screen(w)
-    return _wait_for(w, stopped, GOTO_TIMEOUT_S)
+    """Wait for dlv's stop on @line; its build is not counted (_wait_for)."""
+    return _wait_for(w, lambda: _mark_line(w) == line, GOTO_TIMEOUT_S)
 
 GOTO_PY = (
     "def sq(v):\n"
