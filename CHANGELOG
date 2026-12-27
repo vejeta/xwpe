@@ -571,6 +571,10 @@ Bugs fixed in 1.6.x:
   checkpoint holds.  Before, r left most of them ("336 kept").  The list of what a run
   changed is on disk sooner, and the wait after a run over many files is shorter.
   Rows: tests/test_ai_open_run_after.py.
+* When you left the editor, or it was killed, with the review of a run that closed a
+  folder (chmod 000) still waiting, r at the next start puts back what the run changed
+  in that folder, in a git repository.  Before, r opened the folder and said "not
+  seen", and the old texts were gone.  Rows: tests/test_ai_revert_bits.py.
 * A folder that a command of the assistant made and closed (chmod 000) is a row of the
   review, "new folder, closed".  r leaves it and names it, for nobody has seen what is
   in it; f opens it and shows that.  In a git repository nothing named it.

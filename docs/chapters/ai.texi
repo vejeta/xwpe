@@ -1198,7 +1198,10 @@ for you, and after each turn of a hosted session.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
 listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
 texts of a run that changed hundreds of files are copied while you work on: a
-kill in those seconds leaves the last ones to git, which still has them.  An editor started in another folder does not
+kill in those seconds leaves the last ones to git, which still has them.  In a
+git repository the old texts in a folder that the run closed wait for you too:
+@kbd{r} opens the folder and puts them back, and what you changed in it since is
+named and stays.  An editor started in another folder does not
 open it, but its @code{/runs} names it.
 
 @cindex AI, editor ended while the assistant worked

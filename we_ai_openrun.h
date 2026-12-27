@@ -45,7 +45,7 @@ typedef struct {
  char           *alternate;     /* the repository's objects, with @ref */
  long            engine;        /* the pid of the hosted engine, 0 when none runs */
  char           *engine_start;  /* which process that is, as wpe_journal_program_put says it */
- int             quiet;         /* nothing of the run was at work, and the kept list beside the file told all */
+ int             quiet;         /* 0 while the run is at work; else WPE_OPENRUN_RESTS or WPE_OPENRUN_OVER */
  WpeOpenRunFile *file;
  int             n, cap;
  int            *slot;          /* the files by their names: a file's number plus 1, 0 for a free place */
@@ -76,7 +76,12 @@ char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha);
 /** The line that says a hosted engine started (@pid and its @start), or with @pid 0 that it ended. */
 char *wpe_openrun_line_engine(long pid, const char *start);
 
-/** The line that says that nothing of the run is at work and the kept list tells all (@quiet 1), or that it works again. */
+/** Nothing of the run is at work, and the kept list beside the file tells all of it. */
+#define WPE_OPENRUN_RESTS 1
+/** The run is over: what is not in the list, nor in a folder the list has as closed, is nothing of the run. */
+#define WPE_OPENRUN_OVER  2
+
+/** The line that says so (@quiet one of the two), or with 0 that the run works again. */
 char *wpe_openrun_line_quiet(int quiet);
 
 /**

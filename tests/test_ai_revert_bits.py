@@ -19,9 +19,9 @@ import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
 from seen_premise import reports_birth_time
-from test_ai_host_review_turn import shown
+from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
-from test_ai_review_kept import AT_THE_START, Ws
+from test_ai_review_kept import ALT_X, AT_THE_START, Ws
 from wpe_driver import pane_text_with_history, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
@@ -941,12 +941,17 @@ def test_f_opens_a_folder_and_then_asks_about_what_is_in_it(tmp_path):
         _open_folders(ws)
 
 
+def _open_runs(ws):
+    """The files that say what the run did and lead to the old texts the checkpoint holds."""
+    return list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/open"))
+
+
 # @scenario SC-ai-revert-bits-23
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @pytest.mark.parametrize("he_opens", [False, True], ids=["r-opens-it", "he-opened-it"])
 def test_at_the_next_start_a_closed_folder_is_not_seen(tmp_path, he_opens):
-    """Nobody looked into it before the editor ended.  The start counts what the list has, also when no file of it
-    can be told changed, and r never says ALL."""
+    """Nobody looked into it before the editor ended, and only the list is there, not what the checkpoint held.  The
+    start counts what the list has, also when no file of it can be told changed, and r never says ALL."""
     ws = _with_folder(tmp_path, True)
     try:
         with ws.start() as s:
@@ -955,6 +960,8 @@ def test_at_the_next_start_a_closed_folder_is_not_seen(tmp_path, he_opens):
             assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
             s.kill_editor(signal.SIGKILL)
             assert s.ended_within(30) is not None
+        for run in _open_runs(ws):
+            run.unlink()
         if he_opens:
             (ws.dir / "d").chmod(0o755)
         with ws.start() as s:
@@ -966,6 +973,75 @@ def test_at_the_next_start_a_closed_folder_is_not_seen(tmp_path, he_opens):
                 assert wait_until(s, lambda: _bits(ws.dir / "d") == 0o755, 40, what="the folder"), shown(s)
                 assert wait_screen(s, "reverted;", 20), shown(s)
             assert ALL not in shown(s) and "no files changed" not in shown(s), shown(s)
+    finally:
+        _open_folders(ws)
+
+
+def _ends_with_d_closed(ws, command_ends=True, he_quits=False):
+    """The run closed d, and the editor ends: after the run, by a kill or the quit; or killed while the command runs."""
+    with ws.start() as s:
+        ws.ask()
+        if command_ends:
+            ws.owed()
+            assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+        else:
+            assert wait_until(s, lambda: (ws.dir / "d").exists() and _bits(ws.dir / "d") == 0, 40, what="the closed folder"), shown(s)
+        if he_quits:
+            in_his_file(s)
+            s.key(ALT_X, delay=0.0)
+            assert s.ended_within(60) == 0, shown(s)
+            return
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+
+
+# @scenario SC-ai-revert-bits-52
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("he_quits", [False, True], ids=["killed", "he-quit"])
+def test_the_next_start_gives_back_what_is_in_a_folder_the_run_closed(tmp_path, he_quits):
+    """What the checkpoint holds stays until he has answered.  Until r the folder stays closed, and the review names no
+    file of it: so a new one in it stays, and is named then.  What he changed elsewhere in between is not the run's."""
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; rm d/deep/in.txt; echo new > d/new.txt; chmod 000 d/deep; chmod 000 d")
+    try:
+        _ends_with_d_closed(ws, he_quits=he_quits)
+        (ws.dir / "b.txt").write_text("mine\n")
+        with ws.start() as s:
+            assert wait_screen(s, "1 file waits for your review", 30), shown(s)
+            ws.open_it()
+            assert _bits(ws.dir / "d") == 0 and "d:1: [AI] folder mode 0755 to 0000" in shown(s), shown(s)
+            assert "b.txt" not in shown(s) and "by it or by you" not in shown(s), shown(s)
+            screen = _r_and_its_last_line(ws, 1)
+            assert (_bits(ws.dir / "d"), _bits(ws.dir / "d" / "deep")) == (0o755, 0o755), screen
+            assert [(ws.dir / name).read_text() for name in IN_D] == ["his\n"] * 2, screen
+            assert (ws.dir / "d" / "new.txt").read_text() == "new\n" and "d/new.txt" in screen and ALL not in screen, screen
+            assert (ws.dir / "b.txt").read_text() == "mine\n", screen
+            assert _open_runs(ws) == [], "the review is answered, and what stood for it is still there"
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-53
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("ends", [True, False], ids=["he-was-in-it", "killed-in-the-run"])
+def test_the_next_start_leaves_what_may_be_his_in_a_closed_folder(tmp_path, ends):
+    """He opened the folder, wrote and closed it again; or no look saw how the run left it.  r names the file."""
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; chmod 000 d" + ("" if ends else "; " + HOLDS))
+    os.mkfifo(ws.dir / "go")                      # nobody writes to it: the run waits until it is killed
+    text = "run\n"
+    try:
+        _ends_with_d_closed(ws, command_ends=ends)
+        if ends:
+            text = "mine\n"
+            (ws.dir / "d").chmod(0o755)
+            (ws.dir / "d" / "in.txt").write_text(text)
+            (ws.dir / "d").chmod(0)
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
+            ws.open_it()
+            screen = _r_and_its_last_line(ws, 1)
+            assert ALL not in screen and "d/in.txt" in screen, screen
+            _open_folders(ws)
+            assert (ws.dir / "d" / "in.txt").read_text() == text, screen
     finally:
         _open_folders(ws)
 

@@ -2769,14 +2769,18 @@ void wpe_ai_checkpoint_run_rests(void)
 /** ws_open_rest_say - The kept list is whole: when nothing of the run is at work, the next editor takes the list and not this file. */
 static void ws_open_rest_say(void)
 {
- if (!ws_open_stands || !ws_open_rests || ws_open_rest_said) return;
- ws_open_add(wpe_openrun_line_quiet(1), WS_OPEN_LATER);
- ws_open_rest_said = 1;
+ int rest = ws_open_rests ? WPE_OPENRUN_RESTS : 0;
+
+ if (ws_open_run_over) rest = WPE_OPENRUN_OVER;
+ if (!ws_open_stands || ws_open_rest_said >= rest) return;
+ ws_open_add(wpe_openrun_line_quiet(rest), WS_OPEN_LATER);
+ ws_open_rest_said = rest;
 }
 
 /** ws_open_rest_over - The run may write again, and the list does not tell all any more.  Said before it does. */
 static void ws_open_rest_over(void)
 {
+ if (ws_open_run_over) return;       /* that run writes no more: what stands of it is for its closed folders (ws_kept_tells_all) */
  if (ws_open_rest_said) ws_open_add(wpe_openrun_line_quiet(0), WS_OPEN_NOW);
  if (ws_open_rest_said && !ws_open_stands && ck_kept.n == 0) ws_open_end();      /* it would say that nothing was changed; /runs names the folder */
  ws_open_rests = ws_open_rest_said = 0;
@@ -8346,6 +8350,14 @@ static void ws_rows_of_kept_bits(ws_change **c, int *n, int *cap, const WpeKeptF
  ws_row_of_bits(c, n, cap, k->path, folder, (mode_t)k->mode, (mode_t)k->left, k->asks ? WPE_CK_BITS_DOUBT : WPE_CK_BITS);
 }
 
+/** ws_is_shut_in - Is a file of the list in a folder that is closed, so that nobody can say how it is? */
+static int ws_is_shut_in(const char *path)
+{
+ WpeSeen look;
+
+ return wpe_seen_look_name(path, 0, &look) != 0 && errno == EACCES;
+}
+
 /**
  * ws_collect_kept - The review's rows for a review kept from an earlier start.
  * @c/@n/@cap: the changeset being built.
@@ -8362,9 +8374,11 @@ static void ws_collect_kept(ws_change **c, int *n, int *cap)
  for (i = 0; i < ck_kept.n; i++) {
   const WpeKeptFile *k = &ck_kept.file[i];
   WsIdent now;
-  WsKeptNow stands = ws_kept_judge(k, &now);
+  WsKeptNow stands;
   WpeCkVerdict v;
 
+  if (ws_is_shut_in(k->path)) continue;            /* the folder's own row says so; r opens it and looks again */
+  stands = ws_kept_judge(k, &now);
   if (stands != WS_KEPT_BACK) {
    v = wpe_ckrec_verdict_kept(ws_kept_kind(k, stands, &now), k->path, k->image);
    if (v.kind == WPE_CK_STAYED) ws_rows_of_kept_edit(c, n, cap, k);
@@ -8509,6 +8523,27 @@ static void ws_kept_old_text(WpeKeptFile *k)
  k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
 }
 
+/**
+ * ws_folder_mark - A digest of a folder as it is now: of which one it is and of its last change, not of what is in it.
+ * @hex: receives it, WPE_KEPT_HEX bytes; "" when there is no folder.
+ *
+ * It stands in the list where a file has the digest of its text.  The next start tells by it that nobody was in a
+ * folder the run closed.
+ */
+static void ws_folder_mark(const char *path, char *hex)
+{
+ long long number[WPE_SEEN_NUMBERS];
+ WpeCkText digest;
+ WpeSeen look;
+ mode_t bits;
+
+ hex[0] = '\0';
+ if (!ws_folder_bits_raw(path, &bits, &look)) return;
+ wpe_seen_to_numbers(&look, number);
+ ws_text_of_bytes(&digest, (const char *)number, sizeof number);
+ (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
@@ -8527,6 +8562,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->folder && !bits && ws_folder_bits_raw(c->path, &closed, &now.seen)) k->mode = k->left = (long)closed;      /* a new one: it had no other bits */
  ws_ident_take(c->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ if (c->folder && ws_folder_is_closed(c->path)) ws_folder_mark(c->path, k->mark);
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
  k->link = now.what == WS_ID_LINK;
@@ -8552,7 +8588,8 @@ static void ws_opened_take_over(ws_change *c, int n)
  WpeKeptFile k;
  int i;
 
- for (i = 0; ws_opened_n > 0 && ck_kept_current && ck_mode != WS_CK_KEPT && i < n; i++) {
+ if (!ck_kept_current) return;           /* the list is still to be made, from this look: who makes it asks which folders were opened */
+ for (i = 0; ws_opened_n > 0 && ck_mode != WS_CK_KEPT && i < n; i++) {
   if (!ws_is_just_opened(c[i].path) || wpe_kept_find(&ck_kept, c[i].path)) continue;
   if (c[i].folder || ws_bits_forbid_reading(c[i].path)) ws_left_folder_note(c[i].path);      /* a closed one inside it: as the look at the run's end */
   ws_kept_entry(&c[i], &k);
@@ -8596,17 +8633,31 @@ static int ws_kept_pending(void)
 
 static int ws_look_silent;           /* git did not say everything in the look the list is made from */
 
+/** ws_kept_names_shut - Is a folder in the list that the run left closed?  Nobody saw what is in it. */
+static int ws_kept_names_shut(void)
+{
+ int i;
+
+ for (i = 0; i < ck_kept.n; i++) if (ck_kept.file[i].mark[0]) return 1;
+ return 0;
+}
+
 /**
  * ws_kept_tells_all - The list is of a whole look and is on disk with its old texts, or there is nothing to list.
  *
  * What the user gets: once the run is over the file of the open run goes, so the next start offers a review that
  * waited and not an editor that ended in the middle.  While a session rests between two turns the file says so.
+ * It says so too when the run left a folder closed: the list cannot tell what is in it, and what the checkpoint
+ * holds lets r at the next start give that back.  The answer to the review ends the file then.
  */
 static void ws_kept_tells_all(void)
 {
  if (!ck_kept_current || ws_look_silent || ws_kept_pending() > 0 || (ck_kept_unwritten && ck_kept.n > 0)) return;
- if (ws_open_run_over) ws_open_end();
- else ws_open_rest_say();
+ if (ws_open_run_over && !(ws_open_stands && ws_kept_names_shut())) {
+  ws_open_end();
+  return;
+ }
+ ws_open_rest_say();
 }
 
 /**
@@ -18133,7 +18184,7 @@ static int ws_cut_files(void)
  for (i = 0; i < ws_cut.seen.n; i++) {
   const WpeKeptFile *k = &ws_cut.seen.file[i];
 
-  if (ws_kept_judge(k, &now) != WS_KEPT_BACK) n++;
+  if (ws_kept_judge(k, &now) != WS_KEPT_BACK || k->mark[0]) n++;      /* of a closed folder nobody can say that all is back */
   else if (k->what == WPE_KEPT_BITS && (ws_bits_now(k->path, &bits, &look) || ws_bits_folder_now(k->path, &bits, &look)) &&
            (long)bits != k->mode) n++;
  }
@@ -18370,6 +18421,53 @@ static int ws_cut_was_seen(const WpeKeptFile *k)
  return k->after[0] && strcmp(k->after, then->after) == 0;
 }
 
+/** ws_cut_was_closed_in - Did the run close the file's folder behind it, and was nobody in there until this look opened it? */
+static int ws_cut_was_closed_in(const WpeKeptFile *k)
+{
+ const char *opened = ws_nearest_above(ws_opened, ws_opened_n, k->path), *unsure = ws_nearest_above(ws_unsure, ws_unsure_n, k->path);
+
+ if (!k->gone) return ws_is_just_opened(k->path);
+ return opened && !(unsure && strlen(unsure) > strlen(opened));      /* nobody could take it away but the run */
+}
+
+/** ws_cut_folders_left - Of which folders is it known how the run left them?  The other editor's last list has a mark of each. */
+static void ws_cut_folders_left(void)
+{
+ char mark[WPE_KEPT_HEX];
+ int i;
+
+ ws_left_folders_forget();
+ for (i = 0; i < ws_cut.seen.n; i++) {
+  const WpeKeptFile *k = &ws_cut.seen.file[i];
+
+  if (k->asks || !k->mark[0]) continue;
+  ws_folder_mark(k->path, mark);
+  if (strcmp(mark, k->mark) == 0) ws_left_folder_note(k->path);
+ }
+}
+
+/**
+ * ws_cut_collect - The rows of the look, with the folders open that the run closed.
+ * @c/@n: receive them.
+ *
+ * What the user gets: a chmod 000 before the editor was killed hides no change: git and the checkpoint still hold the
+ * old texts now, and at r they are gone.  The folders are open while they are read; ws_cut_look closes them again.
+ */
+static void ws_cut_collect(ws_change **c, int *n)
+{
+ if (ck_mode == WS_CK_GIT) ws_hash_steer_read();
+ ws_collect_changes(c, n);
+ ws_cut_folders_left();
+ if (!wpe_ai_wait_scope_over() && ws_ways_unclose() > 0) {
+  ws_free_changes(*c, *n);
+  *c = NULL;
+  *n = 0;
+  ws_ids_forget();
+  ws_collect_changes(c, n);
+ }
+ ws_round_unread();
+}
+
 /**
  * ws_cut_whose - Whose is the change of an entry?
  * @k: the entry; receives @asks when nobody can show that it is the run's.
@@ -18382,14 +18480,34 @@ static int ws_cut_whose(WpeKeptFile *k)
  const WpeKeptFile *then = wpe_kept_find(&ws_cut.seen, k->path);
 
  if (k->what == WPE_KEPT_BITS) {      /* no line of the run's file tells of bits, only the last look does */
-  k->asks = !(then && !then->asks && then->mode == k->mode && then->left == k->left);
+  if (then) k->asks = then->asks || then->mode != k->mode || then->left != k->left;
+  else k->asks = !ws_cut_was_closed_in(k);      /* a folder inside a closed one */
   return 1;
  }
  if (known && wpe_openrun_is_kept(&ws_cut.run, real, k->after)) return 0;
- k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k);
+ k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k);
  if (k->asks && k->after[0] && ws_cut.run.quiet && then && then->after[0] && !then->asks) {
   memcpy(k->after, then->after, sizeof k->after);      /* the run was at rest and had left another text: "changed since" */
   k->asks = 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_cut_is_not_the_runs - The run was over, and its last look had not seen this change: somebody else made it since.
+ *
+ * What the user gets: a review that waited for days names what the run did, and not each file he changed in between.
+ * What is in a folder that look could not enter stays in: nobody has seen it yet.
+ */
+static int ws_cut_is_not_the_runs(const char *path)
+{
+ int i;
+
+ if (ws_cut.run.quiet != WPE_OPENRUN_OVER || wpe_kept_find(&ws_cut.seen, path)) return 0;
+ for (i = 0; i < ws_cut.seen.n; i++) {
+  const WpeKeptFile *k = &ws_cut.seen.file[i];
+
+  if (k->mark[0] && ws_nearest_above(&k->path, 1, path)) return 0;
  }
  return 1;
 }
@@ -18402,7 +18520,7 @@ static int ws_cut_list_rows(const ws_change *c, int n, WpeKeptList *l)
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
-  if (wpe_kept_find(l, c[i].path)) continue;
+  if (wpe_kept_find(l, c[i].path) || ws_cut_is_not_the_runs(c[i].path)) continue;
   ws_kept_entry(&c[i], &k);
   if (ws_cut_whose(&k) && wpe_kept_add(l, &k) != 0) return -1;
  }
@@ -18505,16 +18623,15 @@ static int ws_cut_look(FENSTER *f)
  int n = 0, rc = -1;
 
  ck_mode = ck_ref[0] ? WS_CK_GIT : WS_CK_SNAPSHOT;
- if (!ws_cut.by_name) {
-  if (ck_mode == WS_CK_GIT) ws_hash_steer_read();
-  ws_collect_changes(&c, &n);
-  ws_round_unread();
- }
+ ws_ways_begin();
+ if (!ws_cut.by_name) ws_cut_collect(&c, &n);
  if (!wpe_ai_wait_scope_over() && (ws_cut.by_name || !ws_round_git_silent())) rc = ws_cut_list_make(f, c, n);
  if (rc == 0 && !ws_cut.by_name) ws_say_attrs_ignored(f);
  if (rc != 0 && ck_unread_why == WPE_CK_WHY_NONE) ck_unread_why = wpe_ai_wait_scope_over() ? WPE_CK_WHY_STOPPED : WPE_CK_WHY_TOOL;
  ws_free_changes(c, n);
  ws_hash_forget();
+ ws_opened_forget();
+ ws_ways_end(f, NULL, NULL, NULL);
  ck_mode = WS_CK_KEPT;
  return rc;
 }
@@ -18857,12 +18974,12 @@ static int ws_changeset_review_rounds(FENSTER *f)
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  if (ck_back_way) { ws_back_review(f); return 0; }
+ ws_ways_settle(f);                   /* before the run's folders are looked at */
  if (ws_cut.waits && ws_cut_open(f) != 0) {
   ws_review_stays(f);
   return 0;
  }
  ws_added_settle(f);
- ws_ways_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;

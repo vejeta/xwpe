@@ -84,10 +84,11 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmgl"
-#define KEPT_LETTERS_ASKS "ENDXMGL"
+#define KEPT_LETTERS      "endxmglf"
+#define KEPT_LETTERS_ASKS "ENDXMGLF"
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
 #define KEPT_LINKED_IN    'l'          /* WPE_KEPT_MADE, a name for a file that has another one elsewhere */
+#define KEPT_SHUT_FOLDER  'f'          /* WPE_KEPT_BITS of a folder, with its mark */
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
@@ -96,6 +97,7 @@ static char kept_letter(const WpeKeptFile *f)
 
  if (f->pending && f->what == WPE_KEPT_ALONE) at = strchr(KEPT_LETTERS, KEPT_IN_GIT);
  if (f->linked_in && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_LINKED_IN);
+ if (f->mark[0] && f->what == WPE_KEPT_BITS) at = strchr(KEPT_LETTERS, KEPT_SHUT_FOLDER);
  if (at && !f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
@@ -125,6 +127,7 @@ static void kept_add_mode(WpeFmtText *t, long mode)
 /** kept_add_file - One file's line. */
 static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
 {
+ const char *left_as = f->mark[0] && f->what == WPE_KEPT_BITS ? f->mark : f->after;
  char *name = kept_escaped(f->path);
 
  if (!name) return -1;
@@ -133,7 +136,7 @@ static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
  else                               wpe_fmt_add(t, "%d %s ", f->image, f->copy);
  kept_add_mode(t, f->mode);
  kept_add_mode(t, f->left);
- wpe_fmt_add(t, "%s ", f->after[0] ? f->after : KEPT_NONE);
+ wpe_fmt_add(t, "%s ", left_as[0] ? left_as : KEPT_NONE);
  wpe_fmt_add_bytes(t, name, strlen(name));
  wpe_fmt_add_bytes(t, "\n", 1);
  free(name);
@@ -215,7 +218,7 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
 {
  WpeKeptFile f;
  char *what = kept_word(&line), *image = NULL, *copy = NULL, *mode = NULL, *left = KEPT_NONE, *after = NULL;
- int bad = 0, rc;
+ int bad = 0, folder, rc;
 
  if (what) image = kept_word(&line);
  if (image) copy = kept_word(&line);
@@ -224,10 +227,13 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
  if (mode && left) after = kept_word(&line);
  memset(&f, 0, sizeof f);
  if (!after || !*line || kept_letter_read(&f, what) != 0) return -1;
+ folder = (char)f.what == KEPT_SHUT_FOLDER;
+ if (folder) f.what = WPE_KEPT_BITS;
  f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
  f.mode = kept_mode_read(mode, &bad);
  f.left = kept_mode_read(left, &bad);
- bad |= kept_digest_read(f.copy, copy) | kept_digest_read(f.after, after);
+ bad |= kept_digest_read(f.copy, copy) | kept_digest_read(folder ? f.mark : f.after, after);
+ bad |= folder && !f.mark[0];
  bad |= (f.image == WPE_KEPT_NO_IMAGE) != (f.copy[0] == '\0');       /* a copy and its digest come together */
  bad |= f.what == WPE_KEPT_BITS && (f.mode == WPE_KEPT_NO_MODE || f.left == WPE_KEPT_NO_MODE);
  if (bad || ((f.what == WPE_KEPT_CHANGED || f.what == WPE_KEPT_REMOVED) && f.image == WPE_KEPT_NO_IMAGE)) return -1;

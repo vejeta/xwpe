@@ -41,13 +41,15 @@ static const WpeKeptFile files[] = {
  { .what = WPE_KEPT_BITS, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0644, .left = SETUID_PROGRAM, .after = SHA, .path = "/w/setuid" },
  { .what = WPE_KEPT_MADE, .linked_in = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .after = SHA, .path = "/w/from a store" },
  { .what = WPE_KEPT_MADE, .linked_in = 1, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/from a store, maybe his" },
+ { .what = WPE_KEPT_BITS, .image = WPE_KEPT_NO_IMAGE, .mode = 0755, .left = 0, .mark = SHA, .path = "/w/closed folder" },
+ { .what = WPE_KEPT_BITS, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0755, .left = 0, .mark = SHA, .path = "/w/closed folder, maybe by him" },
 };
 #define FILES ((int)(sizeof files / sizeof files[0]))
 
 static int same(const WpeKeptFile *a, const WpeKeptFile *b)
 {
  return a->what == b->what && a->asks == b->asks && a->pending == b->pending && a->linked_in == b->linked_in && a->image == b->image && a->mode == b->mode && a->left == b->left &&
-        strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
+        strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->mark, b->mark) == 0 && strcmp(a->path, b->path) == 0;
 }
 
 static char *whole_list(void)
@@ -137,6 +139,7 @@ int main(void)
  wpe_kept_free(&l);
  row_no_list("a limit with one number", HEAD2 "stopped 2000\nend\n");
  row_no_list("a limit that is no number", HEAD2 "stopped 0 x\nend\n");
+ row_no_list("a closed folder with no mark", HEAD2 "f - - 755 0 - /w/d\nend\n");
  row_no_list("bits alone, with none before", HEAD2 "m - - - 755 " SHA " /w/a\nend\n");
  row_no_list("bits alone, with none after", HEAD2 "m - - 644 - " SHA " /w/a\nend\n");
  row_no_list("bits alone in the first form", HEAD "m - - 644 " SHA " /w/a\nend\n");

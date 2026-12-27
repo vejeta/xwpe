@@ -277,6 +277,11 @@ static void row_the_run_at_rest(void)
  behind(all, text, (const char *const *)line, 3);
  chk("rest: the next turn", read_text(&o, all) == WPE_OPENRUN_READ && !o.quiet);
  wpe_openrun_free(&o);
+ free(line[2]);
+ line[2] = wpe_openrun_line_quiet(WPE_OPENRUN_OVER);
+ behind(all, text, (const char *const *)line, 3);
+ chk("rest: the run is over", read_text(&o, all) == WPE_OPENRUN_READ && o.quiet == WPE_OPENRUN_OVER);
+ wpe_openrun_free(&o);
  for (i = 0; i < 3; i++) free(line[i]);
  free(text);
 }

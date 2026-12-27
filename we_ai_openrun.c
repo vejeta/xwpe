@@ -198,7 +198,7 @@ static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says)
 /** openrun_take_quiet - The line about the run's rest. */
 static int openrun_take_quiet(WpeOpenRun *o, WpeLine *l)
 {
- int quiet = (int)wpe_line_number(l, 0, 1);
+ int quiet = (int)wpe_line_number(l, 0, WPE_OPENRUN_OVER);
 
  if (!wpe_line_whole(l)) return -1;
  o->quiet = quiet;
