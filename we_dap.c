@@ -1170,7 +1170,7 @@ static void dap_out_answered(e_dap_session *s, struct json_object *m)
  if (s->pause_pending)
  {
   s->pause_pending = 0;
-  snprintf(s->stop_reason, sizeof s->stop_reason, "%s", DAP_REASON_PAUSE);
+  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
   dap_locate(s);
   return;
  }
@@ -1261,7 +1261,7 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
    if (dap_send_resume(s, "continue") != DAP_NO_SEQ)
     return;
   }
-  snprintf(s->stop_reason, sizeof s->stop_reason, "%s", DAP_REASON_STEP);
+  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_STEP);
  }
  s->frame_id = obj_int(fr0, "id", 0);
  path = dap_frame_file(fr0);
@@ -2846,7 +2846,7 @@ static void dap_frame_from_json(struct json_object *fr, e_dap_frame *out)
  const char *path = dap_frame_file(fr);
  const char *at = obj_str(fr, "instructionPointerReference");
 
- if (!at || wpe_fmt_whole(out->at, sizeof out->at, "%s", at) != WPE_FMT_OK)
+ if (!at || WPE_FMT_WHOLE(out->at, "%s", at) != WPE_FMT_OK)
   out->at[0] = '\0';
  out->id = obj_int(fr, "id", 0);
  out->line = path ? obj_int(fr, "line", 0) : 0;
@@ -4189,9 +4189,12 @@ int e_dap_run_out_to(e_dap_session *s, const char *at)
 {
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
- if (dap_send_owned(s, "setInstructionBreakpoints", dap_out_break(at), DAP_REQ_OUT_SET) == DAP_NO_SEQ)
+ if (WPE_FMT_WHOLE(s->out_at, "%s", at) != WPE_FMT_OK ||
+     dap_send_owned(s, "setInstructionBreakpoints", dap_out_break(at), DAP_REQ_OUT_SET) == DAP_NO_SEQ)
+ {
+  s->out_at[0] = '\0';
   return -1;
- snprintf(s->out_at, sizeof s->out_at, "%s", at);
+ }
  s->out_thread = s->thread_id;
  dap_run_going(s);
  return 0;
