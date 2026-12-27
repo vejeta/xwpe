@@ -221,6 +221,17 @@ def test_a68g_restart_after_finish_no_crash(tmp_path):
             "re-run should re-stop at the breakpoint (line 3):\n%s" % _text(w)
 
 
+def _front_bottom_row(w):
+    """The screen row of the front window's bottom border: the one that
+    carries the horizontal scrollbar's left arrow."""
+    rows = [y for y, r in enumerate(w.display()) if r.startswith("m") and "<" in r]
+    assert len(rows) == 1, "no one front window bottom on screen:\n%s" % _text(w)
+    return rows[0]
+
+
+SIZE_MOVE_STEPS = 3     # Page Up presses of one shrink, a row each
+
+
 def test_resizing_debug_windows_leaves_no_stale_borders(tmp_path):
     """Size/Move on overlapping debug windows must repaint the whole desktop.
 
@@ -242,11 +253,15 @@ def test_resizing_debug_windows_leaves_no_stale_borders(tmp_path):
         w.key("\r", delay=1.2)
 
         def size_move_shrink():
+            before = _front_bottom_row(w)
             w.key("\033w", "s", delay=0.7)    # Window -> Size/Move
-            w.key("\033[5~", delay=0.3)       # Page Up x3 : shrink height
-            w.key("\033[5~", delay=0.3)
-            w.key("\033[5~", delay=0.3)
+            for _ in range(SIZE_MOVE_STEPS):
+                w.key("\033[5~", delay=0.3)   # Page Up : shrink height
             w.key("\r", delay=0.7)            # confirm
+            w._drain(1.0)
+            assert _front_bottom_row(w) == before - SIZE_MOVE_STEPS, \
+                "Size/Move did not shorten the front window from row %d:\n%s" \
+                % (before, _text(w))
 
         size_move_shrink()                    # shrink the active (Watches)
         w.key("\033n", delay=0.7)             # Window -> Next (to Messages)
