@@ -8,6 +8,7 @@ the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -209,6 +210,8 @@ def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, comma
                                       or "Paused" in _text(w))
                           and PYTHON_ASKED not in _text(w),
                           PAUSE_STOP_S, what="the stop after the wait"), _text(w)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the row that says his Pause was taken"), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: (tmp_path / "saw").exists()
                           and "end" in (tmp_path / "saw").read_text().split(),
@@ -979,6 +982,222 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
         w.key(CTRL_G, "i")                            # a request runs: the interrupt goes out
         assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
                           what="the second Pause's stop"), _text(w)
+
+
+# The first press is enough, whatever gdb does at that moment.  gdb takes an interrupt for itself in two ways, and
+# says "Quit" for both: it has not read the command yet (the program is about to run, with no interrupt left), or it
+# was reading it (the command is gone and nothing runs).  The stand-in makes each of them happen: it holds one command
+# that lets the program go on until the editor's interrupt has reached gdb, then hands it on ("unread") or not ("cut").
+# "answered" is the step that was over first: its stop is read with the interrupt out, and gdb takes that at its prompt.
+GDB_THAT_QUITS = r'''#!%(python)s -I
+import os, re, select, signal, subprocess, sys
+RESUMES = re.compile(rb"^\d*(-exec-(next|step|continue)|n|s|c)\b")
+read_end, write_end = os.pipe()
+came = os.open("%(armed)s.came", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # one letter an interrupt
+
+def interrupted(*_):
+    os.write(came, b"i")
+    os.write(write_end, b"i")
+
+signal.signal(signal.SIGINT, interrupted)
+gdb =subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+
+def answer():
+    said = os.read(gdb.stdout.fileno(), 65536)
+    if not said:
+        sys.exit(gdb.wait())
+    os.write(1, said)
+    return said
+
+def stands(said):
+    if b"*running" in said:                    # the first prompt of MI is the one of the command, not of its stop
+        said = said.partition(b"*stopped")[2]
+    return b"(gdb)" in said
+
+def interrupt():
+    os.read(read_end, 1)
+    gdb.send_signal(signal.SIGINT)
+
+while True:
+    ready = select.select([0, gdb.stdout, read_end], [], [])[0]
+    if read_end in ready:
+        interrupt()
+    if gdb.stdout in ready:
+        answer()
+    if 0 not in ready:
+        continue
+    command = os.read(0, 65536)
+    if not command:
+        gdb.stdin.close()
+        sys.exit(gdb.wait())
+    if os.path.exists("%(armed)s") and RESUMES.match(command):
+        os.unlink("%(armed)s")
+        os.read(read_end, 1)
+        if "%(when)s" != "answered":
+            gdb.send_signal(signal.SIGINT)
+        else:
+            gdb.stdin.write(command)
+        said = b""
+        while not stands(said):
+            said += answer()
+        if "%(when)s" == "answered":
+            gdb.send_signal(signal.SIGINT)
+        if "%(when)s" != "unread":
+            continue
+    gdb.stdin.write(command)
+'''
+C_WAITS_IN_A_FUNCTION = ("#include <unistd.h>\n#include <stdio.h>\n\nlong waits(void)\n{\n  char c;\n  return read(0, &c, 1);\n}\n\n"
+                         "int main(void)\n{\n  long n = waits();\n  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
+WAITS_READ_LINE = 7
+GO_ON_KEYS = {"F8": F8, "F7": "\033[18~", "Run": CTRL_G + "r"}
+
+
+def _gdb_that_quits(tmp_path, interface, when):
+    """The stand-in in front of gdb: the environment that finds it, and the file that arms it for one command."""
+    armed, bindir = tmp_path / "armed", tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gdb").write_text(GDB_THAT_QUITS % {
+        "python": sys.executable, "gdb": shutil.which("gdb"), "armed": armed, "when": when})
+    (bindir / "gdb").chmod(0o755)
+    return {"XWPE_GDB_INTERFACE": interface, "PATH": "%s:%s" % (bindir, os.environ["PATH"])}, armed
+
+
+C_LINES_THAT_END_IN_QUIT = ("int main(void)\n{\n  int n = 0;\n  n++; // Quit\n  n++; // Quit\n  n++; // Quit\n"
+                            "  n++; // Quit\n  return 0;\n}\n")
+
+
+# gdb shows the line a step ended on: a line of his that ends in gdb's word for a taken interrupt is a stop all the same.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_line_of_his_that_ends_in_quit_is_a_stop(tmp_path, interface):
+    require("gcc", "gdb")
+    env, armed = _gdb_that_quits(tmp_path, interface, "answered")
+    with WpeSession(str(tmp_path), C_LINES_THAT_END_IN_QUIT, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 3, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(F8)
+        assert wait_until(w, lambda: w.mark_line() == 4, PAUSE_STOP_S, what="the first step"), _text(w)
+        armed.write_text("")
+        w.key(F8 + CTRL_G + "i")
+        assert wait_until(w, lambda: w.mark_line() == 5 and "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="Paused where the step ended"), _text(w)
+        for line in (6, 7):                           # each F8 goes on, none is lost to an interrupt left over
+            w.key(F8)
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S, what="line %d" % line), _text(w)
+        # a second one would meet the next F8 now and then, which then does nothing
+        came = (tmp_path / "armed.came").read_text()
+        assert came == "i", "one press of Pause sent %d interrupts" % len(came)
+
+
+def _to_the_read_in_his_function(w):
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop"), _text(w)
+    w.key(GO_ON_KEYS["F7"])
+    assert wait_until(w, lambda: w.mark_line() == WAITS_READ_LINE, PAUSE_STOP_S,
+                      what="F7 into his function"), _text(w)
+
+
+def _bar_after_a_key(w):
+    """The bottom row once a key has taken the words of the Pause off it."""
+    w.key("\033OA", delay=0.2)
+    return w.display()[-1]
+
+
+def _paused_on_the_read(w):
+    return w.mark_line() == WAITS_READ_LINE and "Paused" in w.display()[-1]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("when", ["unread", "cut"])
+@pytest.mark.parametrize("key", sorted(GO_ON_KEYS))
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_the_first_pause_stops_him_when_gdb_took_the_interrupt_for_itself(tmp_path, interface, key, when):
+    require("gcc", "gdb")
+    env, armed = _gdb_that_quits(tmp_path, interface, when)
+    with WpeSession(str(tmp_path), C_WAITS_IN_A_FUNCTION, filename="p.c", wait=2.0, env_extra=env) as w:
+        _to_the_read_in_his_function(w)
+        armed.write_text("")
+        w.key(GO_ON_KEYS[key] + CTRL_G + "i")         # the key and one Pause behind it, in one write
+        assert wait_until(w, lambda: not armed.exists() and _paused_on_the_read(w), PAUSE_STOP_S,
+                          what="Paused on his line"), _text(w)
+        w.key(CTRL_G, "r")                            # no stop is owed: it runs until the next Pause
+        assert wait_until(w, lambda: "^Brk Pause" in w.display()[-1], PAUSE_STOP_S,
+                          what="the bar of a program that runs"), _text(w)
+        w._drain(1.0)
+        assert w.mark_line() is None, _text(w)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="the next Pause"), _text(w)
+
+
+# gdb is asked something before the command goes out (the frames for Finish, the frame to leave for a step from inside
+# the library): Pause pressed in that time stops him as well.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("key,inside", [("Finish", False), ("Finish", True), ("F8", True)],
+                         ids=["finish", "finish-in-the-library", "f8-in-the-library"])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_pause_before_the_command_went_out_stops_him(tmp_path, interface, key, inside):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_WAITS_IN_A_FUNCTION, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _to_the_read_in_his_function(w)
+        if inside:
+            w.key(CTRL_G, "r", delay=1.0)
+            w.key(CTRL_G, "i")
+            assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="Paused in the read"), _text(w)
+            w.key("\033OA", delay=0.3)                # the row's last words go
+        assert "Paused" not in w.display()[-1], _text(w)
+        w.key((CTRL_G + "f" if key == "Finish" else F8) + CTRL_G + "i")
+        assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="Paused on his line"), _text(w)
+
+
+# Impatient presses: one of them may wait in the program after its stop.  The editor's own call at the stop must not
+# meet it, and no stop is owed when he goes on.  Several rounds, for it is a race inside gdb.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_four_presses_of_pause_stop_once(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_WAITS_IN_A_FUNCTION, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _to_the_read_in_his_function(w)
+        for turn in range(6):
+            w.key(CTRL_G + "r" + (CTRL_G + "i") * 4)
+            assert wait_until(w, lambda: w.mark_line() == WAITS_READ_LINE and "F8 Step" in _bar_after_a_key(w),
+                              PAUSE_STOP_S, what="the stop of round %d" % turn), _text(w)
+            w.key(CTRL_G, "r")
+            assert wait_until(w, lambda: "^Brk Pause" in w.display()[-1], PAUSE_STOP_S,
+                              what="the bar of a program that runs"), _text(w)
+            w._drain(1.0)
+            assert w.mark_line() is None, "a stop he did not ask for, round %d:\n%s" % (turn, _text(w))
+            w.key(CTRL_G, "i")
+            assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="the next Pause"), _text(w)
+
+
+# He presses Pause during a short step and the step's own stop comes first: he is stopped, and the row
+# says "Paused" (not that the interrupt missed); no second stop is owed, the next F8 is one line.
+C_SHORT_STEPS = ("#include <stdio.h>\n\nint main(void)\n{\n  long n = 0;\n  n++;\n  n++;\n  n++;\n"
+                 "  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_pause_during_a_short_step_says_paused_and_owes_no_stop(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SHORT_STEPS, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        first = w.mark_line()
+        w.key(F8 + CTRL_G + "i")                      # the step and a Pause behind it, in one write
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the row that says Paused"), _text(w)
+        # the step's line, or the one he stood on when the Pause came before the step had gone out
+        assert w.mark_line() in (first, first + 1), _text(w)
+        assert "did not stop" not in w.display()[-1], _text(w)
+        stopped_on = w.mark_line()
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == stopped_on + 1, PAUSE_STOP_S,
+                          what="one line more, no stop owed"), _text(w)
 
 
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on

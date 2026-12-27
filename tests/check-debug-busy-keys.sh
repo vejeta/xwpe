@@ -118,13 +118,9 @@ strip_code() {
 # writes.
 writers() {
   awk '
-    function nest(s,    k, ch, n) {
-      n = length(s)
-      for (k = 1; k <= n; k++) {
-        ch = substr(s, k, 1)
-        if (ch == "{") depth++
-        else if (ch == "}") depth--
-      }
+    function nest(s) {
+      depth += gsub(/[{]/, "{", s)
+      depth -= gsub(/[}]/, "}", s)
     }
     function write_of(s, names,   re) {
       re = "(^|[^A-Za-z0-9_>.])(" names ")[ \t]*(=|\\+=|-=)[^=]"
@@ -170,13 +166,9 @@ writers() {
 bodies() {
   [ -f "$1.b" ] && return 0
   awk '
-    function nest(s,    k, ch, n) {
-      n = length(s)
-      for (k = 1; k <= n; k++) {
-        ch = substr(s, k, 1)
-        if (ch == "{") depth++
-        else if (ch == "}") depth--
-      }
+    function nest(s) {
+      depth += gsub(/[{]/, "{", s)
+      depth -= gsub(/[}]/, "}", s)
     }
     BEGIN { depth = 0; header = ""; fn = "" }
     {
@@ -448,8 +440,13 @@ b3_owner() {
 }
 
 copy_tree() {
-  mkdir -p "$1"
-  for f in "$SRCDIR"/*.c "$SRCDIR"/we_debkeys.h; do [ -f "$f" ] && cp "$f" "$1/"; done
+  dest=$1
+  mkdir -p "$dest"
+  # One cp for the whole tree: a cp for each of the 150 files, for each of the canaries, was 2881 starts.
+  set -- "$SRCDIR"/*.c
+  [ -f "$SRCDIR/we_debkeys.h" ] && set -- "$@" "$SRCDIR/we_debkeys.h"
+  [ -f "$1" ] && cp "$@" "$dest/"
+  return 0
 }
 
 # canary_watch_without_door - a copy in which the watch keys never ask the

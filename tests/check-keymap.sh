@@ -75,7 +75,9 @@ FAMILY='^(F[0-9]+|[SCA]F[0-9]+|Alt[A-Za-z0-9]+|Ctrl[A-Za-z]+|C(UP|DO|LE|RI|CLE|C
 # editor's own keys are contexts, not reasons.  "the cancel key has its own
 # owner" is we_cancel.c, whose table says which running activity Esc ends; it
 # is a second table by design and tests/check-esc-owner.sh holds its inventory.
-REASONS='dialog field editing|menu navigation|AI pane text keys|compose|help viewer paging|key-codes view names keys|self-test table|the cancel key has its own owner|the screen owner reads for a loop'
+# "a key the line names, for a click on it" is a line of the bottom row that
+# gives its keys to we_rowkey.c: it decides nothing, the click becomes the key.
+REASONS='a key the line names, for a click on it|dialog field editing|menu navigation|AI pane text keys|compose|help viewer paging|key-codes view names keys|self-test table|the cancel key has its own owner|the screen owner reads for a loop'
 
 # The key loops: the functions that read a key and choose what it does.  Their
 # allow lines name each key, so a decision planted among them is a new line.

@@ -47,6 +47,16 @@ def _forged(lines):
     return [ln for ln in lines if ln.lstrip().startswith(FORGED)]
 
 
+def _only_the_records_first_row_begins_with_a_head(tmp_path, command):
+    """The pane wraps the record of @command: no row but the record's own first may begin as the editor's
+    records do.  Where the command's own words break over two rows the head stands whole on neither, so the rows
+    are judged by how they begin, not by the forged words."""
+    first = HEAD + "true"
+    rows = _record(tmp_path, command, ["FORGED", first], rows=True)
+    heads = [r.lstrip() for r in rows if r.lstrip().startswith(HEAD.rstrip())]
+    assert len(heads) == 1 and heads[0].startswith(first), rows
+
+
 # @scenario SC-ai-record-forged-01
 def test_f1_a_line_break_in_a_command_does_not_start_an_editor_row(tmp_path):
     lines = _record(tmp_path, "true\n" + FORGED, [HEAD + "true\\n"])
@@ -120,13 +130,11 @@ def test_f5_a_file_name_with_a_line_break_is_one_review_row(tmp_path):
 @pytest.mark.parametrize("pad", WRAP_PADS)
 def test_f3_a_long_line_that_wraps_cannot_begin_a_row_with_an_editor_head(tmp_path, pad):
     command = "true " + "w " * 40 + "x" * pad + " " + FORGED
-    rows = _record(tmp_path, command, ["FORGED"], rows=True)
-    assert [r for r in rows if r.lstrip().startswith(FORGED)] == [], rows
+    _only_the_records_first_row_begins_with_a_head(tmp_path, command)
 
 
 # @scenario SC-ai-record-forged-04
 @pytest.mark.parametrize("pad", [0, 1, 2, 3])
 def test_f4_wide_letters_at_the_wrap_cannot_begin_a_row_with_an_editor_head(tmp_path, pad):
     command = "true # " + "\u5168" * (30 + pad) + " " + FORGED
-    rows = _record(tmp_path, command, ["FORGED"], rows=True)
-    assert [r for r in rows if r.lstrip().startswith(FORGED)] == [], rows
+    _only_the_records_first_row_begins_with_a_head(tmp_path, command)

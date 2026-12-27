@@ -12,6 +12,7 @@
 #include "linebuf.h"
 #include "../edit.h"
 #include "../we_cancel.h"
+#include "../we_rowkey.h"
 
 static int fails;
 
@@ -63,6 +64,11 @@ void e_status_say_until_key(struct FNST *f, const char *text)
 	e_status_say_when_free(text);
 }
 int e_status_holds(void) { return held_line[0] != '\0'; }
+static int row_key;                               /* the key given with the last line, for a click on it */
+void e_row_keys(const char *line, const WpeRowKey *keys, int n)
+{
+	row_key = n == 1 && strstr(line, keys[0].words) != NULL ? keys[0].key : 0;
+}
 static int status_room = 78;                      /* the cells of the bottom row */
 int e_status_room(void) { return status_room; }
 int e_status_drop_held(void) { held_line[0] = '\0'; return 1; }
@@ -261,6 +267,7 @@ static void test_a_work_inside_a_work_leaves_the_row_to_the_outer_one(void)
 	chk("the inner one's ask is the outer one's look", looks - looks_before, 1);
 	chk("the row still names the outer work", strncmp(row_text, "Outer, ", 7), 0);
 	chk("and the key", strstr(row_text, "Esc stops it") != NULL, 1);
+	chk("which a click on it presses", row_key, WPE_ESC);
 	e_work_end(&inner);
 	chk("the inner end gives no hints back", hints_back, 0);
 	e_work_end(&outer);

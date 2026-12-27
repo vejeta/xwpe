@@ -12,6 +12,7 @@
 #include "we_ai.h"
 #include "we_buffer.h"
 #include "we_cancel.h"
+#include "we_rowkey.h"
 #include "we_fmt.h"
 #include "we_fit.h"
 #include "we_lineend.h"
@@ -3316,6 +3317,7 @@ static int fm_ask(void *ctx, const char *question)
 static int fm_progress(void *ctx, const char *verb, const char *src, const char *dst)
 {
   static const char hint[] = "  (Esc or Ctrl-C stops)";
+  static const WpeRowKey stops = { "Esc or Ctrl-C", WPE_ESC, 0 };
   FENSTER *f = (FENSTER *)ctx;
   char     line[WPE_PATH_SIZE + 2 * WPE_PATH_SIZE + 64];
 
@@ -3323,6 +3325,7 @@ static int fm_progress(void *ctx, const char *verb, const char *src, const char 
     snprintf(line, sizeof line, "%s %s %s%s", verb, src, dst, hint);
   else
     snprintf(line, sizeof line, "%s %s%s", verb, src, hint);
+  e_row_keys(line, &stops, 1);
   e_status_say(f, line);
   e_work_row_shown();
   return(e_work_stop());

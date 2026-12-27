@@ -198,6 +198,9 @@ typedef struct
  /* What the user stands in changed (a box opened or closed, a key is about to be read): a line on the bottom row
     whose words follow where he stands asks for its words again.  NULL where the display has no bottom row. */
  void (*row_words)(void);
+ /* Is the click just taken one more where he clicked a key of the bottom row before?  It is no new thing he does:
+    the question that key opened is still the one he waits for.  NULL where the display has no bottom row. */
+ int  (*click_is_again)(void);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */

@@ -34,8 +34,13 @@
 K4|loop|e_error_wait_notice|we_wind.c|E_ERROR_UNASKED_HINT|1|says what the box nobody asked for takes: Esc closes it at once and Enter after its second, which is what its reader does (e_error_wait_notice)
 K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
 K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
-K4|word|ai_wait_words|we_ai_ui.c|AI_ASKS_SHORT_FMT|1|the row of a waiting question away from a text window names the key that closes the File Manager, dialog or palette that has Alt-A as its own; it promises no more than that window's own Esc
-K4|word|ai_wait_words|we_ai_ui.c|AI_REVIEW_SHORT_FMT|1|the same row for the review that waits, short form
+K4|word|ai_wait_words|we_ai_ui.c|AI_LEAVE_FIRST|1|the row of a waiting question or review away from a text window names the key that closes the File Manager, dialog or palette that has Alt-A as its own; it promises no more than that window's own Esc
+K4|word|ai_wait_words|we_ai_ui.c|ai_wait_keys_open|2|the name of the key as the line spells it, given to the row for a click
+K5|word|we_ai_ui.c|ai_wait_keys_open|1|the key the line names, given to the row for a click
+K5|word|we_ai_ui.c|ai_wait_keys_leave|1|the key the line names, given to the row for a click
+K5|word|we_ai_ws.c|ws_file_say_keys|1|the key the line names, given to the row for a click
+K5|word|we_ai_ws.c|ws_review_say_keys|2|the key the two lines name, given to the row for a click
+K4|word|WPE_ESC|we_ai_ws.c|ws_review_say_keys|2|the name of the key as the two lines spell it, given to the row for a click
 K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
 K4|loop|ws_look_enter|we_ai_ws.c|WS_LEAVING_KEYS|1|the key row of the box shown while the editor ends: Esc leaves without the review
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|2|the output box's key rows, with and without its second run: Esc closes it
@@ -50,7 +55,8 @@ K4|word|Esc|we_opt.c|e_opt_text_words|2|the line of a question that opened by it
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai_ui.c|ai_question_opens_in|2|the pane line of a question that opened unarmed: Esc refuses it, and leaves a review for later
 K4|claim|the assistant's task|we_ai_ws.c|ws_show_review_keys|1|the review's own rows: Esc is read by its loop (ws_review_answer) and leaves it for later
-K4|claim|the assistant's task|we_ai_ws.c|ws_file_say_keys|1|the bottom row at a key the per-file question does not know: Esc is read by its own loop
+K4|word|WPE_ESC|we_ai_ws.c|ws_file_say_keys|1|the name of the key as the line spells it, given to the row for a click
+K4|claim|the assistant's task|we_ai_ws.c|WS_FILE_KEYS_LINE|1|the bottom row at a key the per-file question does not know: Esc is read by its own loop
 K4|claim|the assistant's task|we_ai_ws.c|ws_back_show|1|the rows of the way back from a revert: Esc is read by its loop (ws_back_review)
 K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_LINE|1|the same key, on the bottom row at a key the review does not know
 K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_SHORT|1|the same words for a narrow screen
@@ -181,7 +187,11 @@ K5|result|we_fl_fkt.c|e_quit|2|reads the question's answer and a window close's 
 K5|loop|we_fl_unix.c|e_data_eingabe|4|the File Manager's list loop: Esc leaves it
 K5|result|we_fl_unix.c|e_funct_in|1|returns the cancelled result code
 K5|loop|we_fl_unix.c|fm_ask|1|a box of the File Manager reads the key: Esc is no
-K4|word|a folder operation|we_fl_unix.c|fm_progress|1|the line of the entry a copy, move or removal is at: the owner of long works stops it on Esc or Ctrl-C
+K4|word|a folder operation|we_fl_unix.c|fm_progress|2|the line of the entry a copy, move or removal is at, and the key's name given to the row for a click: the owner of long works stops it on Esc or Ctrl-C
+K4|word|WPE_ESC|we_cancel.c|e_work_say|1|the name of the key as the line spells it, given to the row for a click
+K5|word|we_fl_unix.c|fm_progress|1|the key the line names, given to the row for a click
+K5|word|we_cancel.c|e_work_say|1|the key the line names, given to the row for a click
+K5|result|we_rowkey.c|e_row_esc_pressed|2|a click on the Esc of a running work's line is that key for the owner of long works, which looks at it as at a key typed
 K5|result|we_fl_unix.c|WpeDirDelOptions|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileDirAttributes|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileManagerOptions|2|a dialog's Cancel button code and its result

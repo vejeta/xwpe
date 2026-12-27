@@ -1564,14 +1564,23 @@ def pane_rows(disp, name=PANE_NAME):
     for r in disp[y + 1:]:
         if r[x0:x0 + 1] == FRAME_BOTTOM_LEFT:
             break
-        rows.append(screen_cells(r)[x0 + 1:x1].replace("\x00", ""))
+        rows.append("".join(screen_cells(r)[x0 + 1:x1]))
     return rows
 
 
 def screen_cells(row):
-    """A screen row with one item for each column: a wide character takes two, and pyte's row string gives it
-    one, so what stands to its right would be counted a column early."""
-    return "".join(c + "\x00" if unicodedata.east_asian_width(c) in "WF" else c for c in row)
+    """A screen row as a list with one item for each column.  Pyte's row string gives a wide character, which
+    takes two columns, one character, and a combining mark, which takes none, one more: what stands to the right
+    of either would be counted in the wrong column."""
+    cells = []
+    for c in row:
+        if cells and unicodedata.combining(c):
+            cells[-1] += c
+            continue
+        cells.append(c)
+        if unicodedata.east_asian_width(c) in "WF":
+            cells.append("")
+    return cells
 
 
 def cell_width(row):
