@@ -53,6 +53,20 @@ static void chk(const char *what, int ok)
  }
 }
 
+/**
+ * chk_names - Check that @report names @function, and print the report when
+ * it does not: which frames a sanitizer can name depends on the system's
+ * symbolizer, and only the report says what it found.
+ */
+static void chk_names(const char *what, const char *report, const char *function)
+{
+ int found = strstr(report, function) != NULL;
+
+ chk(what, found);
+ if (!found)
+  printf("the report was:\n%s\n", report);
+}
+
 /* A desk of the clipboard and one window on it, both from the allocator. */
 static void desk_make(void)
 {
@@ -163,7 +177,7 @@ int main(void)
  chk("L0a the read of an ended window ends the child", status != 0);
  chk("L0a the report names a use after poison", strstr(report, POISON_REPORT) != NULL);
  chk("L0a the report is the sanitizer's", strstr(report, SANITIZER_MARK) != NULL);
- chk("L0a the stack names the row's own function", strstr(report, "child_read_ended") != NULL);
+ chk_names("L0a the stack names the row's own function", report, "child_read_ended");
 
  status = run_row(child_judge_ended, report, sizeof(report));
  chk("L0b judging an ended window ends cleanly", status == 0);
@@ -177,7 +191,7 @@ int main(void)
  chk("L0d the read of a kept window ends the child", status != 0);
  chk("L0d it is the poison that reports, not freed memory",
      strstr(report, POISON_REPORT) != NULL && strstr(report, "heap-use-after-free") == NULL);
- chk("L0d the lost window was counted before the read", strstr(report, "child_lost_window") != NULL);
+ chk_names("L0d the lost window was counted before the read", report, "child_lost_window");
 
  if (fails == 0)
   printf("test_winlife_poison: all checks passed\n");
