@@ -588,16 +588,24 @@ def _store(tmp_path, names):
 @GIT
 def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
     """A package tool links thousands of older files into the project: the store still has them, so r clears them
-    away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again."""
-    if not reports_birth_time(tmp_path):
-        pytest.skip("the system does not tell when a file was made")
+    away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again.
+    Where the system does not tell when a file was made, all of them read as new ones, and r takes them.  There the
+    second name of p3 is another file to r once the first is gone, for its change time moved: it may stay, and is named."""
+    told = reports_birth_time(tmp_path)
     names = ["p1", "p2", "p3"]
     ws = _with_folder(tmp_path, git, "mkdir -p m/q; ln ../out/p1 m/; ln ../out/p2 m/q/; ln ../out/p3 .; ln ../out/p3 m/again; mv ../out/his d/")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
     out = _store(tmp_path, [*names, "his"])
     with ws.start():
         screen = _reviewed(ws)
-        assert "his:1: [AI] moved here" in screen and screen.count("[AI] new file") == 4, screen
+        assert "his:1: [AI] " + ("moved here" if told else "new file") in screen, screen
+        assert screen.count("[AI] new file") == (4 if told else 5), screen
+        if not told:
+            screen = _r_and_its_last_line(ws, 1)
+            assert not (ws.dir / "m" / "p1").exists() and not (ws.dir / "m" / "q").exists(), screen
+            assert not (ws.dir / "p3").exists() or ("p3: " in screen and ALL not in screen), screen
+            assert [(out / n).read_text() for n in names] == [HIS_NOTES + n for n in names]
+            return
         for count in (1, 3):
             screen = _r_and_its_last_line(ws, count)
             assert not (ws.dir / "m").exists() and not (ws.dir / "p3").exists(), screen
@@ -618,9 +626,9 @@ ALL_NAMES_HERE = {"moved-then-linked": "mv ../out/his a.txt; ln a.txt z.txt", "b
 @GIT
 @pytest.mark.parametrize("how", list(ALL_NAMES_HERE))
 def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
-    """Each of the two names shows that the file has another one, and r would take both."""
-    if not reports_birth_time(tmp_path):
-        pytest.skip("the system does not tell when a file was made")
+    """Each of the two names shows that the file has another one, and r would take both.  Where the system does not tell
+    when a file was made, both read as new ones."""
+    told = reports_birth_time(tmp_path)
     ws = _with_folder(tmp_path, git, ALL_NAMES_HERE[how] + "; echo run > new.txt")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     out = _store(tmp_path, ["his"])
@@ -628,7 +636,9 @@ def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
         os.link(out / "his", out / "his2")
     with ws.start():
         screen = _reviewed(ws)
-        assert screen.count("[AI] moved here") == 2 and screen.count("[AI] new file") == 1, screen
+        assert (screen.count("[AI] moved here"), screen.count("[AI] new file")) == ((2, 1) if told else (0, 3)), screen
+        if not told:
+            return
         screen = _r_and_its_last_line(ws, 1)
         assert [(ws.dir / n).read_text() for n in ("a.txt", "z.txt")] == [HIS_NOTES + "his"] * 2, screen
         assert not (ws.dir / "new.txt").exists() and "reverted; 2 kept" in screen, screen
@@ -638,9 +648,9 @@ def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
 @GIT
 @pytest.mark.parametrize("when", ["open-review", "next-start"])
 def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when):
-    """The store is cleared between the look and r: the name in the project is the last one."""
-    if not reports_birth_time(tmp_path):
-        pytest.skip("the system does not tell when a file was made")
+    """The store is cleared between the look and r: the name in the project is the last one.  Where the system does not
+    tell when a file was made, its change time says so in the open review; the next start takes it for the run's."""
+    told = reports_birth_time(tmp_path)
     ws = _with_folder(tmp_path, git, "ln ../out/p1 .; ln ../out/p2 .")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     out = _store(tmp_path, ["p1", "p2"])
@@ -659,8 +669,9 @@ def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when
             assert wait_screen(s, "for your review", 30), shown(s)
             ws.open_it()
             screen = _r_and_its_last_line(ws, 1)
-    assert (ws.dir / "p1").read_text() == HIS_NOTES + "p1" and not (ws.dir / "p2").exists(), screen
-    assert ALL not in screen and (out / "p2").exists(), screen
+    stays = told or when == "open-review"
+    assert (ws.dir / "p1").exists() == stays and not (ws.dir / "p2").exists() and (out / "p2").exists(), screen
+    assert not stays or ((ws.dir / "p1").read_text() == HIS_NOTES + "p1" and ALL not in screen), screen
 
 
 # @scenario SC-ai-revert-bits-48
