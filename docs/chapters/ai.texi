@@ -1153,6 +1153,10 @@ run in another way, for example by a program that still had it open.  A file tha
 the run made unreadable gets its mode back; when it may have been changed since, its
 text stays and the pane says so.
 
+A folder that the run made and closed is listed as @samp{new folder, closed}.  Nobody
+has seen what is in it, so @kbd{r} leaves it and the last line names it; @kbd{f}
+opens it, and the review shows its files.
+
 @cindex AI, quitting while the assistant works
 A quit while the assistant is at work (a request, a command it runs, Build &
 fix, a hosted engine in its turn) asks first: @samp{The assistant is at work:

@@ -751,6 +751,11 @@ static int  ws_bits_of_his(const char *path, mode_t *bits);
 static int  ws_bits_forbid_reading(const char *path);
 static int  ws_bits_differ(const char *path);
 static int  ws_is_just_opened(const char *path);
+static int  ws_bits_name_order(const void *a, const void *b);
+static int  ws_folder_is_the_runs(const char *path);
+static void ws_visit_new_closed(const char *path, void *data);
+static void ws_new_closed_forget(void);
+static int  ws_bits_now(const char *path, mode_t *bits, WpeSeen *look);
 static int  ws_is_out_of_reach(const char *path);
 static int  ws_note_was_there(const WpeCkNote *now);
 static void ws_look_for_closed(void);
@@ -4346,24 +4351,27 @@ static void ws_same_texts_ask(const char *list, const char *whole, int k, int *s
 
 /**
  * ws_drop_same_texts - Take the files out of git's edit list of which only the permission bits were changed.
- * @names/@nn: the list.
+ * @names/@nn: the list; @every: ask about every file, also one that has its bits (a file that was only touched).
  *
  * What the user gets: after a chmod of a whole project the review is there in seconds.  Asked as any other file, each
  * would cost starts of git to learn that its text is as it was.
  */
-static void ws_drop_same_texts(char **names, int *nn)
+static void ws_drop_same_texts(char **names, int *nn, int every)
 {
  int *at = malloc(((size_t)*nn + 1) * sizeof *at), *same = calloc((size_t)*nn + 1, sizeof *same);
  int i, k = 0, asked = 0, to = 0;
  char *list, *whole;
  WpeFmtText t, w;
+ WpeSeen look;
+ mode_t bits;
 
  wpe_fmt_begin_heap(&t);
  wpe_fmt_begin_heap(&w);
  for (i = 0; at && same && i < *nn; i++) {
   const char *rel = ws_workspace_rel(names[i]);
 
-  if (!rel || !ws_name_is_a_line(rel) || !ws_name_is_a_line(names[i]) || !ws_bits_differ(names[i]) ||
+  if (!rel || !ws_name_is_a_line(rel) || !ws_name_is_a_line(names[i]) ||
+      !(every ? ws_bits_now(names[i], &bits, &look) : ws_bits_differ(names[i])) ||      /* git stops at a name that is gone */
       ws_bits_forbid_reading(names[i])) continue;
   wpe_fmt_add(&t, "%s\n", rel);
   wpe_fmt_add(&w, "%s\n", names[i]);
@@ -4386,6 +4394,41 @@ static void ws_drop_same_texts(char **names, int *nn)
  free(same);
 }
 
+static void ws_kept_put(FENSTER *f);
+
+/** The look at a run's end needs to know which files were changed, not how: nobody reads its rows (ws_look). */
+static int ws_names_only;
+
+/**
+ * ws_rows_of_changed_names - One row for each file that git's diff names, with one start of git for all of them.
+ * @c/@n/@cap: the changeset; @names/@nn: git's edit list, from which the files with a row are taken.
+ *
+ * What the user gets: the list of what the run changed is on disk a moment after the run ends, however many files it
+ * wrote, so a crash then loses nothing.  A file git's diff does not name stays in the list and is looked at alone: a
+ * filter may hide its change.
+ */
+static void ws_rows_of_changed_names(ws_change **c, int *n, int *cap, char **names, int *nn)
+{
+ char args[300], **real;
+ int nr, i, to = 0;
+
+ WPE_FMT_SHOWN(args, "diff --name-only -z %s --relative %s -- .", wpe_contain_git_diff_flags(), ck_ref);
+ if (ws_git_list(args, &real, &nr, WS_GITQ_DIFF) != WS_GIT_YES) return;      /* each is asked alone, as in the review */
+ for (i = 0; i < *nn; i++) {
+  const char *rel = ws_workspace_rel(names[i]);
+
+  if (!rel || wpe_own_path_passes(ck_dir, rel) || ws_bits_forbid_reading(names[i]) ||
+      !bsearch(&names[i], real, (size_t)nr, sizeof *real, ws_bits_name_order)) {
+   names[to++] = names[i];
+   continue;
+  }
+  ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
+  free(names[i]);
+ }
+ *nn = to;
+ wpe_ai_free_list(real, nr);
+}
+
 static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
 {
  WsDiffAhead *diffs;
@@ -4405,7 +4448,8 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
   wpe_ai_free_list(names, nn);
   return;
  }
- ws_drop_same_texts(names, &nn);
+ ws_drop_same_texts(names, &nn, ws_names_only);
+ if (ws_names_only) ws_rows_of_changed_names(c, n, cap, names, &nn);
  diffs = calloc((size_t)nn + 1, sizeof *diffs);        /* without it each file is asked alone */
  for (i = 0; i < nn; i++) {
   char qf[WS_QUOTED_PATH_SIZE];
@@ -4615,6 +4659,8 @@ static void ws_opened_take_over(ws_change *c, int n);
 
 static const char *ws_path_under_root(const char *path, const char *root);
 
+/** The row of a folder the run made and closed. */
+#define WS_NEW_CLOSED "[AI] new folder, closed"
 /** The most time one look at the bits of the tracked files takes; what is left out is said. */
 #define WS_BITS_LOOK_MS   3000
 /** After how many files the clock is asked. */
@@ -4676,6 +4722,7 @@ static int ws_bits_now(const char *path, mode_t *bits, WpeSeen *look)
 
 static WpeWays ws_ways;
 static int     ws_ways_on;           /* a revert is at work */
+static int     ws_one_answer;        /* it is of one file, by his answer about that one (f) */
 static WpeWays ws_back_made;         /* the folders a revert took away or made again, with their bits: the way back does the opposite */
 
 static int ws_revert_opens(const char *path, const WpeSeen *look, mode_t bits, WpeModeKept *kept);
@@ -4986,6 +5033,53 @@ static void ws_closed_folder_seen(const char *path, mode_t was, void *data)
  ck_bits_closed++;
 }
 
+/* The folders the run made and closed: git passes over them without a word, so the walk that looks for the files
+   that steer git says which ones it met. */
+static char **ws_new_closed;
+static int    ws_new_closed_n, ws_new_closed_cap;
+
+/** ws_new_closed_forget - A new walk begins. */
+static void ws_new_closed_forget(void)
+{
+ wpe_ai_free_list(ws_new_closed, ws_new_closed_n);
+ ws_new_closed = NULL;
+ ws_new_closed_n = ws_new_closed_cap = 0;
+}
+
+/** ws_visit_new_closed - The walk met a folder: is it one the run made, and can nobody enter it? */
+static void ws_visit_new_closed(const char *path, void *data)
+{
+ (void)data;
+ if (ck_mode != WS_CK_KEPT && ws_folder_is_closed(path) && ws_folder_is_the_runs(path))
+  ws_list_push(&ws_new_closed, &ws_new_closed_n, &ws_new_closed_cap, ws_strdup(path));
+}
+
+/** ws_is_new_closed - Is this folder one of them, and closed still? */
+static int ws_is_new_closed(const char *path)
+{
+ return ws_list_has(ws_new_closed, ws_new_closed_n, path) && ws_folder_is_closed(path);
+}
+
+/** ws_row_of_new_closed - The row of one of them. */
+static void ws_row_of_new_closed(ws_change **c, int *n, int *cap, const char *path)
+{
+ int before = *n;
+
+ ws_add_change(c, n, cap, path, 1, WS_NEW_CLOSED, WPE_CK_BITS);
+ if (*n > before) (*c)[*n - 1].folder = 1;
+}
+
+/** ws_new_closed_rows - A row for each of them: r leaves it, for nobody has seen what is in it; f opens it and shows that. */
+static void ws_new_closed_rows(ws_change **c, int *n, int *cap)
+{
+ int i;
+
+ for (i = 0; i < ws_new_closed_n; i++) {
+  wpe_ckrec_walk(ck_rec, WPE_CK_NOW, ws_new_closed[i]);      /* it is refused there: "not seen" */
+  ws_row_of_new_closed(c, n, cap, ws_new_closed[i]);
+ }
+}
+
 /**
  * ws_look_for_closed - Before the files are judged: which folders did the run close?
  *
@@ -5292,6 +5386,7 @@ static int ws_collect_changes(ws_change **c, int *n)
  } else if (ck_mode == WS_CK_SNAPSHOT) ws_collect_snapshot(c, n, &cap);
  else if (ck_mode == WS_CK_KEPT) ws_collect_kept(c, n, &cap);
  if (ck_mode != WS_CK_KEPT) ws_bits_rows_add(c, n, &cap);
+ if (ck_mode != WS_CK_KEPT) ws_new_closed_rows(c, n, &cap);
  ws_opened_take_over(*c, *n);
  ws_answered_drop(*c, n);
  return *n;
@@ -8181,7 +8276,13 @@ static void ws_rows_of_kept_bits(ws_change **c, int *n, int *cap, const WpeKeptF
  mode_t now;
  int folder;
 
- if (k->mode == WPE_KEPT_NO_MODE || k->left == WPE_KEPT_NO_MODE || k->mode == k->left) return;
+ if (k->mode == WPE_KEPT_NO_MODE || k->left == WPE_KEPT_NO_MODE) return;
+ if (k->mode == k->left) {            /* a folder the run made and closed: nobody has seen what is in it */
+  if (k->what != WPE_KEPT_BITS || !ws_bits_object_now(k->path, &now, &look) || !ws_folder_is_closed(k->path)) return;
+  ws_note_closed(k->path);
+  ws_row_of_new_closed(c, n, cap, k->path);
+  return;
+ }
  if (!ws_bits_object_now(k->path, &now, &look)) return;
  folder = wpe_seen_kind(&look) == S_IFDIR;
  if (folder && !ck_back_way && ((mode_t)k->mode & ~(mode_t)k->left & (S_IRUSR | S_IXUSR))) ws_note_closed(k->path);      /* the look at the run's end saw nothing in it */
@@ -8357,6 +8458,7 @@ static void ws_kept_old_text(WpeKeptFile *k)
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
  const WsBitsRow *bits = ws_bits_row_of(c->path);
+ mode_t closed;
  WsIdent now;
  size_t size;
  int image;
@@ -8367,6 +8469,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  k->image = WPE_KEPT_NO_IMAGE;
  k->mode = bits ? (long)bits->was : WPE_KEPT_NO_MODE;
  k->left = bits ? (long)bits->left : WPE_KEPT_NO_MODE;
+ if (c->folder && !bits && ws_folder_bits_raw(c->path, &closed, &now.seen)) k->mode = k->left = (long)closed;      /* a new one: it had no other bits */
  ws_ident_take(c->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
@@ -8452,13 +8555,22 @@ static void ws_kept_tells_all(void)
  */
 static void ws_kept_write(FENSTER *f, int keep)
 {
- WpeWriteOutcome wo;
- char *text;
+ int first = ck_kept_unwritten == 0;
 
  ck_kept_unwritten = 1;
  if (ws_image_store_ready(f) != 0) return;
+ if (first && ws_kept_pending() > 0) ws_kept_put(f);      /* before a single copy is made: with git's part of the open run it is enough */
+ ck_kept_unwritten = 1;
  ws_kept_fetch(f, &ck_kept, keep);
- text = wpe_kept_text(&ck_kept);
+ ws_kept_put(f);
+}
+
+/** ws_kept_put - Write the list as it is, and end what the open run was kept for once it tells all. */
+static void ws_kept_put(FENSTER *f)
+{
+ WpeWriteOutcome wo;
+ char *text = wpe_kept_text(&ck_kept);
+
  if (!text) return;
  if (ws_write_state_file(ck_leaf, WPE_KEPT_LEAF, text, &wo) != 0)
   ws_write_failed(f, "keep the review in", ck_snapdir, errno);
@@ -9010,7 +9122,28 @@ static int ws_bits_are_back(const char *path)
  WpeSeen look;
  mode_t was, left, now;
 
+ if (ws_is_new_closed(path)) return 0;
  return !ws_bits_wanted(path, &was, &left) || !ws_bits_object_now(path, &now, &look) || now == was;
+}
+
+/**
+ * ws_revert_new_closed - A folder the run made and closed: nobody has seen what is in it.
+ * @f: any window of the editor; @path: the folder.  Return: WS_REVERT_KEPT from r, which leaves it; else as ws_revert_folder_bits.
+ *
+ * What the user gets: r takes nothing away that the review did not show.  His n for the folder itself (f) opens it, and
+ * the review comes again with its files; one with nothing in it goes at once.
+ */
+static int ws_revert_new_closed(FENSTER *f, const char *path)
+{
+ char in_it[WPE_PATH_SIZE];
+ WpeSeen look;
+ mode_t now;
+ int rc;
+
+ if (!ws_one_answer || !ws_folder_bits_raw(path, &now, &look)) return WS_REVERT_KEPT;
+ rc = ws_revert_folder_bits(f, path, &look, now | S_IRWXU);
+ if (rc == 0 && WPE_FMT_WHOLE(in_it, "%s/.", path) == WPE_FMT_OK) ws_made_folders_go(in_it);
+ return rc;
 }
 
 /**
@@ -9044,6 +9177,7 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  int err, closed = ws_bits_forbid_reading(path), unread = ck_mode == WS_CK_GIT && closed;
  int his_text = closed && ws_is_written_since(path);      /* asked before the revert changes it */
 
+ if (ws_is_new_closed(path)) return ws_revert_new_closed(f, path);
  if (!ws_bits_wanted(path, &was, &left)) return 0;
  if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
  if (strcmp(path, ck_dir) != 0 && (!ws_workspace_rel(path) || !ws_folders_stay_in_tree(path)))
@@ -16241,7 +16375,8 @@ static void ws_hash_review_guard(void)
   wpe_runhash_note(&now, ck_hash_then.v[i].path, ck_hash_then.v[i].cls);
  x.h = &now;
  x.facts = &ck_facts_now;
- ws_hash_note_steering(&x, &whole, NULL);
+ ws_new_closed_forget();
+ ws_hash_note_steering(&x, &whole, ws_visit_new_closed);
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  ws_hash_judge_now(&now, &steered);
  wpe_runhash_free(&now);
@@ -16900,7 +17035,9 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
  if (wpe_ckrec_kind_asks(kind)) kind = ws_kept_kind_by_his_word(path);
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  ws_ways_begin();
+ ws_one_answer = 1;
  rc = ws_revert_and_note(f, path, kind);
+ ws_one_answer = 0;
  ws_ways_end(f, &bad, &nb, &bc);
  wpe_ai_wait_scope_leave(&scope);
  wpe_ai_free_list(bad, nb);
@@ -17447,7 +17584,9 @@ static int ws_look(FENSTER *f, int keep)
   return ws_kept_complete(f, keep);
  ws_look_enter(&scope, keep);
  ws_ids_forget();
+ ws_names_only = 1;
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
+ ws_names_only = 0;
  unseen = wpe_ckrec_unseen(ck_rec);
  ws_round_unread();
  ws_look_silent = ws_round_git_silent();
@@ -17813,6 +17952,7 @@ static WsLeft ws_left_read(FENSTER *f, const char *folder, WpeAiLeftReview *left
 {
  WsLeft cut = ws_cut_read(f, folder, left);
  WpeKeptList l;
+ int i;
 
  if (cut != WS_LEFT_NOTHING) return cut;
  if (ws_kept_list_read(folder, &l) != 0) return WS_LEFT_NOTHING;
@@ -17820,6 +17960,7 @@ static WsLeft ws_left_read(FENSTER *f, const char *folder, WpeAiLeftReview *left
   wpe_kept_free(&l);
   return WS_LEFT_NOTHING;
  }
+ for (i = 0; i < l.n; i++) l.file[i].pending = 0;      /* without the open run's file nothing of git's is there any more */
  ck_kept = l;
  return WS_LEFT_LIST;
 }
@@ -17971,8 +18112,8 @@ static int ws_cut_was_seen(const WpeKeptFile *k)
 {
  const WpeKeptFile *then = wpe_kept_find(&ws_cut.seen, k->path);
 
- if (!then || then->asks || then->what == WPE_KEPT_ALONE) return 0;
- if (k->gone) return then->what == WPE_KEPT_REMOVED;
+ if (!then || then->asks || (then->what == WPE_KEPT_ALONE && !then->pending)) return 0;
+ if (k->gone) return then->what == WPE_KEPT_REMOVED || (then->pending && !then->after[0]);      /* seen gone, its old text still in git then */
  return k->after[0] && strcmp(k->after, then->after) == 0;
 }
 
@@ -18057,6 +18198,7 @@ static int ws_cut_seen_name(const WpeKeptFile *then, WpeKeptList *l)
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(now_k.after, "%s", now.sha);
  now_k.gone = now.what == WS_ID_GONE;
  if (!ws_cut_whose(&now_k)) return 0;
+ k.pending = 0;                      /* git's part is lost: it is named, and nothing holds its old text */
  if (now.what == WS_ID_FILE && !now_k.asks) memcpy(k.after, now_k.after, sizeof k.after);      /* the run wrote it once more after that look */
  return wpe_kept_add(l, &k);
 }

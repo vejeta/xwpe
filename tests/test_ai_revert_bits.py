@@ -529,6 +529,86 @@ def test_a_folder_he_closed_himself_since_keeps_his_mode_and_what_is_in_it(tmp_p
         _open_folders(ws)
 
 
+# @scenario SC-ai-revert-bits-28
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("how", ["git", "no-git", "f", "next-start"])
+def test_a_folder_the_run_made_and_closed_is_named_and_shown_before_it_goes(tmp_path, how):
+    """git says nothing of a folder it cannot enter.  Nobody has seen what is in it: r names it and leaves it, f opens
+    it and the review shows its files, and only then r takes them away."""
+    ws = _workspace(tmp_path, how != "no-git", "mkdir -p new/in; echo x > new/in/made.txt; chmod 000 new", {"b.txt": ("b\n", 0o644)})
+    try:
+        with ws.start() as s:
+            if how == "next-start":
+                ws.ask()
+                ws.owed()
+                assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+                s.kill_editor(signal.SIGKILL)
+                assert s.ended_within(30) is not None
+            else:
+                assert "new:1: [AI] new folder, closed" in _reviewed(ws), shown(s)
+            if how == "f":
+                ws.answer("f")
+                assert wait_screen(s, "new ?  y = keep  n = revert", 20), shown(s)
+                s._drain(1.6)                 # past the quiet second of the question
+                s.key("n", delay=0.8)
+                ws.opens(count=2)
+                assert "new/in/made.txt:1: [AI] new file" in shown(s), shown(s)
+            if how in ("no-git", "git"):
+                ws.answer("r")
+                assert wait_screen(s, "[AI] new stays closed", 40), shown(s)
+                assert _bits(ws.dir / "new") == 0
+                (ws.dir / "new").chmod(0o755)
+                assert (ws.dir / "new" / "in" / "made.txt").exists(), "r took away what nobody had seen"
+                return
+            if how == "f":
+                ws.answer("r")
+                assert wait_until(s, lambda: not (ws.dir / "new").exists(), 40, what="the folder to go"), shown(s)
+                assert wait_screen(s, ALL[:20], 20), shown(s)
+                return
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            assert "new:1: [AI] new folder, closed" in shown(s), shown(s)
+            ws.answer("r")
+            assert wait_screen(s, "[AI] new stays closed", 40), shown(s)
+            assert _bits(ws.dir / "new") == 0
+    finally:
+        if (ws.dir / "new").exists():
+            (ws.dir / "new").chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-42
+@pytest.mark.parametrize("where, made", [("empty", "mkdir new; chmod 000 new"),
+                                         ("ignored", "mkdir -p ign/new; echo x > ign/new/a.txt; chmod 000 ign/new"),
+                                         ("nested", "mkdir -p new/in; echo x > new/in/a.txt; chmod 000 new/in new")])
+def test_a_closed_new_folder_is_never_in_all(tmp_path, where, made):
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _workspace(tmp_path, True, made + "; echo run > b.txt", {"b.txt": ("b\n", 0o644), ".gitignore": ("ign/\n", 0o644)})
+    name = "ign/new" if where == "ignored" else "new"
+    if where == "ignored":
+        (ws.dir / "ign").mkdir()
+        (ws.dir / "ign" / "his.txt").write_text("his\n")
+    try:
+        with ws.start() as s:
+            assert name + ":1: [AI] new folder, closed" in _reviewed(ws), shown(s)
+            if where == "empty":
+                ws.answer("f")
+                assert wait_screen(s, "?  y = keep  n = revert", 20), shown(s)
+                s._drain(1.6)                 # past the quiet second of the question
+                s.key("y" if "b.txt ?" in shown(s) else "n", delay=0.8)
+                s._drain(1.6)
+                s.key("n", delay=0.8)
+                assert wait_until(s, lambda: not (ws.dir / "new").exists(), 20, what="the empty folder to go"), shown(s)
+                return
+            screen = _r_and_its_last_line(ws, 1)
+            assert wait_screen(s, "stays closed", 20) and ALL not in shown(s), screen
+            assert (ws.dir / "b.txt").read_text() == "b\n" and _bits(ws.dir / name) == 0, screen
+    finally:
+        for folder in (name, "new/in"):
+            if (ws.dir / folder).exists():
+                (ws.dir / folder).chmod(0o755)
+
+
 # @scenario SC-ai-revert-bits-21
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 def test_f_opens_a_folder_and_then_asks_about_what_is_in_it(tmp_path):

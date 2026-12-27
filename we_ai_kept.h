@@ -32,6 +32,7 @@ typedef enum {
  WPE_KEPT_REMOVED = 'd',      /* it is gone: r puts it back */
  WPE_KEPT_ALONE   = 'x',      /* changed, and nothing holds the old text: named, r leaves it */
  WPE_KEPT_BITS    = 'm'       /* its permission bits alone were changed: r puts them back */
+                              /* 'g' in the text: as ALONE with @pending */
 } WpeKeptWhat;
 
 typedef struct {
@@ -49,7 +50,8 @@ typedef struct {
  int         gone;                /* not in the text: the run took the file away */
  int         link;                /* not in the text: the run left a link under the name */
  int         lost;                /* not in the text: r can put the old text back now, and could not at the next start */
- int         pending;             /* not in the text: git holds the old text and it is not copied yet */
+ int         pending;             /* git holds the old text and it is not copied yet: the run is known to have changed the
+                                     file, and with git's part of the open run r still puts the text back */
 } WpeKeptFile;
 
 typedef struct {

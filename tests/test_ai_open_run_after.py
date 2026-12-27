@@ -6,6 +6,7 @@ editors, or the folder the dead editor left is not whole.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_open_run_after.py
 """
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -55,6 +56,72 @@ def _next_start_names(ws, *names):
     ws.open_it()
     for name in names:
         assert name in shown(ws.s), name + " is not named:\n" + shown(ws.s)
+
+
+MANY = 400
+
+
+def _many(tmp_path, git, command):
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command " + command + "@@TURN@@DONE ok")
+    names = ["m%03d.txt" % i for i in range(MANY)]
+    for name in names:
+        (ws.dir / name).write_text("his " + name + "\n")
+    os.mkfifo(ws.dir / "go")
+    if git:
+        ws.commit(*names)
+    return ws, names
+
+
+# @scenario SC-ai-open-run-18
+@pytest.mark.parametrize("copies", ["none-made", "some-made"])
+def test_a_kill_right_after_a_big_run_loses_no_old_text(tmp_path, copies):
+    """The list of what the run changed is on disk, the old texts are still git's: r at the next start needs no copy."""
+    ws, names = _many(tmp_path, True, "for f in m*.txt; do echo run > $f; done; rm m000.txt")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: "changeset kept files=%d pending=" % MANY in ws.trace(), 120, what="the list"), ws.trace()[-1500:]
+        if copies == "some-made":
+            ws.owed()
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    left = re.findall(r"changeset kept files=%d pending=(\d+)" % MANY, ws.trace())
+    assert int(left[-1]) > 0, "every copy was made before the kill: the row shows nothing"
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 120, what="the revert"), shown(s)
+        wrong = [n for n in names if not (ws.dir / n).exists() or (ws.dir / n).read_text() != "his " + n + "\n"]
+        assert not wrong, "%d files did not come back: %s\n%s" % (len(wrong), wrong[:5], shown(s))
+
+
+# @scenario SC-ai-open-run-19
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("when", ["at-the-last-write", "in-the-middle"])
+def test_a_kill_before_anyone_looked_names_each_file(tmp_path, git, when):
+    """Nobody saw how the command left its files: r leaves them, and each one is named with the reason.  What the
+    command had not reached yet is not named."""
+    last = "m399" if when == "at-the-last-write" else "m199"
+    ws, names = _many(tmp_path, git, "for f in m*.txt; do echo run > $f; [ $f = %s.txt ] && { : > began; read x < go; }; done" % last)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 90, what="the run at work"), ws.trace()[-1500:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    touched = [n for n in names if (ws.dir / n).read_text() == "run\n"]
+    assert len(touched) == int(last[1:]) + 1
+    with ws.start() as s:
+        assert wait_screen(s, "ended while the assistant worked", 30), shown(s)
+        ws.open_it()
+        at = ws.top / "state" / "xwpe" / "checkpoints"      # the list the review was made from; its rows scroll away
+        text = "".join((d / "review").read_text() for d in at.iterdir() if (d / "review").exists())
+        listed = set(re.findall(r"/(m\d+\.txt)$", text, re.M))
+        assert listed == set(touched), "%d are named, the run wrote %d" % (len(listed), len(touched))
+        assert ("by it or by you" if git else "changed, no copy") in shown(s) or "no copy" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=" in ws.trace(), 90, what="the revert"), shown(s)
+        assert wait_screen(s, "reverted; ", 20) and "ALL changes" not in shown(s), shown(s)
+        assert [n for n in names if (ws.dir / n).read_text() == "run\n"] == touched, "a text was taken that may be his"
 
 
 # @scenario SC-ai-open-run-03

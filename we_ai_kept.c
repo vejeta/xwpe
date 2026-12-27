@@ -82,14 +82,17 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxm"
-#define KEPT_LETTERS_ASKS "ENDXM"
+#define KEPT_LETTERS      "endxmg"
+#define KEPT_LETTERS_ASKS "ENDXMG"
+#define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
 {
  const char *at = strchr(KEPT_LETTERS, (char)f->what);
 
+ if (f->pending && f->what == WPE_KEPT_ALONE) at = strchr(KEPT_LETTERS, KEPT_IN_GIT);
+ if (at && !f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
 
@@ -101,6 +104,8 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  f->asks = at != NULL;
  if (!at && (strlen(word) != 1 || !strchr(KEPT_LETTERS, *word))) return -1;
  f->what = (WpeKeptWhat)(at ? KEPT_LETTERS[at - KEPT_LETTERS_ASKS] : *word);
+ f->pending = (char)f->what == KEPT_IN_GIT;
+ if (f->pending) f->what = WPE_KEPT_ALONE;
  return 0;
 }
 
