@@ -26,6 +26,7 @@ import pytest
 from build_config import requires_gui
 from conftest import HERE, changed_pixels
 from gui_owner import holds_within
+from pixel_bars import BAR_MOST, vbar_share
 
 BUILD_WAIT_S = 25.0   # the build and the first run are done by then
 EXE_POLL_S = 0.25
@@ -144,6 +145,12 @@ def _nonblack_in_band(img, y0, y1, floor=90, step=2):
     return n
 
 
+# The editor window's vertical scrollbar above the Messages window: its cell
+# column and the band of the screen's height it runs through.
+EDITOR_BAR_COL = 127
+EDITOR_BAR_BAND = (0.06, 0.64)
+
+
 def test_user_screen_has_no_scrollbar_bleed(xwpe):
     """The User Screen owns the whole window: the editor's and Messages' fluid
     scrollbars (drawn by wpe_render_chrome on every refresh) must NOT bleed on
@@ -154,6 +161,9 @@ def test_user_screen_has_no_scrollbar_bleed(xwpe):
     hundreds-to-thousands of non-black pixels; suppressed, it is ~zero."""
     sess = xwpe
     _run_program(sess)
+    editor = sess.screenshot()
+    assert vbar_share(editor, EDITOR_BAR_COL, *EDITOR_BAR_BAND) > BAR_MOST, \
+        "the editor shows no scrollbar that could bleed: nothing to judge"
     sess.key("alt+F5")
     time.sleep(1.0)
     us = sess.screenshot()

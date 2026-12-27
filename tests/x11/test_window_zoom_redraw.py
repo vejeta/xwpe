@@ -19,6 +19,18 @@ This guards the fix and catches any regression of the chrome z-order clip.
 """
 import time
 
+from pixel_bars import BAR_MOST, vbar_share
+
+# The cell column of the front window's vertical scrollbar after a click has
+# raised a cascaded window, and after Cascade itself; both windows are nearly
+# as tall as the screen.
+RAISED_BAR_COL = 126
+CASCADE_BAR_COL = 127
+FRONT_BAR_BAND = (0.15, 0.85)
+# The narrowed first window's scrollbar, above the windows stacked on it.
+NARROW_BAR_COL = 63
+NARROW_BAR_BAND = (0.06, 0.22)
+
 
 def _bar_rows(img, y0f, y1f):
     """Rows in the band [y0f, y1f) (fractions of height) that are mostly a dark
@@ -139,6 +151,9 @@ def test_triple_overlap_no_scrollbar_bleed(xwpe):
     assert top > 20, \
         "scenario did not build: window 1's scrollbar is not visible at its " \
         "exposed top (got %d dark px) -- Size/Move counts need adjusting" % top
+    # Dark pixels alone may be the bare desk beside the window: see the bar.
+    assert vbar_share(shot, NARROW_BAR_COL, *NARROW_BAR_BAND) > BAR_MOST, \
+        "window 1 shows no scrollbar at its exposed top: nothing to judge"
     # The bug: window 1's scrollbar reappears in the double-covered band, the
     # middle third of the screen at that same column.  Must be clear now.
     bled = _dark_in_box(shot, xc, xc + 10, int(0.34 * h), int(0.52 * h))
@@ -172,6 +187,8 @@ def test_click_reorder_no_scrollbar_bleed(xwpe):
     time.sleep(0.7)
     shot = xwpe.screenshot()
     assert xwpe.proc.poll() is None, "xwpe died on click-to-raise"
+    assert vbar_share(shot, RAISED_BAR_COL, *FRONT_BAR_BAND) > BAR_MOST, \
+        "the raised window shows no vertical scrollbar of its own"
     # After the reorder the chrome must still show only the front window's
     # vertical scrollbar at the right edge, and no stacked horizontal-bar smear.
     vbars = _right_vbar_groups(shot)
@@ -199,6 +216,8 @@ def test_cascade_no_scrollbar_bleed(xwpe):
     time.sleep(0.7)                      # Cascade -> diagonal partial overlap
     shot = xwpe.screenshot()
     assert xwpe.proc.poll() is None, "xwpe died cascading windows"
+    assert vbar_share(shot, CASCADE_BAR_COL, *FRONT_BAR_BAND) > BAR_MOST, \
+        "the front window shows no vertical scrollbar"
     # Right edge: only the active window's vertical scrollbar may show.  Before
     # the fix the wider/offset covered window peeked a SECOND vertical bar to its
     # side.
