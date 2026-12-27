@@ -1357,14 +1357,16 @@ static void test_a_pid_taken_by_another_program_does_not_keep_a_dead_editors_fol
 
 	char later_start[WPE_PROCID_START_MAX];
 	WpeProcidStart mine;
+	int known;
 
 	/* The start this process has, later by more than one tick (OpenBSD reads one process 1 apart, so one
 	   later is the same program there): of the shape this system reads (the bare tick count of Linux, a
 	   lettered word elsewhere), so the sweep compares it and finds another program's start.
 	   A start of "1" is of another shape off Linux, never compared, and the folder is kept by design. */
 	wpe_procid_own_start(&mine);
+	known = mine.value != 0;
 	mine.value += START_LATER_TICKS;
-	if (!test_observation(mine.value > 1 && wpe_procid_start_put(later_start, sizeof later_start, &mine) == 0,
+	if (!test_observation(known && wpe_procid_start_put(later_start, sizeof later_start, &mine) == 0,
 	                      "a pid taken by another program", "this system gives no start time for a process"))
 		return;
 	if (make_sub(dead, sizeof dead, "xwpe_Reuse1", OWNER_ONLY) != 0)

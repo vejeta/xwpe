@@ -11,6 +11,7 @@
 #include "makro.h"
 #include "we_fdloop.h"
 #include "we_click.h"
+#include "we_rowkey.h"
 #include "we_testseam.h"   /* the one hold on a fifo */
 #include "we_buffer.h"
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
@@ -354,18 +355,23 @@ int e_told_program_stays(FENSTER *f)
  *
  * The number of his topmost file, as its frame shows it; past nine the key
  * that goes from window to window, in the words of his key style.
+ * Return: the key's code, for a click on it.
  */
-static void e_told_program_way_back(ECNT *cn, char *key, size_t n)
+static int e_told_program_way_back(ECNT *cn, char *key, size_t n)
 {
- const char *next = wpe_binding_key_name(WPE_ACT_NEXT_WINDOW, wpe_binding_style(cn->edopt));
+ int style = wpe_binding_style(cn->edopt);
+ const char *next = wpe_binding_key_name(WPE_ACT_NEXT_WINDOW, style);
  int i;
 
  for (i = cn->mxedt; i > 0 && e_window_pane(cn->f[i]) != WPE_PANE_FILE; i--)
   ;
  if (i > 0 && cn->edt[i] <= E_TOLD_LAST_DIGIT)
+ {
   (void)wpe_fmt_shown(key, n, "Alt-%d", cn->edt[i]);
- else
-  (void)wpe_fmt_shown(key, n, "%s", next ? next : "Window");
+  return(Alt1 + cn->edt[i] - 1);
+ }
+ (void)wpe_fmt_shown(key, n, "%s", next ? next : "Window");
+ return(wpe_binding_key_code(WPE_ACT_NEXT_WINDOW, style));
 }
 
 /**
@@ -375,15 +381,17 @@ static void e_told_program_way_back(ECNT *cn, char *key, size_t n)
 void e_told_program_say_ended(FENSTER *f)
 {
  char key[E_TOLD_KEY_MAX], line[E_TOLD_LINE_MAX];
+ WpeRowKey back = { key, 0, 0 };
  size_t i;
 
- e_told_program_way_back(f->ed, key, sizeof key);
+ back.key = e_told_program_way_back(f->ed, key, sizeof key);
  for (i = 0; i < sizeof E_TOLD_ENDED_FMT / sizeof E_TOLD_ENDED_FMT[0]; i++)
  {
   (void)WPE_FMT_SHOWN(line, E_TOLD_ENDED_FMT[i], key);
   if (wpe_fit_cells(line) <= MAXSCOL)
    break;
  }
+ e_row_keys(line, &back, 1);
  e_status_say_until_key(f, line);
 }
 
@@ -2011,16 +2019,20 @@ static int e_key_wait(void)
 {
  int c;
 
+ e_row_reader_waits();
  do
  {
   wpe_end_serve();           /* an end that was asked for comes before the next key, however many wait */
+  if (e_row_key_second(&c))
+   return(c);                /* the O of an Alt-A O clicked on the status row */
   if (!e_key_given_back(&c))
   {
    c = e_getch();
    wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
    e_key_slow_test();
   }
- } while (c == WPE_KEYS_KEPT || e_click_drop(c));   /* the second click of one that closed a popup */
+ } while (c == WPE_KEYS_KEPT || e_click_drop(c) ||   /* the second click of one that closed a popup */
+          (e_row_key_click(&c) && c == 0));          /* a button let go off the key it was pressed on */
  return(c);
 }
 
@@ -2300,6 +2312,7 @@ void wpe_paint_test_hold_again(const char *what)
 static int e_paint_settle_and_drop(const char *what, int *pasted)
 {
  wpe_paint_test_hold(what);
+ e_row_key_second_drop();
  if (!e_u_type_ahead_drop)
   return(0);
  return((*e_u_type_ahead_drop)(pasted));
@@ -2383,6 +2396,8 @@ static int e_paint_typed_look(WpeTypedKey *out)
   return(WPE_TYPED_NONE);
  (*e_u_serve_display)();
  kind = (*e_u_typed_look)(&key);
+ if (kind == WPE_TYPED_KEY)
+  key = e_row_esc_pressed(key);
  return(e_paint_typed_fill(out, key, kind));
 }
 
@@ -3240,7 +3255,7 @@ void e_paint_desk_ready(void)
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
   e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
   e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone,
-  e_paint_row_words
+  e_paint_row_words, e_row_click_rests
  };
 
  wpe_paint_desk_set(&desk);

@@ -364,6 +364,9 @@ NOT_WAIT_HELPERS = ("wait",)
 # wait_screen, _wait_screen and the "_text" copy of it; a name that merely
 # starts with it (a wait for the screen to go quiet) is another wait.
 WAIT_SCREEN_DEF = re.compile(r"^_?wait_screen(_text)?$")
+# The names a row gives a wait of its own that is a copy of one of the owner's: `_seen_within`, `_traced_within`,
+# `_pane_seen_within` and the like (rule WB).
+WAIT_COPY_DEF = re.compile(r"^_?[a-z_]*(seen|traced)_within$")
 TIMEOUT_NAME = "tmo"
 SCALE_OWNER = os.path.join("tests", "gui_owner.py")
 WAIT_OWNER = os.path.join("tests", "wpe_driver.py")
@@ -384,6 +387,15 @@ CANARIES = {
                     '    return True\n', RULE_LOOP),
     "loop_def_text.py": ('def wait_screen_text(s, needle):\n'
                          '    return True\n', RULE_LOOP),
+    "loop_copy_within.py": ('def _seen_within(s, needle, timeout):\n'
+                            '    return needle in s.display()\n', RULE_LOOP),
+    "loop_copy_traced_within.py": ('def _traced_within(s, tmp_path, needle, timeout):\n'
+                                   '    return needle in (tmp_path / "ai.trace").read_text()\n', RULE_LOOP),
+    "loop_delegates_within.py": ('from wpe_driver import wait_screen, wait_trace\n'
+                                 'def _seen_within(s, needle, timeout):\n'
+                                 '    return wait_screen(s, needle, timeout)\n'
+                                 'def _traced_within(s, tmp_path, needle, timeout):\n'
+                                 '    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)\n', None),
     "loop_deadline.py": ('import time\n'
                          'def f(tmo):\n'
                          '    end = time.time() + tmo\n', RULE_CLOCK),
@@ -1467,8 +1479,15 @@ def _dotted_resolved(node, aliases):
 
 
 def _is_wait_screen_def(node):
-    return (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and WAIT_SCREEN_DEF.match(node.name) is not None)
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    if WAIT_SCREEN_DEF.match(node.name) is not None:
+        return True
+    # A helper a row calls to wait "within" a time (`_seen_within`, `_traced_within`) is the owner's wait under
+    # another name: its body hands the wait to one of the owner's waits.  One that does not is a copy of the owner.
+    if WAIT_COPY_DEF.match(node.name) is None:
+        return False
+    return not any(isinstance(n, ast.Call) and _called_name(n) in OWNER_WAITS for n in ast.walk(node))
 
 
 def _called_name(node):

@@ -482,6 +482,13 @@ int wpe_binding_shadowed_in(const WpeBinding *table, size_t count,
 const char *wpe_binding_key_name(WpeAction action, int style);
 
 /**
+ * wpe_binding_key_code - The key that wpe_binding_key_name names, as the reader gives it.
+ * @action, @style: what and in which style.
+ * Return: its code, 0 when the action has no key.
+ */
+int wpe_binding_key_code(WpeAction action, int style);
+
+/**
  * wpe_key_is_alt_letter - Is this key Alt with a letter?
  * @c: the key a reader gave.
  * Return: 1 for Alt-A to Alt-Z, 0 for anything else (Alt with a digit included).

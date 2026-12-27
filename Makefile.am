@@ -106,6 +106,7 @@ we_SOURCES = \
   we_bars.c \
   we_mouse.c \
   we_click.c \
+  we_rowkey.c \
   we_hold.c \
   we_opt.c \
   we_startcmd.c \
@@ -386,6 +387,7 @@ noinst_HEADERS = \
   we_fdloop.h \
   we_sessend.h \
   we_click.h \
+  we_rowkey.h \
   we_hold.h \
   we_paint.h \
   we_layout.h \
@@ -597,10 +599,11 @@ test_winkind_open_CFLAGS = $(TEST_CFLAGS)
 if HAVE_ASAN_UNITS
 check_PROGRAMS += test_winlife_poison
 test_winlife_poison_SOURCES = tests/test_winlife_poison.c we_winkind.c tests/stub_write_window.c
-test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer $(ASAN_UNIT_PIE_CFLAGS)
-test_winlife_poison_LDFLAGS = -fsanitize=address $(ASAN_UNIT_PIE_LDFLAGS)
+test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
+test_winlife_poison_LDFLAGS = -fsanitize=address
 # The step this system needs after the link before a sanitizer program runs
-# (configure's ASAN_UNIT_RUN_PREP: paxctl +a on NetBSD, ":" elsewhere).  The
+# (configure's ASAN_UNIT_RUN_PREP: paxctl +a on NetBSD, elfctl -e +noaslr on
+# FreeBSD, ":" elsewhere).  The
 # objects and libraries are appended to this command, so the step runs from a
 # shell around the whole link.
 test_winlife_poison_LINK = $(SHELL) -c '"$$@" && $(ASAN_UNIT_RUN_PREP) $@' sanitizer-link \
@@ -2204,6 +2207,11 @@ TESTS += tests/check-language-docs.sh
 # tests/check-key-space.sh holds the rules and proves each on a canary.
 TESTS += tests/check-key-space.sh
 
+# One owner of the keys a line of the bottom row names: we_rowkey.c.  A click
+# on such a key is the key; tests/check-row-keys.sh fails when a line that
+# names one is said and the key is not given with it.
+TESTS += tests/check-row-keys.sh
+
 # The terminal's keyboard has one reader (e_t_next_byte), one feeder
 # (e_t_feed_token), no wait with a number of milliseconds in it and a decoder
 # that never reads; tests/check-term-key-reader.sh holds the rules and proves
@@ -2800,6 +2808,10 @@ EXTRA_DIST = \
   tests/test_ai_review_list.py \
   tests/x11/test_ai_review_list.py \
   tests/wayland/test_ai_review_list.py \
+  tests/test_row_keys.py \
+  tests/test_row_keys_again.py \
+  tests/x11/test_row_keys.py \
+  tests/wayland/test_row_keys.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \
@@ -3086,6 +3098,9 @@ EXTRA_DIST = \
   tests/check-keymap.sh \
   tests/check-keymap.allow \
   tests/check-key-space.sh \
+  tests/check-row-keys.sh \
+  tests/check_row_keys.py \
+  tests/row-keys.allow \
   tests/check-term-key-reader.sh \
   tests/check-key-space.allow \
   tests/test_typed_text_is_text.py \
@@ -3956,6 +3971,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_file_manager_rows.py \
   tests/test_file_manager_typeahead.py \
   tests/test_file_shell.py \
+  tests/test_finish_out_of_a_library.py \
   tests/test_find_regex_hit.py \
   tests/test_find_regex_owner.py \
   tests/test_body_shown_form.py \

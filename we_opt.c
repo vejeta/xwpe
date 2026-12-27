@@ -13,6 +13,7 @@
 #include "we_contain.h"   /* AIContain, AIContainEnv, AIHostEnv, AIHostRead, AIHostWrite */
 #endif
 #include "we_lineend.h"
+#include "we_rowkey.h"
 #include "we_testdump.h"
 #include "we_startcmd.h"
 #include "we_startplan.h"
@@ -1667,6 +1668,7 @@ void e_keys_notice_shown(ECNT *cn)
 {
  char line[E_KEYS_NOTICE_LEN];
  char debug_key[E_KEYS_NAME_LEN];
+ WpeRowKey keys[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
  const char *name;
 
  if (!e_keys_notice_pending)
@@ -1681,6 +1683,11 @@ void e_keys_notice_shown(ECNT *cn)
  snprintf(debug_key, sizeof debug_key, "%s", name ? name : "Debug");
  name = wpe_binding_key_name(WPE_ACT_RUN, WPE_STYLE_MODERN);
  snprintf(line, sizeof line, E_KEYS_NOTICE_FMT, debug_key, name ? name : "Run");
+ keys[0].words = debug_key;
+ keys[0].key = wpe_binding_key_code(WPE_ACT_DEBUG_RUN, WPE_STYLE_MODERN);
+ keys[1].words = name;
+ keys[1].key = wpe_binding_key_code(WPE_ACT_RUN, WPE_STYLE_MODERN);
+ e_row_keys(line, keys, E_ROW_KEYS_N(keys));
  e_status_say_at_start(cn->f[0], line);
 }
 

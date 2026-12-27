@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A key that a line on the bottom row names ("The assistant asks: Alt-A O to
+  answer") can be clicked, as the entries of the bar can; the click did nothing.
+  A line that names two keys has a place for each.  A double click counts once,
+  and a click on "Esc or Ctrl-C stops" stops a long copy.
+* The bottom row went on naming the keys of a review under "file by file" and
+  after the answer.  It names those of the question that is open.
 * The list of a review of many files stood at its end, and nothing scrolled it:
   you could not read the first files before you answered.  It stands at its
   first row now, PgUp, PgDn, the arrows, Home and End scroll it, and the mouse
@@ -1093,6 +1099,12 @@ Bugs fixed in 1.6.x:
 * Finish function under sdb, dbx and xdb no longer does nothing and says
   nothing: the status row says that debugger has no such command.  The manual
   said it worked with every debugger.  Rows: tests/test_legacy_debuggers.py.
+* Finish function under a debug adapter (Go, Rust) returns from the function the
+  bar stands in.  After a Pause in a library call that function made, and in a
+  function of yours that a library calls, it said "not meaningful in the
+  outermost frame" and did nothing.  Under lldb-dap a function without source
+  is no longer taken for a file of yours ("Can't find file main.dbg`main").
+  Rows: tests/test_finish_out_of_a_library.py.
 * A breakpoint in a file of another folder is armed at the start under a
   debug adapter (it was looked for in the folder of the window on top), and
   a file open under two names (a link) keeps every line you marked in it:
@@ -3528,6 +3540,13 @@ Changes
   by gdb's English words, and a translated gdb made it miss them.  Your
   program keeps your own language: it gets your LC_ALL, LC_MESSAGES and
   LC_CTYPE as you have them, or none where you set none.
+* Under gdb the first Pause stops the program, also when it is pressed right
+  behind F7, F8, Run or Finish function.  gdb could take the interrupt for
+  itself before the program ran: the status row then said that gdb was asked
+  something and no key stopped the program any more, or the Pause was lost.
+  Pressed before the command has gone out, Pause leaves you where you stand,
+  and says "Paused".  Another press sends another interrupt.  Rows:
+  tests/test_pause_in_a_wait.py.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.

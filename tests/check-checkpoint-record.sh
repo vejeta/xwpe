@@ -743,10 +743,24 @@ END {
 }
 '
 
-# scan_file FILE - the scanner on one file, with the sets of names the clauses use.
+# scan_file FILE - the scanner on one file, with the sets of names the clauses use.  Its answer depends on
+# the file's name and bytes alone, so it is made once for each: a canary plants one or two files in a copy
+# of the tree, and scanning the other 150 again for each of them was most of the script's time.
 scan_file() {
   path=$1
-  file=$(basename "$path")
+  mkdir -p "$WORK/scanned"
+  set -- $(cksum < "$path")
+  memo=$WORK/scanned/${path##*/}.$1-$2
+  if [ ! -f "$memo" ]; then
+    scan_file_now "$path" > "$memo.new" && mv "$memo.new" "$memo"
+  fi
+  cat "$memo"
+}
+
+# scan_file_now FILE - the scan itself.
+scan_file_now() {
+  path=$1
+  file=${path##*/}
   case $file in
     we_ai_ws.c) is_ws=1; is_ck=0; ab=1 ;;
     we_ai_ckrec.c) is_ws=0; is_ck=1; ab=1 ;;
@@ -897,7 +911,7 @@ src_scan() {
   # are the helpers a call from the checkpoint may go through
   for path in "$dir"/*.c; do
     [ -f "$path" ] || continue
-    case $(basename "$path") in we_ai*) continue ;; esac
+    case ${path##*/} in we_ai*) continue ;; esac
     scan_file "$path" | grep -E '^(EDGE|DIR|DEF|PRIMS)\|' >> "$WORK/scan.all"
   done
   for need in we_ai_ws.c we_ai_ckrec.c we_ai_ckrec.h; do
@@ -953,15 +967,20 @@ switch_check() {
   for fn in "$@"; do
     fn_body "$cfile" "$fn" > "$WORK/body.txt"
     if [ ! -s "$WORK/body.txt" ]; then
-      echo "H: $(basename "$cfile"): $fn is not defined: the clause is blind"
+      echo "H: ${cfile##*/}: $fn is not defined: the clause is blind"
       continue
     fi
-    for en in $enums; do
-      tr '\n' ' ' < "$WORK/body.txt" | grep -q "case[[:space:]][[:space:]]*$en[[:space:]]*:" ||
-        echo "H: $(basename "$cfile"): $fn has no case for $en"
-    done
-    tr '\n' ' ' < "$WORK/body.txt" | grep -q "default[[:space:]]*:" &&
-      echo "H: $(basename "$cfile"): $fn has a default: an enumerator added later would pass unseen"
+    # One pass for all the enumerators: a tr and a grep for each of them, for each function and canary,
+    # was some 11000 process starts.
+    awk -v enums="$(echo $enums)" -v file="${cfile##*/}" -v fn="$fn" '
+      { flat = flat $0 " " }
+      END {
+        n = split(enums, e, " ")
+        for (k = 1; k <= n; k++)
+          if (flat !~ ("case[ \t\r]+" e[k] "[ \t\r]*:")) print "H: " file ": " fn " has no case for " e[k]
+        if (flat ~ /default[ \t\r]*:/)
+          print "H: " file ": " fn " has a default: an enumerator added later would pass unseen"
+      }' "$WORK/body.txt"
   done
 }
 

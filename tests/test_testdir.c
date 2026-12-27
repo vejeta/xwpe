@@ -240,6 +240,21 @@ static void test_dir_make_under_an_unwritable_base_is_a_failure(void)
  test_dir_failures = 0;
 }
 
+/* A base that ends in slashes, as the TMPDIR of macOS does, gives a path with
+   no empty part, and the folder is the one below that base. */
+static void test_dir_make_under_a_base_that_ends_in_slashes(void)
+{
+ char base[TEST_DIR_PATH_SIZE + 2], dir[TEST_DIR_PATH_SIZE], want[TEST_DIR_PATH_SIZE + 8];
+
+ make_folder();
+ snprintf(base, sizeof base, "%s//", folder);
+ snprintf(want, sizeof want, "%s/td.", folder);
+ chk_int("make_under", test_dir_make_under(base, dir, sizeof dir, "td"), 0);
+ chk_int("the folder lies below the base with one slash", strncmp(dir, want, strlen(want)), 0);
+ chk_int("and it is there", access(dir, F_OK), 0);
+ remove_tree(folder);
+}
+
 /* A file is made with the text and mode asked for, as a new inode: a hard
    link someone left under the name keeps its bytes. */
 static void test_put_mode_makes_a_new_file_with_its_mode(void)
@@ -698,6 +713,7 @@ int main(void)
  test_dir_make_says_when_the_group_is_refused();
  test_dir_make_under_a_missing_base_is_quiet();
  test_dir_make_under_an_unwritable_base_is_a_failure();
+ test_dir_make_under_a_base_that_ends_in_slashes();
  test_put_mode_makes_a_new_file_with_its_mode();
  test_put_mode_says_the_step_that_was_refused();
  test_put_mode_says_when_a_bit_was_dropped();

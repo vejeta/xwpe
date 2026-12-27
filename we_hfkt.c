@@ -9,6 +9,7 @@
 #include "we_fdloop.h"
 #include "we_fit.h"
 #include "we_fmt.h"
+#include "we_rowkey.h"
 
 /**
  * e_num_kst - A box with one number field and Ok and Cancel.
@@ -211,6 +212,7 @@ void e_status_paint(FARBE *fb, const char *text)
  e_pr_text(E_STATUS_FIRST_COL, MAXSLNS - 1, shown, fb->ms.fb, 0,
            E_STATUS_NO_HOT, fb->ms.fb);
  e_status_frame(fit.cells);
+ e_row_keys_drawn(text, shown, E_STATUS_FIRST_COL);
  FREE(shown);
 }
 
@@ -880,6 +882,7 @@ void e_bottom_row_text(FARBE *fb, const char *text)
   e_bottom_row_line_kept = 0;      /* the standing line stepped aside for this box: its words are not on the row any more */
  if (e_bottom_row_line_kept || e_status_row_line())
   return;
+ e_row_keys_gone();
  e_blk(MAXSCOL, 0, MAXSLNS-1, fb->mt.fb);
  if (text)
   e_pr_str(1, MAXSLNS - 1, text, fb->mt.fb, -1, -1, fb->mt.fb, fb->mt.fb);
@@ -933,6 +936,7 @@ int e_pr_uul(FARBE *fb)
     draws into it, regardless of bar contents or label length. */
  prj = e_prj_status_label();
  rlim = e_status_bar_limit();
+ e_row_keys_gone();
  e_blk(MAXSCOL, 0, MAXSLNS-1, fb->mt.fb);
  e_bar_view(blst, nblst, rlim, &view);
  for (i = 0; i < view.n; ++i)
