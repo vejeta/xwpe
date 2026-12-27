@@ -233,8 +233,10 @@ def test_render_disk_and_logical_lines_read_the_rows_as_the_file():
 
 # @scenario SC-edit-model-16
 def test_a_control_character_cut_by_the_windows_edge_shows_blank():
-    """In a window scrolled right by three columns the ^M at columns 2 and 3 has one cell left, and it is blank: the
-    editor never draws half of a character (wpe_row_edge).  Whole on either side of the edge it shows as it is."""
+    """The model alone, no editor: in a window it is told is scrolled right by three columns, the ^M at columns 2
+    and 3 has one cell left and the model renders it blank, as the editor is to draw it.  Whole on either side of the
+    edge it renders as it is.  The editor's own window is compared with this rendering in
+    test_edit_model_followups.py (test_a_control_character_cut_by_the_editors_window_edge_shows_blank)."""
     rows = [("H", b"ab\rcd"), ("H", b"abc\rd"), ("H", b"a\rcde")]
     assert render.render_window(rows, (0, 3, 1, 0, 5, 41), 8) == {2: " cd", 3: "^Md", 4: "cde"}
 
