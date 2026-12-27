@@ -20495,25 +20495,19 @@ static int e_d_frame_show(FENSTER *f, BUFFER *b)
  return(e_d_frame_goto(f, &fr));
 }
 
-static int e_d_dap_first_his_frame(void);       /* (below) */
-
 /**
  * e_d_finish_frame - The frame Finish function returns from.
  *
- * pdb's "return" acts on the selected frame; jdb's "step up" and a68g's
- * "finish" on the innermost one.  Under a debug adapter it is the frame the
- * mark stands in: after a Pause that is the innermost one of his, and the
- * frames of the library the program waits in lie inside it.
+ * jdb's "step up" and a68g's "finish" act on the innermost one.  Under pdb and
+ * a debug adapter it is the frame the mark stands in: the one he chose in the
+ * Stack window, or after a Pause the innermost one of his, with the frames of
+ * the library the program waits in inside it.
  * Return: the frame's index.
  */
 static int e_d_finish_frame(void)
 {
- int his;
-
- if (e_deb_type == DEB_PDB)
+ if (e_deb_type == DEB_PDB || e_deb_type == DEB_DAP)
   return(e_d_nstack);
- if (e_deb_type == DEB_DAP && (his = e_d_dap_first_his_frame()) > 0)
-  return(his);
  return(0);
 }
 

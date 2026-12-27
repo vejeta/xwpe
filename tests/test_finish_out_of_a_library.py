@@ -45,6 +45,13 @@ ADAPTERS = {"dlv": ("main.go", ("dlv", "go"), {}),
 WAITS = {"go": (GO, 7, (12, 13)), "rs": (RUST, 4, (8, 9))}
 IN_MAIN = {"go": (GO_MAIN, 7, ()), "rs": (RUST_MAIN, 4, ())}
 SORTS = {"go": (GO_SORT, 11, (10, 14)), "rs": (RUST_SORT, 4, (3, 7))}
+# inner() at the breakpoint, middle() that called it five lines below, and main.
+GO_NESTED = ("package main\n\nimport \"fmt\"\n\nfunc inner(n int) int {\n\tn++\n\treturn n\n}\n\nfunc middle(n int) int {\n"
+             "\tm := inner(n)\n\treturn m * 2\n}\n\nfunc main() {\n\tr := middle(1)\n\tfmt.Println(\"after\", r)\n}\n")
+RUST_NESTED = ("fn inner(n: i32) -> i32 {\n    let m = n + 1;\n    m\n}\n\nfn middle(n: i32) -> i32 {\n    let m = inner(n);\n"
+               "    m * 2\n}\n\nfn main() {\n    let r = middle(1);\n    println!(\"after {}\", r);\n}\n")
+NESTED = {"go": (GO_NESTED, 6, (16, 17)), "rs": (RUST_NESTED, 2, (12, 13))}
+MIDDLE_IS_BELOW = 5
 EACH = pytest.mark.parametrize("adapter", list(ADAPTERS))
 
 
@@ -81,6 +88,17 @@ def _paused_where_it_waits(w, line):
     assert wait_until(w, paused, STOP_S, what="Paused on line %d" % line), _text(w)
 
 
+def _stopped_at_his_breakpoint(w, line):
+    for _ in range(line - 1):
+        w.key(DOWN, delay=0.05)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() is not None, START_S, what="the first stop"), _text(w)
+    if w.mark_line() != line:
+        w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="his breakpoint"), _text(w)
+
+
 # @scenario SC-debug-181
 @EACH
 def test_finish_after_a_pause_returns_from_his_own_function(tmp_path, adapter):
@@ -111,17 +129,27 @@ def test_finish_after_a_pause_in_main_says_it_is_the_outermost(tmp_path, adapter
 
 # @scenario SC-debug-181
 @EACH
+def test_finish_returns_from_the_frame_chosen_in_the_stack_window(tmp_path, adapter):
+    """inner() is stopped, he chooses middle() in the Stack window and the mark goes there: middle() returns, to main."""
+    session, line, callers = _session(tmp_path, adapter, NESTED)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert wait_until(w, lambda: " Stack " in _text(w), STOP_S, what="the Stack window"), _text(w)
+        w.key(DOWN, delay=0.3)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == line + MIDDLE_IS_BELOW, STOP_S, what="the mark in middle()"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark in main"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+@EACH
 def test_finish_in_a_function_a_library_calls_goes_to_his_own_caller(tmp_path, adapter):
     session, line, callers = _session(tmp_path, adapter, SORTS)
     with session as w:
-        for _ in range(line - 1):
-            w.key(DOWN, delay=0.05)
-        w.key(CTRL_G, "b", delay=0.4)
-        w.key(CTRL_G, "r", delay=0.5)
-        assert wait_until(w, lambda: w.mark_line() is not None, START_S, what="the first stop"), _text(w)
-        if w.mark_line() != line:
-            w.key(CTRL_G, "r", delay=0.5)
-        assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="the callback"), _text(w)
+        _stopped_at_his_breakpoint(w, line)
         w.key(CTRL_G, "b", delay=0.4)                 # no second stop in it
         w.key(CTRL_G, "f", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark on his caller"), \

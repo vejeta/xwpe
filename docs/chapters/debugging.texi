@@ -251,7 +251,7 @@ bar is on the line of the call; jdb runs @code{step up}; a debug
 adapter runs @code{stepOut}; a68g runs @code{finish}, which stops on
 the caller's next line, the one after the call.  Under a debug adapter the
 function is the one the bar stands in, also after a Pause in a library call
-it made, and the caller is your own code, also when a library stands between
+it made and after you chose it in the Stack window, and the caller is your own code, also when a library stands between
 (a comparator that a sort calls).  In the outermost frame,
 @code{main} or a script's top level, there is no caller to return to:
 Messages says @samp{Finish function: not meaningful in the outermost
