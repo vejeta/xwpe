@@ -127,7 +127,7 @@ we_fl_unix.c:WpeFileManagerOptions:* 24 dialog field editing
 we_fl_unix.c:WpeFindWindow:* 10 dialog field editing
 we_fl_unix.c:WpeGrepWindow:* 14 dialog field editing
 we_fl_unix.c:fm_ask:* 1 dialog field editing
-we_fl_unix.c:fm_progress:* 1 compose
+we_fl_unix.c:fm_progress:* 3 a key the line names, for a click on it
 we_hfkt.c:e_num_kst:* 4 dialog field editing
 we_mouse.c:e_ccp_mouse:* 5 dialog field editing
 we_mouse.c:e_edt_mouse:* 3 dialog field editing
@@ -491,6 +491,9 @@ we_debug.c:e_lsp_rq_notice:AltQ 1 a key the line names, for a click on it
 we_debug.c:e_lsp_rq_notice:STR 1 a key the line names, for a click on it
 we_edit.c:e_told_program_way_back:Alt1 1 a key the line names, for a click on it
 we_wind.c:e_build_record_say:F9 1 a key the line names, for a click on it
+we_cancel.c:e_work_say:WPE_ESC 1 a key the line names, for a click on it
+we_rowkey.c:e_row_esc_pressed:WPE_ESC 2 a key the line names, for a click on it
+we_rowkey.c:e_row_key_click:WPE_RESIZE 1 the screen owner reads for a loop
 
 # ---- the display's self-test table -----------------------------------------
 we_wayland.c:wl_keytest:* 66 self-test table

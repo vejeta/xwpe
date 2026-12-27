@@ -187,7 +187,11 @@ K5|result|we_fl_fkt.c|e_quit|2|reads the question's answer and a window close's 
 K5|loop|we_fl_unix.c|e_data_eingabe|4|the File Manager's list loop: Esc leaves it
 K5|result|we_fl_unix.c|e_funct_in|1|returns the cancelled result code
 K5|loop|we_fl_unix.c|fm_ask|1|a box of the File Manager reads the key: Esc is no
-K4|word|a folder operation|we_fl_unix.c|fm_progress|1|the line of the entry a copy, move or removal is at: the owner of long works stops it on Esc or Ctrl-C
+K4|word|a folder operation|we_fl_unix.c|fm_progress|2|the line of the entry a copy, move or removal is at, and the key's name given to the row for a click: the owner of long works stops it on Esc or Ctrl-C
+K4|word|WPE_ESC|we_cancel.c|e_work_say|1|the name of the key as the line spells it, given to the row for a click
+K5|word|we_fl_unix.c|fm_progress|1|the key the line names, given to the row for a click
+K5|word|we_cancel.c|e_work_say|1|the key the line names, given to the row for a click
+K5|result|we_rowkey.c|e_row_esc_pressed|2|a click on the Esc of a running work's line is that key for the owner of long works, which looks at it as at a key typed
 K5|result|we_fl_unix.c|WpeDirDelOptions|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileDirAttributes|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileManagerOptions|2|a dialog's Cancel button code and its result

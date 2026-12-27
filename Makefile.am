@@ -2808,6 +2808,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_review_list.py \
   tests/wayland/test_ai_review_list.py \
   tests/test_row_keys.py \
+  tests/test_row_keys_again.py \
   tests/x11/test_row_keys.py \
   tests/wayland/test_row_keys.py \
   tests/test_ai_opgen.c \

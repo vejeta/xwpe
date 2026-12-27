@@ -2019,6 +2019,7 @@ static int e_key_wait(void)
 {
  int c;
 
+ e_row_reader_waits();
  do
  {
   wpe_end_serve();           /* an end that was asked for comes before the next key, however many wait */
@@ -2395,6 +2396,8 @@ static int e_paint_typed_look(WpeTypedKey *out)
   return(WPE_TYPED_NONE);
  (*e_u_serve_display)();
  kind = (*e_u_typed_look)(&key);
+ if (kind == WPE_TYPED_KEY)
+  key = e_row_esc_pressed(key);
  return(e_paint_typed_fill(out, key, kind));
 }
 
@@ -3252,7 +3255,7 @@ void e_paint_desk_ready(void)
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
   e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
   e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone,
-  e_paint_row_words
+  e_paint_row_words, e_row_click_rests
  };
 
  wpe_paint_desk_set(&desk);

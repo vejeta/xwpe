@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_cancel.h"
+#include "we_rowkey.h"
 #include "we_fdloop.h"    /* wpe_clock_ms */
 #include "we_ai.h"       /* the assistant's claims (guarded by WPE_AI) */
 
@@ -457,6 +458,7 @@ static WpeWork *e_work_outermost(WpeWork *w)
  */
 static void e_work_say(WpeWork *w, long now, int shielded)
 {
+ static const WpeRowKey stops = { "Esc", WPE_ESC, 0 };
  char line[160];
  long secs = (now - w->begun_ms) / WORK_MS_PER_S;
 
@@ -469,6 +471,8 @@ static void e_work_say(WpeWork *w, long now, int shielded)
  WPE_FMT_SHOWN(line, WORK_ROW_FMT, w->what, secs,
                shielded ? "" : WORK_ROW_ESC);
  WPE_FMT_SHOWN(w->row, "%s", line);
+ if (!shielded)
+  e_row_keys(line, &stops, 1);
  e_status_say_when_free(line);      /* the screen's owner draws it now or when the screen is free */
 }
 

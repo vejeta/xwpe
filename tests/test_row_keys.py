@@ -27,6 +27,7 @@ WAITS = "question waits for the user"
 SETTLED = gui_owner.REVIEW_SETTLED
 SIZES = {"wide": (80, 24), "narrow": (40, 12)}
 KEEP, REVERT = "changeset keep all", "changeset revert"
+READ_S = 1.1
 CLICKED = "status row key clicked"
 LEFT_FOR_LATER ="for your review: Alt-A O"
 
@@ -40,7 +41,9 @@ def place_of(s, words):
 
 
 def click(s, words, into=0, away=0):
-    """Press the cell @into cells past the start of @words, and let go @away cells farther."""
+    """Press the cell @into cells past the start of @words, and let go @away cells farther.  He has read the line
+    first: a click as it comes, or without a second's silence on a key that costs something, is not taken."""
+    s._read_for(READ_S, READ_S)
     x, y = place_of(s, words)
     s.key(PRESS % (x + into, y), delay=0.2)
     s.key(RELEASE % (x + into + away, y), delay=0.8)

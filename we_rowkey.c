@@ -10,6 +10,7 @@
 
 #include <string.h>
 #include "edit.h"
+#include "we_fdloop.h"    /* wpe_clock_ms */
 #include "we_fit.h"
 #include "we_grid.h"
 #include "we_rowkey.h"
@@ -21,7 +22,7 @@
 /** A key of a line, kept. */
 typedef struct {
  char words[E_ROW_WORDS_MAX];
- int key, then;
+ int key, then, costs;
 } ERowKey;
 
 /** A line and its keys. */
@@ -35,7 +36,7 @@ typedef struct {
 /** Where a key of the drawn line stands: [from, to) in columns. */
 typedef struct {
  int from, to;
- int key, then;
+ int key, then, costs;
 } ERowSpan;
 
 static ERowLine row_line[E_ROW_LINES];
@@ -48,6 +49,7 @@ static ERowSpan row_span[E_ROW_KEYS_MAX];
 static int row_span_n;
 static int row_col, row_cells;
 static int row_cell[E_ROW_CELLS_MAX];
+static int64_t row_since;       /* since when that line stands there, drawn again or not */
 
 static int row_then;            /* the second press still to be read, 0 for none */
 
@@ -104,6 +106,7 @@ void e_row_keys(const char *line, const WpeRowKey *keys, int n)
   WPE_FMT_SHOWN(at->key[at->n].words, "%s", keys[i].words);
   at->key[at->n].key = keys[i].key;
   at->key[at->n].then = keys[i].then;
+  at->key[at->n].costs = keys[i].costs;
   at->n++;
  }
 }
@@ -158,6 +161,7 @@ static void row_span_add(const ERowKey *k, const char *shown, int col)
  row_span[row_span_n].to = col + to;
  row_span[row_span_n].key = k->key;
  row_span[row_span_n].then = k->then;
+ row_span[row_span_n].costs = k->costs;
  row_span_n++;
 }
 
@@ -178,6 +182,19 @@ static int row_cell_now(int x)
  return(schirm[(MAXSLNS - 1) * MAXSCOL + x].ch);
 }
 
+/** row_still_drawn - Does the bottom row still show the line whose keys are noted? */
+static int row_still_drawn(void)
+{
+ int i;
+
+ if (row_span_n == 0 || row_col + row_cells > MAXSCOL)
+  return(0);
+ for (i = 0; i < row_cells; i++)
+  if (row_cell[i] != row_cell_now(row_col + i))
+   return(0);
+ return(1);
+}
+
 /**
  * e_row_keys_drawn - A line was drawn on the bottom row: note where its keys stand.
  * @line: as it was said; @shown: as it was drawn; @col: its first column.
@@ -185,11 +202,13 @@ static int row_cell_now(int x)
 void e_row_keys_drawn(const char *line, const char *shown, int col)
 {
  ERowLine *said = row_line_find(line);
- int i;
+ int i, again = row_still_drawn() && row_col == col && row_cells == wpe_fit_cells(shown);
 
  row_span_n = 0;
  if (said == NULL)
   return;
+ if (!again)
+  row_since = wpe_clock_ms();
  said->used = ++row_turn;
  for (i = 0; i < said->n; i++)
   row_span_add(&said->key[i], shown, col);
@@ -204,17 +223,10 @@ void e_row_keys_drawn(const char *line, const char *shown, int col)
   row_cell[i] = row_cell_now(col + i);
 }
 
-/** row_still_drawn - Does the bottom row still show the line whose keys are noted? */
-static int row_still_drawn(void)
+/** e_row_keys_gone - The bar or a box's words are on the bottom row: the line that comes next is a new one. */
+void e_row_keys_gone(void)
 {
- int i;
-
- if (row_span_n == 0 || row_col + row_cells > MAXSCOL)
-  return(0);
- for (i = 0; i < row_cells; i++)
-  if (row_cell[i] != row_cell_now(row_col + i))
-   return(0);
- return(1);
+ row_span_n = 0;
 }
 
 #if MOUSE
@@ -232,37 +244,173 @@ static const ERowSpan *row_span_under(void)
  return(NULL);
 }
 
+/* A click on the row is the key that stood there when he aimed.  The click
+   before may have changed the row under a pointer that rests ("Alt-A O to
+   answer" opened a review whose line has "r = REVERT all" there): one more
+   click on the spot means the old line, however late it comes, so it chooses
+   nothing until the pointer has been somewhere else.  No display tells of a
+   pointer that moves with no button down, so "somewhere else" is the place of
+   a click, and a key typed ends it too.  And a line that has just come takes
+   no click at first, a key that costs something none before a second of
+   silence, as the keys of a question have their second. */
+#define E_ROW_SAME_CELLS   1       /* a hand that clicks again lands on the cell or beside it */
+#define E_ROW_AGAIN_MS     500L    /* silence before the same key counts again: a double click is one */
+#define E_ROW_AIM_MS       300L    /* a press this soon after the line came was aimed at what was there before */
+#define E_ROW_COSTS_MS     1000L   /* silence, with the line there, before a key that costs something counts */
+
+static struct {
+ int known;                     /* a key was clicked, and no key typed and no other place clicked since */
+ int x;                         /* where */
+ ERowSpan key;                  /* the key that stood there then */
+} row_last;
+
+static int64_t row_quiet_from;  /* since when the reader has waited with nothing typed and no click */
+static int row_user_acted = 1;  /* the reader's last answer was his key or click */
+
+/** row_under_now - What stands under the pointer on the row, key 0 for no key. */
+static ERowSpan row_under_now(void)
+{
+ static const ERowSpan none;
+ const ERowSpan *under = row_span_under();
+
+ return(under ? *under : none);
+}
+
+/** row_same_key - Are the two the same key at the same place? */
+static int row_same_key(const ERowSpan *a, const ERowSpan *b)
+{
+ return(a->key == b->key && a->then == b->then && a->from == b->from);
+}
+
+/** row_click_note - A key of the row was clicked: remember it and the place. */
+static void row_click_note(const ERowSpan *key)
+{
+ extern struct mouse e_mouse;
+
+ row_last.known = 1;
+ row_last.x = e_mouse.x;
+ row_last.key = *key;
+}
+
+/** e_row_click_rests - Is this click where the last key of the row was clicked? */
+int e_row_click_rests(void)
+{
+ extern struct mouse e_mouse;
+
+ return(row_last.known && e_mouse.y == MAXSLNS - 1 && abs(e_mouse.x - row_last.x) <= E_ROW_SAME_CELLS);
+}
+
+/**
+ * row_click_drop_why - Was this click aimed at something else than what stands under it?
+ * @under: what does, key 0 for no key of a line.
+ * Return: why it is dropped, for the trace, or NULL for a click that counts.
+ */
+static const char *row_click_drop_why(const ERowSpan *under)
+{
+ int64_t now = wpe_clock_ms();
+
+ if (e_row_click_rests())
+ {
+  if (!row_same_key(under, &row_last.key))
+   return("the row changed under the pointer");
+  if (now - row_quiet_from < E_ROW_AGAIN_MS)
+   return("one more of the one before");
+ }
+ if (under->key == 0)
+  return(NULL);
+ if (now - row_since < E_ROW_AIM_MS)
+  return("the line has just come");
+ if (under->costs && (now - row_since < E_ROW_COSTS_MS || now - row_quiet_from < E_ROW_COSTS_MS))
+  return("the key costs something and the line is new");
+ return(NULL);
+}
+
 /**
  * e_row_key_click - Is what the reader took a click on a key the row names?
  * @c: what it took; receives the key.
  *
  * The press waits for its release, as on the bar; a button let go somewhere
- * else chooses nothing.
+ * else chooses nothing, and so does a click that was aimed at what stood there
+ * before.
  */
 int e_row_key_click(int *c)
 {
- const ERowSpan *under = *c < 0 ? row_span_under() : NULL;
- ERowSpan pressed;
+ ERowSpan pressed, now;
+ const char *why;
 
- if (under == NULL)
+ if (*c == 0 || *c == WPE_RESIZE || *c == WPE_TOP_CHANGED)
+  return(0);                    /* a notice, nothing of his */
+ row_user_acted = 1;
+ pressed = row_under_now();
+ why = *c < 0 ? row_click_drop_why(&pressed) : NULL;
+ if (why != NULL)
+ {
+  e_hold_until_release("a click on the status row that is dropped");
+  wpe_ui_trace("status row click dropped: %s", why);
+  row_quiet_from = wpe_clock_ms();
+  *c = 0;
+  return(1);
+ }
+ row_last.known = 0;
+ if (*c > 0 || pressed.key == 0)
   return(0);
- pressed = *under;             /* the row may be drawn again while the button is down */
- *c = 0;
+ *c = 0;                        /* the row may be drawn again while the button is down */
  if (!e_hold_until_release("a click on a key the status row names"))
   return(1);
- under = row_span_under();
- if (under == NULL || under->key != pressed.key || under->then != pressed.then)
+ now = row_under_now();
+ if (!row_same_key(&now, &pressed))
   return(1);
  wpe_ui_trace("status row key clicked: %d %d", wpe_key_number(pressed.key), pressed.then);
+ row_click_note(&pressed);
  *c = pressed.key;
  row_then = pressed.then;
  return(1);
+}
+
+/**
+ * e_row_esc_pressed - Is a press that a running work finds a click on the Esc its line names?
+ * @c: what was pressed.
+ *
+ * What the user gets: "Esc or Ctrl-C stops" is clicked to stop a long copy.  The work takes no other key, so
+ * no other key of a line is pressed here, and it does not wait for the release: the work goes on meanwhile.
+ * Return: WPE_ESC for such a click, else @c.
+ */
+int e_row_esc_pressed(int c)
+{
+ return(c < 0 && row_under_now().key == WPE_ESC ? WPE_ESC : c);
+}
+
+/**
+ * e_row_reader_waits - The reader begins to wait for a key: the silence counts from here.
+ *
+ * A click that was made while the editor was busy is read at once when it is
+ * free, so it comes after no silence, however long ago the one before was.
+ */
+void e_row_reader_waits(void)
+{
+ if (row_user_acted)
+  row_quiet_from = wpe_clock_ms();
+ row_user_acted = 0;
 }
 #else
 int e_row_key_click(int *c)
 {
  (void)c;
  return(0);
+}
+
+int e_row_esc_pressed(int c)
+{
+ return(c);
+}
+
+int e_row_click_rests(void)
+{
+ return(0);
+}
+
+void e_row_reader_waits(void)
+{
 }
 #endif
 

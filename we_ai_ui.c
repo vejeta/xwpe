@@ -2059,6 +2059,7 @@ static WpeRowKey ai_row_key(const char *name, int action)
  k.words = name;
  k.key = wpe_binding_key_code(WPE_ACT_AI_PREFIX, ai_menu_style());
  k.then = wpe_binding_first_code((WpeAction)action, ai_menu_style(), WPE_CTX_PREFIX_AI);
+ k.costs = 0;
  return k;
 }
 

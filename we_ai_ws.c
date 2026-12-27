@@ -16414,7 +16414,7 @@ static int ws_review_first_row;      /* the row of Messages the review shown las
 /** ws_file_say_keys - A key a file's question does not know: the bottom row says the ones it does. */
 static void ws_file_say_keys(void *self)
 {
- static const WpeRowKey keys[] = { { "y =", 'y', 0 }, { "n =", 'n', 0 }, { "Esc =", WPE_ESC, 0 } };
+ static const WpeRowKey keys[] = { { "y =", 'y', 0, 1 }, { "n =", 'n', 0, 1 },{ "Esc =", WPE_ESC, 0 } };
 
  e_row_keys(WS_FILE_KEYS_LINE, keys, E_ROW_KEYS_N(keys));
  wpe_ai_flash((FENSTER *)self, WS_FILE_KEYS_LINE);
@@ -16940,10 +16940,10 @@ static void ws_back_review(FENSTER *f)
 static void ws_review_say_keys(void *self)
 {
  static const WpeRowKey keys[] = {
-  { "a = keep", 'a', 0 }, { "r = REVERT", 'r', 0 }, { "f = file", 'f', 0 }, { "Esc = later", WPE_ESC, 0 }
+  { "a = keep", 'a', 0, 1 }, { "r = REVERT", 'r', 0, 1 }, { "f = file", 'f', 0 }, { "Esc = later", WPE_ESC, 0 }
  };
  static const WpeRowKey short_keys[] = {
-  { "a keep", 'a', 0 }, { "r revert", 'r', 0 }, { "f by file", 'f', 0 }, { "Esc later", WPE_ESC, 0 }
+  { "a keep", 'a', 0, 1 }, { "r revert", 'r', 0, 1 }, { "f by file", 'f', 0 }, { "Esc later", WPE_ESC, 0 }
  };
  const char *line = MAXSCOL >= WS_REVIEW_KEYS_COLS ? WS_REVIEW_KEYS_LINE : WS_REVIEW_KEYS_SHORT;
 

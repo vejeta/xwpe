@@ -15,7 +15,8 @@ import gui_owner
 
 SAID = "status row words: "
 CLICKED = "status row key clicked"
-FIRST_COL = 1                    # the column a line of the bottom row begins in
+DROPPED = "status row click dropped"
+FIRST_COL = 1                   # the column a line of the bottom row begins in
 
 
 def _click(xwpe, line, words):
@@ -43,5 +44,11 @@ def test_a_click_on_the_key_the_row_names_is_that_key(xwpe):
     _click(xwpe, AWAY, "Esc, then Alt-A O")
     wait_for(lambda: _last_words(xwpe) == HERE, "the click to leave the File Manager", WAIT_S)
     assert gui_owner.REVIEW_SETTLED not in _read(xwpe, AI_TRACE)
-    _click(xwpe, HERE, "Alt-A O to answer")
+    gui_owner.hold_for(0.5, "he reads the new line")
+    _click(xwpe, HERE, "Alt-A O to answer")    # the spot of the click before, where the row has changed since
+    wait_for(lambda: _read(xwpe, UI_TRACE).count(DROPPED) == 1, "the click on the resting spot to be dropped", WAIT_S)
+    _click(xwpe, HERE, "Alt-A O")
     wait_for(lambda: gui_owner.REVIEW_SETTLED in _read(xwpe, AI_TRACE), "the click to open the review", WAIT_S)
+    _click(xwpe, HERE, "Alt-A O")              # one more, as an impatient hand does
+    wait_for(lambda: _read(xwpe, UI_TRACE).count(DROPPED) == 2, "the second click to be dropped", WAIT_S)
+    assert _read(xwpe, UI_TRACE).count(CLICKED) == 2, "the second click was taken for a key"

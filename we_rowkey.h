@@ -15,11 +15,14 @@
 \*-------------------------------------------------------------------------*/
 
 /** One key of a line: its name, as it stands in the line, and the key; @then
-    is the second press of a key of two (the O of Alt-A O), 0 for none. */
+    is the second press of a key of two (the O of Alt-A O), 0 for none; @costs
+    marks a key that keeps or takes back what he has (r = REVERT all): a click
+    on it counts only when its line has stood for a second of silence. */
 typedef struct {
  const char *words;
  int key;
  int then;
+ int costs;
 } WpeRowKey;
 
 #define E_ROW_KEYS_MAX  4       /* the keys one line may name */
@@ -33,10 +36,24 @@ void e_row_keys(const char *line, const WpeRowKey *keys, int n);
     was drawn, cut to the screen; @col: its first column. */
 void e_row_keys_drawn(const char *line, const char *shown, int col);
 
+/** Something that is no line with keys was drawn on the bottom row. */
+void e_row_keys_gone(void);
+
 /** The key reader took @c: is it a click on a key the row names?
     Return: 1 when @c was changed to that key, or to 0 when the button was not
-    let go on it; 0 when the click is none of the row's. */
+    let go on it or the click is one more of the one before; 0 when the click is none of the row's. */
 int e_row_key_click(int *c);
+
+/** A running work looks at the keys: WPE_ESC for a click on the Esc its line
+    names, else @c. */
+int e_row_esc_pressed(int c);
+
+/** Is the pointer where a key of the row was clicked last, with no key typed
+    and no other place clicked since? */
+int e_row_click_rests(void);
+
+/** The key reader begins to wait: the silence before a click counts from here. */
+void e_row_reader_waits(void);
 
 /** The second press of a key of two, once.  Return: 1 with it in @c. */
 int e_row_key_second(int *c);
