@@ -2294,6 +2294,23 @@ static void e_d_runs_quit(void)
 }
 
 /**
+ * e_d_runs_line_is_quit - Is this line gdb's answer to an interrupt, and
+ * nothing else?
+ * @line: gdb's words, their line end allowed.
+ *
+ * The whole line has to be that word, behind the sign a newer gdb puts before
+ * its errors: a stop shows a line of his source, and the start his arguments,
+ * and either may end in the same word.
+ */
+static int e_d_runs_line_is_quit(const char *line)
+{
+ while (*line == ' ' || !isascii((unsigned char)*line))
+  line++;
+ return(strcspn(line, "\r\n") == sizeof E_D_GDB_QUIT - 1 &&
+        !strncmp(line, E_D_GDB_QUIT, sizeof E_D_GDB_QUIT - 1));
+}
+
+/**
  * e_d_runs_said - Note what a line of the run's answer is.
  * @line: gdb's words, their line end allowed.
  * Return: 1 for an answer to an interrupt or to the question, which is no part
@@ -2301,18 +2318,15 @@ static void e_d_runs_quit(void)
  */
 static int e_d_runs_said(const char *line)
 {
- const char *mark = strstr(line, E_D_RUNS_MARK);
- size_t len = strcspn(line, "\r\n");
- size_t quit = sizeof E_D_GDB_QUIT - 1;
+ size_t mark = sizeof E_D_RUNS_MARK - 1;
 
- if (mark)
+ if (!strncmp(line, E_D_RUNS_MARK, mark))
  {
-  e_d_runs.back = atoi(mark + sizeof E_D_RUNS_MARK - 1);
+  e_d_runs.back = atoi(line + mark);
   e_d_runs.said = E_D_SAID_MARK;
   return(1);
  }
- if (e_d_run.interrupt_for != E_D_INT_NONE && len >= quit &&
-     !strncmp(line + len - quit, E_D_GDB_QUIT, quit))
+ if (e_d_run.interrupt_for != E_D_INT_NONE && e_d_runs_line_is_quit(line))
  {
   e_d_runs.said = E_D_SAID_QUIT;
   return(1);
