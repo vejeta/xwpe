@@ -4856,12 +4856,69 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
 THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
 
 
+# FreeBSD's gdb ends a thread's stack with a row at address 0, which lies in
+# no library.  The stand-in passes everything on and writes that row for
+# whatever the system's own gdb lists above the thread library's frame.
+THREAD_STACK_END_GDB = r'''
+import os, re, select, signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+gdb = subprocess.Popen([os.environ["XWPE_REAL_GDB"]] + sys.argv[1:],
+                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+out = gdb.stdout.fileno()
+rows = re.compile(rb'^#2  .*\n(?:#\d+  .*\n)*', re.M)
+records = re.compile(rb'frame=\{level="2",.*\](?=\r?\n)')
+
+
+def ended_at_zero(text):
+    text = rows.sub(b"#2  0x0000000000000000 in ?? ()\n", text)
+    return records.sub(b'frame={level="2",addr="0x0000000000000000",'
+                       b'func="??"}]', text)
+
+
+held = b""
+fds = [0, out]
+while out in fds:
+    for fd in select.select(fds, [], [])[0]:
+        data = os.read(fd, 65536)
+        if fd == 0 and data:
+            os.write(gdb.stdin.fileno(), data)
+        elif fd == 0:
+            gdb.stdin.close()
+            fds.remove(0)
+        elif not data:
+            fds.remove(out)
+        else:
+            held += data
+            if held.endswith((b"(gdb) ", b"(gdb) \n")) or b"#" not in held:
+                os.write(1, ended_at_zero(held))
+                held = b""
+os.write(1, held)
+'''
+
+
+def _gdb_whose_thread_stacks_end_at_zero(tmp_path, env):
+    """@env with the stand-in above as gdb, in the folder it puts first."""
+    stub = tmp_path / "bin" / "gdb"
+    stub.write_text("#!%s\n%s" % (sys.executable, THREAD_STACK_END_GDB))
+    stub.chmod(0o755)
+    env["XWPE_REAL_GDB"] = shutil.which("gdb")
+    return env
+
+
 # @scenario SC-debug-34
-def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
+@pytest.mark.parametrize("stack_end", ["the-systems-own", "address-zero"])
+def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path,
+                                                                   stack_end):
+    """However the system's gdb writes the end of a thread's stack.  Taken
+    for the user's code, a row at address 0 sent Finish out of the thread's
+    function and on to an address gdb cannot run to, and the session hung."""
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_BODY_STATEMENT
+    env = _compiler_with_threads(tmp_path)
+    if stack_end == "address-zero":
+        env = _gdb_whose_thread_stacks_end_at_zero(tmp_path, env)
     with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
-                    env_extra=_compiler_with_threads(tmp_path)) as w:
+                    env_extra=env) as w:
         _go_to_line(w, THREAD_SIGNAL_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -10734,6 +10791,7 @@ KILLED_C_PROG = (
     "  return 0;\n"
     "}\n"
 )
+KILLED_LINE = 5             # kill(getpid(), 9);
 SIGNAL_WORD = "SIGKILL"
 
 
@@ -10741,8 +10799,10 @@ SIGNAL_WORD = "SIGKILL"
 def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
     """A program a signal killed ends the session with a box that names the
     signal, as jdb's line does; "Program terminated" alone left the user to
-    guess why."""
+    guess why.  Where gdb reports the kill as a stop first, he reads it
+    there, on its line, and again at the end."""
     _need("gcc", "gdb")
+    stop_first = procinfo.gdb_stops_at_a_kill(tmp_path)
     with WpeSession(str(tmp_path), KILLED_C_PROG, filename="p.c",
                     wait=1.5) as w:
         w.key(CTRL_G, "r", delay=1.0)
@@ -10753,6 +10813,16 @@ def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
             "the box should name the signal that killed the program:\n%s" \
             % _screen(w)
         w.key("\r", delay=0.5)
+        if stop_first:
+            assert _wait_for(w, lambda: _mark_line(w) == KILLED_LINE,
+                             STEP_TIMEOUT_S), \
+                "the kill is a stop here, on its line:\n%s" % _screen(w)
+            w.key(CTRL_G, "r", delay=0.5)
+            assert _wait_for(w, lambda: "terminated" in _screen(w),
+                             START_TIMEOUT_S), \
+                "the box should say that the program was ended:\n%s" % _screen(w)
+            assert SIGNAL_WORD in _screen(w), _screen(w)
+            w.key("\r", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "the session should end with the program:\n%s" % _screen(w)
 

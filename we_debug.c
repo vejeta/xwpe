@@ -28374,6 +28374,8 @@ static int e_d_gg_record_source(const char *rec, size_t len, char *file,
 #define E_D_GDB_LIBS_CMD     "info sharedlibrary"
 #define E_D_GDB_LIBS_MAX     128
 #define E_D_GDB_HEX_BASE     16
+/* The address of the row above a stack's outermost frame: no code is there. */
+#define E_D_GDB_NO_CODE      0UL
 
 typedef struct
 {
@@ -28444,7 +28446,9 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
  * It is when its source can be read (the file, or an open window of that
  * name), or, once the libraries are known, when its code lies in the
  * program itself and not in one of them: a source moved after the build or
- * compiled under another name is still the user's.
+ * compiled under another name is still the user's.  The row gdb writes for
+ * the end of a thread's stack on FreeBSD ("#2  0x0000000000000000 in ?? ()")
+ * is nobody's: a Finish that aimed there never came back.
  * Return: 1 when it is.
  */
 static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
@@ -28466,6 +28470,8 @@ static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
   return(0);
  if (!e_d_gg_record_addr(rec, len, &addr))
   return(1);
+ if (addr == E_D_GDB_NO_CODE)
+  return(0);
  for (i = 0; i < nlibs; i++)
   if (addr >= libs[i].from && addr < libs[i].to)
    return(0);

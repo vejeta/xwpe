@@ -13,6 +13,7 @@ import signal
 
 import pytest
 
+import procinfo
 import program_gate
 from host_tools import require
 from wpe_driver import ALT, WpeSession, wait_until
@@ -502,6 +503,8 @@ def test_a_program_a_signal_ends_leaves_him_in_his_line(tmp_path, name, how):
     """The box names the signal; when he has closed it, or a letter of his has, he is where he typed."""
     filename, programs, tools = ENDING[name]
     require(*tools)
+    if procinfo.gdb_stops_at_a_kill(tmp_path):
+        pytest.skip("this system's gdb reports a SIGKILL as a stop: no signal ends a program without one")
     gate = program_gate.ProgramGate(tmp_path)
     source = gate.fill(programs["ticks"], GATE_LANG[name])
     with _session(tmp_path, name, source, filename) as w:
