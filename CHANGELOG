@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A hooks folder that your own git config gives for another branch was still
+  written to without asking when ~/.gitconfig, or the file it takes, is a link
+  (into a folder of dotfiles).  It asks now.
 * When your project's git config includes a file outside the project and that
   file names a hooks folder inside it, the assistant could write there without
   asking.  It asks now; git is shown that one file to say which folder it is,

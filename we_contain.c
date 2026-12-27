@@ -6353,7 +6353,8 @@ static int contain_facts_files_make(WpeContainView *v, const WpeContainProfile *
  if (p->facts != WPE_CONTAIN_FACTS_REPO)
   return 0;
  for (i = 0; i < contain_facts_files.n; i++)
-  if (contain_list_add_existing(&v->ro, contain_facts_files.v[i]))
+  if (contain_list_add_existing(&v->ro, contain_facts_files.v[i]) ||
+      contain_link_name(v, contain_facts_files.v[i]))     /* git opens its own files by the name, a link or not */
    return -1;
  return contain_list_add_existing(&v->ro, contain_facts_also) ? -1 : 0;
 }

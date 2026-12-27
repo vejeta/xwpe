@@ -614,14 +614,21 @@ def test_a_hooks_folder_taken_once_a_remote_is_added_asks(tmp_path):
 
 
 # @scenario SC-ai-contain-r5-facts-include
-def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp_path):
-    """As above with ~/.gitconfig taking, for feat only, a file of the home."""
+@pytest.mark.parametrize("linked", [(), (".gitconfig",), ("feat.cfg",), (".gitconfig", "feat.cfg")],
+                         ids=["plain", "config-is-a-link", "branch-file-is-a-link", "both-links"])
+def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp_path, linked):
+    """As above with ~/.gitconfig taking, for feat only, a file of the home.  Either may be a link into a folder
+    of dotfiles."""
     ws, home = tmp_path / "ws", tmp_path / "home"
     _repo(ws)
-    home.mkdir()
+    (home / "dot").mkdir(parents=True)
     (ws / "shared").mkdir()
-    (home / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
-    (home / ".gitconfig").write_text('[includeIf "onbranch:feat"]\n\tpath = feat.cfg\n')
+    texts = {".gitconfig": '[includeIf "onbranch:feat"]\n\tpath = feat.cfg\n',
+             "feat.cfg": "[core]\n\thooksPath = %s\n" % (ws / "shared")}
+    for name, text in texts.items():
+        (home / ("dot/" + name if name in linked else name)).write_text(text)
+        if name in linked:
+            (home / name).symlink_to("dot/" + name)
     txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home)})
     assert "agent write protected" in txt, txt[-1500:]
 
