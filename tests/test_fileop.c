@@ -1053,6 +1053,7 @@ static void test_a_stop_inside_a_file_and_a_folder_of_folders(void)
  wpe_fileop_sentence(buf, sizeof buf, &o);
  chk_int("it is told as a folder's count, not as one file", strstr(buf, "entries were copied") != NULL, 1);
  progress_stop_at = 0;
+ clean();
 }
 
 /* Ctrl-C between entries: the count is kept, nothing half is left. */
