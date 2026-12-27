@@ -1339,8 +1339,10 @@ def test_dlv_that_answered_is_not_ended_at_the_deadline(tmp_path):
         assert not _process_gone(pid), "dlv (pid %d) should still run" % pid
         w.key(ALT_1, delay=0.4)
         w.key(ESC, delay=0.5)
-        assert _wait_for(w, lambda: "dlv start cancelled" in _screen(w),
-                         STEP_TIMEOUT_S), \
+        # The driver's wait and not _wait_for: here Esc ends the build, and
+        # the build's own end must not be waited for.
+        assert wait_until(w, lambda: "dlv start cancelled" in _screen(w),
+                          STEP_TIMEOUT_S), \
             "Esc should end the build and say so:\n%s" % _screen(w)
         assert _wait_for(w, lambda: _process_gone(pid), STEP_TIMEOUT_S), \
             "dlv (pid %d) should be gone" % pid
