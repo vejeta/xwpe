@@ -42,11 +42,18 @@ C_READ = (
     "#include <stdio.h>\n#include <unistd.h>\n\nint main(void)\n{\n  char c;\n"
     "  printf(\"R%s\\n\", \"DY\");\n  fflush(stdout);\n  read(0, &c, 1);\n  return 0;\n}\n"
 )
+
+
+def _asleep_s(seconds):
+    """How long a program of a row sleeps: whole seconds, stretched as the row's own waits before its Pause are, so the
+    program is still asleep when the key comes."""
+    return round(gui_owner.scaled(seconds))
+
+
 PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
-            % 8)
+            % _asleep_s(8))
 PY_SLEEP_LINE = 3
 PYTHON_ASKED = "Pause asked: Python stops when it reaches its next line"
-PYTHON_SLEEP_S = 8        # the sleep of PY_SLEEP
 RUST_SLEEP = (
     "fn main() {\n    println!(\"R{}\", \"DY\");\n"
     "    std::thread::sleep(std::time::Duration::from_secs(3600));\n}\n"
@@ -154,7 +161,7 @@ STEP_SCRIPT = (
     "def note(x):\n"                                   # 2
     "    open('saw', 'a').write(x + '\\n')\n"          # 3
     "def f():\n"                                       # 4
-    "    time.sleep(5)\n"                              # 5 the wait
+    "    time.sleep(%d)\n"                             # 5 the wait
     "    note('after')\n"                              # 6
     "%s"                                               # call of f, 7..
     "note('end')\n"
@@ -192,7 +199,7 @@ def _walk_to_the_wait(w):
 def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, command):
     """Over, into, Finish or Go to cursor on a wait, then Pause: the script
     lives on and never enters its own KeyboardInterrupt handler."""
-    text = STEP_SCRIPT % CALLS[call]
+    text = STEP_SCRIPT % (_asleep_s(5), CALLS[call])
     with WpeSession(str(tmp_path), text, filename="p.py", wait=1.5) as w:
         _walk_to_the_wait(w)
         if command == "to-cursor":
@@ -948,8 +955,10 @@ def test_pause_after_a_step_ended_says_the_program_is_stopped_under_an_adapter(
 # A Pause while a request RUNS goes out as an interrupt, whatever the step before it was: the program
 # waits for good in a library call (read, sleep), Pause stops it, F8 runs on (a finish that never
 # returns), and the second Pause stops it again.  A Pause is kept only when no request runs.
-C_READS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  char c;\n  long n;\n"
-           "  printf(\"R\" \"DY\\n\");\n  fflush(stdout);\n  n = read(0, &c, 1);\n"
+# The programs ask again after an interrupted read: on FreeBSD a call that waits ends with EINTR when gdb stopped the
+# program in it and lets it go on; on Linux it goes on waiting.
+C_READS = ("#include <errno.h>\n#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  char c;\n  long n;\n"
+           "  printf(\"R\" \"DY\\n\");\n  fflush(stdout);\n  while ((n = read(0, &c, 1)) < 0 && errno == EINTR) continue;\n"
            "  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
 PAUSE_AGAIN_CASES = [
     ("gdb-cli", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "cli"}, ("gcc", "gdb")),
@@ -1046,9 +1055,11 @@ while True:
             continue
     gdb.stdin.write(command)
 '''
-C_WAITS_IN_A_FUNCTION = ("#include <unistd.h>\n#include <stdio.h>\n\nlong waits(void)\n{\n  char c;\n  return read(0, &c, 1);\n}\n\n"
+C_WAITS_IN_A_FUNCTION = ("#include <errno.h>\n#include <unistd.h>\n#include <stdio.h>\n\nlong waits(void)\n{\n"
+                         "  char c; long n;\n  while ((n = read(0, &c, 1)) < 0 && errno == EINTR) continue;\n"
+                         "  return n;\n}\n\n"
                          "int main(void)\n{\n  long n = waits();\n  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
-WAITS_READ_LINE = 7
+WAITS_READ_LINE = 8
 GO_ON_KEYS = {"F8": F8, "F7": "\033[18~", "Run": CTRL_G + "r"}
 
 
@@ -1202,8 +1213,8 @@ def test_pause_during_a_short_step_says_paused_and_owes_no_stop(tmp_path, interf
 
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
-C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"
-            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n")
+C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d);\n"
+            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n" % _asleep_s(10))
 C_RAISES = ("#include <signal.h>\n#include <stdio.h>\n\nstatic void h(int s)\n{\n  (void)s;\n}\n\n"
             "int main(void)\n{\n  signal(SIGUSR1, h);\n  raise(SIGUSR1);\n  printf(\"one\\n\");\n"
             "  printf(\"two\\n\");\n  return 0;\n}\n")
@@ -1232,8 +1243,8 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
 
 # The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.
 C_SLEEP_MID = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n"
-               "  volatile unsigned left = sleep(10);\n"
-               "  printf(\"one %u\\n\", left);\n  printf(\"two\\n\");\n  return 0;\n}\n")
+               "  volatile unsigned left = sleep(%d);\n"
+               "  printf(\"one %%u\\n\", left);\n  printf(\"two\\n\");\n  return 0;\n}\n" % _asleep_s(10))
 C_SLEEP_MID = program_gate.sleeping_program(C_SLEEP_MID, "the sleep is what the Pause interrupts")
 
 # A stand-in gdb that speaks MI: it runs the real gdb behind pipes and holds back gdb's answer to

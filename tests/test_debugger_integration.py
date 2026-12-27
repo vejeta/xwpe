@@ -14723,11 +14723,16 @@ GDB_FIFO_OPEN_WAIT_S = 5
 QUIT_BEFORE_THE_SETTLE = "quit written before echo"
 
 
-def _fifo_let_open_return(w, path):
-    """Open the FIFO's writing end, so the program's open() returns."""
+def _fifo_let_open_return(w, path, returned=lambda: False):
+    """Open the FIFO's writing end, so the program's open() returns.
+
+    @returned says that it has returned already: on FreeBSD an open() ends
+    with EINTR once gdb has stopped the program in it and lets it go on."""
     fds = []
 
     def opened():
+        if returned():
+            return True
         try:
             fds.append(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
         except OSError:
@@ -14735,6 +14740,8 @@ def _fifo_let_open_return(w, path):
         return True
     assert _wait_for(w, opened, GDB_FIFO_OPEN_WAIT_S), \
         "the program should be in open() on %s:\n%s" % (path, _screen(w))
+    if not fds:
+        return
     try:
         os.write(fds[0], b"x")
     except BrokenPipeError:
@@ -14769,7 +14776,8 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
         w.key(F8, delay=0.5)
         assert _wait_for(w, lambda: "CMD finish" in _stand_in_log(tmp_path),
                          STEP_TIMEOUT_S), _stand_in_log(tmp_path)
-        _fifo_let_open_return(w, fifo)
+        _fifo_let_open_return(w, fifo, returned=lambda: "held at its prompt"
+                              in _stand_in_log(tmp_path))
         assert _wait_for(w, lambda: "held at its prompt" in
                          _stand_in_log(tmp_path), STEP_TIMEOUT_S), \
             _stand_in_log(tmp_path)
