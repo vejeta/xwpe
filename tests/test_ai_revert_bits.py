@@ -277,6 +277,37 @@ def test_text_he_wrote_without_opening_the_folder_is_his(tmp_path, git, bits, wa
         _open_folders(ws)
 
 
+# @scenario SC-ai-revert-bits-39
+@pytest.mark.parametrize("bits, he", [("100", "nobody"), ("111", "nobody")] +
+                         [(bits, he) for bits in ("300", "311") for he in ("nobody", "new-file", "moved-in", "link-in")])
+def test_a_folder_left_with_an_x_bit_goes_back_but_for_what_he_did(tmp_path, bits, he):
+    """The names in it cannot be listed, and with an x bit he can still work in it by name.  With nobody there r is whole."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; echo new > d/new.txt; chmod %s d" % bits)
+    his = ws.dir / "d" / "his.txt"
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            if he == "new-file":
+                his.write_text("mine\n")
+            elif he != "nobody":
+                (tmp_path / "old.txt").write_text("mine\n")
+                os.utime(tmp_path / "old.txt", (1, 1))
+                (os.rename if he == "moved-in" else os.link)(tmp_path / "old.txt", his)
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+            assert wait_screen(s, ALL[:20] if he == "nobody" else "kept", 20), shown(s)
+            _open_folders(ws)
+            if he == "nobody":
+                assert (ws.dir / "d/in.txt").read_text() == "his\n" and not (ws.dir / "d/new.txt").exists(), shown(s)
+            else:
+                assert ALL not in shown(s) and his.read_text() == "mine\n", shown(s)
+    finally:
+        _open_folders(ws)
+
+
 # @scenario SC-ai-revert-bits-34
 @GIT
 def test_text_he_wrote_into_a_file_the_run_made_unreadable_is_his(tmp_path, git):

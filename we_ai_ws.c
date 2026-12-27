@@ -4988,14 +4988,15 @@ static int ws_folder_is_as_left(const char *path, const WpeSeen *now)
  * ws_opened_add - The revert opens a folder: may what is in it be taken for the run's?
  * @path: the folder; @before: the look at it before it was opened.
  *
- * Nobody can write into a folder that lets nobody in.  To open one is to change its bits, and that shows in its look,
- * so he was not in it when it is as the run left it.  One that anybody may enter (an x bit) was never closed: a file in
- * it can be saved by its name.  With any other folder nothing is sure: each file in it is judged as in an open
- * folder, where a file that the look at the run's end did not know is his.
+ * To open a folder is to change its bits, and to put a name into it or take one out changes it too: all that shows in
+ * its look, so nobody did it when it is as the run left it.  What does not show is a write to a file in it, by its name
+ * through an x bit, or by a program that had it open: the file's own look tells that (ws_is_just_opened).  With any
+ * other folder nothing is sure: each file in it is judged as in an open folder, where a file that the look at the run's
+ * end did not know is his.
  */
 static void ws_opened_add(const char *path, const WpeSeen *before)
 {
- if (ws_folder_is_as_left(path, before) && (wpe_seen_mode(before) & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0)
+ if (ws_folder_is_as_left(path, before))
   ws_list_push(&ws_opened, &ws_opened_n, &ws_opened_cap, ws_strdup(path));
  else {
   ws_list_push(&ws_unsure, &ws_unsure_n, &ws_unsure_cap, ws_strdup(path));
