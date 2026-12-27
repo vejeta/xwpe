@@ -444,6 +444,7 @@ TWO_EDITED = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
 
 READ_OVER = "changeset git not read"        # the trace's last line of a read of the review that git did not answer
 KEY_TAKEN = "changeset keep all"            # the trace: the row's closing key was taken
+NAMES_AT_THE_RUNS_END = 1                   # diff asks once for the changed names as the run ends, before any review
 
 
 def _diff_starts_and_builds(tmp_path, name, more):
@@ -470,7 +471,7 @@ def test_a_refused_diff_is_asked_once_and_every_file_still_has_its_row(tmp_path)
     for name in ("t.c", "u.c"):
         assert any("[AI] changed" in r for r in _row_of(shown, name)), (name, shown)
         assert not any(ROW_BLAMING_SETTINGS in r for r in _row_of(shown, name)), (name, shown)
-    assert starts == builds, (starts, builds)
+    assert starts == NAMES_AT_THE_RUNS_END + builds, (starts, builds)
 
 
 # @scenario SC-ai-agent-99
@@ -483,7 +484,7 @@ def test_an_unanswered_diff_is_asked_for_each_file(tmp_path):
     shown, starts, builds = _diff_starts_and_builds(tmp_path, "twoun", unanswered("diff"))
     for name in ("t.c", "u.c"):
         assert any("[AI] changed" in r for r in _row_of(shown, name)), (name, shown)
-    assert starts == (1 + 2) * builds, (starts, builds)
+    assert starts == NAMES_AT_THE_RUNS_END + (1 + 2) * builds, (starts, builds)
 
 
 # @scenario SC-ai-agent-99
