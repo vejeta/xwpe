@@ -11,6 +11,7 @@ config values with quotes, comments and continuations, the user's global
 files, a nested repository, and scripts a value names after its first word.
 """
 import os
+import pwd
 import re
 import shlex
 import subprocess
@@ -745,11 +746,13 @@ def test_an_ordinary_file_beside_another_branchs_config_is_not_asked_about(tmp_p
 
 # @scenario SC-ai-contain-r5-facts-hooks
 def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
-    """A git older than 2.31 does not know --path-format.  A hooks folder with a blank in its name is learned from
-    such a git all the same, so a write into it asks."""
+    """A git older than 2.31 does not know --path-format.  The hooks folder is learned from such a git all the same:
+    here one the setting names by the account's home, as ~name/, so a write into it asks."""
     ws = tmp_path / "ws"
     _repo(ws)
-    _git(ws, "config", "core.hooksPath", "my hooks")
+    user = pwd.getpwuid(os.getuid())
+    way = os.path.relpath(os.path.realpath(str(ws)), os.path.realpath(user.pw_dir))
+    _git(ws, "config", "core.hooksPath", "~%s/%s/my hooks" % (user.pw_name, way))
     (ws / "my hooks").mkdir()
     txt = _write_at_auto(tmp_path, ws, "my hooks/pre-commit", env=_old_git(tmp_path))
     assert "agent write protected" in txt, txt[-1500:]
