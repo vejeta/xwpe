@@ -125,9 +125,16 @@ def test_under_the_open_review_the_row_never_says_esc(tmp_path):
         assert wait_until(s, lambda: "question quiet for a second" in trace(), 60, what="the review")
         s.key("c", delay=0.6)
         assert wait_until(s, lambda: "Commit message" in "\n".join(s.display()), 30, what="the message")
-        s.key(ESC, delay=0.35)                     # past the time in which Esc and a letter are one Alt key
+        before = len(trace())
+        s.key(ESC, delay=0.0)
+        # The Esc has been heard when the pane says so; the changes are read again next.  A letter sent by the clock
+        # reaches a busy editor in one piece with the Esc, which is Alt-X, and the message's box stays.
+        assert wait_until(s, lambda: "[AI] not committed" in "\n".join(s.display()), 60, what="the Esc, heard")
         s.key("x", delay=0.0)
-        assert wait_until(s, lambda: "question opens unarmed" in trace(), 60, what="the review, waiting for its key")
+        # typed while they are read: the review opens asleep; typed as it opens: it falls asleep at the letter
+        asleep = ("question opens unarmed", "question became unarmed")
+        assert wait_until(s, lambda: any(line in trace()[before:] for line in asleep), 60,
+                          what="the review, waiting for its key"), trace()[before:][-2500:]
         _wait_for_row(s, HERE_ROW)
         assert "Esc" not in status_row(s), status_row(s)
 
