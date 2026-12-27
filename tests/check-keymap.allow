@@ -265,7 +265,6 @@ we_wind.c:e_sv_window:* 2 dialog field editing
 we_winkind.c:e_window_close_top:* 1 dialog field editing
 
 # ---- not yet in the table: the editor's own keys (context editing) ---------
-we_edit.c:e_key_is_vertical_move:* 4 not yet in the table, context editing (K-d1)
 we_edit.c:e_paste_byte_is_control:WPE_CR 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_paste_byte_is_control:WPE_TAB 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:ENTF 1 not yet in the table, context editing (K-d1)
