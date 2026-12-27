@@ -1857,7 +1857,7 @@ static int wpe_child_group_has_members(int pgid, long *runs)
   return(0);
  if (wpe_child_unreaped_holds(pgid))
   return(1);
- return(!wpe_procid_group_ended(pgid, runs));
+ return(!wpe_procid_group_ended(pgid, runs, 0));
 }
 
 static WpeChildRest *wpe_child_rest_find(int id);
