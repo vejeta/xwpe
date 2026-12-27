@@ -39,6 +39,7 @@ import subprocess
 import sys
 import time
 import tty
+import unicodedata
 
 import pytest
 import pyte
@@ -1563,8 +1564,19 @@ def pane_rows(disp, name=PANE_NAME):
     for r in disp[y + 1:]:
         if r[x0:x0 + 1] == FRAME_BOTTOM_LEFT:
             break
-        rows.append(r[x0 + 1:x1])
+        rows.append(screen_cells(r)[x0 + 1:x1].replace("\x00", ""))
     return rows
+
+
+def screen_cells(row):
+    """A screen row with one item for each column: a wide character takes two, and pyte's row string gives it
+    one, so what stands to its right would be counted a column early."""
+    return "".join(c + "\x00" if unicodedata.east_asian_width(c) in "WF" else c for c in row)
+
+
+def cell_width(row):
+    """The columns a row of a screen takes."""
+    return len(screen_cells(row))
 
 
 def pane_wrap_width(rows):
@@ -1572,7 +1584,7 @@ def pane_wrap_width(rows):
     its rows (see PANE_CARET_COLUMNS / PANE_WRAP_MAX_COLS)."""
     if not rows:
         return 0
-    width = len(rows[0]) - PANE_CARET_COLUMNS
+    width = cell_width(rows[0]) - PANE_CARET_COLUMNS
     if width > PANE_WRAP_MAX_COLS:
         width = PANE_WRAP_MAX_COLS
     return width
@@ -1616,9 +1628,9 @@ def row_continues(row, next_row, width):
     following = first_word(strip_row_mark(next_row))
     if not text or not following:
         return False
-    if len(text) >= width:
+    if cell_width(text) >= width:
         return True
-    return len(text) + 1 + len(following) > width
+    return cell_width(text) + 1 + cell_width(following) > width
 
 
 def row_is_hard_cut(row, width):
@@ -1626,7 +1638,7 @@ def row_is_hard_cut(row, width):
     wrapper could break after)?  Its continuation then glues on without a
     space, as the wrapper took none away."""
     text = strip_row_mark(row.rstrip())
-    return len(row.rstrip()) >= width and " " not in text.strip()
+    return cell_width(row.rstrip()) >= width and " " not in text.strip()
 
 
 def pane_logical_lines(rows):
@@ -1831,7 +1843,7 @@ def pane_same_width(page, seen):
     """Are ``page`` and ``seen`` rows of the same layout of the pane?  A pane
     laid out again (a turn ended and the chat took its narrower place) has
     rows of another width, which cannot be compared with the old ones."""
-    return bool(page) and bool(seen) and len(page[0]) == len(seen[0])
+    return bool(page) and bool(seen) and cell_width(page[0]) == cell_width(seen[0])
 
 
 def pages_share_no_row(page, seen):
