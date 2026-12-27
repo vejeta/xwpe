@@ -1099,6 +1099,12 @@ Bugs fixed in 1.6.x:
 * Finish function under sdb, dbx and xdb no longer does nothing and says
   nothing: the status row says that debugger has no such command.  The manual
   said it worked with every debugger.  Rows: tests/test_legacy_debuggers.py.
+* Finish function under a debug adapter (Go, Rust) returns from the function the
+  bar stands in.  After a Pause in a library call that function made, and in a
+  function of yours that a library calls, it said "not meaningful in the
+  outermost frame" and did nothing.  Under lldb-dap a function without source
+  is no longer taken for a file of yours ("Can't find file main.dbg`main").
+  Rows: tests/test_finish_out_of_a_library.py.
 * A breakpoint in a file of another folder is armed at the start under a
   debug adapter (it was looked for in the folder of the window on top), and
   a file open under two names (a link) keeps every line you marked in it:

@@ -3971,6 +3971,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_file_manager_rows.py \
   tests/test_file_manager_typeahead.py \
   tests/test_file_shell.py \
+  tests/test_finish_out_of_a_library.py \
   tests/test_find_regex_hit.py \
   tests/test_find_regex_owner.py \
   tests/test_body_shown_form.py \

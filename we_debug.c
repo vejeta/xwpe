@@ -13467,7 +13467,10 @@ static struct {
  int kind;                 /* E_D_DAP_ON_STOP_*                          */
  int first;                /* the run is the start's: its stop is the
                               program's start                          */
- int runtime_steps;        /* runtime stops F8 has run past so far       */
+ int runtime_steps;        /* runtime stops F8 or Finish has run past    */
+ int finish_depth;         /* Finish: how many frames the stack holds, his
+                              function and its callers, while the function
+                              has not returned; 0 when that is not known */
 } g_dap_run;
 
 /**
@@ -20492,17 +20495,25 @@ static int e_d_frame_show(FENSTER *f, BUFFER *b)
  return(e_d_frame_goto(f, &fr));
 }
 
+static int e_d_dap_first_his_frame(void);       /* (below) */
+
 /**
  * e_d_finish_frame - The frame Finish function returns from.
  *
- * pdb's "return" acts on the selected frame; jdb's "step up", a68g's
- * "finish" and DAP's stepOut on the innermost one.
+ * pdb's "return" acts on the selected frame; jdb's "step up" and a68g's
+ * "finish" on the innermost one.  Under a debug adapter it is the frame the
+ * mark stands in: after a Pause that is the innermost one of his, and the
+ * frames of the library the program waits in lie inside it.
  * Return: the frame's index.
  */
 static int e_d_finish_frame(void)
 {
+ int his;
+
  if (e_deb_type == DEB_PDB)
   return(e_d_nstack);
+ if (e_deb_type == DEB_DAP && (his = e_d_dap_first_his_frame()) > 0)
+  return(his);
  return(0);
 }
 
@@ -20511,12 +20522,21 @@ static int e_d_finish_frame(void)
  * @index: the frame, 0 innermost.
  *
  * main has nothing to return to: the language runtime that called it is
- * not the user's code.
+ * not the user's code.  A debug adapter names every frame of the stack, so
+ * there a library between a callback of his and his own code (a sort, a
+ * thread pool) is no end: his caller is the next frame of his.
  * Return: 1 when the frame is the outermost one.
  */
 static int e_d_frame_is_outermost(int index)
 {
- return(index + 1 >= e_d_nframes || !e_d_frames[index + 1].user);
+ int i;
+
+ if (e_deb_type != DEB_DAP)
+  return(index + 1 >= e_d_nframes || !e_d_frames[index + 1].user);
+ for (i = index + 1; i < e_d_nframes; i++)
+  if (e_d_frames[i].user)
+   return(0);
+ return(1);
 }
 
 /**
@@ -20602,6 +20622,23 @@ static int e_d_finish_send(FENSTER *f)
 }
 
 /**
+ * e_d_dap_finish_note_depth - Remember how deep the function Finish returns
+ * from lies, from the stack just read.
+ * @from: its frame.
+ *
+ * An adapter steps out of the innermost function only.  After a Pause that is
+ * one of the library the program waits in, so the run goes on out until his
+ * own function has returned (e_d_dap_after_step).  A stack longer than the
+ * editor reads has no known depth: there the first stop in his code is shown.
+ */
+static void e_d_dap_finish_note_depth(int from)
+{
+ g_dap_run.finish_depth = 0;
+ if (e_d_nframes < E_D_FRAMES_MAX)
+  g_dap_run.finish_depth = e_d_nframes - from;
+}
+
+/**
  * e_d_finish_to_caller - Finish function (Ctrl-G F) under pdb, jdb, a68g and
  * the debug adapters.
  * @f: the source window.
@@ -20617,16 +20654,18 @@ static int e_d_finish_to_caller(FENSTER *f)
 
  if (e_deb_type == DEB_DAP && g_dap_first)
   return(e_d_dap_finish(f));      /* the program is not stopped yet */
- from = e_d_finish_frame();
  if (e_deb_type == DEB_DAP && e_d_dap_program_ended())
   return(e_d_dap_end_session(f));
  if (e_d_collect_frames(f->ed) == -1)
   return(e_d_quit(f));
+ from = e_d_finish_frame();        /* from the stack as it is now */
  if (e_d_frame_is_outermost(from))
  {
   e_d_say_finish_outermost(f);
   return(0);
  }
+ if (e_deb_type == DEB_DAP)
+  e_d_dap_finish_note_depth(from);
  e_d_delbreak(f);
  e_d_switch_out(1);
  e_d_nstack = 0;
@@ -24285,7 +24324,10 @@ static int e_d_dap_panic_entry_in_his_function(void)
         e_d_dap_frame_is_users(&e_d_frames[0]));
 }
 
-/* What a stop after a step means (F8, over): the one place that says it.
+/* What a stop after a step means (F8, over, and Finish function): the one
+ * place that says it.  Finish has one row more, before (b): while the function
+ * it was asked in has not returned, the stop is left by a STEP OUT, wherever
+ * it stands; and at (d) it is SHOWN.
  *
  *   the stop is        | frame 0     | a frame of his below | it is
  *   -------------------+-------------+----------------------+------------------
@@ -24328,27 +24370,37 @@ static void e_d_stands_in_library_say(ECNT *cn)
 }
 
 /**
+ * e_d_dap_step_out_again - The stop is left by one more step out, up to the
+ * bound; at the bound it is shown and the row says where he stands.
+ * Return: E_D_AFTER_STEP_OUT or _SHOW.
+ */
+static int e_d_dap_step_out_again(void)
+{
+ if (g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
+  return(E_D_AFTER_STEP_OUT);
+ g_dap_say_stands = 1;
+ return(E_D_AFTER_STEP_SHOW);
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
  * Return: E_D_AFTER_STEP_SHOW, _OUT or _GO_ON.
  */
 static int e_d_dap_after_step(void)
 {
- int i;
+ int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
+ if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
+ if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
+  return(e_d_dap_step_out_again());               /* his function has not returned yet */
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
   if (e_d_dap_frame_is_users(&e_d_frames[i]))
-  {
-   if (g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
-    return(E_D_AFTER_STEP_OUT);                   /* (c) */
-   g_dap_say_stands = 1;
-   return(E_D_AFTER_STEP_SHOW);
-  }
- return(E_D_AFTER_STEP_GO_ON);                    /* (d) */
+   return(e_d_dap_step_out_again());              /* (c) */
+ return(finish ? E_D_AFTER_STEP_SHOW : E_D_AFTER_STEP_GO_ON);      /* (d) */
 }
 
 /* What the steps of an adapter's stop or watches learn. */
