@@ -1554,6 +1554,28 @@ static int wpe_child_rest_ended_with_editor(int policy, int state)
 }
 
 /**
+ * wpe_child_rest_number_reused - Has the system given the number of a group to
+ * another program?
+ * @r: an open record.
+ *
+ * While a group has members the system gives its number to no process.  So once
+ * the leader has gone and been reaped, a process that holds that number as its
+ * own is not the group's: the group has emptied, and what holds the number now
+ * may be a program of the user's.  Such a record is not the editor's any more:
+ * it is closed and nothing is signalled to it.  Not seen here: the new holder
+ * has ended too and left members of its own.  Async-signal-safe.
+ * Return: 1 when the number is a living process's.
+ */
+static int wpe_child_rest_number_reused(const WpeChildRest *r)
+{
+ if (r->kind != WPE_CHILD_REST_GROUP || !r->leader_gone || r->id <= 0)
+  return(0);
+ if (wpe_child_unreaped_holds((pid_t)r->id))
+  return(0);
+ return(kill((pid_t)r->id, 0) == 0);   /* another user's program cannot be hurt by us: that record stays */
+}
+
+/**
  * wpe_child_rest_kill_at_end - SIGKILL to what one record holds, when the
  * editor's end reaches it.
  * @r: a record, free or open.
@@ -1575,6 +1597,8 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
   kill(id, SIGKILL);
   return;
  }
+ if (wpe_child_rest_number_reused(r))
+  return;                              /* a living program's number now */
  if (wpe_child_rest_ended_with_editor(r->policy, r->state))
   kill(-id, SIGKILL);
 }
@@ -1928,6 +1952,8 @@ static int wpe_child_rest_empty(WpeChildRest *r)
 
  if (id <= 0)
   return(1);
+ if (wpe_child_rest_number_reused(r))
+  return(1);
  if (r->kind == WPE_CHILD_REST_GROUP)
   return(!wpe_child_group_has_members(id, &r->runs));
  return(wpe_child_number_gone(id));
@@ -1945,7 +1971,7 @@ static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 {
  int target = (int)r->id;
 
- if (target <= 0)
+ if (target <= 0 || wpe_child_rest_number_reused(r))
   return;
  wpe_child_trace_end_signal(sig, (int)r->id);
  if (r->kind == WPE_CHILD_REST_GROUP)
@@ -2633,6 +2659,7 @@ static WpeChildSlot *wpe_child_slot_take(int pid)
   return(NULL);
  if (reused)
   wpe_child_slot_report_close(w);
+ w->pid = pid;            /* taken from here on: a start made while this one is made takes another slot */
  w->ended = 0;
  w->status = 0;
  w->group = 0;
@@ -5034,6 +5061,29 @@ void wpe_child_rest_open_for_test(int id, int want)
  r->state = WPE_CHILD_REST_LEFT;
 }
 
+/**
+ * wpe_child_rest_open_ending_for_test - Open a record of a group that ends
+ * with the editor, whose leader has gone.
+ * @id: the number the test names (never 0 or below).
+ *
+ * The one way a C test makes the owner hold a record whose number a living
+ * program has, as when the system gave a program of the user's the number of a
+ * group that had emptied: nothing may be signalled to it.
+ */
+void wpe_child_rest_open_ending_for_test(int id)
+{
+ WpeChildRest *r;
+
+ if (id <= 0)
+  return;
+ r = wpe_child_rest_free_record();
+ if (!r)
+  return;
+ wpe_child_rest_fill(r, id, WPE_CHILD_REST_GROUP, WPE_CHILD_REST_WITH_EDITOR, "a number given again");
+ r->leader_gone = 1;
+ r->state = WPE_CHILD_REST_LEFT;
+}
+
 /** wpe_child_rest_state_name - Where a record is in its life, as one word of the trace. */
 static const char *wpe_child_rest_state_name(int state)
 {
@@ -5128,8 +5178,9 @@ static WpeChild *wpe_child_detach(WpeChild *c)
  * a look finds the group empty, holds the kill grace.  A leader the handler
  * has reaped already receives no signal from its slot, so the group is
  * killed through its record, after the slot is closed: the record, not the
- * leader, is what reaches the members.  The ladder's callback is never
- * called.
+ * leader, is what reaches the members.  A child whose slot the owner no
+ * longer follows as @c gets no signal at all: its number may be another
+ * program's by now.  The ladder's callback is never called.
  */
 static void wpe_child_kill_unfollowed(WpeChild *c)
 {
@@ -5145,10 +5196,13 @@ static void wpe_child_kill_unfollowed(WpeChild *c)
  {
   wpe_child_slot_close(w, WPE_CHILD_END_KILL, wpe_child_now_ms() + WPE_CHILD_END_KILL_MS);
   wpe_child_wake_off_when_idle();
+  r = wpe_child_rest_find(id);
+  if (r)
+   wpe_child_rest_kill_now(r);
  }
- r = wpe_child_rest_find(id);
- if (r)
-  wpe_child_rest_kill_now(r);
+ else
+  wpe_child_trace_note("child not signalled: the editor no longer follows it, "
+                       "so its number may be another program's");
  WpeChildSignalRestore(&saved);
  wpe_child_stop_ladder(c);
  wpe_child_channel_release(c);

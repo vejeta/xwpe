@@ -2861,6 +2861,141 @@ static int start_with(Run *r, const char *script, WpeChildRestPolicy policy)
 	"(trap '' TERM; exec sh -c 'echo $$; kill -USR1 $PPID; exec sleep 30') & " \
 	"while :; do wait; done"
 
+void wpe_child_rest_open_ending_for_test(int id);
+void wpe_child_rest_open_for_test(int id, int want);
+
+static Run nested_inner;
+static int nested_inner_started;
+static pid_t nested_outer_pid;
+
+/** nested_on_line - The trace hook of the row below: the owner says something of
+ * the record under the outer child's number while that child's start is between
+ * the take of its slot and the end of it; another start is made right there. */
+static void nested_on_line(const char *line)
+{
+	static int done;
+
+	if (done || !strstr(line, "a foreign group"))
+		return;
+	done = 1;
+	nested_inner_started = start_sh(&nested_inner, "exit 0") == 0;
+}
+
+/** nested_open_record - In the gap before the outer child has its slot: a record
+ * of its number is open already, so the start looks at it and says so. */
+static void nested_open_record(pid_t pid)
+{
+	wpe_child_forked_for_test = NULL;
+	nested_outer_pid = pid;
+	wpe_child_rest_open_for_test((int)pid, 1);
+}
+
+/* A child started while another is being started is followed in a slot of its own. */
+static void test_a_start_made_inside_a_start_takes_a_slot_of_its_own(void)
+{
+	static Run outer;
+
+	nested_inner_started = 0;
+	wpe_child_forked_for_test = nested_open_record;
+	wpe_child_trace_set(nested_on_line);
+	chk("start", start_sh(&outer, "exit 0"), 0);
+	wpe_child_trace_set(NULL);
+	chk_true("a start was made inside the start", nested_inner_started);
+	loop_until_ended(&outer, 1, SLACK_MS);
+	loop_until_ended(&nested_inner, 1, SLACK_MS);
+	chk("the outer child's end was reported", outer.calls, 1);
+	chk("the inner child's end was reported", nested_inner.calls, 1);
+	close_ends(&outer);
+	close_ends(&nested_inner);
+}
+
+/* A record of a child that another record follows gets no signal from a caller
+ * that lets go of it: the owner does not follow it, and its number may be
+ * another program's. */
+static void test_a_child_the_owner_no_longer_follows_is_not_signalled(void)
+{
+	static Run r;
+	static WpeChild stale;
+	pid_t leader;
+
+	chk("start", start_sh(&r, "echo $$; exec sleep 30"), 0);
+	leader = read_pid(r.c.out_fd);
+	stale = r.c;
+	wpe_child_end_detached(&stale, SIGTERM);
+	loop_for(SLACK_BASE_MS);
+	chk("the child was not ended", r.calls, 0);
+	chk_true("and runs", leader > 0 && !child_pid_ended(leader));
+	wpe_child_end(&r.c, SIGKILL);
+	loop_until_ended(&r, 1, SLACK_MS);
+	close_ends(&r);
+}
+
+static volatile sig_atomic_t term_heard;
+
+static void on_term_heard(int sig)
+{
+	(void)sig;
+	term_heard = 1;
+}
+
+/** reused_holder - Fork a program of a session of its own that says, when asked
+ * on @cmd, whether it heard SIGTERM.
+ * Return: its pid; @cmd and @said are the test's ends of two pipes. */
+static pid_t reused_holder(int *cmd, int *said_fd)
+{
+	int in[2], out[2];
+	pid_t pid;
+	char b;
+
+	if (pipe(in) != 0 || pipe(out) != 0)
+		return -1;
+	pid = fork();
+	if (pid == 0) {
+		signal(SIGTERM, on_term_heard);
+		setsid();
+		close(in[1]);
+		close(out[0]);
+		if (write(out[1], "R", 1) != 1)        /* its own session is made */
+			_exit(1);
+		while (read(in[0], &b, 1) < 0 && errno == EINTR)
+			;
+		b = term_heard ? 'T' : 'N';
+		_exit(write(out[1], &b, 1) != 1);
+	}
+	close(in[0]);
+	close(out[1]);
+	*cmd = in[1];
+	*said_fd = out[0];
+	return pid;
+}
+
+/* A group number the system gave to a living program is no group of the
+ * editor's: neither an asked end nor the editor's own end reaches it. */
+static void test_a_number_given_to_another_program_is_never_signalled(void)
+{
+	int cmd = -1, answers = -1, status = 0;
+	char b = 'x';
+	pid_t g = reused_holder(&cmd, &answers);
+	void (*piped)(int);
+
+	chk_true("the holder was started", g > 0);
+	if (g <= 0)
+		return;
+	chk("the holder made its session", (int)read(answers, &b, 1), 1);
+	piped = signal(SIGPIPE, SIG_IGN);      /* a holder that was killed makes the row fail, not end */
+	wpe_child_rest_open_ending_for_test((int)g);
+	wpe_child_end_from_handler();
+	wpe_child_rest_end((int)g, SIGTERM);
+	chk("the record is closed", wpe_child_rest_gone((int)g), 1);
+	chk("the question reaches the holder", (int)write(cmd, "q", 1), 1);
+	chk("the holder answers", (int)read(answers, &b, 1), 1);
+	chk_true("the program that holds the number got no signal", b == 'N');
+	waitpid(g, &status, 0);
+	close(cmd);
+	close(answers);
+	signal(SIGPIPE, piped);
+}
+
 /** start_left_with - What a shell that leaves at once leaves behind (a member
  * deaf to SIGTERM), as a start of policy @policy. */
 static void start_left_with(Run *r, pid_t *leader, pid_t *member,
@@ -3353,6 +3488,9 @@ int main(int argc, char **argv)
 	run_row(test_a_short_command_the_user_cancels_is_ended_at_once);
 	run_row(test_a_probe_is_not_ended_by_the_users_cancel);
 	test_what_a_start_leaves_follows_its_policy();
+	run_row(test_a_start_made_inside_a_start_takes_a_slot_of_its_own);
+	run_row(test_a_child_the_owner_no_longer_follows_is_not_signalled);
+	run_row(test_a_number_given_to_another_program_is_never_signalled);
 
 	if (fails) {
 		printf("%d failure(s)\n", fails);
