@@ -129,16 +129,33 @@ run_xvfb_smoke() {
 # stand-ins for sdb, dbx and xdb, which need only the shell.  A row that needs
 # a tool the machine lacks (dlv, rustc, a68g, scala-cli, lldb-dap, a JDK,
 # gcc) skips naming it, through tests/host_tools.py, and the list of what was
-# found is written first, so a skip is read against the machine.
-DEBUGGER_ROW_FILES="tests/test_debugger_chain_outcome.py
-  tests/test_debugger_command_length.py
-  tests/test_startplan_pdb_jdb_apart.py
+# found is written first, so a skip is read against the machine.  The file
+# that takes longest stands first (see rows-side-by-side.sh).
+DEBUGGER_ROW_FILES="tests/test_legacy_debuggers.py
   tests/test_startplan_debug.py
-  tests/test_legacy_debuggers.py"
+  tests/test_startplan_pdb_jdb_apart.py
+  tests/test_debugger_command_length.py
+  tests/test_debugger_chain_outcome.py"
+
+# The files that need neither a debugger nor a display.
+PLAIN_ROW_FILES="tests/test_menu_file.py
+  tests/test_file_manager_folder.py
+  tests/test_option_file_sections.py
+  tests/test_harness_tmp.py"
+
+# run_rows SECS FILE...: the files side by side, one process per CPU at most,
+# each with its own log and SECS of its own; the verdict names each.  One
+# after another the debugger's files reached 2400 s on all three systems with
+# nothing hung, and the last rows never ran (run 52181146020).
+run_rows() {
+  secs=$1
+  shift
+  WPE_BIN="$PWD/wpe" PY=$PY sh contrib/bsd-test/rows-side-by-side.sh bsd-out "$(sysctl -n hw.ncpu)" "$secs" "$@"
+}
 
 # write_debugger_tools_log: which debugger-side tools this machine has.
 write_debugger_tools_log() {
-  for tool in python3 gdb lldb lldb-dap dlv rustc a68g scala-cli javac jdb gcc cc; do
+  for tool in python3 gdb egdb lldb lldb-dap dlv rustc a68g scala-cli javac jdb gcc cc; do
     if command -v "$tool" >/dev/null 2>&1; then
       echo "have $tool: $(command -v "$tool")"
     else
@@ -146,20 +163,6 @@ write_debugger_tools_log() {
     fi
   done > bsd-out/debugger-tools.log 2>&1
   cat bsd-out/debugger-tools.log
-}
-
-# run_debugger_rows: the debugger's rows of DEBUGGER_ROW_FILES, in their own
-# log.  Returns pytest's status; a row that skips names what is missing.
-run_debugger_rows() {
-  write_debugger_tools_log
-  set -f
-  # 158 rows took 1540 s on a FreeBSD machine of 4 CPUs under load, so 1500 s cut a good run.
-  WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2400 $PY -m pytest -v -rs -p no:cacheprovider \
-    $DEBUGGER_ROW_FILES > bsd-out/debugger.log 2>&1
-  status=$?
-  set +f
-  grep -E '^(FAILED|ERROR)|passed|failed|skipped' bsd-out/debugger.log | tail -40
-  return $status
 }
 
 rc=0
@@ -225,10 +228,9 @@ cat bsd-out/known-failures.log
   && WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 300 /tmp/probe ./we xterm-256color; } \
   > bsd-out/probe.log 2>&1 || { rc=1; tail -20 bsd-out/probe.log; }
 run_xvfb_smoke
-WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 600 $PY -m pytest -q -p no:cacheprovider \
-  tests/test_menu_file.py tests/test_option_file_sections.py tests/test_file_manager_folder.py \
-  tests/test_harness_tmp.py > bsd-out/pytest.log 2>&1 \
-  || { rc=1; tail -20 bsd-out/pytest.log; }
-run_debugger_rows || rc=1
+# The lists are split on blanks; a path in them has none.
+run_rows 600 $PLAIN_ROW_FILES || rc=1
+write_debugger_tools_log
+run_rows 2400 $DEBUGGER_ROW_FILES || rc=1
 cp test-suite.log test_*.log tests/*.log bsd-out/ 2>/dev/null
 exit $rc
