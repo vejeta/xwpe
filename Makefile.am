@@ -3776,6 +3776,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_menu_repaint.py \
   tests/test_ai_model_autopick.py \
   tests/test_ai_model_fallback.py \
+  tests/test_ai_model_reason_cells.py \
   tests/test_ai_ollama_down.py \
   tests/test_ai_ollama_live.py \
   tests/test_ai_ollama_thinking.py \
