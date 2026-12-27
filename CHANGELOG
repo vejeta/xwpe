@@ -3534,6 +3534,13 @@ Changes
   by gdb's English words, and a translated gdb made it miss them.  Your
   program keeps your own language: it gets your LC_ALL, LC_MESSAGES and
   LC_CTYPE as you have them, or none where you set none.
+* Under gdb the first Pause stops the program, also when it is pressed right
+  behind F7, F8, Run or Finish function.  gdb could take the interrupt for
+  itself before the program ran: the status row then said that gdb was asked
+  something and no key stopped the program any more, or the Pause was lost.
+  Pressed before the command has gone out, Pause leaves you where you stand,
+  and says "Paused".  Another press sends another interrupt.  Rows:
+  tests/test_pause_in_a_wait.py.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.

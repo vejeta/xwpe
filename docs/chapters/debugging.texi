@@ -162,7 +162,11 @@ where the program was, and the green bar goes to the innermost frame
 whose source you have, not to the library code the program sleeps in.
 That frame is gdb's selected one, so watches on its locals show their
 values, and the next F8 or F7 finishes the interrupted call and stops on
-the next line of your code.
+the next line of your code.  Pause may follow F7, F8, Run or Finish
+function at once.  When gdb takes the interrupt for itself (it says
+@samp{Quit}), because the program does not run yet, xwpe sends it again; when
+the command has not gone out, or the interrupt cut it short, you stay where
+you stood and the row says @samp{Paused}.
 pdb stops inside its own signal handler, so the bar goes to the frame
 below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
