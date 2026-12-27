@@ -400,6 +400,24 @@ def test_a_file_he_kept_is_not_in_all(tmp_path, git):
         assert ALL not in shown(s) and "reverted; 1 kept" in shown(s), shown(s)
 
 
+# @scenario SC-ai-revert-bits-43
+@pytest.mark.parametrize("command", ["echo run > t.txt; chmod 755 t.txt", "echo run > t.txt"], ids=["text-and-mode", "text"])
+def test_a_project_below_the_top_of_its_repository_hides_no_change(tmp_path, command):
+    """The top has a file of the same name with the old text: git's hash of a relative name is that one's, not his.
+    A sandbox shows git only the project, so the row is without one."""
+    ws = _workspace(tmp_path, False, command, {"t.txt": ("his\n", 0o644)})
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "no-bwrap"
+    (tmp_path / "t.txt").write_text("his\n")
+    top = lambda *words: host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *words], cwd=tmp_path, check=True)
+    top("init", "-q")
+    top("add", "t.txt", "ws/t.txt")
+    top("commit", "-q", "-m", "seed")
+    with ws.start() as s:
+        assert re.search(r"t\.txt:1: (\[runs\] )?\[AI\] \+1 -1", _reviewed(ws)), shown(s)
+        assert ALL in _r_and_its_last_line(ws, 1), shown(s)
+        assert (ws.dir / "t.txt").read_text() == "his\n" and _bits(ws.dir / "t.txt") == 0o644
+
+
 # @scenario SC-ai-revert-bits-40
 @pytest.mark.parametrize("command", ["ln -sfn b.txt l", "ln -sfn nowhere l", "rm l", "rm l; echo run > l"],
                          ids=["other-target", "no-target", "removed", "a-file-now"])

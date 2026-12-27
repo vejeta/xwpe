@@ -581,6 +581,9 @@ Bugs fixed in 1.6.x:
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the
   review said "this run changed a git attributes or filter setting".
+* In a project that is a folder below the top of its git repository, the review lists the
+  new text of a file whose mode a command changed too.  It was compared with a file of
+  the same name at the top, and could be missing.  Rows: tests/test_ai_revert_bits.py.
 * The review calls no file removed that is still there: in a folder that a command left
   at mode 0400 (its names can be read, its files cannot) all of them were "removed, no
   copy" when there was no git.  Rows: tests/test_ai_revert_bits.py.

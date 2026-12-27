@@ -4285,10 +4285,12 @@ static int ws_diffs_ahead(char *const *names, int nn, int from, WsDiffAhead *d, 
  return i;
 }
 
-/* The raw hash of each file the names file lists, then the checkpoint's object of each, one to a line. */
+/* The raw hash of each file the names file lists, then the checkpoint's object of each, one to a line.  hash-object
+   takes a relative path of --stdin-paths from the top of the repository, not from here: it gets whole ones. */
+#define WS_WHOLE_NAMES_LEAF "whole"
 #define WS_SAME_TEXTS_LINE \
  "cd %s || exit 3; O=\"$" WS_ROOM_OUT_VAR "\"; N=\"$" WS_ROOM_IN_VAR "/" WS_BATCH_NAMES_LEAF "\"; " \
- WS_GIT_WORD " hash-object --no-filters --stdin-paths <\"$N\" >\"$O/h\" 2>/dev/null || exit 3; " \
+ WS_GIT_WORD " hash-object --no-filters --stdin-paths <\"$" WS_ROOM_IN_VAR "/" WS_WHOLE_NAMES_LEAF "\" >\"$O/h\" 2>/dev/null || exit 3; " \
  "sed 's|^|%s:./|' <\"$N\" | " WS_GIT_WORD " cat-file --batch-check='%%(objectname)' >\"$O/b\" 2>/dev/null || exit 3; " \
  "cat \"$O/h\" \"$O/b\" >" WS_OUT_ANSWER
 
@@ -4321,12 +4323,13 @@ static void ws_same_texts_read(char *text, int k, int *same)
 
 /**
  * ws_same_texts_ask - Ask git which files hold the bytes the checkpoint held, in one start.
- * @list: the files, relative to the workspace, one to a line; @k: how many; @same: an array of @k, set to 1 for each.
+ * @list/@whole: the files, relative to the workspace and as whole paths, one to a line; @k: how many;
+ * @same: an array of @k, set to 1 for each.
  */
-static void ws_same_texts_ask(const char *list, int k, int *same)
+static void ws_same_texts_ask(const char *list, const char *whole, int k, int *same)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
- WsRoomInput in = { WS_BATCH_NAMES_LEAF, list, strlen(list) };
+ WsRoomInput in[2] = { { WS_BATCH_NAMES_LEAF, list, strlen(list) }, { WS_WHOLE_NAMES_LEAF, whole, strlen(whole) } };
  char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)];
  WsGitRoom use;
  WsRoomAnswer ans;
@@ -4334,8 +4337,8 @@ static void ws_same_texts_ask(const char *list, int k, int *same)
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_SAME_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK) return;
  ws_git_answer_use(&use, &ans, &ask);
- use.in = &in;
- use.nin = 1;
+ use.in = in;
+ use.nin = 2;
  free(ws_git_run_with(WS_GITQ_HASH, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
  if (ws_git_reply_of_done(status) == WS_GIT_YES && ans.text) ws_same_texts_read(ans.text, k, same);      /* else each file is asked as any other */
  free(ans.text);
@@ -4352,19 +4355,23 @@ static void ws_drop_same_texts(char **names, int *nn)
 {
  int *at = malloc(((size_t)*nn + 1) * sizeof *at), *same = calloc((size_t)*nn + 1, sizeof *same);
  int i, k = 0, asked = 0, to = 0;
- char *list;
- WpeFmtText t;
+ char *list, *whole;
+ WpeFmtText t, w;
 
  wpe_fmt_begin_heap(&t);
+ wpe_fmt_begin_heap(&w);
  for (i = 0; at && same && i < *nn; i++) {
   const char *rel = ws_workspace_rel(names[i]);
 
-  if (!rel || !ws_name_is_a_line(rel) || !ws_bits_differ(names[i]) || ws_bits_forbid_reading(names[i])) continue;
+  if (!rel || !ws_name_is_a_line(rel) || !ws_name_is_a_line(names[i]) || !ws_bits_differ(names[i]) ||
+      ws_bits_forbid_reading(names[i])) continue;
   wpe_fmt_add(&t, "%s\n", rel);
+  wpe_fmt_add(&w, "%s\n", names[i]);
   at[asked++] = i;
  }
  list = wpe_fmt_end_heap(&t, NULL);
- if (list && asked > 0) ws_same_texts_ask(list, asked, same);
+ whole = wpe_fmt_end_heap(&w, NULL);
+ if (list && whole && asked > 0) ws_same_texts_ask(list, whole, asked, same);
  for (i = 0; asked > 0 && i < *nn; i++) {
   int is = k < asked && at[k] == i;
 
@@ -4374,6 +4381,7 @@ static void ws_drop_same_texts(char **names, int *nn)
  }
  if (asked > 0) *nn = to;
  free(list);
+ free(whole);
  free(at);
  free(same);
 }
