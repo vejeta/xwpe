@@ -4856,12 +4856,18 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
 THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
 
 
-# FreeBSD's gdb ends a thread's stack with a row at address 0, which lies in
-# no library.  The stand-in passes everything on and writes that row for
-# whatever the system's own gdb lists above the thread library's frame.
+# FreeBSD's gdb ends a thread's stack with a row at address 0, and NetBSD's
+# with rows at whatever numbers lie on the stack: they lie in no library.
+# The stand-in passes everything on and writes those rows for whatever the
+# system's own gdb lists above the thread library's frame.
+THREAD_STACK_ENDS = {"address-zero": "0x0000000000000000",
+                     "stray-numbers": "0x0000000000400000 0x000000000e80afff 0x0000000000000000"}
 THREAD_STACK_END_GDB = r'''
 import os, re, select, signal, subprocess, sys
 signal.signal(signal.SIGINT, signal.SIG_IGN)
+ends = list(enumerate(os.environ["XWPE_STACK_END"].split(), 2))
+end_rows = "".join("#%d  %s in ?? ()\n" % e for e in ends).encode()
+end_records = ",".join('frame={level="%d",addr="%s",func="??"}' % e for e in ends).encode() + b"]"
 gdb = subprocess.Popen([os.environ["XWPE_REAL_GDB"]] + sys.argv[1:],
                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 out = gdb.stdout.fileno()
@@ -4869,10 +4875,8 @@ rows = re.compile(rb'^#2  .*\n(?:#\d+  .*\n)*', re.M)
 records = re.compile(rb'frame=\{level="2",.*\](?=\r?\n)')
 
 
-def ended_at_zero(text):
-    text = rows.sub(b"#2  0x0000000000000000 in ?? ()\n", text)
-    return records.sub(b'frame={level="2",addr="0x0000000000000000",'
-                       b'func="??"}]', text)
+def ended(text):
+    return records.sub(end_records, rows.sub(end_rows, text))
 
 
 held = b""
@@ -4890,14 +4894,15 @@ while out in fds:
         else:
             held += data
             if held.endswith((b"(gdb) ", b"(gdb) \n")) or b"#" not in held:
-                os.write(1, ended_at_zero(held))
+                os.write(1, ended(held))
                 held = b""
 os.write(1, held)
 '''
 
 
-def _gdb_whose_thread_stacks_end_at_zero(tmp_path, env):
+def _gdb_whose_thread_stacks_end(tmp_path, env, stack_end):
     """@env with the stand-in above as gdb, in the folder it puts first."""
+    env["XWPE_STACK_END"] = THREAD_STACK_ENDS[stack_end]
     stub = tmp_path / "bin" / "gdb"
     stub.write_text("#!%s\n%s" % (sys.executable, THREAD_STACK_END_GDB))
     stub.chmod(0o755)
@@ -4906,17 +4911,18 @@ def _gdb_whose_thread_stacks_end_at_zero(tmp_path, env):
 
 
 # @scenario SC-debug-34
-@pytest.mark.parametrize("stack_end", ["the-systems-own", "address-zero"])
+@pytest.mark.parametrize("stack_end", ["the-systems-own", *THREAD_STACK_ENDS])
 def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path,
                                                                    stack_end):
     """However the system's gdb writes the end of a thread's stack.  Taken
-    for the user's code, a row at address 0 sent Finish out of the thread's
-    function and on to an address gdb cannot run to, and the session hung."""
+    for the user's code, a row with no function sent Finish out of the
+    thread's function and on to an address gdb cannot run to, and the session
+    hung."""
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_BODY_STATEMENT
     env = _compiler_with_threads(tmp_path)
-    if stack_end == "address-zero":
-        env = _gdb_whose_thread_stacks_end_at_zero(tmp_path, env)
+    if stack_end in THREAD_STACK_ENDS:
+        env = _gdb_whose_thread_stacks_end(tmp_path, env, stack_end)
     with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
                     env_extra=env) as w:
         _go_to_line(w, THREAD_SIGNAL_LINE)

@@ -28454,8 +28454,9 @@ static int e_d_gg_record_source(const char *rec, size_t len, char *file,
 #define E_D_GDB_LIBS_CMD     "info sharedlibrary"
 #define E_D_GDB_LIBS_MAX     128
 #define E_D_GDB_HEX_BASE     16
-/* The address of the row above a stack's outermost frame: no code is there. */
-#define E_D_GDB_NO_CODE      0UL
+/* A frame gdb has no function for: in a record, and in a row. */
+#define E_D_GDBMI_UNNAMED    "func=\"??\""
+#define E_D_GDB_ROW_UNNAMED  " in ?? ("
 
 typedef struct
 {
@@ -28519,6 +28520,22 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
 }
 
 /**
+ * e_d_gg_record_unnamed - Does gdb know no function for this frame?
+ * @rec, @len: its record or row.
+ */
+static int e_d_gg_record_unnamed(const char *rec, size_t len)
+{
+ char own[E_D_GDB_FRAME_REC_MAX];
+
+ if (len >= sizeof own)
+  len = sizeof own - 1;
+ memcpy(own, rec, len);
+ own[len] = '\0';
+ return(strstr(own, E_D_GDBMI_UNNAMED) != NULL ||
+        strstr(own, E_D_GDB_ROW_UNNAMED) != NULL);
+}
+
+/**
  * e_d_gg_frame_is_users - Is the frame of @rec the user's own?
  * @cn: the editor; @rec, @len: its record or row; @libs, @nlibs: the ranges
  * of the shared libraries, or @nlibs -1 when they are not known.
@@ -28526,9 +28543,10 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
  * It is when its source can be read (the file, or an open window of that
  * name), or, once the libraries are known, when its code lies in the
  * program itself and not in one of them: a source moved after the build or
- * compiled under another name is still the user's.  The row gdb writes for
- * the end of a thread's stack on FreeBSD ("#2  0x0000000000000000 in ?? ()")
- * is nobody's: a Finish that aimed there never came back.
+ * compiled under another name is still the user's.  A frame gdb knows no
+ * function for ("?? ()") is nobody's.  On FreeBSD a thread's stack ends with one
+ * at address 0, and on NetBSD with several, at whatever numbers lie on the
+ * stack: a Finish that aimed at one never came back.
  * Return: 1 when it is.
  */
 static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
@@ -28546,12 +28564,10 @@ static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
   if (e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown))
    return(1);
  }
- if (nlibs < 0)
+ if (nlibs < 0 || e_d_gg_record_unnamed(rec, len))
   return(0);
  if (!e_d_gg_record_addr(rec, len, &addr))
   return(1);
- if (addr == E_D_GDB_NO_CODE)
-  return(0);
  for (i = 0; i < nlibs; i++)
   if (addr >= libs[i].from && addr < libs[i].to)
    return(0);
