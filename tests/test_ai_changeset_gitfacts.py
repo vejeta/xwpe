@@ -536,9 +536,9 @@ def test_a_run_that_changes_nothing_that_steers_git_leaves_the_users_attributes_
 RUN_DONE = "agent done"
 
 
-def _write_at_auto(tmp_path, ws, target, env=None, then=""):
+def _write_at_auto(tmp_path, ws, target, env=None, then="", reviewed=False):
     """Let the assistant write @target with its edit tool at auto and refuse the box, if one comes; the trace.
-    @then: a command it runs after the write."""
+    @then: a command it runs after the write; @reviewed: wait for the review of what was written too."""
     trace = tmp_path / "trace.txt"
     after = "TOOL run_command %s@@TURN@@" % then if then else ""
     reply = "TOOL write_file %s\n%s@@END@@TURN@@%sDONE wrote it" % (target, SCRIPT, after)
@@ -555,7 +555,8 @@ def _write_at_auto(tmp_path, ws, target, env=None, then=""):
                           what="the box of the write, or the end of the run"), _trace_text(trace)[-1500:]
         if boxed in _trace_text(trace):
             s.key("n", delay=0.8)
-        assert wait_until(s, lambda: RUN_DONE in _trace_text(trace) or REVIEW_SETTLED in _trace_text(trace), 60,
+        ends = (REVIEW_SETTLED,) if reviewed else (RUN_DONE, REVIEW_SETTLED)
+        assert wait_until(s, lambda: any(w in _trace_text(trace) for w in ends), 60,
                           what="the end of the run"), _trace_text(trace)[-1500:]
     return _trace_text(trace)
 
@@ -627,8 +628,9 @@ def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp
 
 # @scenario SC-ai-contain-r5-facts-include
 @pytest.mark.parametrize("key,how", [("includeIf.onbranch:feat.path", "full"), ("include.path", "full"),
-                                     ("include.path", "relative"), ("include.path", "included-again")],
-                         ids=["for-a-branch", "always", "named-relative", "included-again"])
+                                     ("include.path", "relative"), ("include.path", "included-again"),
+                                     ("include.path", "linked"), ("include.path", "up-again")],
+                         ids=["for-a-branch", "always", "named-relative", "included-again", "a-link", "way-up"])
 def test_a_hooks_folder_named_outside_the_workspace_by_the_project_asks(tmp_path, key, how):
     """The repository's config includes a file outside the workspace, which the sandbox of git does not show by
     itself.  The hooks folder it names is inside the workspace, so a write there asks."""
@@ -640,11 +642,57 @@ def test_a_hooks_folder_named_outside_the_workspace_by_the_project_asks(tmp_path
     if how == "included-again":
         (home / "more.cfg").write_text(named)
         named = "[include]\n\tpath = more.cfg\n"
-    (home / "feat.cfg").write_text(named)
+    if how == "up-again":
+        (home / "common.cfg").write_text(named)
+        (home / "sub").mkdir()
+        (home / "sub" / "up.cfg").write_text("[include]\n\tpath = ../common.cfg\n")
+        named = "[include]\n\tpath = sub/up.cfg\n"
+    if how == "linked":
+        (home / "real.cfg").write_text(named)
+        (home / "feat.cfg").symlink_to("real.cfg")
+    else:
+        (home / "feat.cfg").write_text(named)
     _git(ws, "config", key, "../../home/feat.cfg" if how == "relative" else str(home / "feat.cfg"))
     txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
     assert "agent write protected" in txt, txt[-1500:]
     assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("how", ["plain", "a-link", "way-up", "included-again", "the-null-device", "takes-itself"])
+def test_an_ordinary_file_beside_an_include_from_outside_asks_nothing(tmp_path, how):
+    """A project's config includes a file of the home that names no hooks folder: an ordinary file is written
+    without a question and git's answers are known."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    (home / "dot" / "git").mkdir(parents=True)
+    plain = "[user]\n\temail = me@work.example\n"
+    named = home / "work.cfg"
+    if how == "plain":
+        named.write_text(plain)
+    elif how == "a-link":
+        (home / "dot" / "work").write_text(plain)
+        named.symlink_to("dot/work")
+    elif how == "way-up":
+        named = home / "dot" / "git" / "work"
+        named.write_text("[include]\n\tpath = ../common\n")
+        (home / "dot" / "common").write_text(plain)
+    elif how == "included-again":
+        named.write_text("[include]\n\tpath = dot/git/work\n")
+        (home / "dot" / "git" / "work").write_text(plain)
+    elif how == "takes-itself":
+        named = home / "dot" / "git" / "work"
+        named.write_text("[include]\n\tpath = ../git/work\n")
+    else:
+        named = "/dev/null"
+    # git itself refuses a file that takes itself once it follows it, so it is named for another branch
+    key = "includeIf.onbranch:feat.path" if how == "takes-itself" else "include.path"
+    _git(ws, "config", key, str(named))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt", reviewed=True)
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+    known = [line for line in txt.splitlines() if line.startswith("gitfacts places=")]
+    assert known and all(line.endswith("incomplete=0") for line in known), known
 
 
 # @scenario SC-ai-contain-r5-facts-include

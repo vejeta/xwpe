@@ -625,9 +625,12 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, 
 /**
  * gf_take_entry - One "origin NUL key NL value NUL" pair of the -z listing.
  * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue";
- * @take: how much of the file counts (GF_TAKE_*).
+ * @take: how much of the file counts (GF_TAKE_*); @written: the name of the file as
+ * the include writes it, when git was asked for it by another (then the names
+ * inside are read against its folder, as git reads them), else NULL.
  */
-static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir, int take)
+static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir, int take,
+                         const char *written)
 {
  char origin_dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  char *nl = strchr(entry, '\n');
@@ -644,7 +647,9 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
                       : wpe_path_join(file, sizeof file, dir, named) != 0)
    file[0] = '\0';
  }
- if (file[0]) {
+ if (written) {
+  gf_dir_of(written, origin_dir, sizeof origin_dir);     /* its place was taken with the include */
+ } else if (file[0]) {
   gf_normalise(file);
   if (gf_add_file(f, file) != 0)
    return -1;
@@ -658,7 +663,8 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
 }
 
 /** gf_take_listing - Every entry of a -z listing.  @take: as gf_take_entry.  Return: 0, or -1 out of memory. */
-static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int take)
+static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int take,
+                           const char *written)
 {
  size_t at = 0;
 
@@ -679,7 +685,7 @@ static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const ch
   memcpy(copy, entry, elen);
   copy[elen] = '\0';
   at += elen < len - at ? elen + 1 : elen;
-  if (gf_take_entry(f, origin, copy, dir, take) != 0) {
+  if (gf_take_entry(f, origin, copy, dir, take, written) != 0) {
    free(copy);
    return -1;
   }
@@ -691,19 +697,20 @@ static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const ch
 /** wpe_gitfacts_take_config - See we_gitfacts.h. */
 int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
 {
- return gf_take_listing(f, buf, len, dir, GF_TAKE_ALL);
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_ALL, NULL);
 }
 
 /** wpe_gitfacts_take_branch_config - See we_gitfacts.h. */
 int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
 {
- return gf_take_listing(f, buf, len, dir, GF_TAKE_NOT_NOW);
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_NOT_NOW, NULL);
 }
 
 /** wpe_gitfacts_take_hidden_config - See we_gitfacts.h. */
-int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir,
+                                    const char *written)
 {
- return gf_take_listing(f, buf, len, dir, GF_TAKE_HOOKS);
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_HOOKS, written);
 }
 
 /** gf_inside - Does @path lie at or under @folder? */

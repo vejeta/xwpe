@@ -108,8 +108,11 @@ int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len,
 
 /* The listing of one file the sandbox hides from the other questions (no --includes):
    only the hooks folder it names and the files it includes are taken from it.
+   @written is the file's name as its include writes it; git was asked by where it
+   leads, and the names inside are read against the folder of the written one.
    0, or -1 out of memory. */
-int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir,
+                                    const char *written);
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);

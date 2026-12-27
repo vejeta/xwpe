@@ -57,6 +57,7 @@
 #include <strings.h>
 #include <stdio.h>
 #include <errno.h>
+#include <libgen.h>
 #include <fcntl.h>
 #include <sys/file.h>                   /* flock: the conversation records' lock */
 #include <unistd.h>
@@ -14638,11 +14639,17 @@ typedef struct {
  size_t len;
 } WsListings;
 
-/** What the included files of one repository gave: those followed on a branch or remote only, and those the
-    sandbox hides unless it is shown them one by one. */
+/** A file the sandbox hides unless it is shown, and what git listed of it. */
+typedef struct {
+ char      *name;     /* as the include writes it: what the names inside it are read against */
+ WsListings listing;
+} WsHidden;
+
+/** What the included files of one repository gave: those followed on a branch or remote only, and the hidden ones. */
 typedef struct {
  WsListings later;
- WsListings hidden;
+ WsHidden  *hidden;
+ size_t     nhidden;
 } WsIncluded;
 
 /** ws_listings_add - Put one listing behind the others.  Return: 0, or -1 out of memory. */
@@ -14682,37 +14689,132 @@ static int ws_included_for_later(const WpeGitFacts *found, const char *file)
  return 0;
 }
 
+/** ws_included_is_nothing - Is the include the empty device, which gives no values? */
+static int ws_included_is_nothing(const struct stat *st)
+{
+ struct stat null;
+
+ return S_ISCHR(st->st_mode) && stat("/dev/null", &null) == 0 && null.st_rdev == st->st_rdev;
+}
+
 /**
- * ws_included_ask - Ask git for the values of one included file.
- * @hidden: 1 shows the file, read-only and alone, to this one question and asks for it without what it includes;
- * @found: takes them, so that the files they name can be asked about too; @all: receives the listing.
- * Return: 0, or -1 when they could not be had.  A file that is not there has none.  One that is not a regular
- * file, or that a hidden file's question cannot read, is not known.  Git's own "I cannot read this" about a
- * file it sees anyway is not held against the repository: there git would stop before it runs a hook.
+ * ws_included_text - Ask git to list one file.
+ * @file: the name it is asked by; @follow: "--includes" or "--no-includes"; @len: receives the length.
+ * Return: the malloc'd listing, or NULL (ws_git_answer_refused then says whether git could not read it).
  */
-static int ws_included_ask(const char *dir, const char *top, const char *file, int hidden, WpeGitFacts *found,
-                           WsListings *all)
+static char *ws_included_text(const char *dir, const char *file, const char *follow, size_t *len)
 {
  char quoted[WS_QUOTED_PATH_SIZE], words[WS_QUOTED_PATH_SIZE + sizeof "config --file  " WS_GIT_FACTS_REPO_CONFIG];
+
+ ws_git_answer_refused = 0;
+ if (ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
+     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z %s", quoted, follow) != WPE_FMT_OK)
+  return NULL;
+ return ws_git_answer(dir, words, 0, len);
+}
+
+/**
+ * ws_included_ask - Ask git for the values of one file that counts on another branch or remote.
+ * @found: takes them, so that the files they name can be asked about too; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none, nor has the empty device.
+ * One that is not a regular file is not known.  Git's own "I cannot read this" is not held against the
+ * repository: on that branch git would stop before it runs a hook.
+ */
+static int ws_included_ask(const char *dir, const char *top, const char *file, WpeGitFacts *found, WsListings *all)
+{
  struct stat st;
  char *text;
  size_t len;
  int ok;
 
  if (stat(file, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
- if (!S_ISREG(st.st_mode) || ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
-     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z %s", quoted,
-                   hidden ? "--no-includes" : "--includes") != WPE_FMT_OK)
-  return -1;
- if (hidden) wpe_contain_facts_file_also(file);
- text = ws_git_answer(dir, words, 0, &len);
- wpe_contain_facts_file_also(NULL);
- if (!text) return !hidden && ws_git_answer_refused ? 0 : -1;
- ok = ws_listings_add(all, text, len) == 0 &&
-      (hidden ? wpe_gitfacts_take_hidden_config(found, text, len, top)
-              : wpe_gitfacts_take_branch_config(found, text, len, top)) == 0;
+ if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
+ text = ws_included_text(dir, file, "--includes", &len);
+ if (!text) return ws_git_answer_refused ? 0 : -1;
+ ok = ws_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
  free(text);
  return ok ? 0 : -1;
+}
+
+/** ws_included_same - Are two names one file that reads the names inside it from one folder? */
+static int ws_included_same(const char *a, const char *b)
+{
+ char fa[WPE_PATH_SIZE], fb[WPE_PATH_SIZE], da[WPE_PATH_SIZE], db[WPE_PATH_SIZE];
+
+ if (wpe_path_copy(da, sizeof da, a) != 0 || wpe_path_copy(db, sizeof db, b) != 0 || !realpath(a, fa) ||
+     !realpath(b, fb) || strcmp(fa, fb) != 0)
+  return 0;
+ return realpath(dirname(da), fa) && realpath(dirname(db), fb) && strcmp(fa, fb) == 0;
+}
+
+/** ws_included_keep - Make room for one more hidden file.  Return: it, with its name, or NULL out of memory. */
+static WsHidden *ws_included_keep(WsIncluded *all, const char *name)
+{
+ WsHidden *grown = realloc(all->hidden, (all->nhidden + 1) * sizeof *grown);
+
+ if (!grown) return NULL;
+ all->hidden = grown;
+ memset(&grown[all->nhidden], 0, sizeof *grown);
+ grown[all->nhidden].name = strdup(name);
+ return grown[all->nhidden].name ? &grown[all->nhidden++] : NULL;
+}
+
+/**
+ * ws_included_show - Show git one file its sandbox hides, read-only and alone, and ask for its values.
+ * @file: the name the include writes; git is asked by where it leads, which is what the sandbox is shown;
+ * @found: takes the hooks folder and the includes; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none, nor has the empty device, and
+ * one asked already is not asked again.  One that is not a regular file or cannot be read is not known.
+ */
+static int ws_included_show(const char *dir, const char *top, const char *file, WpeGitFacts *found, WsIncluded *all)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+ WsHidden *kept;
+ char *text;
+ size_t len, i;
+ int ok;
+
+ if (stat(file, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+ if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
+ for (i = 0; i < all->nhidden; i++)
+  if (ws_included_same(all->hidden[i].name, file)) return 0;
+ kept = realpath(file, real) ? ws_included_keep(all, file) : NULL;
+ if (!kept) return -1;
+ wpe_contain_facts_file_also(real);
+ text = ws_included_text(dir, real, "--no-includes", &len);
+ wpe_contain_facts_file_also(NULL);
+ if (!text) return -1;
+ ok = ws_listings_add(&kept->listing, text, len) == 0 &&
+      wpe_gitfacts_take_hidden_config(found, text, len, top, file) == 0;
+ free(text);
+ return ok ? 0 : -1;
+}
+
+/** ws_included_free - Release the listings. */
+static void ws_included_free(WsIncluded *all)
+{
+ size_t i;
+
+ for (i = 0; i < all->nhidden; i++) {
+  free(all->hidden[i].name);
+  free(all->hidden[i].listing.text);
+ }
+ free(all->hidden);
+ free(all->later.text);
+}
+
+/** ws_included_take - Put the listings into the facts.  Return: 0, or -1 out of memory. */
+static int ws_included_take(WpeGitFacts *f, const WsIncluded *all, const char *top)
+{
+ size_t i;
+
+ if (wpe_gitfacts_take_branch_config(f, all->later.text, all->later.len, top) != 0) return -1;
+ for (i = 0; i < all->nhidden; i++)
+  if (wpe_gitfacts_take_hidden_config(f, all->hidden[i].listing.text, all->hidden[i].listing.len, top,
+                                      all->hidden[i].name) != 0)
+   return -1;
+ return 0;
 }
 
 /**
@@ -14736,11 +14838,11 @@ static int ws_included_listings(const char *dir, const char *top, const char *co
  ok = wpe_gitfacts_take_config(&seen, config, len, top) == 0;
  for (i = 0; ok && i < seen.nincluded; i++)
   if (ws_included_is_hidden(top, seen.included[i]))
-   ok = ws_included_ask(dir, top, seen.included[i], 1, &outside, &all->hidden) == 0;
+   ok = ws_included_show(dir, top, seen.included[i], &outside, all) == 0;
   else if (ws_included_for_later(&seen, seen.included[i]))
-   ok = ws_included_ask(dir, top, seen.included[i], 0, &seen, &all->later) == 0;
+   ok = ws_included_ask(dir, top, seen.included[i], &seen, &all->later) == 0;
  for (i = 0; ok && i < outside.nincluded; i++)     /* what a hidden file includes, git has not followed either */
-  ok = ws_included_ask(dir, top, outside.included[i], 1, &outside, &all->hidden) == 0;
+  ok = ws_included_show(dir, top, outside.included[i], &outside, all) == 0;
  ok = ok && !seen.failed && !outside.failed;
  wpe_gitfacts_free(&seen);
  wpe_gitfacts_free(&outside);
@@ -14755,17 +14857,15 @@ static void ws_facts_take_answers(WpeGitFacts *facts, WpeGitFacts *own, const ch
                                   const char *hooks, const char *config, size_t len)
 {
  WpeGitFacts *into[2] = { facts, own };
- WsIncluded more = { { NULL, 0 }, { NULL, 0 } };
+ WsIncluded more = { { NULL, 0 }, NULL, 0 };
  int i, whole = hooks && config && ws_included_listings(dir, top, config, len, &more) == 0;
 
  for (i = 0; i < 2 && into[i]; i++)
   if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
-      wpe_gitfacts_take_config(into[i], config, len, top) != 0 ||
-      wpe_gitfacts_take_branch_config(into[i], more.later.text, more.later.len, top) != 0 ||
-      wpe_gitfacts_take_hidden_config(into[i], more.hidden.text, more.hidden.len, top) != 0 || !whole)
+      wpe_gitfacts_take_config(into[i], config, len, top) != 0 || ws_included_take(into[i], &more, top) != 0 ||
+      !whole)
    wpe_gitfacts_fail(into[i]);
- free(more.later.text);
- free(more.hidden.text);
+ ws_included_free(&more);
 }
 
 /**
