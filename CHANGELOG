@@ -577,6 +577,11 @@ Bugs fixed in 1.6.x:
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the
   review said "this run changed a git attributes or filter setting".
+* "ALL changes reverted" is said only after a new look at the files.  It was also said
+  when you had kept a file with y before, and without git when you took a revert back
+  and reverted again.  What is left is counted, and the pane names it.  A link that a
+  command made again to the same place is no change: the review listed it, and without
+  git r counted it as kept.  Rows: tests/test_ai_revert_bits.py.
 * In a review read file by file (f), Enter goes on past a file that is only named
   ("r leaves it. Enter = next").  From the second question on Enter did nothing there,
   and only Esc got you out.  Rows: tests/test_ai_open_run.py.

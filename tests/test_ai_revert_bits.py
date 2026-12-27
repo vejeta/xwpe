@@ -293,8 +293,112 @@ def test_text_he_wrote_into_a_file_the_run_made_unreadable_is_his(tmp_path, git)
         assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
         assert wait_screen(s, "kept", 20), shown(s)
         assert ALL not in shown(s), shown(s)
+        if git:
+            text = "\n".join(pane_text_with_history(s, ["Its text may have been changed since the run ended"]))
+            assert "Its text may have been changed since the run ended" in text, text
         (ws.dir / "key.txt").chmod(0o644)
         assert (ws.dir / "key.txt").read_text() == "run\nmine\n", shown(s)
+
+
+def _r_and_its_last_line(ws, count):
+    """r at the open review; the screen once the revert number `count` is through."""
+    ws.answer("r")
+    assert wait_until(ws.s, lambda: ws.trace().count("changeset revert all failed=") >= count, 60, what="the revert"), shown(ws.s)
+    ws.s._drain(0.5)
+    return shown(ws.s)
+
+
+# @scenario SC-ai-revert-bits-35
+@GIT
+def test_a_second_r_says_all_only_of_files_that_are_back(tmp_path, git):
+    """r, the way back, r again.  Without git nobody has the old text of what is in d: it is still the run's after both,
+    and the second r, which has only the list of the first, must not call that ALL."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git)
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            first = _r_and_its_last_line(ws, 1)
+            assert (ALL in first) == git, first
+            _open_again(ws)
+            _r_and_its_last_line(ws, 2)
+            assert wait_screen(s, "brought back", 20), shown(s)
+            _open_again(ws)
+            _r_and_its_last_line(ws, 3)
+            assert _bits(ws.dir / "d") == 0o755, shown(s)
+            texts = [(ws.dir / name).read_text() for name in IN_D]
+            assert texts == (["his\n"] * 2 if git else ["run\n"] * 2)
+            rows = shown(s).split("brought back")[-1]
+            assert (ALL in rows) == git, rows
+            assert git or "reverted; 2 kept" in rows, rows
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-37
+def test_a_second_r_counts_a_file_without_an_old_text(tmp_path):
+    """The same with no folder and no mode in it: without git nobody has the old text of a file too large to copy."""
+    ws = _workspace(tmp_path, False, "echo run > a.txt; echo new > new.txt", {"a.txt": ("a" * 4000001, 0o644)})
+    with ws.start() as s:
+        _reviewed(ws)
+        for count, there in ((1, False), (2, True), (3, False)):
+            if count > 1:
+                _open_again(ws)
+            screen = _r_and_its_last_line(ws, count)
+            assert (ws.dir / "new.txt").exists() == there and (ws.dir / "a.txt").read_text() == "run\n", screen
+        assert ALL not in screen and "reverted; 1 kept" in screen.split("brought back")[-1], screen
+
+
+# @scenario SC-ai-revert-bits-36
+@GIT
+def test_a_file_he_kept_is_not_in_all(tmp_path, git):
+    """He keeps the first file with y, leaves the rest for later, and takes that back with r: one file is the run's still."""
+    ws = _workspace(tmp_path, git, "chmod 755 a.txt; chmod 755 b.txt", {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    with ws.start() as s:
+        _reviewed(ws)
+        ws.answer("f")
+        assert wait_screen(s, "a.txt ?  y = keep", 20), shown(s)
+        s._drain(1.6)                         # past the quiet second of the question
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "b.txt ?  y = keep", 20), shown(s)
+        s._drain(1.6)
+        s.key("\033", delay=0.8)
+        _open_again(ws)
+        _r_and_its_last_line(ws, 1)
+        assert _bits(ws.dir / "a.txt") == 0o755 and _bits(ws.dir / "b.txt") == 0o644, shown(s)
+        assert ALL not in shown(s) and "reverted; 1 kept" in shown(s), shown(s)
+
+
+# @scenario SC-ai-revert-bits-40
+@pytest.mark.parametrize("command", ["ln -sfn b.txt l", "ln -sfn nowhere l", "rm l", "rm l; echo run > l"],
+                         ids=["other-target", "no-target", "removed", "a-file-now"])
+def test_all_is_said_of_a_link_that_is_back(tmp_path, command):
+    """r gives a committed link its target again: nothing of the run is left, and the look after r must see that."""
+    ws = _workspace(tmp_path, True, command, {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    (ws.dir / "l").symlink_to("a.txt")
+    ws.commit("l")
+    with ws.start() as s:
+        _reviewed(ws)
+        screen = _r_and_its_last_line(ws, 1)
+        assert os.readlink(ws.dir / "l") == "a.txt", screen
+        assert ALL in screen, screen + ws.trace()[-3000:]
+
+
+# @scenario SC-ai-revert-bits-41
+@GIT
+def test_a_link_set_again_to_the_same_place_is_no_change(tmp_path, git):
+    """A command that makes his links anew changes nothing for him: no row, and nothing is kept."""
+    ws = _workspace(tmp_path, git, "ln -sfn a.txt l; echo run > b.txt", {"a.txt": ("a\n", 0o644), "b.txt": ("b\n", 0o644)})
+    (ws.dir / "l").symlink_to("a.txt")
+    if git:
+        ws.commit("l")
+    was = os.lstat(ws.dir / "l").st_ino, os.lstat(ws.dir / "l").st_ctime_ns
+    with ws.start() as s:
+        screen = _reviewed(ws)
+        assert (os.lstat(ws.dir / "l").st_ino, os.lstat(ws.dir / "l").st_ctime_ns) != was, "the command made no new link"
+        assert "b.txt:1:" in screen and "l:1:" not in screen.replace("tool:1:", ""), screen
+        screen = _r_and_its_last_line(ws, 1)
+        assert ALL in screen and (ws.dir / "b.txt").read_text() == "b\n", screen
 
 
 # @scenario SC-ai-revert-bits-32

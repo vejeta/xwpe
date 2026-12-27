@@ -1142,7 +1142,9 @@ as well; @kbd{f} shows the review again with the files of the folder.  When you
 opened that folder yourself after the run, even if you closed it again, nobody can
 tell what in it is yours: the files are listed as @samp{changed since}, and @kbd{r}
 leaves them.  The same holds for a file in it that was changed after the run in
-another way, for example by a program that still had it open.  When a folder cannot be opened, the last line names it.  A file of yours that is
+another way, for example by a program that still had it open.  A file that the run
+made unreadable gets its mode back; when it may have been changed since, its text
+stays and the pane says so.  When a folder cannot be opened, the last line names it.  A file of yours that is
 read-only gets its old text back and stays read-only.  In a read-only folder of
 yours @kbd{r} puts back what the run removed and takes away what it made, and the
 folder is read-only again.
@@ -3003,7 +3005,9 @@ header counts them.  The review waits for its key with the pane on screen, and
 @key{PgUp}, @key{PgDn} and the arrows scroll the pane, so the sentence can be
 read before the answer.  The last line after @kbd{r} reads @samp{ALL changes
 reverted to the checkpoint} only when nothing was kept and nothing was left
-unseen; otherwise it counts both.
+unseen; otherwise it counts both.  For that the files are read once more after
+@kbd{r}: a file that you kept with @kbd{y} before, or one whose old text nobody has,
+is counted and named, also when you take the revert back and revert again.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

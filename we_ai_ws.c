@@ -4213,16 +4213,20 @@ static WsGitReply ws_git_diff_text(const char *cmd, char **text)
 static WsGitReply ws_rows_of_changed_file(ws_change **c, int *n, int *cap, const char *path, const char *rel,
                                           char *d, const char *cmd)
 {
- int rows_before = *n;
+ int rows_before = *n, no_difference;
+ WpeSeen look;
  WsGitReply reply = d ? WS_GIT_YES : ws_git_diff_text(cmd, &d);
 
  if (reply != WS_GIT_YES) {
   ws_row_of_unread_git_edit(c, n, cap, path, WS_CHANGED_UNREAD);
   return reply;
  }
+ no_difference = !d || !*d;
  ws_changes_from_gitdiff(d ? d : "", path, c, n, cap);
  free(d);
  if (*n != rows_before) return WS_GIT_YES;
+ /* git compares a link by where it leads and has no filter for it; its raw bytes would be those of the file it leads to */
+ if (no_difference && wpe_seen_look_name(path, 0, &look) == 0 && wpe_seen_kind(&look) == S_IFLNK) return WS_GIT_YES;
  return ws_row_when_filter_hides_change(c, n, cap, path, rel);
 }
 
@@ -8387,8 +8391,11 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
    so the way back is a revert like any other, with its rule for a file that was
    written since, and it can be taken back in its turn. */
 static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind);
+static void ws_remains_forget(void);
+static void ws_remains_add(const char *path, int made, int said);
+static int  ws_remains_fresh;        /* what is left of the run was read since the last file was put back */
 
-static WpeKeptList ws_back;          /* the list, while the files are put back */
+static WpeKeptList ws_back;        /* the list, while the files are put back */
 #define WS_BACK_REVERTED 1            /* his revert: r brings the assistant's work back */
 #define WS_BACK_BROUGHT  2            /* that in its turn: r reverts it again */
 
@@ -8396,6 +8403,7 @@ static WpeKeptList ws_back;          /* the list, while the files are put back *
 static void ws_back_forget(void)
 {
  wpe_kept_free(&ws_back);
+ ws_remains_forget();
  ck_back_way = 0;
 }
 
@@ -8524,7 +8532,9 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  ws_back_before(path, kind, &way, &text, &len);
  lent = ws_folder_lend(path, kind, &folder);
  rc = ws_revert_path(f, path, kind);
+ ws_remains_fresh = 0;
  if (lent) ws_folder_give_back(f, &folder);
+ if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
  if (rc == 0) ws_back_after(f, &way, text, len);
  if (rc == 0) ws_rest_refresh(path);
  free(text);
@@ -8549,6 +8559,107 @@ static void ws_back_too_large(FENSTER *f, const ws_change *c, int n)
  }
 }
 
+/* ---- what his reverts left ------------------------------------------------
+   "ALL" is a statement about the files as they are after r, not about the rows r had: what is still there is
+   counted and named.  The way back takes the checkpoint's place, and nobody can compare with that any more, so
+   this list outlives it. */
+typedef struct { char *path; int made, said; } WsRemains;
+
+static WsRemains *ws_remains;
+static int     ws_remains_n;
+static int     ws_remains_unseen;       /* places nobody could look into */
+#define WS_REMAINS_NAMED 8              /* so many are named in the pane, the others are counted */
+
+/** ws_remains_forget - Another checkpoint takes the place. */
+static void ws_remains_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_remains_n; i++) free(ws_remains[i].path);
+ free(ws_remains);
+ ws_remains = NULL;
+ ws_remains_n = ws_remains_unseen = ws_remains_fresh = 0;
+}
+
+/** ws_remains_add - This file still holds something of the run.  @made: the run made it; @said: the pane has named it.  Without memory for it a place counts as not seen. */
+static void ws_remains_add(const char *path, int made, int said)
+{
+ WsRemains *grown;
+ int i;
+
+ for (i = 0; i < ws_remains_n; i++) if (strcmp(ws_remains[i].path, path) == 0) return;
+ grown = realloc(ws_remains, ((size_t)ws_remains_n + 1) * sizeof *grown);
+ if (grown) {
+  ws_remains = grown;
+  grown[ws_remains_n].made = made;
+  grown[ws_remains_n].said = said;
+  grown[ws_remains_n].path = ws_strdup(path);
+ }
+ if (!grown || !grown[ws_remains_n].path) ws_remains_unseen++;
+ else ws_remains_n++;
+}
+
+/** ws_is_as_put_back - Is a file as the revert left it?  Each one is read, for that its text is all there is to tell. */
+static int ws_is_as_put_back(const WpeKeptFile *k)
+{
+ WsIdent now;
+ size_t size;
+
+ if (k->what == WPE_KEPT_BITS) return 1;            /* its text was not touched */
+ ws_ident_take(k->path, &now, &size);
+ if (k->gone) return now.what == WS_ID_GONE;
+ if (!k->after[0]) return now.what == WS_ID_LINK;      /* a link went back to where the run had put a file */
+ return now.what == WS_ID_FILE && strcmp(now.sha, k->after) == 0;
+}
+
+/**
+ * ws_remains_look - Complete the list of what is left of the run, now that his files were put back.
+ *
+ * What a revert did not put back is in it already (ws_revert_and_note), and a folder it opened was read before the
+ * rest went on.  Two more can be there: a file he kept with y, for his answer takes it out of the review and not out
+ * of the workspace; and a file that somebody wrote again after it was put back.  The rest of the tree is not read:
+ * the rows and his answers are all that the run changed.
+ */
+static void ws_remains_look(void)
+{
+ const WpeKeptFile *k;
+ int i;
+
+ if (ws_remains_fresh) return;
+ if (!ck_back_way) ws_remains_unseen = wpe_ckrec_unseen(ck_rec);
+ for (i = 0; i < ws_answered_n; i++) {
+  k = wpe_kept_find(&ck_kept, ws_answered[i].path);
+  if (ws_answered_holds(ws_answered[i].path)) ws_remains_add(ws_answered[i].path, k && k->what == WPE_KEPT_MADE, 0);
+ }
+ for (i = 0; i < ws_back.n; i++)
+  if (!ws_is_as_put_back(&ws_back.file[i])) ws_remains_add(ws_back.file[i].path, ws_back.file[i].gone, 0);
+ ws_remains_fresh = 1;
+ wpe_ai_trace("changeset left after the revert files=%d unseen=%d", ws_remains_n, ws_remains_unseen);
+}
+
+/** ws_remains_name - Name in the pane what is still there of the run.  Return: how many files; one the run made that is gone is none. */
+static int ws_remains_name(FENSTER *f)
+{
+ struct stat st;
+ char *line;
+ int i, left = 0, unsaid = 0;
+
+ for (i = 0; i < ws_remains_n; i++) {
+  if (ws_remains[i].made && lstat(ws_remains[i].path, &st) != 0 && errno == ENOENT) continue;
+  left++;
+  if (ws_remains[i].said || ++unsaid > WS_REMAINS_NAMED) continue;
+  line = wpe_fmt_dup("Not put back: %s still has what the run left, or a later change.", ws_remains[i].path);
+  if (line) wpe_ai_pane_error(f, line);
+  free(line);
+ }
+ if (unsaid > WS_REMAINS_NAMED) {
+  line = wpe_fmt_dup("Not put back: %d more files.", unsaid - WS_REMAINS_NAMED);
+  if (line) wpe_ai_pane_error(f, line);
+  free(line);
+ }
+ return left;
+}
+
 /**
  * ws_back_begin - The review is over and files were put back: hold the way back in the checkpoint's place.
  *
@@ -8560,10 +8671,13 @@ static void ws_back_too_large(FENSTER *f, const ws_change *c, int n)
 static int ws_back_begin(void)
 {
  WpeCkRecord *fresh;
+ int i;
 
  if (ws_back.n == 0) return 0;
  fresh = ws_new_record();
  if (!fresh) return 0;
+ if (ck_back_way != WS_BACK_REVERTED) ws_remains_look();      /* the last moment the checkpoint can tell */
+ for (i = 0; i < ws_remains_n; i++) ws_remains[i].said = 0;    /* the next revert names them for itself */
  ws_kept_forget();
  ws_answered_forget();
  ws_hash_forget();
@@ -8646,7 +8760,7 @@ static int ws_bits_are_back(const char *path)
  */
 static int ws_revert_text_stays(FENSTER *f, const char *path)
 {
- char *line = wpe_fmt_dup("%s has its permissions back.  Its text was changed since the run ended: it stays.", path);
+ char *line = wpe_fmt_dup("%s has its permissions back.  Its text may have been changed since the run ended: it stays.", path);
 
  if (line) wpe_ai_pane_error(f, line);
  free(line);
@@ -8742,7 +8856,8 @@ static const char *ws_still_closed(void)
  * @kept: files left where the run put them on purpose; @unseen: places not seen.
  *
  * The review's last line is what the user believes about the workspace, so it
- * says "ALL changes reverted" only when nothing failed, nothing was kept and
+ * says "ALL changes reverted" only when a look at the files as they are now
+ * finds nothing of the run (ws_remains_look), nothing failed, nothing was kept and
  * nothing was left unseen; the pane holds each file's name and the reason.
  */
 static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
@@ -8750,6 +8865,12 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
  char line[WPE_CK_SENTENCE_MAX];
  const char *closed = unseen > 0 ? ws_still_closed() : NULL;
 
+ if (ck_back_way) unseen = ws_remains_unseen;
+ if (failed == 0 && kept == 0) {
+  ws_remains_look();
+  kept = ws_remains_name(f);
+  if (ws_remains_unseen > unseen) unseen = ws_remains_unseen;
+ }
  if (closed) wpe_ckrec_last_line_closed(line, sizeof line, ws_path_under_root(closed, ck_dir), failed);
  else wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen);
  wpe_ai_message(line, f);
@@ -16452,6 +16573,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
  int m = 0, left, round;
 
  memset(&first, 0, sizeof first);
+ if (!ck_back_way) ws_remains_forget();      /* what an earlier answer could not put back is a row again */
  for (round = 0; round < WS_FOLDERS_DEEP && ws_folders_first(f, c, n, &first) > 0; round++) {
   ws_free_changes(again, m);
   ws_look_again(f, &again, &m);
@@ -16595,6 +16717,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
 {
  char **seen = NULL, line[1400];
  int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named, bits;
+ ws_remains_forget();                        /* what an earlier answer could not put back is a row again */
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
   WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f };      /* n takes the change away: it waits like y */

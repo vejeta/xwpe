@@ -55,6 +55,7 @@ typedef struct {
  int      late;           /* HELD: the image was taken at the first write, not at the checkpoint */
  WpeCkText text;         /* HELD: the digest of the image's bytes, when the caller gave it */
  WpeSeen  seen;
+ char    *leads_to;       /* a link: where it leads, malloc'd; NULL when it could not be read */
 } CkEntry;
 
 /** What a tool (git) said of the text the checkpoint holds for one path. */
@@ -250,7 +251,10 @@ static CkEntry *ck_put(WpeCkRecord *r, WpeCkSide side, const char *path, int *cr
 static void ck_side_free(CkSide *s)
 {
  int i;
- for (i = 0; i < s->n; i++) free(s->e[i].path);
+ for (i = 0; i < s->n; i++) {
+  free(s->e[i].path);
+  free(s->e[i].leads_to);
+ }
  free(s->e);
  free(s->order);
  memset(s, 0, sizeof *s);
@@ -363,6 +367,26 @@ static int ck_then_knows(WpeCkRecord *r, const char *path)
  return t && ck_seen_state(t);
 }
 
+/** ck_note_leads_to - Keep where a link leads: it is all that a link holds.  @is_link: 0 for anything else, which leads nowhere. */
+static void ck_note_leads_to(CkEntry *e, int is_link)
+{
+ char place[WPE_PATH_SIZE];
+ ssize_t len;
+
+ free(e->leads_to);
+ e->leads_to = NULL;
+ if (!is_link) return;
+ len = readlink(e->path, place, sizeof place);
+ if (len <= 0 || (size_t)len >= sizeof place) return;
+ e->leads_to = strndup(place, (size_t)len);
+}
+
+/** ck_is_same_link - Were both looks at a link that leads to the same place?  Then nothing changed for the user, although a new link may have been made. */
+static int ck_is_same_link(const CkEntry *then, const CkEntry *now)
+{
+ return then->leads_to && now->leads_to && strcmp(then->leads_to, now->leads_to) == 0;
+}
+
 /**
  * ck_add_entry - Note one entry a folder listed.
  * @r/@side: the record and the moment; @path: spelled; @seen: its look;
@@ -381,6 +405,7 @@ static CkEntry *ck_add_entry(WpeCkRecord *r, WpeCkSide side, const char *path, c
  e->seen = *seen;
  e->is_folder = wpe_seen_kind(seen) == S_IFDIR;
  e->hidden = hidden;
+ ck_note_leads_to(e, wpe_seen_kind(seen) == S_IFLNK);
  if (created) r->judged = 0;
  return e;
 }
@@ -2136,7 +2161,7 @@ static void ck_judge_present(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  if (then && then->state == CK_UNKNOWN) { c->kind = WPE_CK_CANNOT_SAY; c->why = then->why; return; }
  if (then && ck_seen_state(then)) {
   int same_kind = then->is_folder == now->is_folder;
-  if (then->state == CK_HELD) { c->kind = WPE_CK_STAYED; return; }
+  if (then->state == CK_HELD || ck_is_same_link(then, now)) { c->kind = WPE_CK_STAYED; return; }
   if (same_kind && ck_not_other(then, now)) { ck_judge_same_object(then, now, c); return; }
   ck_judge_object(r, now, c);
   c->object = c->kind;
