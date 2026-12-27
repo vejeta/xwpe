@@ -1,0 +1,161 @@
+/* xwpe-keep.c -- the small process that stays beside an assistant's command:
+ * `xwpe-contain --keep <group>`.
+ *
+ * A command the assistant starts leads a process group of its own.  The
+ * keeper is a member of that group from before the command runs, so the
+ * group's number stays the group's while the keeper lives, and the keeper
+ * signals the group from inside it, with kill(0): no number that the system
+ * could have given to a program of the user's meanwhile.
+ *
+ * It talks to the editor over one socket (WPE_KEEP_FD) and does what the
+ * bytes say (we_contain_proto.h).  When the editor's end closes, the editor
+ * is gone, however it went: the group is asked to end and, after
+ * WPE_KEEP_GRACE_MS, killed.  A keeper that is alone in its group ends, so
+ * none stays behind a command that is over.
+ *
+ * Its starter has made it deaf to the signals a group is sent, has given it
+ * /dev/null as its input and output and has closed every other descriptor
+ * (we_child.c).
+ */
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "we_contain_proto.h"
+
+#define KEEP_ORDERS_AT_ONCE 16     /* the most orders one read takes */
+
+/**
+ * keep_alone - Is the keeper the only member of its group?
+ *
+ * It steps out into a group of its own, asks whether anybody is left, and
+ * steps in again.  A group can be joined only inside one's own session, so the
+ * step in never lands in a group of the user's; when it is refused, the group
+ * has emptied meanwhile.
+ * Return: 1 when nobody else is there, 0 when somebody is or it cannot be told.
+ */
+static int keep_alone(pid_t group)
+{
+ if (setpgid(0, 0) != 0)
+  return 0;
+ if (kill(-group, 0) != 0 && errno == ESRCH)
+  return 1;
+ return setpgid(0, group) != 0;
+}
+
+/**
+ * keep_signal - Send @sig to every member of the keeper's group, itself
+ * included, and to nobody else: only while the keeper is in that group.
+ */
+static void keep_signal(pid_t group, int sig)
+{
+ if (getpgrp() == group)
+  kill(0, sig);
+}
+
+/** keep_nap - One step of the time a command has to end after its editor has gone. */
+static void keep_nap(void)
+{
+ struct timespec step = { 0, WPE_KEEP_GRACE_STEP_MS * 1000000L };
+
+ while (nanosleep(&step, &step) != 0 && errno == EINTR)
+  ;
+}
+
+/**
+ * keep_editor_gone - The editor has gone and the command has not: ask the
+ * group to end, give it the grace, then kill it.  Returns as soon as the
+ * keeper is alone; the kill ends the keeper too.
+ */
+static void keep_editor_gone(pid_t group)
+{
+ int i;
+
+ if (keep_alone(group))
+  return;
+ keep_signal(group, SIGTERM);
+ for (i = 0; i < WPE_KEEP_GRACE_MS / WPE_KEEP_GRACE_STEP_MS; i++)
+ {
+  keep_nap();
+  if (keep_alone(group))
+   return;
+ }
+ keep_signal(group, SIGKILL);
+}
+
+/**
+ * keep_answer - Tell the editor that the group has members.  A write that
+ * fails means the editor's end is closed, which the next read says.
+ */
+static void keep_answer(void)
+{
+ const char members = WPE_KEEP_MEMBERS;
+
+ if (write(WPE_KEEP_FD, &members, 1) != 1)
+  return;
+}
+
+/**
+ * keep_order - Do what one byte of the editor's says.
+ * Return: 0 when the keeper is to end: the group was let go, or is empty.
+ */
+static int keep_order(pid_t group, unsigned char byte)
+{
+ if (byte == WPE_KEEP_LET_GO)
+  return 0;
+ if (byte == WPE_KEEP_ASK)
+ {
+  if (keep_alone(group))
+   return 0;
+  keep_answer();
+ }
+ else if (byte < NSIG)
+  keep_signal(group, byte);
+ return 1;
+}
+
+/**
+ * keep_serve - Do what the editor's bytes say until the group is let go, is
+ * empty, or the editor is gone.
+ *
+ * A closed end is told by the end of file, or, when the editor closed it with
+ * an answer still unread, by a reset.
+ */
+static void keep_serve(pid_t group)
+{
+ unsigned char orders[KEEP_ORDERS_AT_ONCE];
+ ssize_t n, i;
+
+ for (;;)
+ {
+  n = read(WPE_KEEP_FD, orders, sizeof orders);
+  if (n < 0 && errno == EINTR)
+   continue;
+  if (n == 0 || (n < 0 && errno == ECONNRESET))
+   break;
+  if (n < 0)
+   return;
+  for (i = 0; i < n; i++)
+   if (!keep_order(group, orders[i]))
+    return;
+ }
+ keep_editor_gone(group);
+}
+
+/** wpe_keep_main - See we_contain_proto.h. */
+int wpe_keep_main(int argc, char **argv)
+{
+ long group;
+ char *end = NULL;
+
+ if (argc != 3)
+  return 2;
+ group = strtol(argv[2], &end, 10);
+ if (group <= 1 || !end || *end || getpgrp() != (pid_t)group)
+  return 2;
+ keep_serve((pid_t)group);
+ return 0;
+}

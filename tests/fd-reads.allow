@@ -88,6 +88,7 @@ we_contain_hold.c|hold_drain|1|loop|hold_instance|the editor's one inotify queue
 xwpe-contain.c|helper_wait_go|1|handshake||the held helper waits for the editor's go or abort on its channel before its command exists: the editor decides, or its end of the channel ends the wait
 xwpe-contain.c|helper_order|1|handshake||the helper reads the one order its supervisor sends on its channel
 xwpe-contain.c|helper_exec_errno|1|handshake||the helper reads, from a pipe it made, whether its command process executed the program: the pipe closes on a good exec or carries one errno, so the read ends at once
+xwpe-keep.c|keep_serve|1|handshake||the keeper, a process of its own, waits for the editor's orders on its socket and does nothing else: the end of the socket is the signal that the editor is gone
 
 # --- exceptions that are to go ---
 we_debug.c|e_d_err_skip_rest|1|pass:errline||the error stream is non-blocking and drained from the loop: "not 1" is "nothing more now"; it hands a line out in pieces when it arrives in pieces. Back: that reader is next changed, or a warning is shown as two
