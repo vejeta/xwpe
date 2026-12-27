@@ -1136,18 +1136,22 @@ and not that when @code{core.fileMode} is off; the review says how many files ha
 mode the commit does not hold.  Access control lists, extended attributes and
 the owner of a file are not looked at.
 
-A folder has such a row too, @samp{folder mode 0755 to 0000}.  @kbd{r} opens a
-folder that the run closed before it reads what is in it, and then puts that back
-as well; @kbd{f} shows the review again with the files of the folder.  When you
-opened that folder yourself after the run, even if you closed it again, nobody can
-tell what in it is yours: the files are listed as @samp{changed since}, and @kbd{r}
-leaves them.  The same holds for a file in it that was changed after the run in
-another way, for example by a program that still had it open.  A file that the run
-made unreadable gets its mode back; when it may have been changed since, its text
-stays and the pane says so.  When a folder cannot be opened, the last line names it.  A file of yours that is
-read-only gets its old text back and stays read-only.  In a read-only folder of
-yours @kbd{r} puts back what the run removed and takes away what it made, and the
-folder is read-only again.
+A folder has such a row too, @samp{folder mode 0755 to 0000}.  While @kbd{r} works
+it opens for itself each folder that is closed or read-only, whoever closed it, and
+puts back what is in it.  At the end each folder gets the mode it had before the
+run, or the mode you gave it since.  This also holds when a file could not be put
+back; after an editor that was killed in the middle, @kbd{Alt-A O} at the next start
+does it.  A folder that the run made goes with the last file in it.
+@kbd{f} shows the review again with the files of a folder that it opened.  When a
+folder cannot be opened, the last line names it.  A file of yours that is
+read-only gets its old text back and stays read-only.
+
+When you opened a folder that the run had closed, even if you closed it again,
+nobody can tell what in it is yours: the files are listed as @samp{changed since},
+and @kbd{r} leaves them.  The same holds for a file in it that was changed after the
+run in another way, for example by a program that still had it open.  A file that
+the run made unreadable gets its mode back; when it may have been changed since, its
+text stays and the pane says so.
 
 @cindex AI, quitting while the assistant works
 A quit while the assistant is at work (a request, a command it runs, Build &

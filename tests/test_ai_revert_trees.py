@@ -1,0 +1,241 @@
+"""r gives back a whole tree, whatever the run removed in it, made in it, and closed.
+
+Each row makes a tree four folders deep with read-only and private folders and files, commits it, and lets the run do
+random things to it: remove files and folders, rewrite, make new ones, and close what is left.  After r the tree is
+compared with the one before the run: every name, every text, every mode.  The seed is in the row's name, so a red one
+is the same tree again.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_trees.py
+"""
+import os
+import random
+import signal
+import stat
+
+import pytest
+
+import gui_owner
+from build_config import requires
+from host_tools import needs
+from test_ai_host_review_turn import shown
+from test_ai_review_kept import Ws
+from wpe_driver import wait_screen, wait_until
+
+pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300),
+              pytest.mark.skipif(os.getuid() == 0, reason="root enters and writes every folder")]
+DEPTH = 4
+HIS_FOLDERS = ("555", "700", "755")
+HIS_FILES = ("444", "600", "644", "755")
+LEFT_FOLDERS = ("000", "111", "555", "700", "755")
+LEFT_FILES = ("000", "444", "644", "755")
+
+
+class Tree:
+    """What the user has: {name: (mode, text or None for a folder)}, and the script of the run."""
+
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+        self.was = {}
+        self._grow("t", 1)
+        self.script = self._mess()
+
+    def _grow(self, folder, depth):
+        rng = self.rng
+        self.was[folder] = (rng.choice(HIS_FOLDERS), None)
+        for i in range(rng.randint(1, 3)):
+            self.was["%s/f%d.txt" % (folder, i)] = (rng.choice(HIS_FILES), "his %s %d\n" % (folder, i))
+        for i in range(rng.randint(1, 2) if depth < DEPTH else 0):
+            self._grow("%s/d%d" % (folder, i), depth + 1)
+
+    def _mess(self):
+        rng, now = self.rng, dict(self.was)
+        lines = ["chmod -R u+rwx t"]
+
+        def folders():
+            return [n for n in now if now[n][1] is None]
+        for i in range(rng.randint(3, 8)):
+            what = rng.choice(("rm", "rm", "rm -r", "write", "make", "make in a new folder"))
+            files = [n for n in now if now[n][1] is not None]
+            inner = [n for n in folders() if n != "t"]
+            if what == "rm" and files:
+                name = rng.choice(files)
+                lines.append("rm -f %s" % name)
+                del now[name]
+            elif what == "rm -r" and inner:
+                name = rng.choice(inner)
+                lines.append("rm -rf %s" % name)
+                now = {n: v for n, v in now.items() if n != name and not n.startswith(name + "/")}
+            elif what == "write" and files:
+                lines.append("echo run %d > %s" % (i, rng.choice(files)))
+            elif what == "make":
+                lines.append("echo made > %s/made%d.txt" % (rng.choice(folders()), i))
+            elif what == "make in a new folder":
+                name = "%s/new%d" % (rng.choice(folders()), i)
+                lines.append("mkdir %s; echo made > %s/made.txt" % (name, name))
+        for name in sorted(now, reverse=True):          # what is in a folder before the folder
+            if rng.random() < 0.6:
+                lines.append("chmod %s %s" % (rng.choice(LEFT_FOLDERS if now[name][1] is None else LEFT_FILES), name))
+        return "\n".join(lines) + "\n"
+
+    def plant(self, top):
+        for name, (_, text) in self.was.items():
+            if text is None:
+                (top / name).mkdir()
+            else:
+                (top / name).write_text(text)
+
+    def set_modes(self, top):
+        for name in sorted(self.was, reverse=True):
+            (top / name).chmod(int(self.was[name][0], 8))
+
+    @staticmethod
+    def seen(top):
+        """The tree as it is; what cannot be entered or read is said so."""
+        out = {}
+
+        def look(name):
+            mode = os.lstat(top / name).st_mode
+            text = None
+            try:
+                if stat.S_ISDIR(mode):
+                    inner = os.listdir(top / name)
+                else:
+                    inner, text = [], (top / name).read_text()
+            except PermissionError:
+                inner, text = [], "(closed)"
+            out[name] = ("%03o" % stat.S_IMODE(mode), text)
+            for leaf in inner:
+                try:
+                    look(name + "/" + leaf)
+                except PermissionError:
+                    out[name + "/" + leaf] = ("?", "(closed)")
+        look("t")
+        return out
+
+
+def _open_all(top):
+    """pytest has to take the folder away."""
+    for folder, inner, _ in os.walk(top):
+        for name in inner:
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o755)
+
+
+def _workspace(tmp_path, tree):
+    ws = Ws(tmp_path, builtin="TOOL run_command sh mess.sh@@TURN@@DONE ok")
+    tree.plant(ws.dir)
+    (ws.dir / "mess.sh").write_text(tree.script)
+    ws.commit("t", "mess.sh")
+    tree.set_modes(ws.dir)
+    assert not _differs(tree.was, tree.seen(ws.dir))
+    return ws
+
+
+def _differs(was, now):
+    return "\n".join("%-28s was %r, is %r" % (n, was.get(n), now.get(n))
+                     for n in sorted(set(was) | set(now)) if was.get(n) != now.get(n))
+
+
+def _owed_lists(ws):
+    at = ws.top / "state" / "xwpe" / "checkpoints"
+    return [d for d in at.iterdir() if (d / "ways").exists()] if at.exists() else []
+
+
+# @scenario SC-ai-revert-tree-01
+@pytest.mark.parametrize("seed", range(12))
+def test_r_gives_back_the_whole_tree(tmp_path, seed):
+    tree = Tree(seed)
+    ws = _workspace(tmp_path, tree)
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 90, what="the revert"), shown(s)
+            differs = _differs(tree.was, tree.seen(ws.dir))
+            assert not differs, "seed %d\n%s\n%s%s" % (seed, differs, tree.script, shown(s))
+            assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+            assert not _owed_lists(ws), "the list of the opened folders is still there"
+    finally:
+        _open_all(ws.dir)
+
+
+# @scenario SC-ai-revert-tree-02
+@pytest.mark.parametrize("seed", (0, 2, 12, 15))      # 2 closes a file it rewrote, 12 and 15 remove whole folders
+def test_the_way_back_and_back_again_give_whole_trees(tmp_path, seed):
+    tree = Tree(100 + seed)
+    ws = _workspace(tmp_path, tree)
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            ran = tree.seen(ws.dir)
+            ws.open_it()
+            ws.answer("r")
+            for turn, (want, words) in enumerate(((tree.was, "ALL"), (ran, "brought back"), (tree.was, "ALL")), 1):
+                assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 90, what="r %d" % turn), shown(s)
+                differs = _differs(want, tree.seen(ws.dir))
+                assert not differs, "turn %d\n%s\n%s%s" % (turn, differs, tree.script, shown(s))
+                if turn == 3:
+                    break
+                reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+                s.open_question_by_key()
+                ws.opens(count=reviews + 1)
+                ws.answer("r")
+    finally:
+        _open_all(ws.dir)
+
+
+# @scenario SC-ai-revert-tree-04
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("his", [False, True], ids=["the-runs-only", "his-file-in-it"])
+def test_the_folders_the_run_made_go_with_their_files(tmp_path, git, his):
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir -p x/y/z; echo new > x/y/z/new.txt@@TURN@@DONE ok")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        if his:
+            (ws.dir / "x" / "his.txt").write_text("mine\n")
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        assert not (ws.dir / "x" / "y").exists(), shown(s)
+        assert (ws.dir / "x").exists() == his, shown(s)
+        if his:
+            assert (ws.dir / "x" / "his.txt").read_text() == "mine\n"
+        else:
+            assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+
+
+# @scenario SC-ai-revert-tree-03
+def test_an_editor_killed_in_a_revert_leaves_the_next_one_what_the_folders_are_owed(tmp_path):
+    """The kill stands between two files: here it is the state such an editor leaves, a folder open for the revert and
+    the line that says what it is owed.  Alt-A O gives the folder its bits; one he changed himself since stays."""
+    ws = Ws(tmp_path, builtin="TOOL run_command echo run > b.txt@@TURN@@DONE ok")
+    for name in ("private", "his"):
+        (ws.dir / name).mkdir()
+        (ws.dir / name / "in.txt").write_text("in\n")
+    (ws.dir / "b.txt").write_text("b\n")
+    ws.commit("b.txt", "private", "his")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    at = ws.top / "state" / "xwpe" / "checkpoints"
+    folder = [d for d in at.iterdir() if (d / "review").exists()]
+    assert len(folder) == 1, folder
+    lines = "".join("w %d %d %s\n" % (0o755, 0o500, ws.dir / name) for name in ("private", "his"))
+    (folder[0] / "ways").write_text(lines)
+    (folder[0] / "ways").chmod(0o600)         # as the editor makes it: one that others may write to is not read
+    (ws.dir / "private").chmod(0o755)
+    (ws.dir / "his").chmod(0o711)
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        assert stat.S_IMODE((ws.dir / "private").stat().st_mode) == 0o500, shown(s)
+        assert stat.S_IMODE((ws.dir / "his").stat().st_mode) == 0o711, shown(s)
+        assert not _owed_lists(ws), "what was owed is still there"
+    (ws.dir / "private").chmod(0o755)

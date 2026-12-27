@@ -477,9 +477,25 @@ def test_the_reverts_own_opening_is_not_taken_for_his(tmp_path):
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @GIT
 def test_a_folder_that_stays_closed_is_named_in_the_last_line(tmp_path, git):
-    """He gave the folder other bits since, so r leaves them, and nobody can enter it."""
-    folder_mode_is_obeyed(str(tmp_path), 0)
+    """The system does not let him change it: it is another user's."""
     ws = _with_folder(tmp_path, git, "chmod 000 d; echo run > b.txt")
+    ws.env.update({"XWPE_TEST_FAULT": "revert-not-his:1"})
+    try:
+        with ws.start() as s:
+            _reviewed(ws)
+            ws.answer("r")
+            assert wait_screen(s, "[AI] d stays closed", 40), shown(s)
+            assert ALL not in shown(s) and _bits(ws.dir / "d") == 0, shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-27
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+def test_a_folder_he_closed_himself_since_keeps_his_mode_and_what_is_in_it(tmp_path):
+    """He touched it: nobody can tell what in it is his, so it stays and is named."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; chmod 000 d")
     try:
         with ws.start() as s:
             ws.ask()
@@ -487,8 +503,10 @@ def test_a_folder_that_stays_closed_is_named_in_the_last_line(tmp_path, git):
             (ws.dir / "d").chmod(0o200)
             ws.open_it()
             ws.answer("r")
-            assert wait_screen(s, "[AI] d stays closed", 40), shown(s)
+            assert wait_screen(s, "kept", 60), shown(s)
             assert ALL not in shown(s) and _bits(ws.dir / "d") == 0o200, shown(s)
+            _open_folders(ws)
+            assert (ws.dir / "d" / "in.txt").read_text() == "run\n"
     finally:
         _open_folders(ws)
 

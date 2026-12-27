@@ -24,6 +24,7 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_bits.h"
+#include "we_ai_ways.h"
 #include "we_ai_kept.h"
 #include "we_ai_lines.h"
 #include "we_ai_openrun.h"
@@ -4656,12 +4657,101 @@ static int ws_bits_now(const char *path, mode_t *bits, WpeSeen *look)
  return 1;
 }
 
-/** ws_bits_folder_now - The same for a folder. */
-static int ws_bits_folder_now(const char *path, mode_t *bits, WpeSeen *look)
+/* ---- the folders a revert works in ---------------------------------------------------------
+   One owner of "this folder is closed to the revert": a read-only one of his, one the run closed, one the
+   revert makes again.  Between ws_ways_begin and ws_ways_end each folder on the way to a file is opened, the
+   outer ones first, and stays open; the end gives every one the bits it is owed, the inner ones first.  While
+   one is open every look here says what it is owed, so no row and no decision sees the revert's own bits. */
+
+/** What the folders are owed, in the checkpoint's folder, for an editor that is killed in a revert. */
+#define WS_WAYS_LEAF "ways"
+
+static WpeWays ws_ways;
+static int     ws_ways_on;           /* a revert is at work */
+static WpeWays ws_back_made;         /* the folders a revert took away or made again, with their bits: the way back does the opposite */
+
+static int ws_revert_opens(const char *path, const WpeSeen *look, mode_t bits, WpeModeKept *kept);
+static int ws_folder_was_nobodys(const char *path, const WpeSeen *before);
+
+/** ws_folder_bits_raw - The bits a folder really has.  Return: 1, or 0 when no folder is at the name. */
+static int ws_folder_bits_raw(const char *path, mode_t *bits, WpeSeen *look)
 {
  if (wpe_seen_look_name(path, 0, look) != 0 || wpe_seen_kind(look) != S_IFDIR) return 0;
  *bits = wpe_seen_mode(look) & WS_MODE_BITS;
  return 1;
+}
+
+/** ws_bits_folder_now - The bits of a folder; of one the revert holds open, those it is owed.  Return: as above. */
+static int ws_bits_folder_now(const char *path, mode_t *bits, WpeSeen *look)
+{
+ const WpeWay *way;
+
+ if (!ws_folder_bits_raw(path, bits, look)) return 0;
+ way = wpe_ways_find(&ws_ways, path);
+ if (way && way->gave == *bits) *bits = way->owed;
+ return 1;
+}
+
+/** ws_way_note - Write down what a folder is owed, then hold it in the list.  Return: 0, or -1 out of memory. */
+static int ws_way_note(const char *path, mode_t gave, mode_t owed)
+{
+ char at[WPE_PATH_SIZE], *line;
+ int first = ws_ways.n == 0, rc = -1;
+
+ if (wpe_ways_set(&ws_ways, path, gave, owed) != 0) return -1;
+ line = wpe_ways_line(wpe_ways_find(&ws_ways, path));
+ if (line && ws_open_path(WS_WAYS_LEAF, at, sizeof at) == 0)
+  rc = first ? wpe_journal_write_whole(at, line, strlen(line)) : wpe_journal_add(at, line, strlen(line), 0);
+ if (rc != 0) wpe_ai_trace("revert way: not written down %s", path);      /* it goes back all the same, unless the editor is killed */
+ free(line);
+ return 0;
+}
+
+/** ws_way_open - Open one folder for the revert.  Return: 0 when he can work in it, -1 when the system refuses. */
+static int ws_way_open(const char *path)
+{
+ WpeModeKept kept;
+ WpeSeen look;
+ mode_t found;
+ int nobodys;
+
+ if (wpe_ways_find(&ws_ways, path) || faccessat(AT_FDCWD, path, R_OK | W_OK | X_OK, AT_EACCESS) == 0) return 0;
+ if (errno != EACCES || !ws_folder_bits_raw(path, &found, &look) || (found & S_IRWXU) == S_IRWXU) return -1;
+ nobodys = ws_folder_was_nobodys(path, &look);      /* asked before the revert changes it, and before it is in the list */
+ if (ws_way_note(path, found | S_IRWXU, found) != 0) return -1;
+ wpe_ways_find(&ws_ways, path)->untouched = nobodys;
+ if (ws_revert_opens(path, &look, found | S_IRWXU, &kept) != 0) {
+  wpe_ways_drop(&ws_ways, path);
+  return -1;
+ }
+ wpe_ai_trace("revert way opened %s %04o", path, (unsigned)found);
+ return 0;
+}
+
+/**
+ * ws_ways_to - Open the folders on the way to a file, from the workspace down.
+ * @path: the file or folder; it is not opened itself.
+ *
+ * It ends at the first name that is missing (the revert makes the rest), that is a link, or that the system does
+ * not let him open: the revert says why then.
+ */
+static void ws_ways_to(const char *path)
+{
+ char at[WPE_PATH_SIZE];
+ WpeSeen look;
+ mode_t bits;
+ size_t len = strlen(ck_dir);
+
+ if (!ws_ways_on || !ws_workspace_rel(path)) return;
+ for (; path[len]; len += 1 + strcspn(path + len + 1, "/"))      /* it ends at the last part, which is the file */
+  if (WPE_FMT_WHOLE(at, "%.*s", (int)len, path) != WPE_FMT_OK || !ws_folder_bits_raw(at, &bits, &look) || ws_way_open(at) != 0) return;
+}
+
+/** ws_ways_begin - A revert begins. */
+static void ws_ways_begin(void)
+{
+ wpe_ways_free(&ws_ways);
+ ws_ways_on = 1;
 }
 
 /** ws_bits_time_over - Has a look at many files taken too long?  Asked of the clock now and then. */
@@ -4986,17 +5076,14 @@ static int ws_folder_is_as_left(const char *path, const WpeSeen *now)
 
 /**
  * ws_opened_add - The revert opens a folder: may what is in it be taken for the run's?
- * @path: the folder; @before: the look at it before it was opened.
+ * @path: the folder; @nobodys: ws_folder_was_nobodys, asked before it was opened.
  *
- * To open a folder is to change its bits, and to put a name into it or take one out changes it too: all that shows in
- * its look, so nobody did it when it is as the run left it.  What does not show is a write to a file in it, by its name
- * through an x bit, or by a program that had it open: the file's own look tells that (ws_is_just_opened).  With any
- * other folder nothing is sure: each file in it is judged as in an open folder, where a file that the look at the run's
- * end did not know is his.
+ * With a folder somebody was in nothing is sure: each file in it is judged as in an open folder, where a file that the
+ * look at the run's end did not know is his.
  */
-static void ws_opened_add(const char *path, const WpeSeen *before)
+static void ws_opened_add(const char *path, int nobodys)
 {
- if (ws_folder_is_as_left(path, before))
+ if (nobodys)
   ws_list_push(&ws_opened, &ws_opened_n, &ws_opened_cap, ws_strdup(path));
  else {
   ws_list_push(&ws_unsure, &ws_unsure_n, &ws_unsure_cap, ws_strdup(path));
@@ -5044,10 +5131,32 @@ static int ws_is_just_opened(const char *path)
 {
  const char *opened = ws_nearest_above(ws_opened, ws_opened_n, path), *unsure = ws_nearest_above(ws_unsure, ws_unsure_n, path);
  const WsLeftFolder *folder = opened ? ws_left_folder(opened) : NULL;
+ const WpeWay *way = wpe_ways_find(&ws_ways, path);
  WpeSeen look;
 
  if (!folder || (unsure && strlen(unsure) > strlen(opened))) return 0;
- return wpe_seen_look_name(path, 0, &look) == 0 && wpe_seen_changed_by_then(&look, &folder->left);
+ if (way) return way->untouched;                 /* the revert opened it itself, and asked before that */
+ if (wpe_seen_look_name(path, 0, &look) != 0) return 0;
+ if (ws_left_folder(path)) return ws_folder_is_as_left(path, &look);      /* the revert opened it and gave it its bits again */
+ return wpe_seen_changed_by_then(&look, &folder->left);
+}
+
+/**
+ * ws_folder_was_nobodys - Was nobody in this folder since the run ended?
+ * @path: the folder; @before: a look at it, taken before the revert changes anything of it.
+ *
+ * To open a folder is to change its bits, and to put a name into it or take one out changes it too: all that shows in
+ * its look, so nobody did it when it is as the run left it.  What does not show is a write to a file in it, by its name
+ * through an x bit, or by a program that had it open: the file's own look tells that (ws_is_just_opened).  A folder the
+ * look at the run's end could not reach was closed in by an outer one: when nobody was in that, nobody was in this, and
+ * it is remembered as it is now, for the files in it.
+ */
+static int ws_folder_was_nobodys(const char *path, const WpeSeen *before)
+{
+ if (ws_left_folder(path)) return ws_folder_is_as_left(path, before);
+ if (!ws_is_just_opened(path)) return 0;
+ ws_left_folder_note(path);
+ return 1;
 }
 
 /** ws_bits_look_tracked - At the review: the files git tracked at the checkpoint, by its own index. */
@@ -7045,6 +7154,16 @@ static int ws_folders_stay_in_tree(const char *path)
 
 static void ws_say_notice(FENSTER *f, char *line);   /* (below) */
 
+/** ws_folder_bits_known - The bits a folder that is made again is owed: those of the checkpoint, or those a revert took it away with. */
+static int ws_folder_bits_known(const char *path, mode_t *bits)
+{
+ const WpeWay *made = wpe_ways_find(&ws_back_made, path);
+
+ if (wpe_ckrec_then_mode(ck_rec, path, bits)) return 1;
+ if (made) *bits = made->owed;
+ return made != NULL;
+}
+
 /**
  * ws_revert_remake_folders - Make again the folders of a file that goes back, below the workspace.
  * @f: any window of the editor, which the pane speaks through; @rootfd: the workspace, open; @dir: the
@@ -7074,6 +7193,10 @@ static int ws_revert_remake_folders(FENSTER *f, int rootfd, const char *dir)
  rc = wpe_write_folders_make_private(rootfd, dir, made, &n_made, room);
  for (i = n_made - 1; rc == 0 && i >= 0; i--) {
   if (WPE_FMT_WHOLE(full, "%s/%s", ck_dir, made[i]) != WPE_FMT_OK) continue;
+  if (ws_ways_on && ws_folder_bits_known(full, &bits) && ws_way_note(full, S_IRWXU, bits) == 0) {      /* more files may go into it */
+   (void)wpe_ways_set(&ws_back_made, full, bits, bits);      /* and it goes when the way back takes the last one out */
+   continue;
+  }
   if (!wpe_ckrec_then_mode(ck_rec, full, &bits) ||
       (fd = wpe_write_folder_open(rootfd, made[i])) < 0) {
    if (wpe_ckrec_private_folder_line(line, sizeof line, full) > 0) ws_say_notice(f, line);
@@ -7931,6 +8054,15 @@ static int ws_kept_copy_is_whole(const WpeKeptFile *k)
  return ws_kept_copy_digest(k->image, now) == 0 && strcmp(now, k->copy) == 0;
 }
 
+/** ws_is_still_unreadable - Was a file left unreadable, and has it those bits still?  Then nobody has written to it since, as far as can be told. */
+static int ws_is_still_unreadable(const WpeKeptFile *k)
+{
+ WpeSeen look;
+ mode_t now;
+
+ return !k->after[0] && k->left != WPE_KEPT_NO_MODE && ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &now, &look) && (long)now == k->left;
+}
+
 /**
  * ws_kept_judge - How a file of the kept list stands now, by its bytes.
  * @k: the entry; @now: receives the identity the answer was made from.
@@ -7944,7 +8076,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  int as_left;
 
  ws_ident_take(k->path, now, &size);
- as_left = now->what == WS_ID_FILE && k->after[0] && strcmp(now->sha, k->after) == 0;
+ as_left = (now->what == WS_ID_FILE && k->after[0] && strcmp(now->sha, k->after) == 0) || ws_is_still_unreadable(k);
  switch (k->what) {
  case WPE_KEPT_MADE:
   if (now->what == WS_ID_GONE) return WS_KEPT_BACK;
@@ -8027,6 +8159,7 @@ static void ws_rows_of_kept_edit(ws_change **c, int *n, int *cap, const WpeKeptF
  now = ws_read_before_image(k->path, &len, &ro);
  if (ws_snapshot_path(copy, sizeof copy, k->image) == 0) old = ws_read_before_image(copy, &len, &ro);
  if (old && now) ws_rows_of_edit(c, n, cap, k->path, old, now);
+ else if (old && ws_is_still_unreadable(k)) ws_row_of_unread_git_edit(c, n, cap, k->path, WS_CHANGED_UNREAD);
  else ws_rows_of_verdict(c, n, cap, &lost);
  free(old);
  free(now);
@@ -8404,6 +8537,7 @@ static WpeKeptList ws_back;        /* the list, while the files are put back */
 static void ws_back_forget(void)
 {
  wpe_kept_free(&ws_back);
+ wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  ck_back_way = 0;
 }
@@ -8457,6 +8591,7 @@ static void ws_back_bits_after(WpeKeptFile *k)
 static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
 {
  WsIdent now;
+ mode_t bits;
  size_t size;
 
  if (k->what == WPE_KEPT_BITS) {
@@ -8466,6 +8601,7 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (wpe_kept_find(&ws_back, k->path)) return;
  ws_ident_take(k->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ if (ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
  k->gone = now.what == WS_ID_GONE;
  if (text) {
   ws_kept_store_copy(f, k, text, len);
@@ -8475,67 +8611,164 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for %s", k->path);
 }
 
-/** A read-only folder of his that a revert made writable for one file. */
-typedef struct { char path[WPE_PATH_SIZE]; mode_t bits; int as_left; } WsFolderLent;
-
 /**
- * ws_folder_lend - Let the revert make or take away a name in a folder of his that is read-only.
- * @path: the file; @kind: as ws_revert_path; @lent: receives the folder and its bits, for ws_folder_give_back.
- * Return: 1 when the folder was made writable, else 0: nothing to do, or the system refuses and the revert says why.
+ * ws_ways_give - Give the folders in the list the bits they are owed, the inner ones first.
+ * @f: any window of the editor, or NULL to say nothing; @bad/@nb/@cap: the names of those that did not get them, or NULL.
  *
- * What the user gets: a read-only folder keeps its files from an accident, not from coming back.  It is read-only
- * again after each file.  A text that is written into the file that is there needs none of this.
+ * A folder that has other bits than the revert gave it was changed by somebody else meanwhile: it is left.
  */
-static int ws_folder_lend(const char *path, WpeCkVerdictKind kind, WsFolderLent *lent)
-{
- WpeModeKept kept;
- WpeSeen look;
- mode_t bits;
- char *slash;
-
- if (kind == WPE_CK_BITS || (kind != WPE_CK_CREATED && ws_bits_now(path, &bits, &look))) return 0;
- if (!ws_workspace_rel(path) || wpe_path_copy(lent->path, sizeof lent->path, path) != 0) return 0;
- do {                                 /* the run may have removed the file's folder too: the nearest one that is there is written to */
-  slash = strrchr(lent->path, '/');
-  *slash = '\0';
- } while (strlen(lent->path) > strlen(ck_dir) && access(lent->path, F_OK) != 0 && errno == ENOENT);
- if (strcmp(lent->path, ck_dir) != 0 && !ws_folders_stay_in_tree(lent->path)) return 0;
- if (!ws_bits_folder_now(lent->path, &lent->bits, &look)) return 0;
- if (faccessat(AT_FDCWD, lent->path, W_OK, AT_EACCESS) == 0 || errno != EACCES || (lent->bits & S_IWUSR)) return 0;
- lent->as_left = ws_folder_is_as_left(lent->path, &look);
- if (ws_revert_opens(lent->path, &look, lent->bits | S_IRWXU, &kept) != 0) return 0;
- wpe_ai_trace("changeset revert into a read-only folder %s %04o", lent->path, (unsigned)lent->bits);
- return 1;
-}
-
-/** ws_folder_give_back - The folder is read-only as before. */
-static void ws_folder_give_back(FENSTER *f, const WsFolderLent *lent)
+static void ws_ways_give(FENSTER *f, char ***bad, int *nb, int *cap)
 {
  WpeModeKept kept;
  WpeSeen look;
  mode_t now;
- int err = ESTALE;
+ int i, err;
 
- if (ws_bits_folder_now(lent->path, &now, &look)) err = wpe_write_put_bits_back(lent->path, &look, lent->bits, &kept);
- if (err != 0) (void)ws_revert_failed(f, "restore the permissions of", lent->path, strerror(err));
- if (lent->as_left) ws_left_folder_note(lent->path);      /* the revert's own change of it is not his */
+ for (i = ws_ways.n - 1; i >= 0; i--) {
+  const WpeWay *way = &ws_ways.way[i];
+
+  if (!ws_folder_bits_raw(way->path, &now, &look) || now != way->gave || now == way->owed) continue;
+  err = wpe_write_put_bits_back(way->path, &look, way->owed, &kept);
+  if (err == 0 && way->untouched) ws_left_folder_note(way->path);      /* the revert's own change of it is not his */
+  if (err == 0) continue;
+  if (ck_back_way != WS_BACK_REVERTED) ws_remains_add(way->path, 0, 1);
+  if (f) (void)ws_revert_failed(f, "restore the permissions of", way->path, strerror(err));
+  if (bad && !ws_list_has(*bad, *nb, way->path)) ws_list_push(bad, nb, cap, ws_strdup(way->path));
+ }
+ if (ws_ways.n > 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_WAYS_LEAF);
+ wpe_ways_free(&ws_ways);
+}
+
+/** ws_ways_end - The revert is over, whatever failed in it: every folder gets the bits it is owed.  As ws_ways_give. */
+static void ws_ways_end(FENSTER *f, char ***bad, int *nb, int *cap)
+{
+ ws_ways_give(f, bad, nb, cap);
+ ws_ways_on = 0;
+}
+
+/**
+ * ws_ways_settle - The review of an earlier start is opened: was that editor killed in a revert?
+ * @f: any window of the editor.
+ *
+ * What the user gets: the folders that revert had opened for itself have their bits again.
+ */
+static void ws_ways_settle(FENSTER *f)
+{
+ char path[WPE_PATH_SIZE], *text = NULL;
+ const char *why;
+ size_t len;
+
+ if (ck_mode != WS_CK_KEPT || ck_back_way || ws_open_path(WS_WAYS_LEAF, path, sizeof path) != 0 ||
+     wpe_journal_read(path, &text, &len, &why) != 0) return;
+ wpe_ways_free(&ws_ways);
+ (void)wpe_ways_read(&ws_ways, text, ck_rdir, ck_dir);
+ free(text);
+ wpe_ai_trace("revert ways of an earlier start: %d", ws_ways.n);
+ ws_ways_give(f, NULL, NULL, NULL);
+}
+
+/** ws_closed_since_then - A folder he could enter at the checkpoint: is it closed now, itself or by an outer one?  @data: the list of them. */
+static void ws_closed_since_then(const char *path, mode_t was, void *data)
+{
+ if ((was & (S_IRUSR | S_IXUSR)) == (S_IRUSR | S_IXUSR) && ws_folder_is_closed(path)) (void)wpe_ways_set(data, path, was, was);
+}
+
+/** ws_ways_unclose_reached - Open the folders the run closed, as far as they can be told now.  Return: how many. */
+static int ws_ways_unclose_reached(void)
+{
+ WpeWays closed = { NULL, 0, 0 };     /* in the order of the names: an outer folder comes before those in it */
+ const WpeWay *way;
+ int i, opened = 0;
+
+ if (ck_mode != WS_CK_KEPT) wpe_ckrec_each_folder(ck_rec, ws_closed_since_then, &closed);
+ for (i = 0; ck_mode == WS_CK_KEPT && i < ck_kept.n; i++) {
+  const WpeKeptFile *k = &ck_kept.file[i];
+  WpeSeen look;
+  mode_t now;
+
+  if (k->mode != WPE_KEPT_NO_MODE && ws_bits_object_now(k->path, &now, &look) && wpe_seen_kind(&look) == S_IFDIR)
+   ws_closed_since_then(k->path, (mode_t)k->mode, &closed);
+ }
+ for (i = 0; i < closed.n; i++) {
+  if (!ws_folder_is_closed(closed.way[i].path)) continue;      /* only an outer one was */
+  ws_ways_to(closed.way[i].path);
+  if (!ws_folder_is_closed(closed.way[i].path) || ws_way_open(closed.way[i].path) != 0 || ws_folder_is_closed(closed.way[i].path)) continue;
+  way = wpe_ways_find(&ws_ways, closed.way[i].path);
+  ws_opened_add(closed.way[i].path, way && way->untouched);
+  opened++;
+ }
+ wpe_ways_free(&closed);
+ return opened;
+}
+
+/**
+ * ws_ways_unclose - Open every folder the run closed, before the revert reads what is in them.
+ * Return: how many: the changes must be read anew then.
+ *
+ * In a way back a folder inside a closed one is told only once the outer one is open, so it goes on while one opens.
+ */
+static int ws_ways_unclose(void)
+{
+ int opened = 0, now;
+
+ while ((now = ws_ways_unclose_reached()) > 0) opened += now;
+ return opened;
+}
+
+static int ck_hash_then_ok;          /* (below) the walk at the checkpoint was whole */
+
+/** ws_folder_is_the_runs - Did the run make this folder, as far as the checkpoint can tell?  In a way back: did a revert take it away, or make it again? */
+static int ws_folder_is_the_runs(const char *path)
+{
+ mode_t bits;
+
+ if (wpe_ways_find(&ws_back_made, path)) return 1;
+ return ck_mode != WS_CK_KEPT && ck_hash_then_ok && !wpe_ckrec_then_mode(ck_rec, path, &bits);
+}
+
+/**
+ * ws_made_folders_go - A file the run made was taken away: its folder goes too when the run made it and it is empty now.
+ * @path: the file.
+ *
+ * What the user gets: no empty folder of the run stays behind "ALL changes reverted".  A folder is the run's only when
+ * the checkpoint saw every folder and not this one; the system keeps one that holds anything.  Its bits are remembered
+ * for the way back.
+ */
+static void ws_made_folders_go(const char *path)
+{
+ char made[1][WPE_PATH_SIZE], at[WPE_PATH_SIZE], *slash;
+ const char *rel;
+ WpeSeen look;
+ mode_t bits;
+ int rootfd;
+
+ if (!ws_workspace_rel(path) || wpe_path_copy(at, sizeof at, path) != 0) return;
+ rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ while (rootfd >= 0 && (slash = strrchr(at, '/')) != NULL) {
+  *slash = '\0';
+  rel = ws_workspace_rel(at);
+  if (!rel || !ws_folder_is_the_runs(at) || !ws_bits_folder_now(at, &bits, &look) ||
+      wpe_path_copy(made[0], sizeof made[0], rel) != 0 || wpe_write_folders_remove(rootfd, made, 1) != 1) break;
+  (void)wpe_ways_set(&ws_back_made, at, bits, bits);
+  wpe_ai_trace("changeset revert took away the folder %s", at);
+ }
+ if (rootfd >= 0) close(rootfd);
 }
 
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
 static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
  WpeKeptFile way;
- WsFolderLent folder;
  char *text;
  size_t len;
- int rc, lent;
+ int rc;
 
+ ws_ways_to(path);
  ws_back_before(path, kind, &way, &text, &len);
- lent = ws_folder_lend(path, kind, &folder);
  rc = ws_revert_path(f, path, kind);
  ws_remains_fresh = 0;
- if (lent) ws_folder_give_back(f, &folder);
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
+ if (rc == 0 && kind == WPE_CK_CREATED) ws_made_folders_go(path);
  if (rc == 0) ws_back_after(f, &way, text, len);
  if (rc == 0) ws_rest_refresh(path);
  free(text);
@@ -8740,10 +8973,27 @@ static int ws_bits_wanted(const char *path, mode_t *was, mode_t *left)
  return 1;
 }
 
-/** ws_bits_open_a_folder - Do the bits a folder had let him do more in it than those it has?  Then it goes back before the files in it. */
-static int ws_bits_open_a_folder(mode_t was, mode_t now)
+/**
+ * ws_revert_folder_bits - A folder is owed the bits it had before the run: it gets them when the revert is over.
+ * @f: any window of the editor; @path: the folder; @look: the look it was judged by; @was: the bits.
+ * Return: 0, or -1 when the system does not let him change it (said in the pane).
+ */
+static int ws_revert_folder_bits(FENSTER *f, const char *path, const WpeSeen *look, mode_t was)
 {
- return (was & ~now & S_IRWXU) != 0;
+ WpeModeKept kept;
+ mode_t has = wpe_seen_mode(look) & WS_MODE_BITS;
+ int err, closed = ws_folder_is_closed(path), nobodys = ws_folder_was_nobodys(path, look);
+ int held = wpe_ways_find(&ws_ways, path) != NULL;
+
+ if (!held) {                                     /* its own bits, as a question whether he may change them */
+  err = ws_revert_opens(path, look, has, &kept);
+  if (err != 0) return ws_revert_failed(f, "restore the permissions of", path, strerror(err));
+ }
+ if (ws_way_note(path, has, was) != 0) return ws_revert_failed(f, "restore the permissions of", path, strerror(ENOMEM));
+ if (!held) wpe_ways_find(&ws_ways, path)->untouched = nobodys;
+ if (closed) ws_opened_add(path, nobodys);        /* f: nobody has read what is in it */
+ wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
+ return 0;
 }
 
 /** ws_bits_are_back - Has a file the bits it had before the run? */
@@ -8793,13 +9043,10 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  if (!ws_bits_object_now(path, &now, &look)) return ws_revert_left_since(f, path);
  if (now == was) return 0;
  if (now != left) return ws_revert_left_since(f, path);
+ if (wpe_seen_kind(&look) == S_IFDIR) return ws_revert_folder_bits(f, path, &look, was);
  err = wpe_write_put_bits_back(path, &look, was, &kept);
  if (err != 0) return ws_revert_failed(f, "restore the permissions of", path, strerror(err));
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
- if (wpe_seen_kind(&look) == S_IFDIR) {
-  if (ws_bits_open_a_folder(was, now)) ws_opened_add(path, &look);
-  return 0;
- }
  if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
  if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
@@ -16487,41 +16734,12 @@ static void ws_say_not_reverted(FENSTER *f, int left)
 /* The sweeps of a revert of all rows: what the run made, then what it changed or removed. */
 #define WS_REVERT_PASSES  3
 #define WS_REVERT_FOLDERS 2      /* the last one: the bits of folders */
-/** How deep closed folders in closed folders are opened. */
-#define WS_FOLDERS_DEEP   32
 
 /** ws_revert_pass_of - The sweep a row belongs to. */
 static int ws_revert_pass_of(const ws_change *c)
 {
  if (c->folder) return WS_REVERT_FOLDERS;
  return c->kind == WPE_CK_CREATED ? 0 : 1;
-}
-
-/** The folders a revert opened before it looked again, and those it could not open. */
-typedef struct {
- int    opened;           /* how many went back */
- char **refused;          /* said already; each counts as a file not put back */
- int    n, cap;
-} WsFoldersFirst;
-
-/**
- * ws_folders_first - Give the folders the run closed their bits back, the outer ones first.
- * @f: any window of the editor; @c/@n: the rows; @done: what came of it so far.
- * Return: how many were opened now: what is in them must be looked at.
- */
-static int ws_folders_first(FENSTER *f, const ws_change *c, int n, WsFoldersFirst *done)
-{
- mode_t was, left;
- int i, opened = 0;
-
- for (i = 0; i < n; i++) {
-  if (!c[i].folder || c[i].kind != WPE_CK_BITS || ws_list_has(done->refused, done->n, c[i].path)) continue;
-  if (!ws_bits_wanted(c[i].path, &was, &left) || !ws_bits_open_a_folder(was, left)) continue;
-  if (ws_revert_and_note(f, c[i].path, c[i].kind) == 0) opened++;
-  else ws_list_push(&done->refused, &done->n, &done->cap, ws_strdup(c[i].path));
- }
- done->opened += opened;
- return opened;
 }
 
 /**
@@ -16556,41 +16774,39 @@ static int ws_opened_look(FENSTER *f)
  return 1;
 }
 
-static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, const WsFoldersFirst *first, int *not_reverted);
+static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_reverted);
 
 /**
- * ws_revert_all - Revert every row of the review: the folders the run closed first, then what is in them.
+ * ws_revert_all - Revert every row of the review, those of the folders the run closed too.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @not_reverted: receives how many files
  * kept the change.
  * Return: as ws_revert_rows.
  *
- * What the user gets: a chmod 000 of a folder hides nothing from r.  Once the folder is open again the changes are
- * read anew, a folder in it that was closed too is opened, and "ALL" is said of what could be read then.
+ * What the user gets: a chmod 000 of a folder hides nothing from r.  It is open while the revert works, the changes
+ * are read anew then, and "ALL" is said of what could be read.
  */
 static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_reverted)
 {
- WsFoldersFirst first;
  ws_change *again = NULL;
- int m = 0, left, round;
+ int m = 0, left;
 
- memset(&first, 0, sizeof first);
  if (!ck_back_way) ws_remains_forget();      /* what an earlier answer could not put back is a row again */
- for (round = 0; round < WS_FOLDERS_DEEP && ws_folders_first(f, c, n, &first) > 0; round++) {
-  ws_free_changes(again, m);
+ ws_ways_begin();
+ if (ws_ways_unclose() > 0) {
   ws_look_again(f, &again, &m);
   unseen = wpe_ckrec_unseen(ck_rec);
   c = again;
   n = m;
  }
- left = ws_revert_rows(f, c, n, unseen, &first, not_reverted);
+ left = ws_revert_rows(f, c, n, unseen, not_reverted);
  ws_free_changes(again, m);
- wpe_ai_free_list(first.refused, first.n);
+ ws_opened_forget();                       /* what was in them was read above */
  return left;
 }
 
 /**
  * ws_revert_rows - Revert each row.
- * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @first: the folders that came before.
+ * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @not_reverted: as ws_revert_all.
  * Return: how many files were not reverted because Esc, a limit or the editor's end stopped it.
  *
  * One file is one count, whatever number of hunks it has.  The reverts are one family the user waits for:
@@ -16607,27 +16823,21 @@ static void ws_back_say_done(FENSTER *f, int back, int left)
  wpe_ai_message(line, f);
 }
 
-static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, const WsFoldersFirst *first, int *not_reverted)
+static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_reverted)
 {
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
- int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, at, i, pass, ahead = 0;
+ int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass, ahead = 0;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  /* Three sweeps: what the run made goes first (a file or a link it put where a folder was), so a
-    name the user had is free when the sweep that puts old things back reaches it.  The bits of folders
-    come last, the inner ones first: one that is closed again must not keep r from the files in it. */
+    name the user had is free when the sweep that puts old things back reaches it.  The rows of folders
+    come last and say what each is owed; all get it at the end, also when a stop left files (ws_ways_end). */
  for (pass = 0; pass < WS_REVERT_PASSES && !left; pass++)
- for (at = 0; at < n; at++) {
+ for (i = 0; i < n; i++) {
   int rc;
 
-  i = pass == WS_REVERT_FOLDERS ? n - 1 - at : at;
   if (ws_revert_pass_of(&c[i]) != pass) continue;
-  if (c[i].folder && ws_list_has(first->refused, first->n, c[i].path)) {      /* tried and said before */
-   ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
-   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
-   continue;
-  }
   if (i > 0 && c[i].kind == c[i - 1].kind && strcmp(c[i].path, c[i - 1].path) == 0) continue;     /* one row for each hunk: the file went back with the first */
   if (wpe_ai_wait_scope_over()) {
    left = ws_files_unreached(c, n, 0, seen, ns);
@@ -16642,10 +16852,11 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, const WsF
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
  ws_restore_ahead_drop();
+ ws_ways_end(f, &bad, &nb, &bc);
  wpe_ai_wait_scope_leave(&scope);
  *not_reverted = nb + nk;                  /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
- if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, first->opened + ns - nb - nk, ck_kept.n - (first->opened + ns - nb - nk));
+ if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, ck_kept.n - (ns - nb - nk));
  else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
@@ -16674,14 +16885,18 @@ static WpeCkVerdictKind ws_kept_kind_by_his_word(const char *path)
 static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
  WpeAiWaitScope scope;
- int rc;
+ char **bad = NULL;
+ int rc, nb = 0, bc = 0;
 
  if (kind == WPE_CK_BITS_DOUBT) kind = WPE_CK_BITS;
  if (wpe_ckrec_kind_asks(kind)) kind = ws_kept_kind_by_his_word(path);
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
+ ws_ways_begin();
  rc = ws_revert_and_note(f, path, kind);
+ ws_ways_end(f, &bad, &nb, &bc);
  wpe_ai_wait_scope_leave(&scope);
- return rc;
+ wpe_ai_free_list(bad, nb);
+ return nb > 0 ? -1 : rc;
 }
 
 /**
@@ -18243,6 +18458,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
   return 0;
  }
  ws_added_settle(f);
+ ws_ways_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;

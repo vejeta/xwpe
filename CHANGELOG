@@ -566,6 +566,10 @@ Bugs fixed in 1.6.x:
   changes reverted".  Bits you changed after the run stay.  A file that the run made
   unreadable hid every other change in a git repository: git gave up at it.  Rows:
   tests/test_ai_revert_bits.py.
+* r gives back a whole folder tree, whatever a command of the assistant removed in it,
+  made in it and closed: it opens the closed and read-only folders on its way, and
+  each has its own mode again at the end.  Empty folders the command made go too; they
+  stayed below "ALL changes reverted".  Rows: tests/test_ai_revert_trees.py.
 * r opens a folder that a command of the assistant closed (chmod 000) and puts back
   what is in it.  The review said nothing of such a folder in a git repository, and r
   said "ALL changes reverted".  A folder that stays closed is named in the last line.
