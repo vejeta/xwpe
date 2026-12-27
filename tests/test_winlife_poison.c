@@ -54,14 +54,23 @@ static void chk(const char *what, int ok)
 }
 
 /**
- * chk_names - Check that @report names @function, and print the report when
- * it does not: which frames a sanitizer can name depends on the system's
- * symbolizer, and only the report says what it found.
+ * chk_names - Check that @report names @function in its stack.
+ *
+ * Which frames a sanitizer can name depends on the system's symbolizer: gcc's
+ * runtime on FreeBSD without procfs names none at all, every frame is a
+ * module and an offset.  A report with no named frame ("#0 0x... in name")
+ * cannot be asked for this one, and the row says so; the poison itself is
+ * held by the other checks.  Where any frame is named, @function has to be.
  */
 static void chk_names(const char *what, const char *report, const char *function)
 {
  int found = strstr(report, function) != NULL;
 
+ if (strstr(report, " in ") == NULL)
+ {
+  printf("note: %s: not asked, this sanitizer names no function\n", what);
+  return;
+ }
  chk(what, found);
  if (!found)
   printf("the report was:\n%s\n", report);
