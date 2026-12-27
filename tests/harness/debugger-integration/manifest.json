@@ -697,6 +697,8 @@
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_after_a_pause_returns_from_his_own_function", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_after_a_pause_in_main_says_it_is_the_outermost", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_returns_from_the_frame_chosen_in_the_stack_window", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
+  {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_library_he_stepped_into_goes_back_to_his_line", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
+  {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_out_of_the_librarys_read_returns_from_his_function", "status": "new", "needs": ["rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_function_a_library_calls_goes_to_his_own_caller", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]}
  ]
 }

@@ -12656,7 +12656,10 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  if (!s)
   e_d_pty_close();
  if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
+ {
+  e_dap_set_lldb(s);
   e_dap_set_program_terminal(s, e_d_pty_slave_name);
+ }
  if (lang->panic_func)
   e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
@@ -13647,7 +13650,11 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
+ int out_depth;            /* a way out to an instruction: how many frames
+                              the stack holds there; 0 without one       */
 } g_dap_run;
+
+static int e_d_dap_go(const char *verb);   /* (with the stops of a step) */
 
 /**
  * e_d_dap_answer_fd - The adapter's descriptor, as the run watches it.
@@ -13797,7 +13804,7 @@ static int e_d_dap_feed(FENSTER *f)
  */
 static void e_d_dap_run_on(FENSTER *f, const char *verb)
 {
- if (e_dap_resume(g_dap, verb) != 0)
+ if (e_d_dap_go(verb) != 0)
  {
   e_d_quit(f);
   return;
@@ -13967,7 +13974,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.runtime_steps = 0;
- if (e_dap_resume(g_dap, verb) != 0)
+ if (e_d_dap_go(verb) != 0)
   return(e_d_quit(f));
  return(e_d_run_hand_over(f, e_d_dap_run_ops(), 0));
 }
@@ -19861,6 +19868,8 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
+ char at[E_DAP_ADDRESS_MAX];      /* the instruction the adapter says it goes
+                                     on at, "" when it says none            */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -19900,6 +19909,7 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
+ fr->at[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -20330,8 +20340,10 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
  {
   user = got[i].path[0] && e_d_dap_path_in_user_code(got[i].path);
   k = e_d_frame_add(got[i].name, got[i].path, got[i].line, user);
-  if (k >= 0)
-   e_d_frames[k].dap_id = got[i].id;
+  if (k < 0)
+   continue;
+  e_d_frames[k].dap_id = got[i].id;
+  (void)WPE_FMT_SHOWN(e_d_frames[k].at, "%s", got[i].at);
  }
 }
 
@@ -24521,14 +24533,22 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | main, in the runtime:
  *                      |             |                      | to the exit or to the
  *                      |             |                      | next stop
+ *
+ * Under lldb-dap a step out is a run to the instruction where his nearest
+ * function goes on (e_dap_run_out_to).  Two rows are for it, before (b): the
+ * stop is in a deeper call of the same function, and it is left as in (c);
+ * and the instruction is in his file but has no line, and one step OVER goes
+ * on to the line behind the call.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
 #define E_D_DAP_VERB_ON         "continue"
+#define E_D_DAP_VERB_OVER       "next"
 #define E_D_DAP_VERB_MAX        16      /* the longest of the verbs above, with its end */
 #define E_D_AFTER_STEP_SHOW     0
 #define E_D_AFTER_STEP_OUT      1
 #define E_D_AFTER_STEP_GO_ON    2
+#define E_D_AFTER_STEP_OVER     3
 #define E_D_DAP_REASON_STEP     "step"
 /* The bound of a step out of a library is a word, not an end: where he stands and the key
    that goes on (the line interface of gdb and the adapters say the same). */
@@ -24559,9 +24579,67 @@ static int e_d_dap_step_out_again(void)
 }
 
 /**
+ * e_d_dap_out_target - The frame of his a way out leads to: the innermost one
+ * that is not the frame the program stands in.
+ *
+ * While the function Finish was asked in has not returned, its own frame and
+ * those inside it do not count.
+ * Return: its index, or -1 when the stack just read has none.
+ */
+static int e_d_dap_out_target(void)
+{
+ int i, first = 1;
+
+ if (g_dap_run.kind == E_D_DAP_ON_STOP_OUT && g_dap_run.finish_depth > 0)
+  first = e_d_nframes - g_dap_run.finish_depth + 1;
+ if (first < 1)
+  first = 1;
+ for (i = first; i < e_d_nframes; i++)
+  if (e_d_dap_frame_is_users(&e_d_frames[i]))
+   return(i);
+ return(-1);
+}
+
+/**
+ * e_d_dap_go - Send the request that lets the stopped program go on.
+ * @verb: "continue", "next", "stepIn" or "stepOut".
+ *
+ * A step out is the adapter's own, but under lldb-dap, whose step out runs
+ * past a caller that goes on at an instruction without a line.  There the
+ * program runs to that instruction of his function.  A frame that shares its
+ * instruction with the innermost one is a function the compiler put into it:
+ * nothing returns there, and lldb's own step out leaves it well.
+ * Return: 0 when sent, -1 when the program is not stopped or has ended.
+ */
+static int e_d_dap_go(const char *verb)
+{
+ int to;
+
+ g_dap_run.out_depth = 0;
+ if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
+  return(e_dap_resume(g_dap, verb));
+ to = e_d_dap_out_target();
+ if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
+  return(e_dap_resume(g_dap, verb));
+ if (e_d_nframes < E_D_FRAMES_MAX)
+  g_dap_run.out_depth = e_d_nframes - to;
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].at));
+}
+
+/**
+ * e_d_dap_stands_before_a_line - Is the program in a file of his at an
+ * instruction that belongs to no line of it?
+ * Return: 1 when it is.
+ */
+static int e_d_dap_stands_before_a_line(void)
+{
+ return(e_d_nframes > 0 && e_d_frames[0].user && e_d_frames[0].file[0] && e_d_frames[0].line <= 0);
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
- * Return: E_D_AFTER_STEP_SHOW, _OUT or _GO_ON.
+ * Return: E_D_AFTER_STEP_SHOW, _OUT, _GO_ON or _OVER.
  */
 static int e_d_dap_after_step(void)
 {
@@ -24571,12 +24649,29 @@ static int e_d_dap_after_step(void)
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
+ if (g_dap_run.out_depth > 0 && e_d_nframes > g_dap_run.out_depth)
+  return(e_d_dap_step_out_again());               /* a deeper call got there first */
+ if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
+  return(E_D_AFTER_STEP_OVER);
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
   if (e_d_dap_frame_is_users(&e_d_frames[i]))
    return(e_d_dap_step_out_again());              /* (c) */
  return(finish ? E_D_AFTER_STEP_SHOW : E_D_AFTER_STEP_GO_ON);      /* (d) */
+}
+
+/**
+ * e_d_dap_verb_after_step - The request that leaves a stop which is not shown.
+ * @how: E_D_AFTER_STEP_OUT, _GO_ON or _OVER.
+ */
+static const char *e_d_dap_verb_after_step(int how)
+{
+ if (how == E_D_AFTER_STEP_OUT)
+  return(E_D_DAP_VERB_OUT);
+ if (how == E_D_AFTER_STEP_OVER)
+  return(E_D_DAP_VERB_OVER);
+ return(E_D_DAP_VERB_ON);
 }
 
 /* What the steps of an adapter's stop or watches learn. */
@@ -24823,7 +24918,7 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
   if (how != E_D_AFTER_STEP_SHOW)
   {
-   st->leave_verb = (how == E_D_AFTER_STEP_OUT) ? E_D_DAP_VERB_OUT : E_D_DAP_VERB_ON;
+   st->leave_verb = e_d_dap_verb_after_step(how);
    return(E_D_STEP_STOP);          /* the stop is left, not shown */
   }
  }
