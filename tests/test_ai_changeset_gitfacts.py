@@ -536,10 +536,12 @@ def test_a_run_that_changes_nothing_that_steers_git_leaves_the_users_attributes_
 RUN_DONE = "agent done"
 
 
-def _write_at_auto(tmp_path, ws, target, env=None):
-    """Let the assistant write @target with its edit tool at auto and refuse the box, if one comes; the trace."""
+def _write_at_auto(tmp_path, ws, target, env=None, then=""):
+    """Let the assistant write @target with its edit tool at auto and refuse the box, if one comes; the trace.
+    @then: a command it runs after the write."""
     trace = tmp_path / "trace.txt"
-    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE wrote it" % (target, SCRIPT)
+    after = "TOOL run_command %s@@TURN@@" % then if then else ""
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@%sDONE wrote it" % (target, SCRIPT, after)
     extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
              "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state")}
     extra.update(env or {})
@@ -621,6 +623,56 @@ def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp
     (home / ".gitconfig").write_text('[includeIf "onbranch:feat"]\n\tpath = feat.cfg\n')
     txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home)})
     assert "agent write protected" in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("key,how", [("includeIf.onbranch:feat.path", "full"), ("include.path", "full"),
+                                     ("include.path", "relative"), ("include.path", "included-again")],
+                         ids=["for-a-branch", "always", "named-relative", "included-again"])
+def test_a_hooks_folder_named_outside_the_workspace_by_the_project_asks(tmp_path, key, how):
+    """The repository's config includes a file outside the workspace, which the sandbox of git does not show by
+    itself.  The hooks folder it names is inside the workspace, so a write there asks."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    named = "[core]\n\thooksPath = %s\n" % (ws / "shared")
+    if how == "included-again":
+        (home / "more.cfg").write_text(named)
+        named = "[include]\n\tpath = more.cfg\n"
+    (home / "feat.cfg").write_text(named)
+    _git(ws, "config", key, "../../home/feat.cfg" if how == "relative" else str(home / "feat.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_assistants_command_does_not_see_the_file_git_was_shown(tmp_path):
+    """The control: git is shown the included file to learn the hooks folder.  A command of the assistant, run
+    after that question, reads nothing of it, and nothing of its text reaches the trace."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (home / "feat.cfg").write_text("[user]\n\tsigningkey = OUTSIDEMARKER\n")
+    _git(ws, "config", "include.path", str(home / "feat.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt",
+                         then="cat %s > copy.txt 2>/dev/null || echo unread > copy.txt" % (home / "feat.cfg"))
+    assert (ws / "copy.txt").read_text() == "unread\n", (ws / "copy.txt").read_text()
+    assert "OUTSIDEMARKER" not in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_an_include_of_a_missing_file_outside_the_workspace_asks_nothing(tmp_path):
+    """An include that names no file is an ordinary thing: an ordinary file is written without a question and
+    git's answers are whole."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "include.path", str(tmp_path / "home" / "not-there.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt")
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+    assert "incomplete=1" not in txt, txt[-1500:]
 
 
 # @scenario SC-ai-contain-r5-facts-include

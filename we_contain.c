@@ -1701,6 +1701,7 @@ static char *contain_read_folders;             /* AIContainRead */
 static char *contain_host_read_folders;        /* AIHostRead */
 static char *contain_host_write_folders;       /* AIHostWrite */
 static WpeContainList contain_facts_files;     /* the user's git config files, shown to a git-facts run */
+static char contain_facts_also[WPE_PATH_SIZE]; /* one further file an include names, shown to a git-facts run */
 
 /** wpe_contain_grants_set - Where the folders the user granted for reading come from. */
 void wpe_contain_grants_set(WpeContainGrantsFn fn)
@@ -1724,6 +1725,24 @@ void wpe_contain_facts_files_set(const char *const *files, size_t n)
  for (i = 0; files && i < n; i++)
   if (files[i][0] == '/' && wpe_contain_list_add(&contain_facts_files, files[i]) != 0)
    break;                  /* out of memory: the run is shown fewer files, and its answer says less */
+}
+
+/** wpe_contain_facts_file_also - See we_contain.h. */
+void wpe_contain_facts_file_also(const char *file)
+{
+ if (!file || wpe_path_copy(contain_facts_also, sizeof contain_facts_also, file) != 0)
+  contain_facts_also[0] = '\0';
+}
+
+/** wpe_contain_facts_file_shown - See we_contain.h. */
+int wpe_contain_facts_file_shown(const char *file)
+{
+ size_t i;
+
+ for (i = 0; i < contain_facts_files.n; i++)
+  if (strcmp(contain_facts_files.v[i], file) == 0)
+   return 1;
+ return 0;
 }
 
 /**
@@ -6336,7 +6355,7 @@ static int contain_facts_files_make(WpeContainView *v, const WpeContainProfile *
  for (i = 0; i < contain_facts_files.n; i++)
   if (contain_list_add_existing(&v->ro, contain_facts_files.v[i]))
    return -1;
- return 0;
+ return contain_list_add_existing(&v->ro, contain_facts_also) ? -1 : 0;
 }
 
 /** contain_profile_places - The places that belong to the profile's own kind. */

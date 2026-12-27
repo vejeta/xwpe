@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When your project's git config includes a file outside the project and that
+  file names a hooks folder inside it, the assistant could write there without
+  asking.  It asks now; git is shown that one file to say which folder it is,
+  the assistant's commands are not.
 * The same for a hooks folder that your git settings take only once the project
   has a certain remote (includeIf "hasconfig:remote..."): a write there asks.
 * The assistant could write without asking into a hooks folder that your git

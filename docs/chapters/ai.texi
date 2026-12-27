@@ -1499,11 +1499,12 @@ reason row.
 A hooks folder is followed where git's settings put it: your global git
 config, and the files a config includes, also the ones it takes for another
 branch only (@code{includeIf "onbranch:..."}) or only once there is a certain
-remote (@code{includeIf "hasconfig:remote..."}).  Not covered: a file outside
-the workspace that only the repository's own config includes is not read, and
-neither is a repository whose top is above the workspace; the hooks folder
-those name is protected only if it is @file{.git}, @file{.husky} or another
-name above.
+remote (@code{includeIf "hasconfig:remote..."}).  A file outside the
+workspace that the repository's config includes is shown read-only to the git
+that is asked, never to the assistant's commands, and only the hooks folder
+is taken from it.  Not covered: a repository whose top is above the
+workspace; the hooks folder it names is protected only if it is @file{.git},
+@file{.husky} or another name above.
 
 @item Reads
 @code{read_file}, @code{list_dir}, @code{grep} and @code{glob} run unasked

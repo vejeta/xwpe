@@ -14632,14 +14632,21 @@ static const char *ws_git_hooks_words(const char *dir)
  return ws_git_is_old > 0 ? WS_GIT_FACTS_REPO_HOOKS_OLD : WS_GIT_FACTS_REPO_HOOKS;
 }
 
-/** The listings of the files a repository's config takes for a branch only, one after another. */
+/** Listings of included files, one after another. */
 typedef struct {
  char  *text;
  size_t len;
-} WsBranchListings;
+} WsListings;
 
-/** ws_branch_listings_add - Put one listing behind the others.  Return: 0, or -1 out of memory. */
-static int ws_branch_listings_add(WsBranchListings *all, const char *text, size_t len)
+/** What the included files of one repository gave: those followed on a branch or remote only, and those the
+    sandbox hides unless it is shown them one by one. */
+typedef struct {
+ WsListings later;
+ WsListings hidden;
+} WsIncluded;
+
+/** ws_listings_add - Put one listing behind the others.  Return: 0, or -1 out of memory. */
+static int ws_listings_add(WsListings *all, const char *text, size_t len)
 {
  char *grown;
 
@@ -14653,13 +14660,38 @@ static int ws_branch_listings_add(WsBranchListings *all, const char *text, size_
 }
 
 /**
- * ws_branch_file_ask - Ask git for the values of one file that counts on some branch.
- * @found: takes them, so that a further such file they name is asked about too; @all: receives the listing.
- * Return: 0, or -1 when they could not be had.  A file that is not there has none, and git's own "I cannot read
- * this" is not held against the repository: on that branch git would stop before it runs a hook.
+ * ws_included_is_hidden - Does the sandbox of a question about a repository hide this included file?
+ * @top: its work tree.  Return: 1 for a file outside it that is not one of the user's own config files.
  */
-static int ws_branch_file_ask(const char *dir, const char *top, const char *file, WpeGitFacts *found,
-                              WsBranchListings *all)
+static int ws_included_is_hidden(const char *top, const char *file)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (wpe_contain_facts_file_shown(file)) return 0;
+ if (wpe_path_resolve(file, real, sizeof real) != WPE_PATH_RESOLVED) return 1;
+ return !wpe_path_lies_in(top, real);
+}
+
+/** ws_included_for_later - Is @file one that git follows on some branch or remote only? */
+static int ws_included_for_later(const WpeGitFacts *found, const char *file)
+{
+ size_t i;
+
+ for (i = 0; i < found->nbranch; i++)
+  if (strcmp(found->branch[i], file) == 0) return 1;
+ return 0;
+}
+
+/**
+ * ws_included_ask - Ask git for the values of one included file.
+ * @hidden: 1 shows the file, read-only and alone, to this one question and asks for it without what it includes;
+ * @found: takes them, so that the files they name can be asked about too; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none.  One that is not a regular
+ * file, or that a hidden file's question cannot read, is not known.  Git's own "I cannot read this" about a
+ * file it sees anyway is not held against the repository: there git would stop before it runs a hook.
+ */
+static int ws_included_ask(const char *dir, const char *top, const char *file, int hidden, WpeGitFacts *found,
+                           WsListings *all)
 {
  char quoted[WS_QUOTED_PATH_SIZE], words[WS_QUOTED_PATH_SIZE + sizeof "config --file  " WS_GIT_FACTS_REPO_CONFIG];
  struct stat st;
@@ -14667,36 +14699,51 @@ static int ws_branch_file_ask(const char *dir, const char *top, const char *file
  size_t len;
  int ok;
 
- if (stat(file, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
- if (ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
-     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z --includes", quoted) != WPE_FMT_OK)
+ if (stat(file, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+ if (!S_ISREG(st.st_mode) || ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
+     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z %s", quoted,
+                   hidden ? "--no-includes" : "--includes") != WPE_FMT_OK)
   return -1;
+ if (hidden) wpe_contain_facts_file_also(file);
  text = ws_git_answer(dir, words, 0, &len);
- if (!text) return ws_git_answer_refused ? 0 : -1;
- ok = ws_branch_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
+ wpe_contain_facts_file_also(NULL);
+ if (!text) return !hidden && ws_git_answer_refused ? 0 : -1;
+ ok = ws_listings_add(all, text, len) == 0 &&
+      (hidden ? wpe_gitfacts_take_hidden_config(found, text, len, top)
+              : wpe_gitfacts_take_branch_config(found, text, len, top)) == 0;
  free(text);
  return ok ? 0 : -1;
 }
 
 /**
- * ws_branch_listings - The values of the files this repository's config takes for a branch only.
- * @config/@len: the listing git gave; @all: receives theirs, free all->text.
+ * ws_included_listings - The values of the included files git's listing of a repository left out.
+ * @config/@len: that listing; @all: receives theirs, free both texts.
  * Return: 0, or -1 when one could not be had.
  *
- * What the user gets: a hooks folder such a file names is asked about before he checks that branch out.  A
- * repository with no such include costs no start of git.
+ * What the user gets: a hooks folder named by a file for another branch or remote, or by a file outside the
+ * workspace that the project includes, is asked about.  A repository with neither costs no start of git.  From a
+ * file outside only the hooks folder is taken, and the files it includes are looked at the same way; their
+ * number has the bound of the includes.
  */
-static int ws_branch_listings(const char *dir, const char *top, const char *config, size_t len, WsBranchListings *all)
+static int ws_included_listings(const char *dir, const char *top, const char *config, size_t len, WsIncluded *all)
 {
- WpeGitFacts found;
+ WpeGitFacts seen, outside;
  size_t i;
  int ok;
 
- wpe_gitfacts_init(&found);
- ok = wpe_gitfacts_take_config(&found, config, len, top) == 0;
- for (i = 0; ok && i < found.nbranch; i++)
-  ok = ws_branch_file_ask(dir, top, found.branch[i], &found, all) == 0;
- wpe_gitfacts_free(&found);
+ wpe_gitfacts_init(&seen);
+ wpe_gitfacts_init(&outside);
+ ok = wpe_gitfacts_take_config(&seen, config, len, top) == 0;
+ for (i = 0; ok && i < seen.nincluded; i++)
+  if (ws_included_is_hidden(top, seen.included[i]))
+   ok = ws_included_ask(dir, top, seen.included[i], 1, &outside, &all->hidden) == 0;
+  else if (ws_included_for_later(&seen, seen.included[i]))
+   ok = ws_included_ask(dir, top, seen.included[i], 0, &seen, &all->later) == 0;
+ for (i = 0; ok && i < outside.nincluded; i++)     /* what a hidden file includes, git has not followed either */
+  ok = ws_included_ask(dir, top, outside.included[i], 1, &outside, &all->hidden) == 0;
+ ok = ok && !seen.failed && !outside.failed;
+ wpe_gitfacts_free(&seen);
+ wpe_gitfacts_free(&outside);
  return ok ? 0 : -1;
 }
 
@@ -14708,15 +14755,17 @@ static void ws_facts_take_answers(WpeGitFacts *facts, WpeGitFacts *own, const ch
                                   const char *hooks, const char *config, size_t len)
 {
  WpeGitFacts *into[2] = { facts, own };
- WsBranchListings branch = { NULL, 0 };
- int i, whole = hooks && config && ws_branch_listings(dir, top, config, len, &branch) == 0;
+ WsIncluded more = { { NULL, 0 }, { NULL, 0 } };
+ int i, whole = hooks && config && ws_included_listings(dir, top, config, len, &more) == 0;
 
  for (i = 0; i < 2 && into[i]; i++)
   if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
       wpe_gitfacts_take_config(into[i], config, len, top) != 0 ||
-      wpe_gitfacts_take_branch_config(into[i], branch.text, branch.len, top) != 0 || !whole)
+      wpe_gitfacts_take_branch_config(into[i], more.later.text, more.later.len, top) != 0 ||
+      wpe_gitfacts_take_hidden_config(into[i], more.hidden.text, more.hidden.len, top) != 0 || !whole)
    wpe_gitfacts_fail(into[i]);
- free(branch.text);
+ free(more.later.text);
+ free(more.hidden.text);
 }
 
 /**

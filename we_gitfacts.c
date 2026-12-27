@@ -37,6 +37,11 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 /* How the keys begin, as git prints them, of the includes a later checkout or a new remote turns on. */
 #define GF_BRANCH_INCLUDE  "includeif.onbranch:"
 #define GF_REMOTE_INCLUDE  "includeif.hasconfig:"
+/* How much of a listing counts: all of it; all but the identity (the file is not followed now); or the hooks
+   folder and the includes alone (the file is one the sandbox shows for this question only). */
+#define GF_TAKE_ALL        0
+#define GF_TAKE_NOT_NOW    1
+#define GF_TAKE_HOOKS      2
 /* The key the answer about the user's own files alone is kept under: no repository has it. */
 #define GF_USERS_OWN       ""
 
@@ -63,6 +68,9 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nbranch; i++)
   free(f->branch[i]);
  free(f->branch);
+ for (i = 0; i < f->nincluded; i++)
+  free(f->included[i]);
+ free(f->included);
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   free(f->git_identity[i]);
   free(f->user_git_identity[i]);
@@ -479,32 +487,32 @@ static int gf_key_is_for_later(const char *key)
         strncmp(key, GF_REMOTE_INCLUDE, sizeof GF_REMOTE_INCLUDE - 1) == 0;
 }
 
-/** gf_add_branch_file - Remember a file git takes for a branch only, once.  Return: 0, or -1 out of memory. */
-static int gf_add_branch_file(WpeGitFacts *f, const char *path)
+/** gf_add_name - Put @path in one of the lists of included files, once.  Return: 0, or -1 out of memory. */
+static int gf_add_name(WpeGitFacts *f, char ***list, size_t *n, const char *path)
 {
  char **v;
  size_t i;
 
- for (i = 0; i < f->nbranch; i++)
-  if (strcmp(f->branch[i], path) == 0)
+ for (i = 0; i < *n; i++)
+  if (strcmp((*list)[i], path) == 0)
    return 0;
- if (f->nbranch >= GF_FILES_MAX) {
+ if (*n >= GF_FILES_MAX) {
   f->failed = 1;
   return 0;
  }
- v = realloc(f->branch, (f->nbranch + 1) * sizeof *v);
+ v = realloc(*list, (*n + 1) * sizeof *v);
  if (!v)
   return -1;
- f->branch = v;
- v[f->nbranch] = strdup(path);
- return v[f->nbranch] ? (f->nbranch++, 0) : -1;
+ *list = v;
+ v[*n] = strdup(path);
+ return v[*n] ? ((*n)++, 0) : -1;
 }
 
 /**
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
  * is on another branch, and git's own listing does not show it.  One that is
- * for a branch is also kept to be asked about.
+ * for a branch is also listed as one to be asked about.
  * @f/@key/@value/@dir/@origin_dir: as gf_take_value.  The whole value is the path
  * (a blank is a part of it), and "~/" is the home git takes it for, $HOME.
  */
@@ -520,13 +528,12 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
   return -1;
- if (!gf_key_is_for_later(key))
+ if (path[0] == '/' ? wpe_path_copy(whole, sizeof whole, path) != 0
+                    : wpe_path_join(whole, sizeof whole, base, path) != 0)
   return 0;
- if (path[0] == '/')
-  return gf_add_branch_file(f, path);
- if (wpe_path_join(whole, sizeof whole, base, path) != 0)
-  return 0;
- return gf_add_branch_file(f, whole);
+ if (gf_add_name(f, &f->included, &f->nincluded, whole) != 0)
+  return -1;
+ return gf_key_is_for_later(key) ? gf_add_name(f, &f->branch, &f->nbranch, whole) : 0;
 }
 
 /**
@@ -618,9 +625,9 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, 
 /**
  * gf_take_entry - One "origin NUL key NL value NUL" pair of the -z listing.
  * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue";
- * @counts: 0 for a file that does not count now, which gives no identity.
+ * @take: how much of the file counts (GF_TAKE_*).
  */
-static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir, int counts)
+static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir, int take)
 {
  char origin_dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  char *nl = strchr(entry, '\n');
@@ -643,13 +650,15 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
    return -1;
   gf_dir_of(file, origin_dir, sizeof origin_dir);
  }
- if (counts && gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
+ if (take == GF_TAKE_ALL && gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
   return -1;
+ if (take == GF_TAKE_HOOKS && !gf_key_is_include(entry) && strcmp(entry, GF_HOOKS_KEY) != 0)
+  return 0;
  return gf_take_value(f, entry, value, dir, origin_dir);
 }
 
-/** gf_take_listing - Every entry of a -z listing.  @counts: as gf_take_entry.  Return: 0, or -1 out of memory. */
-static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int counts)
+/** gf_take_listing - Every entry of a -z listing.  @take: as gf_take_entry.  Return: 0, or -1 out of memory. */
+static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int take)
 {
  size_t at = 0;
 
@@ -670,7 +679,7 @@ static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const ch
   memcpy(copy, entry, elen);
   copy[elen] = '\0';
   at += elen < len - at ? elen + 1 : elen;
-  if (gf_take_entry(f, origin, copy, dir, counts) != 0) {
+  if (gf_take_entry(f, origin, copy, dir, take) != 0) {
    free(copy);
    return -1;
   }
@@ -682,13 +691,19 @@ static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const ch
 /** wpe_gitfacts_take_config - See we_gitfacts.h. */
 int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
 {
- return gf_take_listing(f, buf, len, dir, 1);
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_ALL);
 }
 
 /** wpe_gitfacts_take_branch_config - See we_gitfacts.h. */
 int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
 {
- return gf_take_listing(f, buf, len, dir, 0);
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_NOT_NOW);
+}
+
+/** wpe_gitfacts_take_hidden_config - See we_gitfacts.h. */
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+{
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_HOOKS);
 }
 
 /** gf_inside - Does @path lie at or under @folder? */

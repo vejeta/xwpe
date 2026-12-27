@@ -63,6 +63,8 @@ typedef struct WpeGitFacts {
                                    "includeIf.hasconfig"): their values are asked for, since his next checkout or
                                    remote makes them count */
  size_t nbranch;
+ char **included;               /* every config file an include names, followed now or not */
+ size_t nincluded;
 } WpeGitFacts;
 
 /* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
@@ -103,6 +105,11 @@ int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const 
    the identity git commits as is left as it is: that file does not count now.
    0, or -1 out of memory. */
 int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+
+/* The listing of one file the sandbox hides from the other questions (no --includes):
+   only the hooks folder it names and the files it includes are taken from it.
+   0, or -1 out of memory. */
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);
