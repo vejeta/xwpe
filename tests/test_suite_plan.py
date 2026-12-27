@@ -741,7 +741,8 @@ def test_the_seed_factor_of_a_display_layer_is_the_runners_minutes_over_its_own_
 # @scenario SC-platform-suite-plan-16
 def test_fit_names_the_layer_that_does_not_fit_and_the_record_a_display_layer_with_no_times():
     ncurses = ids_of("test_a", rows=2)
-    display = ["tests/x11/test_f%d.py::test_0" % n for n in range(8)]
+    # One row more than the layer has jobs: one job gets two, of 25 minutes each below.
+    display = ["tests/x11/test_f%d.py::test_0" % n for n in range(suite_plan.DISPLAY_JOBS_MAX + 1)]
     no_times = record_of({node: 60 for node in ncurses})
     assert suite_plan.fit_problems(no_times, ncurses + display) == []
     found = suite_plan.record_problems(no_times, ncurses + display)
