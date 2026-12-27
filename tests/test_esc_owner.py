@@ -60,6 +60,7 @@ ALT_K = "\033k"                  # Execute Make
 ALT_Q = "\033q"
 CTRL_G = "\x07"
 F6 = "\033[17~"
+ESC_REPORT = "\033[27u"          # Esc as a terminal with a key protocol sends it
 
 
 def _trace_path(tmp_path):
@@ -701,8 +702,9 @@ def test_G11b_ctrl_c_ends_nothing_else(tmp_path):
 def test_G12_esc_not_program_text(tmp_path):
     """Esc while debugged program takes typed text: nothing reaches the program.
     The program prints READY, does ONE read(stdin), logs every byte it reads,
-    then stops at a breakpoint. Esc is below 32, so e_key_is_program_text
-    returns 0 and the Esc byte never reaches the program; the text typed for it does.
+    then stops at a breakpoint.  Esc is typed in the middle of the line, while
+    the read still waits: it is below 32, so e_key_is_program_text returns 0
+    and the Esc byte never reaches the program; the text around it does.
     """
     trace = _trace_path(tmp_path)
     stdin_log = tmp_path / "stdin.log"
@@ -736,11 +738,14 @@ def test_G12_esc_not_program_text(tmp_path):
         assert wait_trace(w, trace, "debugger run takes the program's keys", tmo=15), \
             "the editor never handed the keys to the program:\n" + ui_trace_tail(trace)
         # The program is now blocked in read() waiting for stdin
-        # Send "hello" and Enter: the line-buffered pty delivers it to the program
-        w.key("h", "e", "l", "l", "o", delay=0.15)
+        # Type "hel", Esc, "lo" and Enter: the line-buffered pty delivers the
+        # line to the one read(), so a passed-on Esc would be in it.  Esc goes
+        # as the terminal's own report of it: a bare byte followed by a letter
+        # reads as Alt-letter when a busy editor finds both waiting.
+        w.key("h", "e", "l", delay=0.15)
+        w.key(ESC_REPORT, delay=0.3)
+        w.key("l", "o", delay=0.15)
         w.key("\r", delay=0.4)
-        # Now send Esc - it must NOT reach the program (e_key_is_program_text)
-        w.key(ESC, delay=0.5)
         # The program should have received "hello\n" but NOT the ESC byte (0x1b)
         def _stdin_log_has_hello():
             if not stdin_log.exists():
@@ -748,7 +753,7 @@ def test_G12_esc_not_program_text(tmp_path):
             content = stdin_log.read_bytes()
             got_esc = b"\x1b" in content
             assert not got_esc, "program should NOT have received ESC byte (0x1b)"
-            return b"hello" in content
+            return b"hello\n" in content
 
         assert wait_until(w, _stdin_log_has_hello, tmo=5,
                           what="the program to receive 'hello'"), \
