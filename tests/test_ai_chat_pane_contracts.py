@@ -277,14 +277,15 @@ def test_caret_stays_in_the_file_window_while_a_background_edit_finishes(tmp_pat
 
     wpe_ai_window_locked() refuses keys while the edit owns the file window
     (the review must see the text it was sent, not text typed mid-wait), so
-    the probe here is the one the user actually feels: once the task's done
-    message is traced (the lock is freed in the same call that frees the
-    op), a keystroke must insert into the FILE, proving the caret is there
-    and not left parked in the pane the task spun in.
+    a key typed during the wait says so on the status row and changes
+    nothing.  Once the task's done message is traced (the lock is freed in the
+    same call that frees the op), a keystroke must insert into the FILE,
+    proving the caret is there and not left parked in the pane the task spun
+    in.
     """
     with WpeSession(str(tmp_path), SEED,
                     env_extra=_env(tmp_path, SEED,
-                                   XWPE_AI_MOCK_DELAY_MS=str(int(2500 * WAIT_SCALE)))) as s:
+                                   XWPE_AI_MOCK_DELAY_MS=str(int(4000 * WAIT_SCALE)))) as s:
         before = s.display()
         file_y = title_row(before, "t.c")
 
@@ -294,6 +295,11 @@ def test_caret_stays_in_the_file_window_while_a_background_edit_finishes(tmp_pat
         s.key("\r", delay=0.8)
         assert _seen_within(s, "[AI edit] working", 3), \
             "the edit never started:\n" + "\n".join(s.display())
+        s.key("Q")
+        assert _seen_within(s, "The assistant is working on this window", 3), \
+            "a key typed during the edit was not refused:\n" + "\n".join(s.display())
+        assert not any("Qint main" in r for r in s.display()), \
+            "a key typed during the edit reached the file:\n" + "\n".join(s.display())
         assert _traced_within(s, tmp_path, "edit no-change", 10), _trace(tmp_path)
         s._drain(0.3)
         s.key("Z")
