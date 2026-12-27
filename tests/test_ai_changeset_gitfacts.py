@@ -531,3 +531,59 @@ def test_a_run_that_changes_nothing_that_steers_git_leaves_the_users_attributes_
     assert _row(rows, "a.dat"), "no row for a.dat:\n" + "\n".join(rows)
     assert "runhash now steered=0" in txt, txt
     assert "without your filters" not in pane, pane
+
+
+RUN_DONE = "agent done"
+
+
+def _write_at_auto(tmp_path, ws, target, env=None):
+    """Let the assistant write @target with its edit tool at auto and refuse the box, if one comes; the trace."""
+    trace = tmp_path / "trace.txt"
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE wrote it" % (target, SCRIPT)
+    extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+             "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state")}
+    extra.update(env or {})
+    boxed = gui_owner.box_settled("diff-box")
+    with WpeSession(str(ws), ORIG, env_extra=extra, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("write it")
+        s.key("\r")
+        wait_until(s, lambda: any(w in _trace_text(trace) for w in (boxed, "agent tool write_file", RUN_DONE)), 60,
+                   what="the box of the write, or the write")
+        if boxed in _trace_text(trace):
+            s.key("n", delay=0.8)
+        wait_until(s, lambda: RUN_DONE in _trace_text(trace) or REVIEW_SETTLED in _trace_text(trace), 60,
+                   what="the end of the run")
+    return _trace_text(trace)
+
+
+def _old_git(tmp_path):
+    """A stand-in for a git older than 2.31, and its environment.  It says that version and prints an option of
+    rev-parse it does not know back as a line of the answer; the paths after it are then as git writes them without
+    the option.  It keeps the words of every start in git.log."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "git").write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = "--version" ]; then echo "git version 2.30.2"; exit 0; fi\n'
+        'n=$#; i=0\n'
+        'while [ $i -lt $n ]; do a=$1; shift; i=$((i+1))\n'
+        '  if [ "$a" = --path-format=absolute ]; then echo "$a"; else set -- "$@" "$a"; fi\n'
+        'done\n'
+        'exec %s "$@"\n' % shlex.quote(host_git.real_path()))
+    (folder / "git").chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
+    """A git older than 2.31 does not know --path-format.  A hooks folder with a blank in its name is learned from
+    such a git all the same, so a write into it asks."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "core.hooksPath", "my hooks")
+    (ws / "my hooks").mkdir()
+    txt = _write_at_auto(tmp_path, ws, "my hooks/pre-commit", env=_old_git(tmp_path))
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "my hooks" / "pre-commit").exists()

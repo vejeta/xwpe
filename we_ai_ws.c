@@ -14196,6 +14196,20 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 #define WS_GIT_MINOR_MIN   31
 #define WS_GIT_VERSION_ROOM 48
 
+static int ws_git_is_old = -1;            /* 1: older than 2.31; -1: git has not said its version yet */
+
+/**
+ * ws_git_version_note - Read git's answer to "--version" and keep whether it is older than 2.31.
+ * @out: the answer, or NULL; @major/@minor: receive the version.
+ * Return: 1 when the version was read.
+ */
+static int ws_git_version_note(const char *out, int *major, int *minor)
+{
+ if (!out || sscanf(out, "git version %d.%d", major, minor) != 2) return 0;
+ ws_git_is_old = *major < WS_GIT_MAJOR_MIN || (*major == WS_GIT_MAJOR_MIN && *minor < WS_GIT_MINOR_MIN);
+ return 1;
+}
+
 /**
  * ws_git_new_enough - Is the git that would commit one the commit line can use?  Says so when it is not.
  * @f: any window of the editor.
@@ -14221,8 +14235,7 @@ static int ws_git_new_enough(FENSTER *f)
   return 0;                     /* stopped by the user: nothing is committed */
  }
  if (!out) return 1;
- if (sscanf(out, "git version %d.%d", &major, &minor) != 2 ||
-     major > WS_GIT_MAJOR_MIN || (major == WS_GIT_MAJOR_MIN && minor >= WS_GIT_MINOR_MIN)) {
+ if (!ws_git_version_note(out, &major, &minor) || !ws_git_is_old) {
   free(out);
   return 1;
  }
@@ -14278,6 +14291,8 @@ static void ws_file_run_facts(const char *path, int *exec, int *shebang)
 #define WS_GIT_FACTS_USER_ARGS "config --list --show-origin -z --includes"
 #define WS_GIT_FACTS_REPO_CONFIG "config --list --show-origin -z --includes"
 #define WS_GIT_FACTS_REPO_HOOKS "rev-parse --path-format=absolute --git-path hooks " WPE_GITFACTS_STATE_PATHS
+/* The same in words a git older than 2.31 knows: it answers relative to the folder it is asked in. */
+#define WS_GIT_FACTS_REPO_HOOKS_OLD "rev-parse --git-path hooks " WPE_GITFACTS_STATE_PATHS
 #define WS_GIT_FACTS_NO_REPO ".no-repository"
 /* The line the review and the pane say when git's answer could not be had. */
 #define WS_GIT_FACTS_FAILED "[AI] the files your git runs could not be listed: files git runs may be unmarked below"
@@ -14597,6 +14612,27 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUser
 }
 
 /**
+ * ws_git_hooks_words - The words that ask this git where the hooks of a repository are.
+ * @dir: a folder git can be asked in.
+ *
+ * What the user gets: with a git older than 2.31 the editor still learns the folder, and asks before a write there.
+ * The version is asked once; a git that gave none is taken for a current one and asked again the next time.
+ */
+static const char *ws_git_hooks_words(const char *dir)
+{
+ size_t len;
+ int major, minor;
+ char *out;
+
+ if (ws_git_is_old < 0) {
+  out = ws_git_answer(dir, "--version", 0, &len);
+  (void)ws_git_version_note(out, &major, &minor);
+  free(out);
+ }
+ return ws_git_is_old > 0 ? WS_GIT_FACTS_REPO_HOOKS_OLD : WS_GIT_FACTS_REPO_HOOKS;
+}
+
+/**
  * ws_facts_take_repository - Ask git, inside one repository, where its hooks
  * are and what its config says.
  * @facts: receives the places; @own: facts of this repository alone that receive them too, or NULL;
@@ -14608,7 +14644,8 @@ static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const
 {
  WpeGitFacts *into[2] = { facts, own };
  size_t len, unused, i;
- char *config, *hooks = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &unused);
+ const char *words = ws_git_hooks_words(dir);
+ char *config, *hooks = ws_git_answer(dir, words, 0, &unused);
  int refused = ws_git_answer_refused;
 
  config = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
@@ -14645,7 +14682,7 @@ typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsA
    was cut, each is there or is not, and no text has to say it (a project's config may end in any byte). */
 #define WS_FACTS_LINE \
  "O=\"$" WS_ROOM_OUT_VAR "\"; f() { (cd \"$2\" && " \
- WS_GIT_WORD " " WS_GIT_FACTS_REPO_HOOKS " >\"$O/$1.hooks\" 2>/dev/null && " \
+ WS_GIT_WORD " %s >\"$O/$1.hooks\" 2>/dev/null && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
  "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1.part\" && " \
  "mv \"$O/$1.part\" \"$O/$1\" || exit 3; }" WS_BATCH_RUN
@@ -14674,7 +14711,7 @@ static WsGitReply ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts 
  int i;
 
  for (i = 0; i < n; i++) dir[i] = place[i].dir;
- if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
+ if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE, ws_git_hooks_words(dir[0])) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
  wpe_ai_wait_late_ends(n == 1);
  reply = ws_git_batch(WS_GITQ_FACTS, cmd, WS_GIT_KIND_FACTS_REPO, dir, n, got, 1);
  wpe_ai_wait_late_ends(1);
@@ -14726,6 +14763,7 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
  WpePace pace;
 
  wpe_pace_begin(&pace, limit, WS_BATCH_FILES);
+ if (n > 1) (void)ws_git_hooks_words(place[0].dir);        /* not part of the time the first start takes */
  for (from = 0; !stop && from < n; from += over) {
   k = n - from < next ? n - from : next;
   if (n > WS_BATCH_FILES) {

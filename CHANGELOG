@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
+  into your hooks folder without asking when its name has a space: the editor
+  asked git in words that this git does not know.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

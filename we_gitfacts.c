@@ -336,22 +336,35 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i)
  return i < f->nfiles ? f->files[i] : NULL;
 }
 
-/** gf_take_state_lines - The files git's answer hangs on, one a line, absolute.  Return: 0, or -1 out of memory. */
-static int gf_take_state_lines(WpeGitFacts *f, const char *lines)
+/** gf_take_state_line - One file of the lines, against @dir when git wrote it relative.  Return: 0, or -1 out of memory. */
+static int gf_take_state_line(WpeGitFacts *f, const char *line, size_t n, const char *dir)
 {
- char path[WPE_PATH_SIZE];
+ char word[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (n >= sizeof word) {
+  f->failed = 1;                /* it could not be watched */
+  return 0;
+ }
+ memcpy(word, line, n);
+ word[n] = '\0';
+ if (word[0] == '/')
+  return gf_add_state(f, word);
+ if (wpe_path_join(path, sizeof path, dir, word) != 0) {
+  f->failed = 1;
+  return 0;
+ }
+ return gf_add_state(f, path);
+}
+
+/** gf_take_state_lines - The files git's answer hangs on, one a line.  Return: 0, or -1 out of memory. */
+static int gf_take_state_lines(WpeGitFacts *f, const char *lines, const char *dir)
+{
  size_t n;
 
  for (lines += strspn(lines, "\r\n"); *lines; lines += strspn(lines, "\r\n")) {
   n = strcspn(lines, "\r\n");
-  if (n >= sizeof path)
-   f->failed = 1;               /* it could not be watched */
-  else {
-   memcpy(path, lines, n);
-   path[n] = '\0';
-   if (gf_add_state(f, path) != 0)
-    return -1;
-  }
+  if (gf_take_state_line(f, lines, n, dir) != 0)
+   return -1;
   lines += n;
  }
  return 0;
@@ -369,7 +382,7 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
  }
  memcpy(word, answer, n);
  word[n] = '\0';
- return gf_take_state_lines(f, answer + n) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
+ return gf_take_state_lines(f, answer + n, dir) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
 }
 
 /**

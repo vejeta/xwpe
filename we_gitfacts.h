@@ -83,7 +83,8 @@ void wpe_gitfacts_free(WpeGitFacts *f);
 
 /* The answer of `git rev-parse --git-path hooks`, asked in @dir (the work tree):
    the folder git runs the repository's hooks from.  Each line after the first is a file git's answer hangs on
-   (WPE_GITFACTS_STATE_PATHS), there or not.  0, or -1 out of memory. */
+   (WPE_GITFACTS_STATE_PATHS), there or not.  A path git wrote relative (an older git has no
+   --path-format) is taken against @dir.  0, or -1 out of memory. */
 #define WPE_GITFACTS_STATE_PATHS "--git-path HEAD --git-path config.worktree --git-path reftable/tables.list"
 int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir);
 
