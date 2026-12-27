@@ -31778,8 +31778,10 @@ int e_ai_menu(FENSTER *f)
  xe = xa + w;
  ye = MAXSLNS - 2;                        /* bottom edge just above the bar...   */
  ya = ye - (n + 1);                       /* ...so the list opens upward         */
- if (ya < 1)
+ if (ya < 1) {                            /* too low a screen for all of them: the engine shows what fits and scrolls */
   ya = 1;
+  ye = ya + n + 1;
+ }
  g_ai_menu_open = 1;                      /* the row keeps naming Alt-A O: the menu's O opens the question */
  verdict = ai_menu_run_dropdown(items, xa, ya, xe, ye, f);
  g_ai_menu_open = 0;

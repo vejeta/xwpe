@@ -26,6 +26,11 @@ Bugs fixed in 1.6.x:
 * What changed in your files between two tasks of a hosted engine, while no turn
   ran, was in no review and nobody said so.  The pane names those files now, as
   your next task starts.
+* On a terminal of 15 rows or fewer, Alt-A O did not open the assistant's
+  review: the row of that key was below the end of the menu.  A menu that is
+  taller than the screen scrolls now, a ^ or a v in its frame says that there is
+  more, and the letters of all its rows work.  The menus of the menu bar, which
+  such a screen did not show at all, do the same.
 * A y at a question of the assistant whose text goes on below the box says
   "Read to the end first: PgDn".  It could say "Press y again in a second",
   which did not help.

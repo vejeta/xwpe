@@ -40426,8 +40426,11 @@ int e_lsp_ui_menu(FENSTER *f)
  xe = xa + w;
  ye = MAXSLNS - 2;                        /* bottom edge just above the bar...   */
  ya = ye - (n + 1);                       /* ...so the list opens upward         */
- if (ya < 1)
+ if (ya < 1)                              /* too low a screen for all of them: the engine shows what fits and scrolls */
+ {
   ya = 1;
+  ye = ya + n + 1;
+ }
  /* The dropdown hangs from no menu-bar entry and its rows advertise
     "Alt-Q <letter>", a prefix and a letter: the engine is told so, which keeps
     a second Alt-Q (or the Alt form of a row letter) from running a row and

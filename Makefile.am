@@ -3373,6 +3373,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_menu_help.py \
   tests/wayland/test_keymap.py \
   tests/wayland/test_menu_nav.py \
+  tests/wayland/test_menu_low_screen.py \
   tests/wayland/test_editor_options.py \
   tests/wayland/test_number_fields.py \
   tests/x11/conftest.py \
@@ -3994,6 +3995,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_macos_platform.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
+  tests/test_menu_low_screen.py \
   tests/test_menu_run.py \
   tests/test_modern_keys.py \
   tests/test_opt_dialog_buttons.py \
@@ -4348,6 +4350,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_lsp_start_box_letters.py \
   tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
+  tests/x11/test_menu_low_screen.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
   tests/x11/test_palette_symbols.py \

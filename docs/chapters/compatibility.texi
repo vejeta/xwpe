@@ -491,6 +491,13 @@ keep a dropdown at its old place after the screen changed size.  xwpe draws
 the selected entry and the dropdown again, moving the dropdown left when
 its right edge would otherwise leave the screen.  The reason: the menu you
 are navigating must remain visible and every complete row usable.
+
+@item A menu with more rows than the screen
+The original did not draw such a menu.  xwpe shows the rows that fit and
+scrolls them with the arrows, @key{Home}, @key{End} and the wheel; a @samp{^}
+or a @samp{v} in the frame says that there are more, and a click on it goes
+there.  The letter of a row runs it whether the row is in view or not.  The
+reason: a terminal in a split window is often lower than a menu.
 @end table
 
 @section What a question answers when its box is not drawn
