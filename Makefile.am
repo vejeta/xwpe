@@ -3267,6 +3267,12 @@ EXTRA_DIST = \
   tests/test_start_question.py \
   tests/test_start_question_boxes.py \
   tests/test_start_question_net.py \
+  tests/test_start_question_low.py \
+  tests/x11/test_start_question_low.py \
+  tests/wayland/test_start_question_low.py \
+  tests/test_list_window_small.py \
+  tests/x11/test_list_window_small.py \
+  tests/wayland/test_list_window_small.py \
 tests/stubs/slowbuild/gcc \
   tests/test_commands_narrow_and_wide.py \
   tests/test_compile.py \

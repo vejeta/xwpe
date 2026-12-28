@@ -60,8 +60,7 @@ we_fl_unix.c WpeFileManagerOptions 79
 we_fl_unix.c WpeHandleFileManager 958
 we_fl_unix.c WpeSearchFiles 122
 we_fl_unix.c e_data_eingabe 132
-we_fl_unix.c e_data_first 141
-we_fl_unix.c e_data_schirm 65
+we_fl_unix.c e_data_first 140
 we_fl_unix.c e_ed_man 114
 we_fl_unix.c e_make_funct 95
 we_lsp.c lsp_answer_request 76
