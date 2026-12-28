@@ -181,8 +181,28 @@ def test_a_project_kept_in_a_credential_place_is_refused_and_not_run_hidden(tmp_
         tmp_path, [python_command(work, "list", str(work))],
         env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
     assert done, trace
-    assert "would show a place your credentials are kept in" in results[0], \
-        "the command was not refused with its reason: " + results[0]
+    said = " ".join(results[0].split())
+    for words in ("a place your credentials are kept in",
+                  "%s (AIContainRead) holds %s" % (home, home / ".password-store"),
+                  "Remove %s from AIContainRead, or move your project out of %s." % (home, home / ".password-store")):
+        assert words in said, "the refusal does not say %r: %s" % (words, said)
+
+
+# @scenario SC-ai-contain-54b
+def test_a_workspace_that_is_the_home_with_a_credential_place_listed_says_which_to_change(tmp_path):
+    """Listing ~/.ssh to read while the workspace is the home is refused, and
+    the line names the workspace, the listed folder and the way out."""
+    _plant(tmp_path)
+    install_probe(tmp_path)
+    listed = tmp_path / ".ssh"
+    results, trace, done = run_for_results(
+        tmp_path, [python_command(tmp_path, "list", str(listed))],
+        env_extra={"XWPE_AI_CONTAIN_READ": str(listed)})
+    assert done, trace
+    said = " ".join(results[0].split())
+    for words in ("your workspace %s holds %s, a place your credentials are kept in" % (tmp_path, listed),
+                  "Remove %s from AIContainRead, or open a project folder." % listed):
+        assert words in said, "the refusal does not say %r: %s" % (words, said)
 
 
 # Logins and histories a listed home must not show either (one list owns them all).
