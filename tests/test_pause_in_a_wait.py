@@ -55,9 +55,9 @@ def _asleep_s(seconds):
     return round(gui_owner.scaled(seconds))
 
 
-# A call that waits (sleep, read) goes on after a debugger stopped the program in it.  FreeBSD's kernel ends it (EINTR),
-# and NetBSD's does for the signal of a Pause, which goes to the program there.
-A_STOPPED_WAIT_GOES_ON = not sys.platform.startswith(("freebsd", "netbsd"))
+# A call that waits (sleep, read) goes on after a debugger stopped the program in it.  FreeBSD's and OpenBSD's kernels
+# end it (EINTR), and NetBSD's does for the signal of a Pause, which goes to the program there.
+A_STOPPED_WAIT_GOES_ON = not sys.platform.startswith(("freebsd", "netbsd", "openbsd"))
 
 
 def _run_by_this_python(source):
