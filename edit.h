@@ -1696,8 +1696,6 @@ extern void (*WpeDisplayEnd)(void);
 extern void (*WpeDisplayReleaseFromHandler)(void);
 void e_t_wait_for_enter_on_raw_terminal(void);
 
-int e_put_pic_xrect(PIC *pic);
-int e_get_pic_xrect(int xa, int ya, int xe, int ye, PIC *pic);
 #if defined(NEWSTYLE) && !defined(NO_XWINDOWS)
 int e_make_xrect(int xa, int ya, int xe, int ye, int sw);
 int e_make_xrect_abs(int xa, int ya, int xe, int ye, int sw);

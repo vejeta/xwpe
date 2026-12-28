@@ -408,9 +408,14 @@ static void e_x_render_cell(int sc, int px, int py, int cw,
 #ifdef HAVE_XFT
 /* Repaint one cell at the cursor position with the Xft renderer.  inverted
    swaps fg/bg: the cell the cursor now occupies is drawn reverse-video, the
-   cell it just left is restored to normal video.  Honours the CELL_WIDE flag. */
+   cell it just left is restored to normal video.  Honours the CELL_WIDE flag.
+   The cell it left can be outside a screen that has shrunk since: there is
+   nothing to restore there. */
 static void e_xft_paint_cursor_cell(int cx, int cy, int inverted)
 {
+ if (!SCHIRM_INBOUNDS(cx, cy))
+  return;
+
  int ch = e_gt_char(cx, cy);
  int raw = e_gt_col(cx, cy);
  int attr = ATTR_BASE(raw);
@@ -461,7 +466,7 @@ int fk_show_cursor()
 #endif /* HAVE_XFT */
  {
   /* Original core X font cursor rendering */
-  if (old_cursor_x > 0 || old_cursor_y > 0)
+  if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
   {
    int oc = e_gt_char(old_cursor_x, old_cursor_y);
    int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
@@ -1167,6 +1172,28 @@ static int wpe_x_dump_ppm(const char *path)
 }
 #endif /* NO_XWINDOWS */
 
+#ifdef NEWSTYLE
+/**
+ * e_x_clear_inside_window - No frame line is left inside a window's text.
+ * @f: the window.
+ *
+ * Only cells of the screen are cleared, on all four sides: on a very small
+ * screen a window can be larger than the screen.
+ */
+static void e_x_clear_inside_window(const FENSTER *f)
+{
+ int top = f->a.y + 1 > 0 ? f->a.y + 1 : 0;
+ int left = f->a.x + 1 > 0 ? f->a.x + 1 : 0;
+ int right = f->e.x < MAXSCOL ? f->e.x : MAXSCOL;
+ int bottom = f->e.y < MAXSLNS ? f->e.y : MAXSLNS;
+ int i, j;
+
+ for (i = top; i < bottom; i++)
+  for (j = left; j < right; j++)
+   extbyte[i * MAXSCOL + j] = 0;
+}
+#endif
+
 /**
  * e_x_refresh - Paint what changed and put it on the window.
  *
@@ -1185,14 +1212,8 @@ int e_x_refresh()
     return(0);
 #ifdef NEWSTYLE
    /* Clear extbyte for window interiors (shadow fix) */
-   { int _w;
-     for (_w = 1; _w <= WpeEditor->mxedt; _w++)
-     { FENSTER *_fw = WpeEditor->f[_w];
-       for (i = _fw->a.y + 1; i < _fw->e.y; i++)
-        for (j = _fw->a.x + 1; j < _fw->e.x; j++)
-         extbyte[i * MAXSCOL + j] = 0;
-     }
-   }
+   for (i = 1; i <= WpeEditor->mxedt; i++)
+    e_x_clear_inside_window(WpeEditor->f[i]);
 #endif
    fk_cursor(0);
 

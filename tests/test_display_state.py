@@ -419,6 +419,16 @@ def test_the_compositor_is_new_with_every_row_and_its_window_has_the_focus(
 
 
 @needs("weston")
+def test_the_compositor_of_a_row_draws_in_software_from_the_clients_buffer(
+        wl_state, request):
+    """weston's GL renderer read past a client's buffer when the window
+    shrank, and ended the compositor under the row (signal 11); its pixman
+    renderer stays inside the buffer."""
+    with wl_state.row(request) as row:
+        assert "Using Pixman renderer" in row.wayland.compositor.log_text()
+
+
+@needs("weston")
 def test_an_ended_compositor_is_forgotten_and_its_folder_is_gone(
         wl_state, gui_owner, request):
     """One registration and one runtime folder per row would pile up over a

@@ -5889,12 +5889,15 @@ def start_compositor(owner, request, x_display, log_dir, width, height):
     with no panel, so the editor's surface origin is the weston window's
     origin and a click relative to that window lands on the matching cell
     (the default desktop shell centres the surface and breaks that).  The
-    socket is named after this process, in a short folder the owner removes."""
+    socket is named after this process, in a short folder the owner removes.
+
+    It renders with pixman: weston 16's GL renderer could read past a
+    client's buffer after the window shrank and end with signal 11."""
     runtime = owner.make_runtime_dir()
     socket = "wl-%d" % os.getpid()
     compositor = owner.start_service(
-        ["weston", "--backend=x11-backend.so", "--shell=kiosk-shell.so",
-         "--width=%d" % width, "--height=%d" % height, "--socket=" + socket,
+        ["weston", "--backend=x11-backend.so", "--renderer=pixman",
+         "--shell=kiosk-shell.so", "--width=%d" % width, "--height=%d" % height, "--socket=" + socket,
          "--idle-time=0"],
         "weston of the test run", log_dir, log_dir, kind="compositor",
         extra_env=_compositor_env(owner, x_display), request=request,

@@ -2338,10 +2338,10 @@ static void e_w_render_one(int x, int y, int invert)
  /* The text cursor can transiently sit off the visible grid -- e.g. while a
     buffer edit such as Undo rescrolls the viewport, cur_x/cur_y (or the saved
     old_cursor_x/y being restored) can be negative or past the last row/column.
-    The X11 backend paints through an X Drawable, which clips such coordinates;
-    this backend writes straight into the wl_shm buffer, so an off-grid cell
-    would index schirm[] and fill pixels before the buffer start and crash.
-    Skip it -- an off-screen cursor has nothing to paint. */
+    An X Drawable clips the pixels, but the cell is read from the grid's planes
+    on both backends, and this one also writes straight into the wl_shm buffer:
+    an off-grid cell would read outside the planes and fill pixels outside the
+    buffer.  Skip it -- an off-screen cursor has nothing to paint. */
  if (x < 0 || x >= MAXSCOL || y < 0 || y >= MAXSLNS)
   return;
 
