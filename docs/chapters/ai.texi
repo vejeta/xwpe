@@ -3049,6 +3049,10 @@ reverted to the checkpoint} only when nothing was kept and nothing was left
 unseen; otherwise it counts both.  For that the files are read once more after
 @kbd{r}: a file that you kept with @kbd{y} before, or one whose old text nobody has,
 is counted and named, also when you take the revert back and revert again.
+@kbd{r} takes the folders that the run made away too, empty ones as well.  One that
+still holds something stays as it is and is named: a file or a folder of yours, or a
+file that git ignores.  After a kill in the middle of a run, an empty new folder can
+be yours, so it stays.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

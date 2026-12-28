@@ -139,6 +139,16 @@ int main(void)
  free(text);
  wpe_kept_free(&l);
  row_no_list("his file over an old one with no copy", HEAD2 "o - - 644 - " SHA " /w/a\nend\n");
+ /* @scenario SC-ai-revert-tree-U01: the folders the run made are known at the next start */
+ check("the run's folders",
+       wpe_kept_read(&l, HEAD2 "folder /w/x\nFOLDER /w/a\\nb\nn - - - - " SHA " /w/x/a\nend\n") == 0 && l.n == 1 && l.folders == 2 &&
+       wpe_kept_find_folder(&l, "/w/x") && !wpe_kept_find_folder(&l, "/w/x")->asks &&
+       wpe_kept_find_folder(&l, "/w/a\nb") && wpe_kept_find_folder(&l, "/w/a\nb")->asks && !wpe_kept_find_folder(&l, "/w"));
+ text = wpe_kept_text(&l);
+ check("and they are written back", text && strstr(text, "\nfolder /w/x\nFOLDER /w/a\\nb\n"));
+ free(text);
+ wpe_kept_free(&l);
+ row_no_list("a folder that is no whole name", HEAD2 "folder w/x\nend\n");
  /* @scenario SC-ai-revert-bits-U05: a look that stopped at its limit is said again at the next start */
  check("a look that stopped at its limit",
        wpe_kept_read(&l, HEAD2 "stopped 0 2000\nn - - - - " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.stopped[0] == 0 && l.stopped[1] == 2000);

@@ -63,10 +63,18 @@ typedef struct {
                                      moved over the old one, so r keeps it before the old text comes back */
 } WpeKeptFile;
 
+/** A folder the run made.  No review shows one, and r takes it away when only such folders are in it. */
+typedef struct {
+ char       *path;
+ int         asks;                /* it may be the user's own doing: r leaves it and says so.  In the text FOLDER, else folder */
+} WpeKeptFolder;
+
 typedef struct {
  char        *root;               /* the workspace */
  WpeKeptFile *file;
  int          n, cap;
+ WpeKeptFolder *folder;
+ int          folders, folders_cap;
  int          stopped[2];         /* how many files the checkpoint and the review had listed when they stopped at their
                                      limit, 0 when they listed all: the review says at the next start too that not
                                      everything was seen */
@@ -80,6 +88,12 @@ int wpe_kept_add(WpeKeptList *l, const WpeKeptFile *f);
 
 /** The file of this path, or NULL. */
 WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path);
+
+/** Add a folder the run made.  Return: 0, or -1 out of memory. */
+int wpe_kept_add_folder(WpeKeptList *l, const char *path, int asks);
+
+/** The folder of this path when the run made it, or NULL. */
+const WpeKeptFolder *wpe_kept_find_folder(const WpeKeptList *l, const char *path);
 
 /** The list as text, malloc'd; NULL out of memory. */
 char *wpe_kept_text(const WpeKeptList *l);
