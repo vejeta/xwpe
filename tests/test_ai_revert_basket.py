@@ -582,6 +582,21 @@ def test_a_link_the_run_put_over_a_file_is_still_taken_back_at_the_next_start(tm
     assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
 
 
+# @scenario SC-ai-revert-basket-33
+def test_without_git_a_link_over_a_file_whose_text_is_held_is_taken_back_at_the_next_start(tmp_path):
+    """The same without git, for a file the run wrote first, so that the editor holds its old text."""
+    ws = _ws(tmp_path, "ln -sfn nowhere 0.txt", git=False)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file 0.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
+    (ws.dir / "0.txt").write_text("one\ntwo\n")
+    with ws.start() as s:
+        _review(ws)
+        assert (ws.dir / "0.txt").is_symlink(), shown(s)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
+
+
 # @scenario SC-ai-revert-basket-25
 @SECOND_DISK
 @pytest.mark.parametrize("key", ["r", "a"])

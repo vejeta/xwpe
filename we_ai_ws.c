@@ -9221,7 +9221,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
  k->link = now.what == WS_ID_LINK;
- if (k->link && c->kind == WPE_CK_STAYED && ws_kept_link_over_a_file(c->path)) {
+ if (k->link && c->kind != WPE_CK_CREATED && ws_kept_link_over_a_file(c->path)) {      /* without git its row says no copy */
   WPE_FMT_SHOWN(k->after, "%s", now.sha);      /* so that the next start knows the run's link from another one */
   ws_kept_old_text(k);
   return;
