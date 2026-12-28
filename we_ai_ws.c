@@ -8839,6 +8839,54 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  return back != 0 ? back : ws_his_came_back(f, path, ws_restore_snapshot(f, path));
 }
 
+/**
+ * ws_kept_finish_half - He keeps the changes, and a revert that was killed stood in the middle of this file.
+ *
+ * What the user gets: never a name left empty or half written, with a text of theirs gone.  Their file comes back
+ * from the wastebasket, as the run had left it; where it cannot, the old text is put back.  One line says which.
+ * Return: 0 when there was nothing to finish or it is finished, -1 when it is not (said).
+ */
+static int ws_kept_finish_half(FENSTER *f, const WpeKeptFile *k)
+{
+ char line[WPE_PATH_SIZE + 80];
+ const char *what = "your file is back from the wastebasket";
+ WsIdent now;
+ size_t size;
+ int back = 0;
+
+ if (k->what != WPE_KEPT_CHANGED) return 0;
+ ws_ident_take(k->path, &now, &size);
+ if (!ws_kept_is_half_done(k, &now, size)) return 0;
+ if (now.what == WS_ID_GONE) back = ws_heap_give_back(f, k->path);
+ if (back < 0) return -1;
+ if (back == 0) {
+  what = "the old text is back";
+  if (ws_restore_snapshot(f, k->path) != 0) return -1;
+ }
+ WPE_FMT_SHOWN(line, "[AI] %s: %s", ws_workspace_rel(k->path), what);
+ wpe_ai_message(line, f);
+ return 0;
+}
+
+/**
+ * ws_kept_finish_halves - Before the old texts go with the checkpoint: no file stays as a killed revert left it.
+ * Return: how many could not be finished; the checkpoint is kept for those.
+ */
+static int ws_kept_finish_halves(FENSTER *f)
+{
+ int i, left = 0;
+
+ for (i = 0; ck_mode == WS_CK_KEPT && ws_heap_was_cut && i < ck_kept.n; i++)
+  if (ws_kept_finish_half(f, &ck_kept.file[i]) != 0) left++;
+ return left;
+}
+
+/** ws_ck_settle_kept - He keeps what was not put back: the checkpoint goes once no file is left half done. */
+static void ws_ck_settle_kept(FENSTER *f)
+{
+ if (ws_kept_finish_halves(f) == 0) ws_ck_settle();
+}
+
 /** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
 static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
 {
@@ -18275,7 +18323,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    *kept = n;
    wpe_ai_message("[AI] changes kept", f);
    wpe_ai_trace("changeset keep all");
-   ws_ck_settle();
+   ws_ck_settle_kept(f);
    return WS_REVIEW_DONE;
   }
   if (k == 'R') {
@@ -18299,7 +18347,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
     wpe_ai_question_acted();
     return WS_REVIEW_AGAIN;
    }
-   if (never_asked == 0) ws_ck_settle();
+   if (never_asked == 0) ws_ck_settle_kept(f);
    return WS_REVIEW_DONE;
   }
   if (k == 'C' && ck_mode == WS_CK_GIT) {

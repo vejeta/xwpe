@@ -611,7 +611,9 @@ Bugs fixed in 1.6.x:
   yours that git does not have, and that a command moved over one it has, goes there too
   before the old text comes back, also when the review is answered at the next start; r
   wrote over it, and it was the only one.  An editor killed between the two goes on
-  with r at its next start.  Rows: tests/test_ai_revert_basket.py.
+  with r at its next start, and a, which keeps the changes, no longer leaves the name
+  empty or half written: your file comes back from the wastebasket, or the old text is
+  put back, and a line says which.  Rows: tests/test_ai_revert_basket.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
   it away, and it was the only one.  Files that a package tool linked in from its store

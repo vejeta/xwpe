@@ -468,6 +468,51 @@ def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, othe
         assert then == "basket-emptied" or open(kept).read() == HIS, _held(basket)
 
 
+# @scenario SC-ai-revert-basket-23
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
+def test_keep_after_a_kill_between_the_basket_and_the_old_text_leaves_no_hole(tmp_path, other_disk, then):
+    """The same kill, and at the next start he answers a.  What the run left there was his own file, moved over the
+    tracked one: it comes back from the wastebasket, and where it cannot, the old text does.  The old text was
+    committed nowhere, and the name must not stay empty or half written while the checkpoint goes."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    told = reports_birth_time(tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one, not committed\n")
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    kept = os.path.join(basket, "ws-reverted", "d", "a.txt")
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("r")
+        if not told:          # no file is known for his where the system does not tell when a file was made
+            assert wait_until(s, there.exists, 40, what="the old text") and _held(basket) == [], shown(s)
+            return
+        assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    if then == "half-written":
+        there.write_text("the old o")
+    elif then == "his-own-new-text":
+        there.write_text("mine, after it\n")
+    elif then == "basket-emptied":
+        shutil.rmtree(os.path.join(basket, "ws-reverted"))
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("a")
+        assert wait_until(s, lambda: "changeset keep all" in ws.trace(), 40, what="the answer"), shown(s)
+        want = {"name-free": HIS, "his-own-new-text": "mine, after it\n"}.get(then, "the old one, not committed\n")
+        assert wait_until(s, lambda: there.exists() and there.read_text() == want, 40, what="the file"), shown(s)
+        if then in ("half-written", "his-own-new-text"):
+            assert open(kept).read() == HIS, _held(basket)
+        said = {"name-free": "your file is back", "his-own-new-text": None}.get(then, "the old text is back")
+        assert said is None or wait_screen(s, said, 20), shown(s)
+
+
 # @scenario SC-ai-revert-basket-14
 @SECOND_DISK
 def test_esc_in_the_copy_to_another_disk_leaves_the_file_whole_at_its_place(tmp_path, other_disk):
