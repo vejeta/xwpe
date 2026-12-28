@@ -1635,48 +1635,43 @@ static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
 }
 
 /**
- * e_err_save_beside - Write the copies that can stand beside their files.
- * @cn: the desktop; @wanted: which windows still need one; a window served is
- * taken off.
+ * e_err_save_one - Keep the work of one window and note it for the report.
+ * @f: a text window with unsaved changes; @answers: whether its folder did.
+ *
+ * Beside its file when the folder answers and takes the copy, else in the state
+ * folder: the text is not lost to a dead mount or a folder that refuses.  A
+ * copy that goes nowhere is reported with the reason its own folder gave.
  */
-static void e_err_save_beside(ECNT *cn, char *wanted)
+static void e_err_save_one(FENSTER *f, int answers)
 {
  char shown[WPE_PATH_SIZE];
- int i;
+ int saved = 0;
 
- for (i = 0; i <= cn->mxedt; i++)
- {
-  FENSTER *f = cn->f[i];
-
-  if (!wanted[i] || !e_esv_far.answered[e_err_save_folder_nr(f->dirct)])
-   continue;
-  if (e_err_save_window(f, shown, sizeof shown) != 0)
-   continue;
-  wanted[i] = 0;
-  e_err_save_note(shown, 1, f->copies.rescue_path);
- }
+ (void)WPE_FMT_SHOWN(shown, "%s", f->datnam);
+ if (answers)
+  saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ if (!saved)
+  saved = (e_err_save_in_state(f, shown, sizeof shown) == 0);
+ e_err_save_note(shown, saved, f->copies.rescue_path);
 }
 
 /**
- * e_err_save_elsewhere - Write what is left in the state folder: the text is
- * not lost to a dead mount or a folder that refuses.
- * @cn: the desktop; @wanted: the windows still without a copy.
+ * e_err_save_those - Keep the windows whose folders answered, or those whose
+ * folders did not (@answers).
+ * @cn: the desktop; @wanted: the windows that need a copy.
  */
-static void e_err_save_elsewhere(ECNT *cn, const char *wanted)
+static void e_err_save_those(ECNT *cn, const char *wanted, int answers)
 {
- char shown[WPE_PATH_SIZE];
- int i, saved;
+ int i;
 
  for (i = 0; i <= cn->mxedt; i++)
- {
-  FENSTER *f = cn->f[i];
+  if (wanted[i] && !e_esv_far.answered[e_err_save_folder_nr(cn->f[i]->dirct)] == !answers)
+   e_err_save_one(cn->f[i], answers);
+}
 
-  if (!wanted[i])
-   continue;
-  (void)WPE_FMT_SHOWN(shown, "%s", f->datnam);
-  saved = (e_err_save_in_state(f, shown, sizeof shown) == 0);
-  e_err_save_note(shown, saved, f->copies.rescue_path);
- }
+/** e_err_save_say_where - Leave the list of the copies in the state folder and the note for the next start. */
+static void e_err_save_say_where(void)
+{
  if (!e_esv_far.used)
   return;
  wpe_write_rescue_list(e_esv_far.list, e_esv_far.listed);
@@ -1722,8 +1717,9 @@ void e_err_save()
   wanted[i] = (char)e_err_save_wanted(cn->f[i]);
  wpe_end_keep(WPE_FAR_END_MS);      /* a second signal waits for these copies */
  e_err_save_ask(cn, wanted);
- e_err_save_beside(cn, wanted);
- e_err_save_elsewhere(cn, wanted);
+ e_err_save_those(cn, wanted, 1);   /* the folders that answered first */
+ e_err_save_those(cn, wanted, 0);
+ e_err_save_say_where();
  wpe_end_keep(0);
  e_esv_running = 0;
 }
