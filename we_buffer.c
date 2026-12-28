@@ -1199,7 +1199,7 @@ void e_buffer_block_open(BUFFER *b)
   e_window_screen(b->f)->block_open = 1;
 }
 
-/** e_buffer_block_is_open -Did Ctrl-K B start the block and nothing ended it? */
+/** e_buffer_block_is_open - Did Ctrl-K B start the block and nothing ended it? */
 int e_buffer_block_is_open(BUFFER *b)
 {
  return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_open);
