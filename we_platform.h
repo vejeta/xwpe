@@ -688,6 +688,21 @@ typedef off_t WpePlatformStreamOffset;
 #endif
 
 /**
+ * WPE_UNSANITIZED - A function that faults on purpose, for a crash a test asks
+ * for: a sanitizer build leaves it alone, so the fault reaches the editor's own
+ * crash handler instead of being reported.  Empty where the compiler has no
+ * such mark.
+ */
+#if defined(__has_attribute)
+# if __has_attribute(no_sanitize)
+#  define WPE_UNSANITIZED __attribute__((noinline, no_sanitize("undefined"), no_sanitize("address")))
+# endif
+#endif
+#ifndef WPE_UNSANITIZED
+# define WPE_UNSANITIZED
+#endif
+
+/**
  * WPE_X11_DEFAULT_ALTMASK -The X modifier the editor takes as Alt when the
  * display's own modifier map says nothing.
  *

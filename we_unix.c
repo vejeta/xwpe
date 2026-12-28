@@ -872,9 +872,9 @@ static int (*wpe_test_crash_getch)(void);   /* the display's own key read */
 /**
  * wpe_test_crash_fault - Write through a null pointer.
  */
-static void wpe_test_crash_fault(void)
+WPE_UNSANITIZED static void wpe_test_crash_fault(void)
 {
- volatile int *nowhere = NULL;
+ static int *volatile nowhere;   /* read at run time: the compiler cannot know it is null */
 
  *nowhere = 1;
 }
