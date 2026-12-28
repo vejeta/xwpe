@@ -1156,6 +1156,10 @@ int   wpe_ai_changeset_put_aside(char *when, size_t n);
 /* Does an older review of this workspace wait on disk, put aside by this editor or left by one that is gone (what
  * wpe_ai_changeset_load_kept would find)?  Only reads. */
 int   wpe_ai_changeset_older_waits(void);
+/* Before the folder @folder of an earlier run is dropped: take back the `git add -N` marks a commit of that run left
+ * when the editor was killed in his hooks.  0: nothing of it stays in an index, drop it; -1: git did not take them
+ * back now, and the folder holds the only list of them. */
+int   wpe_ai_changeset_run_unmark(struct FNST *f, const char *folder);
 /* What a question says when it ignored what was typed before it.  Each
  * sentence is also given in two halves, for the 38-column Messages window
  * the docked pane leaves at 80 columns. */

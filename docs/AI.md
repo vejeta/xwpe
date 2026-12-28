@@ -1372,6 +1372,9 @@ such runs there are, how old the oldest is and how much space they take; type
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a
 time; a folder you kept is not asked about again in the session. At a start,
 the folders of editors that are gone and have nothing unreviewed are removed.
+Where the hooks ran on your own files and the editor was killed in them, the new
+files the commit had marked with `git add -N` are unmarked at the next start, or
+when `/runs` drops the run; while git holds the index the run stays.
 The record names the editor by pid, start time and boot, the machine by its
 id (`/etc/machine-id` on Linux, the host uuid by `sysctl` or `gethostuuid` on
 macOS and the BSDs, never the host name, which two machines can share) and the

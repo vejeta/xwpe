@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* After the editor was killed in a commit's hooks, the new files stayed marked
+  in your index (git add -N) until you opened the review, and for good when you
+  dropped the run with /runs.  They are unmarked at the next start, and before
+  /runs drops the run.
 * A project that set your author.name or author.email to nothing made a commit
   carry your user.name or user.email, and nothing said so.  It is shown as
   (from this project) now, before you answer.

@@ -11593,13 +11593,13 @@ static int ws_added_take_back(const char *dir, const char *names, size_t nlen, c
 }
 
 /**
- * ws_added_settle - The review of an earlier start is opened: was that editor killed in the hooks of a commit?
+ * ws_added_settle - A review of an earlier start is taken up: was that editor killed in the hooks of a commit?
  * @f: any window of the editor.
  *
  * What the user gets: the new files that commit had made known to git, and that were never committed, are unknown to
- * git again, so `git stash` works and his next commit does not name them.  One he has staged himself since stays
- * staged; one that was committed after all is no intent to add any more.  While another git holds the index the
- * names wait for the next time he opens the review.
+ * git again, so `git stash` works and his next commit does not name them.  It happens as soon as the review is found,
+ * whether he ever opens it or not.  One he has staged himself since stays staged; one that was committed after all is
+ * no intent to add any more.  While another git holds the index the names wait for the next time he opens the review.
  */
 static void ws_added_settle(FENSTER *f)
 {
@@ -11615,6 +11615,31 @@ static void ws_added_settle(FENSTER *f)
                        "index (git add -N): git did not take that back now, the next Alt-A O tries again");
  } else wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_ADDED_LEAF);
  free(names);
+}
+
+static int ws_kept_list_read(const char *folder, WpeKeptList *l);
+
+/** wpe_ai_changeset_run_unmark - See we_ai.h. */
+int wpe_ai_changeset_run_unmark(FENSTER *f, const char *folder)
+{
+ char path[WPE_PATH_SIZE], *names;
+ WpeKeptList list;
+ WpeReadOutcome o;
+ struct stat there;
+ size_t len = 0;
+ int rc = 0;
+
+ (void)f;
+ if (wpe_path_join(path, sizeof path, folder, WS_ADDED_LEAF) != 0 || access(path, F_OK) != 0) return 0;
+ names = ws_read_before_image(path, &len, &o);
+ if (!names) return 0;
+ memset(&list, 0, sizeof list);
+ /* A workspace that is gone has no index of ours left to mend; a list that is not whole names nothing to git. */
+ if (len && names[len - 1] == '\0' && ws_kept_list_read(folder, &list) == 0 && stat(list.root, &there) == 0)
+  rc = ws_added_take_back(list.root, names, len, NULL, 0) == 0 ? 0 : -1;
+ wpe_kept_free(&list);
+ free(names);
+ return rc;
 }
 
 /** The words of the end of a run that did not end by itself: what the head says. */
@@ -19109,6 +19134,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
  ck_claimed = 1;                         /* it is this editor's now: another start leaves it alone */
  wpe_ai_checkpoint_folders_sweep();      /* and it is not told again among the runs nobody answered */
  wpe_ai_trace("changeset loaded files=%d cut_off=%d", ck_kept.n, ws_cut.waits);
+ ws_added_settle(f);                     /* before the look reads the index, and without waiting for him to open it */
  if (ws_cut.waits) {
   ws_cut_begin();
   left->cut_off = !ws_cut.run.quiet;

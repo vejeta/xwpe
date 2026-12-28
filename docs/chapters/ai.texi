@@ -1252,7 +1252,10 @@ are, how old the oldest is and how much space they take; type @code{/runs} to
 see each one, with the first three of your files a drop would take the copies
 of, and keep (@key{y}) or drop (@key{n}) it, eight at a time; a folder you
 kept is not asked about again in the session.  At a start, the folders of
-editors that are gone and have nothing unreviewed are removed.  An editor
+editors that are gone and have nothing unreviewed are removed.  Where the hooks
+ran on your own files and the editor was killed in them, the new files the
+commit had marked with @code{git add -N} are unmarked at the next start, or when
+@code{/runs} drops the run; while git holds the index the run stays.  An editor
 counts as gone only when this machine can know it: the machine's id (not its
 host name) is the same and the boot is another, or the boot is the same and
 the process is not running.  The folder of an editor that still runs, or of

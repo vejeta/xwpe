@@ -5410,6 +5410,12 @@ static void ai_runs_command(FENSTER *f)
   free(question);
   if (answer != 'Y' && answer != 'N') { waiting += listed - i; break; }   /* the question was refused: the list stops */
   if (answer != 'N') { ai_runs_keep(run[i].leaf); kept++; continue; }
+  if (wpe_ai_changeset_run_unmark(f, run[i].path) != 0) {
+   if (WPE_FMT_SHOWN(line, "[AI] not removed, its new files are still marked in your index (git add -N) and git did "
+                           "not take that back now; type /runs again: %s", run[i].path) == WPE_FMT_OK)
+    ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+   continue;
+  }
   if (wpe_ckf_drop_asked(run[i].leaf, &in_use) == 0) dropped++;
   else if (in_use && WPE_FMT_SHOWN(line, "[AI] not removed, its editor is running now: %s", run[i].path) == WPE_FMT_OK)
    ai_pane(wf, line, AI_ROLE_MACHINERY, 0);

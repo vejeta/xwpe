@@ -17,7 +17,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import ALT, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300)]
 NEW = ("new.c", "a name with \"quotes\" and blanks.c")
@@ -118,6 +118,64 @@ def test_while_the_hook_still_works_the_names_wait(tmp_path):
         s.open_question_by_key()
         ws.opens(count=2)
         assert wait_until(s, lambda: ws.status() == ["??", "??"], 30, what="the marks to go"), ws.status()
+
+
+# @scenario SC-ai-commit-killed-05
+def test_the_marks_go_at_the_next_start_though_he_never_opens_the_review(tmp_path):
+    """His index is as it was before the commit without an act of his."""
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    ws.hook_goes_on()
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        assert wait_until(s, lambda: ws.status() == ["??", "??"], 30, what="the marks to go"), ws.status()
+        assert not ws.left(), "the names are still kept"
+
+
+def marks_in(folder):
+    out = host_git.run(["status", "--porcelain", "--", *NEW], cwd=folder, check=True, capture_output=True, text=True)
+    return sorted(line[:2] for line in out.stdout.splitlines())
+
+
+def answers_runs_with_drop(ws, elsewhere):
+    """In another project he types /runs and answers N at the question about the killed editor's run."""
+    elsewhere.mkdir()
+    (elsewhere / "t.c").write_text("int a;\n")
+    ws.dir = elsewhere
+    s = ws.start()
+    s.key(ALT.AI, delay=0.5)
+    s.key("a", delay=0.8)
+    assert wait_screen(s, "nothing is removed by", 30), shown(s)
+    s.key("/runs", delay=0.3)
+    s.key("\r", delay=1.0)
+    assert wait_screen(s, "removes the copies of", 30), shown(s)
+    s.key("n", delay=1.0)
+    return s
+
+
+# @scenario SC-ai-commit-killed-06
+@pytest.mark.parametrize("hook_done", [True, False], ids=["hook-ended", "hook-still-runs"])
+def test_dropping_the_run_takes_back_the_marks_first(tmp_path, hook_done):
+    """/runs drops the copies, and with them the only list of what was marked: the marks go first.  While git
+    holds the index they cannot, so the run stays and the pane says why."""
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    mine = ws.dir
+    if hook_done:
+        ws.hook_goes_on()
+    with answers_runs_with_drop(ws, tmp_path / "elsewhere") as s:
+        wanted = "1 dropped" if hook_done else "not removed, its new files are still marked"
+        assert wait_screen(s, wanted, 30), shown(s)
+        if hook_done:
+            assert wait_until(s, lambda: marks_in(mine) == ["??", "??"], 30, what="the marks to go"), marks_in(mine)
+            assert not ws.left(), "the run is still there"
+        else:
+            assert ws.left(), "the only list of the marks is gone"
+    if not hook_done:
+        ws.dir = mine
+        ws.hook_goes_on()
 
 
 # @scenario SC-ai-commit-killed-03
