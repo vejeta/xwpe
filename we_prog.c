@@ -12153,6 +12153,19 @@ static int e_prj_inserted_after_compile(void)
 }
 
 /**
+ * e_prj_library_step_begin - A step is about to write the project's library.
+ *
+ * One being made anew does not hold every file until the build ends
+ * (e_prj_finish), so no step of it says what it was made from.
+ */
+static void e_prj_library_step_begin(void)
+{
+ e_built_step_begin(e_prj_library(), NULL);
+ if (!g_prj.exlib)
+  e_built_step_from(g_prj_mark);
+}
+
+/**
  * e_prj_insert - Put the object into the project's library as a step of
  * the build.
  * @next: the phase after the insert.
@@ -12168,8 +12181,7 @@ static int e_prj_insert(enum e_prj_phase next)
   e_build_remove_stale(e_prj_top(), e_prj_library());
   g_prj.lib_remove = 0;
  }
- e_built_step_begin(e_prj_library(), NULL);
- e_built_step_from(g_prj_mark);
+ e_prj_library_step_begin();
  e_make_library(e_prj_library(), g_prj.ofile, e_prj_top(), e_prj_step_done, NULL);
  return(E_PRJ_WAIT);
 }
@@ -12276,8 +12288,7 @@ static int e_prj_ranlib(void)
   ar_arg[0] = E_PRJ_RANLIB;
   ar_arg[1] = e_prj_library();
   ar_arg[2] = NULL;
-  e_built_step_begin(e_prj_library(), NULL);
-  e_built_step_from(g_prj_mark);
+  e_prj_library_step_begin();
   /* The child prints its command line itself (e_exec_planned). */
   e_sys_ini();
   file = e_exec_planned(f, ar_arg);
@@ -12295,6 +12306,34 @@ static int e_prj_ranlib(void)
 }
 
 /**
+ * e_built_note_whole - A library made anew holds every object: say from what.
+ * @library: the library; @mark: the files it was made for.
+ *
+ * Said only at the end of the build, so a build that stopped half way leaves
+ * a library the next F9 makes anew, with no file missing from it.
+ */
+static void e_built_note_whole(FENSTER *f, const char *library, const char *mark)
+{
+ struct stat st;
+
+ if (!g_built_ready || !e_build_current(library, NULL, 0, NULL, &st))
+  return;
+ wpe_startcmd_note_made(&g_built, library, &st, mark);
+ if (g_built.dirty && wpe_startcmd_built_save(&g_built))
+  e_build_record_say(f, E_BUILT_NOT_SAVED);
+}
+
+/**
+ * e_prj_library_in_link - Is there a library of this build to link?  Not one
+ * left by somebody else, and not one that no file of the project goes into.
+ */
+static int e_prj_library_in_link(void)
+{
+ return(e_prj_library()[0] != '\0' && !g_prj.lib_remove &&
+        (!g_prj.exlib || g_prj.libsw));
+}
+
+/**
  * e_prj_finish - Hand the link command to F9's link step.
  */
 static int e_prj_finish(void)
@@ -12304,7 +12343,9 @@ static int e_prj_finish(void)
  void *data = g_prj.data;
  int k;
 
- if (e_prj_library()[0] != '\0' && !g_prj.lib_remove)
+ if (g_prj.exlib && g_prj.libsw)
+  e_built_note_whole(e_prj_top(), e_prj_library(), g_prj_mark);
+ if (e_prj_library_in_link())
   e_argc = e_add_arg(&e_arg, e_prj_library(), e_argc, e_argc);
  freedf(g_prj.df);
  g_prj.df = NULL;
