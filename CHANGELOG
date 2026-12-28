@@ -26,6 +26,11 @@ Bugs fixed in 1.6.x:
   your letters, and Enter could write the file without its NUL bytes.  The
   files of the project are now saved, and any question asked, when you press
   the key, before the compiler starts.
+* A project whose list names a file with a folder ("sub/b.c", "./b.c") did not
+  save that file's unsaved changes on F9: the old text was compiled and counted
+  no error.  It is saved now, and a file of the same name in another folder is
+  no longer saved in its place.  The same holds for a header included with a
+  folder.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

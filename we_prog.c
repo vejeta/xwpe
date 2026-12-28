@@ -3759,6 +3759,40 @@ int e_build_saved(FENSTER *w)
 }
 
 /**
+ * e_build_window_holds - Does a window hold the file a build names?
+ * @w: the window; @named: the file as the project lists it or a source
+ * includes it: a name alone or with a folder, from the folder the build
+ * works in.
+ *
+ * What the user gets: "sub/b.c", "./b.c" and "sub/../b.c" are all found in
+ * their window, also when the file has left the disk, and a file of the same
+ * name in another folder is never taken for it.  The folder is compared as
+ * the system sees it, so a link to it does not matter.  A window that holds
+ * another name is passed over without a look at the disk.
+ * Return: 1 when it does, else 0.
+ */
+static int e_build_window_holds(const FENSTER *w, const char *named)
+{
+ char folder[WPE_PATH_SIZE] = ".";
+ const char *slash = strrchr(named, DIRC);
+ struct stat listed, open_in;
+
+ if (!e_window_title_is(w, slash ? slash + 1 : named) || !w->dirct)
+  return(0);
+ if (slash)
+ {
+  size_t len = (size_t)(slash - named) + 1;   /* the slash stays: "/" is a folder */
+
+  if (len >= sizeof folder)
+   return(0);
+  memcpy(folder, named, len);
+  folder[len] = '\0';
+ }
+ return(!stat(folder, &listed) && !stat(w->dirct, &open_in) &&
+        listed.st_dev == open_in.st_dev && listed.st_ino == open_in.st_ino);
+}
+
+/**
  * e_status_say_until_key - Say a line on the bottom row and keep it there
  * until the user presses a key.
  * @f: the window on top; @text: what to say.
@@ -6037,14 +6071,23 @@ int e_check_header_refused(void)
  return(refused);
 }
 
-static void e_chk_save_if_open(char *file, ECNT *cn)
+/**
+ * e_chk_save_if_open - Save the window of an included file when it has edits.
+ * @file: the name as the source includes it; @cn: the desktop.
+ *
+ * A name with a folder is the window of that very file.  A name alone is any
+ * window of that name: the compiler may find it beside the source that
+ * includes it, which this scan does not follow.
+ */
+static void e_chk_save_if_open(const char *file, ECNT *cn)
 {
  int i;
- int whole_path = (file[0] == DIRC);
+ int has_folder = strchr(file, DIRC) != NULL;
 
  for (i = cn->mxedt; i > 0; i--)
  {
-  if (e_window_is_path(cn->f[i], file, whole_path) && cn->f[i]->save)
+  if (cn->f[i]->save && (has_folder ? e_build_window_holds(cn->f[i], file)
+                                    : e_window_is_path(cn->f[i], file, 0)))
   {
    if (!e_build_saved(cn->f[i]))
     g_chk_header_refused = 1;
@@ -6171,8 +6214,8 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
  WpeReadAsk ask = WPE_READ_ASK_SCAN("header");
  WpeReadOutcome o;
 
- e_chk_save_if_open(file, cn);
-
+ /* The file asked about was saved by the build that asks; what it includes
+    is saved here, before it is read. */
  if ((fp = wpe_read_stream_open(file, &ask, &o)) == NULL)
   return(e_chk_refused_header(&o, sw));
  if (otime < o.mtime)
@@ -6185,7 +6228,10 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
   e_chk_track_conditional(p, &if_depth, &skip_depth);
   if (skip_depth == 0 && e_chk_is_directive(p, "include")
       && e_chk_extract_include(p, str2, sizeof(str2)))
+  {
+   e_chk_save_if_open(str2, cn);
    sw = e_check_header(str2, otime, cn, sw);
+  }
  }
  fclose(fp);
  return(sw);
@@ -10915,7 +10961,7 @@ static int e_prj_save_file(int k)
  int j;
 
  for (j = cn->mxedt; j > 0; j--)
-  if (cn->f[j]->save && e_window_title_is(cn->f[j], g_prj.df->name[k]) &&
+  if (cn->f[j]->save && e_build_window_holds(cn->f[j], g_prj.df->name[k]) &&
       !e_build_saved(cn->f[j]))
    return(0);
  return(1);
