@@ -940,6 +940,7 @@ int e_pr_str_scan(int x, int y, char *str, int col, int b2, int n2, int col2,
 /*   we_fl_unix.c   */
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct);
 void e_fm_centered_geometry(FENSTER *f);
+int e_fm_field_row(const FENSTER *f);
 void e_list_window_geometry(FENSTER *f);
 /* The buttons of a list window, counted from its lower edge up. */
 typedef enum {

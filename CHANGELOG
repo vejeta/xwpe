@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On a screen under 12 rows the File Manager drew its lists over the status
+  row.  It stays inside its frame now.  A row of key words that ended at the
+  frame could paint over it.
 * The question about a folder's command, read in pages: a window made wider or
   taller could skip rows, and Run it then stood after text never shown.  A
   narrow box kept no page number from page 10 on, a row could end inside an

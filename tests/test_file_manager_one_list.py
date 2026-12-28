@@ -15,6 +15,7 @@ LONG = "a_long_file_name.c"           # 18 cells: more than one of two lists has
 FILES, TREE = "Files:", "DirTree:"
 ESC, ENTER, TAB, DOWN = "\033", "\r", "\t", "\033[B"
 ALT_T, ALT_F = "\033t", "\033f"
+TITLED_FROM = 12          # the rows from which the fields have their titles (tests/test_file_manager_low.py)
 WAIT = 10
 
 
@@ -52,7 +53,8 @@ def test_a_narrow_manager_shows_one_list_and_names_the_key_of_the_other(tmp_path
         assert "Alt-T:Tree" in _screen(s), _screen(s)
         s.key(ALT_T, delay=0.8)
         _shows(s, TREE, FILES)
-        assert "Alt-F:Files" in _screen(s) and "Directory:" in _screen(s) and "Name:" not in _screen(s), _screen(s)
+        assert "Alt-F:Files" in _screen(s) and "Name:" not in _screen(s), _screen(s)
+        assert ("Directory:" in _screen(s)) == (rows >= TITLED_FROM), _screen(s)    # lower, no title row
         s.key(ALT_F, delay=0.8)
         _shows(s, FILES, TREE)
 

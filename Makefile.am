@@ -3277,6 +3277,9 @@ EXTRA_DIST = \
   tests/test_list_window_small.py \
   tests/x11/test_list_window_small.py \
   tests/wayland/test_list_window_small.py \
+  tests/test_file_manager_low.py \
+  tests/x11/test_file_manager_low.py \
+  tests/wayland/test_file_manager_low.py \
   tests/test_file_manager_one_list.py \
   tests/x11/test_file_manager_one_list.py \
   tests/wayland/test_file_manager_one_list.py \

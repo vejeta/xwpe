@@ -378,10 +378,10 @@ int WpeMngMouseInFileManager(FENSTER * f)
         c = AltE;
     }
 
-    if(e_mouse.y == f->a.y + 3 && e_mouse.x >= f->a.x + b->xfa
+    if(e_mouse.y == e_fm_field_row(f) && e_mouse.x >= f->a.x + b->xfa
        && e_mouse.x <= f->a.x + b->xfa + b->xfd)
       c = AltN;
-    else if(e_mouse.y == f->a.y + 3 && e_mouse.x >= f->a.x + b->xda
+    else if(e_mouse.y == e_fm_field_row(f) && e_mouse.x >= f->a.x + b->xda
             && e_mouse.x <= f->a.x + b->xda + b->xdd)
       c = AltD;
     else if(e_mouse.y >= b->fw->ya && e_mouse.y <= b->fw->ye
