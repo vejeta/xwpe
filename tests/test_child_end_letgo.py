@@ -302,11 +302,12 @@ def test_a_signal_sent_again_while_the_editor_ends_lets_the_end_finish(tmp_path,
             os.kill(s.proc.pid, sigs[0])
             saved = s.path + ".ESV"
             assert wait_until(s, lambda: os.path.exists(saved), GONE_S, what="the .ESV"), "no .ESV was written"
-            s._drain(ASKED_AGAIN_AFTER_S)
+            # In real seconds: the second in which a signal is the same request is the editor's own.
+            s._read_for(ASKED_AGAIN_AFTER_S, 0)
             assert s.alive(), "the editor had ended before it was asked again"
             for sig in sigs[1:]:
                 os.kill(s.proc.pid, sig)
-                s._drain(BETWEEN_SIGNALS_S)
+                s._read_for(BETWEEN_SIGNALS_S, 0)
             assert s.ended_within(EDITOR_END_BOUND_S, "the editor to end") == -sigs[0]
             assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
                               what="the kept job to end with the editor"), \
