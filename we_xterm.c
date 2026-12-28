@@ -1240,6 +1240,8 @@ static Bool e_x_is_frame_mark(Display *dpy, XEvent *ev, XPointer arg)
  */
 static void e_x_mark_frame(void)
 {
+ if (!e_x_conn_usable("the frame's mark"))
+  return;
  if (e_x_frame_atom == None)
   e_x_frame_atom = XInternAtom(WpeXInfo.display, "_XWPE_FRAME", False);
  XChangeProperty(WpeXInfo.display, WpeXInfo.window, e_x_frame_atom, XA_STRING, 8,
@@ -1253,9 +1255,14 @@ static void e_x_mark_frame(void)
 static void e_x_frame_slow_test(void)
 {
  long ms = wpe_test_fault_count(WPE_TEST_FAULT_FRAME_SLOW);
+ struct timespec left;
 
- if (ms > 0)
-  poll(NULL, 0, (int)ms);
+ if (ms <= 0)
+  return;
+ left.tv_sec = ms / 1000L;
+ left.tv_nsec = (ms % 1000L) * 1000000L;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
 }
 
 /**
