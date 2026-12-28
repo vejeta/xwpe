@@ -11,11 +11,14 @@
 #ifndef WE_GITCOPY_H
 #define WE_GITCOPY_H
 
+#include <stddef.h>
+
 #include "we_gitacts.h"
 #include "we_path.h"
 
 typedef struct {
  char folder[WPE_PATH_SIZE];      /* stands for the common folder, "" when there is none */
+ int levels;                      /* how many folders of this run lie above it */
  char common[WPE_PATH_SIZE];      /* the repository's own common folder */
  char gitdir[WPE_PATH_SIZE];      /* the git folder of the work tree */
  char top[WPE_PATH_SIZE];         /* the work tree */
@@ -31,7 +34,11 @@ int wpe_gitcopy_make(WpeGitcopy *c, const WpeGitAsk *ask);
  *  wait for it.  Return: the shell's status of it. */
 int wpe_gitcopy_run(const WpeGitcopy *c, const char *real, char *const *argv);
 
-/** wpe_gitcopy_text - The settings git left in the copy.  Return: a text to free, or NULL. */
+/** wpe_gitcopy_ask - Run the git at @real with the words @argv, unheard, for the first line it prints.
+ *  @out, @n: receives that line.  Return: the shell's status of it. */
+int wpe_gitcopy_ask(const char *real, char *const *argv, char *out, size_t n);
+
+/** wpe_gitcopy_text- The settings git left in the copy.  Return: a text to free, or NULL. */
 char *wpe_gitcopy_text(const WpeGitcopy *c);
 
 /** wpe_gitcopy_drop - Take the folder away. */

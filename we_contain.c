@@ -11228,6 +11228,30 @@ static const char *const contain_git_work_env[] = {
 #define CONTAIN_GIT_DIR_ENTRY "GIT_DIR=%s"
 #define CONTAIN_GIT_TREE_ENTRY "GIT_WORK_TREE=%s"
 
+/* What a session's git on a copy of the settings is told: each name and its value, the hooks' folder first. */
+static const char *const contain_git_copy_env[][2] = {
+ { CONTAIN_GIT_SETTING_VALUE "0", NULL },
+ { CONTAIN_GIT_SETTING_KEY "0", "core.hooksPath" },
+ { CONTAIN_GIT_SETTING_KEY "1", "gc.auto" }, { CONTAIN_GIT_SETTING_VALUE "1", "0" },
+ { CONTAIN_GIT_SETTING_KEY "2", "maintenance.auto" }, { CONTAIN_GIT_SETTING_VALUE "2", "false" },
+ { CONTAIN_GIT_SETTING_COUNT, "3" },
+};
+
+/** wpe_contain_git_copy_settings - See we_contain.h. */
+int wpe_contain_git_copy_settings(const char *hooks)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof contain_git_copy_env / sizeof contain_git_copy_env[0]; i++) {
+  const char *name = contain_git_copy_env[i][0], *value = contain_git_copy_env[i][1];
+  const int failed = hooks ? setenv(name, value ? value : hooks, 1) : unsetenv(name);
+
+  if (failed)
+   return -1;
+ }
+ return 0;
+}
+
 /** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */
 static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
 {

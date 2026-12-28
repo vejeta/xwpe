@@ -48,7 +48,10 @@
 # Rule 6 leaves xwpe-contain.c out: it is the sandbox's first process, a
 # program of its own whose stage 2 needs nothing of the editor.  Its command
 # line for the lanes (we_contain_face.c) starts nothing itself: it asks the
-# owner (tests/check-contain-face.sh).
+# owner (tests/check-contain-face.sh).  It leaves we_gitcopy.c out too, a part of
+# that program only: under the name git it stands in the user's terminal for the
+# git it starts, which keeps its streams, its group and its keys, and no editor,
+# plan or loop is there for the owner to work with.
 #
 # Canaries: each rule's scan over a planted offender must name it, and over a
 # planted clean line must not; a scan that fails either is wrong and fails the
@@ -2082,7 +2085,8 @@ report 5 "an old capture face that took no profile:" "$(blank $ALL_FILES | scan_
 
 # xwpe-contain.c is a program of its own (the first process of a sandbox): the
 # command it starts is the one thing it does, and it links nothing of the editor.
-EXECS=$(for f in $ALL_FILES; do case $f in (we_child.c|xwpe-contain.c) ;; (*) echo "$f" ;; esac; done)
+# we_gitcopy.c is its git, which starts the real one.
+EXECS=$(for f in $ALL_FILES; do case $f in (we_child.c|xwpe-contain.c|we_gitcopy.c) ;; (*) echo "$f" ;; esac; done)
 # shellcheck disable=SC2086
 report 6 "an exec outside we_child.c:" "$(blank $EXECS | scan_exec)"
 

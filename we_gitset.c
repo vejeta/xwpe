@@ -10,6 +10,7 @@
 #include "we_gitset.h"
 
 #define SET_BLANKS    " \t\r"
+#define SET_KEY_BYTES "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 #define SET_ODD_BYTES "\"\\#;\n"      /* in a value: git may read another one than these bytes */
 #define SET_FETCH_FROM "+refs/heads/"
 #define SET_FETCH_INTO ":refs/remotes/%.*s/"
@@ -146,8 +147,7 @@ static void set_line(SetRead *r, SetAll *a)
   r->at = key + strcspn(key, "\n");
   return;
  }
- while (isalnum((unsigned char)key[klen]) || key[klen] == '-')
-  klen++;
+ klen = strspn(key, SET_KEY_BYTES);
  value = key + klen + strspn(key + klen, SET_BLANKS);
  if (*value == '=')
   value += 1 + strspn(value + 1, SET_BLANKS);

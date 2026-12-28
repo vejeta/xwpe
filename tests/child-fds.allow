@@ -8,6 +8,5 @@
 
 test_watchdog.c|execl|1|keep|the victim the watchdog row starts: a test's own program, not a program the editor starts
 test_rundir.c|execl|1|keep|the program a row's editor starts and that outlives it, to see that it does not keep the run folder locked: a test's own program, not a program the editor starts
-we_gitfront.c|execv|1|keep|a program of a session, not the editor: the front over git asks the real git a question before it becomes it
-we_gitcopy.c|execv|3|keep|a program of a session, not the editor: the front over git runs the real git once on a copy of the settings, and under a hook's name becomes that hook (or the shell for one with no first line)
+we_gitcopy.c|execv|2|keep|a program of a session, not the editor: the front over git asks the real git, runs it once on a copy of the settings, and under a hook's name becomes that hook (or the shell for one with no first line)
 xwpe-contain.c|execv|3|keep|the first process of an assistant command's sandbox, (the second call) of a hosted engine's, and (the third) the real git when the program stands in a session's git: a program of its own that links nothing of the editor and becomes the one command it was started with; the editor's owner of children started it, or a program of the session did

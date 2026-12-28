@@ -1043,6 +1043,10 @@ int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild 
 int wpe_contain_git_holds(const char *common);
 /** wpe_contain_git_door_set - The editor's socket a session's git asks at, or NULL for none. */
 void wpe_contain_git_door_set(const char *path);
+/** wpe_contain_git_copy_settings - Tell the git this process becomes that it works on a copy of a session's
+ *  settings: its hooks are in @hooks, and it leaves no upkeep behind that would still work in the copy when
+ *  that is gone.  @hooks NULL takes it all back, for a hook.  Return: 0, or -1 out of memory. */
+int wpe_contain_git_copy_settings(const char *hooks);
 
 /* Why the last wpe_contain_start did not make its start.  Set on every exit of
    wpe_contain_start (NONE when it made it), so a caller that reads it right after

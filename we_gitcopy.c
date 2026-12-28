@@ -2,6 +2,7 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,17 +10,23 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "we_contain.h"
 #include "we_fmt.h"
 #include "we_gitcopy.h"
+#include "we_gitfront.h"
 #include "we_gitscan.h"
 #include "we_read.h"
+#include "we_startplan.h"
 #include "we_write.h"
 
 #define COPY_TEMPLATE   "%s/xwpe-git.XXXXXX"
 #define COPY_TMP        "/tmp"
+#define COPY_LEVEL      "/.up"        /* a folder above the copy, for what the settings name with ../ */
+#define COPY_LEVELS     3             /* how many of them */
+#define COPY_UP         "../"
 #define COPY_SELF       "/proc/self/exe"
+#define COPY_NULL       "/dev/null"
 #define COPY_HOOKS      "hooks"
-#define COPY_SHELL      "/bin/sh"
 #define COPY_NOT_RUN    126
 #define COPY_NOT_FOUND  127
 #define COPY_SIGNALLED  128
@@ -29,11 +36,9 @@
 #define COPY_ENV_FOLDER "XWPE_GIT_COPY"
 #define COPY_ENV_HOOKS  "XWPE_GIT_COPY_HOOKS"
 
-/* What git is given for the one run, and no hook sees. */
+/* What git is given for the one run beside its settings, and no hook sees. */
 static const char *const copy_env[] = {
- "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
- "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2",
- COPY_ENV_FOLDER, COPY_ENV_HOOKS, NULL
+ "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", COPY_ENV_FOLDER, COPY_ENV_HOOKS, NULL
 };
 
 /* Files git makes in the common folder when it needs them: a link to the place makes them there. */
@@ -84,6 +89,53 @@ static int copy_links(const WpeGitcopy *c, const char *settings)
  return rc;
 }
 
+/** copy_cut - Take the last @levels names off @path.  Return: 0, or -1 when it has not so many. */
+static int copy_cut(char *path, int levels)
+{
+ char *slash;
+
+ for (; levels > 0; levels--) {
+  if (!(slash = strrchr(path, '/')))
+   return -1;
+  *slash = '\0';
+ }
+ return 0;
+}
+
+/** copy_link_above - Show the entry of @len bytes at @name, @ups folders above the common one, as many above
+ *  the copy.  One that cannot be shown is a file git does not find, which it takes as an empty one. */
+static void copy_link_above(const WpeGitcopy *c, int ups, const char *name, size_t len)
+{
+ char from[WPE_PATH_SIZE], to[WPE_PATH_SIZE], place[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (WPE_FMT_WHOLE(place, "%s", c->folder) != 0 || WPE_FMT_WHOLE(real, "%s", c->common) != 0 ||
+     copy_cut(place, ups) != 0 || copy_cut(real, ups) != 0 ||
+     WPE_FMT_WHOLE(from, "%s/%.*s", place, (int)len, name) != 0 ||
+     WPE_FMT_WHOLE(to, "%s/%.*s", real, (int)len, name) != 0)
+  return;
+ if (symlink(to, from) != 0)
+  return;                         /* it is named twice */
+}
+
+/** copy_above - The files the settings include from beside the git folder ("../shared.cfg") are found from
+ *  the copy as well.  Every such name in the text counts: a link nobody follows harms nothing. */
+static void copy_above(const WpeGitcopy *c)
+{
+ const char *p = c->from;
+ const size_t up = strlen(COPY_UP);
+ size_t len;
+ int ups;
+
+ while ((p = strstr(p, COPY_UP)) != NULL) {
+  for (ups = 0; strncmp(p, COPY_UP, up) == 0; ups++)
+   p += up;
+  for (len = strcspn(p, "/\"\r\n"); len && (p[len - 1] == ' ' || p[len - 1] == '\t'); len--)
+   ;
+  if (len && ups <= COPY_LEVELS)
+   copy_link_above(c, ups, p, len);
+ }
+}
+
 /** copy_hooks - Under each hook git would run, this program: it gives the hook its own environment back. */
 static int copy_hooks(const WpeGitcopy *c)
 {
@@ -127,8 +179,11 @@ static int copy_fill(const WpeGitcopy *c)
  WpeWriteOutcome o;
  char path[WPE_PATH_SIZE];
 
- return wpe_git_config_path(c->folder, path, sizeof path) == 0 && wpe_write_text(path, c->from, &o) == 0 &&
-        copy_links(c, strrchr(path, '/') + 1) == 0 && copy_hooks(c) == 0 ? 0 : -1;
+ if (wpe_git_config_path(c->folder, path, sizeof path) != 0 || wpe_write_text(path, c->from, &o) != 0 ||
+     copy_links(c, strrchr(path, '/') + 1) != 0 || copy_hooks(c) != 0)
+  return -1;
+ copy_above(c);
+ return 0;
 }
 
 /** copy_is_held - Are the settings of the folder @common read-only here? */
@@ -139,35 +194,38 @@ static int copy_is_held(const char *common)
  return wpe_git_config_path(common, path, sizeof path) == 0 && access(path, W_OK) != 0 && errno == EROFS;
 }
 
-int wpe_gitcopy_make(WpeGitcopy *c, const WpeGitAsk *ask)
+/** copy_place - Make the folder of @c, some levels deep in a new one.  Return: 0, or -1 with what was made
+ *  named in @c, for wpe_gitcopy_drop. */
+static int copy_place(WpeGitcopy *c)
 {
  const char *tmp = getenv("TMPDIR");
+ char next[WPE_PATH_SIZE];
 
+ if (WPE_FMT_WHOLE(c->folder, COPY_TEMPLATE, tmp && tmp[0] == '/' ? tmp : COPY_TMP) != 0 || !mkdtemp(c->folder)) {
+  c->folder[0] = '\0';
+  return -1;
+ }
+ for (c->levels = 0; c->levels < COPY_LEVELS; c->levels++)
+  if (WPE_FMT_WHOLE(next, "%s" COPY_LEVEL, c->folder) != 0 || mkdir(next, 0700) != 0 ||
+      WPE_FMT_WHOLE(c->folder, "%s", next) != 0)
+   return -1;
+ return 0;
+}
+
+int wpe_gitcopy_make(WpeGitcopy *c, const WpeGitAsk *ask)
+{
  memset(c, 0, sizeof *c);
  if (copy_answer(ask, "--git-common-dir", NULL, c->common) != 0 || !copy_is_held(c->common) ||
      copy_answer(ask, "--git-dir", NULL, c->gitdir) != 0 || copy_answer(ask, "--show-toplevel", NULL, c->top) != 0 ||
      copy_answer(ask, "--git-path", COPY_HOOKS, c->hooks) != 0 || !(c->from = copy_read(c->common)))
   return -1;
- if (WPE_FMT_WHOLE(c->folder, COPY_TEMPLATE, tmp && tmp[0] == '/' ? tmp : COPY_TMP) != 0 || !mkdtemp(c->folder))
-  c->folder[0] = '\0';
- if (c->folder[0] && copy_fill(c) == 0)
+ if (copy_place(c) == 0 && copy_fill(c) == 0)
   return 0;
  wpe_gitcopy_drop(c);
  return -1;
 }
 
-/** copy_setting - One more setting of this run only, the @i-th. */
-static int copy_setting(int i, const char *key, const char *value)
-{
- char name[sizeof "GIT_CONFIG_VALUE_" + 12];
-
- if (WPE_FMT_WHOLE(name, "GIT_CONFIG_KEY_%d", i) != 0 || setenv(name, key, 1) != 0)
-  return -1;
- return WPE_FMT_WHOLE(name, "GIT_CONFIG_VALUE_%d", i) != 0 ? -1 : setenv(name, value, 1);
-}
-
-/** copy_surround - In the child: what sends git to the copy.  No upkeep is left behind that would still
- *  work in the folder when it is gone. */
+/** copy_surround - In the child: what sends git to the copy. */
 static int copy_surround(const WpeGitcopy *c)
 {
  char hooks[WPE_PATH_SIZE];
@@ -175,36 +233,131 @@ static int copy_surround(const WpeGitcopy *c)
  return wpe_path_join(hooks, sizeof hooks, c->folder, COPY_HOOKS) || setenv("GIT_DIR", c->gitdir, 1) ||
         setenv("GIT_WORK_TREE", c->top, 1) || setenv("GIT_COMMON_DIR", c->folder, 1) ||
         setenv(COPY_ENV_FOLDER, c->folder, 1) || setenv(COPY_ENV_HOOKS, c->hooks, 1) ||
-        copy_setting(0, "core.hooksPath", hooks) || copy_setting(1, "gc.auto", "0") ||
-        copy_setting(2, "maintenance.auto", "false") || setenv("GIT_CONFIG_COUNT", "3", 1) ? -1 : 0;
+        wpe_contain_git_copy_settings(hooks) ? -1 : 0;
+}
+
+/** copy_become - Become the program @path with the words @argv; a script with no first line is the shell's,
+ *  as in git.  Return: the shell's status of a program that did not start, which is said. */
+static int copy_become(const char *path, char *const *argv)
+{
+ char *words[COPY_WORDS + 3];
+ int n = 0, i;
+
+ execv(path, argv);
+ if (errno != ENOEXEC)
+  return wpe_gitfront_say_unstarted(path);
+ words[n++] = (char *)WPE_STARTPLAN_SHELL;
+ words[n++] = (char *)path;
+ for (i = 1; argv[i] && i < COPY_WORDS; i++)
+  words[n++] = argv[i];
+ words[n] = NULL;
+ execv(WPE_STARTPLAN_SHELL, words);
+ return wpe_gitfront_say_unstarted(path);
+}
+
+/** copy_hush - In the child: what it prints goes to @to, and nothing else is heard of it. */
+static int copy_hush(int to)
+{
+ const int none = open(COPY_NULL, O_RDWR);
+
+ return none >= 0 && dup2(none, 0) >= 0 && dup2(to, 1) >= 0 && dup2(none, 2) >= 0 ? 0 : -1;
+}
+
+/** What the keys that end a program did before. */
+typedef struct {
+ struct sigaction interrupt, quit;
+} CopyKeys;
+
+/** copy_keys_back - Let the keys that end a program do what they did. */
+static void copy_keys_back(const CopyKeys *was)
+{
+ sigaction(SIGINT, &was->interrupt, NULL);
+ sigaction(SIGQUIT, &was->quit, NULL);
+}
+
+/** copy_start - Start the git at @real with the words @argv, on the copy @c when there is one, its output into
+ *  @to when that is a descriptor; @was, when not NULL, is how the keys work in it.  Return: the child, or -1. */
+static pid_t copy_start(const WpeGitcopy *c, const char *real, char *const *argv, int to, const CopyKeys *was)
+{
+ const pid_t child = fork();
+ int status = COPY_NOT_RUN;
+
+ if (child != 0)
+  return child;
+ if (was)
+  copy_keys_back(was);
+ if ((to < 0 || copy_hush(to) == 0) && (!c || copy_surround(c) == 0))
+  status = copy_become(real, argv);
+ _exit(status);
+}
+
+/** copy_wait - The shell's status of @child, once it has ended. */
+static int copy_wait(pid_t child)
+{
+ int status = 0;
+
+ while (child > 0 && waitpid(child, &status, 0) < 0)
+  if (errno != EINTR)
+   child = -1;
+ if (child < 0)
+  return COPY_NOT_RUN;
+ return WIFEXITED(status) ? WEXITSTATUS(status) : COPY_SIGNALLED + WTERMSIG(status);
+}
+
+/** copy_first_line - The first line read from @from into @out; the rest is read and dropped. */
+static void copy_first_line(int from, char *out, size_t n)
+{
+ char drop[256], *end;
+ size_t used = 0;
+
+ for (;;) {
+  int room = used + 1 < n;
+  ssize_t got = read(from, room ? out + used : drop, room ? n - used - 1 : sizeof drop);
+
+  if (got < 0 && errno == EINTR)
+   continue;
+  if (got <= 0)
+   break;
+  if (room)
+   used += (size_t)got;
+ }
+ out[used] = '\0';
+ if ((end = strchr(out, '\n')) != NULL)
+  *end = '\0';
+}
+
+int wpe_gitcopy_ask(const char *real, char *const *argv, char *out, size_t n)
+{
+ int ends[2];
+ pid_t child;
+
+ out[0] = '\0';
+ if (pipe(ends) != 0)
+  return COPY_NOT_RUN;
+ if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(ends[1], F_SETFD, FD_CLOEXEC) != 0)
+  child = -1;
+ else
+  child = copy_start(NULL, real, argv, ends[1], NULL);
+ close(ends[1]);
+ if (child > 0)
+  copy_first_line(ends[0], out, n);
+ close(ends[0]);
+ return copy_wait(child);
 }
 
 int wpe_gitcopy_run(const WpeGitcopy *c, const char *real, char *const *argv)
 {
- struct sigaction ignore, was_int, was_quit;
- int status = 0;
- pid_t child;
+ struct sigaction ignore;
+ CopyKeys was;
+ int status;
 
  memset(&ignore, 0, sizeof ignore);
  ignore.sa_handler = SIG_IGN;
- sigaction(SIGINT, &ignore, &was_int);      /* Ctrl-C ends git; the folder is still taken away after it */
- sigaction(SIGQUIT, &ignore, &was_quit);
- child = fork();
- if (child == 0) {
-  sigaction(SIGINT, &was_int, NULL);
-  sigaction(SIGQUIT, &was_quit, NULL);
-  if (!c || copy_surround(c) == 0)
-   execv(real, argv);
-  _exit(COPY_NOT_FOUND);
- }
- while (child > 0 && waitpid(child, &status, 0) < 0)
-  if (errno != EINTR)
-   child = -1;
- sigaction(SIGINT, &was_int, NULL);
- sigaction(SIGQUIT, &was_quit, NULL);
- if (child < 0)
-  return COPY_NOT_RUN;
- return WIFEXITED(status) ? WEXITSTATUS(status) : COPY_SIGNALLED + WTERMSIG(status);
+ sigaction(SIGINT, &ignore, &was.interrupt);   /* Ctrl-C ends git; the folder is still taken away after it */
+ sigaction(SIGQUIT, &ignore, &was.quit);
+ status = copy_wait(copy_start(c, real, argv, -1, &was));
+ copy_keys_back(&was);
+ return status;
 }
 
 char *wpe_gitcopy_text(const WpeGitcopy *c)
@@ -233,33 +386,17 @@ void wpe_gitcopy_drop(WpeGitcopy *c)
 {
  char hooks[WPE_PATH_SIZE];
 
- if (c->folder[0]) {
-  if (wpe_path_join(hooks, sizeof hooks, c->folder, COPY_HOOKS) == 0) {
-   copy_empty(hooks);
-   (void)rmdir(hooks);
-  }
+ if (c->folder[0] && wpe_path_join(hooks, sizeof hooks, c->folder, COPY_HOOKS) == 0) {
+  copy_empty(hooks);
+  (void)rmdir(hooks);
+ }
+ for (; c->folder[0] && c->levels >= 0; c->levels--) {
   copy_empty(c->folder);
   (void)rmdir(c->folder);
+  (void)copy_cut(c->folder, 1);
  }
  free(c->from);
  memset(c, 0, sizeof *c);
-}
-
-/** copy_become - Become the hook @path with the words @argv; one with no first line is the shell's, as in git. */
-static void copy_become(const char *path, char *const *argv)
-{
- char *words[COPY_WORDS + 3];
- int n = 0, i;
-
- execv(path, argv);
- if (errno != ENOEXEC)
-  return;
- words[n++] = (char *)COPY_SHELL;
- words[n++] = (char *)path;
- for (i = 1; argv[i] && i < COPY_WORDS; i++)
-  words[n++] = argv[i];
- words[n] = NULL;
- execv(COPY_SHELL, words);
 }
 
 int wpe_gitcopy_hook(char *const *argv)
@@ -276,6 +413,5 @@ int wpe_gitcopy_hook(char *const *argv)
  for (i = 0; copy_env[i]; i++)
   if (unsetenv(copy_env[i]) != 0)
    return COPY_NOT_RUN;
- copy_become(real, argv);
- return COPY_NOT_RUN;
+ return wpe_contain_git_copy_settings(NULL) == 0 ? copy_become(real, argv) : COPY_NOT_RUN;
 }

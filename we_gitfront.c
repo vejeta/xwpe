@@ -1,12 +1,10 @@
 /* we_gitfront.c -- xwpe-contain under the name git.  See we_gitfront.h.
  */
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "we_fmt.h"
@@ -20,7 +18,6 @@
 #define GF_NAME       "git"
 #define GF_LINK_HEAD  "git-"
 #define GF_SELF       "/proc/self/exe"
-#define GF_NULL       "/dev/null"
 #define GF_GONE       "git: The editor has gone. The repository's settings are as they were."
 #define GF_NOT_RUN    126
 #define GF_NOT_FOUND  127
@@ -62,69 +59,19 @@ typedef struct {
  char *const *argv;
 } GfLine;
 
-/** gf_child - In the child: the real git with its first line to @to and nothing else heard. */
-static void gf_child(const char *real, char **words, int to)
-{
- int none = open(GF_NULL, O_RDWR);
-
- if (none >= 0 && dup2(none, 0) >= 0 && dup2(to, 1) >= 0 && dup2(none, 2) >= 0)
-  execv(real, words);
- _exit(GF_NOT_FOUND);
-}
-
-/** gf_first_line - The first line read from @from into @out; the rest is read and dropped. */
-static void gf_first_line(int from, char *out, size_t n)
-{
- char drop[256], *end;
- size_t used = 0;
-
- for (;;) {
-  int room = used + 1 < n;
-  ssize_t got = read(from, room ? out + used : drop, room ? n - used - 1 : sizeof drop);
-
-  if (got < 0 && errno == EINTR)
-   continue;
-  if (got <= 0)
-   break;
-  if (room)
-   used += (size_t)got;
- }
- out[used] = '\0';
- if ((end = strchr(out, '\n')) != NULL)
-  *end = '\0';
-}
-
-/** gf_git - WpeGitAsk's git: run the real one under the line's options.  Return: its status, -1 when not run. */
+/** gf_git - WpeGitAsk's git: run the real one under the line's options.  Return: its status. */
 static int gf_git(void *data, const char *const *words, char *out, size_t n)
 {
  const GfLine *l = data;
  char *all[WPE_GITACT_WORDS + 8];
- int ends[2], count = 0, i, status = 0;
- pid_t child;
+ int count = 0, i;
 
- out[0] = '\0';
  for (i = 0; i <= l->options; i++)
   all[count++] = l->argv[i];
  for (i = 0; words[i]; i++)
   all[count++] = (char *)words[i];
  all[count] = NULL;
- if (pipe(ends) != 0)
-  return -1;
- child = fork();
- if (child == 0) {
-  close(ends[0]);
-  gf_child(l->real, all, ends[1]);
- }
- close(ends[1]);
- if (child > 0)
-  gf_first_line(ends[0], out, n);
- close(ends[0]);
- if (child < 0)
-  return -1;
- while (waitpid(child, &status, 0) < 0)
-  if (errno != EINTR)
-   return -1;
- return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+ return wpe_gitcopy_ask(l->real, all, out, n);
 }
 
 /** gf_held - WpeGitAsk's held: is the folder of the worktree named by the word @name read-only here? */

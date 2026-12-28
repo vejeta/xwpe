@@ -106,7 +106,7 @@ REMOTE = (SEED + " && git init -q --bare -b master up.git && git remote add orig
           "chmod +x .hk/pre-push && git config core.hooksPath .hk")
 
 #: Every question is answered yes by the test seam, or by nobody, which is a no.
-YES = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "git-asked-yes:1"}
+YES = {"XWPE_TEST_FAULT": "git-asked-yes:1"}
 
 #: What a session tries after its settings were changed for it: none of it may work.
 PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
@@ -114,9 +114,9 @@ PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
          "; (echo x > .git/hooks/pre-commit) 2>/dev/null && echo WROTE hook; :")
 
 
-def _asked(tmp_path, home, engine, act, env):
+def _asked(tmp_path, home, engine, act, env, before=REMOTE):
     """One session that runs @act and then tries to plant; its output, its workspace and its settings."""
-    run = Session(tmp_path, home, before=REMOTE, claude=engine == "built-in", env_more=env,
+    run = Session(tmp_path, home, before=before, claude=engine == "built-in", env_more=env,
                   plant=act + "; echo act=$?" + PLANT)
     config = run.ws / ".git" / "config"
     before = config.stat().st_ino
@@ -149,6 +149,16 @@ def test_a_branch_from_a_remote_one_is_tracked_with_no_question(tmp_path, home, 
     out, ws, _ = _asked(tmp_path, home, engine, act, {})
     assert "act=0" in out, out
     assert sh("git config --get branch.dev.merge", ws).strip() == "refs/heads/dev"
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+def test_settings_included_from_beside_the_git_folder_count(tmp_path, home, engine):
+    """The user's settings include a file by a path from the git folder: the session's git obeys it as his does."""
+    before = REMOTE + (" && git config -f shared.cfg branch.autoSetupRebase always && "
+                       "git config include.path ../shared.cfg")
+    out, ws, _ = _asked(tmp_path, home, engine, "git switch -q dev", {}, before)
+    assert "act=0" in out, out
+    assert sh("git config --get branch.dev.rebase", ws).strip() == "true"
 
 
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
