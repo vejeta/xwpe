@@ -144,19 +144,55 @@ def _mode(ws, mode):
     (ws / "mode.txt").write_text(mode)
 
 
+TASK_BOX = "Prompt ("                             # the title of the box a task is typed in
+REVIEW_OWED = "Alt-A O answers it"
+TAKEN = ("cannot go on with a talk", "no talk with this engine", "starts nothing",    # a refused /resume
+         "turn complete")                        # the end of a turn whose answer took the "you:" line out of view
+
+
+def _review_is_owed(s):
+    """The bottom row names the key; the pane keeps the same words of an earlier review."""
+    return REVIEW_OWED in s.display()[-1]
+
+
+def _messages_is_in_front(s):
+    """The front window is the one with the close button in its title."""
+    return any(" Messages " in r and "✕" in r.split(" Messages ", 1)[1].split(" AI ", 1)[0] for r in s.display())
+
+
+def _shown(s):
+    return " ".join(" ".join(s.display()).split())
+
+
+def _box_holds(s, goal):
+    shown = _shown(s)
+    return TASK_BOX in shown and goal in shown.split(TASK_BOX, 1)[1]
+
+
 def _type_goal(s, goal):
+    """Type @goal as the task.  The last session's notes are a change owed a look: when the editor asks for that
+    first, keep all and send the task, which comes back in its box.  Every step waits for what the user sees."""
+    marks = ("you: " + goal,) + TAKEN
+    before = [_shown(s).count(m) for m in marks]
     s._drain(0.5)
     s.key(ALT.AI)
     s.key("g")
-    s._drain(0.5)
+    assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
     s.key(goal)
+    assert wait_until(s, lambda: _box_holds(s, goal), WAIT_S, what="the task in its box"), "\n".join(s.display())
+    s.key("\r", delay=0.1)
+
+    def taken():
+        shown = _shown(s)
+        return _review_is_owed(s) or any(shown.count(m) > n for m, n in zip(marks, before))
+    assert wait_until(s, taken, WAIT_S, what="the task to be taken, or the review before it"), "\n".join(s.display())
+    if not _review_is_owed(s):
+        return
+    s.open_question_by_key()                      # the review is answered with Alt-A O, plain keys are not its answer
+    assert wait_until(s, lambda: _messages_is_in_front(s), WAIT_S, what="the review in front"), "\n".join(s.display())
+    s.key("a", delay=0.8)                         # keep all
+    assert wait_until(s, lambda: _box_holds(s, goal), WAIT_S, what="the task back in its box"), "\n".join(s.display())
     s.key("\r", delay=0.8)
-    if "Alt-A O answers it" in " ".join(" ".join(s.display()).split()):   # the last session's notes are a change owed a look
-        s.key(ALT.AI)
-        s.key("o", delay=0.8)                     # the review is answered with Alt-A O, plain keys are not its answer
-        s.key("a", delay=0.8)                     # keep all
-        s._drain(0.5)
-        s.key("\r", delay=0.8)                    # the task comes back in its box after the review
 
 
 def _session(s, goal, answer):

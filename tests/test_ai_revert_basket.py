@@ -62,6 +62,15 @@ def _r(ws, count=1):
     return shown(ws.s)
 
 
+def _line_of_the_revert(s):
+    """What Messages says after r, without the pane beside it, whose words can stand on the same row."""
+    rows = s.display()
+    top = next(r for r in rows if " Messages " in r)
+    half = len(top) // 2
+    assert top.index(" Messages ") < half < top.index(" AI "), "Messages and the pane do not share the row:\n" + "\n".join(rows)
+    return " ".join("\n".join(r[1:half - 1] for r in rows[rows.index(top):]).split()).partition("reverted;")[2]
+
+
 def _review(ws):
     ws.ask()
     ws.owed()
@@ -387,7 +396,8 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         screen = _r(ws)
         told = reports_birth_time(tmp_path)
         assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
-        assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
+        assert not told or ("reverted; 2 kept" in screen and ALL not in screen), screen
+        assert "for good" not in _line_of_the_revert(ws.s), screen
 
 
 @pytest.fixture
@@ -467,7 +477,8 @@ def test_a_full_disk_leaves_the_file_and_nothing_half(tmp_path, other_disk):
         _review(ws)
         screen = _r(ws)
         assert (ws.dir / "b/c/some.bin").stat().st_size == 100000 and _held(basket) == [], _held(basket)
-        assert ALL not in screen and "some.bin" in screen and "No space left" in " ".join(screen.split()), screen
+        assert ALL not in screen and "some.bin" in screen, screen
+        assert "No space left" in " ".join("\n".join(pane_text_with_history(ws.s, ["No space left"])).split()), screen
 
 
 # @scenario SC-ai-revert-basket-17
