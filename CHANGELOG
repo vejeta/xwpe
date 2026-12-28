@@ -37,7 +37,8 @@ Bugs fixed in 1.6.x:
   its web tools and its network, also one that was answering a chat question or
   running a task.  It is now stopped at once; for an agent session /resume goes
   on without the web.  Switching it on says that it takes effect with the
-  next session.
+  next session.  A request you had queued behind the stopped one is kept and
+  starts without the web.
 * With a file open from a network mount that had stopped answering, nothing
   changed in it, closing its window or quitting froze the editor for good.
   Both work now.

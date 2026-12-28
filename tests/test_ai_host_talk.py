@@ -700,6 +700,29 @@ def _cut_off_the_first_turn(s, stand):
 
 
 # @scenario SC-ai-agent-51
+def test_a_first_turn_the_engine_left_by_itself_keeps_no_talk_to_resume(tmp_path):
+    """Only a turn the user stopped keeps the word of a talk with no answer yet: nothing was stopped here."""
+    stand = Stand(tmp_path, web=False, mode="dies")
+    with stand.editor() as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("goal one")
+        s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: "host end notice=" in stand.traced(), WAIT_S, what="the session to end"), \
+            "\n".join(s.display())
+        stand.mode("")
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("/resume")
+        s.key("\r", delay=0.8)
+        pane = "\n".join(pane_text_with_history(s, ["no talk with this engine is kept for this folder"]))
+    assert "no talk with this engine is kept for this folder" in pane, pane
+
+
+# @scenario SC-ai-agent-51
 @pytest.mark.parametrize("mode", ["deaf", "mute"])
 def test_a_first_turn_cut_off_keeps_the_session_word_the_engine_gave(tmp_path, mode):
     """"deaf" gave its session word before it stopped listening; "mute" gave none, and /resume says so."""
