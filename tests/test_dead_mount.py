@@ -50,8 +50,9 @@ def _open_the_file(tmp_path):
 
 def _ended_with(w):
     """The editor's exit status, or None when it did not end in time."""
-    wait_until(w, lambda: w.proc.poll() is not None, END_DEADLINE_S, what="the editor to end")
-    return w.proc.poll()
+    if wait_until(w, lambda: w.proc.poll() is not None, END_DEADLINE_S, what="the editor to end"):
+        return w.proc.poll()
+    return None
 
 
 # @scenario SC-editor-end-141
