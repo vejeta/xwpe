@@ -1387,7 +1387,7 @@ STATE_FILE_MODE = 0o600     # and each store in it
 
 
 def write_user_store(path, text):
-    """Write one of the editor's stores (start-commands, built-outputs) in
+    """Write one of the editor's stores (start-commands, built-records) in
     the user's state folder, as the editor itself writes it: the folder and
     the file the user's alone, whatever the umask.  The editor never believes
     a store that group or others could write, so a test that wrote it with

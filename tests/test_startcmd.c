@@ -472,14 +472,14 @@ static void teardown(void)
  rmdir(base);
 }
 
-/* ---- What this editor built (built-outputs) ---------------------------- */
+/* ---- What this editor built (built-records) ---------------------------- */
 
 #define BUILT_SETTLE_US   30000   /* past the kernel's time tick, so a change shows */
 #define BUILT_MANY        2000    /* records of one folder that must survive a write */
 #define BUILT_DEAD_COUNT  3
 
 static char built_dir[PATH_ROOM];       /* base/built: a build folder */
-static char built_store[PATH_ROOM];     /* the built-outputs store */
+static char built_store[PATH_ROOM];     /* the built-records store */
 
 static void built_paths(void)
 {
