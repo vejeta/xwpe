@@ -3773,6 +3773,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_input_wrap.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
+  tests/test_ai_leaks.py \
   tests/test_ai_picker_fit.py \
   tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
