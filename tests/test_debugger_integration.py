@@ -101,8 +101,11 @@ GDB_OWN_INTERFACE_ROWS = frozenset((
     "test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said",
     "test_gdb_says_a_source_is_gone_in_a_folder_reached_through_a_link",
 ))
-# Rows named for gdb that drive gdb's debug adapter, not gdb itself.
+# Rows named for gdb that drive gdb's debug adapter, not gdb itself: by their
+# name, or by what they need (a Rust program is debugged through an adapter,
+# and a row that names the adapter chose one).
 GDB_ADAPTER_WORDS = ("gdb_dap", "rust", "adapter")
+GDB_ADAPTER_NEED_RE = re.compile(r'_need\([^)]*"rustc"|XWPE_DAP_ADAPTER')
 GDB_PARAM = "gdb"
 GDB_INTERFACE_FIXTURE = "gdb_interface"
 # A row that needs the gdb binary says so: _need("gcc", "gdb").
@@ -117,17 +120,17 @@ def _gdb_interface_id(interface):
 
 def _drives_gdb_itself(function):
     """Does a row drive gdb itself (not gdb's adapter): its name says gdb,
-    or it needs the gdb binary?"""
+    or it needs the gdb binary, and it needs nothing of an adapter's?"""
     name = function.__name__
     if any(w in name for w in GDB_ADAPTER_WORDS):
         return False
-    if GDB_PARAM in name:
-        return True
     try:
         source = inspect.getsource(function)
     except (OSError, TypeError):
+        return GDB_PARAM in name
+    if GDB_ADAPTER_NEED_RE.search(source):
         return False
-    return GDB_NEED_RE.search(source) is not None
+    return GDB_PARAM in name or GDB_NEED_RE.search(source) is not None
 
 
 def _gdb_value_mark(definition):
@@ -8224,7 +8227,7 @@ def test_quit_while_run_builds_the_program_cancels_the_session(tmp_path, keys):
 # first and the editor asks before it overwrites.  Saying No or Esc leaves
 # the older file on the disk: no session starts on it (it would stop on a
 # line that shows other text).
-REFUSED_SAVE_PROGS = [("rust", "main.rs", GOTO_RUST, 7), ("c", "p.c", GOTO_C, 10)]
+REFUSED_SAVE_PROGS = {"rust": ("rustc", "main.rs", GOTO_RUST, 7), "gdb": ("gcc", "p.c", GOTO_C, 10)}
 NO_SESSION_WAIT_S = 5       # after the start was said to end
 NOT_SAVED_LINE = "%s was not saved: nothing was built"
 
@@ -8238,11 +8241,11 @@ def _replace_on_disk(tmp_path, name, text):
 
 # @scenario SC-debug-33
 @pytest.mark.parametrize("answer", ["n", ESC], ids=["no", "esc"])
-@pytest.mark.parametrize("name,source,line", [(n, s, l) for _, n, s, l in REFUSED_SAVE_PROGS],
-                         ids=[k for k, _, _, _ in REFUSED_SAVE_PROGS])
+@pytest.mark.parametrize("debugger", list(REFUSED_SAVE_PROGS))
 def test_a_refused_save_does_not_start_a_session_on_the_old_file(
-        tmp_path, name, source, line, answer):
-    _need("gdb", "rustc", "gcc")
+        tmp_path, debugger, answer):
+    compiler, name, source, line = REFUSED_SAVE_PROGS[debugger]
+    _need("gdb", compiler)
     trace = str(tmp_path / "ui.trace")
     with WpeSession(str(tmp_path), source, filename=name, wait=2.0,
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
@@ -12597,9 +12600,9 @@ GDB_LOG_INIT = (
 )
 # gdb's report of a SIGINT stop: its sentence on the line interface ("Program
 # ...", or "Thread 2 ..." where gdb counts threads), its stop record on the
-# machine interface.
+# machine interface, which also has the sentence, inside a console record.
 GDB_SIGINT_REPORT = re.compile(
-    r'received signal SIGINT'
+    r'^(?:Program|Thread .*) received signal SIGINT'
     r'|^\*stopped,reason="signal-received",signal-name="SIGINT"', re.M)
 GDB_TWO_TOGGLE_LINES = (9, 10)    # sleep(1); and n++; of GDB_LIVE_PROG
 
