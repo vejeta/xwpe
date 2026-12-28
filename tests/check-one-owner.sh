@@ -1236,11 +1236,34 @@ fi
 # still hands the terminal back.
 grep -q '\<pthread_create[[:space:]]*(' "$SRCDIR/we_thread.h" ||
   problem "canary: the source scan sees no pthread_create( in we_thread.h (the thread rule is blind)"
-for src in "$SRCDIR"/*.c; do
-  [ -f "$src" ] || continue
-  obj=$(basename "$src" .c).o
-  [ "$(count_uses pthread_create "$(stripped_source "$obj")")" -eq 0 ] ||
-    problem "offender: $(basename "$src") starts a thread around wpe_thread_start (we_thread.h)"
+# The sources and headers of DIR that start a thread of their own, one name a
+# line.  A header counts: an inline function in it starts the thread as well.
+thread_starters() {
+  # only a file that holds one of the words is worth stripping
+  for src in $(grep -lE 'pthread_create|thrd_create' "$1"/*.c "$1"/*.h 2>/dev/null); do
+    [ "${src##*/}" = we_thread.h ] && continue
+    strip_c "$src" > "$WORK/thread.stripped"
+    [ "$(count_uses 'pthread_create|thrd_create' "$WORK/thread.stripped")" -eq 0 ] ||
+      echo "${src##*/}"
+  done
+}
+mkdir "$WORK/threadfixture"
+cat > "$WORK/threadfixture/posix.c" <<'EOF'
+ rc = pthread_create(&th, NULL, run, arg);
+EOF
+cat > "$WORK/threadfixture/iso.h" <<'EOF'
+static inline int go(thrd_t *th) { return thrd_create (th, run, 0); }
+EOF
+cat > "$WORK/threadfixture/quiet.c" <<'EOF'
+ /* pthread_create(&th) is the owner's */
+ wpe_thread_start(&th, 0, run, arg);
+EOF
+cp "$WORK/threadfixture/posix.c" "$WORK/threadfixture/we_thread.h"
+seen=$(thread_starters "$WORK/threadfixture" | tr '\n' ' ')
+[ "$seen" = "posix.c iso.h " ] ||
+  problem "canary: the thread rule names \"$seen\" in its fixture, not posix.c and iso.h (blind or too wide)"
+for name in $(thread_starters "$SRCDIR"); do
+  problem "offender: $name starts a thread around wpe_thread_start (we_thread.h)"
 done
 if lsppos=$(commented_source we_lsp_pos.c); then
   [ "$(count_uses_re '"character"' "$lsppos")" -gt 0 ] ||
