@@ -2909,6 +2909,9 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSED_OTHER_THREAD_LINE \
  " Paused: shows another thread than the one stopped, the one that runs your code"
 #define E_D_THREADS_MAX 16         /* threads looked through for the user's code */
+#define E_D_PAUSED_IN_PREEMPTION_LINE \
+ " Paused in Go's own interrupt: the program may be past the line marked"
+static int g_dap_pause_preempted;  /* Pause met Go's preemption: the line marked is not exact */
 static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 static int g_dap_pause_other_thread; /* the stack shown is another thread's than the paused one */
 static int g_pdb_post_mortem;        /* pdb's stop shown is an uncaught exception's */
@@ -3042,6 +3045,8 @@ static void e_d_pause_report(ECNT *cn)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
  else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
+ else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_preempted)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_IN_PREEMPTION_LINE);
  else if (pause == E_D_PAUSE_TAKEN)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
  else
@@ -5534,6 +5539,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_session_serial++;
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
+ g_dap_pause_preempted = 0;
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_leave_steps = 0;
@@ -25331,6 +25337,8 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dap_stop_tail(cn, 0);
   return;
  }
+ g_dap_pause_preempted = st->pause && !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+                         e_d_dap_pause_met_preemption();
  e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);
  if (e_d_dap_leave_pauses)
   st->leave_verb = E_D_DAP_VERB_ON;
