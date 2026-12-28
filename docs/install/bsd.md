@@ -44,6 +44,10 @@ editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
 
 On FreeBSD the last text of a program that prints and ends at once can be
 missing under gdb; stop it with a breakpoint on its last line to read it all.
+And a Pause there while your program waits in a call (`read`, `sleep`, `open`)
+ends that call with "Interrupted system call" (`EINTR`) when the program goes on.
+On NetBSD only a `sleep` ends so; on Linux every call goes on waiting. gdb alone
+does the same.
 
 The BSDs' own `make` cannot read the dependency files automake writes, so
 build with `gmake` and `--disable-dependency-tracking`.

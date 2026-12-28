@@ -2361,7 +2361,7 @@ FLOOD_GDBINIT = (
     "break p.c:%d\n"
     "commands\n"
     "silent\n"
-    "print big\n"
+    "print big[0]@990000\n"              # not its end: NetBSD's gdb refuses a read that reaches it
     "continue\n"
     "end\n" % FLOOD_COMMANDS_LINE
 )
@@ -2506,7 +2506,7 @@ def test_text_pasted_before_the_program_reads_reaches_it_whole(tmp_path):
     go = tmp_path / "go"
     with WpeSession(str(tmp_path), late_reader_c_program(str(go)),
                     filename="p.c", wait=1.5) as w:
-        _move_down(w, LATE_READER_RETURN_LINE - 1)
+        _go_to_line(w, LATE_READER_RETURN_LINE)      # by number: a long folder name wraps a line above it
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.2)
         assert _wait_for(w, lambda: _messages_hold(w, "READY"), START_TIMEOUT_S), \
@@ -4766,6 +4766,9 @@ def test_a_breakpoint_set_while_a_threaded_program_runs_is_no_signal(tmp_path):
     own stop, not a signal of the program: no box, and the program then
     stops on the breakpoint."""
     _need("gcc", "gdb")
+    folder = tmp_path / ".config" / "xwpe"
+    folder.mkdir(parents=True)
+    (folder / "xwperc").write_text("[Language/C]\nLibraries : -lpthread\n")    # a library of its own on NetBSD
     with WpeSession(str(tmp_path), THREAD_GATE_PROG, filename="p.c",
                     wait=1.5) as w:
         _go_to_line(w, THREAD_GATE_FIRST)
@@ -4869,12 +4872,75 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
 THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
 
 
+# FreeBSD's gdb ends a thread's stack with a row at address 0, and NetBSD's
+# with rows at whatever numbers lie on the stack: they lie in no library.
+# The stand-in passes everything on and writes those rows for whatever the
+# system's own gdb lists above the thread library's frame.
+THREAD_STACK_ENDS = {"address-zero": "0x0000000000000000",
+                     "stray-numbers": "0x0000000000400000 0x000000000e80afff 0x0000000000000000"}
+THREAD_STACK_END_GDB = r'''
+import os, re, select, signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+ends = list(enumerate(os.environ["XWPE_STACK_END"].split(), 2))
+end_rows = "".join("#%d  %s in ?? ()\n" % e for e in ends).encode()
+end_records = ",".join('frame={level="%d",addr="%s",func="??"}' % e for e in ends).encode() + b"]"
+gdb = subprocess.Popen([os.environ["XWPE_REAL_GDB"]] + sys.argv[1:],
+                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+out = gdb.stdout.fileno()
+rows = re.compile(rb'^#2  .*\n(?:#\d+  .*\n)*', re.M)
+records = re.compile(rb'frame=\{level="2",.*\](?=\r?\n)')
+
+
+def ended(text):
+    return records.sub(end_records, rows.sub(end_rows, text))
+
+
+held = b""
+fds = [0, out]
+while out in fds:
+    for fd in select.select(fds, [], [])[0]:
+        data = os.read(fd, 65536)
+        if fd == 0 and data:
+            os.write(gdb.stdin.fileno(), data)
+        elif fd == 0:
+            gdb.stdin.close()
+            fds.remove(0)
+        elif not data:
+            fds.remove(out)
+        else:
+            held += data
+            if held.endswith((b"(gdb) ", b"(gdb) \n")) or b"#" not in held:
+                os.write(1, ended(held))
+                held = b""
+os.write(1, held)
+'''
+
+
+def _gdb_whose_thread_stacks_end(tmp_path, env, stack_end):
+    """@env with the stand-in above as gdb, in the folder it puts first."""
+    env["XWPE_STACK_END"] = THREAD_STACK_ENDS[stack_end]
+    stub = tmp_path / "bin" / "gdb"
+    stub.write_text("#!%s\n%s" % (sys.executable, THREAD_STACK_END_GDB))
+    stub.chmod(0o755)
+    env["XWPE_REAL_GDB"] = shutil.which("gdb")
+    return env
+
+
 # @scenario SC-debug-34
-def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
+@pytest.mark.parametrize("stack_end", ["the-systems-own", *THREAD_STACK_ENDS])
+def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path,
+                                                                   stack_end):
+    """However the system's gdb writes the end of a thread's stack.  Taken
+    for the user's code, a row with no function sent Finish out of the
+    thread's function and on to an address gdb cannot run to, and the session
+    hung."""
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_BODY_STATEMENT
+    env = _compiler_with_threads(tmp_path)
+    if stack_end in THREAD_STACK_ENDS:
+        env = _gdb_whose_thread_stacks_end(tmp_path, env, stack_end)
     with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
-                    env_extra=_compiler_with_threads(tmp_path)) as w:
+                    env_extra=env) as w:
         _go_to_line(w, THREAD_SIGNAL_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -10876,6 +10942,7 @@ KILLED_C_PROG = (
     "  return 0;\n"
     "}\n"
 )
+KILLED_LINE = 5             # kill(getpid(), 9);
 SIGNAL_WORD = "SIGKILL"
 
 
@@ -10883,7 +10950,8 @@ SIGNAL_WORD = "SIGKILL"
 def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
     """A program a signal killed ends the session with a box that names the
     signal, as jdb's line does; "Program terminated" alone left the user to
-    guess why."""
+    guess why.  Where gdb reports the kill as a stop first, he reads it
+    there, on its line, and again at the end."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), KILLED_C_PROG, filename="p.c",
                     wait=1.5) as w:
@@ -10894,7 +10962,17 @@ def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
         assert _wait_for(w, lambda: SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
             "the box should name the signal that killed the program:\n%s" \
             % _screen(w)
+        stop_first = "received signal " + SIGNAL_WORD in _screen(w)
         w.key("\r", delay=0.5)
+        if stop_first:
+            assert _wait_for(w, lambda: _mark_line(w) == KILLED_LINE,
+                             STEP_TIMEOUT_S), \
+                "the kill is a stop here, on its line:\n%s" % _screen(w)
+            w.key(CTRL_G, "r", delay=0.5)
+            assert _wait_for(w, lambda: "terminated" in _screen(w)
+                             and SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
+                "the box should say what ended the program:\n%s" % _screen(w)
+            w.key("\r", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "the session should end with the program:\n%s" % _screen(w)
 
@@ -12316,7 +12394,7 @@ GDB_LOG_INIT = (
     "set logging overwrite on\n"
     "set logging enabled on\n"
 )
-GDB_SIGINT_REPORT = "Program received signal SIGINT"
+GDB_SIGINT_REPORT = "received signal SIGINT"    # "Program ...", or "Thread 2 ..." where gdb counts threads
 GDB_TWO_TOGGLE_LINES = (9, 10)    # sleep(1); and n++; of GDB_LIVE_PROG
 
 
@@ -12971,7 +13049,7 @@ def test_an_interrupt_answered_at_gdbs_prompt_is_taken_back(tmp_path, mode):
     is the user's and nothing runs on; every later answer belongs to its
     own command (F8, Continue, the watch); and a SIGINT the program raises
     itself later is shown, not taken for that interrupt."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, mode)) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -12991,7 +13069,7 @@ def test_an_interrupt_gdb_reports_at_the_next_resume_is_not_shown(tmp_path,
     at the next F8 or Continue, before the program moved.  The user asked
     for the step or the Continue, not for that stop: the command is sent
     again and the program stops where it would have."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, "late")) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -14796,11 +14874,16 @@ GDB_FIFO_OPEN_WAIT_S = 5
 QUIT_BEFORE_THE_SETTLE = "quit written before echo"
 
 
-def _fifo_let_open_return(w, path):
-    """Open the FIFO's writing end, so the program's open() returns."""
+def _fifo_let_open_return(w, path, returned=lambda: False):
+    """Open the FIFO's writing end, so the program's open() returns.
+
+    @returned says that it has returned already: on FreeBSD an open() ends
+    with EINTR once gdb has stopped the program in it and lets it go on."""
     fds = []
 
     def opened():
+        if returned():
+            return True
         try:
             fds.append(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
         except OSError:
@@ -14808,6 +14891,8 @@ def _fifo_let_open_return(w, path):
         return True
     assert _wait_for(w, opened, GDB_FIFO_OPEN_WAIT_S), \
         "the program should be in open() on %s:\n%s" % (path, _screen(w))
+    if not fds:
+        return
     try:
         os.write(fds[0], b"x")
     except BrokenPipeError:
@@ -14842,7 +14927,8 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
         w.key(F8, delay=0.5)
         assert _wait_for(w, lambda: "CMD finish" in _stand_in_log(tmp_path),
                          STEP_TIMEOUT_S), _stand_in_log(tmp_path)
-        _fifo_let_open_return(w, fifo)
+        _fifo_let_open_return(w, fifo, returned=lambda: "held at its prompt"
+                              in _stand_in_log(tmp_path))
         assert _wait_for(w, lambda: "held at its prompt" in
                          _stand_in_log(tmp_path), STEP_TIMEOUT_S), \
             _stand_in_log(tmp_path)
@@ -16989,8 +17075,8 @@ def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
     _need("gcc", "gdb")
     first, second, expected = SPLIT_OUTPUT_CASES[case]
     gate = program_gate.ProgramGate(tmp_path)
-    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first) \
-                            .replace("@@SECOND@@", second)
+    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first.replace("%", "%%")) \
+                            .replace("@@SECOND@@", second.replace("%", "%%"))
     prog = gate.fill_with(prog, gate.line("c", fixed_pass=1))
     with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _go_to_line(w, SPLIT_OUTPUT_BREAK)

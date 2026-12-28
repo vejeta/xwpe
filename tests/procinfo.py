@@ -816,6 +816,14 @@ def _lsof_name(pid, descriptor):
     return None
 
 
+def _uncut_comm(pid, comm):
+    """The path ps(1)'s command column @comm began, whole: NetBSD cuts the
+    column at 80 characters, and the first word of the command line goes on
+    with the rest of the same path."""
+    first = (_argv_of(pid) or [""])[0]
+    return first if first.startswith(comm) else comm
+
+
 def _exe_of_pid(pid):
     """The real path of the executable of pid, or None when this system
     cannot say.  Linux reads it from /proc; elsewhere ps(1)'s command column
@@ -831,7 +839,7 @@ def _exe_of_pid(pid):
         return os.path.realpath(link)
     comm = _ps_field(pid, "comm")
     if comm and os.path.isabs(comm):
-        return os.path.realpath(comm)
+        return os.path.realpath(_uncut_comm(pid, comm))
     found = _lsof_name(pid, "txt")
     return os.path.realpath(found) if found else None
 

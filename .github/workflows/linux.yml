@@ -79,6 +79,8 @@ env:
     xfwm4 dbus-run-session
     magick xwdtopnm wl-clipboard wl-copy wl-paste
     fact:namespaces fact:open-network
+    fact:gdb-safe-path fact:gdb-python
+    fact:gdb-kill-is-the-end fact:gdb-gets-the-interrupt fact:qsort-nests
 
 jobs:
   build:

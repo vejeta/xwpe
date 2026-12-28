@@ -50,6 +50,7 @@
 /* jdb protocol tracing now routes through the unified WPE_TRACE facility
    (build with ./configure --enable-trace); records are line-tagged "[jdb]".
    The jdb_trace() spelling is kept so existing call sites are unchanged. */
+#include "we_testseam.h"
 #include "we_trace.h"
 #define jdb_trace(...) WPE_TRACE("jdb", __VA_ARGS__)
 
@@ -1926,6 +1927,9 @@ typedef struct
  int int_owed;              /* interrupts sent whose stop has not been seen
                                yet; kept across runs, since gdb and a68g
                                may hand one back at the next resume */
+ int by_interrupt;          /* the stop shown was made by an interrupt of ours */
+ int calls_off;             /* gdb was told to call no function of the program
+                               (e_d_gs_calls_cmd) */
  int int_refused;           /* the program handles SIGINT itself: changes
                                wait for its next stop for this session */
  int int_quiet;             /* the debugger had written nothing unread when
@@ -1955,7 +1959,9 @@ static E_D_RUN e_d_run;
 #define E_D_GDB_STEP         "s\n"
 #define E_D_GDB_ADDRESS_LEAD "0x"   /* a frame gdb prints in mid-line */
 static int e_d_pause_below = E_D_NO_FRAME;
+static int e_d_pause_line;         /* the marked line, which that finish returns into */
 static const char *e_d_pause_follow = NULL;
+static int e_d_gdb_source_row(const char *row);   /* (below) */
 static int e_d_run_resume(void);   /* keep the run going (below) */
 static void e_d_run_new_command(void);         /* (below) */
 static int e_d_run_interrupt(int why);         /* (below) */
@@ -2155,7 +2161,8 @@ static int e_d_line_says_program_exited(const char *line)
  * is in the middle of a line (gdb prints the address then), the step
  * command waiting in e_d_pause_follow goes out and the run goes on from
  * here, so the user gets one stop, on the next line of the code.  A finish
- * that returns to the start of a line is already that stop.  When an
+ * that returns to the start of another line is already that stop; the start
+ * of a second statement on the line he paused on is not.  When an
  * interrupt may still be answered with a prompt, that prompt is taken back
  * first (e_d_ga_go_on), so it is never read as the step's stop.
  * Return: 1 when the step goes out and the run goes on.
@@ -2176,7 +2183,8 @@ static int e_d_gdb_follow_up_after_finish(void)
       e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
-               sizeof E_D_GDB_ADDRESS_LEAD - 1))
+               sizeof E_D_GDB_ADDRESS_LEAD - 1) ||
+      (e_d_pause_line > 0 && e_d_gdb_source_row(e_d_sp[i]) == e_d_pause_line))
    mid_line = 1;
  }
  if (!mid_line)
@@ -2593,6 +2601,39 @@ static int e_d_pdb_interrupt(void)
  return(e_d_signal_debugger(e_d_run.cont ? SIGINT : SIGURG));
 }
 
+/**
+ * e_d_gdb_loses_interrupts - Must the program be sent the interrupt, since
+ * gdb here does not hand on the one it gets?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-loses-interrupts:1.
+ */
+static int e_d_gdb_loses_interrupts(void)
+{
+ return(!WPE_PLATFORM_GDB_PASSES_INTERRUPT ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_LOSES_INTERRUPTS) != 0);
+}
+
+/**
+ * e_d_interrupt_gdb - Pause the program gdb runs.
+ *
+ * The user presses Pause, or sets a breakpoint while the program runs, and
+ * gdb stops the program.  gdb gets the signal, as from Ctrl-C in a shell,
+ * except where it would lose it: there the program gets it, which gdb
+ * started as the first process of the terminal it was given, so the
+ * terminal's foreground group has its number.
+ * Return: 0 when the signal was sent, -1 when there is nobody to send it to
+ * (the program is not running yet, or has no terminal of its own).
+ */
+static int e_d_interrupt_gdb(void)
+{
+ if (!e_d_gdb_loses_interrupts())
+  return(e_d_interrupt_debugger());
+ if (e_d_pty_master < 0)
+  return(-1);
+ return(wpe_child_signal_named(&e_d_dbg.child, tcgetpgrp(e_d_pty_master),
+                               SIGINT));
+}
+
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
 static int e_d_gdb_settle_later(ECNT *cn, int owed, int why);  /* (below) */
 static void e_d_gdb_stopped(FENSTER *f);                   /* (below) */
@@ -2611,7 +2652,7 @@ static const E_D_RUN_OPS e_d_gdb_run_ops =
  e_d_line_output_fd,
  e_d_gdb_feed,
  e_d_gdb_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,
@@ -2760,6 +2801,8 @@ static void e_d_run_forget(void)
  e_d_run_new_command();
  e_d_run.int_owed = 0;
  e_d_run.int_refused = 0;
+ e_d_run.by_interrupt = 0;
+ e_d_run.calls_off = 0;
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;
 }
@@ -3434,6 +3477,7 @@ static int e_d_run_interrupt_handled(ECNT *cn)
  if (e_d_run_stop_is_stale())
   return(e_d_run_sync_and_go_on(cn));
  intr = e_d_run_stop_was_interrupt();
+ e_d_run.by_interrupt = intr;
  if (intr && e_d_run.interrupt_for == E_D_INT_SYNC)
   return(e_d_run_sync_and_go_on(cn));
  if (intr && e_d_run.interrupt_for == E_D_INT_NONE)
@@ -5047,6 +5091,14 @@ int e_d_quit_basic(FENSTER *f)
    ends. */
 static int e_d_output_closed = 0;
 
+/* The error of his that pdb ended with, in the words of its stop ("Uncaught
+   SyntaxError: ..."), or "".  Taken anew as each session ends, and kept
+   after it: the line may be said once the system has reported pdb's end. */
+static char e_d_died_error[E_D_DIED_LINE_MAX] = "";
+#define E_D_PDB_ERROR_STATUS 1       /* what pdb exits with after it */
+
+static void e_d_pdb_take_ending_error(char *out, size_t n);   /* (with pdb's stops) */
+
 /**
  * e_d_note_output_closed - Record that the debugger's output ended.
  *
@@ -5166,11 +5218,17 @@ static int e_d_exit_status_number(int status)
  * e_d_died_line_of - The line for a debugger @label that ended unasked.
  * @out, @n: receives it; @status_known: whether @status holds its wait
  * status.
+ *
+ * pdb up to Python 3.12 ends itself when a file of his does not parse: he
+ * reads his error then, with its file and line, and not that pdb failed.
  */
 static void e_d_died_line_of(char *out, size_t n, const char *label,
                              int status_known, int status)
 {
- if (status_known)
+ if (e_d_died_error[0] && status_known && WIFEXITED(status) &&
+     WEXITSTATUS(status) == E_D_PDB_ERROR_STATUS)
+  (void)wpe_fmt_shown(out, n, "%s", e_d_died_error);
+ else if (status_known)
   snprintf(out, n, E_D_DIED_FMT, label, e_d_exit_status_number(status));
  else
   snprintf(out, n, E_D_DIED_NO_STATUS, label);
@@ -5194,6 +5252,7 @@ static int e_d_died_line(char *out, size_t n)
   return(e_d_dap_died_line(out, n));
  if (!e_d_debugger_died_unasked())
   return(E_D_END_NORMAL);
+ e_d_pdb_take_ending_error(e_d_died_error, sizeof e_d_died_error);
  snprintf(e_d_dbg.label, sizeof e_d_dbg.label, "%s", e_d_start_label());
  if (e_d_debugger_status(&status))
  {
@@ -16524,9 +16583,8 @@ static E_D_DEBUGGER_PROGRAM e_d_debugger_programs[] = {
  { DEB_DBX,  "dbx",     "-i" },
  { DEB_XDB,  "xdb",     "-L" },
  { DEB_JDB,  "jdb",     NULL },
- { DEB_PDB,  "python3", NULL },
  { DEB_A68G, "a68g",    "--monitor" },
-};
+};                                     /* pdb and gdb are found on the machine (e_d_select_debugger) */
 #define E_D_DEBUGGER_PROGRAMS \
  ((int)(sizeof e_d_debugger_programs / sizeof e_d_debugger_programs[0]))
 #define E_D_GDB_PROGRAM "gdb"
@@ -16579,6 +16637,12 @@ static void e_d_select_debugger(int type)
    e_deb_swtch = e_d_debugger_programs[i].swtch;
    return;
   }
+ if (type == DEB_PDB)
+ {
+  e_debugger = (char *)e_default_python();
+  e_deb_swtch = NULL;
+  return;
+ }
  e_debugger = e_d_gdb_program();
  e_deb_swtch = e_d_gdbmi_wanted();
 }
@@ -19063,6 +19127,71 @@ static void e_d_gp_keep_words(char *text)
   if (line[0])
    (void)WPE_FMT_SHOWN(g_pdb_uncaught_more[g_pdb_uncaught_n_more++], "%s", line);
  }
+}
+
+/* How the last row begins of what Python prints for a file that does not
+   parse, and the row before it that names the file and the line. */
+static const char *const e_d_pdb_parse_errors[] =
+{ "SyntaxError: ", "IndentationError: ", "TabError: " };
+#define E_D_PDB_FILE_ROW "  File \""
+
+/**
+ * e_d_pdb_row_is_parse_error - Does this row name one of the errors of a
+ * file that does not parse?
+ */
+static int e_d_pdb_row_is_parse_error(const char *row)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof e_d_pdb_parse_errors / sizeof e_d_pdb_parse_errors[0]; i++)
+  if (!strncmp(row, e_d_pdb_parse_errors[i], strlen(e_d_pdb_parse_errors[i])))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_pdb_take_ending_error - The error that made pdb end by itself, from
+ * the last rows it printed on the program's terminal.
+ * @out, @n: receives the words of its stop, with the file and line, or "".
+ *
+ * Up to Python 3.12 pdb prints a SyntaxError of his and exits; a later one
+ * stops at it.  He reads the same line in both.  Only the very last rows
+ * count: a SyntaxError he printed and went on from is not why pdb ended.
+ */
+static void e_d_pdb_take_ending_error(char *out, size_t n)
+{
+ char tail[E_D_LINE_MAX * 2];
+ char *row, *next, *file_row = NULL, *last = NULL;
+ int from, i;
+ size_t len = 0;
+
+ out[0] = '\0';
+ if (e_deb_type != DEB_PDB)
+  return;
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ if (!e_d_prog_output || e_d_prog_output_len <= 0)
+  return;
+ from = e_d_prog_output_len - (int)(sizeof tail - 1);
+ for (i = (from > 0) ? from : 0;
+      i < e_d_prog_output_len && len < sizeof tail - 1; i++)
+  if (e_d_prog_output[i] != '\r' && e_d_prog_output[i] != '\0')
+   tail[len++] = e_d_prog_output[i];
+ while (len > 0 && tail[len - 1] == '\n')
+  len--;
+ tail[len] = '\0';
+ for (row = tail; row; row = next)
+ {
+  next = strchr(row, '\n');
+  if (next)
+   next++;
+  if (!strncmp(row, E_D_PDB_FILE_ROW, strlen(E_D_PDB_FILE_ROW)))
+   file_row = row;
+  last = row;
+ }
+ if (!file_row || !e_d_pdb_row_is_parse_error(last))
+  return;
+ e_d_gp_keep_words(file_row);
+ (void)wpe_fmt_shown(out, n, "%s", g_pdb_uncaught_words);
 }
 
 static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
@@ -22943,6 +23072,8 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SETTLE_ECHO "echo " E_D_GDB_SETTLE_MARK "\\n"
 #define E_D_GDB_FRAME_SELECT_FMT "frame %d"
 #define E_D_GDB_FLUSH       "call (void)fflush(0)"
+#define E_D_GDB_CALLS_OFF   "set may-call-functions off"
+#define E_D_GDB_CALLS_ON    "set may-call-functions on"
 #define E_D_GDB_WHERE       "where"
 #define E_D_GDB_BT          "bt"
 #define E_D_GDB_BREAK_FMT   "b %s"          /* the place is e_d_cmd_place's */
@@ -26520,6 +26651,37 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/**
+ * e_d_gdb_must_not_call - Would gdb go wrong here if it called a function of the program at this stop?
+ *
+ * NetBSD's (15.1) does at the stop of any signal.  It takes the interrupt of a Pause for a second thread of the
+ * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
+ * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
+ * delivered once more after a call, so its box comes twice and the step stays where it was.
+ */
+static int e_d_gdb_must_not_call(void)
+{
+ return(e_d_gdb_loses_interrupts() && (e_d_run.by_interrupt || e_d_stop_signalled));
+}
+
+/**
+ * e_d_gs_calls_cmd - step: gdb is told to call no function of the program at such a stop, and at the next stop of any
+ * other kind that it may again.
+ *
+ * A watch such as f(x) then says that it cannot be read here, and the session goes on.
+ */
+static int e_d_gs_calls_cmd(char *cmd, size_t n, void *ctx)
+{
+ int off = e_d_gdb_must_not_call();
+ const char *say = off ? E_D_GDB_CALLS_OFF : E_D_GDB_CALLS_ON;
+
+ (void)ctx;
+ if (off == e_d_run.calls_off)
+  return(0);
+ e_d_run.calls_off = off;
+ return(wpe_fmt_whole(cmd, n, "%s", say) == WPE_FMT_OK);
+}
+
 /* step: the program's buffered output, which a pty holds until a line end.
    gdb lets the program run for it, so it is left for the next stop while an
    interrupt (a second press of Pause) may still wait in the program: it would
@@ -26528,7 +26690,7 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static int e_d_gs_flush_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- if (e_d_pty_master < 0 || e_d_run.int_owed > 0)
+ if (e_d_pty_master < 0 || e_d_run.int_owed > 0 || e_d_run.calls_off)
   return(0);
  snprintf(cmd, n, "%s", E_D_GDB_FLUSH);
  return(1);
@@ -26650,6 +26812,7 @@ static int e_d_gs_frame_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  (void)ans;
  e_d_nstack = st->pause_frame;
  e_d_pause_below = st->pause_frame - 1;
+ e_d_pause_line = st->line;
  return(E_D_STEP_NEXT);
 }
 
@@ -27222,6 +27385,7 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
  { e_d_gs_settle_cmd, e_d_gs_settle_answered },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -28845,6 +29009,9 @@ static int e_d_gg_record_source(const char *rec, size_t len, char *file,
 #define E_D_GDB_LIBS_CMD     "info sharedlibrary"
 #define E_D_GDB_LIBS_MAX     128
 #define E_D_GDB_HEX_BASE     16
+/* A frame gdb has no function for: in a record, and in a row. */
+#define E_D_GDBMI_UNNAMED    "func=\"??\""
+#define E_D_GDB_ROW_UNNAMED  " in ?? ("
 
 typedef struct
 {
@@ -28908,6 +29075,22 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
 }
 
 /**
+ * e_d_gg_record_unnamed - Does gdb know no function for this frame?
+ * @rec, @len: its record or row.
+ */
+static int e_d_gg_record_unnamed(const char *rec, size_t len)
+{
+ char own[E_D_GDB_FRAME_REC_MAX];
+
+ if (len >= sizeof own)
+  len = sizeof own - 1;
+ memcpy(own, rec, len);
+ own[len] = '\0';
+ return(strstr(own, E_D_GDBMI_UNNAMED) != NULL ||
+        strstr(own, E_D_GDB_ROW_UNNAMED) != NULL);
+}
+
+/**
  * e_d_gg_frame_is_users - Is the frame of @rec the user's own?
  * @cn: the editor; @rec, @len: its record or row; @libs, @nlibs: the ranges
  * of the shared libraries, or @nlibs -1 when they are not known.
@@ -28915,7 +29098,10 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
  * It is when its source can be read (the file, or an open window of that
  * name), or, once the libraries are known, when its code lies in the
  * program itself and not in one of them: a source moved after the build or
- * compiled under another name is still the user's.
+ * compiled under another name is still the user's.  A frame gdb knows no
+ * function for ("?? ()") is nobody's.  On FreeBSD a thread's stack ends with one
+ * at address 0, and on NetBSD with several, at whatever numbers lie on the
+ * stack: a Finish that aimed at one never came back.
  * Return: 1 when it is.
  */
 static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
@@ -28933,7 +29119,7 @@ static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
   if (e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown))
    return(1);
  }
- if (nlibs < 0)
+ if (nlibs < 0 || e_d_gg_record_unnamed(rec, len))
   return(0);
  if (!e_d_gg_record_addr(rec, len, &addr))
   return(1);
@@ -33887,6 +34073,7 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_REASON      "reason"
 #define E_D_GDBMI_MEANING     "signal-meaning"
 #define E_D_GDBMI_FRAME_ADDR  "frame.addr"
+#define E_D_GDBMI_BREAK_NUMBER "bkptno"
 #define E_D_GDBMI_ADDR_MAX    40
 /* Where the stop is (its frame's address), and whether that is the first
    address of its source line: a finish that returns to the start of a line
@@ -34736,6 +34923,7 @@ static int e_d_gm_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdbmi_stop_steps[] =
 {
  { e_d_gm_settle_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_frames_cmd, e_d_gm_frames_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -34837,8 +35025,9 @@ static void e_d_gm_say_start_words(const char *text)
  * the editor's interrupt in flight told it first, so its own SIGINT is
  * known by the record's reason and not by gdb's words.
  *
- * gdb gives no reason for the end of a finish out of a function without debug
- * symbols; every other stop of a running program has one.
+ * gdb gives some ends of a finish no reason (NetBSD's 15.1 after a Pause, any gdb that has no symbols of the C
+ * library), and every other stop one: a stop without a reason ends a finish.  A finish that ends on a breakpoint of
+ * his comes with both reasons and the breakpoint's number: that stop is his, and no step may follow it.
  */
 static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
@@ -34849,7 +35038,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
- e_d_gm.finished = !reason || !strcmp(reason, E_D_GDBMI_FINISHED);
+ e_d_gm.finished = (!reason || !strcmp(reason, E_D_GDBMI_FINISHED)) && !e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
@@ -35084,7 +35273,8 @@ static void e_d_gm_say_signal(void)
 
 static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */
 
-/* step: gdb says where the line the finish returned into starts */
+/* step: gdb says where the line the finish returned into starts: "Line 6 of \"p.c\" starts at address ..." */
+#define E_D_GDB_LINE_LEAD "Line "
 
 static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 {
@@ -35098,8 +35288,11 @@ static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gm_line_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  const char *at = strstr(ans->text, "starts at address ");
+ const char *line = strstr(ans->text, E_D_GDB_LINE_LEAD);
 
  (void)how; (void)ctx;
+ if (line && atoi(line + strlen(E_D_GDB_LINE_LEAD)) == e_d_pause_line)
+  return(E_D_STEP_NEXT);           /* a second statement on the line he paused on: the step goes on */
  if (at)
   e_d_gm_at_line_start = strtoul(at + strlen("starts at address "), NULL, 16) ==
                          strtoul(e_d_gm_addr, NULL, 16);
@@ -35235,7 +35428,7 @@ static const E_D_RUN_OPS e_d_gdbmi_ops =
  e_d_line_output_fd,
  e_d_gdbmi_feed,
  e_d_gdbmi_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,

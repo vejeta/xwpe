@@ -569,7 +569,9 @@ Pattern (configured by default):
 
 @noindent
 @kbd{Ctrl-F9} runs the Python script directly via @code{python3}
-and captures output in the Messages buffer.
+and captures output in the Messages buffer.  Where no @code{python3} is
+installed, as with NetBSD's packages, the editor takes the newest
+@code{python3.@var{N}} on the PATH, for Run and for the debugger.
 
 @subsubsection Perl (perl -c)
 
