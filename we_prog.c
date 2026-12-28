@@ -11101,6 +11101,8 @@ static void e_prj_library_begin(const struct dirfile *files);
 #define E_PRJ_VAR_CMP      "CMP"
 #define E_PRJ_VAR_CMPFLAGS "CMPFLAGS"
 #define E_PRJ_VAR_LDFLAGS  "LDFLAGS"
+#define E_PRJ_TOO_MANY_FMT \
+ "FILES names %d files, the most a build takes is %d: nothing was built"
 /* The language whose compile line "Use mine" runs for a project. */
 #define E_PRJ_OWN_LANGUAGE "C"
 #define E_PRJ_WHO          "The project file"
@@ -11461,6 +11463,24 @@ static WpeStartPlan *e_prj_plan_make(const struct e_s_prog *own, int mine, const
 }
 
 /**
+ * e_prj_too_many_files - Does FILES name more files than a build takes?
+ * Said with the number, so the user knows what to do about it.
+ */
+static int e_prj_too_many_files(FENSTER *f)
+{
+ struct dirfile *df = e_p_get_var("FILES");
+ char line[WPE_PATH_MSG_MAX];
+ int count = df ? df->anz : 0;
+
+ if (df) freedf(df);
+ if (count <= WPE_STARTPLAN_PROJECT_FILES_MAX)
+  return(0);
+ WPE_FMT_SHOWN(line, E_PRJ_TOO_MANY_FMT, count, WPE_STARTPLAN_PROJECT_FILES_MAX);
+ e_error(line, 0, f->fb);
+ return(1);
+}
+
+/**
  * e_prj_approve - Judge the plan of a project's build, and ask when the
  * project file or a start-folder xwperc decided something the user has
  * not seen.
@@ -11484,6 +11504,8 @@ static int e_prj_approve(FENSTER *f)
 
  e_prj_own = NULL;
  e_prog_entry_free(&e_prj_own_entry);
+ if (e_prj_too_many_files(f))
+  return(-1);
  own = e_opt_own_language_for(E_PRJ_OWN_LANGUAGE, NULL, &base) == 0 ? &base : NULL;
  e_build_plan_drop();
  if (!e_prog.project || !e_prog.project[0])
