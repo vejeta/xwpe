@@ -669,7 +669,7 @@ fn wake() {
 fn worker() {
     loop {
         wake();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        for _ in 0..3000000 { std::hint::spin_loop(); }
     }
 }
 fn other() {
@@ -689,7 +689,6 @@ fn main() {
 """
 TWO_MEET_WAKE, TWO_MEET_AFTER, TWO_MEET_MET = 9, 10, 17
 TWO_MEET_ROUNDS = 5
-TWO_MEET_PRESSES = 8          # Run at most this often to stand on the call of wake() again
 
 
 # @scenario SC-debug-172
@@ -716,17 +715,14 @@ def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, firs
             assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
             return w.mark_line()
 
-        line = stop_after(CTRL_G, "r")
+        line = stop_after(CTRL_G, "r")           # `other` waits for wake(): its call comes first
         for _ in range(TWO_MEET_ROUNDS):
-            for _ in range(TWO_MEET_PRESSES):
-                if line == TWO_MEET_WAKE:
-                    break
-                line = stop_after(CTRL_G, "r")
-            assert line == TWO_MEET_WAKE, "never on the call of wake():\n" + _text(w)
+            assert line == TWO_MEET_WAKE, "not on the call of wake():\n" + _text(w)
             line = stop_after(F8)
             if line == TWO_MEET_AFTER:          # the step ended first: the hit is still to come
                 line = stop_after(CTRL_G, "r")
             assert line == TWO_MEET_MET, "F8 over wake() lost the other thread's breakpoint:\n" + _text(w)
+            line = stop_after(CTRL_G, "r")
 
 
 
