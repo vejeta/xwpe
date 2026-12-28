@@ -246,6 +246,7 @@ int    e_buffer_block_is_last_line(BUFFER *b);
 int    e_buffer_row_below_last(BUFFER *b);
 void   e_buffer_row_below_last_drop(BUFFER *b);
 int    e_buffer_block_is_open(BUFFER *b);
+int    e_buffer_has_block(const SCHIRM *s);
 int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
 void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
@@ -278,7 +279,8 @@ void   e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *t
 void   e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c);
 int    e_buffer_row_has_breakpoint(const BUFFER *b, int y);
 void   e_buffer_breakpoint_hand_down(BUFFER *b, int y);
-void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);
+void   e_buffer_find_set(BUFFER *b, int y, int xa, int y_end, int xe);
+int    e_buffer_find_covers(const SCHIRM *s, int y, int x);
 int    e_buffer_find_mark_erase_due(BUFFER *b);
 void   e_buffer_find_mark_erased(BUFFER *b);
 void   e_buffer_find_mark_shown(BUFFER *b);
