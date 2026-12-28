@@ -71,26 +71,25 @@ static void keep_signal(pid_t group, int sig)
  * keep_stray - Signal @pid with @sig when it is a program of the keeper's
  * session that is not in @group.  The process is held before it is asked
  * about, so the one signalled is the one that was found in the session.
- * One that has ended and was never waited for is none: below a first process
- * that waits for nobody it stays in the table for good.
+ * One whose group has wholly ended and was never waited for is none: below a
+ * first process that waits for nobody it stays in the table for good.
  * Return: 1 when there is such a program.
  */
 static int keep_stray(pid_t group, pid_t pid, int sig)
 {
  int found = 0;
  int held;
- WpeProcid now;
+ pid_t theirs;
+ long runs = 0;
 
  if (pid <= 1 || pid == getpid() || getsid(pid) != group)
   return 0;
  held = wpe_platform_pin(pid);
  if (held < 0)
   return 0;
- if (getsid(pid) == group && getpgid(pid) != group)
- {
-  wpe_procid_read((long)pid, &now);
-  found = now.state != WPE_PROCID_ENDED && wpe_platform_pin_signal(held, sig) == 0;
- }
+ theirs = getpgid(pid);
+ if (getsid(pid) == group && theirs != group && !wpe_procid_group_ended(theirs, &runs, 0))
+  found = wpe_platform_pin_signal(held, sig) == 0;
  close(held);
  return found;
 }
