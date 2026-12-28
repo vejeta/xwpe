@@ -3530,6 +3530,36 @@ static void test_an_end_asked_reaches_a_stopped_group(void)
 
 #define JOB_IN_THE_GROUP "sleep 30 >/dev/null 2>&1 & echo $!; read go; exit 0"
 
+void wpe_child_rest_open_for_test(int id, int want);
+
+/* A group the editor stops following is not a group whose editor is gone: the
+ * keeper is let go before its socket is closed, and ends nothing. */
+static void test_a_record_dropped_lets_its_keeper_go_and_ends_nothing(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job;
+
+	begin_with_no_earlier_record();
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, JOB_IN_THE_GROUP);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	release_leader(&r);
+	chk("a look reads the keeper", wpe_child_group_gone(leader), 0);
+	wpe_child_rest_open_for_test((int)leader, 0);
+	loop_for(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	chk_true("the job still runs", !child_pid_reaped(job));
+	chk_true("and its keeper has gone", keeper_in_group(leader) <= 0);
+	kill_known(job);
+	until_gone(job);
+	close_all_ends(&r);
+}
+
 static int nothing_ending(void)
 {
 	return wpe_child_ending() == 0;
@@ -4176,6 +4206,7 @@ int main(int argc, char **argv)
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
 	run_row(test_a_stopped_group_never_holds_the_editor);
 	run_row(test_an_end_asked_reaches_a_stopped_group);
+	run_row(test_a_record_dropped_lets_its_keeper_go_and_ends_nothing);
 	run_row(test_a_silent_keeper_keeps_what_left_the_group);
 	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
