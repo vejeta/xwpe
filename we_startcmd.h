@@ -124,5 +124,9 @@ void wpe_startcmd_built_free(WpeBuiltSet *set);
 /* Is a file, as it is now, the file it was before a step?  All of device,
    inode, size, and the times of modification and change in nanoseconds. */
 int  wpe_startcmd_same_file(const struct stat *before, const struct stat *now);
+/* What tells a source from the one an output was made of: which file it is,
+   its size and its time of modification in nanoseconds, as text for the mark
+   an output is noted with.  "" when the file cannot be looked at. */
+void wpe_startcmd_source_state(const char *path, char *out, size_t n);
 
 #endif
