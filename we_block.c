@@ -4039,7 +4039,11 @@ typedef struct {
  int ends_in_break;    /* @t ends with a line break */
  int row;              /* the current row, counted from y0; it starts at t.gs */
  int top;              /* rows before it are as they stood; this one and later are cut anew */
- unsigned char *found; /* one row for the search, with the byte behind it */
+ unsigned char *orig;  /* the line as it stood, which the search reads: nothing
+                          ahead of a pass changes before the pass is there */
+ int orig_len;
+ int added;            /* bytes the pass put in front of what it still has to search */
+ int searched;         /* 1: the search has read @orig once */
  int pos[E_LINE_MARKS];
  int cursor;
  int above;            /* what turns a row of @b into a row of the user's text */
@@ -4121,8 +4125,11 @@ static void e_line_row_back(ELinePass *p)
 /** e_line_row_to - Make the row holding offset @at the current one, going on from where it is. */
 static void e_line_row_to(ELinePass *p, int at)
 {
- int len = e_line_row_len(p);
+ int len;
 
+ while (at < p->t.gs && p->row > 0)
+  e_line_row_back(p);
+ len = e_line_row_len(p);
  while (at >= p->t.gs + len && !e_line_is_last(p, len))
  {
   e_line_row_next(p, len);
@@ -4131,88 +4138,66 @@ static void e_line_row_to(ELinePass *p, int at)
 }
 
 /**
- * e_line_search_row - Look for the Find text on the current row.
- * @from, @to: the columns a hit must lie in; @how: as for wpe_rowfind_row.
- * Return: as wpe_rowfind_row.
+ * e_line_search - Look for the Find text in the whole line, so that an
+ * occurrence a wrap cuts in two is found.
+ * @from, @to: the offsets a hit must lie in, both counted as the line stood
+ * before the pass; @how: as for wpe_rowfind_row.
+ * Return: as wpe_rowfind_row, @hit counted the same way.
  */
-static int e_line_search_row(ELinePass *p, int from, int to, unsigned how, WpeRowHit *hit)
+static int e_line_search(ELinePass *p, int from, int to, unsigned how, WpeRowHit *hit)
 {
- int len = e_line_row_len(p), last = e_line_is_last(p, len);
- unsigned kind = 0;
+ unsigned kind = WPE_ROW_ENDS_LINE;
 
- if (p->row == 0 && p->starts_line)
+ if (p->starts_line)
   kind |= WPE_ROW_STARTS_LINE;
- if (last)
-  kind |= WPE_ROW_ENDS_LINE;
- memcpy(p->found, p->t.s + p->t.ge, (size_t)len);
- p->found[len] = (last && p->ends_in_break) ? WPE_WR : '\0';
- return(wpe_rowfind_row(p->fd, p->found, len, kind, from, to, how, hit));
+ if (p->searched)
+  how |= WPE_ROWFIND_SAME_TEXT;
+ p->searched = 1;
+ return(wpe_rowfind_row(p->fd, p->orig, p->orig_len, kind, from, to, how, hit));
 }
 
 /**
- * e_line_find_forward - The next hit from the cursor on, on the rows of the
- * line, ending where the block ends for Selected Text.
- * Return: 1 a hit on the current row, 0 none, -1 the search refused a row.
+ * e_line_find_forward - The next hit from the cursor on in the line, ending
+ * where the block ends for Selected Text.
+ * Return: 1 a hit, its offsets those of the line now; 0 none; -1 the search
+ * refused the line.
  */
 static int e_line_find_forward(ELinePass *p, unsigned how, WpeRowHit *hit)
 {
- int from, to, len, rc, end = E_LINE_NOWHERE;
+ int to = p->orig_len, rc, end = E_LINE_NOWHERE;
 
  if (p->fd->sw & E_FIND_SELECTED)
   end = p->pos[E_LINE_MARK_END];
- e_line_row_to(p, p->cursor);
- from = p->cursor - p->t.gs;
- for (;;)
+ if (end != E_LINE_NOWHERE)
  {
-  len = e_line_row_len(p);
-  to = len;
-  if (end != E_LINE_NOWHERE)
-  {
-   if (p->t.gs > end)
-    return(0);
-   if (end < p->t.gs + len || e_line_is_last(p, len))
-    to = end - p->t.gs;
-  }
-  rc = e_line_search_row(p, from, to, how, hit);
-  if (rc != 0 || e_line_is_last(p, len))
-   return(rc);
-  e_line_row_next(p, len);
-  from = 0;
-  how &= ~(unsigned)WPE_ROWFIND_AFTER_HIT;
+  if (p->cursor > end)
+   return(0);
+  if (end - p->added < to)
+   to = end - p->added;
  }
+ rc = e_line_search(p, p->cursor - p->added, to, how, hit);
+ if (rc > 0)
+ {
+  hit->so += p->added;
+  hit->eo += p->added;
+ }
+ return(rc);
 }
 
 /**
- * e_line_find_backward - The next hit searching back from the cursor, on the
- * rows of the line, ending where the block begins for Selected Text.
+ * e_line_find_backward - The next hit searching back from the cursor in the
+ * line, ending where the block begins for Selected Text.
  * Return: as e_line_find_forward.
  */
 static int e_line_find_backward(ELinePass *p, unsigned how, WpeRowHit *hit)
 {
- int from, to, len, rc, begin = E_LINE_NOWHERE;
+ int from = 0;
 
- if (p->fd->sw & E_FIND_SELECTED)
-  begin = p->pos[E_LINE_MARK_BEGIN];
- e_line_row_to(p, p->cursor);
- to = p->cursor - p->t.gs;
- for (;;)
- {
-  len = e_line_row_len(p);
-  from = 0;
-  if (begin != E_LINE_NOWHERE)
-  {
-   if (begin >= p->t.gs + len && !e_line_is_last(p, len))
-    return(0);
-   if (begin >= p->t.gs)
-    from = begin - p->t.gs;
-  }
-  rc = e_line_search_row(p, from, to, how | WPE_ROWFIND_BACKWARD, hit);
-  if (rc != 0 || p->row == 0)
-   return(rc);
-  e_line_row_back(p);
-  to = e_line_row_len(p);
-  how &= ~(unsigned)WPE_ROWFIND_AFTER_HIT;
- }
+ if ((p->fd->sw & E_FIND_SELECTED) && p->pos[E_LINE_MARK_BEGIN] != E_LINE_NOWHERE)
+  from = p->pos[E_LINE_MARK_BEGIN];
+ if (from > p->cursor)
+  return(0);
+ return(e_line_search(p, from, p->cursor, how | WPE_ROWFIND_BACKWARD, hit));
 }
 
 /** e_line_find - The next hit of the line in the direction of the search. */
@@ -4278,14 +4263,16 @@ static int e_line_swap(ELinePass *p, int at, int sn)
  }
  if (p->row < p->top)
   p->top = p->row;
+ if (!(p->fd->sw & E_FIND_BACKWARDS))
+  p->added += rn - sn;
  p->changed = 1;
  return(1);
 }
 
-/** e_line_fits - May @sn bytes at offset @at of the current row be taken out? */
+/** e_line_fits - May @sn bytes at offset @at, on the current row or past it, be taken out? */
 static int e_line_fits(const ELinePass *p, int at, int sn)
 {
- return(e_buffer_row_change_fits(p->t.s + p->t.ge, e_line_row_len(p), at - p->t.gs, sn));
+ return(e_buffer_row_change_fits(p->t.s + p->t.ge, e_line_body(p) - p->t.gs, at - p->t.gs, sn));
 }
 
 /**
@@ -4297,6 +4284,7 @@ static int e_line_replace(ELinePass *p, int at, int sn, EReplacePlan *plan)
 {
  int back = (p->fd->sw & E_FIND_BACKWARDS) != 0;
 
+ e_line_row_to(p, at);
  plan->found++;
  plan->last_y = p->above + p->y0 + p->row;
  p->cursor = back ? at : at + sn;
@@ -4320,12 +4308,12 @@ static int e_line_replace(ELinePass *p, int at, int sn, EReplacePlan *plan)
  return(1);
 }
 
-/** e_line_take - Make @hit on the current row the found text, as a search does. */
+/** e_line_take - Make @hit, offsets of the line, the found text, as a search does. */
 static void e_line_take(ELinePass *p, const WpeRowHit *hit)
 {
  p->fd->sn = hit->eo - hit->so;
- p->pos[E_LINE_MARK_FIND_A] = p->t.gs + hit->so;
- p->pos[E_LINE_MARK_FIND_E] = p->t.gs + hit->eo;
+ p->pos[E_LINE_MARK_FIND_A] = hit->so;
+ p->pos[E_LINE_MARK_FIND_E] = hit->eo;
 }
 
 /** e_line_mark - The window's position number @i of the list the pass follows. */
@@ -4354,7 +4342,7 @@ static void e_line_free(ELinePass *p)
 {
  free(p->t.s);
  free(p->starts);
- free(p->found);
+ free(p->orig);
 }
 
 /** e_line_last_row - The last row of the line row @y is part of. */
@@ -4388,8 +4376,7 @@ static int e_line_load(ELinePass *p)
  p->ends_in_break = wpe_row_ends_line(b, end) != 0;
  p->starts_line = p->y0 == 0 || wpe_row_ends_line(b, p->y0 - 1);
  p->starts = malloc((size_t)(p->nrows + 1) * sizeof *p->starts);
- p->found = malloc((size_t)b->mx.x + 2);
- if (p->starts == NULL || p->found == NULL)
+ if (p->starts == NULL)
   return(0);
  for (i = 0; i < p->nrows; i++)
  {
@@ -4408,6 +4395,11 @@ static int e_line_load(ELinePass *p)
  }
  if (p->t.hard)
   p->t.s[off] = WPE_WR;
+ p->orig_len = off;
+ if ((p->orig = malloc((size_t)p->t.cap + 1)) == NULL)
+  return(0);
+ memcpy(p->orig, p->t.s, (size_t)p->t.cap);
+ p->orig[p->t.cap] = '\0';
  p->t.gs = p->t.ge = p->t.cap;
  for (i = 0; i < E_LINE_MARKS; i++)
  {
@@ -4473,7 +4465,7 @@ static int e_line_put(ELinePass *p)
  */
 static int e_line_run(ELinePass *p, EReplacePlan *plan)
 {
- int y = p->b->b.y - p->y0, x = p->s->fa.x, rc, sn = p->fd->sn;
+ int y = p->s->fa.y - p->y0, at = p->starts[y] + p->s->fa.x, rc, sn = p->fd->sn;
  WpeRowHit hit;
 
  p->row = y;
@@ -4481,13 +4473,13 @@ static int e_line_run(ELinePass *p, EReplacePlan *plan)
  e_line_gap_to(&p->t, p->starts[y]);
  for (;;)
  {
-  if (!e_line_replace(p, p->t.gs + x, sn, plan) || e_change_all_starved(p->b) ||
+  if (!e_line_replace(p, at, sn, plan) || e_change_all_starved(p->b) ||
       e_work_stop())
    return(0);
   if ((rc = e_line_find(p, &hit)) <= 0)
    return(rc == 0);
   e_line_take(p, &hit);
-  x = hit.so;
+  at = hit.so;
   sn = p->fd->sn;
  }
 }
@@ -4516,7 +4508,7 @@ static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePl
  p.s = s;
  p.fd = fd;
  p.above = top;
- p.y0 = (fd->sw & E_FIND_BACKWARDS) ? first : y;
+ p.y0 = first;
  *go_on = 0;
  if (!e_line_load(&p))
   wpe_buffer_say_nomem(b, E_CHANGE_ALL_WHAT);

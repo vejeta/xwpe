@@ -40,7 +40,11 @@ CHANGES = {
     "whole words": (ONE_LINE, [], "beta", "B", [WHOLE_WORDS], ONE_LINE.replace("beta", "B")),
     "back from the end": (ONE_LINE, [], "qz", "XYZW", [BACKWARD], ONE_LINE.replace("qz", "XYZW")),
     "a line with no blank": ("qzab" * 80 + "\n", [], "qz", "XYZ", [GLOBAL], "XYZab" * 80 + "\n"),
-    "a row that grows into many": ("aaaaaaaaaa\n", [], "a", "b cdefg ", [], "b cdefg " * 10 + "\n"),
+    "cut in two by a wrap": (ONE_LINE, [], "beta gamma", "BG", [], ONE_LINE.replace("beta gamma", "BG")),
+    "cut in two, searching back": (ONE_LINE, [], "beta gamma", "gamma beta gamma", [BACKWARD],
+                                   ONE_LINE.replace("beta gamma", "gamma beta gamma")),
+    "no word begins at a wrap": ("abcde" * 30 + "\n", [], r"\ba", "A", [REGEX], "A" + ("abcde" * 30)[1:] + "\n"),
+    "a row that grows into many":("aaaaaaaaaa\n", [], "a", "b cdefg ", [], "b cdefg " * 10 + "\n"),
 }
 FROM_ONE_ROW = ("a row that grows into many",)
 
