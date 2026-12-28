@@ -114,13 +114,19 @@ def test_redo_of_enter_leaves_the_cursor_behind_an_indent_that_wraps(tmp_path, t
 
 
 # @scenario SC-edit-model-26
-def test_an_indent_as_wide_as_the_window_leaves_the_cursor_on_the_row_below(tmp_path):
+@pytest.mark.parametrize("text,keys", [
+    ("        zz\nend\n", RIGHT * 9 + ["enter"]),
+    ("        x\n              zz\nend\n", RIGHT * 22 + ["backspace"]),
+    ("        x\nzz\nend\n", RIGHT * 10 + ["tab"]),
+], ids=["enter", "backspace", "tab"])
+def test_an_indent_as_wide_as_the_window_leaves_the_cursor_on_the_row_below(tmp_path, text, keys):
     """The text goes on below the blanks: that is where the cursor is drawn, not behind the end of their row."""
-    with EditSession(str(tmp_path), "        zz\nend\n", filename="t.c", xwperc="[General]\nMaxColumn : 8\n") as s:
-        for key in RIGHT * 9 + ["enter"]:
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc="[General]\nMaxColumn : 8\n") as s:
+        for key in keys:
             w = s.send([key] if len(key) == 1 else keymap.keys_for(STYLE, key)).win
         y, x = w.cursor
-        assert x == 0 and w.lines[y - 1] == ("S", b"        "), (w.cursor, w.lines)
+        assert x == 0 and w.lines[y - 1] == ("S", b"        ") and w.lines[y][1].lstrip().startswith(b"z"), (w.cursor, w.lines)
+        assert "z" in s.display()[s.screen.cursor.y], (s.screen.cursor.y, s.display()[:8])
 
 
 # @scenario SC-edit-model-26

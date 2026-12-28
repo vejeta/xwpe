@@ -5388,6 +5388,17 @@ static POINT e_line_spot(BUFFER *b, int row, int off)
 }
 
 /**
+ * e_record_cursor_in_line - Leave the cursor @off bytes into the line from row
+ * @row, on the row where that byte is drawn, and have Ctrl-R bring it there.
+ */
+static void e_record_cursor_in_line(BUFFER *b, int row, int off)
+{
+ POINT at = e_line_spot(b, row, off);
+
+ e_buffer_record_cursor_after(b, at.y, at.x);
+}
+
+/**
  * e_ins_blanks - Put @n blanks in at (@x, @y): the indent Tab, Backspace
  * and Enter with auto-indent write.
  */
@@ -5575,8 +5586,7 @@ static void e_tab_line_pieces(BUFFER *b, SCHIRM *s, const ETabPlan *p)
  else
   e_ins_blanks(b, s, at.x, at.y, put);
  e_line_take_out(b, s, line, off + put, p->erase_n);
- at = e_line_spot(b, line, off + put);
- e_buffer_record_cursor_after(b, at.y, at.x);
+ e_record_cursor_in_line(b, line, off + put);
 }
 
 /**
@@ -5599,7 +5609,7 @@ static void e_tab_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   blanks = E_INDENT_TAB;
  e_indent_replace(b, s, b->b.x, b->b.y, out, blanks);
  /* where what went in made the line wrap, the change did not end at the cursor */
- e_buffer_record_cursor_after(b, b->b.y, b->b.x);
+ e_record_cursor_in_line(b, b->b.y, b->b.x);
 }
 
 /**
@@ -5775,8 +5785,7 @@ static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
   e_ins_blanks(b, s, at.x, at.y, p->blanks_kept - lead);
  }
  e_line_take_out(b, s, line, p->blanks_kept, p->bytes_gone - lead);
- at = e_line_spot(b, line, p->cursor_at);
- e_buffer_record_cursor_after(b, at.y, at.x);
+ e_record_cursor_in_line(b, line, p->cursor_at);
  p->taken = p->bytes_gone - lead;
 }
 
@@ -6102,8 +6111,7 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   return;
  y = b->b.y;
  e_ins_blanks(b, s, 0, y, p->indent);
- at = e_line_spot(b, y, p->indent);
- e_buffer_record_cursor_after(b, at.y, at.x);
+ e_record_cursor_in_line(b, y, p->indent);
 }
 
 /**
