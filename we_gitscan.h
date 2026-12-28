@@ -82,11 +82,20 @@ int  wpe_git_scan(const char *root, WpeGitScan *s);
    that must know which folders were there at the start.  @s need not be
    initialised by either: every scan starts from a cleared struct. */
 int  wpe_git_scan_recording(const char *root, WpeGitScan *s);
+/* The same as wpe_git_scan for a look made while other work goes on: the walk that consults the latest scan
+   keeps the one it had. */
+int  wpe_git_scan_aside(const char *root, WpeGitScan *s);
 void wpe_git_scan_free(WpeGitScan *s);
 
 /* The names inside a git folder that git runs or finds something to run
    through, which a command with git work may not change: NULL-terminated. */
 const char *const *wpe_git_readonly_names(void);
+
+/* The read-only names that git takes empty as it takes them absent, so they can be made and held before a
+   command that could otherwise create them: folders (not for a linked worktree's own folder) and files (@linked:
+   for such a folder).  NULL-terminated. */
+const char *const *wpe_git_holdable_folders(void);
+const char *const *wpe_git_holdable_files(int linked);
 
 /* All the names a git folder keeps its data under (the read-only names, HEAD,
    objects, refs, logs, index, packed-refs): for a git folder that is the
@@ -94,9 +103,32 @@ const char *const *wpe_git_readonly_names(void);
    workspace unwritable, so each name is shown read-only instead. */
 const char *const *wpe_git_data_names(void);
 
-/* This file does not read a config: what a config names (an include, a hooks
-   folder, a filter, an alias) is git's to say, and the review asks git
-   (we_gitfacts.h). */
+/* What a config names (an include, a hooks folder, a filter, an alias) is git's
+   to say, and the review asks git (we_gitfacts.h).  The one look here,
+   wpe_git_runs_programs, only words a warning and follows nothing. */
+
+/* The path of the file by which the git folder @gitdir would take its settings and hooks from another one.
+   0, or -1 when it does not fit. */
+int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
+
+/* Is @dir the folder a repository keeps for a linked worktree of its own? */
+int wpe_git_is_worktree_folder(const char *dir);
+
+/**
+ * wpe_git_runs_programs - Could the user's git run a program this repository brought with it?
+ * @common: the folder that holds its config and hooks; @gitdir: its git folder; @what: receives the first such
+ * thing ("hooks/pre-commit", "config core.fsmonitor").
+ * Return: 1 when it could, else 0.
+ *
+ * What the user gets: a repository that appeared during a session is named before he runs git in it.  Any
+ * setting that is not one of those git and everyday work write is taken for one that could name a program.
+ */
+int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n);
+
+/* Every such thing of a repository: @fn hears its name and its content (a setting's line, what tells a hook's
+   file from another); a nonzero answer ends the walk and is returned. */
+typedef int (*WpeGitProgramFn)(const char *what, const char *content, void *data);
+int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn, void *data);
 
 /**
  * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?
@@ -114,5 +146,19 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino);
 
 /* Has @dir the shape git takes for a git folder (HEAD, objects/, refs/), whatever its name is? */
 int wpe_git_has_shape(const char *dir);
+
+/**
+ * wpe_git_claims - Does the repository itself say that @top is a checkout of it?
+ * @top: the folder that holds the .git entry; @gitdir, @common: the folders that entry leads to.
+ * Return: 1 for the folder's own .git, for a linked worktree whose folder names @top back, and for a
+ * submodule of a repository that holds @top; 0 otherwise.
+ *
+ * What the user gets: a .git file that came with a project, or that a program wrote into it, cannot
+ * make the editor open another repository of theirs, or any other folder, to a command.
+ */
+int wpe_git_claims(const char *top, const char *gitdir, const char *common);
+
+/* The path of the folder @top's own git entry, whether it is there or not.  0, or -1 when it does not fit. */
+int wpe_git_entry_path(const char *top, char *out, size_t n);
 
 #endif /* WE_GITSCAN_H */

@@ -24847,6 +24847,19 @@ static char *ai_result_end_with(char *result, char *note)
  return joined;
 }
 
+/** ai_say_notes_in - Put the lines of the watch in the pane of @f (NULL: the trace alone). */
+static void ai_say_notes_in(FENSTER *f, const char *notes)
+{
+ char *line, *save = NULL, *copy = strdup(notes);
+
+ for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+  if (f)
+   ai_pane(f, line, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent watch: %s", line);
+ }
+ free(copy);
+}
+
 /**
  * ai_say_watch_notes - Put the lines the watch set aside in the task's pane and the trace.
  * @op: the task the lines belong to; @notes: the lines, one per row (not changed).
@@ -24856,14 +24869,7 @@ static char *ai_result_end_with(char *result, char *note)
  */
 static void ai_say_watch_notes(ai_async_op *op, const char *notes)
 {
- char *line, *save = NULL, *copy = strdup(notes);
-
- for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
-  if (op && e_window_is_open(op->cn, op->f))
-   ai_pane(op->f, line, AI_ROLE_ERROR, 1);
-  wpe_ai_trace("agent watch: %s", line);
- }
- free(copy);
+ ai_say_notes_in(op && e_window_is_open(op->cn, op->f) ? op->f : NULL, notes);
 }
 
 /**
@@ -28680,6 +28686,7 @@ static int e_ai_plan(FENSTER *f)
 static wpe_host *g_host;                /* the live session, or NULL */
 static ECNT     *g_host_cn;             /* container, for liveness checks */
 static FENSTER  *g_host_win;            /* pane's anchor window */
+static ECNT     *g_host_over_cn;        /* the desktop of the last session, for what is said after its end */
 static char     *g_host_root;           /* the folder the engine was started in, malloc'd */
 static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
@@ -29087,6 +29094,23 @@ static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it,
 static void host_works_over(void);
 
 /**
+ * host_say_what_was_set_aside - Say in the pane what the watch found in the repositories of the session,
+ * so a commondir set aside or a new repository that could run a program is never a silent thing.  The
+ * look calls this from the loop whenever it has a line: while the session goes on, and at its end, which
+ * may be reported after the session's own end was shown.
+ */
+static void host_say_what_was_set_aside(void)
+{
+ ECNT *cn = g_host_cn ? g_host_cn : g_host_over_cn;
+ char *notes = wpe_contain_notes_take();
+
+ if (!notes)
+  return;
+ ai_say_notes_in(cn ? ai_pane_existing(cn) : NULL, notes);
+ free(notes);
+}
+
+/**
  * host_session_over - The engine is gone and writes no more: what its session changed is shown.
  *
  * What the user gets: whatever ended it, he sees the review, and a review left from before it comes back after it.
@@ -29095,6 +29119,7 @@ static void host_works_over(void);
  */
 static void host_session_over(void)
 {
+ host_say_what_was_set_aside();
  host_works_over();
  wpe_ai_checkpoint_engine(0);
  wpe_ai_checkpoint_run_over();
@@ -29204,6 +29229,7 @@ static void e_ai_host_end(const char *why)
  }
  if (g_host_turn)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
+ g_host_over_cn = g_host_cn;
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
  if (at_rest)
@@ -29554,7 +29580,7 @@ static int host_checkpoint_is_its_own(void)
 
 /* Non-host code (e.g. Options > Disable) asks whether a host is up. */
 int  wpe_ai_host_active(void) { return g_host != NULL; }
-void wpe_ai_host_shutdown(void) { if (g_host) e_ai_host_end(NULL); }
+void wpe_ai_host_shutdown(void) { wpe_contain_leaving(); if (g_host) e_ai_host_end(NULL); }
 
 /* The engine's Bash calls that have no result yet, each by the id the engine gave it: the output of a call is a read
    only when that call's own result arrives, never because the call was reported, asked, or another one ended. */
@@ -31714,6 +31740,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  ai_taint_new_host_session();     /* before the engine starts: what the kept session had read is read again, not forgotten */
  if (resume[0])
   wpe_ai_taint_read(wpe_conv_read(g_host_talk));
+ wpe_contain_told_set(host_say_what_was_set_aside);
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);
