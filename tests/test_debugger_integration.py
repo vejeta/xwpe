@@ -8332,10 +8332,9 @@ def test_a68g_that_ends_behind_an_open_menu_is_an_end_and_no_death(tmp_path):
         assert _wait_for(w, lambda: not _children(w, "a68g"), GOTO_TIMEOUT_S), \
             _wait_failed(w, "a68g should end behind the menu")
         w.key(ESC, delay=0.8)
-        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w),
-                         GOTO_TIMEOUT_S), \
-            _wait_failed(w, "Messages should say the program exited")
-        assert "ended unexpectedly" not in _screen(w), _screen(w)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
+                         and "ended unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say the program exited, and no death")
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
 
 

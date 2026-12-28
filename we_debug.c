@@ -18537,7 +18537,7 @@ static void e_d_pdb_spill(void *ctx, char *text, int mid_line)
  /* sys.exit of a long text: the line's start names the end and the code,
     and leaves the buffer before the answer is whole. */
  if (end && !sp->exit_line[0])
-  snprintf(sp->exit_line, sizeof sp->exit_line, "%s", end);
+  (void)WPE_FMT_SHOWN(sp->exit_line, "%s", end);   /* its start is enough */
  if (strstr(text, E_D_PDB_RETURN))
   sp->returned = 1;
  if (stop &&

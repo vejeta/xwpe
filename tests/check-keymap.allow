@@ -480,6 +480,9 @@ we_ai_ws.c:ws_review_say_keys:WPE_ESC 2 a key the line names, for a click on it
 we_debug.c:e_d_running_refusal_say:CF2 1 a key the line names, for a click on it
 we_debug.c:e_d_running_refusal_say:CtrlD 1 a key the line names, for a click on it
 we_debug.c:e_d_running_refusal_say:STR 1 a key the line names, for a click on it
+we_debug.c:e_d_say_pausing:CF2 1 a key the line names, for a click on it
+we_debug.c:e_d_say_pausing:STR 1 a key the line names, for a click on it
+we_debug.c:e_d_run_goto_after_start:STR 1 a key the line names, for a click on it
 we_debug.c:e_d_pdb_step_out_of_internal:F7 1 a key the line names, for a click on it
 we_debug.c:e_d_pdb_step_out_of_internal:F8 1 a key the line names, for a click on it
 we_debug.c:e_d_pdb_step_out_of_internal:STR 1 a key the line names, for a click on it
