@@ -436,6 +436,12 @@ static void e_build_popd(char *saved)
 
 static void e_make_multifile_hint(FENSTER *f);
 static void e_p_set_compiled_source(const char *name);
+static char *e_p_compiled_source;   /* the source this editor's build compiles */
+
+/* What the status row says for a row that two project files could be. */
+#define E_ERR_OTHERS_SAY "other files of the project have this name"
+/* The same, after the count of a build, which a narrow screen must keep. */
+#define E_ERR_OTHERS_SHORT "name not unique"
 static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data);
 static void e_build_chain_end(FENSTER *f, int result, void *data);
 
@@ -632,6 +638,7 @@ static void e_build_note_up_to_date(const char *target);
    set, of the build's folder, is read when a build is planned and written
    once per step. */
 #define E_BUILT_STEP_MAX 2   /* the most outputs one step writes: object and program */
+#define E_MARK_ROOM 17       /* the sixteen digits of what an output is made from */
 
 static WpeBuiltSet g_built;     /* the records of the build's folder             */
 static int g_built_ready;       /* g_built is loaded for the build in progress    */
@@ -639,8 +646,10 @@ static struct {
  char path[WPE_PATH_SIZE];
  int existed;                   /* the output was there before the step           */
  struct stat st;                /* and this is what it was                        */
+ char from[E_MARK_ROOM];        /* what the step makes it from, "" unsaid         */
 } g_built_before[E_BUILT_STEP_MAX];
 static int g_built_nbefore;     /* outputs of the step in progress                */
+static char g_prj_mark[E_MARK_ROOM];  /* the project's library and files, at this build */
 
 /**
  * e_build_record_begin - Read the records of the folder a build runs in.
@@ -746,9 +755,124 @@ static void e_built_step_begin(const char *first, const char *second)
    continue;
   snprintf(g_built_before[n].path, sizeof g_built_before[n].path, "%s", out[i]);
   g_built_before[n].existed = (e_build_stat(out[i], &g_built_before[n].st) == 0);
+  g_built_before[n].from[0] = '\0';
   n++;
  }
  g_built_nbefore = n;
+}
+
+/**
+ * e_built_step_from - Say what the step just begun makes its outputs from.
+ * @mark: a word of e_build_mark or e_build_source_mark.
+ */
+static void e_built_step_from(const char *mark)
+{
+ int i;
+
+ for (i = 0; i < g_built_nbefore; i++)
+  memcpy(g_built_before[i].from, mark, E_MARK_ROOM);
+}
+
+/** e_build_mark - A hash, as the record of an output keeps it. */
+static void e_build_mark(char mark[E_MARK_ROOM], unsigned long long hash)
+{
+ (void)wpe_fmt_shown(mark, E_MARK_ROOM, "%016llx", hash);  /* sixteen fit */
+}
+
+/**
+ * e_build_source_mark - The word that stands for one source file.
+ * @source: the file as the build names it; @mark: receives the word.
+ *
+ * The file's real path, so a source listed another way is the same source.
+ */
+static void e_build_source_mark(const char *source, char mark[E_MARK_ROOM])
+{
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *named = source;
+ int refused;
+
+ if (source[0] == DIRC)
+  refused = wpe_path_copy(path, sizeof path, source);
+ else
+  refused = wpe_path_join(path, sizeof path, g_built.folder, source);
+ if (!refused && realpath(path, real))
+  named = real;
+ e_build_mark(mark, wpe_progname_hash(WPE_HASH_START, named));
+}
+
+/** e_built_step_from_source - The step just begun compiles @source. */
+static void e_built_step_from_source(const char *source)
+{
+ char mark[E_MARK_ROOM];
+
+ e_build_source_mark(source, mark);
+ e_built_step_from(mark);
+}
+
+/**
+ * e_build_of_source - Was @object compiled from this very source?
+ *
+ * b.o is as new for sub/b.c as for the b.c it was made of; only the record
+ * tells them apart.  An object with no such record is compiled again.
+ */
+static int e_build_of_source(const char *object, const char *source)
+{
+ char mark[E_MARK_ROOM];
+
+ e_build_source_mark(source, mark);
+ return(wpe_startcmd_made_from(&g_built, object, mark));
+}
+
+/**
+ * e_build_link_mark - The word that stands for what a link is made of: the
+ * command's words and, for a project, its library and files.
+ */
+static void e_build_link_mark(char mark[E_MARK_ROOM])
+{
+ unsigned long long hash = WPE_HASH_START;
+ int i;
+
+ if (e__project)
+  hash = wpe_progname_hash(hash, g_prj_mark);
+ for (i = 1; i < e_argc; i++)
+  if (e_arg[i])
+   hash = wpe_progname_hash(hash, e_arg[i]);
+ e_build_mark(mark, hash);
+}
+
+static const char *g_link_program;     /* the program of the link at hand */
+static char g_link_mark[E_MARK_ROOM];  /* and what that link makes it from  */
+
+/**
+ * e_p_link_current - Is @program linked, and from what would be linked now?
+ * @program: the program, which the link begun next writes; @object: the file
+ * it must not be older than, or NULL; @since: the same as a time, or 0.
+ */
+static int e_p_link_current(const char *program, const char *object, M_TIME since)
+{
+ g_link_program = program;
+ e_build_link_mark(g_link_mark);
+ return(e_build_current(program, object, since, NULL, NULL) &&
+        wpe_startcmd_made_from(&g_built, program, g_link_mark));
+}
+
+/** e_built_link_begin - The link e_p_link_current judged is about to run. */
+static void e_built_link_begin(void)
+{
+ e_built_step_begin(g_link_program, NULL);
+ e_built_step_from(g_link_mark);
+}
+
+/**
+ * e_build_object_current - e_build_current of an object, which must also have
+ * been compiled from @source.
+ */
+static int e_build_object_current(const char *object, const char *newer_than,
+                                  const char *source, M_TIME *newest,
+                                  struct stat *st)
+{
+ return(e_build_current(object, newer_than, 0, newest, st) &&
+        e_build_of_source(object, source));
 }
 
 /**
@@ -770,7 +894,8 @@ static void e_build_step_note(FENSTER *f)
    continue;
   if (g_built_before[i].existed && wpe_startcmd_same_file(&g_built_before[i].st, &now))
    continue;
-  wpe_startcmd_note_built(&g_built, g_built_before[i].path, &now);
+  wpe_startcmd_note_made(&g_built, g_built_before[i].path, &now,
+                         g_built_before[i].from);
  }
  g_built_nbefore = 0;
  if (g_built_ready && g_built.dirty && wpe_startcmd_built_save(&g_built))
@@ -914,12 +1039,12 @@ static void e_p_make_link(ECNT *cn)
   }
   e_argc = e_add_arg(&e_arg, estr, 2, e_argc);
   e_argc = e_add_arg(&e_arg, ostr, 3, e_argc);
-  if (e_build_current(estr, ostr, 0, NULL, NULL))
+  if (e_p_link_current(estr, ostr, 0))
    linkRequest = 0;
  }
  else
  {
-  if (!e_p_l_comp && e_build_current(e_prj_program(), NULL, last_time, NULL, NULL))
+  if (e_p_link_current(e_prj_program(), NULL, last_time) && !e_p_l_comp)
    linkRequest = 0;
  }
  /* Non-GNU compilers (fpc, javac) handle linking internally during
@@ -933,10 +1058,7 @@ static void e_p_make_link(ECNT *cn)
   if (e_d_swtch > 0)
    e_d_quit(f);
 #endif
-  if (e__project)
-   e_built_step_begin(e_prj_program(), NULL);
-  else
-   e_built_step_begin(estr, NULL);
+  e_built_link_begin();
   e_sys_ini();
   file = e_exec_planned(f, e_arg);
   e_sys_end();
@@ -3005,9 +3127,10 @@ static void e_comp_step_begin(FENSTER *f, const char *ostr)
      !e_p_link_operands_of(f, e_s_prog.exe_name, e_prog.exedir, estr, lostr, sizeof estr))
  {
   e_built_step_begin(ostr, estr);
-  return;
  }
- e_built_step_begin(ostr, NULL);
+ else
+  e_built_step_begin(ostr, NULL);
+ e_built_step_from_source(f->datnam);
 }
 
 /**
@@ -3275,7 +3398,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
 #ifdef CHECKHEADER
  /* The headers are looked at with or without an object: that saves them. */
- int object_current = e_build_current(ostr, NULL, 0, NULL, obuf);
+ int object_current = e_build_object_current(ostr, NULL, f->datnam, NULL, obuf);
  int header_stale = e_check_header(fstr, object_current ? obuf->st_mtime : 0, cn, 0) | !object_current;
  if (e_check_header_refused())
  {
@@ -3289,7 +3412,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
  }
  if (header_stale)
 #else
- if (!e_build_current(ostr, f->datnam, 0, NULL, obuf))
+ if (!e_build_object_current(ostr, f->datnam, f->datnam, NULL, obuf))
 #endif
  {
   if (e_new_message(f))
@@ -4865,6 +4988,37 @@ static int e_build_has_error_to_jump_to(int result)
 }
 
 /**
+ * e_build_say_count - The count of the build on the status row, and in the
+ * same line that other files have the name of the row the cursor went to.
+ *
+ * A row too narrow keeps its end, so what does not fit is left out instead:
+ * first what follows the counts (Messages says it too), then the notice.
+ */
+static void e_build_say_count(FENSTER *f, int others)
+{
+ char line[sizeof g_build_count_line + sizeof E_ERR_OTHERS_SHORT + 2];
+ int counts = (int)strcspn(g_build_count_line, ";");
+ int room = e_status_room();
+
+ if (others)
+ {
+  (void)WPE_FMT_SHOWN(line, "%s; %s", g_build_count_line, E_ERR_OTHERS_SHORT);
+  if ((int)strlen(line) > room)
+   (void)WPE_FMT_SHOWN(line, "%.*s; %s", counts, g_build_count_line,
+                       E_ERR_OTHERS_SHORT);
+  if ((int)strlen(line) <= room)
+  {
+   e_status_say(f, line);
+   return;
+  }
+ }
+ (void)WPE_FMT_SHOWN(line, "%s", g_build_count_line);
+ if ((int)strlen(line) > room)
+  line[counts] = '\0';
+ e_status_say(f, line);
+}
+
+/**
  * e_build_chain_report - What the user reads when a build has ended.
  * @cn: the desktop; @result: the build's result.
  *
@@ -4903,8 +5057,9 @@ static void e_build_chain_report(ECNT *cn, int result)
     count whatever the height of Messages.  A jump that could not happen
     has already said why on that row ("cannot find <name>"), and that word
     matters more than the count, so it stays. */
- if (jumped == 0 && !(e_build_has_error_to_jump_to(result) && err_li[err_no].others))
-  e_status_say(cn->f[cn->mxedt], g_build_count_line);
+ if (jumped == 0)
+  e_build_say_count(cn->f[cn->mxedt],
+                    e_build_has_error_to_jump_to(result) && err_li[err_no].others);
 }
 
 #define E_BUILD_NEXT_WHAT "what follows the build"
@@ -5571,8 +5726,6 @@ static char *e_err_row_path(ECNT *cn, int n)
  return(found);
 }
 
-#define E_ERR_OTHERS_SAY "other files of the project have the name this row gives"
-
 /**
  * e_err_go_to_file - Put the window of row @n's file on top, opening it.
  * @cn: the desktop; @n: a row of the list.
@@ -6108,36 +6261,73 @@ static int e_err_follow_make(const E_MakeRow *rows, int n, int at,
 }
 
 /**
- * e_err_quoted_line - The source line the compiler printed under row @k's
- * message ("  12 | text"), or NULL.
+ * e_err_line_after - The line of Messages that follows the one @row is in, the
+ * rows a long one was wrapped into put together again.
+ * Return: a new string the caller frees, or NULL when there is none.
  */
-static const char *e_err_quoted_line(BUFFER *b, int k)
+static char *e_err_line_after(BUFFER *b, int row)
 {
- const char *p;
+ int first = wpe_line_last_row(b, row) + 1, last, y;
+ size_t len = 0, at = 0;
+ char *line;
 
- if (err_li[k].row + 1 >= b->mxlines)
+ if (first >= b->mxlines)
   return(NULL);
- p = (const char *)wpe_row_text(b, err_li[k].row + 1, 0);
- p += strspn(p, " ");
- if (!isdigit((unsigned char)*p) || atoi(p) != err_li[k].line)
+ last = wpe_line_last_row(b, first);
+ for (y = first; y <= last; y++)
+  len += (size_t)wpe_row_len(b, y);
+ if (!(line = MALLOC(len + 1)))
   return(NULL);
- p += strspn(p, "0123456789 ");
- return(*p == '|' ? p + 1 : NULL);
+ for (y = first; y <= last; y++)
+  at += (size_t)wpe_row_copy(b, y, 0, line + at, wpe_row_len(b, y));
+ line[at] = '\0';
+ return(line);
 }
 
-/** e_err_same_text - Are @a and @b the same but for their blanks? */
-static int e_err_same_text(const char *a, const char *b)
+/**
+ * e_err_quoted_line - The source line the compiler printed under row @k's
+ * message ("  12 | text"), or NULL.
+ * Return: a new string the caller frees.
+ */
+static char *e_err_quoted_line(BUFFER *b, int k)
 {
- for (;; a++, b++)
+ char *line = e_err_line_after(b, err_li[k].row);
+ const char *p = line;
+
+ if (!line)
+  return(NULL);
+ p += strspn(p, " ");
+ if (isdigit((unsigned char)*p) && atoi(p) == err_li[k].line)
  {
-  while (isspace((unsigned char)*a))
-   a++;
-  while (isspace((unsigned char)*b))
-   b++;
-  if (*a != *b)
+  p += strspn(p, "0123456789 ");
+  if (*p == '|')
+  {
+   memmove(line, p + 1, strlen(p + 1) + 1);
+   return(line);
+  }
+ }
+ FREE(line);
+ return(NULL);
+}
+
+/**
+ * e_err_rest_is - Is the rest of @fp's line the text @quoted, blanks apart?
+ */
+static int e_err_rest_is(FILE *fp, const char *quoted)
+{
+ int byte;
+
+ for (;;)
+ {
+  do
+   byte = getc(fp);
+  while (byte != EOF && byte != '\n' && isspace(byte));
+  while (isspace((unsigned char)*quoted))
+   quoted++;
+  if (byte == EOF || byte == '\n')
+   return(!*quoted);
+  if (byte != (unsigned char)*quoted++)
    return(0);
-  if (!*a)
-   return(1);
  }
 }
 
@@ -6147,23 +6337,49 @@ static int e_err_line_is(const char *path, int line, const char *quoted)
  WpeReadAsk ask = WPE_READ_ASK_SCAN("source");
  WpeReadOutcome o;
  FILE *fp = wpe_read_stream_open(path, &ask, &o);
- char text[1024];
- int at = 1, same = 0;
+ int at = 1, c = 0, same;
 
  if (!fp)
   return(0);
- while (at <= line && fgets(text, sizeof text, fp))
- {
-  if (at == line)
-  {
-   same = e_err_same_text(text, quoted);
-   break;
-  }
-  if (strchr(text, '\n'))
+ while (at < line && (c = getc(fp)) != EOF)
+  if (c == '\n')
    at++;
- }
+ same = at == line && c != EOF && e_err_rest_is(fp, quoted);
  fclose(fp);
  return(same);
+}
+
+/** e_err_file_among - Does one of the @n paths @seen name the file @path does? */
+static int e_err_file_among(char **seen, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (!strcmp(seen[i], path) || wpe_seen_names_same_now(seen[i], path))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_err_only_one_is_meant - Does row @k mean the one project file its name
+ * fits, and not the file the name gives from the build folder?
+ * @quoted: the line the compiler quoted, or NULL; @have: whether the project's
+ * file holds it.
+ *
+ * Yes when the build folder has no such file, or has one without the quoted
+ * line while the project's holds it.
+ */
+static int e_err_only_one_is_meant(int k, const char *quoted, int have)
+{
+ char *usual = e_mkfilename(err_li[k].dir, err_li[k].file);
+ int meant;
+
+ if (!usual)
+  return(0);
+ meant = !e_p_file_exists(usual) ||
+         (quoted && have && !e_err_line_is(usual, err_li[k].line, quoted));
+ FREE(usual);
+ return(meant);
 }
 
 /**
@@ -6171,56 +6387,56 @@ static int e_err_line_is(const char *path, int line, const char *quoted)
  * mean, take the one with the line the compiler quoted.
  * @files: the project's files; @folder: the folder they are named from.
  *
- * For a row whose folder the build did not tell.  When none or several have
- * the line, the row keeps its usual reading and is marked as one of several.
+ * For a row whose folder the build did not tell.  A file listed twice, or
+ * under two names, is one file.  When none or several have the line, the row
+ * keeps its usual reading and is marked as one of several.  The rows of this
+ * editor's own build name the files as it gave them, and are left as they are.
  */
 static void e_err_choose_in_project(BUFFER *b, int k, const struct dirfile *files,
   char *folder)
 {
- const char *name = err_li[k].file, *quoted = e_err_quoted_line(b, k);
- char *only = NULL;
- struct stat one, other;
+ const char *name = err_li[k].file;
+ char *quoted, **seen, *only = NULL;
  int i, fit = 0, have = 0;
  size_t len;
 
- if (name[0] == DIRC)
+ if (name[0] == DIRC || e_p_compiled_source ||
+     !(seen = MALLOC(sizeof *seen * (files->anz + 1))))
   return;
  while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
   name = strchr(name, DIRC) + 1;
  len = strlen(name);
+ quoted = e_err_quoted_line(b, k);
  for (i = 0; i < files->anz; i++)
  {
   char *path = files->name[i][0] == DIRC ? WpeStrdup(files->name[i])
                                         : e_mkfilename(folder, files->name[i]);
   size_t n = path ? strlen(path) : 0;
 
-  if (n > len && path[n - len - 1] == DIRC && !strcmp(path + n - len, name))
+  if (n > len && path[n - len - 1] == DIRC && !strcmp(path + n - len, name) &&
+      !e_err_file_among(seen, fit, path))
   {
-   fit++;
+   seen[fit++] = path;
    if (quoted && e_err_line_is(path, err_li[k].line, quoted))
    {
-    /* A file listed twice, or under two names, is one file. */
-    if (!only || stat(only, &one) || stat(path, &other) ||
-        one.st_dev != other.st_dev || one.st_ino != other.st_ino)
-     have++;
-    if (!only)
-    {
-     only = path;
-     continue;
-    }
+    only = path;
+    have++;
    }
   }
-  if (path)
+  else if (path)
    FREE(path);
  }
  if (fit > 1 && have == 1)
-  err_li[k].chosen = only;
+  err_li[k].chosen = WpeStrdup(only);
+ else if (fit == 1 && e_err_only_one_is_meant(k, quoted, have))
+  err_li[k].chosen = WpeStrdup(seen[0]);
  else
- {
   err_li[k].others = fit > 1;
-  if (only)
-   FREE(only);
- }
+ while (fit--)
+  FREE(seen[fit]);
+ FREE(seen);
+ if (quoted)
+  FREE(quoted);
 }
 
 extern int p_v_n;                               /* the project's variables */
@@ -10823,6 +11039,7 @@ const char *e_prj_program(void)
 }
 
 static void e_prj_run(void);
+static void e_prj_library_begin(const struct dirfile *files);
 
 /* The project variables that name what a project build runs. */
 #define E_PRJ_VAR_CMP      "CMP"
@@ -11037,7 +11254,8 @@ static void e_prj_plan_line(WpeStartPlan *plan, const struct e_s_prog *own, int 
 }
 
 static int e_prj_program_path(char *out, size_t sz, struct dirfile *df, const char *exedir);
-static int e_prj_object_of(const char *file, const char *exedir, char *out, size_t sz);
+static int e_prj_object_of(const struct dirfile *files, const char *file,
+  const char *exedir, char *out, size_t sz);
 
 /**
  * e_prj_plan_program - The program the project writes, in its plan.
@@ -11087,7 +11305,7 @@ static int e_prj_plan_files(WpeStartPlan *plan, const char *exedir)
  for (k = 0; k < df->anz; k++)
  {
   if (wpe_startplan_operand(named, sizeof named, NULL, df->name[k]) ||
-      e_prj_object_of(named, exedir, object, sizeof object))
+      e_prj_object_of(df, df->name[k], exedir, object, sizeof object))
   {
    freedf(df);
    return(-1);
@@ -11351,9 +11569,8 @@ static int e_prj_setup(FENSTER *f)
  ECNT *cn = f->ed;
  struct dirfile *df = NULL;
  char **arg;
- int i, j, k, argc, ret, exlib = 0, lib_remove = 0;
+ int i, j, k, argc, ret;
  char ofile[WPE_PATH_SIZE];
- struct stat lbuf;
  WpeReadOutcome why;
 
  last_time = (M_TIME) 0;
@@ -11454,13 +11671,6 @@ static int e_prj_setup(FENSTER *f)
    return(-1);
   }
   e_prj_library_set(libpath);
-  /* A library this editor did not build here is no library of the build:
-     every object goes into one made anew, and the shipped one, with any
-     member it carries, is removed before the first insert. */
-  if (e_build_stat(libpath, &lbuf))
-   exlib = 1;
-  else if (!e_build_current(libpath, NULL, 0, NULL, &lbuf))
-   exlib = lib_remove = 1;
  }
  if (df) freedf(df);
  df = e_p_get_var("CMPSWTCH");
@@ -11513,8 +11723,7 @@ static int e_prj_setup(FENSTER *f)
  g_prj.arg = arg;
  g_prj.argc = argc;
  g_prj.df = df;
- g_prj.exlib = exlib;
- g_prj.lib_remove = lib_remove;
+ e_prj_library_begin(df);
  return(0);
 }
 
@@ -11578,22 +11787,120 @@ static void e_prj_step_done(FENSTER *f, int result, void *data)
  e_prj_run();
 }
 
+/** e_prj_word - A FILES word without the "./" that may lead it. */
+static const char *e_prj_word(const char *name)
+{
+ while (!strncmp(name, "./", 2))
+  name += 2;
+ return(name);
+}
+
+/** e_prj_one_file - Are two FILES words one file? */
+static int e_prj_one_file(const char *a, const char *b)
+{
+ return(!strcmp(e_prj_word(a), e_prj_word(b)) || wpe_seen_names_same_now(a, b));
+}
+
+/**
+ * e_prj_stem_shared - Would the object "stem.o" of @file be another file's?
+ *
+ * b.c and sub/b.c, or b.c and b.cc: the same stem.  b.c.c beside a b.c: its
+ * stem is the whole name the other one's object may be named by.  A file
+ * listed twice is one file.
+ */
+static int e_prj_stem_shared(const struct dirfile *files, const char *file)
+{
+ char stem[WPE_PATH_SIZE], other[WPE_PATH_SIZE];
+ int k;
+
+ if (wpe_progname_stem(stem, sizeof stem, file))
+  return(0);
+ for (k = 0; k < files->anz; k++)
+ {
+  if (e_prj_one_file(files->name[k], file))
+   continue;
+  if (!wpe_progname_stem(other, sizeof other, files->name[k]) &&
+      !strcmp(stem, other))
+   return(1);
+  if (!wpe_progname_whole_name(other, sizeof other, files->name[k]) &&
+      !strcmp(stem, other))
+   return(1);
+ }
+ return(0);
+}
+
+/** e_prj_listed_before - Does FILES name file @k already, further up? */
+static int e_prj_listed_before(const struct dirfile *files, int k)
+{
+ int i;
+
+ for (i = 0; i < k; i++)
+  if (e_prj_one_file(files->name[i], files->name[k]))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_prj_files_mark - The word that stands for a project's library and files.
+ *
+ * A library holds the objects of the files it was made for, and a program is
+ * linked from them: one made for another list is made again, so no object of
+ * a file taken out, or named anew, stays in it.
+ */
+static void e_prj_files_mark(const struct dirfile *files, char *mark)
+{
+ unsigned long long hash = wpe_progname_hash(WPE_HASH_START, e_prj_library());
+ int k;
+
+ for (k = 0; k < files->anz; k++)
+  hash = wpe_progname_hash(hash, e_prj_word(files->name[k]));
+ e_build_mark(mark, hash);
+}
+
+/**
+ * e_prj_library_begin - Decide whether the library in place is added to or
+ * made anew, and mark this build's files.
+ * @files: the project's FILES.
+ *
+ * A library this editor did not build here is no library of the build: every
+ * object goes into one made anew, and the shipped one, with any member it
+ * carries, is removed before the first insert.  So is one made for other
+ * files, as ar never drops a member by itself.  Only a library this editor
+ * built is ever added to, so no member of the user's own is lost.
+ */
+static void e_prj_library_begin(const struct dirfile *files)
+{
+ const char *library = e_prj_library();
+ struct stat st;
+
+ e_prj_files_mark(files, g_prj_mark);
+ if (library[0] == '\0')
+  return;
+ if (e_build_stat(library, &st))
+  g_prj.exlib = 1;
+ else if (!e_build_current(library, NULL, 0, NULL, &st) ||
+          !wpe_startcmd_made_from(&g_built, library, g_prj_mark))
+  g_prj.exlib = g_prj.lib_remove = 1;
+}
+
 /**
  * e_prj_object_of - The object file a project file is compiled into.
- * @file: the project file, as the build names it; @exedir: the output
- * folder; @out/@sz: receive the object.
+ * @files: the project's FILES; @file: one of them, as the build names it;
+ * @exedir: the output folder; @out/@sz: receive the object.
  *
  * The build and its plan both name objects through here, so a compile
  * writes exactly the object the plan judged.
  * Return: 0, or -1 when it does not fit.
  */
-static int e_prj_object_of(const char *file, const char *exedir, char *out, size_t sz)
+static int e_prj_object_of(const struct dirfile *files, const char *file,
+  const char *exedir, char *out, size_t sz)
 {
  WpeProgramSource s;
 
  memset(&s, 0, sizeof s);
  s.name = file;
  s.exedir = exedir;
+ s.shared_stem = e_prj_stem_shared(files, file);
  return(wpe_progname_object(out, sz, &s));
 }
 
@@ -11602,7 +11909,8 @@ static int e_prj_object_of(const char *file, const char *exedir, char *out, size
  */
 static void e_prj_object_name(int k)
 {
- if (e_prj_object_of(g_prj.df->name[k], e_prog.exedir, g_prj.ofile, sizeof g_prj.ofile))
+ if (e_prj_object_of(g_prj.df, g_prj.df->name[k], e_prog.exedir, g_prj.ofile,
+                     sizeof g_prj.ofile))
   g_prj.ofile[0] = '\0';
 }
 
@@ -11613,11 +11921,13 @@ static void e_prj_object_name(int k)
 static int e_prj_object_current(int k)
 {
 #ifdef CHECKHEADER
- if (!e_build_current(g_prj.ofile, NULL, 0, &last_time, &g_prj.obuf))
+ if (!e_build_object_current(g_prj.ofile, NULL, g_prj.df->name[k], &last_time,
+                             &g_prj.obuf))
   return(0);
  return(!e_check_header(g_prj.df->name[k], g_prj.obuf.st_mtime, g_prj.cn, 0));
 #else
- return(e_build_current(g_prj.ofile, g_prj.df->name[k], 0, &last_time, &g_prj.obuf));
+ return(e_build_object_current(g_prj.ofile, g_prj.df->name[k],
+                               g_prj.df->name[k], &last_time, &g_prj.obuf));
 #endif
 }
 
@@ -11691,6 +12001,7 @@ static int e_prj_compile_file(int k)
  g_prj.arg[g_prj.argc] = NULL;
  e_build_remove_stale(f, g_prj.ofile);
  e_built_step_begin(g_prj.ofile, NULL);
+ e_built_step_from_source(g_prj.df->name[k]);
  g_prj.sccs = 1;
  e_p_set_compiled_source(g_prj.df->name[k]);
  /* The child prints its own command line first (e_exec_planned), as every
@@ -11712,15 +12023,28 @@ static int e_prj_compile_file(int k)
 }
 
 /**
- * e_prj_object_base - The object's file name without its directory.
+ * e_prj_plain_object - The object file @k would have by its stem alone.
+ *
+ * Which source is main.c, or is named after the program, is told by the stem:
+ * a longer name for the object does not send it into the library.
  */
-static char *e_prj_object_base(void)
+static const char *e_prj_plain_object(char *out, size_t sz)
 {
- int j;
+ WpeProgramSource s;
 
- for (j = strlen(g_prj.ofile); j >= 0 && g_prj.ofile[j] != '/'; j--)
-  ;
- return(g_prj.ofile + j + 1);
+ memset(&s, 0, sizeof s);
+ s.name = g_prj.df->name[g_prj.k];
+ s.exedir = e_prog.exedir;
+ (void)wpe_progname_object(out, sz, &s);
+ return(out);
+}
+
+/** e_prj_object_base - A file's name without its directory. */
+static const char *e_prj_object_base(const char *path)
+{
+ const char *slash = strrchr(path, DIRC);
+
+ return(slash ? slash + 1 : path);
 }
 
 /**
@@ -11729,13 +12053,14 @@ static char *e_prj_object_base(void)
  */
 static int e_prj_is_program_object(void)
 {
- char *base = e_prj_object_base();
+ char plain[WPE_PATH_SIZE];
+ const char *base = e_prj_object_base(e_prj_plain_object(plain, sizeof plain));
  const char *program = e_prj_program();
- int len = strlen(program);
+ size_t len = strlen(program);
 
  if (!strcmp(base, "main.o"))
   return(1);
- return(!strncmp(program, base, len) && g_prj.ofile[len] == '.');
+ return(!strncmp(program, base, len) && plain[len] == '.');
 }
 
 /**
@@ -11744,13 +12069,14 @@ static int e_prj_is_program_object(void)
  */
 static int e_prj_inserted_after_compile(void)
 {
- char *base = e_prj_object_base();
+ char plain[WPE_PATH_SIZE];
+ const char *base = e_prj_object_base(e_prj_plain_object(plain, sizeof plain));
  const char *program = e_prj_program();
- int len = strlen(program);
+ size_t len = strlen(program);
 
  if (g_prj.exlib || e_prj_library()[0] == '\0' || !strcmp(base, "main.o"))
   return(0);
- return(strncmp(program, base, len) || g_prj.ofile[len] == '.');
+ return(strncmp(program, base, len) || plain[len] == '.');
 }
 
 /**
@@ -11770,6 +12096,7 @@ static int e_prj_insert(enum e_prj_phase next)
   g_prj.lib_remove = 0;
  }
  e_built_step_begin(e_prj_library(), NULL);
+ e_built_step_from(g_prj_mark);
  e_make_library(e_prj_library(), g_prj.ofile, e_prj_top(), e_prj_step_done, NULL);
  return(E_PRJ_WAIT);
 }
@@ -11831,6 +12158,12 @@ static int e_prj_look_at_file(void)
   g_prj.phase = PRJ_RANLIB;
   return(E_PRJ_GO_ON);
  }
+ /* One file listed twice is one object, built and linked once. */
+ if (e_prj_listed_before(g_prj.df, k))
+ {
+  g_prj.phase = PRJ_NEXT;
+  return(E_PRJ_GO_ON);
+ }
  if (!e_prj_save_file(k))
  {
   e_prj_end_unsaved();
@@ -11871,6 +12204,7 @@ static int e_prj_ranlib(void)
   ar_arg[1] = e_prj_library();
   ar_arg[2] = NULL;
   e_built_step_begin(e_prj_library(), NULL);
+  e_built_step_from(g_prj_mark);
   /* The child prints its command line itself (e_exec_planned). */
   e_sys_ini();
   file = e_exec_planned(f, ar_arg);

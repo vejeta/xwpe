@@ -167,7 +167,7 @@ were in.
 @cindex up to date
 When there is nothing to do, because the program (for @kbd{Alt-M}) or the
 object file (for @kbd{Alt-C}) is newer than its sources and xwpe built it
-in this folder, Messages starts afresh with one line, for example
+from them in this folder, Messages starts afresh with one line, for example
 @samp{nothing to build: t.e is up to date}, and the keys stay in the
 source window.  What xwpe built is remembered in your state folder
 (@file{$XDG_STATE_HOME/xwpe/built-outputs}), never in the project, so the
