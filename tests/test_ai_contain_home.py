@@ -205,6 +205,28 @@ def test_a_workspace_that_is_the_home_with_a_credential_place_listed_says_which_
         assert words in said, "the refusal does not say %r: %s" % (words, said)
 
 
+# @scenario SC-ai-contain-54b
+def test_a_home_and_a_credential_place_both_listed_say_which_to_remove(tmp_path):
+    """The home and ~/.ssh both in AIContainRead, the workspace elsewhere: the
+    line names both listed folders and which one to remove."""
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    _plant(home)
+    install_probe(work)
+    listed = home / ".ssh"
+    results, trace, done = run_for_results(
+        tmp_path, [python_command(work, "list", str(listed))],
+        env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": "%s:%s" % (home, listed)}, workspace=work)
+    assert done, trace
+    said = " ".join(results[0].split())
+    for words in ("%s (AIContainRead) holds %s, a place your credentials are kept in" % (home, listed),
+                  "and %s (AIContainRead) keeps it from being hidden there." % listed,
+                  "Remove %s from AIContainRead." % listed):
+        assert words in said, "the refusal does not say %r: %s" % (words, said)
+
+
 # Logins and histories a listed home must not show either (one list owns them all).
 LOGIN_FILES = [".config/glab-cli/config.yml", ".config/gcloud/credentials.db", ".azure/accessTokens.json",
                ".vault-token", ".bash_history", ".zsh_history", ".python_history",
