@@ -59,7 +59,8 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
- char **branch;                 /* the config files git takes for some branch or remote only ("includeIf.onbranch",
+ int homeless;                  /* a "~name" path in it has no home: asked for again at the next task */
+ char **branch;                /* the config files git takes for some branch or remote only ("includeIf.onbranch",
                                    "includeIf.hasconfig"): their values are asked for, since his next checkout or
                                    remote makes them count */
  size_t nbranch;
@@ -126,8 +127,9 @@ void wpe_gitfacts_prefix_set(const char *prefix);
    whose home git has not said?  1 with the name in @name: ask git and give the
    answer to wpe_gitfacts_home_set.  Other values are not asked about. */
 int wpe_gitfacts_needs_home(const char *listing, size_t len, char *name, size_t sz);
-/* The home git gave for "~name", "" when it has none for that name.  Kept for
-   the session. */
+/* The home git gave for "~name", "" when it has none for that name.  A home
+   is kept for the session; "" is replaced when git later gives one, and the
+   kept answers that lacked it are then asked again. */
 void wpe_gitfacts_home_set(const char *name, const char *home);
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
@@ -190,6 +192,15 @@ int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user
    (@f->refused) it returns the last answer, held, when there was one. */
 const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const WpeGitFactsBefore *user,
                                           const WpeGitFactsBefore *own);
+
+/* The next name git has no home for, from *@at (0 to begin): 1 with it in
+   @name, else 0. */
+int wpe_gitfacts_next_homeless(size_t *at, char *name, size_t sz);
+/* A new task begins: the names git had no home for are forgotten (a user
+   database may have been away), and the kept answers that lacked one are asked
+   again.  They still stand as the last answer if git then refuses the config.
+   Homes git did give are kept. */
+void wpe_gitfacts_homes_retry(void);
 
 /* Forget every kept answer (for a test, and for a new session). */
 void wpe_gitfacts_cache_clear(void);
