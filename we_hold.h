@@ -157,5 +157,4 @@ typedef enum
    has gone on.  @button: as e_mouse.b says it; g as fk_mouse fills it.  NULL
    on a display whose reports arrive in order with the pointer's. */
 extern EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
-
 #endif /* WE_HOLD_H */

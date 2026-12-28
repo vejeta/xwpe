@@ -3301,8 +3301,7 @@ int WpeWaylandInit(int *argc, char **argv)
  fk_u_putchar      = fk_x_putchar;
  fk_mouse          = fk_w_mouse;
  fk_u_grab_pointer = fk_w_grab_pointer;
- fk_u_hold_wait    = fk_w_hold_wait;
- fk_u_hold_let_go  = fk_w_hold_let_go;
+ fk_u_hold_wait    = fk_w_hold_wait;  fk_u_hold_let_go = fk_w_hold_let_go;
  e_u_key_take      = e_w_key_take;
  e_u_take_resize   = e_w_take_noted_resize;
  e_u_type_ahead_drop = e_w_type_ahead_drop;

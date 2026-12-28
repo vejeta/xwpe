@@ -65,6 +65,9 @@ void e_hold_cell_pixels(int *w, int *h)
  *h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
 }
 
+/* NULL until a graphical display sets it. */
+EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
+
 /**
  * e_hold_read_let_go - Has the press's button come up, and where?
  * @h: the hold; @g: the level read just made, corrected in place.

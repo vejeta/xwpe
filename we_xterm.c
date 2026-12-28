@@ -183,8 +183,7 @@ int WpeDllInit(int *argc, char **argv)
  fk_u_putchar = fk_x_putchar;
  fk_mouse = fk_x_mouse;
  fk_u_grab_pointer = fk_x_grab_pointer;
- fk_u_hold_wait = fk_x_hold_wait;
- fk_u_hold_let_go = fk_x_hold_let_go;
+ fk_u_hold_wait = fk_x_hold_wait;  fk_u_hold_let_go = fk_x_hold_let_go;
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
  e_u_key_take = e_x_key_take;
@@ -3557,23 +3556,6 @@ static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
         ? True : False;
 }
 
-/**
- * e_x_hold_takes - Is this queued event one the hold takes and drops?
- *
- * Every event that is neither kept nor served: the pointer's own (motion,
- * button presses and releases) and the types the main reader's switch drops
- * as well (map, reparent, mapping, no-expose).  A press of a second button
- * or a wheel step is dropped during a hold, as on Wayland and the terminal.
- * The test XCheckIfEvent runs.
- * Return: True for an event of the taken set.
- */
-static Bool e_x_hold_takes(Display *dpy, XEvent *ev, XPointer arg)
-{
- if (e_x_hold_keeps(dpy, ev, arg) || e_x_hold_serves(dpy, ev, arg))
-  return False;
- return True;
-}
-
 /* fk_x_mouse gives the pointer in eighths of a cell. */
 #define E_X_CELL_EIGHTHS 8
 
@@ -3638,13 +3620,21 @@ typedef struct
  int release_waits;              /* a release is there for the level read */
 } EXHoldDrain;
 
-/** e_x_hold_drains - Does the hold's drain take this event?  The test
-    XCheckIfEvent runs. */
+/**
+ * e_x_hold_drains - Is this queued event one the hold takes and drops?
+ *
+ * Every event that is neither kept nor served: the pointer's own (motion,
+ * button presses and releases) up to the held button's release, and the types
+ * the main reader's switch drops as well (map, reparent, mapping, no-expose).
+ * A press of a second button or a wheel step is dropped during a hold, as on
+ * Wayland and the terminal.  The test XCheckIfEvent runs.
+ * Return: True for an event of the taken set.
+ */
 static Bool e_x_hold_drains(Display *dpy, XEvent *ev, XPointer arg)
 {
  EXHoldDrain *drain = (EXHoldDrain *)arg;
 
- if (!e_x_hold_takes(dpy, ev, NULL))
+ if (e_x_hold_keeps(dpy, ev, NULL) || e_x_hold_serves(dpy, ev, NULL))
   return False;
  if (!e_x_is_a_pointer_event(ev))
   return True;
