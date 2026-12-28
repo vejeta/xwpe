@@ -761,11 +761,9 @@ static int dump_typed_take(int *key)
  */
 static int dump_paste_text_take(unsigned char *out, int room)
 {
- int n = dump_real_paste_take(out, room), i;
+ int n = dump_real_paste_take(out, room);
 
- for (i = 0; i < n; i++)
-  if (!e_utf8_is_continuation(out[i]))
-   dump_keys++;
+ dump_keys += e_utf8_codepoints(out, n);
  return n;
 }
 

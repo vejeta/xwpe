@@ -208,6 +208,18 @@ def peak_resident_kb(pid):
         return None
 
 
+def reads_of(pid):
+    """How many times pid has asked the system to read, or None where the system does not say (only /proc does) or pid
+    is gone.  A test counts them to say how a long input was taken in."""
+    if not has_procfs():
+        return None
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "io")) as f:
+            return next((int(line.split()[1]) for line in f if line.startswith("syscr:")), None)
+    except OSError:
+        return None
+
+
 START_FIELD = 19       # the start time's index among the fields _proc_stat_fields returns
 
 

@@ -2753,6 +2753,11 @@ static long e_t_input_deadline(void)
 static unsigned char s_t_block[E_T_BLOCK_MAX];
 static int s_t_block_at, s_t_block_len;
 
+/* Whether the fd loop watches the keyboard's descriptor.  One registration
+   for the main key read, a held button's wait and a mouse report cut in two,
+   so all sleep on it. */
+static int s_t_stdin_registered = 0;
+
 /** e_t_block_left - How many bytes read from the terminal are still to take. */
 static int e_t_block_left(void)
 {
@@ -2794,14 +2799,6 @@ static void e_t_block_fill(void)
 /* How long a report cut in two may take to come whole. */
 #define E_T_REPORT_WAIT_MS 1000
 static mmask_t e_t_sgr_bstate(int b, int final);
-static int s_t_block_need;
-
-/** e_t_block_has_need - Does the block hold the bytes waited for? */
-static int e_t_block_has_need(void)
-{
- e_t_block_fill();
- return(e_t_block_left() >= s_t_block_need);
-}
 
 /**
  * e_t_block_wait - Wait, for a bounded time, until the block holds @need bytes.
@@ -2809,11 +2806,14 @@ static int e_t_block_has_need(void)
  */
 static int e_t_block_wait(int need)
 {
- long start = (long)wpe_clock_ms();
+ long end = (long)wpe_clock_ms() + E_T_REPORT_WAIT_MS, left;
 
- s_t_block_need = need;
- while (e_t_block_left() < need && (long)wpe_clock_ms() - start < E_T_REPORT_WAIT_MS)
-  (void)wpe_fd_wait_for(e_t_block_has_need, E_T_REPORT_WAIT_MS, "the mouse report");
+ e_t_block_fill();
+ while (e_t_block_left() < need && (left = end - (long)wpe_clock_ms()) > 0)
+ {
+  e_fd_hold_wait(s_t_stdin_registered, (int)left);
+  e_t_block_fill();
+ }
  return(e_t_block_left() >= need);
 }
 
@@ -3669,9 +3669,6 @@ static int e_t_pending_walk_ran(void)
  return wpe_layout_run_pending();
 }
 
-/* Whether the fd loop watches the keyboard's descriptor.  One registration
-   for the main key read and for a held button's wait, so both sleep on it. */
-static int s_t_stdin_registered = 0;
 #ifdef HAVE_LIBGPM
 /* The same for the console mouse (GPM), which has a descriptor of its own. */
 static int s_t_gpm_registered = 0;

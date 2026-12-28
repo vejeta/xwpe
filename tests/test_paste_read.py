@@ -6,10 +6,10 @@ block as the paste's last bytes, and is still keys: in order and none lost.
 """
 import os
 import signal
-import time
 
 import pytest
 
+import procinfo
 from wpe_driver import WpeSession, wait_screen, wait_until
 
 ESC = "\033"
@@ -32,15 +32,6 @@ NOTE = "Paste not finished: Esc ends it"
 PROGRESS = "Pasting:"
 
 
-def _reads_of(pid):
-    """How many times the process has asked the system to read."""
-    with open("/proc/%d/io" % pid) as facts:
-        for line in facts:
-            if line.startswith("syscr:"):
-                return int(line.split()[1])
-    raise AssertionError("no read count for the editor")
-
-
 def _rows(count):
     return "".join("row %04d\n" % i for i in range(count))
 
@@ -49,15 +40,15 @@ def _screen(s):
     return "\n".join(s.display())
 
 
-@pytest.mark.skipif(not os.path.exists("/proc/self/io"),
+@pytest.mark.skipif(procinfo.reads_of(os.getpid()) is None,
                     reason="the system gives no read count of a process")
 def test_a_big_paste_is_not_read_a_byte_at_a_time(tmp_path):
     text = _rows(READ_LINES)
     with WpeSession(str(tmp_path), "", filename="t.txt") as s:
-        before = _reads_of(s.proc.pid)
+        before = procinfo.reads_of(s.proc.pid)
         s.key(PASTE_BEG + text + PASTE_END, delay=0.5)
         assert wait_screen(s, " %d:1 " % (READ_LINES + 1), 90), _screen(s)
-        reads = _reads_of(s.proc.pid) - before
+        reads = procinfo.reads_of(s.proc.pid) - before
         s.save()
         disk = s.text()
     assert disk.startswith(text), "the file lacks pasted bytes"
@@ -149,7 +140,7 @@ def test_an_esc_key_with_text_in_the_block_behind_it_is_part_of_the_paste(tmp_pa
     with WpeSession(str(tmp_path), "", filename="t.txt") as s:
         s.key(PASTE_BEG + text, delay=0)
         assert wait_screen(s, NOTE, 60), _screen(s)
-        time.sleep(0.8)         # the silence that makes a lone Esc a key
+        s._read_for(0.8, 0.8)   # the silence that makes a lone Esc a key
         s.key(ESC + "[31mred text" + PASTE_END, delay=1.0)
         assert NOTE not in _screen(s), _screen(s)
         s.save()
