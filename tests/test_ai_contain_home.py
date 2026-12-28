@@ -167,6 +167,24 @@ def test_a_home_listed_to_read_is_shown_the_same_when_the_workspace_lies_inside_
     _assert_home_shown_read_only_with_masks(_read_home_listed(tmp_path, home, work))
 
 
+# @scenario SC-ai-contain-54b
+def test_a_project_kept_in_a_credential_place_is_refused_and_not_run_hidden(tmp_path):
+    """A workspace inside a place where credentials are kept, with the home
+    listed to read, would show that place through the wider folder.  The start
+    is refused and says why; the command is never run with its own workspace
+    masked away."""
+    home = tmp_path / "home"
+    work = home / ".password-store" / "project"
+    work.mkdir(parents=True)
+    install_probe(work)
+    results, trace, done = run_for_results(
+        tmp_path, [python_command(work, "list", str(work))],
+        env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
+    assert done, trace
+    assert "would show a place your credentials are kept in" in results[0], \
+        "the command was not refused with its reason: " + results[0]
+
+
 # Logins and histories a listed home must not show either (one list owns them all).
 LOGIN_FILES = [".config/glab-cli/config.yml", ".config/gcloud/credentials.db", ".azure/accessTokens.json",
                ".vault-token", ".bash_history", ".zsh_history", ".python_history",
