@@ -1498,7 +1498,7 @@ static void test_a_long_line_is_searched_once(void)
  e_dap_session *s;
  clock_t before;
  pid_t writer;
- int conn = -1, lfd = -1, asked = -1, i, status = 0;
+ int conn = -1, lfd = -1, asked = -1, i;
 
  e_dap_reader_init(&rd);
  seen_host(&host, &r);
@@ -1517,8 +1517,9 @@ static void test_a_long_line_is_searched_once(void)
  CHECK(clock() - before < (clock_t)LONG_LINE_CPU_S * CLOCKS_PER_SEC,
        "a long line cost far more than its length");
  end_session(s, conn, lfd, &rd);
- if (writer > 0)
-  waitpid(writer, &status, 0);
+ if (writer > 0 && late_writers_n < LATE_WRITERS_MAX)
+  late_writers[late_writers_n++] = writer;
+ wait_for_late_writers();
 }
 
 /* gdb writes that word while the stop is still being located.
