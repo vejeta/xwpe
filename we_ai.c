@@ -31,6 +31,7 @@
 
 #include "we_ai.h"
 #include "we_ai_http.h"
+#include "we_ai_egress.h"   /* the address of a configuration that names no server */
 #include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
 #include "we_testseam.h"     /* the one hold on a fifo for the test backend */
@@ -1679,9 +1680,14 @@ void wpe_ai_cfg_user_changed(enum wpe_ai_cfg_key key)
 static void ai_config_bake_defaults(void)
 {
  if (!e_ai_endpoint)
-  e_ai_endpoint = ai_strdup("http://localhost:11434");
+  e_ai_endpoint = ai_strdup(WPE_OLLAMA_DEFAULT_ENDPOINT);
  if (!e_ai_model)
   e_ai_model = ai_strdup("");
+}
+
+int wpe_ai_endpoint_untouched(void)
+{
+ return e_ai_endpoint && strcmp(e_ai_endpoint, WPE_OLLAMA_DEFAULT_ENDPOINT) == 0;
 }
 
 static void ai_config_apply_env_sizes(void);
@@ -3784,6 +3790,8 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
   rc = -1;
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
                   got->how == WPE_HTTP_GOT_DONE ? got->body : NULL);
+ if (n < 0 && !got->status)
+  n = WPE_AI_LIST_SILENT;
  l->get = NULL;
  l->done(n, names, why, n > 0 && l->backend == WPE_AI_OPENAI ? ai_list_maker(got->body) : "", l->ud);
  for (i = 0; i < n; i++)

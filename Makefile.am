@@ -3466,6 +3466,7 @@ tests/stubs/slowbuild/gcc \
   tests/contain_support.py \
   tests/deep_folder.py \
   tests/find_stand_in.py \
+  tests/loopback_room.py \
   tests/dialog_place.py \
   tests/docs/picker-keyboard-investigation.md \
   tests/dot-names.allow \

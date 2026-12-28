@@ -4,21 +4,23 @@ A user who has just started llama.cpp, LM Studio or vLLM on this machine should 
 listens on.  The key asks the usual ports of the loopback together, each for at most a second, and what answers
 is a row of the picker he knows: "llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)".  Nothing is asked
 before the key is pressed, nothing is set before a row is chosen, and the user's key is not sent to what is
-found.  A test cannot take the usual ports (a real server may hold them and must not be asked), so the ports are
-named by the test seam XWPE_AI_FIND_PORTS and the stand-ins listen on the ports it names.  The rows about the
-usual ports themselves run the editor in a host whose only network is its own loopback.
+found.  A field that still holds the default address is asked first, and the same look follows when nothing
+answers there; an address the user typed is never looked past.
+
+Every row runs the editor in a loopback room (tests/loopback_room.py): a server that runs on this machine is
+out of its reach whatever the editor does.  Most rows name the ports to look at with the test seam
+XWPE_AI_FIND_PORTS; the rows about the usual ports take those.
 """
 import os
 import re
-import shlex
-import sys
 
 import pytest
 
 import wpe_driver
 from build_config import requires
 from find_stand_in import FLOOD_BYTES_MAX, NotAServer, Server, free_port
-from host_tools import loopback_only_editor, needs
+from host_tools import needs
+from loopback_room import ROOM_NEEDS, Room
 from wpe_driver import WpeSession, wait_until
 
 SEED = "int main(void){return 0;}\n"
@@ -31,17 +33,28 @@ OPENAI_BACKEND = 1
 SEEN_WAIT_S = 8.0
 NOTHING = "No model server on this machine answered"
 LOOKING = "looking for a server on this machine"
-STAND_IN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "find_stand_in.py")
+USUAL_PORTS = (8080, 1234, 8000, 11434)     # llama.cpp, LM Studio, vLLM, Ollama
+DEFAULT_PORT = 11434                        # the port of the address a new configuration holds
+DEFAULT_ENDPOINT = "http://localhost:%d" % DEFAULT_PORT
 
-pytestmark = requires("enable-ai")
+pytestmark = [requires("enable-ai"), needs(*ROOM_NEEDS)]
+
+
+@pytest.fixture(autouse=True)
+def room(tmp_path, monkeypatch):
+    """The row's editor starts in a room of its own."""
+    made = Room()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", made.program(tmp_path / "room", wpe_driver.WPE_BIN))
+    yield made
+    made.close()
 
 
 @pytest.fixture
-def servers():
+def servers(room):
     made = []
 
     def make(*a, **kw):
-        srv = Server(*a, **kw)
+        srv = Server(room, *a, **kw)
         srv.start()
         made.append(srv)
         return srv
@@ -51,11 +64,11 @@ def servers():
 
 
 @pytest.fixture
-def others():
+def others(room):
     made = []
 
-    def make(kind):
-        srv = NotAServer(kind)
+    def make(kind, port=0):
+        srv = NotAServer(room, kind, port)
         srv.start()
         made.append(srv)
         return srv
@@ -306,55 +319,106 @@ def test_a_field_with_an_address_lists_that_server_as_it_always_did(tmp_path, se
     assert bystander.asked == [], bystander.asked
 
 
-def _own_host(tmp_path, monkeypatch, *served):
-    """Start the editor in a host of its own loopback where each "PORT:MODEL" of @served listens.
-    Return the file the stand-ins write what they were asked to."""
-    folder = tmp_path / "own-loopback"
-    folder.mkdir()
-    log, ready = str(folder / "asked"), str(folder / "ready")
-    real = os.path.abspath(wpe_driver.WPE_BIN)
-    serve = " ".join(shlex.quote(w) for w in (sys.executable, STAND_IN, log, ready) + served)
-    start = folder / "serve-then-edit"
-    os.mkfifo(ready)                  # reading it waits until the stand-ins listen
-    start.write_text("#!/bin/sh\n%s >/dev/null 2>&1 &\nread up < %s\nexec %s \"$@\"\n"
-                     % (serve, shlex.quote(ready), shlex.quote(real)))
-    start.chmod(0o755)
-    monkeypatch.setattr(wpe_driver, "WPE_BIN", loopback_only_editor(folder, str(start)))
-    return log
-
-
-def _asked(log):
-    if not os.path.exists(log):
-        return []
-    with open(log) as fh:
-        return sorted(fh.read().splitlines())
-
-
 # @scenario SC-ai-options-find
-@needs("fact:stub-host")
-def test_the_usual_ports_are_the_ones_asked(tmp_path, monkeypatch):
-    """No seam: llama.cpp's, LM Studio's, vLLM's and Ollama's ports, each with a stand-in in a host of its own."""
-    log = _own_host(tmp_path, monkeypatch, "8080:one", "1234:two", "8000:three", "11434:four")
+def test_the_usual_ports_are_the_ones_asked(tmp_path, servers):
+    """No seam: llama.cpp's, LM Studio's, vLLM's and Ollama's ports, each with a stand-in in the room."""
+    models = ("one", "two", "three", "four")
+    stands = [servers([m], port=p) for p, m in zip(USUAL_PORTS, models)]
     env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path)}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _open_dialog(s)
         _empty_endpoint(s)
         screen = _ask(s, _listed)
     assert "Servers on this machine (4)" in screen, screen
-    for port, model in ((8080, "one"), (1234, "two"), (8000, "three"), (11434, "four")):
+    for port, model in zip(USUAL_PORTS, models):
         assert "http://127.0.0.1:%d/v1 (%s)" % (port, model) in screen, screen
-    assert _asked(log) == sorted("%d /v1/models" % p for p in (8080, 1234, 8000, 11434)), _asked(log)
+    assert [srv.asked for srv in stands] == [["/v1/models"]] * 4, [srv.asked for srv in stands]
 
 
 # @scenario SC-ai-options-find
-@needs("fact:stub-host")
-def test_ollama_with_an_empty_endpoint_lists_the_local_ollama_as_before(tmp_path, monkeypatch):
+def test_ollama_with_an_empty_endpoint_lists_the_local_ollama_as_before(tmp_path, servers):
     """Guard: the Ollama backend does not look around: it asks its own usual address for its own list."""
-    log = _own_host(tmp_path, monkeypatch, "8080:one", "11434:local-llama")
+    other = servers(["one"], port=USUAL_PORTS[0])
+    ollama = servers(["local-llama"], port=DEFAULT_PORT)
     env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, backend=OLLAMA_BACKEND)}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _open_dialog(s)
         _empty_endpoint(s)
         screen = _ask(s, lambda t: "local-llama" in t)
     assert "Servers on this machine" not in screen and LOOKING not in screen, screen
-    assert _asked(log) == ["11434 /api/tags"], _asked(log)
+    assert ollama.asked == ["/api/tags"] and other.asked == [], (ollama.asked, other.asked)
+
+
+def _untouched(tmp_path, backend=OPENAI_BACKEND):
+    """The settings of a user who never wrote in Endpoint: the field holds the default address."""
+    return {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, DEFAULT_ENDPOINT, backend)}
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_nothing_answers_at_leads_to_the_servers_that_do(tmp_path, servers):
+    """A user of llama.cpp who never touched Endpoint: the key that lists models finds the server, and the row
+    taken sets its address."""
+    srv = servers([MODEL], port=USUAL_PORTS[0])
+    url = "http://127.0.0.1:%d/v1" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, _listed)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: not _listed(t) and url in t, "the chosen address in the field")
+    assert "%s (%s)" % (url, MODEL) in screen, screen
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_answers_is_listed_as_it_always_was(tmp_path, servers):
+    """Guard: with Ollama up nothing else is asked."""
+    ollama = servers(["local-llama"], port=DEFAULT_PORT)
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "local-llama" in t)
+    assert "Servers on this machine" not in screen, screen
+    assert ollama.asked == ["/v1/models"] and other.asked == [], (ollama.asked, other.asked)
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_refuses_the_list_is_not_looked_past(tmp_path, servers):
+    """Guard: what answers, even with a refusal, keeps its own words."""
+    servers(["local-llama"], port=DEFAULT_PORT, status=401)
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "HTTP 401" in t)
+    assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_and_no_server_anywhere_says_what_to_start(tmp_path):
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        said = _words(_ask(s, _nothing))
+    assert NOTHING in said and "port 8080, 1234, 8000 or 11434" in said, said
+
+
+# @scenario SC-ai-options-find-default
+def test_an_address_the_user_typed_is_never_looked_past(tmp_path, servers):
+    """The same port as the default, written another way, is the user's own: nothing answers there, the words
+    say so and how to look around, and no other port is asked."""
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    typed = "http://127.0.0.1:%d" % DEFAULT_PORT
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, typed)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        said = _words(_ask(s, lambda t: "Nothing answered" in t))
+    assert "127.0.0.1:%d" % DEFAULT_PORT in said and "empty Endpoint" in said, said
+    assert "look for servers on this computer" in said, said
+    assert other.asked == [], other.asked
+
+
+# @scenario SC-ai-options-find-default
+def test_ollama_with_the_default_address_and_nothing_there_does_not_look(tmp_path, servers):
+    """Guard: only the OpenAI-compatible backend looks around."""
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path, OLLAMA_BACKEND)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "q Model q" in t and "localhost:11434" in _words(t))
+    assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)

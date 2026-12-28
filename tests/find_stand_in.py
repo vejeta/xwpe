@@ -3,15 +3,11 @@
 ``Server`` is a model server: it lists the models it is given, in the shape llama.cpp's server (owned_by
 llamacpp, a meta with the window) or another maker's gives, can hold its answer back, and records what it was
 asked and with what key.  ``NotAServer`` holds a port and is no model server: a web page, a socket that accepts and
-never speaks, an answer or headers without end.
-
-Run as a program it serves inside a host whose only network is the loopback, where the rows can take the
-usual ports: ``find_stand_in.py LOG READY PORT:MODEL ...`` writes "port path" for each request to LOG and
-writes a line into the fifo READY when it listens.
+never speaks, an answer or headers without end.  Both listen in a loopback room (tests/loopback_room.py),
+so an editor under test reaches them and nothing else.
 """
 import json
 import socket
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -20,15 +16,12 @@ FLOOD_BYTES_MAX = 64 * 1024 * 1024     # what an endless answer sends before it 
 FLOOD_BLOCK = 64 * 1024
 
 
-class _Ipv6Server(ThreadingHTTPServer):
-    address_family = socket.AF_INET6
-
-
 class Server(threading.Thread):
-    """Lists @models; @holds keeps the answer back until the stand-in stops; @port 0 takes any free one;
-    @host "::1" listens there."""
+    """Lists @models in @room; @holds keeps the answer back until the stand-in stops; @port 0 takes any free
+    one; @host "::1" listens there; @status refuses with that HTTP status."""
 
-    def __init__(self, models, owned_by="llamacpp", meta=True, holds=False, port=0, host="127.0.0.1", log=None):
+    def __init__(self, room, models, owned_by="llamacpp", meta=True, holds=False, port=0, host="127.0.0.1",
+                 status=200):
         super().__init__(daemon=True)
         self.asked = []
         self.authorization = []
@@ -46,8 +39,6 @@ class Server(threading.Thread):
             def do_GET(self):
                 outer.asked.append(self.path)
                 outer.authorization.append(self.headers.get("Authorization", ""))
-                if log:
-                    log("%d %s" % (outer.port, self.path))
                 if holds:
                     outer.release.wait()
                     return
@@ -56,14 +47,16 @@ class Server(threading.Thread):
                 else:
                     answer = {"object": "list", "data": entries}
                 body = json.dumps(answer).encode()
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
-        kind = _Ipv6Server if ":" in host else ThreadingHTTPServer
-        self.httpd = kind((host, port), H)
+        self.httpd = ThreadingHTTPServer((host, port), H, bind_and_activate=False)
+        self.httpd.socket.close()
+        self.httpd.socket = room.listen(host, port)
+        self.httpd.server_address = self.httpd.socket.getsockname()
 
     @property
     def port(self):
@@ -79,22 +72,21 @@ class Server(threading.Thread):
 
 
 class NotAServer(threading.Thread):
-    """Holds a free port and is no model server.  @kind: "page", "silent", "endless-body", "endless-head".
+    """Holds a port of @room, any free one for @port 0, and is no model server.  @kind: "page", "silent",
+    "endless-body", "endless-head".
 
     ``sent`` counts what an endless answer got out, and ``left`` is set when the client has gone."""
 
     PAGE = b"<html><body><h1>It works!</h1></body></html>"
 
-    def __init__(self, kind):
+    def __init__(self, room, kind, port=0):
         super().__init__(daemon=True)
         self.kind = kind
         self.sent = 0
         self.asked = threading.Event()
         self.left = threading.Event()
         self.held = []
-        self.listener = socket.socket()
-        self.listener.bind(("127.0.0.1", 0))
-        self.listener.listen(4)
+        self.listener = room.listen("127.0.0.1", port)
         self.port = self.listener.getsockname()[1]
 
     def run(self):
@@ -137,27 +129,7 @@ class NotAServer(threading.Thread):
 
 
 def free_port():
-    """A port nobody listens on now."""
+    """A port number to name where nothing is to listen: in a room, one no stand-in took."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def main(argv):
-    """Serve each PORT:MODEL of @argv after LOG and READY, until the namespace ends."""
-    log_path, ready_path, servers = argv[0], argv[1], argv[2:]
-
-    def log(line):
-        with open(log_path, "a") as fh:
-            fh.write(line + "\n")
-
-    for spec in servers:
-        port, model = spec.split(":", 1)
-        Server([model], port=int(port), log=log).start()
-    with open(ready_path, "w") as fh:
-        fh.write("ready\n")
-    threading.Event().wait()
-
-
-if __name__ == "__main__":
-    main(sys.argv[1:])

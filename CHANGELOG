@@ -28,6 +28,9 @@ Bugs fixed in 1.6.x:
   http://127.0.0.1:8080/v1 (qwen4-35b-a3b)". Esc ends it. Nothing is asked
   before you press the key, nothing is set before you choose a row (a row
   sets Endpoint and the model), and your key is not sent with these questions.
+  The same happens without emptying the field when it still holds the default
+  address (http://localhost:11434) and nothing answers there. An address you
+  typed is never searched past: the message says that nothing answered at it.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

@@ -18,6 +18,7 @@
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_ai.h"
+#include "we_ai_http.h"  /* the head of the reason of a connect nothing took */
 #include "we_ai_path.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
@@ -18760,7 +18761,16 @@ typedef struct {
 #define AI_FIND_WAIT_LINE " looking for a server on this machine ... (Esc cancels) "
 struct ai_find;
 
+/* Whether the key that lists models may look for servers on this machine. */
+typedef enum ai_look {
+ AI_LOOK_NEVER,                 /* this backend has its own place                          */
+ AI_LOOK_NOW,                   /* the Endpoint is empty                                   */
+ AI_LOOK_IF_SILENT,             /* the Endpoint is the default one: ask it, then look      */
+ AI_LOOK_OFFERED                /* the Endpoint is his own: never past it, but say how to  */
+} AiLook;
+
 typedef struct ai_model_picker {
+ AiLook          look;
  FENSTER        *f;
  wpe_ai_listing *listing;                 /* out while state is AI_MP_LISTING */
  int             state;
@@ -19129,6 +19139,32 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
   WPE_FMT_SHOWN(p->why, "no models found");
 }
 
+static int ai_find_start(ai_model_picker *p);
+
+/**
+ * ai_mp_look_instead - Nothing answered at the Endpoint: look around, when it is the default one.
+ * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
+ */
+static int ai_mp_look_instead(ai_model_picker *p)
+{
+ return p->look == AI_LOOK_IF_SILENT && ai_find_start(p) == 0;
+}
+
+/**
+ * ai_mp_say_silent - The words for an Endpoint where nothing answered.
+ * @p: the picker; @why: the listing's reason; @out, @n: receives the words.
+ *
+ * What the user gets: an address he wrote is named as silent, with the way to the servers of his machine.
+ */
+static void ai_mp_say_silent(const ai_model_picker *p, const char *why, char *out, size_t n)
+{
+ if (p->look == AI_LOOK_OFFERED)
+  (void) wpe_fmt_shown(out, n, "Nothing answered at the Endpoint: %s.  An empty Endpoint makes Alt-M look "
+                       "for servers on this computer.", why);
+ else
+  (void) wpe_fmt_shown(out, n, "%s", why);
+}
+
 /**
  * ai_mp_listed - The listing answered while the picker waits in its loop.
  * @n, @names, @why: the answer; @ud: the picker.
@@ -19136,8 +19172,17 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
 static void ai_mp_listed(int n, char **names, const char *why, const char *maker, void *ud)
 {
  ai_model_picker *p = ud;
+ char silent[AI_LISTING_LINE_MAX];
  (void)maker;
  p->listing = NULL;
+ if (n == WPE_AI_LIST_SILENT) {
+  if (ai_mp_look_instead(p)) {
+   ai_mp_paint(p);
+   return;
+  }
+  ai_mp_say_silent(p, why, silent, sizeof silent);
+  why = silent;
+ }
  if (n > 0)
   ai_mp_take_names(p, names, n);
  if (p->state != AI_MP_LISTED && n > 0)
@@ -19464,16 +19509,31 @@ static int ai_find_start(ai_model_picker *p)
 }
 
 /**
+ * ai_mp_start_refused - The listing could not even begin.
+ * @p: the picker; @why, @whysz: its reason, reworded for an Endpoint where nothing listens.
+ * Return: 0 when the look takes its place and the picker can open, -1 with the reason.
+ */
+static int ai_mp_start_refused(ai_model_picker *p, char *why, size_t whysz)
+{
+ char reason[AI_LISTING_LINE_MAX];
+ if (strncmp(why, WPE_HTTP_UNREACHABLE_HEAD, strlen(WPE_HTTP_UNREACHABLE_HEAD)) != 0) return -1;
+ if (ai_mp_look_instead(p)) return 0;
+ WPE_FMT_SHOWN(reason, "%s", why);
+ ai_mp_say_silent(p, reason, why, whysz);
+ return -1;
+}
+
+/**
  * ai_mp_start - Fill the picker at once, or start the listing it waits for.
- * @p: the picker; @find: look for servers on this machine instead of listing the settings' one;
+ * @p: the picker, which says whether to look for servers on this machine;
  * @why, @whysz: the reason when no picker can open.
  * Return: 0 when the picker can open, -1 with the reason.
  */
-static int ai_mp_start(ai_model_picker *p, int find, char *why, size_t whysz)
+static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
 {
  char *names[WPE_AI_MODELS_MAX];
  int n, i;
- if (find) {
+ if (p->look == AI_LOOK_NOW) {
   if (ai_find_start(p) < 0) { (void)wpe_fmt_shown(why, whysz, "out of memory"); return -1; }
   return 0;
  }
@@ -19490,7 +19550,7 @@ static int ai_mp_start(ai_model_picker *p, int find, char *why, size_t whysz)
  }
  why[0] = '\0';
  p->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_mp_listed, p, why, whysz);
- if (!p->listing) return -1;
+ if (!p->listing) return ai_mp_start_refused(p, why, whysz);
  p->state = AI_MP_LISTING;
  return 0;
 }
@@ -19545,17 +19605,18 @@ static void ai_find_apply(FENSTER *f, ai_model_picker *p, int announce)
 
 /**
  * e_ai_pick_model_apply - Show the Model picker and take what is chosen in it.
- * @f: the window; @announce: echo the choice into the pane; @find: the rows are the servers found on this
- * machine.  Return: 1 when a found server was chosen, so the Endpoint field has a new address.
+ * @f: the window; @announce: echo the choice into the pane; @look: whether the rows may be the servers
+ * found on this machine.  Return: 1 when a found server was chosen, so the Endpoint field has a new address.
  */
-static int e_ai_pick_model_apply(FENSTER *f, int announce, int find)
+static int e_ai_pick_model_apply(FENSTER *f, int announce, AiLook look)
 {
  ai_model_picker p;
  char why[AI_LISTING_LINE_MAX];
- int how, chose_server = 0;
+ int how, looked, chose_server = 0;
  memset(&p, 0, sizeof p);
  p.f = f;
- if (ai_mp_start(&p, find, why, sizeof why) < 0) {
+ p.look = look;
+ if (ai_mp_start(&p, why, sizeof why) < 0) {
   ai_listing_report(f, why[0] ? why : "no models found");
   ai_mp_free(&p);
   return 0;
@@ -19574,9 +19635,10 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce, int find)
  }
  if (p.state == AI_MP_FAILED)
   ai_listing_say(f, p.why);
+ looked = p.find != NULL;
  ai_mp_free(&p);
  if (how == AI_MP_CANCELLED)
-  ai_listing_report(f, find ? "the look for a server was cancelled" : "listing cancelled");
+  ai_listing_report(f, looked ? "the look for a server was cancelled" : "listing cancelled");
  return chose_server;
 }
 
@@ -19811,13 +19873,30 @@ static int ai_opt_endpoint_blank(W_OPTSTR *o)
  return typed == NULL;
 }
 
+/**
+ * ai_opt_commit_and_look - Take the dialog's connection fields and say whether listing may look around.
+ * @o: the open dialog, or NULL.  Return: AI_LOOK_*.
+ *
+ * With an empty Endpoint nothing is taken: a look for servers sets nothing, not even the default address.
+ */
+static AiLook ai_opt_commit_and_look(W_OPTSTR *o)
+{
+ if (e_ai_backend == WPE_AI_OPENAI && ai_opt_endpoint_blank(o))
+  return AI_LOOK_NOW;
+ ai_opt_commit_connection_fields(o);
+ if (e_ai_backend != WPE_AI_OPENAI)
+  return AI_LOOK_NEVER;
+ return wpe_ai_endpoint_untouched() ? AI_LOOK_IF_SILENT : AI_LOOK_OFFERED;
+}
+
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
    covers and restores it on close, so it floats OVER the settings dialog and
    leaves it in place -- no blink to the editor, no re-centre.  Rewrite the Model
    caption in the live dialog and return 0 so the option engine keeps it open. */
 static int e_ai_opt_pick_model(FENSTER *f)
 {
- int i, find;
+ int i;
+ AiLook look;
 
  /* List the models of the backend SELECTED in the radio right now, not the one
     a previous Ok applied: the radio changes e_ai_backend only on Ok, so without
@@ -19835,12 +19914,10 @@ static int e_ai_opt_pick_model(FENSTER *f)
  /* List from the URL, CA file and key the user just typed, not the ones a
     previous Ok saved -- so Alt-M works before Ok, also against an authenticated
     endpoint (Groq, a Lumo bridge, ...) or a self-signed HTTPS bridge. */
- find = e_ai_backend == WPE_AI_OPENAI && ai_opt_endpoint_blank(g_ai_opt_dlg);
- if (!find)           /* a look for servers sets nothing: not even the default address of an empty field */
-  ai_opt_commit_connection_fields(g_ai_opt_dlg);
+ look = ai_opt_commit_and_look(g_ai_opt_dlg);
  if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
- if (e_ai_pick_model_apply(f, 0, find) &&        /* announce=0: do not raise the pane */
+ if (e_ai_pick_model_apply(f, 0, look) &&        /* announce=0: do not raise the pane */
      g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);   /* the chosen server's */
  ai_opt_mlabel();
