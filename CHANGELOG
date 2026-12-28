@@ -260,6 +260,8 @@ Bugs fixed in 1.6.x:
 * A block marked up to the start of a row, and copied, moved or pasted into a
   line, could leave the cursor behind the last character of a wrapped row.  It
   stands at the start of the next one.
+* Ctrl-R of Enter, with a new indent wider than the window, left the cursor in
+  front of the indent.  It stands behind it, as after the key.
 * With Trim Auto-indent on, an indent wider than the window stayed behind when
   you left its line without typing on it.  It is taken off like any other.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one

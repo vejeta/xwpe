@@ -6066,7 +6066,7 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  y = b->b.y;
  e_ins_blanks(b, s, 0, y, p->indent);
  at = e_line_spot(b, y, p->indent);
- e_buffer_cursor_set(b, at.y, at.x);
+ e_buffer_record_cursor_after(b, at.y, at.x);
 }
 
 /**

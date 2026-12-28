@@ -100,6 +100,19 @@ def test_a_shift_key_at_the_end_of_a_block_at_a_wrap_moves_that_end(tmp_path, be
     assert narrow == _after(tmp_path / "wide", 250, text, before + [key])
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("text,width,byte", [
+    ("         zz\nend\n", 8, 11),
+    ("%szz yy xx\nend\n" % (" " * 20), 10, 28),
+    ("{\n%szz;\nend\n" % (" " * 16), 8, 12),
+    ("%szz" % DEEP, 10, 16),
+], ids=["behind-the-words", "deeper", "in-the-indent", "last-line"])
+def test_redo_of_enter_leaves_the_cursor_behind_an_indent_that_wraps(tmp_path, text, width, byte):
+    keys = RIGHT * byte + ["enter", "undo", "redo", "Q"]
+    narrow, _block = _after(tmp_path / "narrow", width, text, keys)
+    assert narrow == _after(tmp_path / "wide", 250, text, keys)[0]
+
+
 def _options(*bits):
     return "Options2 : %d\n" % (option_row.OPTIONS2_BASE + option_row.OPT_AUTOINDENT_SOURCE + sum(bits))
 
