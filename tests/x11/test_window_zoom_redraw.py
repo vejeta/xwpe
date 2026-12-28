@@ -19,7 +19,16 @@ This guards the fix and catches any regression of the chrome z-order clip.
 """
 import time
 
+import pytest
+
+from gui_owner import keys_taken, send_keys_paced
 from pixel_bars import BAR_MOST, vbar_share
+
+# Size/Move takes runs of arrow keys: sent ahead of a busy editor they are
+# still being painted when the frame is waited for, so they are paced by the
+# keys the editor says it took.
+pytestmark = pytest.mark.parametrize(
+    "xwpe", [{"XWPE_TEST_STATE_DUMP": True}], indirect=True)
 
 # The cell column of the front window's vertical scrollbar after a click has
 # raised a cascaded window, and after Cascade itself; both windows are nearly
@@ -100,8 +109,7 @@ def _size_move(xwpe, *seq):
     the bottom/right edge (we_wind.c e_size_move)."""
     xwpe.key("ctrl+F5", delay=0.3)
     for k, n in seq:
-        for _ in range(n):
-            xwpe.key_now(k)
+        send_keys_paced(xwpe, k, n, keys_taken(xwpe, 0))
     xwpe.key("Return", delay=0.3)
 
 
