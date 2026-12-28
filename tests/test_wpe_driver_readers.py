@@ -941,6 +941,8 @@ def test_messages_keeps_the_first_corner():
 
 ASK_NO_SANDBOX = drv.NO_SANDBOX_ASK
 OPEN = "approve question open"
+SETTLED = drv.gui_owner.QUESTION_SETTLED
+ASKED_AND_SETTLED = "\n".join([ASK_NO_SANDBOX, OPEN, SETTLED]) + "\n"
 
 
 class FakeAsked:
@@ -969,7 +971,38 @@ def test_each_question_is_told_apart_by_the_editors_line_before_it():
 
 
 def test_a_question_of_a_system_with_no_sandbox_is_answered_once_each(tmp_path):
-    s, wait = _answering(tmp_path, "\n".join([ASK_NO_SANDBOX, OPEN, ASK_NO_SANDBOX, OPEN]) + "\n")
+    s, wait = _answering(tmp_path, ASKED_AND_SETTLED * 2)
+    assert wait()
+    assert s.keys == ["y", "y"]
+
+
+def test_a_question_that_has_not_settled_is_not_answered_yet(tmp_path):
+    """A key sent as the question opens is dropped by the editor, and the row would wait for its answer for ever."""
+    s, _wait = _answering(tmp_path, ASK_NO_SANDBOX + "\n" + OPEN + "\n")
+    with pytest.raises(AssertionError):
+        drv.wait_answering_asks(s, tmp_path / "ai.trace", lambda: False, 0.2)
+    assert s.keys == []
+
+
+def test_a_question_that_sleeps_is_opened_first_and_then_answered(tmp_path):
+    """It opened while the user was in their file: the wait goes to it, and only then does a key answer it."""
+    trace = "\n".join([ASK_NO_SANDBOX, drv.QUESTION_SLEEPS + " (events 2, acted 2)", OPEN, SETTLED]) + "\n"
+    s, wait = _answering(tmp_path, trace)
+
+    def goes_to_it():
+        s.keys.append("goes")
+        (tmp_path / "ai.trace").write_text(trace + drv.gui_owner.QUESTION_ARMED + "\n")
+    s.open_question_by_key = goes_to_it
+    assert wait()
+    assert s.keys == ["goes", "y"]
+
+
+def test_a_second_wait_answers_only_the_questions_that_came_after_the_first(tmp_path):
+    s, wait = _answering(tmp_path, ASKED_AND_SETTLED)
+    assert wait() and wait()
+    assert s.keys == ["y"], "the first wait's question was answered again: %r" % s.keys
+    with open(str(tmp_path / "ai.trace"), "a") as fh:
+        fh.write(ASKED_AND_SETTLED)
     assert wait()
     assert s.keys == ["y", "y"]
 

@@ -1054,6 +1054,7 @@ def wait_command(session, path, tmo=60, nth=1):
 
 APPROVE_OPEN = "approve question open"
 NO_SANDBOX_ASK = "no sandbox holds the command asked about"      # the editor's line before the question it asks for that
+QUESTION_SLEEPS = "question opens unarmed"                       # it opened behind the window the user types in
 
 
 def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
@@ -1066,24 +1067,57 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     NO_SANDBOX_ASK before it).  Any other question fails the row with the trace: where a sandbox holds the command
     no question may open, and a fault of the consent rule must stay red.  Where a sandbox holds the command and
     none opens, this is wait_until, except that a wait that runs out raises with the trace's tail and does not
-    return False: a row that forgets to read the answer cannot go on."""
-    answered = [0]
+    return False: a row that forgets to read the answer cannot go on.  A second wait of the same session goes on
+    after the questions the first one answered.
+
+    @key is pressed once the question has settled and takes the keys (_takes_his_answer): a key sent as it opens was
+    typed before it, and the editor drops it."""
+    answered = _asks_answered(session, path)
 
     def ready():
-        kinds = questions_opened(gui_owner.trace_text(path))
-        while len(kinds) > answered[0]:
+        text = gui_owner.trace_text(path)
+        kinds = questions_opened(text)
+        if len(kinds) > answered[0]:
             if not kinds[answered[0]]:
                 raise AssertionError(
                     "a question opened that is not the one of a system with no sandbox (the trace has no %r "
                     "before it): the row is not about it and does not answer it:\n%s"
-                    % (NO_SANDBOX_ASK, trace_tail_lines(gui_owner.trace_text(path))))
+                    % (NO_SANDBOX_ASK, trace_tail_lines(text)))
+            if not _takes_his_answer(session, text, answered[0]):
+                return False
             answered[0] += 1
             session.key(key, delay=0.3)
-        return predicate()
+        return len(kinds) == answered[0] and predicate()
     if not wait_until(session, ready, tmo, what=what):
         raise AssertionError("%s did not come within %s s:\n%s"
                              % (what, tmo, trace_tail_lines(gui_owner.trace_text(path))))
     return True
+
+
+def _takes_his_answer(session, trace_text, nth):
+    """Whether the question number @nth (from 0) of the trace has settled and takes the user's keys.  One that opened
+    while they were in their file sleeps until they go to it: the session goes, once, and the next look answers."""
+    said = trace_text.split(APPROVE_OPEN)
+    before, after = said[nth], said[nth + 1]
+    if gui_owner.QUESTION_SETTLED not in after:
+        return False
+    if QUESTION_SLEEPS in before and gui_owner.QUESTION_ARMED not in after:
+        session.open_question_by_key()
+        return False
+    return True
+
+
+def _asks_answered(session, path):
+    """The session's own count, in a list of one, of the questions of the trace at @path a wait has answered."""
+    if not hasattr(session, "asks_answered"):
+        session.asks_answered = {}
+    return session.asks_answered.setdefault(str(path), [0])
+
+
+def wait_command_answering(session, path, tmo=60, nth=1):
+    """wait_command for a run whose @nth command is asked about where no sandbox can hold it (wait_answering_asks)."""
+    return wait_answering_asks(session, path, lambda: gui_owner.command_start(path, nth) is not None, tmo,
+                               what="the run's command to start")
 
 
 def questions_opened(trace_text):
