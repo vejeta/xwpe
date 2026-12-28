@@ -4,7 +4,10 @@
  * field the gate does not know is ignored.  Stand-in events only.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <json-c/json.h>
 
 #include "linebuf.h"
@@ -22,10 +25,9 @@ static void chk(const char *what, long got, long want)
 
 static const char *const REFUSED_TOOLS[] = { "WebSearch", "WebFetch", NULL };
 
-/** judge - The gate's verdict on the event @text, with the sentence in @why. */
-static int judge(const char *text, char *why, size_t n)
+/** judge_asked - The gate's verdict on the event @text for an engine started as @ask says, the sentences in @why. */
+static int judge_asked(const char *text, const WpeHostInitAsk *ask, char *why, size_t n)
 {
-	WpeHostInitAsk ask = { "manual", REFUSED_TOOLS };
 	struct json_object *o = json_tokener_parse(text);
 	int rc;
 
@@ -34,12 +36,82 @@ static int judge(const char *text, char *why, size_t n)
 		fails++;
 		return -99;
 	}
-	rc = wpe_host_init_gate(o, &ask, why, n);
+	rc = wpe_host_init_gate(o, ask, why, n);
 	json_object_put(o);
 	return rc;
 }
 
+/** judge - judge_asked for the built-in engine at the ask dial with the web off. */
+static int judge(const char *text, char *why, size_t n)
+{
+	const WpeHostInitAsk ask = { .permission_mode = "manual", .refused_tools = REFUSED_TOOLS };
+
+	return judge_asked(text, &ask, why, n);
+}
+
 #define INIT_HEAD "{\"type\":\"system\",\"subtype\":\"init\","
+
+static const WpeHostInitAsk OWN_COMMAND = { .permission_mode = "manual", .refused_tools = REFUSED_TOOLS,
+                                            .own_command = 1 };
+
+/* @scenario SC-ai-sandbox-init-unit */
+static void test_a_command_of_the_users_own_is_told_what_the_built_in_engine_is_ended_for(void)
+{
+	const char *web = INIT_HEAD "\"tools\":[\"Read\",\"WebSearch\"]}";
+	const char *wide = INIT_HEAD "\"permissionMode\":\"acceptEdits\"}";
+	char why[WPE_HOST_INIT_WHY_MAX];
+
+	chk("an own command that lists a web tool is told", judge_asked(web, &OWN_COMMAND, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the sentence names the tool", strstr(why, "your command's engine has WebSearch of its own") != NULL, 1);
+	chk("an own command in a wide mode is told", judge_asked(wide, &OWN_COMMAND, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the sentence names the mode", strstr(why, "works in the mode acceptEdits") != NULL, 1);
+	chk("the built-in engine is still ended for the web tool", judge(web, why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("and for the mode", judge(wide, why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("the other spelling of the mode is read", judge_asked(INIT_HEAD "\"permission_mode\":\"yolo\"}", &OWN_COMMAND, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the sentence names it", strstr(why, "works in the mode yolo") != NULL, 1);
+	chk("its other wide mode too", judge_asked(INIT_HEAD "\"permission_mode\":\"auto-edit\"}", &OWN_COMMAND, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("a tool, a mode and a server are all told", judge_asked(INIT_HEAD "\"tools\":[\"WebFetch\"],\"permissionMode\":\"dontAsk\",\"mcp_servers\":[\"s\"]}", &OWN_COMMAND, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("one line each", strstr(why, "has WebFetch of its own") && strstr(why, "\n[agent] your command's engine works in the mode dontAsk")
+	    && strstr(why, "\n[agent] the engine started with an MCP server (s)"), 1);
+}
+
+/** init_in - An init record that says the engine works in @cwd. */
+static const char *init_in(const char *cwd)
+{
+	static char text[512];
+
+	snprintf(text, sizeof text, INIT_HEAD "\"cwd\":\"%s\"}", cwd);
+	return text;
+}
+
+/* @scenario SC-ai-sandbox-init-unit */
+static void test_another_working_folder_is_told(void)
+{
+	WpeHostInitAsk ask = { .permission_mode = "manual", .cwd = "/usr/share/" };
+	char why[WPE_HOST_INIT_WHY_MAX], dir[] = "/var/tmp/xwpe-hostinit-XXXXXX", real[64], link[64];
+
+	chk("another folder is told", judge_asked(init_in("/usr"), &ask, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the sentence names both", strstr(why, "works in /usr, not in /usr/share: ") != NULL, 1);
+	ask.own_command = 1;
+	chk("an own command may change its folder", judge_asked(init_in("/usr"), &ask, why, sizeof why), WPE_HOST_INIT_OK);
+	ask.own_command = 0;
+	chk("a record without a folder is not judged", judge_asked(INIT_HEAD "\"tools\":[]}", &ask, why, sizeof why), WPE_HOST_INIT_OK);
+	chk("nor one whose folder is no text", judge_asked(INIT_HEAD "\"cwd\":7}", &ask, why, sizeof why), WPE_HOST_INIT_OK);
+	if (!mkdtemp(dir)) {
+		chk("the row's own folder", 0, 1);
+		return;
+	}
+	snprintf(real, sizeof real, "%s/real", dir);
+	snprintf(link, sizeof link, "%s/link", dir);
+	chk("the row's folder and link", mkdir(real, 0700) == 0 && symlink(real, link) == 0, 1);
+	ask.cwd = link;
+	chk("a link to the same folder is the same folder", judge_asked(init_in(real), &ask, why, sizeof why), WPE_HOST_INIT_OK);
+	unlink(link);
+	rmdir(real);
+	ask.cwd = dir;
+	chk("nor one of a folder that is gone", judge_asked(init_in(real), &ask, why, sizeof why), WPE_HOST_INIT_OK);
+	rmdir(dir);
+}
 
 /* @scenario SC-ai-sandbox-init-unit */
 static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(void)
@@ -84,6 +156,8 @@ static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(voi
 int main(void)
 {
 	test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know();
+	test_a_command_of_the_users_own_is_told_what_the_built_in_engine_is_ended_for();
+	test_another_working_folder_is_told();
 	if (fails)
 		printf("%d failure(s)\n", fails);
 	else
