@@ -593,13 +593,19 @@ static int gf_home_of(const char *name, size_t n, char *out, size_t sz)
  return home && home[0] ? wpe_path_copy(out, sz, home) : -1;
 }
 
-/** gf_home_is_unasked - Is @word a "~name" path git has not said the home of?  @f is then not complete. */
-static void gf_home_is_unasked(WpeGitFacts *f, const char *word)
+/**
+ * gf_home_note - Note on @f what the path @word lacks when it is a "~name" one: git has not said the home, and @f
+ * is not complete, or git had none, and @f holds only until the name is asked about again.
+ */
+static void gf_home_note(WpeGitFacts *f, const char *word)
 {
  size_t n = word[0] == '~' ? strcspn(word + 1, "/") : 0;
+ const char *home = n ? gf_home_found(word + 1, n) : NULL;
 
- if (n && !gf_home_found(word + 1, n))
+ if (n && !home)
   f->failed = 1;
+ else if (home && !home[0])
+  f->homeless = 1;
 }
 
 /**
@@ -676,7 +682,7 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
 
  if (!value[0])
   return 0;
- gf_home_is_unasked(f, value);
+ gf_home_note(f, value);
  if (gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
@@ -697,8 +703,8 @@ static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir
 {
  char path[WPE_PATH_SIZE];
 
- gf_home_is_unasked(f, value);
- if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
+ gf_home_note(f, value);
+ if (!value[0] ||gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, dir, path, 1, 1) != 0)
   return -1;
@@ -1201,6 +1207,25 @@ const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const
   kept = gf_cache_take(dir, f, &now);
  wpe_runhash_free(&now);
  return kept;
+}
+
+/** wpe_gitfacts_homes_retry - See we_gitfacts.h. */
+void wpe_gitfacts_homes_retry(void)
+{
+ size_t i, kept = 0;
+
+ for (i = 0; i < gf_nhomes; i++) {
+  if (gf_homes[i].home[0]) {
+   gf_homes[kept++] = gf_homes[i];
+   continue;
+  }
+  free(gf_homes[i].name);
+  free(gf_homes[i].home);
+ }
+ gf_nhomes = kept;
+ for (i = 0; i < GF_CACHE_MAX; i++)
+  if (gf_cache[i].dir && gf_cache[i].facts.homeless)
+   gf_cache_drop(&gf_cache[i]);
 }
 
 /** wpe_gitfacts_cache_clear - See we_gitfacts.h. */

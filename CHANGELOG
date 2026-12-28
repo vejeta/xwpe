@@ -26,7 +26,8 @@ Bugs fixed in 1.6.x:
 * With a slow user database (a network login), a "~name" written anywhere in
   a repository's git config, an alias too, could freeze the editor for many
   seconds while the assistant wrote files.  Only an include or the hooks folder
-  is looked into now, by git, once for each name, and Esc stops the wait.
+  is looked into now, by git, once for each name, and Esc stops the wait.  A
+  name git knew no home for is asked about again at the next task.
 * A git that could not say where it is installed made the assistant ask before
   every write, when a config wrote a path as "%(prefix)/...".
 * A hooks folder or an included file that your git config writes as

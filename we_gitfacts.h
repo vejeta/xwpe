@@ -59,7 +59,8 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
- char **branch;                 /* the config files git takes for some branch or remote only ("includeIf.onbranch",
+ int homeless;                  /* a "~name" path in it has no home: asked for again at the next task */
+ char **branch;                /* the config files git takes for some branch or remote only ("includeIf.onbranch",
                                    "includeIf.hasconfig"): their values are asked for, since his next checkout or
                                    remote makes them count */
  size_t nbranch;
@@ -190,6 +191,11 @@ int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user
    (@f->refused) it returns the last answer, held, when there was one. */
 const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const WpeGitFactsBefore *user,
                                           const WpeGitFactsBefore *own);
+
+/* A new task begins: the names git had no home for are asked about again (a user
+   database may have been away), and the kept answers that lacked one are
+   forgotten.  Homes git did give are kept. */
+void wpe_gitfacts_homes_retry(void);
 
 /* Forget every kept answer (for a test, and for a new session). */
 void wpe_gitfacts_cache_clear(void);

@@ -876,7 +876,7 @@ def test_a_name_is_asked_about_only_where_it_is_a_path_and_once(tmp_path):
     """A "~name" inside an alias's words costs no start of git.  One in an include costs one start, however many
     files are written, and a name git has no home for is an answer too."""
     starts = {}
-    for case, key, value in (("plain", "alias.x", "!true"), ("alias", "alias.x", "!~%s/bin/x" % NOBODY),
+    for case, key, value in (("plain", "alias.x", "!true"), ("alias", "alias.x", "~%s/bin/x" % NOBODY),
                              ("include", "includeIf.onbranch:feat.path", "~%s/none.cfg" % NOBODY)):
         where = tmp_path / case
         where.mkdir()
@@ -885,6 +885,63 @@ def test_a_name_is_asked_about_only_where_it_is_a_path_and_once(tmp_path):
         starts[case] = len(re.findall(r"tool start n=\d+ family=(?:write-facts|checkpoint)-wait", txt))
     assert starts["alias"] == starts["plain"], starts
     assert starts["include"] == starts["plain"] + 1, starts
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_git_had_no_home_for_is_asked_about_again_in_the_next_task(tmp_path):
+    """The user database is away during one task, so git has no home for a name.  It is back for the next task,
+    with no config changed: the hooks folder named there is asked about."""
+    ws, their = tmp_path / "ws", tmp_path / "their"
+    _repo(ws)
+    their.mkdir()
+    (ws / "shared").mkdir()
+    (their / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _git(ws, "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    back = tmp_path / "bin" / "the-database-is-back"        # in the folder the sandbox of git shows
+    env = _git_saying(tmp_path, "xwpe.home",
+                      "[ -e %s ] || exit 128; echo %s; exit 0" % (shlex.quote(str(back)), shlex.quote(str(their))))
+    trace = tmp_path / "trace.txt"
+    reply = "@@TURN@@".join(["TOOL write_file n0.txt\n%s@@END" % SCRIPT, "DONE one",
+                             "TOOL write_file shared/pre-commit\n%s@@END" % SCRIPT, "DONE two"])
+    env.update({"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+                "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state")})
+    boxed = gui_owner.box_settled("diff-box")
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        for k in (ALT.AI, "g", "write it", "\r"):
+            s.key(k)
+        assert wait_until(s, lambda: REVIEW_SETTLED in _trace_text(trace), 60, what="the first task"), \
+            _trace_text(trace)[-1500:]
+        assert boxed not in _trace_text(trace), _trace_text(trace)[-1500:]
+        back.write_text("")
+        for k in (ALT.AI, "o", "a"):                           # the review of the first task's file: keep it
+            s.key(k, delay=0.8)
+        assert wait_until(s, lambda: "changeset keep all" in _trace_text(trace), 30, what="the review's answer"), \
+            _trace_text(trace)[-1500:]
+        for k in (ALT.AI, "g", "once more", "\r"):
+            s.key(k)
+        assert wait_until(s, lambda: boxed in _trace_text(trace) or (ws / "shared" / "pre-commit").exists(), 60,
+                          what="the second write"), _trace_text(trace)[-1500:]
+        assert "agent write protected" in _trace_text(trace), _trace_text(trace)[-1500:]
+        assert not (ws / "shared" / "pre-commit").exists()
+        s.key("n", delay=0.8)
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_more_names_than_are_asked_about_leave_the_writes_asking(tmp_path):
+    """git is asked about 32 names in a session.  The hooks folder behind a further one is not known, so a write
+    there asks."""
+    ws, their = tmp_path / "ws", tmp_path / "their"
+    _repo(ws)
+    their.mkdir()
+    (ws / "shared").mkdir()
+    (their / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    for i, name in enumerate(["%s%d" % (NOBODY, i) for i in range(32)] + ["xwpe-last"]):
+        _git(ws, "config", "includeIf.onbranch:feat%d.path" % i, "~%s/feat.cfg" % name)
+    env = _git_saying(tmp_path, "xwpe.home", 'case "$*" in *xwpe-last*) echo %s; exit 0;; esac; exit 128'
+                      % shlex.quote(str(their)))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env=env)
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
 
 
 # @scenario SC-ai-contain-r5-facts-include

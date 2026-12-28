@@ -15228,6 +15228,7 @@ void wpe_ai_task_begins(void)
  ws_projects_partial = WS_PARTIAL_NO;
  ws_projects_forget();
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
+ wpe_gitfacts_homes_retry();
 }
 
 /**
