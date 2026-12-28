@@ -44,7 +44,7 @@ def _click_with(xwpe, modifiers):
     door.pointer(TEXT_AT[0], TEXT_AT[1] + NEXT_CLICK_DOWN * before,
                  window=_window(xwpe))
     screen = xwpe.screenshot()
-    held =[door.held_key(name) for name in modifiers]
+    held = [door.held_key(name) for name in modifiers]
     for hold in held:
         hold.__enter__()
     try:
