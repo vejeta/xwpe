@@ -18826,11 +18826,16 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
  char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
+ size_t len;
  ai_mp_wait_line(p, line, sizeof line);
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
- e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1, line, p->f->fb->nt.fb,
+ /* The line's own blanks are the cells e_pr_str blanks around its text: printed
+    whole from the frame's next column, they would blank both sides of the box. */
+ len = strlen(line);
+ if (len > 0 && line[len - 1] == ' ') line[len - 1] = '\0';
+ e_pr_str(box->at.bx_left + AI_MP_FAILED_TEXT_COL, box->at.bx_top + 1, line + 1, p->f->fb->nt.fb,
           0, 0, 0, 0);
  if (p->enter_early)
   e_pr_str(box->at.bx_left + 1, box->at.bx_bottom, AI_MP_EARLY_LINE,
@@ -18993,7 +18998,9 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
   line = ai_row_dup(p->names[row], boxw - 3, 0, 1);
   if (!line) return WPE_BOX_NO_MEMORY;
-  e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  /* The row's leading blank is the cell e_pr_str blanks before its text:
+     printed from the frame's next column it would blank the box's left side. */
+  e_pr_str(box->at.bx_left + AI_MP_FAILED_TEXT_COL, box->at.bx_top + 1 + j, line + 1, attr, 0, 0, 0, 0);
   free(line);
  }
  hl = (int)strlen(AI_MP_HINT);

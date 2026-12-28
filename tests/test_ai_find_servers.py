@@ -112,6 +112,16 @@ def _words(text):
     return re.sub(r"\s+", " ", " ".join(inside)).strip()
 
 
+def _between_sides(text, title, line):
+    """Whether the row of @line has the left and the right side of the box whose title row holds @title."""
+    rows = text.split("\n")
+    top = next(row for row in rows if title in row)
+    name = top.index(title)
+    left, right = top.rfind("l", 0, name), top.find("k", name)
+    row = next(row for row in rows if line in row)
+    return row[left] == "x" and row[right] == "x"
+
+
 def _await(s, done, what, turn_s=None):
     """Wait until @done holds for the screen and return that screen, the one it was seen on."""
     seen = []
@@ -165,6 +175,8 @@ def test_the_key_that_lists_models_lists_the_servers_that_answer_on_this_machine
     second = screen.find("vLLM at http://127.0.0.1:%d/v1 (opt, +1 more)" % other.port)
     assert 0 <= first < second, screen
     assert "Servers on this machine (2)" in screen, screen
+    assert _between_sides(screen, "Servers on this machine", "llama.cpp at"), screen
+    assert _between_sides(screen, "Servers on this machine", "vLLM at"), screen
 
 
 # @scenario SC-ai-options-find
@@ -238,6 +250,7 @@ def test_esc_ends_the_look_and_leaves_the_dialog(tmp_path, servers):
     at = next(i for i, row in enumerate(rows) if said in row)
     # The box is as wide as its line: its bottom right corner stands behind the last word.
     assert rows[at + 1].rfind("j") >= rows[at].index(said) + len(said), looking
+    assert _between_sides(looking, "q Model q", said), looking      # ... between the box's two sides
     assert LOOKING not in after and "AI settings" in after, after
 
 
