@@ -2285,9 +2285,16 @@ read-only, so its tools still run.  When your workspace is the top folder of a
 linked worktree or a submodule whose repository lies elsewhere in your home,
 that repository is shown too, all of it read-only: @command{git status},
 @command{log}, @command{diff} and @command{show} work, and @command{add},
-@command{commit}, @command{stash} and every other change are refused with a line
-that says so, so you commit in your own terminal.  The repository has to name
-your checkout itself, and a home kept as a repository is not opened this way.  A
+@command{commit}, @command{stash} and every other change fail.  When a command
+that changes the repository fails there, a line says so, and you commit in your
+own terminal; an alias of yours gets git's own words only.  The repository has
+to name your checkout itself, and a home kept as a repository is not opened this
+way.  Know one limit: a bare repository that keeps your home's files under
+another name (@file{~/.dotfiles}) cannot be told from any other, so a linked
+worktree of it shows that history, read-only.  Another: the stored git passwords
+and @file{~/.netrc} are hidden as they are when the command starts.  If your
+home is in @code{AIHostRead} and one of them is written or replaced after that,
+the command can read it: start the session again.  A
 folder below a checkout's top gets no repository.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
