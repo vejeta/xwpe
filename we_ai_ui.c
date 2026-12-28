@@ -4126,8 +4126,20 @@ static int ai_chat_waiting_line_stands(const ai_chat_session *s)
  return s->decided == AI_REPLY_UNDECIDED;
 }
 
+/** ai_chat_say_last - The line a turn ends with: over the waiting line while that stands, else below the reply. */
+static void ai_chat_say_last(ai_chat_session *s, const char *line, int role)
+{
+ FENSTER *wf = ai_pane_win(s->ref);
+
+ if (wf && ai_chat_waiting_line_stands(s)) {
+  ai_pane_set_last_as(wf, line, role);
+  return;
+ }
+ ai_pane(s->ref, line, role, 0);
+}
+
 /**
- * ai_chat_report_transport_error - Tell the user the peer hung up.
+ * ai_chat_report_transport_error -Tell the user the peer hung up.
  * @s: the chat whose connection died.
  *
  * A server that closes without a byte, or answers something that is not
@@ -4138,18 +4150,13 @@ static int ai_chat_waiting_line_stands(const ai_chat_session *s)
  */
 static void ai_chat_report_transport_error(ai_chat_session *s)
 {
- FENSTER *wf = ai_pane_win(s->ref);
  const char *line = wpe_ai_stream_transport_error(s->st);
  /* A connection that never opened, or a server silent past the deadline,
     says host:port and why instead of the bare transport line. */
  if (!line)
   line = AI_CHAT_TRANSPORT_LINE;
  ai_failed_note(line);
- if (wf && ai_chat_waiting_line_stands(s)) {
-  ai_pane_set_last_as(wf, line, AI_ROLE_ERROR);
-  return;
- }
- ai_pane(s->ref, line, AI_ROLE_ERROR, 0);
+ ai_chat_say_last(s, line, AI_ROLE_ERROR);
 }
 
 /**
@@ -15333,12 +15340,12 @@ enum ai_dropped {
 };
 
 /**
- * ai_drop_task - End the running task and what is queued behind it, and say so in the pane.
+ * ai_drop_task_saying - End the running task and what is queued behind it, and say @line in the pane.
  * @f: receives the window it belonged to, set only for AI_DROPPED_TASK.
  *
  * No window changes its place here: what the user sees next is the caller's.
  */
-static enum ai_dropped ai_drop_task(FENSTER **f)
+static enum ai_dropped ai_drop_task_saying(FENSTER **f, const char *line)
 {
  ai_async_op *op = g_ai_op;
  enum ai_dropped what = AI_DROPPED_TASK;
@@ -15353,9 +15360,15 @@ static enum ai_dropped ai_drop_task(FENSTER **f)
  wpe_ai_trace("%s cancelled", kind);
  ai_op_trace_end(op, AI_END_CANCELLED);
  ai_op_detach(op);
- if (e_window_is_open(op->cn, op->f)) ai_pane(op->f, "[AI] cancelled", AI_ROLE_MACHINERY, 0);
+ if (e_window_is_open(op->cn, op->f)) ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
  ai_op_free(op);
  return what;
+}
+
+/** ai_drop_task - ai_drop_task_saying with the word for a task that was cancelled. */
+static enum ai_dropped ai_drop_task(FENSTER **f)
+{
+ return ai_drop_task_saying(f, "[AI] cancelled");
 }
 
 /**
@@ -20269,13 +20282,51 @@ static void ai_opt_engine_say(void)
 static void host_web_switched(int was_on);   /* with the hosted engine, below */
 #endif
 
-/** ai_web_reaches_engine - The web switch was turned (Options > AI or the first-use notice): tell a running engine. */
+#define AI_WEB_STOPPED_REPLY_LINE \
+ "[AI] web access was switched off, so the reply was stopped; ask again to get one without the web"
+#define AI_WEB_STOPPED_TASK_LINE \
+ "[AI] web access was switched off, so the task was stopped; ask again to run it without the web"
+
+/** ai_web_stops_chat_reply - A chat reply whose program holds the web is stopped, and the pane says why. */
+static void ai_web_stops_chat_reply(void)
+{
+ ai_chat_session *s = g_ai_chat;
+
+ if (!s || !wpe_ai_stream_holds_web(s->st))
+  return;
+ wpe_ai_trace("chat stopped, web switched off");
+ s->failed = 1;                              /* it was not answered */
+ ai_chat_say_last(s, AI_WEB_STOPPED_REPLY_LINE, AI_ROLE_MACHINERY);
+ ai_chat_turn_over(s);
+}
+
+/** ai_web_stops_task - A task waiting for a reply of a program that holds the web is stopped the same way. */
+static void ai_web_stops_task(void)
+{
+ FENSTER *f = NULL;
+
+ if (!g_ai_op || !wpe_ai_stream_holds_web(g_ai_op->st))
+  return;
+ wpe_ai_trace("task stopped, web switched off");
+ if (ai_drop_task_saying(&f, AI_WEB_STOPPED_TASK_LINE) == AI_DROPPED_TASK)
+  ai_finished_say(AI_STOPPED_WORDS);
+}
+
+/**
+ * ai_web_reaches_engine - The web switch was turned (Options > AI or the first-use notice): hold what runs to it.
+ * @was_on: 1 when the web was on before.
+ *
+ * What the user gets: switched off, a reply or a task whose program was started with the web is stopped at once,
+ * one started without it goes on; a running hosted engine is told or ended (host_web_switched).
+ */
 static void ai_web_reaches_engine(int was_on)
 {
+ if (was_on && wpe_ai_web_state() != WPE_AI_WEB_ON) {
+  ai_web_stops_chat_reply();
+  ai_web_stops_task();
+ }
 #ifdef WPE_AI_AGENT_HOST
  host_web_switched(was_on);
-#else
- (void) was_on;
 #endif
 }
 

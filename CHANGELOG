@@ -25,8 +25,9 @@ Bugs fixed in 1.6.x:
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
   the pane tells you where it is wider than the editor's own switches.
 * Switching the web off in Options > AI left a running Claude Code engine with
-  its web tools and its network.  The session is now ended at once and /resume
-  goes on without the web.  Switching it on says that it takes effect with the
+  its web tools and its network, also one that was answering a chat question or
+  running a task.  It is now stopped at once; for an agent session /resume goes
+  on without the web.  Switching it on says that it takes effect with the
   next session.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks

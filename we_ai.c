@@ -4656,6 +4656,7 @@ struct wpe_ai_stream {
  int             done;
  int             eof;
  int             is_subproc;   /* claudecli: read a child pipe, not a socket   */
+ int             holds_web;    /* claudecli: started with the web tools and the open network */
  WpeChild        child;        /* the claude CLI, on the children's owner      */
  int             out_fd;       /* child stdout (subprocess transport)          */
  int             had_error;    /* backend reported a failure, not a real reply */
@@ -4910,7 +4911,8 @@ static int ai_claudecli_spawn(struct wpe_ai_stream *st, char **argv)
  spec.what = AI_CLI_WHAT;
  /* The CLI's own WebFetch and WebSearch need the web while the switch is on: its network is then
     the open one, and the endpoint (its provider through the editor's proxy) otherwise. */
- if (wpe_ai_web_state() == WPE_AI_WEB_ON)
+ st->holds_web = wpe_ai_web_state() == WPE_AI_WEB_ON;
+ if (st->holds_web)
   return wpe_contain_start(&wpe_contain_cli_text_web, &spec, &st->child, ai_claudecli_on_ended, st);
  return wpe_contain_start(&wpe_contain_cli_text, &spec, &st->child, ai_claudecli_on_ended, st);
 }
@@ -6767,6 +6769,11 @@ static void ai_stream_end_child(struct wpe_ai_stream *st)
 {
  if (!st->is_subproc) return;
  wpe_child_end_detached(&st->child, SIGTERM);
+}
+
+int wpe_ai_stream_holds_web(const wpe_ai_stream *st)
+{
+ return st && st->holds_web;
 }
 
 void wpe_ai_stream_free(wpe_ai_stream *st)
