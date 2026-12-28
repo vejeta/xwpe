@@ -88,7 +88,8 @@ Bugs fixed in 1.6.x:
   system shows was changed while none of its commands or tools ran, and that
   its write tools did not leave, is listed as by it or by you: r leaves it and
   f asks.  A turn of a hosted engine that reports no tool counts as at work as
-  a whole.  This needs ext4 or tmpfs on Linux; elsewhere nothing is dated.  What
+  a whole.  This needs ext4, btrfs, xfs or tmpfs on Linux; elsewhere nothing is
+  dated.  What
   you save while a command runs still counts as the assistant's.
 * A file a hosted engine wrote as it was going, after its turn, was not in the
   list the next start reads when you quit, or when the editor was killed with
@@ -358,7 +359,8 @@ Bugs fixed in 1.6.x:
   command, between two or afterwards stays yours, also with an older time on it
   (cp -p, a moved backup, touch -r).  A file that one command wrote and a later one
   only set the permissions of is named and left to you.  After a restart of the computer,
-  with the clock set meanwhile, or off ext4 and tmpfs on Linux, nothing changes.
+  with the clock set meanwhile, or off ext4, btrfs, xfs and tmpfs on Linux,
+  nothing changes.
   Rows: tests/test_ai_open_run_after.py, tests/test_ai_open_run_dated.py.
 * A run in a folder with many projects below it could take minutes to start on a
   busy machine: git was started for each project alone.  It is asked about many

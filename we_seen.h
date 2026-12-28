@@ -154,8 +154,10 @@ int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 /* ---- a change dated against the time in which something was at work ----
    Only where this machine's own clock stamps the files, and only with the change time, which no program sets. */
-/* 1 when the file system at @path is one of this machine whose change times are known to move with a rename too. */
+/* 1 when the file system at @path is a local one whose change times this machine's clock stamps. */
 int  wpe_seen_disk_stamps_here(const char *path);
+/* The same for a file system by the number statfs gives it (f_type). */
+int  wpe_seen_fs_stamps_here(unsigned long type);
 /* 1 when the object of @s was last changed no earlier than @from and no later than @to.  Times in whole seconds are
    a doubt in the second of either end.  0 when the look is missing. */
 int  wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
