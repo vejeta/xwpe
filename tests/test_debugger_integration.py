@@ -12249,7 +12249,7 @@ GDB_LOG_INIT = (
     "set logging overwrite on\n"
     "set logging enabled on\n"
 )
-GDB_SIGINT_REPORT = "Program received signal SIGINT"
+GDB_SIGINT_REPORT = "received signal SIGINT"    # "Program ...", or "Thread 2 ..." where gdb counts threads
 GDB_TWO_TOGGLE_LINES = (9, 10)    # sleep(1); and n++; of GDB_LIVE_PROG
 
 

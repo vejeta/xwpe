@@ -97,16 +97,17 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
             "mark on %s, not on line %d:\n%s" % (w.mark_line(), line, _text(w))
 
 
-# The shell gets the SIGINT; gdb never hears of it.  At the second stop, the Pause's, a call of a function of his ends
-# gdb unless the thread was chosen again, as NetBSD's gdb ends on the thread it made up for the signal.
+# The shell gets the SIGINT; gdb never hears of it.  A call of a function of his at the Pause's stop, the second one,
+# ends it, as it ends NetBSD's gdb: the second call must come behind the calls forbidden and allowed again.
 GDB_THAT_LOSES_INTERRUPTS = r"""#!/bin/sh
 trap '' INT
 calls=0
-chosen=0
+told=
 while IFS= read -r line; do
   case $line in
-    *'thread 1'*) chosen=1 ;;
-    *fflush*) calls=$((calls + 1)); [ $calls -eq 2 ] && [ $chosen -eq 0 ] && exit 1 ;;
+    *'may-call-functions off'*) told=off ;;
+    *'may-call-functions on'*) told=$told-on ;;
+    *fflush*) calls=$((calls + 1)); [ $calls -eq 2 ] && [ "$told" != off-on ] && exit 1 ;;
   esac
   printf '%%s\n' "$line"
 done | '%s' "$@"

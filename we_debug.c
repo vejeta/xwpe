@@ -1928,6 +1928,8 @@ typedef struct
                                yet; kept across runs, since gdb and a68g
                                may hand one back at the next resume */
  int by_interrupt;          /* the stop shown was made by an interrupt of ours */
+ int calls_off;             /* gdb was told to call no function of the program
+                               (e_d_gs_calls_cmd) */
  int int_refused;           /* the program handles SIGINT itself: changes
                                wait for its next stop for this session */
  int int_quiet;             /* the debugger had written nothing unread when
@@ -2770,6 +2772,8 @@ static void e_d_run_forget(void)
  e_d_run_new_command();
  e_d_run.int_owed = 0;
  e_d_run.int_refused = 0;
+ e_d_run.by_interrupt = 0;
+ e_d_run.calls_off = 0;
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;
 }
@@ -22767,7 +22771,8 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SETTLE_ECHO "echo " E_D_GDB_SETTLE_MARK "\\n"
 #define E_D_GDB_FRAME_SELECT_FMT "frame %d"
 #define E_D_GDB_FLUSH       "call (void)fflush(0)"
-#define E_D_GDB_FIRST_THREAD "thread 1"
+#define E_D_GDB_CALLS_OFF   "set may-call-functions off"
+#define E_D_GDB_CALLS_ON    "set may-call-functions on"
 #define E_D_GDB_WHERE       "where"
 #define E_D_GDB_BT          "bt"
 #define E_D_GDB_BREAK_FMT   "b %s"          /* the place is e_d_cmd_place's */
@@ -26196,18 +26201,24 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 }
 
 /**
- * e_d_gs_thread_cmd - step: the program's own thread, after an interrupt the program was sent itself.
+ * e_d_gs_calls_cmd - step: no function of the program is called at the stop of an interrupt it was sent itself.
  *
- * NetBSD's gdb (15.1) takes that signal for a second thread of the program, with the first one's frame, and stands
- * on it.  The first function of his it is then asked to call (the output's flush below, a watch such as f(x)) ends
- * gdb on an error of its own.  On the thread that is there the call works.
+ * NetBSD's gdb (15.1) takes that signal for a second thread of the program and stands on it until the program goes
+ * on.  The first function it is asked to call there (the output's flush below, a watch such as f(x)) ends gdb on an
+ * error of its own.  Told to call none, it says so in the watch and the session goes on.  Choosing the first thread
+ * again is no way out: the calls work then, but the next step or Finish runs past its end.  From the next stop of
+ * any other kind the calls are back.
  */
-static int e_d_gs_thread_cmd(char *cmd, size_t n, void *ctx)
+static int e_d_gs_calls_cmd(char *cmd, size_t n, void *ctx)
 {
+ int off = e_d_run.by_interrupt && e_d_gdb_loses_interrupts();
+ const char *say = off ? E_D_GDB_CALLS_OFF : E_D_GDB_CALLS_ON;
+
  (void)ctx;
- if (!e_d_run.by_interrupt || !e_d_gdb_loses_interrupts())
+ if (off == e_d_run.calls_off)
   return(0);
- return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_FIRST_THREAD) == WPE_FMT_OK);
+ e_d_run.calls_off = off;
+ return(wpe_fmt_whole(cmd, n, "%s", say) == WPE_FMT_OK);
 }
 
 /* step: the program's buffered output, which a pty holds until a line end.
@@ -26218,7 +26229,7 @@ static int e_d_gs_thread_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gs_flush_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- if (e_d_pty_master < 0 || e_d_run.int_owed > 0)
+ if (e_d_pty_master < 0 || e_d_run.int_owed > 0 || e_d_run.calls_off)
   return(0);
  snprintf(cmd, n, "%s", E_D_GDB_FLUSH);
  return(1);
@@ -26891,7 +26902,7 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
  { e_d_gs_settle_cmd, e_d_gs_settle_answered },
- { e_d_gs_thread_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -34286,7 +34297,7 @@ static int e_d_gm_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdbmi_stop_steps[] =
 {
  { e_d_gm_settle_cmd, e_d_gs_ignore_answer },
- { e_d_gs_thread_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_frames_cmd, e_d_gm_frames_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
