@@ -287,6 +287,7 @@ int  wpe_paint_keys_wait_key(void);
 int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
+int  wpe_paint_kept_click_latest(EClickWhen *when);
 int  wpe_paint_keys_room(void);
 int  wpe_paint_question_keep(int c);
 void wpe_paint_question_window(void *window);

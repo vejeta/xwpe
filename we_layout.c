@@ -26,7 +26,7 @@ static unsigned long layout_opened;     /* boxes opened since the editor started
    the size.  A click closes one box, or the few a dropdown's row and its
    dialog make. */
 #define WPE_LAYOUT_GONE_MAX 8
-static WpeBoxRect    layout_gone[WPE_LAYOUT_GONE_MAX];
+static WpeBoxGone    layout_gone[WPE_LAYOUT_GONE_MAX];
 static unsigned      layout_generation = 1;
 static int           layout_pending;
 static int           layout_old_scol, layout_old_slns;
@@ -365,11 +365,12 @@ static void wpe_box_set_open(WpeBox *box, WpeBoxOpen state)
  */
 static void wpe_box_count_gone(const WpeBox *box, int was_shown)
 {
- WpeBoxRect *at = &layout_gone[layout_closed % WPE_LAYOUT_GONE_MAX];
+ WpeBoxGone *gone = &layout_gone[layout_closed % WPE_LAYOUT_GONE_MAX];
 
- wpe_box_set(at, 0, 0, -1, -1);
+ wpe_box_set(&gone->at, 0, 0, -1, -1);
+ gone->number = box->number;
  if (was_shown && box->place.anchor != WPE_BOX_BAR_ENTRY)
-  *at = box->at;
+  gone->at = box->at;
  layout_closed++;
 }
 
@@ -417,7 +418,7 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
  box->open = WPE_BOX_OPEN;
  layout_stack[box->slot] = box;
  layout_open++;
- layout_opened++;
+ box->number = ++layout_opened;
  wpe_box_put(box);
  verdict = wpe_box_draw(box);
  if (verdict != WPE_BOX_DRAWN)
@@ -535,12 +536,12 @@ void wpe_box_hide(WpeBox *box)
 }
 
 /**
- * wpe_box_closed_since - Where the boxes closed after the first @since stood.
- * @since: an earlier wpe_box_closed_count; @at: receives the places; @max: room.
+ * wpe_box_closed_since - The boxes closed after the first @since that had a place.
+ * @since: an earlier wpe_box_closed_count; @out: receives them; @max: room.
  *
- * Return: how many places were written, the latest closed first.
+ * Return: how many were written, the latest closed first.
  */
-int wpe_box_closed_since(unsigned long since, WpeBoxRect *at, int max)
+int wpe_box_closed_since(unsigned long since, WpeBoxGone *out, int max)
 {
  unsigned long n;
  int found = 0;
@@ -548,12 +549,35 @@ int wpe_box_closed_since(unsigned long since, WpeBoxRect *at, int max)
  for (n = layout_closed; n > since && found < max &&
       layout_closed - n < WPE_LAYOUT_GONE_MAX; n--)
  {
-  const WpeBoxRect *gone = &layout_gone[(n - 1) % WPE_LAYOUT_GONE_MAX];
+  const WpeBoxGone *gone = &layout_gone[(n - 1) % WPE_LAYOUT_GONE_MAX];
 
-  if (gone->bx_left <= gone->bx_right)
-   at[found++] = *gone;
+  if (gone->at.bx_left <= gone->at.bx_right)
+   out[found++] = *gone;
  }
  return found;
+}
+
+/**
+ * wpe_box_opened_is_shown - Is one of some boxes on the screen now?
+ * @since: an earlier wpe_box_opened_count; @last: a later one.
+ *
+ * What the click owner reads: a press made before a box was shown does not
+ * answer it, and is the text's again once that box has gone by itself.
+ * Return: 1 when a box opened after the first @since, up to the @last-th, is shown.
+ */
+int wpe_box_opened_is_shown(unsigned long since, unsigned long last)
+{
+ int i;
+
+ for (i = 0; i < WPE_LAYOUT_STACK_MAX; i++)
+ {
+  const WpeBox *box = layout_stack[i];
+
+  if (box != NULL && box->open == WPE_BOX_OPEN && box->number > since &&
+      box->number <= last)
+   return 1;
+ }
+ return 0;
 }
 
 /**

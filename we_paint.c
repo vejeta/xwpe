@@ -1824,6 +1824,32 @@ int wpe_paint_keys_kept(void)
 }
 
 /**
+ * wpe_paint_kept_click_latest - When the last of the kept clicks was made.
+ * @when: receives it, in the display's order.
+ *
+ * What the user gets: a click made while the editor was busy, and kept, is
+ * known to be older than a box that opens afterwards, so it does not answer it.
+ * Return: 1 when a click the display placed in its order is kept, else 0.
+ */
+int wpe_paint_kept_click_latest(EClickWhen *when)
+{
+ int i, found = 0;
+
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  const WpeTypedKey *k = &paint_kept[paint_kept_head + i];
+
+  if (k->key >= 0 || !k->click_when.ordered)
+   continue;
+  if (found && e_click_made_by(&k->click_when, when->order))
+   continue;
+  *when = k->click_when;
+  found = 1;
+ }
+ return found;
+}
+
+/**
  * wpe_paint_keys_room - How many more keys the store of kept keys takes.
  *
  * What the user gets: a box that keeps what he types can say, before the

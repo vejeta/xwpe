@@ -91,7 +91,15 @@ typedef struct WpeBox
  int open;               /* WpeBoxOpen: the loop still has to close a resize-GONE box */
  int slot;                /* its place in the owner's stack */
  int moved;               /* the user moved it (wpe_box_move): a placement keeps its corner, moved in only as far as it must to fit */
+ unsigned long number;    /* which box it is: the first opened is 1 */
 } WpeBox;
+
+/* A box that left the screen: where it stood, and which one it was. */
+typedef struct
+{
+ WpeBoxRect at;
+ unsigned long number;
+} WpeBoxGone;
 
 /* What the owner needs of the editor, given once at start. */
 typedef struct
@@ -129,8 +137,10 @@ int         wpe_box_next_shown(int *slot, WpeBoxRect *at);
 int         wpe_box_on_top(const WpeBox *box);
 unsigned long wpe_box_closed_count(void);
 unsigned long wpe_box_opened_count(void);
-/* Where the boxes closed or hidden after the first `since` stood. */
-int         wpe_box_closed_since(unsigned long since, WpeBoxRect *at, int max);
+/* The boxes closed or hidden after the first `since`. */
+int         wpe_box_closed_since(unsigned long since, WpeBoxGone *gone, int max);
+/* Is a box opened after the first `since`, up to the `last`th, on the screen? */
+int         wpe_box_opened_is_shown(unsigned long since, unsigned long last);
 /* A box the user moved keeps its new place across a resize, moved in only as
    far as it must be to sit whole on the screen; a box never moved is placed
    by its rule again. */

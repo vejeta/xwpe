@@ -133,7 +133,8 @@ int e_click_screen_ask(void);
 
 /** The answer: @queued is set when presses may be waiting, none of them placed
     after @upto in the display's order.  They were made before the user could
-    see the screen as it is now. */
+    see the screen as it is now, as the clicks kept with the keys were; the
+    owner asks for those itself. */
 void e_click_screen_shows(int queued, uint32_t upto);
 
 /** Test seam frame-slow: time passes between the send of a frame and the

@@ -312,6 +312,35 @@ def test_a_click_where_a_menu_was_acts_after_a_slow_save(xwpe):
 
 # @scenario SC-box-04
 @requires_gui()
+@pytest.mark.parametrize("xwpe", [SLOW_SAVE_ENV], indirect=True)
+def test_a_press_kept_by_a_slow_save_does_not_answer_a_later_box(xwpe):
+    """While the file is written the editor keeps what is typed: Alt-F, the
+    letter of Grep and a press where Grep's Cancel will stand.  The press was
+    made on the text, not on the box that opens after it."""
+    xwpe.key("alt+f")
+    xwpe.key("g", delay=1)
+    left, top = _grep_place(xwpe)
+    area = (left * CELL_W, top * CELL_H, (left + GREP_SIZE[0]) * CELL_W,
+            (top + GREP_SIZE[1]) * CELL_H)
+    shown = xwpe.screenshot().crop(area)
+    xwpe.key("Escape", delay=1)
+    xwpe.type_now("x")
+    _real_sleep(1)
+    xwpe.key_now("F2")
+    _real_sleep(1.5)                      # the file is being written
+    xwpe.key_now("alt+f")
+    xwpe.key_now("g")
+    _click_cell(xwpe, left + CANCEL_IN_GREP[0], top + CANCEL_IN_GREP[1])
+    assert not _trace_has(xwpe, "work end Save"), "the save was over before the press"
+    owner_api.wait_for(lambda: _trace_has(xwpe, "work end Save"), "the save to end", 30)
+    _real_sleep(2)
+    changed = changed_pixels(shown, xwpe.screenshot().crop(area))
+    assert changed < GREP_SIZE[0] * GREP_SIZE[1] * CELL_W, \
+        "a press made before the box was shown closed it (%d pixels differ)" % changed
+
+
+# @scenario SC-box-04
+@requires_gui()
 @pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
 def test_a_press_queued_on_a_menu_whose_row_runs_does_not_reach_the_text(xwpe):
     _click_cell(xwpe, *FILE_TITLE)

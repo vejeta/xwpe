@@ -94,6 +94,9 @@ Bugs fixed in 1.6.x:
   acts also when you make it while a slow Save is at work.
 * A drag that began beside a box that had opened by itself marked nothing, and
   the second press of a double click there was lost.
+* A click made on X11 or Wayland while a slow Save is at work does not answer
+  a box that opens after it.  A click on the text made just before the box of a
+  wait opened acts on the text when that box has gone.
 * A menu opened by its Alt letter after a click could close at once on X11,
   and a button let go outside the window followed by a click there could open
   Help.

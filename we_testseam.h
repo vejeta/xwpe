@@ -220,7 +220,7 @@ int  wpe_test_seams_on(void);
     is asked the same way: non-zero when it is armed. */
 int  wpe_test_fault_count(WpeTestFault id);
 
-/** A test seam of a slow disk: spend the fault's N milliseconds; none when it is not armed. */
+/** A test seam of a slow disk or a slow line: spend the fault's N milliseconds; none when it is not armed. */
 void wpe_test_slow(WpeTestFault seam);
 
 /** The entry (@k) the test gave for this fault; 1 without one, 0 when the
