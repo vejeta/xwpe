@@ -53,6 +53,8 @@ Bugs fixed in 1.6.x:
   the b.c above it, or, after the build, in the folder you started the editor
   in.  It now opens the file the row names, and says "cannot find" when it is
   not there.  Alt-T no longer starts over inside a file named with a folder.
+  A row from a folder the build did not tell (ninja, cmake, make
+  --no-print-directory) lands in the one open file it can mean.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

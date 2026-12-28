@@ -5473,24 +5473,84 @@ static char *e_err_locate_file(ECNT *cn, const char *name)
  return(NULL);
 }
 
+/** e_err_window_at - Is there a window holding the file @path names? */
+static int e_err_window_at(ECNT *cn, const char *path)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_build_window_holds(cn->f[i], path))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_err_only_window_ending - The open file whose path ends in @name, when
+ * there is exactly one.
+ * @cn: the desktop; @name: a row's file name; what it climbs (./ ../) is left
+ * out, as it is from a folder the row does not tell.
+ * Return: a new path the caller frees, or NULL.
+ */
+static char *e_err_only_window_ending(ECNT *cn, const char *name)
+{
+ char *only = NULL;
+ size_t len;
+ int i;
+
+ while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
+  name = strchr(name, DIRC) + 1;
+ len = strlen(name);
+ for (i = cn->mxedt; i > 0; i--)
+ {
+  FENSTER *w = cn->f[i];
+  char *path;
+  size_t have;
+
+  if (!w->dirct || !w->datnam || !e_window_title_is(w, w->datnam))
+   continue;
+  path = e_mkfilename(w->dirct, w->datnam);
+  have = strlen(path);
+  if (have > len && path[have - len - 1] == DIRC && !strcmp(path + have - len, name))
+  {
+   if (only)
+   {
+    FREE(only);
+    FREE(path);
+    return(NULL);
+   }
+   only = path;
+  }
+  else
+   FREE(path);
+ }
+ return(only);
+}
+
 /**
  * e_err_row_path - The file row @n of the error list names.
  * @cn: the desktop; @n: a row of the list.
  *
- * A compiler's row is read from the folder it was printed in.  A row another
- * tool filed has none and is looked for as e_err_locate_file does.
+ * A compiler's row is read from the folder it was printed in.  Not every
+ * build says which that was (ninja, cmake, make --no-print-directory, another
+ * language), so where nothing is there under that reading the row is looked
+ * for as e_err_locate_file does, and then among the open files.
  * Return: a new path the caller frees; no file need be there.
  */
 static char *e_err_row_path(ECNT *cn, int n)
 {
- char *name = err_li[n].file, *found;
+ char *name = err_li[n].file, *path, *found;
 
  if (name[0] == DIRC)
   return(WpeStrdup(name));
- if (err_li[n].dir)
-  return(e_mkfilename(err_li[n].dir, name));
- found = e_err_locate_file(cn, name);
- return(found ? found : WpeStrdup(name));
+ path = err_li[n].dir ? e_mkfilename(err_li[n].dir, name) : WpeStrdup(name);
+ if (e_p_file_exists(path) || e_err_window_at(cn, path))
+  return(path);
+ if (!(found = e_err_locate_file(cn, name)))
+  found = e_err_only_window_ending(cn, name);
+ if (!found)
+  return(path);
+ FREE(path);
+ return(found);
 }
 
 /**

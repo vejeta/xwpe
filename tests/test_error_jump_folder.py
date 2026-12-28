@@ -74,6 +74,75 @@ def _marked(ws):
 
 OPENED = {"both": (TOP, SUB), "top": (TOP,), "sub": (SUB,), "none": ()}
 
+ONLY, TWIN = "src/a.c", "lib/a.c"
+
+
+def _printed(ws, lines, files=(ONLY,)):
+    """@files, and a Makefile that prints @lines as they are; {ws} is ws."""
+    for name in files:
+        (ws / name).parent.mkdir(exist_ok=True)
+        (ws / name).write_text(_body(name))
+    (ws / "build").mkdir()
+    (ws / "said").write_text("".join(line.format(ws=ws) + "\n" for line in lines))
+    (ws / "Makefile").write_text("all:\n\t@cat said\n\t@false\n")
+
+
+def _typed_at(ws, name):
+    """The lines of @name a letter was typed into."""
+    return [n for n, line in enumerate((ws / name).read_text().splitlines(), 1) if "Z" in line]
+
+
+# Builds that print a row from a folder they do not name in a way that is read.
+UNTOLD = {
+    "ninja": ["ninja: Entering directory `build'", "../src/a.c:3:1: error: boom"],
+    "no-folder-printed": ["../src/a.c:3:1: error: boom"],
+    "gmake": ["gmake[1]: Entering directory '{ws}/src'", "a.c:3:1: error: boom",
+              "gmake[1]: Leaving directory '{ws}/src'"],
+    "localized": ["make[1]: se entra en el directorio '{ws}/src'", "a.c:3:1: error: boom",
+                  "make[1]: se sale del directorio '{ws}/src'"],
+    "no-print-directory": ["./a.c:3:1: error: boom"],
+}
+
+
+# @scenario SC-compile-42
+@pytest.mark.parametrize("build", sorted(UNTOLD))
+def test_a_row_from_an_untold_folder_lands_in_the_open_file_it_names(tmp_path, build):
+    """The only open file whose path ends in the row's name is the one meant."""
+    _printed(tmp_path, UNTOLD[build])
+    with _session(tmp_path, (ONLY,)) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _typed_at(tmp_path, ONLY) == [3], screen
+
+
+# @scenario SC-compile-42
+@pytest.mark.parametrize("opened", [(ONLY, TWIN), ()], ids=["two-such-windows", "none-open"])
+def test_a_row_that_two_windows_or_none_could_be_takes_neither(tmp_path, opened):
+    _printed(tmp_path, UNTOLD["no-print-directory"], files=(ONLY, TWIN))
+    with _session(tmp_path, opened) as w:
+        _build(w)
+        said = wait_screen(w, "cannot find ./a.c", tmo=FIND_TIMEOUT)
+        _mark(w)
+        screen = screen_text(w)
+    assert said, screen
+    assert _typed_at(tmp_path, ONLY) == [] and _typed_at(tmp_path, TWIN) == [], screen
+
+
+# @scenario SC-compile-42
+def test_a_log_names_a_file_found_only_in_the_build_folder(tmp_path):
+    """wpe -pm build.log: the log's row is looked for in the folder of the
+    source as well."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "only.c").write_text(_body("only"))
+    (tmp_path / "sub" / "t.c").write_text("int t;\n")
+    with WpeSession(str(tmp_path), "only.c:3:1: error: boom\n", filename="build.log",
+                    args=("sub/t.c", "-pm"), cols=120, rows=30) as w:
+        w.key(ALT_T, delay=1.5)
+        _mark(w)
+        screen = screen_text(w)
+    assert _typed_at(tmp_path, "sub/only.c") == [3], screen
+
 
 # @scenario SC-compile-42
 def test_an_error_named_through_a_link_to_a_file_lands_in_its_window(tmp_path):
