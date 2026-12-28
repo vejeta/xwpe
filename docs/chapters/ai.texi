@@ -2389,8 +2389,9 @@ Two limits.  The read-only hold is on the file or folder that was there at the
 start: when your own @command{git} replaces one during the session
 (@command{git config} writes a new @file{config}), or you delete one and make it
 again, the new one is not held.  The pane then names each setting or hook added
-or changed since the start, by you or by the command, and moves nothing.  A held
-name that is a link to nothing is said too.  And if
+or changed since the start, by you or by the command, and moves nothing.  One
+that changes again and again is named three times, and after forty such lines
+the rest is not named.  A held name that is a link to nothing is said too.  And if
 @code{AIHostWrite} names a folder inside a @file{.git} (its @file{hooks}, say),
 that folder is written as you asked.
 

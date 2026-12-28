@@ -2268,8 +2268,9 @@ project that leads out counts as outside) and judges where a path really lands:
   start: when your own `git` replaces one during the session (`git config`
   writes a new `config`), or you delete one and make it again, the new one is
   not held. The pane then names each setting or hook added or changed since the
-  start, by you or by the command, and moves nothing. A held name that is a link
-  to nothing is said too. And if `AIHostWrite` names a folder inside a `.git`
+  start, by you or by the command, and moves nothing. One that changes again and
+  again is named three times, and after forty such lines the rest is not named.
+  A held name that is a link to nothing is said too. And if `AIHostWrite` names a folder inside a `.git`
   (its `hooks`, say), that folder is written as you asked.
   A login kept inside an install is hidden: npm's in Volta, nvm and pnpm (its
   global folder too), `pip.conf` of a pyenv, mise, asdf or uv Python and of a
