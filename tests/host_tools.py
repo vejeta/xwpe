@@ -938,13 +938,23 @@ def gdb_program():
     return "gdb"
 
 
+GDB_TOOK_IT = re.compile("taken")
+
+
 def _gdb_takes(command):
-    """`yes` when the gdb the editor starts takes one command, else why not."""
+    """`yes` when the gdb the editor starts takes one command, else why not.
+
+    gdb 6.3 (OpenBSD's own) does not know -ex and ends with 0 whatever it refused, so its status says nothing.
+    Every gdb leaves a file of commands at the first one it refuses: the line behind it is said only when gdb took it."""
     gdb = shutil.which(gdb_program())
     if not gdb:
         return MISSING_FORMAT % "gdb"
-    if _run_status([gdb, "-nx", "-batch", "-ex", command]) == 0:
-        return YES
+    with tempfile.TemporaryDirectory(prefix="xwpe-fact-") as folder:
+        asked = os.path.join(folder, "commands")
+        with open(asked, "w") as fh:
+            fh.write("%s\necho taken\\n\n" % command)
+        if _first_line_of([gdb, "-nx", "-q", "-batch", "-x", asked], GDB_TOOK_IT):
+            return YES
     return "no: %s refuses `%s`" % (os.path.basename(gdb), command)
 
 

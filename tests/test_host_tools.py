@@ -394,6 +394,21 @@ def test_a_missing_resolv_conf_is_none(owner, monkeypatch, tmp_path):
     assert owner.fact("resolver") == "none"
 
 
+# Two gdbs asked to run a file of commands: one takes them, one refuses the first and leaves the file there, as every
+# gdb does.  Both end with status 0, as gdb 6.3 (OpenBSD's own) always does.
+GDB_TAKES_ALL = '#!/bin/sh\nfor last in "$@"; do :; done\nwhile read -r word rest; do\n' \
+                '  case $word in echo) echo "${rest%\\\\n}" ;; esac\ndone < "$last"\n'
+GDB_REFUSES = '#!/bin/sh\necho "No symbol table is loaded." >&2\n'
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("name", ["gdb-safe-path", "gdb-python"])
+@pytest.mark.parametrize("text,taken", [(GDB_TAKES_ALL, True), (GDB_REFUSES, False)], ids=["takes-it", "refuses-it"])
+def test_a_gdb_that_refuses_a_command_and_ends_well_is_told(owner, monkeypatch, tmp_path, name, text, taken):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "gdb", text))
+    assert (owner.fact(name) == "yes") == taken, owner.fact(name)
+
+
 # @scenario SC-platform-host-tools-05
 def test_a_copied_system_tool_that_only_works_under_its_own_name_is_told(owner, monkeypatch, tmp_path):
     only_on_path(monkeypatch, plant_program(tmp_path / "bin", "sleep", MULTICALL_SLEEP))
