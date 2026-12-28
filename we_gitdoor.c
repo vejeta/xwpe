@@ -4,7 +4,6 @@
  */
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -15,7 +14,6 @@
 
 #define GD_HEAD     sizeof ((WpeGitdoorMsg *)0)->head
 #define GD_WAITING  8
-#define GD_SEND_MS  2000     /* the other end takes an answer at once, or it is gone */
 
 /** gd_address - @path as a socket address.  Return: 0, or -1 when it is too long. */
 static int gd_address(struct sockaddr_un *a, const char *path)
@@ -74,29 +72,22 @@ int wpe_gitdoor_accept(int listener)
  return gd_own(accept(listener, NULL, NULL), 1);
 }
 
-/** gd_send - All @n bytes, without a signal when the other end has gone.  Return: 0 or -1. */
+/** gd_send - All @n bytes, without a signal when the other end has gone.  The editor's answers are short and
+ *  its descriptor never waits: one that has no room for them belongs to a caller that takes none, and the
+ *  editor does not stand still for it.  Return: 0 or -1. */
 static int gd_send(int fd, const void *bytes, size_t n)
 {
  const char *p = bytes;
 
  while (n) {
-  struct pollfd w;
   ssize_t done = send(fd, p, n, MSG_NOSIGNAL);
 
   if (done > 0) {
    p += done;
    n -= (size_t)done;
-   continue;
+  } else if (done == 0 || errno != EINTR) {
+   return -1;
   }
-  if (done < 0 && errno == EINTR)
-   continue;
-  if (done == 0 || errno != EAGAIN)
-   return -1;
-  w.fd = fd;
-  w.events = POLLOUT;
-  w.revents = 0;
-  if (poll(&w, 1, GD_SEND_MS) <= 0)
-   return -1;
  }
  return 0;
 }

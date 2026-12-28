@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "we_ai.h"
@@ -59,8 +60,10 @@ static void serve_say(ServeCaller *c, const char *word, const char *why)
  texts[0] = word;
  texts[1] = why;
  wpe_ai_trace("git door: %s %s", word, why);
- if (wpe_gitdoor_say(c->fd, 2, texts) != 0)
+ if (wpe_gitdoor_say(c->fd, 2, texts) != 0) {
   wpe_ai_trace("git door: nobody took the answer");
+  (void)shutdown(c->fd, SHUT_RDWR);  /* half an answer may be out: the loop hears the end and drops it */
+ }
  wpe_gitdoor_forget(&c->now);
  c->wait = SERVE_IDLE;
  c->put = 0;
