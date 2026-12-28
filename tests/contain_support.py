@@ -144,16 +144,40 @@ def answer_net_questions(s, trace_path, expected):
 
 
 REVIEW_KEYS = "a = keep all"        # the review's keys, on the screen while it is open
+# The trace's words about the end of a turn.  The editor looks at what the run changed after it says the run is
+# done, and then asks, or asks nothing when the look found nothing.
+CHECKPOINT_TAKEN = "agent checkpoint before the first step that can write"
+RUN_DONE = "agent done"
+QUESTION_WAITS = "question waits for the user"
+NOTHING_CHANGED = "changeset looked n=0 unknown=0"
+
+
+def after_the_run(trace_path):
+    """The trace from where the run said it was done; all of it for a run that says so in no such words."""
+    return read_text(trace_path).rpartition(RUN_DONE)[2]
+
+
+def review_is_owed(s, trace_path):
+    """Wait for the turn's end and say whether it left a question for the user.  A run that took no checkpoint
+    changed nothing and ends with neither."""
+    from wpe_driver import wait_until
+    trace = read_text(trace_path)
+    if CHECKPOINT_TAKEN not in trace and QUESTION_WAITS not in trace:
+        return False
+    ends = (QUESTION_WAITS, NOTHING_CHANGED)
+    assert wait_until(s, lambda: any(end in after_the_run(trace_path) for end in ends), RUN_TIMEOUT_S,
+                      what="the review of the run, or its look that found no change"), read_text(trace_path)[-600:]
+    return QUESTION_WAITS in after_the_run(trace_path)
 
 
 def see_the_review(s, trace_path, files):
-    """Answer the review the run owes with `a` (keep every change), when the editor says it waits and it lists
+    """Answer the review the run owes with `a` (keep every change), once the editor says it waits and it lists
     at least the @files files the row's own commands write: a review nobody saw is shown at the next start in
     the same workspace, ahead of the next task.  A review of fewer files than the row's outputs is not the
     row's own and is not answered (the row meets it and fails); a run that left none leaves nothing to answer."""
     from wpe_driver import open_the_waiting_question, wait_review_answerable
     import re
-    if "question waits for the user" not in read_text(trace_path):
+    if not review_is_owed(s, trace_path):
         return
     wait_review_answerable(s, trace_path)
     listed = re.findall(r"changeset n=(\d+)", read_text(trace_path))
