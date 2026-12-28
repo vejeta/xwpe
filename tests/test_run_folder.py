@@ -43,7 +43,7 @@ UNSHARE_TIMEOUT_S = 30
 # How long an editor is given to end after a signal, and how long a save
 # that cannot finish is watched to show that it waits (before the scale).
 SIGNAL_END_DEADLINE_S = 10
-HUNG_SAVE_WATCH_S = 8             # past the six seconds the end keeps for its copies
+HUNG_SAVE_WATCH_S = 1.5
 
 
 def trace_text(path):

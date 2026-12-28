@@ -122,10 +122,14 @@ any other time; the action is then not stopped.  Press @kbd{Esc} alone.
 A Save is never stopped, and a work that runs inside a callback of the editor
 (an assistant's edit, a reload) looks at no key.
 @item A network mount that stopped answering
-A Save, the end of the editor and going to another folder in the File Manager
-do not wait for such a mount.  Opening a file, the start of the editor, an
-autosave and a list that holds a link into the mount can still wait for it, and
-the editor takes no key until the mount answers or is unmounted.
+A Save, the end of the editor, opening the File Manager or Save As, and going
+to another folder there do not wait for such a mount.  When the folder the
+editor stands in is the one that stopped, File Manager and Save As open in your
+home folder, or in @file{/}, and say which folder is not answering.  Opening a
+file, Quick Open, the start of the editor, an autosave and a list that holds a
+link into the mount can still wait for it, and the editor takes no key until
+the mount answers or is unmounted.  The @file{.ESV} lines named when a signal
+ends a copy that hangs are those of the copies already written.
 @item Scala hover/completion need an LTS JDK for Metals (auto-handled)
 Metals' presentation compiler (hover, completion, go-to-definition) runs on the
 JVM Metals itself uses, @emph{not} the project's @code{//> using jvm} build JVM.

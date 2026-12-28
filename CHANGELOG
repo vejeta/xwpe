@@ -43,9 +43,11 @@ Bugs fixed in 1.6.x:
 * With such a folder, the terminal closing could still lose text: two folders
   of one dead mount used up the whole wait, and a second signal inside it
   ended the editor before anything was written.  All folders are now asked at
-  once, and a second signal waits for the copies.
-* Save As, or going to a folder, froze the editor when the folder, or one in
-  the list, was on such a mount.
+  once, a terminal closed while a folder is being asked ends at once, and a
+  second signal waits for the copies.
+* Save As, the File Manager, or going to a folder froze the editor when the
+  folder, one in the list, or the folder you started in was on such a mount.
+* A Save stayed refused after the mount came back.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says
   which folder each came from.

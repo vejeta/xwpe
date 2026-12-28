@@ -1220,8 +1220,10 @@ static long wpe_end_clock_ms(void)
  * as for one.  A second signal that comes less than a second after the first, when the loop has
  * been left to serve it, changes nothing; the end's deadline bounds the whole.  One that comes
  * later is a user asking again because nothing happened, and ends the editor at once, even in the
- * middle of a save that hangs.  While the end writes its copies it waits for them, at most as
- * long as wpe_end_keep says.  Not in a child forked from the editor, which must end by its signal.
+ * middle of a save that hangs.  One rule for an end at work: while it says by when its next step
+ * is due (wpe_end_keep), a signal is the same request: while it asks the folders, while copy
+ * follows copy, and while what comes after the save runs.  Not in a child forked from the editor,
+ * which must end by its signal.
  * Return: 1 when the signal is to be ignored.
  */
 static int wpe_end_second_is_soon(void)
@@ -1237,8 +1239,8 @@ static int wpe_end_second_is_soon(void)
 }
 
 /**
- * wpe_end_keep - Say that the end's copies are being written (@ms: for at most
- * that long), or that they are done (0).
+ * wpe_end_keep - Say that the end is at work and its next step is due within
+ * @ms, or that nothing is to be waited for (0).
  */
 static void wpe_end_keep(long ms)
 {
