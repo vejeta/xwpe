@@ -1240,6 +1240,7 @@ int e_ai_chat_wheel(FENSTER *f, int c);
 void wpe_ai_input_clicked(FENSTER *f);
 int wpe_ai_pane_row_lead(FENSTER *f, int y);   /* the cells of the pane's mark at the head of row y (we_ai.h) */
 int e_ai_window_full(FENSTER *f, int n);
+int e_ai_window_limited(const FENSTER *f);
 int e_ai_options(FENSTER *f);
 int e_repaint_desk(FENSTER *f);
 int e_sys_info(FENSTER *f);
@@ -1705,6 +1706,14 @@ extern unsigned long (*e_u_key_hold)(int key);
    and WPE_PASTE_END is returned when a reader asked for it).  Assigned by the
    console only: a paste is plain keys on X11 and Wayland. */
 extern int (*e_u_paste_given_back)(int state);
+/* The plain text of the paste that streams which has already arrived, taken
+   at once: up to @room bytes of whole characters into @out, how many are
+   returned.  Line ends, Tabs, control bytes and every key stay for the key
+   reader.  Assigned by the console only; NULL elsewhere. */
+extern int (*e_u_paste_text_take)(unsigned char *out, int room);
+/* Bytes of the keyboard the editor has read and not yet taken: keys that wait
+   although the system says nothing is there.  NULL where it reads no ahead. */
+extern int (*e_u_keys_read_ahead)(void);
 /* Whether a paste is streaming as the console's decoder sees it (we_term.c),
    0 on the display that has no such decoder. */
 int e_t_paste_decoding(void);
@@ -1834,6 +1843,9 @@ EHoldWake WpeGpmHoldWait(int bound_ms);
 int WpeTermGpmWatched(void);
 int WpeTermHoldWalkRan(void);
 #endif
+
+/* we_term.c: a key read ahead or waiting in the terminal */
+int WpeTermKeyWaiting(void);
 
 /* WeLinux.c: defined where configure found the Linux console ioctls
    (WPE_HAS_LINUX_CONSOLE); a caller asks the same fact before it calls. */

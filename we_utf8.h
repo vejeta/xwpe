@@ -382,6 +382,20 @@ static inline int e_utf8_scalar_at(const unsigned char *s, int avail, int *cp)
 }
 
 /**
+ * e_utf8_codepoints - How many code points the @n bytes at @s hold: the keys
+ * the terminal reader makes of them, one for each.
+ */
+static inline int e_utf8_codepoints(const unsigned char *s, int n)
+{
+ int i, count = 0;
+
+ for (i = 0; i < n; i++)
+  if (!e_utf8_is_continuation(s[i]))
+   count++;
+ return count;
+}
+
+/**
  * e_utf8_string_is_valid - Is the whole string well-formed UTF-8?
  * @s: a NUL-terminated string.
  *

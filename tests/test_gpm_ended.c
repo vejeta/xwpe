@@ -51,6 +51,10 @@ int wpe_fd_mute(int fd) { (void)fd; return 0; }
 void wpe_fd_unmute(int fd, int events) { (void)fd; (void)events; }
 int wpe_fd_readable_now(int fd) { (void)fd; return 0; }
 
+/* The terminal reader holds a key it has read and not yet taken. */
+static int key_read_ahead;
+int WpeTermKeyWaiting(void) { return key_read_ahead; }
+
 int Gpm_GetEvent(Gpm_Event *e)
 {
  memset(e, 0, sizeof *e);
@@ -93,6 +97,10 @@ int main(void)
  chk("the end of the mouse server takes the descriptor off the loop",
      unwatched, 1);
  chk("it is the connection's descriptor that goes", unwatched_fd, MOUSE_FD);
+ chk("a hold with no key typed goes on", WpeGpmHoldWait(0) != E_HOLD_WAKE_KEY, 1);
+ key_read_ahead = 1;
+ chk("a key the reader already holds ends a hold", WpeGpmHoldWait(0),
+     E_HOLD_WAKE_KEY);
  if (!fails)
   printf("PASS: the console mouse stops being watched when gpmd ends\n");
  return fails != 0;

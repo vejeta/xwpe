@@ -244,13 +244,14 @@ static int WpeGpmReportIsOwed(const Gpm_Event *ev, const Gpm_Event *prev,
  * WpeGpmKeyWaiting - Has the user typed a key during the hold?
  *
  * The keyboard's descriptor is muted in the loop for the hold, so the wait
- * is not woken by a key: the descriptor is asked for itself.  The key is not
- * read, it waits for the reader after the hold.
- * Return: non-zero when a key waits on standard input.
+ * is not woken by a key: the terminal reader is asked, which knows what it
+ * read ahead with a paste.  The key is not taken, it waits for the reader
+ * after the hold.
+ * Return: non-zero when a key waits.
  */
 static int WpeGpmKeyWaiting(void)
 {
- return(wpe_fd_readable_now(s_gpm_kbd_fd) == WPE_FD_READABLE);
+ return(WpeTermKeyWaiting());
 }
 
 /* The gpm connection fd, for the terminal input loop to poll(). <0 when GPM

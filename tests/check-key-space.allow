@@ -18,7 +18,6 @@ we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, 
 we_commands.c | r6 | if (isalpha(c) && prev_letter) | a byte of a command name, not a key
 we_commands.c | r6 | prev_letter = isalpha(c) != 0; | a byte of a command name, not a key
 we_e_aus.c | r4 | if (c < 0x80) | the UTF-8 encoder of a typed character: one byte below 0x80
-we_edit.c | r4 | else if (c >= 0x80) | the UTF-8 insertion of a typed character: more than one byte from 0x80
 we_edit.c | r4 | if (c < 0x80) | the UTF-8 insertion of a typed character: one byte below 0x80
 we_fl_unix.c | r7 | if(!(sw & 1024)) | sw is the file finder's flag word (bit 1024: list files), not a key
 we_fl_unix.c | r7 | if(!(sw & 512)) | sw is the file finder's flag word (bit 512: go into the folders below), not a key

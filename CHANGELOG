@@ -44,6 +44,18 @@ Bugs fixed in 1.6.x:
   click is now told by when you pressed the button, and a click you made
   before the screen had changed is not taken for the new one.  A click off a
   box that had opened by itself is no longer lost.
+* A large paste into a terminal took long: two megabytes kept the editor busy
+  for about eleven seconds.  The paste is now read in blocks and goes in a
+  stretch of a row at a time, and the same paste is in within a second or
+  two.  The text, its rows, the view and the one Undo step are as before.
+  A paste still coming after a second says in the bottom row how much of it
+  has arrived.
+* In a terminal that sends the old mouse reports (tmux, screen, rxvt), a click
+  made just as a large paste ended was typed into the text.  It is a click.
+  A save question asked right behind a paste now opens over the pasted text,
+  and on the Linux console a key typed behind a paste ends a held mouse button.
+* In a terminal, choosing another window right behind a paste (Alt-1) could
+  show the pasted text over that window until it was drawn again.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

@@ -167,6 +167,8 @@ int (*e_u_typed_look)(int *key);
 int (*e_u_half_key_ms)(void);
 unsigned long (*e_u_key_hold)(int key);
 int (*e_u_paste_given_back)(int state);
+int (*e_u_paste_text_take)(unsigned char *out, int room);
+int (*e_u_keys_read_ahead)(void);
 int (*e_u_palette_rgb)(int idx, unsigned char rgb[3]) = e_palette_rgb_unknown;
 void (*e_u_key_facts)(WpeKeyFacts *facts) = e_key_facts_unknown;
 void (*e_u_serve_display)(void) = WpeNullFunction;

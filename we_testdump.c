@@ -74,6 +74,7 @@ static int dump_ctx_depth = 0;
 static int (*dump_real_getch)(void);
 static int (*dump_real_take)(int want);
 static int (*dump_real_typed)(int *key);
+static int (*dump_real_paste_take)(unsigned char *out, int room);
 static const OPTK *dump_menu_rows = NULL;   /* the open dropdown's rows, or NULL */
 static int dump_menu_bar = 0;               /* the bar entry it hangs from */
 static int dump_menu_count = 0;             /* how many rows it has */
@@ -630,6 +631,8 @@ static int dump_keyboard_pending(void)
 {
  int n = 0;
 
+ if (e_u_keys_read_ahead != NULL && e_u_keys_read_ahead() > 0)
+  return 1;
  if (ioctl(STDIN_FILENO, FIONREAD, &n) == 0 && n > 0)
   return 1;
  return 0;
@@ -749,6 +752,22 @@ static int dump_typed_take(int *key)
 }
 
 /**
+ * dump_paste_text_take - The display's take of a stretch of pasted text, its
+ * characters counted as the keys they are.
+ * @out, @room: as the display's take.
+ *
+ * The text does not pass the key reader, where a key the test sent is counted,
+ * so each character is counted here.
+ */
+static int dump_paste_text_take(unsigned char *out, int room)
+{
+ int n = dump_real_paste_take(out, room);
+
+ dump_keys += e_utf8_codepoints(out, n);
+ return n;
+}
+
+/**
  * wpe_test_dump_key_given_back - A key a waiting box kept is given to a reader.
  * @c: the key.
  *
@@ -827,6 +846,11 @@ void wpe_test_dump_from_env(void)
  {
   dump_real_typed = e_u_typed_take;
   e_u_typed_take = dump_typed_take;
+ }
+ if (e_u_paste_text_take != NULL)
+ {
+  dump_real_paste_take = e_u_paste_text_take;
+  e_u_paste_text_take = dump_paste_text_take;
  }
 }
 

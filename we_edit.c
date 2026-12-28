@@ -2105,12 +2105,17 @@ static int e_paint_take_resize(void)
  return((*e_u_take_resize)());
 }
 
+static void e_paste_paint_owed(void *unused);
+
 /**
  * e_paint_box_opens - A box takes the screen: a status line kept until the
- * next key gives way, or it would come back on the box's bottom row.
+ * next key gives way, or it would come back on the box's bottom row.  A paint
+ * a paste still owes is made first, so a question typed behind a paste opens
+ * over the pasted text.
  */
 static void e_paint_box_opens(void)
 {
+ e_paste_paint_owed(NULL);
  e_bottom_row_box_opens();
  e_status_drop_held();
 }
@@ -2527,16 +2532,24 @@ static ECNT *e_paste_owed_cn = NULL;
  * left once.
  *
  * The window is drawn at its new place, with its cursor, rule and status row,
- * as after one key.  Nothing is painted when the window was closed meanwhile.
+ * as after one key.  When another window was chosen meanwhile the desk is
+ * drawn again from that one, so nothing is painted over it.  Nothing is
+ * painted when the window was closed.
  */
 static void e_paste_paint_owed(void *unused)
 {
- FENSTER *f = e_paste_window_of(e_paste_owed_cn, e_paste_owed_buffer);
+ ECNT *cn = e_paste_owed_cn;
+ FENSTER *f = e_paste_window_of(cn, e_paste_owed_buffer);
 
  (void)unused;
  e_paste_owed_buffer = NULL;
  if (f == NULL)
   return;
+ if (f != cn->f[cn->mxedt])
+ {
+  e_repaint_desk(cn->f[cn->mxedt]);
+  return;
+ }
  e_cursor(f, 1);
  e_schirm(f, 1);
  e_key_row_paint(f);
@@ -2710,6 +2723,132 @@ static int e_paste_defers_paint(ECNT *e, FENSTER *f)
  e_paste_end_hook = e_paste_ended;
  e_paste_pace_hook = e_paste_pace;
  return(1);
+}
+
+static int e_key_is_vertical_move(FENSTER *f, int c);
+static int e_key_text_bytes(int c);
+
+/* The most bytes one character takes in UTF-8. */
+#define E_UTF8_CHAR_MAX    4
+/* The most bytes of pasted text that go in as one insert. */
+#define E_PASTE_RUN_MAX 256
+
+/**
+ * e_window_limited - Does window @f hold at most so many bytes, so that each
+ * character must be checked before it goes in (e_window_full)?
+ */
+static int e_window_limited(const FENSTER *f)
+{
+#ifdef WPE_AI
+ return(e_ai_window_limited(f));
+#else
+ (void)f;
+ return(0);
+#endif
+}
+
+/**
+ * e_paste_run_room - How many bytes of pasted text one insert at the cursor may
+ * hold: what its row still has room for, and no more than the window shows
+ * before its view moves sideways.  A stretch so never makes a row wrap or the
+ * view jump: both happen at the character they would happen at if each were
+ * typed.  No character is wider on the screen than it is long in bytes.
+ * @f, @b: the window and its text; its column is the one of the last key.
+ */
+static int e_paste_run_room(FENSTER *f, const BUFFER *b)
+{
+ int room, shown;
+
+ if (!wpe_row_has(b, b->b.y))
+  return(0);
+ room = E_BUFFER_ROW_TEXT_MAX(b) - wpe_row_len(b, b->b.y);
+ shown = e_window_screen(f)->c.x + NUM_COLS_ON_SCREEN - 2 - b->cl;
+ if (room > shown)
+  room = shown;
+ if (room > E_PASTE_RUN_MAX)
+  return(E_PASTE_RUN_MAX);
+ return(room);
+}
+
+/** e_window_overwrites - Does a letter typed in window @f replace the one there? */
+static int e_window_overwrites(const FENSTER *f)
+{
+ return(f->ins == 0 || f->ins == 2);
+}
+
+/**
+ * e_key_insert - Put the character key @c in at the cursor, as typed in the
+ * insert mode.
+ * @f, @b, @s: the window, its text and its screen.
+ *
+ * What the user gets from a paste in the terminal: the plain text that has
+ * already arrived behind this character goes in with it, in one insert, so a
+ * paste of a whole file takes about a second.  The rows are filled once, at the
+ * paste's end, so they come out as if every character had been typed.
+ */
+static void e_key_insert(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
+{
+ unsigned char run[E_PASTE_RUN_MAX + E_UTF8_CHAR_MAX];
+ int n = e_codepoint_to_utf8(c, run), more = 0;
+
+ if (e_paste_text_streams() && e_u_paste_text_take != NULL && !e_window_limited(f) &&
+     !e_window_overwrites(f))     /* there each character takes a place of its own */
+  more = e_u_paste_text_take(run + n, e_paste_run_room(f, b) - n);
+ if (e_paste_text_streams())
+  wpe_ui_trace("paste stretch %d", n + more);
+ e_ins_nchar(b, s, run, b->b.x, b->b.y, n + more);
+ if (more > 0)
+  e_buffer_paste_stretch(b);
+}
+
+/**
+ * e_key_put_text - Put the character key @c into the text of @f: over the
+ * selection, over what stands at the cursor, or in front of it.
+ * @f, @b, @s: the window, its text and its screen.
+ */
+static void e_key_put_text(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
+{
+ if (e_selection_takes_char(f, c))
+  e_selection_type(f, c);
+ else if (e_key_text_bytes(c) == 1 && e_window_overwrites(f))
+  e_put_char(c, b, s);
+ else
+  e_key_insert(f, b, s, c);
+}
+
+static void e_cursor_place(FENSTER *f);
+
+/**
+ * e_key_cursor - After a key: bring the cursor into view and draw the window,
+ * unless a paste puts its paint off, when only the view follows the cursor.
+ * @e, @f, @b: the desk, the window and its text; @c: the key; @redraw: the key
+ * changed rows that have to be drawn.
+ */
+static void e_key_cursor(ECNT *e, FENSTER *f, BUFFER *b, int c, int redraw)
+{
+ int deferred = e_paste_defers_paint(e, f);
+
+ if (deferred)
+  e_cursor_place(f);
+ else
+  e_cursor(f, 1);
+ if (deferred || !e_key_is_vertical_move(f, c))    /* a pasted key is text, never a move */
+  b->clsv = b->cl;
+ if (deferred)
+  return;
+ if (redraw)
+  e_schirm(f, 1);
+ e_key_row_paint(f);
+}
+
+/**
+ * e_key_paint - Draw the window after a key changed its text, unless a paste
+ * puts the paint off to its next turn.
+ */
+static void e_key_paint(ECNT *e, FENSTER *f)
+{
+ if (!e_paste_defers_paint(e, f))
+  e_schirm(f, 1);
 }
 
 /**
@@ -3321,9 +3460,6 @@ void e_paint_desk_ready(void)
    them: the line break is one byte, and Tab is counted as one character. */
 #define E_LINE_BREAK_BYTES 1
 #define E_TAB_KEY_BYTES    1
-/* The most bytes one character takes in UTF-8. */
-#define E_UTF8_CHAR_MAX    4
-
 /**
  * e_key_text_bytes - The bytes character key @c puts into a buffer.
  *
@@ -3536,8 +3672,7 @@ int e_eingabe(ECNT *e)
  int ret, c = 0;
  int by_click = 0;      /* this Esc is a click on the bottom row, not the key */
  FENSTER *keyed = NULL; /* the window the key being handled was read for */
- unsigned char cc;
- int pasted_byte = -1;  /* the control byte of a paste this key is, else -1 */
+ int pasted_byte = -1; /* the control byte of a paste this key is, else -1 */
  EAutoIndentStep indent_step;
  int redraw;
 
@@ -3613,10 +3748,7 @@ int e_eingabe(ECNT *e)
    /* A click is turned into the key it stands for; the owner of that key is
       told this Esc arrived as a click on the bottom row, not as the key. */
    by_click = e_key_is_mouse(c);
-   if (by_click) cc = c = e_edt_mouse(c, f);
-   else cc = c;
-#else
-   cc = c;
+   if (by_click) c = e_edt_mouse(c, f);
 #endif
    e_auto_indent_key_begin(f, &indent_step);
   }
@@ -3684,19 +3816,8 @@ int e_eingabe(ECNT *e)
   if (e_key_inserts_text(f, c))
   {
    if (e_window_full(f, e_key_text_bytes(c))) continue;
-   if (e_selection_takes_char(f, c))
-    e_selection_type(f, c);
-   else if (c >= 0x80)
-   {
-    unsigned char u8[4];
-    int u8len = e_codepoint_to_utf8(c, u8);
-    e_ins_nchar(b, s, u8, b->b.x, b->b.y, u8len);
-   }
-   else if (f->ins == 0 || f->ins == 2)
-    e_put_char(c, b, s);
-   else e_ins_nchar(b, s, &cc, b->b.x, b->b.y, 1);
-   if (!e_paste_defers_paint(e, f))
-    e_schirm(f, 1);
+   e_key_put_text(f, b, s, c);
+   e_key_paint(e, f);
   }
   else if (c == WPE_DC)
   {
@@ -3728,7 +3849,7 @@ int e_eingabe(ECNT *e)
     e_selection_break(f);
    else
     e_car_ret(b, s);
-   e_schirm(f, 1);
+   e_key_paint(e, f);
   }
   else if (c == WPE_TAB)
   {
@@ -3739,7 +3860,7 @@ int e_eingabe(ECNT *e)
     e_ins_nchar(b, s, (unsigned char *)"\t", b->b.x, b->b.y, 1);   /* pasted text goes in as it is */
    else
     e_tab_a_ind(b, s);
-   e_schirm(f, 1);
+   e_key_paint(e, f);
   }
   else
   {
@@ -3764,14 +3885,7 @@ weiter:
    s = e_window_screen(f);
    redraw = e_key_leaves(e, b, &indent_step);
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
-   e_cursor(f, 1);
-   if (!e_key_is_vertical_move(f, c)) b->clsv = b->cl;
-   if (!e_paste_defers_paint(e, f))
-   {
-    if (redraw)
-     e_schirm(f, 1);
-    e_key_row_paint(f);
-   }
+   e_key_cursor(e, f, b, c, redraw);
   }
  }
  e_auto_indent_key_close(e, &indent_step);
@@ -7041,15 +7155,21 @@ void e_paint_after_close_box(void)
  e_refresh();
 }
 
-void e_cursor(FENSTER *f, int sw)
+/**
+ * e_cursor_view - Keep the cursor on the text and move the window's view so
+ * that it shows it.  Nothing is drawn.
+ * @f: a text window; @adjust: receives the screen columns the cursor stands
+ * away from its byte.
+ * Return: 1 when the view moved and the window has to be drawn again.
+ */
+static int e_cursor_view(FENSTER *f, int *adjust)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  int j;
 
- if (!DTMD_ISTEXT(f->dtmd)) return;
  e_cursor_keep_on_text(b);
- j = e_cursor_visual_adjust(f);
+ j = *adjust = e_cursor_visual_adjust(f);
  if (b->b.y - s->c.y < 0 || b->b.y - s->c.y >= NUM_LINES_ON_SCREEN - 1 ||
    s->c.y < 0 || s->c.y >= b->mxlines ||
    b->b.x + j - s->c.x < 0 ||
@@ -7089,8 +7209,34 @@ void e_cursor(FENSTER *f, int sw)
    (s->c.x) = b->b.x + j - (NUM_COLS_ON_SCREEN)/2 ;
   if (s->c.x < 0) s->c.x = 0 ;
   else if (s->c.x >= wpe_row_len(b, b->b.y) + j) s->c.x = wpe_row_len(b, b->b.y) + j;
-  e_schirm(f, sw);
+  return(1);
  }
+ return(0);
+}
+
+/**
+ * e_cursor_place - e_cursor without a drawing: the view follows the cursor as
+ * it would, for a key of a paste whose paint comes later.
+ * @f: a text window.
+ */
+static void e_cursor_place(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+ int j;
+
+ (void)e_cursor_view(f, &j);
+ b->cl = b->b.x+j;
+}
+
+void e_cursor(FENSTER *f, int sw)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+ int j;
+
+ if (!DTMD_ISTEXT(f->dtmd)) return;
+ if (e_cursor_view(f, &j))
+  e_schirm(f, sw);
  if (e_buffer_find_mark_erase_due(b))
  {
   e_schirm(f, sw);

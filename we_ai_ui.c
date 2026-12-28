@@ -7159,6 +7159,16 @@ static long ai_compose_bytes(FENSTER *w)
 }
 
 /**
+ * e_ai_window_limited - Does window @f hold at most so many bytes?  Then what
+ * goes into it is checked a character at a time (e_ai_window_full).
+ * Return: 1 for the composer, else 0.
+ */
+int e_ai_window_limited(const FENSTER *f)
+{
+ return(f != NULL && f == g_ai_compose_win);
+}
+
+/**
  * e_ai_window_full - Would @n more bytes take window @f past its limit?
  * @f: the window a key is about to change.
  *
