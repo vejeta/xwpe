@@ -30826,7 +30826,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      and what they printed was never shown.  Nothing traces them then.  Only
      pdb's own end does that: a print made by main(), outside an exception
      or for sys.exit().  The text of a print says nothing, as the answer to
-     "p x" goes the same way.
+     "p x" goes the same way.  ends turns tracing off when it is done: a
+     Pause in an exit function had turned it on, and Finish then walked into
+     this code, where pdb's quit ended in a BdbQuit traceback.  A pdb.py with
+     no main, or no _user_requested_quit, is debugged all the same.
    - after an uncaught exception that end is the return of the post-mortem
      prompt (ends_crash): threads and exit functions, then the status of a
      crash, then the prompt again, so the script is not run a second time.
@@ -30872,16 +30875,17 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " __import__('atexit')._run_exitfuncs()\\n" \
  " try: sys.stdout.flush()\\n" \
  " except Exception: pass\\n" \
+ " getattr(d,'stop_trace',lambda: sys.settrace(None))()\\n" \
  "def say(*a,**k):\\n" \
  " if a and isinstance(a[0],SystemExit):\\n" \
  "  c=a[0].code\\n" \
  "  if isinstance(c,str) and (not c or c[:1].isspace()): a=(' '+c.lstrip(chr(10)),)\\n" \
- " elif sys._getframe(1).f_code is m.main.__code__ and isinstance(sys.exc_info()[1],(SystemExit,type(None))): ends()\\n" \
+ " elif sys._getframe(1).f_code is getattr(getattr(m,'main',0),'__code__',0) and isinstance(sys.exc_info()[1],(SystemExit,type(None))): ends()\\n" \
  " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
  "def ends_crash(inter):\\n" \
  " def crash(frame,tb):\\n" \
  "  inter(frame,tb)\\n" \
- "  if frame is None and not d._user_requested_quit:\\n" \
+ "  if frame is None and not getattr(d,'_user_requested_quit',0):\\n" \
  "   ends()\\n" \
  "   say('" E_D_PDB_EXIT_STATUS "1')\\n" \
  "   inter(frame,tb)\\n" \

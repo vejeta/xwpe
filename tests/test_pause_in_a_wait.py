@@ -7,6 +7,7 @@ shows: the mark on the innermost line that is his own, and the Stack window for
 the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
+import pathlib
 import shutil
 import signal
 import sys
@@ -835,6 +836,98 @@ def test_the_clean_up_after_an_uncaught_exception_is_done_under_pdb(tmp_path, na
                           < screen().find(PY_EXIT_WORDS % 1),
                           PAUSE_STOP_S, what="the last words, then the end"), _text(w)
         assert cleaned.read_text().count("exit function") == (2 if name == "thread" else 1)
+
+
+# A Pause in an exit function turns pdb's tracing on behind the script's end.  Finish function
+# then walked on into the code that says the end, and pdb's quit met it traced: a BdbQuit
+# traceback, which the editor read or not, as it happened to be quick.  So the row asks pdb where
+# it stopped, which does not depend on that.  The exit function waits for the file 'go', so Pause
+# and Finish both find it there.
+RECORDS_STOPS = ("import os, pdb\n"
+                 "def recording(real):\n"
+                 "    def stop(self, frame, *a):\n"
+                 "        if os.path.exists('go'):\n"
+                 "            open('stops', 'a').write(frame.f_code.co_name + '\\n')\n"
+                 "        return real(self, frame, *a)\n"
+                 "    return stop\n"
+                 "pdb.Pdb.user_line = recording(pdb.Pdb.user_line)\n"
+                 "pdb.Pdb.user_return = recording(pdb.Pdb.user_return)\n")
+# pdb.py's main and what the editor gave pdb to say the end with.
+END_CODE_NAMES = {"main", "say", "crash"}
+PY_PAUSED_AT_EXIT = ("import atexit, os, time\n"
+                     "def last():\n"
+                     "    open('arrived', 'w').close()\n"
+                     "    while not os.path.exists('go'):\n"
+                     "        time.sleep(0.02)\n"
+                     "    print('BY' + 'E')\n"
+                     "    time.sleep(0)\n"
+                     "atexit.register(last)\n"
+                     "%s\n")
+EXIT_WAIT_LINES = (4, 5)
+PAUSED_ENDS = {"normal": ("print('LAST')", 0), "crash": ("1 / 0", 1)}
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(PAUSED_ENDS))
+def test_finish_after_a_pause_in_an_exit_function_reaches_the_end(tmp_path, name):
+    require("python3")
+    last_line, code = PAUSED_ENDS[name]
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(RECORDS_STOPS)
+    with WpeSession(str(tmp_path), PY_PAUSED_AT_EXIT % last_line, filename="p.py", wait=1.5,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        _run_pdb_to_its_end(w)
+        if code:
+            assert wait_until(w, lambda: "Uncaught" in _text(w), PAUSE_STOP_S,
+                              what="the exception's stop"), _text(w)
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: (tmp_path / "arrived").exists(), PAUSE_STOP_S,
+                          what="the exit function, waiting"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1]
+                          and w.mark_line() in EXIT_WAIT_LINES,
+                          PAUSE_STOP_S, what="the stop in the exit function"), _text(w)
+        (tmp_path / "go").write_text("")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
+        assert "BdbQuit" not in _text(w), _text(w)
+        stops = (tmp_path / "stops").read_text().split()
+        assert "last" in stops and not END_CODE_NAMES.intersection(stops), stops
+
+
+# A pdb.py that names its end otherwise, as another Python's may: the copy of this machine's
+# pdb.py with one of its names changed, ahead of the real one.  The session still runs to its end.
+CHANGED_PDB_NAMES = {
+    "main": ((("def main():", "def _main():"), ("    pdb.main()", "    pdb._main()")),
+             "print('on')\n", 0),
+    "_user_requested_quit": ((("_user_requested_quit", "_asked_to_quit"),), "1 / 0\n", 1),
+}
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(CHANGED_PDB_NAMES))
+def test_a_pdb_without_a_name_the_editor_reads_still_ends_the_session(tmp_path, name):
+    require("python3")
+    changes, script, code = CHANGED_PDB_NAMES[name]
+    asked = gui_owner.run_tool(["python3", "-c", "import pdb; print(pdb.__file__)"],
+                               PLAIN_PYTHON_S, cwd=str(tmp_path))
+    source = pathlib.Path(asked.stdout.decode().strip()).read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in source, old
+        source = source.replace(old, new)
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "pdb.py").write_text(source, encoding="utf-8")
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=1.5,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        _run_pdb_to_its_end(w)
+        if code:
+            assert wait_until(w, lambda: "Uncaught" in _text(w), PAUSE_STOP_S,
+                              what="the exception's stop"), _text(w)
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
+        assert "AttributeError" not in _text(w), _text(w)
 
 
 # A breakpoint in an exit function is not reached, as the manual says.
@@ -2739,6 +2832,9 @@ def test_pause_brings_back_a_python_loop_that_a_step_runs_through(tmp_path, head
 
 # The interrupt reaches pdb inside its own line tracer, the moment the row above meets now and then.
 # Python 3.13's pdb then went on tracing opcodes, and every other step stayed on its line.
+# Only 3.13 does: under another Python this row cannot go red, so it runs under python3.13 where
+# the machine has one.
+OPCODE_TRACING_PYTHON = "python3.13"
 INTERRUPTED_IN_THE_TRACER = ("import bdb, os, signal\n"
                              "real = bdb.Bdb.stop_here\n"
                              "def stop_here(self, frame):\n"
@@ -2754,8 +2850,14 @@ def test_every_step_moves_after_an_interrupt_that_reached_pdb_in_its_tracer(tmp_
     require("python3")
     (tmp_path / "patch").mkdir()
     (tmp_path / "patch" / "sitecustomize.py").write_text(INTERRUPTED_IN_THE_TRACER)
+    env = {"PYTHONPATH": str(tmp_path / "patch")}
+    python = shutil.which(OPCODE_TRACING_PYTHON)
+    if python:
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "python3").symlink_to(python)
+        env["PATH"] = str(tmp_path / "bin") + os.pathsep + os.environ["PATH"]
     with WpeSession(str(tmp_path), PY_SPIN % SPIN_HEADERS["plain"], filename="p.py", wait=1.5,
-                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+                    env_extra=env) as w:
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
