@@ -228,8 +228,9 @@ def make_speaks(locale):
     for it."""
     import pytest
     env = {"LANG": locale, "LC_ALL": locale, "LANGUAGE": locale.split(".")[0]}
-    said = subprocess.run(["make", "-C", "/", "-n", "-f", "/dev/null"], capture_output=True,
-                          timeout=20, env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")
+    import gui_owner
+    said = gui_owner.run_tool(["make", "-C", "/", "-n", "-f", "/dev/null"], 20,
+                              extra_env=env).stdout.decode("utf-8", "replace")
     if not said or "directory '/'" in said:
         pytest.skip("make does not speak %s here" % locale)
     return env
