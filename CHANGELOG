@@ -23,6 +23,9 @@ Bugs fixed in 1.6.x:
 * The box of the Model list in Options > AI keeps its frame while it waits for
   the server (both sides were missing) and while it shows the list (the left
   side was).
+* The assistant's other lists (AI providers, Read folders and the like) keep
+  their left side, and its waiting box keeps both sides of the row that says
+  what it waits for.
 * With the OpenAI-compatible backend and nothing in the Endpoint field, the
   key that lists models (Alt-M in Options > AI) now looks for a server on
   this machine: it asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000

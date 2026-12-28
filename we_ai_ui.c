@@ -10667,21 +10667,17 @@ static FENSTER *ai_wait_box_window(void)
 }
 
 /**
- * ai_wait_box_body_paint - Write the body row over the old one, padded so a shorter text leaves nothing of the old.
+ * ai_wait_box_body_paint - Write the body row over the old one; a shorter text leaves nothing of the old.
  * @b: the waiting box, placed.
  *
  * With no window open the row is left as it is: nothing is drawn in colours that are not there.
  */
 static void ai_wait_box_body_paint(struct wpe_ai_wait_box *b)
 {
- char row[AI_WAIT_BODY_COLS + 1];
- int w = b->box.at.bx_right - b->box.at.bx_left - 1, i;
  FENSTER *f = ai_wait_box_window();
 
  if (!f) return;
- for (i = 0; i < w && i < AI_WAIT_BODY_COLS; i++) row[i] = i < (int)strlen(b->body) ? b->body[i] : ' ';
- row[i] = '\0';
- e_pr_str(b->box.at.bx_left + 1, b->box.at.bx_top + 1, row, f->fb->nt.fb, 0, 0, 0, 0);
+ e_pr_str_inside(b->box.at.bx_left, b->box.at.bx_right, b->box.at.bx_top + 1, b->body, f->fb->nt.fb);
 }
 
 /**
@@ -18554,7 +18550,7 @@ static WpeBoxDrawn ai_pick_draw(WpeBox *box)
   line = ai_row_dup(s->labels[row] ? s->labels[row] : "", boxw - 3, s->paths,
                     ai_pick_keep_tail(s, row));
   if (!line) return WPE_BOX_NO_MEMORY;
-  e_pr_str(left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  e_pr_str_inside(left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);
  }
  hl = (int)strlen(AI_PICK_HINT);
@@ -18824,17 +18820,13 @@ static void ai_mp_wait_line(const ai_model_picker *p, char *line, size_t size)
  */
 static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
- char line[AI_LISTING_LINE_MAX], words[AI_LISTING_LINE_MAX];
+ char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
  ai_mp_wait_line(p, line, sizeof line);
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
- /* The line's own blanks are the cells e_pr_str blanks around its text: printed
-    whole from the frame's next column, they would blank both sides of the box. */
- WPE_FMT_SHOWN(words, "%.*s", (int)strlen(line) - 2, line + 1);
- e_pr_str(box->at.bx_left + AI_MP_FAILED_TEXT_COL, box->at.bx_top + 1, words, p->f->fb->nt.fb,
-          0, 0, 0, 0);
+ e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1, line, p->f->fb->nt.fb);
  if (p->enter_early)
   e_pr_str(box->at.bx_left + 1, box->at.bx_bottom, AI_MP_EARLY_LINE,
            p->f->fb->nr.fb, 0, 0, 0, 0);
@@ -18996,9 +18988,7 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
   line = ai_row_dup(p->names[row], boxw - 3, 0, 1);
   if (!line) return WPE_BOX_NO_MEMORY;
-  /* The row's leading blank is the cell e_pr_str blanks before its text:
-     printed from the frame's next column it would blank the box's left side. */
-  e_pr_str(box->at.bx_left + AI_MP_FAILED_TEXT_COL, box->at.bx_top + 1 + j, line + 1, attr, 0, 0, 0, 0);
+  e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);
  }
  hl = (int)strlen(AI_MP_HINT);

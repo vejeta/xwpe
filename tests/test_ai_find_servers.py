@@ -21,7 +21,7 @@ from build_config import requires
 from find_stand_in import FLOOD_BYTES_MAX, NotAServer, Server, free_port
 from host_tools import needs
 from loopback_room import ROOM_NEEDS, Room
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, rows_without_a_side, wait_until
 
 SEED = "int main(void){return 0;}\n"
 MODEL = "qwen4-35b-a3b"
@@ -115,11 +115,9 @@ def _words(text):
 def _between_sides(text, title, line):
     """Whether the row of @line has the left and the right side of the box whose title row holds @title."""
     rows = text.split("\n")
-    top = next(row for row in rows if title in row)
-    name = top.index(title)
-    left, right = top.rfind("l", 0, name), top.find("k", name)
-    row = next(row for row in rows if line in row)
-    return row[left] == "x" and row[right] == "x"
+    top = next(y for y, row in enumerate(rows) if title in row)
+    row = next(y for y, line_ in enumerate(rows) if line in line_)
+    return not rows_without_a_side(rows, top, rows[top].index(title), [row])
 
 
 def _await(s, done, what, turn_s=None):

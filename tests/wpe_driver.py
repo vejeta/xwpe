@@ -1371,6 +1371,16 @@ FRAME_HLINE_RUN = "qqq"
 FRAME_TOP_LEFT = "l"
 FRAME_TOP_RIGHT = "k"
 FRAME_BOTTOM_LEFT = "m"
+FRAME_SIDE = "x"
+
+
+def rows_without_a_side(disp, top, inside, rows):
+    """The rows of @rows where the box whose top border is row @top of @disp lacks its left or its right
+    side.  @inside is a column between the box's corners."""
+    left = disp[top].rfind(FRAME_TOP_LEFT + "q", 0, inside + 1)
+    right = disp[top].find("q" + FRAME_TOP_RIGHT, inside) + 1
+    assert 0 <= left < right, "no box's top border at row %d:\n%s" % (top, "\n".join(disp))
+    return [y for y in rows if disp[y][left] != FRAME_SIDE or disp[y][right] != FRAME_SIDE]
 
 # The debugger's own background colours, named here once.  Four test files
 # used to carry a private copy of the mark search and three of them matched any
