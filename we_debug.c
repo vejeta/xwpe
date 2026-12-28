@@ -3776,13 +3776,16 @@ static void e_d_run_on_answer(int fd, void *data)
  *
  * a68g prints the program's last lines and is gone at once.  On a busy
  * machine its end is known before those lines are read, and the user still
- * reads them, and that the program exited.
+ * reads them, and that the program exited.  Once the debugger has said the
+ * program's end, nothing more of it is read: a run that then goes on waits
+ * for the program's process alone (e_d_run_wait_for_process).
  */
 static void e_d_run_read_rest(void)
 {
  int reads, fd;
 
- for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going(); reads++)
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
+      !e_d_dbg.end_expected; reads++)
  {
   fd = e_d_run.ops->answer_fd();
   if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
