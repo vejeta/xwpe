@@ -25,7 +25,8 @@ Bugs fixed in 1.6.x:
   mark stays with the goroutine you were stepping when it has a line of yours,
   and otherwise the row says that another goroutine is shown.
 * Rust under lldb-dap, a program with several threads: a breakpoint another
-  thread came to while you stepped was passed by and never shown.  It is shown.
+  thread came to while you stepped, or at the moment of a Pause, was passed by
+  and never shown.  It is shown.
 * Go under dlv: a Pause that met Go's interrupt on its way in or out could
   still mark the line before the one your program was on.  After a Pause during
   F7, F8 or Finish, which stops where it is, the row now says that the program

@@ -1629,8 +1629,9 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
  * @s: the session; @body: the `stopped` event's body.
  *
  * lldb-dap says it once: gone on from, the breakpoint is never told again, so
- * this is the stop to show.  A thread that stood at a breakpoint at the stop
- * stepped from was shown or left then, and a Pause's stop is the user's own.
+ * this is the stop to show, also when a step ended or a Pause stopped the
+ * program at the same instant.  A thread that stood at a breakpoint at the
+ * stop stepped from was shown or left then.
  * Return: 1 when it did.
  */
 static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
@@ -1642,8 +1643,7 @@ static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
   return 0;
  if (s->n_at_brk < DAP_AT_BRK_MAX)
   s->at_brk[s->n_at_brk++] = id;
- if (!obj_bool(body, "preserveFocusHint") || s->brk_news || s->pause_pending ||
-     (s->run == DAP_RUN_LOCATING && !strcmp(s->stop_reason, DAP_REASON_PAUSE)))
+ if (!obj_bool(body, "preserveFocusHint") || s->brk_news)
   return 0;
  for (i = 0; i < s->n_was_at_brk; i++)
   if (s->was_at_brk[i] == id)

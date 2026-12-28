@@ -216,7 +216,7 @@ stack, and where another one is shown the row says @samp{Paused: shows
 another goroutine than the one you stepped}.
 
 Under lldb-dap, a thread that comes to one of your breakpoints while you step
-another one is shown there, on the breakpoint's line.
+another one, or as you Pause, is shown there, on the breakpoint's line.
 A signal that stops the program on its own (@code{abort()} ends in the C
 library) is named in a box, and under gdb the bar goes to the same place as
 after Pause: the innermost frame of your code, the line that called into the
