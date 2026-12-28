@@ -19,6 +19,8 @@
 
 #include "we_ai.h"
 
+#ifdef WPE_AI
+
 /** How a wait, or a level, ended. */
 enum {
  WPE_AI_WAIT_WHOLE,     /* nobody stopped it: the command's done ran */
@@ -157,4 +159,5 @@ void wpe_ai_wait_run_done(char *result, int status, int timed_out, void *ud);
  *  been cancelled and its done will not come.  A run whose level is over returns at once, and is cancelled. */
 int wpe_ai_wait_run(WpeAiWaitRun *r);
 
+#endif /* WPE_AI */
 #endif
