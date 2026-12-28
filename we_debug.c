@@ -9349,6 +9349,7 @@ static void e_d_cl_stop_words(const E_D_STEP_END *end)
  */
 static void e_d_cl_old_gdb_words(E_D_STEP_END *end)
 {
+ const char *hint = WPE_PLATFORM_GDB_OLD_HINT;
  char said[sizeof end->words];
 
  if (end->how != E_D_REQ_REFUSED || !wpe_startplan_is_gdb_pin(end->cmd))
@@ -9357,8 +9358,8 @@ static void e_d_cl_old_gdb_words(E_D_STEP_END *end)
   return;                 /* any other refusal is gdb's own words, as before */
  wpe_ui_trace("startplan old gdb: %s", end->reason);
  (void)WPE_FMT_SHOWN(said, E_D_CL_OLD_GDB_FMT, e_d_cl_name());
- if (WPE_PLATFORM_GDB_OLD_HINT)
-  (void)WPE_FMT_SHOWN(end->words, E_D_CL_OLD_GDB_HINT_FMT, said, WPE_PLATFORM_GDB_OLD_HINT);
+ if (hint)
+  (void)WPE_FMT_SHOWN(end->words, E_D_CL_OLD_GDB_HINT_FMT, said, hint);
  else
   (void)WPE_FMT_SHOWN(end->words, "%s", said);
 }

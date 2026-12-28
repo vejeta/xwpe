@@ -1377,7 +1377,9 @@ it, `r` puts the old texts back from these copies (with or without git), and a
 file you changed since is listed as `changed since` and left alone. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
-`r` puts back the files that are still as the run is known to have left them. Any
+`r` puts back the files that are still as the run is known to have left them, and
+those changed while a command of the run was at work (same boot of the computer,
+Linux ext4 or tmpfs). Any
 other changed file is listed as `by it or by you`, or `missing` when it is gone:
 `r` leaves it, and `f` asks you about each. For this the folder (mode 0700) holds,
 from the start of a run until its review is answered, the text of every tracked

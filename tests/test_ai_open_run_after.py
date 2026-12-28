@@ -95,29 +95,83 @@ def test_a_kill_right_after_a_big_run_loses_no_old_text(tmp_path, copies):
         assert not wrong, "%d files did not come back: %s\n%s" % (len(wrong), wrong[:5], shown(s))
 
 
-# @scenario SC-ai-open-run-19
-@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
-@pytest.mark.parametrize("when", ["at-the-last-write", "in-the-middle"])
-def test_a_kill_before_anyone_looked_names_each_file(tmp_path, git, when):
-    """Nobody saw how the command left its files: r leaves them, and each one is named with the reason.  What the
-    command had not reached yet is not named."""
-    last = "m399" if when == "at-the-last-write" else "m199"
-    ws, names = _many(tmp_path, git, "for f in m*.txt; do echo run > $f; [ $f = %s.txt ] && { : > began; read x < go; }; done" % last)
+def _said_at_work_since(ws, stamp_ns):
+    """The file of the open run holds a line about the work that is younger than @stamp_ns."""
+    for d in (ws.top / "state" / "xwpe" / "checkpoints").iterdir():
+        for sec, nsec in re.findall(r"^d [ae] (\d+) (\d+) ", (d / "open").read_text() if (d / "open").exists() else "",
+                                    re.M):
+            if int(sec) * 10 ** 9 + int(nsec) >= stamp_ns:
+                return True
+    return False
+
+
+def _killed_after_the_writes(ws, names, last):
+    """The editor is killed while a command still runs, after @last was written and the run's file said so."""
     with ws.start() as s:
         ws.ask()
         assert wait_until(s, (ws.dir / "began").exists, 90, what="the run at work"), ws.trace()[-1500:]
+        stamp = (ws.dir / "began").stat().st_ctime_ns       # the command writes it after the last file
+        assert wait_until(s, lambda: _said_at_work_since(ws, stamp), 30, what="a line about the work"), ws.trace()[-1500:]
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
     touched = [n for n in names if (ws.dir / n).read_text() == "run\n"]
-    assert len(touched) == int(last[1:]) + 1
+    assert len(touched) == int(last[1:4]) + 1
+    return touched
+
+
+def _listed(ws):
+    """The names in the list the review was made from; its rows scroll away."""
+    at = ws.top / "state" / "xwpe" / "checkpoints"
+    text = "".join((d / "review").read_text() for d in at.iterdir() if (d / "review").exists())
+    return set(re.findall(r"/(m\d+\.txt)$", text, re.M))
+
+
+# @scenario SC-ai-open-run-19
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("when", ["after-the-command", "in-the-middle"])
+def test_a_kill_before_anyone_looked_still_gives_back_what_a_command_changed(tmp_path, git, when):
+    """Nobody saw how the command left its files, but it changed each one while it was at work: r gives back all of
+    them, and takes away the file it made.  Only what the editor itself wrote into the folder is left."""
+    write = "for f in m*.txt; do echo run > $f; [ $f = %s ] && break; done"
+    hold = ": > began; read x < go"
+    if when == "after-the-command":
+        last, command = "m399.txt", write % "m399.txt" + "@@TURN@@TOOL run_command " + hold
+    else:
+        last, command = "m199.txt", write % "m199.txt" + "; " + hold
+    ws, names = _many(tmp_path, git, command)
+    touched = _killed_after_the_writes(ws, names, last)
     with ws.start() as s:
         assert wait_screen(s, "ended while the assistant worked", 30), shown(s)
         ws.open_it()
-        at = ws.top / "state" / "xwpe" / "checkpoints"      # the list the review was made from; its rows scroll away
-        text = "".join((d / "review").read_text() for d in at.iterdir() if (d / "review").exists())
-        listed = set(re.findall(r"/(m\d+\.txt)$", text, re.M))
-        assert listed == set(touched), "%d are named, the run wrote %d" % (len(listed), len(touched))
-        assert ("by it or by you" if git else "changed, no copy") in shown(s) or "no copy" in shown(s), shown(s)
+        assert _listed(ws) == set(touched), "%d are named, the run wrote %d" % (len(_listed(ws)), len(touched))
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=" in ws.trace(), 120, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        assert wait_until(s, lambda: "changeset way back files=" in ws.trace(), 40, what="the end"), shown(s)
+        want = lambda n: ["his " + n + "\n"] if git else ["his " + n + "\n", "run\n"]   # without git the old text of a
+        assert [n for n in names if (ws.dir / n).read_text() not in want(n)] == []     # file may not be held
+        assert not (ws.dir / "began").exists(), "the run's new file is still there\n" + shown(s)
+        left = int(re.findall(r"revert all failed=0 kept=(\d+)", ws.trace())[-1])
+        assert not git or left <= 2, "more than the editor's own two files were left\n" + shown(s)
+
+
+# @scenario SC-ai-open-run-20
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("doubt", ["open-other-boot:1", "open-clock-set:1"], ids=["open-other-boot", "open-clock-set"])
+def test_no_date_counts_after_another_boot_or_a_clock_that_was_set(tmp_path, git, doubt):
+    """The times cannot be compared: r leaves what only a command changed, and each file is named."""
+    ws, names = _many(tmp_path, git, "for f in m*.txt; do echo run > $f; [ $f = m199.txt ] && break; done; "
+                      ": > began; read x < go")
+    if doubt.startswith("open-clock-set"):
+        ws.env["XWPE_TEST_FAULT"] = doubt           # the first editor: its clock is set back under the run
+    touched = _killed_after_the_writes(ws, names, "m199.txt")
+    ws.env.pop("XWPE_TEST_FAULT", None)
+    if doubt.startswith("open-other-boot"):
+        ws.env["XWPE_TEST_FAULT"] = doubt
+    with ws.start() as s:
+        assert wait_screen(s, "ended while the assistant worked", 30), shown(s)
+        ws.open_it()
+        assert _listed(ws) == set(touched), "%d are named, the run wrote %d" % (len(_listed(ws)), len(touched))
         ws.answer("r")
         assert wait_until(s, lambda: "changeset revert all failed=0 kept=" in ws.trace(), 90, what="the revert"), shown(s)
         assert wait_screen(s, "reverted; ", 20) and "ALL changes" not in shown(s), shown(s)
@@ -452,7 +506,7 @@ def test_what_cannot_be_read_is_said_with_where_the_copies_are(tmp_path, what):
     file = ws.open_file()
     text = file.read_text()
     if what == "version":
-        file.write_text(text.replace("xwpe open run 1", "xwpe open run 9", 1))
+        file.write_text(text.replace("xwpe open run 2", "xwpe open run 9", 1))
     elif what == "damaged":
         file.write_text(text.replace("\n=\n", "\n=\nw nonsense\n", 1))
     elif what == "no-file":                   # it ended in the middle of the checkpoint

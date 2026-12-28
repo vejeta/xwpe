@@ -243,7 +243,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 # PATH, a fake /proc file), so it holds on every machine.
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
-              "bind-mount",
+              "bind-mount", "fuse-mount",
               "address-space-limit", "ld-preload", "glibc", "sanitizers", "long-program-name", "stub-host", "make-names-its-line",
               "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
               "gdb-gets-the-interrupt", "qsort-nests", "file-holders",
