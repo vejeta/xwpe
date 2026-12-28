@@ -353,7 +353,7 @@ def test_a_git_folder_replaced_by_a_file_is_set_aside_only_when_the_old_one_is_g
 
 def _later(script):
     """A plant that waits, inside the sandbox, for the row's word and then runs @script once."""
-    return "(while [ ! -e go ]; do sleep 0.05; done; %s; echo > went) >/dev/null 2>&1 &" % script
+    return "(cat go; %s; echo > went) >/dev/null 2>&1 &" % script
 
 
 #: A name the user's own git writes anew, and what the command can then put there.
@@ -374,6 +374,7 @@ def test_what_is_put_where_the_users_git_wrote_anew_is_named_and_kept(tmp_path, 
     act, plant, word = REWRITTEN[name]
     run = Session(tmp_path, home, plant=_later(plant),
                   before=SEED + " && git config extensions.worktreeConfig true && git config alias.old status")
+    os.mkfifo(run.ws / "go")                 # the row's word to the plant
     with run.editor() as s:
         run.start(s)
         sh(act, run.ws)

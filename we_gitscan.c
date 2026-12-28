@@ -3,7 +3,6 @@
 #include "we_fmt.h"
 #include <dirent.h>
 #include <errno.h>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +12,6 @@
 
 #include "we_gitscan.h"
 #include "we_places.h"
-#include "we_platform.h"
 #include "we_read.h"
 #include "we_ai_ownnames.h"
 #include "we_seen.h"
@@ -824,7 +822,7 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
   return 0;
  text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
  if (!text) {
-  wpe_fmt_shown(what, sizeof what, "%s (not read)", file);
+  WPE_FMT_SHOWN(what, "%s (not read)", file);
   return fn(what, "", data);
  }
  line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
@@ -835,7 +833,7 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
   if (goes_on) {
    goes_on = gs_value_goes_on(line);
   } else if (gs_line_key(line, section, &goes_on, key, sizeof key)) {
-   wpe_fmt_shown(what, sizeof what, "%s %s", file, key);
+   WPE_FMT_SHOWN(what, "%s %s", file, key);
   } else {
    what[0] = '\0';
   }
@@ -849,7 +847,8 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
 /** gs_hooks_each - Every hook of @dir git would run, with what tells its file from another. */
 static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
 {
- char what[NAME_MAX + 8], look[128];
+ char what[WPE_NAME_MAX + sizeof GS_HOOKS "/"], look[WPE_FMT_LONG_ROOM + 1];
+ WpeSeen seen;
  WpeReadAsk ask = WPE_READ_ASK_FOLDER("a repository's hooks");
  char hooks[WPE_PATH_SIZE], one[WPE_PATH_SIZE];
  WpeReadOutcome outcome;
@@ -866,11 +865,10 @@ static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
 
   if ((len > end && strcmp(e->d_name + len - end, GS_HOOK_SAMPLE) == 0) ||
       wpe_path_join(one, sizeof one, hooks, e->d_name) != 0 || stat(one, &st) != 0 ||
-      !S_ISREG(st.st_mode) || !(st.st_mode & GS_EXEC_BITS))
+      !S_ISREG(st.st_mode) || !(st.st_mode & GS_EXEC_BITS) || wpe_seen_look_name(one, 1, &seen) != 0)
    continue;
-  wpe_fmt_shown(what, sizeof what, GS_HOOKS "/%s", e->d_name);
-  wpe_fmt_shown(look, sizeof look, "%llu %lld %lld %ld", (unsigned long long)st.st_ino, (long long)st.st_size,
-                (long long)WPE_STAT_CTIM(&st).tv_sec, (long)WPE_STAT_CTIM(&st).tv_nsec);
+  WPE_FMT_SHOWN(what, GS_HOOKS "/%s", e->d_name);
+  WPE_FMT_SHOWN(look, "%lu", wpe_seen_fold(0, &seen));      /* the file, its size and its times */
   found = fn(what, look, data);
  }
  closedir(d);

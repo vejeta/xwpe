@@ -2582,12 +2582,14 @@ static int gw_worktree_folder_next(DIR *d, const char *dir, char *out, size_t n)
  return 0;
 }
 
-/** gw_worktree_folders_open - The list of the linked worktrees' folders of @dir, or NULL when it has none. */
-static DIR *gw_worktree_folders_open(const char *dir)
+/** gw_folder_list - The names of the folder @dir/@leaf, or NULL when there is none. */
+static DIR *gw_folder_list(const char *dir, const char *leaf)
 {
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("a repository's folder");
+ WpeReadOutcome outcome;
  char all[WPE_PATH_SIZE];
 
- return wpe_path_join(all, sizeof all, dir, GW_WORKTREE_FOLDERS) == 0 ? opendir(all) : NULL;
+ return wpe_path_join(all, sizeof all, dir, leaf) == 0 ? wpe_read_folder(all, &ask, &outcome) : NULL;
 }
 
 /**
@@ -2598,7 +2600,7 @@ static void gw_host_programs(WpeGitWatch *w, const char *dir, int tell)
 {
  GwProgram g = { w, dir, tell };
  char own[WPE_PATH_SIZE];
- DIR *d = gw_worktree_folders_open(dir);
+ DIR *d = gw_folder_list(dir, GW_WORKTREE_FOLDERS);
 
  (void)wpe_git_programs(dir, dir, gw_host_program, &g);
  while (gw_worktree_folder_next(d, dir, own, sizeof own))
@@ -2622,7 +2624,7 @@ static int gw_entry_changed_since(const char *dir, const char *leaf, time_t sinc
  char all[WPE_PATH_SIZE];
  struct dirent *e;
  int changed = 0;
- DIR *d = wpe_path_join(all, sizeof all, dir, leaf) == 0 ? opendir(all) : NULL;
+ DIR *d = wpe_path_join(all, sizeof all, dir, leaf) == 0 ? gw_folder_list(dir, leaf) : NULL;
 
  while (d && !changed && (e = readdir(d)) != NULL)
   changed = strcmp(e->d_name, "..") != 0 && gw_changed_since(all, e->d_name, since);
@@ -2637,9 +2639,9 @@ static int gw_host_written(const WpeGitWatch *w, const char *dir)
  char own[WPE_PATH_SIZE];
  int written = gw_changed_since(dir, "config", w->started) || gw_changed_since(dir, GW_OWN_CONFIG, w->started) ||
                gw_entry_changed_since(dir, "hooks", w->started);
- DIR *d = gw_worktree_folders_open(dir);
+ DIR *d = gw_folder_list(dir, GW_WORKTREE_FOLDERS);
 
- while (!written && gw_worktree_folder_next(d, dir, own, sizeof own))
+ while (!written &&gw_worktree_folder_next(d, dir, own, sizeof own))
   written = gw_changed_since(own, GW_OWN_CONFIG, w->started);
  if (d)
   closedir(d);
@@ -2663,41 +2665,72 @@ static void gw_host_dangling(WpeGitWatch *w, const char *dir)
   }
 }
 
+/* The record of a made name: its path, a last slash, and the numbers of the look at it. */
+#define GW_MADE_NUMBERS_ROOM (WPE_SEEN_NUMBERS * (WPE_FMT_DIGITS(long long) + 1))
+
 /** wpe_gitwatch_made - See we_gitwatch.h. */
 void wpe_gitwatch_made(WpeGitWatch *w, const char *path)
 {
- char mark[WPE_PATH_SIZE];
- struct stat st;
+ char mark[WPE_PATH_SIZE], numbers[GW_MADE_NUMBERS_ROOM + 1] = "";
+ long long v[WPE_SEEN_NUMBERS];
+ WpeSeen seen;
+ size_t at = 0;
+ int i;
 
- if (lstat(path, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode)) &&
-     WPE_FMT_WHOLE(mark, "%s/%llu", path, (unsigned long long)st.st_ino) == WPE_FMT_OK)
+ if (wpe_seen_look_name(path, 0, &seen) != 0 || (!S_ISDIR(wpe_seen_kind(&seen)) && !S_ISREG(wpe_seen_kind(&seen))))
+  return;
+ wpe_seen_to_numbers(&seen, v);
+ for (i = 0; i < WPE_SEEN_NUMBERS; i++) {
+  if (wpe_fmt_whole(numbers + at, sizeof numbers - at, "%lld:", v[i]) != WPE_FMT_OK)
+   return;
+  at += strlen(numbers + at);
+ }
+ if (WPE_FMT_WHOLE(mark, "%s/%s", path, numbers) == WPE_FMT_OK)
   (void)gw_stack_add(&w->made, mark);
+}
+
+/** gw_made_look - The look that the numbers @text of a made name's record stand for.  0, or -1. */
+static int gw_made_look(const char *text, WpeSeen *s)
+{
+ long long v[WPE_SEEN_NUMBERS];
+ char *end;
+ int i;
+
+ for (i = 0; i < WPE_SEEN_NUMBERS; i++) {
+  v[i] = strtoll(text, &end, 10);
+  if (end == text || *end != ':')
+   return -1;
+  text = end + 1;
+ }
+ wpe_seen_from_numbers(s, v);
+ return 0;
 }
 
 /** gw_host_take_back - Remove one name made for the session, when it is that one still and nobody used it. */
 static void gw_host_take_back(WpeGitWatch *w, const char *mark)
 {
- char path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
- unsigned long long ino;
- struct stat st;
+ char path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], name[1][WPE_PATH_SIZE];
+ WpeSeen then, now;
+ dev_t was, is;
  char *slash;
  int pfd;
 
  if (wpe_path_copy(path, sizeof path, mark) != 0 || !(slash = strrchr(path, '/')))
   return;
  *slash = '\0';
- ino = strtoull(slash + 1, NULL, 10);
+ if (gw_made_look(slash + 1, &then) != 0)
+  return;
  if (gw_anchor_of(w, path) < 0) {
   gw_dirname_of(path, dir);
   (void)gw_anchor_add(w, dir);
  }
- if (gw_parent_open(w, path, &pfd, name) != 0)
+ if (gw_parent_open(w, path, &pfd, name[0]) != 0)
   return;
- if (fstatat(pfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (unsigned long long)st.st_ino == ino) {
-  if (S_ISDIR(st.st_mode))
-   (void)unlinkat(pfd, name, AT_REMOVEDIR);     /* refused when anything is in it */
-  else if (S_ISREG(st.st_mode) && st.st_size == 0 && st.st_nlink == 1)
-   (void)unlinkat(pfd, name, 0);
+ if (wpe_seen_look_at(pfd, name[0], 0, &now) == 0 && wpe_seen_same_but_disk(&then, &now, &was, &is)) {
+  if (S_ISDIR(wpe_seen_kind(&now)))
+   (void)wpe_write_folders_remove(pfd, name, 1);       /* leaves one that anything is in */
+  else if (wpe_seen_size(&now) == 0 && wpe_seen_nlink(&now) == 1)
+   (void)wpe_write_unlink_at(pfd, name[0]);
  }
  close(pfd);
 }
@@ -2740,10 +2773,11 @@ static int gw_host_hold(WpeGitWatch *w, const char *path, const char *why)
 /** gw_host_open_up - Give the owner back the write of a folder of his that the session took it from. */
 static void gw_host_open_up(const char *folder)
 {
+ WpeModeKept kept;
  struct stat st;
 
  if (lstat(folder, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & S_IRWXU) != S_IRWXU)
-  (void)chmod(folder, (st.st_mode & 07777) | S_IRWXU);
+  (void)wpe_write_add_perm(folder, NULL, S_IRWXU, &kept);
 }
 
 /**
