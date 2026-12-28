@@ -19,7 +19,8 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
-from crash_rows import CRASH_KEY  # noqa: E402
+from crash_rows import CRASH_KEY, CRASHES, TRACE_LINES  # noqa: E402
+from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
@@ -57,6 +58,8 @@ ASSISTANT_DEADLINE_S = 30          # a run's checkpoint and review, each asking 
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
 ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
+SLOW_ANSWER_S = 0.7                # one request of a slow folder: a crash file takes several
+CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 
 
 def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S):
@@ -855,13 +858,18 @@ def test_a_note_left_under_this_editors_own_number_is_said(tmp_path, monkeypatch
 
 # @scenario SC-platform-crash-end-06
 @dead_mount
-@pytest.mark.parametrize("stopped", [False, True], ids=["terminal", "stopped"])
-def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_path, monkeypatch, stopped):
-    """The crash file's folder never answers: the line settings come back first and the editor still ends."""
+@pytest.mark.parametrize("kind,stopped", [(kind, stopped) for kind in sorted(CRASHES) for stopped in (False, True)
+                                          if not (kind == "heap" and stopped)])
+def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_path, monkeypatch, kind, stopped):
+    """The crash file's folder never answers: the line settings come back first and the editor still dies of
+    the crash's own signal.  A damaged heap on a stopped terminal is left out: the C library says its words
+    to that terminal before it raises the signal, so no handler runs until the terminal goes on."""
+    skip_where_the_crash_cannot_be_made(kind, wpe_driver.WPE_BIN)
+    died_of = CRASHES[kind][0]
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "mnt"),
-                                              "XWPE_TEST_CRASH": "thread"},
-                  expect_crash=signal.SIGALRM) as w:
+                                              "XWPE_TEST_CRASH": kind},
+                  expect_crash=died_of) as w:
         _type_into(w, "ONE")
         line = os.dup(w.slave_fd)       # the editor's terminal, kept past its end
         try:
@@ -874,5 +882,39 @@ def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_p
         finally:
             termios.tcflow(line, termios.TCOON)
             os.close(line)
-    assert code == -signal.SIGALRM, code
+    assert code == -died_of, code
     assert after & (termios.ICANON | termios.ECHO) == termios.ICANON | termios.ECHO, "the line settings stayed raw"
+
+
+# @scenario SC-platform-crash-end-07
+@dead_mount
+def test_a_crash_file_is_whole_after_a_slow_state_folder(tmp_path, monkeypatch):
+    """The state folder answers each request late: the editor ends before the file is done, and the file is
+    finished all the same."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "mnt"), "DEADFS_OUTLIVES": "1",
+                                              "XWPE_TEST_CRASH": "thread"},
+                  expect_crash=signal.SIGSEGV) as w:
+        _type_into(w, "ONE")
+        inside = os.open("/proc/%d/root%s" % (w.proc.pid, tmp_path / "mnt"), os.O_RDONLY)
+        crash = "/proc/self/fd/%d/xwpe/crash-%d.txt" % (inside, w.proc.pid)
+        flag.write_text(str(SLOW_ANSWER_S))
+        w.key(CRASH_KEY, delay=0)
+        code = w.ended_within(END_DEADLINE_S, "the editor to crash")
+        try:
+            lines = gui_owner.wait_for(lambda: _whole_crash_file(crash), "the whole crash file",
+                                       CRASH_FILE_DEADLINE_S)
+        finally:
+            os.close(inside)        # inside the session: its end ends what the editor left running
+    assert code == -signal.SIGSEGV, code
+    assert lines[0] == "CRASH: signal %d" % signal.SIGSEGV and len(lines) >= TRACE_LINES + 2, lines
+
+
+def _whole_crash_file(path):
+    """The lines of the crash file at @path once its last line is there, else None."""
+    try:
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    return lines if lines and lines[-1].startswith("MAXSLNS=") else None

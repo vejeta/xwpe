@@ -758,6 +758,8 @@ static void wpe_end_children_from_handler(void)
 #define WPE_CRASH_FRAMES    32
 /** Seconds the crash handler gets before the editor ends without the rest. */
 #define WPE_CRASH_DEADLINE_S 3
+/** Seconds the child that writes the crash file gets for a slow folder. */
+#define WPE_CRASH_FILE_S 60
 /** Where a crash file goes when no state folder is known. */
 #define WPE_CRASH_FALLBACK_DIR "/tmp"
 
@@ -1017,17 +1019,20 @@ static void wpe_test_crash_in_handler(void)
 
 static void wpe_crash_deadline_arm(void);
 
+/* 1 in the child that writes the crash file: its bound is the folder's, not the editor's. */
+static volatile sig_atomic_t wpe_crash_filing_alone;
+
 /**
  * wpe_crash_deadline_fatal - Bound a call that may sleep in the kernel where
  * no handler gets it out: the alarm then ends the process.
  *
- * What the user gets: a crash ends the editor even when the folder its crash
- * file goes to never answers.
+ * What the user gets: a crash leaves no process behind for ever when the
+ * folder its crash file goes to never answers.
  */
 static void wpe_crash_deadline_fatal(void)
 {
  signal(SIGALRM, SIG_DFL);
- alarm(WPE_CRASH_DEADLINE_S);
+ alarm(wpe_crash_filing_alone ? WPE_CRASH_FILE_S : WPE_CRASH_DEADLINE_S);
 }
 
 /**
@@ -1075,6 +1080,48 @@ static void wpe_crash_file_write(int sig)
  close(fd);
 }
 
+#if WPE_HAS_ASYNC_FORK
+/**
+ * wpe_crash_file_alone - In the child: write the crash file, holding no
+ * terminal and no display, and end.
+ */
+static void wpe_crash_file_alone(int sig)
+{
+ wpe_crash_filing_alone = 1;
+ setsid();                     /* a terminal that closes does not reach it */
+ wpe_child_close_from(0);
+ wpe_crash_file_write(sig);
+ _exit(0);
+}
+#endif
+
+/**
+ * wpe_crash_file_leave - Leave the crash file without the editor waiting on its
+ * folder.
+ *
+ * What the user gets: the shell is back within seconds however dead the folder
+ * is, where a call of the editor's own could not be interrupted, and a folder
+ * that is only slow still gets the whole file.  A child writes it and the
+ * editor waits for the child no longer than the deadline the caller armed.
+ * With no _Fork, or no child to be had, the editor writes it itself.
+ */
+static void wpe_crash_file_leave(int sig)
+{
+#if WPE_HAS_ASYNC_FORK
+ pid_t pid = _Fork();
+
+ if (pid == 0)
+  wpe_crash_file_alone(sig);
+ if (pid > 0)
+ {
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+   ;
+  return;
+ }
+#endif
+ wpe_crash_file_write(sig);
+}
+
 /* A crash that is being handled: its signal (0 for none), the thread that met
    it, whether the display has been given back and the crash file written. */
 static volatile sig_atomic_t wpe_crash_signal;
@@ -1102,13 +1149,15 @@ static void WpeCrashDeadline(int sig);
 
 /**
  * wpe_crash_deadline_arm - Bound what follows, so that a crash never leaves a
- * frozen editor.
+ * frozen editor.  The child that writes the crash file keeps the bound it has.
  */
 static void wpe_crash_deadline_arm(void)
 {
  struct sigaction act;
  sigset_t bell;
 
+ if (wpe_crash_filing_alone)
+  return;
  memset(&act, 0, sizeof act);
  act.sa_handler = WpeCrashDeadline;
  sigfillset(&act.sa_mask);
@@ -1139,7 +1188,7 @@ static void wpe_crash_finish(void)
  {
   wpe_crash_filed = 1;
   wpe_crash_deadline_arm();
-  wpe_crash_file_write(wpe_crash_signal);
+  wpe_crash_file_leave(wpe_crash_signal);
  }
  wpe_crash_die();
 }
@@ -1162,8 +1211,9 @@ static void WpeCrashDeadline(int sig)
 
 /**
  * WpeSignalUnknown - The editor crashed: end its programs, give the terminal
- * back, write the crash file and die by the same signal (by SIGALRM when the
- * crash file's folder never answers).
+ * back, have the crash file written and die by the same signal.  (Without
+ * _Fork the editor writes it itself, and ends by SIGALRM when its folder never
+ * answers.)
  *
  * What the user gets: a crash never leaves a frozen window or a terminal in
  * raw mode, whatever it damaged.  A crash inside this handler comes back here

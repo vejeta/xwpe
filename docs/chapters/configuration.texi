@@ -1213,12 +1213,14 @@ and with no home folder known the file is written as
 ordinary session; it is removed only with the window reopened from it by
 @command{wpe -r}, as described below.
 
-A crash never leaves a frozen window.  The editor writes its crash file, gives
-the terminal back and ends by the signal of the crash; when the damage is such
-that this cannot finish (a heap that holds its own lock, a second crash, a
-disk or a terminal that does not answer), it ends a few seconds later with as
-much of the file as it could write.  That holds for a crash in any of the
-editor's threads.  A terminal whose output is stopped (@key{Ctrl-s}, a
+A crash never leaves a frozen window.  The editor gives the terminal back, has
+a child process write its crash file and ends by the signal of the crash.  It
+waits a few seconds at most: a folder that is only slow still gets the whole
+file, which the child goes on writing for up to a minute, and a folder that
+never answers costs the file and nothing else.  Where the system has no
+@code{_Fork} the editor writes the file itself, and with such a folder it may
+end with a partial file.  That holds for a crash in any of the editor's
+threads.  A terminal whose output is stopped (@key{Ctrl-s}, a
 connection that stalls) still gets its line settings back, so the shell that
 follows reads lines and echoes them; what only the screen can be told is lost
 with the output.

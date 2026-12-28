@@ -28,6 +28,10 @@ Bugs fixed in 1.6.x:
   window's event reader) now ends the editor like any other: the terminal is
   given back and the crash file is written, also when that thread used up its
   stack.
+* A crash with its state folder on a mount that stopped answering never
+  ended the editor, and a slow folder got half a crash file.  The editor now
+  ends within seconds by the signal of the crash, and a slow folder still gets
+  the whole file.
 * A crash while the terminal's output was stopped (Ctrl-s, a stalled
   connection) left the shell without echo and line editing.  The line settings
   are now restored first.

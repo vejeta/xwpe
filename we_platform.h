@@ -677,6 +677,17 @@ typedef off_t WpePlatformStreamOffset;
 #endif
 
 /**
+ * WPE_HAS_ASYNC_FORK - The C library has _Fork, the fork a signal handler may
+ * call: it runs no fork handler and takes no lock.  Without it the crash
+ * handler writes its file itself.
+ */
+#ifdef HAVE__FORK
+# define WPE_HAS_ASYNC_FORK 1
+#else
+# define WPE_HAS_ASYNC_FORK 0
+#endif
+
+/**
  * WPE_HAS_GLIBC_HEAP - The C library's heap keeps a block's size in the word
  * before it, and checks a neighbour under its own lock when the block is
  * freed.  Only the crash a test asks for (XWPE_TEST_CRASH=heap) relies on it.

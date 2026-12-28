@@ -7,8 +7,10 @@ as on a dead network mount.  The command replaces this process.  The server ends
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
 behind.  On SIGUSR1 to the server the mount is taken away (lazily), the folder is mounted
 anew at the same place and FLAGFILE is removed; what was asked of the old mount stays
-unanswered."""
-import ctypes, errno, os, signal, stat, struct, sys
+unanswered.  A number in FLAGFILE makes the folder slow instead of dead: each request is
+answered that many seconds late.  With DEADFS_OUTLIVES set the server stays after the
+command has ended, up to SECONDS, for a child the command left writing."""
+import ctypes, errno, os, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -162,7 +164,10 @@ def answer(op, ino, body):
 
 def serve():
     """Answer the kernel until the command ends or the time is up."""
-    libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+    if os.environ.get("DEADFS_OUTLIVES"):
+        os.setsid()                     # the hangup of the command's terminal does not reach it
+    else:
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
     quiet = os.open(os.devnull, os.O_RDWR)
     for std in (0, 1, 2):
         os.dup2(quiet, std)             # the command's terminal is not held open
@@ -192,7 +197,11 @@ def answer_one():
     if op in (2, 42, 36):                              # FORGET, BATCH_FORGET, INTERRUPT
         return
     if op != 26 and os.path.exists(flag):
-        return                                         # dead: nobody answers
+        with open(flag) as fh:
+            late = fh.read().strip()
+        if not late:
+            return                                     # dead: nobody answers
+        time.sleep(float(late))
     r = answer(op, ino, req[40:])
     err, data = (r, b"") if isinstance(r, int) else (0, r)
     try:
