@@ -423,7 +423,7 @@ def test_startplan_gdb_script_inside_the_program_use_mine_stops_it(tmp_path):
 
 
 # @scenario SC-compile-29
-@needs_gdb
+@needs("gcc|cc", "gdb", "fact:gdb-safe-path", "fact:gdb-python")
 def test_startplan_gdb_script_inside_the_program_run_it_runs_it(tmp_path):
     """Run it on that box starts gdb as it is: the program's script runs."""
     folder = _embedded_folder(tmp_path)

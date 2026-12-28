@@ -6835,6 +6835,44 @@ const char *e_default_cxx_compiler(void)
  return(e_default_compiler(E_CXX_GNU, E_CXX_SYSTEM, &found));
 }
 
+/* Python's name, and the newest "python3.N" looked for where only that is
+   installed: NetBSD's packages give python3.14 and no python3. */
+#define E_PYTHON             "python3"
+#define E_PYTHON_MINOR_FMT   E_PYTHON ".%d"
+#define E_PYTHON_MINOR_MAX   99
+#define E_PYTHON_ROOM        16
+
+/**
+ * e_default_python - The Python that runs and debugs a script when nobody
+ * named one, found once per session.
+ *
+ * What the user gets: Run and the debugger work on a machine whose Python
+ * goes by its version's name only.  With none on the PATH the plain name is
+ * kept, so the editor says that python3 is missing.
+ * Return: "python3" when it is on the PATH, else the newest "python3.N"
+ * there, else "python3".
+ */
+const char *e_default_python(void)
+{
+ static char versioned[E_PYTHON_ROOM];
+ static const char *found;
+ int minor;
+
+ if (found)
+  return(found);
+ found = E_PYTHON;
+ if (e_cmd_in_path(E_PYTHON))
+  return(found);
+ for (minor = E_PYTHON_MINOR_MAX; minor >= 0; minor--)
+  if (WPE_FMT_WHOLE(versioned, E_PYTHON_MINOR_FMT, minor) == WPE_FMT_OK &&
+      e_cmd_in_path(versioned))
+  {
+   found = versioned;
+   break;
+  }
+ return(found);
+}
+
 /**
  * e_no_default_compiler - Say when a build step's program is a default
  * compiler that this machine does not have.
@@ -7319,7 +7357,7 @@ int e_ini_prog(ECNT *cn)
  e_prog.comp[4]->key = 'J';
  e_prog.comp[4]->x = 0;
  e_prog.comp[4]->intstr = WpeStrdup("${?*:warning:}${FILE}:${LINE}:*");
- e_prog.comp[5]->compiler = WpeStrdup("python3");
+ e_prog.comp[5]->compiler = WpeStrdup(e_default_python());
  e_prog.comp[5]->language = WpeStrdup("Python");
  e_prog.comp[5]->filepostfix = (char **)WpeExpArrayCreate(1, sizeof(char *), 1);
  e_prog.comp[5]->filepostfix[0] = WpeStrdup(".py");

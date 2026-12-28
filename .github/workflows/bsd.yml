@@ -193,9 +193,11 @@ jobs:
             # in https://cdn.openbsd.org/pub/OpenBSD/8.0/packages/amd64/index.txt
             # on 2026-11-19.  python-3.14.7 is the only python-3 there.
             # OpenBSD has no ncurses package (wide curses is in base) and its
-            # TLS is libtls in base, so openssl is not installed.
+            # TLS is libtls in base, so openssl is not installed.  The base gdb
+            # is 6.3, which the editor refuses; the package (17.2) installs
+            # egdb, which the editor starts first.
             pkg_add -I gmake metaauto autoconf%2.73 automake%1.19 pkgconf \
-              cairo pango json-c pcre2 libvterm python%3.14 \
+              cairo pango json-c pcre2 libvterm gdb python%3.14 \
               py3-test py3-pyte py3-wcwidth
             # twm, Xvfb and xdpyinfo are in OpenBSD's base X sets, not packages.
           run: |

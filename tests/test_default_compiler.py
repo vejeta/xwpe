@@ -22,6 +22,8 @@ from test_startplan_debug import _screen, _wait
 from wpe_driver import WpeSession
 
 F9 = "\033[20~"                    # Make: compile and link
+CTRL_F9 = "\033[20;5~"             # Run
+CTRL_G = "\x07"                    # then r: the debugger
 HELLO_C = '#include <stdio.h>\nint main(void)\n{\n puts("hello");\n return 0;\n}\n'
 HELLO_CPP = '#include <cstdio>\nint main()\n{\n std::puts("hello");\n return 0;\n}\n'
 BUILD_WAIT = 30                    # a compile and a link of a small file
@@ -115,6 +117,30 @@ def test_a_compiler_the_user_named_is_not_replaced(tmp_path):
         screen = _screen(s)
         made = _built(tmp_path, "hello")
     assert not made, "the user's compiler was replaced by cc:\n%s" % screen
+
+
+# @scenario SC-debug-170
+@pytest.mark.parametrize("installed,taken", [(("python3.9", "python3.14"), "python3.14"),
+                                             (("python3.14", "python3"), "python3")],
+                         ids=["only-with-a-version", "the-plain-name"])
+def test_python_is_found_by_the_name_the_machine_gives_it(tmp_path, installed, taken):
+    """NetBSD's packages give python3.14 and no python3: Run and the debugger
+    start the newest one there, and python3 itself wherever it is."""
+    require("python3")
+    log = tmp_path / "which"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in installed:
+        _script(bin_dir / name, 'echo %s >> %s\nPATH=%s exec %s "$@"\n' % (name, log, HOST_PATH, shutil.which("python3")))
+    (tmp_path / "home").mkdir()
+    env = {"HOME": str(tmp_path / "home"), "PATH": str(bin_dir)}
+    with WpeSession(str(tmp_path), "n = 6 * 7\nprint('says', n)\n", filename="t.py", env_extra=env) as s:
+        s.key(CTRL_F9, delay=1.0)
+        assert _wait(s, lambda: "says 42" in _screen(s), BUILD_WAIT), "it did not run:\n%s" % _screen(s)
+        assert set(log.read_text().split()) == {taken}, log.read_text()
+        s.key(CTRL_G, "r", delay=1.0)                     # no breakpoint: the script runs to its end
+        assert _wait(s, lambda: "End of Debugging" in _screen(s), BUILD_WAIT), "it was not debugged:\n%s" % _screen(s)
+    assert set(log.read_text().split()) == {taken}, log.read_text()
 
 
 # @scenario SC-debug-171
