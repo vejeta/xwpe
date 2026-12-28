@@ -45,6 +45,7 @@ static SCHIRM view_of_lower, view_of_upper;
 BUFFER *e_window_text(const FENSTER *f) { return f == &lower ? &text_of_lower : &text_of_upper; }
 SCHIRM *e_window_screen(const FENSTER *f) { return f == &lower ? &view_of_lower : &view_of_upper; }
 int wpe_paint_chrome_suppressed(void) { return 0; }
+int wpe_paint_modal_depth(void) { return 0; }
 int wpe_box_next_shown(int *slot, WpeBoxRect *at) { (void)slot; (void)at; return 0; }
 
 static int failures;

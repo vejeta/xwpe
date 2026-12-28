@@ -11,7 +11,7 @@
 #include "we_render.h"
 #include "edit.h"
 #include "we_thumb.h"            /* the thumb's geometry, shared with the drag and the terminal */
-#include "we_paint.h"            /* wpe_paint_chrome_suppressed */
+#include "we_paint.h"            /* wpe_paint_chrome_suppressed, wpe_paint_modal_depth */
 #include "we_layout.h"           /* wpe_box_next_shown: the cells a box covers */
 
 /* The canvas of the paint in progress; the helpers below read it, so each
@@ -47,6 +47,21 @@ static void chrome_rect(int x, int y, int w, int h, int ci)
  cairo_rectangle(cv->cr, x, y, w, h);
  cairo_fill(cv->cr);
  chrome_touch(x, y, w, h);
+}
+
+/**
+ * chrome_bar_blank - Empty a scroll bar's own cells and keep what is drawn next inside them.
+ *
+ * What the user gets: the bar looks the same however often it is painted.  The tip of an arrow is wider
+ * than its cell and half clear; painted again over a neighbour cell nobody emptied, it grew darker there.
+ * The caller ends the limit with cairo_restore.
+ */
+static void chrome_bar_blank(int x, int y, int w, int h, int ci)
+{
+ cairo_save(cv->cr);
+ cairo_rectangle(cv->cr, x, y, w, h);
+ cairo_clip(cv->cr);
+ chrome_rect(x, y, w, h, ci);
 }
 
 static void chrome_arrow_up(int cx, int cy, int sz, int ci)
@@ -112,7 +127,53 @@ static void chrome_hscroll_track(FENSTER *f, int *track_left_px, int *track_w_px
  *track_w_px = (f->e.x - 3) * fw - *track_left_px;
 }
 
-static void chrome_vscrollbar(FENSTER *f, int ci_bg, int ci_fg)
+/* What a window's bars show: how many rows and columns its text has, and the first of each in view. */
+typedef struct {
+ const FENSTER *f;
+ int rows, top, columns, left;
+} ChromeScroll;
+
+/* The places last painted with no box on the screen, by z-level. */
+static ChromeScroll chrome_shown[MAXEDT + 1];
+
+/** chrome_scroll_now - Where the text of @f stands at this moment. */
+static ChromeScroll chrome_scroll_now(const FENSTER *f)
+{
+ ChromeScroll at = { f, 0, 0, 0, 0 };
+
+ if (e_window_text(f))
+ {
+  at.rows = e_window_text(f)->mxlines;
+  at.columns = e_window_text(f)->mx.x;
+  at.top = e_window_screen(f)->c.y;
+  at.left = e_window_screen(f)->c.x;
+ }
+ return at;
+}
+
+/**
+ * chrome_scroll_shown - What the bars of the window @f at z-level @w are to show.
+ *
+ * What the user gets: a program's output that waits behind an open box moves
+ * nothing under it.  The text on the screen stays as it was until the box
+ * closes, and the thumbs beside it stay with that text.
+ */
+static ChromeScroll chrome_scroll_shown(const FENSTER *f, int w)
+{
+ int i;
+
+ if (wpe_paint_modal_depth() == 0)
+ {
+  chrome_shown[w] = chrome_scroll_now(f);
+  return chrome_shown[w];
+ }
+ for (i = 0; i <= MAXEDT; i++)
+  if (chrome_shown[i].f == f)
+   return chrome_shown[i];
+ return chrome_scroll_now(f);     /* a window that came with the box up */
+}
+
+static void chrome_vscrollbar(FENSTER *f, const ChromeScroll *at, int ci_bg, int ci_fg)
 {
  int fw = WpeRender.font_width;
  int fh = WpeRender.font_height;
@@ -129,10 +190,10 @@ static void chrome_vscrollbar(FENSTER *f, int ci_bg, int ci_fg)
  if (h < fh * 3)
   return;
 
- chrome_rect(col_x, top, fw, h, ci_bg);
-
+ chrome_bar_blank(col_x, top, fw, h, ci_bg);
  chrome_arrow_up(col_x + fw / 2, top + fh / 2, arrow_sz, ci_fg);
  chrome_arrow_down(col_x + fw / 2, bot - fh / 2, arrow_sz, ci_fg);
+ cairo_restore(cv->cr);
 
  track_top = top + fh;
  track_h = h - fh * 2;
@@ -143,9 +204,8 @@ static void chrome_vscrollbar(FENSTER *f, int ci_bg, int ci_fg)
 
  thumb_h = track_h;
  thumb_y = track_top;
- if (e_window_text(f) && e_window_text(f)->mxlines > 1)
-  chrome_thumb_geometry(track_top, track_h, e_window_text(f)->mxlines, ey - ay - 1,
-                        e_window_screen(f)->c.y, &thumb_y, &thumb_h);
+ if (at->rows > 1)
+  chrome_thumb_geometry(track_top, track_h, at->rows, ey - ay - 1, at->top, &thumb_y, &thumb_h);
  chrome_thumb(bar_x, thumb_y, bar_w, thumb_h, ci_fg);
 }
 
@@ -171,7 +231,7 @@ static void chrome_arrow_right(int cx, int cy, int sz, int ci)
  chrome_touch_arrow(cx, cy, sz);
 }
 
-static void chrome_hscrollbar(FENSTER *f, int ci_bg, int ci_fg)
+static void chrome_hscrollbar(FENSTER *f, const ChromeScroll *at, int ci_bg, int ci_fg)
 {
  int fw = WpeRender.font_width;
  int fh = WpeRender.font_height;
@@ -190,13 +250,14 @@ static void chrome_hscrollbar(FENSTER *f, int ci_bg, int ci_fg)
  if (w < fw * 5)
   return;
 
- chrome_rect(left, row_y, w, fh, ci_bg);
+ chrome_bar_blank(left, row_y, w, fh, ci_bg);
 
  /* Arrows sit at the two ends of the bar (left..right); the draggable thumb
     lives in the narrower track between them, whose span is owned by
     chrome_hscroll_track so paint/hit/drag agree. */
  chrome_arrow_left(left + fw / 2, row_y + fh / 2, arrow_sz, ci_fg);
  chrome_arrow_right(right - fw / 2, row_y + fh / 2, arrow_sz, ci_fg);
+ cairo_restore(cv->cr);
 
  chrome_hscroll_track(f, &track_left, &track_w);
  if (track_w <= 0)
@@ -206,9 +267,8 @@ static void chrome_hscrollbar(FENSTER *f, int ci_bg, int ci_fg)
 
  thumb_w = track_w;
  thumb_x = track_left;
- if (e_window_text(f) && e_window_text(f)->mx.x > 1)
-  chrome_thumb_geometry(track_left, track_w, e_window_text(f)->mx.x, ex - ax - 1,
-                        e_window_screen(f)->c.x, &thumb_x, &thumb_w);
+ if (at->columns > 1)
+  chrome_thumb_geometry(track_left, track_w, at->columns, ex - ax - 1, at->left, &thumb_x, &thumb_w);
  chrome_thumb(thumb_x, bar_y, thumb_w, bar_h, ci_fg);
 }
 
@@ -348,16 +408,17 @@ static void chrome_paint_window_scrollbars(ECNT *ed, FENSTER *f, int w,
 {
  int track = is_active ? CHROME_BAR_TRACK_ACTIVE : CHROME_BAR_TRACK_INACTIVE;
  int thumb = is_active ? CHROME_BAR_THUMB_ACTIVE : CHROME_BAR_THUMB_INACTIVE;
+ ChromeScroll at = chrome_scroll_shown(f, w);
 
  if (chrome_col_content_visible(ed, f, f->e.x - 1, w))
-  chrome_vscrollbar(f, track, thumb);
+  chrome_vscrollbar(f, &at, track, thumb);
  /* A scrollbar is a run of requests of its own, and a display library may
     report a broken connection from inside the one that flushed: the bar
     after it is left alone, silently, as the cell loops leave the cells after
     one. */
  if (chrome_row_content_visible(ed, f, f->e.y - 1, w) &&
      (!cv->usable || cv->usable()))
-  chrome_hscrollbar(f, track, thumb);
+  chrome_hscrollbar(f, &at, track, thumb);
 }
 
 void wpe_chrome_paint(const WpeChromeCanvas *canvas)
