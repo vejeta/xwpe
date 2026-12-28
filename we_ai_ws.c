@@ -8316,6 +8316,7 @@ static int           ws_heap_in;        /* since the last line about it: files t
 static int           ws_heap_his;       /* and files of his that stood in the place of an old one */
 static int           ws_heap_deleted;   /* and files that were deleted for good */
 static int           ws_heap_took;      /* the file r is at went in */
+static int           ws_heap_was_cut;   /* the review is of an earlier start, and that editor ended in the middle of its r */
 static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
 #define WS_HEAP_LEAF "basket"            /* the folder's name, in the checkpoint's folder, for an editor that is killed */
 
@@ -8443,6 +8444,7 @@ static void ws_heap_settle(FENSTER *f)
 
  if (ck_mode != WS_CK_KEPT || ck_back_way || ws_heap.fd >= 0 || ws_open_path(WS_HEAP_LEAF, at, sizeof at) != 0 ||
      wpe_journal_read(at, &text, &len, &why) != 0) return;
+ ws_heap_was_cut = 1;
  if (wpe_fileop_heap_open(&ws_heap, text, &o) == 0) {
   ws_heap.files = 1;                       /* so many that it is never taken for an empty one */
   wpe_ai_message("[AI] an earlier revert was cut off", f);
@@ -8594,6 +8596,32 @@ static int ws_is_still_unreadable(const WpeKeptFile *k)
 }
 
 /**
+ * ws_kept_is_half_done - Was the editor killed after r had put his file into the wastebasket and before the old text was back?
+ *
+ * What the user gets: r goes on with that file.  The name is free then, or holds the beginning of the old text; for
+ * a change of his own it would be left, and the old text would go with the checkpoint.
+ */
+static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t size)
+{
+ char snap[WPE_PATH_SIZE], *old;
+ WpeReadOutcome ro;
+ WpeCkText begins;
+ size_t len;
+ int same;
+
+ if (!k->his_over || !ws_heap_was_cut) return 0;
+ if (now->what == WS_ID_GONE) return 1;
+ if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
+ old = ws_read_before_image(snap, &len, &ro);
+ if (!old) return 0;
+ memset(&begins, 0, sizeof begins);
+ if (size < len) ws_text_of_bytes(&begins, old, size);
+ same = begins.known && strcmp(begins.hex, now->sha) == 0;
+ free(old);
+ return same;
+}
+
+/**
  * ws_kept_judge - How a file of the kept list stands now, by its bytes.
  * @k: the entry; @now: receives the identity the answer was made from.
  *
@@ -8615,6 +8643,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
   as_left = now->what == WS_ID_GONE;
   break;
  case WPE_KEPT_CHANGED:
+  as_left |= ws_kept_is_half_done(k, now, size);
   break;
  case WPE_KEPT_ALONE:
   return WS_KEPT_NO_COPY;
@@ -8635,6 +8664,7 @@ static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, con
  if (stands == WS_KEPT_NO_COPY)
   return now->what == WS_ID_GONE ? WPE_CK_REMOVED_NO_COPY : WPE_CK_CHANGED_NO_COPY;
  if (k->what == WPE_KEPT_MADE) return WPE_CK_CREATED;
+ if (now->what == WS_ID_GONE) return WPE_CK_REMOVED;      /* by the run, or by an r that was cut off */
  return k->what == WPE_KEPT_REMOVED ? WPE_CK_REMOVED : WPE_CK_STAYED;
 }
 
@@ -8804,7 +8834,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
  if (k->in_basket && (back = ws_heap_give_back(f, path)) != 0) return back > 0 ? 0 : -1;
  if (!ws_kept_copy_is_whole(k)) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- if (!k->his_over) return ws_restore_snapshot(f, path);
+ if (!k->his_over || now.what != WS_ID_FILE || strcmp(now.sha, k->after) != 0) return ws_restore_snapshot(f, path);      /* his file is not there, or not any more */
  back = ws_his_goes_to_basket(f, path);
  return back != 0 ? back : ws_his_came_back(f, path, ws_restore_snapshot(f, path));
 }
@@ -9152,6 +9182,7 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
+ ws_heap_was_cut = 0;
  ck_back_way = 0;
 }
 
@@ -10025,6 +10056,7 @@ static int ws_his_goes_to_basket(FENSTER *f, const char *path)
  if (line) wpe_ai_pane_error(f, line);
  free(line);
  wpe_ai_trace("changeset revert put his file into the basket %s", path);
+ wpe_ai_mock_hold("his-in-basket");
  return 0;
 }
 
