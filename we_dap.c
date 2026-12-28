@@ -197,6 +197,8 @@ struct e_dap_session {
  int           thread_id;     /* current stopped thread             */
  int           frame_id;      /* current top frame (for evaluate)   */
  int           ended;
+ int           launch_told;   /* the adapter answered the launch, or named
+                                 or stopped the program: it did start it  */
  int           program_ended; /* `terminated` or `exited` said so    */
  int           end_pending;   /* it did; the host is told of the end when
                                  the adapter can send no more output   */
@@ -1270,6 +1272,7 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
 
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
+ s->launch_told = 1;
  dap_note_panic_hit(s, body);
  s->thread_id = obj_int(body, "threadId", s->thread_id);
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
@@ -1446,7 +1449,10 @@ static void dap_late_launch_refusal(e_dap_session *s, struct json_object *m)
 {
  const char *command = obj_str(m, "command");
 
- if (!dap_response_refused(m) || !command || strcmp(command, "launch"))
+ if (!command || strcmp(command, "launch"))
+  return;
+ s->launch_told = 1;
+ if (!dap_response_refused(m))
   return;
  free(s->launch_refusal);
  s->launch_refusal = strdup(dap_refusal_text(m));
@@ -1638,6 +1644,7 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
  */
 static void dap_process_event(e_dap_session *s, struct json_object *body)
 {
+ s->launch_told = 1;
  s->forward_output = 1;
  dap_note_program_pid(s, body);
 }
@@ -2170,6 +2177,52 @@ void e_dap_requests_init(e_dap_session *s, const E_D_REQ_IO *io,
 }
 
 /**
+ * dap_launch_is_silent - Is the program taken for a running one, though the
+ * adapter has said nothing of it?
+ * @s: the session.
+ *
+ * gdb and lldb-dap answer the launch only after the start's last answer, and
+ * name the program in a `process` event; dlv answers it before.  A stop or
+ * the end says as much.
+ * Return: 1 when it is.
+ */
+static int dap_launch_is_silent(const e_dap_session *s)
+{
+ return s->step == DAP_STEP_READY && s->run == DAP_RUN_GOING && !s->launch_told && !s->ended && !s->eof;
+}
+
+/**
+ * dap_launch_watch - The start is done: count the time until the adapter says
+ * something of the program.
+ * @s: the session; without the host's timers (the C tests) nothing is counted.
+ */
+static void dap_launch_watch(e_dap_session *s)
+{
+ if (!s->rio || !dap_launch_is_silent(s))
+  return;
+ dap_arm(s, E_D_TIMER_LAUNCH, (long)s->deadline_s * E_D_REQ_SECOND_MS);
+}
+
+/**
+ * dap_launch_say_silent - Tell him that the program the row shows as running
+ * may never have started, and how to leave.
+ * @s: the session.
+ *
+ * Nothing is refused: an adapter that reads the symbols of a large program may
+ * need longer, and the session goes on when it speaks.
+ */
+static void dap_launch_say_silent(const e_dap_session *s)
+{
+ char msg[E_D_REQ_MSG_MAX];
+ const char *name = s->rio->name ? s->rio->name : "the debug adapter";
+
+ if (!s->rio->notice || !dap_launch_is_silent(s))
+  return;
+ snprintf(msg, sizeof msg, E_D_LAUNCH_SILENT_FMT, name, s->deadline_s);
+ s->rio->notice(msg, s->rio->io);
+}
+
+/**
  * dap_call_say_given_up - The sentence the deadline leaves on the status
  * row: which request was not answered, within how long, and how to leave.
  * @s: the session; @p: the request.
@@ -2228,6 +2281,11 @@ void e_dap_request_timer(e_dap_session *s, int which)
 
  if (!s || !s->rio)
   return;
+ if (which == E_D_TIMER_LAUNCH)
+ {
+  dap_launch_say_silent(s);
+  return;
+ }
  if (which == E_D_TIMER_DEADLINE && s->end_pending)
  {
   dap_program_end_finish(s);    /* the adapter neither answered nor ended */
@@ -2922,6 +2980,7 @@ static int dap_spawn_stdio(e_dap_session *s, char *const argv[],
  */
 
 static void dap_send_configuration(e_dap_session *s);
+static void dap_launch_watch(e_dap_session *s);
 
 /**
  * dap_send_initialize - Send the initialize request, the adapter's first.
@@ -3138,6 +3197,9 @@ static void dap_start_advance(e_dap_session *s)
     dap_send_launch(s);
    break;
   case DAP_STEP_LAUNCH:
+   s->launch_told = 1;
+   dap_send_configuration(s);
+   break;
   case DAP_STEP_INITIALIZED:
    dap_send_configuration(s);
    break;
@@ -3150,6 +3212,7 @@ static void dap_start_advance(e_dap_session *s)
   case DAP_STEP_CONFIGURED:
    s->step = DAP_STEP_READY;
    dap_run_after_start(s);
+   dap_launch_watch(s);
    break;
   default:
    break;

@@ -28,6 +28,10 @@ Bugs fixed in 1.6.x:
 * F7 after a Pause in a library call, under the debug adapters, comes back to
   your code, as F8 does; it opened an error box about a library file.  Rows:
   tests/test_pause_in_a_wait.py.
+* A debug adapter that takes the start and then says nothing of the program
+  (gdb 17.1, when the program is not there) is named after 30 seconds, with
+  the way out.  The bar showed a program that ran, and Pause did nothing.  Row:
+  test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

@@ -8411,6 +8411,51 @@ def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_p
             "the bar still names Pause for a program that never ran:\n%s" % _screen(w)
 
 
+# gdb takes the start and then says nothing of the program: no answer to the launch, no process, no stop (gdb
+# 17.1 did so for a program that is not there).  The bar shows a program that runs, and Pause has nobody to ask.
+LAUNCH_WORD_S = 3
+RUST_WAITS_FOR_HIM = ("fn main() {\n    let mut line = String::new();\n    std::io::stdin().read_line(&mut line).unwrap();\n"
+                      "    println!(\"{}\", line.len());\n}\n")
+SILENT_LAUNCH = "gdb has said nothing of your program in %s s: Debug > Quit ends it"
+
+
+def _short_answer(env):
+    """@env with a short time for the debugger's answers; (the environment, the seconds in the sentence)."""
+    seconds = gui_owner.product_duration("XWPE_DEBUG_ANSWER_TIMEOUT", LAUNCH_WORD_S)
+    return dict(env, XWPE_DEBUG_ANSWER_TIMEOUT=seconds), seconds
+
+
+# @scenario SC-debug-17
+def test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out(tmp_path):
+    _need("rustc", "gdb")
+    env, seconds = _short_answer({"XWPE_DAP_ADAPTER": "gdb", "XWPE_STUB_LAUNCH_UNANSWERED": "1",
+                                  "PATH": NO_PROGRAM_GDB_DIR + ":" + os.environ.get("PATH", "")})
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: SILENT_LAUNCH % seconds in _bottom_bar(w), RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_F2_KEY, delay=1.0)
+        assert _wait_for(w, lambda: "Quit Debugger ?" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key("y", delay=1.0)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the key the sentence names should end the session:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-17
+@pytest.mark.parametrize("adapter,tool", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_a_program_that_runs_long_is_not_taken_for_a_silent_launch(tmp_path, adapter, tool):
+    """The adapter named the program it started: however long it runs with no stop, nobody is told to leave."""
+    _need("rustc", tool)
+    trace = tmp_path / "ui.trace"
+    env, _seconds = _short_answer({"XWPE_DAP_ADAPTER": adapter, "XWPE_UI_TRACE": str(trace)})
+    with WpeSession(str(tmp_path), RUST_WAITS_FOR_HIM, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), STEP_TIMEOUT_S), _screen(w)
+        w._drain(2 * LAUNCH_WORD_S)
+        assert "said nothing of your program" not in trace.read_text(), ui_trace_tail(trace)
+
+
 # @scenario SC-debug-01
 def test_a_gdb_that_goes_silent_at_the_signal_question_still_shows_the_stop(
         tmp_path):

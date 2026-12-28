@@ -599,6 +599,11 @@ environment variable @env{XWPE_DEBUG_ANSWER_TIMEOUT} to a number of
 seconds before you start xwpe.  Debug > Quit ends the session at any
 moment.
 
+A debug adapter can take the start and then say nothing of the program: the
+bar names Pause, and nothing runs.  After the same time the status row says
+@samp{gdb has said nothing of your program in 30 s: Debug > Quit ends it}.
+Nothing is given up: a program that only starts late goes on.
+
 A command xwpe cannot give the debugger at all is said the same way,
 naming the command and the reason: a command longer than the debugger
 takes (dbx and xdb keep 255 bytes), a debugger that still owes an old

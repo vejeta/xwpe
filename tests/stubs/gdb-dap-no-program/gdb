@@ -8,6 +8,8 @@ And the answer to it is this file's: gdb 18.1 answers configurationDone with
 success and only then refuses the launch, which is the late refusal the editor
 must not take for a program that runs; gdb 17.1 did not send that refusal, so
 it is written here, behind the answer to configurationDone, whatever the gdb.
+With XWPE_STUB_LAUNCH_UNANSWERED set it is not written either, and the editor
+hears nothing of the program, as with that 17.1.
 
 Nothing here waits on a clock.  SIGINT is passed to gdb.
 """
@@ -24,7 +26,8 @@ MISSING = "/nonexistent-folder/the-program"
 HEADER_END = b"\r\n\r\n"
 READ_MAX = 65536
 REFUSAL_SEQ = 1000000          # past every number gdb gives a message of so short a session
-launch_seq = []                # the number of the editor's launch request, once it was sent
+UNANSWERED = bool(os.environ.get("XWPE_STUB_LAUNCH_UNANSWERED"))
+launch_seq = []               # the number of the editor's launch request, once it was sent
 
 
 def real_gdb():
@@ -98,7 +101,7 @@ def to_editor(body):
     if answers == "launch":
         return
     os.write(1, framed(body))
-    if answers == "configurationDone" and launch_seq:
+    if answers == "configurationDone" and launch_seq and not UNANSWERED:
         os.write(1, framed(refusal()))
 
 
