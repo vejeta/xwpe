@@ -5379,11 +5379,6 @@ static POINT e_line_spot(BUFFER *b, int row, int off)
  POINT p;
 
  e_buffer_line_point(b, row, off, &p);
- while (p.x >= wpe_row_len(b, p.y) && wpe_row_is_continuation(b, p.y + 1))
- {
-  p.x -= wpe_row_len(b, p.y);
-  p.y++;
- }
  return(p);
 }
 
