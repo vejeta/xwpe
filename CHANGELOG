@@ -37,6 +37,14 @@ Bugs fixed in 1.6.x:
   The same happens without emptying the field when it still holds the default
   address (http://localhost:11434) and nothing answers there. An address you
   typed is never searched past: the message says that nothing answered at it.
+  A server that answers without giving a model is named with the reason: it
+  wants a key, or it has none yet (with Ollama: ollama pull <model>).
+* Cancel in Options > AI now takes back everything in the session: the
+  Endpoint, model, provider and key that Alt-M or Alt-V had already set stayed
+  in use, although the dialog was cancelled.
+* A model name made of blanks only is no longer offered.
+* On a small screen the Model list's waiting line and key row stay inside
+  their box, and the address keeps its port.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,
