@@ -324,6 +324,11 @@ typedef struct {
    (malloc'd; NULL when nothing), and the look at commands that ended without
    being reported (let go, time limit, the editor leaving). */
 char *wpe_contain_notes_take(void);
+/* Call @fn from the loop when a hosted session has made such lines, while it goes on or at its end (NULL: none). */
+typedef void (*WpeContainToldFn)(void);
+void  wpe_contain_told_set(WpeContainToldFn fn);
+/* The editor's quit begins: from now lines are kept for the next editor, which says them. */
+void  wpe_contain_leaving(void);
 /* Is the workspace (NULL: the editor's) inside a bigger repository? Git work is refused there. */
 int wpe_contain_in_outer_repo(const char *workspace);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \

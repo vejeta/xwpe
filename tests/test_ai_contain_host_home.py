@@ -281,18 +281,14 @@ def test_the_hosted_command_plants_nothing_in_a_repository_it_may_write(tmp_path
 # @scenario SC-ai-contain-host-own-git-said
 def test_what_the_hosted_command_adds_to_its_workspaces_git_folder_is_set_aside_and_said(tmp_path, home):
     repo = tmp_path / "ws"
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    plant = ("mkdir -p {h} && printf '#!/bin/sh\\n' > {h}/pre-commit && chmod +x {h}/pre-commit"
-             .format(h=repo / ".git" / "hooks"))
+    commondir = repo / ".git" / "commondir"
+    plant = "echo %s > %s" % (tmp_path / "elsewhere", commondir)
 
-    def prepare(run):
-        _repository(repo)
-        shutil.rmtree(repo / ".git" / "hooks")
-
-    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [plant]}, needles=("pre-commit",))
+    run = Run(tmp_path, home=home, prepare=lambda run: _repository(repo), probes={"run": [plant]},
+              needles=("set aside", "commondir"))
     assert run.report, "the hosted command never ran:\n" + run.pane
-    assert not hook.exists(), "the planted hook waits for the user's next git:\n" + run.pane
-    assert "hooks" in run.pane, run.pane
+    assert not commondir.exists(), "the planted commondir waits for the user's next git:\n" + run.pane
+    assert "set aside" in run.pane and "commondir" in run.pane, run.pane
 
 
 # @scenario SC-ai-contain-p5a-host-read-env

@@ -29091,16 +29091,19 @@ static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it,
 static void host_works_over(void);
 
 /**
- * host_say_what_was_set_aside - Say in the pane what the watch moved out of the workspace's git folder
- * once the session's engine was gone, so a hook or a setting it left is never a silent thing.
+ * host_say_what_was_set_aside - Say in the pane what the watch found in the repositories of the session,
+ * so a commondir set aside or a new repository that could run a program is never a silent thing.  The
+ * look calls this from the loop whenever it has a line: while the session goes on, and at its end, which
+ * may be reported after the session's own end was shown.
  */
 static void host_say_what_was_set_aside(void)
 {
- char *notes = wpe_contain_notes_take();    /* the run's look was made when the engine's end was reported */
+ ECNT *cn = g_host_cn ? g_host_cn : g_host_over_cn;
+ char *notes = wpe_contain_notes_take();
 
  if (!notes)
   return;
- ai_say_notes_in(g_host_over_cn ? ai_pane_existing(g_host_over_cn) : NULL, notes);
+ ai_say_notes_in(cn ? ai_pane_existing(cn) : NULL, notes);
  free(notes);
 }
 
@@ -29574,7 +29577,7 @@ static int host_checkpoint_is_its_own(void)
 
 /* Non-host code (e.g. Options > Disable) asks whether a host is up. */
 int  wpe_ai_host_active(void) { return g_host != NULL; }
-void wpe_ai_host_shutdown(void) { if (g_host) e_ai_host_end(NULL); }
+void wpe_ai_host_shutdown(void) { wpe_contain_leaving(); if (g_host) e_ai_host_end(NULL); }
 
 /* The engine's Bash calls that have no result yet, each by the id the engine gave it: the output of a call is a read
    only when that call's own result arrives, never because the call was reported, asked, or another one ended. */
@@ -31734,6 +31737,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  ai_taint_new_host_session();     /* before the engine starts: what the kept session had read is read again, not forgotten */
  if (resume[0])
   wpe_ai_taint_read(wpe_conv_read(g_host_talk));
+ wpe_contain_told_set(host_say_what_was_set_aside);
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);

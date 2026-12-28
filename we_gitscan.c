@@ -1,4 +1,6 @@
 /* we_gitscan.c -- where the git entries of a workspace are.  See we_gitscan.h. */
+#include <ctype.h>
+#include "we_fmt.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -52,6 +54,23 @@ const char *const *wpe_git_data_names(void)
 const char *const *wpe_git_readonly_names(void)
 {
  return gs_readonly_names;
+}
+
+/** wpe_git_holdable_folders - See we_gitscan.h. */
+const char *const *wpe_git_holdable_folders(void)
+{
+ static const char *const folders[] = { "hooks", "info", "modules", "worktrees", NULL };
+
+ return folders;
+}
+
+/** wpe_git_holdable_files - See we_gitscan.h. */
+const char *const *wpe_git_holdable_files(int linked)
+{
+ static const char *const own[] = { "config.worktree", "config", NULL };
+ static const char *const of_linked[] = { "config.worktree", NULL };
+
+ return linked ? of_linked : own;
 }
 
 /** gs_is_folder - Is @path a folder, not through a link? */
@@ -619,6 +638,221 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino)
   if (scan_latest->git_dev[i] == dev && scan_latest->git_ino[i] == ino)
    return 1;
  return 0;
+}
+
+/* ---- what a repository brought with it that git would run ---- */
+
+#define GS_HOOKS            "hooks"
+#define GS_CONFIG_WORKTREE  "config.worktree"
+#define GS_HOOK_SAMPLE      ".sample"
+#define GS_KEY_MAX          64
+#define GS_URL_HELPER       "::"     /* "<helper>::<address>": git runs a program for it */
+#define GS_EXEC_BITS        (S_IXUSR | S_IXGRP | S_IXOTH)
+
+/** wpe_git_commondir_path - See we_gitscan.h. */
+int wpe_git_commondir_path(const char *gitdir, char *out, size_t n)
+{
+ return wpe_path_join(out, n, gitdir, GS_COMMONDIR) == 0 ? 0 : -1;
+}
+
+/** wpe_git_is_worktree_folder - See we_gitscan.h. */
+int wpe_git_is_worktree_folder(const char *dir)
+{
+ const char *leaf = strrchr(dir, '/');
+ size_t n = leaf ? (size_t)(leaf - dir) : 0, k = strlen("/" GS_WORKTREES);
+
+ return n >= k && strncmp(dir + n - k, "/" GS_WORKTREES, k) == 0;
+}
+
+/* The settings git and everyday work write that name no program: "section.key", "*" for every key. */
+static const char *const gs_plain_keys[] = {
+ "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates", "core.ignorecase",
+ "core.precomposeunicode", "core.symlinks", "core.worktree", "core.autocrlf", "core.safecrlf", "core.eol",
+ "core.quotepath", "core.untrackedcache", "core.sparsecheckout", "core.sparsecheckoutcone",
+ "core.sharedrepository", "core.compression", "core.protecthfs", "core.protectntfs", "core.abbrev",
+ "core.whitespace", "core.splitindex", "core.commitgraph", "core.multipackindex", "extensions.*", "user.*",
+ "color.*", "branch.*", "remote.url", "remote.pushurl", "remote.fetch", "remote.push", "remote.tagopt",
+ "remote.mirror", "remote.prune", "remote.promisor", "remote.partialclonefilter", "submodule.url",
+ "submodule.active", "submodule.branch", "submodule.update", "submodule.ignore", "push.*", "pull.*",
+ "init.*", "fetch.*", "status.*", "log.*", "advice.*", "rerere.*", "index.*", "pack.*", "transfer.*",
+ "gc.auto", "merge.ff", "merge.conflictstyle", "commit.gpgsign", "lfs.url", "lfs.repositoryformatversion", NULL
+};
+
+/** gs_value_is_plain - Is the value of a plain key one that still names no program? */
+static int gs_value_is_plain(const char *key, const char *value)
+{
+ size_t n = strlen(key);
+
+ if (n > 3 && strcmp(key + n - 3, "url") == 0 && strstr(value, GS_URL_HELPER))
+  return 0;
+ return strcmp(key, "submodule.update") != 0 || value[0] != '!';
+}
+
+/** gs_key_is_plain - Is "section.key" with @value one git or everyday work writes, naming no program? */
+static int gs_key_is_plain(const char *key, const char *value)
+{
+ size_t i, n;
+
+ if (strcmp(key, "core.fsmonitor") == 0)
+  return strcasecmp(value, "true") == 0 || strcasecmp(value, "false") == 0;   /* git's own monitor, or none */
+ for (i = 0; gs_plain_keys[i]; i++) {
+  n = strlen(gs_plain_keys[i]);
+  if (gs_plain_keys[i][n - 1] == '*' ? strncmp(key, gs_plain_keys[i], n - 1) == 0 : strcmp(key, gs_plain_keys[i]) == 0)
+   return gs_value_is_plain(key, value);
+ }
+ return 0;
+}
+
+/** The bytes git takes for the name of a section or of a key. */
+#define GS_NAME_BYTES "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+
+/** gs_word - Copy the name at @p, lowercased, into @out; the first byte after it. */
+static const char *gs_word(const char *p, char *out, size_t n)
+{
+ size_t i, len = strspn(p, GS_NAME_BYTES);
+
+ for (i = 0; i < len && i + 1 < n; i++)
+  out[i] = (char)tolower((unsigned char)p[i]);
+ out[i] = '\0';
+ return p + len;
+}
+
+/** gs_section - Take the "[section ...]" at @p into @section; the first byte after its bracket. */
+static const char *gs_section(const char *p, char *section, size_t n)
+{
+ int quoted = 0;
+
+ for (p = gs_word(p + 1, section, n); *p && (quoted || *p != ']'); p++) {
+  if (*p == '\\' && p[1])
+   p++;
+  else if (*p == '"')
+   quoted = !quoted;
+ }
+ return *p ? p + 1 : p;
+}
+
+/** gs_value_goes_on - Does this value go on in the next line (a backslash at its end, outside a comment)? */
+static int gs_value_goes_on(const char *p)
+{
+ int quoted = 0;
+
+ for (; *p; p++) {
+  if (*p == '\\') {
+   if (!p[1])
+    return 1;
+   p++;
+  } else if (*p == '"') {
+   quoted = !quoted;
+  } else if (!quoted && (*p == '#' || *p == ';')) {
+   return 0;
+  }
+ }
+ return 0;
+}
+
+/**
+ * gs_line_key - One line of a config: take its section and its key.
+ * @section: the section in force, updated; @goes_on: set when the value goes on in the next line;
+ * @key: receives "section.key" of a setting that could name a program.
+ * Return: 1 for such a setting.
+ */
+static int gs_line_key(const char *line, char *section, int *goes_on, char *key, size_t n)
+{
+ char name[GS_KEY_MAX], value[GS_LINE_MAX];
+ const char *p = line + strspn(line, " \t\r");
+ size_t len;
+
+ if (*p == '[')
+  p = gs_section(p, section, GS_KEY_MAX);
+ p += strspn(p, " \t\r");
+ if (!*p || *p == '#' || *p == ';')
+  return 0;
+ p = gs_word(p, name, sizeof name);
+ p += strspn(p, " \t");
+ if (*p == '=')
+  p += 1 + strspn(p + 1, " \t");
+ *goes_on = gs_value_goes_on(p);
+ len = strcspn(p, "\r#;");
+ while (len && (p[len - 1] == ' ' || p[len - 1] == '\t'))
+  len--;
+ if (len > 1 && p[0] == '"' && p[len - 1] == '"') {
+  p++;
+  len -= 2;
+ }
+ if (wpe_fmt_whole(key, n, "%s.%s", section, name) != 0)
+  return 1;
+ if (len >= sizeof value)
+  len = sizeof value - 1;
+ memcpy(value, p, len);
+ value[len] = '\0';
+ return !gs_key_is_plain(key, value);
+}
+
+/** gs_config_runs - Has the config @file of @dir a setting that could name a program?  @what receives it. */
+static int gs_config_runs(const char *dir, const char *file, char *what, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
+ char path[WPE_PATH_SIZE], section[GS_KEY_MAX] = "", key[2 * GS_KEY_MAX], *text, *line, *next;
+ WpeReadOutcome outcome;
+ struct stat st;
+ size_t len = 0;
+ int goes_on = 0, found = 0;
+
+ if (wpe_path_join(path, sizeof path, dir, file) != 0 || lstat(path, &st) != 0)
+  return 0;
+ text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
+ if (!text) {
+  wpe_fmt_shown(what, n, "%s (not read)", file);
+  return 1;
+ }
+ line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
+ for (; line && !found; line = next) {
+  next = strchr(line, '\n');
+  if (next)
+   *next++ = '\0';
+  if (goes_on)
+   goes_on = gs_value_goes_on(line);
+  else if (gs_line_key(line, section, &goes_on, key, sizeof key)) {
+   wpe_fmt_shown(what, n, "%s %s", file, key);
+   found = 1;
+  }
+ }
+ free(text);
+ return found;
+}
+
+/** gs_hooks_run - Has @dir a hook git would run?  @what receives its name. */
+static int gs_hooks_run(const char *dir, char *what, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("a repository's hooks");
+ char hooks[WPE_PATH_SIZE], one[WPE_PATH_SIZE];
+ WpeReadOutcome outcome;
+ struct dirent *e;
+ struct stat st;
+ DIR *d;
+ int found = 0;
+
+ if (wpe_path_join(hooks, sizeof hooks, dir, GS_HOOKS) != 0 || !(d = wpe_read_folder(hooks, &ask, &outcome)))
+  return 0;
+ while (!found && (e = readdir(d)) != NULL) {
+  size_t len = strlen(e->d_name), end = strlen(GS_HOOK_SAMPLE);
+
+  if ((len > end && strcmp(e->d_name + len - end, GS_HOOK_SAMPLE) == 0) ||
+      wpe_path_join(one, sizeof one, hooks, e->d_name) != 0 || stat(one, &st) != 0 ||
+      !S_ISREG(st.st_mode) || !(st.st_mode & GS_EXEC_BITS))
+   continue;
+  wpe_fmt_shown(what, n, GS_HOOKS "/%s", e->d_name);
+  found = 1;
+ }
+ closedir(d);
+ return found;
+}
+
+/** wpe_git_runs_programs - See we_gitscan.h. */
+int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n)
+{
+ return gs_hooks_run(common, what, n) || gs_config_runs(common, GS_CONFIG, what, n) ||
+        gs_config_runs(gitdir, GS_CONFIG_WORKTREE, what, n);
 }
 
 /** wpe_git_scan_free - Free what wpe_git_scan found. */

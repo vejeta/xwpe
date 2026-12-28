@@ -23,6 +23,7 @@ tests/test_ai_contain_stage2.py T1 6 the probe scripts of this tree it runs with
 tests/test_ai_contain_floor.py T1 5 the sandbox helper under test and the mutated copies of it the row compiles (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, a stand-in sleep as the process to signal or to leave alone, and a copy of sleep running from the row's workspace as a protected program that is running; no engine and no tool of the farm
 tests/test_ai_fix_build_quoting.py T1 1 sh -c with PATH "fakebin:/usr/bin:/bin"; no engine in /usr/bin here, other machines may differ (a later pass moves it onto run_tool)
 tests/test_debugger_command_length.py T1 1 runs a program the row compiled
+tests/test_ai_contain_host_git_held.py T1 1 the user's own shell, a line of his git commands (submodules among them), with host_git's environment and a deadline
 tests/test_host_git.py T1 1 the premise row starts the machine's git by its path, without the owner, to show the detached process the owner prevents; the row collects it by its pid
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist

@@ -88,15 +88,39 @@ void wpe_git_scan_free(WpeGitScan *s);
    through, which a command with git work may not change: NULL-terminated. */
 const char *const *wpe_git_readonly_names(void);
 
+/* The read-only names that git takes empty as it takes them absent, so they can be made and held before a
+   command that could otherwise create them: folders (not for a linked worktree's own folder) and files (@linked:
+   for such a folder).  NULL-terminated. */
+const char *const *wpe_git_holdable_folders(void);
+const char *const *wpe_git_holdable_files(int linked);
+
 /* All the names a git folder keeps its data under (the read-only names, HEAD,
    objects, refs, logs, index, packed-refs): for a git folder that is the
    workspace's own root, where one bind over the whole folder would make the
    workspace unwritable, so each name is shown read-only instead. */
 const char *const *wpe_git_data_names(void);
 
-/* This file does not read a config: what a config names (an include, a hooks
-   folder, a filter, an alias) is git's to say, and the review asks git
-   (we_gitfacts.h). */
+/* What a config names (an include, a hooks folder, a filter, an alias) is git's
+   to say, and the review asks git (we_gitfacts.h).  The one look here,
+   wpe_git_runs_programs, only words a warning and follows nothing. */
+
+/* The path of the file by which the git folder @gitdir would take its settings and hooks from another one.
+   0, or -1 when it does not fit. */
+int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
+
+/* Is @dir the folder a repository keeps for a linked worktree of its own? */
+int wpe_git_is_worktree_folder(const char *dir);
+
+/**
+ * wpe_git_runs_programs - Could the user's git run a program this repository brought with it?
+ * @common: the folder that holds its config and hooks; @gitdir: its git folder; @what: receives the first such
+ * thing ("hooks/pre-commit", "config core.fsmonitor").
+ * Return: 1 when it could, else 0.
+ *
+ * What the user gets: a repository that appeared during a session is named before he runs git in it.  Any
+ * setting that is not one of those git and everyday work write is taken for one that could name a program.
+ */
+int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n);
 
 /**
  * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?

@@ -81,6 +81,8 @@ static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
 static void contain_reach_free(WpeContainView *v);
 static int contain_masked(const WpeContainView *v, const char *path);
+static int contain_host_write_list(WpeContainList *out);
+static int contain_watch_host(WpeGitWatch *watch);
 /* The resolver file the system's name servers are read from (contain_dns_system judges it, contain_dns_is_system names it). */
 #define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -4650,8 +4652,13 @@ static const struct {
  { ".local/share/mise/installs/node", "etc/npmrc" }, { ".local/share/mise/installs/nodejs", "etc/npmrc" },
  { ".nodenv/versions", "etc/npmrc" }, { ".volta/tools/image/node", "etc/npmrc" },
  { ".nvm/versions/node", "etc/npmrc" }, { ".local/share/pnpm/nodejs", "etc/npmrc" },
- { ".pyenv/versions", "pip.conf" }
+ { ".pyenv/versions", "pip.conf" }, { ".local/share/mise/installs/python", "pip.conf" },
+ { ".asdf/installs/python", "pip.conf" }, { ".local/share/uv/python", "pip.conf" },
+ { ".volta/tools/image/npm", "etc/npmrc" }, { ".volta/tools/image/npm", "npmrc" },
+ { ".local/share/pnpm/global", ".npmrc" }, { ".sdkman/candidates/maven", "conf/settings.xml" }
 };
+#define CONTAIN_PYENV_INSTALLS  ".pyenv/versions"
+#define CONTAIN_PYENV_ENVS      "envs"       /* a virtualenv of pyenv lies below the version it was made from */
 #define CONTAIN_INSTALL_SECRETS (sizeof contain_install_secrets / sizeof contain_install_secrets[0])
 
 /** contain_mask_in_installs - Hide the file @leaf of every folder in @installs. */
@@ -4672,6 +4679,24 @@ static int contain_mask_in_installs(WpeContainView *v, const char *installs, con
  return rc;
 }
 
+/** contain_mask_virtualenvs - Hide the file @leaf of every virtualenv pyenv keeps below a version in @installs. */
+static int contain_mask_virtualenvs(WpeContainView *v, const char *installs, const char *leaf)
+{
+ char one[WPE_PATH_SIZE], envs[WPE_PATH_SIZE];
+ struct dirent *e;
+ DIR *d = opendir(installs);
+ int rc = 0;
+
+ while (d && rc == 0 && (e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0 &&
+      wpe_path_join(one, sizeof one, installs, e->d_name) == 0 &&
+      wpe_path_join(envs, sizeof envs, one, CONTAIN_PYENV_ENVS) == 0)
+   rc = contain_mask_in_installs(v, envs, leaf);
+ if (d)
+  closedir(d);
+ return rc;
+}
+
 /** contain_mask_install_secrets - Hide every login kept inside an install under @home. */
 static int contain_mask_install_secrets(WpeContainView *v, const char *home)
 {
@@ -4682,6 +4707,8 @@ static int contain_mask_install_secrets(WpeContainView *v, const char *home)
   if (wpe_path_join(dir, sizeof dir, home, contain_install_secrets[i].installs) == 0 &&
       contain_mask_in_installs(v, dir, contain_install_secrets[i].leaf))
    return -1;
+ if (home[0] && wpe_path_join(dir, sizeof dir, home, CONTAIN_PYENV_INSTALLS) == 0)
+  return contain_mask_virtualenvs(v, dir, "pip.conf");
  return 0;
 }
 
@@ -6037,6 +6064,45 @@ static int contain_git_may_show(const WpeContainView *v, const WpeGitEntry *e, c
 }
 
 /**
+ * contain_git_names_make - Make, empty, the names git runs things through that @dir has not.
+ * @linked: @dir is a linked worktree's own folder, which holds only its config.worktree.
+ *
+ * What the user gets: a name that is there is held read-only for the command from its start, so it plants
+ * nothing there, and nothing has to be taken back afterwards.  Git takes each of them empty as it takes it
+ * absent.
+ */
+static void contain_git_names_make(const char *dir, int linked)
+{
+ char part[WPE_PATH_SIZE];
+ int i, fd;
+
+ for (i = 0; !linked && wpe_git_holdable_folders()[i]; i++)
+  if (wpe_path_join(part, sizeof part, dir, wpe_git_holdable_folders()[i]) == 0)
+   (void)mkdir(part, 0777);
+ for (i = 0; wpe_git_holdable_files(linked)[i]; i++)
+  if (wpe_path_join(part, sizeof part, dir, wpe_git_holdable_files(linked)[i]) == 0 &&
+      (fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)) >= 0)
+   close(fd);
+}
+
+/**
+ * contain_git_session_names - For an entry a session may write: the names made, and the way down to a
+ * shared folder that is not below the entry.
+ * @v: the view; @e: the entry; @held: the places the session may write.  Return: 0, or -1 out of memory.
+ */
+static int contain_git_session_names(WpeContainView *v, const WpeGitEntry *e, const WpeContainList *held)
+{
+ int linked = strcmp(e->common, e->gitdir) != 0;
+
+ if (contain_git_may_show(v, e, e->gitdir, held))
+  contain_git_names_make(e->gitdir, linked);
+ if (!linked || !contain_git_may_show(v, e, e->common, held))
+  return 0;
+ contain_git_names_make(e->common, 0);
+ return contain_git_way_down(v, held, e->common);
+}
+
+/**
  * contain_git_entry - Show one entry of the scan: its way down and its folders.
  *
  * What a config names (an include, a hooks folder, a filter) is not bound or
@@ -6056,6 +6122,8 @@ static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writab
   return -1;
  if (e->kind == WPE_GIT_FILE && contain_list_add_existing(&v->ro, e->path))
   return -1;
+ if (held && contain_git_session_names(v, e, held))
+  return -1;
  if (contain_git_may_show(v, e, e->gitdir, held) && contain_git_form(v, e->gitdir, writable))
   return -1;
  if (strcmp(e->common, e->gitdir) != 0 && contain_git_may_show(v, e, e->common, held) &&
@@ -6064,8 +6132,8 @@ static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writab
  return 0;
 }
 
-/** contain_git_hold_places - contain_git_entry for every repository the writable places hold. */
-static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places)
+/** contain_git_hold_places - contain_git_entry for every repository @places hold; @held: all a session may write. */
+static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places, const WpeContainList *held)
 {
  size_t i, k;
  int rc = 0;
@@ -6076,7 +6144,7 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
   if (wpe_git_scan(places->v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], 1, places);
+   rc = contain_git_entry(v, &s.v[k], 1, held);
   wpe_git_scan_free(&s);
  }
  return rc;
@@ -6095,8 +6163,55 @@ static int contain_git_hold_writable(WpeContainView *v)
  for (i = 0; i < v->rw.n && rc == 0; i++)
   rc = wpe_contain_list_add(&places, v->rw.v[i]);
  if (rc == 0)
-  rc = contain_git_hold_places(v, &places);
+  rc = contain_git_hold_places(v, &places, &places);
  wpe_contain_list_free(&places);
+ return rc ? -1 : 0;
+}
+
+/** contain_host_write_list - The folders AIHostWrite lists, at their real paths.  0, or -1 out of memory. */
+static int contain_host_write_list(WpeContainList *out)
+{
+ const char *c = contain_names_in_force(WPE_CONTAIN_ENV_HOST_WRITE, contain_host_write_folders);
+ char tok[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
+  if (rc == CONTAIN_WORD_READ && realpath(tok, real) && contain_is_folder(real) && wpe_contain_list_add(out, real))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_git_hold_engine - The holding for the built-in hosted engine, which may write the whole home.
+ * @v: the view; @home: that home.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the repository of the workspace and those of the AIHostWrite folders inside the home
+ * are held as for his own command: the engine commits there and plants nothing.
+ */
+static int contain_git_hold_engine(WpeContainView *v, const char *home)
+{
+ WpeContainList places, held, listed;
+ char real[WPE_PATH_SIZE];
+ size_t i;
+ int rc = 0;
+
+ memset(&places, 0, sizeof places);
+ memset(&held, 0, sizeof held);
+ memset(&listed, 0, sizeof listed);
+ for (i = 0; i < v->roots.n && rc == 0; i++)
+  rc = wpe_contain_list_add(&places, v->roots.v[i]) || wpe_contain_list_add(&held, v->roots.v[i]);
+ if (rc == 0 && home[0] && realpath(home, real))
+  rc = wpe_contain_list_add(&held, real);
+ if (rc == 0)
+  rc = contain_host_write_list(&listed);
+ for (i = 0; i < listed.n && rc == 0; i++)
+  if (contain_under_any(&held, listed.v[i]))       /* one outside is read-only for the engine as it is */
+   rc = wpe_contain_list_add(&places, listed.v[i]);
+ if (rc == 0)
+  rc = contain_git_hold_places(v, &places, &held);
+ wpe_contain_list_free(&places);
+ wpe_contain_list_free(&held);
+ wpe_contain_list_free(&listed);
  return rc ? -1 : 0;
 }
 
@@ -9236,10 +9351,12 @@ static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p
   return -1;
  if (spec->give_file && contain_list_add_existing(&v->ro, spec->give_file))
   return -1;                      /* the text the editor gives the engine, read-only: one file of its run folder */
- if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
+ if (wpe_user_home(home, sizeof home) != 0)
+  home[0] = '\0';
+ else if (contain_list_add_existing(&v->rw, home))
   return -1;
- if (contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) || contain_cover_reach(v) ||
-     contain_names_lay(v))
+ if (contain_git_hold_engine(v, home) || contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) ||
+     contain_cover_reach(v) || contain_names_lay(v))
   return -1;
  contain_view_host_verify(v, 0);
  return 0;
@@ -15086,6 +15203,7 @@ typedef struct ContainRun {
  int64_t let_go_ms;         /* when it was let go (wpe_clock_ms), for the span a start waits for it */
  int timer;                 /* the loop's timer that looks again at a let-go run whose session is not gone yet */
  int own_end;               /* the user's hosted command: its owner ends it, with the time to save, not the editor's end */
+ int hosted;                /* a session of a hosted engine or own command: what it leaves is told as soon as seen */
 } ContainRun;
 
 #define CONTAIN_EXIT_WAIT_MS   3000    /* the editor is leaving: how long a command's end is waited for */
@@ -15095,6 +15213,11 @@ static ContainRun *contain_runs[CONTAIN_RUNS_MAX];
 static char *contain_notes;                  /* what the watch said, until the editor takes it */
 static int contain_atexit_set;
 static int contain_ending;                   /* the editor is leaving: nothing is painted any more */
+static int contain_leaving;                  /* set by the editor as its quit begins: lines are kept, not handed out */
+static void contain_tell_soon(void);
+static void contain_told_keep(void);
+static void contain_told_take(void);
+static void contain_peek_start(void);
 
 /** contain_notes_add - Keep one line of what the watch said. */
 static void contain_notes_add(const char *line, void *data)
@@ -15113,14 +15236,141 @@ static void contain_notes_add(const char *line, void *data)
 
 /**
  * wpe_contain_notes_take - What the watch set aside since the last call.
- * Return: a malloc'd text of lines, or NULL when there is nothing to say.
+ * Return: a malloc'd text of lines, or NULL when there is nothing to say (and while the editor leaves,
+ * when nothing said would be read: the lines are kept for the next editor).
  */
 char *wpe_contain_notes_take(void)
 {
  char *text = contain_notes;
 
+ if (contain_leaving)
+  return NULL;
  contain_notes = NULL;
  return text;
+}
+
+/* ---- telling: what a hosted session left is said as soon as it is seen, or by the next editor ------- */
+
+#define CONTAIN_PEEK_MS     300            /* how often a hosted session's repositories are looked at */
+#define CONTAIN_TOLD_NAME   "told"         /* below the state folder: lines for the next editor */
+
+static WpeContainToldFn contain_told_fn;
+static int contain_peek_timer = WPE_TIMER_NONE;
+
+/** wpe_contain_told_set - See we_contain.h. */
+void wpe_contain_told_set(WpeContainToldFn fn)
+{
+ contain_told_fn = fn;
+}
+
+/** wpe_contain_leaving - See we_contain.h. */
+void wpe_contain_leaving(void)
+{
+ contain_leaving = 1;
+}
+
+/** contain_on_tell - The loop's turn after lines were made for a hosted session: the editor shows them. */
+static void contain_on_tell(void *data)
+{
+ (void)data;
+ if (contain_told_fn && contain_notes && !contain_leaving)
+  contain_told_fn();
+}
+
+/** contain_tell_soon - Have the lines shown from the loop, outside whatever made them. */
+static void contain_tell_soon(void)
+{
+ if (contain_told_fn && contain_notes && !contain_leaving)
+  (void)wpe_timer_add(0, 0, contain_on_tell, NULL);
+}
+
+/** contain_told_path - The file that keeps lines for the next editor.  0, or -1 with no state folder. */
+static int contain_told_path(char *out, size_t n)
+{
+ return contain_state[0] && wpe_path_join(out, n, contain_state, CONTAIN_TOLD_NAME) == 0 ? 0 : -1;
+}
+
+/** contain_told_read - The lines kept for this editor, or NULL. */
+static char *contain_told_read(const char *path, size_t *len)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("the lines of the last session");
+ WpeReadOutcome outcome;
+
+ *len = 0;
+ return wpe_read_text(path, &ask, len, &outcome);
+}
+
+/** contain_told_keep - The editor leaves: keep the lines nobody read, after those already kept. */
+static void contain_told_keep(void)
+{
+ char path[WPE_PATH_SIZE], *old, *all;
+ size_t had, add;
+
+ if (!contain_notes || contain_told_path(path, sizeof path) != 0)
+  return;
+ old = contain_told_read(path, &had);
+ add = strlen(contain_notes);
+ all = malloc(had + add + 1);
+ if (all) {
+  if (old)
+   memcpy(all, old, had);
+  memcpy(all + had, contain_notes, add + 1);
+  if (wpe_journal_write_whole(path, all, had + add) == 0) {
+   free(contain_notes);
+   contain_notes = NULL;
+  }
+ }
+ free(all);
+ free(old);
+}
+
+/** contain_told_take - Say what an editor that left could not say. */
+static void contain_told_take(void)
+{
+ char path[WPE_PATH_SIZE], *text, *line, *save = NULL;
+ size_t len;
+
+ if (contain_told_path(path, sizeof path) != 0 || !(text = contain_told_read(path, &len)))
+  return;
+ for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+  contain_notes_add(line, NULL);
+ (void)unlink(path);
+ free(text);
+}
+
+/**
+ * contain_on_peek - While a hosted session goes on: a commondir that appeared in a repository is set aside
+ * and said at once, since the user's next git would follow it.
+ */
+static void contain_on_peek(void *data)
+{
+ size_t i;
+ int going = 0;
+
+ (void)data;
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (!run || !run->hosted || !run->watch || run->finishing)
+   continue;
+  going = 1;
+  if (wpe_gitwatch_peek(run->watch, contain_notes_add, NULL) > 0)
+   contain_tell_soon();
+ }
+ if (!going) {
+  wpe_timer_del(contain_peek_timer);
+  contain_peek_timer = WPE_TIMER_NONE;
+ }
+}
+
+/** contain_peek_start - Begin the looks of contain_on_peek, when they are not going. */
+static void contain_peek_start(void)
+{
+ if (contain_peek_timer != WPE_TIMER_NONE)
+  return;
+ contain_peek_timer = wpe_timer_add(CONTAIN_PEEK_MS, 1, contain_on_peek, NULL);
+ if (contain_peek_timer < 0)
+  contain_peek_timer = WPE_TIMER_NONE;     /* no timer: the look at the end still says it */
 }
 
 /**
@@ -16072,6 +16322,7 @@ static void contain_journal_replay_all(void)
  contain_journals_replayed = 1;
  wpe_journal_kind("watch", contain_replay_watch);
  wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
+ contain_told_take();
  contain_look_begin(WPE_CONTAIN_LOOK_REPLAY);      /* every record of an ended editor is one family: one Esc, one limit */
  wpe_journal_replay_all(dir, contain_journal_say, NULL);
  if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE && !contain_ending)
@@ -16159,6 +16410,8 @@ static void contain_run_finish(ContainRun *run)
   if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE)
    contain_run_keep_record(run);
  }
+ if (run->hosted)
+  contain_tell_soon();
  contain_run_drop(run);
 }
 
@@ -16236,6 +16489,8 @@ void wpe_contain_finish_runs(void)
  for (i = 0; i < CONTAIN_RUNS_MAX; i++)
   if (contain_runs[i] && contain_runs[i]->armed)
    contain_run_finish(contain_runs[i]);
+ if (contain_leaving)
+  contain_told_keep();
 }
 
 /** contain_at_exit - The exit handler: end what still runs and look, without a wait (the editor's own end has waited). */
@@ -16549,6 +16804,16 @@ static int contain_has_writable_view(const WpeContainProfile *p)
         wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
 }
 
+#define CONTAIN_HOSTED_CLAUDE_NAME "host-claude"   /* the profile name of the built-in hosted engine */
+
+/** contain_is_hosted_session - Is this a session of a hosted engine, or of the user's own command, in its sandbox? */
+static int contain_is_hosted_session(const WpeContainProfile *p)
+{
+ return p && p->view == WPE_CONTAIN_VIEW_HOST &&
+        (p->engine == WPE_CONTAIN_ENGINE_COMMAND || strcmp(p->name, CONTAIN_HOSTED_CLAUDE_NAME) == 0) &&
+        wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
+}
+
 /** contain_is_hosted_command - Is this the user's own hosted command (AIHostCommand) in its sandbox? */
 static int contain_is_hosted_command(const WpeContainProfile *p)
 {
@@ -16560,14 +16825,15 @@ static int contain_is_hosted_command(const WpeContainProfile *p)
  * contain_run_is_watched - Is what this profile's command leaves looked at when it ends?
  * @p: the profile.
  *
- * The assistant's own commands are, and so are the user's own hosted command
- * and the user's commit from the review, the one editor git whose git folder is
- * writable: anything they leave that git would run later is set aside and said.
+ * The assistant's own commands are, and so is the user's commit from the review,
+ * the one editor git whose git folder is writable: anything they leave that git
+ * would run later is set aside and said.  A hosted session is looked at too, in
+ * its own way: git's names are held before it starts, and afterwards nothing is
+ * taken back (wpe_gitwatch_host).
  */
 static int contain_run_is_watched(const WpeContainProfile *p)
 {
- return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT ||
-        p->engine == WPE_CONTAIN_ENGINE_COMMAND;      /* the user's own hosted command */
+ return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT || contain_is_hosted_session(p);
 }
 
 /** Why contain_run_make refused a start. */
@@ -16631,9 +16897,25 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
                                    const char *home, const char *held)
 {
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
- run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT ||
-                                 p->engine == WPE_CONTAIN_ENGINE_COMMAND, home, held);
+ run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
+ run->hosted = contain_is_hosted_session(p);
+ if (run->watch && run->hosted && contain_watch_host(run->watch) != 0) {
+  wpe_gitwatch_free(run->watch);
+  run->watch = NULL;
+ }
  return contain_look_refusal(contain_look_end());
+}
+
+/** contain_watch_host - Make @watch that of a hosted session, with the folders it may write.  0, or -1. */
+static int contain_watch_host(WpeGitWatch *watch)
+{
+ WpeContainList listed;
+ int rc;
+
+ memset(&listed, 0, sizeof listed);
+ rc = contain_host_write_list(&listed) ? -1 : wpe_gitwatch_host(watch, (const char *const *)listed.v, listed.n);
+ wpe_contain_list_free(&listed);
+ return rc;
 }
 
 /**
@@ -16657,7 +16939,7 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
  ContainRun *run;
  char held[WPE_PATH_SIZE], here[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
  const char *start = contain_workspace_of(spec, here, sizeof here);
- int slot, views = contain_has_writable_view(p), watched = views || contain_is_hosted_command(p);
+ int slot, views = contain_has_writable_view(p), watched = views || contain_is_hosted_session(p);
 
  if ((!watched && !given_room) || !start || contain_run_slot() < 0)
   return NULL;
@@ -16694,6 +16976,8 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
  }
  run->leased = views;
  contain_runs[slot] = run;
+ if (run->hosted && run->watch)
+  contain_peek_start();
  contain_lease_wake();               /* a running command has the view: a start that waits for one let go is refused now */
  if (!contain_atexit_set) {
   contain_atexit_set = 1;

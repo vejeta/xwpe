@@ -1883,7 +1883,9 @@ project that leads out counts as outside) and judges where a path really lands:
   nothing more). A second command is
   refused with a line in the pane while a command you started still runs, and
   when a command you stopped has not left within those three seconds, which
-  also refuses every later command at once. When a command's end is reported
+  also refuses every later command at once. When the end of one of the
+  assistant's commands is reported (a session of a hosted engine is looked at
+  differently, see the hosted engine)
   the editor looks again: a link named `.git` and a repository made in a folder
   that already existed (a bare one loses only its new `HEAD`)
   are set aside in a folder the sandbox never
@@ -2245,11 +2247,28 @@ project that leads out counts as outside) and judges where a path really lands:
   that, the command can read it: start the session again.
   A folder below a checkout's top gets no repository. In a repository it may
   write (your workspace's own, or one inside an `AIHostWrite` folder) it can
-  commit, add and stash, but hooks, `config` and `info` stay read-only, so it
-  leaves nothing there for your next `git` to run; what it adds to your
-  workspace's repository that `git` would run is set aside and said in the pane
-  when the session ends. A login kept inside an install of Volta, nvm, pnpm or
-  pyenv stays hidden. `~/.config/mise/config.toml` is shown read-only when its
+  commit, add and stash. `config`, `config.worktree`, `hooks`, `info`,
+  `modules` and `worktrees` are read-only to it from the start of the session;
+  those that were missing are made empty first. A session of the built-in
+  hosted engine is held the same way; that engine may write your whole home, and
+  the holding covers your workspace's repository and those in `AIHostWrite`
+  folders, no other repository in your home. Nothing in your git folders is
+  moved, removed or put back when the session ends, so what you did with your
+  own `git` meanwhile stays. Two things are an exception. A `commondir` that
+  appears directly in a repository is set aside and said, while the session goes
+  on and at its end, since no `git` of yours makes one. A `.git` folder that
+  became a file or a link is set aside only when the old folder was deleted;
+  otherwise it is kept and said. A repository that was not there at the start
+  and whose hooks or settings could run a program is named in the pane and kept.
+  What a quit or a kill left unsaid, the next editor says.
+  Two limits. The read-only hold is on the file or folder that was there at the
+  start: when your own `git` replaces one during the session (`git config`
+  writes a new `config`), or you delete one and make it again, the new one is
+  not held until the next session. And if `AIHostWrite` names a folder inside a
+  `.git` (its `hooks`, say), that folder is written as you asked.
+  A login kept inside an install is hidden: npm's in Volta, nvm and pnpm (its
+  global folder too), `pip.conf` of a pyenv, mise, asdf or uv Python and of a
+  pyenv virtualenv, and SDKMAN's Maven `settings.xml`. `~/.config/mise/config.toml` is shown read-only when its
   only table is `[tools]`; with anything else in it, it stays hidden. Anything
   else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and

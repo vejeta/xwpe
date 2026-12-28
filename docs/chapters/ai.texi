@@ -1966,8 +1966,9 @@ the wait and the commands that would follow it (a chat that waited for a
 search ends its turn and asks the model nothing more).  A second command is refused with a line in the pane while a
 command you started still runs, and when a command you stopped has not left
 within those three seconds, which also refuses every later command at once.
-When a command's end is reported the editor looks again: a link named
-@file{.git} and
+When the end of one of the assistant's commands is reported (a session of a
+hosted engine is looked at differently, see @emph{The hosted engine}) the editor
+looks again: a link named @file{.git} and
 a repository made in a folder that already existed (a bare one loses only its
 new @file{HEAD}) are set aside in a folder the
 sandbox never shows (beside its place, as @file{.xwpe-held.@var{n}}, when that
@@ -2364,11 +2365,33 @@ home is in @code{AIHostRead} and one of them is written or replaced after that,
 the command can read it: start the session again.  A
 folder below a checkout's top gets no repository.  In a repository it may write
 (your workspace's own, or one inside an @code{AIHostWrite} folder) it can
-commit, add and stash, but hooks, @file{config} and @file{info} stay read-only,
-so it leaves nothing there for your next @command{git} to run; what it adds to
-your workspace's repository that @command{git} would run is set aside and said
-in the pane when the session ends.  A login kept inside an install of Volta,
-nvm, pnpm or pyenv stays hidden.  @file{~/.config/mise/config.toml} is shown
+commit, add and stash.  @file{config}, @file{config.worktree}, @file{hooks},
+@file{info}, @file{modules} and @file{worktrees} are read-only to it from the
+start of the session; those that were missing are made empty first.  A session
+of the built-in hosted engine is held the same way; that engine may write your
+whole home, and the holding covers your workspace's repository and those in
+@code{AIHostWrite} folders, no other repository in your home.  Nothing in your
+git folders is moved, removed or put back when the session ends, so what you did
+with your own @command{git} meanwhile stays.  Two things are an exception.  A
+@file{commondir} that appears directly in a repository is set aside and said,
+while the session goes on and at its end, since no @command{git} of yours makes
+one.  A @file{.git} folder that became a file or a link is set aside only when
+the old folder was deleted; otherwise it is kept and said.  A repository that
+was not there at the start and whose hooks or settings could run a program is
+named in the pane and kept.  What a quit or a kill left unsaid, the next editor
+says.
+
+Two limits.  The read-only hold is on the file or folder that was there at the
+start: when your own @command{git} replaces one during the session
+(@command{git config} writes a new @file{config}), or you delete one and make it
+again, the new one is not held until the next session.  And if
+@code{AIHostWrite} names a folder inside a @file{.git} (its @file{hooks}, say),
+that folder is written as you asked.
+
+A login kept inside an install is hidden: npm's in Volta, nvm and pnpm (its
+global folder too), @file{pip.conf} of a pyenv, mise, asdf or uv Python and of a
+pyenv virtualenv, and SDKMAN's Maven @file{settings.xml}.
+@file{~/.config/mise/config.toml} is shown
 read-only when its only table is @code{[tools]}; with anything else in it, it
 stays hidden.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
