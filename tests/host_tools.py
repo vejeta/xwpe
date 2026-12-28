@@ -958,7 +958,15 @@ def _ask_gdb_python():
     return _gdb_takes("python pass")
 
 
-LONG_PROGRAM_STEM = 250    # a program named by this many bytes and ".e": the longest a source's name can make
+def _ask_gdb_gets_the_interrupt():
+    """`yes` where Pause sends the interrupt to gdb, as we_platform.h has it (WPE_PLATFORM_GDB_PASSES_INTERRUPT):
+    NetBSD's gdb would answer it to itself without end, so there the program is sent it and gdb never is."""
+    if sys.platform.startswith("netbsd"):
+        return "no: NetBSD's gdb does not hand an interrupt on, so the program is sent it"
+    return YES
+
+
+LONG_PROGRAM_STEM = 250   # a program named by this many bytes and ".e": the longest a source's name can make
 
 
 def _ask_long_program_name():
@@ -1357,6 +1365,7 @@ FACTS = collections.OrderedDict([
     ("gdb-kill-is-the-end", Fact(_ask_gdb_kill_is_the_end, "gdb reports a SIGKILL at once as the program's end")),
     ("gdb-safe-path", Fact(_ask_gdb_safe_path, "gdb can be told which folders it may load scripts from")),
     ("gdb-python", Fact(_ask_gdb_python, "gdb runs Python scripts")),
+    ("gdb-gets-the-interrupt", Fact(_ask_gdb_gets_the_interrupt, "Pause sends the interrupt to gdb itself")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -1386,6 +1395,7 @@ DECLARABLE = {
     "gdb-kill-is-the-end": "this system's gdb does not report a SIGKILL at once as the program's end: %s",
     "gdb-safe-path": "this system's gdb is older than 7.5, which the editor refuses to start: %s",
     "gdb-python": "this system's gdb was built without Python: %s",
+    "gdb-gets-the-interrupt": "gdb is not sent the interrupt of a Pause here: %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
     "read-count": "this host keeps no count of the read calls of a process: %s",
 }

@@ -97,7 +97,20 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
             "mark on %s, not on line %d:\n%s" % (w.mark_line(), line, _text(w))
 
 
-GDB_THAT_LOSES_INTERRUPTS = "#!/bin/sh\ntrap '' INT\n'%s' \"$@\"\n"      # the shell gets the SIGINT; gdb never hears of it
+# The shell gets the SIGINT; gdb never hears of it.  At the second stop, the Pause's, a call of a function of his ends
+# gdb unless the thread was chosen again, as NetBSD's gdb ends on the thread it made up for the signal.
+GDB_THAT_LOSES_INTERRUPTS = r"""#!/bin/sh
+trap '' INT
+calls=0
+chosen=0
+while IFS= read -r line; do
+  case $line in
+    *'thread 1'*) chosen=1 ;;
+    *fflush*) calls=$((calls + 1)); [ $calls -eq 2 ] && [ $chosen -eq 0 ] && exit 1 ;;
+  esac
+  printf '%%s\n' "$line"
+done | '%s' "$@"
+"""
 
 
 # @scenario SC-debug-172
@@ -1141,9 +1154,10 @@ def _gdb_that_quits(tmp_path, interface, when):
     """The stand-in in front of gdb: the environment that finds it, and the file that arms it for one command."""
     armed, bindir = tmp_path / "armed", tmp_path / "bin"
     bindir.mkdir()
-    (bindir / "gdb").write_text(GDB_THAT_QUITS % {
-        "python": sys.executable, "gdb": shutil.which("gdb"), "armed": armed, "when": when})
-    (bindir / "gdb").chmod(0o755)
+    stand_in = bindir / gdb_program()
+    stand_in.write_text(GDB_THAT_QUITS % {
+        "python": sys.executable, "gdb": shutil.which(gdb_program()), "armed": armed, "when": when})
+    stand_in.chmod(0o755)
     return {"XWPE_GDB_INTERFACE": interface, "PATH": "%s:%s" % (bindir, os.environ["PATH"])}, armed
 
 
@@ -1155,7 +1169,7 @@ C_LINES_THAT_END_IN_QUIT = ("int main(void)\n{\n  int n = 0;\n  n++; // Quit\n  
 # @scenario SC-debug-172
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_a_line_of_his_that_ends_in_quit_is_a_stop(tmp_path, interface):
-    require("gcc", "gdb")
+    require("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     env, armed = _gdb_that_quits(tmp_path, interface, "answered")
     with WpeSession(str(tmp_path), C_LINES_THAT_END_IN_QUIT, filename="p.c", wait=2.0, env_extra=env) as w:
         w.key(CTRL_G, "r", delay=1.0)
@@ -1197,7 +1211,7 @@ def _paused_on_the_read(w):
 @pytest.mark.parametrize("key", sorted(GO_ON_KEYS))
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_the_first_pause_stops_him_when_gdb_took_the_interrupt_for_itself(tmp_path, interface, key, when):
-    require("gcc", "gdb")
+    require("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     env, armed = _gdb_that_quits(tmp_path, interface, when)
     with WpeSession(str(tmp_path), C_WAITS_IN_A_FUNCTION, filename="p.c", wait=2.0, env_extra=env) as w:
         _to_the_read_in_his_function(w)
@@ -1382,11 +1396,11 @@ def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step
     require("gcc", "gdb")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    stand_in = bindir / "gdb"
+    stand_in = bindir / gdb_program()
     stand_in.write_text(HELD_INFO_LINE_SOURCE)
     stand_in.chmod(0o755)
     held, go = tmp_path / "held", tmp_path / "go"
-    env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": shutil.which("gdb"),
+    env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": shutil.which(gdb_program()),
            "XWPE_HOLD_MARK": str(held), "XWPE_HOLD_GO": str(go),
            "PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_SLEEP_MID, filename="p.c", wait=2.0, env_extra=env) as w:
@@ -1476,10 +1490,10 @@ def test_gdb_speaks_c_and_his_program_keeps_his_language(tmp_path, interface):
     require("gcc", "gdb")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    stand_in = bindir / "gdb"
+    stand_in = bindir / gdb_program()
     stand_in.write_text(TRANSLATING_GDB_SOURCE)
     stand_in.chmod(0o755)
-    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_REAL_GDB": shutil.which("gdb"),
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_REAL_GDB": shutil.which(gdb_program()),
            "LC_ALL": "de_DE.UTF-8", "LC_MESSAGES": "fr_FR.UTF-8", "LC_CTYPE": None,
            "PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_LOCALE_PRINT, filename="p.c", wait=2.0, env_extra=env) as w:
