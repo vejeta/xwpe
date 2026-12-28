@@ -30675,6 +30675,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - after each command and each stop the editor adds its own steps (own),
      to the object and not the class: a Pdb subclass of the script's that
      overrides postcmd or postloop keeps them, and Pause stays alive.
+   - an interrupt that reaches pdb inside its own line tracer turns opcode
+     tracing on in every frame, and Python 3.13's bdb then loses the means to
+     turn it off: every other "n" stopped on its own line again.  At each
+     resume that wants lines, own turns it off in the frames pdb lists.
    - libedit, loaded by pdb while 0 was a pipe, loses the question of input()
      and answers it with nothing: there sys.stdin stands on another descriptor
      of the terminal, which input() reads without it.  pdb puts sys.stdin back
@@ -30733,6 +30737,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " def after(stop,line):\\n" \
  "  stop=c(stop,line)\\n" \
  "  if stop: p.allow_kbdint,p.goes=False,1\\n" \
+ "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
+ "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
  "  if ed: ed.clear(); sys.stdin=tty()\\n" \
  "  return stop\\n" \
  " def last():\\n" \

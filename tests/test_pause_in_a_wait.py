@@ -2645,3 +2645,39 @@ def test_pause_brings_back_a_python_loop_that_a_step_runs_through(tmp_path, head
                           PAUSE_STOP_S, what="the next step in the loop"), _text(w)
         assert "KeyboardInterrupt" not in _text(w), _text(w)
         assert not (tmp_path / "handled").exists()
+
+
+# The interrupt reaches pdb inside its own line tracer, the moment the row above meets now and then.
+# Python 3.13's pdb then went on tracing opcodes, and every other step stayed on its line.
+INTERRUPTED_IN_THE_TRACER = ("import bdb, os, signal\n"
+                             "real = bdb.Bdb.stop_here\n"
+                             "def stop_here(self, frame):\n"
+                             "    if frame.f_code.co_name == 'f' and os.path.exists('armed'):\n"
+                             "        os.unlink('armed')\n"
+                             "        signal.raise_signal(signal.SIGURG)\n"
+                             "    return real(self, frame)\n"
+                             "bdb.Bdb.stop_here = stop_here\n")
+
+
+# @scenario SC-debug-172
+def test_every_step_moves_after_an_interrupt_that_reached_pdb_in_its_tracer(tmp_path):
+    require("python3")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(INTERRUPTED_IN_THE_TRACER)
+    with WpeSession(str(tmp_path), PY_SPIN % SPIN_HEADERS["plain"], filename="p.py", wait=1.5,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        _step_to(w, F8, (SPIN_CALL_LINE,))
+        _step_to(w, F7, SPIN_LOOP_LINES)
+        (tmp_path / "armed").write_text("")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: not (tmp_path / "armed").exists()
+                          and w.mark_line() in SPIN_LOOP_LINES,
+                          PAUSE_STOP_S, what="the interrupt's stop in the loop"), _text(w)
+        for _ in range(4):
+            was = w.mark_line()
+            w.key(F8, delay=0.5)
+            assert wait_until(w, lambda: w.mark_line() in SPIN_LOOP_LINES and w.mark_line() != was,
+                              PAUSE_STOP_S, what="the next step in the loop"), _text(w)
