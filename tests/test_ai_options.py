@@ -1100,7 +1100,7 @@ def _open_model_box(s, shown):
     assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
     wait_sandbox_line(s)                 # written when the editor's own check ends: no part of what a row compares
     opened = s.display(drain=0)
-    s.key("\033m", delay=0.5)
+    s.key_at_his_pace("\033m", pace=0.5)
     assert wait_screen(s, shown), "the box with %r did not open:\n%s" \
         % (shown, "\n".join(s.display(drain=0)))
     return opened, s.display(drain=0)
@@ -1667,7 +1667,8 @@ def test_a_click_while_the_list_is_awaited_leaves_the_waiting_box(tmp_path):
         with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                         env_extra=_traced_env(tmp_path, endpoint, "")) as s:
             _open_model_box(s, "listing models from")
-            _click_cell(s, 1, 22)
+            # The editor gives a listing 5 s of its own, so the click is made at the user's pace.
+            s.key_at_his_pace(SGR_PRESS % (0, 2, 23), SGR_RELEASE % (2, 23), pace=0.2)
             gate.set()
             assert wait_screen(s, "PgUp/PgDn"), \
                 "the click closed the picker that waited for its list:\n" \
