@@ -709,6 +709,7 @@ def test_enter_in_a_read_only_file_named_like_a_pane_does_not_act_as_the_pane(
 # --- K20: the replay is a second path to the same stale read ------------
 
 # K20
+@pytest.mark.wpe_row_budget(150)     # two waits for a slow build, which takes 80 s on a loaded machine
 def test_a_build_that_ends_behind_a_menu_is_not_read_as_the_project_windows_text(
         tmp_path):
     """The Project window is on top, a slow build runs, and the File menu is
