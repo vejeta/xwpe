@@ -10871,6 +10871,8 @@ static struct {
  char program[WPE_PATH_SIZE]; /* the project's program, placed (e_prj_program) */
  struct stat obuf;
  int lib_remove;           /* a library this editor did not build is in the way */
+ int lib_stepped;          /* a step of this build has written the library      */
+ int lib_others;           /* somebody else wrote it while this build ran       */
  unsigned long long headers; /* what file k's headers were when it was looked at */
  enum e_prj_phase phase;
  e_build_cont done;
@@ -12091,11 +12093,20 @@ static int e_prj_is_program_object(void)
  * e_prj_library_step_begin - A step is about to write the project's library.
  *
  * It may not hold every object until the build ends (e_prj_finish), so no
- * step of it says what it was made from.
+ * step of it says what it was made from.  Another editor may be building the
+ * same project: a library that is not the one the step before left may lack
+ * what that step put in, so this build does not call it whole.
  */
 static void e_prj_library_step_begin(void)
 {
- e_built_step_begin(e_prj_library(), NULL);
+ const char *library = e_prj_library();
+ int ours = g_prj.lib_stepped || !g_prj.exlib;
+ struct stat st;
+
+ if (ours ? !e_build_current(library, NULL) : !e_build_stat(library, &st))
+  g_prj.lib_others = 1;
+ g_prj.lib_stepped = 1;
+ e_built_step_begin(library, NULL);
 }
 
 /**
@@ -12284,7 +12295,8 @@ static int e_prj_finish(void)
   char mark[E_MARK_ROOM];
 
   e_prj_library_mark(mark);
-  e_built_note_whole(e_prj_top(), e_prj_library(), mark);
+  if (!g_prj.lib_others)
+   e_built_note_whole(e_prj_top(), e_prj_library(), mark);
   e_argc = e_add_arg(&e_arg, e_prj_library(), e_argc, e_argc);
  }
  freedf(g_prj.df);
