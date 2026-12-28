@@ -3058,7 +3058,10 @@ still holds something stays as it is and is named: a file or a folder of yours, 
 file that git ignores.  After a kill in the middle of a run, an empty new folder can
 be yours, so it stays.  Nobody can tell whose an empty folder is, one you made while
 the run worked too: @kbd{r} takes it, the assistant pane says its name, and the way
-back brings it again.
+back brings it again.  A folder you keep closed, or more than 20,000 names in the
+project, leaves no full list of the folders you had.  Then @kbd{r} takes those the
+system can date as made during the run, and where it cannot it does not say that
+all changes are reverted.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

@@ -318,6 +318,33 @@ def test_an_empty_folder_he_made_while_the_run_worked_is_named_when_r_takes_it(t
         assert "Took away the empty folder his." in said, said
 
 
+# @scenario SC-ai-revert-tree-12
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("birth", [True, False], ids=["birth", "no-birth"])
+def test_beside_a_closed_folder_of_his_no_folder_of_the_run_is_passed_over(tmp_path, birth, git):
+    """A folder he keeps closed leaves no whole list of the old ones: a time of birth tells the run's, and where
+    nothing tells, the folder stays and the last line does not say ALL."""
+    env = {} if birth else {"XWPE_TEST_FAULT": "seen-no-birth:1"}
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir made; echo run > b.txt@@TURN@@DONE ok", **env)
+    (ws.dir / "b.txt").write_text("before\n")
+    if git:
+        ws.commit("b.txt")
+    (ws.dir / "shut").mkdir(mode=0)
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            ws.open_it()
+            ws.answer("r")
+            assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="r"), shown(s)
+            assert wait_screen(s, "reverted", 20), shown(s)
+            assert (ws.dir / "b.txt").read_text() == "before\n", shown(s)
+            assert (ws.dir / "made").exists() == (not birth), shown(s)
+            assert "ALL changes" not in s.text(), shown(s)
+    finally:
+        (ws.dir / "shut").chmod(0o700)
+
+
 # @scenario SC-ai-revert-tree-08
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_after_a_kill_in_the_middle_an_empty_folder_that_may_be_his_stays(tmp_path, git):

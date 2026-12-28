@@ -5257,13 +5257,33 @@ static void ws_folders_then_take(void)
  if (ck_folders_then.folders > 0) qsort(ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof *ck_folders_then.folder, ws_folder_order);
 }
 
-/** ws_folder_was_then - Did the checkpoint see this folder?  Yes when nobody can tell: no folder is taken for the run's without a reason. */
+static int ck_folders_undated;       /* one was met that nobody can date, and there is no list of the old ones */
+static int ck_folders_unreached;     /* the walk that asks for the run's folders did not meet them all */
+
+/** ws_folder_older_than_run - With no whole list: was it made before the run?  Yes when nobody can tell, and that is noted. */
+static int ws_folder_older_than_run(const char *path)
+{
+ WpeSeen look;
+
+ if (!ws_cut.waits && wpe_seen_look_name(path, 0, &look) == 0 && wpe_seen_birth_told(&look))
+  return wpe_ckrec_is_older_than_run(ck_rec, &look);
+ ck_folders_undated = 1;
+ return 1;
+}
+
+/**
+ * ws_folder_was_then - Was this folder there at the checkpoint?  Yes when nobody can tell: no folder is taken for
+ * the run's without a reason.
+ *
+ * A closed folder or a very large project leaves no whole list; then the time a folder was made answers, where the
+ * system tells it.
+ */
 static int ws_folder_was_then(const char *path)
 {
  WpeKeptFolder one = { (char *)path, 0 };
 
- return ck_folders_then.folders == 0 ||
-        bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order) != NULL;
+ if (ck_folders_then.folders == 0) return ws_folder_older_than_run(path);
+ return bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order) != NULL;
 }
 
 /** ws_folders_text - The folders of the checkpoint for the next editor, malloc'd; NULL when they are not all known. */
@@ -5293,6 +5313,7 @@ static void ws_new_folders_judge(void)
 {
  int i, to = 0;
 
+ ck_folders_undated = 0;
  if (ws_new_folders_n == 0) return;
  ws_folders_then_take();
  for (i = 0; i < ws_new_folders_n; i++) {
@@ -5320,7 +5341,7 @@ static void ws_visit_any_folder(const char *path, void *data)
 static void ws_new_folders_find(void)
 {
  ws_new_closed_forget();
- (void)ws_walk_tree(ck_dir, ws_visit_no_file, ws_visit_any_folder, NULL);
+ ck_folders_unreached = !ws_walk_tree(ck_dir, ws_visit_no_file, ws_visit_any_folder, NULL);
  ws_new_folders_judge();
 }
 
@@ -10325,6 +10346,10 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
   ws_remains_look();
   kept = ws_remains_name(f);
   if (ws_remains_unseen > unseen) unseen = ws_remains_unseen;
+ }
+ if (!ck_back_way && (ck_folders_undated || ck_folders_unreached)) {
+  wpe_ai_pane_note(f, "Not every folder could be reached or dated: an empty folder the run made may be left.");
+  unseen++;
  }
  if (closed) wpe_ckrec_last_line_closed(line, sizeof line, ws_path_under_root(closed, ck_dir), failed);
  else wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen);
@@ -17205,7 +17230,8 @@ static void ws_hash_note_steering(WsHashCtx *x, int *whole, WsWalkVisit visit_di
 {
  size_t i;
 
- if (!ws_walk_tree(ck_dir, ws_hash_visit_attributes, visit_dir, x)) *whole = 0;
+ ck_folders_unreached = !ws_walk_tree(ck_dir, ws_hash_visit_attributes, visit_dir, x);
+ if (ck_folders_unreached) *whole = 0;
  if (!ws_hash_note_gitdir_attributes(x)) *whole = 0;
  if (x->facts->failed) *whole = 0;          /* git's settings were not all read: the record is not whole, its cause is kept by ws_git_answer */
  for (i = 0; i < x->facts->nfiles; i++)

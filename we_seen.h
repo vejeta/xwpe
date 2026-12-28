@@ -147,6 +147,8 @@ void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s);
 /* 1 when the object of @s was made before @m, by a birth time only the kernel sets: whoever made it, it was not
    somebody who began after @m.  0 when it was made later, or the system does not tell. */
 int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* 1 when the system tells when the object of @s was made, so that a 0 of wpe_seen_made_before means "later". */
+int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);
