@@ -1235,7 +1235,10 @@ many it left; @kbd{f} asks you about each one.
 The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
-last one stays yours, and so does a file you saved in the editor.  What you save
+last one stays yours, also a file you put there with an older time (@code{cp -p}, a
+moved backup), and so does a file you saved in the editor.  The same doubt covers
+what a command itself moved, copied or unpacked with its old time: it is left for
+you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
 the clock was set meanwhile, for a file on another disk than the project's, or

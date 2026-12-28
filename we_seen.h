@@ -155,9 +155,10 @@ int  wpe_seen_disk_stamps_here(const char *path);
 /* 1 when the object of @s was last changed no earlier than @from and no later than @to.  Times in whole seconds are
    a doubt in the second of either end.  0 when the look is missing. */
 int  wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
-/* 1 when the text of @s is stamped later than @from and before @to.  A program may set that time, so it proves
-   nothing about who changed the file; used only to doubt. */
-int  wpe_seen_text_between(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
+/* 1 when the text of @s is stamped no earlier than @from and no later than @to, with whole seconds as above.  A
+   program may set that time, so it proves nothing about who changed the file; one outside every time of work is used
+   to doubt. */
+int  wpe_seen_text_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
 /* 1 when the object of @s was last changed no later than @m. */
 int  wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m);
 

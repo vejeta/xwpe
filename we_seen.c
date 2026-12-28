@@ -622,11 +622,13 @@ int wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const W
  return(!seen_time_later(&from->moment_at, &s->seen_ctime));
 }
 
-/** wpe_seen_text_between - Is the text stamped between two moments?  (we_seen.h) */
-int wpe_seen_text_between(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to)
+/** wpe_seen_text_within - Is the text stamped between two moments?  (we_seen.h) */
+int wpe_seen_text_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to)
 {
- return(wpe_seen_known(s) && seen_time_later(&s->seen_mtime, &from->moment_at) &&
-        seen_time_later(&to->moment_at, &s->seen_mtime));
+ if (!wpe_seen_known(s)) return(0);
+ if (s->seen_mtime.tv_nsec == 0)
+  return(s->seen_mtime.tv_sec > from->moment_at.tv_sec && s->seen_mtime.tv_sec < to->moment_at.tv_sec);
+ return(!seen_time_later(&from->moment_at, &s->seen_mtime) && !seen_time_later(&s->seen_mtime, &to->moment_at));
 }
 
 /**

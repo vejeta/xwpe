@@ -23,7 +23,8 @@ Bugs fixed in 1.6.x:
 * The editor was killed while a command of the assistant ran, or right after it,
   before anyone had looked: at the next start r left every file the command had
   changed ("404 kept").  It puts them back now.  A file you wrote before the
-  command, between two or afterwards stays yours.  After a restart of the computer,
+  command, between two or afterwards stays yours, also with an older time on it
+  (cp -p, a moved backup).  After a restart of the computer,
   with the clock set meanwhile, or off ext4 and tmpfs on Linux, nothing changes.
   Rows: tests/test_ai_open_run_after.py, tests/test_ai_open_run_dated.py.
 * A run in a folder with many projects below it could take minutes to start on a

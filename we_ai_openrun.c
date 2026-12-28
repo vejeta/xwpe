@@ -508,19 +508,21 @@ int wpe_openrun_dates_count(const WpeOpenRun *o, const char *top, const WpeOpenR
 }
 
 /**
- * openrun_at_work - Was the object changed in a time of work, and its text not stamped between two of them?
+ * openrun_at_work - Was the object changed in a time of work, and its text stamped in one too?
  *
- * What the user gets: a file he wrote between two commands, which a later one only touched, is still his.
+ * What the user gets: a file he saved before a command or between two, which a later one only touched, is still his,
+ * also one he put there with an old time (cp -p, a moved backup).  The price: what a command itself moved or copied
+ * with its old time is left for him to judge.
  */
 static int openrun_at_work(const WpeOpenRun *o, const WpeSeen *s)
 {
- int i, inside = 0;
+ int i, changed = 0, written = 0;
 
  for (i = 0; i < o->spans; i++) {
-  if (i && wpe_seen_text_between(s, &o->span[i - 1].to, &o->span[i].from)) return 0;
-  if (wpe_seen_changed_within(s, &o->span[i].from, &o->span[i].to)) inside = 1;
+  if (wpe_seen_changed_within(s, &o->span[i].from, &o->span[i].to)) changed = 1;
+  if (wpe_seen_text_within(s, &o->span[i].from, &o->span[i].to)) written = 1;
  }
- return inside;
+ return changed && written;
 }
 
 /** openrun_up - Cut a name to the folder that holds it.  Return: 1 while that is below @top, 0 when it is @top. */

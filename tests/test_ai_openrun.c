@@ -486,7 +486,10 @@ static void row_dated_by_the_work(void)
  put_file(dir, "sub/removed", "his\n");
  put_file(dir, "sub/kept", "his\n");
  put_file(dir, "gone/his_later", "his\n");
+ put_file(dir, "early", "his\n");
  c[0] = between();
+ in_dir(path, dir, "early");
+ chk("dated: a command sets the bits of what he saved before it", chmod(path, 0600) == 0);
  put_file(dir, "first", "run\n");
  put_file(dir, "src/first", "run\n");
  in_dir(path, dir, "sub/removed");
@@ -517,6 +520,7 @@ static void row_dated_by_the_work(void)
  chk("dated: written in the second", dated(&o, dir, "second"));
  chk("dated: in a folder below the top", dated(&o, dir, "src/first"));
  chk("dated: older than the run", !dated(&o, dir, "old"));
+ chk("dated: saved before the first command, then touched by it", !dated(&o, dir, "early"));
  chk("dated: written between two commands", !dated(&o, dir, "between"));
  chk("dated: written between, then touched by a command", !dated(&o, dir, "touched"));
  chk("dated: removed from a folder", dated(&o, dir, "sub/removed"));

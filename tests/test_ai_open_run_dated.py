@@ -10,10 +10,10 @@ import os
 import re
 import signal
 import textwrap
-import time
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run_after import _another
@@ -26,6 +26,7 @@ GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 CUT_OFF = "ended while the assistant worked"
 HOLD = ": > began; read x < go"
 NAMES = ("a.txt", "b.txt", "c.txt")
+TICKS_NS = 50 * 10 ** 6         # more than one tick of the clock that stamps files
 
 
 def _his(name):
@@ -61,7 +62,13 @@ def _wait_said(ws, path):
 def _a_tick_after(s, path):
     """The clock that stamps files stands still between two ticks: nobody answers within one of his own save."""
     stamp = path.stat().st_ctime_ns
-    assert wait_until(s, lambda: time.time_ns() > stamp + 50 * 10 ** 6, 10, what="the clock"), path
+    probe = path.parent.parent / "tick"
+
+    def a_later_stamp():
+        probe.write_text("")
+        return probe.stat().st_ctime_ns > stamp + TICKS_NS
+
+    assert wait_until(s, a_later_stamp, 10, what="a later stamp"), path
 
 
 def _kill(s):
@@ -104,7 +111,7 @@ def test_what_he_wrote_between_two_commands_is_his(tmp_path, git, after):
     """The model thinks, he saves a file in another program, the next command starts: r leaves his file.  Also when
     that command sets its bits, which moves its change time into the command's own time."""
     second = HOLD if after == "as-it-is" else "chmod 600 a.txt; " + HOLD
-    ws = _ws(tmp_path, git, _written("a.txt", "b.txt"), second, XWPE_AI_MOCK_DELAY_MS="4000")
+    ws = _ws(tmp_path, git, _written("a.txt", "b.txt"), second, **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 4000))
     with ws.start() as s:
         ws.ask()
         assert wait_until(s, lambda: _lines(ws, "e"), 60, what="the end of the first command"), ws.trace()[-1500:]
@@ -116,6 +123,30 @@ def test_what_he_wrote_between_two_commands_is_his(tmp_path, git, after):
         _kill(s)
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his between\n", "b.txt": _his("b.txt")}, screen
+
+
+# @scenario SC-ai-open-run-28
+@GIT
+@pytest.mark.parametrize("how", ["saved", "with-an-old-time"])
+def test_what_he_saved_before_the_first_command_touched_it_is_his(tmp_path, git, how):
+    """The model thinks, he saves a file in another program, or copies an older one there with its time; the first
+    command only sets its bits: r leaves his text.  A file tool takes the checkpoint before any command."""
+    ws = _ws(tmp_path, git, "chmod 600 a.txt; echo run > b.txt; " + HOLD,
+             **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 6000))
+    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file c.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: (ws.dir / "c.txt").exists(), 60, what="the write"), ws.trace()[-1500:]
+        (ws.dir / "a.txt").write_text("his before\n")
+        if how == "with-an-old-time":
+            os.utime(ws.dir / "a.txt", (10 ** 9, 10 ** 9))
+        _a_tick_after(s, ws.dir / "a.txt")
+        assert not _lines(ws, "b"), "the command had begun: the row shows nothing"
+        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command"), ws.trace()[-1500:]
+        _wait_said(ws, ws.dir / "began")
+        _kill(s)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his before\n", "b.txt": _his("b.txt")}, screen
 
 
 # @scenario SC-ai-open-run-22
