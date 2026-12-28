@@ -10907,6 +10907,7 @@ static int e_prj_object_current(int k)
 /**
  * e_prj_save_file - Save the window of project file @k when it has edits,
  * so the compile sees what the user typed.
+ * Return: 0 when a window could not be saved (the status row said why), else 1.
  */
 static int e_prj_save_file(int k)
 {
@@ -10914,8 +10915,27 @@ static int e_prj_save_file(int k)
  int j;
 
  for (j = cn->mxedt; j > 0; j--)
-  if (e_window_title_is(cn->f[j], g_prj.df->name[k]) && cn->f[j]->save &&
+  if (cn->f[j]->save && e_window_title_is(cn->f[j], g_prj.df->name[k]) &&
       !e_build_saved(cn->f[j]))
+   return(0);
+ return(1);
+}
+
+/**
+ * e_prj_save_files - Save every file of the project that has edits, before
+ * the first compile.
+ *
+ * What the user gets: a save that needs his word (the file was replaced on
+ * disk, or lost bytes when it was read) asks while his finger is still on the
+ * key, not after the files before it compiled, in the middle of his typing.
+ * Return: 0 when one was not saved: nothing is to be built.  Else 1.
+ */
+static int e_prj_save_files(void)
+{
+ int k;
+
+ for (k = 0; k < g_prj.df->anz; k++)
+  if (!e_prj_save_file(k))
    return(0);
  return(1);
 }
@@ -11234,7 +11254,10 @@ int e_c_project(FENSTER *f, e_build_cont done, void *data)
  g_prj.data = data;
  g_prj.k = 0;
  g_prj.phase = PRJ_FILE;
- e_prj_run();
+ if (e_prj_save_files())
+  e_prj_run();
+ else
+  e_prj_end(WPE_ESC);
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(0);

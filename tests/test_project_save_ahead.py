@@ -1,0 +1,146 @@
+"""F9 on a project saves the files of the list at the key, before the compiler.
+
+A save can need a question: the file was replaced on disk since it was opened,
+or it lost NUL bytes when it was read.  The project build used to save each
+file when its turn to compile came, so the question about the second file
+opened in the middle of his typing, once the first one was compiled, and took
+the letters he typed; Enter after a pause wrote the file without its NUL bytes.
+
+The compiler here is a stub named gcc on PATH: it notes that it was started,
+waits until the row lets it go on, and becomes the real one.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_project_save_ahead.py
+"""
+import os
+
+import pytest
+
+from host_tools import needs
+from test_start_question import Gate
+from test_startplan import Folder
+from wpe_driver import WpeSession, wait_screen, wait_until
+
+pytestmark = needs("gcc")
+
+F9 = "\033[20~"
+ENTER = "\r"
+ALT_1 = "\0331"            # b.c's window
+ALT_2 = "\0332"            # a.c's window
+A ="int b(void);\nint main(void) { return b(); }\n"
+B = "int b(void) { return 0; }\n"
+FOREIGN = "/* another program wrote this */\n" + B
+PROJECT = "CMP=\tgcc\nEXENAME=\tdemo\nFILES=\ta.c b.c\n"
+NOT_SAVED = "b.c was not saved: nothing was built"
+ASKED = {"swapped": "replaced on disk", "nul": "writes the file without them"}
+WHY = ["swapped", "nul"]
+BOX_WAIT = 12
+BUILD_WAIT = 30
+NO_BOX_S = 1.5             # a box that was going to open has opened by then
+TYPED = "qwzx"
+
+
+def _screen(s, drain=0.3):
+    return "\n".join(s.display(drain=drain))
+
+
+class Project:
+    """a.c and b.c in a project the user's own options name, and a compiler that waits."""
+
+    def __init__(self, tmp_path, b=B.encode(), listed="a.c b.c", b_name="b.c"):
+        self.folder = Folder(tmp_path)
+        self.ws = self.folder.ws
+        self.b = self.ws / b_name
+        self.b.parent.mkdir(parents=True, exist_ok=True)
+        self.b.write_bytes(b)
+        self.b_name = b_name
+        (self.ws / "demo.prj").write_text(PROJECT.replace("a.c b.c", listed))
+        self.folder.own_config("[Programming]\nProject : %s\n" % (self.ws / "demo.prj"))
+        self.gate = Gate(self.folder)
+
+    def session(self):
+        env = dict(self.gate.env, HOME=str(self.folder.home), XWPE_UI_TRACE=str(self.folder.trace))
+        return WpeSession(str(self.ws), A, filename="a.c", args=(self.b_name,), env_extra=env)
+
+    def edit_b(self, s):
+        """An unsaved change in b.c's window, then back to a.c."""
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        assert " " + B.strip() in _screen(s), _screen(s)
+        s.key(ALT_2, delay=0.6)
+
+    def replace_b(self):
+        other = self.ws / "other"
+        other.write_text(FOREIGN)
+        os.replace(other, self.b)
+
+
+def _spoiled(tmp_path, why):
+    """A project whose b.c cannot be saved without the user's word."""
+    nul = b"/* \0\0 */\n" if why == "nul" else b""
+    return Project(tmp_path, b=B.encode() + nul)
+
+
+def _press_f9_and_wait_for_the_question(s, project, why):
+    if why == "swapped":
+        project.replace_b()
+    s.key(F9, delay=0.8)
+    assert wait_screen(s, ASKED[why], tmo=BOX_WAIT), "no question at the key:\n" + _screen(s)
+    assert not project.gate.is_reached(), "the compiler was started before the question"
+
+
+# @scenario SC-compile-40
+@pytest.mark.parametrize("why", WHY)
+def test_the_question_about_the_second_file_is_asked_at_f9_and_no_builds_nothing(tmp_path, why):
+    """F9 with b.c replaced on disk, or read without its NUL bytes: the question
+    is up before the compiler starts.  No leaves the file as it is on disk,
+    compiles nothing, and the bottom row says so."""
+    project = _spoiled(tmp_path, why)
+    with project.session() as s:
+        project.edit_b(s)
+        on_disk = FOREIGN.encode() if why == "swapped" else project.b.read_bytes()
+        _press_f9_and_wait_for_the_question(s, project, why)
+        s.key("n", delay=0.8)
+        s._drain(NO_BOX_S)
+        screen = _screen(s)
+    assert not project.gate.is_reached(), "a file was compiled after No:\n" + screen
+    assert project.b.read_bytes() == on_disk, "b.c was written after No"
+    assert NOT_SAVED in screen, "the row does not say why nothing was built:\n" + screen
+
+
+# @scenario SC-compile-40
+@pytest.mark.parametrize("why", WHY)
+def test_yes_at_f9_saves_the_file_and_builds_both_with_one_question(tmp_path, why):
+    """Yes writes b.c, both files are compiled and linked, and nothing more is
+    asked."""
+    project = _spoiled(tmp_path, why)
+    written = b" " + project.b.read_bytes().replace(b"\0", b"")
+    with project.session() as s:
+        project.edit_b(s)
+        _press_f9_and_wait_for_the_question(s, project, why)
+        s.key("y", delay=0.8)
+        assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
+        project.gate.open()
+        built = wait_until(s, (project.ws / "demo").exists, BUILD_WAIT, what="program")
+        s._drain(NO_BOX_S)
+        screen = _screen(s)
+    assert built, "both files were not built:\n" + screen
+    assert project.b.read_bytes() == written, project.b.read_bytes()
+    assert ASKED[why] not in screen, "asked twice:\n" + screen
+
+
+# @scenario SC-compile-40
+def test_what_is_typed_into_the_second_file_during_the_build_is_compiled(tmp_path):
+    """b.c is edited while a.c compiles: no box opens, and the build saves it
+    before its turn."""
+    project = Project(tmp_path)
+    with project.session() as s:
+        s.key(F9, delay=0.8)
+        assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
+        s.key(ALT_1, delay=0.6)
+        s.key("/", "/", *TYPED, delay=0.2)
+        s.key(ENTER, delay=0.4)
+        project.gate.open()
+        built = wait_until(s, (project.ws / "demo").exists, BUILD_WAIT, what="program")
+        screen = _screen(s)
+    assert built, "both files were not built:\n" + screen
+    assert project.b.read_text() == "//%s\n%s" % (TYPED, B), project.b.read_text()
