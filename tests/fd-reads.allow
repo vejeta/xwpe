@@ -82,6 +82,7 @@ we_write.c|write_sum_fd|1|file||a regular file digested when no safety copy can 
 
 # --- the keyboard ---
 we_term.c|e_t_kbhit|1|keyboard||the terminal's key, one byte, non-blocking while it asks
+we_term.c|e_t_block_fill|1|keyboard||a paste's bytes, a block at a time, only what poll says is there
 
 # --- a helper outside the editor ---
 we_contain_hold.c|hold_drain|1|loop|hold_instance|the editor's one inotify queue, made non-blocking when it is made and read until it has nothing, when a held start looks at its watch

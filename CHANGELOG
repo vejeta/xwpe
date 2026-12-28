@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A large paste into a terminal took long: two megabytes kept the editor busy
+  for about eleven seconds.  The paste is now read in blocks and goes in a
+  stretch of a row at a time, and the same paste is in within a second or
+  two.  The text, its rows, the view and the one Undo step are as before.
+  A paste still coming after a second says in the bottom row how much of it
+  has arrived.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and

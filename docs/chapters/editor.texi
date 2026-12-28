@@ -484,6 +484,13 @@ part of the paste.  After one second without a byte the status row says
 @samp{Paste not finished: Esc ends it}; the line goes when bytes come again or
 the paste ends, and a line the row was keeping comes back.
 
+The editor reads a paste from the terminal a block at a time, so even a large
+one is soon in.  When one is still coming after a second, the status row says
+how much has arrived (@samp{Pasting: 1200 kB so far}).  No key cuts a paste
+short: it may hold an @key{Esc} as text, and the terminal sends what you type
+in the same stream.  Keys typed during a paste act after it, and @kbd{Ctrl-U}
+takes the whole paste back in one step.
+
 What comes inside a paste is text and never a command.  @kbd{Ctrl-U},
 @kbd{Ctrl-K}, the @key{Esc} of an arrow or function key, an @key{Alt} chord
 and a mouse report in the pasted bytes run nothing: they go into the text as

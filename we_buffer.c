@@ -8971,6 +8971,20 @@ static void buffer_paste_seal_before(BUFFER *b, const Undo *r)
  free(rows);
 }
 
+/**
+ * e_buffer_paste_stretch - The change just made in the open step held the
+ * letters of several keys of a paste.
+ * @b: the buffer.
+ *
+ * The step is of several pieces then, as when each key made its own record:
+ * Ctrl-U gives back the block the step found, also after a Ctrl-R.
+ */
+void e_buffer_paste_stretch(BUFFER *b)
+{
+ if (b->step_depth > 0 && b->step_pushed > 0)
+  b->step_pushed++;
+}
+
 /* The sum a joined paste record owes, taken once. */
 static void buffer_paste_seal(BUFFER *b)
 {

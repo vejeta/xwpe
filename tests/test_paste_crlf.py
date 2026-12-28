@@ -9,8 +9,12 @@ into that CR's line break (e_t_paste_swallows_lf), while a lone LF -- or
 two of them, a blank line in a Unix paste -- still breaks the line as
 before.
 """
+import os
 import re
 
+import pytest
+
+from edit_model.oracle import EditSession
 from wpe_driver import ALT, WpeSession, wait_screen
 
 ESC = "\033"
@@ -123,6 +127,8 @@ PASTE_PLACES = [
     ("abcdefghij\n", [INSERT, HOME], "XYZ", "XYZdefghij\n"),
     # ... and a pasted line break ends the overwriting
     ("abcdefghij\n", [INSERT, HOME], "XY\nZ", "XY\nZdefghij\n"),
+    # ... a letter past ASCII goes in front, and those behind it still overwrite
+    ("abcdefghij\n", [INSERT, HOME], "\u00e9XY", "\u00e9XYcdefghij\n"),
     # a long paste after a selection
     ("one\ntwo\nthree\n", [DOWN, HOME, SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT],
      "".join("p%02d\n" % i for i in range(40)),
@@ -378,6 +384,85 @@ def test_one_ctrl_u_takes_a_whole_paste_back_and_ctrl_r_puts_it_again(tmp_path):
         after_redo = s.text()
     assert after_undo.strip() == "", "one Ctrl-U left %r" % after_undo[:80]
     assert after_redo.startswith(text), "one Ctrl-R did not give the paste back: %r" % after_redo[:80]
+
+
+# The terminal gives pasted text a byte at a time, and each character through
+# the whole key loop took eleven seconds for two megabytes.  What has arrived
+# goes in by the stretch; the editor's trace says each one.
+STRETCH = re.compile(r"paste stretch (\d+)")
+STRETCH_LINES = 200
+
+
+def test_the_plain_text_of_a_paste_goes_in_by_the_stretch(tmp_path):
+    text = "".join("line %05d abcdefghijklmnopqrstuvwxyz\n" % i for i in range(STRETCH_LINES))
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), "", filename="t.txt",
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as s:
+        s.key(PASTE_BEG + text + PASTE_END, delay=0.5)
+        assert wait_screen(s, " %d:1 " % (STRETCH_LINES + 1), 60), "the cursor never came to the paste's end"
+        s.save()
+        disk = s.text()
+    stretches = [int(n) for n in STRETCH.findall(trace.read_text(errors="replace"))]
+    assert disk.startswith(text), "the file lacks pasted bytes: %d of %d" % (len(disk), len(text))
+    assert len(stretches) <= len(text) / 8, "the paste went in %d times for %d bytes" % (len(stretches), len(text))
+    assert sum(stretches) >= 0.9 * len(text) - STRETCH_LINES, \
+        "only %d of %d pasted bytes went in by the stretch" % (sum(stretches), len(text))
+
+
+# Stretches meet the right margin in other places than single keys do; the rows
+# must still be the ones the file has when it is opened again.
+PARAGRAPH = "the quick brown fox jumps over the lazy dog "
+WRAPPED_PASTES = [
+    PARAGRAPH * 20,
+    "x" * 500 + " tail",
+    "é中 " * 150,
+    "well-known-and-hyphen-rich-" * 15,
+    " " * 200 + "a\t" + "b " * 200 + "\r\nlast",
+]
+
+
+@pytest.mark.parametrize("pasted", WRAPPED_PASTES)
+def test_a_paste_into_a_paragraph_wraps_as_the_file_opens(tmp_path, pasted):
+    seed = PARAGRAPH * 4 + "\ntail\n"
+    first = tmp_path / "pasted"
+    first.mkdir()
+    with EditSession(str(first), seed) as s:
+        for key in [DOWN, ESC + "OC", ESC + "OC"]:
+            s.send([key])
+        data = (PASTE_BEG + pasted + PASTE_END).encode()
+        s.reader.dumps.clear()
+        for at in range(0, len(data), 512):
+            os.write(s.master_fd, data[at:at + 512])
+            s.read_quiet(0.05, 0.05)
+        s.read_quiet(0.5, 0.5)
+        shown = s.reader.dumps[-1].win
+        rows, disk = shown.text_rows(), shown.disk()
+    again = tmp_path / "again"
+    again.mkdir()
+    with EditSession(str(again), disk.decode()) as s:
+        assert s.last.win.text_rows() == rows
+
+
+# A line longer than the window is scrolled sideways as it comes in.  Where the
+# view lands depends on the places it moved at, so a stretch must not pass one.
+def test_a_long_pasted_line_leaves_the_view_where_typing_it_does(tmp_path):
+    line = "well-known-and-hyphen-rich-" * 30
+    views = []
+    for how in ("typed", "pasted"):
+        home = tmp_path / how
+        home.mkdir()
+        with EditSession(str(home), PARAGRAPH + "\ntail\n") as s:
+            for key in [DOWN, ESC + "OC", ESC + "OC"]:
+                s.send([key])
+            if how == "typed":
+                s.send(list(line))
+            else:
+                s.reader.dumps.clear()
+                os.write(s.master_fd, (PASTE_BEG + line + PASTE_END).encode())
+                s.read_quiet(1.0, 0.5)
+            w = s.reader.dumps[-1].win if how == "pasted" else s.last.win
+            views.append((w.text_rows(), w.cursor, w.view))
+    assert views[1] == views[0]
 
 
 def test_a_paste_that_stalls_shows_the_text_it_has(tmp_path):
