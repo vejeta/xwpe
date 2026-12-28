@@ -854,13 +854,12 @@ RECORDS_STOPS = ("import os, pdb\n"
                  "pdb.Pdb.user_return = recording(pdb.Pdb.user_return)\n")
 # pdb.py's main and what the editor gave pdb to say the end with.
 END_CODE_NAMES = {"main", "say", "crash"}
-PY_PAUSED_AT_EXIT = ("import atexit, os, time\n"
+PY_PAUSED_AT_EXIT = ("import atexit, os\n"
                      "def last():\n"
                      "    open('arrived', 'w').close()\n"
                      "    while not os.path.exists('go'):\n"
-                     "        time.sleep(0.02)\n"
+                     "        pass\n"
                      "    print('BY' + 'E')\n"
-                     "    time.sleep(0)\n"
                      "atexit.register(last)\n"
                      "%s\n")
 EXIT_WAIT_LINES = (4, 5)
@@ -957,7 +956,7 @@ def test_quit_ends_an_exit_function_that_never_ends_under_pdb(tmp_path):
                           what="the exit function, held"), _text(w)
         pid = (tmp_path / "pid").read_text()
         w.key(CTRL_G, "q", delay=1.0)
-        assert wait_until(w, lambda: not os.path.exists("/proc/" + pid), PAUSE_STOP_S,
+        assert wait_until(w, lambda: not gui_owner.process_running(int(pid)), PAUSE_STOP_S,
                           what="pdb and its script gone"), _text(w)
 
 
