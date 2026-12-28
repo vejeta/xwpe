@@ -1470,6 +1470,10 @@ TESTS += tests/check-install-pages.sh
 # and pip and fails when a run installs something nobody asked for.
 TESTS += tests/check-run-tests-python.sh
 
+# The sanitizer build is made in a copy of the tree.  tests/check-asan-copy.sh
+# fails when an edit saved while the last one compiled would not be compiled.
+TESTS += tests/check-asan-copy.sh
+
 # One owner of which keys may answer a question: wpe_paint_ask_key
 # (we_paint.c) drops what was typed before the question was shown, through the
 # display's one table entry.  tests/check-question-typeahead.sh fails when a
@@ -4524,6 +4528,7 @@ tests/stubs/slowbuild/gcc \
   tests/check-dist-files.sh \
   tests/check-install-script.sh \
   tests/check-install-pages.sh \
+  tests/check-asan-copy.sh \
   tests/check-run-tests-python.sh \
   tests/dist-files.allow \
   BUILDING.md \

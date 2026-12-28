@@ -183,6 +183,16 @@ static void upstream_stop(void)
  close(up.listen_fd);
 }
 
+/** The host was reached @times times.  The proxy says 200 when the kernel has made its connection, and the listener
+    takes that one at a turn of the loop of its own: before the answer on Linux, after it on OpenBSD. */
+static int upstream_reached(int times)
+{
+ long left;
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && up.accepted < times; left -= LOOP_SLICE_MS)
+  wpe_fd_poll(LOOP_SLICE_MS);
+ return up.accepted == times;
+}
+
 /* ---- the trace the proxy writes ---- */
 
 static char traces[TRACE_MAX][TRACE_LINE];
@@ -416,7 +426,7 @@ static void test_the_login_host_is_tunnelled_and_the_connectors_and_telemetry_ho
  e = proxy(NULL, "platform.claude.com", 0);
  check(ask(e, "platform.claude.com:443", wpe_egress_credential(e), 1, NULL) == 200,
        "the login and token renewal host is tunnelled with no list of the user's");
- check(up.accepted == 1, "and reached the host");
+ check(upstream_reached(1), "and reached the host");
  check(ask(e, "mcp-proxy.anthropic.com:443", wpe_egress_credential(e), 1, NULL) == 403,
        "the connectors' host is refused");
  check(ask(e, "http-intake.logs.us5.datadoghq.com:443", wpe_egress_credential(e), 1, NULL) == 403,

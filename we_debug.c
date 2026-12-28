@@ -1698,6 +1698,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
                                    void *ud);      /* the adapter's word */
 static void e_d_cursor_brk_clear(void);           /* Go to cursor's (below) */
 static int e_d_gdb_says_signal(const char *line); /* a signal's report (below) */
+static int e_d_gdb_says_breakpoint(const char *line);
 static void e_d_dap_add_start_cursor(void);       /* Go to cursor's (below) */
 static void e_d_cursor_brk_reset(void);           /* Go to cursor's (below) */
 /* The debug adapters' answers on the fd loop (below, after the line
@@ -1929,6 +1930,8 @@ typedef struct
                                yet; kept across runs, since gdb and a68g
                                may hand one back at the next resume */
  int by_interrupt;          /* the stop shown was made by an interrupt of ours */
+ int trap_left;             /* that interrupt cut a step short where gdb leaves
+                               the thread stepping: a SIGTRAP may follow */
  int calls_off;             /* gdb was told to call no function of the program
                                (e_d_gs_calls_cmd) */
  int int_refused;           /* the program handles SIGINT itself: changes
@@ -2186,8 +2189,7 @@ static int e_d_gdb_follow_up_after_finish(void)
  for (i = 0; i < SVLINES; i++)
  {
   if (e_d_line_says_program_exited(e_d_sp[i]) ||
-      !strncmp(e_d_sp[i], e_d_msg[ERR_BREAKPOINT],
-               strlen(e_d_msg[ERR_BREAKPOINT])) ||
+      e_d_gdb_says_breakpoint(e_d_sp[i]) ||
       e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
@@ -2197,6 +2199,7 @@ static int e_d_gdb_follow_up_after_finish(void)
  }
  if (!mid_line)
   return(0);
+ e_d_run.stop_on_loop = 1;         /* the stop the user sees comes later; the step that goes out ends this */
  e_d_ga_go_on(cmd);
  return(1);
 }
@@ -2628,6 +2631,18 @@ static int e_d_gdb_loses_interrupts(void)
 }
 
 /**
+ * e_d_gdb_traps_a_call - Does a function of the program that gdb calls where an interrupt cut a step short meet a
+ * SIGTRAP here?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-traps-a-call:1.
+ */
+static int e_d_gdb_traps_a_call(void)
+{
+ return(!WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_TRAPS_A_CALL) != 0);
+}
+
+/**
  * e_d_interrupt_gdb - Pause the program gdb runs.
  *
  * The user presses Pause, or sets a breakpoint while the program runs, and
@@ -2649,6 +2664,7 @@ static int e_d_interrupt_gdb(void)
 }
 
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
+static int e_d_gdb_stop_is_trace_trap(void);               /* (below) */
 static int e_d_gdb_settle_later(ECNT *cn, int owed, int why);  /* (below) */
 static void e_d_gdb_stopped(FENSTER *f);                   /* (below) */
 static int e_d_gdb_sync_on_loop(ECNT *cn);                 /* (below) */
@@ -2816,6 +2832,7 @@ static void e_d_run_forget(void)
  e_d_run.int_owed = 0;
  e_d_run.int_refused = 0;
  e_d_run.by_interrupt = 0;
+ e_d_run.trap_left = 0;
  e_d_run.calls_off = 0;
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;
@@ -3479,7 +3496,27 @@ static int e_d_run_stop_is_stale(void)
 }
 
 /**
- * e_d_run_interrupt_handled - Deal with a stop an interrupt may have made,
+ * e_d_run_stop_is_left_trap - Is the stop just read the rest of a step that a
+ * Pause cut short?
+ *
+ * Where gdb leaves the thread stepping (e_d_gdb_traps_a_call), the next Run or
+ * step may end one instruction later in a SIGTRAP his program never had.  The
+ * command is sent again, and he sees the program go on.  gdb says "Trace trap"
+ * of that one alone, so a trap his program raises itself is still shown.
+ * Return: 1 for a stop to hide and go on from.
+ */
+static int e_d_run_stop_is_left_trap(void)
+{
+ int left = e_d_run.trap_left;
+
+ e_d_run.trap_left = 0;
+ if (!left || e_d_run.interrupt_for != E_D_INT_NONE || e_d_run.pause != E_D_PAUSE_NONE)
+  return(0);
+ return(e_d_gdb_stop_is_trace_trap());
+}
+
+/**
+ * e_d_run_interrupt_handled- Deal with a stop an interrupt may have made,
  * before the backend shows it.
  * @cn: the editor.
  *
@@ -3500,8 +3537,11 @@ static int e_d_run_interrupt_handled(ECNT *cn)
 
  if (e_d_run_stop_is_stale())
   return(e_d_run_sync_and_go_on(cn));
+ if (e_d_run_stop_is_left_trap())
+  return(e_d_run_send_again());
  intr = e_d_run_stop_was_interrupt();
  e_d_run.by_interrupt = intr;
+ e_d_run.trap_left = intr && !e_d_run.cont && e_deb_type == DEB_GDB && e_d_gdb_traps_a_call();
  if (intr && e_d_run.interrupt_for == E_D_INT_SYNC)
   return(e_d_run_sync_and_go_on(cn));
  if (intr && e_d_run.interrupt_for == E_D_INT_NONE)
@@ -4029,6 +4069,7 @@ static int e_d_run_resume(void)
  ECNT *cn = e_d_run.cn;
 
  e_d_run_keep_command();
+ e_d_run.stop_on_loop = 0;       /* a run that goes is no stop being judged: a Pause reaches it */
  if (e_d_run_watch(e_d_run.ops) == 0)
   return(0);
  e_d_quit(e_d_run_window(cn));
@@ -23472,6 +23513,7 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 /* A threaded program's report: Thread 2 "name" received signal SIGSEGV */
 #define E_D_GDB_THREAD_LEAD   "Thread "
 #define E_D_GDB_THREAD_SIGNAL " received signal "
+#define E_D_GDB_THREAD_HIT    " hit Breakpoint "
 
 /**
  * e_d_gdb_says_signal - Does a line of gdb's report say a signal stopped
@@ -23485,6 +23527,20 @@ static int e_d_gdb_says_signal(const char *line)
   return(1);
  return(!strncmp(line, E_D_GDB_THREAD_LEAD, sizeof(E_D_GDB_THREAD_LEAD) - 1) &&
         strstr(line, E_D_GDB_THREAD_SIGNAL) != NULL);
+}
+
+/**
+ * e_d_gdb_says_breakpoint - Does a line of gdb's report say a breakpoint
+ * stopped the program?  "Breakpoint 2, main () ..." for a program of one
+ * thread, "Thread 2 "name" hit Breakpoint 2, ..." once it has more.
+ * @line: a line of the report.
+ */
+static int e_d_gdb_says_breakpoint(const char *line)
+{
+ if (!strncmp(line, e_d_msg[ERR_BREAKPOINT], strlen(e_d_msg[ERR_BREAKPOINT])))
+  return(1);
+ return(!strncmp(line, E_D_GDB_THREAD_LEAD, sizeof(E_D_GDB_THREAD_LEAD) - 1) &&
+        strstr(line, E_D_GDB_THREAD_HIT) != NULL);
 }
 
 typedef struct e_d_ga_ctx E_D_GA_CTX;     /* what a chain's steps learn */
@@ -27184,11 +27240,14 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  * NetBSD's (15.1) does at the stop of any signal.  It takes the interrupt of a Pause for a second thread of the
  * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
  * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
- * delivered once more after a call, so its box comes twice and the step stays where it was.
+ * delivered once more after a call, so its box comes twice and the step stays where it was.  FreeBSD's does where a
+ * Pause cut a step short: the call meets a SIGTRAP, and he gets a box about a signal his program never had.
  */
 static int e_d_gdb_must_not_call(void)
 {
- return(e_d_gdb_loses_interrupts() && (e_d_run.by_interrupt || e_d_stop_signalled));
+ if (e_d_gdb_loses_interrupts())
+  return(e_d_run.by_interrupt || e_d_stop_signalled);
+ return(e_d_gdb_traps_a_call() && e_d_run.by_interrupt && !e_d_run.cont);
 }
 
 /**
@@ -28313,10 +28372,7 @@ static void e_d_gdb_stopped(FENSTER *f)
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gdb_follow_up_after_finish())
- {
-  e_d_run.stop_on_loop = 1;        /* the stop the user sees comes later */
   return;
- }
  e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
@@ -34813,6 +34869,9 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_FINISHED    "function-finished"
 #define E_D_GDBMI_REASON      "reason"
 #define E_D_GDBMI_MEANING     "signal-meaning"
+#define E_D_GDBMI_SIGCODE     "sigcode-meaning"
+/* What gdb on a BSD adds to a SIGTRAP that a single step of the thread made. */
+#define E_D_GDB_TRACE_TRAP    "Trace trap"
 #define E_D_GDBMI_FRAME_ADDR  "frame.addr"
 #define E_D_GDBMI_BREAK_NUMBER "bkptno"
 #define E_D_GDBMI_ADDR_MAX    40
@@ -34856,7 +34915,24 @@ static struct
  int finished;               /* the stop ends a finish */
  int too_old;                /* the set-up found gdb too old for MI */
  char meaning[E_DS_NAME_MAX];   /* the stop's signal, in gdb's words */
+ int trace_trap;                /* that signal ends a single step of the thread */
 } e_d_gm;
+
+/**
+ * e_d_gdb_stop_is_trace_trap - Does gdb say of the stop just read that a
+ * single step of the thread made it, and not a step of the user's?
+ */
+static int e_d_gdb_stop_is_trace_trap(void)
+{
+ int i;
+
+ if (e_d_gdbmi_on())
+  return(e_d_gm.trace_trap);
+ for (i = 0; i < SVLINES; i++)
+  if (!strncmp(e_d_sp[i], E_D_GDB_TRACE_TRAP, sizeof E_D_GDB_TRACE_TRAP - 1))
+   return(1);
+ return(0);
+}
 
 /* ---- the engine's world under MI ---- */
 
@@ -35759,6 +35835,7 @@ static void e_d_gm_begin(void)
  e_d_gm.run_failed = 0;
  e_d_gm.finished = 0;
  e_d_gm.meaning[0] = '\0';
+ e_d_gm.trace_trap = 0;
 }
 
 /**
@@ -35800,6 +35877,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
  const char *reason = e_gdbmi_get(r, E_D_GDBMI_REASON);
  const char *meaning = e_gdbmi_get(r, E_D_GDBMI_MEANING);
+ const char *kind = e_gdbmi_get(r, E_D_GDBMI_SIGCODE);
 
  e_ds_set_interrupt(&e_d_session, e_d_run.interrupt_for);
  e_ds_take_mi_record(&e_d_session, r);
@@ -35807,6 +35885,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_d_runs.stopped = 1;
  e_d_gm.finished = (!reason || !strcmp(reason, E_D_GDBMI_FINISHED)) && !e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
+ e_d_gm.trace_trap = kind && !strcmp(kind, E_D_GDB_TRACE_TRAP);
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
   (void)WPE_FMT_SHOWN(e_d_gm_addr, "%s", e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR));

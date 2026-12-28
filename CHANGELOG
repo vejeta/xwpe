@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On FreeBSD, Pause close behind a step in a C program could bring a box about
+  signal SIGTRAP and leave the bar where it was.  You are paused on your line.
+* A second Pause in a C program could stay without effect: when F8 after the
+  first one went on into another wait on the same line, "Pausing the program"
+  stayed on the bottom row and the program ran on.  It stops there now.
+* In a C program with threads, F8 after a Pause ran past your breakpoint on
+  the rest of the same line under gdb's line interface.  It stops at it now.
 * A crash could leave the editor frozen instead of ending it: after damage to
   its own memory it waited for ever with the window on screen, and the crash
   file held only the signal.  The same crash now writes its trace and ends at
