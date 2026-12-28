@@ -2370,11 +2370,13 @@ static int e_d_runs_prompt(void)
  */
 static const char *e_d_runs_line(const char *line)
 {
- const char *prompt = e_d_prompt_text();
- size_t len = strlen(prompt);
+ const char *prompt;
+ size_t len;
 
  if (e_deb_type != DEB_GDB)
-  return(line);
+  return(line);                  /* sdb and xdb have no prompt text to measure */
+ prompt = e_d_prompt_text();
+ len = strlen(prompt);
  while (!strncmp(line, prompt, len))
  {
   (void)e_d_runs_prompt();
