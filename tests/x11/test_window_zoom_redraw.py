@@ -94,6 +94,8 @@ def test_zoom_over_messages_no_scrollbar_bleed(xwpe):
     time.sleep(3.0)                      # compile -> Messages window appears
     xwpe.key("alt+n")
     time.sleep(0.6)                      # make Messages the active window
+    assert _horizontal_bar_rows(xwpe.screenshot()), \
+        "no scrollbar bar is painted that could bleed: nothing to judge"
     xwpe.key("alt+z")
     time.sleep(0.8)                      # zoom Messages to full
     shot = xwpe.screenshot()

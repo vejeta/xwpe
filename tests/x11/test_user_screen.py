@@ -31,6 +31,7 @@ from pixel_bars import BAR_MOST, vbar_share
 BUILD_WAIT_S = 25.0   # the build and the first run are done by then
 EXE_POLL_S = 0.25
 RUN_LOOP_LEFT = "modal leave depth=0"     # the trace line: the run is over
+RUN_END_S = 4.0       # a program that only paints has ended within this of its start
 SAMPLE = os.path.normpath(os.path.join(HERE, "..", "inputs", "paint.c"))
 
 
@@ -85,12 +86,17 @@ def _run_program(sess):
                         poll=EXE_POLL_S), \
         "Ctrl-F9 should build+run the program (no %s)" % exe
 
+    def run_started():
+        return RUN_LOOP_ENTERED in trace_text(sess.ui_trace)
+
     def run_over():
         said = trace_text(sess.ui_trace)
-        start = said.rfind(RUN_LOOP_ENTERED)
-        return start >= 0 and RUN_LOOP_LEFT in said[start:]
+        return RUN_LOOP_LEFT in said[said.rfind(RUN_LOOP_ENTERED):]
 
-    assert holds_within(run_over, "the program's run to end", BUILD_WAIT_S,
+    assert holds_within(run_started, "the program's run to start", BUILD_WAIT_S,
+                        poll=EXE_POLL_S), \
+        "the program was not run:\n" + trace_text(sess.ui_trace)[-600:]
+    assert holds_within(run_over, "the program's run to end", RUN_END_S,
                         poll=EXE_POLL_S), \
         "the run did not end:\n" + trace_text(sess.ui_trace)[-600:]
 

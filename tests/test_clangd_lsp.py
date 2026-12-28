@@ -287,7 +287,9 @@ def test_altq_menu_brackets_the_lsp_modal_guard(tmp_path):
         log = trace.read_text() if trace.exists() else ""
         enters = log.count("modal enter")
         leaves = log.count("modal leave")
-        assert enters >= 1, \
+        # The Alt-Q prefix enters the guard itself: look for the menu's own.
+        assert any("modal enter" in line and "a prefix's dropdown" in line
+                   for line in log.splitlines()), \
             "opening the Alt-Q menu did not enter the LSP modal guard:\n%s" % log
         assert enters == leaves, \
             "LSP modal guard not balanced (enter=%d leave=%d):\n%s" \

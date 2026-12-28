@@ -96,7 +96,7 @@ def test_resize_refits_grid(xwpe):
     assert big.size[0] > small.size[0], "buffer did not grow with the window"
 
 
-@needs("fact:ld-preload")
+@needs("fact:ld-preload", "fact:glibc")
 @pytest.mark.parametrize("xwpe", [HEAP_CHECK_ENV], indirect=True)
 def test_deep_shrink_survives(xwpe):
     """Shrinking the window down to ~48 columns and back, size after size, must
