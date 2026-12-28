@@ -14,6 +14,7 @@ import time
 import pytest
 
 import gui_owner
+import procinfo
 from conftest import XWPE_BIN, wait_for
 from host_tools import needs
 
@@ -30,8 +31,7 @@ def _heap_checker_at_work(xwpe):
     sanitizer build."""
     if not HEAP_CHECK_ENV:
         return True
-    with open("/proc/%d/maps" % xwpe.proc.pid) as maps:
-        return "libc_malloc_debug" in maps.read()
+    return procinfo.has_library_mapped(xwpe.proc.pid, "libc_malloc_debug")
 
 
 TRACE = "wpe.trace"          # relative: the editor runs in the row's directory
