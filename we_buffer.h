@@ -502,6 +502,7 @@ typedef struct WpeStepToken {
 void   e_buffer_step_token(BUFFER *b, WpeStepToken *t);   /* right after e_buffer_step_end */
 int    e_buffer_step_resume(BUFFER *b, const WpeStepToken *t);
 void   e_buffer_paste_join(BUFFER *b, int on);   /* a paste streams in: its keys' records grow one */
+void   e_buffer_paste_stretch(BUFFER *b);        /* one change held the letters of several of its keys */
 /* What e_buffer_step_later_begin tells its caller. */
 #define E_BUFFER_STEP_REFUSED  0  /* the text changed since the token: no step is open */
 #define E_BUFFER_STEP_JOINED   1  /* the step is open again: one Ctrl-U takes back both */

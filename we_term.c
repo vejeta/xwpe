@@ -108,6 +108,8 @@ static void e_t_truecolor_detect(void);
                                 bound; 0 when nothing came */
 /* What e_t_next_byte returns when no byte came. */
 #define E_T_NO_BYTE      ERR
+/* The most bytes one character takes as UTF-8. */
+#define E_T_TEXT_CHAR_MAX 4
 /* The first number past a byte.  Curses reports a function key as a number
    above KEY_CODE_YES, which collides with the code points of text (U+0199 is
    KEY_RESIZE), so e_t_next_byte tags such a number into this private band
@@ -509,6 +511,10 @@ static int e_t_half_key_ms(void);
 #endif
 static unsigned long e_t_key_hold(int key);
 static int e_t_paste_given_back(int state);
+#ifdef NCURSES
+static int e_t_paste_take_text(unsigned char *out, int room);
+#endif
+static void e_t_curses_face(void);
 int e_t_d_switch_out(int sw);
 int e_t_switch_screen(int sw);
 int e_t_deb_out(FENSTER *f);
@@ -718,6 +724,19 @@ static void e_t_repaint_resized(void)
  e_repaint_desk(WpeEditor->f[WpeEditor->mxedt]);
 }
 
+/**
+ * e_t_curses_face - Hand the editor what only the curses reader can answer:
+ * how long a half arrived key may still take, and the pasted text that has
+ * already arrived.
+ */
+static void e_t_curses_face(void)
+{
+#ifdef NCURSES
+ e_u_half_key_ms = e_t_half_key_ms;
+ e_u_paste_text_take = e_t_paste_take_text;
+#endif
+}
+
 int WpeDllInit(int *argc, char **argv)
 {
  fk_u_cursor = fk_t_cursor;
@@ -732,9 +751,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_t_type_ahead_settle;
  e_u_typed_take = e_t_typed_take;
  e_u_typed_look = e_t_typed_look;
-#ifdef NCURSES
- e_u_half_key_ms = e_t_half_key_ms;
-#endif
+ e_t_curses_face();
  e_u_key_hold = e_t_key_hold;
  e_u_paste_given_back = e_t_paste_given_back;
  e_u_s_sys_end = e_s_sys_end;
@@ -4230,6 +4247,53 @@ static int e_t_event_key(const WpeKeyDecEvent *ev)
  if (key == -1 && s_t_mouse_report_dropped)
   key = 0;                    /* a report the ended hold owned: no key */
  return(key);
+}
+
+/** e_t_event_is_text - Is the event a plain character, not a key of any kind? */
+static int e_t_event_is_text(const WpeKeyDecEvent *ev)
+{
+ return(ev->kind == WPE_KEYDEC_KEY && !ev->decided && wpe_code_is_text(ev->key));
+}
+
+/**
+ * e_t_paste_take_text - The plain text of the streaming paste that has already
+ * arrived, taken at once.
+ * @out: receives whole characters as UTF-8; @room: how many bytes it holds.
+ *
+ * What the user gets: a paste of a whole file goes in a stretch at a time and
+ * not through the whole key loop for each character, so two megabytes take
+ * about a second.  A line end, a Tab, a control byte, the paste's end mark and
+ * anything that is no character stay where they are for the key reader, which
+ * handles each as before; so do the keys a waiting box kept.  Nothing is
+ * waited for.
+ * Return: how many bytes were put into @out.
+ */
+static int e_t_paste_take_text(unsigned char *out, int room)
+{
+ WpeKeyDecEvent ev;
+ int n = 0;
+
+ if (!s_t_decoder_paste || !g_bracketed_paste || wpe_paint_keys_kept() != 0)
+  return(0);
+ /* The reader asks for the owed paint as it feeds; a stretch taken here feeds
+    too, so it asks here, and the key loop paints at its next turn. */
+ (void)e_t_paste_pace_asks(E_T_READ_WAIT, E_T_PASTE_PACE_EVERY);
+ while (s_t_decoder_paste && n + E_T_TEXT_CHAR_MAX <= room)
+ {
+  if (!wpe_keydec_take(&s_t_keydec, &ev))
+  {
+   if (e_t_feed_token(E_T_READ_NO_WAIT) == E_T_FED_NONE)
+    break;
+   continue;
+  }
+  if (!e_t_event_is_text(&ev))
+  {
+   wpe_keydec_put_back(&s_t_keydec, &ev);
+   break;
+  }
+  n += wpe_codepoint_utf8(e_t_text_key(&ev), out + n);
+ }
+ return(n);
 }
 
 /**
