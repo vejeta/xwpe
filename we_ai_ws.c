@@ -18631,7 +18631,8 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
 
   if (ws_revert_pass_of(&c[i]) != pass) continue;
   if (i > 0 && c[i].kind == c[i - 1].kind && strcmp(c[i].path, c[i - 1].path) == 0) continue;     /* one row for each hunk: the file went back with the first */
-  if (wpe_ai_wait_scope_over()) {
+  wpe_test_slow(WPE_TEST_FAULT_REVERT_SLOW);
+  if (wpe_ai_wait_scope_work()) {      /* renames and removes run no command: the box and his Esc are seen here */
    left = ws_files_unreached(c, n, 0, seen, ns);
    break;
   }

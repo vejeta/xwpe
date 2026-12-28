@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "we_fmt.h"
 #include "we_testseam.h"
@@ -538,8 +539,25 @@ int wpe_test_fault_count(WpeTestFault id)
  return seam_faults[id].count;
 }
 
+#define SEAM_MS_PER_S      1000L
+#define SEAM_NS_PER_MS     1000000L
+
+/** wpe_test_slow - See we_testseam.h. */
+void wpe_test_slow(WpeTestFault seam)
+{
+ long ms = wpe_test_fault_count(seam);
+ struct timespec left;
+
+ if (ms <= 0)
+  return;
+ left.tv_sec = ms / SEAM_MS_PER_S;
+ left.tv_nsec = (ms % SEAM_MS_PER_S) * SEAM_NS_PER_MS;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
+}
+
 /**
- * wpe_test_fault_entry - The entry a test gave for a fault.
+ * wpe_test_fault_entry -The entry a test gave for a fault.
  * @id: the fault.
  *
  * Return: k, 1 without "@k", or 0 when the fault is not armed.

@@ -680,6 +680,18 @@ def _esc_in_the_copy(ws, count):
     return shown(ws.s)
 
 
+# @scenario SC-ai-revert-basket-35
+def test_r_on_many_files_shows_that_it_works_and_esc_stops_it(tmp_path):
+    """No command runs for these files, so nothing but r itself can put up the box and read his Esc."""
+    ws = _ws(tmp_path, "for i in 1 2 3 4 5 6 7 8; do echo run > n$i.txt; done", git=False)
+    ws.env["XWPE_TEST_FAULT"] = "revert-slow:700"
+    with ws.start() as s:
+        _review(ws)
+        screen = _esc_in_the_copy(ws, 1)
+        assert 0 < len(list(ws.dir.glob("n*.txt"))) < 8, sorted(ws.dir.iterdir())
+        assert ALL not in screen and "not reverted" in screen, screen
+
+
 # @scenario SC-ai-revert-basket-22
 @SECOND_DISK
 @pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])

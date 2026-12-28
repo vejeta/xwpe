@@ -134,6 +134,7 @@
  X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
  X(SAVE_SLOW, "save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every 64 rows of a window's Save, as on a slow disk, and the end of the editor is looked for there (we_write.c)") \
  X(COPY_SLOW, "copy-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every block of a copy the user may stop, as on a slow disk (we_write.c)") \
+ X(REVERT_SLOW, "revert-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass before each file a revert takes, as on a slow disk (we_ai_ws.c)") \
  X(COPY_NO_ROOM, "copy-no-room", 0, WPE_SEAM_ALWAYS, "the Nth block of a copy the user may stop finds no space left, as on a full disk (we_write.c)") \
  X(HEAP_ALL_MAX, "heap-all-max", 0, WPE_SEAM_ALWAYS, "N is the most bytes a revert copies into the wastebasket, a smaller bound than the real one (we_fileop.c)") \
  X(KEY_SLOW, "key-slow", 0,WPE_SEAM_ALWAYS, "N milliseconds pass after every key the key loop reads, as when the editor is slow to apply its keys (we_edit.c)") \
@@ -212,6 +213,9 @@ int  wpe_test_seams_on(void);
     or only other faults named.  A step word of a test that makes a step fail
     is asked the same way: non-zero when it is armed. */
 int  wpe_test_fault_count(WpeTestFault id);
+
+/** A test seam of a slow disk: spend the fault's N milliseconds; none when it is not armed. */
+void wpe_test_slow(WpeTestFault seam);
 
 /** The entry (@k) the test gave for this fault; 1 without one, 0 when the
     fault is not armed. */

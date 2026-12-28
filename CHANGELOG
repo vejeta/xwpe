@@ -703,6 +703,9 @@ Bugs fixed in 1.6.x:
   cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
   the run had replaced by a link gets its text back.
   Rows: tests/test_ai_revert_basket.py.
+* While r went through many files its box could be up and Esc do nothing: a file written in
+  between took the key.  Esc stops the revert, and the files not reached are shown again.
+  Rows: tests/test_ai_revert_basket.py.
 * After the editor was killed in the middle of r, and its note of the file in hand was lost
   or damaged, the old text of a half-written file was dropped with the review.  The file is
   left and named, the review waits, and f offers the old text.
