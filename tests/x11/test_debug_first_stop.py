@@ -33,6 +33,18 @@ RS_SOURCE = (
     "}\n")
 RS_MAIN_LINE = 6
 UNSAVED_TEXT = "zz "
+HEADER_TEXT = ("static inline int twice(int v)\n"
+               "{\n"
+               "    int r = v * 2;\n"
+               "    return r;\n"
+               "}\n")
+HEADER_BREAK_LINE = 3
+HEADER_MAIN = ("#include \"twice.h\"\n"
+               "int main(void)\n"
+               "{\n"
+               "    return twice(3) != 6;\n"
+               "}\n")
+HEADER = {"XWPE_TEST_SOURCE": HEADER_MAIN, "XWPE_UI_TRACE": TRACE}
 PDB = {"XWPE_TEST_FILE": "p.py", "XWPE_TEST_SOURCE": PY_SOURCE,
        "XWPE_UI_TRACE": TRACE}
 RUST = {"XWPE_TEST_FILE": "main.rs", "XWPE_TEST_SOURCE": RS_SOURCE,
@@ -74,6 +86,24 @@ def test_pdb_stops_on_its_first_statement_for_a_step(xwpe):
     xwpe.key("F8", delay=0.6)
     assert _wait(lambda: _stop_shown_on(xwpe, 1), "pdb to stop on line 1"), \
         "a step as the first key should stop on line 1: %r" % (_traced(xwpe),)
+
+
+# @scenario SC-debug-05
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", [HEADER], indirect=True)
+def test_gdb_stops_at_a_breakpoint_set_in_a_header(xwpe):
+    """A breakpoint on a line of a static inline function in a header."""
+    with open(os.path.join(os.path.dirname(xwpe.srcfile), "twice.h"), "w") as fh:
+        fh.write(HEADER_TEXT)
+    xwpe.key("F3", delay=1.0)
+    xwpe.type("twice.h", delay=0.5)
+    xwpe.key("Return", delay=1.0)
+    xwpe.key(*["Down"] * (HEADER_BREAK_LINE - 1), delay=0.2)
+    xwpe.key("ctrl+g", "b", delay=0.4)
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    assert _wait(lambda: _stop_shown_on(xwpe, HEADER_BREAK_LINE),
+                 "gdb to stop in the header"), \
+        "Run should stop in twice.h: %r" % (_traced(xwpe),)
 
 
 # @scenario SC-debug-01

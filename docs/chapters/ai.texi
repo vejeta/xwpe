@@ -1236,9 +1236,10 @@ The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
 last one stays yours, also a file you put there with an older time (@code{cp -p}, a
-moved backup), and so does a file you saved in the editor.  The same doubt covers
-what a command itself moved, copied or unpacked with its old time: it is left for
-you to judge.  What you save
+moved backup) or with the time of a file a command wrote (@code{touch -r}), and so
+does a file you saved in the editor.  The same doubt covers what a command itself
+moved, copied or unpacked with its old time, and a file that one command wrote and
+a later one only set the permissions of: it is left for you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
 the clock was set meanwhile, for a file on another disk than the project's, or
@@ -1739,9 +1740,11 @@ mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
 editor's own configuration (@file{~/.xwperc} too) and state folders.  A login
 kept anywhere else in the home is not on this list.  A place on this list that you name yourself in @code{AIContainRead}
 (@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
-once, in one line, that it shows a place where credentials are kept.  It is
-never shown through a wider folder you list (your home, say): that is refused
-instead.  @code{AIHostRead} keeps refusing these places, because its list
+once, in one line, that it shows a place where credentials are kept.  Do not
+also let the command see a folder that holds it (your home listed, or your
+home as the workspace): the command is then not started, and the line names
+both folders and which one to change.  The same holds for a workspace kept
+inside such a place.  @code{AIHostRead} keeps refusing these places, because its list
 feeds the hosted engine.  Where the same folder is mounted at a second path
 (a bind of your home somewhere else), these places are hidden at that path
 too, and a folder you list or open by that second path is refused with a line

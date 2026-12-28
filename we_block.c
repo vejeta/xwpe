@@ -4067,6 +4067,47 @@ static void e_replace_report(FENSTER *f, const EReplaceReport *r)
 }
 
 /**
+ * e_replace_scope_chosen - Which option of the Replace dialog's scope was
+ * chosen the last time, as the number e_add_pswstr wants with the last one.
+ * @sw: the find options; Selected Text sets the bit of Global too.
+ * Return: 0 Forward, 1 Back, 2 Global, 3 Selected Text.
+ */
+static int e_replace_scope_chosen(int sw)
+{
+ if (sw & E_FIND_SELECTED)
+  return(3);
+ if (sw & 2)
+  return(2);
+ return(sw & E_FIND_BACKWARDS ? 1 : 0);
+}
+
+/**
+ * e_replace_scope_take - Add the scope chosen in the Replace dialog to the
+ * find options and put the cursor where the search in it starts.
+ * @choice: the option's number, as e_replace_scope_chosen gives it.
+ */
+static void e_replace_scope_take(BUFFER *b, FIND *fd, int choice)
+{
+ switch (choice)
+ {
+  case 3:
+   fd->sw |= E_FIND_SELECTED | 2;
+   e_buffer_cursor_from(b, E_BUFFER_MARK_BEGIN);
+   break;
+  case 2:
+   fd->sw |= 2;
+   e_buffer_cursor_set(b, 0, 0);
+   break;
+  case 1:
+   fd->sw |= E_FIND_BACKWARDS;
+   e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
+   break;
+  default:
+   break;
+ }
+}
+
+/**
  * e_replace - Search > Replace: ask what to replace, then replace it.
  * @f: the window the command came from.
  *
@@ -4111,8 +4152,8 @@ int e_replace(FENSTER *f)
  e_add_pswstr(0, 33, 7, 0, AltF, 0, "Forward from Cursor", o);
  e_add_pswstr(0, 33, 8, 0, AltB, fd->sw & 4 ? 1 : 0, "Back from Cursor   ", o);
  e_add_pswstr(0, 33, 9, 0, AltG, fd->sw & 2 ? 1 : 0, "Global Replace     ", o);
- if (s->mark_end.y)
-  e_add_pswstr(0, 33, 10, 0, AltS, fd->sw & 10 ? 1 : 0, "Selected Text      ", o);
+ /* offered without a block too: a key the dialog ignores would leave Change All going through the whole text */
+ e_add_pswstr(0, 33, 10, 0, AltS, e_replace_scope_chosen(fd->sw), "Selected Text      ", o);
  e_add_bttstr(10, 12, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(41, 12, -1, WPE_ESC, "Cancel", NULL, o);
  e_add_bttstr(22, 12, 7, AltA, "Change All", NULL, o);
@@ -4126,28 +4167,19 @@ int e_replace(FENSTER *f)
   wpe_rowfind_forget_resume();
   fd->sw = 1 + (o->sstr[0]->num << 7)+ (o->sstr[1]->num << 6)
     + (o->sstr[2]->num << 5) + (o->sstr[3]->num << 4);
-  switch (o->pstr[0]->num)
-  {
-   case 2:
-    fd->sw |= 2;
-    e_buffer_cursor_set(b, 0, 0);
-    break;
-   case 1:
-    fd->sw |= 4;
-    e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
-    break;
-   case 3:
-    fd->sw |= 10;
-    e_buffer_cursor_from(b, E_BUFFER_MARK_BEGIN);
-   default:
-    break;
-  }
+  e_replace_scope_take(b, fd, o->pstr[0]->num);
  }
  freeostr(o);
  if (ret == WPE_ESC)
   return(0);
  if (wpe_window_refuses_edit(f))   /* it closed while the dialog was open */
   return(0);
+ if ((fd->sw & E_FIND_SELECTED) && e_blk_marks_empty(f))
+ {
+  e_buffer_find_view_back(b, &entry_view);
+  e_blk_say_nothing_marked(f);
+  return(0);
+ }
  memset(&r, 0, sizeof r);
  if (ret == AltA && !(fd->sw & E_FIND_PROMPT))
   e_change_all_whole(f, fd, &r, &entry_view);

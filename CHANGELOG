@@ -23,6 +23,24 @@ Bugs fixed in 1.6.x:
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
+* Pause in a Go program that computes, on a busy machine, said now and then that
+  no line of your own is on the stack, and marked none.  It marks your line.
+* The manual says where Pause stops a Python script that sleeps: on the line of
+  the sleep, or under Python 3.12 on the line after it, when the sleep is over.
+* Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
+  past your function, often to the end of the program, and so did F8 after a
+  Pause in a call such as read_line.  They stop on your line, as with gdb.
+* A command refused because it would show a place your credentials are kept in
+  said only that "the sandbox view lists" your folder. The line now names the
+  folder that shows the place, the folder that keeps it from being hidden, and
+  which one to change.
+* Replace offers Selected Text always, as Find does.  It was missing for a
+  block that ends on the first line and with no block, so Alt-S did nothing and
+  Change All went on to the end of the text.  With nothing marked it now says
+  so and changes nothing.
+* After a Replace with Global or Selected Text the next Replace dialog had Back
+  from Cursor chosen, and Change All went back through the whole file.  It
+  opens with what you chose.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
@@ -91,7 +109,8 @@ Bugs fixed in 1.6.x:
   before anyone had looked: at the next start r left every file the command had
   changed ("404 kept").  It puts them back now.  A file you wrote before the
   command, between two or afterwards stays yours, also with an older time on it
-  (cp -p, a moved backup).  After a restart of the computer,
+  (cp -p, a moved backup, touch -r).  A file that one command wrote and a later one
+  only set the permissions of is named and left to you.  After a restart of the computer,
   with the clock set meanwhile, or off ext4 and tmpfs on Linux, nothing changes.
   Rows: tests/test_ai_open_run_after.py, tests/test_ai_open_run_dated.py.
 * A run in a folder with many projects below it could take minutes to start on a
@@ -3626,9 +3645,36 @@ Changes
   your lines is on the stack (a runtime thread), nothing is marked and the
   status row says so; the Stack window shows where it stands.
 
+* A breakpoint belongs to the file it was set in. The list kept the file's
+  name only: in a subfolder, with the window closed before the session
+  started, a Python script did not stop on it, and two files of the same name
+  in two folders showed each other's marks and stopped at each other's lines.
+  A project now writes a file in one of its subfolders as folder/name.
+
+* A breakpoint can be set in a C or C++ header (.h, .hh, .hpp, .hxx, .H, .inc,
+  .ipp, .tpp), to stop in an inline function or a template; Toggle Breakpoint
+  said "Not a C - File". Quitting the debugger at such a stop leaves you in the
+  header.
+
+* In a project, a stop could be missed and the program run on to its end after
+  you had opened a file in a subfolder with the File Manager: the debugger
+  names the project's files from the project's folder, and the editor looked
+  for them from the folder the File Manager had last shown.  In the same
+  state, a source of yours removed during the session was stepped over like
+  library code, as was a header in a subfolder of the project under gdb; the
+  box says it cannot be found.
+
+* A stop no longer opens a second window of a file you already have open when
+  the compiler or your source named it through "." or ".." (FILES=../src/p.c,
+  #include "../inc/twice.h") or through a linked folder, also with two files of
+  one name open.  In a program's folder opened through a link, gdb's MI
+  interface now says a removed source of yours cannot be found instead of
+  stepping out of it.
+
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
-  raises KeyboardInterrupt in your script: nothing is sent, the status row
-  says Python stops at its next line, and the command ends there.
+  raises KeyboardInterrupt in your script, and stops on your script's next
+  line, also in an endless loop that a Step Over or Finish would never come
+  back from. It used to say Python stops at its next line and never stopped.
 
 * F8 off the end of a function of yours that a library calls (a comparator
   for qsort or a sort, a callback) steps out of the library to your code

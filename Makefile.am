@@ -3214,6 +3214,7 @@ EXTRA_DIST = \
   tests/stubs/a68g/a68g \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
+  tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
@@ -3776,6 +3777,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_input_wrap.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
+  tests/test_ai_leaks.py \
   tests/test_ai_picker_fit.py \
   tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
@@ -4123,6 +4125,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
   tests/test_redo_of_an_overwrite.py \
+  tests/test_replace_selected_text.py \
   tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \
