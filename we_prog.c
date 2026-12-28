@@ -5892,19 +5892,19 @@ static void e_err_list_free(void)
 #define E_MAKE_DEPTH_MAX 32
 
 /**
- * e_err_make_folder - The folder a row says make entered.
- * @row: a Messages row.
+ * e_err_make_folder - The folder a row of make names.
+ * @row: a Messages row; @says: E_MAKE_ENTERS or E_MAKE_LEAVES.
  * Return: a new path the caller frees, or NULL when the row says no such thing.
  */
-static char *e_err_make_folder(const char *row)
+static char *e_err_make_folder(const char *row, const char *says)
 {
  const char *from, *to;
  char *folder;
 
  if (strncmp(row, E_MAKE_PREFIX, strlen(E_MAKE_PREFIX)) ||
-     !(from = strstr(row, E_MAKE_ENTERS)))
+     !(from = strstr(row, says)))
   return(NULL);
- from += strlen(E_MAKE_ENTERS);
+ from += strlen(says);
  if (*from != '\'' && *from != '`')
   return(NULL);
  from++;
@@ -5914,6 +5914,27 @@ static char *e_err_make_folder(const char *row)
  memcpy(folder, from, (size_t)(to - from));
  folder[to - from] = '\0';
  return(folder);
+}
+
+/**
+ * e_err_leave_folder - Take out of @stack the folder make says it leaves.
+ * @left: that folder, or NULL when the line could not be read.
+ *
+ * Under make -j the lines of two makes cross, so it need not be the last one
+ * entered.  One that is not found takes the last.
+ * Return: the new depth.
+ */
+static int e_err_leave_folder(char **stack, int depth, const char *left)
+{
+ int i = depth - 1;
+
+ while (left && i >= 0 && strcmp(stack[i], left))
+  i--;
+ if (i < 0)
+  i = depth - 1;
+ FREE(stack[i]);
+ memmove(stack + i, stack + i + 1, sizeof *stack * (size_t)(depth - i - 1));
+ return(depth - 1);
 }
 
 /**
@@ -5935,14 +5956,20 @@ static void e_err_note_folders(BUFFER *b)
  for (row = 0; row < b->mxlines && k < err_num; row++)
  {
   const char *text = (const char *)wpe_row_text(b, row, 0);
-  char *entered = e_err_make_folder(text);
+  char *entered = e_err_make_folder(text, E_MAKE_ENTERS);
 
   if (entered && depth < E_MAKE_DEPTH_MAX)
    stack[depth++] = entered;
   else if (entered)
    FREE(entered);
   else if (depth && strstr(text, E_MAKE_LEAVES))
-   FREE(stack[--depth]);
+  {
+   char *left = e_err_make_folder(text, E_MAKE_LEAVES);
+
+   depth = e_err_leave_folder(stack, depth, left);
+   if (left)
+    FREE(left);
+  }
   for (; k < err_num && err_li[k].row <= row; k++)
    err_li[k].dir = WpeStrdup(depth ? stack[depth - 1] : here);
  }

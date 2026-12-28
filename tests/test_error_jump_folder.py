@@ -75,6 +75,21 @@ def _marked(ws):
 OPENED = {"both": (TOP, SUB), "top": (TOP,), "sub": (SUB,), "none": ()}
 
 ONLY, TWIN = "src/a.c", "lib/a.c"
+ENTERS = "make[1]: Entering directory '{ws}/%s'"
+LEAVES = "make[1]: Leaving directory '{ws}/%s'"
+
+
+# @scenario SC-compile-42
+def test_the_folder_make_says_it_leaves_is_the_one_left(tmp_path):
+    """make -j crosses the lines of two makes: the one still at work is the
+    row's folder, not the one that has just left."""
+    _printed(tmp_path, [ENTERS % "src", ENTERS % "lib", LEAVES % "src",
+                        "a.c:3:1: error: boom", LEAVES % "lib"], files=(ONLY, TWIN))
+    with _session(tmp_path, (TWIN, ONLY)) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _typed_at(tmp_path, TWIN) == [3] and _typed_at(tmp_path, ONLY) == [], screen
 
 
 def _printed(ws, lines, files=(ONLY,)):
