@@ -812,8 +812,7 @@ static e_dap_session *ready_session(const e_dap_host *host, int *conn,
  return s;
 }
 
-/* The engine's next request, if it sent one within @ms.  Returns its seq,
-   or -1 (a CHECK failure) when it sent none: never a blocked test. */
+/* Did the engine send anything within @ms?  Never a blocked test. */
 static int sent_within(int fd, const e_dap_reader *rd, int ms)
 {
  struct pollfd p;
@@ -824,15 +823,24 @@ static int sent_within(int fd, const e_dap_reader *rd, int ms)
  return rd->len != 0 || poll(&p, 1, ms) > 0;
 }
 
+/* Did the engine send a request within @ms?  It is a CHECK failure when it
+   sent none. */
+static int request_came(int fd, const e_dap_reader *rd, int ms, const char *command)
+{
+ if (sent_within(fd, rd, ms))
+  return 1;
+ printf("FAIL: the engine sent no %s request\n", command);
+ failures++;
+ return 0;
+}
+
+/* The engine's next request, if it sent one within @ms.  Returns its seq,
+   or -1 (a CHECK failure) when it sent none. */
 static int request_within(int fd, e_dap_reader *rd, int ms,
                           const char *command)
 {
- if (!sent_within(fd, rd, ms))
- {
-  printf("FAIL: the engine sent no %s request\n", command);
-  failures++;
+ if (!request_came(fd, rd, ms, command))
   return -1;
- }
  return expect_request(fd, rd, command);
 }
 
@@ -1674,6 +1682,150 @@ static void test_pause_stop_whatever_its_reason(void)
  CHECK(stop_at(conn, &rd, s, 12, "pause", 3) == E_DAP_RUN_STOPPED,
        "a stop called pause that nobody asked for was not told");
  CHECK(!strcmp(r.reason, "breakpoint"), "a pause nobody asked for told as his");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* What the way out's evaluate requests are answered with. */
+#define OUT_SP     "0x00007fffffffd0a0"
+#define OUT_PC     "0x000055555555d0a0"
+#define OUT_CALLER 72
+#define OUT_HERE   71
+#define OUT_WHEN   "$sp >= " OUT_SP
+/* A function put into its caller has both.  With $sp alone a function that
+   keeps nothing on the stack looks like one on arm64; with $pc alone one that
+   calls itself does, as soon as a deeper call has returned into it. */
+#define OUT_SHARED "$sp == " OUT_SP " && $pc == " OUT_PC
+
+#define OUT_ASK_WAIT_MS 2000
+
+/* The engine's next request on a way out, or NULL (a CHECK failure) when it
+   sends none. */
+static struct json_object *take_out_request(int fd, e_dap_reader *rd,
+                                            const char *command)
+{
+ if (!request_came(fd, rd, OUT_ASK_WAIT_MS, command))
+  return NULL;
+ return take_request(fd, rd, command);
+}
+
+/* The engine's next request is an evaluate of @what in frame @frame: answer
+   it with @result. */
+static void answer_evaluate(int conn, e_dap_reader *rd, e_dap_session *s,
+                            int frame, const char *what, const char *result)
+{
+ char body[ADAPTER_BUF / 4], buf[ADAPTER_BUF / 2];
+ struct json_object *m = take_out_request(conn, rd, "evaluate"), *a = NULL;
+ const char *said;
+
+ if (!m)
+  return;
+ json_object_object_get_ex(m, "arguments", &a);
+ said = str_field(a, "expression");
+ CHECK(said && !strcmp(said, what), what);
+ CHECK(arg_int(m, "frameId") == frame, "asked in another frame");
+ snprintf(body, sizeof body, "{\"result\":\"%s\",\"variablesReference\":0}", result);
+ answer_body(buf, sizeof buf, req_seq(m), "evaluate", body);
+ json_object_put(m);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the way out is not going");
+}
+
+/* The engine's next request sets one instruction breakpoint at OUT_PC, under
+   @when, or for every call that gets there when @when is NULL.  Returns its
+   seq. */
+static int expect_out_break(int conn, e_dap_reader *rd, const char *when)
+{
+ struct json_object *m = take_out_request(conn, rd, "setInstructionBreakpoints");
+ struct json_object *a = NULL, *list = NULL, *bp = NULL;
+ const char *at = NULL, *cond = NULL;
+ int seq = m ? req_seq(m) : -1;
+
+ if (m && json_object_object_get_ex(m, "arguments", &a) &&
+     json_object_object_get_ex(a, "breakpoints", &list))
+  bp = json_object_array_get_idx(list, 0);
+ if (bp)
+ {
+  at = str_field(bp, "instructionReference");
+  cond = str_field(bp, "condition");
+ }
+ CHECK(at && !strcmp(at, OUT_PC), "not the caller's instruction");
+ if (when)
+  CHECK(cond && !strcmp(cond, when), "the breakpoint would stop in a deeper call");
+ else
+  CHECK(bp && !cond, "a deeper call would not stop for the Pause");
+ if (m)
+  json_object_put(m);
+ return seq;
+}
+
+/* A way out under lldb-dap, up to the answer whether the function is a part
+   of its caller. */
+static e_dap_session *way_out_session(const e_dap_host *host, int *conn, int *lfd,
+                                      e_dap_reader *rd, const char *shared)
+{
+ e_dap_session *s = stopped_session(host, conn, lfd, rd);
+
+ if (!s)
+  return NULL;
+ e_dap_set_lldb(s);
+ CHECK(e_dap_run_out_to(s, OUT_CALLER, OUT_HERE) == 0, "a way out at a stop refused");
+ answer_evaluate(*conn, rd, s, OUT_CALLER, "$sp", OUT_SP);
+ answer_evaluate(*conn, rd, s, OUT_CALLER, "$pc", OUT_PC);
+ answer_evaluate(*conn, rd, s, OUT_HERE, OUT_SHARED, shared);
+ return s;
+}
+
+/* A Pause while lldb passes deeper calls by itself: the breakpoint loses its
+   condition before the pause goes out, so the next such call stops.  A pause
+   the adapter refuses gives the condition back: the way out ends where it was
+   to end.
+   @scenario SC-debug-181 */
+static void test_pause_on_a_way_out_stops_at_the_next_call(void)
+{
+ char buf[ADAPTER_BUF / 2];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = way_out_session(&host, &conn, &lfd, &rd, "false");
+ if (!s)
+  return;
+ seq = expect_out_break(conn, &rd, OUT_WHEN);
+ answer_body(buf, sizeof buf, seq, "setInstructionBreakpoints",
+             "{\"breakpoints\":[{\"id\":4,\"verified\":true}]}");
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the way out is not going");
+ request_within(conn, &rd, OUT_ASK_WAIT_MS, "continue");
+ CHECK(e_dap_pause(s) == 0, "pause refused on a way out");
+ expect_out_break(conn, &rd, NULL);
+ seq = request_within(conn, &rd, OUT_ASK_WAIT_MS, "pause");
+ answer_plain(buf, sizeof buf, seq, "pause", 0);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a refused pause is no stop");
+ expect_out_break(conn, &rd, OUT_WHEN);
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A function put into its caller is left by the adapter's own step.
+   @scenario SC-debug-181 */
+static void test_a_function_in_its_caller_is_left_by_the_adapters_step(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = way_out_session(&host, &conn, &lfd, &rd, "true");
+ if (!s)
+  return;
+ request_within(conn, &rd, OUT_ASK_WAIT_MS, "stepOut");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -4194,6 +4346,8 @@ int main(int argc, char **argv)
  RUN(test_late_breakpoints_during_the_stops_location);
  RUN(test_stop_before_the_resume_answer_is_the_stop);
  RUN(test_pause_stop_whatever_its_reason);
+ RUN(test_pause_on_a_way_out_stops_at_the_next_call);
+ RUN(test_a_function_in_its_caller_is_left_by_the_adapters_step);
  RUN(test_stop_read_with_the_starts_last_answer);
  RUN(test_answer_read_with_an_evaluate_answer);
  RUN(test_refused_continue_is_a_stop_where_it_was);

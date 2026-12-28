@@ -8338,9 +8338,9 @@ def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
             assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
-        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
-                         and "+81" in _screen(w), GOTO_TIMEOUT_S), \
-            _wait_failed(w, "Messages should show the last line and say the program exited")
+        assert _wait_for(w, lambda: {"Program exited.", "End of Debugging"} <= set(_messages_lines(w))
+                         and "+81" in _screen(w) and "unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line, say the program exited, and no more")
 
 
 # @scenario SC-debug-14
@@ -9761,6 +9761,66 @@ def test_jdb_end_line_waits_for_a_java_wrapper_and_gives_its_status(tmp_path):
                          STEP_TIMEOUT_S), \
             "no process of the session should be left (alive: %s)" \
             % procinfo.descendants(w.proc.pid)
+
+
+# Programs held at a gate, so the end comes when the row wants it: while the
+# editor is held, or while a box is open and what a stop shows is kept.
+JDB_GATED_EXIT3_PROG = ("public class P {\n    public static void main(String[] a) throws Exception {\n        int x = 1;\n"
+                        + program_gate.MARKER + "\n        System.exit(3);\n    }\n}\n")
+C_GATED_EXIT3_PROG = ("#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    int x = 1;\n"
+                      + program_gate.MARKER + "\n    return x + 2;\n}\n")
+C_GATED_LINE = 5
+END_MOMENTS = pytest.mark.parametrize("moment", ["editor-held", "box-open"])
+
+
+def _exits_with_3_said_once(w, gate, program, moment):
+    """The program, process @program, stands at its stop.  It ends with code 3
+    at @moment: Messages says so once, and nothing else about the end."""
+    w.key(CTRL_G, "r", delay=0.8)
+    assert gate.arrived(w, 1), "the program should run to its gate:\n%s" % _screen(w)
+    if moment == "box-open":
+        w.menu(ALT.SEARCH, "f", delay=0.5)
+        assert _wait_for(w, lambda: "Text to Find:" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+    else:
+        os.kill(w.proc.pid, signal.SIGSTOP)
+    try:
+        gate.open(1)
+        assert _wait_for(w, lambda: procinfo.all_ended(program), STEP_TIMEOUT_S), "the program should end"
+    finally:
+        os.kill(w.proc.pid, signal.SIGCONT)
+    if moment == "box-open":
+        w._drain(JDB_NO_END_YET_S)
+        w.key(ESC, delay=0.8)
+    assert _wait_for(w, lambda: "End of Debugging" in _messages_lines(w), STEP_TIMEOUT_S), _screen(w)
+    w._drain(JDB_NO_END_YET_S)               # a second end line would show by now
+    ends = [line for line in _messages_lines(w) if "exited" in line or "unexpectedly" in line]
+    assert ends == [JDB_EXIT3_END], _screen(w)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_jdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """jdb goes with the program, and the editor learns of both at once."""
+    _need("jdb", "javac")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(JDB_GATED_EXIT3_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
+        _start_jdb_session_on(w, JDB_EXIT3_LINE)
+        _exits_with_3_said_once(w, gate, procinfo.descendants(w.proc.pid), moment)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_gdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """gdb stays when the program ends: the same words, over both interfaces."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(C_GATED_EXIT3_PROG, "c", fixed_pass=1),
+                    filename="p.c", wait=1.5) as w:
+        _stop_in_the_function(w, C_GATED_LINE, START_TIMEOUT_S)
+        program = set(procinfo.descendants(w.proc.pid)) - set(_children(w, "gdb"))
+        assert program, "gdb should have started the program"
+        _exits_with_3_said_once(w, gate, program, moment)
 
 
 # The program would write a file on the line after its stop.
@@ -18204,6 +18264,40 @@ def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
         assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("his_own", [False, True], ids=["none-of-his", "one-of-his"])
+def test_what_pdb_set_in_the_wrong_file_is_cleared_alone(tmp_path, his_own):
+    """pdb set the breakpoint of util.py in lib/util.py.  The program does not
+    stop there for it, and does for a breakpoint he set there himself."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        if his_own:
+            _open_source_in_folder(w, "lib", "util.py")
+            _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+            _close_to_the_script(w, "import util")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        if his_own:
+            _open_source_in_folder(w, "..", "util.py")     # the File Manager is still in lib/
+        else:
+            _open_source_file(w, "util.py")
+        assert _wait_for(w, lambda: "'in util'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        if his_own:
+            assert _wait_for(w, lambda: _stopped_in_text(w, "return mine") and "'in lib'" in _screen(w),
+                             STEP_TIMEOUT_S), _screen(w)
+        else:
+            assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
 
 
 # @scenario SC-debug-05

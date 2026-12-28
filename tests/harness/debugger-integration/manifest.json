@@ -718,6 +718,9 @@
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_pause_stops_a_finish_that_passes_many_deeper_calls", "status": "new", "needs": ["rustc", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_pause_typed_with_finish_stops_where_he_stood", "status": "new", "needs": ["rustc", "lldb-dap"]},
   {"id": "SC-debug-05", "requirement": "Stepping and the mark", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name", "status": "new", "needs": ["python3"]},
-  {"id": "SC-debug-05", "requirement": "Stepping and the mark", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_pdb_does_not_stop_in_another_file_of_the_same_name", "status": "new", "needs": ["python3"]}
+  {"id": "SC-debug-05", "requirement": "Stepping and the mark", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_pdb_does_not_stop_in_another_file_of_the_same_name", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-05", "requirement": "Stepping and the mark", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_what_pdb_set_in_the_wrong_file_is_cleared_alone", "status": "new", "needs": ["python3"]},
+  {"id": "SC-debug-13", "requirement": "Starting and ending a session", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_jdb_says_the_programs_code_once_whenever_it_ends", "status": "new", "needs": ["jdb", "javac"]},
+  {"id": "SC-debug-13", "requirement": "Starting and ending a session", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_gdb_says_the_programs_code_once_whenever_it_ends", "status": "new", "needs": ["gcc", "gdb"]}
  ]
 }

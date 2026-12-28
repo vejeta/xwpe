@@ -3776,13 +3776,16 @@ static void e_d_run_on_answer(int fd, void *data)
  *
  * a68g prints the program's last lines and is gone at once.  On a busy
  * machine its end is known before those lines are read, and the user still
- * reads them, and that the program exited.
+ * reads them, and that the program exited.  Once the debugger has said the
+ * program's end, nothing more of it is read: a run that then goes on waits
+ * for the program's process alone (e_d_run_wait_for_process).
  */
 static void e_d_run_read_rest(void)
 {
  int reads, fd;
 
- for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going(); reads++)
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
+      !e_d_dbg.end_expected; reads++)
  {
   fd = e_d_run.ops->answer_fd();
   if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
@@ -18119,8 +18122,12 @@ static int e_d_jdb_feed(FENSTER *f)
             n, e_d_jdb_reply.len, e_d_jdb_reply.buf);
   e_d_jdb_note_live_answers(e_d_jdb_reply.buf);
   e_d_jdb_note_deferred_sets(e_d_jdb_reply.buf);
-  if (e_ds_jdb_says_end(e_d_jdb_reply.buf) ||
-      e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
+  if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
+  {
+   e_d_dbg.end_expected = 1;    /* the stop says the end, behind a box too */
+   fed = E_D_FEED_STOPPED;
+  }
+  else if (e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
    fed = E_D_FEED_STOPPED;
   else if (e_d_jdb_says_suspended(e_d_jdb_reply.buf))
    fed = e_d_jdb_pause_stop();
