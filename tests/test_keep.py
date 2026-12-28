@@ -31,7 +31,9 @@ def _walk(folder, name):
 
 # @scenario SC-ai-group-keeper
 def test_number_is_given_to_nobody(tmp_path):
-    """The keeper alone in its group keeps the number; after the let go the system gives it out."""
+    """The keeper alone in its group keeps the number; after the let go the system gives it out.  What keeps it is the
+    keeper's place in the command's session, whose number is the group's: red when the keeper leaves that session, not
+    when it only leaves the group (the rows of the orders are red then)."""
     _walk(tmp_path, "number")
 
 
