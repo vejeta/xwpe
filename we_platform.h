@@ -677,6 +677,17 @@ typedef off_t WpePlatformStreamOffset;
 #endif
 
 /**
+ * WPE_HAS_ASYNC_FORK - The C library has _Fork, the fork a signal handler may
+ * call: it runs no fork handler and takes no lock.  Without it the crash
+ * handler writes its file itself.
+ */
+#ifdef HAVE__FORK
+# define WPE_HAS_ASYNC_FORK 1
+#else
+# define WPE_HAS_ASYNC_FORK 0
+#endif
+
+/**
  * WPE_HAS_GLIBC_HEAP - The C library's heap keeps a block's size in the word
  * before it, and checks a neighbour under its own lock when the block is
  * freed.  Only the crash a test asks for (XWPE_TEST_CRASH=heap) relies on it.
@@ -825,6 +836,58 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 0
 #else
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 1
+#endif
+
+/**
+ * WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP - May gdb call a function of the program where an interrupt cut a step short?
+ *
+ * FreeBSD's gdb (15.1) leaves the thread stepping there: the call ends at its first instruction with a SIGTRAP and the
+ * program is left inside the function (48 of 48 with gdb alone; a call after another step, or where an interrupt
+ * stopped a program that ran, is whole).
+ */
+#if defined(__FreeBSD__)
+# define WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP 0
+#else
+# define WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP 1
+#endif
+
+/*
+ * WPE_PLATFORM_WANTS_PINNED_SIGNAL - A signal for one process that cannot
+ * reach another given its number meanwhile: a file that needs it asks by
+ * defining this.  wpe_platform_pin holds the process @pid names now (a
+ * descriptor to close, or -1), wpe_platform_pin_signal sends @sig to the one
+ * held (0 only asks).  Linux has it (pidfd); WPE_PLATFORM_PINNED_SIGNAL says.
+ */
+#ifdef WPE_PLATFORM_WANTS_PINNED_SIGNAL
+# include <stddef.h>
+# include <sys/types.h>
+# include <unistd.h>
+# if defined(__linux__)
+#  include <sys/syscall.h>
+# endif
+# if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+#  define WPE_PLATFORM_PINNED_SIGNAL 1
+static inline int wpe_platform_pin(pid_t pid)
+{
+ return (int)syscall(SYS_pidfd_open, pid, 0);
+}
+static inline int wpe_platform_pin_signal(int held, int sig)
+{
+ return (int)syscall(SYS_pidfd_send_signal, held, sig, NULL, 0);
+}
+# else
+#  define WPE_PLATFORM_PINNED_SIGNAL 0
+# endif
+#endif
+
+/*
+ * WPE_PLATFORM_VFORK_DEPRECATED - 1 where the system marks vfork as deprecated
+ * (macOS): the owner of children then forks to start a command's keeper.
+ */
+#if defined(__APPLE__)
+# define WPE_PLATFORM_VFORK_DEPRECATED 1
+#else
+# define WPE_PLATFORM_VFORK_DEPRECATED 0
 #endif
 
 #endif /* WE_PLATFORM_H */

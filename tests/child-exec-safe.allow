@@ -70,6 +70,10 @@ setrlimit|SYSCALL|one system call: the core and file-size limits of an assistant
 execvp|EXEC|takes no lock and allocates nothing: measured on glibc 2.43 (getenv, string functions, alloca cutoff, execve); musl and the BSDs build the path on the stack.  An assistant child is given a path with a slash (resolved in the parent), which execvp passes to execve without a search
 
 # --- the environment of an assistant child ---
+execv|EXEC|the keeper's exec, of the editor's own helper by its full path: no search, one execve|
+getpid|SAFE|in the list
+vfork|SYSCALL|the fork that starts the keeper's helper in the child's group (fork on macOS): the memory is the child's until the exec that follows at once
+waitpid|SAFE|in the list
 environ|RUNTIME|the C library's variable: an assistant child's environment, built in the parent, is stored there before the exec
 
 # --- the fortified spellings of the above, and the compiler's own ---

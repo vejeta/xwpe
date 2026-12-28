@@ -244,8 +244,8 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
               "bind-mount", "fuse-mount",
-              "address-space-limit", "ld-preload", "glibc", "sanitizers", "long-program-name", "stub-host", "make-names-its-line",
-              "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
+              "address-space-limit", "ld-preload", "glibc", "sanitizers", "long-program-name", "stub-host",
+              "make-names-its-line", "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
               "gdb-gets-the-interrupt", "qsort-nests", "file-holders",
               "read-count", "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
@@ -392,6 +392,32 @@ def test_the_resolver_fact_reads_the_shape_of_resolv_conf(owner, monkeypatch, tm
 def test_a_missing_resolv_conf_is_none(owner, monkeypatch, tmp_path):
     monkeypatch.setattr(owner, "RESOLV_CONF", str(tmp_path / "absent"))
     assert owner.fact("resolver") == "none"
+
+
+# Two gdbs asked to run a file of commands: one takes them, one refuses the first and leaves the file there, as every
+# gdb does.  Both end with status 0, as gdb 6.3 (OpenBSD's own) always does.
+GDB_TAKES_ALL = '#!/bin/sh\nfor last in "$@"; do :; done\nwhile read -r word rest; do\n' \
+                '  case $word in echo) echo "${rest%\\\\n}" ;; esac\ndone < "$last"\n'
+GDB_REFUSES = '#!/bin/sh\necho "No symbol table is loaded." >&2\n'
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("name", ["gdb-safe-path", "gdb-python"])
+@pytest.mark.parametrize("text,taken", [(GDB_TAKES_ALL, True), (GDB_REFUSES, False)], ids=["takes-it", "refuses-it"])
+def test_a_gdb_that_refuses_a_command_and_ends_well_is_told(owner, monkeypatch, tmp_path, name, text, taken):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "gdb", text))
+    assert (owner.fact(name) == "yes") == taken, owner.fact(name)
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_kill_fact_asks_the_gdb_the_editor_starts(owner, monkeypatch, tmp_path):
+    """On OpenBSD the editor starts egdb where it is installed, so the base gdb's answer is not the one that counts."""
+    bin_dir = plant_program(tmp_path / "bin", "gdb", GDB_REFUSES)
+    plant_program(bin_dir, "egdb", '#!/bin/sh\necho "%s, Killed."\n' % owner.GDB_KILL_IS_THE_END)
+    plant_program(bin_dir, "cc", "#!/bin/sh\nexit 0\n")
+    only_on_path(monkeypatch, bin_dir)
+    monkeypatch.setattr(owner.sys, "platform", "openbsd8")
+    assert owner.fact("gdb-kill-is-the-end") == "yes"
 
 
 # @scenario SC-platform-host-tools-05

@@ -1922,8 +1922,14 @@ project that leads out counts as outside) and judges where a path really lands:
   checked. The window: a command you
   stopped and one that ran out of time are looked at as soon as its sandbox has
   ended, and the editor ended by SIGTERM, SIGHUP or a quit looks at a running
-  command before it leaves. If the editor is killed (SIGKILL) or crashes, what
-  the command left stands until the editor is next used: before a command starts
+  command before it leaves. If the editor is killed (SIGKILL) or crashes, a small
+  process beside each assistant command ends that command's whole group, and the
+  engine's (politely first, a second later by force; what you ran yourself is
+  left; on Linux what took a group of its own in the command's session, as
+  `timeout` or a shell with job control does, ends too, and other systems leave
+  it; a group that is stopped is ended only when it goes on; a program that
+  makes a session of its own, as `setsid` does, is not reached); what the
+  command left stands until the editor is next used: before a command starts
   the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
   folder of its state folder, written whole and then renamed into place, tied to
   the editor's process, its start time and the boot), and the next editor to

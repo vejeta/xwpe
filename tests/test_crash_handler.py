@@ -12,6 +12,7 @@ disk as it was: a crash saves nothing.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_crash_handler.py
 """
 import os
+import signal
 import termios
 
 import pytest
@@ -19,7 +20,7 @@ import pytest
 pytest.importorskip("pyte")
 
 import terminfo  # noqa: E402
-from crash_rows import CRASHES, CRASH_KEY, END_S, SEED, TYPED, assert_crash_left  # noqa: E402
+from crash_rows import CRASHES, CRASH_KEY, CRASH_LINES, END_S, SEED, TYPED, assert_crash_left  # noqa: E402
 from host_tools import needs, skip_where_the_crash_cannot_be_made  # noqa: E402
 from test_terminal_owner import release_string  # noqa: E402
 from wpe_driver import WPE_BIN, WpeSession  # noqa: E402
@@ -45,8 +46,10 @@ def test_a_crash_ends_the_editor_and_gives_the_terminal_back(tmp_path, kind):
         code = w.ended_within(END_S, "the editor to crash")
         raw = bytes(w.raw)
     assert code == -sig, code
-    assert raw.endswith(release_string(database)), \
-        "the terminal was not given back:\n%r" % raw[-200:]
+    released, _, after = raw.partition(release_string(database))
+    assert released != raw, "the terminal was not given back:\n%r" % raw[-200:]
+    crash = os.path.join(state, "xwpe", "crash-%d.txt" % pid)
+    assert after.decode().replace("\r\n", "\n") in [line % crash for line in CRASH_LINES], after
     assert_crash_left(tmp_path, state, pid, kind, str(tmp_path / "t.c"))
 
 
@@ -79,3 +82,53 @@ def test_a_crash_on_a_stopped_terminal_still_gives_the_line_settings_back(tmp_pa
     assert code == -sig, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
     assert_crash_left(tmp_path, state, pid, KIND_STOPPED, str(tmp_path / "t.c"))
+
+
+# @scenario SC-editor-end-175
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP], ids=["term", "hangup"])
+def test_an_end_on_a_stopped_terminal_keeps_the_text_and_ends(tmp_path, sig):
+    """Ctrl-S, then a logout: the copy is written, the line settings come back and the editor ends."""
+    env = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as w:
+        w.key(TYPED, delay=0.5)
+        line = os.dup(w.slave_fd)
+        try:
+            termios.tcflow(line, termios.TCOOFF)
+            os.kill(w.proc.pid, sig)
+            code = w.ended_within(END_S, "the editor to end")
+            after = termios.tcgetattr(line)[3]
+        finally:
+            termios.tcflow(line, termios.TCOON)
+            os.close(line)
+    assert code == -sig, code
+    assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
+    assert (tmp_path / "t.c.ESV").read_text().startswith(TYPED)
+
+
+# Long enough for the C library to have met the damaged heap and to be writing
+# its word about it to the terminal, which takes nothing.
+HEAP_MET_S = 0.5
+
+
+# @scenario SC-editor-end-176
+def test_a_signal_ends_an_editor_stuck_in_a_word_to_a_stopped_terminal(tmp_path):
+    """The heap is found damaged while the terminal is stopped: the C library's message never gets
+    out, so no crash handler runs, and SIGTERM still ends the editor with the line settings back."""
+    skip_where_the_crash_cannot_be_made("heap", WPE_BIN)
+    env = {"XDG_STATE_HOME": str(tmp_path / "state"), "XWPE_TEST_CRASH": "heap"}
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c",
+                    expect_crash=signal.SIGTERM) as w:
+        line = os.dup(w.slave_fd)
+        try:
+            termios.tcflow(line, termios.TCOOFF)
+            w.key(CRASH_KEY, delay=0)
+            w._read_for(HEAP_MET_S, 0)
+            assert w.proc.poll() is None, "the message got out: the row shows nothing"
+            os.kill(w.proc.pid, signal.SIGTERM)
+            code = w.ended_within(END_S, "the editor to end")
+            after = termios.tcgetattr(line)[3]
+        finally:
+            termios.tcflow(line, termios.TCOON)
+            os.close(line)
+    assert code == -signal.SIGTERM, code
+    assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"

@@ -645,11 +645,14 @@ static int s_t_looking;
  * a command: curses is told not to make function keys of it (keypad off) and
  * the decoder makes a key of each byte (wpe_keydec_set_literal).  Both go
  * back as they were when the paste ends or the terminal changes hands.
+ * Before curses has started there is no window to tell: NetBSD's own curses
+ * ends the program when it is given none.
  */
 static void e_t_paste_text_mode(int on)
 {
 #ifdef NCURSES
- keypad(stdscr, on ? FALSE : TRUE);
+ if (stdscr)
+  keypad(stdscr, on ? FALSE : TRUE);
 #endif
  wpe_keydec_set_literal(&s_t_keydec, on);
  if (!on)
@@ -2051,13 +2054,13 @@ static void e_t_terminal_release(void)
 
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
- e_t_keydec_reset();
  e_t_end_signals_hold(&prev);
 #ifdef NCURSES
- /* Given back before the bytes are written, so a signal that comes while
-    they are written does not write the release string a second time. */
+ /* Given back before any byte is written, so a signal or an end's clock that
+    comes while they are written does not write the release string too. */
  e_t_term_state = E_T_TERM_RELEASED;
 #endif
+ e_t_keydec_reset();                       /* writes: curses' keypad mode */
  if (was_owned)
  {
   e_t_screen_leave();
@@ -2087,15 +2090,16 @@ static void e_t_terminal_release(void)
 static void e_t_terminal_release_from_handler(void)
 {
  int len = e_t_release_len;
+ int owned = (e_t_term_state == E_T_TERM_OWNED);
  ssize_t n;
 
  tcsetattr(0, TCSANOW, &otermio);
- if (e_t_term_state == E_T_TERM_OWNED && len > 0)
+ e_t_term_state = E_T_TERM_RELEASED;   /* a call that comes while this one writes writes nothing */
+ if (owned && len > 0)
  {
   n = write(STDOUT_FILENO, e_t_release_str, (size_t)len);
   (void)n;
  }
- e_t_term_state = E_T_TERM_RELEASED;
  tcsetattr(0, TCSANOW, &otermio);
 }
 

@@ -14,6 +14,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
+from crash_rows import CRASH_NOT_WRITTEN, CRASH_SAID  # noqa: E402
 from wpe_driver import WpeSession, wait_until  # noqa: E402
 
 EXIT_DEADLINE_S = 10
@@ -55,6 +56,26 @@ def test_a_crash_leaves_its_file_under_a_per_process_name(tmp_path):
         assert fh.read().startswith("CRASH: signal %d" % signal.SIGSEGV)
     assert (os.stat(crash).st_mode & 0o777) == 0o600
     assert (os.stat(os.path.dirname(crash)).st_mode & 0o777) == 0o700
+
+
+# @scenario SC-platform-crash-end-08
+@pytest.mark.parametrize("folder_open", (True, False), ids=("written", "refused"))
+def test_a_crash_says_where_its_file_is_or_that_there_is_none(tmp_path, folder_open):
+    """The shell's screen gets one line: the crash file's name, or that it
+    could not be written there."""
+    state = _state_env(tmp_path)
+    folder = os.path.join(state, "xwpe")
+    os.makedirs(folder, mode=0o700)
+    with WpeSession(str(tmp_path), "int x;\n", env_extra={"XDG_STATE_HOME": state},
+                    expect_crash=signal.SIGSEGV) as w:
+        if not folder_open:
+            os.chmod(folder, 0o777)     # others can write it now: no crash file goes there
+        crash =os.path.join(folder, "crash-%d.txt" % w.proc.pid)
+        assert _crash(w) == -signal.SIGSEGV
+        said = bytes(w.raw).decode("utf-8", "replace").replace("\r\n", "\n")
+    assert os.path.exists(crash) == folder_open
+    line = CRASH_SAID if folder_open else CRASH_NOT_WRITTEN
+    assert said.endswith(line % crash), said[-300:]
 
 
 # @scenario SC-chosen-names-07

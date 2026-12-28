@@ -104,6 +104,7 @@
  X(DEAF_WAIT, "deaf-wait", 0, WPE_SEAM_ALWAYS, "the key loop's first turn waits in a loop that watches the display but never polls the end request's pipe, as a loop with a bug does: only the end's own deadline can end the editor") \
  X(OPENPTY, "openpty", 0, WPE_SEAM_ALWAYS, "the system has no terminal to give a program: the editor's first N openpty calls are refused (we_child.c)") \
  X(GDB_LOSES_INTERRUPTS, "gdb-loses-interrupts", 0, WPE_SEAM_ALWAYS, "gdb does not hand a SIGINT on to its program, as on NetBSD, so the program gets it (we_debug.c)") \
+ X(GDB_TRAPS_A_CALL, "gdb-traps-a-call", 0, WPE_SEAM_ALWAYS, "a function of the program called where an interrupt cut a step short meets a SIGTRAP, as under FreeBSD's gdb (we_debug.c)") \
  X(CONTAIN_WRAPPER, "contain-wrapper", 0, WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
  X(CONTAIN_WATCH_NONE, "contain-watch-none", 0, WPE_SEAM_ALWAYS, "the editor cannot make its inotify instance, as when the system's few are used up: an overlay start is refused (we_contain_hold.c)") \
  X(CONTAIN_WATCH_OVERFLOW, "contain-watch-overflow", 0, WPE_SEAM_ALWAYS, "the watch of an overlay start has lost events, as when its queue overflowed: the start is ended (we_contain_hold.c)") \
@@ -132,7 +133,8 @@
  X(OPEN_CLOCK_SET, "open-clock-set", 0, WPE_SEAM_ALWAYS, "the clock counts as set back an hour after the first line about the run's work (we_ai_ws.c)") \
  X(REVERT_NOT_HIS, "revert-not-his",0, WPE_SEAM_ALWAYS, "a read-only file or folder a revert meets looks owned by another user (we_ai_ws.c)") \
  X(WRITE_REPLACEMENT_CHECK_NO, "write-replacement-check-no", 0, WPE_SEAM_ALWAYS, "the look that asks whether a replaced file may be asked about says no (we_write.c)") \
- X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
+ X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before the first byte of its Nth copy, as a save on a dead disk would (we_write.c)") \
+ X(EMERGENCY_SAVE_SLOW, "emergency-save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass before each copy of the emergency save, as on a slow disk (we_write.c)") \
  X(SAVE_SLOW, "save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every 64 rows of a window's Save, as on a slow disk, and the end of the editor is looked for there (we_write.c)") \
  X(COPY_SLOW, "copy-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every block of a copy the user may stop, as on a slow disk (we_write.c)") \
  X(COPY_NO_ROOM, "copy-no-room", 0, WPE_SEAM_ALWAYS, "the Nth block of a copy the user may stop finds no space left, as on a full disk (we_write.c)") \
@@ -165,6 +167,7 @@
  X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
  X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)") \
  X(PROCID_MACHINE_UNKNOWN, "procid-machine-unknown", 0, WPE_SEAM_ALWAYS, "the machine id cannot be read, so this machine has no id (we_procid.c)") \
+ X(FAR_AGAIN, "far-again", 0, WPE_SEAM_ALWAYS, "N milliseconds stand for the age of the newest asking child from which a request of the user's sends one more (we_far.c)") \
  X(PROCID_MACHINE_ZEROS, "procid-machine-zeros", 0, WPE_SEAM_ALWAYS, "the system's machine id reads as 32 zeros, an id many machines share (we_procid.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
