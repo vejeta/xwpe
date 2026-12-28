@@ -161,10 +161,17 @@ static void case_the_entry_follows_the_table(void)
  check(refused_for("grid:2@1", WPE_TEST_PARSE_ENTRY_NOT_TAKEN), "entry: grid takes none");
 }
 
-/** XWPE_TEST_CRASH is "1" and nothing else. */
+/** XWPE_TEST_CRASH names one crash and nothing else. */
 static void case_the_crash_value_is_one(void)
 {
  check(wpe_test_crash_parse("1") == WPE_TEST_PARSE_OK, "crash: 1");
+ check(wpe_test_crash_parse("heap") == WPE_TEST_PARSE_OK, "crash: heap");
+ check(wpe_test_crash_parse("stack") == WPE_TEST_PARSE_OK, "crash: stack");
+ check(wpe_test_crash_parse("nested") == WPE_TEST_PARSE_OK, "crash: nested");
+ check(wpe_test_crash_parse("hang") == WPE_TEST_PARSE_OK, "crash: hang");
+ check(wpe_test_crash_parse("thread") == WPE_TEST_PARSE_OK, "crash: thread");
+ check(wpe_test_crash_parse("thread-stack") == WPE_TEST_PARSE_OK, "crash: thread-stack");
+ check(wpe_test_crash_parse("heaps") == WPE_TEST_PARSE_BAD_CRASH, "crash: heaps");
  check(wpe_test_crash_parse("2") == WPE_TEST_PARSE_BAD_CRASH, "crash: 2");
  check(wpe_test_crash_parse("") == WPE_TEST_PARSE_BAD_CRASH, "crash: the empty value");
  check(wpe_test_crash_parse("yes") == WPE_TEST_PARSE_BAD_CRASH, "crash: yes");
@@ -301,7 +308,8 @@ static void case_the_line_says_what_to_correct(void)
  check(line_has(line, "'grid:1@2'", "takes no", "@<entry>"), "line: an entry that is not taken");
  wpe_test_seams_reason_line(line, sizeof line, "wpe", "XWPE_TEST_CRASH", "2",
                             WPE_TEST_PARSE_BAD_CRASH);
- check(line_has(line, "wpe: XWPE_TEST_CRASH '2'", "the only value is 1", "wpe"), "line: a bad crash");
+ check(line_has(line, "wpe: XWPE_TEST_CRASH '2'", "the values are 1, heap, stack, nested, hang, thread and thread-stack", "wpe"),
+       "line: a bad crash");
  wpe_test_seams_reason_line(line, sizeof line, "wpe", "XWPE_TEST_FAULT", "undo:1@0",
                             WPE_TEST_PARSE_BAD_ENTRY);
  check(line_has(line, "'undo:1@0'", "the entry after '@'", "1 to 1000000"), "line: a bad entry");

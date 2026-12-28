@@ -321,6 +321,7 @@ noinst_HEADERS = \
   we_mousedrain.h \
   we_termrelease.h \
   we_crash_say.h \
+  we_thread.h \
   we_keymap.h \
   we_keydec.h \
   we_keycode.h \
@@ -3424,6 +3425,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/incr_owner.py \
   tests/x11/incr_reader.py \
   tests/x11/test_clipboard.py \
+  tests/x11/test_crash_end.py \
   tests/x11/test_clipboard_final_break.py \
   tests/x11/test_clipboard_incr.py \
   tests/x11/test_clip_handover.py \
@@ -3906,7 +3908,9 @@ tests/stubs/slowbuild/gcc \
   tests/test_close_save_fails.py \
   tests/test_compile_and_messages.py \
   tests/test_console_layer.py \
+  tests/crash_rows.py \
   tests/test_crash_file.py \
+  tests/test_crash_handler.py \
   tests/test_cursor_keys_over_a_wrap.py \
   tests/test_dead_mount.py \
   tests/test_delete_word_over_a_wrap.py \
@@ -4227,6 +4231,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_title_close.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_key_repeat.py \
+  tests/wayland/test_crash_end.py \
   tests/wayland/test_dead_keys.py \
   tests/wayland/test_modifier_under_box.py \
   tests/wayland/test_input_method.py \

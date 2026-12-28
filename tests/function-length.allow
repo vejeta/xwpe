@@ -104,7 +104,7 @@ we_term.c init_cursor 199
 we_unix.c e_compstr 80
 we_unix.c e_find_files 64
 we_unix.c e_frb_t_menue 61
-we_unix.c e_ini_unix 142
+we_unix.c e_ini_unix 127
 we_unix.c e_recover 79
 we_wayland.c WpeWaylandInit 130
 we_wayland.c e_w_getch 86

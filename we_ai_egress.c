@@ -34,6 +34,7 @@
 #include "we_ai_authority.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
+#include "we_thread.h"
 
 /* ---- numbers and words ---------------------------------------------------- */
 
@@ -1042,31 +1043,21 @@ static void *egress_resolve_thread(void *arg)
 }
 
 /**
- * egress_resolve_thread_start - Start the resolver's thread holding every signal.
+ * egress_resolve_thread_start - Start the resolver's thread, detached.
  * @r: the shared record the thread answers in.
  *
  * What the user gets: a program ending, a resize or Ctrl-C while a name is being
  * resolved is taken by the editor's own thread, as at any other time.  A thread
  * that took them would run the editor's handler beside code that held the signal
  * on purpose (the owner of children holds SIGCHLD while it changes its table).
- * The thread inherits the mask it is created under; the caller's is given back.
- * Return: pthread_create's answer, 0 when the thread runs.
+ * A crash in it still gives the terminal back (we_thread.h).
+ * Return: 0 when the thread runs.
  */
 static int egress_resolve_thread_start(EgressResolve *r)
 {
  pthread_t th;
- pthread_attr_t at;
- sigset_t all, held;
- int rc;
 
- sigfillset(&all);
- pthread_sigmask(SIG_SETMASK, &all, &held);
- pthread_attr_init(&at);
- pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
- rc = pthread_create(&th, &at, egress_resolve_thread, r);
- pthread_attr_destroy(&at);
- pthread_sigmask(SIG_SETMASK, &held, NULL);
- return rc;
+ return wpe_thread_start(&th, 1, egress_resolve_thread, r);
 }
 
 /**

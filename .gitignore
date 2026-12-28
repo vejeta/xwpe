@@ -38,6 +38,7 @@ stamp-h1
 /xwe
 /xwpe
 /xwpe-contain
+/xwpe-contain-asan
 
 # Editor swap files
 *~

@@ -93,7 +93,8 @@ asan_source_list() {
   # by name, leaving out the build products this tree may already hold.
   (cd "$top" && find . -path ./.asan-build -prune -o -path ./tests -prune \
      -o -path ./docs/demos -prune -o -type f \
-     ! -name '*.o' ! -name 'we' ! -name 'we-asan' ! -name 'config.status' \
+     ! -name '*.o' ! -name 'we' ! -name 'we-asan' ! -name 'xwpe-contain' \
+     ! -name 'xwpe-contain-asan' ! -name 'config.status' \
      ! -name 'config.log' ! -name 'Makefile' -print | sed -n 's|^\./||p')
 }
 
@@ -167,6 +168,9 @@ build_asan_binary() {
   asan_bootstrap || { echo "run-tests.sh: asan_bootstrap failed" >&2; return 1; }
   asan_configure || { echo "run-tests.sh: asan_configure failed" >&2; return 1; }
   build_flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -g -O1 -fno-omit-frame-pointer"
+  # The sandbox helper is found by name beside the editor, where the plain
+  # build's helper lies: the sanitized editor looks for a name of its own.
+  build_flags="$build_flags -DWPE_CONTAIN_HELPER_NAME=\\\"xwpe-contain-asan\\\""
   if [ "$(cat "$asan_src/build-flags" 2>/dev/null)" != "$build_flags" ]; then
     (cd "$asan_src" && make clean >/dev/null 2>&1) || :
     printf '%s\n' "$build_flags" > "$asan_src/build-flags"
@@ -177,6 +181,10 @@ build_asan_binary() {
         LDFLAGS="-fsanitize=address,undefined $asan_src/sanitizer_defaults.o" >/dev/null) \
     || { echo "run-tests.sh: make failed" >&2; return 1; }
   cp "$asan_src/we" "$top/we-asan"
+  rm -f "$top/xwpe-contain-asan"    # a tree without the assistant builds none
+  if [ -x "$asan_src/xwpe-contain" ]; then
+    cp "$asan_src/xwpe-contain" "$top/xwpe-contain-asan" || return 1
+  fi
   ln -sfn we-asan "$top/wpe-asan"  # the name turns programming mode on (see above)
   ln -sfn we-asan "$top/xwpe-asan" # and the graphical rows need the graphical name
 }
@@ -468,7 +476,8 @@ asan)
   # already chose a scale.
   ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:log_path=$top/asan-run" \
     XWPE_TEST_WAIT_SCALE="${XWPE_TEST_WAIT_SCALE:-2}" \
-    WPE_BIN="$top/wpe-asan" "$PY" -m pytest -q "$here" --ignore="$here/x11" \
+    WPE_BIN="$top/wpe-asan" XWPE_CONTAIN_BIN="$top/xwpe-contain-asan" \
+    "$PY" -m pytest -q "$here" --ignore="$here/x11" \
     --ignore="$here/wayland"
   ;;
 

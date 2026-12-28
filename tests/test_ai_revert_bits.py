@@ -1014,7 +1014,8 @@ def test_the_next_start_gives_back_what_is_in_a_folder_the_run_closed(tmp_path, 
             screen = _r_and_its_last_line(ws, 1)
             assert (_bits(ws.dir / "d"), _bits(ws.dir / "d" / "deep")) == (0o755, 0o755), screen
             assert [(ws.dir / name).read_text() for name in IN_D] == ["his\n"] * 2, screen
-            assert (ws.dir / "d" / "new.txt").read_text() == "new\n" and "d/new.txt" in screen and ALL not in screen, screen
+            said = "\n".join(pane_text_with_history(s, ["d/new.txt", "ALL changes reverted"]))
+            assert (ws.dir / "d" / "new.txt").read_text() == "new\n" and "d/new.txt" in said and ALL not in said, screen
             assert (ws.dir / "b.txt").read_text() == "mine\n", screen
             assert _open_runs(ws) == [], "the review is answered, and what stood for it is still there"
     finally:
@@ -1041,7 +1042,8 @@ def test_the_next_start_leaves_what_may_be_his_in_a_closed_folder(tmp_path, ends
             assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
             ws.open_it()
             screen = _r_and_its_last_line(ws, 1)
-            assert ALL not in screen and "d/in.txt" in screen, screen
+            said = "\n".join(pane_text_with_history(s, ["d/in.txt", "ALL changes reverted"]))
+            assert ALL not in said and "d/in.txt" in said, screen
             _open_folders(ws)
             assert (ws.dir / "d" / "in.txt").read_text() == text, screen
     finally:

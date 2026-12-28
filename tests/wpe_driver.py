@@ -1695,11 +1695,35 @@ def row_is_hard_cut(row, width):
     return cell_width(row.rstrip()) >= width and " " not in text.strip()
 
 
-def pane_logical_lines(rows):
+# A join the screen cannot tell: a row filled by one word was either cut inside
+# it, or the word ends there and its space hangs past the margin.
+EITHER_JOIN = "\0"
+
+
+def settle_joins(line, phrases):
+    """``line`` with each EITHER_JOIN decided: a space where one of ``phrases``
+    reads with one there, else nothing (the word was cut)."""
+    for phrase in phrases:
+        if phrase in line.replace(EITHER_JOIN, ""):
+            continue
+        pieces = []
+        for char in phrase:
+            if char == " ":
+                pieces.append("(?:%s? %s?|%s)" % (EITHER_JOIN, EITHER_JOIN, EITHER_JOIN))
+            else:
+                pieces.append(re.escape(char))
+        found = re.search((EITHER_JOIN + "?").join(pieces), line)
+        if found:
+            line = line[:found.start()] + phrase + line[found.end():]
+    return line.replace(EITHER_JOIN, "")
+
+
+def pane_logical_lines(rows, phrases=()):
     """The rows of the pane joined back into the lines the pane wrote, each
     normalised to single spaces so a phrase can be searched with ``in``
     whatever width the pane had when it was painted.  Rows come from
-    pane_rows (trailing blanks kept); a blank row is an empty line."""
+    pane_rows (trailing blanks kept); a blank row is an empty line.
+    ``phrases`` are the ones the caller looks for (see settle_joins)."""
     width = pane_wrap_width(rows)
     lines = []
     current = ""
@@ -1710,7 +1734,7 @@ def pane_logical_lines(rows):
         if open_line:
             text = strip_row_mark(text)
         if open_line and hard:
-            current = current + text
+            current = current + EITHER_JOIN + text
         elif open_line:
             current = current + " " + text
         else:
@@ -1721,7 +1745,7 @@ def pane_logical_lines(rows):
         open_line = row_continues(row, next_row, width)
         hard = open_line and row_is_hard_cut(row, width)
         if not open_line:
-            lines.append(" ".join(current.split()))
+            lines.append(settle_joins(" ".join(current.split()), phrases))
     return lines
 
 
@@ -1827,7 +1851,7 @@ def needs_older_rows(rows, needle_words):
     that begins on the first row read: that row may be the middle of a
     longer line whose start is above the view, and the phrase the row asserts
     would be cut there."""
-    lines = pane_logical_lines(rows)
+    lines = pane_logical_lines(rows, needle_words)
     text = "\n".join(lines)
     below_the_first = "\n".join(lines[1:])
     first = lines[0] if lines else ""
@@ -2095,7 +2119,7 @@ def pane_text_with_history(session, needle_words, *, name=PANE_NAME):
     rest of the phrase is still above the view.  tests/check-test-paths.sh
     (rule P1) fails a row whose asserted phrase is not one of its needles."""
     rows = pane_rows_with_history(session, needle_words, name=name)
-    return pane_logical_lines(rows)
+    return pane_logical_lines(rows, needle_words)
 
 
 # The title row of a window, as pyte sees it: the corner "l", a run of the

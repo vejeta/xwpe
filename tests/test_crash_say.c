@@ -197,8 +197,25 @@ static void test_a_write_of_zero_bytes_ends_the_line(void)
 	chk_int("nothing was written", rec.len, 0);
 }
 
+/* @scenario SC-platform-crash-line-05 */
+static void test_a_line_is_built_without_printf_and_never_overflows(void)
+{
+	char line[16];
+	size_t at;
+
+	at = wpe_crash_add(line, sizeof line, 0, "sig ");
+	at = wpe_crash_add_number(line, sizeof line, at, 0);
+	at = wpe_crash_add(line, sizeof line, at, " ");
+	at = wpe_crash_add_number(line, sizeof line, at, 1906);
+	chk_str("words and numbers", line, at, "sig 0 1906");
+	at = wpe_crash_add(line, sizeof line, at, " and more than fits");
+	chk_str("cut at the room, ended", line, strlen(line), "sig 0 1906 and ");
+	chk_int("the length is what is there", (long)at, (long)sizeof line - 1);
+}
+
 int main(void)
 {
+	test_a_line_is_built_without_printf_and_never_overflows();
 	test_a_write_cut_short_goes_on_with_the_rest();
 	test_an_interrupted_write_is_tried_again();
 	test_a_write_that_fails_ends_the_line();

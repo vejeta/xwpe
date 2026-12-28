@@ -1231,6 +1231,17 @@ if lsppos=$(stripped_source we_lsp_pos.o); then
 else
   problem "canary: we_lsp_pos.c not found under $SRCDIR"
 fi
+# A thread is started by wpe_thread_start (we_thread.h): it gives the thread a
+# signal stack of its own and leaves the fault signals open, so a crash in it
+# still hands the terminal back.
+grep -q '\<pthread_create[[:space:]]*(' "$SRCDIR/we_thread.h" ||
+  problem "canary: the source scan sees no pthread_create( in we_thread.h (the thread rule is blind)"
+for src in "$SRCDIR"/*.c; do
+  [ -f "$src" ] || continue
+  obj=$(basename "$src" .c).o
+  [ "$(count_uses pthread_create "$(stripped_source "$obj")")" -eq 0 ] ||
+    problem "offender: $(basename "$src") starts a thread around wpe_thread_start (we_thread.h)"
+done
 if lsppos=$(commented_source we_lsp_pos.c); then
   [ "$(count_uses_re '"character"' "$lsppos")" -gt 0 ] ||
     problem "canary: the source scan sees no \"character\" key in we_lsp_pos.c (the key rule is blind)"

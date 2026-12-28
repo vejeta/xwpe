@@ -1991,15 +1991,19 @@ static void e_t_terminal_release(void)
  *
  * Installed as the terminal's WpeDisplayReleaseFromHandler.  Runs only what a
  * signal handler may: one write of the string built at start-up, to stdout
- * where curses paints (so the bytes follow the picture), and tcsetattr.  When
- * the terminal is handed over or already given back the screen and the modes
- * are not the editor's to reset, and only the line settings are put back.
+ * where curses paints (so the bytes follow the picture), and tcsetattr.  The
+ * line settings go back before the write and again after it: a terminal whose
+ * output is stopped holds the write for ever, and the shell the user gets back
+ * must still echo and read lines.  When the terminal is handed over or already
+ * given back the screen and the modes are not the editor's to reset, and only
+ * the line settings are put back.
  */
 static void e_t_terminal_release_from_handler(void)
 {
  int len = e_t_release_len;
  ssize_t n;
 
+ tcsetattr(0, TCSANOW, &otermio);
  if (e_t_term_state == E_T_TERM_OWNED && len > 0)
  {
   n = write(STDOUT_FILENO, e_t_release_str, (size_t)len);
