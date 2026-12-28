@@ -8413,15 +8413,17 @@ static int           ws_heap_stopped;   /* Esc ended the copy of the file r is a
 #define WS_HAND_LEAF "hand"              /* the file r is writing now, by its name below the workspace; the same folder */
 #define WS_HAND_NONE "/"                 /* the record says: no file is half written */
 static char ws_hand_cut[WPE_PATH_SIZE];  /* the file the killed editor's r was writing, "" when none */
-static int  ws_hand_known;               /* that editor kept the record; one of an earlier version did not */
+static int  ws_hand_known;               /* that editor's record is read and names a file of this review, or none */
+static int  ws_hand_earlier;             /* the review is of an earlier start, whose r may have been killed */
 
-/** ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole. */
+/** ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole.  No record stays rather than an old one. */
 static void ws_hand_say(const char *rel)
 {
  char at[WPE_PATH_SIZE];
 
- if (rel && ws_open_path(WS_HAND_LEAF, at, sizeof at) == 0 && wpe_journal_write_unflushed(at, rel, strlen(rel)) != 0)
-  wpe_ai_trace("revert in hand: not written down %s", rel);
+ if (!rel || ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 || wpe_journal_write_unflushed(at, rel, strlen(rel)) == 0) return;
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_HAND_LEAF);
+ wpe_ai_trace("revert in hand: not written down %s", rel);
 }
 
 /** ws_hand_settle - The review of an earlier start is opened: which file was that editor's revert writing? */
@@ -8431,11 +8433,13 @@ static void ws_hand_settle(void)
  const char *why;
  size_t len;
 
- if (ck_mode != WS_CK_KEPT || ck_back_way || ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 ||
-     wpe_journal_read(at, &text, &len, &why) != 0) return;
+ if (ck_mode != WS_CK_KEPT || ck_back_way) return;
+ ws_hand_earlier = 1;
+ if (ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
  ws_hand_known = 1;
  if (strcmp(text, WS_HAND_NONE) == 0 || wpe_path_copy(ws_hand_cut, sizeof ws_hand_cut, text) != 0)
   WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
+ else ws_hand_known = wpe_path_join(at, sizeof at, ck_dir, text) == 0 && wpe_kept_find(&ck_kept, at) != NULL;      /* torn, or of another list */
  free(text);
 }
 
@@ -8744,14 +8748,8 @@ static int ws_kept_was_in_hand(const WpeKeptFile *k)
  return k->his_over && ws_heap_was_cut;
 }
 
-/**
- * ws_kept_is_half_done - Was the editor killed while r was putting this file back?
- *
- * What the user gets: r goes on with that file and with no other.  Its name is free then, or holds nothing or the
- * beginning of the old text; taken for a change of his own it would be left, and the old text would go with the
- * checkpoint.  A file r had finished, and he cut short since, is his.
- */
-static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t size)
+/** ws_kept_is_begun - Does the name stand as a revert that was cut off leaves it: free, empty, or the beginning of the old text? */
+static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t size)
 {
  char snap[WPE_PATH_SIZE], *old;
  WpeReadOutcome ro;
@@ -8759,7 +8757,6 @@ static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t
  size_t len;
  int same;
 
- if (!ws_kept_was_in_hand(k)) return 0;
  if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
  if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
  old = ws_read_before_image(snap, &len, &ro);
@@ -8769,6 +8766,17 @@ static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t
  same = begins.known && strcmp(begins.hex, now->sha) == 0;
  free(old);
  return same;
+}
+
+/**
+ * ws_kept_is_half_done - Was the editor killed while r was putting this file back?
+ *
+ * What the user gets: r goes on with that file and with no other.  Taken for a change of his own it would be left,
+ * and the old text would go with the checkpoint.  A file r had finished, and he cut short since, is his.
+ */
+static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t size)
+{
+ return ws_kept_was_in_hand(k) && ws_kept_is_begun(k, now, size);
 }
 
 /**
@@ -8804,6 +8812,8 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  if (as_left && k->what != WPE_KEPT_MADE && !k->in_basket && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
  if (as_left) return k->asks ? WS_KEPT_ASKS : WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
+ /* A record that is torn or missing cannot say which file a killed r was writing: f offers the old text of each that may be it. */
+ if (k->what != WPE_KEPT_MADE && ws_hand_earlier && ws_kept_is_begun(k, now, size)) return ws_kept_copy_is_whole(k) ? WS_KEPT_ASKS : WS_KEPT_NO_COPY;
  return WS_KEPT_SINCE;
 }
 
@@ -9018,6 +9028,32 @@ static int ws_kept_finish_half(FENSTER *f, const WpeKeptFile *k)
  WPE_FMT_SHOWN(line, "[AI] %s: %s", ws_workspace_rel(k->path), what);
  wpe_ai_message(line, f);
  return 0;
+}
+
+/**
+ * ws_kept_may_be_half - With no record of the file in hand, may one of these be what a killed r left half written?
+ *
+ * What the user gets: r does not end the review over it, so f can still offer its old text; the pane names it.
+ */
+static int ws_kept_may_be_half(FENSTER *f)
+{
+ char *line;
+ WsIdent now;
+ size_t size;
+ int i, n = 0;
+
+ for (i = 0; ck_mode == WS_CK_KEPT && ws_hand_earlier && !ws_hand_known && i < ck_kept.n; i++) {
+  const WpeKeptFile *k = &ck_kept.file[i];
+
+  if (k->what != WPE_KEPT_CHANGED || !ws_kept_copy_is_whole(k)) continue;
+  ws_ident_take(k->path, &now, &size);
+  if (!ws_kept_is_begun(k, &now, size)) continue;
+  line = wpe_fmt_dup("%s may be half written: its old text is kept, and f offers it.", ws_path_under_root(k->path, ck_dir));
+  if (line) wpe_ai_pane_note(f, line);
+  free(line);
+  n++;
+ }
+ return n;
 }
 
 /**
@@ -9398,7 +9434,7 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
- ws_heap_was_cut = ws_hand_known = 0;
+ ws_heap_was_cut = ws_hand_known = ws_hand_earlier = 0;
  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
  ck_back_way = 0;
 }
@@ -18979,6 +19015,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    }
    if (not_reverted == 0) ws_ck_settle();
    if (not_reverted == 0) ws_hook_touched_forget_rows(c, n);
+   else if (ws_kept_may_be_half(f) > 0) return ws_review_leaves(f);
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {

@@ -518,6 +518,56 @@ def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left)
         assert there.read_text() == want, screen
 
 
+# @scenario SC-ai-revert-basket-31
+@pytest.mark.parametrize("note", ["empty", "wrong", "none"])
+def test_with_a_torn_note_the_old_text_of_a_half_written_file_is_still_offered(tmp_path, note):
+    """Killed with a file emptied, and the record of the file in hand says nothing or names another: r leaves it and
+    names it, as it may be his doing, and f offers the old text."""
+    ws = _a_tracked_one(tmp_path)
+    _killed_at(ws, "in-hand", tmp_path)
+    (ws.dir / "0.txt").write_text("")
+    records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    assert len(records) == 1, records
+    if note == "none":
+        records[0].unlink()
+    else:
+        records[0].write_text({"empty": "", "wrong": "another.txt"}[note])
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        screen = _r(ws)
+        assert (ws.dir / "0.txt").read_text() == "" and ALL not in screen, screen
+        s.kill_editor(signal.SIGKILL)         # with the review still waiting
+        assert s.ended_within(30) is not None
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("f")
+        assert wait_screen(s, "0.txt ?  y = keep", 20), shown(s)
+        s._drain(1.6)                     # past the quiet second of the question
+        s.key("n", delay=0.8)
+        assert wait_until(s, lambda: (ws.dir / "0.txt").read_text() == "one\ntwo\n", 20, what="the old text"), shown(s)
+
+
+# @scenario SC-ai-revert-basket-32
+def test_a_note_that_cannot_be_written_takes_the_old_one_away(tmp_path):
+    """The record of the file in hand cannot be written: the old one, which would name another file, does not stay."""
+    ws = _a_tracked_one(tmp_path)
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "in-hand=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        folder = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/"))
+        (folder / "hand").write_text("another.txt")
+        (folder / "hand.tmp").mkdir()         # the new record cannot be made
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold in-hand" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        assert not (folder / "hand").exists(), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+
+
 # @scenario SC-ai-revert-basket-27
 def test_a_link_the_run_put_over_a_file_is_still_taken_back_at_the_next_start(tmp_path):
     """The editor ends with the review waiting and r not begun: the old text of a file the run replaced by a link is
