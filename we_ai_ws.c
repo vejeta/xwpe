@@ -10927,6 +10927,7 @@ typedef struct {
  int            added;      /* a file git may refuse as ignored (not a tracked edit) */
  int            left_out;   /* not in the commit: ignored by the user's .gitignore, or untracked before the run */
  int            before_run; /* left_out because the file existed, untracked or ignored, before the run */
+ int            doubt;      /* left_out because the review lists it as maybe his: "changed since", "by it or by you" */
 } WsStageEntry;
 
 /** The stage: a held room and the paths the commit holds (made in the section "the stage" below). */
@@ -15024,10 +15025,26 @@ static int ws_row_is_no_change_to_git(const ws_change *c, int *no_modes)
  return *no_modes;
 }
 
+/** ws_row_is_in_doubt - Does the review say of this row that the change may be his? */
+static int ws_row_is_in_doubt(WpeCkVerdictKind kind)
+{
+ return ws_kind_says_all(kind) || kind == WPE_CK_BITS_DOUBT;
+}
+
+/** ws_stage_entry_leave_in_doubt - Keep this path out of the commit, as one that may be his. */
+static void ws_stage_entry_leave_in_doubt(WsStageEntry *e)
+{
+ e->doubt = e->left_out = 1;
+ e->added = 0;
+}
+
 /**
  * ws_stage_rows - Make an entry of each file the review listed, once each.
  * @s: the stage; @c/@n: the rows.
  * Return: the WS_STAGE_* reason a row cannot be committed, or WS_STAGE_OK.
+ *
+ * What the user gets: `c` never commits a text the review did not show as the run's.  A file it lists as
+ * maybe his stays out, whatever is in it now.
  */
 static WsStageWhy ws_stage_rows(WsStage *s, const ws_change *c, int n, char *bad, size_t badsz)
 {
@@ -15036,22 +15053,29 @@ static WsStageWhy ws_stage_rows(WsStage *s, const ws_change *c, int n, char *bad
  for (i = 0; i < n; i++) {
   const char *rel = ws_path_under_root(c[i].path, ck_dir);
   const WsIdent *id = ws_id_of(c[i].path);
+  int doubt = ws_row_is_in_doubt(c[i].kind);
   WsStageEntry *e;
 
   if (ws_row_is_no_change_to_git(&c[i], &no_modes)) {
    s->modes_out++;
    continue;
   }
-  if (ws_stage_entry_of_rel(s, rel)) continue;
+  e = ws_stage_entry_of_rel(s, rel);
+  if (e) {
+   if (doubt) ws_stage_entry_leave_in_doubt(e);
+   continue;
+  }
   (void)wpe_fmt_shown(bad, badsz, "%s", rel);
   if (id && id->what == WS_ID_CHANGING) return WS_STAGE_KEEPS_CHANGING;
-  if (!id || (id->what != WS_ID_FILE && id->what != WS_ID_LINK && id->what != WS_ID_GONE)) return WS_STAGE_NOT_A_FILE;
+  if (!doubt && (!id || (id->what != WS_ID_FILE && id->what != WS_ID_LINK && id->what != WS_ID_GONE)))
+   return WS_STAGE_NOT_A_FILE;
   e = ws_stage_entry_add(s, rel, c[i].path, id);
   if (!e) return WS_STAGE_FAILED;
-  e->gone = id->what == WS_ID_GONE;
+  e->gone = id && id->what == WS_ID_GONE;
   e->before_run = !e->gone && ws_row_is_of_a_file_before_the_run(c[i].path, c[i].kind);
   e->left_out = e->before_run;
   e->added = c[i].kind != WPE_CK_STAYED && c[i].kind != WPE_CK_BITS && !e->gone && !e->left_out;
+  if (doubt) ws_stage_entry_leave_in_doubt(e);
  }
  return WS_STAGE_OK;
 }
@@ -15313,6 +15337,11 @@ static void ws_stage_say_left_out_one(FENSTER *f, const WsStageEntry *e)
 {
  char line[WPE_AI_REFUSAL_LINE_MAX];
 
+ if (e->doubt) {                 /* also in the pane: it is what he expects in the commit and does not get */
+  WPE_FMT_SHOWN(line, "[AI] not committed, changed by it or by you: %s", e->rel);
+  ws_say_notice(f, line);
+  return;
+ }
  if (e->before_run)
   WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s was untracked or ignored by git before the run.", e->rel);
  else

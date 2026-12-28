@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* c in the review committed files the review listed as changed since or by it
+  or by you, with your text in them.  They are left out of the commit now, and
+  the pane names each one.
 * The assistant's review could be given up, and the old texts with it, while a
   file was not put back: after r could not write one and you quit, or after
   the editor was killed in r and you answered a.  The review now stays until

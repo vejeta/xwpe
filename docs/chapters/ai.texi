@@ -1216,7 +1216,10 @@ for you, and after each turn of a hosted session.  In the session @kbd{r} leaves
 a file that was changed while none of the assistant's commands or tools ran and
 that its write tools did not leave: it is listed as @samp{by it or by you}, and
 @kbd{f} asks.  A turn of a hosted engine that reports no tool counts as at work
-as a whole, and so does what you save in another program while a command runs.
+as a whole.  A file you save in another program while a command of the run is at
+work counts as the run's, and @kbd{r} takes it back.  @kbd{c} leaves a file
+listed as @samp{changed since} or @samp{by it or by you} out of the commit and
+names it.
 The times are read on ext4 and tmpfs on Linux; on other file systems nothing is
 dated.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
