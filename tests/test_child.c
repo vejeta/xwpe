@@ -3621,6 +3621,7 @@ static long look_under_signals_ms(pid_t group)
 {
 	const struct itimerval every = { { 0, SIGNAL_EVERY_US }, { 0, SIGNAL_EVERY_US } };
 	static const struct itimerval off;
+	struct itimerval held;	/* the hang guard's alarm() is this timer too */
 	struct sigaction counted, before;
 	long from;
 
@@ -3630,11 +3631,14 @@ static long look_under_signals_ms(pid_t group)
 	signals_left = SIGNALS_SENT;
 	chk("the signals are taken", sigaction(SIGALRM, &counted, &before), 0);
 	from = now_ms();
-	chk("the signals start", setitimer(ITIMER_REAL, &every, NULL), 0);
+	chk("the signals start", setitimer(ITIMER_REAL, &every, &held), 0);
 	chk("a stopped keeper's group is kept", wpe_child_group_gone(group), 0);
 	from = now_ms() - from;
 	chk("the signals stop", setitimer(ITIMER_REAL, &off, NULL), 0);
 	sigaction(SIGALRM, &before, NULL);
+	chk("the timer is given back", setitimer(ITIMER_REAL, &held, NULL), 0);
+	chk("the row's hang guard is still armed", getitimer(ITIMER_REAL, &held), 0);
+	chk_true("its alarm is still to come", held.it_value.tv_sec > 0 || held.it_value.tv_usec > 0);
 	return from;
 }
 
