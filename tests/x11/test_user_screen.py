@@ -25,10 +25,13 @@ import pytest
 
 from build_config import requires_gui
 from conftest import HERE, changed_pixels
-from gui_owner import holds_within
+from gui_owner import RUN_LOOP_ENTERED, holds_within, trace_text
+from pixel_bars import BAR_MOST, vbar_share
 
 BUILD_WAIT_S = 25.0   # the build and the first run are done by then
 EXE_POLL_S = 0.25
+RUN_LOOP_LEFT = "modal leave depth=0"     # the trace line: the run is over
+RUN_END_S = 4.0       # a program that only paints has ended within this of its start
 SAMPLE = os.path.normpath(os.path.join(HERE, "..", "inputs", "paint.c"))
 
 
@@ -43,7 +46,8 @@ pytestmark = [
     requires_gui("libvterm"),
     # Every row edits the ANSI-painting sample instead of the fixture's t.c.
     pytest.mark.parametrize(
-        "xwpe", [{"XWPE_TEST_SOURCE": _paint_source()}], indirect=True),
+        "xwpe", [{"XWPE_TEST_SOURCE": _paint_source(),
+                  "XWPE_TEST_UI_TRACE": True}], indirect=True),
 ]
 
 
@@ -70,7 +74,8 @@ def _count_hue(img, hue, step=2):
 
 def _run_program(sess):
     """Ctrl-F9: build + run the painting program, capturing its output.  Wait
-    for the executable to land on disk so the run has actually happened."""
+    for the executable to land on disk and then for the editor to say the run
+    is over: until then Alt-F5 has no output to show."""
     exe = os.path.splitext(sess.srcfile)[0] + ".e"
     sess.key("ctrl+F9")
     def built():
@@ -80,7 +85,20 @@ def _run_program(sess):
     assert holds_within(built, "Ctrl-F9 to build the program", BUILD_WAIT_S,
                         poll=EXE_POLL_S), \
         "Ctrl-F9 should build+run the program (no %s)" % exe
-    time.sleep(1.5)   # let the pty drain into e_d_prog_output
+
+    def run_started():
+        return RUN_LOOP_ENTERED in trace_text(sess.ui_trace)
+
+    def run_over():
+        said = trace_text(sess.ui_trace)
+        return RUN_LOOP_LEFT in said[said.rfind(RUN_LOOP_ENTERED):]
+
+    assert holds_within(run_started, "the program's run to start", BUILD_WAIT_S,
+                        poll=EXE_POLL_S), \
+        "the program was not run:\n" + trace_text(sess.ui_trace)[-600:]
+    assert holds_within(run_over, "the program's run to end", RUN_END_S,
+                        poll=EXE_POLL_S), \
+        "the run did not end:\n" + trace_text(sess.ui_trace)[-600:]
 
 
 def test_user_screen_renders_program_colours(xwpe):
@@ -144,6 +162,12 @@ def _nonblack_in_band(img, y0, y1, floor=90, step=2):
     return n
 
 
+# The editor window's vertical scrollbar above the Messages window: its cell
+# column and the band of the screen's height it runs through.
+EDITOR_BAR_COL = 127
+EDITOR_BAR_BAND = (0.06, 0.64)
+
+
 def test_user_screen_has_no_scrollbar_bleed(xwpe):
     """The User Screen owns the whole window: the editor's and Messages' fluid
     scrollbars (drawn by wpe_render_chrome on every refresh) must NOT bleed on
@@ -154,6 +178,9 @@ def test_user_screen_has_no_scrollbar_bleed(xwpe):
     hundreds-to-thousands of non-black pixels; suppressed, it is ~zero."""
     sess = xwpe
     _run_program(sess)
+    editor = sess.screenshot()
+    assert vbar_share(editor, EDITOR_BAR_COL, *EDITOR_BAR_BAND) > BAR_MOST, \
+        "the editor shows no scrollbar that could bleed: nothing to judge"
     sess.key("alt+F5")
     time.sleep(1.0)
     us = sess.screenshot()

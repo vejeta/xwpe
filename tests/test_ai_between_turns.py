@@ -13,13 +13,15 @@ import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, OWED_S, Ws
-from wpe_driver import ALT, F2_KEY, wait_until
+from wpe_driver import ALT, F2_KEY, no_sandbox_here, wait_until
 
 pytestmark = pytest.mark.wpe_row_budget(150)
 
 LINE = "changed while no turn ran"
 NOTED = "between two turns begins files="
 COMPARED = "between two turns changed="
+HOOK_FIX_BOX = "box review-hook-apply settled"
+HOOKS_ON_HIS_FILES = "changeset hooks asked"
 
 
 def _said(s):
@@ -53,6 +55,25 @@ def _second_task(ws):
     ws.ask("once more")
     assert wait_until(s, lambda: "WROTE2" in shown(s) or "WROTE2" in ws.trace(), OWED_S, what="the second turn"), \
         ws.trace()[-1200:] + shown(s)
+
+
+def _let_the_hooks_fix_in(ws):
+    """Answer the question of the commit's hooks: a in the box of what they changed in the private copy, or y to run
+    them on his files where the editor says it can make no such copy.  True when he took the fix in the box."""
+    s = ws.s
+
+    def asked():
+        return HOOK_FIX_BOX in ws.trace() or HOOKS_ON_HIS_FILES in ws.trace()
+    assert wait_until(s, asked, OWED_S, what="the hook's question"), ws.trace()[-1200:]
+    if HOOKS_ON_HIS_FILES in ws.trace():
+        assert no_sandbox_here(), "the editor made no private copy, and this host gives it one:\n" + ws.trace()[-1200:]
+        assert wait_until(s, lambda: "hooks run at a commit, and here" in shown(s), OWED_S, what="its words"), shown(s)
+        s.key("y", delay=0.5)
+        return False
+    assert wait_until(s, lambda: gui_owner.QUESTION_QUIET in ws.trace().rpartition(HOOK_FIX_BOX)[2], OWED_S,
+                      what="its second"), shown(s)
+    s.key("a", delay=0.5)
+    return True
 
 
 def _compared(ws):
@@ -91,8 +112,9 @@ def test_what_changed_between_two_turns_is_named_once_at_the_next_task(tmp_path,
 # @scenario SC-ai-between-turns-04
 @requires("enable-ai-agent-host")
 def test_a_fix_of_his_hook_that_he_took_is_not_named(tmp_path):
-    """He commits the review, his pre-commit hook adds a line to old.txt, and he presses a in its box: the editor
-    writes the file for him, as with his Save."""
+    """He commits the review and his pre-commit hook adds a line to old.txt.  Where the hook ran in a private copy he
+    presses a in its box and the editor writes the file for him, as with his Save.  Where none can be made (macOS) he
+    allows the hook on his own files: he saw no line of what it wrote, so the file is named."""
     ws = Ws(tmp_path)
     hook = ws.dir / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\necho formatted >> old.txt\ngit add old.txt\n")
@@ -101,16 +123,17 @@ def test_a_fix_of_his_hook_that_he_took_is_not_named(tmp_path):
         _first_turn(ws, "c")
         s.key("his message", delay=0.3)
         s.key("\r", delay=0.5)
-        assert wait_until(s, lambda: "box review-hook-apply settled" in ws.trace(), OWED_S, what="the hook's box"), \
-            ws.trace()[-1200:]
-        assert wait_until(s, lambda: gui_owner.QUESTION_QUIET in
-                          ws.trace().rpartition("box review-hook-apply settled")[2], OWED_S, what="its second"), shown(s)
-        s.key("a", delay=0.5)
+        he_took_it = _let_the_hooks_fix_in(ws)
         assert wait_until(s, lambda: "changeset commit end" in ws.trace(), OWED_S, what="the commit"), ws.trace()[-1200:]
         assert (ws.dir / "old.txt").read_text().endswith("formatted\n"), ws.trace()[-1200:]
         _second_task(ws)
-        assert _compared(ws) == "0", ws.trace()[-1500:]
-        assert LINE not in _said(s), _said(s)
+        said = _said(s)
+        if he_took_it:
+            assert _compared(ws) == "0", ws.trace()[-1500:]
+            assert LINE not in said, said
+        else:
+            assert _compared(ws) == "1", ws.trace()[-1500:]
+            assert "1 file changed while no turn ran: old.txt. It is not in the next review." in said, said
 
 
 # @scenario SC-ai-between-turns-02

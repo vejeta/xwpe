@@ -53,7 +53,8 @@ def test_a_plain_letter_just_after_the_box_grew_answers_nothing(tmp_path, small)
         gui_owner.hold_for(SILENCE_S, SILENCE_WHY)       # a letter would answer the box now
         s.resize(*small)
         gui_owner.hold_for(SILENCE_S, SILENCE_WHY)
-        s.resize(80, 24, delay=0.1)              # the box is drawn, and a letter comes at once: no second has passed
+        s.resize(80, 24, delay=0)
+        s.pause_at_his_pace(0.1)                 # the box is drawn, and a letter comes at once: no second has passed
         s.key("r", delay=0.3)
         assert BOX_TITLE in _screen(s), ("the letter answered the box before it was seen:\n" + _screen(s)
                                          + "\n" + folder.traced())

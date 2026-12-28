@@ -167,6 +167,22 @@ def run_state(pid):
     return state[:1]
 
 
+def has_library_mapped(pid, name):
+    """True when a file whose path holds @name is in the address space of pid,
+    False when none is, None where the system does not say (only /proc does)
+    or pid is gone.
+
+    A test that preloads a library needs it: a loader that does not find the
+    library only says so and runs the program without it."""
+    if not has_procfs():
+        return None
+    try:
+        with open("%s/%d/maps" % (PROC_ROOT, pid)) as maps:
+            return name in maps.read()
+    except OSError:
+        return None
+
+
 def resident_kb(pid):
     """The resident memory of pid in kB, or None once pid is gone.
 

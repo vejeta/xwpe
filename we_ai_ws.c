@@ -2608,6 +2608,8 @@ static int ws_open_rests;            /* nothing of the run is at work: a session
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
 static long ws_open_engine;          /* the hosted engine that lives, 0 for none, and which process that is */
 static char ws_open_engine_start[WPE_JOURNAL_OWNER_MAX];
+static int ws_work_n;                /* the commands and tools of the run at work now */
+static void ws_work_say(WpeOpenRunWork work);
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -2615,8 +2617,9 @@ static struct {
  WpeKeptList seen;                   /* the list of the last look the other editor made, if it made one: how the run
                                         had left each file then */
  int        waits;                   /* what it changed was not looked at yet: its list is still to be made */
+ int        dated;                   /* a change may be dated against its times of work (we_ai_openrun.h) */
  int        shown;                   /* the review that is held is of such a run */
- int        by_name;                 /* what git needs is gone: its files are those the run is known to have written */
+ int        by_name;                /* what git needs is gone: its files are those the run is known to have written */
 } ws_cut;
 
 /** ws_cut_forget - No run that was cut off is held. */
@@ -2624,7 +2627,7 @@ static void ws_cut_forget(void)
 {
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
- ws_cut.waits = ws_cut.shown = ws_cut.by_name = 0;
+ ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = 0;
 }
 
 static char *ws_hash_steer_text(void);
@@ -2786,6 +2789,8 @@ static void ws_open_begin(FENSTER *f)
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
+ wpe_ai_capture_watch_runs(wpe_ai_checkpoint_work);
+ if (ws_work_n > 0) ws_work_say(WPE_OPENRUN_BEGINS);        /* a session's next checkpoint, with a tool at work */
  if (!ws_open_stands || base != 0) wpe_ai_pane_note(f, WS_OPEN_NOT_WHOLE);
  wpe_ai_trace("open run stands=%d base=%d", ws_open_stands, base == 0);
 }
@@ -2847,6 +2852,64 @@ void wpe_ai_checkpoint_engine(long pid)
  if (pid && wpe_journal_program_put(pid, ws_open_engine_start, sizeof ws_open_engine_start) != 0)
   ws_open_engine = 0;                /* nobody could tell it from another process later */
  if (ws_open_stands) ws_open_add(wpe_openrun_line_engine(ws_open_engine, ws_open_engine_start), WS_OPEN_LATER);
+}
+
+/* ---- when the run was at work ----
+   While a command or a tool of the run is at work the file of the open run says so, once a second: what changed in
+   such a time is the run's also when the editor was killed before it looked (we_ai_openrun.h). */
+
+#define WS_WORK_SAY_MS 1000                 /* how often it says that one is still at work */
+/** What the seams open-other-boot and open-clock-set make of the clock. */
+#define WS_WORK_SEAM_BOOT  "another boot"
+#define WS_WORK_SEAM_SET_MS 3600000LL
+
+static int ws_work_timer = WPE_TIMER_NONE;
+static int ws_work_lines;                   /* lines said about them, for the seam of the clock */
+
+/** ws_work_clock - The clock now, with the name of this boot. */
+static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work)
+{
+ char boot[WPE_JOURNAL_BOOT_MAX];
+
+ wpe_openrun_clock(c, work);
+ wpe_journal_boot(boot, sizeof boot);
+ WPE_FMT_SHOWN(c->boot, "%s", boot);
+ if (wpe_test_fault_count(WPE_TEST_FAULT_OPEN_OTHER_BOOT) != 0) WPE_FMT_SHOWN(c->boot, "%s", WS_WORK_SEAM_BOOT);
+ if (ws_work_lines > 0 && wpe_test_fault_count(WPE_TEST_FAULT_OPEN_CLOCK_SET) != 0) c->off_ms -= WS_WORK_SEAM_SET_MS;
+}
+
+/** ws_work_say - Add the line that says @work now. */
+static void ws_work_say(WpeOpenRunWork work)
+{
+ WpeOpenRunClock c;
+
+ if (!ws_open_stands) return;
+ ws_work_clock(&c, work);
+ ws_work_lines++;
+ ws_open_add(wpe_openrun_line_work(work, &c), WS_OPEN_LATER);
+ wpe_ai_trace("open run work %c", (char)work);
+}
+
+/** ws_work_still - The timer: a command or tool is still at work. */
+static void ws_work_still(void *data)
+{
+ (void)data;
+ ws_work_say(WPE_OPENRUN_WORKS);
+}
+
+/** wpe_ai_checkpoint_work - See we_ai.h. */
+void wpe_ai_checkpoint_work(int begins)
+{
+ if (begins) {
+  if (ws_work_n++ > 0) return;
+  ws_work_say(WPE_OPENRUN_BEGINS);
+  ws_work_timer = wpe_timer_add(WS_WORK_SAY_MS, 1, ws_work_still, NULL);
+  return;
+ }
+ if (ws_work_n == 0 || --ws_work_n > 0) return;
+ if (ws_work_timer > WPE_TIMER_NONE) wpe_timer_del(ws_work_timer);
+ ws_work_timer = WPE_TIMER_NONE;
+ ws_work_say(WPE_OPENRUN_ENDS);
 }
 
 /** What the door knows of a file when it is about to be written, or was just written. */
@@ -3899,6 +3962,7 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
  if (!ws_open_stands) return;
+ wpe_paint_test_hold("open-saved");     /* a test ends the editor between the save and its line */
  ws_open_say_path(o->path, WS_OPEN_LATER);
  ws_door_text(o->path, &now, &size);
  ws_open_say_text(WPE_OPENRUN_SAVED, o->path, now.hex);
@@ -6944,6 +7008,7 @@ static int ws_protect_home(int where, int access, const char *root, const char *
 }
 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+static void ws_homes_ask_again(const char *root);
 static int ws_protect_git_places(int where, int access, const char *root, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 static void ws_projects_say_partial(FENSTER *f);
@@ -7028,6 +7093,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  if (!rp) return WPE_SCOPE_OUTSIDE;              /* no usable root: nothing is inside, so the caller asks */
  if (!pp) return WPE_SCOPE_OUTSIDE;
  if (access == WPE_SCOPE_READ) ws_collect_read_grants(&grants, &ngrants);
+ if (access == WPE_SCOPE_WRITE) ws_homes_ask_again(rp);
  where = wpe_scope_classify(rp, (const char *const *)grants, ngrants, pp, access,
                             resolved, sizeof resolved);
  wpe_ai_free_list(grants, ngrants);
@@ -8318,6 +8384,7 @@ static int           ws_heap_in;        /* since the last line about it: files t
 static int           ws_heap_his;       /* and files of his that stood in the place of an old one */
 static int           ws_heap_deleted;   /* and files that were deleted for good */
 static int           ws_heap_took;      /* the file r is at went in */
+static int           ws_heap_was_cut;   /* the review is of an earlier start, and that editor ended in the middle of its r */
 static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
 #define WS_HEAP_LEAF "basket"            /* the folder's name, in the checkpoint's folder, for an editor that is killed */
 
@@ -8445,6 +8512,7 @@ static void ws_heap_settle(FENSTER *f)
 
  if (ck_mode != WS_CK_KEPT || ck_back_way || ws_heap.fd >= 0 || ws_open_path(WS_HEAP_LEAF, at, sizeof at) != 0 ||
      wpe_journal_read(at, &text, &len, &why) != 0) return;
+ ws_heap_was_cut = 1;
  if (wpe_fileop_heap_open(&ws_heap, text, &o) == 0) {
   ws_heap.files = 1;                       /* so many that it is never taken for an empty one */
   wpe_ai_message("[AI] an earlier revert was cut off", f);
@@ -8596,6 +8664,32 @@ static int ws_is_still_unreadable(const WpeKeptFile *k)
 }
 
 /**
+ * ws_kept_is_half_done - Was the editor killed after r had put his file into the wastebasket and before the old text was back?
+ *
+ * What the user gets: r goes on with that file.  The name is free then, or holds the beginning of the old text; for
+ * a change of his own it would be left, and the old text would go with the checkpoint.
+ */
+static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t size)
+{
+ char snap[WPE_PATH_SIZE], *old;
+ WpeReadOutcome ro;
+ WpeCkText begins;
+ size_t len;
+ int same;
+
+ if (!k->his_over || !ws_heap_was_cut) return 0;
+ if (now->what == WS_ID_GONE) return 1;
+ if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
+ old = ws_read_before_image(snap, &len, &ro);
+ if (!old) return 0;
+ memset(&begins, 0, sizeof begins);
+ if (size < len) ws_text_of_bytes(&begins, old, size);
+ same = begins.known && strcmp(begins.hex, now->sha) == 0;
+ free(old);
+ return same;
+}
+
+/**
  * ws_kept_judge - How a file of the kept list stands now, by its bytes.
  * @k: the entry; @now: receives the identity the answer was made from.
  *
@@ -8617,6 +8711,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
   as_left = now->what == WS_ID_GONE;
   break;
  case WPE_KEPT_CHANGED:
+  as_left |= ws_kept_is_half_done(k, now, size);
   break;
  case WPE_KEPT_ALONE:
   return WS_KEPT_NO_COPY;
@@ -8637,6 +8732,7 @@ static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, con
  if (stands == WS_KEPT_NO_COPY)
   return now->what == WS_ID_GONE ? WPE_CK_REMOVED_NO_COPY : WPE_CK_CHANGED_NO_COPY;
  if (k->what == WPE_KEPT_MADE) return WPE_CK_CREATED;
+ if (now->what == WS_ID_GONE) return WPE_CK_REMOVED;      /* by the run, or by an r that was cut off */
  return k->what == WPE_KEPT_REMOVED ? WPE_CK_REMOVED : WPE_CK_STAYED;
 }
 
@@ -8806,7 +8902,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
  if (k->in_basket && (back = ws_heap_give_back(f, path)) != 0) return back > 0 ? 0 : -1;
  if (!ws_kept_copy_is_whole(k)) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- if (!k->his_over) return ws_restore_snapshot(f, path);
+ if (!k->his_over || now.what != WS_ID_FILE || strcmp(now.sha, k->after) != 0) return ws_restore_snapshot(f, path);      /* his file is not there, or not any more */
  back = ws_his_goes_to_basket(f, path);
  return back != 0 ? back : ws_his_came_back(f, path, ws_restore_snapshot(f, path));
 }
@@ -9154,6 +9250,7 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
+ ws_heap_was_cut = 0;
  ck_back_way = 0;
 }
 
@@ -10027,6 +10124,7 @@ static int ws_his_goes_to_basket(FENSTER *f, const char *path)
  if (line) wpe_ai_pane_error(f, line);
  free(line);
  wpe_ai_trace("changeset revert put his file into the basket %s", path);
+ wpe_ai_mock_hold("his-in-basket");
  return 0;
 }
 
@@ -15879,14 +15977,49 @@ static char *ws_git_path_of(const char *key, const char *word)
  return out;
 }
 
-/** ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.  Return: 0, or -1 with no answer. */
+/* The names of one question to git share one limit: what they have taken of it, whether it ran out, and whether
+   git gave no answer about one. */
+static long ws_homes_spent_ms;
+static int ws_homes_late, ws_homes_unanswered;
+
+/* A question given up because git failed, its wait whole: beside the wait's outcomes, which are not negative. */
+#define WS_GIVEN_UP_UNANSWERED (-1)
+
+/** ws_homes_round_begin - A new question to git begins: its names have the whole limit. */
+static void ws_homes_round_begin(void)
+{
+ ws_homes_spent_ms = 0;
+ ws_homes_late = ws_homes_unanswered = 0;
+}
+
+/** ws_homes_round_how - How a question ended, @how by its wait: late, too, when its names used up the limit, and
+ *  unanswered when git said nothing about one. */
+static int ws_homes_round_how(int how)
+{
+ if (how != WPE_AI_WAIT_WHOLE) return how;
+ if (ws_homes_late) return WPE_AI_WAIT_LATE;
+ return ws_homes_unanswered ? WS_GIVEN_UP_UNANSWERED : how;
+}
+
+/**
+ * ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.
+ * Return: 0, or -1 with no answer, or with no time left for the question's names: a slow user database costs
+ * the limit once, not once for each name.
+ */
 static int ws_git_home_learn(const char *name)
 {
  char word[WPE_PATH_SIZE], *home;
+ long began;
 
- if (WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
- home = ws_git_path_of("xwpe.home", word);
- if (!home) return -1;
+ if (ws_homes_spent_ms >= WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND) ws_homes_late = 1;
+ if (ws_homes_late) return -1;
+ began = ws_now_ms();
+ home = WPE_FMT_WHOLE(word, "~%s/", name) == WPE_FMT_OK ? ws_git_path_of("xwpe.home", word) : NULL;
+ ws_homes_spent_ms += ws_now_ms() - began;
+ if (!home) {
+  ws_homes_unanswered = 1;
+  return -1;
+ }
  wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
  free(home);
  return 0;
@@ -15973,6 +16106,7 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUser
  size_t i, n = 0;
  const char **files;
 
+ ws_homes_round_begin();                       /* every question to git starts here */
  ws_user_ask_until_still(user, dir);
  ws_facts_give_user_files(facts, user, dir);
  if (!user->text) return;
@@ -16474,10 +16608,11 @@ static char ws_facts_given_up[WPE_PATH_SIZE];
 static int ws_facts_give_up_how;              /* how that question ended, until the pane said so; WPE_AI_WAIT_WHOLE once said */
 
 /* What the pane says once when a write's question to git was given up; %s is the workspace. */
+#define WS_FACTS_UNANSWERED_FMT "[agent] git gave no answer about what it reads and runs in %s: every write there asks you until this task ends."
 #define WS_FACTS_STOPPED_FMT "[agent] the question to git about what it reads and runs in %s was stopped: every write there asks you until this task ends."
 #define WS_FACTS_LATE_FMT    "[agent] the question to git about what it reads and runs in %s ran out of time: every write there asks you until this task ends."
 
-/** ws_facts_give_up - Remember that the user, or the limit, ended the question to git about @rroot; @how: the wait's outcome. */
+/** ws_facts_give_up - Remember that the question to git about @rroot was given up; @how: the wait's outcome, or WS_GIVEN_UP_UNANSWERED. */
 static void ws_facts_give_up(const char *rroot, int how)
 {
  WPE_FMT_SHOWN(ws_facts_given_up, "%s", rroot);
@@ -16495,7 +16630,7 @@ static int ws_facts_is_given_up(const char *rroot)
  * ws_facts_say_given_up - Say, once, that the writes of this task are asked about because git's answer was given up.
  * @f: the window whose pane shows it.
  *
- * What the user gets: after Esc (or the limit) in the box "checking what git reads and runs", the write boxes
+ * What the user gets: after Esc (or the limit, or a git that failed) in the box "checking what git reads and runs", the write boxes
  * that follow mark every file of the workspace as one that may run code; this line says that it is because
  * git was not asked, and for how long, instead of leaving the mark to read as git's own answer.  Nothing is
  * said while the editor leaves.
@@ -16503,13 +16638,15 @@ static int ws_facts_is_given_up(const char *rroot)
 static void ws_facts_say_given_up(FENSTER *f)
 {
  char line[WPE_PATH_SIZE + 160];
- int late = ws_facts_give_up_how == WPE_AI_WAIT_LATE;
+ int how = ws_facts_give_up_how, said;
 
- if (ws_facts_give_up_how == WPE_AI_WAIT_WHOLE || !ws_facts_given_up[0]) return;
+ if (how == WPE_AI_WAIT_WHOLE || !ws_facts_given_up[0]) return;
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
  if (!f || wpe_end_requested()) return;
- if (late && WPE_FMT_SHOWN(line, WS_FACTS_LATE_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
- if (!late && WPE_FMT_SHOWN(line, WS_FACTS_STOPPED_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
+ if (how == WPE_AI_WAIT_LATE) said = WPE_FMT_SHOWN(line, WS_FACTS_LATE_FMT, ws_facts_given_up);
+ else if (how == WS_GIVEN_UP_UNANSWERED) said = WPE_FMT_SHOWN(line, WS_FACTS_UNANSWERED_FMT, ws_facts_given_up);
+ else said = WPE_FMT_SHOWN(line, WS_FACTS_STOPPED_FMT, ws_facts_given_up);
+ if (said != WPE_FMT_OK) return;
  wpe_ai_pane_error(f, line);
 }
 
@@ -16533,6 +16670,7 @@ void wpe_ai_task_begins(void)
  ws_projects_partial = WS_PARTIAL_NO;
  ws_projects_forget();
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
+ wpe_gitfacts_homes_new_task();
 }
 
 /**
@@ -16562,7 +16700,7 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  wpe_gitfacts_before_free(&place.before);
  ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
- how = wpe_ai_wait_scope_leave(&scope);
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
  if (how != WPE_AI_WAIT_WHOLE) {
   ws_facts_give_up(rroot, how);
   kept = NULL;
@@ -16574,6 +16712,33 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  }
  wpe_ai_trace("gitfacts for the edit tool places=%d files=%d", (int)kept->n, (int)kept->nfiles);
  return kept;
+}
+
+/**
+ * ws_homes_ask_again - Before a write is judged, ask git for the "~name" homes not known to be current: those it
+ * had none of, and those not asked yet in this task.
+ * @root: the workspace.
+ *
+ * What the user gets: a user database that comes back in the middle of a task, or that gives another home in a
+ * later one, does not let a write into a hooks folder behind such a name through unasked.  A config with no such
+ * name costs nothing; a name costs a start of git at the task's first question, one without a home at each write.
+ * Esc, the limit, or a git that gives no answer leaves every write of the task asking.
+ */
+static void ws_homes_ask_again(const char *root)
+{
+ char rroot[WPE_PATH_RESOLVED_MAX], name[WPE_PATH_SIZE];
+ WpeAiWaitScope scope;
+ size_t at = 0;
+ int how;
+
+ if (!wpe_gitfacts_next_home_to_ask(&at, name, sizeof name) ||
+     wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED || ws_facts_is_given_up(rroot))
+  return;
+ ws_homes_round_begin();
+ wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+ while (ws_git_home_learn(name) == 0 && wpe_gitfacts_next_home_to_ask(&at, name, sizeof name)) {}
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
+ if (how != WPE_AI_WAIT_WHOLE) ws_facts_give_up(rroot, how);
 }
 
 /**
@@ -16778,7 +16943,7 @@ static int ws_projects_ask(void)
  ws_facts_each(ask.place + users, ask.n - users, ws_projects_take, &ask);
  ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
- how = wpe_ai_wait_scope_leave(&scope);
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
  wpe_ai_trace("gitfacts of the workspace's repositories asked=%d of=%d", ask.n, (int)ws_projects.n);
  free(ask.place);
  free(ask.project);
@@ -17479,6 +17644,8 @@ static void ws_hash_record_then(void)
  wpe_runhash_init(&ck_hash_then);
  ck_hash_unread = WS_GIT_YES;
  ws_facts_collect(&facts);
+ if (ws_homes_round_how(WPE_AI_WAIT_WHOLE) != WPE_AI_WAIT_WHOLE)
+  ck_hash_unread = WS_GIT_UNANSWERED;         /* a name's home was not had: no file was unreadable */
  x.h = &ck_hash_then;
  x.facts = &facts;
  ws_record_root_bits();                      /* the folders' bits come with the walk that looks for steering files */
@@ -19413,6 +19580,21 @@ static void ws_cut_collect(ws_change **c, int *n)
 }
 
 /**
+ * ws_cut_was_dated - Was the entry changed while a command or tool of the run was at work?
+ * @k: the entry; @then: what the other editor's last look had of it, or NULL.
+ *
+ * What the user gets: a kill before anyone looked no longer leaves every file for him to judge.  What he saved in
+ * the editor stays his, and a run that was at rest is told by its last look.
+ */
+static int ws_cut_was_dated(const WpeKeptFile *k, const WpeKeptFile *then)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!ws_cut.dated || (ws_cut.run.quiet && then) || ws_open_real_name(k->path, real, sizeof real) != 0) return 0;
+ return !wpe_openrun_he_saved(&ws_cut.run, real) && wpe_openrun_dated(&ws_cut.run, ck_rdir, real);
+}
+
+/**
  * ws_cut_whose - Whose is the change of an entry?
  * @k: the entry; receives @asks when nobody can show that it is the run's.
  * Return: 1 when it belongs in the review, 0 for a text he said yes to already.
@@ -19429,7 +19611,8 @@ static int ws_cut_whose(WpeKeptFile *k)
   return 1;
  }
  if (known && wpe_openrun_is_kept(&ws_cut.run, real, k->after)) return 0;
- k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k);
+ k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k) &&
+           !ws_cut_was_dated(k, then);
  if (k->asks && k->after[0] && ws_cut.run.quiet && then && then->after[0] && !then->asks) {
   memcpy(k->after, then->after, sizeof k->after);      /* the run was at rest and had left another text: "changed since" */
   k->asks = 0;
@@ -19565,9 +19748,13 @@ static int ws_cut_list_make(FENSTER *f, const ws_change *c, int n)
 static int ws_cut_look(FENSTER *f)
 {
  ws_change *c = NULL;
+ WpeOpenRunClock now;
  int n = 0, rc = -1;
 
  ck_mode = ck_ref[0] ? WS_CK_GIT : WS_CK_SNAPSHOT;
+ ws_work_clock(&now, WPE_OPENRUN_WORKS);
+ ws_cut.dated = wpe_openrun_dates_count(&ws_cut.run, ck_rdir, &now);
+ wpe_ai_trace("open run dates count=%d", ws_cut.dated);
  ws_ways_begin();
  if (!ws_cut.by_name) ws_cut_collect(&c, &n);
  if (!wpe_ai_wait_scope_over() && (ws_cut.by_name || !ws_round_git_silent())) rc = ws_cut_list_make(f, c, n);

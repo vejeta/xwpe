@@ -149,7 +149,18 @@ comment above WL_KEEPS.  Two files keep a loop and are checked instead of
 counted (WL_KEEPS).  It is swept: the row states the event and its seconds,
 the owner runs the loop.
 
-Rules WS, WD, WE, WF, WR, WK, WT, WU, WL and WO are the swept ones: their sites
+Rule WV: in a file whose rows keep the editor's own second of silence
+(gui_owner.KEEP_ANSWER_SILENCE, by that name, by its string, or by a name
+imported from a file of the tree whose definition holds one) no key and no pause
+is given less than that second through a wait that the scale stretches: a
+`.key(..., delay=0.3)`, a `.burst(..., delay=0.3)` or a `_drain(0.3)`.  At scale 5
+the key that was to come 0.3 s after the question came after 1.5 s, and the editor
+took it for an answer, as it should.  Such a pause is wpe_driver.HisPace:
+key_at_his_pace, pause_at_his_pace.  A pause of a second or more is a wait and
+stays stretched.  Limits: a time that is a parameter or computed is not read, nor
+is the pause of a helper in a file that does not keep the second.  Swept.
+
+Rules WS, WD, WE, WF, WR, WK, WT, WU, WL, WO and WV are the swept ones: their sites
 are counted per file in tests/test-waits.allow (WO in tests/one-shot-reads.allow)
 and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
@@ -240,11 +251,14 @@ RULE_START_LINE = "WG"
 RULE_OBSERVE = "WO"
 # A row skips for a premise the editor decides: only the premise owner may.
 RULE_SKIP = "WQ"
+# A pause shorter than the editor's second, in a row that keeps that second, is
+# made at the user's own pace (see his_pace_sites).
+RULE_HIS_PACE = "WV"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
          RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED, RULE_START_LINE,
-         RULE_OBSERVE, RULE_SKIP)
+         RULE_OBSERVE, RULE_SKIP, RULE_HIS_PACE)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -254,7 +268,7 @@ RETURNING_WAITS = ("end_paste_until", "holds_within", "wait_command", "wait_pane
 # session's own turn of a wait.  A loop of a row's own that calls one of them
 # reads the terminal, but takes its turn by hand (rule WT).  The self-test
 # fails unless this tuple is what the driver has.
-READ_PRIMITIVES = ("_drain", "_read_for")
+READ_PRIMITIVES = ("_drain", "_press_alone", "_read_for", "_real_time")
 # Rule WS: a reference to one of these of the time module is a clock of the
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
@@ -2818,7 +2832,7 @@ def _returning_waits(source):
 # Limits: a needle built at run time; a key typed by another function than the
 # one that waited (a callback handed to a helper); a function of the tree
 # called by a name that another function shares.
-KEY_METHODS = ("burst", "key", "paste", "paste_all")
+KEY_METHODS = ("burst", "key", "key_at_his_pace", "paste", "paste_all")
 # A question's name may hold spaces ("error box"), so the names are `.+`.
 OPEN_LINE = re.compile(r"changeset n=|box .+? open\b")
 SETTLE_LINE = re.compile(r"changeset review settled|box .+ settled|ask .+ dropped=")
@@ -2848,20 +2862,45 @@ def _module_constants(tree):
     return found
 
 
+def _session_functions(source):
+    """The methods of class WpeSession in @source, those of its bases of the
+    same file included."""
+    classes = {cls.name: cls for cls in ast.parse(source).body
+               if isinstance(cls, ast.ClassDef)}
+    session = classes.get("WpeSession")
+    if session is None:
+        return []
+    bases = [classes[b.id] for b in session.bases
+             if isinstance(b, ast.Name) and b.id in classes]
+    return [func for cls in [session] + bases for func in cls.body
+            if isinstance(func, ast.FunctionDef)]
+
+
+def _names_an_attribute(func, wanted):
+    """True when the body of @func reads an attribute whose name is in @wanted."""
+    return any(isinstance(n, ast.Attribute) and n.attr in wanted
+               for n in _walked(func))
+
+
+def _writes_to_the_editor(func):
+    """True when the body of @func calls a write with self.input_fd."""
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "write"
+               and any(isinstance(a, ast.Attribute) and a.attr == "input_fd" for a in n.args)
+               for n in _walked(func))
+
+
 def _typing_methods(source):
-    """The public methods of class WpeSession in @source whose body writes to
-    self.input_fd: the calls that type into the editor."""
-    names = []
-    for cls in ast.parse(source).body:
-        if isinstance(cls, ast.ClassDef) and cls.name == "WpeSession":
-            for func in cls.body:
-                if isinstance(func, ast.FunctionDef) \
-                        and not func.name.startswith("_") \
-                        and any(isinstance(n, ast.Attribute)
-                                and n.attr == "input_fd"
-                                for n in _walked(func)):
-                    names.append(func.name)
-    return tuple(sorted(names))
+    """The public methods of class WpeSession in @source that write to
+    self.input_fd, by themselves or through a private method that does: the
+    calls that type into the editor."""
+    funcs = _session_functions(source)
+    writers = {f.name for f in funcs
+               if f.name.startswith("_") and not f.name.startswith("__")
+               and _writes_to_the_editor(f)}
+    return tuple(sorted(f.name for f in funcs
+                        if not f.name.startswith("_")
+                        and _names_an_attribute(f, writers | {"input_fd"})))
 
 
 def _calls_a_key(func, keyers):
@@ -5090,6 +5129,122 @@ def _observe_canaries_ok(found):
     return ok
 
 
+# ---- Rule WV: a pause below the editor's second is made at the user's own pace
+
+KEEPS_THE_SECOND = ("KEEP_ANSWER_SILENCE", "XWPE_KEEP_ANSWER_SILENCE")
+THE_SECOND_S = 1.0
+STRETCHED_KEYS = ("burst", "key", "resize")      # each takes the time after it as delay=
+
+
+def _says_it_keeps_the_second(tree):
+    """True when a node of @tree is the owner's name for the kept second, as a name, an attribute, a keyword or a string."""
+    return any((isinstance(n, ast.Constant) and n.value in KEEPS_THE_SECOND)
+               or (isinstance(n, ast.Name) and n.id in KEEPS_THE_SECOND)
+               or (isinstance(n, ast.Attribute) and n.attr in KEEPS_THE_SECOND)
+               or (isinstance(n, ast.keyword) and n.arg in KEEPS_THE_SECOND)
+               for n in _walked(tree))
+
+
+def _defined_names(node):
+    """The names a top-level statement binds: a function's, a class's or an assignment's."""
+    if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.Assign):
+        return [t.id for t in node.targets if isinstance(t, ast.Name)]
+    return []
+
+
+def _names_that_keep_the_second(files):
+    """{rel: names of its top level whose definition keeps the second} of the parsed @files."""
+    return {rel: {name for node in facts.tree.body if _says_it_keeps_the_second(node)
+                  for name in _defined_names(node)}
+            for rel, facts in files.items() if rel not in CLOCK_OWNERS}
+
+
+def _keeps_the_second(facts, keeping, by_stem):
+    """True when a row of the file runs with the editor's own second: it says so, or imports what does."""
+    if _says_it_keeps_the_second(facts.tree):
+        return True
+    return any(alias.name in keeping.get(rel, ())
+               for node in _imports_of(facts) if isinstance(node, ast.ImportFrom)
+               for rel in by_stem.get((node.module or "").split(".")[-1], ())
+               for alias in node.names)
+
+
+def _module_numbers(tree):
+    """{name: number} of the top-level `NAME = <number>`."""
+    return {t.id: node.value.value for node in tree.body
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, (int, float))
+            for t in node.targets if isinstance(t, ast.Name)}
+
+
+def _pause_of(call):
+    """The node of the time a stretched key or a drain is given, or None when @call is neither."""
+    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+        return None
+    if call.func.attr == "_drain" and call.args:
+        return call.args[0]
+    if call.func.attr in STRETCHED_KEYS:
+        return next((k.value for k in call.keywords if k.arg == "delay"), None)
+    return None
+
+
+def _is_below_the_second(time_node, numbers):
+    """True when @time_node is a number above zero and below the second, written there or at the top of the file."""
+    if isinstance(time_node, ast.Constant):
+        value = time_node.value
+    elif isinstance(time_node, ast.Name):
+        value = numbers.get(time_node.id)
+    else:
+        return False
+    return isinstance(value, (int, float)) and 0 < value < THE_SECOND_S
+
+
+def his_pace_sites(files, by_stem):
+    """{file: [line, ...]} of the sites of rule WV in the parsed @files ({rel: _Facts})."""
+    keeping = _names_that_keep_the_second(files)
+    found = {}
+    for rel, facts in files.items():
+        if rel in CLOCK_OWNERS or not _keeps_the_second(facts, keeping, by_stem):
+            continue
+        numbers = _module_numbers(facts.tree)
+        lines = [node.lineno for node in _walked(facts.tree)
+                 if _is_below_the_second(_pause_of(node), numbers)]
+        if lines:
+            found[rel] = lines
+    return found
+
+
+HIS_PACE_CANARIES = {
+    "wv_key.py": ('ENV = {"XWPE_KEEP_ANSWER_SILENCE": "1"}\n'
+                  'def test_a(s):\n'
+                  '    s.key("y", delay=0.3)\n', RULE_HIS_PACE),
+    "wv_drain.py": ('import gui_owner\n'
+                    'ENV = {gui_owner.KEEP_ANSWER_SILENCE: "1"}\n'
+                    'GAP_S = 0.5\n'
+                    'def test_a(s):\n'
+                    '    s._drain(GAP_S)\n', RULE_HIS_PACE),
+    "wv_resize.py": ('ENV = {"XWPE_KEEP_ANSWER_SILENCE": "1"}\n'
+                     'def test_a(s):\n'
+                     '    s.resize(80, 24, delay=0.1)\n', RULE_HIS_PACE),
+    "wv_imported.py": ('from wv_clean_door import ENV\n'
+                       'def test_a(s):\n'
+                       '    s.burst("yy", delay=0.1)\n', RULE_HIS_PACE),
+    # Not WV: the door, a full second, a key with no pause, and a file whose rows
+    # do not keep the second.
+    "wv_clean_door.py": ('ENV = dict(XWPE_KEEP_ANSWER_SILENCE="1")\n'
+                         'def test_a(s):\n'
+                         '    s.key_at_his_pace("y", pace=0.3)\n'
+                         '    s.key("y", delay=1.4)\n'
+                         '    s._drain(1)\n'
+                         '    s.key("y", delay=0)\n', None),
+    "wv_clean_other.py": ('from wv_clean_door import test_a\n'
+                          'def test_b(s):\n'
+                          '    s.key("y", delay=0.3)\n', None),
+}
+
+
 def scan(root):
     """{(file, rule): [line, ...]} of the offences in the tree at @root."""
     found = {}
@@ -5122,6 +5277,8 @@ def scan(root):
             found[(rel, RULE_LOOP_KEEP)] = [1]
     for rel, lines in start_line_sites(files).items():
         found[(rel, RULE_START_LINE)] = lines
+    for rel, lines in his_pace_sites(files, tree_helpers[1]).items():
+        found[(rel, RULE_HIS_PACE)] = lines
     for rel in RULE_OBSERVE_FILES:
         if rel in files:
             lines = observe_sites(files[rel], sources[rel].splitlines(), root)
@@ -5147,7 +5304,7 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_DERIVED, RULE_OBSERVE, RULE_SKIP)
+               RULE_DERIVED, RULE_OBSERVE, RULE_SKIP, RULE_HIS_PACE)
 
 
 # The allow file each of these swept rules counts its sites in; every other
@@ -5247,6 +5404,8 @@ def _canaries():
                     for name, canary in WAIT_LOOP_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in START_LINE_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in HIS_PACE_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_OBSERVE)
                     for name, (text, _lines) in OBSERVE_CANARIES.items()
                     if name.endswith(".py")})

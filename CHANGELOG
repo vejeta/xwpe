@@ -34,13 +34,35 @@ Bugs fixed in 1.6.x:
   looked into git's own folders of your project, and could pass over an
   ordinary folder that had the name of a git folder where you started, so
   that a change of its permissions was not in the review.
+* F9 crashed the editor when two headers of a source included each other, as
+  guarded headers may.  Each file is now read once, and a long chain of
+  headers no longer runs out of open files.
+* A hosted command of your own (AIHostCommand) was ended at its first event
+  when it listed a web tool while the web switch was off, or when you had
+  started it in a mode such as acceptEdits.  It now runs as you wrote it, and
+  the pane tells you where it is wider than the editor's own switches.
+* In a project, when a file with unsaved changes had been replaced on disk, or
+  had lost NUL bytes when it was opened, F9 asked about it only once the files
+  before it had compiled.  The question opened while you were typing and took
+  your letters, and Enter could write the file without its NUL bytes.  The
+  files of the project are now saved, and any question asked, when you press
+  the key, before the compiler starts.
+* Switching the web off in Options > AI left a running Claude Code engine with
+  its web tools and its network, also one that was answering a chat question or
+  running a task.  It is now stopped at once; for an agent session /resume goes
+  on without the web.  Switching it on says that it takes effect with the
+  next session.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.
 * With a slow user database (a network login), a "~name" written anywhere in
   a repository's git config, an alias too, could freeze the editor for many
   seconds while the assistant wrote files.  Only an include or the hooks folder
-  is looked into now, by git, once for each name, and Esc stops the wait.
+  is looked into now, by git, and Esc stops the wait; the names of one question
+  share one time limit.  A home is asked for again at each new task, and one
+  that changed guards both folders for that task.  A name git knows no home for
+  is asked about again at each write.  If git gives no answer about a name, the
+  writes of that task ask and the pane says so.
 * A git that could not say where it is installed made the assistant ask before
   every write, when a config wrote a path as "%(prefix)/...".
 * A hooks folder or an included file that your git config writes as
@@ -71,6 +93,13 @@ Bugs fixed in 1.6.x:
   you could not read the first files before you answered.  It stands at its
   first row now, PgUp, PgDn, the arrows, Home and End scroll it, and the mouse
   wheel scrolls the window under the pointer.
+* The editor was killed while a command of the assistant ran, or right after it,
+  before anyone had looked: at the next start r left every file the command had
+  changed ("404 kept").  It puts them back now.  A file you wrote before the
+  command, between two or afterwards stays yours, also with an older time on it
+  (cp -p, a moved backup).  After a restart of the computer,
+  with the clock set meanwhile, or off ext4 and tmpfs on Linux, nothing changes.
+  Rows: tests/test_ai_open_run_after.py, tests/test_ai_open_run_dated.py.
 * A run in a folder with many projects below it could take minutes to start on a
   busy machine: git was started for each project alone.  It is asked about many
   in one start again, however slow a start is.
@@ -671,7 +700,8 @@ Bugs fixed in 1.6.x:
   about the wastebasket only when it holds something you removed yourself.  A file of
   yours that git does not have, and that a command moved over one it has, goes there too
   before the old text comes back, also when the review is answered at the next start; r
-  wrote over it, and it was the only one.  Rows: tests/test_ai_revert_basket.py.
+  wrote over it, and it was the only one.  An editor killed between the two goes on
+  with r at its next start.  Rows: tests/test_ai_revert_basket.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
   it away, and it was the only one.  Files that a package tool linked in from its store

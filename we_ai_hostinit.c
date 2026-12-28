@@ -1,14 +1,21 @@
 /* we_ai_hostinit.c -- see we_ai_hostinit.h. */
+#include <stdlib.h>
 #include <string.h>
 #include <json-c/json.h>
 
 #include "we_ai_hostinit.h"
 #include "we_fmt.h"
+#include "we_utf8.h"
 
 #define INIT_FIRST_PRINTABLE 0x20      /* below it a byte is a control byte */
 #define INIT_DEL             0x7f
 
 #define INIT_NAME_SHOWN_MAX 48     /* the bytes of an engine's own name that a sentence quotes */
+#define INIT_FOLDER_SHOWN_MAX 120  /* the bytes of a folder's name that a sentence shows, taken from its end */
+#define INIT_LINE_MAX 512          /* one sentence */
+
+/* What another working folder of the built-in engine does to the session. */
+#define INIT_CWD_VERDICT WPE_HOST_INIT_NOTE
 
 static const char *const INIT_ADVICE =
 	"Remove it from the engine's own settings, or choose another engine in Options > AI.";
@@ -37,25 +44,43 @@ static size_t init_count(struct json_object *v)
 	return 0;
 }
 
-/**
- * init_shown - An engine's own text as the pane may show it: cut at INIT_NAME_SHOWN_MAX bytes without splitting a
- * letter, control bytes (escapes, line ends) as "?", so a name cannot paint over the line or end it.
- */
+/** init_printable - Show each control byte (an escape, a line end) as "?", so a name cannot paint over the line or end it. */
+static void init_printable(char *s)
+{
+	for (; *s; s++)
+		if ((unsigned char)*s < INIT_FIRST_PRINTABLE || (unsigned char)*s == INIT_DEL)
+			*s = '?';
+}
+
+/** init_shown - An engine's own text as the pane may show it: cut at INIT_NAME_SHOWN_MAX bytes without splitting a letter. */
 static void init_shown(char *out, size_t n, const char *s)
 {
-	size_t i, len;
+	size_t len;
 
 	if (n == 0)
 		return;
 	len = (size_t)wpe_fmt_cut_len(s, INIT_NAME_SHOWN_MAX);       /* never inside a letter */
 	if (len + 1 > n)
 		len = n - 1;
-	for (i = 0; i < len; i++) {
-		out[i] = s[i];
-		if ((unsigned char)s[i] < INIT_FIRST_PRINTABLE || (unsigned char)s[i] == INIT_DEL)
-			out[i] = '?';
-	}
+	memcpy(out, s, len);
 	out[len] = '\0';
+	init_printable(out);
+}
+
+/** init_folder_shown - A folder as the pane may show it: a long name keeps its end, which tells folders apart. */
+static void init_folder_shown(char *out, size_t n, const char *path)
+{
+	const unsigned char *s = (const unsigned char *)path;
+	int len = (int)strlen(path), cut, from;
+
+	while (len > 1 && path[len - 1] == '/')          /* the editor's folders end in a slash */
+		len--;
+	cut = len > INIT_FOLDER_SHOWN_MAX ? len - INIT_FOLDER_SHOWN_MAX : 0;
+	from = e_utf8_cluster_floor(s, len, cut);
+	if (from < cut)                                  /* never inside a letter or before its accent */
+		from = e_utf8_cluster_after(s, from, len);
+	(void)wpe_fmt_shown(out, n, "%s%.*s", from ? WPE_FMT_CUT_MARK : "", len - from, path + from);
+	init_printable(out);
 }
 
 /** init_name_of - The name of one entry of a list, a string or an object's "name"; NULL when it has none. */
@@ -119,7 +144,9 @@ static void init_note(char *why, size_t n, const char *what, const char *name)
 
 /* The permission modes that let the engine act without asking the editor.  A mode the gate does not know is
    not judged, so a newer engine's own name for "ask" still starts. */
-static const char *const INIT_WIDE_MODES[] = { "bypassPermissions", "acceptEdits", "dontAsk", "auto", NULL };
+static const char *const INIT_WIDE_MODES[] = { "bypassPermissions", "acceptEdits", "dontAsk", "auto",
+                                               "auto-edit", "yolo",      /* Qwen's names for two of them */
+                                               NULL };
 
 /** init_mode_is_wide - Does this permission mode let the engine act without asking? */
 static int init_mode_is_wide(const char *mode)
@@ -232,28 +259,120 @@ static int init_own_settings(struct json_object *o, char *why, size_t n)
 	return WPE_HOST_INIT_NOTE;
 }
 
+/** init_string - The text of the field @key of @o, or NULL when it is absent or not a string. */
+static const char *init_string(struct json_object *o, const char *key)
+{
+	struct json_object *v = init_get(o, key);
+
+	return v && json_object_is_type(v, json_type_string) ? json_object_get_string(v) : NULL;
+}
+
+/** init_mode_is_looser - Does the record name a mode that acts unasked and is not the one the editor passed? */
+static int init_mode_is_looser(const char *mode, const WpeHostInitAsk *ask)
+{
+	return mode && init_mode_is_wide(mode)
+	    && !(ask && ask->permission_mode && strcmp(mode, ask->permission_mode) == 0);
+}
+
+/* The two spellings of the field that names the permission mode: claude's, and Qwen's. */
+static const char *const INIT_MODE_KEYS[] = { "permissionMode", "permission_mode", NULL };
+
+/** init_looser_mode - The mode of the record that is looser than asked, in whichever spelling it stands, or NULL. */
+static const char *init_looser_mode(struct json_object *o, const WpeHostInitAsk *ask)
+{
+	size_t k;
+
+	for (k = 0; INIT_MODE_KEYS[k]; k++)
+		if (init_mode_is_looser(init_string(o, INIT_MODE_KEYS[k]), ask))
+			return init_string(o, INIT_MODE_KEYS[k]);
+	return NULL;
+}
+
+/** init_same_folder - Do two names lead to one folder?  1 also when either cannot be resolved: that is not judged. */
+static int init_same_folder(const char *a, const char *b)
+{
+	char *real_a = realpath(a, NULL), *real_b = realpath(b, NULL);
+	int same = !real_a || !real_b || strcmp(real_a, real_b) == 0;
+
+	free(real_a);
+	free(real_b);
+	return same;
+}
+
+/**
+ * init_other_folder - The sentence for an engine that works in another folder than the one it was started in.
+ * Return: 1 with the sentence in @line, 0 when the folders are one or the record names none to judge.
+ */
+static int init_other_folder(struct json_object *o, const char *asked, char *line, size_t n)
+{
+	const char *cwd = init_string(o, "cwd");
+	char there[INIT_FOLDER_SHOWN_MAX + sizeof WPE_FMT_CUT_MARK], here[INIT_FOLDER_SHOWN_MAX + sizeof WPE_FMT_CUT_MARK];
+
+	if (!asked || !cwd || cwd[0] != '/' || init_same_folder(cwd, asked))
+		return 0;
+	init_folder_shown(there, sizeof there, cwd);
+	init_folder_shown(here, sizeof here, asked);
+	(void)wpe_fmt_shown(line, n, "[agent] the engine works in %s, not in %s: a relative path it names is another "
+	                    "file here.", there, here);
+	return 1;
+}
+
+/** init_add_line - Add the sentence @line to @why, on a line of its own. */
+static void init_add_line(char *why, size_t n, const char *line)
+{
+	WpeFmtText t;
+
+	if (!n)
+		return;
+	wpe_fmt_resume_shown(&t, why, n);
+	wpe_fmt_add(&t, "%s%s", why[0] ? "\n" : "", line);
+	init_end(&t, why);
+}
+
 int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *why, size_t n)
 {
-	struct json_object *type = init_get(o, "type"), *sub = init_get(o, "subtype"), *mode;
-	char name[INIT_NAME_SHOWN_MAX + 1];
+	const char *type = init_string(o, "type"), *sub = init_string(o, "subtype"), *mode;
+	char name[INIT_NAME_SHOWN_MAX + 1], line[INIT_LINE_MAX];
+	int own = ask && ask->own_command, told = 0;
 
 	if (n)
 		why[0] = '\0';
-	if (!type || !sub || !json_object_is_type(type, json_type_string) || !json_object_is_type(sub, json_type_string)
-	    || strcmp(json_object_get_string(type), "system") != 0 || strcmp(json_object_get_string(sub), "init") != 0)
+	if (!type || !sub || strcmp(type, "system") != 0 || strcmp(sub, "init") != 0)
 		return WPE_HOST_INIT_NOT_INIT;
 	/* What the editor refused comes first: a server of the user's own settings does not excuse a looser mode. */
 	init_refused_tool(init_get(o, "tools"), ask ? ask->refused_tools : NULL, name, sizeof name);
-	if (name[0]) {
+	if (name[0] && !own) {
 		init_say(why, n, "a tool the editor refused", name);
 		return WPE_HOST_INIT_REFUSED;
 	}
-	mode = init_get(o, "permissionMode");
-	if (mode && json_object_is_type(mode, json_type_string) && init_mode_is_wide(json_object_get_string(mode))
-	    && !(ask && ask->permission_mode && strcmp(json_object_get_string(mode), ask->permission_mode) == 0)) {
-		init_shown(name, sizeof name, json_object_get_string(mode));
-		init_say(why, n, "a looser permission mode", name);
-		return WPE_HOST_INIT_REFUSED;
+	if (name[0]) {
+		(void)WPE_FMT_SHOWN(line, "[agent] your command's engine has %s of its own: the web switch "
+		                    "of the editor does not reach it.", name);
+		init_add_line(why, n, line);
+		told = 1;
 	}
-	return init_own_settings(o, why, n);
+	mode = init_looser_mode(o, ask);
+	if (mode) {
+		init_shown(name, sizeof name, mode);
+		if (!own) {
+			init_say(why, n, "a looser permission mode", name);
+			return WPE_HOST_INIT_REFUSED;
+		}
+		(void)WPE_FMT_SHOWN(line, "[agent] your command's engine works in the mode %s: it may act "
+		                    "without asking here.", name);
+		init_add_line(why, n, line);
+		told = 1;
+	}
+	/* A command of the user's own may change its folder; the built-in engine was given one. */
+	if (!own && init_other_folder(o, ask ? ask->cwd : NULL, line, sizeof line)) {
+		init_add_line(why, n, line);
+		if (INIT_CWD_VERDICT == WPE_HOST_INIT_REFUSED)
+			return WPE_HOST_INIT_REFUSED;
+		told = 1;
+	}
+	if (init_own_settings(o, line, sizeof line) == WPE_HOST_INIT_NOTE) {
+		init_add_line(why, n, line);
+		told = 1;
+	}
+	return told ? WPE_HOST_INIT_NOTE : WPE_HOST_INIT_OK;
 }

@@ -12,7 +12,7 @@ from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_question_two_keys import QUESTIONS, Asked
 from test_ai_review_kept import Ws
-from wpe_driver import ALT, wait_until
+from wpe_driver import ALT, QUIET_SECOND_S, wait_until
 
 ESC = "\x1b"
 PGDN = "\x1b[6~"
@@ -31,16 +31,16 @@ pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(150)]
 
 
 def _opens_it(s):
-    s.key(ALT.AI, delay=0.3)
-    s.key("o", delay=0.6)
+    s.key_at_his_pace(ALT.AI, pace=0.3)
+    s.key_at_his_pace("o", pace=0.6)
 
 
 def _stands(q, s, state):
     """Bring the question to @state."""
     if state == "asleep":
-        s.key("x", delay=0.5)                # a letter it does not know
+        s.key_at_his_pace("x", pace=0.5)     # a letter it does not know
     elif state == "new":
-        s.key("y", delay=0.2)                # its second runs again from here
+        s.key_at_his_pace("y", pace=0.2)     # its second runs again from here
     elif state == "own":
         _opens_it(s)
 
@@ -57,10 +57,10 @@ def test_a_key_at_a_question(tmp_path, kind, state, key):
         s._drain(SECOND_S)
         if state == "new":                   # typed where nothing waits long enough: y y, and then the key
             _opens_it(s)
-            s.key("x", delay=0.3)            # his own question gets its second back, and stays awake
+            s.key_at_his_pace("x", pace=0.3)     # his own question gets its second back, and stays awake
         _stands(q, s, state)
         assert q.answer() is None, q.ws.trace()[-800:]
-        s.key(KEYS[key], delay=0.6)
+        s.key_at_his_pace(KEYS[key], pace=0.6)
         want = SAYS[state].get(key)
         if state == "new" and key == "n":
             want = None                      # he was typing: the n of a word is no answer
@@ -72,7 +72,7 @@ def test_a_key_at_a_question(tmp_path, kind, state, key):
         if state == "asleep" or (state == "quiet" and key == "x"):
             assert OPENS in shown(s), "nothing says which key opens it:\n" + shown(s)
         _opens_it(s)
-        s.key("y", delay=0.3)
+        s.key_at_his_pace("y")
         q.says(s, "yes")
 
 
@@ -89,7 +89,7 @@ def test_enter_answers_once_he_moved_in_it(tmp_path, kind):
         assert q.answer() is None, q.ws.trace()[-800:]
         s.key(PGDN, delay=SECOND_S)
         assert q.answer() is None, q.ws.trace()[-800:]
-        s.key("\r", delay=0.3)
+        s.key_at_his_pace("\r")
         q.says(s, "yes")
 
 
@@ -104,13 +104,12 @@ def test_why_not_is_no_no(tmp_path, kind, his):
         s._drain(SECOND_S)
         if his:
             _opens_it(s)
-        for c in "why not\r":
-            s.key(c, delay=0.15)
+        s.key_at_his_pace(*"why not\r", pace=0.15)
         s._drain(SECOND_S)
         assert q.answer() is None, "it answered %s:\n" % q.answer() + q.ws.trace()[-1200:]
         if not his:
             _opens_it(s)
-        s.key("n", delay=0.3)
+        s.key_at_his_pace("n")
         q.says(s, "no")
 
 
@@ -122,7 +121,7 @@ def _two_commands(tmp_path):
 
 
 def _first_asked(ws, s):
-    s.key(ALT.AI, delay=0.4)
+    s.key_at_his_pace(ALT.AI, pace=0.4)
     s.key("a", delay=1.0)
     ws.ask()
     assert wait_until(s, lambda: "question settled" in ws.trace(), 60, what="the question"), ws.trace()[-1200:]
@@ -137,15 +136,14 @@ def test_a_held_key_answers_one_question(tmp_path):
         _first_asked(ws, s)
 
         def held_until_the_second():
-            s.key("y", delay=0.04)
+            s.key_at_his_pace("y", pace=0.04)
             return "agent question waits" in ws.trace() or ws.trace().count("question settled") == 2
         assert wait_until(s, held_until_the_second, 60, what="the second command to be asked"), ws.trace()[-1200:]
-        for _ in range(40):
-            s.key("y", delay=0.04)
-        assert (ws.dir / "one.now").exists() and not (ws.dir / "two.now").exists(), ws.trace()[-1200:]
+        s.key_at_his_pace(*"y" * 40, pace=0.04)
         s._drain(SECOND_S)
+        assert (ws.dir / "one.now").exists() and not (ws.dir / "two.now").exists(), ws.trace()[-1200:]
         _opens_it(s)
-        s.key("y", delay=0.3)
+        s.key_at_his_pace("y")
         assert wait_until(s, (ws.dir / "two.now").exists, 30, what="the second command"), shown(s) + ws.trace()[-1200:]
 
 
@@ -157,16 +155,20 @@ def test_a_second_y_right_behind_the_first_question(tmp_path, after):
     ws = _two_commands(tmp_path)
     with ws.start() as s:
         _first_asked(ws, s)
-        s.key("y", delay=0.0)
+        s.key_at_his_pace("y", pace=0)
         assert wait_until(s, lambda: ws.trace().count("question settled") == 2, 60, what="the second question"), \
             ws.trace()[-1200:]
-        s._drain(after)
-        s.key("y", delay=0.8)
+        at_once = after < QUIET_SECOND_S
+        if at_once:
+            s.pause_at_his_pace(after)
+        else:
+            s._drain(after)
+        s.key_at_his_pace("y", pace=0.8)
         two = ws.dir / "two.now"
-        if after < 1.0:
+        if at_once:
+            s._drain(SECOND_S)               # a slow machine runs what was answered a moment later
             assert not two.exists(), "the y ran a command that had just come:\n" + ws.trace()[-1200:]
-            s._drain(SECOND_S)
-            s.key("y", delay=0.3)
+            s.key_at_his_pace("y")
         assert wait_until(s, two.exists, 30, what="the second command"), shown(s) + ws.trace()[-1200:]
 
 
@@ -180,17 +182,18 @@ def test_y_at_a_text_not_seen_to_its_end(tmp_path):
     long = ws.dir / "long.txt"
     with ws.start() as s:
         _first_asked(ws, s)
-        s.key("y", delay=0.6)
+        s.key_at_his_pace("y", pace=0.6)
         assert not long.exists(), ws.trace()[-800:]
-        for _ in range(12):
-            s.key(PGDN, delay=0.2)
-            if "question last page shown" in ws.trace():
-                break
-        assert "question last page shown" in ws.trace(), shown(s)
-        s.key("y", delay=0.6)
-        assert not long.exists(), "the last page had just come:\n" + ws.trace()[-800:]
+
+        def the_last_page():
+            if "question last page shown" not in ws.trace():
+                s.key_at_his_pace(PGDN, pace=0.2)
+            return "question last page shown" in ws.trace()
+        assert wait_until(s, the_last_page, 20, what="the last page"), shown(s)
+        s.key_at_his_pace("y", pace=0.6)
         s._drain(SECOND_S)
-        s.key("y", delay=0.3)
+        assert not long.exists(), "the last page had just come:\n" + ws.trace()[-800:]
+        s.key_at_his_pace("y")
         assert wait_until(s, long.exists, 30, what="the write"), shown(s) + ws.trace()[-800:]
 
 
@@ -208,16 +211,13 @@ def test_a_piece_typed_at_one_file_is_not_waiting_at_the_next(tmp_path):
         in_his_file(s)
         before = shown(s)
         ws.open_it()
-        s.key("f", delay=0.3)
-        s._drain(SECOND_S)
-        s.key("zz", delay=0.5)
+        s.key("f", delay=SECOND_S)
+        s.key("zz", delay=SECOND_S)
         assert "keep one.txt ?" in shown(s), shown(s)
-        s._drain(SECOND_S)
-        s.key("n", delay=0.8)
+        s.key("n", delay=SECOND_S)
         assert "keep two.txt ?" in shown(s), shown(s)
         assert "Alt-A O" not in shown(s).splitlines()[-1], "the second question sleeps:\n" + shown(s)
-        s._drain(SECOND_S)
-        s.key("n", delay=0.5)
+        s.key_at_his_pace("n")
         assert wait_until(s, lambda: "file-by-file" in ws.trace(), 30, what="the end of the review"), shown(s)
         assert [(ws.dir / n).exists() for n in ("one.txt", "two.txt")] == [False, False]
         in_his_file(s)
@@ -234,17 +234,15 @@ def test_every_file_of_a_review_has_its_own_second(tmp_path, key, gone):
         ws.owed()
         in_his_file(s)
         ws.open_it()
-        s.key("f", delay=0.3)
-        for _ in range(12):
-            s.key(key, delay=0.05)
+        s.key_at_his_pace("f")
+        s.key_at_his_pace(*key * 12, pace=0.05)
         assert "answered" not in ws.trace().rpartition("changeset file-by-file")[2]
         left = [(ws.dir / n).exists() for n in ("one.txt", "two.txt")]
         assert left == [True, True], "a held %s reverted a file he had just been asked about" % key
         for name in ("one.txt", "two.txt"):
             assert "keep %s ?" % name in shown(s), shown(s)
-            s.key("z", delay=0.5)             # a slip: he opened this himself, so it goes on waiting for y or n
+            s.key("z", delay=SECOND_S)        # a slip: he opened this himself, so it goes on waiting for y or n
             assert "y = keep, n = revert" in shown(s).splitlines()[-1], shown(s)
-            s._drain(SECOND_S)
-            s.key(key, delay=0.5)
+            s.key(key, delay=SECOND_S)
         assert wait_until(s, lambda: "file-by-file" in ws.trace(), 30, what="the end of the review"), shown(s)
         assert [(ws.dir / n).exists() for n in ("one.txt", "two.txt")] == [not gone, not gone]

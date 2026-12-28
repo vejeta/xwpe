@@ -30,6 +30,7 @@ CMD = "TOOL run_command touch %s"
 REPLY_DELAY_MS = 300
 HELD_PRESSES = 12
 HELD_GAP_S = 0.05
+SILENCE_S = 1.2            # longer than the second a question waits for
 
 ENGINE = textwrap.dedent('''\
     import sys, json
@@ -128,8 +129,7 @@ class Run:
 
 
 def press(s, key, wait):
-    os.write(s.input_fd, key.encode())
-    s._read_for(wait, wait)
+    s.key_at_his_pace(key, pace=wait)
 
 
 @pytest.mark.parametrize("kind", sorted(k for k in KINDS if k not in ("files", "longwrite", "review", "revert")))   # a review opens by his key alone
@@ -155,7 +155,7 @@ def test_every_kind_waits_for_its_second(tmp_path, kind):
         assert wait_until(s, lambda: quiet_since_the_last_key() or r.answered(), 20,
                           what="the second"), r.ai()[-500:]
         still = r.answered()
-        press(s, r.key, 1.2)
+        press(s, r.key, 0.5)
         assert not early and not still, "the key answered inside the second:\n" + r.scr()
         assert wait_until(s, r.answered, 10, what="the answer after the second"), \
             "one press after the second did not answer:\n" + r.scr()
@@ -214,6 +214,7 @@ def test_file_by_file_waits_for_its_own_second(tmp_path, key):
                           what="the first file's question"), r.ai()[-600:]
         for _ in range(HELD_PRESSES):
             press(s, key, HELD_GAP_S)
+        s._drain(SILENCE_S)                  # a slow machine does what was answered a moment later
         left = sorted(x for x in os.listdir(str(r.ws)) if x.endswith(".txt"))
         assert left == ["a.txt", "b.txt", "c.txt"], (left, r.ai()[-500:])
         assert r.ai().count(SETTLED) == 2, "a held key moved the file by file on:\n" + r.ai()[-500:]

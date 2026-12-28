@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, WAIT_SCALE, wait_screen,
                         wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -26,6 +26,7 @@ ORIG = "int a = 1;\nint b = 2;\n"
 RETURN = "\r"
 ESC = "\033"
 KEY_GAP_S = 0.3
+SILENCE_S = 1.2            # longer than the second a question waits for
 REPLY_DELAY_MS = 2000      # the owner stretches it
 UNARMED = "question opens unarmed"
 ARM_ROW = "Alt-A O to answer"
@@ -70,9 +71,7 @@ def _env(tmp_path, reply, policy="ask", delay_ms=REPLY_DELAY_MS):
 
 
 def _type_on(s, keys, gap=KEY_GAP_S):
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(gap, gap * 10)
+    s.key_at_his_pace(*keys, pace=gap)
 
 
 def _start(s, key="g", task="go"):
@@ -234,9 +233,10 @@ def test_the_held_enter_that_sent_the_request_answers_nothing(tmp_path):
         s.key(ALT.AI)
         s.key("g")
         s.key("go")
-        os.write(s.input_fd, typed_bytes(RETURN, s.typing_codec))
+        s.key_at_his_pace(RETURN, pace=0)
         assert wait_screen(s, APPROVE), _screen(s)
         _type_on(s, RETURN * 12, gap=0.1)       # held: one every 100 ms, after it opened
+        s._drain(SILENCE_S)                     # a slow machine runs what was answered a moment later
         assert not marker.exists(), "a held Enter approved the command"
         s.key("y", delay=1.0)
         assert wait_until(s, marker.exists, what="the command after y")
@@ -279,6 +279,7 @@ def test_page_down_then_enter_answers_a_question_that_opened_by_itself(tmp_path)
     with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _command_question(tmp_path, s)
         s.key(RETURN)
+        s._drain(SILENCE_S)
         assert not marker.exists(), "Enter answered before a key that moves"
         s.key("\033[6~", delay=1.3)             # PgDn, then more than the second Enter waits for
         s.key(RETURN, delay=1.0)

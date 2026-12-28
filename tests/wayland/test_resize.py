@@ -13,7 +13,26 @@ import time
 
 import pytest
 
-from conftest import wait_for
+import gui_owner
+import procinfo
+from conftest import XWPE_BIN, wait_for
+from host_tools import needs
+
+# glibc's heap checker: a write behind a block ends the program when the block
+# is released.  A sanitizer build brings its own and takes no second one.
+HEAP_CHECKER = "libc_malloc_debug.so.0"
+HEAP_CHECK_ENV = {} if gui_owner.is_sanitizer_build(XWPE_BIN) else {
+    "LD_PRELOAD": HEAP_CHECKER, "GLIBC_TUNABLES": "glibc.malloc.check=3"}
+
+
+def _heap_checker_at_work(xwpe):
+    """True when the editor under test checks its heap: the library is in its
+    address space (a loader that does not find it only says so), or it is a
+    sanitizer build."""
+    if not HEAP_CHECK_ENV:
+        return True
+    return procinfo.has_library_mapped(xwpe.proc.pid, "libc_malloc_debug")
+
 
 TRACE = "wpe.trace"          # relative: the editor runs in the row's directory
 CONFIGURE_S = 20
@@ -77,13 +96,20 @@ def test_resize_refits_grid(xwpe):
     assert big.size[0] > small.size[0], "buffer did not grow with the window"
 
 
+@needs("fact:ld-preload", "fact:glibc")
+@pytest.mark.parametrize("xwpe", [HEAP_CHECK_ENV], indirect=True)
 def test_deep_shrink_survives(xwpe):
-    """Shrinking the window far enough that the bottom key-hint bar's buttons no
-    longer fit must not crash.  With the grid down to ~48 columns a button's
-    start column runs past the grid, so the bar label's frame (e_make_xrect) was
-    asked to mark an extbyte cell one past the MAXSCOL*MAXSLNS plane -- an
-    off-grid write that corrupted the heap (ASAN: heap-buffer-overflow in
-    e_make_xrect).  A continuous grow/shrink sweep exercises many grid sizes."""
+    """Shrinking the window down to ~48 columns and back, size after size, must
+    not end the editor, and no write may land behind one of the grid's planes:
+    a byte written there goes unnoticed for a long time in an ordinary run, so
+    the editor runs with the C library's heap checker, which ends it when the
+    plane is released at the next size (wpe_grid_planes_make).
+
+    What the row does not see: a native Wayland window draws no frame lines,
+    so nothing on its screen depends on e_make_xrect, and at the bar's present
+    layout the cells it asks for past the right edge are on rows above the
+    last, inside the plane."""
+    assert _heap_checker_at_work(xwpe), "the editor runs without the heap checker"
     xwpe.type("int main(){ return 0; }")
     for _ in range(2):
         for w in range(1000, 380, -16):        # shrink deep, to ~48 columns
@@ -92,4 +118,10 @@ def test_deep_shrink_survives(xwpe):
         for w in range(380, 1000, 16):
             xwpe.door.resize(xwpe.wid, w, int(w * 0.75))
             time.sleep(0.03)
+    # The sweep runs ahead of the editor: judge it once it has drawn a size
+    # of its own, which releases the last planes of the sweep too.
+    xwpe.door.resize(xwpe.wid, NEXT_W, NEXT_H)
+    wait_for(lambda: _frame_size(xwpe) == (NEXT_W, NEXT_H),
+             "a frame of the size after the sweep", CONFIGURE_S,
+             state_fn=lambda: (xwpe.proc.poll(), _frame_size(xwpe)))
     assert xwpe.proc.poll() is None, "xwpe died shrinking the bottom bar past the grid"

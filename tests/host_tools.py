@@ -1306,6 +1306,12 @@ def _ask_bubblewrap():
     return _first_line_of([bwrap, "--version"], BWRAP_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
 
 
+def _ask_glibc():
+    """`yes` when the C library is glibc, whose heap checker a row can preload."""
+    found = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    return YES if found.startswith("glibc") else "no: the C library is not glibc"
+
+
 # In report order.  A fact a row may declare (needs("fact:...")) has its skip
 # sentence in DECLARABLE; every other fact is supplied by the harness or only
 # reported, and a row may not skip for it.
@@ -1321,7 +1327,8 @@ FACTS = collections.OrderedDict([
     ("fuse-mount", Fact(_ask_fuse_mount, "a FUSE folder mounts in own namespaces")),
     ("address-space-limit", Fact(_ask_address_space_limit,"this system enforces an address-space limit (RLIMIT_AS)")),
     ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
-    ("sanitizers", Fact(_ask_sanitizers, "gcc builds a program with the address and undefined-behaviour checkers")),
+    ("glibc", Fact(_ask_glibc, "the C library is glibc, with its preloadable heap checker")),
+    ("sanitizers", Fact(_ask_sanitizers,"gcc builds a program with the address and undefined-behaviour checkers")),
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
@@ -1348,6 +1355,7 @@ DECLARABLE = {
     "fuse-mount": "this host cannot mount a FUSE folder in namespaces of its own: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
+    "glibc": "this host's C library has no preloadable heap checker: %s",
     "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
     "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",

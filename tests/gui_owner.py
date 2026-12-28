@@ -2058,7 +2058,7 @@ def _child_setup(parent_pid, controlling_tty=False, stage_fd=None,
 
     Every child starts with no signal ignored (_restore_ignored_signals).
 
-    With core_limit (a byte count, 0 for none) the child's core file size
+    With core_limit (a byte count, no_core_limit() for none) the child's core file size
     limit is set to it before exec, and the process and everything it starts
     inherit it: a row that kills its editor with a crash signal on purpose
     gives the machine no core file to keep and no journal record to read.
@@ -2883,8 +2883,8 @@ class Owner:
         gives str), for a row that talks to a stand-in in words.
 
         core_limit sets the process's core file size limit before it runs
-        (0: no core file); a row that ends a process with a crash signal on
-        purpose passes 0 so the machine keeps no core of it.
+        (no_core_limit(): no core file); a row that ends a process with a
+        crash signal on purpose passes that so the machine keeps no core of it.
 
         stdio says where the standard streams go.  LOG (the default): the
         output goes to the process's log and its input is empty.  PIPES:
@@ -4209,13 +4209,26 @@ class OwnedProcess:
 
 
 SELF_CRASH_VAR = "XWPE_TEST_CRASH"
-NO_CORE_BYTES = 0
+NO_CORE_BYTES = 1 if IS_LINUX else 0
+
+
+def no_core_limit():
+    """The core file limit of a process that dies on purpose: no file, and no
+    wait for a crash collector.
+
+    A Linux that hands crashes to a program (systemd-coredump) does so with a
+    limit of 0 too, and the dying process waits until that program has read
+    it: seconds on a machine with many crashes, in which the row finds it
+    still running.  A limit of 1 is the kernel's word for "do not ask it".  A
+    machine whose hard limit is 0 already cannot be given 1."""
+    _soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    return NO_CORE_BYTES if hard != 0 else 0
 
 
 def _core_limit_for(expect_crash):
     """The core file limit an editor starts with: none when the row makes
     it crash on purpose, else the machine's own."""
-    return NO_CORE_BYTES if expect_crash is not None else None
+    return no_core_limit() if expect_crash is not None else None
 
 
 def _declare_crash(owned, expect_crash):

@@ -9,6 +9,7 @@ Every row has a home of its own (tmp_path/home), and the wastebasket in it.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_basket.py
 """
 import os
+import shutil
 import signal
 import stat
 import tempfile
@@ -60,6 +61,17 @@ def _r(ws, count=1):
     assert wait_until(ws.s, lambda: ws.trace().count("changeset revert all failed=") >= count, 60, what="the revert"), shown(ws.s)
     ws.s._drain(0.5)
     return shown(ws.s)
+
+
+def _line_of_the_revert(s):
+    """What Messages says after r, without the pane beside it, whose words can stand on the same row."""
+    rows = s.display()
+    top = next(r for r in rows if " Messages " in r)
+    half = len(top) // 2
+    assert top.index(" Messages ") < half < top.index(" AI "), "Messages and the pane do not share the row:\n" + "\n".join(rows)
+    said = " ".join("\n".join(r[1:half - 1] for r in rows[rows.index(top):]).split())
+    assert "reverted" in said, "Messages does not show the line of the revert:\n" + "\n".join(rows)
+    return said.partition("reverted")[2]
 
 
 def _review(ws):
@@ -387,7 +399,8 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         screen = _r(ws)
         told = reports_birth_time(tmp_path)
         assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
-        assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
+        assert not told or ("reverted; 2 kept" in screen and ALL not in screen), screen
+        assert "for good" not in _line_of_the_revert(ws.s), screen
 
 
 @pytest.fixture
@@ -422,6 +435,49 @@ def _esc_in_the_copy(ws, count):
     ws.s._drain(0.5)
     assert "changeset revert wait stopped by key" in ws.trace(), ws.trace()[-1500:]
     return shown(ws.s)
+
+
+# @scenario SC-ai-revert-basket-22
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
+def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, other_disk, then):
+    """The editor stops with his file in the wastebasket and the old text not back, and is killed there.  The old text
+    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself.  Where the system
+    does not tell when a file was made, no file is known for his: nothing goes to the wastebasket, and r does not stop."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    told = reports_birth_time(tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one, not committed\n")
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    kept = os.path.join(basket, "ws-reverted", "d", "a.txt")
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        if not told:
+            screen = _r(ws)
+            assert there.read_text() == "the old one, not committed\n" and _held(basket) == [], screen
+            return
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        assert not there.exists() and open(kept).read() == HIS
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    if then == "half-written":
+        there.write_text("the old o")
+    elif then == "his-own-new-text":
+        there.write_text("mine, after it\n")
+    elif then == "basket-emptied":
+        shutil.rmtree(os.path.join(basket, "ws-reverted"))
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        screen = _r(ws)
+        want = "mine, after it\n" if then == "his-own-new-text" else "the old one, not committed\n"
+        assert there.read_text() == want, screen
+        assert then == "basket-emptied" or open(kept).read() == HIS, _held(basket)
 
 
 # @scenario SC-ai-revert-basket-14
@@ -467,7 +523,8 @@ def test_a_full_disk_leaves_the_file_and_nothing_half(tmp_path, other_disk):
         _review(ws)
         screen = _r(ws)
         assert (ws.dir / "b/c/some.bin").stat().st_size == 100000 and _held(basket) == [], _held(basket)
-        assert ALL not in screen and "some.bin" in screen and "No space left" in " ".join(screen.split()), screen
+        assert ALL not in screen and "some.bin" in screen, screen
+        assert "No space left" in " ".join("\n".join(pane_text_with_history(ws.s, ["No space left"])).split()), screen
 
 
 # @scenario SC-ai-revert-basket-17

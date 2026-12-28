@@ -385,6 +385,8 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
+/* @watch is told when a tool's command or an edit hook begins (1) and when it is over (0); NULL for nobody. */
+void  wpe_ai_capture_watch_runs(void (*watch)(int begins));
 /* The process number of the command's leader, kept so the owner of the children can be asked
    (wpe_child_rest_gone) whether it and its group have ended after the capture was cancelled; 0 for none. */
 int   wpe_ai_capture_leader(const wpe_ai_capture *c);
@@ -724,6 +726,13 @@ char *wpe_ai_stream_error_message(wpe_ai_stream *st);
  * (e.g. the claude CLI is not logged in); callers that write files or run tools
  * must refuse to act on it. */
 int   wpe_ai_stream_had_error(wpe_ai_stream *st);
+/**
+ * wpe_ai_stream_holds_web - Was the program that answers this request started with the web?
+ *
+ * What the user gets: a reply that could still search or fetch is stopped when he switches the web off; one that
+ * could not goes on.  Return: 1 for a CLI started with its web tools, else 0.
+ */
+int   wpe_ai_stream_holds_web(const wpe_ai_stream *st);
 void  wpe_ai_stream_free(wpe_ai_stream *st);
 
 /* ----- line diff (we_ai_diff.c) ----------------------------------------- */
@@ -1131,6 +1140,9 @@ void  wpe_ai_checkpoint_run_rests(void);
 /* The hosted engine of that run has started with this pid (0: it has ended): a next start asks nothing
  * about the run while an engine of a dead editor still writes. */
 void  wpe_ai_checkpoint_engine(long pid);
+/* A command or tool of the run begins (@begins 1) or one of them is over (0).  While any is at work, the file of
+   the open run says so once a second: a change made in such a time is the run's also when nobody looked. */
+void  wpe_ai_checkpoint_work(int begins);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit).

@@ -16,7 +16,9 @@ import os
 
 import pytest
 
+import gui_owner
 from build_config import requires
+from test_ai_host_web_switch import WORD as STAND_WORD, Stand
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
 
 pytestmark = requires("enable-ai-agent-host")
@@ -144,24 +146,60 @@ def _mode(ws, mode):
     (ws / "mode.txt").write_text(mode)
 
 
-def _type_goal(s, goal):
+TASK_BOX = "Prompt ("                             # the title of the box a task is typed in
+REVIEW_OWED = "Alt-A O answers it"
+REFUSED_RESUME = ("cannot go on with a talk", "no talk with this engine", "starts nothing")
+
+
+def _review_is_owed(s):
+    """The bottom row names the key; the pane keeps the same words of an earlier review."""
+    return REVIEW_OWED in s.display()[-1]
+
+
+def _messages_is_in_front(s):
+    """The front window is the one with the close button in its title."""
+    return any(" Messages " in r and "✕" in r.split(" Messages ", 1)[1].split(" AI ", 1)[0] for r in s.display())
+
+
+def _shown(s):
+    return " ".join(" ".join(s.display()).split())
+
+
+def _box_holds(s, goal):
+    shown = _shown(s)
+    return TASK_BOX in shown and goal in shown.split(TASK_BOX, 1)[1]
+
+
+def _type_goal(s, goal, *answers):
+    """Type @goal as the task.  The last session's notes are a change owed a look: when the editor asks for that
+    first, keep all and send the task, which comes back in its box.  Every step waits for what the user sees.
+    @answers are words of the turn itself, for an answer so long that it takes the "you:" line out of view."""
+    marks = ("you: " + goal,) + REFUSED_RESUME + answers
     s._drain(0.5)
     s.key(ALT.AI)
     s.key("g")
-    s._drain(0.5)
+    assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
     s.key(goal)
+    assert wait_until(s, lambda: _box_holds(s, goal), WAIT_S, what="the task in its box"), "\n".join(s.display())
+    before = [_shown(s).count(m) for m in marks]
+    s.key("\r", delay=0.1)
+
+    def taken():
+        shown = _shown(s)
+        return _review_is_owed(s) or any(shown.count(m) > n for m, n in zip(marks, before))
+    assert wait_until(s, taken, WAIT_S, what="the task to be taken, or the review before it"), "\n".join(s.display())
+    if not _review_is_owed(s):
+        return
+    s.open_question_by_key()                      # the review is answered with Alt-A O, plain keys are not its answer
+    assert wait_until(s, lambda: _messages_is_in_front(s), WAIT_S, what="the review in front"), "\n".join(s.display())
+    s.key("a", delay=0.8)                         # keep all
+    assert wait_until(s, lambda: _box_holds(s, goal), WAIT_S, what="the task back in its box"), "\n".join(s.display())
     s.key("\r", delay=0.8)
-    if "Alt-A O answers it" in " ".join(" ".join(s.display()).split()):   # the last session's notes are a change owed a look
-        s.key(ALT.AI)
-        s.key("o", delay=0.8)                     # the review is answered with Alt-A O, plain keys are not its answer
-        s.key("a", delay=0.8)                     # keep all
-        s._drain(0.5)
-        s.key("\r", delay=0.8)                    # the task comes back in its box after the review
 
 
 def _session(s, goal, answer):
     """Start the hosted engine on @goal and wait for its answer in the pane."""
-    _type_goal(s, goal)
+    _type_goal(s, goal, answer)
     assert wait_screen(s, answer, tmo=WAIT_S), "no answer %s:\n%s" % (answer, "\n".join(s.display()))
 
 
@@ -295,12 +333,7 @@ def test_the_next_start_of_the_same_engine_says_a_talk_is_kept(tmp_path):
     ws = _first_run(tmp_path)
     (ws / "argv.txt").unlink()
     with _editor(ws, env_extra=_env(ws, "one")) as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key(SECOND)
-        s.key("\r", delay=0.8)
+        _type_goal(s, SECOND)
         assert wait_screen(s, "/resume", tmo=WAIT_S), "the start does not say a talk is kept:\n" + "\n".join(s.display())
 
 
@@ -332,12 +365,7 @@ def test_an_answer_longer_than_the_record_holds_is_kept_cut_with_a_mark_and_the_
     (ws / "argv.txt").unlink()
     _mode(ws, "")                      # a short answer this time: the long one would scroll the offer off the pane
     with _editor(ws, env_extra=_env(ws, "one")) as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key(SECOND)
-        s.key("\r", delay=0.8)
+        _type_goal(s, SECOND)
         assert wait_screen(s, "/resume", tmo=WAIT_S), "the record was not read back after a long answer"
 
 
@@ -642,3 +670,43 @@ def test_with_no_state_folder_nothing_is_kept_and_the_pane_says_so(tmp_path):
             "the pane does not say that nothing is kept:\n" + "\n".join(s.display())
     assert not glob.glob(str(blocker / "**" / "*.session"), recursive=True)
     assert not _talk_of_the_engine(ws)
+
+
+def _cut_off_the_first_turn(s, stand):
+    """Esc in a first turn whose engine does not end it: the session ends at the interrupt's bound."""
+    s._drain(0.5)
+    s.key(ALT.AI)
+    s.key("g")
+    s._drain(0.5)
+    s.key("goal one")
+    s.key("\r", delay=0.8)
+    assert wait_until(s, lambda: stand.noted("pid.txt") and "host send" in stand.traced(), WAIT_S,
+                      what="the turn to be sent")
+    s.key("\033", delay=0.5)
+    assert wait_until(s, lambda: "host end notice=" in stand.traced(), WAIT_S, what="the session to end"), \
+        "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("mode", ["deaf", "mute"])
+def test_a_first_turn_cut_off_keeps_the_session_word_the_engine_gave(tmp_path, mode):
+    """"deaf" gave its session word before it stopped listening; "mute" gave none, and /resume says so."""
+    stand = Stand(tmp_path, web=False, mode=mode)
+    stand.env.update(gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", 3))          # the bound of an interrupt
+    with stand.editor() as s:
+        _cut_off_the_first_turn(s, stand)
+        stand.mode("")
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("/resume")
+        s.key("\r", delay=0.8)
+        if mode == "deaf":
+            assert wait_until(s, lambda: "host result" in stand.traced(), WAIT_S, what="the resumed turn"), \
+                "nothing to resume:\n" + "\n".join(s.display())
+        else:
+            pane = "\n".join(pane_text_with_history(s, ["no talk with this engine is kept for this folder"]))
+    if mode == "deaf":
+        assert "--resume " + STAND_WORD in stand.noted("argv.txt").splitlines()[-1], stand.noted("argv.txt")
+    else:
+        assert "no talk with this engine is kept for this folder" in pane, pane

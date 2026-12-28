@@ -332,7 +332,7 @@ def _load_ppm(path):
     return Image.frombytes("RGB", (w, h), data[i:])
 
 
-class WaylandSession(procinfo.ChildAsker):
+class WaylandSession(wpe_driver.HisPace, procinfo.ChildAsker):
     """A native-Wayland xwpe instance under headless weston, with the same
     helper API as the X11 suite's XwpeSession (key/click/type/menu/save/
     screenshot/saved_text), so test bodies can be shared.
@@ -432,6 +432,8 @@ class WaylandSession(procinfo.ChildAsker):
         """Send one key with no settle after it (see type_now)."""
         self._note_children()
         self._key(key)
+
+    _press_alone = key_now      # wpe_driver.HisPace presses with it
 
     def click(self, px, py, delay=0.5, button=1, hold=None):
         """Click at (px,py) with `button` (1 left, 2 middle, 3 right).  `hold`

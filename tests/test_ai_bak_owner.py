@@ -27,7 +27,7 @@ from test_ai_door_facts import (_write, _turns, _command, _doors, _asks_git, OLD
 from test_ai_agent_write import (OLD, NEW_REPLY, REPLACEMENT, REPLACED_BOX, _agent_env, _trace_of, _ask,
                                  _answer_and_finish, _replace_on_disk)
 from test_ai_door_facts import OLD_HELD
-from wpe_driver import WpeSession, wait_command, wait_screen
+from wpe_driver import WpeSession, wait_command, wait_command_answering, wait_screen
 
 pytestmark = [
     requires("enable-ai"),
@@ -234,7 +234,8 @@ def test_a_file_git_holds_over_the_limit_is_no_copy_and_git_is_asked_once(tmp_pa
         _commit_all(tmp_path, "big")
     steps = _turns(_command("printf 'small\\n' > big.bin && echo ok"), _write("big.bin", FIRST_TEXT),
                    _command("printf 'CHANGED\\n' > big.bin && echo ok"), _write("big.bin", SECOND_TEXT))
-    with _auto_run(tmp_path, "git", steps, prepare=prepare) as (s, t, trace):
+    with _auto_run(tmp_path, "git", steps, prepare=prepare,
+                   during=lambda trace, s: wait_command_answering(s, trace, nth=2)) as (s, t, trace):
         doors = _doors(trace, "big.bin")
         asked = _asks_git(trace, "big.bin")
     assert [d[1] for d in doors] == [OLD_NO_COPY, OLD_NO_COPY], _trace_text(trace)[-1500:]
@@ -438,7 +439,7 @@ def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_n
         assert wait_command(s, trace), _trace_text(trace)
         u.write_text(USER_EDIT)
         (tmp_path / HOLD_FILE).write_text("")
-        assert wait_command(s, trace, nth=2), _trace_text(trace)[-800:]
+        wait_command_answering(s, trace, nth=2)
         u.write_text(USER_EDIT_2)
         (tmp_path / HOLD2_FILE).write_text("")
     with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c", FIRST_TEXT), HOLD2, _write("u.c", SECOND_TEXT)),

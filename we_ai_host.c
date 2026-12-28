@@ -59,6 +59,9 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_WHAT      "the agent"
 #define HOST_ENDS      "Esc at the prompt ends the session"
 
+/* Who speaks, at the head of a pane line of the editor's own. */
+#define HOST_SPEAKER   "[agent] "
+
 /* The control-request subtype that asks the CLI to stop the turn it is in, and
    the prefix of the request ids the editor mints for it (each id is fresh so a
    reply can be told from an earlier one). */
@@ -105,6 +108,10 @@ struct wpe_host {
  void           *on_end_ud;
  int             text_seen;             /* assistant text streamed this turn */
  int             init_refused;          /* the init event named something wider than asked: the session is over */
+ int             own_command;           /* the engine is a command the user wrote, asked for nothing */
+ int             started_with_web;      /* the web switch as the engine was started: what its tools are judged by */
+ char            start_dir[WPE_PATH_SIZE];        /* the folder it was started in, "" when it was the editor's */
+ char            start_told[WPE_HOST_INIT_WHY_MAX];  /* what the pane was last told of a start record */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
  long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
@@ -1987,6 +1994,10 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
  h->in_fd = h->child.in_fd;
  h->out_fd = h->child.out_fd;
  h->adapter = e_ai_host_adapter;
+ h->own_command = hostcmd && hostcmd[0];
+ h->started_with_web = wpe_ai_web_state() == WPE_AI_WEB_ON;
+ if (cwd && wpe_path_copy(h->start_dir, sizeof h->start_dir, cwd))
+  wpe_ai_trace("host start folder not kept: its record's folder is not judged");
  wpe_http_stream_init(&h->hs);
  h->hs.header_done = 1;                 /* raw pipe: bytes are body, not HTTP */
  h->hs.status = 200;
@@ -2280,33 +2291,84 @@ static void host_handle_assistant(wpe_host *h, struct json_object *msg, const ch
  }
 }
 
+/** host_told_has - Is @line one of the lines of @told, which holds one sentence to a line? */
+static int host_told_has(const char *told, const char *line)
+{
+ size_t len = strlen(line);
+ const char *at, *end;
+
+ for (at = told; *at; at = *end ? end + 1 : end) {
+  end = at + strcspn(at, "\n");
+  if ((size_t)(end - at) == len && !strncmp(at, line, len))
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * host_tell_start - Write the gate's sentences in the pane, one line each.
+ * @h: the session; @why: the sentences, "" for a record with nothing to say; @ev, @ud: where they go.
+ *
+ * What the user gets: an engine that sends its record at every turn says each thing once; a line the record before
+ * did not give is said, also one that was told and went away meanwhile.
+ */
+static void host_tell_start(wpe_host *h, const char *why, const wpe_host_events *ev, void *ud)
+{
+ char lines[WPE_HOST_INIT_WHY_MAX], *line, *rest = NULL;
+
+ (void)WPE_FMT_SHOWN(lines, "%s", why);
+ for (line = strtok_r(lines, "\n", &rest); line && ev->on_notice; line = strtok_r(NULL, "\n", &rest))
+  if (!host_told_has(h->start_told, line))
+   ev->on_notice(line, ud);
+ (void)WPE_FMT_SHOWN(h->start_told, "%s", why);
+}
+
+/**
+ * host_web_holds - May the engine's start record list the web tools?
+ *
+ * The built-in engine got or was refused them as it was started, whatever the switch says since.  A command of the
+ * user's own was given neither, so what the pane tells them of it goes by the switch as it is now.
+ */
+static int host_web_holds(const wpe_host *h)
+{
+ if (h->own_command)
+  return wpe_ai_web_state() == WPE_AI_WEB_ON;
+ return h->started_with_web;
+}
+
 /**
  * host_init_refused - Judge the engine's init event against what the editor asked for.
  * @h: the session; @o: the parsed event; @ev, @ud: where the sentence goes.
  *
- * What the user gets: an engine whose own settings add an MCP server, a hook, a plug-in or a tool the editor
- * refused is stopped at its first event, with a sentence that names it; nothing it says afterwards is acted on.
+ * What the user gets: the built-in engine with a tool the editor refused or a looser permission mode is stopped
+ * at its first event, with a sentence that names it; nothing it says afterwards is acted on.  A command of their
+ * own goes on, and the pane says where it is wider than the editor's switches.
  * Return: 1 when the session was refused here (the turn ends as an error), else 0.
  */
 static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_events *ev, void *ud)
 {
- static const char *const web_tools[] = { "WebSearch", "WebFetch", NULL };
+ /* Claude's names and Qwen's: a command of the user's own may be either. */
+ static const char *const web_tools[] = { "WebSearch", "WebFetch", "web_search", "web_fetch", NULL };
  WpeHostInitAsk ask;
  char why[WPE_HOST_INIT_WHY_MAX];
  int verdict;
  ask.permission_mode = HOST_MODE_ASK;
- ask.refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
+ ask.refused_tools = host_web_holds(h) ? NULL : web_tools;
+ ask.own_command = h->own_command;
+ ask.cwd = h->start_dir[0] ? h->start_dir : NULL;
  verdict = wpe_host_init_gate(o, &ask, why, sizeof why);
- if (verdict == WPE_HOST_INIT_NOTE) {
+ if (verdict == WPE_HOST_INIT_NOTE)
   wpe_ai_trace("host init note: %s", why);
-  if (ev->on_notice) ev->on_notice(why, ud);        /* the engine's own settings: told once, the session goes on */
+ if (verdict == WPE_HOST_INIT_NOTE || verdict == WPE_HOST_INIT_OK) {
+  host_tell_start(h, why, ev, ud);
   return 0;
  }
  if (verdict != WPE_HOST_INIT_REFUSED) return 0;
  h->init_refused = 1;
  wpe_ai_trace("host init refused: %s", why);
  wpe_child_end_detached(&h->child, SIGKILL);        /* the task was sent before this event came: the engine and its group end now */
- if (ev->on_result) ev->on_result(why, 1, ud);
+ if (ev->on_result)                  /* a turn's error is shown after "[agent] error: ": the speaker is named once */
+  ev->on_result(strncmp(why, HOST_SPEAKER, strlen(HOST_SPEAKER)) ? why : why + strlen(HOST_SPEAKER), 1, ud);
  return 1;
 }
 

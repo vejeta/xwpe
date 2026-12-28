@@ -108,10 +108,12 @@ def test_ctrl_page_up_twice_from_the_third_window_reaches_the_file(xwpe):
 def test_ctrl_shift_tab_walks_the_ring_back_as_ctrl_page_up_does(xwpe):
     """Two new windows make a ring of three, the file first.  Ctrl-Shift-Tab
     twice from the third window reaches the file, as Ctrl-PgUp twice does.
-    The display decides a Ctrl chord by the key's place on the keyboard
-    (e_x_chord_code on X11, chord_cp on Wayland) and asks wpe_key_code_tab
-    for Tab with Ctrl and Shift; before it had a code the chord gave no key
-    and the keysym table read the key as Shift-Tab."""
+    The code for Tab with Ctrl and Shift is wpe_key_code_tab's, and that is
+    what this row guards; before the chord had a code the key was read as
+    Shift-Tab.  The display decides a Ctrl chord by the key's place on the
+    keyboard (e_x_chord_code on X11, chord_cp on Wayland), but on X11 the row
+    does not depend on it: a chord it gives nothing for goes on to the keysym
+    table, which asks wpe_key_code_tab for the same code."""
     xwpe.key("ctrl+n")
     xwpe.key("ctrl+n")
     xwpe.key("ctrl+shift+Tab")

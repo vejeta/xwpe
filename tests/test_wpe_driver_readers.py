@@ -941,6 +941,8 @@ def test_messages_keeps_the_first_corner():
 
 ASK_NO_SANDBOX = drv.NO_SANDBOX_ASK
 OPEN = "approve question open"
+SETTLED = drv.gui_owner.QUESTION_SETTLED
+ASKED_AND_SETTLED = "\n".join([ASK_NO_SANDBOX, OPEN, SETTLED]) + "\n"
 
 
 class FakeAsked:
@@ -956,6 +958,13 @@ class FakeAsked:
         pass
 
 
+@pytest.fixture
+def no_sandbox(monkeypatch):
+    """A host that gives the editor no sandbox, as macOS."""
+    monkeypatch.delenv(drv.CONTAIN_FORCE_VARIABLE, raising=False)
+    monkeypatch.setattr(drv.host_tools, "fact_holds", lambda name: name != "namespaces")
+
+
 def _answering(tmp_path, trace, predicate=lambda: True):
     path = tmp_path / "ai.trace"
     path.write_text(trace)
@@ -968,8 +977,52 @@ def test_each_question_is_told_apart_by_the_editors_line_before_it():
     assert drv.questions_opened(trace) == [True, False, True]
 
 
-def test_a_question_of_a_system_with_no_sandbox_is_answered_once_each(tmp_path):
-    s, wait = _answering(tmp_path, "\n".join([ASK_NO_SANDBOX, OPEN, ASK_NO_SANDBOX, OPEN]) + "\n")
+def test_a_question_of_a_system_with_no_sandbox_is_answered_once_each(tmp_path, no_sandbox):
+    s, wait = _answering(tmp_path, ASKED_AND_SETTLED * 2)
+    assert wait()
+    assert s.keys == ["y", "y"]
+
+
+def test_the_words_of_no_sandbox_are_not_answered_where_the_host_gives_one(tmp_path, monkeypatch):
+    """An editor that does not find the sandbox of a host that has one must turn the row red, unless the run took it."""
+    monkeypatch.delenv(drv.CONTAIN_FORCE_VARIABLE, raising=False)
+    monkeypatch.setattr(drv.host_tools, "fact_holds", lambda name: True)
+    s, wait = _answering(tmp_path, ASKED_AND_SETTLED)
+    with pytest.raises(AssertionError) as why:
+        wait()
+    assert s.keys == [] and "this host gives it one" in str(why.value), str(why.value)
+    monkeypatch.setenv(drv.CONTAIN_FORCE_VARIABLE, "none")
+    assert wait()
+    assert s.keys == ["y"]
+
+
+def test_a_question_that_has_not_settled_is_not_answered_yet(tmp_path, no_sandbox):
+    """A key sent as the question opens is dropped by the editor, and the row would wait for its answer for ever."""
+    s, _wait = _answering(tmp_path, ASK_NO_SANDBOX + "\n" + OPEN + "\n")
+    with pytest.raises(AssertionError):
+        drv.wait_answering_asks(s, tmp_path / "ai.trace", lambda: False, 0.2)
+    assert s.keys == []
+
+
+def test_a_question_that_sleeps_is_opened_first_and_then_answered(tmp_path, no_sandbox):
+    """It opened while the user was in their file: the wait goes to it, and only then does a key answer it."""
+    trace = "\n".join([ASK_NO_SANDBOX, drv.QUESTION_SLEEPS + " (events 2, acted 2)", OPEN, SETTLED]) + "\n"
+    s, wait = _answering(tmp_path, trace)
+
+    def goes_to_it():
+        s.keys.append("goes")
+        (tmp_path / "ai.trace").write_text(trace + drv.gui_owner.QUESTION_ARMED + "\n")
+    s.open_question_by_key = goes_to_it
+    assert wait()
+    assert s.keys == ["goes", "y"]
+
+
+def test_a_second_wait_answers_only_the_questions_that_came_after_the_first(tmp_path, no_sandbox):
+    s, wait = _answering(tmp_path, ASKED_AND_SETTLED)
+    assert wait() and wait()
+    assert s.keys == ["y"], "the first wait's question was answered again: %r" % s.keys
+    with open(str(tmp_path / "ai.trace"), "a") as fh:
+        fh.write(ASKED_AND_SETTLED)
     assert wait()
     assert s.keys == ["y", "y"]
 

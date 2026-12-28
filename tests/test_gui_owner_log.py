@@ -37,7 +37,7 @@ READY_S = 20.0
 SEGV_AT_ONCE = "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n"
 # The stand-ins here die of crash signals to test the owner, never to leave
 # a core file on the machine.
-NO_CORE = 0
+NO_CORE = gui_owner.no_core_limit()
 
 
 # @scenario SC-harness-owner-70
@@ -289,7 +289,7 @@ def test_a_crash_while_the_owner_ends_the_editor_fails_the_row(owner, tmp_path):
 # A stand-in that gives itself no core file, for the rows that crash it
 # without declaring it (the owner must not be the one to leave a dump).
 SELF_NO_CORE = ("import resource\n"
-                "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n")
+                "resource.setrlimit(resource.RLIMIT_CORE, (%d, %d))\n" % (NO_CORE, NO_CORE))
 
 
 def _terminal_standin(owner, tmp_path, name, code, expect_crash=None,
@@ -406,12 +406,13 @@ def test_a_signal_the_job_ignored_is_the_default_in_the_editor(owner, tmp_path):
 # @scenario SC-harness-owner-88
 def test_a_declared_crash_passes_and_leaves_no_core_allowed(owner, tmp_path):
     """The declared stand-in dies of SIGSEGV with nothing set by itself: the
-    owner started it with RLIMIT_CORE 0."""
+    owner started it with the limit that keeps no core file and, on Linux,
+    asks no crash collector."""
     code = ("import resource\n"
             "limit = resource.getrlimit(resource.RLIMIT_CORE)\n"
             "import os, signal, sys\n"
-            "if limit != (0, 0):\n"
-            "    sys.exit(7)\n"
+            "if limit != (%d, %d):\n"
+            "    sys.exit(7)\n" % (NO_CORE, NO_CORE) +
             "os.kill(os.getpid(), signal.SIGSEGV)\n")
     error = _run_terminal_standin(owner, tmp_path, "t-declared", code,
                                   expect_crash=signal.SIGSEGV)
@@ -457,7 +458,7 @@ def test_a_declared_editor_starts_with_no_core_file_allowed(owner, tmp_path):
     with open("/proc/%d/limits" % owned.pid) as fh:
         line = [l for l in fh if l.startswith("Max core file size")][0]
     _end_terminal_standin(owner, owned, master, before)
-    assert line.split()[4:6] == ["0", "0"], line
+    assert line.split()[4:6] == [str(NO_CORE)] * 2, line
 
 
 # @scenario SC-harness-owner-88

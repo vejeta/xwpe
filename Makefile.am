@@ -2671,6 +2671,7 @@ EXTRA_DIST = \
   tests/maintainability.py \
   tests/maintainability.allow \
   tests/frames_compare.py \
+  tests/pixel_bars.py \
   tests/with-deadline.sh \
   tests/bsd-known-failures.sh \
   tests/check-bsd-known-failures.sh \
@@ -2819,6 +2820,7 @@ EXTRA_DIST = \
   tests/test_ai_commit_killed.py \
   tests/test_ai_question_no_window.py \
   tests/test_ai_open_run_after.py \
+  tests/test_ai_open_run_dated.py \
   tests/test_askkey.c \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
@@ -3920,6 +3922,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
   tests/test_ai_host_init.py \
+  tests/test_ai_host_web_switch.py \
   tests/test_ai_provenance.py \
   tests/test_markers_undo.py \
   tests/tool_result.py \
@@ -4012,6 +4015,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_harness_tmp.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
+  tests/test_his_pace.py \
   tests/test_host_git.py \
   tests/test_host_tools.py \
   tests/test_input_eof.py \
@@ -4066,9 +4070,13 @@ tests/stubs/slowbuild/gcc \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
   tests/test_procinfo.py \
+  tests/test_header_loop.py \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_save_ahead.py \
+  tests/x11/test_project_save_ahead.py \
+  tests/wayland/test_project_save_ahead.py \
   tests/test_question_not_drawn.py \
   tests/test_dialog_not_drawn.py \
   tests/test_question_typeahead.py \

@@ -360,7 +360,7 @@ def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
 @needs("fact:bind-mount", "unshare", "mount")
 def test_a_start_that_can_make_no_folder_says_the_folder_and_the_way_out(tmp_path):
     """/tmp is a folder the editor cannot write (made so in a mount of its own),
-    and TMPDIR names none: the editor ends and the user reads the folder that
+    and TMPDIR names no other: the editor ends and the user reads the folder that
     refused, the system's reason and what to do, where there was a bare
     "Xwpe: : Read-only file system"."""
     closed = tmp_path / "closed"
@@ -370,7 +370,8 @@ def test_a_start_that_can_make_no_folder_says_the_folder_and_the_way_out(tmp_pat
     starter = host_tools.own_mounts_editor(tmp_path, "/bin/sh", steps)
     done = gui_owner.run_tool([starter, "-c", 'exec "$0" t.c 2>&1', wpe_driver.WPE_BIN],
                               UNSHARE_TIMEOUT_S, input=b"", cwd=str(tmp_path),
-                              extra_env={"TERM": "xterm", "XWPE_LIB": wpe_driver.XWPE_LIB_DIR})
+                              extra_env={"TERM": "xterm", "XWPE_LIB": wpe_driver.XWPE_LIB_DIR,
+                                         "TMPDIR": "/tmp"})
     text = done.stdout.decode("utf-8", "replace")
     assert FAILURE_NAMES in text, text[-400:]
     assert FAILURE_ADVICE in text, text[-400:]

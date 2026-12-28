@@ -106,6 +106,38 @@ def _painted(xwpe, box, blank):
     return wait_for(drawn, "the box to be painted", WAIT_S)
 
 
+def _wait_for_the_focus(xwpe, dleft, dtop, on_first=True):
+    """Until the dialog shows that its first control has the keys, or, with
+    `on_first` false, that it has them no more.
+
+    The dialog paints its text first and the bar over the focused control
+    (the Enable AI assistant box) last, so a picture taken at the first
+    painted pixels can lack the bar.  The bar is there once the control's
+    label and its mark stand on different colours."""
+    row = (dtop + AI_FIRST_CONTROL_ROW) * CELL_H + 1
+
+    def shown():
+        now = xwpe.screenshot().convert("RGB")
+        mark, label = (now.getpixel(((dleft + col) * CELL_W + 1, row))
+                       for col in (AI_FIRST_MARK_COL, AI_FIRST_LABEL_COL))
+        return (mark != label) == on_first
+
+    wait_for(shown, "the dialog to show which control has the keys", WAIT_S)
+
+
+def _wait_for_the_clicks(xwpe, dleft, dtop):
+    """Until the editor has served every click sent so far.
+
+    A Tab sent behind the clicks is read after them: once the bar has left
+    the first control and is back on it, no click is still on its way and the
+    dialog stands as they left it."""
+    _wait_for_the_focus(xwpe, dleft, dtop)
+    xwpe.key_now("Tab")
+    _wait_for_the_focus(xwpe, dleft, dtop, on_first=False)
+    xwpe.key_now("shift+Tab")
+    _wait_for_the_focus(xwpe, dleft, dtop)
+
+
 def _open_the_list(xwpe, dialog_open=False):
     """Options > AI > Alt-M (the dialog is open already when `dialog_open`),
     until the list (not only the waiting box) is placed; returns where the
@@ -133,6 +165,9 @@ def _chosen(xwpe, name):
 
 DIALOG_AT = re.compile(r"layout placed a dialog at (\d+),(\d+) (\d+)x(\d+)")
 AI_MODEL_FIELD_ROW = 9           # the Model field's row, from the dialog's top (we_ai_ui.c)
+AI_FIRST_CONTROL_ROW = 2         # "[X] Enable AI assistant", which has the keys at the start
+AI_FIRST_MARK_COL = 2            # the cell before its "[X]", from the dialog's left
+AI_FIRST_LABEL_COL = 7           # the first letter of its label
 
 
 # @scenario SC-box-04
@@ -216,8 +251,10 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, coun
         row, col = dtop + dheight - 2, dleft + AI_OK_BUTTON_COL
         kept = (dleft * CELL_W, dtop * CELL_H, (dleft + dwidth) * CELL_W,
                 (dtop + AI_MODEL_FIELD_ROW) * CELL_H)
-    shown = _painted(xwpe, kept, blank)
+    _painted(xwpe, kept, blank)
+    _wait_for_the_focus(xwpe, dleft, dtop)
     before_list = xwpe.screenshot()
+    shown = before_list.crop(kept)
     left, top, width, height = _open_the_list(xwpe, dialog_open=True)
     assert top < row < top + height and left < col < left + width, \
         "the list does not lie over the %s row" % over
@@ -230,6 +267,7 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, coun
              "a model to be chosen by the first click", WAIT_S)
     wait_for(lambda: changed_pixels(before_list.crop(bottom), xwpe.screenshot().crop(bottom)) == 0,
              "the list to leave the screen", WAIT_S)
+    _wait_for_the_clicks(xwpe, dleft, dtop)
     assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
         "the second click changed what lay under the list (%s)" % over
 
