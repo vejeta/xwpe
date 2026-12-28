@@ -609,6 +609,31 @@ def test_a_folder_of_his_that_the_run_took_is_there_again_after_r_at_the_next_st
     assert (ws.dir / "his").is_dir() and not (ws.dir / "moved").exists() and ALL in screen, screen
 
 
+# @scenario SC-ai-revert-basket-39
+def test_what_he_saves_while_r_reads_the_copy_in_the_wastebasket_stays(tmp_path):
+    """A killed r had copied his file there and not taken it away.  He saves it while the next r compares the two."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    _killed_at(ws, "his-in-basket", tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text(HIS)
+    fifo = tmp_path / "compared"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "basket-compared=%s" % fifo
+    saved = "saved while r looked\n"
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold basket-compared" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        there.write_text(saved)
+        with open(fifo, "w") as go:
+            go.write("g")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        s._drain(0.5)
+        screen = shown(s)
+    assert there.read_text() == saved and ALL not in screen, screen
+
+
 # @scenario SC-ai-revert-basket-31
 @pytest.mark.parametrize("when", ["at-once", "after-r"])
 @pytest.mark.parametrize("note", ["empty", "wrong", "none"])

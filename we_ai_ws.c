@@ -8642,6 +8642,11 @@ static int ws_take_judged(FENSTER *f, const char *path, int dirfd, const char *l
  }
  if (ws_heap_ready(f, path) != 0) return -1;
  if (ws_heap_has_it_already(path, rel)) {      /* the killed revert had copied it over and not yet taken it away */
+  WpeSeen again;      /* reading the copy takes time, and he may have saved meanwhile: looked at again right before */
+
+  wpe_ai_mock_hold("basket-compared");
+  if (wpe_seen_look_at(dirfd, leaf, 0, &again) != 0 || wpe_seen_judge_untouched(judged, &again) != WPE_SEEN_SAME)
+   return ws_revert_left_since(f, path);
   if (wpe_write_unlink_at(dirfd, leaf) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
  } else if (wpe_fileop_heap_take(&ws_heap, dirfd, leaf, rel ? rel : leaf, judged, &o) != 0) return ws_heap_refused(f, path, &o);
  ws_heap_in++;
