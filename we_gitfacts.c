@@ -1,7 +1,6 @@
 /* we_gitfacts.c -- what git itself says it runs or reads.  See we_gitfacts.h. */
 #include <ctype.h>
 #include <limits.h>
-#include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -470,6 +469,96 @@ static int gf_key_is_include(const char *key)
 static char gf_prefix[WPE_PATH_SIZE];
 static int gf_prefix_known;
 
+/* How many "~name" homes are asked for in a session: each is a start of git, and a config can hold any number. */
+#define GF_HOMES_MAX 32
+
+/* The home git gave for each "~name", "" for a name it has none for.  A name that is not here has not been asked. */
+static struct { char *name, *home; } gf_homes[GF_HOMES_MAX];
+static size_t gf_nhomes;
+
+/** gf_home_found - The home kept for the @n characters of @name, or NULL when git has not said. */
+static const char *gf_home_found(const char *name, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < gf_nhomes; i++)
+  if (strncmp(gf_homes[i].name, name, n) == 0 && !gf_homes[i].name[n])
+   return gf_homes[i].home;
+ return NULL;
+}
+
+/** wpe_gitfacts_home_set - See we_gitfacts.h. */
+void wpe_gitfacts_home_set(const char *name, const char *home)
+{
+ char *n, *h;
+
+ if (gf_nhomes >= GF_HOMES_MAX || gf_home_found(name, strlen(name)))
+  return;
+ n = strdup(name);
+ h = strdup(home);
+ if (!n || !h) {
+  free(n);
+  free(h);
+  return;
+ }
+ gf_homes[gf_nhomes].name = n;
+ gf_homes[gf_nhomes++].home = h;
+}
+
+/**
+ * gf_home_unknown - Is @value a "~name" path whose home has not been asked for, and may be?
+ * @name/@sz: receives the name.
+ */
+static int gf_home_unknown(const char *value, char *name, size_t sz)
+{
+ size_t n;
+
+ if (value[0] != '~' || gf_nhomes >= GF_HOMES_MAX)
+  return 0;
+ n = strcspn(value + 1, "/");
+ if (n == 0 || n >= sz || gf_home_found(value + 1, n))
+  return 0;
+ memcpy(name, value + 1, n);
+ name[n] = '\0';
+ return 1;
+}
+
+/** gf_key_takes_path - Is the key one whose whole value git reads as a path, so that "~name" is a home? */
+static int gf_key_takes_path(const char *entry, size_t n)
+{
+ char key[WPE_PATH_SIZE];
+
+ if (n >= sizeof key)
+  return 0;
+ memcpy(key, entry, n);
+ key[n] = '\0';
+ return gf_key_is_include(key) || strcmp(key, GF_HOOKS_KEY) == 0;
+}
+
+/** wpe_gitfacts_needs_home - See we_gitfacts.h. */
+int wpe_gitfacts_needs_home(const char *listing, size_t len, char *name, size_t sz)
+{
+ size_t at = 0;
+
+ while (at < len) {
+  const char *entry, *nl;
+  size_t elen;
+
+  at += strnlen(listing + at, len - at) + 1;            /* the origin */
+  if (at >= len)
+   break;
+  entry = listing + at;
+  elen = strnlen(entry, len - at);
+  if (elen == len - at)
+   break;                                               /* cut short */
+  at += elen + 1;
+  nl = memchr(entry, '\n', elen);
+  if (nl && gf_key_takes_path(entry, (size_t)(nl - entry)) && gf_home_unknown(nl + 1, name, sz))
+   return 1;
+ }
+ return 0;
+}
+
 /** wpe_gitfacts_prefix_set - See we_gitfacts.h. */
 void wpe_gitfacts_prefix_set(const char *prefix)
 {
@@ -489,22 +578,28 @@ int wpe_gitfacts_needs_prefix(const char *listing, size_t len)
 }
 
 /**
- * gf_home_of - The home "~name" stands for: $HOME for "~", that account's for another.
+ * gf_home_of - The home "~name" stands for: $HOME for "~", for another name what git said it is.
+ *
+ * Never looked up here: a name service can take seconds, and the editor must not wait where Esc does not reach.
  * @name/@n: the name, without the "~".  Return: 0, or -1 when there is none (git then stops too).
  */
 static int gf_home_of(const char *name, size_t n, char *out, size_t sz)
 {
- char who[WPE_PATH_SIZE];
- const struct passwd *pw;
+ const char *home;
 
  if (n == 0)
   return wpe_user_home(out, sz);
- if (n >= sizeof who)
-  return -1;
- memcpy(who, name, n);
- who[n] = '\0';
- pw = getpwnam(who);
- return pw && pw->pw_dir ? wpe_path_copy(out, sz, pw->pw_dir) : -1;
+ home = gf_home_found(name, n);
+ return home && home[0] ? wpe_path_copy(out, sz, home) : -1;
+}
+
+/** gf_home_is_unasked - Is @word a "~name" path git has not said the home of?  @f is then not complete. */
+static void gf_home_is_unasked(WpeGitFacts *f, const char *word)
+{
+ size_t n = word[0] == '~' ? strcspn(word + 1, "/") : 0;
+
+ if (n && !gf_home_found(word + 1, n))
+  f->failed = 1;
 }
 
 /**
@@ -581,6 +676,7 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
 
  if (!value[0])
   return 0;
+ gf_home_is_unasked(f, value);
  if (gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
@@ -601,6 +697,7 @@ static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir
 {
  char path[WPE_PATH_SIZE];
 
+ gf_home_is_unasked(f, value);
  if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, dir, path, 1, 1) != 0)

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With a slow user database (a network login), a "~name" written anywhere in
+  a repository's git config, an alias too, could freeze the editor for many
+  seconds while the assistant wrote files.  Only an include or the hooks folder
+  is looked into now, by git, once for each name, and Esc stops the wait.
+* A git that could not say where it is installed made the assistant ask before
+  every write, when a config wrote a path as "%(prefix)/...".
 * A hooks folder or an included file that your git config writes as
   "~name/..." or "%(prefix)/..." was not learned, so a write into the folder
   could go through without asking.  It asks now.

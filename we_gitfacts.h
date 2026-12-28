@@ -122,6 +122,14 @@ int wpe_gitfacts_needs_prefix(const char *listing, size_t len);
    are, NULL when it gave none. */
 void wpe_gitfacts_prefix_set(const char *prefix);
 
+/* Does the listing include a file, or name the hooks folder, by a "~name" path
+   whose home git has not said?  1 with the name in @name: ask git and give the
+   answer to wpe_gitfacts_home_set.  Other values are not asked about. */
+int wpe_gitfacts_needs_home(const char *listing, size_t len, char *name, size_t sz);
+/* The home git gave for "~name", "" when it has none for that name.  Kept for
+   the session. */
+void wpe_gitfacts_home_set(const char *name, const char *home);
+
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);
 

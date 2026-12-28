@@ -1500,6 +1500,9 @@ TESTS += tests/check-callback-paints.sh
 # A file that waits for a child or selects includes the header for it: on Linux
 # another header brings it, on the BSDs the build ends (tests/check-own-headers.sh).
 TESTS += tests/check-own-headers.sh
+# No look of a user by name in the editor's thread: a slow name service would
+# hold the screen where Esc does not reach (tests/check-name-service.sh).
+TESTS += tests/check-name-service.sh
 # tests/check-ai-question-net.sh names an opener of an assistant's question
 # that does not go through the net (wpe_ai_question_opens, wpe_ai_question_key).
 TESTS += tests/check-ai-question-net.sh
@@ -2683,6 +2686,7 @@ EXTRA_DIST = \
   tests/question-typeahead.allow \
   tests/check-callback-paints.sh \
   tests/check-own-headers.sh \
+  tests/check-name-service.sh \
   tests/check-ai-question-net.sh \
   tests/ai-question-net.allow \
   tests/check-assistant-focus.sh \

@@ -538,11 +538,14 @@ RUN_DONE = "agent done"
 
 
 def _write_at_auto(tmp_path, ws, target, env=None, then="", reviewed=False):
-    """Let the assistant write @target with its edit tool at auto and refuse the box, if one comes; the trace.
-    @then: a command it runs after the write; @reviewed: wait for the review of what was written too."""
+    """Let the assistant write @target (a name, or several) with its edit tool at auto and refuse the box, if one
+    comes; the trace.  @then: a command it runs after the writes; @reviewed: wait for the review of what was
+    written too."""
     trace = tmp_path / "trace.txt"
     after = "TOOL run_command %s@@TURN@@" % then if then else ""
-    reply = "TOOL write_file %s\n%s@@END@@TURN@@%sDONE wrote it" % (target, SCRIPT, after)
+    targets = [target] if isinstance(target, str) else target
+    writes = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (t, SCRIPT) for t in targets)
+    reply = "%s%sDONE wrote it" % (writes, after)
     extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
              "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state")}
     extra.update(env or {})
@@ -801,3 +804,69 @@ def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_pa
     txt = _write_at_auto(tmp_path, ws, "my hooks/pre-commit", env=_old_git(tmp_path))
     assert "agent write protected" in txt, txt[-1500:]
     assert not (ws / "my hooks" / "pre-commit").exists()
+
+
+ORDINARY_WRITES = ["n0.txt", "n1.txt", "n2.txt"]
+NOBODY = "xwpe-nobody"              # no account of this name: only a stand-in of git knows its home
+
+
+def _git_saying(tmp_path, word, does):
+    """A stand-in git that runs the shell words @does for a question holding @word, and its environment."""
+    folder = tmp_path / "bin"
+    folder.mkdir(exist_ok=True)
+    (folder / "git").write_text('#!/bin/sh\ncase "$*" in *%s*) %s;; esac\nexec %s "$@"\n'
+                                % (word, does, shlex.quote(host_git.real_path())))
+    (folder / "git").chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+def _ordinary_writes(tmp_path, key, value, env):
+    """Three ordinary files written in a repository with @key set to @value: the trace, and no question."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", key, value)
+    txt = _write_at_auto(tmp_path, ws, ORDINARY_WRITES, env=env)
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert all((ws / name).exists() for name in ORDINARY_WRITES), txt[-1500:]
+    return txt
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_home_of_a_name_is_asked_of_git(tmp_path):
+    """The editor does not look a "~name" up itself, which could hold it for as long as the user database takes:
+    git says whose home it is, and the hooks folder named there is asked about."""
+    ws, their = tmp_path / "ws", tmp_path / "their"
+    _repo(ws)
+    their.mkdir()
+    (ws / "shared").mkdir()
+    (their / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _git(ws, "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    env = _git_saying(tmp_path, "xwpe.home", "echo %s; exit 0" % shlex.quote(str(their)))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env=env)
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_is_asked_about_only_where_it_is_a_path_and_once(tmp_path):
+    """A "~name" inside an alias's words costs no start of git.  One in an include costs one start, however many
+    files are written, and a name git has no home for is an answer too."""
+    starts = {}
+    for case, key, value in (("plain", "alias.x", "!true"), ("alias", "alias.x", "!~%s/bin/x" % NOBODY),
+                             ("include", "includeIf.onbranch:feat.path", "~%s/none.cfg" % NOBODY)):
+        where = tmp_path / case
+        where.mkdir()
+        env = _git_saying(where, "xwpe.home", "exit 128")
+        txt = _ordinary_writes(where, key, value, env)
+        starts[case] = len(re.findall(r"tool start n=\d+ family=(?:write-facts|checkpoint)-wait", txt))
+    assert starts["alias"] == starts["plain"], starts
+    assert starts["include"] == starts["plain"] + 1, starts
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("status", [128, 129], ids=["refused", "not-a-word-it-knows"])
+def test_a_git_that_will_not_say_where_it_is_installed_asks_nothing_more(tmp_path, status):
+    """A git that refuses the question about "%(prefix)/" has no such place: ordinary files are written without a
+    question."""
+    env = _git_saying(tmp_path, "xwpe.prefix", "exit %d" % status)
+    _ordinary_writes(tmp_path, "includeIf.onbranch:feat.path", "%(prefix)/none.cfg", env)

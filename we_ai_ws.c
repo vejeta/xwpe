@@ -14299,6 +14299,9 @@ static void ws_file_run_facts(const char *path, int *exec, int *shebang)
 #define WS_GIT_FACTS_FAILED "[AI] the files your git runs could not be listed: files git runs may be unmarked below"
 
 static int ws_git_answer_refused;         /* the last ws_git_answer got git's own refusal, not an answer that was lost */
+static int ws_git_answer_usage;           /* the last ws_git_answer asked in words this git does not have */
+static WsGitReply ck_hash_unread;         /* defined with the record of hashes, below */
+#define WS_GIT_EXIT_USAGE 129             /* git's status for words it does not know */
 
 /**
  * ws_git_answer - Ask git a question and take its whole answer.
@@ -14333,6 +14336,7 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  out = ws_git_run_with(WS_GITQ_FACTS, cmd, &status, user_files ? WS_GIT_KIND_FACTS_USER : WS_GIT_KIND_FACTS_REPO, WPE_CONTAIN_SIGN_NONE, &use);
  free(out);
  ws_git_answer_refused = ws_git_said_fatal(status);
+ ws_git_answer_usage = status == WS_GIT_EXIT_USAGE;
  if (ws_git_reply_of_done(status) != WS_GIT_YES) {
   ws_hash_keep_unread(ws_git_reply_of_done(status));
   free(ans.text);
@@ -14544,34 +14548,73 @@ static void ws_user_answer_free(WsUserAnswer *user)
  memset(user, 0, sizeof *user);
 }
 
-/* Asks git what it puts for "%(prefix)/" at the start of a path. */
-#define WS_GIT_PREFIX_ARGS "-c 'xwpe.prefix=%(prefix)/' config --type=path --get xwpe.prefix"
-
 /**
- * ws_git_prefix_learn - Ask git where it is installed, when a listing needs it and it has not said.
- * @listing: git's listing of a config, or NULL.
- *
- * What the user gets: a hooks folder or an include written "%(prefix)/..." is asked about like any other.  A
- * config with no such path costs no start of git.
+ * ws_git_path_of - Ask git what a path word of a config stands for.
+ * @key: the made-up setting the word is handed over in; @word: "%(prefix)/" or "~name/".
+ * Return: the malloc'd path with no slash at its end, "" when git refuses the question, NULL when it gave no
+ * answer (late, stopped, or not startable).
  */
-static void ws_git_prefix_learn(const char *listing, size_t len)
+static char *ws_git_path_of(const char *key, const char *word)
 {
+ char set[WPE_PATH_SIZE], quoted[WS_QUOTED_PATH_SIZE], args[WS_QUOTED_PATH_SIZE + WPE_PATH_SIZE], *out;
+ WsGitReply unread = ck_hash_unread;
  size_t n;
- char *out;
 
- if (!listing || !wpe_gitfacts_needs_prefix(listing, len)) return;
- out = ws_git_answer("", WS_GIT_PREFIX_ARGS, 1, &n);
- if (!out) return;
+ if (wpe_fmt_whole(set, sizeof set, "%s=%s", key, word) != WPE_FMT_OK ||
+     ws_quote_whole(quoted, sizeof quoted, set) != 0 ||
+     wpe_fmt_whole(args, sizeof args, "-c %s config --type=path --get %s", quoted, key) != WPE_FMT_OK)
+  return NULL;
+ out = ws_git_answer("", args, 1, &n);
+ if (!out) {
+  if (!ws_git_answer_refused && !ws_git_answer_usage) return NULL;
+  ck_hash_unread = unread;                       /* "there is none" is an answer: nothing was left unread */
+  return strdup("");
+ }
  for (n = strcspn(out, "\r\n"); n > 1 && out[n - 1] == '/'; n--) {}
  out[n] = '\0';
- wpe_gitfacts_prefix_set(out[0] == '/' ? out : "");
- free(out);
+ return out;
+}
+
+/** ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.  Return: 0, or -1 with no answer. */
+static int ws_git_home_learn(const char *name)
+{
+ char word[WPE_PATH_SIZE], *home;
+
+ if (wpe_fmt_whole(word, sizeof word, "~%s/", name) != WPE_FMT_OK) return -1;
+ home = ws_git_path_of("xwpe.home", word);
+ if (!home) return -1;
+ wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
+ free(home);
+ return 0;
+}
+
+/**
+ * ws_git_paths_learn - Ask git for what a listing's path words stand for, when it has not said: where it is
+ * installed ("%(prefix)/"), and whose home a "~name" is.
+ * @listing: git's listing of a config, or NULL.
+ *
+ * What the user gets: a hooks folder or an include written so is asked about like any other, and a slow user
+ * database makes him wait in git's box, which Esc stops, once for each name.  A config with no such path costs
+ * no start of git.
+ */
+static void ws_git_paths_learn(const char *listing, size_t len)
+{
+ char name[WPE_PATH_SIZE], *prefix;
+
+ if (!listing) return;
+ while (wpe_gitfacts_needs_home(listing, len, name, sizeof name))
+  if (ws_git_home_learn(name) != 0) return;
+ if (!wpe_gitfacts_needs_prefix(listing, len)) return;
+ prefix = ws_git_path_of("xwpe.prefix", "%(prefix)/");
+ if (!prefix) return;
+ wpe_gitfacts_prefix_set(prefix[0] == '/' ? prefix : "");
+ free(prefix);
 }
 
 /** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
 static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
 {
- ws_git_prefix_learn(user->text, user->len);
+ ws_git_paths_learn(user->text, user->len);
  if (user->refused) wpe_gitfacts_refuse(facts);
  else if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
           wpe_gitfacts_user_files_done(facts) != 0)
@@ -14756,7 +14799,7 @@ static int ws_included_ask(const char *dir, const char *top, const char *file, W
  if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
  text = ws_included_text(dir, file, "--includes", &len);
  if (!text) return ws_git_answer_refused ? 0 : -1;
- ws_git_prefix_learn(text, len);
+ ws_git_paths_learn(text, len);
  ok = ws_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
  free(text);
  return ok ? 0 : -1;
@@ -14811,7 +14854,7 @@ static int ws_included_show(const char *dir, const char *top, const char *file, 
  text = ws_included_text(dir, real, "--no-includes", &len);
  wpe_contain_facts_file_also(NULL);
  if (!text) return -1;
- ws_git_prefix_learn(text, len);
+ ws_git_paths_learn(text, len);
  ok = ws_listings_add(&kept->listing, text, len) == 0 &&
       wpe_gitfacts_take_hidden_config(found, text, len, top, file) == 0;
  free(text);
@@ -14860,7 +14903,7 @@ static int ws_included_listings(const char *dir, const char *top, const char *co
  size_t i;
  int ok;
 
- ws_git_prefix_learn(config, len);
+ ws_git_paths_learn(config, len);
  wpe_gitfacts_init(&seen);
  wpe_gitfacts_init(&outside);
  ok = wpe_gitfacts_take_config(&seen, config, len, top) == 0;
