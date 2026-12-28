@@ -133,6 +133,17 @@ def test_an_engine_that_started_with_a_looser_mode_is_ended_and_does_no_more_wor
     assert not (tmp_path / WROTE).exists(), "the refused engine went on and wrote a file (let go: %s)" % went
 
 
+# @scenario SC-ai-sandbox-init-1
+def test_the_sentence_of_a_refused_start_names_the_agent_once(tmp_path):
+    env = _env(tmp_path, TURNS_MOCK % json.dumps([_record(tools=["WebSearch"])]), own=False)
+    with WpeSession(str(tmp_path), TEXT, env_extra=env, filename="t.c") as s:
+        _send(s, "hello")
+        assert wait_trace(s, tmp_path / "h.trace", "host result", TURN_WAIT_S), "\n".join(s.display())
+        pane = "\n".join(pane_text_with_history(s, ["[agent] error: the engine started with a tool"]))
+    assert "[agent] error: the engine started with a tool" in pane, "the pane did not say why:\n" + pane
+    assert "[agent] error: [agent]" not in pane, "the line says twice who speaks:\n" + pane
+
+
 # @scenario SC-ai-sandbox-init-3
 def test_an_mcp_server_of_the_engines_own_settings_is_told_and_the_session_goes_on(tmp_path):
     init = _record(mcp_servers=[{"name": "mine", "status": "connected"}])

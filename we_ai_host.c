@@ -59,6 +59,9 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_WHAT      "the agent"
 #define HOST_ENDS      "Esc at the prompt ends the session"
 
+/* Who speaks, at the head of a pane line of the editor's own. */
+#define HOST_SPEAKER   "[agent] "
+
 /* The control-request subtype that asks the CLI to stop the turn it is in, and
    the prefix of the request ids the editor mints for it (each id is fresh so a
    reply can be told from an earlier one). */
@@ -2335,7 +2338,8 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
  h->init_refused = 1;
  wpe_ai_trace("host init refused: %s", why);
  wpe_child_end_detached(&h->child, SIGKILL);        /* the task was sent before this event came: the engine and its group end now */
- if (ev->on_result) ev->on_result(why, 1, ud);
+ if (ev->on_result)                  /* a turn's error is shown after "[agent] error: ": the speaker is named once */
+  ev->on_result(strncmp(why, HOST_SPEAKER, strlen(HOST_SPEAKER)) ? why : why + strlen(HOST_SPEAKER), 1, ud);
  return 1;
 }
 
