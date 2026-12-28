@@ -521,6 +521,44 @@ def test_keys_reach_the_editor_while_scala_cli_setup_ide_runs(tmp_path):
 SETUP_CANCELLED = "scala-cli setup-ide cancelled"
 
 
+# A setup that says when it was asked to end, and ends then.
+FAKE_SCALA_CLI_TELLS = """#!/bin/sh
+trap 'echo asked > "$SETUP_PID.asked"; exit 0' TERM
+echo $$ > "$SETUP_PID"
+@@STAY@@
+"""
+
+
+# @scenario SC-debug-76
+def test_the_editors_end_asks_a_running_setup_to_end_before_killing_it(tmp_path):
+    """SIGTERM to the editor while `scala-cli setup-ide` runs: the setup is
+    asked to end, so it can leave the files it is writing whole, instead of
+    being killed where it stands with what else is left at the end."""
+    env = _scala_setup_env(tmp_path)
+    gate = program_gate.ProgramGate(tmp_path)
+    _write_executable(str(tmp_path / "bin" / "scala-cli"),
+                      gate.fill_markers(FAKE_SCALA_CLI_TELLS, "sh"))
+    setup = 0
+    try:
+        with WpeSession(str(tmp_path), SCALA_SEED, filename="A.scala",
+                        wait=1.5, env_extra=env,
+                        answer_server_start=True) as w:
+            w.key(ALT_Q, delay=0.4)
+            w.key("e", delay=0.3)
+            assert _wait_for(w, lambda: _read_pid(str(tmp_path / "setup.pid")),
+                             SETUP_START_S), \
+                "Alt-Q E should start scala-cli setup-ide:\n%s" % _screen(w)
+            setup = _read_pid(str(tmp_path / "setup.pid"))
+            os.kill(w.proc.pid, signal.SIGTERM)
+            w.ended_within(EDITOR_END_S, "the editor to end on SIGTERM")
+        assert _wait_for_gone([setup], GONE_MARGIN_S), \
+            "the setup (pid %d) outlived the editor" % setup
+        assert (tmp_path / "setup.pid.asked").exists(), \
+            "the setup was killed without being asked to end"
+    finally:
+        _kill_quietly([setup] if setup else [])
+
+
 # @scenario SC-debug-76
 def test_esc_cancels_scala_cli_setup_ide_and_nothing_starts_after(tmp_path):
     """Esc while `scala-cli setup-ide` runs ends it, says so, and Metals

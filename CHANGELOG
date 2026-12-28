@@ -30,6 +30,10 @@ Bugs fixed in 1.6.x:
 * Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
   past your function, often to the end of the program, and so did F8 after a
   Pause in a call such as read_line.  They stop on your line, as with gdb.
+* A command refused because it would show a place your credentials are kept in
+  said only that "the sandbox view lists" your folder. The line now names the
+  folder that shows the place, the folder that keeps it from being hidden, and
+  which one to change.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
