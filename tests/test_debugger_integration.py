@@ -18451,6 +18451,29 @@ def test_a_scala_file_takes_a_breakpoint(tmp_path):
                          STEP_TIMEOUT_S), _screen(w)
 
 
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_says_a_projects_removed_header_is_gone(tmp_path, folder, gdb_interface):
+    """A project compiles by relative names, so gdb names a header by one; a
+    header of the user's removed during the session is still said, not
+    stepped out of like a library's."""
+    _need("gcc", "gdb")
+    (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / folder / "twice.h").write_text(HEADER_TEXT)
+    named = folder + "/twice.h" if folder else "twice.h"
+    (tmp_path / "p.c").write_text(HEADER_MAIN % named)
+    project = HEADER_PRJ + "BREAKPOINTS=\tp.c:%d\n" % HEADER_MAIN_LINE
+    (tmp_path / "p.prj").write_text(project)
+    with WpeSession(str(tmp_path), project, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "twice(3)" in (_marked_text(w) or ""))
+        (tmp_path / folder / "twice.h").unlink()
+        w.key(F7, delay=1.0)
+        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+
+
 def _listed_windows(w, name):
     """How many windows the Window list names @name."""
     w.key(ALT_0, delay=0.8)

@@ -3623,7 +3623,8 @@ Changes
   names the project's files from the project's folder, and the editor looked
   for them from the folder the File Manager had last shown.  In the same
   state, a source of yours removed during the session was stepped over like
-  library code; the box says it cannot be found.
+  library code, as was a header in a subfolder of the project under gdb; the
+  box says it cannot be found.
 
 * A stop no longer opens a second window of a file you already have open when
   the compiler or your source named it through "." or ".." (FILES=../src/p.c,
