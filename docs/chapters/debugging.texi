@@ -191,6 +191,8 @@ Under pdb, a step off the end of a function of yours that a library
 called, or past the last line of your script, runs through the library
 and opens none of its files.  A library file you have open, or a line of
 it with a breakpoint of yours, is shown at its stop as any file of yours.
+So F7 on a call into a library file you do not have open goes on to your
+next line: open the file first to step into it.
 jdb is not sent a signal: it is told @code{suspend}, which stops every
 thread of the Java VM and leaves jdb with no current thread.  xwpe lists
 the threads, makes current the first one that runs your code, and puts

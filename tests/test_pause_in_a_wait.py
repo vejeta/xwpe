@@ -592,21 +592,59 @@ PLAIN_FIRST_LINE = (
     "    print(''.join(traceback.format_exception_only(type(e), e)).splitlines()[0])\n")
 
 
-LONG_EXIT_TEXTS = (6000, 20000)     # longer than a line the editor holds, and than pdb's answer
+# Longer than a line the editor holds, and than pdb's answer; the last one ends in pdb's own words.
+LONG_EXIT_TEXTS = {"6000": "'q' * 6000", "20000": "'q' * 20000",
+                   "ends_like_pdb": "'q' * 9000 + 'Exit status: 0'"}
 
 
 # @scenario SC-debug-45
-@pytest.mark.parametrize("length", LONG_EXIT_TEXTS)
-def test_sys_exit_with_a_very_long_text_keeps_the_code_and_says_it_is_cut(tmp_path, length):
+@pytest.mark.parametrize("text", list(LONG_EXIT_TEXTS.values()), ids=list(LONG_EXIT_TEXTS))
+def test_sys_exit_with_a_very_long_text_keeps_the_code_and_says_it_is_cut(tmp_path, text):
     """A text too long to show whole still ends the session with code 1: Messages holds its
     start and a line that says it is cut."""
     require("python3")
-    seed = "import sys\nsys.exit('q' * %d)\n" % length
+    seed = "import sys\nsys.exit(%s)\n" % text
     with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_START_S,
                           what="the end of the program with its code"), _text(w)
         assert "qqqqqqqq" in _text(w) and "the line above is cut" in _text(w), _text(w)
+
+
+# Texts that begin like a status and are none.
+TEXTS_LIKE_A_STATUS = ("404 not found", "None of them", "True story", "False alarm")
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("text", TEXTS_LIKE_A_STATUS, ids=["number", "none", "true", "false"])
+def test_sys_exit_with_a_text_that_begins_like_a_status_says_the_text(tmp_path, text):
+    require("python3")
+    first, rest = text.split(" ", 1)
+    seed = "import sys\nsys.exit(' '.join(['%s', '%s']))\n" % (first, rest)
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_START_S,
+                          what="the end of the program with its code"), _text(w)
+        assert text in _text(w), _text(w)
+
+
+# Lines of his that hold the words pdb ends a program with.
+PY_SPEAKS_LIKE_PDB = ("rc = 3\nprint('Exit status: ', rc)\n"
+                      "print('The program finished')\nprint('on')\n")
+
+
+# A step onto such a line is a stop like any other.
+# @scenario SC-debug-45
+def test_a_line_of_his_with_pdbs_end_words_does_not_end_the_session(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_SPEAKS_LIKE_PDB, filename="p.py", wait=2.0) as w:
+        w.key("\033[19~", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        for line in (2, 3, 4):
+            w.key("\033[19~", delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
+                              what="the step to line %d" % line), _text(w)
 
 
 def _plain_python_says(tmp_path, script):

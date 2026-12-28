@@ -3609,7 +3609,13 @@ Changes
 * Under pdb, F8 off the end of a function of yours that a library called runs
   through the library to your own line and opens none of its files.  A library
   file you have open, or a line of it with a breakpoint of yours, is shown at
-  its stop like any file of yours.
+  its stop like any file of yours.  F7 on a call into a library file you do not
+  have open no longer opens it: it goes on to your next line.
+
+* Under pdb, sys.exit with a text that begins with a number, None, True or
+  False, such as "404 not found", shows the text.  A line of your script that
+  holds pdb's own words, such as print('Exit status: ', rc), no longer ends the
+  session when you step onto it.
 
 * Under pdb, sys.exit with a very long text ends the session with code 1 and
   Messages shows the start of the text, saying it is cut.  The text was lost,

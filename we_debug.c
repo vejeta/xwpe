@@ -1967,13 +1967,13 @@ extern char *e_d_msg[];                        /* the debugger's words */
 #define E_D_GDB_EXIT_CODE   "exited with code "
 #define E_D_GDB_EXIT_BASE   8
 /* What pdb prints when the script calls sys.exit(N). */
-#define E_D_PDB_EXIT_STATUS "Exit status: "
+#define E_D_PDB_EXIT_STATUS "The program exited via sys.exit(). Exit status: "
 /* The status Python gives when sys.exit() is given a text, not a number. */
 #define E_D_PDB_EXIT_TEXT_CODE 1
 static long e_d_pdb_exit_status_of(const char *word);
 /* What pdb prints when the script runs off its end: a normal end, code 0,
    as gdb's "exited normally" is. */
-#define E_D_PDB_FINISHED    "The program finished"
+#define E_D_PDB_FINISHED    "The program finished and will be restarted"
 /* What pdb prints when it stops at the end of a function ("return"). */
 #define E_D_PDB_RETURN      "--Return--"
 /* What pdb prints when SIGINT interrupts the running script. */
@@ -18525,6 +18525,25 @@ typedef struct {
 } E_D_PDB_SPILL;
 
 /**
+ * e_d_pdb_own_line - Where @text holds @words at the start of a line.
+ * @mid_line: @text starts inside a line.
+ *
+ * pdb writes its end lines so, while a line of the user's that it lists
+ * stands after "-> " and a text of his sys.exit after pdb's own words.
+ * Return: the words' place, or NULL.
+ */
+static const char *e_d_pdb_own_line(const char *text, int mid_line,
+                                    const char *words)
+{
+ const char *p;
+
+ for (p = strstr(text, words); p; p = strstr(p + 1, words))
+  if (p == text ? !mid_line : p[-1] == '\n')
+   return(p);
+ return(NULL);
+}
+
+/**
  * e_d_pdb_spill - Note a "--Return--" or a stop line in the oldest part of a
  * pdb answer too long for the buffer.
  * @ctx: an E_D_PDB_SPILL.
@@ -18537,9 +18556,8 @@ static void e_d_pdb_spill(void *ctx, char *text, int mid_line)
 {
  E_D_PDB_SPILL *sp = ctx;
  const char *stop = e_d_pdb_find_stop(text);
- const char *end = strstr(text, E_D_PDB_EXIT_STATUS);
+ const char *end = e_d_pdb_own_line(text, mid_line, E_D_PDB_EXIT_STATUS);
 
- (void)mid_line;
  /* sys.exit of a long text: the line's start names the end and the code,
     and leaves the buffer before the answer is whole. */
  if (end && !sp->exit_line[0])
@@ -18849,29 +18867,47 @@ static void e_d_pdb_send_on(const char *cmd)
 }
 
 /**
- * e_d_pdb_exit_status_of - The process status of what pdb printed after
- * "Exit status: ", by Python's own rule for sys.exit(x): None is 0, an int
- * is itself (True is 1), anything else (a text, a tuple) is 1.
- * @word: the rest of pdb's line.
- * Return: the status.  pdb prints str(x), so the text '3' reads as the
+ * e_d_pdb_line_is - Is the rest of this line exactly @word?
+ */
+static int e_d_pdb_line_is(const char *rest, const char *word)
+{
+ size_t n = strlen(word);
+
+ if (strncmp(rest, word, n))
+  return(0);
+ return(rest[n] == '\n' || rest[n] == '\r' || rest[n] == '\0');
+}
+
+/**
+ * e_d_pdb_exit_code_word - Is what pdb printed after "Exit status: " a
+ * status, and no text of the user's?
+ * @word: the rest of pdb's line; @code: receives the process status, by
+ * Python's own rule for sys.exit(x): None is 0, an int is itself (True is 1).
+ * Return: 1 for a status.  pdb prints str(x), so the text '3' reads as the
  * number 3: the one case Python tells apart and this cannot.
+ */
+static int e_d_pdb_exit_code_word(const char *word, long *code)
+{
+ char *end;
+
+ *code = strtol(word, &end, 10);
+ if (end != word && e_d_pdb_line_is(end, ""))
+  return(1);
+ *code = e_d_pdb_line_is(word, "True");
+ return(*code || e_d_pdb_line_is(word, "") || e_d_pdb_line_is(word, "None") ||
+        e_d_pdb_line_is(word, "False"));
+}
+
+/**
+ * e_d_pdb_exit_status_of - The process status of what pdb printed after
+ * "Exit status: ": anything that is no status (a text, a tuple) is 1.
+ * @word: the rest of pdb's line.
  */
 static long e_d_pdb_exit_status_of(const char *word)
 {
- char *end;
- long code = strtol(word, &end, 10);
+ long code;
 
- if (*word == '\n' || *word == '\r' || *word == '\0')
-  return(0);                   /* pdb prints str(SystemExit(None)), which is empty */
- if (end != word && (*end == '\n' || *end == '\r' || *end == '\0'))
-  return(code);
- if (!strncmp(word, "None", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
-  return(0);
- if (!strncmp(word, "True", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
-  return(1);
- if (!strncmp(word, "False", 5) && (word[5] == '\n' || word[5] == '\r' || word[5] == '\0'))
-  return(0);
- return(E_D_PDB_EXIT_TEXT_CODE);
+ return(e_d_pdb_exit_code_word(word, &code) ? code : E_D_PDB_EXIT_TEXT_CODE);
 }
 
 /* Said under the start of a text too long to show whole. */
@@ -18892,13 +18928,13 @@ static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
  char line[E_D_LINE_MAX];
  const char *nl;
  size_t len;
+ long code;
  int cut;
 
  if (!p)
   return;
  p += strlen(E_D_PDB_EXIT_STATUS);
- if (*p == '-' || (*p >= '0' && *p <= '9') || !strncmp(p, "None", 4) ||
-     !strncmp(p, "True", 4) || !strncmp(p, "False", 5))
+ if (e_d_pdb_exit_code_word(p, &code))
   return;
  nl = strchr(p, '\n');
  len = nl ? (size_t)(nl - p) : strlen(p);
@@ -18925,12 +18961,13 @@ static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
  */
 static int e_d_pdb_say_end(FENSTER *f, const char *text)
 {
- const char *end = strstr(text, E_D_PDB_EXIT_STATUS);
+ int mid_line = e_d_pdb_run.reply.mid_line;
+ const char *end = e_d_pdb_run.spill.exit_line;  /* handed on: it came first */
 
- if (!end && e_d_pdb_run.spill.exit_line[0])
-  end = e_d_pdb_run.spill.exit_line;
+ if (!end[0])
+  end = e_d_pdb_own_line(text, mid_line, E_D_PDB_EXIT_STATUS);
  if (!end)
-  end = strstr(text, E_D_PDB_FINISHED);
+  end = e_d_pdb_own_line(text, mid_line, E_D_PDB_FINISHED);
  if (!end)
   return(0);
  e_d_switch_out(0);
