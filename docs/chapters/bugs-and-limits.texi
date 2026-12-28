@@ -121,6 +121,10 @@ after it that arrive between two looks are read as one Alt key, as they are at
 any other time; the action is then not stopped.  Press @kbd{Esc} alone.
 A Save is never stopped, and a work that runs inside a callback of the editor
 (an assistant's edit, a reload) looks at no key.
+@item A network mount that stopped answering
+The end of the editor does not wait for such a mount.  A Save, opening a
+file, the start of the editor and the File Manager can still wait for it, and
+the editor takes no key until the mount answers or is unmounted.
 @item Scala hover/completion need an LTS JDK for Metals (auto-handled)
 Metals' presentation compiler (hover, completion, go-to-definition) runs on the
 JVM Metals itself uses, @emph{not} the project's @code{//> using jvm} build JVM.

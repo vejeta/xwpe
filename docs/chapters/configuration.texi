@@ -1154,7 +1154,17 @@ that no copy could be written, and that the backup holds the text from before
 the Save).  If the disk is slow for the whole folder, the copy is slow too
 and may not be whole in time; it is never a short file, because it is made under a
 temporary name and renamed.  A crash, and
-@code{SIGKILL}, end the editor without this save.  Two windows that would
+@code{SIGKILL}, end the editor without this save.
+
+A file whose folder does not answer within two seconds (a network mount that
+died), or does not take the copy (no permission, a read-only or full disk),
+is written instead into a folder of the editor's own,
+@file{rescue/@var{pid}} in the state folder (@file{$XDG_STATE_HOME/xwpe},
+else @file{~/.local/state/xwpe}), under the same name.  The end waits six
+seconds for folders in all.  The report names each copy, and the next start
+names the folder; start @command{wpe -r} there to reopen them.
+
+Two windows that would
 write the same name (two new windows, which are both @file{Noname}, or two
 windows on one file) each get a copy: the second is @file{NAME.ESV.2}, the
 third @file{NAME.ESV.3}, and the report names each.  A name that ends in

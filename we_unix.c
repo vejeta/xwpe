@@ -64,6 +64,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fmt.h"
 #include "we_fit.h"
 #include "we_crash_say.h"
+#include "we_far.h"
 #include "we_paint.h"
 #include "we_shown.h"
 #include "we_testseam.h"
@@ -1528,24 +1529,108 @@ static void e_err_save_note(const char *shown, int saved, const char *copy)
  e_esv_results++;
 }
 
+/* The end's wait for folders that do not answer, and where it keeps the copies
+   that cannot stand beside their files. */
+static struct {
+ long by;                    /* the clock when the wait is over (WPE_FAR_END_MS) */
+ int state_answers;          /* the state folder was asked, and answered */
+ WpeOwnDir dir;              /* the folder for those copies ("" until one is needed) */
+ int used;                   /* a copy was written there */
+} e_esv_far;
+
+/**
+ * e_err_save_reaches - Does @folder answer within what is left of the end's wait?
+ *
+ * The last folder that was silent is not asked again, so the windows of one dead
+ * mount wait once.
+ */
+static int e_err_save_reaches(const char *folder)
+{
+ static char silent[WPE_PATH_SIZE];
+ long left = e_esv_far.by - wpe_end_clock_ms();
+
+ if (silent[0] != '\0' && strcmp(silent, folder) == 0)
+  return(0);
+ if (left > WPE_FAR_ANSWER_MS)
+  left = WPE_FAR_ANSWER_MS;
+ if (wpe_far_answers(folder, (int)left))
+  return(1);
+ if (wpe_path_copy(silent, sizeof silent, folder) != 0)
+  silent[0] = '\0';                 /* too long to remember: it is asked again */
+ return(0);
+}
+
+/**
+ * e_err_save_in_state - Write a window's rescue copy in this editor's folder
+ * below the state folder, because its own folder is silent or refused it.
+ * @f: the window; @shown: receives the copy's name when it was written; @n: its
+ * size.
+ * Return: 0 when written, -1 when not.
+ */
+static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
+{
+ char name[WPE_NAME_SIZE], path[WPE_PATH_SIZE];
+ WpeWriteOutcome o;
+ int fit, k;
+
+ if (!e_esv_far.state_answers || (e_esv_far.dir.path[0] == '\0' && wpe_write_rescue_dir(&e_esv_far.dir) != 0))
+  return(-1);
+ for (k = 1; k <= E_COPY_NAMES_MAX; k++)
+ {
+  fit = (k == 1 ? WPE_FMT_WHOLE(name, "%s%s", f->datnam, E_ESV_SUFFIX)
+                : WPE_FMT_WHOLE(name, "%s%s.%d", f->datnam, E_ESV_SUFFIX, k));
+  if (fit != WPE_FMT_OK || wpe_path_join(path, sizeof path, e_esv_far.dir.path, name) != 0)
+   return(-1);
+  if (wpe_write_copy_new(f, path, &o) == 0)
+  {
+   e_err_save_remember(f, &o);
+   e_esv_far.used = 1;
+   (void)wpe_fmt_shown(shown, n, "%s", o.path);
+   return(0);
+  }
+  if (!o.planted)
+   return(-1);
+ }
+ return(-1);
+}
+
 /**
  * e_err_save_one - Keep the work of one window and note it for the report.
  * @f: a text window with unsaved changes.
+ *
+ * Beside its file when the folder answers and takes the copy, else in the state
+ * folder: the text is not lost to a dead mount or a folder that refuses.
  */
 static void e_err_save_one(FENSTER *f)
 {
  char shown[WPE_PATH_SIZE];
- int saved;
+ int saved = 0;
 
  f->copies.rescue_path[0] = '\0';
- saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ (void)wpe_fmt_shown(shown, sizeof shown, "%s", f->datnam);
+ if (e_err_save_reaches(f->dirct))
+  saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ if (!saved)
+  saved = (e_err_save_in_state(f, shown, sizeof shown) == 0);
  e_err_save_note(shown, saved, f->copies.rescue_path);
+}
+
+/**
+ * e_err_save_begin - Start the end's wait, and ask the state folder while there
+ * is time: it is where the copies go when a window's folder takes the rest.
+ */
+static void e_err_save_begin(void)
+{
+ char state[WPE_PATH_SIZE];
+
+ e_esv_far.by = wpe_end_clock_ms() + WPE_FAR_END_MS;
+ e_esv_far.state_answers = (wpe_state_dir(state, sizeof state) == 0 && e_err_save_reaches(state));
 }
 
 void e_err_save()
 {
  ECNT *cn = WpeEditor;
- int i;
+ int i, begun = 0;
 
  /* Once per run: the error exit and a signal can both reach it. */
  if (e_esv_started || !cn)
@@ -1556,8 +1641,13 @@ void e_err_save()
  {
   if (!e_err_save_wanted(cn->f[i]))
    continue;
+  if (!begun)
+   e_err_save_begin();
+  begun = 1;
   e_err_save_one(cn->f[i]);
  }
+ if (e_esv_far.used)
+  wpe_write_rescue_note(e_esv_far.dir.path);
  e_esv_running = 0;
 }
 
