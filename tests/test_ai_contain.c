@@ -3103,6 +3103,25 @@ static int has_entry(const WpeGitScan *s, int kind, const char *tail)
 	return (int)n;
 }
 
+/** the_walk_in_parts_finds_the_same - A look in the smallest parts takes more than one and finds @entries below @root. */
+static void the_walk_in_parts_finds_the_same(const char *root, size_t entries)
+{
+	WpeGitWalk k;
+	int parts = 0, rc;
+
+	chk("the look in parts begins", wpe_git_walk_begin(&k, root), 0);
+	do {
+		/* a time long gone: each part ends after one folder */
+		rc = wpe_git_walk_on(&k, -1);
+		parts++;
+	} while (rc > 0);
+	chk("it ends well", rc, 0);
+	chk("it gives the editor back in between", parts > 3, 1);
+	chk("it finds the same entries", (int)k.found.n, (int)entries);
+	chk("a repository below is one of them", has_entry(&k.found, WPE_GIT_FOLDER, "/sub/inner/.git"), 1);
+	wpe_git_walk_free(&k);
+}
+
 /* @scenario SC-ai-contain-97 */
 static void test_the_scan_finds_every_git_entry_a_workspace_holds(void)
 {
@@ -3143,6 +3162,15 @@ static void test_the_scan_finds_every_git_entry_a_workspace_holds(void)
 	chk("a link named .git, watched only", has_entry(&s, WPE_GIT_LINK, "/ln/.git"), 1);
 	chk("a folder of the bare shape", has_entry(&s, WPE_GIT_BARE, "/bare"), 1);
 	chk("no bound was hit", s.partial, 0);
+	the_walk_in_parts_finds_the_same(root, s.n);
+	wpe_git_scan_free(&s);
+	chk("the look for the own one alone runs", wpe_git_scan_own(root, &s), 0);
+	chk("the own one is there", has_entry(&s, WPE_GIT_FOLDER, "/.git"), 1);
+	chk("no folder below was looked at", (int)s.folders + has_entry(&s, WPE_GIT_FOLDER, "/sub/inner/.git"), 0);
+	wpe_git_scan_free(&s);
+	snprintf(p, sizeof p, "%s/bare", root);
+	chk("from a folder without one", wpe_git_scan_own(p, &s), 0);
+	chk("the one above is found", s.n == 2 && s.v[1].outside, 1);
 	wpe_git_scan_free(&s);
 	rm_tree(root);
 }

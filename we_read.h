@@ -236,6 +236,17 @@ WPE_READ_RESULT char *wpe_read_text_fd(int fd, const WpeReadAsk *ask, size_t *le
    on the descriptor, listed with fdopendir. */
 WPE_READ_RESULT DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o);
 
+/** wpe_read_set_far_hook - Name who tells whether a folder answers
+ * (wpe_far_answers); NULL: nobody is asked. */
+void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms));
+
+/** wpe_read_mount_silent - Is @path a mount point that does not answer?
+ *
+ * What the user gets: a walk leaves a dead mount out, and wpe_read_folder
+ * refuses it, where either would sleep in the kernel.
+ */
+int wpe_read_mount_silent(const char *path);
+
 /* What an entry of that folder is, asked of the folder's descriptor and the
    entry's name, never of a joined path.  A link is reported as a link.
    Returns 0 or -1. */

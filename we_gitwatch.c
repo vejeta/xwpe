@@ -145,10 +145,17 @@ struct WpeGitWatch {
  WpeGitDirStack places, mains, bares;         /* hosted: the folders written beside the workspace; git folders that had
                                                  no commondir; bare ones that held no .git of their own */
  WpeGitDirStack progs;                        /* hosted: what git could run in the mains, at the start or said since */
- WpeGitDirStack made;                         /* hosted: the empty names made for the session, "path/inode" */
+ WpeGitDirStack made;                         /* hosted: the empty names made for the session, by it or by one that
+                                                 went on when it began: path, a slash, the numbers of the look */
+ char record[WPE_PATH_SIZE];                  /* the file of its journal, "" before it is written */
  WpeGitDirStack stuck, named;                 /* hosted: what was said once already: a thing that could not be moved
                                                  or held; a new repository */
+ WpeGitDirStack told;                         /* hosted: what each line named, once for each line (gw_host_may_tell) */
  long long scan_due_ms;                       /* hosted: when the next look for new repositories may be made */
+ WpeGitWalk walk;                             /* hosted: that look, made in parts while the session goes on */
+ size_t walk_next;                            /* the folder it takes next: 0 the workspace, then the @places */
+ int walking;                                 /* a look has begun and has more to do */
+ int short_said;                              /* the user was told that not every folder was looked at */
  int began;                                   /* it watches a command of this editor (not one read back from a journal) */
  time_t started;
  WpeGitScan scan;
@@ -183,6 +190,14 @@ static void gw_tell(WpeGitWatch *w, const char *line)
   w->say(line, w->say_data);
 }
 
+/** gw_one_line - Show the control bytes of a name as "?": a line break in one would begin a line of its own. */
+static void gw_one_line(char *line)
+{
+ for (; *line; line++)
+  if ((unsigned char)*line < ' ' || *line == 0x7f)
+   *line = '?';
+}
+
 /** gw_tellf - Say one line made of a format and the words it names (a path, a reason). */
 static void gw_tellf(WpeGitWatch *w, const char *fmt, ...) WPE_FMT_PRINTF(2, 3);
 static void gw_tellf(WpeGitWatch *w, const char *fmt, ...)
@@ -191,8 +206,10 @@ static void gw_tellf(WpeGitWatch *w, const char *fmt, ...)
  va_list ap;
 
  va_start(ap, fmt);
- if (wpe_fmt_vshown(line, sizeof line, fmt, ap) == WPE_FMT_OK)
+ if (wpe_fmt_vshown(line, sizeof line, fmt, ap) == WPE_FMT_OK) {
+  gw_one_line(line);
   gw_tell(w, line);
+ }
  va_end(ap);
 }
 
@@ -2428,8 +2445,8 @@ static int gw_check_dir(WpeGitWatch *w, GwDir *d)
 #endif
 
 #define GW_FIRST_SCAN_MS  10000   /* the first look for new repositories while a session goes on */
-#define GW_SCAN_EVERY_MS   5000   /* the least between two of them */
-#define GW_SCAN_SHARE       100   /* and at least this many times what the last one took */
+#define GW_SCAN_EVERY_MS   5000   /* from the end of one to the next */
+#define GW_SCAN_PART_MS      10   /* how long a part of one may keep the editor from the user's keys */
 
 /** gw_now_ms - A clock that only goes forward, in milliseconds. */
 static long long gw_now_ms(void)
@@ -2490,7 +2507,7 @@ static int gw_has_own_git(const char *dir, char *p, size_t n)
 /** gw_host_note - What a hosted session keeps of one entry that was there at its start. */
 static int gw_host_note(WpeGitWatch *w, GwSnap *s)
 {
- char inner[WPE_PATH_SIZE];
+ char inner[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
 
  if (s->e.kind == WPE_GIT_BARE && !gw_has_own_git(s->e.path, inner, sizeof inner) &&
      gw_stack_add(&w->bares, s->e.path) != 0)
@@ -2499,7 +2516,8 @@ static int gw_host_note(WpeGitWatch *w, GwSnap *s)
   s->old_fd1 = open(s->e.path, GW_KEEP_OPEN | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) + 1;
  if (s->e.kind == WPE_GIT_LINK)
   return 0;
- return gw_host_main(w, s->e.gitdir) || gw_host_main(w, s->e.common) ? -1 : 0;
+ (void)wpe_git_follow(s->e.path, gitdir, common);     /* a folder of the bare shape can be led elsewhere too */
+ return gw_host_main(w, s->e.gitdir) || gw_host_main(w, s->e.common) || gw_host_main(w, common) ? -1 : 0;
 }
 
 /** gw_snap_of - The entry at @path as it was at the start, or NULL. */
@@ -2546,6 +2564,46 @@ static int gw_host_add_place(WpeGitWatch *w, const char *place)
 #define GW_WORKTREE_FOLDERS "worktrees"
 #define GW_OWN_CONFIG       "config.worktree"
 
+#define GW_SAME_LINES  3      /* how often one thing is named in a session: a command could change it for hours */
+#define GW_ALL_LINES  40      /* and how many lines such things make in all */
+#define GW_MORE_LINES " It is not named again while this session lasts."
+#define GW_KEPT_MAX  100      /* how many things a session sets aside before it removes a commondir instead */
+
+/** gw_told_times - How many lines have named @key? */
+static int gw_told_times(const WpeGitWatch *w, const char *key)
+{
+ size_t i;
+ int times = 0;
+
+ for (i = 0; i < w->told.n; i++)
+  times += strcmp(w->told.v[i], key) == 0;
+ return times;
+}
+
+/**
+ * gw_host_may_tell - May the thing @key be named once more?  @last: set when it is the last time.
+ *
+ * What the user gets: a command that changes a thing again and again cannot fill the pane, where the lines
+ * that matter would be lost; the last line says that no more come.
+ */
+static int gw_host_may_tell(WpeGitWatch *w, const char *key, int *last)
+{
+ int before = gw_told_times(w, key);
+
+ *last = 0;
+ if (w->told.n >= GW_ALL_LINES || before >= GW_SAME_LINES)
+  return 0;
+ if (wpe_git_dirs_push(&w->told, key) != 0)
+  return 0;
+ if (w->told.n == GW_ALL_LINES) {
+  gw_tell(w, "[AI] many things that git could run were added or changed since the session began. The rest is not "
+             "named: look at the hooks and the config of the repositories here, new ones too, before you run git.");
+  return 0;
+ }
+ *last = before == GW_SAME_LINES - 1;
+ return 1;
+}
+
 /** What gw_host_program works on. */
 typedef struct { WpeGitWatch *w; const char *dir; int tell; } GwProgram;
 
@@ -2554,7 +2612,8 @@ static int gw_host_program(const char *what, const char *content, void *data)
 {
  GwProgram *g = data;
  WpeRunHashStream s;
- char hex[WPE_RUNHASH_HEX], mark[WPE_PATH_SIZE];
+ char hex[WPE_RUNHASH_HEX], mark[WPE_PATH_SIZE], key[WPE_PATH_SIZE];
+ int last;
 
  wpe_runhash_stream_begin(&s);
  wpe_runhash_stream_add(&s, what, strlen(what) + 1);
@@ -2562,10 +2621,13 @@ static int gw_host_program(const char *what, const char *content, void *data)
  wpe_runhash_stream_hex(&s, hex);
  if (wpe_path_join(mark, sizeof mark, g->dir, hex) != 0 || gw_stack_has(&g->w->progs, mark))
   return 0;
+ if (g->tell) {
+  if (wpe_path_join(key, sizeof key, g->dir, what) != 0 || !gw_host_may_tell(g->w, key, &last))
+   return 0;                                    /* not noted either: the notes do not grow with the changes */
+  gw_tellf(g->w, "[AI] %s: %s was added or changed since the session began, by you or by the command, and git may "
+                 "run a program for it. Look at it before you run git there.%s", g->dir, what, last ? GW_MORE_LINES : "");
+ }
  (void)gw_stack_add(&g->w->progs, mark);
- if (g->tell)
-  gw_tellf(g->w, "[AI] %s: %s was added or changed during the session, by you or by the command, and git may run "
-                 "a program for it. Look at it before you run git there.", g->dir, what);
  return 0;
 }
 
@@ -2626,10 +2688,11 @@ static int gw_entry_changed_since(const char *dir, const char *leaf, time_t sinc
  int changed = 0;
  DIR *d = wpe_path_join(all, sizeof all, dir, leaf) == 0 ? gw_folder_list(dir, leaf) : NULL;
 
- while (d && !changed && (e = readdir(d)) != NULL)
+ if (!d)
+  return gw_changed_since(dir, leaf, since);       /* one that cannot be listed says so by its own time */
+ while (!changed && (e = readdir(d)) != NULL)
   changed = strcmp(e->d_name, "..") != 0 && gw_changed_since(all, e->d_name, since);
- if (d)
-  closedir(d);
+ closedir(d);
  return changed;
 }
 
@@ -2706,6 +2769,41 @@ static int gw_made_look(const char *text, WpeSeen *s)
  return 0;
 }
 
+/* Two sessions can go on in one repository, in two editors or in one.  The names made for the first are held by
+   the second too, and a name that is removed is held by nobody: the last session that ends takes them away. */
+
+/** gw_made_others - The marks of the names that the running sessions but @w record.  @out is freed by the caller. */
+static void gw_made_others(const WpeGitWatch *w, WpeGitDirStack *out);
+
+/** gw_made_is_here - Is the name of @mark in a git folder that was there when @w began? */
+static int gw_made_is_here(const WpeGitWatch *w, const char *mark)
+{
+ char path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ size_t i;
+
+ gw_dirname_of(mark, path);           /* off with the numbers, then with the name */
+ gw_dirname_of(path, dir);
+ if (gw_stack_has(&w->mains, dir))
+  return 1;
+ for (i = 0; i < w->nsnaps; i++)
+  if (strcmp(w->snaps[i].e.gitdir, dir) == 0)
+   return 1;
+ return 0;
+}
+
+/** gw_made_share - Take over from the sessions that go on the names they made in the repositories of this one. */
+static void gw_made_share(WpeGitWatch *w)
+{
+ WpeGitDirStack others;
+ size_t i;
+
+ gw_made_others(w, &others);
+ for (i = 0; i < others.n; i++)
+  if (gw_made_is_here(w, others.v[i]))
+   (void)gw_stack_add(&w->made, others.v[i]);
+ wpe_git_dirs_free(&others);
+}
+
 /** gw_host_take_back - Remove one name made for the session, when it is that one still and nobody used it. */
 static void gw_host_take_back(WpeGitWatch *w, const char *mark)
 {
@@ -2751,7 +2849,20 @@ int wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n)
  for (i = 0; i < w->mains.n; i++)
   gw_host_programs(w, w->mains.v[i], 0);
  w->scan_due_ms = gw_now_ms() + GW_FIRST_SCAN_MS;
+ gw_made_share(w);
  return 0;
+}
+
+/** gw_host_anchor - Hold the folder of @path open, unless it lies in one that is or is reached through a link. */
+static void gw_host_anchor(WpeGitWatch *w, const char *path)
+{
+ char dir[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (gw_anchor_of(w, path) >= 0)
+  return;
+ gw_dirname_of(path, dir);
+ if (realpath(dir, real) && strcmp(real, dir) == 0)
+  (void)gw_anchor_add(w, dir);        /* no room left: gw_hold then says it was not moved */
 }
 
 /**
@@ -2760,14 +2871,27 @@ int wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n)
  */
 static int gw_host_hold(WpeGitWatch *w, const char *path, const char *why)
 {
- char dir[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
-
- if (gw_anchor_of(w, path) < 0) {
-  gw_dirname_of(path, dir);
-  if (realpath(dir, real) && strcmp(real, dir) == 0)
-   (void)gw_anchor_add(w, dir);       /* no room left: gw_hold then says it was not moved */
- }
+ gw_host_anchor(w, path);
  return gw_hold(w, path, why);
+}
+
+/**
+ * gw_host_drop - Remove the commondir at @path, one of a kind that was set aside and named often enough.
+ *
+ * What the user gets: a command that makes it again for hours does not fill the disk with copies of it.
+ * Return: 1 when it is gone; 0 for a folder, which is set aside like the first ones.
+ */
+static int gw_host_drop(WpeGitWatch *w, const char *path)
+{
+ char name[WPE_PATH_SIZE];
+ int pfd, gone;
+
+ gw_host_anchor(w, path);
+ if (gw_parent_open(w, path, &pfd, name) != 0)
+  return 0;
+ gone = wpe_write_unlink_at(pfd, name) == 0;
+ close(pfd);
+ return gone;
 }
 
 /** gw_host_open_up - Give the owner back the write of a folder of his that the session took it from. */
@@ -2788,16 +2912,20 @@ static int gw_host_take_commondir(WpeGitWatch *w, const char *gitdir)
 {
  char p[WPE_PATH_SIZE];
  WpeGitSayFn say = w->say;
- int stuck, held;
+ int stuck, held, last = 0;
 
  if (!gw_has_commondir(gitdir, p, sizeof p))
   return 0;
  gw_host_open_up(gitdir);
  gw_host_open_up(p);                 /* a folder moves only when it can be written */
  stuck = gw_stack_has(&w->stuck, p);
- if (stuck)
+ if (!stuck && (gw_told_times(w, p) >= GW_SAME_LINES || w->nheld >= GW_KEPT_MAX) && gw_host_drop(w, p))
+  return 1;
+ if (stuck || !gw_host_may_tell(w, p, &last))
   w->say = NULL;
  held = gw_host_hold(w, p, GW_HOST_COMMONDIR_WHY);
+ if (last)
+  gw_tellf(w, "[AI] %s is made again and again. Each further one is taken away without another line.", p);
  w->say = say;
  if (!held && !stuck) {
   (void)gw_stack_add(&w->stuck, p);
@@ -2809,13 +2937,10 @@ static int gw_host_take_commondir(WpeGitWatch *w, const char *gitdir)
  return held;
 }
 
-/** gw_host_commondir - The same for a folder that may be a linked worktree's own, which keeps its commondir. */
-static int gw_host_commondir(WpeGitWatch *w, const char *gitdir)
-{
- return wpe_git_is_worktree_folder(gitdir) ? 0 : gw_host_take_commondir(w, gitdir);
-}
-
-/** gw_host_place_commondir - The same for the .git folder a written place has now, a repository made meanwhile too. */
+/**
+ * gw_host_place_commondir - The same for the .git folder a written place has now, a repository made meanwhile
+ * too.  A linked worktree has a .git file, so a folder of that name is never one that needs its commondir.
+ */
 static void gw_host_place_commondir(WpeGitWatch *w, const char *place)
 {
  char entry[WPE_PATH_SIZE];
@@ -2826,7 +2951,7 @@ static void gw_host_place_commondir(WpeGitWatch *w, const char *place)
   return;
  s = gw_snap_of(w, entry);
  if (!s || s->ino != st.st_ino || s->dev != st.st_dev)     /* one that was there is in the list of the start */
-  (void)gw_host_commondir(w, entry);
+  (void)gw_host_take_commondir(w, entry);
 }
 
 /**
@@ -2876,42 +3001,70 @@ static void gw_host_identity(WpeGitWatch *w)
  }
 }
 
-/** gw_host_is_new - Is the repository of @e one that was not there at the start? */
-static int gw_host_is_new(const WpeGitWatch *w, const WpeGitEntry *e)
+/**
+ * gw_host_is_new - Is the entry @e, which leads to @gitdir and @common now, one that was not there at the start,
+ * or one that led elsewhere then?
+ */
+static int gw_host_is_new(const WpeGitWatch *w, const WpeGitEntry *e, const char *gitdir, const char *common)
 {
  const GwSnap *s = gw_snap_of(w, e->path);
  struct stat st;
- size_t i;
 
+ if (lstat(e->path, &st) != 0)
+  return 0;
  if (s)
-  return lstat(e->path, &st) == 0 && (st.st_ino != s->ino || st.st_dev != s->dev);
- for (i = 0; e->common[0] && i < w->nsnaps; i++)
-  if (strcmp(w->snaps[i].e.common, e->common) == 0)
-   return 0;                          /* a new worktree of a repository that was there */
- return 1;
+  return st.st_ino != s->ino || st.st_dev != s->dev || strcmp(s->e.gitdir, e->gitdir) != 0 ||
+         gw_changed_since(gitdir, "commondir", w->started);
+ if (!gitdir[0])
+  return st.st_ctime >= w->started;                /* a .git file nobody can read, now or at the start */
+ /* the start's scan does not report an inner one: what was written since tells */
+ return !e->inner || gw_changed_since(gitdir, GW_HEAD, w->started) || gw_changed_since(gitdir, "commondir", w->started) ||
+        gw_host_written(w, gitdir) || (common[0] && gw_host_written(w, common));
 }
 
-/** gw_host_name_new - Name, once, one new repository that could run a program. */
+/** gw_host_was_there - Is @common the folder of a repository that was there at the start? */
+static int gw_host_was_there(const WpeGitWatch *w, const char *common)
+{
+ size_t i;
+
+ for (i = 0; i < w->nsnaps; i++)
+  if (strcmp(w->snaps[i].e.common, common) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * gw_host_name_new - Name, once, one new repository that could run a program.
+ * Git takes the settings from where a commondir leads, in a git folder of any kind, so that is looked at.  One
+ * that leads to a repository of the start is a new worktree of it when that repository keeps the folder;
+ * any other has settings of its own that nobody has looked at.
+ */
 static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
 {
- char what[GW_NAME_MAX + 64], real[WPE_PATH_SIZE], where[WPE_PATH_SIZE];
- const char *common = e->common, *gitdir = e->gitdir;
- /* a new .git folder with a commondir: looked at first, one that names a repository of the start would pass
-    for a new worktree of it */
- int taken = e->kind == WPE_GIT_FOLDER && !gw_snap_of(w, e->path) && gw_host_commondir(w, e->path) > 0;
+ char what[GW_NAME_MAX + 64], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE], where[WPE_PATH_SIZE];
+ const char *once;
+ int last, led;
 
- if (!taken && !gw_host_is_new(w, e))
+ if (e->kind == WPE_GIT_FOLDER && !gw_snap_of(w, e->path))
+  (void)gw_host_take_commondir(w, e->path);
+ led = wpe_git_follow(e->path, gitdir, common);
+ if (led == 0 || !gw_host_is_new(w, e, gitdir, common))
   return;
- if (taken)
-  common = gitdir = e->path;          /* its commondir is gone: what is left is the folder itself */
- if (e->kind == WPE_GIT_LINK) {
-  if (!realpath(e->path, real))
+ if (led > 0 && gw_host_was_there(w, common)) {
+  if (strcmp(common, gitdir) == 0 || wpe_git_is_worktree_of(gitdir, common) ||
+      wpe_path_copy(common, sizeof common, gitdir) != 0)
    return;
-  common = gitdir = real;
  }
- if (gw_stack_has(&w->named, common) || !wpe_git_runs_programs(common, gitdir, what, sizeof what))
+ once = wpe_git_is_worktree_of(gitdir, common) ? common : e->path;
+ if (gw_stack_has(&w->named, once))
   return;
- (void)gw_stack_add(&w->named, common);
+ if (led < 0)
+  WPE_FMT_SHOWN(what, "%s (not read)", gitdir[0] ? "its commondir" : "its .git file");
+ else if (!wpe_git_runs_programs(common, gitdir, what, sizeof what))
+  return;
+ (void)gw_stack_add(&w->named, once);
+ if (!gw_host_may_tell(w, once, &last))
+  return;
  if (e->top[0] && wpe_path_copy(where, sizeof where, e->top) != 0)
   where[0] = '\0';
  if (!e->top[0] && e->kind == WPE_GIT_LINK)
@@ -2922,43 +3075,85 @@ static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
              "run git there.", where, what);
 }
 
-/** gw_host_new_below - Name the new repositories of one written folder. */
-static void gw_host_new_below(WpeGitWatch *w, const char *place)
+/** gw_host_tell_short - Say once that a bound stopped the look. */
+static void gw_host_tell_short(WpeGitWatch *w)
 {
- WpeGitScan now;
- size_t i;
-
- if (wpe_git_scan_aside(place, &now) != 0)
+ if (w->short_said)
   return;
- for (i = 0; i < now.n; i++)
-  if (!now.v[i].outside)
-   gw_host_name_new(w, &now.v[i]);
- wpe_git_scan_free(&now);
+ w->short_said = 1;
+ gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what "
+            "it looked at are not protected and new ones there are not reported.");
+}
+
+/** gw_host_tell_missed - Say, once each, what a look that ended with @rc did not see. */
+static void gw_host_tell_missed(WpeGitWatch *w, const WpeGitScan *found, int rc)
+{
+ if (rc < 0 || found->partial)
+  gw_host_tell_short(w);
+ if (!found->shut || gw_stack_has(&w->stuck, found->shut))
+  return;
+ (void)gw_stack_add(&w->stuck, found->shut);
+ gw_tellf(w, "[AI] %s cannot be listed, so a new repository in it is not reported. Look at it before you run git "
+             "there.", found->shut);
+}
+
+/**
+ * gw_host_new_part - Go on for @ms milliseconds (0: to the end) with the look at one written folder, and name
+ * its new repositories when the look is whole.  Return: 1 when more is left, else 0.
+ */
+static int gw_host_new_part(WpeGitWatch *w, long ms)
+{
+ size_t i;
+ int rc = wpe_git_walk_on(&w->walk, ms);
+
+ if (rc > 0)
+  return 1;
+ for (i = 0; rc == 0 && i < w->walk.found.n; i++)
+  gw_host_name_new(w, &w->walk.found.v[i]);
+ gw_host_tell_missed(w, &w->walk.found, rc);
+ wpe_git_walk_free(&w->walk);
+ return 0;
+}
+
+/** gw_host_new_begin - Begin the look at the next folder written: the workspace, then the others.  0 after the last. */
+static int gw_host_new_begin(WpeGitWatch *w)
+{
+ while (w->walk_next <= w->places.n) {
+  const char *place = w->walk_next ? w->places.v[w->walk_next - 1] : w->root;
+
+  w->walk_next++;
+  if (wpe_git_walk_begin(&w->walk, place) == 0)
+   return 1;
+  wpe_git_walk_free(&w->walk);
+ }
+ w->walk_next = 0;
+ return 0;
 }
 
 /** gw_host_new - Name the new repositories of the workspace and of the other folders written. */
 static void gw_host_new(WpeGitWatch *w)
 {
- size_t i;
-
- gw_host_new_below(w, w->root);
- for (i = 0; i < w->places.n; i++)
-  gw_host_new_below(w, w->places.v[i]);
+ wpe_git_walk_free(&w->walk);         /* one that was going on is made anew, whole */
+ w->walk_next = 0;
+ while (gw_host_new_begin(w))
+  (void)gw_host_new_part(w, 0);
+ w->walking = 0;
 }
 
 /**
- * gw_host_new_when_due - The same while the session goes on.  The look walks the folders, so it is made seldom,
- * and more seldom the longer it takes: it never has more than one part in GW_SCAN_SHARE of the editor's time.
+ * gw_host_new_when_due - The same while the session goes on: a short part of the look each time, so that a large
+ * project or a slow disk never holds the user's typing.
  */
 static void gw_host_new_when_due(WpeGitWatch *w)
 {
- long long began = gw_now_ms(), took;
-
- if (began < w->scan_due_ms)
+ if (!w->walking && gw_now_ms() < w->scan_due_ms)
   return;
- gw_host_new(w);
- took = gw_now_ms() - began;
- w->scan_due_ms = began + (took * GW_SCAN_SHARE > GW_SCAN_EVERY_MS ? took * GW_SCAN_SHARE : GW_SCAN_EVERY_MS);
+ if (!w->walking)
+  w->walking = gw_host_new_begin(w);
+ if (w->walking && !gw_host_new_part(w, GW_SCAN_PART_MS))
+  w->walking = gw_host_new_begin(w);
+ if (!w->walking)
+  w->scan_due_ms = gw_now_ms() + GW_SCAN_EVERY_MS;
 }
 
 /** wpe_gitwatch_peek - See we_gitwatch.h. */
@@ -2968,13 +3163,13 @@ int wpe_gitwatch_peek(WpeGitWatch *w, WpeGitSayFn say, void *data)
 
  if (!w->hosted || !gw_anchor_ok(w, 0))
   return 0;
- before = (size_t)w->nheld + w->progs.n + w->stuck.n + w->named.n;
+ before = (size_t)w->nheld + w->told.n + w->stuck.n + (size_t)w->short_said;
  w->say = say;
  w->say_data = data;
  gw_host_sweep(w, 0);
  gw_host_new_when_due(w);
  w->say = NULL;
- after = (size_t)w->nheld + w->progs.n + w->stuck.n + w->named.n;
+ after = (size_t)w->nheld + w->told.n + w->stuck.n + (size_t)w->short_said;
  return (int)(after - before);
 }
 
@@ -2993,17 +3188,20 @@ static void gw_host_inner(WpeGitWatch *w)
 /** gw_host_end - The look after a hosted session: nothing is taken back, see we_gitwatch.h. */
 static void gw_host_end(WpeGitWatch *w)
 {
+ WpeGitDirStack others;
  size_t i;
 
  gw_host_identity(w);
  gw_host_sweep(w, 1);
  gw_host_new(w);
  gw_host_inner(w);
+ gw_made_others(w, &others);
  for (i = 0; i < w->made.n; i++)
-  gw_host_take_back(w, w->made.v[i]);
+  if (!gw_stack_has(&others, w->made.v[i]))
+   gw_host_take_back(w, w->made.v[i]);
+ wpe_git_dirs_free(&others);
  if (w->scan.partial)
-  gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what "
-             "it looked at are not protected and new ones there are not reported.");
+  gw_host_tell_short(w);
 }
 
 /** wpe_gitwatch_end - See we_gitwatch.h. */
@@ -3073,10 +3271,12 @@ void wpe_gitwatch_free(WpeGitWatch *w)
   if (w->snaps[i].old_fd1 > 0)
    close(w->snaps[i].old_fd1 - 1);
  free(w->snaps);
+ wpe_git_walk_free(&w->walk);
  wpe_git_dirs_free(&w->progs);
  wpe_git_dirs_free(&w->made);
  wpe_git_dirs_free(&w->stuck);
  wpe_git_dirs_free(&w->named);
+ wpe_git_dirs_free(&w->told);
  wpe_git_dirs_free(&w->places);
  wpe_git_dirs_free(&w->mains);
  wpe_git_dirs_free(&w->bares);
@@ -3374,10 +3574,13 @@ static void gwj_build(GwBuf *b, const WpeGitWatch *w, int too_large)
 }
 
 /** wpe_gitwatch_journal_save - See we_gitwatch.h. */
-int wpe_gitwatch_journal_save(const WpeGitWatch *w, const char *path)
+int wpe_gitwatch_journal_save(WpeGitWatch *w, const char *path)
 {
  GwBuf b;
  int rc;
+
+ if (wpe_path_copy(w->record, sizeof w->record, path) != 0)
+  return -1;
 
  memset(&b, 0, sizeof b);
  gwj_build(&b, w, 0);
@@ -3426,6 +3629,40 @@ static int gwj_path(char *word, char *out, size_t n)
  size_t len = gwj_decode(word);
 
  return len != (size_t)-1 && len == strlen(word) && len < n && wpe_path_copy(out, n, word) == 0 ? 0 : -1;
+}
+
+static char gw_records[WPE_PATH_SIZE];       /* the folder of the journals, "" while the editor has none */
+
+/** wpe_gitwatch_records_in - See we_gitwatch.h. */
+void wpe_gitwatch_records_in(const char *folder)
+{
+ if (wpe_path_copy(gw_records, sizeof gw_records, folder) != 0)
+  gw_records[0] = '\0';
+}
+
+/** What gw_made_read fills: the marks of every record but the one at @own. */
+typedef struct { const char *own; WpeGitDirStack *out; } GwMadeRead;
+
+/** gw_made_read - Take the "M" lines of one record of a running session. */
+static void gw_made_read(const char *path, char *text, void *data)
+{
+ GwMadeRead *m = data;
+ char *line, *save = NULL, mark[WPE_PATH_SIZE];
+
+ if (strcmp(path, m->own) == 0)
+  return;
+ for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+  if (strncmp(line, "M ", 2) == 0 && gwj_path(line + 2, mark, sizeof mark) == 0)
+   (void)gw_stack_add(m->out, mark);
+}
+
+static void gw_made_others(const WpeGitWatch *w, WpeGitDirStack *out)
+{
+ GwMadeRead m = { w->record, out };
+
+ memset(out, 0, sizeof *out);
+ if (gw_records[0])
+  wpe_journal_running_each(gw_records, GWJ_KIND, gw_made_read, &m);
 }
 
 /** gwj_bytes - Decode the word of a byte copy: absent, too large, or the bytes. */

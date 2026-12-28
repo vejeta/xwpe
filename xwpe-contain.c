@@ -30,6 +30,7 @@
  * Usage: xwpe-contain --stage2 [lock options] -- PROGRAM [ARGUMENT...]
  *        xwpe-contain --probe [--abi-max N]
  *        xwpe-contain --workspace DIR [lane options] -- PROGRAM [ARGUMENT...]
+ *        xwpe-contain --keep GROUP        (xwpe-keep.c, outside any sandbox)
  *
  * The last form is the command line the evaluation lanes use (we_contain_face.h):
  * it holds PROGRAM by the owner of the assistant's own commands (we_contain.c),
@@ -956,6 +957,10 @@ int main(int argc, char **argv)
  const pid_t start_parent = getppid();   /* before anything can orphan this helper */
  int status, first = 0, step, err, report[2], changed;
 
+ /* Before anything else is read: the keeper is started beside every command
+    of the assistant's and needs nothing of what follows. */
+ if (argc >= 2 && strcmp(argv[1], WPE_CONTAIN_HELPER_KEEP) == 0)
+  return wpe_keep_main(argc, argv);
 #ifdef WPE_CONTAIN_FACE
  int hook;
 

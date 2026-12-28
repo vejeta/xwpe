@@ -90,7 +90,11 @@ unsigned wpe_gitwatch_commands(int *running);
 /* Write the journal of the watch @w to @path.  0 when whole; 1 when the
    record was too large and a short one that says so was written; -1 when
    nothing could be written. */
-int  wpe_gitwatch_journal_save(const WpeGitWatch *w, const char *path);
+int  wpe_gitwatch_journal_save(WpeGitWatch *w, const char *path);
+
+/* The folder the journals are kept in: a session asks the others that go on there which empty names they still
+   need, before it takes away those it made. */
+void wpe_gitwatch_records_in(const char *folder);
 
 /* Run the look from the journal at @path, saying each line to @say.  @held
    receives how many things were set aside.  Returns one of WPE_GITJOURNAL_*;

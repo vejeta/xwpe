@@ -1922,8 +1922,14 @@ project that leads out counts as outside) and judges where a path really lands:
   checked. The window: a command you
   stopped and one that ran out of time are looked at as soon as its sandbox has
   ended, and the editor ended by SIGTERM, SIGHUP or a quit looks at a running
-  command before it leaves. If the editor is killed (SIGKILL) or crashes, what
-  the command left stands until the editor is next used: before a command starts
+  command before it leaves. If the editor is killed (SIGKILL) or crashes, a small
+  process beside each assistant command ends that command's whole group, and the
+  engine's (politely first, a second later by force; what you ran yourself is
+  left; on Linux what took a group of its own in the command's session, as
+  `timeout` or a shell with job control does, ends too, and other systems leave
+  it; a group that is stopped is ended only when it goes on; a program that
+  makes a session of its own, as `setsid` does, is not reached); what the
+  command left stands until the editor is next used: before a command starts
   the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
   folder of its state folder, written whole and then renamed into place, tied to
   the editor's process, its start time and the boot), and the next editor to
@@ -2270,8 +2276,9 @@ project that leads out counts as outside) and judges where a path really lands:
   start: when your own `git` replaces one during the session (`git config`
   writes a new `config`), or you delete one and make it again, the new one is
   not held. The pane then names each setting or hook added or changed since the
-  start, by you or by the command, and moves nothing. A held name that is a link
-  to nothing is said too. And if `AIHostWrite` names a folder inside a `.git`
+  start, by you or by the command, and moves nothing. One that changes again and
+  again is named three times, and after forty such lines the rest is not named.
+  A held name that is a link to nothing is said too. And if `AIHostWrite` names a folder inside a `.git`
   (its `hooks`, say), that folder is written as you asked.
   A login kept inside an install is hidden: npm's in Volta, nvm and pnpm (its
   global folder too), `pip.conf` of a pyenv, mise, asdf or uv Python and of a

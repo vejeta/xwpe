@@ -352,7 +352,7 @@ def test_esc_keeps_it_and_an_end_while_he_looks_loses_nothing(tmp_path):
         assert wait_screen(s, "for your review", 20), shown(s)
         ws.open_it()
         assert "by it or by you" in shown(s), shown(s)
-        _reverts(ws, "old.txt", "made.txt")
+        _reverts(ws, "old.txt", "made.txt", "cmd.txt")     # cmd.txt: written while the command was at work
         ws.nothing_left()
 
 
@@ -388,7 +388,7 @@ def test_after_a_turn_the_review_is_that_turns_and_in_the_next_one_the_runs(tmp_
     """The look at the turn's end saw how the run had left the four files, one of them removed: r takes them back, in
     the next turn too.  A file that came after the look is named, and r leaves it: nobody can say whose it is."""
     second = 'sys.stdin.readline()\nwrite("second.txt", "by the second turn\\n", "s")\nopen("again", "w").close()\n'
-    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + (second if then == "works-again" else "") + READS_ON)
+    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + (second if then == "works-again" else "") + READS_ON, reports=True)
     with ws.start() as s:
         ws.works()
         assert wait_until(s, lambda: "\nq 1\n" in ws.open_file().read_text(), 60, what="the look at the turn's end"), \
@@ -495,7 +495,7 @@ def test_filters_and_line_ends_are_his(tmp_path):
     with ws.start() as s:
         _next_start_names(ws, "work.dos", *HIS)
         assert "quiet.dos" not in shown(s) and "without your filters" not in shown(s), shown(s)
-        _reverts(ws, "old.txt", "made.txt")
+        _reverts(ws, "old.txt", "made.txt", "cmd.txt")     # cmd.txt: written while the command was at work
         assert (ws.dir / "work.dos").read_bytes() == b"one\r\ntwo\r\n"
 
 

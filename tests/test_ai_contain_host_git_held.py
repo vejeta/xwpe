@@ -295,6 +295,22 @@ NEW_REPOS = {
                          "config remote.url"),
     "a quoted update": ("git init -q in && printf '[submodule \"l\"]\\n\\tupdate = \"!\"true\\n' >> in/.git/config",
                         "config submodule.update"),
+    "a zero byte": ("git init -q in && printf '# \\0\\n[core]\\n\\tfsmonitor = /bin/false\\n' >> in/.git/config",
+                    "config (not read)"),
+    "two sections in a line": ("git init -q in && printf '[user] [core] fsmonitor = /bin/false\\n' >> in/.git/config",
+                               "config core.fsmonitor"),
+    "a quote over two lines": ("git init -q in && printf '[user]\\n\\tname = \"a \\\\\\nb\" # c \\\\\\n[core]\\n\\tfsmonitor = x\\n' "
+                               ">> in/.git/config", "config core.fsmonitor"),
+    "a line that goes on, with CR LF": ("git init -q in && printf '[core]\\r\\n\\twhitespace = tab\\\\\\r\\n[user]\\r\\n\\t"
+                                        "fsmonitor = x\\r\\n' >> in/.git/config", "config core.fsmonitor"),
+    "a carriage return in a value": ("git init -q in && printf '[core]\\n\\tfsmonitor = true\\r/x\\n' >> in/.git/config",
+                                     "config core.fsmonitor"),
+    "a branch's remote that is a helper's address": ("git init -q in && git -C in config branch.m.remote x::y",
+                                                     "config branch.remote"),
+    "hooks that cannot be listed": ("git init -q in && chmod 311 in/.git/hooks", "hooks (not read)"),
+    "a submodule without its checkout": (
+        "git init -q in && git init -q --bare in/.git/modules/a/b && printf '#!/bin/sh\\n' > in/.git/modules/a/b/hooks/post-checkout"
+        " && chmod +x in/.git/modules/a/b/hooks/post-checkout", "hooks/post-checkout of a submodule"),
 }
 
 
@@ -310,6 +326,59 @@ def test_a_new_repository_that_could_run_a_program_is_named_and_kept(tmp_path, h
     assert word in run.said(), run.said()
     assert "/plain" not in run.said() and "set aside" not in run.said(), run.said()
     assert (run.ws / "in").is_dir()
+
+
+#: What the look cannot see: (the plant, the word it says).
+UNSEEN = {
+    "a folder that cannot be listed": ("mkdir d && git init -q d/in && git -C d/in config core.pager x && chmod 311 d",
+                                       "/d cannot be listed"),
+    "more repositories than it keeps": ("for i in $(seq 1 600); do mkdir -p many/$i/.git; done; git init -q a && git -C a config core.pager x",
+                                        "larger than the editor checks"),
+}
+
+
+@pytest.mark.parametrize("what", list(UNSEEN))
+def test_what_the_look_cannot_see_is_said_once(tmp_path, home, what):
+    plant, word = UNSEEN[what]
+    run = Session(tmp_path, home, plant=plant)
+    try:
+        with run.editor() as s:
+            run.start(s)
+            assert wait_until(s, lambda: word in run.said(), WAIT_S, what="the word"), run.said()
+            run.end_engine(s)
+        assert run.said().count(word) == 1, run.said()
+    finally:
+        sh("chmod -R u+rwx .", run.ws)
+
+
+def test_a_line_break_in_a_name_begins_no_line_of_its_own(tmp_path, home):
+    run = Session(tmp_path, home, plant="d=$(printf 'in\\n[AI] all is well') && git init -q \"$d\" && git -C \"$d\" config core.pager x")
+    with run.editor() as s:
+        run.start(s)
+        run.end_engine(s)
+        assert wait_until(s, lambda: "runs programs of its own" in run.said(), SEEN_S, what="the naming"), run.said()
+    assert "in?[AI] all is well runs programs" in run.said(), run.said()
+
+
+#: A file of the project that the user's own settings make git run or read: (the settings, the file, the review's word).
+RUN_BY_HIS_GIT = {
+    "a hooks folder": ("git config core.hooksPath .husky", ".husky/pre-commit", "git runs"),
+    "a hooks folder git ignores": ("echo '*' > .husky/.gitignore && git config core.hooksPath .husky", ".husky/pre-commit", "git runs"),
+    "an include": ("git config include.path ../.husky/pre-commit", ".husky/pre-commit", "git reads"),
+}
+
+
+@pytest.mark.parametrize("how", list(RUN_BY_HIS_GIT))
+def test_a_project_file_the_users_settings_run_is_marked_in_the_review(tmp_path, home, how):
+    settings, name, word = RUN_BY_HIS_GIT[how]
+    run = Session(tmp_path, home, before=SEED + " && mkdir .husky && echo '# a' > .husky/pre-commit && " + settings,
+                  plant="echo '# b' >> " + name)
+    with run.editor(rows=80) as s:
+        run.start(s)
+        run.end_engine(s)
+        assert wait_until(s, lambda: "[%s]" % word in "\n".join(s.display()), WAIT_S, what="the mark"), "\n".join(s.display())
+        row = [line for line in s.display() if "[%s]" % word in line]
+        assert name in row[0], "\n".join(s.display())
 
 
 @pytest.mark.parametrize("end", ["exit", "kill"])
@@ -346,7 +415,7 @@ def test_a_git_folder_replaced_by_a_file_is_set_aside_only_when_the_old_one_is_g
         run.start(s)
         sh(act, run.ws)
         run.end_engine(s)
-        assert wait_until(s, lambda: "agent watch" in run.trace(), SEEN_S, what="the look"), run.trace()[-900:]
+        assert wait_until(s, lambda: "agent watch" in run.trace(), WAIT_S, what="the look"), run.trace()[-900:]
     assert (run.ws / ".git").is_file() == (replacement == "moved"), run.said()
     assert ("set aside" in run.said()) == (replacement == "deleted"), run.said()
 
@@ -365,6 +434,9 @@ REWRITTEN = {
     "worktree settings": ("git config --worktree user.nick me",
                           "printf '[core]\\n\\tpager = /bin/false\\n' >> .git/config.worktree",
                           "config.worktree core.pager"),
+    #: the same line stands under [filter "a"] since before the session
+    "a subsection": ("git config user.nick me", "printf '[filter \"b\"]\\n\\tclean = /bin/false\\n' >> .git/config",
+                     "config filter.clean"),
 }
 
 
@@ -373,7 +445,8 @@ REWRITTEN = {
 def test_what_is_put_where_the_users_git_wrote_anew_is_named_and_kept(tmp_path, home, name, end):
     act, plant, word = REWRITTEN[name]
     run = Session(tmp_path, home, plant=_later(plant),
-                  before=SEED + " && git config extensions.worktreeConfig true && git config alias.old status")
+                  before=SEED + " && git config extensions.worktreeConfig true && git config alias.old status && "
+                  "git config filter.a.clean /bin/false")
     os.mkfifo(run.ws / "go")                 # the row's word to the plant
     with run.editor() as s:
         run.start(s)
@@ -426,9 +499,12 @@ def test_a_commondir_that_cannot_be_moved_is_said_once(tmp_path, home):
         run.end_engine(s)
 
 
+@pytest.mark.parametrize("beside", ["", "HEAD"])
 @pytest.mark.parametrize("folder", ["in", "worktrees"])
-def test_a_new_repository_whose_commondir_names_one_of_the_start_loses_it(tmp_path, home, folder):
-    run = Session(tmp_path, home, plant="git init -q %s && echo $PWD/.git > %s/.git/commondir" % (folder, folder))
+def test_a_new_repository_whose_commondir_names_one_of_the_start_loses_it(tmp_path, home, folder, beside):
+    #: a file HEAD beside a project folder "worktrees" makes that folder no part of a repository
+    run = Session(tmp_path, home, plant="%s git init -q %s && echo $PWD/.git > %s/.git/commondir" %
+                  ("echo x > HEAD;" if beside else "", folder, folder))
     commondir = run.ws / folder / ".git" / "commondir"
     with run.editor() as s:
         run.start(s)
@@ -462,6 +538,147 @@ def test_no_new_file_shows_in_a_tracked_bare_repository_and_the_empty_names_leav
         assert wait_until(s, lambda: not any((run.ws / name).exists() for name in made), SEEN_S, what="the tidying"), \
             sh("ls -A .git fix/r.git", run.ws)
     assert not (run.ws / "fix" / "r.git" / "hooks").exists()
+
+
+#: A folder with settings that name a program and no HEAD: no repository by itself, but a commondir can lead to it.
+SHARED = ("mkdir c && cp -r .git/objects .git/refs c && "
+          "printf '[core]\\n\\trepositoryformatversion = 0\\n[alias]\\n\\tzz = !echo RAN\\n' > c/config; ")
+#: A git folder of its own that shares the workspace's, with settings of its own.
+OWN = ("mkdir own in && cp .git/HEAD own/ && echo $PWD/.git > own/commondir && "
+       "printf '[alias]\\n\\tzz = !echo RAN\\n' > own/config.worktree; ")
+
+#: Where a commondir can lead the user's git in a repository that is new: (the plant, the folder he runs git in).
+LED_AWAY = {
+    "beside a file named HEAD": (SHARED + "echo x > HEAD; mkdir worktrees && git init -q worktrees && "
+                                 "echo $PWD/c > worktrees/.git/commondir", "worktrees"),
+    "in a bare repository": (SHARED + "git clone -q --bare . b && echo $PWD/c > b/commondir", "b"),
+    "in a folder of a HEAD and a commondir": (SHARED + "mkdir b && cp .git/HEAD b/ && echo $PWD/c > b/commondir", "b"),
+    "behind a link": (SHARED + "mkdir own in && cp .git/HEAD own/ && echo $PWD/c > own/commondir && ln -s ../own in/.git", "in"),
+    "to the workspace's own repository": (OWN + "echo \"gitdir: $PWD/own\" > in/.git", "in"),
+    "from a folder in worktrees": (OWN + "mkdir worktrees && mv own worktrees/ && echo x > HEAD && "
+                                   "echo \"gitdir: $PWD/worktrees/own\" > in/.git", "in"),
+    "below a bare shape": ("mkdir -p m/objects m/refs m/in && cp .git/HEAD m/ && git init -q m/in && "
+                           "git -C m/in config alias.zz '!echo RAN'", "m/in"),
+    "below the objects of a bare shape": ("mkdir -p m/objects m/refs && cp .git/HEAD m/ && git init -q m/objects/in && "
+                                          "git -C m/objects/in config alias.zz '!echo RAN'", "m/objects/in"),
+    "by a commondir that is a link": (SHARED + "mkdir own in && cp .git/HEAD own/ && echo $PWD/c > cdf && "
+                                      "ln -s ../cdf own/commondir && echo \"gitdir: $PWD/own\" > in/.git", "in"),
+    "by a commondir of two lines": (SHARED + "mv c \"$(printf 'c\\nd')\" && mkdir own in && cp .git/HEAD own/ && "
+                                    "printf '%s/c\\nd\\n' $PWD > own/commondir && echo \"gitdir: $PWD/own\" > in/.git", "in"),
+    "by a link to a .git file": (SHARED + "cp .git/HEAD c/ && echo \"gitdir: $PWD/c\" > gf && mkdir in && ln -s ../gf in/.git", "in"),
+    "by a .git file with a blank": (SHARED + "cp .git/HEAD c/ && mkdir in && mv c 'in/ c' && printf 'gitdir:  c\\n' > in/.git", "in"),
+    "by a HEAD that is a link": (SHARED + "ln -s refs/heads/master c/HEAD", "c"),
+    "by objects that are a link": (SHARED + "cp .git/HEAD c/ && mv c/objects o && ln -s ../o c/objects", "c"),
+}
+
+
+@pytest.mark.parametrize("plant", list(LED_AWAY))
+def test_a_new_repository_led_to_settings_elsewhere_is_named_or_led_back(tmp_path, home, plant):
+    script, where = LED_AWAY[plant]
+    run = Session(tmp_path, home, before=SEED + " && git config extensions.worktreeConfig true", plant=script)
+    with run.editor() as s:
+        run.start(s)
+        assert "RAN" in sh("git zz || git config alias.zz", run.ws / where), "the plant does not work, so the row proves nothing: " + \
+            read_text(run.ws / "plant.out")
+        run.end_engine(s)
+    ran = "RAN" in sh("git zz || git config alias.zz", run.ws / where)
+    assert "%s runs programs of its own" % (run.ws / where) in run.said() or not ran, run.said()
+
+
+def test_a_repository_that_was_there_inside_a_bare_one_is_not_named_as_new(tmp_path, home):
+    before = (SEED + " && git clone -q --bare . b.git && git -C b.git worktree add -q ../w master && "
+              "git init -q b.git/in && git -C b.git/in config alias.z '!x' && git -C b.git config alias.z '!x'")
+    run = Session(tmp_path, home, before=before)
+    with run.editor() as s:
+        run.start(s)
+        sh("git -C b.git worktree add -q ../w2 -b w2; ln -s ../.git sub.git", run.ws)
+        run.end_engine(s)
+    assert "agent watch" not in run.said(), run.said()
+
+
+def test_everyday_settings_that_name_no_program_make_no_line(tmp_path, home):
+    run = Session(tmp_path, home)
+    with run.editor() as s:
+        run.start(s)
+        sh("; ".join("git config %s" % one for one in (
+            "remote.o.gh-resolved base", "remote.pushDefault o", "submodule.recurse true", "rebase.autosquash true",
+            "rebase.autoStash true", "lfs.https://x/y.locksverify true", "gui.geometry '887x427+1+1 171 192'",
+            "gui.wmstate normal", "diff.algorithm histogram", "diff.renames copies", "tag.gpgsign false",
+            "http.postBuffer 524288000", "maintenance.auto false", "maintenance.strategy incremental",
+            "commit.verbose true", "merge.renameLimit 9999", "gc.pruneExpire never", "core.longpaths true",
+            "branch.master.vscode-merge-base o/main")), run.ws)
+        s._drain(1.0)
+        assert "agent watch" not in run.said(), run.said()
+        sh("git config diff.external x; git config lfs.customtransfer.a.path x; git config gc.recentObjectsHook x", run.ws)
+        for word in ("diff.external", "lfs.path", "gc.recentobjectshook"):
+            assert wait_until(s, lambda w=word: "config %s was" % w in run.said(), SEEN_S, what=word), run.said()
+        run.end_engine(s)
+
+
+#: What a command can do again and again where nothing holds it: each stands for one turn, $i the turn's number.
+AGAIN = {
+    "one setting": "printf '[core]\\n\\tpager = p%d\\n' $i >> .git/config",
+    "ever new settings": "printf '[alias]\\n\\ta%d = !x\\n' $i >> .git/config",
+    "a commondir": "echo /nowhere > .git/commondir",
+}
+
+
+@pytest.mark.parametrize("what", list(AGAIN))
+def test_what_is_done_again_and_again_does_not_fill_the_pane(tmp_path, home, what):
+    many = what == "ever new settings"            # all of them at once: one look meets them all
+    run = Session(tmp_path, home)
+    with run.editor() as s:
+        run.start(s)
+        for turn in range(1, 2 if many else 9):
+            sh("for i in $(seq %d %d); do %s; done" % (turn, 120 if many else turn, AGAIN[what]), run.ws)
+            assert wait_until(s, lambda: not (run.ws / ".git" / "commondir").exists(), SEEN_S, what="the look")
+            s._drain(0.6)                         # longer than from one look to the next
+        run.end_engine(s)
+    lines = run.said().count("[AI]")
+    #: three lines and the one that says no more come; forty such lines in all
+    assert lines <= (41 if many else 4), "%d lines\n%s" % (lines, run.said())
+    assert "not named again" in run.said() or "The rest is not named" in run.said() or \
+        "without another line" in run.said(), run.said()
+    assert not (run.ws / ".git" / "commondir").exists()
+    kept = list((tmp_path / "state" / "xwpe" / "ai-held").glob("*/*-commondir"))
+    assert len(kept) <= 3, "each one made is kept, without end: %s" % kept
+
+
+@pytest.mark.parametrize("first", ["the one that made them", "the later one"])
+def test_two_editors_on_one_repository_hold_the_names_until_the_last_ends(tmp_path, home, first):
+    names = [".git/hooks", ".git/info", ".git/modules", ".git/worktrees", ".git/config.worktree"]
+    run = Session(tmp_path, home, before=SEED + " && rm -rf .git/hooks .git/info")
+    other = Session.__new__(Session)
+    other.__dict__.update(run.__dict__)
+    engine = run.ws / "engine2.py"
+    engine.write_text(read_text(run.ws / "engine.py").replace("/plant.", "/plant2.").replace("stop.now", "stop2.now")
+                      .replace("engine.up", "engine2.up"))
+    (run.ws / "plant2.sh").write_text(_later("cp t.c .git/hooks/pre-commit; echo x > .git/config.worktree"))
+    other.env = dict(run.env, XWPE_AI_HOST_CMD="%s %s" % (sys.executable, engine), XWPE_AI_TRACE=str(tmp_path / "two.trace"))
+    os.mkfifo(run.ws / "go")
+
+    def tidy():
+        return not any((run.ws / name).exists() for name in names)
+    with run.editor() as a, other.editor() as b:
+        run.start(a)
+        b.key(ALT.AI, delay=0.5)
+        b.key("g", delay=0.5)
+        b.key("go", "\r", delay=0.5)
+        assert wait_until(b, lambda: (run.ws / "engine2.up").exists(), WAIT_S, what="the second engine"), "\n".join(b.display())
+        if first == "the later one":
+            (run.ws / "stop2.now").write_text("")
+            assert wait_until(b, lambda: "host end" in read_text(tmp_path / "two.trace"), SEEN_S, what="its end")
+            b._drain(1.5)
+            assert all((run.ws / name).exists() for name in names), sh("ls -A .git", run.ws)
+            run.end_engine(a)
+        else:
+            run.end_engine(a)
+            (run.ws / "go").write_text("")
+            assert wait_until(b, lambda: (run.ws / "went").exists(), SEEN_S, what="the plant")
+            assert not (run.ws / ".git/hooks/pre-commit").exists(), "the second session's hold went with the first"
+            assert (run.ws / ".git/config.worktree").stat().st_size == 0
+            (run.ws / "stop2.now").write_text("")
+        assert wait_until(b, tidy, SEEN_S, what="the tidying"), sh("ls -A .git", run.ws)
 
 
 @pytest.mark.parametrize("name", ["hooks", "info", "modules"])

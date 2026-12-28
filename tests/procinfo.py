@@ -16,6 +16,7 @@ Whether a child is "the program P" is decided in one place, Program.runs,
 by the file P is (see program()), never by a name a test computed.
 command_run keeps the name a child runs under for reports only.
 """
+import ctypes
 import os
 import re
 import shlex
@@ -110,6 +111,12 @@ def has_procfs():
     interpreter's and its status file has no signal masks."""
     return (sys.platform.startswith("linux")
             and os.path.exists(os.path.join(PROC_ROOT, "self", "stat")))
+
+
+def seen_by(pid, path):
+    """The name under which the absolute @path as process @pid sees it is opened from here: a mount of a
+    namespace of its own is visible no other way.  Linux only."""
+    return os.path.join(PROC_ROOT, str(pid), "root") + path
 
 
 def _proc_stat_fields(pid):
@@ -357,6 +364,17 @@ def reads_made(pid):
     except OSError:
         return None
     return None
+
+
+def choose_next_pid(number):
+    """Make @number the number the next process of this process namespace gets (Linux, as the root of a namespace of its
+    own: a row that needs a number used again, with no waiting for the system to wrap around).  Return True when it was set."""
+    try:
+        with open(os.path.join(PROC_ROOT, "sys", "kernel", "ns_last_pid"), "w") as f:
+            f.write(str(number - 1))
+    except OSError:
+        return False
+    return True
 
 
 def thread_blocked_mask(pid, name):
@@ -825,12 +843,67 @@ def _proc_argv(pid):
     return [w.decode("utf-8", "surrogateescape") for w in words]
 
 
+# What the kernels of the BSDs say of one process, as the numbers of sysctl(3): the words it was started with,
+# its executable and its folder.  ps(1) gives a bare name there, and lsof(8) is not there.  The kernel hands out the
+# environment by the same call; nothing here asks for it.
+PID = "pid"                       # stands for the process in the numbers
+KERNEL_QUESTIONS = {
+    "freebsd": {"argv": (1, 14, 7, PID), "exe": (1, 14, 12, PID)},                            # CTL_KERN KERN_PROC
+    "netbsd": {"argv": (1, 48, PID, 1), "exe": (1, 48, PID, 5), "cwd": (1, 48, PID, 6)},      # CTL_KERN KERN_PROC_ARGS
+    "openbsd": {"cwd": (1, 78, PID)},              # CTL_KERN KERN_PROC_CWD; no path of the executable is kept
+}
+KERNEL_ANSWER_ROOM = 1 << 19      # the longest argument list there is (FreeBSD's ARG_MAX)
+
+
+def _kernel_question(pid, what):
+    """The sysctl's numbers that ask this system's kernel for @what ("argv", "exe", "cwd") of pid, or None."""
+    for system, questions in KERNEL_QUESTIONS.items():
+        if sys.platform.startswith(system) and what in questions:
+            return tuple(pid if number == PID else number for number in questions[what])
+    return None
+
+
+def _sysctl(name):
+    """The bytes the kernel answers for the sysctl @name (its numbers), or None when it refuses or pid is gone."""
+    numbers = (ctypes.c_int * len(name))(*name)
+    answer = ctypes.create_string_buffer(KERNEL_ANSWER_ROOM)
+    length = ctypes.c_size_t(KERNEL_ANSWER_ROOM)
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.sysctl(numbers, ctypes.c_uint(len(name)), answer, ctypes.byref(length), None, ctypes.c_size_t(0)) != 0:
+        return None
+    return answer.raw[:length.value]
+
+
+def _kernel_words(pid, what):
+    """The words the kernel keeps of pid for @what; [] where it is not asked, or pid is gone."""
+    question = _kernel_question(pid, what)
+    raw = _sysctl(question) if question else None
+    if not raw:
+        return []
+    if raw.endswith(b"\0"):
+        raw = raw[:-1]
+    return [word.decode("utf-8", "surrogateescape") for word in raw.split(b"\0")]
+
+
+def _kernel_path(pid, what):
+    """The one path the kernel keeps of pid for @what, or None when it says none."""
+    words = _kernel_words(pid, what)
+    return words[0] if words and os.path.isabs(words[0]) else None
+
+
+def _pwdx_folder(pid):
+    """The folder pwdx(1) of FreeBSD gives for pid ("<pid>:  <folder>"), or None where there is no pwdx."""
+    _pid, _colon, folder = (_tool_output(["pwdx", str(pid)]) or "").rstrip("\n").partition(":")
+    folder = folder.lstrip()
+    return folder if os.path.isabs(folder) else None
+
+
 def _argv_of(pid):
-    """The argument words of pid: exact from /proc, else ps(1)'s line split
-    on blanks (a word with a blank is then two words)."""
+    """The argument words of pid: exact from /proc or the kernel, else ps(1)'s
+    line split on blanks (a word with a blank is then two words)."""
     if has_procfs():
         return _proc_argv(pid)
-    return (command_line(pid) or "").split()
+    return _kernel_words(pid, "argv") or (command_line(pid) or "").split()
 
 
 def _lsof_name(pid, descriptor):
@@ -854,9 +927,10 @@ def _uncut_comm(pid, comm):
 
 def _exe_of_pid(pid):
     """The real path of the executable of pid, or None when this system
-    cannot say.  Linux reads it from /proc; elsewhere ps(1)'s command column
-    when it is an absolute path (macOS prints the executable there), else
-    the program file lsof(8) lists.  Never the environment."""
+    cannot say.  Linux reads it from /proc, FreeBSD and NetBSD from their
+    kernel; elsewhere ps(1)'s command column when it is an absolute path (macOS
+    prints the executable there), else the program file lsof(8) lists.  Never
+    the environment."""
     if has_procfs():
         try:
             link = os.readlink(os.path.join(PROC_ROOT, str(pid), "exe"))
@@ -865,6 +939,9 @@ def _exe_of_pid(pid):
         if link.endswith(DELETED_SUFFIX):
             link = link[:-len(DELETED_SUFFIX)]
         return os.path.realpath(link)
+    said = _kernel_path(pid, "exe")
+    if said:
+        return os.path.realpath(said)
     comm = _ps_field(pid, "comm")
     if comm and os.path.isabs(comm):
         return os.path.realpath(_uncut_comm(pid, comm))
@@ -873,10 +950,13 @@ def _exe_of_pid(pid):
 
 
 def _cwd_of_pid(pid):
-    """The working folder of pid: /proc, else lsof(8); None when unknown."""
+    """The working folder of pid: /proc, the kernel of NetBSD and OpenBSD, FreeBSD's pwdx(1), else lsof(8);
+    None when unknown."""
     if has_procfs():
         return _proc_cwd(pid)
-    return _lsof_name(pid, "cwd")
+    if sys.platform.startswith("freebsd"):
+        return _pwdx_folder(pid)
+    return _kernel_path(pid, "cwd") or _lsof_name(pid, "cwd")
 
 
 def _resolved_file(word, cwd):

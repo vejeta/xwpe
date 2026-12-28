@@ -8,6 +8,11 @@ CRASH_KEY = "~"
 END_S = 10          # seconds the editor gets to be gone; the handler's own bound is shorter
 # Frames a whole trace has at the very least: the handler and what called it.
 TRACE_LINES = 3
+# The one line the shell's screen gets after a crash, the file's path in it.
+CRASH_SAID = "xwpe crashed.  What is known of it is in %s\n"
+CRASH_NOT_WRITTEN = "xwpe crashed, and its crash file could not be written whole: %s\n"
+CRASH_NOT_FINISHED = "xwpe crashed, and its crash file is not finished yet: %s\n"
+CRASH_LINES = (CRASH_SAID, CRASH_NOT_WRITTEN, CRASH_NOT_FINISHED)
 
 # kind: (the signal the editor dies of, whether the file holds the trace)
 CRASHES = {
