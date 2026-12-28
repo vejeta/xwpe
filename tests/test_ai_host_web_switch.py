@@ -286,6 +286,36 @@ def test_the_web_switched_on_is_said_to_wait_for_the_next_session(tmp_path):
     assert len(stand.noted("pid.txt").split()) == 1, "the running engine was ended"
 
 
+# @scenario SC-ai-sandbox-webswitch-6
+def test_a_resumed_talk_cut_by_the_switch_is_not_said_to_have_failed(tmp_path):
+    """The session was started by /resume and the switch ends it before that turn does: the user ended it."""
+    stand = Stand(tmp_path, web=True)
+    with stand.editor() as s:
+        _turn_done(s, stand, "goal one")
+        _turn_the_web(s, stand, "off")
+        _ended_and_gone(s, stand)
+        _turn_the_web(s, stand, "on")
+        stand.mode("half")
+        _send(s, "/resume")
+        assert wait_screen(s, "HALF-AN-ANSWER", tmo=WAIT_S), "\n".join(s.display())
+        _turn_the_web(s, stand, "off")
+        assert wait_until(s, lambda: stand.traced().count("host end notice=[agent] web access") == 2, WAIT_S,
+                          what="the second end"), stand.traced()
+        pane = "\n".join(pane_text_with_history(s, ["goal one", "HALF-AN-ANSWER"]))
+    assert "could not go on" not in pane, pane
+
+
+# @scenario SC-ai-sandbox-webswitch-7
+def test_a_command_of_the_users_own_is_not_told_of_a_next_session(tmp_path):
+    stand = Stand(tmp_path, web=False, own=True)
+    with stand.editor() as s:
+        _turn_done(s, stand, "goal one")
+        _turn_the_web(s, stand, "on")
+        _turn_done(s, stand, "goal two", count=2)
+        pane = "\n".join(pane_text_with_history(s, ["goal one", "TURN-2-TEXT"]))
+    assert "it takes effect with the next session" not in pane, "his command gets nothing from the switch:\n" + pane
+
+
 # @scenario SC-ai-sandbox-webswitch-9
 def test_a_web_tool_the_start_refused_is_still_refused_after_the_web_is_switched_on(tmp_path):
     """The record is judged by what the engine was started with: one started without the web must not list it."""

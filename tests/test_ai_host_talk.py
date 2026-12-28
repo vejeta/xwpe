@@ -16,6 +16,7 @@ import os
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from test_ai_host_web_switch import WORD as STAND_WORD, Stand
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
@@ -665,7 +666,7 @@ def _cut_off_the_first_turn(s, stand):
 def test_a_first_turn_cut_off_keeps_the_session_word_the_engine_gave(tmp_path, mode):
     """"deaf" gave its session word before it stopped listening; "mute" gave none, and /resume says so."""
     stand = Stand(tmp_path, web=False, mode=mode)
-    stand.env["XWPE_AI_TOOL_TIMEOUT"] = "3"          # the bound of an interrupt
+    stand.env.update(gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", 3))          # the bound of an interrupt
     with stand.editor() as s:
         _cut_off_the_first_turn(s, stand)
         stand.mode("")

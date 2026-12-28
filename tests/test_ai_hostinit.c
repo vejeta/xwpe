@@ -94,7 +94,7 @@ static void test_both_spellings_of_the_mode_are_judged_and_the_looser_one_counts
 	chk("by its name", strstr(why, "works in the mode yolo") != NULL, 1);
 }
 
-/** init_in -An init record that says the engine works in @cwd. */
+/** init_in - An init record that says the engine works in @cwd. */
 static const char *init_in(const char *cwd)
 {
 	static char text[512];
