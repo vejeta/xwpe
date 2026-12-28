@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* pdb: after a script stopped itself with a Pdb subclass of its own that
+  overrides postloop or postcmd, Pause did nothing.
+* pdb: sys.exit('') and sys.exit of a text that starts with a new line were
+  told as code 0.  They say 1, as Python does.
 * pdb: what a Python script's atexit functions print was never shown.  They run
   when the script is over, after its threads, and their output comes before the
   line that says the program exited.  A breakpoint in one is not reached.

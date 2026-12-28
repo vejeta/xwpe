@@ -18934,6 +18934,9 @@ static int e_d_pdb_exit_code_word(const char *word, long *code)
 {
  char *end;
 
+ *code = 0;
+ if (*word == ' ')       /* a text of his: the hand-over marks one with a blank */
+  return(0);
  *code = strtol(word, &end, 10);
  if (end != word && e_d_pdb_line_is(end, ""))
   return(1);
@@ -30389,7 +30392,6 @@ static void e_d_gp_leave_finished(const E_D_CHAIN_END *end, void *ctx)
  }
  e_d_run.stop_on_loop = 0;           /* the run goes on: an interrupt reaches it */
  e_d_pdb_send_on(e_d_gp_leave_cmd);
- e_d_run_keep_command();             /* this is what runs now, no step of his */
  e_d_gg_send_kept_pause(e_d_run_window(e_d_run.cn));
 }
 
@@ -30665,8 +30667,14 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      the script's threads and exit functions run before it (ends), as before
      the status in a terminal: otherwise they ran when the editor ended pdb,
      and what they printed was never shown.  Nothing traces them then.
+   - sys.exit('') and a text that starts with a new line leave pdb's status
+     line empty, as sys.exit() does: say puts a blank in front of such a
+     text, which marks it as his (e_d_pdb_exit_code_word).
    - breakpoint() makes a new Pdb before Python 3.13: the class gets the same
      streams as defaults.
+   - after each command and each stop the editor adds its own steps (own),
+     to the object and not the class: a Pdb subclass of the script's that
+     overrides postcmd or postloop keeps them, and Pause stays alive.
    - libedit, loaded by pdb while 0 was a pipe, loses the question of input()
      and answers it with nothing: there sys.stdin stands on another descriptor
      of the terminal, which input() reads without it.  pdb puts sys.stdin back
@@ -30698,10 +30706,14 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " try: sys.stdout.flush()\\n" \
  " except Exception: pass\\n" \
  "def say(*a,**k):\\n" \
- " if a and str(a[0]).startswith('The program '): ends()\\n" \
+ " if a and isinstance(a[0],SystemExit):\\n" \
+ "  c=a[0].code\\n" \
+ "  if isinstance(c,str) and c[:1] in ('',chr(10),' '): a=(' '+c.lstrip(chr(10)),)\\n" \
+ " elif a and str(a[0]).startswith('The program '): ends()\\n" \
  " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
- "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
+ "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):\\n" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
+ " own(self)\\n" \
  "def over(*a,**k):\\n" \
  " e=sys.exc_info()[1]\\n" \
  " c=e.code or 0 if isinstance(e,SystemExit) else e is not None\\n" \
@@ -30716,16 +30728,19 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "ed=[]\\n" \
- "def after(self,stop,line):\\n" \
- " if stop: self.allow_kbdint,self.goes=False,1\\n" \
- " if ed: ed.clear(); sys.stdin=tty()\\n" \
- " return stop\\n" \
- "pl=m.Pdb.postloop\\n" \
- "def last(self):\\n" \
- " pl(self)\\n" \
- " if self.__dict__.pop('goes',0):\\n" \
- "  d.stdout.flush()\\n" \
- "  os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
+ "def own(p):\\n" \
+ " c,l=p.postcmd,p.postloop\\n" \
+ " def after(stop,line):\\n" \
+ "  stop=c(stop,line)\\n" \
+ "  if stop: p.allow_kbdint,p.goes=False,1\\n" \
+ "  if ed: ed.clear(); sys.stdin=tty()\\n" \
+ "  return stop\\n" \
+ " def last():\\n" \
+ "  l()\\n" \
+ "  if p.__dict__.pop('goes',0):\\n" \
+ "   d.stdout.flush()\\n" \
+ "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
+ " p.postcmd,p.postloop=after,last\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
@@ -30741,7 +30756,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " m.Pdb.__init__=init\\n" \
  " r=sys.modules.get('readline')\\n" \
  " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): ed.append(1)\\n" \
- " m.Pdb.postcmd,m.Pdb.postloop=after,last\\n" \
+ " own(d)\\n" \
  "\",{})"
 #define E_D_PDB_HAND_TRACE "pdb is asked to give the script the terminal"
 #define E_D_PDB_HAND_REFUSED_FMT "Debugger stopped: pdb did not give the script a terminal: %s"

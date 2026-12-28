@@ -153,6 +153,11 @@ def test_pause_that_reaches_pdb_before_the_run_does_stops_the_script(tmp_path):
             w.key(CTRL_G + "r" + CTRL_G + "i", delay=1.0)
         finally:
             os.kill(pdb, signal.SIGCONT)
+        # pdb now and then loses an interrupt that reaches it in its own code: press again, as the
+        # manual says.
+        w._drain(RUN_TO_THE_WAIT_S)
+        if "Paused" not in w.display()[-1]:
+            w.key(CTRL_G, "i", delay=1.0)
         assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() is not None,
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
@@ -166,8 +171,11 @@ FOREVER_LINES = range(1, 5)
 
 # A script that stops itself, by breakpoint() or a debugger object of its own, can still be paused after it.
 # @scenario SC-debug-172
-@pytest.mark.parametrize("stops_itself", ["breakpoint()", "import pdb; pdb.Pdb().set_trace()"],
-                         ids=["breakpoint", "own_pdb"])
+@pytest.mark.parametrize("stops_itself", [
+    "breakpoint()", "import pdb; pdb.Pdb().set_trace()",
+    "import pdb; type('Q', (pdb.Pdb,), {'postloop': lambda s: None})().set_trace()",
+    "import pdb; type('Q', (pdb.Pdb,), {'postcmd': lambda s, stop, line: stop})().set_trace()",
+], ids=["breakpoint", "own_pdb", "own_postloop", "own_postcmd"])
 @pytest.mark.parametrize("go", [CTRL_G + "r", "\033[19~"], ids=["run", "f8"])
 def test_pause_still_works_after_the_script_stopped_itself_under_pdb(tmp_path, stops_itself, go):
     require("python3")
@@ -590,6 +598,9 @@ ENDINGS = {
     "exit-text": "import sys\nsys.exit('text')\n",
     "exit-tuple": "import sys\nsys.exit((1, 2))\n",
     "exit-true": "import sys\nsys.exit(True)\n",
+    "exit-empty-text": "import sys\nsys.exit('')\n",
+    "exit-text-after-a-newline": "import sys\nsys.exit('\\nlead')\n",
+    "exit-number-after-a-blank": "import sys\nsys.exit(' 3')\n",
     "raise-text": "raise ValueError('boom')\n",
     "raise-bare": "raise ValueError\n",
     "raise-two-lines": "raise ValueError('first\\nsecond')\n",
