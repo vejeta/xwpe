@@ -9,7 +9,8 @@
 #   PY     (environment) the Python interpreter; WPE_BIN as pytest needs it
 #
 # FILE:K/N is every Nth row of FILE from the Kth on (tests/conftest.py): give
-# all N parts of a file that is too long for one process.
+# all N parts of a file that is too long for one process.  A list that lacks
+# one is wrong use, and nothing runs: its rows would be missing unseen.
 #
 # Give the files that take longest first: a long one that starts last runs on
 # alone.  The verdict names every file, in the order given, with pytest's own
@@ -61,6 +62,32 @@ say_one() {
   return 1
 }
 
+# missing_parts FILE... - name each part K/N that the list lacks of a file
+# given in parts; says nothing when every file is whole.
+missing_parts() {
+  printf '%s\n' "$@" | awk '
+    { colon = index($0, ":") }
+    colon {
+      file = substr($0, 1, colon - 1)
+      if (split(substr($0, colon + 1), part, "/") != 2 || part[1] !~ /^[0-9]+$/ || part[2] !~ /^[0-9]+$/ ||
+          part[1] + 0 < 1 || part[1] + 0 > part[2] + 0) {
+        print $0 " (no part K/N)"
+        next
+      }
+      given[file ":" part[1] + 0 "/" part[2] + 0] = 1
+      wanted[file ":" part[2] + 0] = part[2] + 0
+    }
+    END {
+      for (set in wanted) {
+        file = set
+        sub(/:[0-9]+$/, "", file)
+        for (k = 1; k <= wanted[set]; k++)
+          if (!((file ":" k "/" wanted[set]) in given))
+            print file ":" k "/" wanted[set]
+      }
+    }'
+}
+
 if [ "$1" = :one ]; then
   run_one "$2" "$3" "$4"
   exit 0
@@ -74,6 +101,11 @@ out=$1
 jobs=$2
 secs=$3
 shift 3
+missing=$(missing_parts "$@")
+if [ -n "$missing" ]; then
+  echo "ROWS NOT RUN: the list lacks a part:" $missing >&2
+  exit 2
+fi
 
 for file in "$@"; do
   rm -f "$out/$(log_name "$file").status"      # of an earlier run

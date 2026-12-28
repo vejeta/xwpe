@@ -33463,6 +33463,7 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_REASON      "reason"
 #define E_D_GDBMI_MEANING     "signal-meaning"
 #define E_D_GDBMI_FRAME_ADDR  "frame.addr"
+#define E_D_GDBMI_BREAK_NUMBER "bkptno"
 #define E_D_GDBMI_ADDR_MAX    40
 /* Where the stop is (its frame's address), and whether that is the first
    address of its source line: a finish that returns to the start of a line
@@ -34414,8 +34415,9 @@ static void e_d_gm_say_start_words(const char *text)
  * the editor's interrupt in flight told it first, so its own SIGINT is
  * known by the record's reason and not by gdb's words.
  *
- * NetBSD's gdb (15.1) gives no reason for the end of a finish out of a Pause, and one for every other stop: a stop
- * without a reason ends a finish.  Only a step that waits for one asks.
+ * gdb gives some ends of a finish no reason (NetBSD's 15.1 after a Pause, any gdb that has no symbols of the C
+ * library), and every other stop one: a stop without a reason ends a finish.  A finish that ends on a breakpoint of
+ * his comes with both reasons and the breakpoint's number: that stop is his, and no step may follow it.
  */
 static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
@@ -34426,7 +34428,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
- e_d_gm.finished = !reason || !strcmp(reason, E_D_GDBMI_FINISHED);
+ e_d_gm.finished = (!reason || !strcmp(reason, E_D_GDBMI_FINISHED)) && !e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))

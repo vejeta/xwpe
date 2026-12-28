@@ -955,7 +955,7 @@ def test_pause_at_the_stop_of_f8_in_a_library_is_kept_under_gdb(tmp_path):
 # @scenario SC-debug-172
 def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path):
     """Between two finishes of the way out the stop is judged and not shown: the Pause kept there wins."""
-    require("gcc", "gdb")
+    require("gcc", "gdb", "fact:qsort-nests")
     hold = StepHold(tmp_path)
     with WpeSession(str(tmp_path), C_QSORT_BIG, filename="p.c", wait=2.0,
                     env_extra=hold.env({"XWPE_GDB_INTERFACE": "cli"})) as w:
@@ -968,10 +968,7 @@ def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path):
         w.key(F8)
         assert hold.held(w, 2), "the library stop was not held"
         hold.release()
-        between = hold.held(w, 3)
-        if not between and w.mark_line() in AFTER_BIG_SORT:
-            pytest.skip("one finish leaves this C library's qsort (NetBSD): no stop lies between two")
-        assert between, "the stop between two finishes was not held:\n" + _text(w)
+        assert hold.held(w, 3), "the stop between two finishes was not held:\n" + _text(w)
         _pause_kept_then_shown(w, hold, lambda line: line in AFTER_BIG_SORT)
 
 
@@ -1343,8 +1340,12 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
 
 
 # Two statements on the line he paused on: the finish ends where the second one starts.  gcc 12 (NetBSD 11.1) also
-# writes a line twice whose call has its result stored.
-C_SLEEP_THEN_MORE = C_SLEEPS.replace(");\n  printf(\"one", "); puts(\"zero\");\n  printf(\"one", 1)
+# writes a line twice whose call has its result stored.  The assembler is told of line 6 a second time, so the line has
+# two entries whatever the compiler makes of it.
+SECOND_ENTRY = '__asm__(".loc 1 7 1\\n\\t.loc 1 6 60");'
+C_SLEEP_THEN_MORE = C_SLEEPS.replace(");\n  printf(\"one", "); " + SECOND_ENTRY + " puts(\"zero\");\n  printf(\"one", 1)
+C_SLEEP_THEN_A_BLOCK = C_SLEEPS.replace(
+    ");\n  printf(\"one", "); " + SECOND_ENTRY + " { volatile int z = 1; z++; puts(\"zero\"); }\n  printf(\"one", 1)
 
 
 # @scenario SC-debug-172
@@ -1368,6 +1369,32 @@ def test_f8_after_pause_does_not_stop_on_the_line_he_is_on(tmp_path, interface, 
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_START_S,   # the sleep goes on first
                           what="the next line, which is the first printf"), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_after_pause_stops_at_his_breakpoint_on_the_same_line(tmp_path, interface):
+    """The finish ends where he has just set a breakpoint, on the second statement of the line: that stop is his, and
+    the rest of the line waits for his next key."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLEEP_THEN_A_BLOCK, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(1.5)                                # it is in sleep
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
+                          what="the mark on the sleep"), _text(w)
+        w.key(CTRL_G, "b", delay=1.0)
+        w.key(F8, delay=0.2)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the sleep goes on"), _text(w)
+        assert wait_until(w, lambda: "F8 Step" in w.display()[-1], PAUSE_START_S, what="the stop"), _text(w)
+        assert w.mark_line() == 6, "F8 ran past his breakpoint:\n" + _text(w)
 
 
 # The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.

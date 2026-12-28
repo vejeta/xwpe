@@ -14,6 +14,8 @@
 #   4. Wrong use: exit 2.
 #   5. The parts of a file run apart, each with its own log and verdict, and
 #      pytest is told which part it is.
+#   6. A list that lacks a part of a file, or names one that is none: exit 2,
+#      the part is named and nothing runs.
 #
 # Exit: 0 every row good, 1 one is not.
 
@@ -107,5 +109,20 @@ ROWS ok: tests/test_parts.py:2/2: == 2 passed in 0.10s ==
 ROWS ok: tests/test_good.py: == 3 passed in 0.10s ==" ] || say_bad "$row: $said"
 [ -s "$OUT/rows-test_parts-1-2.log" ] && [ -s "$OUT/rows-test_parts-2-2.log" ] || say_bad "$row: no log each"
 
-[ "$bad" -eq 0 ] && echo "check-rows-side-by-side: 5 rows good"
+# refused NAMED FILE... - the list is wrong use, NAMED is said, nothing ran.
+refused() {
+  named=$1
+  shift
+  run "lacks$#" 3 60 "$@"
+  [ "$rc" -eq 2 ] || say_bad "$row: exit $rc for $*"
+  has "$named"
+  [ -z "$(ls "$MEET")" ] || say_bad "$row: rows ran for $*"
+}
+
+row="6 a part is missing"
+refused "tests/test_parts.py:3/3" tests/test_parts.py:1/3 tests/test_parts.py:2/3
+refused "tests/test_parts.py:1/2" tests/test_good.py tests/test_parts.py:2/2 tests/test_red.py
+refused "tests/test_parts.py:3/2" tests/test_parts.py:1/2 tests/test_parts.py:2/2 tests/test_parts.py:3/2 tests/test_good.py
+
+[ "$bad" -eq 0 ] && echo "check-rows-side-by-side: 6 rows good"
 exit $bad

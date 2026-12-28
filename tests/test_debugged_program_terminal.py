@@ -364,6 +364,7 @@ def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
 
 
 BACK_TO_MESSAGES_S = 0.15       # E_D_BACK_TO_MESSAGES_MS: a run that lasts longer takes him back to Messages
+HIS_KEY_GAP_S = 0.04            # between two letters of a fast typist
 
 
 # @scenario SC-debug-176
@@ -377,11 +378,14 @@ def test_letters_typed_after_a_continue_all_go_where_they_began(tmp_path, after_
     with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
         _stopped_after_the_first_question(w, "pdb")
         since_continue = gui_owner.Stopwatch()
-        w.key(CTRL_G, "r", delay=after_ms / 1000.0)
-        w.key("a", delay=0.04)
+        w.key(CTRL_G, "r", delay=0)
+        w._read_for(after_ms / 1000.0, 0)               # as it is: the scale of the waits does not stretch it
+        w.key("a", delay=0)
         first_letter_s = since_continue.took()          # how late it really was: a loaded machine is slower
+        w._read_for(HIS_KEY_GAP_S, 0)
         for letter in "bcdefgh":
-            w.key(letter, delay=0.04)
+            w.key(letter, delay=0)
+            w._read_for(HIS_KEY_GAP_S, 0)
         w._drain(1.0)
         in_file = "abcdefgh" in "\n".join(w.display()[1:line + 3])
         in_messages = "abcdefgh" in _messages(w)

@@ -966,6 +966,39 @@ def _ask_gdb_gets_the_interrupt():
     return YES
 
 
+SORTING_PROGRAM = ("#include <stdlib.h>\n"
+                   "static int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }\n"
+                   "int main(void) { static int v[1000000]; qsort(v, 1000000, sizeof v[0], cmp); return v[0]; }\n")
+BACKTRACE_FRAME = re.compile(r"^#\d+ ", re.MULTILINE)
+FRAMES_OF_HIS = 2         # the comparator and main; every other frame of the backtrace is the library's
+
+
+def _ask_qsort_nests():
+    """`yes` when the C library calls a large sort's comparator from two frames of its own or more (glibc sorts by
+    halves), so that two finishes lead out of it; NetBSD's calls it first from one."""
+    cc = shutil.which("gcc")
+    gdb = shutil.which(gdb_program())
+    if not cc or not gdb:
+        return MISSING_FORMAT % ("gdb" if cc else "gcc")
+    with tempfile.TemporaryDirectory(prefix="xwpe-fact-") as folder:
+        source = os.path.join(folder, "sorts.c")
+        program = os.path.join(folder, "sorts")
+        with open(source, "w") as fh:
+            fh.write(SORTING_PROGRAM)
+        if _run_status([cc, "-g", "-o", program, source]) != 0:
+            return "no: gcc did not build the program"
+        said = os.path.join(folder, "said")
+        _run_status(["/bin/sh", "-c", 'exec "$0" -nx -batch -ex "break cmp" -ex run -ex bt "$1" > "$2" 2>&1',
+                     gdb, program, said])
+        with open(said, encoding="utf-8", errors="replace") as fh:
+            frames = len(BACKTRACE_FRAME.findall(fh.read()))
+    if frames <= FRAMES_OF_HIS:
+        return "no: gdb shows no frame of the library under the comparator"
+    if frames == FRAMES_OF_HIS + 1:
+        return "no: the library calls the comparator from one frame"
+    return YES
+
+
 LONG_PROGRAM_STEM = 250   # a program named by this many bytes and ".e": the longest a source's name can make
 
 
@@ -1366,6 +1399,7 @@ FACTS = collections.OrderedDict([
     ("gdb-safe-path", Fact(_ask_gdb_safe_path, "gdb can be told which folders it may load scripts from")),
     ("gdb-python", Fact(_ask_gdb_python, "gdb runs Python scripts")),
     ("gdb-gets-the-interrupt", Fact(_ask_gdb_gets_the_interrupt, "Pause sends the interrupt to gdb itself")),
+    ("qsort-nests", Fact(_ask_qsort_nests, "two finishes or more lead out of a large sort's comparator")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -1396,6 +1430,7 @@ DECLARABLE = {
     "gdb-safe-path": "this system's gdb is older than 7.5, which the editor refuses to start: %s",
     "gdb-python": "this system's gdb was built without Python: %s",
     "gdb-gets-the-interrupt": "gdb is not sent the interrupt of a Pause here: %s",
+    "qsort-nests": "no stop lies between two finishes out of this C library's sort: %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
     "read-count": "this host keeps no count of the read calls of a process: %s",
 }
