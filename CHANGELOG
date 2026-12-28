@@ -209,6 +209,20 @@ Bugs fixed in 1.6.x:
   for the source it was made from, a LIBNAME library is made anew when the
   list of files changes, and the program is linked again.  The first F9 after
   the upgrade builds everything once.
+* F9 also left the old program after you changed CMPFLAGS, or put an older
+  file in a source's place (a restore, an archive).  Both are compiled now.
+  A source dated ahead of the clock is compiled once, not at every F9, and a
+  single Rust or Free Pascal file that is built says "nothing to build".
+* A LIBNAME library made anew by a build that stopped at an error lacked the
+  files after it for good.  It is made anew again at the next F9.  A project
+  whose files all go on the link line (main.c and sub/main.c) links even
+  before its library exists.
+* Two links to one file, each in a folder with headers of its own, are two
+  sources: the second was left out.
+* A compiler error quoting a line of a file the project does not list could
+  open a project file of the same name.
+* A project of more than some 340 files was refused with "a word the plan did
+  not show".  It builds now, up to 5000 files; past that xwpe says so.
 * A file listed twice in a project no longer fails to link, and the row of
   an error finds sub/b.c when it is the only project file of that name.  On a
   narrow screen the count of errors stays on the status row.
