@@ -248,6 +248,9 @@ Bugs fixed in 1.6.x:
   when it was typed.
 * Ctrl-R of Ctrl-O E left the cursor in front of the end-of-page mark.  It
   stands behind it, as after the key.
+* With an indent wider than the window, Backspace took one blank or tab where a
+  wider window goes back to the indent above, and Enter could put the cursor
+  some characters off.  Both act on the whole indent, however it wraps.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or

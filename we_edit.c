@@ -5364,6 +5364,26 @@ static int e_edit_action_row(BUFFER *b, int y)
 }
 
 /**
+ * e_line_spot - The place @off bytes into the line that starts at row @row,
+ * on whatever row it stands now; where one row ends and the line goes on, the
+ * start of the row below.
+ *
+ * What the user gets: an indent wider than the window is edited like any other.
+ */
+static POINT e_line_spot(BUFFER *b, int row, int off)
+{
+ POINT p;
+
+ e_buffer_line_point(b, row, off, &p);
+ while (p.x >= wpe_row_len(b, p.y) && wpe_row_is_continuation(b, p.y + 1))
+ {
+  p.x -= wpe_row_len(b, p.y);
+  p.y++;
+ }
+ return(p);
+}
+
+/**
  * e_ins_blanks - Put @n blanks in at (@x, @y): the indent Tab, Backspace
  * and Enter with auto-indent write.
  */
@@ -5577,9 +5597,38 @@ static int e_char_is_blank_at(BUFFER *b, int x, int y)
    the cursor, however many bytes it has. */
 #define E_DEL_A_IND_CHAR (-1)
 
+/**
+ * e_indent_above - The column where the text of the nearest line above row
+ * @y starts, of those that start no further right than column @col.
+ *
+ * What Backspace with auto-indent goes back to.  A blank line, a '#' line and
+ * a row that goes on with the line of the row above are not looked at.
+ * Return: the column, or -1 when no line above starts there.
+ */
+static int e_indent_above(const BUFFER *b, int y, int col)
+{
+ int row, k, first, found;
+
+ for (row = y - 1; row >= 0; row--)
+ {
+  if (wpe_row_is_continuation(b, row))
+   continue;
+  k = e_line_indent(b, row);
+  first = e_line_first(b, row, k);
+  found = e_line_indent_col(b, row, k);
+  if (first != E_LINE_BYTE_NONE && first != '#' && found <= col)
+   return(found);
+ }
+ return(-1);
+}
+
 /* What Backspace with auto-indent does to the cursor's row, read before it
    is changed. */
 typedef struct {
+ int in_line;      /* 1: the cursor is in an indent that runs on below the line's first row */
+ int blanks_kept;  /* then: the blanks the line is to begin with, */
+ int bytes_gone;   /* in the place of this many of its first bytes, */
+ int cursor_at;    /* and the byte of the line the cursor ends on */
  int reindent;     /* 1: the indent's tabs become blanks first */
  int del0;         /* the bytes deleted at column 0 for that */
  int blanks;       /* the blanks put back there */
@@ -5592,16 +5641,16 @@ typedef struct {
  * e_del_a_ind_plan - Read what Backspace with auto-indent will do on the
  * cursor's row of @b: the rows above give the indent the line goes back to.
  *
- * The pieces change only the cursor's row, so the rows above read here are
+ * The pieces change only the cursor's line, so the rows above read here are
  * the rows the line is indented like, a '#' line or a far indent between
- * them included.  Only a line's first row holds its indent: on a row that
- * goes on with the line above, Backspace takes one character, and such a row
- * is no line to indent like.
+ * them included.  On a row that goes on with the line above, Backspace takes
+ * one character, unless the line's indent reaches the cursor there.
  */
 static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
 {
- int i = 1, j = -1, k, first, x = b->b.x, y = b->b.y;
+ int i = 1, j = -1, k, x = b->b.x, y = b->b.y, line, off, col, above;
 
+ p->in_line = 0;
  p->reindent = 0;
  p->del0 = 0;
  p->blanks = 0;
@@ -5620,21 +5669,14 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
     p->blanks = i;
     x = i - 1;
    }
-   for (j = y - 1; j >= 0; j--)
+   k = e_indent_above(b, y, x);
+   j = k < 0 ? -1 : 0;
+   if (k >= 0)
    {
-    if (wpe_row_is_continuation(b, j))
-     continue;
-    k = e_line_indent(b, j);
-    first = e_line_first(b, j, k);
-    i = e_line_indent_col(b, j, k);
-    if (first != E_LINE_BYTE_NONE && first != '#' && i <= x)
-    {
-     i = x - i + 1;
-     x -= i - 1;
-     break;
-    }
+    i = x - k + 1;
+    x = k;
    }
-   if (j < 0)
+   else
     x = 0;
   }
  }
@@ -5642,6 +5684,53 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  p->n = i;
  if (j < 0)
   p->n = E_DEL_A_IND_CHAR;
+ /* Below the first row, and where tabs that become blanks can carry the indent past it,
+    the line is indented as one, not the row. */
+ if (!wpe_row_is_continuation(b, y) && !p->reindent)
+  return;
+ line = e_buffer_line_place(b, &b->b, &off);
+ if (line == 0 || off >= e_line_indent(b, line))
+  return;
+ col = e_line_indent_col(b, line, off + 1) - 1;
+ above = e_indent_above(b, line, col);
+ p->in_line = 1;
+ p->blanks_kept = above < 0 ? col : above;
+ p->bytes_gone = off + 1;
+ p->cursor_at = above < 0 ? 0 : above;
+}
+
+/**
+ * e_del_a_ind_line_pieces - Give the cursor's line of @b the indent @p says,
+ * over however many rows the old one runs.
+ *
+ * The blanks it already begins with stay; the rest of what is kept goes in
+ * behind them before the old bytes go, so the line always has a row.
+ */
+static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
+{
+ int off, line = e_buffer_line_place(b, &b->b, &off), lead = 0, left, take;
+ ELineReader r = {line, 0};
+ POINT at;
+
+ while (lead < p->blanks_kept && lead < p->bytes_gone && e_line_byte(b, &r, lead, NULL) == ' ')
+  lead++;
+ if (p->blanks_kept > lead)
+ {
+  at = e_line_spot(b, line, lead);
+  e_ins_blanks(b, s, at.x, at.y, p->blanks_kept - lead);
+ }
+ for (left = p->bytes_gone - lead; left > 0; left -= take)
+ {
+  at = e_line_spot(b, line, p->blanks_kept);
+  take = wpe_row_len(b, at.y) - at.x;
+  if (take > left)
+   take = left;
+  if (take <= 0 || e_del_nchar(b, s, at.x, at.y, take) == E_CHAR_REFUSED)
+   break;
+ }
+ at = e_line_spot(b, line, p->cursor_at);
+ e_buffer_cursor_set(b, at.y, at.x);
+ p->taken = p->bytes_gone - lead;
 }
 
 /**
@@ -5652,6 +5741,11 @@ static void e_del_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  EDelAIndPlan *p = plan;
 
+ if (p->in_line)
+ {
+  e_del_a_ind_line_pieces(b, s, p);
+  return;
+ }
  if (p->reindent)
   e_indent_replace(b, s, 0, b->b.y, p->del0, p->blanks);
  e_buffer_cursor_set(b, b->b.y, p->x);
@@ -5680,10 +5774,12 @@ static void e_del_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 int e_del_a_ind(BUFFER *b, SCHIRM *s)
 {
  EDelAIndPlan p;
- int y = e_edit_action_row(b, b->b.y);
+ int y = e_edit_action_row(b, b->b.y), from = y, off;
 
  e_del_a_ind_plan(b, &p);
- if (e_edit_action_run(b, y, y, E_BUFFER_FAULT_INDENT, "the deletion", e_del_a_ind_pieces,
+ if (p.in_line)
+  from = e_buffer_line_place(b, &b->b, &off);
+ if (e_edit_action_run(b, from, y, E_BUFFER_FAULT_INDENT, "the deletion", e_del_a_ind_pieces,
                        &p) != E_BUFFER_OK)
   return(E_CHAR_REFUSED);
  return(p.taken);
@@ -5937,6 +6033,7 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  int y = b->b.y, len = wpe_row_len(b, y);
  int trims = p->trim_row >= 0 && len > 0;
  int break_first = trims && y == b->mxlines - 1 && !wpe_row_ends_line(b, y);
+ POINT at;
 
  if (trims && !break_first)
  {
@@ -5954,8 +6051,10 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  }
  if (p->indent <= 0)
   return;
- e_ins_blanks(b, s, 0, b->b.y, p->indent);
- e_buffer_cursor_set(b, b->b.y, p->indent);
+ y = b->b.y;
+ e_ins_blanks(b, s, 0, y, p->indent);
+ at = e_line_spot(b, y, p->indent);
+ e_buffer_cursor_set(b, at.y, at.x);
 }
 
 /**

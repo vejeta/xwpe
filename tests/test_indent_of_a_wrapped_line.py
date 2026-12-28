@@ -21,7 +21,7 @@ def _after(folder, columns, text, keys):
     folder.mkdir()
     with EditSession(str(folder), text, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
         for key in keys:
-            w = s.send(keymap.keys_for(STYLE, key)).win
+            w = s.send([key] if len(key) == 1 else keymap.keys_for(STYLE, key)).win
         starts, off = [], 0
         for end, data in w.lines:
             starts.append(off)
@@ -58,6 +58,30 @@ def test_enter_indents_like_the_whole_line_it_ends(tmp_path, above, indent):
     assert narrow == _after(tmp_path / "wide", 250, text, go)[0]
     new = narrow.decode().splitlines()[-2]
     assert not new.strip() and len(new) == indent
+
+
+DEEP = " " * 14              # an indent wider than a window of 12 columns
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("text,line,byte,keys,want", [
+    ("      }\n\n%s}\n" % DEEP, 2, 14, ["backspace", "Q"], "      }\n\n      Q}\n"),
+    ("    x\n  \t\tlong_identifier_that_wraps\n", 1, 4, ["backspace", "Q"], "    x\n    Qlong_identifier_that_wraps\n"),
+    ("x\n%sa b c d e f\n" % DEEP, 1, 13, ["backspace", "Q"], "x\nQ a b c d e f\n"),
+    ("  a\n\t\tb c d e f g h\n", 1, 2, ["backspace", "Q"], "  a\n  Qb c d e f g h\n"),
+    ("%sa b c d\n" % DEEP, 0, 13, ["backspace", "Q"], None),
+    ("      }\n%s}\n" % DEEP, 1, 14, ["backspace", "undo", "Q"], "      }\n%sQ}\n" % DEEP),
+    ("top\n%s# x\nend\n" % DEEP, 1, 14, ["enter", "Q"], "top\n%s\n%sQ# x\nend\n" % (DEEP, DEEP)),
+], ids=["backspace-to-the-indent-above", "backspace-over-tabs", "backspace-to-no-indent", "backspace-tabs-on-one-row",
+        "backspace-in-the-first-line",
+        "backspace-undone", "enter"])
+def test_an_indent_wider_than_the_window_is_edited_like_any_other(tmp_path, text, line, byte, keys, want):
+    go = RIGHT * (sum(len(row) + 1 for row in text.split("\n")[:line]) + byte)
+    narrow, _block = _after(tmp_path / "narrow", 12, text, go + keys)
+    wide, _block = _after(tmp_path / "wide", 250, text, go + keys)
+    assert narrow == wide
+    if want is not None:
+        assert narrow.decode() == want
 
 
 # @scenario SC-edit-model-26
