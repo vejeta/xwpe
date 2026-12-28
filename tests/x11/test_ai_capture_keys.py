@@ -41,6 +41,10 @@ SAVE_ASKS = "ask Message "      # the trace of a question of the editor's own, o
 STATE_TAIL = 1500              # the bytes of each trace a timed-out wait prints
 MENU_BAR_PX = (10, 6)           # a pixel on the menu bar's first row
 TEXT_PX = (300, 150)            # a pixel inside the text window
+FILE_TITLE_PX = (64, 6)         # on "File" in the menu bar
+KEPT_CLICKS_APART_MS = 900      # longer than the editor's double-click time
+MENU_OPENED = "a menu"          # the ui trace: a menu's loop is entered
+DROPPED_AS_SECOND = "the second click of one that closed a popup"
 
 
 def _git(folder, *args):
@@ -154,6 +158,27 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_un
     wait_for(lambda: "chat prompt=" in row.ai(), "the composer's prompt", WAIT_S, state_fn=row.state)
     prompts = [l for l in row.ai().splitlines() if l.startswith("chat prompt=")]
     assert prompts == ["chat prompt=abcx"], prompts
+
+
+# @scenario SC-ai-capture-wait-k6-click-x11
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_k6_two_kept_clicks_keep_their_own_times_under_x11(xwpe):
+    """Two clicks on a menu title, well over a double click's time apart, both
+    kept by the hooks' box: given back, each has the time it was made with, so
+    the second is not taken for the double click of the first and dropped."""
+    row = _repo_with_hook(xwpe, SLOW, from_pane=True)
+    _start_commit_held(xwpe, row)
+    xwpe.door.pointer(*FILE_TITLE_PX, window=getattr(xwpe, "win", None) or xwpe.wid)
+    xwpe.door.click(1, repeat=2, delay_ms=KEPT_CLICKS_APART_MS)
+    _let_go(row)
+    _commit_ends(row)
+    wait_for(lambda: "keys release hooks-wait" in row.ui(), "the kept clicks given back", WAIT_S,
+             state_fn=row.state)
+    xwpe.key("Escape", delay=0.6)
+    ui = row.ui()
+    assert MENU_OPENED in ui, "no kept click opened the menu:\n" + row.state()
+    assert DROPPED_AS_SECOND not in ui, "the second kept click was dropped:\n" + row.state()
 
 
 # @scenario SC-ai-capture-wait-k6-click-x11

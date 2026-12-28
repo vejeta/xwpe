@@ -40,6 +40,7 @@ e_x_hold_first_decisive|no-focus|e_x_probe_finds_first_key_or_release|-
 e_x_hold_serve_queued|focus-owner|e_x_im_focus_event|-
 e_x_hold_take_queued|focus-served|e_x_hold_takes|-
 e_x_key_take|no-focus|e_x_is_press_of|-
+e_x_send_frame|no-focus|e_x_probe_latest_press|-
 e_x_serve_display|no-focus|ExposureMask,StructureNotifyMask|-
 e_x_check_press|no-focus|KeyPressMask,KeyReleaseMask,ButtonPressMask|follows
 e_x_wait_for_event|no-focus|e_x_probe_wakes_a_hold,e_x_probe_wakes_a_hold_or_key,e_x_probe_wakes_a_key_wait|-

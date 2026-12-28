@@ -38,6 +38,12 @@ Bugs fixed in 1.6.x:
   leaves the cursor and the block where Change All had left them.  A regular
   expression and Whole Words still work one occurrence at a time, so that the
   width of the window never decides what they find.
+* On a busy machine or a slow remote display, a second click made while a
+  list or a box was still on the screen could act on what lay under it (change
+  a setting, press Ok), and a double click in Messages did not jump.  A double
+  click is now told by when you pressed the button, and a click you made
+  before the screen had changed is not taken for the new one.  A click off a
+  box that had opened by itself is no longer lost.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
@@ -89,27 +95,20 @@ Bugs fixed in 1.6.x:
 * On X11, on a screen of 9 rows or fewer, opening the File Manager or Open
   Project ended the editor.
 * On a screen smaller than a window, dragging the window could put its left
-  and top edges outside the screen and end the editor.  They stay on it now.
+  and top edges outside the screen and end the editor, and dragging a lower
+  corner of the File Manager or a list could put its lower edge over the
+  status row and off the screen.  A dragged window stays on the screen now.
 * On a system without the C library's debug symbols (gdb installed without the
   packages it recommends), F8 off the end of a comparator that qsort called
   marked the line of the qsort call and then stood still at every further F8.
   F8 or F7 after a Pause in a sleep of a Rust program under gdb's adapter
   showed a program that ran for ever.  Both keys come back to your code now.
 * F7 after a Pause in a library call, under the debug adapters, comes back to
-  your code, as F8 does; it opened an error box about a library file.  Rows:
-  tests/test_pause_in_a_wait.py.
+  your code, as F8 does; it opened an error box about a library file.
 * A debug adapter that takes the start and then says nothing of the program
   (gdb 17.1, when the program is not there) is named after 30 seconds, with
   the way out.  The bar showed a program that ran, and Pause did nothing.  If
-  the program was only slow to start, the line goes when it is there.  Rows:
-  test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out and
-  test_the_word_about_a_silent_launch_goes_when_the_program_is_there.
-* F9 crashed the editor when two headers of a source included each other, as
-  guarded headers may.  Each file is now read once, and a long chain of
-  headers no longer runs out of open files.
-  and top edges outside the screen and end the editor, and dragging a lower
-  corner of the File Manager or a list could put its lower edge over the
-  status row and off the screen.  A dragged window stays on the screen now.
+  the program was only slow to start, the line goes when it is there.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
@@ -208,13 +207,6 @@ Bugs fixed in 1.6.x:
 * Debugging Rust under gdb on a system with no pty to give the program, a
   last text with no line end was never shown.  It stands above the exit line.
   A prompt written before a breakpoint is in Messages at that stop.
-* Pause in a Go program that computes, on a busy machine, said now and then that
-  no line of your own is on the stack, and marked none.  It marks your line.
-* The manual says where Pause stops a Python script that sleeps: on the line of
-  the sleep, or under Python 3.12 on the line after it, when the sleep is over.
-* Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
-  past your function, often to the end of the program, and so did F8 after a
-  Pause in a call such as read_line.  They stop on your line, as with gdb.
 * Rust under lldb-dap: when a breakpoint stopped the program before Finish
   function was done, the next Run stopped once more where the function returned.
   It goes on to the next breakpoint or the end.

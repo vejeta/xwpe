@@ -9518,7 +9518,7 @@ int e_d_p_named(char *winname, char *str, FENSTER *f, int sw)
 static struct {
  FENSTER *f;
  int row;
- long ms;
+ EClickWhen when;
 } g_msg_press;
 
 /**
@@ -9549,13 +9549,13 @@ static int e_msg_row_at_mouse(FENSTER *f)
  */
 static int e_msg_press(FENSTER *f, int row)
 {
- long now = e_click_now_ms();
+ extern struct mouse e_mouse;
  int second = (g_msg_press.f == f && g_msg_press.row == row &&
-               now - g_msg_press.ms <= E_DCLICK_MS);
+               e_click_same_run(&g_msg_press.when, &e_mouse.when));
 
  g_msg_press.f = f;
  g_msg_press.row = row;
- g_msg_press.ms = now;
+ g_msg_press.when = e_mouse.when;
  if (second)
   g_msg_press.f = NULL;     /* a third press starts a new click */
  return(second);
