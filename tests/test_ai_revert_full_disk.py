@@ -78,7 +78,7 @@ class SmallDisk:
 
 
 RUNS = {"file": "echo run > big.txt", "link": "ln -sfn /nonexistent big.txt",
-        "moved-folder": "mkdir away; echo run > d/big.txt"}
+        "moved-folder": "mkdir away; echo run > d/big.txt", "longer": "seq 1 40000 > big.txt"}
 
 
 @pytest.fixture
@@ -198,6 +198,66 @@ def test_y_on_the_half_file_keeps_it_and_ends_the_review(disk_of, tmp_path, end)
     with ws.start() as s:
         _at_the_next_start(ws, s)
         _keeps_it(ws, s, cut)
+
+
+# @scenario SC-ai-revert-basket-46
+@pytest.mark.parametrize("end", ["same-start", "quit", "kill"])
+def test_a_full_disk_on_the_way_back_never_costs_his_text(disk_of, end):
+    """r gave him his text; bringing the longer one of the run back fills the disk and cuts it.  His text is owed
+    again: a keeps the review, there or at the next start, and r puts his text back once there is room."""
+    ws, disk = disk_of(RUNS["longer"], True)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        assert (ws.dir / "big.txt").read_text() == OLD_BIG, shown(s)
+        _again(ws)                                    # the way back
+        disk.fill()
+        _r(ws, 2)
+        cut = (ws.dir / "big.txt").read_text()
+        assert cut.startswith("1\n2\n") and not cut.endswith("40000\n"), cut[-80:]
+        if end == "same-start":
+            _again(ws)
+            _a_leaves_it(ws, s)
+            assert (ws.dir / "big.txt").read_text() == cut, shown(s)
+            disk.free()
+            _again(ws)
+            _r_puts_it_back(ws, s)
+            return
+        _end(s, end)
+    disk.free()
+    with ws.start() as s:
+        _at_the_next_start(ws, s)
+        _r_puts_it_back(ws, s)
+
+
+# @scenario SC-ai-revert-basket-47
+@pytest.mark.parametrize("end", ["same-start", "quit"])
+def test_a_full_disk_on_the_revert_after_the_way_back_keeps_his_text(disk_of, end):
+    """r, the way back, and r again on a full disk: the text r was writing stays owed to him."""
+    ws, disk = disk_of(RUNS["file"], True)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "big.txt").read_text() == "run\n", shown(s)
+        _again(ws)
+        disk.fill()
+        _r(ws, 3)
+        cut = _cut(ws.dir / "big.txt")
+        if end == "same-start":
+            _again(ws)
+            _a_leaves_it(ws, s)
+            assert (ws.dir / "big.txt").read_text() == cut, shown(s)
+            disk.free()
+            _again(ws)
+            _r_puts_it_back(ws, s)
+            return
+        _end(s, end)
+    disk.free()
+    with ws.start() as s:
+        _at_the_next_start(ws, s)
+        _r_puts_it_back(ws, s)
 
 
 def _keeps_it(ws, s, cut):

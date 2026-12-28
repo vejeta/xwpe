@@ -1185,6 +1185,10 @@ does not commit it.  To give up the old text, answer @kbd{f}, then @kbd{y}: the 
 stays as it is.  What you write into the file yourself is yours, and @kbd{r} does not
 write over it.
 
+The same holds when such a write fails while you take a revert back, or revert again
+after that.  The way back is then a review you owe, with your own text of the file in it,
+and @kbd{r} writes that text once there is room.
+
 When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
 When your home is on another disk than the project, a file over 64 MB, and what goes over

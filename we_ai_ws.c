@@ -9872,6 +9872,7 @@ static void ws_remains_add(const char *path, int made, int said);
 static int  ws_remains_fresh;        /* what is left of the run was read since the last file was put back */
 
 static WpeKeptList ws_back;        /* the list, while the files are put back */
+static int         ws_back_cut;    /* a write of the way back failed half way: the next list is a review he owes */
 
 /** ws_back_forget - Another checkpoint takes the place: there is no way back any more. */
 static void ws_back_forget(void)
@@ -9957,8 +9958,38 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for %s", k->path);
 }
 
+/** ws_back_source_hold - Keep the entry a failed write took its text from, for the list that takes the place. */
+static void ws_back_source_hold(const WpeKeptFile *from)
+{
+ WpeKeptFile held = *from;
+ WsIdent now;
+ size_t size;
+
+ if (wpe_kept_find(&ws_back, from->path)) return;
+ ws_ident_take(from->path, &now, &size);
+ if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(held.after, "%s", now.sha);
+ held.gone = now.what == WS_ID_GONE;
+ if (!ws_back.root && wpe_kept_begin(&ws_back, ck_rdir) != 0) return;
+ if (wpe_kept_add(&ws_back, &held) != 0) wpe_ai_trace("changeset way back: no memory for %s", held.path);
+}
+
 /**
- * ws_ways_give - Give the folders in the list the bits they are owed, the inner ones first.
+ * ws_back_hold_cut - A write of the way back, or of the revert after it, failed half way: hold his text.
+ * @from: the entry the write took its text from; @way/@text/@len: what stood there before it.
+ *
+ * What the user gets: his text is owed again, whichever way was being taken.  Bringing the assistant's work back, it
+ * is what the write cut off; reverting that again, it is what was being written.
+ */
+static void ws_back_hold_cut(FENSTER *f, const WpeKeptFile *from, WpeKeptFile *way, const char *text, size_t len)
+{
+ ws_half_note(way->path);
+ if (ck_back_way == WS_BACK_REVERTED) ws_back_after(f, way, text, len);
+ else if (from) ws_back_source_hold(from);
+ ws_back_cut = 1;
+}
+
+/**
+ * ws_ways_give -Give the folders in the list the bits they are owed, the inner ones first.
  * @f: any window of the editor, or NULL to say nothing; @bad/@nb/@cap: the names of those that did not get them, or NULL.
  *
  * A folder that has other bits than the revert gave it was changed by somebody else meanwhile: it is left.
@@ -10367,8 +10398,10 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
   if (rc == 0) ws_half_drop(path);
   else if (rc != WS_REVERT_KEPT) {
    ws_ident_take(path, &is, &size);
-   if (ck_back_way) ws_hand_torn = 1;      /* what stands there may be half: every old text is in doubt */
-   else if (owed || is.what != was.what || strcmp(is.sha, was.sha) != 0) ws_half_note(path);
+   if (owed || is.what != was.what || strcmp(is.sha, was.sha) != 0) {
+    if (ck_back_way) ws_back_hold_cut(f, from, &way, text, len);
+    else ws_half_note(path);
+   }
   }
   ws_hand_say(WS_HAND_NONE);
  }
@@ -10542,14 +10575,35 @@ static int ws_remains_name(FENSTER *f)
 }
 
 /**
+ * ws_back_owe - The list that just took the place holds his text of a file left half written: it is a review he owes.
+ * @f: any window of the editor.
+ *
+ * What the user gets: that list and its copies are on disk, a does not give them up, the next start offers them, and
+ * r puts his text back once it can be written.
+ */
+static void ws_back_owe(FENSTER *f)
+{
+ ws_back_cut = 0;
+ ck_back_way = 0;
+ ck_seen = 0;
+ ws_hand_known = 1;
+ ws_hand_lost = ws_hand_torn = 0;
+ WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
+ ws_hand_say(WS_HAND_NONE);
+ ws_kept_write(f, WS_LOOK_KEEP_ALL);
+}
+
+/**
  * ws_back_begin - The review is over and files were put back: hold the way back in the checkpoint's place.
+ * @f: any window of the editor.
  *
  * What the user gets: Alt-A O offers it until his next task takes a checkpoint
  * or he leaves the editor.  It is no review he owes: nothing waits for it and
- * nothing asks for it.
+ * nothing asks for it.  Not so after a write of a way back that failed half
+ * way (ws_back_owe).
  * Return: 1 when there is a way back, 0 when nothing was put back.
  */
-static int ws_back_begin(void)
+static int ws_back_begin(FENSTER *f)
 {
  WpeCkRecord *fresh;
  int i;
@@ -10573,6 +10627,7 @@ static int ws_back_begin(void)
  ck_places_said = 0;
  ck_back_way = ck_back_way == WS_BACK_REVERTED ? WS_BACK_BROUGHT : WS_BACK_REVERTED;
  ws_look_stale();
+ if (ws_back_cut) ws_back_owe(f);
  ws_ck_settle();                      /* nothing waits: the folder goes with the next checkpoint or the editor */
  wpe_ai_trace("changeset way back files=%d way=%d", ck_kept.n, ck_back_way);
  return 1;
@@ -19569,9 +19624,12 @@ static void ws_back_review(FENSTER *f)
   if (k == WPE_AI_KEY_ELSEWHERE || k == WPE_ESC) break;
   if (k != 'R') continue;
   brings_back = ck_back_way == WS_BACK_REVERTED;
+  ws_half_forget();      /* what an earlier answer settled is no half file of this way back */
+  ws_back_cut = 0;
   (void)ws_revert_all(f, c, n, 0, &not_done);
   ws_hook_touched_turn(c, n, brings_back);
-  (void)ws_back_begin();
+  (void)ws_back_begin(f);
+  (void)ws_review_unsettled(f);      /* names a file the write left half written */
   break;
  }
  ws_free_changes(c, n);
@@ -21046,7 +21104,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
   if (answer == WS_REVIEW_LATER) return 0;       /* not seen yet: it is owed, and kept on disk, as before */
   if (answer != WS_REVIEW_AGAIN) {
    if (ws_round_git_silent()) ws_review_stays(f);                 /* he answered what he saw */
-   else if (!ws_back_begin()) ws_review_over();
+   else if (!ws_back_begin(f)) ws_review_over();
    return kept;
   }
  }
