@@ -22,6 +22,11 @@ static WpeBox       *layout_stack[WPE_LAYOUT_STACK_MAX];
 static int           layout_open;       /* boxes in the stack */
 static unsigned long layout_closed;     /* boxes closed since the editor started */
 static unsigned long layout_opened;     /* boxes opened since the editor started */
+/* Where the last boxes to leave the screen stood, the n-th closed at n modulo
+   the size.  A click closes one box, or the few a dropdown's row and its
+   dialog make. */
+#define WPE_LAYOUT_GONE_MAX 8
+static WpeBoxRect    layout_gone[WPE_LAYOUT_GONE_MAX];
 static unsigned      layout_generation = 1;
 static int           layout_pending;
 static int           layout_old_scol, layout_old_slns;
@@ -351,6 +356,24 @@ static void wpe_box_set_open(WpeBox *box, WpeBoxOpen state)
 }
 
 /**
+ * wpe_box_count_gone - A box left the screen, or one already off it closed.
+ * @box: the box; @was_shown: it was on the screen until now.
+ *
+ * The place is kept for the click owner: a press made there before the user
+ * saw the box gone was aimed at the box.  The menu bar's highlight covers
+ * nothing that was not there before, and keeps no place.
+ */
+static void wpe_box_count_gone(const WpeBox *box, int was_shown)
+{
+ WpeBoxRect *at = &layout_gone[layout_closed % WPE_LAYOUT_GONE_MAX];
+
+ wpe_box_set(at, 0, 0, -1, -1);
+ if (was_shown && box->place.anchor != WPE_BOX_BAR_ENTRY)
+  *at = box->at;
+ layout_closed++;
+}
+
+/**
  * wpe_box_draw - Run a box's draw hook and keep its verdict.
  *
  * A draw reads no key and opens no box: when it is out of memory it says
@@ -455,8 +478,8 @@ void wpe_box_close(WpeBox *box)
   layout_stack[box->slot] = NULL;
   layout_open--;
  }
+ wpe_box_count_gone(box, box->open == WPE_BOX_OPEN);
  box->open = WPE_BOX_CLOSED;
- layout_closed++;
  wpe_paint_modal_leave();
  below = layout_top_box();
  if (below != NULL && below->uncovered != NULL)
@@ -502,8 +525,30 @@ void wpe_box_hide(WpeBox *box)
  if (box->open == WPE_BOX_OPEN)
  {
   wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
-  layout_closed++;             /* off the screen: a click that runs its row is over with it */
+  wpe_box_count_gone(box, 1);  /* off the screen: a click that runs its row is over with it */
  }
+}
+
+/**
+ * wpe_box_closed_since - Where the boxes closed after the first @since stood.
+ * @since: an earlier wpe_box_closed_count; @at: receives the places; @max: room.
+ *
+ * Return: how many places were written, the latest closed first.
+ */
+int wpe_box_closed_since(unsigned long since, WpeBoxRect *at, int max)
+{
+ unsigned long n;
+ int found = 0;
+
+ for (n = layout_closed; n > since && found < max &&
+      layout_closed - n < WPE_LAYOUT_GONE_MAX; n--)
+ {
+  const WpeBoxRect *gone = &layout_gone[(n - 1) % WPE_LAYOUT_GONE_MAX];
+
+  if (gone->bx_left <= gone->bx_right)
+   at[found++] = *gone;
+ }
+ return found;
 }
 
 /**
