@@ -570,3 +570,31 @@ def test_a_name_given_from_the_build_folder_is_taken_as_it_is(tmp_path):
     (folder.ws / "Makefile").write_text("all:\n\t@gcc -c sub/b.c -o b.o\n")
     screen = _make_and_type(folder)
     assert _typed_at(folder.ws, "sub/b.c") == [2] and _typed_at(folder.ws, "b.c") == [], screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_a_quoted_line_no_project_file_holds_opens_none(tmp_path):
+    """The make compiles lib/b.c, which the project does not list: its error
+    is not one of sub/b.c."""
+    folder = _project(tmp_path, RIGHT, listed="sub/b.c")
+    (folder.ws / "b.c").unlink()
+    (folder.ws / "sub" / "b.c").write_text(RIGHT)
+    (folder.ws / "lib").mkdir()
+    (folder.ws / "lib" / "b.c").write_text(WRONG)
+    (folder.ws / "Makefile").write_text("all:\n\t@$(MAKE) --no-print-directory -C lib\n")
+    (folder.ws / "lib" / "Makefile").write_text("all:\n\t@gcc -c b.c\n")
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [], screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_one_file_reached_by_two_names_is_not_told_of_as_two(tmp_path):
+    """sub/ under its own name and through a link to it."""
+    folder = _project(tmp_path, RIGHT, listed="sub/b.c lnk/b.c")
+    (folder.ws / "b.c").unlink()
+    (folder.ws / "lnk").symlink_to("sub")
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [2], screen
+    assert NOTICE not in screen, screen
