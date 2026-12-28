@@ -7,6 +7,8 @@ tested (the double-click time is the editor's), so they do not follow the wait
 scale.  The Wayland twin (tests/wayland/test_click_popup_gui.py) runs this
 module under its own fixture.
 """
+import re
+
 import pytest
 
 import gui_owner as owner_api
@@ -102,3 +104,56 @@ def test_steady_clicks_on_a_menu_title_keep_acting(xwpe, gap):
     # a click that never acts again leaves the menu closed
     wait_for(lambda: changed_pixels(closed, xwpe.screenshot().crop(dropdown)) > 0,
              "the File menu to be open after eight steady clicks", WAIT_S)
+
+
+NUMBERED = "".join("L%02d %s\n" % (i, "a" * 70) for i in range(SEEDED_LINES))
+SHOWN_ENV = {"XWPE_TEST_SOURCE": NUMBERED, "XWPE_TEST_UI_TRACE": True}
+# every key the editor reads costs it longer than a double click's time
+SLOW_SHOWN_ENV = dict(SHOWN_ENV, XWPE_TEST_FAULT="key-slow:700")
+ABOUT_PLACED = re.compile(r"layout placed the About box at (\d+),(\d+) (\d+)x(\d+)")
+
+
+def _click_cell(xwpe, column, row):
+    _pointer_to(xwpe, column * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+    xwpe.door.click(1)
+
+
+def _about_place(xwpe):
+    xwpe.key(*ABOUT_KEYS)
+    owner_api.wait_for(lambda: _trace_has(xwpe, ABOUT_OPENED), "About to open", WAIT_S)
+    with open(xwpe.ui_trace) as fh:
+        return [int(v) for v in ABOUT_PLACED.search(fh.read()).groups()]
+
+
+def _two_presses_inside(xwpe, left, top, width, height):
+    """A press that closes About and one on another of its rows."""
+    _click_cell(xwpe, left + width // 2, top + 2)
+    _click_cell(xwpe, left + 5, top + height - 3)
+
+
+def _the_text_was_not_clicked(xwpe):
+    """The cursor has not left the text's first cell: a letter typed now lands
+    there."""
+    xwpe.type_now("Q")
+    xwpe.save()
+    assert xwpe.saved_text().startswith("QL00"), \
+        "a press on the box moved the cursor:\n" + xwpe.saved_text()[:2000]
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_press_queued_on_a_box_still_shown_does_not_reach_the_text(xwpe):
+    place = _about_place(xwpe)
+    with owner_api.held(xwpe):
+        _two_presses_inside(xwpe, *place)
+    _the_text_was_not_clicked(xwpe)
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SLOW_SHOWN_ENV], indirect=True)
+def test_a_press_on_a_box_a_slow_editor_still_shows_does_not_reach_the_text(xwpe):
+    place = _about_place(xwpe)
+    _two_presses_inside(xwpe, *place)
+    _the_text_was_not_clicked(xwpe)

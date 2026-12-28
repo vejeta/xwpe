@@ -129,6 +129,8 @@ int         wpe_box_next_shown(int *slot, WpeBoxRect *at);
 int         wpe_box_on_top(const WpeBox *box);
 unsigned long wpe_box_closed_count(void);
 unsigned long wpe_box_opened_count(void);
+/* Where the boxes closed or hidden after the first `since` stood. */
+int         wpe_box_closed_since(unsigned long since, WpeBoxRect *at, int max);
 /* A box the user moved keeps its new place across a resize, moved in only as
    far as it must be to sit whole on the screen; a box never moved is placed
    by its rule again. */

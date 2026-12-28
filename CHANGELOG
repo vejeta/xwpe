@@ -41,9 +41,10 @@ Bugs fixed in 1.6.x:
 * On a busy machine or a slow remote display, a second click made while a
   list or a box was still on the screen could act on what lay under it (change
   a setting, press Ok), and a double click in Messages did not jump.  A double
-  click is now told by when you pressed the button, and a click you made
-  before the screen had changed is not taken for the new one.  A click off a
-  box that had opened by itself is no longer lost.
+  click is now told by when you pressed the button, and a click you made on a
+  list, a menu or a box that was still shown is not taken for one on what it
+  covered, however many there were and wherever on it.  A click beside it
+  acts.  A click off a box that had opened by itself is no longer lost.
 * A large paste into a terminal took long: two megabytes kept the editor busy
   for about eleven seconds.  The paste is now read in blocks and goes in a
   stretch of a row at a time, and the same paste is in within a second or
