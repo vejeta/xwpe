@@ -8,6 +8,9 @@
 #   SECS   the most each file may take, by its own deadline
 #   PY     (environment) the Python interpreter; WPE_BIN as pytest needs it
 #
+# FILE:K/N is every Nth row of FILE from the Kth on (tests/conftest.py): give
+# all N parts of a file that is too long for one process.
+#
 # Give the files that take longest first: a long one that starts last runs on
 # alone.  The verdict names every file, in the order given, with pytest's own
 # summary, or with the deadline it reached and the row it was in, so a file
@@ -24,13 +27,20 @@ DEADLINE=$here/../../tests/with-deadline.sh
 
 # log_name FILE - the name of a file's log and status, without the ending.
 log_name() {
-  echo "rows-$(basename "$1" .py)"
+  name=rows-$(basename "${1%%:*}" .py)
+  case $1 in
+    *:*) echo "$name-${1#*:}" | tr / - ;;
+    *) echo "$name" ;;
+  esac
 }
 
 # run_one OUT SECS FILE - the rows of one file; its status goes to a file, so
 # xargs goes on whatever it was.
 run_one() {
-  WITH_DEADLINE_GROUP=1 sh "$DEADLINE" "$2" "$PY" -m pytest -v -rs -p no:cacheprovider "$3" \
+  part=
+  case $3 in *:*) part=${3#*:} ;; esac
+  XWPE_TEST_ROWS_PART=$part WITH_DEADLINE_GROUP=1 \
+    sh "$DEADLINE" "$2" "$PY" -m pytest -v -rs -p no:cacheprovider "${3%%:*}" \
     < /dev/null > "$1/$(log_name "$3").log" 2>&1
   echo $? > "$1/$(log_name "$3").status"
 }

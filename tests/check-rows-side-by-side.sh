@@ -12,6 +12,8 @@
 #      each wait for the other to have started both end well with JOBS=2, and
 #      with JOBS=1 the first reaches its deadline.
 #   4. Wrong use: exit 2.
+#   5. The parts of a file run apart, each with its own log and verdict, and
+#      pytest is told which part it is.
 #
 # Exit: 0 every row good, 1 one is not.
 
@@ -36,7 +38,8 @@ name=$(basename "$file" .py)
 echo "$file::test_a "
 : > "$MEET/$name"
 case $name in
-  test_good*) echo "== 3 passed in 0.10s ==" ;;
+  test_parts) echo "== ${XWPE_TEST_ROWS_PART%/*} passed in 0.10s ==" ;;
+  test_good*) [ -z "$XWPE_TEST_ROWS_PART" ] || exit 1; echo "== 3 passed in 0.10s ==" ;;
   test_red) echo "$file::test_b FAILED [ 50%]"; echo "FAILED $file::test_b"; echo "== 1 failed, 1 passed in 0.20s =="; exit 1 ;;
   test_mute) echo "no such module"; exit 4 ;;
   test_hangs) while :; do sleep 1; done ;;
@@ -96,5 +99,13 @@ row="4 wrong use"
 run use 2 60
 [ "$rc" -eq 2 ] || say_bad "$row: exit $rc"
 
-[ "$bad" -eq 0 ] && echo "check-rows-side-by-side: 4 rows good"
+row="5 parts of a file"
+run parts 3 60 tests/test_parts.py:1/2 tests/test_parts.py:2/2 tests/test_good.py
+[ "$rc" -eq 0 ] || say_bad "$row: exit $rc"
+[ "$said" = "ROWS ok: tests/test_parts.py:1/2: == 1 passed in 0.10s ==
+ROWS ok: tests/test_parts.py:2/2: == 2 passed in 0.10s ==
+ROWS ok: tests/test_good.py: == 3 passed in 0.10s ==" ] || say_bad "$row: $said"
+[ -s "$OUT/rows-test_parts-1-2.log" ] && [ -s "$OUT/rows-test_parts-2-2.log" ] || say_bad "$row: no log each"
+
+[ "$bad" -eq 0 ] && echo "check-rows-side-by-side: 5 rows good"
 exit $bad

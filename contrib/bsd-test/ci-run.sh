@@ -130,10 +130,13 @@ run_xvfb_smoke() {
 # a tool the machine lacks (dlv, rustc, a68g, scala-cli, lldb-dap, a JDK,
 # gcc) skips naming it, through tests/host_tools.py, and the list of what was
 # found is written first, so a skip is read against the machine.  The file
-# that takes longest stands first (see rows-side-by-side.sh).
-DEBUGGER_ROW_FILES="tests/test_legacy_debuggers.py
-  tests/test_startplan_debug.py
+# that takes longest stands first (see rows-side-by-side.sh); the first took
+# 1700 s of a fast Linux machine by itself, so it runs in three parts.
+DEBUGGER_ROW_FILES="tests/test_legacy_debuggers.py:1/3
+  tests/test_legacy_debuggers.py:2/3
+  tests/test_legacy_debuggers.py:3/3
   tests/test_startplan_pdb_jdb_apart.py
+  tests/test_startplan_debug.py
   tests/test_debugger_command_length.py
   tests/test_debugger_chain_outcome.py"
 

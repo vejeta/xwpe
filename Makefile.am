@@ -3170,6 +3170,7 @@ EXTRA_DIST = \
   tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \
   tests/program_gate.py \
+  tests/rows_part.py \
   tests/test-waits.allow \
   tests/one-shot-reads.allow \
   tests/row-skips.allow \
@@ -4000,6 +4001,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_help_info.py \
   tests/test_host_git.py \
   tests/test_host_tools.py \
+  tests/test_rows_part.py \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \

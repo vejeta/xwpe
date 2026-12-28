@@ -150,6 +150,11 @@ multiplies them itself: the owner does, so a mock reply delayed by
 fails on a file that reads the variable, runs a wait loop of its own, or hands
 the owner a time it already stretched.
 
+**Run one part of a long file** with `XWPE_TEST_ROWS_PART=K/N`: every Nth row
+from the Kth on. The N parts together are the whole file, each row once. The BSD
+job runs its longest file so, side by side with the others
+(`contrib/bsd-test/rows-side-by-side.sh`).
+
 **Switch a tool off on purpose** with `XWPE_TEST_TOOLS_OFF`, a blank-separated
 list of names.  That is how a job keeps a slow or flaky server out, and how you
 check that a row skips by name instead of failing:
