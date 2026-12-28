@@ -4102,7 +4102,7 @@ int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n
 #define WRITE_RESCUE_SUB_MAX  48
 
 /** How many folders of one process number are tried. */
-#define WRITE_RESCUE_FOLDERS_MAX 100
+#define WRITE_RESCUE_FOLDERS_MAX 10000
 
 /* The name of the folder this editor made for its copies and of its note: the
    process number, or "number.N" when an editor that had the number before (or
@@ -4127,12 +4127,29 @@ static int write_rescue_leaf_nr(char *leaf, size_t n, int k)
 }
 
 /**
+ * write_rescue_claim_unnumbered - With every numbered name taken, a folder
+ * under a name the system makes up, "number.XXXXXX".
+ * @top: the folder of all rescue copies, judged.
+ * Return: 0 with write_rescue_leaf set, else -1.
+ */
+static int write_rescue_claim_unnumbered(const WpeOwnDir *top)
+{
+ char leaf[WRITE_CUT_LEAF_MAX], path[WPE_PATH_SIZE];
+
+ if (wpe_fmt_whole(leaf, sizeof leaf, "%ld.XXXXXX", (long)getpid()) != WPE_FMT_OK ||
+     wpe_path_join(path, sizeof path, top->path, leaf) != 0 || mkdtemp(path) == NULL)
+  return(-1);
+ return(WPE_FMT_WHOLE(write_rescue_leaf, "%s", strrchr(path, '/') + 1) == WPE_FMT_OK ? 0 : -1);
+}
+
+/**
  * write_rescue_claim - Make a folder for the copies that no editor had before.
  * @top: the folder of all rescue copies, judged.
  * Return: 0 with write_rescue_leaf set, else -1.
  *
  * What the user gets: the list of where the copies came from is always the list
- * of the copies beside it, also when two editors had the same process number.
+ * of the copies beside it, also when two editors had the same process number,
+ * and no number of folders kept from before leaves the text without one.
  */
 static int write_rescue_claim(const WpeOwnDir *top)
 {
@@ -4149,7 +4166,7 @@ static int write_rescue_claim(const WpeOwnDir *top)
   if (errno != EEXIST)
    return(-1);
  }
- return(-1);
+ return(write_rescue_claim_unnumbered(top));
 }
 
 int wpe_write_rescue_dir(WpeOwnDir *d)

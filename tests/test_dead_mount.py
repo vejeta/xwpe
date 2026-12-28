@@ -60,6 +60,7 @@ ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
 SLOW_ANSWER_S = 0.7                # one request of a slow folder: a crash file takes several
 CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
+NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
 
 
 def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S):
@@ -858,6 +859,35 @@ def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
     with _session(tmp_path, "local.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
         assert wait_screen(w, "/" + new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps
+
+
+# @scenario SC-editor-end-178
+@refusing_folder
+@pytest.mark.parametrize("taken", [100, NUMBERED_FOLDERS], ids=["a hundred", "every number"])
+def test_a_text_is_kept_however_many_rescue_folders_there_are(tmp_path, taken):
+    """One process number and one home for ever (a container), and its folders are all still there: the text
+    gets one more, the end says so and the next start names it."""
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    (folder / "r.txt").write_text("ro text\n")
+    (tmp_path / "local.txt").write_text("local text\n")
+    rescue = tmp_path / ".local" / "state" / "xwpe" / "rescue"
+    try:
+        with _session(tmp_path, "local.txt", ("ro/r.txt",)) as w:
+            _type_into(w, "ONE")
+            _left_by_an_earlier_editor(rescue.parent, w.proc.pid)
+            for k in range(2, taken + 1):
+                (rescue / ("%d.%d" % (w.proc.pid, k))).mkdir(mode=0o700)
+            folder.chmod(0o555)
+            _hang_up(w, END_DEADLINE_S)
+            said = bytes(w.raw).decode("utf-8", "replace")
+    finally:
+        folder.chmod(0o755)
+    new, = [p.parent for p in rescue.glob("*/r.txt.ESV") if _read(p).startswith("ONE")]
+    assert "%s/r.txt.ESV saved!" % new in said.replace("\r\n", ""), said[-600:]
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
+        assert wait_screen(w, "/" + new.name, END_DEADLINE_S), _screen(w)
 
 
 # @scenario SC-editor-end-174
