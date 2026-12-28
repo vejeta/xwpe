@@ -45,6 +45,10 @@ Bugs fixed in 1.6.x:
   list, a menu or a box that was still shown is not taken for one on what it
   covered, however many there were and wherever on it.  A click beside it
   acts.  A click off a box that had opened by itself is no longer lost.
+* On X11 and Wayland, a click that a busy editor read after the pointer had
+  gone on was taken for a drag to where the pointer was: the cursor and a
+  letter typed next landed at the following click, and that click could be
+  lost.  A click now ends where the button was let go.
 * A large paste into a terminal took long: two megabytes kept the editor busy
   for about eleven seconds.  The paste is now read in blocks and goes in a
   stretch of a row at a time, and the same paste is in within a second or

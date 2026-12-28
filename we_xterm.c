@@ -44,6 +44,7 @@ int e_x_getch(void);
 int fk_x_mouse(int *g);
 int fk_x_grab_pointer(int on);
 static EHoldWake fk_x_hold_wait(int bound_ms);
+static EHoldLetGo fk_x_hold_let_go(int button, int g[]);
 int e_x_refresh(void);
 int fk_x_locate(int x, int y);
 int fk_x_cursor(int x);
@@ -183,6 +184,7 @@ int WpeDllInit(int *argc, char **argv)
  fk_mouse = fk_x_mouse;
  fk_u_grab_pointer = fk_x_grab_pointer;
  fk_u_hold_wait = fk_x_hold_wait;
+ fk_u_hold_let_go = fk_x_hold_let_go;
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
  e_u_key_take = e_x_key_take;
@@ -3506,7 +3508,8 @@ int fk_x_grab_pointer(int on)
   return(0);
  if (on)
   XGrabPointer(WpeXInfo.display, WpeXInfo.window, False,
-    ButtonMotionMask | ButtonReleaseMask,
+    ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,  /* a click made
+      before the grab is let go of is not lost */
     GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
  else
   XUngrabPointer(WpeXInfo.display, CurrentTime);
@@ -3569,6 +3572,86 @@ static Bool e_x_hold_takes(Display *dpy, XEvent *ev, XPointer arg)
  if (e_x_hold_keeps(dpy, ev, arg) || e_x_hold_serves(dpy, ev, arg))
   return False;
  return True;
+}
+
+/* fk_x_mouse gives the pointer in eighths of a cell. */
+#define E_X_CELL_EIGHTHS 8
+
+/* The button the hold in hand waits for, as e_mouse.b says it; 0 for none. */
+static int s_x_hold_button;
+
+/** e_x_button_bit - The server's button @button as e_mouse.b says it. */
+static int e_x_button_bit(unsigned int button)
+{
+ if (button == Button1)
+  return 1;
+ if (button == Button2)
+  return 2;
+ if (button == Button3)
+  return 4;
+ return 0;
+}
+
+/** e_x_is_a_pointer_event - Is this a move, a press or a release? */
+static int e_x_is_a_pointer_event(const XEvent *ev)
+{
+ return ev->type == MotionNotify || ev->type == ButtonPress ||
+        ev->type == ButtonRelease;
+}
+
+/** The test XCheckIfEvent runs: take the next pointer event. */
+static Bool e_x_takes_a_pointer_event(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)arg;
+ return e_x_is_a_pointer_event(ev) ? True : False;
+}
+
+/* What a search of the queue for a button found: 0, ButtonPress or
+   ButtonRelease. */
+typedef struct
+{
+ int button;
+ int found;
+} EXHoldSeek;
+
+/** e_x_probe_seeks_button - Note which comes first for the button sought, a
+    press or a release; every event stays queued. */
+static Bool e_x_probe_seeks_button(Display *dpy, XEvent *ev, XPointer arg)
+{
+ EXHoldSeek *seek = (EXHoldSeek *)arg;
+
+ (void)dpy;
+ if (seek->found == 0 &&
+     (ev->type == ButtonPress || ev->type == ButtonRelease) &&
+     e_x_button_bit(ev->xbutton.button) == seek->button)
+  seek->found = ev->type;
+ return False;
+}
+
+/* A hold's drain: it takes no pointer event from the held button's release
+   on. */
+typedef struct
+{
+ int button;
+ int stopped;                    /* this scan has passed the release */
+ int release_waits;              /* a release is there for the level read */
+} EXHoldDrain;
+
+/** e_x_hold_drains - Does the hold's drain take this event?  The test
+    XCheckIfEvent runs. */
+static Bool e_x_hold_drains(Display *dpy, XEvent *ev, XPointer arg)
+{
+ EXHoldDrain *drain = (EXHoldDrain *)arg;
+
+ if (!e_x_hold_takes(dpy, ev, NULL))
+  return False;
+ if (!e_x_is_a_pointer_event(ev))
+  return True;
+ if (ev->type == ButtonRelease &&
+     e_x_button_bit(ev->xbutton.button) == drain->button)
+  drain->stopped = drain->release_waits = 1;
+ return drain->stopped ? False : True;
 }
 
 /**
@@ -3789,15 +3872,50 @@ static void e_x_hold_serve_queued(void)
 static int e_x_hold_take_queued(void)
 {
  XEvent ev;
+ EXHoldDrain drain = { s_x_hold_button, 0, 0 };
  int pointer = 0;
 
- while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_hold_takes, NULL))
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_hold_drains, (XPointer)&drain))
  {
-  if (ev.type == MotionNotify || ev.type == ButtonPress ||
-      ev.type == ButtonRelease)
+  if (e_x_is_a_pointer_event(&ev))
    pointer = 1;
+  drain.stopped = 0;            /* each scan starts at the head of the queue */
  }
- return pointer;
+ return pointer || drain.release_waits;
+}
+
+/**
+ * fk_x_hold_let_go - Where the button was let go, from its release.
+ * @button: the button pressed, as e_mouse.b says it; g[2], g[3] take the
+ * place in eighths of a cell.
+ *
+ * What the user gets: a click ends where it was made, however far the pointer
+ * has gone since.  A press of the same button queued before any release says
+ * the release was taken by an earlier hold of the same press.  The release
+ * is taken with the pointer's events before it; what came after it stays.
+ */
+static EHoldLetGo fk_x_hold_let_go(int button, int g[])
+{
+ XEvent ev;
+ EXHoldSeek seek = { button, 0 };
+
+ s_x_hold_button = button;
+ if (!e_x_conn_usable("a button's release"))
+  return E_HOLD_STILL_HELD;
+ if (button != 0)
+  XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_seeks_button, (XPointer)&seek);
+ if (seek.found == 0)
+  return E_HOLD_STILL_HELD;
+ if (seek.found == ButtonPress)
+  return E_HOLD_LET_GO_SPENT;
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_takes_a_pointer_event, NULL))
+  if (ev.type == ButtonRelease && e_x_button_bit(ev.xbutton.button) == button)
+  {
+   g[2] = ev.xbutton.x * E_X_CELL_EIGHTHS / WpeXInfo.font_width;
+   g[3] = ev.xbutton.y * E_X_CELL_EIGHTHS / WpeXInfo.font_height;
+   return E_HOLD_LET_GO_AT;
+  }
+ return E_HOLD_STILL_HELD;
 }
 
 /**

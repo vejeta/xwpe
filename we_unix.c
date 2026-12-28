@@ -149,6 +149,7 @@ void (*e_pr_u_col_kasten)(int xa, int ya, int x, int y, FENSTER *f, int sw);
 int (*fk_mouse)(int g[]);
 int (*fk_u_grab_pointer)(int on);
 EHoldWake (*fk_u_hold_wait)(int bound_ms);
+EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
 int (*e_u_refresh)(void);
 int (*e_u_getch)(void);
 int (*e_u_sys_ini)(void);

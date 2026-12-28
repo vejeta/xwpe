@@ -88,6 +88,9 @@ typedef struct
  int steps;                        /* steps handed to the caller so far */
  long press_ms;                    /* the editor's clock when it read the press */
  long release_ms;                  /* ... when it read the release, -1 if not */
+ int press_bit;                    /* the button pressed, as e_mouse.b says it;
+                                      0 for a hold no press began */
+ int press_x, press_y;             /* the cell it was pressed on */
  int level_lost;                   /* the last level read said the display is gone */
  int step_mask;                    /* the mask of the last step */
  int step_x, step_y;               /* the cell of the last step */
@@ -140,5 +143,19 @@ int  e_hold_why_is_desk_change(EHoldWhy why);    /* the desk is not as the hold 
    at most @bound_ms (-1: no bound but the timers') and says what woke it.
    One implementation per display (the function-pointer table). */
 extern EHoldWake (*fk_u_hold_wait)(int bound_ms);
+
+/* What fk_u_hold_let_go says of the button a press put down. */
+typedef enum
+{
+ E_HOLD_STILL_HELD,                /* no word of its release: ask the pointer */
+ E_HOLD_LET_GO_AT,                 /* released, at the place written to g[2], g[3] */
+ E_HOLD_LET_GO_SPENT               /* released and already told: the place is
+                                      not known any more */
+} EHoldLetGo;
+/* Where the button was let go, from the release itself and not from where the
+   pointer is by the time it is read: a busy editor reads it after the pointer
+   has gone on.  @button: as e_mouse.b says it; g as fk_mouse fills it.  NULL
+   on a display whose reports arrive in order with the pointer's. */
+extern EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
 
 #endif /* WE_HOLD_H */

@@ -131,6 +131,54 @@ def _two_presses_inside(xwpe, left, top, width, height):
     _click_cell(xwpe, left + 5, top + height - 3)
 
 
+TEXT_TOP, TEXT_LEFT = 2, 1     # the screen's cell of the text's first cell
+
+
+def _marks(xwpe):
+    """(line, column) of each Q in the saved text."""
+    return [(i, line.index("Q"))
+            for i, line in enumerate(xwpe.saved_text().split("\n")) if "Q" in line]
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_letter_typed_between_two_queued_clicks_lands_at_the_first(xwpe):
+    """Each click was let go where it was pressed: however late the editor
+    reads them, the pointer having gone on since drags nothing."""
+    with owner_api.held(xwpe):
+        _click_cell(xwpe, 10, 5)
+        xwpe.type_now("Q")
+        _click_cell(xwpe, 30, 10)
+    xwpe.type_now("Q")
+    xwpe.save()
+    first, second = (5 - TEXT_TOP, 10 - TEXT_LEFT), (10 - TEXT_TOP, 30 - TEXT_LEFT)
+    assert _marks(xwpe) == [first, second], \
+        "the letters did not land where clicked:\n" + xwpe.saved_text()[:2000]
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_button_let_go_before_the_editor_looked_drags_nothing(xwpe):
+    """The editor waits with the button down and then is busy while it comes
+    up, a letter is typed and a second click made: the first ends where it was
+    let go, and the second still acts."""
+    _pointer_to(xwpe, 10 * CELL_W + CELL_W // 2, 5 * CELL_H + CELL_H // 2)
+    button = xwpe.door.held_button(1)
+    button.__enter__()
+    _real_sleep(1)               # the editor reads the press and waits
+    with owner_api.held(xwpe):
+        button.__exit__(None, None, None)
+        xwpe.type_now("Q")
+        _click_cell(xwpe, 30, 10)
+    xwpe.type_now("Q")
+    xwpe.save()
+    first, second = (5 - TEXT_TOP, 10 - TEXT_LEFT), (10 - TEXT_TOP, 30 - TEXT_LEFT)
+    assert _marks(xwpe) == [first, second], \
+        "the letters did not land where clicked:\n" + xwpe.saved_text()[:2000]
+
+
 def _the_text_was_not_clicked(xwpe):
     """The cursor has not left the text's first cell: a letter typed now lands
     there."""
