@@ -7984,7 +7984,7 @@ static int buffer_caret_line_pair(const BUFFER *b, const STRING *lines, const Bu
  * What the user gets: a rename, a format or a file read again leaves him at the character he was at,
  * whatever Max. Columns is and however the lines around it wrap.  All that changed is read together, so
  * the answer does not depend on where rows end; a change too large for that is read in the caret's own
- * line, or in its own hunk when lines came or went.
+ * hunk, line by line where the hunk puts a line where each line was.
  * Return: 1, or 0 when the caret is left to the row arithmetic.
  */
 static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const BufferDiff *d, int head, int tail,
@@ -8007,8 +8007,6 @@ static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const B
  }
  if (buffer_caret_in_pair(b, lines, n, &p, to))
   return(1);
- if (buffer_caret_line_pair(b, lines, &p, &line) && buffer_caret_in_pair(b, lines, n, &line, to))
-  return(1);
  hk = buffer_hunk_at(d, b->b.y - head, &offset);
  if (hk == NULL)
  {
@@ -8020,6 +8018,10 @@ static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const B
  p.new_at = head + hk->new_at;
  p.n_new = hk->n_ins;
  buffer_pair_whole_lines(&p, b->bf, b->mxlines, lines, n);
+ /* In its own hunk, not in all that changed: a line in above it and one out below keep the number of lines
+    and shift every line between them. */
+ if (buffer_caret_line_pair(b, lines, &p, &line) && buffer_caret_in_pair(b, lines, n, &line, to))
+  return(1);
  return(buffer_caret_in_pair(b, lines, n, &p, to));
 }
 
