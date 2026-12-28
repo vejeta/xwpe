@@ -91,26 +91,42 @@ static int gs_is_file(const char *path)
  return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
-/**
- * gs_first_line - The first line of a regular file, without its newline.
- * @path: a file: only a regular file is opened (a pipe planted there would
- * stop the editor); @line: receives it.
- * Return: 1 when read.
- */
-static int gs_first_line(const char *path, char *line, size_t n)
-{
- FILE *fp;
+/* What a file that leads git elsewhere (a .git file, a commondir) told. */
+#define GS_ABSENT 0        /* there is none */
+#define GS_READ   1
+#define GS_UNREAD (-1)     /* there is one, and what git takes from it is not known here */
 
- if (!gs_is_file(path))
-  return 0;
- fp = fopen(path, "r");
- if (!fp)
-  return 0;
- if (!fgets(line, (int)n, fp))
-  line[0] = '\0';
- fclose(fp);
- line[strcspn(line, "\r\n")] = '\0';
- return 1;
+/**
+ * gs_told - What the file at @path tells git, read as git reads it: through a link, the whole file, without the
+ * line breaks at its end.
+ * @out: receives it, "" when it was not read.
+ * Return: GS_READ, GS_ABSENT, or GS_UNREAD for one that is no regular file (it is not opened: a pipe would stop
+ * the editor), that may not be read, that is longer than a path or that holds a zero byte.
+ */
+static int gs_told(const char *path, char *out, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("a file of a git folder", GS_LINE_MAX);
+ WpeReadOutcome outcome;
+ struct stat st;
+ size_t len = 0;
+ char *text;
+ int whole;
+
+ out[0] = '\0';
+ if (stat(path, &st) != 0)
+  return GS_ABSENT;
+ text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
+ if (!text)
+  return GS_UNREAD;
+ while (len && (text[len - 1] == '\n' || text[len - 1] == '\r'))
+  len--;
+ whole = len < n && !memchr(text, '\0', len);
+ if (whole) {
+  memcpy(out, text, len);
+  out[len] = '\0';
+ }
+ free(text);
+ return whole ? GS_READ : GS_UNREAD;
 }
 
 /** gs_resolve - @name, absolute or relative to @base, as a real path. */
@@ -127,18 +143,66 @@ static int gs_resolve(const char *base, const char *name, char *out)
  return realpath(joined, out) != NULL;
 }
 
-/** gs_common_of - The folder a git folder shares its objects and refs in. */
-static void gs_common_of(const char *gitdir, char *common)
+/**
+ * gs_common_of - The folder a git folder shares its objects and refs in, and takes its settings and hooks from.
+ * Return: what its commondir told (GS_*); without one, or with one not read, @common is @gitdir itself.
+ */
+static int gs_common_of(const char *gitdir, char *common)
 {
  char file[WPE_PATH_SIZE], line[GS_LINE_MAX], real[WPE_PATH_SIZE];
+ int told;
 
  if (wpe_path_copy(common, WPE_PATH_SIZE, gitdir) != 0)
   common[0] = '\0';
  if (wpe_path_join(file, sizeof file, gitdir, GS_COMMONDIR) != 0)
-  return;
- if (gs_first_line(file, line, sizeof line) && line[0] && gs_resolve(gitdir, line, real))
-  if (wpe_path_copy(common, WPE_PATH_SIZE, real) != 0)
-   common[0] = '\0';
+  return GS_UNREAD;
+ told = gs_told(file, line, sizeof line);
+ if (told == GS_READ && line[0] && gs_resolve(gitdir, line, real) && wpe_path_copy(common, WPE_PATH_SIZE, real) != 0)
+  common[0] = '\0';
+ return told;
+}
+
+/** gs_gitfile - The folder the .git file @entry of the folder @top leads to.  Return: GS_*, absent when it leads nowhere. */
+static int gs_gitfile(const char *entry, const char *top, char *gitdir)
+{
+ char line[GS_LINE_MAX];
+ const char *rest = line + strlen(GS_GITDIR_KEY);
+ int told = gs_told(entry, line, sizeof line);
+
+ gitdir[0] = '\0';
+ if (told != GS_READ)
+  return told;
+ if (strncmp(line, GS_GITDIR_KEY, strlen(GS_GITDIR_KEY)) != 0)
+  return GS_ABSENT;
+ if (*rest == ' ')
+  rest++;                     /* one: git takes a second for the first byte of the name */
+ if (gs_resolve(top, rest, gitdir))
+  return GS_READ;
+ gitdir[0] = '\0';
+ return GS_ABSENT;
+}
+
+/** wpe_git_follow - See we_gitscan.h. */
+int wpe_git_follow(const char *entry, char *gitdir, char *common)
+{
+ char top[WPE_PATH_SIZE], *slash;
+ struct stat st;
+ int told;
+
+ gitdir[0] = common[0] = '\0';
+ if (stat(entry, &st) != 0 || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)))
+  return 0;
+ if (S_ISDIR(st.st_mode)) {
+  told = realpath(entry, gitdir) ? GS_READ : GS_ABSENT;
+ } else {
+  if (wpe_path_copy(top, sizeof top, entry) != 0 || !(slash = strrchr(top, '/')))
+   return -1;
+  *slash = '\0';
+  told = gs_gitfile(entry, top, gitdir);
+ }
+ if (told != GS_READ)
+  return told;
+ return gs_common_of(gitdir, common) == GS_UNREAD ? -1 : 1;
 }
 
 /** gs_config_value - The value of a "name = value" line for @name, without blanks and quotes, or NULL. */
@@ -212,7 +276,7 @@ static int gs_worktree_names(const char *gitdir, const char *common, const char 
 
  if (!wpe_git_is_worktree_of(gitdir, common))
   return 0;
- return wpe_path_join(file, sizeof file, gitdir, GS_BACKLINK) == 0 && gs_first_line(file, line, sizeof line) &&
+ return wpe_path_join(file, sizeof file, gitdir, GS_BACKLINK) == 0 && gs_told(file, line, sizeof line) == GS_READ &&
         line[0] && gs_resolve(gitdir, line, named) && strcmp(named, dotgit) == 0;
 }
 
@@ -356,8 +420,9 @@ int wpe_git_has_shape(const char *dir)
 /** gs_dotgit - The entry a folder's .git is, if any. */
 static int gs_dotgit(WpeGitScan *s, const char *top, int outside)
 {
- char entry[WPE_PATH_SIZE], line[GS_LINE_MAX], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+ char entry[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
  struct stat st;
+ int told;
 
  if (wpe_path_join(entry, sizeof entry, top, GS_DOTGIT) != 0 || lstat(entry, &st) != 0)
   return 0;
@@ -366,21 +431,18 @@ static int gs_dotgit(WpeGitScan *s, const char *top, int outside)
  if (S_ISDIR(st.st_mode)) {
   if (!realpath(entry, gitdir))
    return 0;
-  gs_common_of(gitdir, common);
+  (void)gs_common_of(gitdir, common);
   return gs_add(s, WPE_GIT_FOLDER, outside, entry, gitdir, common, top) == 0 ? 1 : -1;
  }
- if (S_ISREG(st.st_mode) && gs_first_line(entry, line, sizeof line) &&
-     strncmp(line, GS_GITDIR_KEY, strlen(GS_GITDIR_KEY)) == 0) {
-  const char *rest = line + strlen(GS_GITDIR_KEY);
-
-  while (*rest == ' ')
-   rest++;
-  if (!gs_resolve(top, rest, gitdir))
-   return 0;
-  gs_common_of(gitdir, common);
-  return gs_add(s, WPE_GIT_FILE, outside, entry, gitdir, common, top) == 0 ? 1 : -1;
- }
- return 0;
+ if (!S_ISREG(st.st_mode))
+  return 0;
+ told = gs_gitfile(entry, top, gitdir);
+ if (told == GS_ABSENT || (told == GS_UNREAD && !s->wide))
+  return 0;
+ common[0] = '\0';
+ if (told == GS_READ)
+  (void)gs_common_of(gitdir, common);
+ return gs_add(s, WPE_GIT_FILE, outside, entry, gitdir, common, top) == 0 ? 1 : -1;
 }
 
 /** gs_note_dir - Remember a visited folder when the caller asked for the list. */
@@ -447,26 +509,42 @@ void wpe_git_dirs_free(WpeGitDirStack *p)
  memset(p, 0, sizeof *p);
 }
 
-/** gs_is_led - Is @dir a folder git takes for its own by a HEAD and a commondir, the rest being elsewhere? */
-static int gs_is_led(const char *dir)
+/** gs_leads_to_folder - Is @dir/@name a folder, or what leads to one? */
+static int gs_leads_to_folder(const char *dir, const char *name)
 {
  char p[WPE_PATH_SIZE];
+ struct stat st;
 
- return wpe_path_join(p, sizeof p, dir, GS_HEAD) == 0 && gs_is_file(p) &&
-        wpe_path_join(p, sizeof p, dir, GS_COMMONDIR) == 0 && gs_is_file(p);
+ return wpe_path_join(p, sizeof p, dir, name) == 0 && stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/**
+ * gs_is_taken - Does git take @dir itself for a git folder?  Its own rule: a HEAD, which may be a link, even one
+ * to nothing, and objects and refs, links or not, in the folder its commondir names.  One whose commondir cannot
+ * be read here counts.
+ */
+static int gs_is_taken(const char *dir)
+{
+ char p[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (wpe_path_join(p, sizeof p, dir, GS_HEAD) != 0 || lstat(p, &st) != 0 || (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)))
+  return 0;
+ return gs_common_of(dir, common) == GS_UNREAD ||
+        (gs_leads_to_folder(common, GS_OBJECTS) && gs_leads_to_folder(common, GS_REFS));
 }
 
 /** gs_child_is_entry - Is @child a git folder of the bare shape? If so it is kept, and entered by a wide walk only. */
 static int gs_child_is_entry(WpeGitScan *s, const char *child, int *rc)
 {
- int led = s->wide && gs_is_led(child);
+ int bare = gs_is_bare(child);
  char real[WPE_PATH_SIZE];
  size_t before = s->n;
 
- if ((!led && !gs_is_bare(child)) || !realpath(child, real))
+ if ((!bare && !(s->wide && gs_is_taken(child))) || !realpath(child, real))
   return 0;
  *rc = gs_add(s, WPE_GIT_BARE, 0, child, real, real, "");
- if (led && s->n > before)
+ if (!bare && s->n > before)
   s->v[s->n - 1].inner = 1;
  return *rc != 0 || !s->wide;
 }
@@ -531,6 +609,34 @@ static int gs_may_be_folder(const struct dirent *e)
 #endif
 }
 
+/** gs_is_object_folder - Is @dir the objects/ of a git folder of the bare shape the scan has met? */
+static int gs_is_object_folder(const WpeGitScan *s, const char *dir)
+{
+ const char *leaf = strrchr(dir, '/');
+ size_t i, n = leaf ? (size_t)(leaf - dir) : 0;
+
+ if (!leaf || strcmp(leaf + 1, GS_OBJECTS) != 0)
+  return 0;
+ for (i = 0; i < s->n; i++)
+  if (s->v[i].kind == WPE_GIT_BARE && strncmp(dir, s->v[i].path, n) == 0 && s->v[i].path[n] == '\0')
+   return 1;
+ return 0;
+}
+
+/** gs_is_object_name - Is @name one git itself keeps in objects/: the first two digits of an object, pack, info? */
+static int gs_is_object_name(const char *name)
+{
+ return (strlen(name) == 2 && strspn(name, "0123456789abcdef") == 2) || strcmp(name, "pack") == 0 ||
+        strcmp(name, "info") == 0;
+}
+
+/** gs_note_shut - Remember the first folder that git can be run in or below and that cannot be listed here. */
+static void gs_note_shut(WpeGitScan *s, const char *dir)
+{
+ if (s->wide && !s->shut && access(dir, X_OK) == 0)
+  s->shut = strdup(dir);
+}
+
 /**
  * gs_visit - Look at one folder: its own .git, and the folders below it.
  * @dir: the folder; @dev, @todo: as gs_visit_child.
@@ -542,22 +648,24 @@ static int gs_visit(WpeGitScan *s, const char *dir, dev_t dev, WpeGitDirStack *t
 {
  struct dirent *e;
  DIR *d;
- int rc = 0, bare = s->wide && gs_is_bare(dir);
+ int rc = 0, store = s->wide && gs_is_object_folder(s, dir);
  size_t before = s->n;
 
  gs_note_dir(s, dir);
  if (gs_dotgit(s, dir, 0) < 0)
   return -1;
  if (s->wide && s->n > before)
-  s->v[s->n - 1].inner = gs_inside_bare(s, dir) || bare;
+  s->v[s->n - 1].inner = gs_inside_bare(s, dir) || gs_is_bare(dir);
  d = opendir(dir);
  if (!d) {
-  if (errno != ENOENT && errno != EACCES && errno != ENOTDIR)
+  if (errno == EACCES)
+   gs_note_shut(s, dir);
+  else if (errno != ENOENT && errno != ENOTDIR)
    s->partial = 1;
   return 0;
  }
  while (rc == 0 && (e = readdir(d)) != NULL)
-  if (gs_may_be_folder(e) && !(bare && strcmp(e->d_name, GS_OBJECTS) == 0))
+  if (gs_may_be_folder(e) && !(store && gs_is_object_name(e->d_name)))
    rc = gs_visit_child(s, dir, e->d_name, dev, todo);
  closedir(d);
  return rc;
@@ -618,15 +726,18 @@ static int gs_upward(WpeGitScan *s, const char *root)
  }
 }
 
+/** Which folders gs_scan looks in. */
+enum { GS_SCAN_OWN, GS_SCAN_ALL, GS_SCAN_RECORD };
+
 /**
- * wpe_git_scan - Find the git entries of a workspace.
- * @root: the workspace folder; @s: receives them.
+ * gs_scan - Find the git entries of a workspace.
+ * @root: the workspace folder; @s: receives them; @how: GS_SCAN_*.
  *
  * The workspace's own .git is the first; folders below are walked within the
- * bounds; when there is none at the root, the entry above it is the one git
- * would use for the workspace.
+ * bounds, unless only the own one is asked for; when there is none at the root,
+ * the entry above it is the one git would use for the workspace.
  */
-static int gs_scan(const char *root, WpeGitScan *s, int record)
+static int gs_scan(const char *root, WpeGitScan *s, int how)
 {
  struct stat st;
  char real[WPE_PATH_SIZE], here[WPE_PATH_SIZE];
@@ -634,7 +745,7 @@ static int gs_scan(const char *root, WpeGitScan *s, int record)
 
  memset(s, 0, sizeof *s);
  scan_latest = s;
- s->record_dirs = record;
+ s->record_dirs = how == GS_SCAN_RECORD;
  if (!realpath(root, real) || lstat(real, &st) != 0 || !S_ISDIR(st.st_mode))
   return 0;
  if (wpe_path_copy(here, sizeof here, real) != 0)
@@ -646,7 +757,7 @@ static int gs_scan(const char *root, WpeGitScan *s, int record)
     core.worktree): git finds it by the same rule as a child */
  if (gs_is_bare(here) && gs_add(s, WPE_GIT_BARE, 0, here, here, here, "") != 0)
   return -1;
- if (gs_walk(s, here, st.st_dev) != 0)   /* looks at the root's own .git again: no duplicate, entries are kept once */
+ if (how != GS_SCAN_OWN && gs_walk(s, here, st.st_dev) != 0)   /* looks at the root's own .git again: no duplicate, entries are kept once */
   return -1;
  if (!found && gs_upward(s, here) != 0)
   return -1;
@@ -656,9 +767,15 @@ static int gs_scan(const char *root, WpeGitScan *s, int record)
 /** wpe_git_scan - See we_gitscan.h.  @s need not be initialised. */
 int wpe_git_scan(const char *root, WpeGitScan *s)
 {
- int rc = gs_scan(root, s, 0);
+ int rc = gs_scan(root, s, GS_SCAN_ALL);
  scan_latest = s;
  return rc;
+}
+
+/** wpe_git_scan_own - See we_gitscan.h. */
+int wpe_git_scan_own(const char *root, WpeGitScan *s)
+{
+ return gs_scan(root, s, GS_SCAN_OWN);
 }
 
 /** wpe_git_walk_begin - See we_gitscan.h. */
@@ -675,8 +792,10 @@ int wpe_git_walk_begin(WpeGitWalk *k, const char *root)
  wpe_seen_ident_of_seen(&seen, &ident);
  k->dev = ident.ident_dev;
  /* the root itself can be the git folder, as in gs_scan */
- if (gs_is_bare(real) && gs_add(&k->found, WPE_GIT_BARE, 0, real, real, real, "") != 0)
+ if (gs_is_taken(real) && gs_add(&k->found, WPE_GIT_BARE, 0, real, real, real, "") != 0)
   return -1;
+ if (k->found.n && !gs_is_bare(real))
+  k->found.v[0].inner = 1;
  return wpe_git_dirs_push(&k->todo, real);
 }
 
@@ -713,12 +832,6 @@ void wpe_git_walk_free(WpeGitWalk *k)
  wpe_git_scan_free(&k->found);
 }
 
-/** wpe_git_common_of - See we_gitscan.h. */
-void wpe_git_common_of(const char *gitdir, char *common)
-{
- gs_common_of(gitdir, common);
-}
-
 /** wpe_git_is_worktree_of - See we_gitscan.h. */
 int wpe_git_is_worktree_of(const char *gitdir, const char *common)
 {
@@ -732,7 +845,7 @@ int wpe_git_is_worktree_of(const char *gitdir, const char *common)
 /** wpe_git_scan_recording - See we_gitscan.h. */
 int wpe_git_scan_recording(const char *root, WpeGitScan *s)
 {
- int rc = gs_scan(root, s, 1);
+ int rc = gs_scan(root, s, GS_SCAN_RECORD);
  scan_latest = s;
  return rc;
 }
@@ -786,7 +899,7 @@ static const char *const gs_plain_keys[] = {
  "color.*", "branch.*", "remote.url", "remote.pushurl", "remote.fetch", "remote.push", "remote.tagopt",
  "remote.mirror", "remote.prune", "remote.promisor", "remote.partialclonefilter", "submodule.url",
  "submodule.active", "submodule.branch", "submodule.update", "submodule.ignore", "push.*", "pull.*",
- "init.*", "fetch.*", "status.*", "log.*", "advice.*", "rerere.*", "index.*", "pack.*", "transfer.*",
+ "init.defaultbranch", "init.defaultobjectformat", "init.defaultrefformat", "fetch.*", "status.*", "log.*", "advice.*", "rerere.*", "index.*", "pack.*", "transfer.*",
  "gc.auto", "merge.ff", "merge.conflictstyle", "commit.gpgsign", "lfs.url", "lfs.repositoryformatversion",
  /* and what git gui, gh, git-lfs and a user's day write */
  "remote.gh-resolved", "remote.pushdefault", "remote.skipfetchall", "remote.followremotehead", "submodule.recurse",
@@ -800,11 +913,19 @@ static const char *const gs_plain_keys[] = {
  "core.trustctime", "core.checkstat", "core.preloadindex", "core.fscache", "core.hidedotfiles", NULL
 };
 
+/** gs_key_ends - Does the key end with @word? */
+static int gs_key_ends(const char *key, const char *word)
+{
+ size_t n = strlen(key), w = strlen(word);
+
+ return n > w && strcmp(key + n - w, word) == 0;
+}
+
 /** gs_value_is_plain - Is the value of a plain key one that still names no program? */
 static int gs_value_is_plain(const char *key, const char *value)
 {
- size_t n = strlen(key);
- int url = n > 3 && strcmp(key + n - 3, "url") == 0;
+ /* a branch's remote may be an address itself */
+ int url = gs_key_ends(key, "url") || gs_key_ends(key, "remote") || gs_key_ends(key, "pushdefault");
 
  if ((url || strcmp(key, "submodule.update") == 0) && strpbrk(value, "\"\\"))
   return 0;                  /* quotes or escapes inside: git reads another value than these bytes */
@@ -856,47 +977,62 @@ static const char *gs_section(const char *p, char *section, size_t n)
  return *p ? p + 1 : p;
 }
 
-/** gs_value_goes_on - Does this value go on in the next line (a backslash at its end, outside a comment)? */
-static int gs_value_goes_on(const char *p)
-{
- int quoted = 0;
+/** Where the reading of a config is: what git keeps from one line to the next. */
+typedef struct {
+ char section[GS_KEY_MAX];     /* the section in force, lowercased, without its subsection */
+ const char *head;             /* its header as it is written, the subsection too, and the length of it */
+ size_t headlen;
+ int goes_on, quoted;          /* the value goes on in the next line, and inside quotes */
+} GsConfig;
 
+/** gs_value_goes_on - Take a value's line: does it go on in the next (a backslash at its end, outside a comment)? */
+static int gs_value_goes_on(const char *p, int *quoted)
+{
  for (; *p; p++) {
   if (*p == '\\') {
-   if (!p[1])
+   if (!p[1] || (p[1] == '\r' && !p[2]))
     return 1;
    p++;
   } else if (*p == '"') {
-   quoted = !quoted;
-  } else if (!quoted && (*p == '#' || *p == ';')) {
-   return 0;
+   *quoted = !*quoted;
+  } else if (!*quoted && (*p == '#' || *p == ';')) {
+   break;
   }
  }
+ *quoted = 0;
  return 0;
 }
 
+/** gs_line_sections - Take every "[section]" the line begins with, as git does; the first byte after them. */
+static const char *gs_line_sections(const char *p, GsConfig *c)
+{
+ for (p += strspn(p, " \t\r"); *p == '['; p += strspn(p, " \t\r")) {
+  c->head = p;
+  p = gs_section(p, c->section, sizeof c->section);
+  c->headlen = (size_t)(p - c->head);
+ }
+ return p;
+}
+
 /**
- * gs_line_key - One line of a config: take its section and its key.
- * @section: the section in force, updated; @goes_on: set when the value goes on in the next line;
- * @key: receives "section.key" of a setting that could name a program.
+ * gs_line_key - One line of a config: take its sections and its key.
+ * @c: updated; @key: receives "section.key" of a setting that could name a program.
  * Return: 1 for such a setting.
  */
-static int gs_line_key(const char *line, char *section, int *goes_on, char *key, size_t n)
+static int gs_line_key(const char *line, GsConfig *c, char *key, size_t n)
 {
  char name[GS_KEY_MAX], value[GS_LINE_MAX];
- const char *p = line + strspn(line, " \t\r");
+ const char *p = gs_line_sections(line, c), *cr;
  size_t len;
 
- if (*p == '[')
-  p = gs_section(p, section, GS_KEY_MAX);
- p += strspn(p, " \t\r");
  if (!*p || *p == '#' || *p == ';')
   return 0;
  p = gs_word(p, name, sizeof name);
  p += strspn(p, " \t");
  if (*p == '=')
   p += 1 + strspn(p + 1, " \t");
- *goes_on = gs_value_goes_on(p);
+ c->goes_on = gs_value_goes_on(p, &c->quoted);
+ cr = strchr(p, '\r');
  len = strcspn(p, "\r#;");
  while (len && (p[len - 1] == ' ' || p[len - 1] == '\t'))
   len--;
@@ -904,8 +1040,8 @@ static int gs_line_key(const char *line, char *section, int *goes_on, char *key,
   p++;
   len -= 2;
  }
- if (wpe_fmt_whole(key, n, "%s.%s", section, name) != 0)
-  return 1;
+ if (wpe_fmt_whole(key, n, "%s.%s", c->section, name) != 0 || (cr && cr[1]))
+  return 1;                  /* a carriage return inside a line belongs to the value for git */
  if (len >= sizeof value)
   len = sizeof value - 1;
  memcpy(value, p, len);
@@ -913,18 +1049,39 @@ static int gs_line_key(const char *line, char *section, int *goes_on, char *key,
  return !gs_key_is_plain(key, value);
 }
 
+/**
+ * gs_config_tell - Tell @fn one line of a setting, behind its section's header: the same line under another
+ * branch, filter or address is another setting.
+ */
+static int gs_config_tell(const GsConfig *c, const char *what, const char *line, WpeGitProgramFn fn, void *data)
+{
+ size_t n = strlen(line);
+ char *content = malloc(c->headlen + n + 1);
+ int found;
+
+ if (!content)
+  return fn(what, line, data);
+ if (c->headlen)
+  memcpy(content, c->head, c->headlen);
+ memcpy(content + c->headlen, line, n + 1);
+ found = fn(what, content, data);
+ free(content);
+ return found;
+}
+
 /** gs_config_each - Every setting of the config @file of @dir that could name a program, with its lines. */
 static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
- char path[WPE_PATH_SIZE], section[GS_KEY_MAX] = "", key[2 * GS_KEY_MAX], *text, *line, *next;
+ char path[WPE_PATH_SIZE], key[2 * GS_KEY_MAX], *text, *line, *next;
  char what[3 * GS_KEY_MAX] = "";
+ GsConfig c = { "", NULL, 0, 0, 0 };
  WpeReadOutcome outcome;
  struct stat st;
  size_t len = 0;
- int goes_on = 0, found = 0;
+ int found = 0;
 
- if (wpe_path_join(path, sizeof path, dir, file) != 0 || lstat(path, &st) != 0)
+ if (wpe_path_join(path, sizeof path, dir, file) != 0 || stat(path, &st) != 0)     /* git reads through a link */
   return 0;
  text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
  if (text && memchr(text, '\0', len)) {        /* git reads on behind a zero byte; no config of anybody's has one */
@@ -940,15 +1097,15 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
   next = strchr(line, '\n');
   if (next)
    *next++ = '\0';
-  if (goes_on) {
-   goes_on = gs_value_goes_on(line);
-  } else if (gs_line_key(line, section, &goes_on, key, sizeof key)) {
+  if (c.goes_on) {
+   c.goes_on = gs_value_goes_on(line, &c.quoted);
+  } else if (gs_line_key(line, &c, key, sizeof key)) {
    WPE_FMT_SHOWN(what, "%s %s", file, key);
   } else {
    what[0] = '\0';
   }
   if (what[0])
-   found = fn(what, line, data);       /* a value's further lines belong to it */
+   found = gs_config_tell(&c, what, line, fn, data);       /* a value's further lines belong to it */
  }
  free(text);
  return found;
@@ -968,8 +1125,11 @@ static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
  int found = 0;
 
  /* the folder, or one that links lead to: opendir follows them, as git does */
- if (wpe_path_join(hooks, sizeof hooks, dir, GS_HOOKS) != 0 || !(d = wpe_read_folder(hooks, &ask, &outcome)))
+ if (wpe_path_join(hooks, sizeof hooks, dir, GS_HOOKS) != 0)
   return 0;
+ d = wpe_read_folder(hooks, &ask, &outcome);
+ if (!d)                     /* one that cannot be listed: git runs a hook in it by its name all the same */
+  return gs_leads_to_folder(dir, GS_HOOKS) && access(hooks, X_OK) == 0 ? fn(GS_HOOKS " (not read)", "", data) : 0;
  while (!found && (e = readdir(d)) != NULL) {
   size_t len = strlen(e->d_name), end = strlen(GS_HOOK_SAMPLE);
 
@@ -1005,12 +1165,73 @@ int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn,
         gs_config_each(gitdir, GS_CONFIG_WORKTREE, fn, data);
 }
 
+/* A submodule's own git folder stays in modules/ when its checkout is gone or was never made, and git takes it
+   up again at the next `submodule update`: its hooks run then. */
+#define GS_MODULE_FOLDERS 4000     /* folders looked at below one modules/ */
+
+/** gs_is_checked_out - Has the submodule's folder @dir its checkout, one that leads back to it?  That is an entry of its own. */
+static int gs_is_checked_out(const char *dir)
+{
+ char tree[WPE_PATH_SIZE], entry[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ return gs_core_worktree(dir, tree) && wpe_git_entry_path(tree, entry, sizeof entry) == 0 &&
+        wpe_git_follow(entry, gitdir, common) == 1 && realpath(dir, real) && strcmp(real, gitdir) == 0;
+}
+
+/** gs_module_folders - Put the folders of @dir on the list of those to look at.  0, or -1: they cannot all be. */
+static int gs_module_folders(const char *dir, WpeGitDirStack *todo)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("a repository's submodules");
+ char child[WPE_PATH_SIZE];
+ WpeReadOutcome outcome;
+ struct dirent *e;
+ int rc = 0;
+ DIR *d = wpe_read_folder(dir, &ask, &outcome);
+
+ if (!d)
+  return -1;
+ while (rc == 0 && (e = readdir(d)) != NULL)
+  if (!wpe_own_is_dot_entry(e->d_name) && gs_leads_to_folder(dir, e->d_name))
+   rc = wpe_path_join(child, sizeof child, dir, e->d_name) == 0 ? wpe_git_dirs_push(todo, child) : -1;
+ closedir(d);
+ return rc;
+}
+
+/** gs_modules_first - The first thing git could run in a submodule kept in @common that has no checkout. */
+static int gs_modules_first(const char *common, GsFirst *first)
+{
+ char inner[WPE_PATH_SIZE], shared[WPE_PATH_SIZE], *dir;
+ WpeGitDirStack todo;
+ int found = 0, looked = 0, unread = 0;
+
+ memset(&todo, 0, sizeof todo);
+ if (gs_leads_to_folder(common, GS_MODULES))
+  unread = wpe_path_join(inner, sizeof inner, common, GS_MODULES) != 0 || gs_module_folders(inner, &todo) != 0;
+ while (!found && !unread && todo.n) {
+  dir = todo.v[--todo.n];
+  if (++looked > GS_MODULE_FOLDERS)
+   unread = 1;
+  else if (!gs_is_taken(dir))
+   unread = gs_module_folders(dir, &todo) != 0;
+  else if (gs_common_of(dir, shared) == GS_UNREAD)
+   unread = 1;
+  else if (!(found = !gs_is_checked_out(dir) && wpe_git_programs(shared, dir, gs_first_program, first)) &&
+           gs_leads_to_folder(dir, GS_MODULES))
+   unread = wpe_path_join(inner, sizeof inner, dir, GS_MODULES) != 0 || gs_module_folders(inner, &todo) != 0;
+  free(dir);
+ }
+ wpe_git_dirs_free(&todo);
+ if (found && wpe_path_copy(inner, sizeof inner, first->what) == 0)
+  wpe_fmt_shown(first->what, first->n, "%s of a submodule", inner);
+ return found || (unread && gs_first_program(GS_MODULES " (not read)", "", first));
+}
+
 /** wpe_git_runs_programs - See we_gitscan.h. */
 int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n)
 {
  GsFirst first = { what, n };
 
- return wpe_git_programs(common, gitdir, gs_first_program, &first);
+ return wpe_git_programs(common, gitdir, gs_first_program, &first) || gs_modules_first(common, &first);
 }
 
 /** wpe_git_scan_free - Free what wpe_git_scan found. */
@@ -1024,6 +1245,7 @@ void wpe_git_scan_free(WpeGitScan *s)
  for (i = 0; i < s->ndirs; i++)
   free(s->dirs[i]);
  free(s->dirs);
+ free(s->shut);
  free(s->v);
  free(s->git_dev);
  free(s->git_ino);
