@@ -208,6 +208,31 @@ int wpe_progname_program(char *out, size_t n, const WpeProgramSource *s)
 }
 
 /**
+ * progname_whole_object - The object of a source whose stem another file of
+ * the project has: its path as the project names it, folders joined with '_',
+ * and ".o".
+ * @out/@n: receive the path; @s: the source.
+ *
+ * Return: 0, or -1 with @out empty.
+ */
+static int progname_whole_object(char *out, size_t n,
+                                 const WpeProgramSource *s)
+{
+ char name[WPE_PATH_SIZE];
+ const char *word = s->name;
+ char *slash;
+
+ while (!strncmp(word, "./", 2))
+  word += 2;
+ if (wpe_path_copy(name, sizeof name, word) ||
+     wpe_path_cat(name, sizeof name, WPE_OBJECT_SUFFIX))
+  return progname_refuse(out, n);
+ while ((slash = strchr(name, '/')) != NULL)
+  *slash = '_';
+ return progname_place(out, n, s->exedir, name);
+}
+
+/**
  * wpe_progname_object - The object file of a source, under Exedir.
  * @out/@n: receive the path; @s: the source.
  *
@@ -217,6 +242,8 @@ int wpe_progname_object(char *out, size_t n, const WpeProgramSource *s)
 {
  if (progname_source_ok(s) && s->class_object)
   return progname_placed_stem_with(out, n, s, WPE_CLASS_SUFFIX);
+ if (progname_source_ok(s) && s->shared_stem)
+  return progname_whole_object(out, n, s);
  return progname_placed_stem_with(out, n, s, WPE_OBJECT_SUFFIX);
 }
 

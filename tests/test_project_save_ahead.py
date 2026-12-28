@@ -15,6 +15,7 @@ import os
 
 import pytest
 
+import gui_owner
 from host_tools import needs
 from test_start_question import Gate
 from test_startplan import Folder
@@ -217,6 +218,49 @@ def test_a_file_listed_with_a_folder_is_saved_before_it_is_compiled(tmp_path, li
             project.b.unlink()
         _f9_and_build(s, project)
     assert project.b.read_text() == " " + B, project.b.read_text()
+
+
+MAIN_OF_TWO = "int one(void);\nint two(void);\nint main(void) { return one() * 10 + two(); }\n"
+
+
+def _returns(name, n, extern=""):
+    return "%sint %s(void) { return %d; }\n" % (extern, name, n)
+
+
+# The project's files beside a.c: two that give an object the same name.
+SAME_NAME = {
+    "in-two-folders": {"b.c": _returns("one", 1), "sub/b.c": _returns("two", 2)},
+    "c-and-c++": {"b.c": _returns("one", 1), "b.cc": _returns("two", 2, 'extern "C" ')},
+}
+
+
+def _built_returns(s, program, code):
+    """F9, and wait for the program that returns @code."""
+    s.key(F9, delay=1.0)
+    return wait_until(s, lambda: program.exists() and
+                      gui_owner.run_tool([str(program)], 10).returncode == code,
+                      BUILD_WAIT, what="a program returning %d" % code)
+
+
+# @scenario SC-compile-46
+@needs("cc")
+@pytest.mark.parametrize("pair", sorted(SAME_NAME))
+def test_two_sources_of_one_name_are_both_built_and_linked(tmp_path, pair):
+    """Each gets an object of its own; a change in one is built again."""
+    files = SAME_NAME[pair]
+    folder = Folder(tmp_path)
+    (folder.ws / "sub").mkdir()
+    (folder.ws / "a.c").write_text(MAIN_OF_TWO)
+    for name, text in files.items():
+        (folder.ws / name).write_text(text)
+    (folder.ws / "demo.prj").write_text(
+        PROJECT.replace("a.c b.c", "a.c " + " ".join(files)))
+    folder.own_config("[Programming]\nProject : %s\n" % (folder.ws / "demo.prj"))
+    other = [name for name in files if name != "b.c"][0]
+    with folder.session(filename="t.c", seed="int t;\n") as s:
+        assert _built_returns(s, folder.ws / "demo", 12), _screen(s)
+        (folder.ws / other).write_text(files[other].replace("return 2", "return 3"))
+        assert _built_returns(s, folder.ws / "demo", 13), _screen(s)
 
 
 # Where b.c's header lies and how b.c, in sub/, names it: from its own folder.

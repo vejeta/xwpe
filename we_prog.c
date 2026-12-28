@@ -436,6 +436,10 @@ static void e_build_popd(char *saved)
 
 static void e_make_multifile_hint(FENSTER *f);
 static void e_p_set_compiled_source(const char *name);
+static char *e_p_compiled_source;   /* the source this editor's build compiles */
+
+/* What the status row says for a row that two project files could be. */
+#define E_ERR_OTHERS_SAY "other files of the project have this name"
 static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data);
 static void e_build_chain_end(FENSTER *f, int result, void *data);
 
@@ -4865,6 +4869,23 @@ static int e_build_has_error_to_jump_to(int result)
 }
 
 /**
+ * e_build_say_count - The count of the build on the status row, and in the
+ * same line that other files have the name of the row the cursor went to.
+ */
+static void e_build_say_count(FENSTER *f, int others)
+{
+ char line[sizeof g_build_count_line + sizeof E_ERR_OTHERS_SAY + 2];
+
+ if (!others)
+ {
+  e_status_say(f, g_build_count_line);
+  return;
+ }
+ (void)WPE_FMT_SHOWN(line, "%s; %s", g_build_count_line, E_ERR_OTHERS_SAY);
+ e_status_say(f, line);
+}
+
+/**
  * e_build_chain_report - What the user reads when a build has ended.
  * @cn: the desktop; @result: the build's result.
  *
@@ -4903,8 +4924,9 @@ static void e_build_chain_report(ECNT *cn, int result)
     count whatever the height of Messages.  A jump that could not happen
     has already said why on that row ("cannot find <name>"), and that word
     matters more than the count, so it stays. */
- if (jumped == 0 && !(e_build_has_error_to_jump_to(result) && err_li[err_no].others))
-  e_status_say(cn->f[cn->mxedt], g_build_count_line);
+ if (jumped == 0)
+  e_build_say_count(cn->f[cn->mxedt],
+                    e_build_has_error_to_jump_to(result) && err_li[err_no].others);
 }
 
 #define E_BUILD_NEXT_WHAT "what follows the build"
@@ -5571,8 +5593,6 @@ static char *e_err_row_path(ECNT *cn, int n)
  return(found);
 }
 
-#define E_ERR_OTHERS_SAY "other files of the project have the name this row gives"
-
 /**
  * e_err_go_to_file - Put the window of row @n's file on top, opening it.
  * @cn: the desktop; @n: a row of the list.
@@ -6108,36 +6128,73 @@ static int e_err_follow_make(const E_MakeRow *rows, int n, int at,
 }
 
 /**
- * e_err_quoted_line - The source line the compiler printed under row @k's
- * message ("  12 | text"), or NULL.
+ * e_err_line_after - The line of Messages that follows the one @row is in, the
+ * rows a long one was wrapped into put together again.
+ * Return: a new string the caller frees, or NULL when there is none.
  */
-static const char *e_err_quoted_line(BUFFER *b, int k)
+static char *e_err_line_after(BUFFER *b, int row)
 {
- const char *p;
+ int first = wpe_line_last_row(b, row) + 1, last, y;
+ size_t len = 0, at = 0;
+ char *line;
 
- if (err_li[k].row + 1 >= b->mxlines)
+ if (first >= b->mxlines)
   return(NULL);
- p = (const char *)wpe_row_text(b, err_li[k].row + 1, 0);
- p += strspn(p, " ");
- if (!isdigit((unsigned char)*p) || atoi(p) != err_li[k].line)
+ last = wpe_line_last_row(b, first);
+ for (y = first; y <= last; y++)
+  len += (size_t)wpe_row_len(b, y);
+ if (!(line = MALLOC(len + 1)))
   return(NULL);
- p += strspn(p, "0123456789 ");
- return(*p == '|' ? p + 1 : NULL);
+ for (y = first; y <= last; y++)
+  at += (size_t)wpe_row_copy(b, y, 0, line + at, wpe_row_len(b, y));
+ line[at] = '\0';
+ return(line);
 }
 
-/** e_err_same_text - Are @a and @b the same but for their blanks? */
-static int e_err_same_text(const char *a, const char *b)
+/**
+ * e_err_quoted_line - The source line the compiler printed under row @k's
+ * message ("  12 | text"), or NULL.
+ * Return: a new string the caller frees.
+ */
+static char *e_err_quoted_line(BUFFER *b, int k)
 {
- for (;; a++, b++)
+ char *line = e_err_line_after(b, err_li[k].row);
+ const char *p = line;
+
+ if (!line)
+  return(NULL);
+ p += strspn(p, " ");
+ if (isdigit((unsigned char)*p) && atoi(p) == err_li[k].line)
  {
-  while (isspace((unsigned char)*a))
-   a++;
-  while (isspace((unsigned char)*b))
-   b++;
-  if (*a != *b)
+  p += strspn(p, "0123456789 ");
+  if (*p == '|')
+  {
+   memmove(line, p + 1, strlen(p + 1) + 1);
+   return(line);
+  }
+ }
+ FREE(line);
+ return(NULL);
+}
+
+/**
+ * e_err_rest_is - Is the rest of @fp's line the text @quoted, blanks apart?
+ */
+static int e_err_rest_is(FILE *fp, const char *quoted)
+{
+ int c;
+
+ for (;;)
+ {
+  do
+   c = getc(fp);
+  while (c != EOF && c != '\n' && isspace(c));
+  while (isspace((unsigned char)*quoted))
+   quoted++;
+  if (c == EOF || c == '\n')
+   return(!*quoted);
+  if (c != (unsigned char)*quoted++)
    return(0);
-  if (!*a)
-   return(1);
  }
 }
 
@@ -6147,23 +6204,27 @@ static int e_err_line_is(const char *path, int line, const char *quoted)
  WpeReadAsk ask = WPE_READ_ASK_SCAN("source");
  WpeReadOutcome o;
  FILE *fp = wpe_read_stream_open(path, &ask, &o);
- char text[1024];
- int at = 1, same = 0;
+ int at = 1, c = 0, same;
 
  if (!fp)
   return(0);
- while (at <= line && fgets(text, sizeof text, fp))
- {
-  if (at == line)
-  {
-   same = e_err_same_text(text, quoted);
-   break;
-  }
-  if (strchr(text, '\n'))
+ while (at < line && (c = getc(fp)) != EOF)
+  if (c == '\n')
    at++;
- }
+ same = at == line && c != EOF && e_err_rest_is(fp, quoted);
  fclose(fp);
  return(same);
+}
+
+/** e_err_file_among - Does one of the @n paths @seen name the file @path does? */
+static int e_err_file_among(char **seen, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (!strcmp(seen[i], path) || wpe_seen_names_same_now(seen[i], path))
+   return(1);
+ return(0);
 }
 
 /**
@@ -6171,56 +6232,55 @@ static int e_err_line_is(const char *path, int line, const char *quoted)
  * mean, take the one with the line the compiler quoted.
  * @files: the project's files; @folder: the folder they are named from.
  *
- * For a row whose folder the build did not tell.  When none or several have
- * the line, the row keeps its usual reading and is marked as one of several.
+ * For a row whose folder the build did not tell.  A file listed twice, or
+ * under two names, is one file.  When none or several have the line, the row
+ * keeps its usual reading and is marked as one of several.  The row of a file
+ * this editor's own build compiled names that file, and is left as it is.
  */
 static void e_err_choose_in_project(BUFFER *b, int k, const struct dirfile *files,
   char *folder)
 {
- const char *name = err_li[k].file, *quoted = e_err_quoted_line(b, k);
- char *only = NULL;
- struct stat one, other;
+ const char *name = err_li[k].file;
+ char *quoted, **seen, *only = NULL;
  int i, fit = 0, have = 0;
  size_t len;
 
- if (name[0] == DIRC)
+ if (name[0] == DIRC ||
+     (e_p_compiled_source && !strcmp(name, e_p_compiled_source)) ||
+     !(seen = MALLOC(sizeof *seen * (files->anz + 1))))
   return;
  while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
   name = strchr(name, DIRC) + 1;
  len = strlen(name);
+ quoted = e_err_quoted_line(b, k);
  for (i = 0; i < files->anz; i++)
  {
   char *path = files->name[i][0] == DIRC ? WpeStrdup(files->name[i])
                                         : e_mkfilename(folder, files->name[i]);
   size_t n = path ? strlen(path) : 0;
 
-  if (n > len && path[n - len - 1] == DIRC && !strcmp(path + n - len, name))
+  if (n > len && path[n - len - 1] == DIRC && !strcmp(path + n - len, name) &&
+      !e_err_file_among(seen, fit, path))
   {
-   fit++;
+   seen[fit++] = path;
    if (quoted && e_err_line_is(path, err_li[k].line, quoted))
    {
-    /* A file listed twice, or under two names, is one file. */
-    if (!only || stat(only, &one) || stat(path, &other) ||
-        one.st_dev != other.st_dev || one.st_ino != other.st_ino)
-     have++;
-    if (!only)
-    {
-     only = path;
-     continue;
-    }
+    only = path;
+    have++;
    }
   }
-  if (path)
+  else if (path)
    FREE(path);
  }
  if (fit > 1 && have == 1)
-  err_li[k].chosen = only;
+  err_li[k].chosen = WpeStrdup(only);
  else
- {
   err_li[k].others = fit > 1;
-  if (only)
-   FREE(only);
- }
+ while (fit--)
+  FREE(seen[fit]);
+ FREE(seen);
+ if (quoted)
+  FREE(quoted);
 }
 
 extern int p_v_n;                               /* the project's variables */
@@ -10999,7 +11059,8 @@ static void e_prj_plan_line(WpeStartPlan *plan, const struct e_s_prog *own, int 
 }
 
 static int e_prj_program_path(char *out, size_t sz, struct dirfile *df, const char *exedir);
-static int e_prj_object_of(const char *file, const char *exedir, char *out, size_t sz);
+static int e_prj_object_of(const struct dirfile *files, const char *file,
+  const char *exedir, char *out, size_t sz);
 
 /**
  * e_prj_plan_program - The program the project writes, in its plan.
@@ -11049,7 +11110,7 @@ static int e_prj_plan_files(WpeStartPlan *plan, const char *exedir)
  for (k = 0; k < df->anz; k++)
  {
   if (wpe_startplan_operand(named, sizeof named, NULL, df->name[k]) ||
-      e_prj_object_of(named, exedir, object, sizeof object))
+      e_prj_object_of(df, df->name[k], exedir, object, sizeof object))
   {
    freedf(df);
    return(-1);
@@ -11540,22 +11601,52 @@ static void e_prj_step_done(FENSTER *f, int result, void *data)
  e_prj_run();
 }
 
+/** e_prj_word - A FILES word without the "./" that may lead it. */
+static const char *e_prj_word(const char *name)
+{
+ while (!strncmp(name, "./", 2))
+  name += 2;
+ return(name);
+}
+
+/**
+ * e_prj_stem_shared - Has another file of @files the stem of @file?
+ *
+ * b.c and sub/b.c, or b.c and b.cc; a file listed twice is one file.
+ */
+static int e_prj_stem_shared(const struct dirfile *files, const char *file)
+{
+ char stem[WPE_PATH_SIZE], other[WPE_PATH_SIZE];
+ int k;
+
+ if (wpe_progname_stem(stem, sizeof stem, file))
+  return(0);
+ for (k = 0; k < files->anz; k++)
+  if (strcmp(e_prj_word(files->name[k]), e_prj_word(file)) &&
+      !wpe_progname_stem(other, sizeof other, files->name[k]) &&
+      !strcmp(stem, other) && !wpe_seen_names_same_now(files->name[k], file))
+   return(1);
+ return(0);
+}
+
 /**
  * e_prj_object_of - The object file a project file is compiled into.
- * @file: the project file, as the build names it; @exedir: the output
- * folder; @out/@sz: receive the object.
+ * @files: the project's FILES; @file: one of them, as the build names it;
+ * @exedir: the output folder; @out/@sz: receive the object.
  *
  * The build and its plan both name objects through here, so a compile
  * writes exactly the object the plan judged.
  * Return: 0, or -1 when it does not fit.
  */
-static int e_prj_object_of(const char *file, const char *exedir, char *out, size_t sz)
+static int e_prj_object_of(const struct dirfile *files, const char *file,
+  const char *exedir, char *out, size_t sz)
 {
  WpeProgramSource s;
 
  memset(&s, 0, sizeof s);
  s.name = file;
  s.exedir = exedir;
+ s.shared_stem = e_prj_stem_shared(files, file);
  return(wpe_progname_object(out, sz, &s));
 }
 
@@ -11564,7 +11655,8 @@ static int e_prj_object_of(const char *file, const char *exedir, char *out, size
  */
 static void e_prj_object_name(int k)
 {
- if (e_prj_object_of(g_prj.df->name[k], e_prog.exedir, g_prj.ofile, sizeof g_prj.ofile))
+ if (e_prj_object_of(g_prj.df, g_prj.df->name[k], e_prog.exedir, g_prj.ofile,
+                     sizeof g_prj.ofile))
   g_prj.ofile[0] = '\0';
 }
 

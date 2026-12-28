@@ -25,6 +25,7 @@ from wpe_driver import WpeSession, wait_screen
 pytestmark = needs("make")
 
 F2 = "\033OQ"
+F9 = "\033[20~"
 LINES = 5
 BOOM = "%s:%d:1: error: boom"
 TOP, SUB, MAIN = "b.c", "sub/b.c", "t.c"
@@ -447,6 +448,45 @@ def _make_and_type(folder):
 
 # @scenario SC-compile-42
 @needs("gcc")
+def test_one_file_listed_twice_is_not_told_of_as_two(tmp_path):
+    """FILES names b.c and ./b.c, and the compiler quotes no line."""
+    folder = _project(tmp_path, WRONG, listed="b.c ./b.c")
+    (folder.ws / "Makefile").write_text("all:\n\t@gcc -fno-diagnostics-show-caret -c b.c\n")
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "b.c") == [2], screen
+    assert OTHERS not in screen, screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_the_file_the_editors_own_build_compiled_is_the_one(tmp_path):
+    """F9 compiles b.c of the project itself; sub/b.c holding the same line
+    is no reason to say there are others."""
+    folder = _project(tmp_path, WRONG)
+    with folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as w:
+        w.key(F9, delay=1.0)
+        assert wait_screen(w, "error:", tmo=BUILD_WAIT), screen_text(w)
+        w._drain(1.0)
+        screen = screen_text(w)
+        _mark(w)
+    assert _typed_at(folder.ws, "b.c") == [2] and _typed_at(folder.ws, "sub/b.c") == [], screen
+    assert OTHERS not in screen, screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_a_long_quoted_line_is_still_told_apart(tmp_path):
+    """The wrong line is longer than the buffer a line is usually read into."""
+    folder = _project(tmp_path, RIGHT)
+    long = WRONG.replace("; }", "; } /* %s */" % ("word " * 300 + "end"))
+    (folder.ws / "sub" / "b.c").write_text(long)
+    (folder.ws / "b.c").write_text(long.replace("end */", "other */"))
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [2] and _typed_at(folder.ws, "b.c") == [], screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
 def test_of_two_project_files_of_a_name_the_one_with_the_quoted_line_is_taken(tmp_path):
     folder = _project(tmp_path, RIGHT)
     screen = _make_and_type(folder)
@@ -462,7 +502,8 @@ def test_two_project_files_with_the_quoted_line_are_told_of(tmp_path):
     folder = _project(tmp_path, WRONG)
     screen = _make_and_type(folder)
     assert _typed_at(folder.ws, "b.c") == [2] and _typed_at(folder.ws, "sub/b.c") == [], screen
-    assert OTHERS in screen, screen
+    assert any(OTHERS in row and "1 error, 0 warnings" in row for row in screen.splitlines()), \
+        "the count and the notice are not on one row:\n" + screen
 
 
 # @scenario SC-compile-42

@@ -33,6 +33,7 @@ typedef struct {
 	const char *executable; /* the language's Executable, or NULL or "" */
 	int self_linked;        /* the compiler writes the program itself (fpc, javac, rustc, a68g) */
 	int class_object;       /* the object is a .class (kept apart from self_linked) */
+	int shared_stem;        /* another file of the project has this file's stem */
 } WpeProgramSource;
 
 /* ".c" of "a.b.c" or "src/x.c": from the last dot of the name (the text after
@@ -59,7 +60,9 @@ int wpe_progname_program_name(char *out, size_t n, const WpeProgramSource *s);
 int wpe_progname_program(char *out, size_t n, const WpeProgramSource *s);
 
 /* The object of the source: stem plus ".o", or ".class" when class_object;
-   placed under Exedir. */
+   placed under Exedir.  Where another file of the project has the stem
+   (shared_stem), the folder and the extension stay in the name, so each has
+   an object of its own: "sub_b.c.o", "b.cc.o". */
 int wpe_progname_object(char *out, size_t n, const WpeProgramSource *s);
 
 /* The binary a compile-for-debug writes (stem plus ".dbg"); placed under
