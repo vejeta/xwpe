@@ -164,6 +164,7 @@ void e_fm_centered_geometry(FENSTER *f)
 static char *WpeSaveAsTitleNext = NULL;
 
 static int e_execute_file(const char *name);
+static void fm_leave_silent_folder(ECNT *cn);
 
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
 {
@@ -181,6 +182,8 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
     e_error(e_msg[ERR_MAXWINS], 0, cn->fb);
     return(-1);
   }
+
+  fm_leave_silent_folder(cn);
 
   /* search for a not used window ID number (j) */
   for(j = 1; j <= MAXEDT; j++)
@@ -871,6 +874,33 @@ static void fm_stand_at_home(ECNT *cn)
 }
 
 /**
+ * fm_leave_silent_folder - When the folder the editor stands in stopped
+ * answering, stand in one that answers (the home, else the root) and say which
+ * did not.
+ *
+ * What the user gets: File Manager and Save As open although he started the
+ * editor on a network folder that died, where the first look at it would put
+ * the editor to sleep with its unsaved text.
+ */
+static void fm_leave_silent_folder(ECNT *cn)
+{
+  const char *home = getenv("HOME");
+  char *was;
+
+  if(cn->dirct == NULL || wpe_far_answers(cn->dirct, WPE_FAR_ANSWER_MS))
+    return;
+  if(home == NULL || !wpe_far_answers(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
+  {
+    if(chdir("/") != 0)
+      e_error(e_msg[ERR_HOMEDIRACCESS], 1, cn->fb);
+  }
+  was = cn->dirct;
+  cn->dirct = WpeGetCurrentDir(cn);
+  e_say_path_refused(cn->f[cn->mxedt], "folder", was, ETIMEDOUT);
+  FREE(was);
+}
+
+/**
  * fm_change_folder - Move the editor into a folder, or say why it cannot.
  * @cn: the desktop; @f: the window the box opens over, or NULL for the one
  * on top; @dir: the folder.
@@ -893,6 +923,7 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   {
     /* it stays where it is: going to sleep on the folder would take the unsaved text along */
     e_say_path_refused(over, "folder", dir, ETIMEDOUT);
+    fm_leave_silent_folder(cn);
     return;
   }
   if(chdir(dir) == 0)
@@ -1366,8 +1397,9 @@ int WpeHandleFileManager(ECNT * cn)
   if(f->dtmd != DTMD_FILEMANAGER)
     return(0);
   sw = b->sw;
+  fm_leave_silent_folder(cn);             /* the folder may have died since the window opened */
 
-  /* if it is project management or saving mode 
+  /* if it is project management or saving mode
      save the current directory to return to it */
   if(f->save == 1 || b->sw == 5)
   {

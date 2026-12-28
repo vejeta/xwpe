@@ -920,6 +920,8 @@ void WpeSignalChild(int sig)
  errno = saved_errno;
 }
 
+static void e_err_save_report_from_handler(void);
+
 /**
  * wpe_end_now - In a signal handler: end the editor at once, keeping nothing.
  * @sig: the SIGTERM or SIGHUP that asked for the end.
@@ -938,6 +940,7 @@ static void wpe_end_now(int sig)
 {
  wpe_end_children_from_handler();
  (*WpeDisplayReleaseFromHandler)();
+ e_err_save_report_from_handler();     /* the copies already written are still named */
  wpe_run_folder_end_from_handler();
  signal(sig, SIG_DFL);
  raise(sig);
@@ -976,23 +979,28 @@ static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
 static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 
 /**
- * wpe_write_text_from_handler - Write a string to standard error, in a
- * signal handler.
+ * wpe_write_to_from_handler - Write a whole string to @fd, in a signal handler.
  * @text: the string; nothing is written for an empty one.
  */
-static void wpe_write_text_from_handler(const char *text)
+static void wpe_write_to_from_handler(int fd, const char *text)
 {
  size_t left = strlen(text);
  ssize_t put;
 
  while (left > 0)
  {
-  put = write(STDERR_FILENO, text, left);
+  put = write(fd, text, left);
   if (put <= 0)
    return;
   text += put;
   left -= (size_t)put;
  }
+}
+
+/** wpe_write_text_from_handler - The same to standard error. */
+static void wpe_write_text_from_handler(const char *text)
+{
+ wpe_write_to_from_handler(STDERR_FILENO, text);
 }
 
 /**
@@ -1192,6 +1200,8 @@ static int wpe_end_can_wait(void)
 #define WPE_END_SECOND_MS 1000L
 static volatile long wpe_end_first_ms;   /* when the first end request came, by the monotonic clock */
 static volatile long wpe_end_kept_ms;    /* until then the end's copies are being written; 0: they are not */
+/* A copy that takes longer than this has stopped, and a second signal ends the editor. */
+#define WPE_END_COPY_MS 1000L
 
 /** wpe_end_clock_ms - The monotonic clock in milliseconds; async-signal-safe. */
 static long wpe_end_clock_ms(void)
@@ -1351,6 +1361,7 @@ static struct {
 } e_esv_result[MAXEDT + 1];
 static int e_esv_results = 0;
 static int e_esv_started = 0;
+static int e_esv_reported = 0;      /* the lines naming the copies were printed */
 extern int g_bracketed_paste;       /* we_term.c: a terminal paste is streaming, as the decoder sees it */
 static int e_end_cut_paste = 0;     /* the end came while a paste was still arriving */
 static int e_esv_running = 0;
@@ -1653,6 +1664,7 @@ static void e_err_save_one(FENSTER *f, int answers)
  if (!saved)
   saved = (e_err_save_in_state(f, shown, sizeof shown) == 0);
  e_err_save_note(shown, saved, f->copies.rescue_path);
+ wpe_end_keep(WPE_END_COPY_MS);
 }
 
 /**
@@ -1715,8 +1727,9 @@ void e_err_save()
  e_esv_running = 1;
  for (i = 0; i <= cn->mxedt; i++)
   wanted[i] = (char)e_err_save_wanted(cn->f[i]);
- wpe_end_keep(WPE_FAR_END_MS);      /* a second signal waits for these copies */
+ wpe_end_keep(WPE_FAR_ANSWER_MS + WPE_END_COPY_MS);   /* a second signal waits for the question */
  e_err_save_ask(cn, wanted);
+ wpe_end_keep(WPE_END_COPY_MS);     /* and then for copies that go on being written */
  e_err_save_those(cn, wanted, 1);   /* the folders that answered first */
  e_err_save_those(cn, wanted, 0);
  e_err_save_say_where();
@@ -1748,6 +1761,26 @@ static void e_err_save_report(void)
    fputs(" saved!\n", stdout);
   else
    fputs(" could not be saved!\n", stdout);
+ }
+ e_esv_reported = 1;
+}
+
+/**
+ * e_err_save_report_from_handler - The same lines when a second signal ends the
+ * editor after copies were written, unless they were printed already.  Only
+ * async-signal-safe calls; the names were made safe to show when noted.
+ */
+static void e_err_save_report_from_handler(void)
+{
+ int i;
+
+ if (e_esv_reported || (wpe_main_pid != 0 && getpid() != wpe_main_pid))
+  return;
+ for (i = 0; i < e_esv_results; i++)
+ {
+  wpe_write_to_from_handler(STDOUT_FILENO, "File ");      /* where the usual end names them */
+  wpe_write_to_from_handler(STDOUT_FILENO, e_esv_result[i].name);
+  wpe_write_to_from_handler(STDOUT_FILENO, e_esv_result[i].saved ? " saved!\n" : " could not be saved!\n");
  }
 }
 

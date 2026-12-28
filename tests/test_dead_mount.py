@@ -37,6 +37,9 @@ REFUSED_FOLDER = "Cannot open folder"
 RESCUE_LIST = "where-from.txt"
 SECOND_SIGNAL_AT_S = 1.3           # later than the second in which it counts as the same request
 LONG_NAME = "n" * 253
+F3 = "\x1bOR"                      # File Manager
+FIRST_SIGNAL_AT_S = 0.3            # inside the wait for a folder
+CHILDREN_A_FOLDER = 3              # asking children a silent folder may have at once
 NAMED_AT_START = "could not write beside your files"
 END_DEADLINE_S = 10                # the editor has closed or ended this long after the key
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
@@ -44,14 +47,18 @@ ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
 
 
-def _editor_over_dead_mount(tmp_path, monkeypatch):
-    """A starter named wpe that mounts the folder at tmp_path/mnt and becomes the editor; the flag that kills it."""
+def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None):
+    """A starter named wpe that mounts the folder at tmp_path/mnt and becomes the editor; the flag that kills it.
+    With @standing_in, the editor's working folder is that folder of the mount."""
     flag = tmp_path / "dead"
     (tmp_path / "mnt").mkdir()
     (tmp_path / "starter").mkdir()
     starter = tmp_path / "starter" / "wpe"
     words = ["unshare", "-Urm", sys.executable, "-I", DEADFS, str(tmp_path / "mnt"), str(flag),
-             str(int(gui_owner.scaled(MOUNT_LIFE_S))), "--", os.path.abspath(wpe_driver.WPE_BIN)]
+             str(int(gui_owner.scaled(MOUNT_LIFE_S))), "--"]
+    if standing_in is not None:
+        words += ["/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", str(tmp_path / "mnt" / standing_in)]
+    words.append(os.path.abspath(wpe_driver.WPE_BIN))
     starter.write_text("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(shlex.quote(word) for word in words))
     starter.chmod(0o755)
     monkeypatch.setattr(wpe_driver, "WPE_BIN", str(starter))
@@ -374,16 +381,118 @@ def test_closing_an_autosaved_window_of_a_dead_mount_leaves_an_editor_that_answe
 
 # @scenario SC-editor-end-161
 @dead_mount
-def test_two_saves_to_a_dead_folder_leave_one_asking_child_that_holds_one_descriptor(tmp_path, monkeypatch):
+def test_saves_to_a_dead_folder_leave_a_few_asking_children_that_hold_one_descriptor(tmp_path, monkeypatch):
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "mnt/a.txt") as w:
         assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
         w.key("ONE")
         flag.touch()
-        for _ in range(2):
-            w.key(F2, delay=3)
+        for _ in range(4):
+            w.key(F2, delay=2.5)
             w.key(ESC)
         below = descendants(w.proc.pid)            # the mount's server and the asking children
         held = [descriptor_targets(pid) or [] for pid in below]
         only_a_pipe = [one for one in held if len(one) == 1 and one[0].startswith("pipe:")]
-        assert len(below) == 2 and len(only_a_pipe) == 1, (below, held)
+        assert len(below) == 1 + CHILDREN_A_FOLDER and len(only_a_pipe) == CHILDREN_A_FOLDER, (below, held)
+
+
+def _save_as_dead_path(w, tmp_path):
+    w.menu(ALT.FILE, "a", delay=4)
+    w.key(str(tmp_path / "mnt" / "new.txt"), "\033s", delay=0)
+
+
+def _close_without_saving(w, tmp_path):
+    w.key(ALT_WINDOW % 1, delay=0.5)
+    w.key(CTRL_W, delay=1.0)
+    w.key("n", delay=0)
+
+
+# What the user does, and the texts that have to survive: the closed window was given up by the answer.
+WAITING_ACTIONS = {
+    "save": (lambda w, tmp_path: (w.key(ALT_WINDOW % 1, delay=0.5), w.key(F2, delay=0)), ("local", "far")),
+    "save_as": (_save_as_dead_path, ("local", "far")),
+    "close": (_close_without_saving, ("local",)),
+}
+
+
+# @scenario SC-editor-end-162
+@dead_mount
+@pytest.mark.parametrize("action", sorted(WAITING_ACTIONS))
+def test_two_signals_while_a_folder_is_asked_keep_the_text(tmp_path, monkeypatch, action):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    conf = tmp_path / ".config" / "xwpe"
+    conf.mkdir(parents=True)
+    (conf / "xwperc").write_text("[General]\nAutosave : 2\nMaxChanges : 2\n")
+    (tmp_path / "local.txt").write_text("local text\n")
+    do, kept = WAITING_ACTIONS[action]
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        do(w, tmp_path)
+        w._read_for(FIRST_SIGNAL_AT_S, 0)          # not waits to be stretched: the signals come at these moments
+        os.kill(w.proc.pid, signal.SIGTERM)
+        w._read_for(SECOND_SIGNAL_AT_S, 0)
+        if w.proc.poll() is None:
+            os.kill(w.proc.pid, signal.SIGTERM)
+        assert _ended_with(w, HANGUP_DEADLINE_S) is not None, _screen(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+    if "far" in kept:
+        assert _rescued(tmp_path).get("a.txt.ESV", "").startswith("ONE"), _rescued(tmp_path)
+
+
+# @scenario SC-editor-end-163
+@dead_mount
+@pytest.mark.parametrize("opened_with", ["file_manager", "save_as"])
+def test_a_dead_working_folder_opens_the_file_manager_elsewhere(tmp_path, monkeypatch, opened_with):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="")
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, str(tmp_path / "local.txt"), ("a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        if opened_with == "file_manager":
+            w.key(F3, delay=4)
+        else:
+            w.menu(ALT.FILE, "a", delay=4)
+        assert wait_screen(w, REFUSED_FOLDER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        assert wait_screen(w, "Directory:", END_DEADLINE_S), _screen(w)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+    assert _rescued(tmp_path).get("a.txt.ESV", "").startswith("ONE"), _rescued(tmp_path)
+
+
+# @scenario SC-editor-end-164
+@dead_mount
+def test_save_works_again_when_the_folder_answers_again(tmp_path, monkeypatch):
+    """The stand-in never answers what it was asked while dead, as a mount taken away and mounted anew."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        w.key(F2)
+        assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        flag.unlink()
+        w.key(F2, delay=3)
+        assert NO_ANSWER not in _screen(w), _screen(w)
+        _hang_up(w)
+    assert _rescued(tmp_path) == {}, "the window was still unsaved"
+
+
+# @scenario SC-editor-end-165
+def test_a_second_signal_ends_a_hung_copy_and_names_the_copies_written(tmp_path):
+    """The second window's copy hangs; no copy was finished for more than a second when the signal comes again."""
+    (tmp_path / "local.txt").write_text("local text\n")
+    (tmp_path / "other.txt").write_text("other text\n")
+    with WpeSession(str(tmp_path), "local text\n", filename="local.txt", args=("other.txt",),
+                    env_extra={"XWPE_TEST_FAULT": "emergency-save-hangs:2"}, cols=100) as w:
+        _type_into(w, "ONE", "TWO")
+        os.kill(w.proc.pid, signal.SIGTERM)
+        w._read_for(SECOND_SIGNAL_AT_S + 0.5, 0)
+        assert w.proc.poll() is None, "the copy did not hang"
+        os.kill(w.proc.pid, signal.SIGTERM)
+        assert _ended_with(w) == -signal.SIGTERM, _screen(w)
+        said = bytes(w.raw).decode("utf-8", "replace")
+    assert "other.txt.ESV saved!" in said, said[-600:]
+    assert _read(tmp_path / "other.txt.ESV").startswith("ONE")

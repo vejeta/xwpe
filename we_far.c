@@ -25,15 +25,28 @@ typedef struct {
  char *path;                     /* owned copy; NULL: no child to wait for */
  pid_t pid;
  int rd;
+ long sent;                      /* when the child was sent, by far_clock_ms */
 } far_ask_t;
 
-/* The children that did not answer in time, one per folder: the next question
-   about that folder waits for the same child instead of sending another. */
-#define FAR_STUCK_MAX 16
+/* The children that did not answer in time.  Such a child is no proof about its
+   folder: it may ask a mount that was taken away and mounted anew since.  So the
+   next question sends another, FAR_PER_FOLDER of them at most; past that, one
+   more only when the newest is FAR_AGAIN_MS old, else it is waited for. */
+#define FAR_STUCK_MAX   16
+#define FAR_PER_FOLDER  3
+#define FAR_AGAIN_MS    10000L
 static far_ask_t far_stuck[FAR_STUCK_MAX];
 
 /** What sends the signal to a child that did not answer. */
 static int (*far_send)(pid_t pid, int sig) = kill;
+
+/** What tells that a wait has to be given up (wpe_far_set_end). */
+static int (*far_end_fd)(void);
+
+void wpe_far_set_end(int (*fd)(void))
+{
+ far_end_fd = fd;
+}
 
 void wpe_far_kill_set(int (*send)(pid_t pid, int sig))
 {
@@ -120,10 +133,11 @@ static void far_forget(far_ask_t *a)
  a->path = NULL;
 }
 
-/** far_take_stuck - Move the child still asking about @path into @a.  Return: 1 when there is one. */
+/** far_take_stuck - When @path has all the asking children it may have, move the
+ * newest into @a to be waited for again.  Return: 1 when it did, 0 to send one. */
 static int far_take_stuck(const char *path, far_ask_t *a)
 {
- int i;
+ int i, held = 0, newest = -1;
 
  for (i = 0; i < FAR_STUCK_MAX; i++)
  {
@@ -131,16 +145,20 @@ static int far_take_stuck(const char *path, far_ask_t *a)
    continue;
   if (far_is_over(&far_stuck[i]))
   {
-   far_forget(&far_stuck[i]);              /* it woke: what it found is old, ask again */
+   far_forget(&far_stuck[i]);              /* it woke: what it found is old */
    continue;
   }
   if (strcmp(far_stuck[i].path, path) != 0)
    continue;
-  *a = far_stuck[i];
-  far_stuck[i].path = NULL;
-  return(1);
+  held++;
+  if (newest < 0 || far_stuck[i].sent > far_stuck[newest].sent)
+   newest = i;
  }
- return(0);
+ if (held < FAR_PER_FOLDER || far_clock_ms() - far_stuck[newest].sent >= FAR_AGAIN_MS)
+  return(0);
+ *a = far_stuck[newest];
+ far_stuck[newest].path = NULL;
+ return(1);
 }
 
 /** far_ask_begin - Have a child asking about @path.  Return: 0 when nobody could be sent. */
@@ -156,6 +174,7 @@ static int far_ask_begin(const char *path, far_ask_t *a)
  a->path = strdup(path);
  a->pid = (a->path != NULL ? far_fork(path, p[1]) : -1);
  a->rd = p[0];
+ a->sent = far_clock_ms();
  close(p[1]);
  if (a->pid >= 0)
   return(1);
@@ -177,10 +196,11 @@ static int far_hear(const far_ask_t *a)
 }
 
 /** far_collect - Wait at most @ms in all for the children of @a; each that
- * ends is forgotten and, when it said its byte, marked in @answered. */
+ * ends is forgotten and, when it said its byte, marked in @answered.  The wait
+ * is given up when an end of the editor is asked for. */
 static void far_collect(far_ask_t *a, int n, int ms, char *answered)
 {
- struct pollfd w[WPE_FAR_ASK_MAX];
+ struct pollfd w[WPE_FAR_ASK_MAX + 1];
  long end = far_clock_ms() + ms, left;
  int i, waiting, got;
 
@@ -196,10 +216,13 @@ static void far_collect(far_ask_t *a, int n, int ms, char *answered)
   left = end - far_clock_ms();
   if (waiting == 0)
    return;
-  got = poll(w, (nfds_t)n, left > 0 ? (int)left : 0);
+  w[n].fd = (far_end_fd != NULL ? (*far_end_fd)() : -1);
+  w[n].events = POLLIN;
+  w[n].revents = 0;
+  got = poll(w, (nfds_t)n + 1, left > 0 ? (int)left : 0);
   if (got < 0 && errno == EINTR)
    continue;
-  if (got <= 0)
+  if (got <= 0 || w[n].revents != 0)
    return;
   for (i = 0; i < n; i++)
    if (w[i].revents != 0)
@@ -213,17 +236,23 @@ static void far_collect(far_ask_t *a, int n, int ms, char *answered)
 /** far_leave - End the child of @a, which did not answer, and remember it for the next question. */
 static void far_leave(far_ask_t *a)
 {
- int i;
+ int i, at = 0;
 
  wpe_far_end(a->pid);
  for (i = 0; i < FAR_STUCK_MAX; i++)
+ {
   if (far_stuck[i].path == NULL)
   {
-   far_stuck[i] = *a;
-   a->path = NULL;
-   return;
+   at = i;
+   break;
   }
- far_forget(a);
+  if (far_stuck[i].sent < far_stuck[at].sent)
+   at = i;
+ }
+ if (far_stuck[at].path != NULL)
+  far_forget(&far_stuck[at]);               /* full: the oldest is let go */
+ far_stuck[at] = *a;
+ a->path = NULL;
 }
 
 void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered)

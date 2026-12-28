@@ -3597,8 +3597,10 @@ static int write_replaced_may_go_on(WriteTarget *t, const WriteReplacedPolicy *p
  */
 static void write_test_emergency_hang(const WriteAim *aim)
 {
- if (!write_how_makes_new(aim->open) || wpe_test_fault_count(WPE_TEST_FAULT_EMERGENCY_SAVE_HANGS) == 0 ||
-     !e_emergency_save_running())
+ static long copies;
+ long from = wpe_test_fault_count(WPE_TEST_FAULT_EMERGENCY_SAVE_HANGS);
+
+ if (!write_how_makes_new(aim->open) || from == 0 || !e_emergency_save_running() || ++copies < from)
   return;
  for (;;)
   pause();

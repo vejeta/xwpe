@@ -494,9 +494,19 @@ static void e_cut_saves_say(ECNT *cn)
  }
 }
 
+/**
+ * e_far_end_fd - What makes a wait for a folder give up: an end asked for.
+ * Not while the end itself asks where the copies can go.
+ */
+static int e_far_end_fd(void)
+{
+ return(e_emergency_save_running() ? -1 : wpe_end_wake_fd());
+}
+
 /** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */
 static void e_write_hooks_set(void)
 {
+ wpe_far_set_end(e_far_end_fd);                /* an end asked for gives up a wait for a folder */
  wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
  wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
  wpe_write_set_far_hook(wpe_far_answers);      /* a Save asks a folder before it writes there */

@@ -9,10 +9,8 @@
 
 #include <sys/types.h>
 
-/* How long one folder is waited for, and how long the end of the editor waits
-   for folders in all. */
+/* How long a folder is waited for. */
 #define WPE_FAR_ANSWER_MS 2000
-#define WPE_FAR_END_MS    6000
 
 /* How many folders are asked at the same time; more are asked in turns. */
 #define WPE_FAR_ASK_MAX   64
@@ -29,12 +27,22 @@ void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered
  * @ms milliseconds?
  * Return: 1 when it does, whatever it answers, and when nobody could be sent to
  * ask; 0 when it is silent, when the child that asked was killed, or when @ms is
- * not above 0.  A folder has one child asking about it at a time.
+ * not above 0.  A child that stayed silent is not taken as proof about its
+ * folder: the next question sends another, a few per folder at most.
  *
  * What the user gets: the editor learns that a folder is dead without going
  * to sleep on it.
  */
 int wpe_far_answers(const char *path, int ms);
+
+/** wpe_far_set_end - Name what gives the descriptor that turns readable when
+ * the editor is asked to end (-1: none, or the end is at work already).  Every
+ * wait of this owner is given up then, as if the folder were silent.
+ *
+ * What the user gets: a terminal closed while a folder is being asked starts
+ * the end at once.
+ */
+void wpe_far_set_end(int (*fd)(void));
 
 /** wpe_far_end - End the child @pid, which did not answer.
  *
