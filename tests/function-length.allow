@@ -86,10 +86,10 @@ we_prog.c e_expand_var 83
 we_prog.c e_ini_prog 162
 we_prog.c e_install_run 76
 we_prog.c e_make_prj_opt_read 157
-we_prog.c e_p_make_link 70
+we_prog.c e_p_make_link 73
 we_prog.c e_p_scan_messages 78
 we_prog.c e_prj_parse_vars 79
-we_prog.c e_prj_setup 160
+we_prog.c e_prj_setup 169
 we_prog.c e_prog_switch 72
 we_prog.c e_run_c_options 70
 we_prog.c e_run_options 81

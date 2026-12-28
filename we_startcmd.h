@@ -72,8 +72,6 @@ typedef struct WpeBuiltRec {
  char *output;               /* the output's real path                    */
  unsigned long long dev, ino, size;
  long long mtime_s, mtime_ns, ctime_s, ctime_ns;
- char *from;                 /* what it was made from, as the editor marks
-                                it; "" or NULL when nothing says            */
 } WpeBuiltRec;
 
 /* The records of one build folder, loaded once per build and held. */
@@ -108,13 +106,6 @@ int  wpe_startcmd_note_built(WpeBuiltSet *set, const char *output, const struct 
    caller already made of it (NULL: made here).  0 for no record, another
    identity, another real path, or a refused store. */
 int  wpe_startcmd_built_here(const WpeBuiltSet *set, const char *output, const struct stat *st);
-/* wpe_startcmd_note_built, and what the output was made from: a short word
-   the caller chooses, kept with the record. */
-int  wpe_startcmd_note_made(WpeBuiltSet *set, const char *output, const struct stat *st,
-                            const char *from);
-/* Was @output noted as made from @from?  0 for no record, or one that does
-   not say (an older editor's): the caller builds again. */
-int  wpe_startcmd_made_from(const WpeBuiltSet *set, const char *output, const char *from);
 /* Write the set's records into the store at most once per step: the store is
    read again, this folder's records are replaced, records whose file is gone
    or changed are dropped and the oldest go past WPE_BUILT_MAX_RECORDS.

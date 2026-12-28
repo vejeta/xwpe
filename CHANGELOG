@@ -197,21 +197,6 @@ Bugs fixed in 1.6.x:
   A row from a folder the build did not tell (ninja, cmake, make
   --no-print-directory) lands in the one open file it can mean.  make's
   "entering directory" lines are followed in whatever language make speaks.
-  Where a project has two files of the name, the one holding the line the
-  compiler quotes is taken, and the status row says when none or both do.
-* A project with two sources of one name (b.c and sub/b.c, or b.c and b.cc)
-  compiled both into b.o and failed to link with no error counted.  Each now
-  gets an object of its own, named after its folder and extension (b.c.o,
-  sub%2Fb.c.o); the objects of other projects keep their names.
-* F9 could say "0 errors" and leave a program that was not what the sources
-  say: an old object or library member stayed in it after a source was taken
-  out, added or swapped for another of its name.  An object is now used only
-  for the source it was made from, a LIBNAME library is made anew when the
-  list of files changes, and the program is linked again.  The first F9 after
-  the upgrade builds everything once.
-* A file listed twice in a project no longer fails to link, and the row of
-  an error finds sub/b.c when it is the only project file of that name.  On a
-  narrow screen the count of errors stays on the status row.
 * Switching the web off in Options > AI left a running Claude Code engine with
   its web tools and its network, also one that was answering a chat question or
   running a task.  It is now stopped at once; for an agent session /resume goes
