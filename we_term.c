@@ -2534,7 +2534,10 @@ static void e_t_showing_end(int x, int y)
  term_refresh();
 #if MOUSE
  if (popups_changed)
+ {
+  e_click_frame_slow_test();
   e_click_screen_shows(1, before);
+ }
 #endif
 }
 

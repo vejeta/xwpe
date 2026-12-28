@@ -136,6 +136,10 @@ int e_click_screen_ask(void);
     see the screen as it is now. */
 void e_click_screen_shows(int queued, uint32_t upto);
 
+/** Test seam frame-slow: time passes between the send of a frame and the
+    display's word on what was pressed, as on a slow line. */
+void e_click_frame_slow_test(void);
+
 /** The click in hand closed a box nobody asked for and goes on to what is
     beside it: it closed no popup, and its double click is a double click
     there. */

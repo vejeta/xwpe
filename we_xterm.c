@@ -18,7 +18,6 @@
 #include "we_layout.h"
 #include "we_rundir.h"
 #include "we_startplan.h"
-#include "we_testseam.h"   /* the test's frame-slow */
 #include <X11/Xatom.h>
 #include <poll.h>
 
@@ -1249,23 +1248,6 @@ static void e_x_mark_frame(void)
 }
 
 /**
- * e_x_frame_slow_test - Test seam frame-slow: time passes between the frame's
- * send and the look at what was pressed, as on a slow line to the display.
- */
-static void e_x_frame_slow_test(void)
-{
- long ms = wpe_test_fault_count(WPE_TEST_FAULT_FRAME_SLOW);
- struct timespec left;
-
- if (ms <= 0)
-  return;
- left.tv_sec = ms / 1000L;
- left.tv_nsec = (ms % 1000L) * 1000000L;
- while (nanosleep(&left, &left) != 0 && errno == EINTR)
-  ;
-}
-
-/**
  * e_x_send_frame - Send what a refresh drew to the server, and tell the click
  * owner, when it asks, which presses were made before it could be seen.
  *
@@ -1288,7 +1270,7 @@ static void e_x_send_frame(void)
  XFlush(WpeXInfo.display);
  if (!asked || !e_x_conn_step_usable())
   return;
- e_x_frame_slow_test();
+ e_click_frame_slow_test();
  XSync(WpeXInfo.display, False);
  if (!e_x_conn_step_usable())
   return;

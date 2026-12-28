@@ -107,6 +107,19 @@ def test_a_click_where_a_menu_was_acts_after_a_shell_read_what_was_typed(tmp_pat
         assert _marks(s) == [(col + 3, row)], "the click was lost"
 
 
+def test_a_click_on_a_new_screen_the_editor_still_sends_acts(tmp_path):
+    """The box is off the screen and the editor, on a slow line, still busy
+    with that: a click made in between was made on the text."""
+    with _session(tmp_path, XWPE_TEST_FAULT="frame-slow:1500") as s:
+        s.key("\033#", delay=4.0)
+        s.key("\r", delay=4.0)
+        col, row = _find(s, BOX_WORD)
+        s.key("\033", delay=0)
+        assert wait_until(s, lambda: BOX_WORD not in "\n".join(s.display(drain=0.05)))
+        s.key(_click(col + 2, row), delay=4.0)
+        assert _marks(s) == [(col + 2, row)], "the click was dropped"
+
+
 NOTICE = "said by a callback"
 TEXT_CELL = (6, 2)             # the first line's sixth letter
 

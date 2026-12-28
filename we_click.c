@@ -8,11 +8,28 @@
    about every key it takes, so the rule holds for the menus, the lists, the
    message boxes and the dialogs alike, on every display. */
 
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include "edit.h"
 #include "we_click.h"
 #include "we_layout.h"
+#include "we_testseam.h"
+
+#define E_CLICK_NS_PER_MS 1000000L
+
+void e_click_frame_slow_test(void)
+{
+ long ms = wpe_test_fault_count(WPE_TEST_FAULT_FRAME_SLOW);
+ struct timespec left;
+
+ if (ms <= 0)
+  return;
+ left.tv_sec = ms / 1000L;
+ left.tv_nsec = (ms % 1000L) * E_CLICK_NS_PER_MS;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
+}
 
 #if MOUSE
 /* The last click handed out: when, on which row, and how many boxes had been
