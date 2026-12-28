@@ -134,12 +134,17 @@ def test_an_indent_as_wide_as_the_window_leaves_the_cursor_on_the_row_below(tmp_
     # a blank behind the words of a wrapped line is no indent
     ("x\n    aaaaaa bb cc\nend\n", RIGHT * 13 + ["backspace"]),
     # the blanks in front of what Backspace takes stay, and the block's ends in them
-    ("x\n          zz\nend\n", RIGHT * 3 + ["block_begin"] + RIGHT * 2 + ["block_end"] + RIGHT * 6 + ["backspace"]),
-    # a tab among them does not: the indent is put in as blanks
-    ("x\n  \t      zz\nend\n", RIGHT * 9 + ["backspace", "Q"]),
-], ids=["behind-words", "block-in-the-blanks", "tab-in-the-blanks"])
+    ("    x\n          zz\nend\n", RIGHT * 7 + ["block_begin"] + RIGHT * 2 + ["block_end"] + RIGHT * 6 + ["backspace"]),
+], ids=["behind-words", "block-in-the-blanks"])
 def test_backspace_on_a_second_row_does_what_it_does_in_a_wide_window(tmp_path, text, keys):
     assert _after(tmp_path / "narrow", 8, text, keys) == _after(tmp_path / "wide", 250, text, keys)
+
+
+# @scenario SC-edit-model-26
+def test_backspace_on_a_second_row_puts_the_indent_in_as_blanks(tmp_path):
+    """A tab among the blanks the line begins with does not stay in the indent that replaces them."""
+    keys = RIGHT * 13 + ["backspace", "Q"]
+    assert _after(tmp_path / "narrow", 8, "    x\n  \t      zz\nend\n", keys)[0] == b"    x\n    Q  zz\nend\n"
 
 
 # @scenario SC-edit-model-26
