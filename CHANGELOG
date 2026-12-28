@@ -35,7 +35,8 @@ Bugs fixed in 1.6.x:
 * After such a cut the next way back brought a half text of the assistant's.
   It brings the whole one.
 * Saving such a half written file without changing it took it off the review,
-  which then had nothing to show.  It stays listed.
+  which then had nothing to show.  It stays listed, also when the save ended
+  the line at which the text was cut off.
 * A hook's change to a file that c leaves out of the commit (one you had
   before the run, for one) could be applied to your project over it.  It is
   shown and left alone.

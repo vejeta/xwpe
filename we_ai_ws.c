@@ -6148,6 +6148,25 @@ static int ws_folder_is_a_link_above(const char *path)
 }
 
 /**
+ * ws_half_got_its_line_end - Is this file what the failed revert left, saved since from a window?
+ *
+ * What the user gets: a Save ends the line the disk cut off, and does no more to it.  Such a file is as half written
+ * as before, so its old text stays.
+ */
+static int ws_half_got_its_line_end(const char *path, const char *sha)
+{
+ WpeReadOutcome ro;
+ WpeCkText cut;
+ size_t len;
+ char *text = ws_read_before_image(path, &len, &ro);
+
+ memset(&cut, 0, sizeof cut);
+ if (text && len > 0 && text[len - 1] == '\n') ws_text_of_bytes(&cut, text, len - 1);
+ free(text);
+ return cut.known && strcmp(cut.hex, sha) == 0;
+}
+
+/**
  * ws_half_is - Does this file still stand as a failed revert left it, with its old text owed to him?
  *
  * What the user gets: one he wrote since, or answered for, is his own and is not written over.
@@ -6161,7 +6180,7 @@ static int ws_half_is(const char *path)
  if (i < 0 || ck_back_way || ws_answered_holds(path)) return 0;
  ws_ident_take(path, &now, &size);
  if (now.what == WS_ID_GONE && ws_folder_is_a_link_above(path)) return 1;
- return now.what == ws_half[i].what && strcmp(now.sha, ws_half[i].sha) == 0;
+ return now.what == ws_half[i].what && (strcmp(now.sha, ws_half[i].sha) == 0 || ws_half_got_its_line_end(path, ws_half[i].sha));
 }
 static WsIdRow *ws_ids;
 static int      ws_ids_n;
@@ -9046,6 +9065,11 @@ static int ws_copy_begins_so(const WpeKeptFile *k, const WsIdent *now, size_t si
  memset(&begins, 0, sizeof begins);
  if (size < len) ws_text_of_bytes(&begins, old, size);
  same = begins.known && strcmp(begins.hex, now->sha) == 0;
+ if (!same && size > 0 && size < len) {      /* cut in a line that a Save has ended since */
+  old[size - 1] = '\n';
+  ws_text_of_bytes(&begins, old, size);
+  same = begins.known && strcmp(begins.hex, now->sha) == 0;
+ }
  free(old);
  return same;
 }

@@ -49,7 +49,7 @@ class SmallDisk:
                   '%s --bind "$2/ws" "$1" && echo ready && read line' % (mount, DISK, mount))
         self.owned = gui_owner.current().launch(
             [unshare, "-Urm", "--propagation", "private", "sh", "-c", script, "sh", str(ws.dir), str(disk)],
-            gui_owner.tool_env(), str(tmp_path), str(tmp_path), "tool", "the small disk", stdio=gui_owner.PIPES)
+            gui_owner.tool_env(extra_env={"XWPE_TEST_TOOLS": "unshare mount"}), str(tmp_path), str(tmp_path), "tool", "the small disk", stdio=gui_owner.PIPES)
         self.holder = self.owned.proc
         assert self.holder.stdout.readline() == b"ready\n", "the small disk was not mounted"
         self.host = ws.dir                                                       # the folder as the editor sees it
@@ -351,6 +351,45 @@ def test_saving_the_half_file_unchanged_keeps_its_row(disk_of, monkeypatch):
         disk.free()
         _saves_it_unchanged(ws, s)
         in_his_file(s)
+        _again(ws)
+        _r_puts_it_back(ws, s)
+
+
+# @scenario SC-ai-revert-basket-52
+@pytest.mark.parametrize("end", ["same-start", "quit", "killed-in-hand"])
+def test_a_save_that_ends_the_cut_line_does_not_give_the_old_text_up(disk_of, tmp_path, end):
+    """The text was cut in the middle of a line, and the Save of a file he only looked at ends that line.  It is as
+    half written as before: a keeps the review, and r puts the text back.  After a kill a itself does."""
+    ws, disk = disk_of(RUNS["file"], True)
+    if end == "killed-in-hand":
+        _killed_at(ws, "in-hand", tmp_path)
+        (ws.dir / "big.txt").write_text(OLD_BIG[:4090])
+    else:
+        with ws.start() as s:
+            _review(ws)
+            disk.fill()
+            _r(ws)
+            assert not _cut(ws.dir / "big.txt").endswith("\n"), "the disk cut between two lines"
+            disk.free()
+            if end == "same-start":
+                _saves_it_unchanged(ws, s, "\n")
+                in_his_file(s)
+                _again(ws)
+                _a_leaves_it(ws, s)
+                _again(ws)
+                _r_puts_it_back(ws, s)
+                return
+            _end(s, end)
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        _saves_it_unchanged(ws, s, "\n")
+        in_his_file(s)
+        _again(ws)
+        if end == "killed-in-hand":       # a finishes the one file that editor was writing
+            ws.answer("a")
+            assert wait_until(s, lambda: (ws.dir / "big.txt").read_text() == OLD_BIG, 40, what="the old text"), shown(s)
+            return
+        _a_leaves_it(ws, s)
         _again(ws)
         _r_puts_it_back(ws, s)
 
