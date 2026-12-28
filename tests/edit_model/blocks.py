@@ -1111,23 +1111,24 @@ def _help_marker(st, action, marker):
 
 
 def _help_end(st, action):
-    """Ctrl-O E: the end-of-page mark on a new row of its own above the
-    cursor's row, the cursor just after the mark."""
+    """Ctrl-O E: the end-of-page mark on a new line of its own above the
+    cursor's line, however many rows show it, the cursor just after the mark."""
     if model._locked(st):
         _say_read_only(st)
         return
     st.fired.extend(["help_end_line", "help_end_one_step"])
     before = Snapshot(st)
     rows = Rows(st)
-    y = st.y
+    y = st.y = rows.line_first(st.y)
     rows.insert_blank(y)
     rows.bufs[y] = rows._buf(bytes([HELP_PAGE_END]), True)
     rows.commit()
     st.x = 1
     _commit(st, before, action)
+    st.undo[-1].redo_cursor = (st.y, st.x)      # Ctrl-R leaves the cursor behind the mark, as the key did
 
 
-# -- Search > Replace > Change All ---------------------------------------------------------
+# -- Search > Replace > Change All---------------------------------------------------------
 
 def _upper(c):
     if 0x61 <= c <= 0x7A:
