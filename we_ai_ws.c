@@ -60,6 +60,7 @@
 #include <strings.h>
 #include <stdio.h>
 #include <errno.h>
+#include <libgen.h>
 #include <fcntl.h>
 #include <sys/file.h>                   /* flock: the conversation records' lock */
 #include <unistd.h>
@@ -15501,6 +15502,20 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 #define WS_GIT_MINOR_MIN   31
 #define WS_GIT_VERSION_ROOM 48
 
+static int ws_git_is_old = -1;            /* 1: older than 2.31; -1: git has not said its version yet */
+
+/**
+ * ws_git_version_note - Read git's answer to "--version" and keep whether it is older than 2.31.
+ * @out: the answer, or NULL; @major/@minor: receive the version.
+ * Return: 1 when the version was read.
+ */
+static int ws_git_version_note(const char *out, int *major, int *minor)
+{
+ if (!out || sscanf(out, "git version %d.%d", major, minor) != 2) return 0;
+ ws_git_is_old = *major < WS_GIT_MAJOR_MIN || (*major == WS_GIT_MAJOR_MIN && *minor < WS_GIT_MINOR_MIN);
+ return 1;
+}
+
 /**
  * ws_git_new_enough - Is the git that would commit one the commit line can use?  Says so when it is not.
  * @f: any window of the editor.
@@ -15526,8 +15541,7 @@ static int ws_git_new_enough(FENSTER *f)
   return 0;                     /* stopped by the user: nothing is committed */
  }
  if (!out) return 1;
- if (sscanf(out, "git version %d.%d", &major, &minor) != 2 ||
-     major > WS_GIT_MAJOR_MIN || (major == WS_GIT_MAJOR_MIN && minor >= WS_GIT_MINOR_MIN)) {
+ if (!ws_git_version_note(out, &major, &minor) || !ws_git_is_old) {
   free(out);
   return 1;
  }
@@ -15583,11 +15597,16 @@ static void ws_file_run_facts(const char *path, int *exec, int *shebang)
 #define WS_GIT_FACTS_USER_ARGS "config --list --show-origin -z --includes"
 #define WS_GIT_FACTS_REPO_CONFIG "config --list --show-origin -z --includes"
 #define WS_GIT_FACTS_REPO_HOOKS "rev-parse --path-format=absolute --git-path hooks " WPE_GITFACTS_STATE_PATHS
+/* The same in words a git older than 2.31 knows: it answers relative to the folder it is asked in. */
+#define WS_GIT_FACTS_REPO_HOOKS_OLD "rev-parse --git-path hooks " WPE_GITFACTS_STATE_PATHS
 #define WS_GIT_FACTS_NO_REPO ".no-repository"
 /* The line the review and the pane say when git's answer could not be had. */
 #define WS_GIT_FACTS_FAILED "[AI] the files your git runs could not be listed: files git runs may be unmarked below"
 
 static int ws_git_answer_refused;         /* the last ws_git_answer got git's own refusal, not an answer that was lost */
+static int ws_git_answer_usage;           /* the last ws_git_answer asked in words this git does not have */
+static WsGitReply ck_hash_unread;         /* defined with the record of hashes, below */
+#define WS_GIT_EXIT_USAGE 129             /* git's status for words it does not know */
 
 /**
  * ws_git_answer - Ask git a question and take its whole answer.
@@ -15622,6 +15641,7 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  out = ws_git_run_with(WS_GITQ_FACTS, cmd, &status, user_files ? WS_GIT_KIND_FACTS_USER : WS_GIT_KIND_FACTS_REPO, WPE_CONTAIN_SIGN_NONE, &use);
  free(out);
  ws_git_answer_refused = ws_git_said_fatal(status);
+ ws_git_answer_usage = status == WS_GIT_EXIT_USAGE;
  if (ws_git_reply_of_done(status) != WS_GIT_YES) {
   ws_hash_keep_unread(ws_git_reply_of_done(status));
   free(ans.text);
@@ -15833,9 +15853,72 @@ static void ws_user_answer_free(WsUserAnswer *user)
  memset(user, 0, sizeof *user);
 }
 
+/**
+ * ws_git_path_of - Ask git what a path word of a config stands for.
+ * @key: the made-up setting the word is handed over in; @word: "%(prefix)/" or "~name/".
+ * Return: the malloc'd path with no slash at its end, "" when git refuses the question, NULL when it gave no
+ * answer (late, stopped, or not startable).
+ */
+static char *ws_git_path_of(const char *key, const char *word)
+{
+ char set[WPE_PATH_SIZE], quoted[WS_QUOTED_PATH_SIZE], args[WS_QUOTED_PATH_SIZE + WPE_PATH_SIZE], *out;
+ WsGitReply unread = ck_hash_unread;
+ size_t n;
+
+ if (WPE_FMT_WHOLE(set, "%s=%s", key, word) != WPE_FMT_OK || ws_quote_whole(quoted, sizeof quoted, set) != 0 ||
+     WPE_FMT_WHOLE(args, "-c %s config --type=path --get %s", quoted, key) != WPE_FMT_OK)
+  return NULL;
+ out = ws_git_answer("", args, 1, &n);
+ if (!out) {
+  if (!ws_git_answer_refused && !ws_git_answer_usage) return NULL;
+  ck_hash_unread = unread;                       /* "there is none" is an answer: nothing was left unread */
+  return strdup("");
+ }
+ for (n = strcspn(out, "\r\n"); n > 1 && out[n - 1] == '/'; n--) {}
+ out[n] = '\0';
+ return out;
+}
+
+/** ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.  Return: 0, or -1 with no answer. */
+static int ws_git_home_learn(const char *name)
+{
+ char word[WPE_PATH_SIZE], *home;
+
+ if (WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
+ home = ws_git_path_of("xwpe.home", word);
+ if (!home) return -1;
+ wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
+ free(home);
+ return 0;
+}
+
+/**
+ * ws_git_paths_learn - Ask git for what a listing's path words stand for, when it has not said: where it is
+ * installed ("%(prefix)/"), and whose home a "~name" is.
+ * @listing: git's listing of a config, or NULL.
+ *
+ * What the user gets: a hooks folder or an include written so is asked about like any other, and a slow user
+ * database makes him wait in git's box, which Esc stops, once for each name.  A config with no such path costs
+ * no start of git.
+ */
+static void ws_git_paths_learn(const char *listing, size_t len)
+{
+ char name[WPE_PATH_SIZE], *prefix;
+
+ if (!listing) return;
+ while (wpe_gitfacts_needs_home(listing, len, name, sizeof name))
+  if (ws_git_home_learn(name) != 0) return;
+ if (!wpe_gitfacts_needs_prefix(listing, len)) return;
+ prefix = ws_git_path_of("xwpe.prefix", "%(prefix)/");
+ if (!prefix) return;
+ wpe_gitfacts_prefix_set(prefix[0] == '/' ? prefix : "");
+ free(prefix);
+}
+
 /** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
 static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
 {
+ ws_git_paths_learn(user->text, user->len);
  if (user->refused) wpe_gitfacts_refuse(facts);
  else if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
           wpe_gitfacts_user_files_done(facts) != 0)
@@ -15902,6 +15985,265 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUser
 }
 
 /**
+ * ws_git_hooks_words - The words that ask this git where the hooks of a repository are.
+ * @dir: a folder git can be asked in.
+ *
+ * What the user gets: with a git older than 2.31 the editor still learns the folder, and asks before a write there.
+ * The version is asked once; a git that gave none is taken for a current one and asked again the next time.
+ */
+static const char *ws_git_hooks_words(const char *dir)
+{
+ size_t len;
+ int major, minor;
+ char *out;
+
+ if (ws_git_is_old < 0) {
+  out = ws_git_answer(dir, "--version", 0, &len);
+  (void)ws_git_version_note(out, &major, &minor);
+  free(out);
+ }
+ return ws_git_is_old > 0 ? WS_GIT_FACTS_REPO_HOOKS_OLD : WS_GIT_FACTS_REPO_HOOKS;
+}
+
+/** Listings of included files, one after another. */
+typedef struct {
+ char  *text;
+ size_t len;
+} WsListings;
+
+/** A file the sandbox hides unless it is shown, and what git listed of it. */
+typedef struct {
+ char      *name;     /* as the include writes it: what the names inside it are read against */
+ WsListings listing;
+} WsHidden;
+
+/** What the included files of one repository gave: those followed on a branch or remote only, and the hidden ones. */
+typedef struct {
+ WsListings later;
+ WsHidden  *hidden;
+ size_t     nhidden;
+} WsIncluded;
+
+/** ws_listings_add - Put one listing behind the others.  Return: 0, or -1 out of memory. */
+static int ws_listings_add(WsListings *all, const char *text, size_t len)
+{
+ char *grown;
+
+ if (!len) return 0;
+ grown = realloc(all->text, all->len + len);
+ if (!grown) return -1;
+ memcpy(grown + all->len, text, len);
+ all->text = grown;
+ all->len += len;
+ return 0;
+}
+
+/**
+ * ws_included_is_hidden - Does the sandbox of a question about a repository hide this included file?
+ * @top: its work tree.  Return: 1 for a file outside it that is not one of the user's own config files.
+ */
+static int ws_included_is_hidden(const char *top, const char *file)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (wpe_contain_facts_file_shown(file)) return 0;
+ if (wpe_path_resolve(file, real, sizeof real) != WPE_PATH_RESOLVED) return 1;
+ return !wpe_path_lies_in(top, real);
+}
+
+/** ws_included_for_later - Is @file one that git follows on some branch or remote only? */
+static int ws_included_for_later(const WpeGitFacts *found, const char *file)
+{
+ size_t i;
+
+ for (i = 0; i < found->nbranch; i++)
+  if (strcmp(found->branch[i], file) == 0) return 1;
+ return 0;
+}
+
+/** ws_included_is_nothing - Is the include the empty device, which gives no values? */
+static int ws_included_is_nothing(const struct stat *st)
+{
+ struct stat null;
+
+ return S_ISCHR(st->st_mode) && stat("/dev/null", &null) == 0 && null.st_rdev == st->st_rdev;
+}
+
+/**
+ * ws_included_text - Ask git to list one file.
+ * @file: the name it is asked by; @follow: "--includes" or "--no-includes"; @len: receives the length.
+ * Return: the malloc'd listing, or NULL (ws_git_answer_refused then says whether git could not read it).
+ */
+static char *ws_included_text(const char *dir, const char *file, const char *follow, size_t *len)
+{
+ char quoted[WS_QUOTED_PATH_SIZE], words[WS_QUOTED_PATH_SIZE + sizeof "config --file  " WS_GIT_FACTS_REPO_CONFIG];
+
+ ws_git_answer_refused = 0;
+ if (ws_quote_whole(quoted, sizeof quoted, file) != 0 ||
+     WPE_FMT_WHOLE(words, "config --file %s --list --show-origin -z %s", quoted, follow) != WPE_FMT_OK)
+  return NULL;
+ return ws_git_answer(dir, words, 0, len);
+}
+
+/**
+ * ws_included_ask - Ask git for the values of one file that counts on another branch or remote.
+ * @found: takes them, so that the files they name can be asked about too; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none, nor has the empty device.
+ * One that is not a regular file is not known.  Git's own "I cannot read this" is not held against the
+ * repository: on that branch git would stop before it runs a hook.
+ */
+static int ws_included_ask(const char *dir, const char *top, const char *file, WpeGitFacts *found, WsListings *all)
+{
+ struct stat st;
+ char *text;
+ size_t len;
+ int ok;
+
+ if (stat(file, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+ if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
+ text = ws_included_text(dir, file, "--includes", &len);
+ if (!text) return ws_git_answer_refused ? 0 : -1;
+ ws_git_paths_learn(text, len);
+ ok = ws_listings_add(all, text, len) == 0 && wpe_gitfacts_take_branch_config(found, text, len, top) == 0;
+ free(text);
+ return ok ? 0 : -1;
+}
+
+/** ws_included_same - Are two names one file that reads the names inside it from one folder? */
+static int ws_included_same(const char *a, const char *b)
+{
+ char fa[WPE_PATH_SIZE], fb[WPE_PATH_SIZE], da[WPE_PATH_SIZE], db[WPE_PATH_SIZE];
+
+ if (wpe_path_copy(da, sizeof da, a) != 0 || wpe_path_copy(db, sizeof db, b) != 0 || !realpath(a, fa) ||
+     !realpath(b, fb) || strcmp(fa, fb) != 0)
+  return 0;
+ return realpath(dirname(da), fa) && realpath(dirname(db), fb) && strcmp(fa, fb) == 0;
+}
+
+/** ws_included_keep - Make room for one more hidden file.  Return: it, with its name, or NULL out of memory. */
+static WsHidden *ws_included_keep(WsIncluded *all, const char *name)
+{
+ WsHidden *grown = realloc(all->hidden, (all->nhidden + 1) * sizeof *grown);
+
+ if (!grown) return NULL;
+ all->hidden = grown;
+ memset(&grown[all->nhidden], 0, sizeof *grown);
+ grown[all->nhidden].name = strdup(name);
+ return grown[all->nhidden].name ? &grown[all->nhidden++] : NULL;
+}
+
+/**
+ * ws_included_show - Show git one file its sandbox hides, read-only and alone, and ask for its values.
+ * @file: the name the include writes; git is asked by where it leads, which is what the sandbox is shown;
+ * @found: takes the hooks folder and the includes; @all: receives the listing.
+ * Return: 0, or -1 when they could not be had.  A file that is not there has none, nor has the empty device, and
+ * one asked already is not asked again.  One that is not a regular file or cannot be read is not known.
+ */
+static int ws_included_show(const char *dir, const char *top, const char *file, WpeGitFacts *found, WsIncluded *all)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+ WsHidden *kept;
+ char *text;
+ size_t len, i;
+ int ok;
+
+ if (stat(file, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+ if (!S_ISREG(st.st_mode)) return ws_included_is_nothing(&st) ? 0 : -1;
+ for (i = 0; i < all->nhidden; i++)
+  if (ws_included_same(all->hidden[i].name, file)) return 0;
+ kept = realpath(file, real) ? ws_included_keep(all, file) : NULL;
+ if (!kept) return -1;
+ wpe_contain_facts_file_also(real);
+ text = ws_included_text(dir, real, "--no-includes", &len);
+ wpe_contain_facts_file_also(NULL);
+ if (!text) return -1;
+ ws_git_paths_learn(text, len);
+ ok = ws_listings_add(&kept->listing, text, len) == 0 &&
+      wpe_gitfacts_take_hidden_config(found, text, len, top, file) == 0;
+ free(text);
+ return ok ? 0 : -1;
+}
+
+/** ws_included_free - Release the listings. */
+static void ws_included_free(WsIncluded *all)
+{
+ size_t i;
+
+ for (i = 0; i < all->nhidden; i++) {
+  free(all->hidden[i].name);
+  free(all->hidden[i].listing.text);
+ }
+ free(all->hidden);
+ free(all->later.text);
+}
+
+/** ws_included_take - Put the listings into the facts.  Return: 0, or -1 out of memory. */
+static int ws_included_take(WpeGitFacts *f, const WsIncluded *all, const char *top)
+{
+ size_t i;
+
+ if (wpe_gitfacts_take_branch_config(f, all->later.text, all->later.len, top) != 0) return -1;
+ for (i = 0; i < all->nhidden; i++)
+  if (wpe_gitfacts_take_hidden_config(f, all->hidden[i].listing.text, all->hidden[i].listing.len, top,
+                                      all->hidden[i].name) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * ws_included_listings - The values of the included files git's listing of a repository left out.
+ * @config/@len: that listing; @all: receives theirs, free both texts.
+ * Return: 0, or -1 when one could not be had.
+ *
+ * What the user gets: a hooks folder named by a file for another branch or remote, or by a file outside the
+ * workspace that the project includes, is asked about.  A repository with neither costs no start of git.  From a
+ * file outside only the hooks folder is taken, and the files it includes are looked at the same way; their
+ * number has the bound of the includes.
+ */
+static int ws_included_listings(const char *dir, const char *top, const char *config, size_t len, WsIncluded *all)
+{
+ WpeGitFacts seen, outside;
+ size_t i;
+ int ok;
+
+ ws_git_paths_learn(config, len);
+ wpe_gitfacts_init(&seen);
+ wpe_gitfacts_init(&outside);
+ ok = wpe_gitfacts_take_config(&seen, config, len, top) == 0;
+ for (i = 0; ok && i < seen.nincluded; i++)
+  if (ws_included_is_hidden(top, seen.included[i]))
+   ok = ws_included_show(dir, top, seen.included[i], &outside, all) == 0;
+  else if (ws_included_for_later(&seen, seen.included[i]))
+   ok = ws_included_ask(dir, top, seen.included[i], &seen, &all->later) == 0;
+ for (i = 0; ok && i < outside.nincluded; i++)     /* what a hidden file includes, git has not followed either */
+  ok = ws_included_show(dir, top, outside.included[i], &outside, all) == 0;
+ ok = ok && !seen.failed && !outside.failed;
+ wpe_gitfacts_free(&seen);
+ wpe_gitfacts_free(&outside);
+ return ok ? 0 : -1;
+}
+
+/**
+ * ws_facts_take_answers - Put what git said of one repository into the facts.
+ * @facts/@own: as ws_facts_take_repository; @hooks/@config: the two answers, NULL for one that could not be had.
+ */
+static void ws_facts_take_answers(WpeGitFacts *facts, WpeGitFacts *own, const char *dir, const char *top,
+                                  const char *hooks, const char *config, size_t len)
+{
+ WpeGitFacts *into[2] = { facts, own };
+ WsIncluded more = { { NULL, 0 }, NULL, 0 };
+ int i, whole = hooks && config && ws_included_listings(dir, top, config, len, &more) == 0;
+
+ for (i = 0; i < 2 && into[i]; i++)
+  if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
+      wpe_gitfacts_take_config(into[i], config, len, top) != 0 || ws_included_take(into[i], &more, top) != 0 ||
+      !whole)
+   wpe_gitfacts_fail(into[i]);
+ ws_included_free(&more);
+}
+
+/**
  * ws_facts_take_repository - Ask git, inside one repository, where its hooks
  * are and what its config says.
  * @facts: receives the places; @own: facts of this repository alone that receive them too, or NULL;
@@ -15913,16 +16255,16 @@ static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const
 {
  WpeGitFacts *into[2] = { facts, own };
  size_t len, unused, i;
- char *config, *hooks = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &unused);
+ const char *words = ws_git_hooks_words(dir);
+ char *config, *hooks = ws_git_answer(dir, words, 0, &unused);
  int refused = ws_git_answer_refused;
 
  config = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
  refused = refused && ws_git_answer_refused;
- for (i = 0; i < 2 && into[i]; i++)
-  if (refused) wpe_gitfacts_refuse(into[i]);
-  else if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
-      wpe_gitfacts_take_config(into[i], config, len, top) != 0)
-   wpe_gitfacts_fail(into[i]);
+ if (!refused)
+  ws_facts_take_answers(facts, own, dir, top, hooks, config, len);
+ for (i = 0; refused && i < 2 && into[i]; i++)
+  wpe_gitfacts_refuse(into[i]);
  free(hooks);
  free(config);
 }
@@ -15950,7 +16292,7 @@ typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsA
    was cut, each is there or is not, and no text has to say it (a project's config may end in any byte). */
 #define WS_FACTS_LINE \
  "O=\"$" WS_ROOM_OUT_VAR "\"; f() { (cd \"$2\" && " \
- WS_GIT_WORD " " WS_GIT_FACTS_REPO_HOOKS " >\"$O/$1.hooks\" 2>/dev/null && " \
+ WS_GIT_WORD " %s >\"$O/$1.hooks\" 2>/dev/null && " \
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
  "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1.part\" && " \
  "mv \"$O/$1.part\" \"$O/$1\" || exit 3; }" WS_BATCH_RUN
@@ -15979,7 +16321,7 @@ static WsGitReply ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts 
  int i;
 
  for (i = 0; i < n; i++) dir[i] = place[i].dir;
- if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
+ if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE, ws_git_hooks_words(dir[0])) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
  wpe_ai_wait_late_ends(n == 1);
  reply = ws_git_batch(WS_GITQ_FACTS, cmd, WS_GIT_KIND_FACTS_REPO, dir, n, got, 1);
  wpe_ai_wait_late_ends(1);
@@ -16031,6 +16373,7 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
  WpePace pace;
 
  wpe_pace_begin(&pace, limit, WS_BATCH_FILES);
+ if (n > 1) (void)ws_git_hooks_words(place[0].dir);        /* not part of the time the first start takes */
  for (from = 0; !stop && from < n; from += over) {
   k = n - from < next ? n - from : next;
   if (n > WS_BATCH_FILES) {
@@ -16058,17 +16401,11 @@ static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *da
  */
 static void ws_facts_take_answer(WpeGitFacts *facts, WpeGitFacts *own, const WsFactsPlace *place, const WsFactsAnswer *a)
 {
- WpeGitFacts *into[2] = { facts, own };
- int i;
-
  if (!a) {
   ws_facts_take_repository(facts, own, place->dir, place->top);
   return;
  }
- for (i = 0; i < 2 && into[i]; i++)
-  if (wpe_gitfacts_take_hooks(into[i], a->hooks, place->dir) != 0 ||
-      wpe_gitfacts_take_config(into[i], a->config, a->len, place->top) != 0)
-   wpe_gitfacts_fail(into[i]);
+ ws_facts_take_answers(facts, own, place->dir, place->top, a->hooks, a->config, a->len);
 }
 
 /**

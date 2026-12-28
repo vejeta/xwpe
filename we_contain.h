@@ -927,6 +927,11 @@ int  wpe_contain_view_check_git_writable(const WpeContainView *v, const WpeConta
 /* The user's own config files git listed (and what they include): shown read-only
    to the next git-facts run, so it reads what the user's git reads.  NULL or 0: none. */
 void wpe_contain_facts_files_set(const char *const *files, size_t n);
+/* One regular file an include names, shown read-only to git-facts runs too (that file, not its folder, and no
+   other profile).  NULL: no longer. */
+void wpe_contain_facts_file_also(const char *file);
+/* Is @file among the files wpe_contain_facts_files_set gave? */
+int  wpe_contain_facts_file_shown(const char *file);
 /* The editor's own state folder (saved conversations), which no profile shows. */
 void wpe_contain_state_set(const char *dir);
 

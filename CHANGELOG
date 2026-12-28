@@ -20,6 +20,33 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With ~/.config, or git's folder in it, a link into a folder of dotfiles,
+  the assistant's look at your git settings did not see them, and a hooks
+  folder given there for another branch was written to without asking.
+* With a slow user database (a network login), a "~name" written anywhere in
+  a repository's git config, an alias too, could freeze the editor for many
+  seconds while the assistant wrote files.  Only an include or the hooks folder
+  is looked into now, by git, once for each name, and Esc stops the wait.
+* A git that could not say where it is installed made the assistant ask before
+  every write, when a config wrote a path as "%(prefix)/...".
+* A hooks folder or an included file that your git config writes as
+  "~name/..." or "%(prefix)/..." was not learned, so a write into the folder
+  could go through without asking.  It asks now.
+* A hooks folder that your own git config gives for another branch was still
+  written to without asking when ~/.gitconfig, or the file it takes, is a link
+  (into a folder of dotfiles).  It asks now.
+* When your project's git config includes a file outside the project and that
+  file names a hooks folder inside it, the assistant could write there without
+  asking.  It asks now; git is shown that one file to say which folder it is,
+  the assistant's commands are not.
+* The same for a hooks folder that your git settings take only once the project
+  has a certain remote (includeIf "hasconfig:remote..."): a write there asks.
+* The assistant could write without asking into a hooks folder that your git
+  settings name for another branch (includeIf "onbranch:"), where the hook runs
+  once you check that branch out.  It asks now.
+* With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
+  into your hooks folder without asking when its name has a space: the editor
+  asked git in words that this git does not know.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

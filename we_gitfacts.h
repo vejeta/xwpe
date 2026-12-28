@@ -59,6 +59,12 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
+ char **branch;                 /* the config files git takes for some branch or remote only ("includeIf.onbranch",
+                                   "includeIf.hasconfig"): their values are asked for, since his next checkout or
+                                   remote makes them count */
+ size_t nbranch;
+ char **included;               /* every config file an include names, followed now or not */
+ size_t nincluded;
 } WpeGitFacts;
 
 /* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
@@ -83,7 +89,8 @@ void wpe_gitfacts_free(WpeGitFacts *f);
 
 /* The answer of `git rev-parse --git-path hooks`, asked in @dir (the work tree):
    the folder git runs the repository's hooks from.  Each line after the first is a file git's answer hangs on
-   (WPE_GITFACTS_STATE_PATHS), there or not.  0, or -1 out of memory. */
+   (WPE_GITFACTS_STATE_PATHS), there or not.  A path git wrote relative (an older git has no
+   --path-format) is taken against @dir.  0, or -1 out of memory. */
 #define WPE_GITFACTS_STATE_PATHS "--git-path HEAD --git-path config.worktree --git-path reftable/tables.list"
 int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir);
 
@@ -93,6 +100,35 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
    against @dir and against the folder of the file the value came from) is a place
    git runs.  An include's own path is read, not run.  0, or -1 out of memory. */
 int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+
+/* The listing of one file of @f->branch, as wpe_gitfacts_take_config, except that
+   the identity git commits as is left as it is: that file does not count now.
+   0, or -1 out of memory. */
+int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+
+/* The listing of one file the sandbox hides from the other questions (no --includes):
+   only the hooks folder it names and the files it includes are taken from it.
+   @written is the file's name as its include writes it; git was asked by where it
+   leads, and the names inside are read against the folder of the written one.
+   0, or -1 out of memory. */
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir,
+                                    const char *written);
+
+/* Does the listing hold a "%(prefix)/" path while git has not said what it puts
+   there?  Ask it before the listing is taken: a path that needs it and has none
+   marks the facts incomplete. */
+int wpe_gitfacts_needs_prefix(const char *listing, size_t len);
+/* What git puts for "%(prefix)/": its answer, "" when it keeps the words as they
+   are, NULL when it gave none. */
+void wpe_gitfacts_prefix_set(const char *prefix);
+
+/* Does the listing include a file, or name the hooks folder, by a "~name" path
+   whose home git has not said?  1 with the name in @name: ask git and give the
+   answer to wpe_gitfacts_home_set.  Other values are not asked about. */
+int wpe_gitfacts_needs_home(const char *listing, size_t len, char *name, size_t sz);
+/* The home git gave for "~name", "" when it has none for that name.  Kept for
+   the session. */
+void wpe_gitfacts_home_set(const char *name, const char *home);
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);

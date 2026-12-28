@@ -34,6 +34,16 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_SYSTEM_CONFIG   "/etc/gitconfig"
 /* The name a repository's git folder, or the file that names it, has in its work tree. */
 #define GF_DOTGIT          ".git"
+/* The start of a path git takes for the folder it is installed in. */
+#define GF_PREFIX_WORD     "%(prefix)/"
+/* How the keys begin, as git prints them, of the includes a later checkout or a new remote turns on. */
+#define GF_BRANCH_INCLUDE  "includeif.onbranch:"
+#define GF_REMOTE_INCLUDE  "includeif.hasconfig:"
+/* How much of a listing counts: all of it; all but the identity (the file is not followed now); or the hooks
+   folder and the includes alone (the file is one the sandbox shows for this question only). */
+#define GF_TAKE_ALL        0
+#define GF_TAKE_NOT_NOW    1
+#define GF_TAKE_HOOKS      2
 /* The key the answer about the user's own files alone is kept under: no repository has it. */
 #define GF_USERS_OWN       ""
 
@@ -57,6 +67,12 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nstate; i++)
   free(f->state[i]);
  free(f->state);
+ for (i = 0; i < f->nbranch; i++)
+  free(f->branch[i]);
+ free(f->branch);
+ for (i = 0; i < f->nincluded; i++)
+  free(f->included[i]);
+ free(f->included);
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   free(f->git_identity[i]);
   free(f->user_git_identity[i]);
@@ -336,22 +352,35 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i)
  return i < f->nfiles ? f->files[i] : NULL;
 }
 
-/** gf_take_state_lines - The files git's answer hangs on, one a line, absolute.  Return: 0, or -1 out of memory. */
-static int gf_take_state_lines(WpeGitFacts *f, const char *lines)
+/** gf_take_state_line - One file of the lines, against @dir when git wrote it relative.  Return: 0, or -1 out of memory. */
+static int gf_take_state_line(WpeGitFacts *f, const char *line, size_t n, const char *dir)
 {
- char path[WPE_PATH_SIZE];
+ char word[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (n >= sizeof word) {
+  f->failed = 1;                /* it could not be watched */
+  return 0;
+ }
+ memcpy(word, line, n);
+ word[n] = '\0';
+ if (word[0] == '/')
+  return gf_add_state(f, word);
+ if (wpe_path_join(path, sizeof path, dir, word) != 0) {
+  f->failed = 1;
+  return 0;
+ }
+ return gf_add_state(f, path);
+}
+
+/** gf_take_state_lines - The files git's answer hangs on, one a line.  Return: 0, or -1 out of memory. */
+static int gf_take_state_lines(WpeGitFacts *f, const char *lines, const char *dir)
+{
  size_t n;
 
  for (lines += strspn(lines, "\r\n"); *lines; lines += strspn(lines, "\r\n")) {
   n = strcspn(lines, "\r\n");
-  if (n >= sizeof path)
-   f->failed = 1;               /* it could not be watched */
-  else {
-   memcpy(path, lines, n);
-   path[n] = '\0';
-   if (gf_add_state(f, path) != 0)
-    return -1;
-  }
+  if (gf_take_state_line(f, lines, n, dir) != 0)
+   return -1;
   lines += n;
  }
  return 0;
@@ -369,7 +398,7 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
  }
  memcpy(word, answer, n);
  word[n] = '\0';
- return gf_take_state_lines(f, answer + n) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
+ return gf_take_state_lines(f, answer + n, dir) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
 }
 
 /**
@@ -435,37 +464,245 @@ static int gf_key_is_include(const char *key)
  return strncmp(key, "include", 7) == 0 && n >= 5 && strcmp(key + n - 5, ".path") == 0;
 }
 
+/* What git puts for "%(prefix)/" at the start of a path, as it said it: "" when it takes the words as they are.
+   gf_prefix_known 0: it has not said. */
+static char gf_prefix[WPE_PATH_SIZE];
+static int gf_prefix_known;
+
+/* How many "~name" homes are asked for in a session: each is a start of git, and a config can hold any number. */
+#define GF_HOMES_MAX 32
+
+/* The home git gave for each "~name", "" for a name it has none for.  A name that is not here has not been asked. */
+static struct { char *name, *home; } gf_homes[GF_HOMES_MAX];
+static size_t gf_nhomes;
+
+/** gf_home_found - The home kept for the @n characters of @name, or NULL when git has not said. */
+static const char *gf_home_found(const char *name, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < gf_nhomes; i++)
+  if (strncmp(gf_homes[i].name, name, n) == 0 && !gf_homes[i].name[n])
+   return gf_homes[i].home;
+ return NULL;
+}
+
+/** wpe_gitfacts_home_set - See we_gitfacts.h. */
+void wpe_gitfacts_home_set(const char *name, const char *home)
+{
+ char *n, *h;
+
+ if (gf_nhomes >= GF_HOMES_MAX || gf_home_found(name, strlen(name)))
+  return;
+ n = strdup(name);
+ h = strdup(home);
+ if (!n || !h) {
+  free(n);
+  free(h);
+  return;
+ }
+ gf_homes[gf_nhomes].name = n;
+ gf_homes[gf_nhomes++].home = h;
+}
+
 /**
- * gf_untilde - A path of a config with its "~/" put as the home git takes it for, $HOME.
- * @out/@sz: receive it.  Return: 0, or -1 for another user's home ("~name") and a path that does not fit.
+ * gf_home_unknown - Is @value a "~name" path whose home has not been asked for, and may be?
+ * @name/@sz: receives the name.
  */
-static int gf_untilde(const char *word, char *out, size_t sz)
+static int gf_home_unknown(const char *value, char *name, size_t sz)
+{
+ size_t n;
+
+ if (value[0] != '~' || gf_nhomes >= GF_HOMES_MAX)
+  return 0;
+ n = strcspn(value + 1, "/");
+ if (n == 0 || n >= sz || gf_home_found(value + 1, n))
+  return 0;
+ memcpy(name, value + 1, n);
+ name[n] = '\0';
+ return 1;
+}
+
+/** gf_key_takes_path - Is the key one whose whole value git reads as a path, so that "~name" is a home? */
+static int gf_key_takes_path(const char *entry, size_t n)
+{
+ char key[WPE_PATH_SIZE];
+
+ if (n >= sizeof key)
+  return 0;
+ memcpy(key, entry, n);
+ key[n] = '\0';
+ return gf_key_is_include(key) || strcmp(key, GF_HOOKS_KEY) == 0;
+}
+
+/** wpe_gitfacts_needs_home - See we_gitfacts.h. */
+int wpe_gitfacts_needs_home(const char *listing, size_t len, char *name, size_t sz)
+{
+ size_t at = 0;
+
+ while (at < len) {
+  const char *entry, *nl;
+  size_t elen;
+
+  at += strnlen(listing + at, len - at) + 1;            /* the origin */
+  if (at >= len)
+   break;
+  entry = listing + at;
+  elen = strnlen(entry, len - at);
+  if (elen == len - at)
+   break;                                               /* cut short */
+  at += elen + 1;
+  nl = memchr(entry, '\n', elen);
+  if (nl && gf_key_takes_path(entry, (size_t)(nl - entry)) && gf_home_unknown(nl + 1, name, sz))
+   return 1;
+ }
+ return 0;
+}
+
+/** wpe_gitfacts_prefix_set - See we_gitfacts.h. */
+void wpe_gitfacts_prefix_set(const char *prefix)
+{
+ gf_prefix_known = prefix && wpe_path_copy(gf_prefix, sizeof gf_prefix, prefix) == 0;
+}
+
+/** wpe_gitfacts_needs_prefix - See we_gitfacts.h. */
+int wpe_gitfacts_needs_prefix(const char *listing, size_t len)
+{
+ const size_t n = sizeof GF_PREFIX_WORD - 1;
+ size_t i;
+
+ for (i = 0; !gf_prefix_known && i + n <= len; i++)
+  if (memcmp(listing + i, GF_PREFIX_WORD, n) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * gf_home_of - The home "~name" stands for: $HOME for "~", for another name what git said it is.
+ *
+ * Never looked up here: a name service can take seconds, and the editor must not wait where Esc does not reach.
+ * @name/@n: the name, without the "~".  Return: 0, or -1 when there is none (git then stops too).
+ */
+static int gf_home_of(const char *name, size_t n, char *out, size_t sz)
+{
+ const char *home;
+
+ if (n == 0)
+  return wpe_user_home(out, sz);
+ home = gf_home_found(name, n);
+ return home && home[0] ? wpe_path_copy(out, sz, home) : -1;
+}
+
+/** gf_home_is_unasked - Is @word a "~name" path git has not said the home of?  @f is then not complete. */
+static void gf_home_is_unasked(WpeGitFacts *f, const char *word)
+{
+ size_t n = word[0] == '~' ? strcspn(word + 1, "/") : 0;
+
+ if (n && !gf_home_found(word + 1, n))
+  f->failed = 1;
+}
+
+/**
+ * gf_expand - A path of a config as git takes it: "~/" and "~name/" are homes, "%(prefix)/" is where git is
+ * installed.
+ * @f: marked incomplete when git has not said where that is; @out/@sz: receive the path.
+ * Return: 0, or -1 when it cannot be told.
+ */
+static int gf_expand(WpeGitFacts *f, const char *word, char *out, size_t sz)
 {
  char home[WPE_PATH_SIZE];
+ size_t n;
 
+ if (strncmp(word, GF_PREFIX_WORD, sizeof GF_PREFIX_WORD - 1) == 0) {
+  if (!gf_prefix_known) {
+   f->failed = 1;
+   return -1;
+  }
+  return gf_prefix[0] ? wpe_path_join(out, sz, gf_prefix, word + sizeof GF_PREFIX_WORD - 1)
+                      : wpe_path_copy(out, sz, word);
+ }
  if (word[0] != '~')
   return wpe_path_copy(out, sz, word);
- if (word[1] != '/' || wpe_user_home(home, sizeof home) != 0)
+ n = strcspn(word + 1, "/");
+ if (gf_home_of(word + 1, n, home, sizeof home) != 0)
   return -1;
- return wpe_path_join(out, sz, home, word + 2);
+ return word[1 + n] ? wpe_path_join(out, sz, home, word + 2 + n) : wpe_path_copy(out, sz, home);
+}
+
+/**
+ * gf_key_is_for_later - Is the include one git may begin to follow without a config changing for it: on another
+ * branch, or once there is a certain remote?  (git prints the section lower case.)
+ */
+static int gf_key_is_for_later(const char *key)
+{
+ return strncmp(key, GF_BRANCH_INCLUDE, sizeof GF_BRANCH_INCLUDE - 1) == 0 ||
+        strncmp(key, GF_REMOTE_INCLUDE, sizeof GF_REMOTE_INCLUDE - 1) == 0;
+}
+
+/** gf_add_name - Put @path in one of the lists of included files, once.  Return: 0, or -1 out of memory. */
+static int gf_add_name(WpeGitFacts *f, char ***list, size_t *n, const char *path)
+{
+ char **v;
+ size_t i;
+
+ for (i = 0; i < *n; i++)
+  if (strcmp((*list)[i], path) == 0)
+   return 0;
+ if (*n >= GF_FILES_MAX) {
+  f->failed = 1;
+  return 0;
+ }
+ v = realloc(*list, (*n + 1) * sizeof *v);
+ if (!v)
+  return -1;
+ *list = v;
+ v[*n] = strdup(path);
+ return v[*n] ? ((*n)++, 0) : -1;
 }
 
 /**
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
- * is on another branch, and git's own listing does not show it.
- * @f/@value/@dir/@origin_dir: as gf_take_value.  The whole value is the path
+ * is on another branch, and git's own listing does not show it.  One that is
+ * for a branch is also listed as one to be asked about.
+ * @f/@key/@value/@dir/@origin_dir: as gf_take_value.  The whole value is the path
  * (a blank is a part of it), and "~/" is the home git takes it for, $HOME.
  */
-static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
+static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, const char *dir,
+                           const char *origin_dir)
 {
- char path[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
+ const char *base = origin_dir[0] ? origin_dir : dir;
 
  if (!value[0])
   return 0;
- if (gf_untilde(value, path, sizeof path) != 0)
+ gf_home_is_unasked(f, value);
+ if (gf_expand(f, value, path, sizeof path) != 0)
   return 0;
- return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, path, 0, 0);
+ if (gf_add_relative(f, base, path, 0, 0) != 0)
+  return -1;
+ if (path[0] == '/' ? wpe_path_copy(whole, sizeof whole, path) != 0
+                    : wpe_path_join(whole, sizeof whole, base, path) != 0)
+  return 0;
+ if (gf_add_name(f, &f->included, &f->nincluded, whole) != 0)
+  return -1;
+ return gf_key_is_for_later(key) ? gf_add_name(f, &f->branch, &f->nbranch, whole) : 0;
+}
+
+/**
+ * gf_take_hooks_path - The folder core.hooksPath names: the whole value, a blank is a part of it.
+ * @f/@value/@dir/@origin_dir: as gf_take_value.  Return: 0, or -1 out of memory.
+ */
+static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
+{
+ char path[WPE_PATH_SIZE];
+
+ gf_home_is_unasked(f, value);
+ if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
+  return 0;
+ if (gf_add_relative(f, dir, path, 1, 1) != 0)
+  return -1;
+ return origin_dir[0] && path[0] != '/' ? gf_add_relative(f, origin_dir, path, 1, 1) : 0;
 }
 
 /**
@@ -479,23 +716,25 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
 {
  char word[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
  const char *p = value;
- int first = 1, folder = strcmp(key, GF_HOOKS_KEY) == 0;
+ int first = 1;
 
  if (strlen(value) > GF_VALUE_MAX)
   return 0;
  if (gf_key_is_include(key))
-  return gf_take_include(f, value, dir, origin_dir);
+  return gf_take_include(f, key, value, dir, origin_dir);
+ if (strcmp(key, GF_HOOKS_KEY) == 0)
+  return gf_take_hooks_path(f, value, dir, origin_dir);
  while (gf_next_word(&p, word, sizeof word)) {
   const char *w = word;
 
   if (first && w[0] == '!')
    w++;                         /* an alias that runs a shell command */
   first = 0;
-  if (!w[0] || w[0] == '-' || w[0] == '$' || gf_untilde(w, whole, sizeof whole) != 0)
+  if (!w[0] || w[0] == '-' || w[0] == '$' || w[0] == '%' || gf_expand(f, w, whole, sizeof whole) != 0)
    continue;
   w = whole;
-  if (gf_add_relative(f, dir, w, folder, 1) != 0 ||
-      (origin_dir[0] && w[0] != '/' && gf_add_relative(f, origin_dir, w, folder, 1) != 0))
+  if (gf_add_relative(f, dir, w, 0, 1) != 0 ||
+      (origin_dir[0] && w[0] != '/' && gf_add_relative(f, origin_dir, w, 0, 1) != 0))
    return -1;
  }
  return 0;
@@ -539,9 +778,13 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, 
 
 /**
  * gf_take_entry - One "origin NUL key NL value NUL" pair of the -z listing.
- * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue".
+ * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue";
+ * @take: how much of the file counts (GF_TAKE_*); @written: the name of the file as
+ * the include writes it, when git was asked for it by another (then the names
+ * inside are read against its folder, as git reads them), else NULL.
  */
-static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir)
+static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir, int take,
+                         const char *written)
 {
  char origin_dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  char *nl = strchr(entry, '\n');
@@ -558,19 +801,24 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
                       : wpe_path_join(file, sizeof file, dir, named) != 0)
    file[0] = '\0';
  }
- if (file[0]) {
+ if (written) {
+  gf_dir_of(written, origin_dir, sizeof origin_dir);     /* its place was taken with the include */
+ } else if (file[0]) {
   gf_normalise(file);
   if (gf_add_file(f, file) != 0)
    return -1;
   gf_dir_of(file, origin_dir, sizeof origin_dir);
  }
- if (gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
+ if (take == GF_TAKE_ALL && gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
   return -1;
+ if (take == GF_TAKE_HOOKS && !gf_key_is_include(entry) && strcmp(entry, GF_HOOKS_KEY) != 0)
+  return 0;
  return gf_take_value(f, entry, value, dir, origin_dir);
 }
 
-/** wpe_gitfacts_take_config - See we_gitfacts.h. */
-int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+/** gf_take_listing - Every entry of a -z listing.  @take: as gf_take_entry.  Return: 0, or -1 out of memory. */
+static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int take,
+                           const char *written)
 {
  size_t at = 0;
 
@@ -591,13 +839,32 @@ int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const 
   memcpy(copy, entry, elen);
   copy[elen] = '\0';
   at += elen < len - at ? elen + 1 : elen;
-  if (gf_take_entry(f, origin, copy, dir) != 0) {
+  if (gf_take_entry(f, origin, copy, dir, take, written) != 0) {
    free(copy);
    return -1;
   }
   free(copy);
  }
  return 0;
+}
+
+/** wpe_gitfacts_take_config - See we_gitfacts.h. */
+int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+{
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_ALL, NULL);
+}
+
+/** wpe_gitfacts_take_branch_config - See we_gitfacts.h. */
+int wpe_gitfacts_take_branch_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+{
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_NOT_NOW, NULL);
+}
+
+/** wpe_gitfacts_take_hidden_config - See we_gitfacts.h. */
+int wpe_gitfacts_take_hidden_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir,
+                                    const char *written)
+{
+ return gf_take_listing(f, buf, len, dir, GF_TAKE_HOOKS, written);
 }
 
 /** gf_inside - Does @path lie at or under @folder? */

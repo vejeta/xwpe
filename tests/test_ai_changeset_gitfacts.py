@@ -11,6 +11,7 @@ config values with quotes, comments and continuations, the user's global
 files, a nested repository, and scripts a value names after its first word.
 """
 import os
+import pwd
 import re
 import shlex
 import subprocess
@@ -531,3 +532,365 @@ def test_a_run_that_changes_nothing_that_steers_git_leaves_the_users_attributes_
     assert _row(rows, "a.dat"), "no row for a.dat:\n" + "\n".join(rows)
     assert "runhash now steered=0" in txt, txt
     assert "without your filters" not in pane, pane
+
+
+RUN_DONE = "agent done"
+
+
+def _write_at_auto(tmp_path, ws, target, env=None, then="", reviewed=False):
+    """Let the assistant write @target (a name, or several) with its edit tool at auto and refuse the box, if one
+    comes; the trace.  @then: a command it runs after the writes; @reviewed: wait for the review of what was
+    written too."""
+    trace = tmp_path / "trace.txt"
+    after = "TOOL run_command %s@@TURN@@" % then if then else ""
+    targets = [target] if isinstance(target, str) else target
+    writes = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (t, SCRIPT) for t in targets)
+    reply = "%s%sDONE wrote it" % (writes, after)
+    extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+             "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state")}
+    extra.update(env or {})
+    boxed = gui_owner.box_settled("diff-box")
+    with WpeSession(str(ws), ORIG, env_extra=extra, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("write it")
+        s.key("\r")
+        assert wait_until(s, lambda: any(w in _trace_text(trace) for w in (boxed, RUN_DONE, REVIEW_SETTLED)), 60,
+                          what="the box of the write, or the end of the run"), _trace_text(trace)[-1500:]
+        if boxed in _trace_text(trace):
+            s.key("n", delay=0.8)
+        ends = (REVIEW_SETTLED,) if reviewed else (RUN_DONE, REVIEW_SETTLED)
+        assert wait_until(s, lambda: any(w in _trace_text(trace) for w in ends), 60,
+                          what="the end of the run"), _trace_text(trace)[-1500:]
+    return _trace_text(trace)
+
+
+def _old_git(tmp_path):
+    """A stand-in for a git older than 2.31, and its environment.  It says that version and prints an option of
+    rev-parse it does not know back as a line of the answer; the paths after it are then as git writes them without
+    the option.  It keeps the words of every start in git.log."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "git").write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = "--version" ]; then echo "git version 2.30.2"; exit 0; fi\n'
+        'n=$#; i=0\n'
+        'while [ $i -lt $n ]; do a=$1; shift; i=$((i+1))\n'
+        '  if [ "$a" = --path-format=absolute ]; then echo "$a"; else set -- "$@" "$a"; fi\n'
+        'done\n'
+        'exec %s "$@"\n' % shlex.quote(host_git.real_path()))
+    (folder / "git").chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("folder,through", [("shared", False), ("my hooks", False), ("shared", True)],
+                         ids=["plain", "blank-in-the-name", "included-again"])
+def test_a_hooks_folder_of_another_branch_asks(tmp_path, folder, through):
+    """The config takes a file for the branch feat only, and the branch checked out is another one.  The hooks
+    folder that file names runs as soon as the user is on feat, so a write into it asks now."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / folder).mkdir()
+    _git(ws, "config", "includeIf.onbranch:feat.path", "../feat.cfg")
+    named = "[core]\n\thooksPath = %s\n" % folder
+    if through:
+        (ws / "more.cfg").write_text(named)
+        named = "[include]\n\tpath = more.cfg\n"
+    (ws / "feat.cfg").write_text(named)
+    txt = _write_at_auto(tmp_path, ws, "%s/pre-commit" % folder)
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / folder / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_hooks_folder_taken_once_a_remote_is_added_asks(tmp_path):
+    """The config takes a file for repositories with a certain remote (includeIf "hasconfig:remote.*.url:") and
+    there is none yet: the folder that file names asks all the same, since adding the remote makes it count."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "shared").mkdir()
+    _git(ws, "config", "includeIf.hasconfig:remote.*.url:https://example.invalid/**.path", "../remote.cfg")
+    (ws / "remote.cfg").write_text("[core]\n\thooksPath = shared\n")
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("linked", [(), (".gitconfig",), ("feat.cfg",), (".gitconfig", "feat.cfg")],
+                         ids=["plain", "config-is-a-link", "branch-file-is-a-link", "both-links"])
+def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp_path, linked):
+    """As above with ~/.gitconfig taking, for feat only, a file of the home.  Either may be a link into a folder
+    of dotfiles."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    (home / "dot").mkdir(parents=True)
+    (ws / "shared").mkdir()
+    texts = {".gitconfig": '[includeIf "onbranch:feat"]\n\tpath = feat.cfg\n',
+             "feat.cfg": "[core]\n\thooksPath = %s\n" % (ws / "shared")}
+    for name, text in texts.items():
+        (home / ("dot/" + name if name in linked else name)).write_text(text)
+        if name in linked:
+            (home / name).symlink_to("dot/" + name)
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home)})
+    assert "agent write protected" in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("links", [{".config": "dot"}, {".config/git": "../dot/git"},
+                                   {".config": "dot", "dot/git": "../other"}],
+                         ids=["the-config-folder", "the-git-folder", "both"])
+def test_a_hooks_folder_named_through_a_linked_folder_of_the_users_config_asks(tmp_path, links):
+    """~/.config, or git's folder in it, is a link into a folder of dotfiles.  git's own config there takes a file
+    for the branch feat, which names the hooks folder: a write there asks."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    for name, to in links.items():
+        link = home / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        (link.parent / to).mkdir(parents=True, exist_ok=True)
+        link.symlink_to(to)
+    git = home / ".config" / "git"
+    git.mkdir(parents=True, exist_ok=True)
+    (git / "config").write_text('[includeIf "onbranch:feat"]\n\tpath = feat\n')
+    (git / "feat").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home), "XDG_CONFIG_HOME": ""})
+    assert "agent write protected" in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("key,how", [("includeIf.onbranch:feat.path", "full"), ("include.path", "full"),
+                                     ("include.path", "relative"), ("include.path", "included-again"),
+                                     ("include.path", "linked"), ("include.path", "up-again")],
+                         ids=["for-a-branch", "always", "named-relative", "included-again", "a-link", "way-up"])
+def test_a_hooks_folder_named_outside_the_workspace_by_the_project_asks(tmp_path, key, how):
+    """The repository's config includes a file outside the workspace, which the sandbox of git does not show by
+    itself.  The hooks folder it names is inside the workspace, so a write there asks."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    named = "[core]\n\thooksPath = %s\n" % (ws / "shared")
+    if how == "included-again":
+        (home / "more.cfg").write_text(named)
+        named = "[include]\n\tpath = more.cfg\n"
+    if how == "up-again":
+        (home / "common.cfg").write_text(named)
+        (home / "sub").mkdir()
+        (home / "sub" / "up.cfg").write_text("[include]\n\tpath = ../common.cfg\n")
+        named = "[include]\n\tpath = sub/up.cfg\n"
+    if how == "linked":
+        (home / "real.cfg").write_text(named)
+        (home / "feat.cfg").symlink_to("real.cfg")
+    else:
+        (home / "feat.cfg").write_text(named)
+    _git(ws, "config", key, "../../home/feat.cfg" if how == "relative" else str(home / "feat.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("how", ["plain", "a-link", "way-up", "included-again", "the-null-device", "takes-itself"])
+def test_an_ordinary_file_beside_an_include_from_outside_asks_nothing(tmp_path, how):
+    """A project's config includes a file of the home that names no hooks folder: an ordinary file is written
+    without a question and git's answers are known."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    (home / "dot" / "git").mkdir(parents=True)
+    plain = "[user]\n\temail = me@work.example\n"
+    named = home / "work.cfg"
+    if how == "plain":
+        named.write_text(plain)
+    elif how == "a-link":
+        (home / "dot" / "work").write_text(plain)
+        named.symlink_to("dot/work")
+    elif how == "way-up":
+        named = home / "dot" / "git" / "work"
+        named.write_text("[include]\n\tpath = ../common\n")
+        (home / "dot" / "common").write_text(plain)
+    elif how == "included-again":
+        named.write_text("[include]\n\tpath = dot/git/work\n")
+        (home / "dot" / "git" / "work").write_text(plain)
+    elif how == "takes-itself":
+        named = home / "dot" / "git" / "work"
+        named.write_text("[include]\n\tpath = ../git/work\n")
+    else:
+        named = "/dev/null"
+    # git itself refuses a file that takes itself once it follows it, so it is named for another branch
+    key = "includeIf.onbranch:feat.path" if how == "takes-itself" else "include.path"
+    _git(ws, "config", key, str(named))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt", reviewed=True)
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+    known = [line for line in txt.splitlines() if line.startswith("gitfacts places=")]
+    assert known and all(line.endswith("incomplete=0") for line in known), known
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_assistants_command_does_not_see_the_file_git_was_shown(tmp_path):
+    """The control: git is shown the included file to learn the hooks folder.  A command of the assistant, run
+    after that question, reads nothing of it, and nothing of its text reaches the trace."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (home / "feat.cfg").write_text("[user]\n\tsigningkey = OUTSIDEMARKER\n")
+    _git(ws, "config", "include.path", str(home / "feat.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt",
+                         then="cat %s > copy.txt 2>/dev/null || echo unread > copy.txt" % (home / "feat.cfg"))
+    assert (ws / "copy.txt").read_text() == "unread\n", (ws / "copy.txt").read_text()
+    assert "OUTSIDEMARKER" not in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_an_include_of_a_missing_file_outside_the_workspace_asks_nothing(tmp_path):
+    """An include that names no file is an ordinary thing: an ordinary file is written without a question and
+    git's answers are whole."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "include.path", str(tmp_path / "home" / "not-there.cfg"))
+    txt = _write_at_auto(tmp_path, ws, "notes.txt")
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+    assert "incomplete=1" not in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_an_ordinary_file_beside_another_branchs_config_is_not_asked_about(tmp_path):
+    """The control: the file taken for feat names a hooks folder; a file outside it is written without a question,
+    and the name and address that file gives are not taken for the ones git commits as here."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "includeIf.onbranch:feat.path", "../feat.cfg")
+    (ws / "feat.cfg").write_text("[core]\n\thooksPath = shared\n[user]\n\tname = feat\n\temail = f@f\n")
+    txt = _write_at_auto(tmp_path, ws, "notes.txt")
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert (ws / "notes.txt").read_text() == SCRIPT
+
+
+def _way_by(start, target):
+    """@target as git's "~name/" or "%(prefix)/" spell it: the word and the way from there."""
+    if start == "name":
+        user = pwd.getpwuid(os.getuid())
+        return "~%s/%s" % (user.pw_name, os.path.relpath(os.path.realpath(str(target)), os.path.realpath(user.pw_dir)))
+    said = host_git.run(["config", "--file", "/dev/stdin", "--type=path", "a.b"], input="[a]\n\tb = %(prefix)/x\n",
+                        stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.strip()
+    return "%%(prefix)/%s" % os.path.relpath(os.path.realpath(str(target)), os.path.realpath(os.path.dirname(said)))
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("start", ["name", "prefix"])
+@pytest.mark.parametrize("what", ["the-include", "the-hooks-folder"])
+def test_a_hooks_folder_spelled_as_git_expands_it_asks(tmp_path, what, start):
+    """git takes "~name/" for that account's home and "%(prefix)/" for where it is installed.  An include or a
+    hooks folder for another branch written so is learned too."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    named = str(home / "feat.cfg")
+    folder = str(ws / "shared")
+    if what == "the-include":
+        named = _way_by(start, named)
+    else:
+        folder = _way_by(start, folder)
+    (home / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % folder)
+    _git(ws, "config", "includeIf.onbranch:feat.path", named)
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit")
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_an_old_gits_printed_option_is_not_taken_for_the_hooks_folder(tmp_path):
+    """An old git prints an option it does not know back as a line of its answer.  It is not asked with one, so no
+    folder of that name is taken for the hooks folder."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "--path-format=absolute").mkdir()
+    txt = _write_at_auto(tmp_path, ws, "--path-format=absolute/notes.txt", env=_old_git(tmp_path))
+    assert "agent write protected" not in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_path):
+    """A git older than 2.31 does not know --path-format.  The hooks folder is learned from such a git all the same:
+    here one the setting names by the account's home, as ~name/, so a write into it asks."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    user = pwd.getpwuid(os.getuid())
+    way = os.path.relpath(os.path.realpath(str(ws)), os.path.realpath(user.pw_dir))
+    _git(ws, "config", "core.hooksPath", "~%s/%s/my hooks" % (user.pw_name, way))
+    (ws / "my hooks").mkdir()
+    txt = _write_at_auto(tmp_path, ws, "my hooks/pre-commit", env=_old_git(tmp_path))
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "my hooks" / "pre-commit").exists()
+
+
+ORDINARY_WRITES = ["n0.txt", "n1.txt", "n2.txt"]
+NOBODY = "xwpe-nobody"              # no account of this name: only a stand-in of git knows its home
+
+
+def _git_saying(tmp_path, word, does):
+    """A stand-in git that runs the shell words @does for a question holding @word, and its environment."""
+    folder = tmp_path / "bin"
+    folder.mkdir(exist_ok=True)
+    (folder / "git").write_text('#!/bin/sh\ncase "$*" in *%s*) %s;; esac\nexec %s "$@"\n'
+                                % (word, does, shlex.quote(host_git.real_path())))
+    (folder / "git").chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+def _ordinary_writes(tmp_path, key, value, env):
+    """Three ordinary files written in a repository with @key set to @value: the trace, and no question."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", key, value)
+    txt = _write_at_auto(tmp_path, ws, ORDINARY_WRITES, env=env)
+    assert "agent write protected" not in txt, txt[-1500:]
+    assert all((ws / name).exists() for name in ORDINARY_WRITES), txt[-1500:]
+    return txt
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_home_of_a_name_is_asked_of_git(tmp_path):
+    """The editor does not look a "~name" up itself, which could hold it for as long as the user database takes:
+    git says whose home it is, and the hooks folder named there is asked about."""
+    ws, their = tmp_path / "ws", tmp_path / "their"
+    _repo(ws)
+    their.mkdir()
+    (ws / "shared").mkdir()
+    (their / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _git(ws, "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    env = _git_saying(tmp_path, "xwpe.home", "echo %s; exit 0" % shlex.quote(str(their)))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env=env)
+    assert "agent write protected" in txt, txt[-1500:]
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_is_asked_about_only_where_it_is_a_path_and_once(tmp_path):
+    """A "~name" inside an alias's words costs no start of git.  One in an include costs one start, however many
+    files are written, and a name git has no home for is an answer too."""
+    starts = {}
+    for case, key, value in (("plain", "alias.x", "!true"), ("alias", "alias.x", "!~%s/bin/x" % NOBODY),
+                             ("include", "includeIf.onbranch:feat.path", "~%s/none.cfg" % NOBODY)):
+        where = tmp_path / case
+        where.mkdir()
+        env = _git_saying(where, "xwpe.home", "exit 128")
+        txt = _ordinary_writes(where, key, value, env)
+        starts[case] = len(re.findall(r"tool start n=\d+ family=(?:write-facts|checkpoint)-wait", txt))
+    assert starts["alias"] == starts["plain"], starts
+    assert starts["include"] == starts["plain"] + 1, starts
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("status", [128, 129], ids=["refused", "not-a-word-it-knows"])
+def test_a_git_that_will_not_say_where_it_is_installed_asks_nothing_more(tmp_path, status):
+    """A git that refuses the question about "%(prefix)/" has no such place: ordinary files are written without a
+    question."""
+    env = _git_saying(tmp_path, "xwpe.prefix", "exit %d" % status)
+    _ordinary_writes(tmp_path, "includeIf.onbranch:feat.path", "%(prefix)/none.cfg", env)
