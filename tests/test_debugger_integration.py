@@ -10209,7 +10209,8 @@ def test_pause_under_pdb_with_a_breakpoint_shows_the_scripts_line_not_pdbs(
     only the script's frames: no sigint_handler, no row of another file."""
     _need("python3")
     ticks = str(tmp_path / "ticks")
-    with WpeSession(str(tmp_path), PY_PAUSE_PROG % ticks, filename="p.py",
+    # By its name alone: a long path would wrap the script's line, and the mark is counted in rows of the window.
+    with WpeSession(str(tmp_path), PY_PAUSE_PROG % os.path.basename(ticks), filename="p.py",
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_TICK_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
@@ -10289,7 +10290,8 @@ def test_pause_under_pdb_in_a_library_frame_marks_the_scripts_own_line(tmp_path)
     ("Can't find file <frozen codecs>")."""
     _need("python3")
     blocked = str(tmp_path / "blocked")
-    with WpeSession(str(tmp_path), PY_FROZEN_PROG % blocked, filename="p.py",
+    # By its name alone: a long path would wrap the script's line, and the mark is counted in rows of the window.
+    with WpeSession(str(tmp_path), PY_FROZEN_PROG % os.path.basename(blocked), filename="p.py",
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_FROZEN_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
