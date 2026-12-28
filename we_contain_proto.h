@@ -451,10 +451,13 @@ static inline const char *wpe_contain_ipc_word(int abi)
    started forks the keeper, writes the keeper's pid on it (a pid_t) and ends
    with status 0, so its starter has no child left when it goes on.
      editor -> keeper, one byte each:
-       a signal's number: send it to the group;
-       WPE_KEEP_ASK: is anybody left but you?  With members it answers
-                     WPE_KEEP_MEMBERS; alone it answers WPE_KEEP_ALONE
-                     and ends, so the editor need not look for itself;
+       a signal's number: send it to the group, and to what of its session
+                     took a group of its own;
+       WPE_KEEP_ASK: is anybody left but you?  With members, in its group or
+                     in one of their own in its session, it answers
+                     WPE_KEEP_MEMBERS; alone it answers WPE_KEEP_ALONE and
+                     ends.  Its word is final: a look at the group would not
+                     show what left it;
        WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing.
      The editor's end closes with no let go: the editor is gone, and the keeper
      ends the group (SIGTERM, then SIGKILL after the grace). */

@@ -1627,22 +1627,26 @@ static void wpe_child_keeper_drop(WpeChildRest *r)
  close(fd);
 }
 
+static long wpe_child_now_ms(void);
+
 /**
  * wpe_child_keeper_read - One read from the record's keeper, which waits the
- * socket's own time limit at most (WPE_CHILD_KEEPER_ANSWER_MS).
+ * socket's own time limit at most (WPE_CHILD_KEEPER_ANSWER_MS).  Signals that
+ * keep interrupting it do not start that time again.
  * Return: WPE_CHILD_KEEPER_MEMBERS when something was read, _SILENT when
  * nothing came in time, _GONE when the keeper's end is closed.
  */
 static int wpe_child_keeper_read(const WpeChildRest *r, void *into, size_t len)
 {
+ const long until = wpe_child_now_ms() + WPE_CHILD_KEEPER_ANSWER_MS;
  ssize_t n;
 
  do
   n = recv(r->keep_fd, into, len, MSG_WAITALL);
- while (n < 0 && errno == EINTR);
+ while (n < 0 && errno == EINTR && wpe_child_now_ms() < until);
  if (n == (ssize_t)len)
   return(WPE_CHILD_KEEPER_MEMBERS);
- if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+ if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
   return(WPE_CHILD_KEEPER_SILENT);
  return(WPE_CHILD_KEEPER_GONE);
 }
@@ -1995,22 +1999,29 @@ int wpe_child_process_exists(long long pid)
  */
 static int wpe_child_group_has_members(int pgid, WpeChildRest *r, long *runs)
 {
+ const int asks_keeper = r && r->kept && r->keep_fd >= 0;
  int said;
 
- if (wpe_child_number_gone(-pgid))
+ /* A keeper is asked even about a group that is gone: what left it may run. */
+ if (!asks_keeper && wpe_child_number_gone(-pgid))
   return(0);
  if (wpe_child_unreaped_holds(pgid))
   return(1);
- if (r && r->kept && r->keep_fd >= 0)
+ if (asks_keeper)
  {
   said = wpe_child_keeper_ask(r);
-  if (said == WPE_CHILD_KEEPER_ALONE || said == WPE_CHILD_KEEPER_GONE)
-   wpe_child_keeper_drop(r);
+  /* Only the keeper can say nobody is left: the group does not show what took
+     one of its own.  Its members, or its silence, keep the record. */
+  if (said != WPE_CHILD_KEEPER_ALONE && said != WPE_CHILD_KEEPER_GONE)
+   return(1);
+  wpe_child_keeper_drop(r);
   if (said == WPE_CHILD_KEEPER_ALONE)
    r->keep_fd = WPE_CHILD_KEEPER_EMPTIED;
  }
  /* It ended for want of anybody: nothing was lost, and there is no more. */
  if (r && r->kept && r->keep_fd == WPE_CHILD_KEEPER_EMPTIED)
+  return(0);
+ if (asks_keeper && wpe_child_number_gone(-pgid))
   return(0);
  return(!wpe_procid_group_ended(pgid, runs, r ? r->keep_pid : 0));
 }
