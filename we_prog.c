@@ -3760,6 +3760,20 @@ int e_build_saved(FENSTER *w)
 }
 
 /**
+ * e_build_same_file - Is @named, on the disk now, the file @w holds?
+ */
+static int e_build_same_file(const FENSTER *w, const char *named)
+{
+ char *path = e_mkfilename(w->dirct, w->datnam);
+ struct stat listed, open_as;
+ int same = !stat(named, &listed) && !stat(path, &open_as) &&
+            listed.st_dev == open_as.st_dev && listed.st_ino == open_as.st_ino;
+
+ FREE(path);
+ return(same);
+}
+
+/**
  * e_build_window_holds - Does a window hold the file a build names?
  * @w: the window; @named: the file as the project lists it or a source
  * includes it: a name alone or with a folder, from the folder the build
@@ -3767,9 +3781,8 @@ int e_build_saved(FENSTER *w)
  *
  * What the user gets: "sub/b.c", "./b.c" and "sub/../b.c" are all found in
  * their window, also when the file has left the disk, and a file of the same
- * name in another folder is never taken for it.  The folder is compared as
- * the system sees it, so a link to it does not matter.  A window that holds
- * another name is passed over without a look at the disk.
+ * name in another folder is never taken for it.  A link does not matter, to
+ * the folder or to the file, whichever of the two names is the link.
  * Return: 1 when it does, else 0.
  */
 static int e_build_window_holds(const FENSTER *w, const char *named)
@@ -3778,7 +3791,12 @@ static int e_build_window_holds(const FENSTER *w, const char *named)
  const char *slash = strrchr(named, DIRC);
  struct stat listed, open_in;
 
- if (!e_window_title_is(w, slash ? slash + 1 : named) || !w->dirct)
+ if (!w->dirct || !w->datnam)
+  return(0);
+ if (e_build_same_file(w, named))
+  return(1);
+ /* A file that is not on the disk now is known by its name and folder. */
+ if (!e_window_title_is(w, slash ? slash + 1 : named))
   return(0);
  if (slash)
  {

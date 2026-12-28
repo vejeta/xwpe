@@ -76,6 +76,23 @@ OPENED = {"both": (TOP, SUB), "top": (TOP,), "sub": (SUB,), "none": ()}
 
 
 # @scenario SC-compile-42
+def test_an_error_named_through_a_link_to_a_file_lands_in_its_window(tmp_path):
+    """The compiler names l.c, a link to sub/b.c, which is open with an edit:
+    the jump goes to that window, not to a second copy of the file."""
+    _tree(tmp_path, [BOOM % ("l.c", 3)])
+    (tmp_path / "l.c").symlink_to(SUB)
+    with WpeSession(str(tmp_path), "int t;\n", filename=MAIN, args=(SUB,), cols=120, rows=30) as w:
+        w.key("\0331", delay=0.6)
+        w.key("Q", delay=0.4)
+        w.key("\0332", delay=0.6)
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    text = (tmp_path / SUB).read_text()
+    assert "Q" in text and "Z" in text, screen + text
+
+
+# @scenario SC-compile-42
 @pytest.mark.parametrize("sub_make", [False, True], ids=["by-path", "entering"])
 @pytest.mark.parametrize("opened", sorted(OPENED))
 def test_an_error_in_sub_goes_to_subs_file(tmp_path, opened, sub_make):

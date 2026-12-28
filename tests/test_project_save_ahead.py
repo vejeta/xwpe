@@ -156,6 +156,28 @@ def _f9_and_build(s, project):
     assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
     project.gate.open()
     assert wait_until(s, (project.ws / "demo").exists, BUILD_WAIT, what="program"), _screen(s)
+    # The program is there before the build has ended.
+    assert wait_screen(s, "0 errors", tmo=BUILD_WAIT), _screen(s)
+
+
+# How b.c reaches a file of another name or folder: the list's name, the
+# window's name, and the links made to the file real/b.c.
+LINKS = [("b.c", "real/b.c", "b.c"), ("real/b.c", "l.c", "l.c"), ("l.c", "real/b.c", "l.c")]
+
+
+# @scenario SC-compile-41
+@pytest.mark.parametrize("listed,window,link", LINKS,
+                         ids=["list-the-link", "window-the-link", "list-another-link"])
+def test_a_file_reached_through_a_link_is_saved_before_it_is_compiled(tmp_path, listed, window, link):
+    """The list and the window name the same file, one of them by a link: F9
+    saves the edit before compiling it."""
+    (tmp_path / "ws" / "real").mkdir(parents=True)
+    project = Project(tmp_path, listed="a.c " + listed, b_name="real/b.c")
+    os.symlink("real/b.c", str(project.ws / link))
+    with project.session(opened=(window,)) as s:
+        project.edit_b(s)
+        _f9_and_build(s, project)
+    assert project.b.read_text() == " " + B, project.b.read_text()
 
 
 # @scenario SC-compile-41
