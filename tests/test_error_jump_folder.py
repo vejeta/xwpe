@@ -158,6 +158,52 @@ def test_a_line_of_makes_that_is_never_answered_moves_nothing(tmp_path):
     assert _marked(tmp_path) == [(TOP, 3)], screen
 
 
+# @scenario SC-compile-43
+@pytest.mark.parametrize("locale", [None, "es_ES.utf8"], ids=["english", "spanish"])
+def test_a_make_that_runs_itself_in_its_own_folder_has_not_left_it(tmp_path, locale):
+    """automake's all and all-am: make[2] enters the folder make[1] is in."""
+    env = make_speaks(locale) if locale else None
+    _tree(tmp_path, [], sub_make=True)
+    (tmp_path / "sub" / "Makefile").write_text(
+        "all:\n\t@$(MAKE) real\nreal:\n\t@echo '%s'; false\n" % (BOOM % (TOP, 3)))
+    screen = _jump_between_two(tmp_path, env)
+    assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
+# @scenario SC-compile-42
+def test_a_file_gone_from_the_folder_make_named_opens_no_other_of_its_name(tmp_path):
+    """sub/gen.c was removed by the build; the gen.c above is another file."""
+    _tree(tmp_path, [BOOM % ("gen.c", 3)], sub_make=True)
+    (tmp_path / "gen.c").write_text(_body("another"))
+    with _session(tmp_path, ("gen.c",)) as w:
+        _build(w)
+        said = wait_screen(w, "cannot find gen.c", tmo=FIND_TIMEOUT)
+        _mark(w)
+        screen = screen_text(w)
+    assert said, screen
+    assert _typed_at(tmp_path, "gen.c") == [], screen
+
+
+LONE = 40
+
+
+# @scenario SC-compile-43
+def test_a_line_naming_a_folder_never_left_is_read_once(tmp_path):
+    """"make[1]: '/x/sub' is up to date." many times over: the editor reads
+    each row for its folder once, not the rest of Messages for each."""
+    _tree(tmp_path, [])
+    said = "make[1]: '%s/sub' is up to date.\n" % tmp_path
+    (tmp_path / "said").write_text(said * LONE + BOOM % (TOP, 3) + "\n")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat said\n\t@false\n")
+    trace = tmp_path / "ui.trace"
+    screen = _jump_between_two(tmp_path, {"XWPE_UI_TRACE": str(trace)})
+    read = trace.read_text().count("make folder ")
+    assert _marked(tmp_path) == [(TOP, 3)], screen
+    # Once per list, and a build reads its list more than once; following each
+    # unanswered line to the end read them LONE * (LONE + 1) / 2 times a list.
+    assert 0 < read <= 4 * LONE, read
+
+
 def _printed(ws, lines, files=(ONLY,)):
     """@files, and a Makefile that prints @lines as they are; {ws} is ws."""
     for name in files:
