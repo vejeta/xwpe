@@ -31,6 +31,13 @@ Bugs fixed in 1.6.x:
 * A crash while the terminal's output was stopped (Ctrl-s, a stalled
   connection) left the shell without echo and line editing.  The line settings
   are now restored first.
+* Search > Replace with Change All of a plain text in a very long line (a
+  minified file) took a time that grew with the square of the line, minutes at
+  1 MB.  Each line is now rewritten once, and the line is left in the rows the
+  file reader makes of it.  Ctrl-U gives the block back as it was, and Ctrl-R
+  leaves the cursor and the block where Change All had left them.  A regular
+  expression and Whole Words still work one occurrence at a time, so that the
+  width of the window never decides what they find.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

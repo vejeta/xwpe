@@ -663,7 +663,23 @@ int e_buffer_pos_fits(const BUFFER *b, const POINT *p)
 }
 
 /**
- * e_buffer_cursor_fits - Does the cursor of @b stand on a place of its text?
+ * e_buffer_row_change_fits - May a change take @n bytes out of the @len
+ * bytes of @row at column @x?  The rule of e_buffer_change_fits for a row
+ * that is not in a buffer yet.
+ * Return: 1 when both ends are places, else 0.
+ */
+int e_buffer_row_change_fits(const unsigned char *row, int len, int x, int n)
+{
+ STRING l;
+
+ memset(&l, 0, sizeof l);
+ l.s = (unsigned char *) row;
+ l.len = len;
+ return(buffer_glyph_floor(&l, x) == x && buffer_glyph_floor(&l, x + n) == x + n);
+}
+
+/**
+ * e_buffer_cursor_fits -Does the cursor of @b stand on a place of its text?
  *
  * The question the painter asks before it draws the cursor.
  * Return: 1 or 0.
@@ -4122,6 +4138,54 @@ int e_buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
  if (step == E_BUFFER_STEP_NEW && e_buffer_change_refused(b))
   return(E_BUFFER_LOCKED);
  return(buffer_splice(b, y, n_del, lines, n_ins, brk, nbrk, step, 0, NULL, NULL, NULL));
+}
+
+/* Which of the @n rows of @lines hold the offsets @at (ascending) of their
+   text: each row once in @brk.  Return: how many. */
+static int buffer_rows_holding(const STRING *lines, int n, const int *at, int nat, int *brk)
+{
+ int i, row = 0, off = 0, nbrk = 0;
+
+ for (i = 0; i < nat; i++)
+ {
+  while (row < n - 1 && at[i] >= off + lines[row].len)
+   off += lines[row++].len;
+  if (nbrk == 0 || brk[nbrk - 1] != row)
+   brk[nbrk++] = row;
+ }
+ return(nbrk);
+}
+
+/**
+ * e_buffer_splice_text - Replace @n_del rows at @y with the rows the file
+ * reader makes of the @len bytes of @text.
+ * @brk_at: the offsets of @text whose rows carry a breakpoint, ascending
+ * (the array is overwritten); @nbrk: how many; @step: as for e_buffer_splice.
+ *
+ * What the user gets: a long line rewritten in one change, wrapped as it is
+ * when the file is opened again, with its breakpoints, and one Ctrl-U that
+ * gives the old rows back.
+ * Return: as e_buffer_splice.
+ */
+int e_buffer_splice_text(BUFFER *b, int y, int n_del, const unsigned char *text, int len,
+                         int *brk_at, int nbrk, WpeBufferStep step)
+{
+ WpeBufferPart part;
+ STRING *lines;
+ int n, r;
+
+ part.s = text;
+ part.n = len;
+ lines = e_buffer_lines_from_parts(b->mx.x, &part, 1, &n);
+ if (n < 0)
+  return(E_BUFFER_NOMEM);
+ nbrk = buffer_rows_holding(lines, n, brk_at, nbrk, brk_at);
+ r = e_buffer_splice(b, y, n_del, lines, n, brk_at, nbrk, step);
+ if (r != E_BUFFER_OK)
+  e_buffer_lines_free(lines, n);
+ else
+  free(lines);
+ return(r);
 }
 
 /* A splice the editor makes on its own account through the calls below that
