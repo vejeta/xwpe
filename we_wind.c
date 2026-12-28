@@ -4609,12 +4609,17 @@ static int e_close_save_failed(FENSTER *f)
  * e_close_remove_one - Remove one of a closing window's copies.
  * @f: the window; @suffix: ".ASV" or ".ESV"; @own: the copy this window
  * made or read in this session.
+ *
+ * What the user gets: a window that made no copy asks nothing of its folder, so
+ * an unchanged file of a mount that stopped answering still closes.
  */
 static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIdentity *own)
 {
  char *path;
  int n;
 
+ if (!wpe_seen_known(own))
+  return;
  /* The copy may have the first free name (NAME.ASV.2); removal is by identity,
     so only the very file this window wrote or read goes. */
  for (n = 1; n <= E_COPY_NAMES_MAX; n++)

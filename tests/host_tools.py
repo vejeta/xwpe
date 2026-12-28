@@ -846,6 +846,24 @@ def _ask_bind_mount():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# The FUSE folder of the dead-mount rows, and how long the fact's own mount may live.
+DEADFS_PROGRAM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deadfs.py")
+DEADFS_FACT_LIFE_S = 10
+
+
+def _ask_fuse_mount():
+    """`yes` or `no`: tests/deadfs.py mounts its folder in namespaces of its own and runs a program there."""
+    if not shutil.which("unshare"):
+        return "no unshare on this host"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        argv = ["unshare", "-Urm", sys.executable, "-I", DEADFS_PROGRAM, folder,
+                os.path.join(folder, "dead"), str(DEADFS_FACT_LIFE_S), "--", TRUE_PROGRAM]
+        return YES if _run_status(argv) == 0 else NO
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 # The preload fact: a library that says one word when it is loaded, built here
 # and put in front of a program that says nothing.  Where the word comes back
 # the dynamic loader honours LD_PRELOAD (an ELF system); where it does not, the
@@ -1300,7 +1318,8 @@ FACTS = collections.OrderedDict([
     ("landlock-10", Fact(_ask_landlock_10, "the kernel's Landlock refuses UDP (level 10)")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
-    ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
+    ("fuse-mount", Fact(_ask_fuse_mount, "a FUSE folder mounts in own namespaces")),
+    ("address-space-limit", Fact(_ask_address_space_limit,"this system enforces an address-space limit (RLIMIT_AS)")),
     ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
     ("sanitizers", Fact(_ask_sanitizers, "gcc builds a program with the address and undefined-behaviour checkers")),
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
@@ -1326,6 +1345,7 @@ DECLARABLE = {
     "landlock-9": "this kernel's Landlock does not scope path sockets (level 9 needed): %s",
     "landlock-10": "this kernel's Landlock does not refuse UDP (level 10 needed): %s",
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
+    "fuse-mount": "this host cannot mount a FUSE folder in namespaces of its own: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
     "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
