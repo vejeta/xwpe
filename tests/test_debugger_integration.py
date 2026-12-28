@@ -3863,11 +3863,15 @@ sending = threading.Lock()
 STOPPING = MODE in ("late", "never", "gone")
 stop_line = 2
 source = None
+MINE = ["see Breakpoint 1 at 0x40: file x.c, line 8.",
+        "Breakpoint 1 at 0x10: mine"]
 
 def late_mark():
     for i in range(5):       # longer in all than any one wait for a word
         time.sleep(0.6)
         event("output", {"category": "stdout", "output": "slow %%d\n" %% i})
+    for mine in MINE:        # the program's own lines, shaped as gdb's words
+        event("output", {"category": "stdout", "output": mine + "\n"})
     event("output", {"category": "stdout", "output": "name? \x1e\x1f\n"})
 
 def gone():
@@ -3986,6 +3990,10 @@ def _a_late_mark_shows_its_text(folder):
         _stop_under_the_stand_in(w)
         assert _wait_for(w, lambda: "name?" in _screen(w), STEP_TIMEOUT_S), \
             "the prompt should be shown at this stop:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: "see Breakpoint 1 at" in _screen(w)
+                         and "Breakpoint 1 at 0x10: mine" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the program's own lines should be shown whole:\n%s" % _screen(w)
         _assert_at_rest(w)
 
 

@@ -130,6 +130,16 @@ typedef struct {
  int   cap;                   /* lines the array holds                      */
 } dap_start_file;
 
+/* A breakpoint number an answer gave, while gdb's own word for it may still
+   come on the pipe it shares with a program with no terminal. */
+typedef struct {
+ int   id;
+ int   line;                  /* 0 when the answer named no place           */
+ char *file;                  /* NULL likewise                              */
+ int   mark_due;              /* "Breakpoint N ..." not read yet            */
+ int   nocode_due;            /* nor a warning that the line has no code    */
+} dap_gdb_word;
+
 /* An adapter breakpoint id and the line the host asked for, so a later
    `breakpoint` event that names only the id reaches the host's line. */
 typedef struct {
@@ -273,6 +283,10 @@ struct e_dap_session {
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
  int           bp_ids_cap;
+ dap_gdb_word *words;         /* gdb's words still to come, grown likewise  */
+ int           words_n;
+ int           words_cap;
+ int           words_asked;   /* how many there were at the last line asked */
  /* Requests whose answer goes to a callback (e_dap_request): the host's
     clock and timers, and which of them the waiting line and the deadline
     are counted for. */
@@ -907,6 +921,11 @@ static void dap_bp_ids_free(e_dap_session *s)
  free(s->bp_ids);
  s->bp_ids = NULL;
  s->bp_ids_cap = 0;
+ while (s->words_n > 0)
+  free(s->words[--s->words_n].file);
+ free(s->words);
+ s->words = NULL;
+ s->words_cap = 0;
 }
 
 /**
@@ -951,6 +970,9 @@ static void dap_tell_breakpoints(e_dap_session *s, const char *file,
  s->host.on_breakpoints(file, lines, verified, msg, n, s->host.ud);
 }
 
+static void dap_word_expect(e_dap_session *s, int id, const char *file,
+                            int line, int verified);
+
 /**
  * dap_bp_entry_read - Read the adapter's answer for one asked-for line.
  * @s: the session; @file, @line: the host's breakpoint; @bp: the
@@ -968,6 +990,8 @@ static void dap_bp_entry_read(e_dap_session *s, const char *file, int line,
  *verified = obj_bool(bp, "verified");
  *msg = dap_bp_message(bp, *verified);
  dap_bp_ids_remember(s, obj_int(bp, "id", DAP_NO_ID), file, line);
+ dap_word_expect(s, obj_int(bp, "id", DAP_NO_ID), file,
+                 obj_int(bp, "line", line), *verified);
 }
 
 /**
@@ -1105,6 +1129,7 @@ static int dap_ask_line_end(e_dap_session *s)
   return 0;
  s->marks_due++;
  s->mark_given_up = 0;
+ s->words_asked = s->words_n;
  return 1;
 }
 
@@ -1412,6 +1437,10 @@ static void dap_out_answered(e_dap_session *s, struct json_object *m)
  struct json_object *verified = NULL;
  const char *verb = "stepOut";
 
+ if (list && json_object_is_type(list, json_type_array) &&
+     json_object_array_length(list) > 0)   /* gdb says this one too */
+  dap_word_expect(s, obj_int(json_object_array_get_idx(list, 0), "id",
+                             DAP_NO_ID), NULL, 0, 1);
  if (!dap_out_may_go_on(s))
   return;
  if (!dap_response_refused(m) && list && json_object_is_type(list, json_type_array) &&
@@ -1904,67 +1933,19 @@ static int dap_output_is_programs(const char *cat)
  return strcmp(cat, DAP_OUT_STDOUT) == 0 || strcmp(cat, DAP_OUT_STDERR) == 0;
 }
 
-/* The words of gdb's line for a mark it sets: "Breakpoint", its number,
-   " at 0x" and the place. */
-#define DAP_MARK_WORD     "Breakpoint "
-#define DAP_MARK_WORD_AT  " at 0x"
-
-/**
- * dap_is_mark_word - Is @txt gdb's own line for a mark it just set?
- * @txt: the text of an output event.
- * Return: 1 when it is "Breakpoint N at 0x...", else 0.
- */
-static int dap_is_mark_word(const char *txt)
-{
- const char *p = txt + strlen(DAP_MARK_WORD);
-
- if (strncmp(txt, DAP_MARK_WORD, strlen(DAP_MARK_WORD)))
-  return 0;
- if (!isdigit((unsigned char)*p))
-  return 0;
- while (isdigit((unsigned char)*p))
-  p++;
- return strncmp(p, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)) == 0;
-}
-
-/* gdb's words when a mark it was asked for has no code to sit on: "No
-   compiled code for line N in file ...", and "Breakpoint N (...) pending.",
-   each after a warning sign and a blank. */
-#define DAP_NO_CODE_WORD   "No compiled code for line "
-#define DAP_PENDING_WORD   " pending"
-
-/**
- * dap_is_refused_mark_word - Is @txt gdb's own word for a mark it could not
- * place (no code at that line), or left pending?
- * @txt: the text of an output event.
- *
- * What the user gets: a mark set on an empty line while the program is
- * stopped is told on the status row, as it always was, and Messages does not
- * open with words that the program never printed.
- * Return: 1 for "No compiled code for line N ..." and for "Breakpoint N (...)
- * pending.", else 0.
- */
-static int dap_is_refused_mark_word(const char *txt)
-{
- const char *p = txt;
- size_t n;
-
- while (*p && !isalpha((unsigned char)*p))
-  p++;                                 /* the sign gdb puts before a warning */
- if (strncmp(p, DAP_NO_CODE_WORD, strlen(DAP_NO_CODE_WORD)) == 0)
-  return 1;
- if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)) != 0)
-  return 0;
- p += strlen(DAP_MARK_WORD);
- if (!isdigit((unsigned char)*p))
-  return 0;
- n = strlen(p);
- while (n > 0 && (p[n - 1] == '\n' || p[n - 1] == '.'))
-  n--;
- return n >= strlen(DAP_PENDING_WORD) &&
-        strncmp(p + n - strlen(DAP_PENDING_WORD), DAP_PENDING_WORD,
-                strlen(DAP_PENDING_WORD)) == 0;
-}
+/* gdb's words for a mark it was asked for, each a whole line:
+   "Breakpoint N at 0x...: file F, line L.", "... (K locations)",
+   "Breakpoint N (-source F -line L) pending." and, for a line with no code,
+   "No compiled code for line L in file ...". */
+#define DAP_MARK_WORD       "Breakpoint "
+#define DAP_MARK_WORD_AT    " at 0x"
+#define DAP_MARK_WORD_FILE  ": file "
+#define DAP_MARK_WORD_LINE  ", line "
+#define DAP_MARK_WORD_MANY  " locations)\n"
+#define DAP_PENDING_WORD    " pending.\n"
+#define DAP_PENDING_FILE    "(-source "
+#define DAP_PENDING_LINE    " -line "
+#define DAP_NO_CODE_WORD    "No compiled code for line "
 
 /* The signs gdb puts before a warning and an error, each with its blank. */
 static const char *const dap_gdb_signs[] =
@@ -1990,43 +1971,208 @@ static const char *dap_before_sign(const char *txt, const char *word)
 }
 
 /**
- * dap_names_the_place - Does gdb's line for a mark go on to say where it put
- * it: ": file F, line N." or "(N locations)"?
- * @word: a text that dap_is_mark_word() took.
+ * dap_word_of - The entry for gdb's breakpoint @id in the list of words gdb
+ * may still write, or NULL.
  */
-static int dap_names_the_place(const char *word)
+static dap_gdb_word *dap_word_of(const e_dap_session *s, int id)
 {
- if (strstr(word, " locations)\n"))
-  return 1;
- return strstr(word, ": file ") && strstr(word, ", line ");
+ int i;
+
+ for (i = 0; i < s->words_n; i++)
+  if (s->words[i].id == id)
+   return &s->words[i];
+ return NULL;
 }
 
 /**
- * dap_glued_mark_word - gdb's word for a mark, written after a line the
- * program had not finished: the two share one pipe when the program has no
- * terminal.
- * @txt: the text of an output event.
+ * dap_word_expect - An answer gave a breakpoint a number not met before:
+ * gdb writes its own word for it once.
+ * @s: the session; @id: the number; @file, @line: the mark's place, NULL
+ * and 0 where the answer has none; @verified: 0 when gdb could not place it.
+ */
+static void dap_word_expect(e_dap_session *s, int id, const char *file,
+                            int line, int verified)
+{
+ dap_gdb_word *grown, *w;
+
+ if (!s->exit_query || id == DAP_NO_ID || dap_word_of(s, id))
+  return;                        /* only gdb shares its pipe with a program */
+ if (s->words_n == s->words_cap)
+ {
+  grown = realloc(s->words, sizeof *grown * (size_t)(s->words_cap * 2 + 8));
+  if (!grown)
+   return;                       /* its word is shown, which loses nothing */
+  s->words = grown;
+  s->words_cap = s->words_cap * 2 + 8;
+ }
+ w = &s->words[s->words_n++];
+ w->id = id;
+ w->line = line;
+ w->file = file ? strdup(file) : NULL;
+ w->mark_due = 1;
+ w->nocode_due = !verified;
+}
+
+/**
+ * dap_words_overdue - The line asked of gdb is back: what gdb wrote for the
+ * answers had before the question has been read, or never comes.
+ */
+static void dap_words_overdue(e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < s->words_asked && i < s->words_n; i++)
+  s->words[i].mark_due = s->words[i].nocode_due = 0;
+}
+
+/**
+ * dap_same_file - Do two paths, the first @n bytes of @named, end in the
+ * same name?  A NULL @file matches any.
+ */
+static int dap_same_file(const char *file, const char *named, size_t n)
+{
+ const char *base, *slash;
+ size_t len;
+
+ if (!file)
+  return 1;
+ slash = strrchr(file, '/');
+ base = slash ? slash + 1 : file;
+ len = strlen(base);
+ return n >= len && !memcmp(named + n - len, base, len) &&
+        (n == len || named[n - len - 1] == '/');
+}
+
+/**
+ * dap_ends_with - Does @text end with @tail?
+ */
+static int dap_ends_with(const char *text, const char *tail)
+{
+ size_t n = strlen(text), m = strlen(tail);
+
+ return n >= m && !strcmp(text + n - m, tail);
+}
+
+/**
+ * dap_is_placed_at - Does "F, line L." with nothing after it but the number
+ * of locations name @w's place?
+ */
+static int dap_is_placed_at(const dap_gdb_word *w, const char *place)
+{
+ const char *comma = strstr(place, DAP_MARK_WORD_LINE);
+ char *end;
+ long line;
+
+ if (!comma || !dap_same_file(w->file, place, (size_t)(comma - place)))
+  return 0;
+ line = strtol(comma + strlen(DAP_MARK_WORD_LINE), &end, 10);
+ if (w->line && line != w->line)
+  return 0;
+ return !strcmp(end, ".\n") ||
+        (!strncmp(end, ". (", 3) && dap_ends_with(end, DAP_MARK_WORD_MANY));
+}
+
+/**
+ * dap_is_pending_at - Does "(-source F -line L) pending." name @w's place,
+ * as far as it names one?
+ */
+static int dap_is_pending_at(const dap_gdb_word *w, const char *rest)
+{
+ const char *file = strstr(rest, DAP_PENDING_FILE);
+ const char *line = strstr(rest, DAP_PENDING_LINE);
+
+ if (!dap_ends_with(rest, DAP_PENDING_WORD))
+  return 0;
+ if (file && line && line > file &&
+     !dap_same_file(w->file, file + strlen(DAP_PENDING_FILE),
+                    (size_t)(line - file) - strlen(DAP_PENDING_FILE)))
+  return 0;
+ return !line || !w->line ||
+        atoi(line + strlen(DAP_PENDING_LINE)) == w->line;
+}
+
+/**
+ * dap_is_set_word - Is @rest, what follows the number, the rest of gdb's
+ * line for @w?
+ */
+static int dap_is_set_word(const dap_gdb_word *w, const char *rest)
+{
+ const char *p;
+
+ if (!strncmp(rest, " (", 2))
+  return dap_is_pending_at(w, rest);
+ if (strncmp(rest, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)))
+  return 0;
+ p = rest + strlen(DAP_MARK_WORD_AT);
+ while (isxdigit((unsigned char)*p))
+  p++;
+ if (!strncmp(p, DAP_MARK_WORD_FILE, strlen(DAP_MARK_WORD_FILE)))
+  return dap_is_placed_at(w, p + strlen(DAP_MARK_WORD_FILE));
+ return !strncmp(p, ": ", 2) && dap_ends_with(p, DAP_MARK_WORD_MANY);
+}
+
+/**
+ * dap_take_no_code - Is @p gdb's warning for a mark still waited for on a
+ * line with no code?  It is waited for no longer.
+ */
+static int dap_take_no_code(e_dap_session *s, const char *p)
+{
+ int line, i;
+
+ if (strncmp(p, DAP_NO_CODE_WORD, strlen(DAP_NO_CODE_WORD)))
+  return 0;
+ line = atoi(p + strlen(DAP_NO_CODE_WORD));
+ for (i = 0; i < s->words_n; i++)
+  if (s->words[i].nocode_due && (!s->words[i].line || s->words[i].line == line))
+  {
+   s->words[i].nocode_due = 0;
+   return 1;
+  }
+ return 0;
+}
+
+/**
+ * dap_take_word_at - Does a word gdb still has to write begin at @p and run
+ * to the line's end?  Each is taken once.
+ */
+static int dap_take_word_at(e_dap_session *s, const char *p)
+{
+ const char *newline = strchr(p, '\n');
+ dap_gdb_word *w;
+ char *rest;
+ long id;
+
+ if (!newline || newline[1])
+  return 0;
+ if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)))
+  return dap_take_no_code(s, p);
+ id = strtol(p + strlen(DAP_MARK_WORD), &rest, 10);
+ w = dap_word_of(s, (int)id);
+ if (!w || !w->mark_due || !dap_is_set_word(w, rest))
+  return 0;
+ w->mark_due = 0;
+ return 1;
+}
+
+/**
+ * dap_gdbs_word - gdb's word for a mark it was asked for, on a line of the
+ * pipe it shares with a program with no terminal: the line's whole, or what
+ * follows a text the program left unfinished.
+ * @s: the session; @txt: the text of an output event.
  *
- * Here gdb's word is inside the line, where the program's own words may
- * speak of breakpoints too, so only gdb's whole form counts: the mark with
- * its place, the pending one, or a warning with its sign.
+ * Only a word an answer announced is taken, so a program's own line of the
+ * same shape is its own.
  * Return: where gdb's word begins, its sign counted; NULL when there is none.
  */
-static const char *dap_glued_mark_word(const char *txt)
+static const char *dap_gdbs_word(e_dap_session *s, const char *txt)
 {
- const char *p, *at;
+ const char *p;
 
- for (p = txt + 1; *txt && *p; p++)
- {
-  at = dap_before_sign(txt, p);
-  if (dap_is_mark_word(p) && dap_names_the_place(p))
-   return at;
-  if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)) == 0 &&
-      dap_is_refused_mark_word(p))
-   return at;
-  if (at != p && dap_is_refused_mark_word(p))
-   return at;
- }
+ if (s->program_tty || !s->words_n)
+  return NULL;
+ for (p = txt; *p; p++)
+  if (dap_take_word_at(s, p))
+   return dap_before_sign(txt, p);
  return NULL;
 }
 
@@ -2095,6 +2241,8 @@ static void dap_line_end_came(e_dap_session *s, const char *txt)
  if (left && *left && s->forward_output && s->host.on_output)
   s->host.on_output(left, s->host.ud);
  free(left);
+ if (s->marks_due == 1)
+  dap_words_overdue(s);
  dap_mark_settled(s);
 }
 
@@ -2111,37 +2259,50 @@ static void dap_tail_answered(e_dap_session *s, struct json_object *m)
 }
 
 /**
- * dap_program_is_still - Is the program stopped, its place known or asked?
- * @s: the session.
+ * dap_give_before - Give the host what stands before @end of @txt.
  */
-static int dap_program_is_still(const e_dap_session *s)
+static void dap_give_before(e_dap_session *s, const char *txt, const char *end)
 {
- return s->run == DAP_RUN_STOPPED || s->run == DAP_RUN_LOCATING;
-}
+ char *left = strndup(txt, (size_t)(end - txt));
 
-/**
- * dap_forward_before_gdbs_word - A line with gdb's word glued after the
- * program's unfinished text: the host is given the program's text alone.
- * @s: the session; @txt: the line.
- * Return: 1 when @txt held gdb's word, 0 when it is left to be forwarded.
- */
-static int dap_forward_before_gdbs_word(e_dap_session *s, const char *txt)
-{
- const char *word = dap_glued_mark_word(txt);
- char *left;
-
- if (!word)
-  return 0;
- left = strndup(txt, (size_t)(word - txt));
  if (left && *left)
   s->host.on_output(left, s->host.ud);
  free(left);
- return 1;
 }
 
 /**
- * dap_output_event - One "output" event: the program's words to the host.
- * @s: the session; @body: the event's body.
+ * dap_output_text - An "output" event's text without its NUL bytes, which a
+ * terminal does not show either and which would end the text for every
+ * reader after them.
+ * @body: the event's body.
+ * Return: a copy the caller frees, or NULL when the event has no text.
+ */
+static char *dap_output_text(struct json_object *body)
+{
+ struct json_object *o = NULL;
+ const char *raw;
+ char *text;
+ size_t i, n, kept = 0;
+
+ if (!body || !json_object_object_get_ex(body, "output", &o) ||
+     !json_object_is_type(o, json_type_string))
+  return NULL;
+ raw = json_object_get_string(o);
+ n = (size_t)json_object_get_string_len(o);
+ text = malloc(n + 1);
+ if (!text)
+  return NULL;
+ for (i = 0; i < n; i++)
+  if (raw[i])
+   text[kept++] = raw[i];
+ text[kept] = '\0';
+ return text;
+}
+
+/**
+ * dap_output_words - One "output" event's text: the program's words to the
+ * host.
+ * @s: the session; @cat: its category, NULL when it named none; @txt: it.
  *
  * A program with a terminal of its own (gdb, lldb-dap: see
  * e_dap_set_program_terminal) writes there, so what such an adapter says
@@ -2152,41 +2313,50 @@ static int dap_forward_before_gdbs_word(e_dap_session *s, const char *txt)
  * program's own words go on: an adapter says its own under the same
  * categories while it starts (gdb's banner and its word for a mark it has
  * not placed yet, dlv's word for the build it began), and those stop at the
- * event that says the debuggee runs.  So does its one line for a mark it
- * sets at a stop ("Breakpoint 2 at 0x...: file p.rs, line 8.", said just
- * after the answer to the setBreakpoints that caused it): it is told by its
- * shape while the program is stopped, also where it follows a line the
- * program had not finished, and the program's own words, late or not, still
- * go on.  An adapter with a pty for the program
- * (dlv) sends the program's own words there instead, not here.
+ * event that says the debuggee runs.  gdb also writes one line for a mark it
+ * is given later ("Breakpoint 2 at 0x...: file p.rs, line 8."), stopped or
+ * running: it is cut where an answer announced it, and nothing is cut that
+ * no answer announced, so a line of the program's that reads the same stays.
+ * An adapter with a pty for the program (dlv) sends the program's own words
+ * there instead, not here.
  */
-static void dap_output_event(e_dap_session *s, struct json_object *body)
+static void dap_output_words(e_dap_session *s, const char *cat,
+                             const char *txt)
 {
- const char *txt = obj_str(body, "output");
- const char *cat = obj_str(body, "category");
+ const char *word = NULL;
 
- if (s->marks_due && txt && strstr(txt, DAP_TAIL_MARK))
+ if (s->marks_due && strstr(txt, DAP_TAIL_MARK))
  {
   dap_line_end_came(s, txt);
   return;
  }
- if (!s->forward_output && txt && cat && strcmp(cat, DAP_OUT_STDERR) == 0)
+ if (!s->forward_output && cat && strcmp(cat, DAP_OUT_STDERR) == 0)
   dap_keep_start_words(s, txt);
- if (!s->forward_output || !txt || !s->host.on_output)
+ if (cat && strcmp(cat, DAP_OUT_STDOUT) == 0)
+  word = dap_gdbs_word(s, txt);  /* taken as it comes, shown or not */
+ if (!s->forward_output || !s->host.on_output)
   return;
- if (!dap_output_is_programs(obj_str(body, "category")))
+ if (!dap_output_is_programs(cat))
   return;
  if (s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0)
   return;     /* the program writes to its terminal: these are the adapter's words */
- if (dap_program_is_still(s))
- {
-  if (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt))
-   return;     /* gdb's word for the mark it set, or could not set, here */
-  if (s->exit_query && !s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0 &&
-      dap_forward_before_gdbs_word(s, txt))
-   return;
- }
- s->host.on_output(txt, s->host.ud);
+ if (word)
+  dap_give_before(s, txt, word);
+ else
+  s->host.on_output(txt, s->host.ud);
+}
+
+/**
+ * dap_output_event - One "output" event.
+ * @s: the session; @body: the event's body.
+ */
+static void dap_output_event(e_dap_session *s, struct json_object *body)
+{
+ char *txt = dap_output_text(body);
+
+ if (txt)
+  dap_output_words(s, obj_str(body, "category"), txt);
+ free(txt);
 }
 
 /**

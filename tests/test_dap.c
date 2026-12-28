@@ -1285,9 +1285,77 @@ static void gdb_writes(int conn, e_dap_session *s, struct seen *r,
  pump_when_readable(s);
 }
 
+/* A breakpoint list of one, at @line of p.c, sent and answered with @id. */
+static void mark_set(int conn, e_dap_reader *rd, e_dap_session *s, int line,
+                     int id, int verified)
+{
+ char buf[ADAPTER_BUF];
+ int lines[1];
+ int seq;
+
+ lines[0] = line;
+ CHECK(e_dap_set_file_breakpoints_async(s, "/xwpe-test-none/p.c", lines, 1) == 0,
+       "setBreakpoints refused");
+ seq = expect_request(conn, rd, "setBreakpoints");
+ snprintf(buf, sizeof buf,
+          "{\"seq\":8,\"type\":\"response\",\"request_seq\":%d,"
+          "\"command\":\"setBreakpoints\",\"success\":true,\"body\":"
+          "{\"breakpoints\":[{\"id\":%d,\"verified\":%s,\"line\":%d}]}}",
+          seq, id, verified ? "true" : "false", line);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+}
+
+/* Is what the program wrote, @text as JSON has it, given to the host whole? */
+static int gdb_passes_on(int conn, e_dap_session *s, struct seen *r,
+                         const char *json_text, const char *text)
+{
+ gdb_writes(conn, s, r, json_text);
+ return !strcmp(r->out, text);
+}
+
+#define MARK_AT_8  "Breakpoint 2 at 0x1189: file p.c, line 8."
+
+/* A line of the program that has gdb's shape is its own while no answer has
+ * given a number whose word is still to come, and when the number, the file
+ * or the line is not the answer's.
+ * @scenario SC-debug-05 */
+static void test_a_programs_line_shaped_as_gdbs_word_is_shown(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "a whole line was swallowed with no request due");
+ CHECK(gdb_passes_on(conn, s, &r, "see " MARK_AT_8 "\\n", "see " MARK_AT_8 "\n"),
+       "a line was cut with no request due");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 7 at 0x10: file p.c, line 8.\\n",
+                     "Breakpoint 7 at 0x10: file p.c, line 8.\n"),
+       "another number was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: file x.c, line 8.\\n",
+                     "Breakpoint 2 at 0x10: file x.c, line 8.\n"),
+       "another file was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: file p.c, line 9.\\n",
+                     "Breakpoint 2 at 0x10: file p.c, line 9.\n"),
+       "another line was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: mine\\n",
+                     "Breakpoint 2 at 0x10: mine\n"),
+       "a line with no place was taken for gdb's");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* With no terminal the program's unfinished line and gdb's word for a mark it
  * set share one pipe and come as one line: the program's text is shown, gdb's
- * word is not.  A line of the program that only speaks of a breakpoint stays.
+ * word is not, once for each number an answer gave.
  * @scenario SC-debug-05 */
 static void test_gdbs_word_glued_to_an_unfinished_line_is_cut_off(void)
 {
@@ -1302,16 +1370,74 @@ static void test_gdbs_word_glued_to_an_unfinished_line_is_cut_off(void)
  s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
  if (!s)
   return;
- gdb_writes(conn, s, &r, "start" "Breakpoint 2 at 0x1189: file p.c, line 8.\\n");
- CHECK(!strcmp(r.out, "start"), "gdb's word for a mark it set is glued on");
- gdb_writes(conn, s, &r, "name? " "\\u274c\\ufe0f Breakpoint 3 (p.c:9) pending.\\n");
- CHECK(!strcmp(r.out, "name? "), "gdb's word for a pending mark is glued on");
- gdb_writes(conn, s, &r,
-            "age? \\u26a0\\ufe0f No compiled code for line 40 in file p.c.\\n");
- CHECK(!strcmp(r.out, "age? "), "gdb's word for a line with no code is glued on");
- gdb_writes(conn, s, &r, "see Breakpoint 1 at 0x12 in the manual\\n");
- CHECK(!strcmp(r.out, "see Breakpoint 1 at 0x12 in the manual\n"),
-       "a line of the program was cut");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word for a mark it set is glued on");
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "the same number was taken twice");
+ mark_set(conn, &rd, s, 9, 3, 0);
+ CHECK(gdb_passes_on(conn, s, &r, "name? "
+                     "Breakpoint 3 (-source /xwpe-test-none/p.c -line 9) pending.\\n",
+                     "name? "), "gdb's word for a pending mark is glued on");
+ CHECK(gdb_passes_on(conn, s, &r, "age? \\u26a0\\ufe0f No compiled code for "
+                     "line 9 in file p.c.\\n", "age? "),
+       "gdb's word for a line with no code is glued on");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* The same word for a mark set while the program runs on.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_for_a_mark_set_while_it_runs_is_not_shown(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ resume(conn, &rd, s, "continue");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word came through while the program runs");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A number whose word never came is dropped once the line asked for after its
+ * answer is back: gdb wrote before that, or not at all.  A NUL byte in what
+ * the program wrote neither cuts it short nor hides that line's mark.
+ * @scenario SC-debug-05 */
+static void test_a_word_that_never_came_is_not_waited_for_for_ever(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ char buf[ADAPTER_BUF];
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ answer_plain(buf, sizeof buf, asked, "evaluate", 1);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ CHECK(gdb_passes_on(conn, s, &r, "x\\u0000name? \\u001e\\u001f\\n", "xname? "),
+       "a NUL byte cut the program's text and its mark");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 9, "step", 1) == E_DAP_RUN_STOPPED,
+       "the step did not end");
+ (void)expect_request(conn, &rd, "evaluate");
+ gdb_writes(conn, s, &r, "\\u001e\\u001f\\n");
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "a number stayed due past the line asked for after it");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -1337,8 +1463,9 @@ static void test_gdbs_word_before_the_stop_is_located_is_not_shown(void)
  put_msg(conn, buf);
  pump_when_readable(s);
  (void)expect_request(conn, &rd, "stackTrace");
- gdb_writes(conn, s, &r, "start" "Breakpoint 2 at 0x1189: file p.c, line 8.\\n");
- CHECK(!strcmp(r.out, "start"), "gdb's word came through before the place did");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word came through before the place did");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -4410,7 +4537,10 @@ int main(int argc, char **argv)
  RUN(test_an_unanswered_line_question_holds_no_key);
  RUN(test_a_program_with_a_terminal_is_never_asked_for_its_line);
  RUN(test_the_end_waits_for_its_own_line_mark);
+ RUN(test_a_programs_line_shaped_as_gdbs_word_is_shown);
  RUN(test_gdbs_word_glued_to_an_unfinished_line_is_cut_off);
+ RUN(test_gdbs_word_for_a_mark_set_while_it_runs_is_not_shown);
+ RUN(test_a_word_that_never_came_is_not_waited_for_for_ever);
  RUN(test_gdbs_word_before_the_stop_is_located_is_not_shown);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_a_breakpoint_not_taken_with_no_words_says_so);
