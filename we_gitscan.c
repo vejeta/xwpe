@@ -10,6 +10,7 @@
 
 #include "we_gitscan.h"
 #include "we_places.h"
+#include "we_read.h"
 #include "we_ai_ownnames.h"
 #include "we_seen.h"
 
@@ -26,6 +27,8 @@ static WpeGitScan *scan_latest;
 #define GS_REFTABLE   "reftable"
 #define GS_MODULES    "modules"
 #define GS_CONFIG     "config"
+#define GS_WORKTREES  "worktrees"
+#define GS_BACKLINK   "gitdir"
 #define GS_LINE_MAX   (WPE_PATH_SIZE + 16)
 
 static const char *const gs_readonly_names[] = {
@@ -115,6 +118,101 @@ static void gs_common_of(const char *gitdir, char *common)
  if (gs_first_line(file, line, sizeof line) && line[0] && gs_resolve(gitdir, line, real))
   if (wpe_path_copy(common, WPE_PATH_SIZE, real) != 0)
    common[0] = '\0';
+}
+
+/** gs_config_value - The value of a "name = value" line for @name, without blanks and quotes, or NULL. */
+static char *gs_config_value(char *line, const char *name)
+{
+ size_t n = strlen(name), end;
+ char *v = line + strspn(line, " \t");
+
+ if (strncasecmp(v, name, n) != 0)
+  return NULL;
+ v += n;
+ v += strspn(v, " \t");
+ if (*v != '=')
+  return NULL;
+ v += 1 + strspn(v + 1, " \t");
+ end = strlen(v);
+ while (end && (v[end - 1] == ' ' || v[end - 1] == '\t' || v[end - 1] == '\r' || v[end - 1] == '\n'))
+  v[--end] = '\0';
+ if (end > 1 && v[0] == '"' && v[end - 1] == '"') {
+  v[end - 1] = '\0';
+  v++;
+ }
+ return v;
+}
+
+/** gs_core_worktree - The work tree the git folder @gitdir names in its own settings.  1 when it names one. */
+static int gs_core_worktree(const char *gitdir, char *real)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
+ char file[WPE_PATH_SIZE], *text, *line, *next, *value;
+ int in_core = 0, found = 0;
+ WpeReadOutcome outcome;
+ size_t len = 0;
+
+ if (wpe_path_join(file, sizeof file, gitdir, GS_CONFIG) != 0 ||
+     !(text = wpe_read_text(file, &ask, &len, &outcome)))
+  return 0;
+ for (line = text; line; line = next) {
+  next = strchr(line, '\n');
+  if (next)
+   *next++ = '\0';
+  if (line[strspn(line, " \t")] == '[')
+   in_core = strncasecmp(line + strspn(line, " \t"), "[core]", 6) == 0;
+  else if (in_core && (value = gs_config_value(line, "worktree")) != NULL)
+   found = gs_resolve(gitdir, value, real);
+ }
+ free(text);
+ return found;
+}
+
+/**
+ * gs_in_modules - Is @gitdir the folder of the submodule at @top: kept by a repository that holds
+ * @top, and naming @top itself as its work tree?  Without the second half a .git file could name any
+ * other submodule's folder of that repository.
+ */
+static int gs_in_modules(const char *gitdir, const char *top)
+{
+ const char *at = strstr(gitdir, "/" GS_DOTGIT "/" GS_MODULES "/");
+ size_t n = at ? (size_t)(at - gitdir) : 0;
+ char tree[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (!n || strncmp(top, gitdir, n) != 0 || top[n] != '/')
+  return 0;
+ return gs_core_worktree(gitdir, tree) && realpath(top, real) && strcmp(tree, real) == 0;
+}
+
+/** gs_worktree_names - Is @gitdir one of @common's worktrees, and does it name @dotgit as its own? */
+static int gs_worktree_names(const char *gitdir, const char *common, const char *dotgit)
+{
+ char folder[WPE_PATH_SIZE], file[WPE_PATH_SIZE], line[GS_LINE_MAX], named[WPE_PATH_SIZE];
+ const char *leaf = strrchr(gitdir, '/');
+
+ if (!leaf || wpe_path_join(folder, sizeof folder, common, GS_WORKTREES) != 0 ||
+     strlen(folder) != (size_t)(leaf - gitdir) || strncmp(gitdir, folder, strlen(folder)) != 0)
+  return 0;
+ return wpe_path_join(file, sizeof file, gitdir, GS_BACKLINK) == 0 && gs_first_line(file, line, sizeof line) &&
+        line[0] && gs_resolve(gitdir, line, named) && strcmp(named, dotgit) == 0;
+}
+
+/** wpe_git_entry_path - See we_gitscan.h. */
+int wpe_git_entry_path(const char *top, char *out, size_t n)
+{
+ return wpe_path_join(out, n, top, GS_DOTGIT);
+}
+
+/** wpe_git_claims - See we_gitscan.h. */
+int wpe_git_claims(const char *top, const char *gitdir, const char *common)
+{
+ char entry[WPE_PATH_SIZE], dotgit[WPE_PATH_SIZE];
+
+ if (!wpe_git_has_shape(common) || wpe_git_entry_path(top, entry, sizeof entry) != 0 || !realpath(entry, dotgit))
+  return 0;
+ if (strcmp(gitdir, common) != 0)
+  return gs_worktree_names(gitdir, common, dotgit);
+ return (gs_is_folder(entry) && strcmp(gitdir, dotgit) == 0) || gs_in_modules(gitdir, top);
 }
 
 /** gs_keeps_reftable - Does the git folder @dir keep its refs in reftable? */

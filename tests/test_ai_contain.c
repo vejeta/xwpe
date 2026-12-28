@@ -5253,6 +5253,354 @@ static void hv_view(WpeContainView *v, const char *root)
 	wpe_contain_list_add(&v->roots, ws);
 }
 
+/** hv_git_folder - Make the folder @root/@rel look like a git folder; @core are lines of its [core]. */
+static void hv_git_folder(const char *root, const char *rel, const char *core)
+{
+	char p[PATH_MAX], sub[PATH_MAX], text[PATH_MAX];
+
+	snprintf(sub, sizeof sub, "%s/objects", rel);
+	hv_dirs(root, sub);
+	snprintf(sub, sizeof sub, "%s/refs", rel);
+	hv_dirs(root, sub);
+	snprintf(sub, sizeof sub, "%s/HEAD", rel);
+	hv_path(p, sizeof p, root, sub);
+	mk_file(p, "ref: refs/heads/main\n");
+	snprintf(sub, sizeof sub, "%s/config", rel);
+	hv_path(p, sizeof p, root, sub);
+	snprintf(text, sizeof text, "[core]\n\tbare = false\n%s", core);
+	mk_file(p, text);
+}
+
+/** hv_pointer - Make the folder @root/@ws a checkout whose .git file names the git folder @root/@gitdir. */
+static void hv_pointer(const char *root, const char *ws, const char *gitdir)
+{
+	char p[PATH_MAX], sub[PATH_MAX], text[PATH_MAX * 2];
+
+	hv_dirs(root, ws);
+	snprintf(sub, sizeof sub, "%s/.git", ws);
+	hv_path(p, sizeof p, root, sub);
+	snprintf(text, sizeof text, "gitdir: %s/%s\n", root, gitdir);
+	mk_file(p, text);
+}
+
+/** hv_worktree - Make @root/@ws a linked worktree of the repository @root/@repo, which names @named back. */
+static void hv_worktree(const char *root, const char *repo, const char *ws, const char *named)
+{
+	char p[PATH_MAX], sub[PATH_MAX], dir[PATH_MAX], text[PATH_MAX * 2];
+
+	snprintf(sub, sizeof sub, "%s/.git", repo);
+	hv_git_folder(root, sub, "");
+	snprintf(dir, sizeof dir, "%s/.git/worktrees/w", repo);
+	hv_dirs(root, dir);
+	test_path_join(sub, sizeof sub, dir, "HEAD");
+	hv_path(p, sizeof p, root, sub);
+	mk_file(p, "ref: refs/heads/w\n");
+	test_path_join(sub, sizeof sub, dir, "commondir");
+	hv_path(p, sizeof p, root, sub);
+	mk_file(p, "../..\n");
+	test_path_join(sub, sizeof sub, dir, "gitdir");
+	hv_path(p, sizeof p, root, sub);
+	snprintf(text, sizeof text, "%s/%s/.git\n", root, named);
+	mk_file(p, text);
+	hv_pointer(root, ws, dir);
+}
+
+/** hv_made - The view @profile makes for a start in @root/@ws. */
+static int hv_made(WpeContainView *v, const WpeContainProfile *profile, const char *root, const char *ws)
+{
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char cwd[PATH_MAX], *argv[] = { "/bin/true", NULL };
+
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	hv_path(cwd, sizeof cwd, root, ws);
+	spec.cwd = cwd;
+	spec.argv = argv;
+	return wpe_contain_test_view_make(v, profile, &sys, &spec, NULL);
+}
+
+/** repo_shown - How the own command of a start in @root/@ws gets @root/@git: 0 not, 1 read-only, 2 writable. */
+static int repo_shown(const char *root, const char *ws, const char *git)
+{
+	WpeContainView v;
+	char p[PATH_MAX];
+	size_t i, n;
+	int shown;
+
+	if (hv_made(&v, &wpe_contain_host_command, root, ws) != 0)
+		return -1;
+	hv_path(p, sizeof p, root, git);
+	n = strlen(p);
+	shown = list_has(&v.ro, p);
+	for (i = 0; i < v.rw.n; i++)
+		if (strncmp(v.rw.v[i], p, n) == 0 && (v.rw.v[i][n] == '\0' || v.rw.v[i][n] == '/'))
+			shown = 2;
+	wpe_contain_view_free(&v);
+	return shown;
+}
+
+/**
+ * hv_home_checkout - A home that is a linked worktree of a repository the view hides, outside the home:
+ * the repository names the home back, and the home is still nobody's own.
+ */
+static void hv_home_checkout(const char *root)
+{
+	char dots[] = "/tmp/xwpe-hv-dots-XXXXXX";
+	char p[PATH_MAX], text[PATH_MAX * 2];
+	WpeContainView v;
+
+	if (!mkdtemp(dots)) {
+		chk_true("a folder for the home's repository", 0);
+		return;
+	}
+	hv_git_folder(dots, "repo", "");
+	hv_dirs(dots, "repo/worktrees/w");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/HEAD");
+	mk_file(p, "ref: refs/heads/w\n");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/commondir");
+	mk_file(p, "../..\n");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/gitdir");
+	snprintf(text, sizeof text, "%s/home/.git\n", root);
+	mk_file(p, text);
+	snprintf(text, sizeof text, "gitdir: %s/repo/worktrees/w\n", dots);
+	hv_path(p, sizeof p, root, "home/.git");
+	mk_file(p, text);
+	snprintf(p, sizeof p, "%s/repo", dots);
+	chk("a start in the home makes its view", hv_made(&v, &wpe_contain_host_command, root, "home"), 0);
+	chk_true("the home as a checkout is not the workspace's own", !list_has(&v.ro, p));
+	wpe_contain_view_free(&v);
+	rm_tree(dots);
+}
+
+/* @scenario SC-ai-contain-git-outside-own */
+static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
+{
+	char root[PATH_MAX], run[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_worktree(root, "home/project", "wsw", "wsw");
+	chk("a linked worktree's repository is shown read-only, nothing of it writable",
+	    repo_shown(root, "wsw", "home/project/.git"), 1);
+	hv_worktree(root, "home/other", "wsb", "elsewhere");
+	chk("one that names another folder back is not shown", repo_shown(root, "wsb", "home/other/.git"), 0);
+	hv_worktree(root, "home", "home/wt", "home/wt");
+	chk("the home kept as a repository is not shown to its own worktree",
+	    repo_shown(root, "home/wt", "home/.git"), 0);
+	hv_worktree(root, "home/.ssh/keys", "wsk", "wsk");
+	chk("a repository in a credential place is not shown", repo_shown(root, "wsk", "home/.ssh/keys/.git"), 0);
+	hv_path(run, sizeof run, root, "home/run");
+	setenv("XDG_RUNTIME_DIR", run, 1);
+	hv_worktree(root, "home/run/repo", "wsr", "wsr");
+	chk("nor one in the runtime folder", repo_shown(root, "wsr", "home/run/repo/.git"), 0);
+	unsetenv("XDG_RUNTIME_DIR");
+
+	hv_git_folder(root, "home/proj/.git", "");
+	hv_git_folder(root, "home/proj/.git/modules/lib", "\tworktree = ../../../lib\n");
+	hv_pointer(root, "home/proj/lib", "home/proj/.git/modules/lib");
+	chk("a submodule whose folder leads back to it is shown read-only",
+	    repo_shown(root, "home/proj/lib", "home/proj/.git/modules/lib"), 1);
+	hv_git_folder(root, "home/proj/.git/modules/secret", "\tworktree = ../../../secret\n");
+	hv_pointer(root, "home/proj/vendor", "home/proj/.git/modules/secret");
+	chk("another submodule's folder is not", repo_shown(root, "home/proj/vendor", "home/proj/.git/modules/secret"), 0);
+	hv_git_folder(root, "home/.git/modules/m", "\tworktree = ../../../m\n");
+	hv_pointer(root, "home/m", "home/.git/modules/m");
+	chk("a submodule of the home's own repository is not", repo_shown(root, "home/m", "home/.git/modules/m"), 0);
+	hv_restore(root);
+
+	/* the home itself as a checkout: its .git is a file, so no .git folder of the home holds the data */
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_home_checkout(root);
+
+	hv_git_folder(root, "home/whole/.git", "");
+	hv_dirs(root, "home/whole/sub");
+	chk("a folder below a checkout does not open its repository",
+	    repo_shown(root, "home/whole/sub", "home/whole/.git"), 0);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-toolchain-five */
+static void test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should(void)
+{
+	static const char *const homes[] = { "home/.volta", "home/.bun", "home/.nodenv", "home/.local/share/mise",
+		"home/.local/share/pnpm" };
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], f[PATH_MAX], t[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	for (i = 0; i < sizeof homes / sizeof homes[0]; i++)
+		hv_dirs(root, homes[i]);
+	hv_path(f, sizeof f, root, "home/.tool-versions");
+	mk_file(f, "nodejs 20\n");
+	hv_made(&v, &wpe_contain_host_command, root, "ws");
+	for (i = 0; i < sizeof homes / sizeof homes[0]; i++) {
+		hv_path(p, sizeof p, root, homes[i]);
+		chk_true(homes[i], list_has(&v.ro, p));
+	}
+	chk_true("the version file is shown", list_has(&v.ro, f));
+	wpe_contain_view_free(&v);
+
+	chk("no version file", unlink(f), 0);
+	hv_dirs(root, "home/.tool-versions");
+	hv_made(&v, &wpe_contain_host_command, root, "ws");
+	chk_true("a folder of that name is not shown", !list_has(&v.ro, f));
+	wpe_contain_view_free(&v);
+
+	chk("no such folder", rmdir(f), 0);
+	hv_link_in(root, "home/.ssh/id", "home/.tool-versions");
+	hv_made(&v, &wpe_contain_host_command, root, "ws");
+	hv_path(t, sizeof t, root, "home/.ssh/id");
+	chk_true("a version file that is a key is not shown", !list_has(&v.ro, t));
+	wpe_contain_view_free(&v);
+
+	chk("no link", unlink(f), 0);
+	hv_path(t, sizeof t, root, "ws/versions");
+	mk_file(t, "x\n");
+	hv_link_in(root, "ws/versions", "home/.tool-versions");
+	hv_made(&v, &wpe_contain_host_command, root, "ws");
+	chk_true("one kept in the workspace stays writable", !list_has(&v.ro, t));
+	wpe_contain_view_free(&v);
+	hv_made(&v, &wpe_contain_tool, root, "ws");
+	chk_true("for the assistant's own commands too", !list_has(&v.ro, t));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-toolchain-secrets */
+static void test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked(void)
+{
+	static const char *const secrets[] = { "home/.asdf/installs/rust/1.80/credentials.toml",
+		"home/.asdf/installs/nodejs/20/etc/npmrc", "home/.local/share/mise/installs/node/20/etc/npmrc",
+		"home/.nodenv/versions/20/etc/npmrc", "home/.volta/tools/image/node/20/etc/npmrc",
+		"home/.nvm/versions/node/v20/etc/npmrc", "home/.local/share/pnpm/nodejs/20/etc/npmrc",
+		"home/.pyenv/versions/3.12/pip.conf", "home/.config/git/credentials" };
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], dir[PATH_MAX], home[PATH_MAX], other[PATH_MAX], *slash;
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	for (i = 0; i < sizeof secrets / sizeof secrets[0]; i++) {
+		snprintf(dir, sizeof dir, "%s", secrets[i]);
+		slash = strrchr(dir, '/');
+		*slash = '\0';
+		hv_dirs(root, dir);
+		hv_path(p, sizeof p, root, secrets[i]);
+		mk_file(p, "token\n");
+	}
+	hv_path(home, sizeof home, root, "home");
+	hv_path(other, sizeof other, root, "home/cfg2");
+	setenv("XDG_CONFIG_HOME", other, 1);
+	setenv(WPE_CONTAIN_ENV_HOST_READ, home, 1);
+	hv_made(&v, &wpe_contain_host_command, root, "ws");
+	for (i = 0; i < sizeof secrets / sizeof secrets[0]; i++) {
+		hv_path(p, sizeof p, root, secrets[i]);
+		chk_true(secrets[i], list_has(&v.mask_files, p));
+	}
+	wpe_contain_view_free(&v);
+	/* the folder of the stored passwords holds a credential under ~/.config too, so no gate shows it */
+	hv_path(p, sizeof p, root, "home/.config/git");
+	chk("~/.config/git holds a credential", wpe_contain_holds_credentials(p), 1);
+	unsetenv("XDG_CONFIG_HOME");
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-mise-versions */
+static void test_the_version_managers_settings_are_shown_only_when_they_name_versions(void)
+{
+	static const struct {
+		const char *what, *text;
+		int shown;
+	} files[] = {
+		{ "versions only", "# mine\n[tools]\nnode = \"22\"\n\npython = \"3.12\"\n", 1 },
+		{ "an environment beside them", "[tools]\nnode = \"22\"\n[env]\nTOKEN = \"x\"\n", 0 },
+		{ "a setting before them", "env.TOKEN = \"x\"\n[tools]\nnode = \"22\"\n", 0 },
+		{ "a table of its own", "[settings]\ngithub_token = \"x\"\n", 0 },
+	};
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "home/.config/mise");
+	hv_path(p, sizeof p, root, "home/.config/mise/config.toml");
+	for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+		mk_file(p, files[i].text);
+		hv_made(&v, &wpe_contain_host_command, root, "ws");
+		chk(files[i].what, list_has(&v.ro, p), files[i].shown);
+		wpe_contain_view_free(&v);
+		hv_made(&v, &wpe_contain_tool, root, "ws");
+		chk(files[i].what, list_has(&v.ro, p), files[i].shown);
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
+
+/** tool_sees - How a command of the editor's own agent in @root/ws gets @root/@git: 0 not at all. */
+static int tool_sees(const char *root, const WpeContainProfile *profile, const char *git)
+{
+	WpeContainView v;
+	char p[PATH_MAX];
+	size_t i, n;
+	int seen = 0;
+
+	if (hv_made(&v, profile, root, "ws") != 0)
+		return -1;
+	hv_path(p, sizeof p, root, git);
+	n = strlen(p);
+	for (i = 0; i < v.rw.n; i++)
+		seen |= strncmp(v.rw.v[i], p, n) == 0 && (v.rw.v[i][n] == '\0' || v.rw.v[i][n] == '/');
+	for (i = 0; i < v.ro.n; i++)
+		seen |= strncmp(v.ro.v[i], p, n) == 0 && (v.ro.v[i][n] == '\0' || v.ro.v[i][n] == '/');
+	wpe_contain_view_free(&v);
+	return seen;
+}
+
+/* @scenario SC-ai-contain-git-entry-claimed */
+static void test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it(void)
+{
+	const WpeContainProfile *const profiles[] = { &wpe_contain_tool, &wpe_contain_tool_git };
+	char root[PATH_MAX], p[PATH_MAX], text[PATH_MAX * 2];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_git_folder(root, "ws/.git", "");
+	hv_git_folder(root, "home/other/.git", "");
+	hv_dirs(root, "ws/planted");
+	hv_pointer(root, "ws/planted", "home/other/.git");
+	hv_git_folder(root, "home/second/.git", "");
+	hv_git_folder(root, "ws/nested/.git", "");
+	hv_path(p, sizeof p, root, "ws/nested/.git/commondir");
+	snprintf(text, sizeof text, "%s/home/second/.git\n", root);
+	mk_file(p, text);
+	/* a checkout of its own at home/wt2: the folder names that one back, not the planted entry */
+	hv_worktree(root, "home/third", "home/wt2", "home/wt2");
+	hv_dirs(root, "ws/borrowed");
+	hv_pointer(root, "ws/borrowed", "home/third/.git/worktrees/w");
+	for (i = 0; i < sizeof profiles / sizeof profiles[0]; i++) {
+		chk("a planted .git file opens nothing", tool_sees(root, profiles[i], "home/other/.git"), 0);
+		chk("nor a planted commondir", tool_sees(root, profiles[i], "home/second/.git"), 0);
+		chk("nor another checkout's worktree folder", tool_sees(root, profiles[i], "home/third/.git"), 0);
+		chk("the workspace's own repository is shown", tool_sees(root, profiles[i], "ws/.git"), 1);
+	}
+	hv_worktree(root, "home/fourth", "ws/linked", "ws/linked");
+	chk("a worktree that is named back is shown", tool_sees(root, &wpe_contain_tool_git, "home/fourth/.git"), 1);
+	hv_restore(root);
+}
+
 /** hv_has_link - Does the view lay a link at @root/@spot to @root/@target? */
 static int hv_has_link(const WpeContainView *v, const char *root, const char *spot, const char *target)
 {
@@ -5533,7 +5881,8 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
 		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
 	};
-	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc", NULL };
+	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc",
+	                                   "git/credentials", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)
@@ -12336,6 +12685,11 @@ int main(int argc, char **argv)
 	test_every_place_the_helper_checks_is_a_place_the_vector_binds();
 	test_a_view_with_more_places_than_the_word_can_number_is_refused();
 	run_folder_owner_rows();
+	test_only_the_workspaces_own_repository_is_shown_and_read_only();
+	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
+	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
+	test_the_version_managers_settings_are_shown_only_when_they_name_versions();
+	test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

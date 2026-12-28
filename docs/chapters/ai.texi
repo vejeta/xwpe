@@ -1737,6 +1737,7 @@ The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
 holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},
 @file{~/.kube}, @file{~/.docker}, @file{~/.netrc}, @file{~/.git-credentials},
+@file{~/.config/git/credentials},
 @file{~/.npmrc}, @file{~/.pypirc}, @file{~/.password-store},
 @file{~/.local/share/keyrings}, @file{~/.claude*}, @file{~/.qwen},
 @file{~/.codex}, @file{~/.azure}, @file{~/.vault-token}, @file{~/.terraform.d},
@@ -2336,9 +2337,40 @@ switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
-@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib}
-and Maven's @file{~/.m2/repository}), are shown read-only,
-so its tools still run.  Anything else it needs from your home, a script or a
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib},
+@file{~/.asdf}, @file{~/.volta}, @file{~/.bun}, @file{~/.nodenv},
+@file{~/.local/share/mise}, @file{~/.local/share/pnpm}, the file
+@file{~/.tool-versions} and Maven's @file{~/.m2/repository}), are shown
+read-only, so its tools still run.  When your workspace is the top folder of a
+linked worktree or a submodule whose repository lies elsewhere in your home,
+that repository is shown too, all of it read-only: @command{git status},
+@command{log}, @command{diff} and @command{show} work, and @command{add},
+@command{commit}, @command{stash} and every other change fail.  A line says why,
+and you commit in your own terminal, when one of these fails: @command{add},
+@command{commit}, @command{stash}, @command{checkout}, @command{switch},
+@command{reset}, @command{restore}, @command{revert}, @command{merge},
+@command{rebase}, @command{cherry-pick}, @command{am}, @command{pull},
+@command{fetch}, @command{mv}, @command{rm}, @command{gc},
+@command{update-index}, @command{update-ref}, and @command{branch} or
+@command{tag} when they create, rename or delete.  Every other command
+(@command{config}, @command{worktree add}, @command{notes} and @command{remote
+add} among them) and your aliases get git's own words only.  The repository has
+to name your checkout itself, and a home kept as a repository is not opened this
+way.  Know one limit: a bare repository that keeps your home's files under
+another name (@file{~/.dotfiles}) cannot be told from any other, so a linked
+worktree of it shows that history, read-only.  Another: the stored git passwords
+and @file{~/.netrc} are hidden as they are when the command starts.  If your
+home is in @code{AIHostRead} and one of them is written or replaced after that,
+the command can read it: start the session again.  A
+folder below a checkout's top gets no repository.  In a repository it may write
+(your workspace's own, or one inside an @code{AIHostWrite} folder) it can
+commit, add and stash, but hooks, @file{config} and @file{info} stay read-only,
+so it leaves nothing there for your next @command{git} to run; what it adds to
+your workspace's repository that @command{git} would run is set aside and said
+in the pane when the session ends.  A login kept inside an install of Volta,
+nvm, pnpm or pyenv stays hidden.  @file{~/.config/mise/config.toml} is shown
+read-only when its only table is @code{[tools]}; with anything else in it, it
+stays hidden.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is

@@ -9,6 +9,7 @@ tests/wayland/test_clipboard.py DAEMON 3 the clipboard daemon of the Wayland cli
 # and its count falls.
 tests/test_ai_contain_path_spelling.py HP 3 (the rows write /proc into a PATH entry as a name to be refused or skipped; they read nothing from /proc)
 tests/test_ai_contain_face.py HP 1 (the row names /proc as a system place a swap may not cover; it reads nothing from /proc)
+tests/test_ai_contain_host_home.py HP 1 (a row's attack writes the maps of the user namespace it takes, inside the sandbox; it reads no process)
 tests/check_child_state.py HP 9 the scanner's own patterns for an existence test of /proc/<pid>
 tests/check_host_assumptions.py HP 5 the scanner's own patterns and planted offences
 tests/contain_probe.py HP 3 the probe reads /proc/self/status of the process it runs in (the restriction under test), the start of a process it is asked to signal (in a process namespace of its own the same number is another process) and the kinds of its own descriptors (a socket of the editor's display connection would be one); it runs alone inside the sandbox, where procinfo cannot be imported

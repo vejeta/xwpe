@@ -181,6 +181,19 @@ int wpe_home_state_dir(char *buf, size_t n)
 }
 
 /**
+ * wpe_config_base_below - The configuration folder kept in the home itself.
+ * @home: the home folder; @buf: receives the path; @n: its size.
+ * Return: 0, or -1 when it does not fit.
+ *
+ * Programs that do not follow XDG_CONFIG_HOME keep their logins there, so whoever hides
+ * credentials hides them in this folder too when the variable names another one.
+ */
+int wpe_config_base_below(const char *home, char *buf, size_t n)
+{
+ return wpe_path_join(buf, n, home, PLACES_CONFIG_BELOW_HOME);
+}
+
+/**
  * wpe_config_dir - The folder for the editor's own configuration.
  * @buf: receives the path; @n: its size.
  * Return: 0, or -1 when no absolute place is known or it does not fit.

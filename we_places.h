@@ -71,6 +71,8 @@ int wpe_home_state_dir(char *buf, size_t n);
 /* $XDG_CONFIG_HOME/xwpe when that variable is absolute, else
    <home>/.config/xwpe.  Not made here.  0, or -1 when there is no place. */
 int wpe_config_dir(char *buf, size_t n);
+/* <@home>/.config, the configuration folder of programs that do not follow XDG_CONFIG_HOME.  0, or -1. */
+int wpe_config_base_below(const char *home, char *buf, size_t n);
 
 /* The one hash that names a file below one of the editor's own folders by
    the place it belongs to: djb2 (h * 33 + c) over @text, a folder's or a
