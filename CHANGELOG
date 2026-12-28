@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The question about a command a folder sets cut its rows in the middle of
+  words.  A row ends after a blank now, where it has one.
 * On a screen under 40 columns the File Manager's two lists showed a few
   letters of each name.  It shows one list at a time now, whole, names the
   key that goes to the other, and shows both again when the screen is made

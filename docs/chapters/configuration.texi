@@ -255,7 +255,8 @@ in another order than it runs.  The build server and the install lines
 have no command of yours to run instead: @samp{Use mine} runs nothing.
 
 Nothing the folder sets is ever shortened in the box: a line wider than it goes
-on in the next row, after a @samp{\} at the row's end.  What does not fit the
+on in the next row, after a @samp{\} at the row's end.  The row is cut after a
+blank where it has one, so a word is split only when it is longer than a row.  What does not fit the
 screen is read in pages.  The box says @samp{Page 1 of 3}; @key{PgDn} or
 @samp{Next} goes on, @key{PgUp} or @samp{Back} goes back, and @samp{Run it} is on
 the last page only, so you have been shown all that would run when it is

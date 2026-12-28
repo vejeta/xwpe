@@ -2164,13 +2164,45 @@ static int e_startcmd_row_bytes(const char *p, int len, int cells)
 }
 
 /**
+ * e_startcmd_word_end - Where a row that cannot hold the rest of a text ends.
+ * @p: the text from the row's start; @take: the bytes the row has room for.
+ *
+ * What the user gets: a word is not split where it can start the next row.  The
+ * blank stays on the row it ends, before the wrap mark.
+ * Return: the bytes up to and with the last blank among @take, else @take (a
+ * word longer than a row is cut where the row is full).
+ */
+static int e_startcmd_word_end(const char *p, int take)
+{
+ int end = take;
+
+ while (end > 0 && p[end - 1] != ' ')
+  end--;
+ return(end > 0 ? end : take);
+}
+
+/**
+ * e_startcmd_row_length - The bytes of a shown text that its next row holds.
+ * @p/@len: the text still to show; @cells: the row's room.
+ */
+static int e_startcmd_row_length(const char *p, int len, int cells)
+{
+ int take = e_startcmd_row_bytes(p, len, cells);
+
+ if (take == len)
+  return(take);
+ return(e_startcmd_word_end(p, take));
+}
+
+/**
  * e_startcmd_rows_add - Append a text to the rows, cut into rows of the box's width.
  * @r: the rows; @text: the text, as it is; @x: the column its rows start in;
  * @width: the cells from the box's margin to its other margin.
  *
- * The text is shown in its printable form and never shortened.  The cut is by
- * letters, not words, so every byte of a command is on screen in the order it
- * runs, a long option and a run of blanks included.  A row the text goes on
+ * The text is shown in its printable form and never shortened.  A row is cut
+ * after a blank where it has one, else between letters, and nothing is left out,
+ * so every byte of a command is on screen in the order it runs, a long option
+ * and a run of blanks included.  A row the text goes on
  * after ends with E_STARTCMD_WRAP_MARK, so a blank right at the cut is seen
  * before the mark and not lost at the row's end (the printable form doubles
  * every backslash of the text, so a single one is never part of it).
@@ -2185,7 +2217,7 @@ static int e_startcmd_rows_add(e_startcmd_rows *r, const char *text, int x, int 
 
  while (rc == 0 && left > 0)
  {
-  take = e_startcmd_row_bytes(p, left, room);
+  take = e_startcmd_row_length(p, left, room);
   mark = take < left ? E_STARTCMD_WRAP_MARK : "";
   rc = e_startcmd_rows_push(r, wpe_fmt_dup("%.*s%s", take, p, mark), x);
   p += take;
