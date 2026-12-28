@@ -3747,16 +3747,28 @@ void e_status_say(FENSTER *f, const char *text)
  * @w: the window with edits.
  * Return: 1 when its file holds the text, 0 when it does not (the file
  * changed since the window read it and the user said No, or it could not be
- * written): the build is not started and the status row says so, so it never
- * runs on text older than the window's.
+ * written): the build goes no further and the status row says so, so it never
+ * runs on text older than the window's.  Once a step has run, Messages keeps
+ * that the build stopped.
  */
 int e_build_saved(FENSTER *w)
 {
  char say[WPE_NAME_SIZE];
+ FENSTER *mf;
 
  if (e_save(w) == WPE_WRITE_WRITTEN)
   return(1);
- (void)WPE_FMT_SHOWN(say, "%s was not saved: nothing was built", w->datnam);
+ if (!g_build_chain_ran)
+  (void)WPE_FMT_SHOWN(say, "%s was not saved: nothing was built", w->datnam);
+ else
+ {
+  (void)WPE_FMT_SHOWN(say, "%s was not saved: the build stopped", w->datnam);
+  if ((mf = e_build_messages(w->ed)) != NULL)
+  {
+   e_view_append(e_window_text(mf), say);
+   e_messages_scroll_to_bottom(mf);
+  }
+ }
  e_status_say(w, say);
  return(0);
 }

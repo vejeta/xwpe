@@ -33,7 +33,10 @@ Bugs fixed in 1.6.x:
   folder.  A file reached by a link is saved too, whether the list or the
   window names the link.
 * A project build saves the edited headers of its files on the key as well,
-  also while an object is stale or not built yet.
+  also while an object is stale or not built yet.  A header you name from your
+  source's own folder is saved too, and before a single file's first compile.
+* A build stopped part way by a file that could not be saved no longer says
+  that nothing was built, and Messages keeps that it stopped.
 * A question could open while a job was running in the background and take
   the keys you were typing, as one about a changed header did during a project
   build.  Such a question is no longer shown there: a notice between two keys

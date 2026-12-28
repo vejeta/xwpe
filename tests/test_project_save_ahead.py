@@ -147,6 +147,29 @@ def test_what_is_typed_into_the_second_file_during_the_build_is_compiled(tmp_pat
     assert project.b.read_text() == "//%s\n%s" % (TYPED, B), project.b.read_text()
 
 
+# @scenario SC-compile-40
+def test_a_save_refused_in_mid_build_says_the_build_stopped_and_messages_keeps_it(tmp_path):
+    """b.c is edited and replaced on disk while a.c compiles: at b.c's turn no
+    box opens.  The words do not say that nothing was built, and after the
+    notice is closed Messages still says that the build stopped."""
+    project = Project(tmp_path)
+    with project.session() as s:
+        s.owned.expect_not_asked()
+        s.key(F9, delay=0.8)
+        assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        project.replace_b()
+        project.gate.open()
+        assert wait_screen(s, "Do it again", tmo=BUILD_WAIT), "no notice:\n" + _screen(s)
+        s.key("\033", delay=0.8)
+        assert wait_until(s, lambda: "Do it again" not in _screen(s), BOX_WAIT, what="the notice"), _screen(s)
+        after = _screen(s)
+    assert "b.c was not saved: the build stopped" in after, after
+    assert "nothing was built" not in after and "build failed" not in after, after
+    assert project.b.read_text() == FOREIGN, project.b.read_text()
+
+
 # The ways a project's list can name a file, with the file it then is.
 SPELLINGS = [("sub/b.c", "sub/b.c"), ("./b.c", "b.c"), ("sub/../b.c", "b.c")]
 
