@@ -36,6 +36,7 @@ Bugs fixed in 1.6.x:
   the program died of it or caught it and exited.
 * Rust under lldb-dap: a program ended by kill -9 was said to have "exited with
   code 9".  Where lldb cannot tell a signal from an exit code, Messages says both.
+  The same for SIGSTKFLT, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGIO, SIGPWR and SIGSYS.
 * Go under dlv: after Run or Continue, Pause could mark the line before the one
   your program was on, when Go was preempting it, and F8 from there could run it
   to its end.  And a
