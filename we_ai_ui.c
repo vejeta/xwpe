@@ -5846,7 +5846,7 @@ static int ai_project_memory_cut(const struct ai_project_memory_info *info)
 static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".cursorrules" };
 #define AI_INSTRUCTION_FILES_N (sizeof ai_instruction_files / sizeof ai_instruction_files[0])
 #define AI_INSTRUCTION_FOLDERS_N 8      /* the folders of one session whose files are looked at once each */
-#define AI_INSTRUCTIONS_CHANGED_FMT"[agent] project instructions changed since the last session here: %s"
+#define AI_INSTRUCTIONS_CHANGED_FMT "[agent] project instructions changed since the last session here: %s"
 
 /**
  * ai_project_instructions_changed_say - Say once per session which instruction files differ from the last one.

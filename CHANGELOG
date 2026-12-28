@@ -38,6 +38,13 @@ Bugs fixed in 1.6.x:
   running a task.  It is now stopped at once; for an agent session /resume goes
   on without the web.  Switching it on says that it takes effect with the
   next session.
+* With a file open from a network mount that had stopped answering, nothing
+  changed in it, closing its window or quitting froze the editor for good.
+  Both work now.
+* Started from another folder than the file's ("wpe proj/a.c"), the assistant
+  looked into git's own folders of your project, and could pass over an
+  ordinary folder that had the name of a git folder where you started, so
+  that a change of its permissions was not in the review.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

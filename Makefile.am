@@ -3321,6 +3321,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_typed_keymap_check.py \
   tests/host_stub_perm.py \
   tests/host_tools.py \
+  tests/deadfs.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
   tests/test_procwitness.py \
@@ -3901,6 +3902,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_console_layer.py \
   tests/test_crash_file.py \
   tests/test_cursor_keys_over_a_wrap.py \
+  tests/test_dead_mount.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \

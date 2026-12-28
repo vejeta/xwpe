@@ -134,6 +134,8 @@
   {"id": "SC-editor-end-81", "requirement": "Keep all runs every keep once, and again", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-131", "requirement": "What leaving could not save is asked about once, with Enter as Cancel, and nothing is asked when all was saved", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-140", "requirement": "No step through a cut question shows its box without words", "layer": "ncurses", "test": "tests/test_dialog_ask_unseen.py::test_no_step_shows_the_box_without_words", "status": "new"},
+  {"id": "SC-editor-end-141", "requirement": "Quit ends the editor with an unchanged file of a mount that stopped answering", "layer": "ncurses", "test": "tests/test_dead_mount.py::test_quit_ends_with_an_unchanged_file_of_a_dead_mount", "status": "new", "needs": ["python3", "unshare", "fact:fuse-mount"]},
+  {"id": "SC-editor-end-142", "requirement": "Closing the window of an unchanged file of a mount that stopped answering leaves an editor that takes keys", "layer": "ncurses", "test": "tests/test_dead_mount.py::test_closing_the_window_of_a_dead_mount_leaves_an_editor_that_answers", "status": "new", "needs": ["python3", "unshare", "fact:fuse-mount"]},
   {"id": "SC-editor-end-130", "requirement": "Work that was kept before the question is not asked about", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-82", "requirement": "The place hash names a file by its folder", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-88", "requirement": "A set that changed under the box is asked again", "layer": "c-unit", "test": "test_endwork", "status": "new"},
