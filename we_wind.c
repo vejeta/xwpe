@@ -6181,7 +6181,7 @@ void e_pr_line(int y, FENSTER *f)
  for (j = 1; j <= s->brp[0]; j++)
   if (s->brp[j] == y) {  fsw = 1;  break;  }
  if (fsw)
-  hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
+  hollow = e_d_brk_drawn_hollow(f, y + 1);
  for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
   if (y == s->da.y && i >= s->da.x && i < s->de.x )
