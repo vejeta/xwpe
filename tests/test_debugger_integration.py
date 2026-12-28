@@ -8519,6 +8519,8 @@ def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_p
 LAUNCH_WORD_S = 3
 RUST_WAITS_FOR_HIM = ("fn main() {\n    let mut line = String::new();\n    std::io::stdin().read_line(&mut line).unwrap();\n"
                       "    println!(\"{}\", line.len());\n}\n")
+RUST_BEHIND_THE_WAIT = 4         # the println!, reached once he has typed a line
+LATE_LAUNCH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs", "dap-late-launch")
 SILENT_LAUNCH = "gdb has said nothing of your program in %s s: Debug > Quit ends it"
 
 
@@ -8551,12 +8553,34 @@ def test_a_program_that_runs_long_is_not_taken_for_a_silent_launch(tmp_path, ada
     trace = tmp_path / "ui.trace"
     env, _seconds = _short_answer({"XWPE_DAP_ADAPTER": adapter, "XWPE_UI_TRACE": str(trace)})
     with WpeSession(str(tmp_path), RUST_WAITS_FOR_HIM, filename="main.rs", wait=2.0, env_extra=env) as w:
+        _toggle_breakpoint_at(w, RUST_BEHIND_THE_WAIT)     # his only one: nothing stops the program before it waits
         w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) is not None, RUST_START_TIMEOUT_S), _screen(w)
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), RUST_START_TIMEOUT_S), _screen(w)
         w._drain(2 * LAUNCH_WORD_S)
+        assert "Pause" in _bottom_bar(w) and _mark_line(w) is None, "the program should wait:\n" + _screen(w)
         assert "said nothing of your program" not in trace.read_text(), ui_trace_tail(trace)
+
+
+# @scenario SC-debug-17
+@pytest.mark.parametrize("runs_on", [False, True], ids=["stopped", "running"])
+def test_the_word_about_a_silent_launch_goes_when_the_program_is_there(tmp_path, runs_on):
+    """A start that is only slow: the row names the keys again by itself, at the stop and while the program runs."""
+    _need("rustc", "gdb")
+    gate = tmp_path / "gate"
+    os.mkfifo(str(gate))
+    env, seconds = _short_answer({"XWPE_DAP_ADAPTER": "gdb", "XWPE_STUB_LATE_GATE": str(gate),
+                                  "PATH": LATE_LAUNCH_DIR + ":" + os.environ.get("PATH", "")})
+    word = SILENT_LAUNCH % seconds
+    keys = "Pause" if runs_on else "F8 Step"
+    with WpeSession(str(tmp_path), RUST_WAITS_FOR_HIM, filename="main.rs", wait=2.0, env_extra=env) as w:
+        if runs_on:
+            _toggle_breakpoint_at(w, RUST_BEHIND_THE_WAIT)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: word in _bottom_bar(w), RUST_START_TIMEOUT_S), _screen(w)
+        gate.write_text("")                                # the stand-in lets gdb speak
+        assert _wait_for(w, lambda: word not in _bottom_bar(w) and keys in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the row should name the keys again:\n" + _screen(w)
+        assert (_mark_line(w) is None) == runs_on, _screen(w)
 
 
 # @scenario SC-debug-01

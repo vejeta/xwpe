@@ -225,7 +225,8 @@ typedef void (*e_d_late_error_fn)(const E_D_ANSWER *err, void *ctx);
    @now_ms reads the clock; @arm_timer asks the loop to call e_d_req_timer
    for @which in @ms ms, replacing any earlier timer of that @which,
    E_D_TIMER_OFF in @ms asking for no call; @waiting shows the waiting line;
-   @notice shows a sentence on the status row.  @errors_waiting copies into
+   @notice shows a sentence on the status row; @notice_over, optional, takes
+   that sentence back when it is no longer true.  @errors_waiting copies into
    @buf up to @n bytes the debugger has already written on its error stream,
    without waiting, and returns how many (0 when none): the engine asks it
    when a prompt ends an answer, since a debugger that refuses on its error
@@ -262,6 +263,7 @@ typedef struct
  void (*arm_timer)(int which, long ms, void *io);
  void (*waiting)(const char *cmd, long secs, void *io);
  void (*notice)(const char *msg, void *io);
+ void (*notice_over)(const char *msg, void *io);
  void (*message)(const char *msg, void *io);   /* a line for Messages */
  void (*waiting_busy)(const char *cmd, long secs, void *io);  /* waiting, and
                                     why the answer may be slow */

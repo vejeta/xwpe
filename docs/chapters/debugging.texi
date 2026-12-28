@@ -626,7 +626,8 @@ moment.
 A debug adapter can take the start and then say nothing of the program: the
 bar names Pause, and nothing runs.  After the same time the status row says
 @samp{gdb has said nothing of your program in 30 s: Debug > Quit ends it}.
-Nothing is given up: a program that only starts late goes on.
+Nothing is given up: a program that only starts late goes on, and the row
+names the keys again as soon as it is there.
 
 A command xwpe cannot give the debugger at all is said the same way,
 naming the command and the reason: a command longer than the debugger

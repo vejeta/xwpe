@@ -224,6 +224,7 @@ struct e_dap_session {
  int           ended;
  int           launch_told;   /* the adapter answered the launch, or named
                                  or stopped the program: it did start it  */
+ int           launch_silence_said; /* the status row says it did not       */
  int           program_ended; /* `terminated` or `exited` said so    */
  int           end_pending;   /* it did; the host is told of the end when
                                  the adapter can send no more output   */
@@ -1824,6 +1825,7 @@ static void dap_dispatch_response(e_dap_session *s, struct json_object *m)
 static void dap_handle_event(e_dap_session *s, struct json_object *m);
 static void dap_end_go_on(e_dap_session *s);
 static void dap_cut_console_pointer(char *text);
+static void dap_launch_settle(e_dap_session *s);
 
 /**
  * dap_late_launch_refusal - A launch nobody waits for any more was refused:
@@ -1867,6 +1869,7 @@ static void dap_dispatch(e_dap_session *s, struct json_object *m)
   dap_dispatch_response(s, m);
  else if (!strcmp(type, "event"))
   dap_handle_event(s, m);
+ dap_launch_settle(s);
 }
 
 /* The output categories that carry the debuggee's own words.  An adapter
@@ -2614,6 +2617,7 @@ static void dap_end_fail_all(void *session, E_D_REQ_END why)
   s->eof = 1;
   dap_program_end_finish(s);
   s->ended = 1;
+  dap_launch_settle(s);
  }
  if (cause != WPE_SESSEND_STOPPED && dap_start_status(s) == E_DAP_START_WAITING)
   dap_start_fail(s);
@@ -2648,7 +2652,8 @@ void e_dap_requests_init(e_dap_session *s, const E_D_REQ_IO *io,
  */
 static int dap_launch_is_silent(const e_dap_session *s)
 {
- return s->step == DAP_STEP_READY && s->run == DAP_RUN_GOING && !s->launch_told && !s->ended && !s->eof;
+ return s->step == DAP_STEP_READY && s->run == DAP_RUN_GOING && !s->launch_told &&
+        !s->end_pending && !s->ended && !s->eof;
 }
 
 /**
@@ -2664,22 +2669,55 @@ static void dap_launch_watch(e_dap_session *s)
 }
 
 /**
+ * dap_launch_words - The sentence about an adapter that says nothing of the
+ * program, the same when it is said and when it is taken back.
+ * @s: the session; @msg: receives it, room @n.
+ */
+static void dap_launch_words(const e_dap_session *s, char *msg, size_t n)
+{
+ const char *name = s->rio->name ? s->rio->name : "the debug adapter";
+
+ (void)wpe_fmt_shown(msg, n, E_D_LAUNCH_SILENT_FMT, name, s->deadline_s);
+}
+
+/**
  * dap_launch_say_silent - Tell him that the program the row shows as running
  * may never have started, and how to leave.
  * @s: the session.
  *
  * Nothing is refused: an adapter that reads the symbols of a large program may
- * need longer, and the session goes on when it speaks.
+ * need longer, and the session goes on when it speaks (dap_launch_settle).
  */
-static void dap_launch_say_silent(const e_dap_session *s)
+static void dap_launch_say_silent(e_dap_session *s)
 {
  char msg[E_D_REQ_MSG_MAX];
- const char *name = s->rio->name ? s->rio->name : "the debug adapter";
 
  if (!s->rio->notice || !dap_launch_is_silent(s))
   return;
- (void)WPE_FMT_SHOWN(msg, E_D_LAUNCH_SILENT_FMT, name, s->deadline_s);
+ dap_launch_words(s, msg, sizeof msg);
+ s->launch_silence_said = 1;
  s->rio->notice(msg, s->rio->io);
+}
+
+/**
+ * dap_launch_settle - The adapter spoke, or ended: the sentence about its
+ * silence leaves the status row, if it was said.
+ * @s: the session; called after each message and at the transport's end.
+ *
+ * What the user gets: the keys of the stop, or of the program that runs, as
+ * soon as a slow start is over, without pressing a key first.
+ */
+static void dap_launch_settle(e_dap_session *s)
+{
+ char msg[E_D_REQ_MSG_MAX];
+
+ if (!s->launch_silence_said || dap_launch_is_silent(s))
+  return;
+ s->launch_silence_said = 0;
+ if (!s->rio || !s->rio->notice_over)
+  return;
+ dap_launch_words(s, msg, sizeof msg);
+ s->rio->notice_over(msg, s->rio->io);
 }
 
 /**

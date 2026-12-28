@@ -23680,19 +23680,34 @@ static void e_d_ga_waiting_clear(void)
  wpe_paint_show(e_d_ga_waiting_hints_back, NULL, E_D_WAIT_HINTS_WHAT);
 }
 
+/* The last line e_d_ga_notice put on the status row, as it stands there. */
+static char e_d_ga_said_line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+
+/**
+ * e_d_ga_notice_over - A sentence of e_d_ga_notice is no longer true: the row
+ * names the keys again, unless a newer line stands there.
+ * @msg: the sentence; @io: unused.
+ */
+static void e_d_ga_notice_over(const char *msg, void *io)
+{
+ (void)io;
+ if (e_d_ga_said_line[0] && !strncmp(e_d_ga_said_line + 1, msg, strlen(msg)))
+  e_status_take_back(e_d_ga_said_line);
+}
+
 /**
  * e_d_ga_notice - Say why an answer was given up on, until the next key.
  * @msg: the sentence; @io: unused.
  */
 static void e_d_ga_notice(const char *msg, void *io)
 {
- char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+ char *line = e_d_ga_said_line;
 
  (void)io;
  wpe_ui_trace("debugger said %s", msg);     /* the whole sentence: the row crops it */
  e_d_wait_line_forget(&e_d_ga.kept);
- snprintf(line, sizeof line, " %s", msg);
- e_d_keys_append_unsaid(line, sizeof line);
+ (void)WPE_FMT_SHOWN(e_d_ga_said_line, " %s", msg);
+ e_d_keys_append_unsaid(e_d_ga_said_line, sizeof e_d_ga_said_line);
  if (e_status_keep_until_free(line))
   return;                  /* drawn when the screen is the editor's */
  e_status_say_until_key(e_d_ga_window(), line);
@@ -24451,6 +24466,7 @@ static void e_d_dr_begin(void)
  e_d_dr.io.arm_timer = e_d_dr_arm_timer;
  e_d_dr.io.waiting = e_d_dr_waiting;
  e_d_dr.io.notice = e_d_ga_notice;
+ e_d_dr.io.notice_over = e_d_ga_notice_over;
  e_d_dr.io.name = g_dap_adapter_name;
  e_d_dr.via.request = e_dap_req_request;
  e_d_dr.via.notice = e_d_ga_notice;

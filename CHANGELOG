@@ -30,8 +30,10 @@ Bugs fixed in 1.6.x:
   tests/test_pause_in_a_wait.py.
 * A debug adapter that takes the start and then says nothing of the program
   (gdb 17.1, when the program is not there) is named after 30 seconds, with
-  the way out.  The bar showed a program that ran, and Pause did nothing.  Row:
-  test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out.
+  the way out.  The bar showed a program that ran, and Pause did nothing.  If
+  the program was only slow to start, the line goes when it is there.  Rows:
+  test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out and
+  test_the_word_about_a_silent_launch_goes_when_the_program_is_there.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
