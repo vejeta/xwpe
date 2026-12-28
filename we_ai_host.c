@@ -2289,23 +2289,36 @@ static void host_handle_assistant(wpe_host *h, struct json_object *msg, const ch
  }
 }
 
+/** host_told_has - Is @line one of the lines of @told, which holds one sentence to a line? */
+static int host_told_has(const char *told, const char *line)
+{
+ size_t len = strlen(line);
+ const char *at, *end;
+
+ for (at = told; *at; at = *end ? end + 1 : end) {
+  end = at + strcspn(at, "\n");
+  if ((size_t)(end - at) == len && !strncmp(at, line, len))
+   return 1;
+ }
+ return 0;
+}
+
 /**
  * host_tell_start - Write the gate's sentences in the pane, one line each.
- * @h: the session; @why: the sentences; @ev, @ud: where they go.
+ * @h: the session; @why: the sentences, "" for a record with nothing to say; @ev, @ud: where they go.
  *
- * What the user gets: an engine that sends its record at every turn says the same thing once; what differs from
- * the last record is said again.
+ * What the user gets: an engine that sends its record at every turn says each thing once; a line the record before
+ * did not give is said, also one that was told and went away meanwhile.
  */
 static void host_tell_start(wpe_host *h, const char *why, const wpe_host_events *ev, void *ud)
 {
  char lines[WPE_HOST_INIT_WHY_MAX], *line, *rest = NULL;
 
- if (!strcmp(h->start_told, why))
-  return;
- (void)WPE_FMT_SHOWN(h->start_told, "%s", why);
  (void)WPE_FMT_SHOWN(lines, "%s", why);
  for (line = strtok_r(lines, "\n", &rest); line && ev->on_notice; line = strtok_r(NULL, "\n", &rest))
-  ev->on_notice(line, ud);
+  if (!host_told_has(h->start_told, line))
+   ev->on_notice(line, ud);
+ (void)WPE_FMT_SHOWN(h->start_told, "%s", why);
 }
 
 /**
@@ -2329,8 +2342,9 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
  ask.own_command = h->own_command;
  ask.cwd = h->start_dir[0] ? h->start_dir : NULL;
  verdict = wpe_host_init_gate(o, &ask, why, sizeof why);
- if (verdict == WPE_HOST_INIT_NOTE) {
+ if (verdict == WPE_HOST_INIT_NOTE)
   wpe_ai_trace("host init note: %s", why);
+ if (verdict == WPE_HOST_INIT_NOTE || verdict == WPE_HOST_INIT_OK) {
   host_tell_start(h, why, ev, ud);
   return 0;
  }

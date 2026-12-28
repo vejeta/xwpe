@@ -27,7 +27,7 @@ WAIT_S = 15
 # mode.txt says what the turn does: "" answers, "half" says a part and never ends, "ask" asks for a Bash command,
 # "write" writes a file of the project and answers.
 ENGINE = r'''
-import json, os, signal, sys, time
+import json, os, signal, sys
 OUT = %r
 def emit(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
@@ -36,10 +36,6 @@ def note(name, text):
         fh.write(text + "\n")
 def say(text):
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
-def ended(number, frame):
-    note("termed.txt", "ended by a signal")
-    os._exit(0)
-signal.signal(signal.SIGTERM, ended)
 note("argv.txt", " ".join(sys.argv[1:]))
 note("pid.txt", str(os.getpid()))
 turn = 0
@@ -52,10 +48,9 @@ while True:
     emit({"type": "system", "subtype": "init", "session_id": %r, "tools": tools})
     if mode == "half":
         say("HALF-AN-ANSWER")
-        time.sleep(600)
+        signal.pause()
     if mode == "ask-later":
-        while not os.path.exists(os.path.join(OUT, "go")):
-            time.sleep(0.05)
+        open(os.path.join(OUT, "go"), "rb").read()      # waits until the row lets it go on
     if mode.startswith("ask"):
         given = {"command": "echo ASKED-COMMAND"}
         emit({"type": "control_request", "request_id": "r1", "request": {
@@ -69,7 +64,7 @@ while True:
             fh.write("x\n")
     say("TURN-%%d-TEXT" %% turn)
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
-time.sleep(600)       # it does not quit at the end of its input: only a signal, or the grace running out, ends it
+signal.pause()        # it does not quit at the end of its input: only a signal, or the grace running out, ends it
 '''
 
 
@@ -83,6 +78,8 @@ class Stand:
         self.out.mkdir()
         self.trace = self.out / "h.trace"
         self.mode(mode)
+        if mode == "ask-later":
+            os.mkfifo(str(self.out / "go"))
         home = tmp_path / "home"            # outside the project: the options saved are no change of the engine's
         cfg = home / ".config" / "xwpe"
         cfg.mkdir(parents=True)
@@ -91,7 +88,8 @@ class Stand:
         script = ENGINE % (str(self.out), WORD)
         self.env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                     "XDG_STATE_HOME": str(home / "state"), "XWPE_AI_ENABLE": "1","XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "ask",
-                    "XWPE_AI_CONTAIN_FORCE": "none", "XWPE_AI_TRACE": str(self.trace)}
+                    "XWPE_AI_CONTAIN_FORCE": "none", "XWPE_AI_TRACE": str(self.trace),
+                    "XWPE_UI_TRACE": str(self.out / "ui.trace")}
         if own:
             mock = self.out / "own.py"
             mock.write_text(script)
@@ -151,10 +149,13 @@ def _ended_and_gone(s, stand):
     assert wait_until(s, lambda: "host end notice=[agent] web access was switched off" in stand.traced(), WAIT_S,
                       what="the session to be ended"), "the session was not ended:\n" + "\n".join(s.display())
     assert wait_until(s, stand.engine_gone, WAIT_S, what="the engine to be gone"), "the engine still runs"
-    assert stand.noted("termed.txt"), "the engine was left time to save and quit: it ran on with its network"
+    # The editor's own record of the signals it sends: an engine at rest is otherwise sent none until a grace is over.
+    signals = [line for line in stand.noted("ui.trace").splitlines()
+               if "child end signal term " in line and line.endswith(" id=%s" % stand.noted("pid.txt").split()[0])]
+    assert signals, "the engine was left time to save and quit: it ran on with its network"
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-1
 def test_the_web_switched_off_between_turns_ends_the_session(tmp_path):
     stand = Stand(tmp_path, web=True)
     with stand.editor() as s:
@@ -171,7 +172,7 @@ def test_the_web_switched_off_between_turns_ends_the_session(tmp_path):
     assert "could not go on" not in pane, pane
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-2
 def test_the_web_switched_off_in_the_middle_of_a_turn_ends_the_session(tmp_path):
     stand = Stand(tmp_path, web=True, mode="half")
     with stand.editor() as s:
@@ -187,7 +188,7 @@ def test_the_web_switched_off_in_the_middle_of_a_turn_ends_the_session(tmp_path)
     assert "--resume " + WORD in second and "--disallowedTools WebSearch WebFetch" in second, second
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-3
 def test_the_web_switched_off_with_a_question_up_lets_the_question_go(tmp_path):
     stand = Stand(tmp_path, web=True, mode="ask-later")
     with stand.editor() as s:
@@ -207,7 +208,7 @@ def test_the_web_switched_off_with_a_question_up_lets_the_question_go(tmp_path):
     assert "a question waits for you" not in screen.splitlines()[-1], "the question still stands:\n" + screen
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-4
 def test_the_settings_cannot_be_opened_over_a_question_that_has_the_keys(tmp_path):
     """So the switch is never turned while a permission box is up: the end of the session needs no deferral."""
     stand = Stand(tmp_path, web=True, mode="ask")
@@ -227,7 +228,7 @@ def test_the_settings_cannot_be_opened_over_a_question_that_has_the_keys(tmp_pat
         assert not stand.noted("answered.txt"), "the question was answered: " + stand.noted("answered.txt")
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-5
 def test_the_web_switched_off_with_changes_still_brings_their_review(tmp_path):
     stand = Stand(tmp_path, web=True, mode="write")
     with stand.editor() as s:
@@ -242,7 +243,7 @@ def test_the_web_switched_off_with_changes_still_brings_their_review(tmp_path):
     assert found, "the review of what the ended session changed did not come:\n" + screen
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-6
 def test_resume_after_the_web_was_switched_off_starts_the_engine_without_it(tmp_path):
     stand = Stand(tmp_path, web=True)
     with stand.editor() as s:
@@ -256,7 +257,7 @@ def test_resume_after_the_web_was_switched_off_starts_the_engine_without_it(tmp_
     assert "--disallowedTools WebSearch WebFetch" in second, second
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-7
 def test_a_command_of_the_users_own_goes_on_when_the_web_is_switched_off(tmp_path):
     stand = Stand(tmp_path, web=True, own=True)
     with stand.editor() as s:
@@ -267,7 +268,7 @@ def test_a_command_of_the_users_own_goes_on_when_the_web_is_switched_off(tmp_pat
     assert "web access was switched off" not in stand.traced(), stand.traced()
 
 
-# @scenario SC-ai-sandbox-init-1
+# @scenario SC-ai-sandbox-webswitch-8
 def test_the_web_switched_on_is_said_to_wait_for_the_next_session(tmp_path):
     stand = Stand(tmp_path, web=False)
     with stand.editor() as s:
