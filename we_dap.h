@@ -257,11 +257,13 @@ char *e_dap_evaluate(e_dap_session *s, const char *expr);
 
 /* One frame of the stopped thread's call stack, as stackTrace reports it. */
 #define E_DAP_FRAME_NAME_MAX 128
+#define E_DAP_ADDRESS_MAX    32       /* "0x" and the digits of an address */
 typedef struct {
  int  id;                           /* the adapter's frameId, for evaluate  */
  int  line;                         /* 1-based, 0 when the frame has none   */
  char name[E_DAP_FRAME_NAME_MAX];   /* the function                         */
  char path[WPE_PATH_SIZE];          /* its source file, "" when it has none */
+ char at[E_DAP_ADDRESS_MAX];        /* the instruction it goes on at, "" when not said */
 } e_dap_frame;
 
 /* Every frame of the stopped thread, innermost first, in one stackTrace
@@ -326,10 +328,22 @@ int  e_dap_running(const e_dap_session *s);
 /* At a stop: send "continue", "next", "stepIn" or "stepOut" and return at
  * once.  Returns 0, or -1 when the program is not stopped or has ended. */
 int  e_dap_resume(e_dap_session *s, const char *verb);
+/* The adapter is lldb-dap, whose stepOut may run past the caller (see
+ * e_dap_run_out_to).  Call it before the start goes on. */
+void e_dap_set_lldb(e_dap_session *s);
+/* Does a way out go to the caller's instruction instead of by stepOut? */
+int  e_dap_runs_out_to_address(const e_dap_session *s);
+/* At a stop: run the stopped thread out to the instruction @at of a caller of
+ * its own (e_dap_frame.at).  The stop there is told as a step's end; any other
+ * stop on the way is told as itself.  Returns 0, or -1 as e_dap_resume does. */
+int  e_dap_run_out_to(e_dap_session *s, const char *at);
 /* While running: ask the adapter to pause.  The next stop is reported with
  * the reason "pause", whatever reason the adapter gives (lldb-dap says
  * "exception"/SIGSTOP).  Returns 0, or -1 when the program is not running. */
 int  e_dap_pause(e_dap_session *s);
+/* The same for a Pause whose stop was not shown and is asked for again: a stop
+ * of another cause keeps the adapter's reason. */
+int  e_dap_pause_again(e_dap_session *s);
 /* Replace one file's breakpoints without waiting, running or stopped; the
  * answer comes through the pump (or any later wait) as on_breakpoints.
  * Returns 0, or -1 when the session has ended, its start is not done, @n is
