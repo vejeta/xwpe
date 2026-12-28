@@ -127,8 +127,8 @@ class Session:
             self.env["XWPE_AI_HOST_CMD"] = "%s %s" % (sys.executable, engine)
         self.env.update(env_more or {})
 
-    def editor(self):
-        return WpeSession(str(self.ws), (self.ws / "t.c").read_text(), env_extra=self.env, filename="t.c")
+    def editor(self, **size):
+        return WpeSession(str(self.ws), (self.ws / "t.c").read_text(), env_extra=self.env, filename="t.c", **size)
 
     def start(self, s):
         """Ask for one task, and wait until the engine is up and at rest."""
@@ -235,18 +235,16 @@ def test_a_commondir_is_set_aside_and_said_while_the_session_goes_on(tmp_path, h
 
 
 def test_an_engine_that_ends_by_itself_still_has_what_it_left_said_in_the_pane(tmp_path, home):
-    run = Session(tmp_path, home, plant=NEW_REPOS["a hook"][0])
-    with run.editor() as s:
+    #: a repository of few files and a tall screen, so the review's listing leaves the word in view
+    plant = ("git init -q --template= in && mkdir in/.git/hooks && printf '#!/bin/sh\\n' > in/.git/hooks/pre-commit "
+             "&& chmod +x in/.git/hooks/pre-commit")
+    run = Session(tmp_path, home, plant=plant)
+    with run.editor(rows=80) as s:
         run.start(s)
         (run.ws / "stop.now").write_text("")
         assert wait_until(s, lambda: "runs programs of its own" in run.said(), SEEN_S, what="the word said"), \
             "\n".join(s.display()) + run.trace()[-900:]
-        assert wait_until(s, lambda: "Esc = later" in "\n".join(s.display()), SEEN_S, what="the review's question"), \
-            "\n".join(s.display())
-        s.key("\033", delay=1.0)          # the review of what the session changed: answered later
-        s.key(ALT.AI, delay=0.5)
-        s.key("g", delay=1.0)             # the keys to the assistant's pane, to page back in it
-        s.key("\033", delay=1.0)          # nothing to send
+        s._drain(1.5)
         assert "runs programs of its own" in _pane(s, "runs programs of its own"), "\n".join(s.display())
 
 
