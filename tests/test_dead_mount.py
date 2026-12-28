@@ -763,22 +763,29 @@ def _running(w, script):
 def test_the_assistant_leaves_a_dead_mount_of_the_project_out_and_says_so(tmp_path, monkeypatch, dies, contain):
     """The dead folder is inside the project the assistant walks, before and after the command."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
-    (tmp_path / "job.py").write_text("import time\ntime.sleep(4)\n")
+    # The command ends when the row says so, and leaves a file, so the run ends in a review's question.
+    (tmp_path / "job.py").write_text("open('go').read()\nopen('made', 'w').close()\n")
+    os.mkfifo(str(tmp_path / "go"))
     env = _assistant_in_the_project(tmp_path, "python3 job.py", contain)
     with _session(tmp_path, "local.txt", env=env) as w:
         _type_into(w, "ONE")
         if dies == "before the run":
             flag.touch()
         _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
         if dies != "before the run":
-            assert wait_until(w, lambda: _running(w, "job.py"), END_DEADLINE_S, what="the command"), _screen(w)
             flag.touch()
+        (tmp_path / "go").write_text("")
         note = str(tmp_path / "mnt")
-        assert wait_until(w, lambda: any(" note " in line and line.endswith(note) for line in
-                                         _trace(tmp_path).splitlines()), ASSISTANT_DEADLINE_S,
-                          what="the review to name the folder"), _screen(w) + _trace(tmp_path)[-3000:]
-        w._read_for(SECOND_SIGNAL_AT_S + 0.5, 0)     # a review's question takes no key in its first second
-        w.key(ESC, delay=1.0)                         # "later", when the run left a change to ask about
+        # A folder dead from the start is named by the checkpoint; one that dies under a command by the review,
+        # which then asks about what the run left.
+        stage = "checkpoint" if dies == "before the run" else "changeset"
+        last = "runhash now paths" if dies == "before the run" else "question quiet for a second"
+        assert wait_until(w, lambda: any(line.startswith(stage + " note ") and line.endswith(note) for line in
+                                         _trace(tmp_path).splitlines())
+                          and last in _trace(tmp_path).partition("agent done")[2],
+                          ASSISTANT_DEADLINE_S, what="the folder to be named"), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(ESC, delay=1.0)                         # "later", where a question is open
         w.key(ALT_WINDOW % 1, delay=1.0)
         w.key("TWO")
         assert wait_screen(w, "TWO", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]

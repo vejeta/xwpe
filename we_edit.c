@@ -8380,7 +8380,7 @@ static void e_autosave_copy(FENSTER *f)
  {
   memset(&o, 0, sizeof o);
   o.err = ETIMEDOUT;
-  snprintf(o.path, sizeof o.path, "%s.ASV", f->datnam);
+  (void)WPE_FMT_SHOWN(o.path, "%s.ASV", f->datnam);   /* for the sentence only: cut is good enough */
   e_autosave_say_failed(f, &o);
   return;
  }
