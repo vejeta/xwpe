@@ -33,6 +33,7 @@
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
 #include "we_gitfront.h"
+#include "we_gitdoor.h"
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_pin.h"
@@ -3334,8 +3335,10 @@ static int contain_argv_git_front(ContainVec *a, const WpeContainView *v)
 {
  if (!v->git_over[0])
   return 0;
- return contain_vec_add3(a, CONTAIN_BW_RO, v->git_over, WPE_GITFRONT_REAL) ||
-        contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over);
+ if (contain_vec_add3(a, CONTAIN_BW_RO, v->git_over, WPE_GITFRONT_REAL) ||
+     contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over))
+  return -1;
+ return v->git_door[0] ? contain_vec_add3(a, CONTAIN_BW_RO, v->git_door, WPE_GITDOOR_PATH) : 0;
 }
 
 static int contain_argv_files(ContainVec *a, const WpeContainView *v)
@@ -6000,6 +6003,7 @@ static int contain_is_root(const WpeContainView *v, const char *dir)
 }
 
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir);
+static int contain_git_is_opened(const char *path);
 static int contain_git_hold_name(WpeContainView *v, const char *path);
 static int contain_git_hold_in_writable(WpeContainView *v, const char *path, const char *name);
 
@@ -6110,6 +6114,8 @@ static int contain_git_hold_name(WpeContainView *v, const char *path)
 {
  struct stat st;
 
+ if (contain_git_is_opened(path))
+  return 0;
  return stat(path, &st) == 0 ? contain_list_add_existing(&v->ro, path) : 0;
 }
 
@@ -6248,6 +6254,88 @@ static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writab
  return 0;
 }
 
+/* The repositories whose settings a view of this editor held, one "work folder, common, git folder" text each:
+   the door takes a question for one of these only. */
+static WpeContainList contain_git_held;
+/* The held names the one approved git may write; empty except while its view is made. */
+static WpeContainList contain_git_opened;
+
+#define CONTAIN_HELD_SEP '\n'
+
+/** contain_git_is_opened - Was @path left open for the approved git that is being started? */
+static int contain_git_is_opened(const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < contain_git_opened.n; i++)
+  if (strcmp(contain_git_opened.v[i], path) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_git_held_keep - Remember the repository @e as one whose settings are held. */
+static int contain_git_held_keep(const WpeGitEntry *e)
+{
+ char *line;
+ int rc;
+
+ if (e->kind == WPE_GIT_LINK || strchr(e->top, CONTAIN_HELD_SEP) || strchr(e->common, CONTAIN_HELD_SEP))
+  return 0;
+ line = wpe_fmt_dup("%s%c%s%c%s", e->top[0] ? e->top : e->common, CONTAIN_HELD_SEP, e->common,
+                    CONTAIN_HELD_SEP, e->gitdir);
+ rc = line ? wpe_contain_list_add(&contain_git_held, line) : -1;
+ free(line);
+ return rc;
+}
+
+/** contain_git_under - Is @path the folder @root or inside it? */
+static int contain_git_under(const char *path, const char *root, size_t n)
+{
+ return strncmp(path, root, n) == 0 && (path[n] == '/' || path[n] == '\0');
+}
+
+int wpe_contain_git_held_find(const char *folder, WpeContainGitRepo *r)
+{
+ size_t i, best = 0;
+
+ for (i = 0; i < contain_git_held.n; i++) {
+  const char *top = contain_git_held.v[i], *common = strchr(top, CONTAIN_HELD_SEP);
+  const char *gitdir = common ? strchr(common + 1, CONTAIN_HELD_SEP) : NULL;
+  const size_t n = common ? (size_t)(common - top) : 0;
+
+  if (!gitdir || n <= best || !contain_git_under(folder, top, n))
+   continue;
+  if (WPE_FMT_WHOLE(r->common, "%.*s", (int)(gitdir - common - 1), common + 1) != 0 ||
+      WPE_FMT_WHOLE(r->gitdir, "%s", gitdir + 1) != 0)
+   continue;
+  best = n;
+ }
+ return best ? 0 : -1;
+}
+
+int wpe_contain_git_open(const char *path)
+{
+ if (path)
+  return wpe_contain_list_add(&contain_git_opened, path);
+ wpe_contain_list_free(&contain_git_opened);
+ return 0;
+}
+
+/* Where the door to the editor is, "" for none; and the profile of the last session shown the front. */
+static char contain_git_door[WPE_PATH_SIZE];
+static WpeContainProfile contain_git_asked;
+
+void wpe_contain_git_door_set(const char *path)
+{
+ if (wpe_path_copy(contain_git_door, sizeof contain_git_door, path ? path : "") != 0)
+  contain_git_door[0] = '\0';
+}
+
+const WpeContainProfile *wpe_contain_git_asked_profile(void)
+{
+ return contain_git_asked.name ? &contain_git_asked : NULL;
+}
+
 /** contain_git_hold_places - contain_git_entry for every repository @places hold; @held: all a session may write. */
 static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places, const WpeContainList *held)
 {
@@ -6260,7 +6348,7 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
   if (wpe_git_scan(places->v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], 1, held);
+   rc = contain_git_entry(v, &s.v[k], 1, held) || contain_git_held_keep(&s.v[k]) ? -1 : 0;
   for (k = 0; k < s.n && rc == 0; k++)
    rc = contain_git_worktrees_hold(v, s.v[k].common);
   wpe_git_scan_free(&s);
@@ -10077,8 +10165,14 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
   return 0;
  if (p->view == WPE_CONTAIN_VIEW_HOST) {
   made = contain_view_host_files(v, p, spec, in);
-  if (!made && p->git_front && !v->refused_why)
+  if (!made && p->git_front && !v->refused_why) {
    contain_view_git_front(v, in ? in->path : NULL);
+   if (v->git_over[0] && contain_git_door[0] &&
+       wpe_path_copy(v->git_door, sizeof v->git_door, contain_git_door) == 0) {
+    contain_git_asked = *p;          /* the approved git runs as this session does, with git as it is */
+    contain_git_asked.git_front = 0;
+   }
+  }
   return made ? made : contain_view_pin(v);
  }
  contain_view_lock(v, p, sys);

@@ -651,6 +651,7 @@ typedef struct WpeContainView {
  char git_note[WPE_PATH_SIZE];   /* the program before git on the PATH that says why a change failed, "" for none */
  char git_over[WPE_PATH_SIZE];   /* a hosted session: the file its git resolves to, "" when git is left as it is ... */
  char git_front[WPE_PATH_SIZE];  /* ... and the program shown in its place; the real git is at WPE_GITFRONT_REAL */
+ char git_door[WPE_PATH_SIZE];   /* ... and the editor's socket the front asks at, "" for none */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
@@ -1036,6 +1037,22 @@ int  wpe_contain_test_plan_pins(WpeContainPlan *plan, const WpeContainView *v);
    Return: as wpe_child_start. */
 int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *c,
                        WpeChildEndedFn ended, void *data);
+
+/** A repository whose settings the sessions of this editor hold. */
+typedef struct {
+ char common[WPE_PATH_SIZE];     /* the folder of its config */
+ char gitdir[WPE_PATH_SIZE];     /* the git folder of the work tree asked about */
+} WpeContainGitRepo;
+/** wpe_contain_git_held_find - The held repository the folder @folder (a real path) lies in.  0, or -1 for none. */
+int wpe_contain_git_held_find(const char *folder, WpeContainGitRepo *r);
+/** wpe_contain_git_open - Leave the held name @path writable in the views made from now on; NULL ends it.
+ *  0, or -1 out of memory. */
+int wpe_contain_git_open(const char *path);
+/** wpe_contain_git_door_set - The editor's socket a session's git asks at, or NULL for none. */
+void wpe_contain_git_door_set(const char *path);
+/** wpe_contain_git_asked_profile - How an approved git runs: as the last session shown the door does, but with
+ *  git as it is.  NULL before any was. */
+const WpeContainProfile *wpe_contain_git_asked_profile(void);
 
 /* Why the last wpe_contain_start did not make its start.  Set on every exit of
    wpe_contain_start (NONE when it made it), so a caller that reads it right after

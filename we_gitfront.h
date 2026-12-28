@@ -17,6 +17,14 @@ int wpe_gitfront_wanted(const char *argv0);
 /** wpe_gitfront_real - The real git's path, or NULL with errno ELOOP when it is this very program. */
 const char *wpe_gitfront_real(void);
 
+/**
+ * wpe_gitfront_asked - Does the line @argv write settings this session holds, and did the editor take it?
+ * @argc, @argv: the line as the front was called (argv[0] is its name).
+ * Return: the status to end with when the editor answered; -1 when the line is git's own business and the
+ * front becomes git: it writes nothing held, or there is no door.
+ */
+int wpe_gitfront_asked(int argc, char **argv);
+
 /** wpe_gitfront_say_unstarted - Say why the real git at @path (NULL: named by nobody usable) did not
  *  start, from errno.  Return: the shell's status for it, 126 or 127. */
 int wpe_gitfront_say_unstarted(const char *path);

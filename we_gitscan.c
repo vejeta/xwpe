@@ -722,6 +722,19 @@ static int gs_key_is_plain(const char *key, const char *value)
  return 0;
 }
 
+int wpe_git_setting_is_plain(const char *name, const char *value)
+{
+ const char *first = strchr(name, '.'), *last = strrchr(name, '.');
+ char key[GS_KEY_MAX];
+ size_t i;
+
+ if (!first || wpe_fmt_whole(key, sizeof key, "%.*s%s", (int)(first - name), name, last) != 0)
+  return 0;
+ for (i = 0; key[i]; i++)
+  key[i] = (char)tolower((unsigned char)key[i]);
+ return gs_key_is_plain(key, value);
+}
+
 /** The bytes git takes for the name of a section or of a key. */
 #define GS_NAME_BYTES "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 

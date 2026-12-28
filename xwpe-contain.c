@@ -926,11 +926,17 @@ static void helper_end_everything(void)
 }
 
 #ifdef WPE_CONTAIN_FACE
-/** helper_become_git - Bound over a session's git: become the real one, words and name unchanged. */
-static int helper_become_git(char **argv)
+/**
+ * helper_become_git - Bound over a session's git: ask the editor for a line that writes held settings,
+ * else become the real git, words and name unchanged.
+ */
+static int helper_become_git(int argc, char **argv)
 {
  const char *real = wpe_gitfront_real();
+ const int status = argc ? wpe_gitfront_asked(argc, argv) : -1;
 
+ if (status >= 0)
+  return status;
  if (real)
   execv(real, argv);
  return wpe_gitfront_say_unstarted(real);
@@ -951,7 +957,7 @@ int main(int argc, char **argv)
 
 #ifdef WPE_CONTAIN_FACE
  if (argc >= 1 && wpe_gitfront_wanted(argv[0]))
-  return helper_become_git(argv);
+  return helper_become_git(argc, argv);
  if (wpe_face_wanted(argc, argv))
   return wpe_face_main(argc, argv);     /* a lane's command line: the same owner as the editor's */
 #endif
