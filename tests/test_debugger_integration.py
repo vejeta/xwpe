@@ -9705,6 +9705,66 @@ def test_jdb_end_line_waits_for_a_java_wrapper_and_gives_its_status(tmp_path):
             % procinfo.descendants(w.proc.pid)
 
 
+# Programs held at a gate, so the end comes when the row wants it: while the
+# editor is held, or while a box is open and what a stop shows is kept.
+JDB_GATED_EXIT3_PROG = ("public class P {\n    public static void main(String[] a) throws Exception {\n        int x = 1;\n"
+                        + program_gate.MARKER + "\n        System.exit(3);\n    }\n}\n")
+C_GATED_EXIT3_PROG = ("#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    int x = 1;\n"
+                      + program_gate.MARKER + "\n    return x + 2;\n}\n")
+C_GATED_LINE = 5
+END_MOMENTS = pytest.mark.parametrize("moment", ["editor-held", "box-open"])
+
+
+def _exits_with_3_said_once(w, gate, program, moment):
+    """The program, process @program, stands at its stop.  It ends with code 3
+    at @moment: Messages says so once, and nothing else about the end."""
+    w.key(CTRL_G, "r", delay=0.8)
+    assert gate.arrived(w, 1), "the program should run to its gate:\n%s" % _screen(w)
+    if moment == "box-open":
+        w.menu(ALT.SEARCH, "f", delay=0.5)
+        assert _wait_for(w, lambda: "Text to Find:" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+    else:
+        os.kill(w.proc.pid, signal.SIGSTOP)
+    try:
+        gate.open(1)
+        assert _wait_for(w, lambda: procinfo.all_ended(program), STEP_TIMEOUT_S), "the program should end"
+    finally:
+        os.kill(w.proc.pid, signal.SIGCONT)
+    if moment == "box-open":
+        w._drain(JDB_NO_END_YET_S)
+        w.key(ESC, delay=0.8)
+    assert _wait_for(w, lambda: "End of Debugging" in _messages_lines(w), STEP_TIMEOUT_S), _screen(w)
+    w._drain(JDB_NO_END_YET_S)               # a second end line would show by now
+    ends = [line for line in _messages_lines(w) if "exited" in line or "unexpectedly" in line]
+    assert ends == [JDB_EXIT3_END], _screen(w)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_jdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """jdb goes with the program, and the editor learns of both at once."""
+    _need("jdb", "javac")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(JDB_GATED_EXIT3_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
+        _start_jdb_session_on(w, JDB_EXIT3_LINE)
+        _exits_with_3_said_once(w, gate, procinfo.descendants(w.proc.pid), moment)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_gdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """gdb stays when the program ends: the same words, over both interfaces."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(C_GATED_EXIT3_PROG, "c", fixed_pass=1),
+                    filename="p.c", wait=1.5) as w:
+        _stop_in_the_function(w, C_GATED_LINE, START_TIMEOUT_S)
+        program = set(procinfo.descendants(w.proc.pid)) - set(_children(w, "gdb"))
+        assert program, "gdb should have started the program"
+        _exits_with_3_said_once(w, gate, program, moment)
+
+
 # The program would write a file on the line after its stop.
 JDB_AFTER_QUIT_FILE = "ran-after-quit"
 JDB_AFTER_QUIT_PROG = (

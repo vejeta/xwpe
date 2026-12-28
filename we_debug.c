@@ -18114,8 +18114,12 @@ static int e_d_jdb_feed(FENSTER *f)
             n, e_d_jdb_reply.len, e_d_jdb_reply.buf);
   e_d_jdb_note_live_answers(e_d_jdb_reply.buf);
   e_d_jdb_note_deferred_sets(e_d_jdb_reply.buf);
-  if (e_ds_jdb_says_end(e_d_jdb_reply.buf) ||
-      e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
+  if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
+  {
+   e_d_dbg.end_expected = 1;    /* the stop says the end, behind a box too */
+   fed = E_D_FEED_STOPPED;
+  }
+  else if (e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
    fed = E_D_FEED_STOPPED;
   else if (e_d_jdb_says_suspended(e_d_jdb_reply.buf))
    fed = e_d_jdb_pause_stop();
