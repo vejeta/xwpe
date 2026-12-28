@@ -9816,6 +9816,32 @@ static void ws_left_folders_come(FENSTER *f, int rootfd)
 }
 
 /**
+ * ws_old_folders_make - Make again the folders the checkpoint saw that are gone, and name them.
+ *
+ * What the user gets: a run that moved or removed an empty folder of his does not leave him without it after r.
+ */
+static void ws_old_folders_make(FENSTER *f, int rootfd)
+{
+ WsIdent now;
+ size_t size;
+ int i;
+
+ if (ck_mode == WS_CK_KEPT) return;          /* no record of the checkpoint to go by */
+ ws_folders_then_take();
+ for (i = 0; i < ck_folders_then.folders; i++) {
+  const char *path = ck_folders_then.folder[i].path, *rel = ws_workspace_rel(path);
+  char *line;
+
+  if (!rel) continue;
+  ws_ident_take(path, &now, &size);
+  if (now.what != WS_ID_GONE || ws_revert_remake_folders(f, rootfd, rel) != 0) continue;
+  line = wpe_fmt_dup("Made the folder %s again, which was there before the run.", ws_path_under_root(path, ck_dir));
+  if (line) wpe_ai_pane_note(f, line);
+  free(line);
+ }
+}
+
+/**
  * ws_left_folders_go - The files are back: take away the folders of the run that hold nothing but such folders.
  * @f: any window of the editor.
  *
@@ -9846,6 +9872,7 @@ static void ws_left_folders_go(FENSTER *f)
   gone++;
  }
  ws_left_folders_named(f, &l, went, gone);
+ ws_old_folders_make(f, rootfd);
  for (i = 0; i < l.n; i++)
   if (ws_left_folder_top(&l, i) == i && ws_bits_folder_now(l.folder[i].path, &bits, &look)) ws_folder_stays(l.folder[i].path);
  free(l.folder);

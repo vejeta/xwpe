@@ -345,6 +345,25 @@ def test_beside_a_closed_folder_of_his_no_folder_of_the_run_is_passed_over(tmp_p
         (ws.dir / "shut").chmod(0o700)
 
 
+# @scenario SC-ai-revert-tree-13
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("command", ["mv hers theirs", "rmdir hers"], ids=["moved", "removed"])
+def test_an_empty_folder_the_run_moved_or_removed_is_there_again_after_r(tmp_path, command, git):
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command %s; echo run > b.txt@@TURN@@DONE ok" % command)
+    (ws.dir / "b.txt").write_text("before\n")
+    if git:
+        ws.commit("b.txt")
+    (ws.dir / "hers").mkdir()
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="r"), shown(s)
+        assert wait_screen(s, "reverted", 20), shown(s)
+        assert (ws.dir / "hers").is_dir() and not (ws.dir / "theirs").exists(), shown(s)
+
+
 # @scenario SC-ai-revert-tree-08
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_after_a_kill_in_the_middle_an_empty_folder_that_may_be_his_stays(tmp_path, git):
