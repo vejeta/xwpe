@@ -16370,22 +16370,25 @@ static const struct { const char *variable; int own, general; } ws_identity_from
 /**
  * ws_identity_part - One value a commit carries by the settings @set, or "" when they do not say.
  * @project: with what the facts say of each setting's file, or NULL; @from_project: receives whether the value is the
- * project's, when not NULL.
+ * project's, when not NULL.  A project that sets author.* or committer.* to nothing sends the commit to user.*: that
+ * value is the project's doing too, though it stands in the user's own file.
  */
 static const char *ws_identity_part(char *const set[WPE_GIT_IDENTITY_VALUES], size_t part,
                                     const unsigned char *project, int *from_project)
 {
  const char *exported = getenv(ws_identity_from[part].variable);
- int key = ws_identity_from[part].own;
+ int key = ws_identity_from[part].own, blanked = 0;
 
  if (from_project) *from_project = 0;
  if (exported && *exported)
   return exported;
- if (!set[key] || !*set[key])
+ if (!set[key] || !*set[key]) {
+  blanked = from_project && set[key] && project[key];
   key = ws_identity_from[part].general;
+ }
  if (!set[key])
   return "";
- if (from_project) *from_project = project[key];
+ if (from_project) *from_project = blanked || project[key];
  return set[key];
 }
 
