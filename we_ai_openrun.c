@@ -2,6 +2,8 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #include "we_ai_ckrec.h"
 #include "we_ai_lines.h"
@@ -463,4 +465,40 @@ void wpe_openrun_free(WpeOpenRun *o)
  free(o->alternate);
  free(o->engine_start);
  memset(o, 0, sizeof *o);
+}
+
+/* A hosted engine's turn has ended, and when: the engine writes on its own, and so does the user from then on. */
+static int openrun_turn_is_over;
+static struct timespec openrun_turn_ended;
+
+/** wpe_openrun_turn_over - See we_ai_openrun.h.  The fine clock: no stamp made before it is ahead of it. */
+void wpe_openrun_turn_over(int over)
+{
+ openrun_turn_is_over = over && clock_gettime(CLOCK_REALTIME, &openrun_turn_ended) == 0;
+}
+
+/** wpe_openrun_after_turn - See we_ai_openrun.h. */
+int wpe_openrun_after_turn(const char *path)
+{
+ WpeSeenMoment ended;
+ WpeSeen seen;
+
+ if (!openrun_turn_is_over) return 0;
+ ended.moment_at = openrun_turn_ended;
+ return wpe_seen_look_name(path, 0, &seen) != 0 || !wpe_seen_changed_no_later(&seen, &ended);
+}
+
+/** wpe_openrun_written_since - See we_ai_openrun.h. */
+int wpe_openrun_written_since(const char *path, time_t since)
+{
+ const char *slash = strrchr(path, '/');
+ struct stat st;
+ char *folder;
+ int rc;
+
+ if (lstat(path, &st) == 0) return st.st_ctime >= since;
+ folder = slash ? strndup(path, (size_t)(slash - path)) : NULL;
+ rc = !folder || stat(folder, &st) != 0 || st.st_ctime >= since;
+ free(folder);
+ return rc;
 }

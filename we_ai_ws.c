@@ -2627,9 +2627,6 @@ static int ws_open_rests;            /* nothing of the run is at work: a session
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
 static long ws_open_engine;          /* the hosted engine that lives, 0 for none, and which process that is */
 static char ws_open_engine_start[WPE_JOURNAL_OWNER_MAX];
-/* A hosted engine's turn has ended, and when: the engine writes on its own, and so does the user from then on. */
-static int ws_turn_is_over;
-static WpeSeenMoment ws_turn_ended;
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -3238,7 +3235,7 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  if (wpe_ai_changeset_unseen()) (void)wpe_ai_changeset_keep(f, 0);   /* its caller shows it first; what it could not show, the next start does */
  wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
- ws_turn_is_over = 0;
+ wpe_openrun_turn_over(0);
  ck_serial++;
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
  built =ws_checkpoint_build(f, scope, nscope);
@@ -8826,12 +8823,6 @@ static void ws_folder_mark(const char *path, char *hex)
  (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
 }
 
-/** wpe_ai_checkpoint_turn_over - See we_ai.h. */
-void wpe_ai_checkpoint_turn_over(int over)
-{
- ws_turn_is_over = over && clock_gettime(CLOCK_REALTIME, &ws_turn_ended.moment_at) == 0;
-}
-
 /**
  * ws_changed_after_the_turn - Was this file changed once the hosted engine's turn had ended?
  * @path: the file; @now: what is in it.
@@ -8844,12 +8835,11 @@ void wpe_ai_checkpoint_turn_over(int over)
 static int ws_changed_after_the_turn(const char *path, const WsIdent *now)
 {
  char real[WPE_PATH_SIZE];
- WpeSeen seen;
 
- if (!ws_turn_is_over || (now->what != WS_ID_FILE && now->what != WS_ID_LINK)) return 0;
+ if (now->what != WS_ID_FILE && now->what != WS_ID_LINK) return 0;
  if (now->what == WS_ID_FILE && ws_open_real_name(path, real, sizeof real) == 0 && wpe_ckrec_is_wrote(ck_rec, real, now->sha))
   return 0;
- return wpe_seen_look_name(path, 0, &seen) != 0 || !wpe_seen_changed_no_later(&seen, &ws_turn_ended);
+ return wpe_openrun_after_turn(path);
 }
 
 /**
@@ -18359,25 +18349,6 @@ static int ws_round_git_silent(void)
 }
 
 /**
- * ws_written_since - Was this name written, made or taken away since @since?
- *
- * What the user gets: a file he edited before the engine was told to end is not named among its last writes.  Of a
- * file that is gone, its folder says when; when nothing says, the file is taken for written.
- */
-static int ws_written_since(const char *path, time_t since)
-{
- char folder[WPE_PATH_SIZE];
- const char *slash;
- struct stat st;
-
- if (lstat(path, &st) == 0) return st.st_ctime >= since;
- slash = strrchr(path, '/');
- if (!slash || WPE_FMT_SHOWN(folder, "%.*s", (int)(slash - path), path) == WPE_FMT_FAILED || stat(folder, &st) != 0)
-  return 1;
- return st.st_ctime >= since;
-}
-
-/**
  * ws_kept_add_since - Put what a later look found beside the list.
  * @c/@n: the rows of the look.  Return: how many files were added.
  *
@@ -18391,7 +18362,7 @@ static int ws_kept_add_since(const ws_change *c, int n)
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
-  if (wpe_kept_find(&ck_kept, c[i].path) || !ws_written_since(c[i].path, ck_look_since)) continue;
+  if (wpe_kept_find(&ck_kept, c[i].path) || !wpe_openrun_written_since(c[i].path, ck_look_since)) continue;
   if (!ck_kept.root) {
    if (wpe_kept_begin(&ck_kept, ck_rdir) != 0) break;
    ws_kept_stopped(&ck_kept);

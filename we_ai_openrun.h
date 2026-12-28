@@ -121,4 +121,28 @@ int   wpe_openrun_steer_read(WpeRunHashes *h, const char *text);
 
 void wpe_openrun_free(WpeOpenRun *o);
 
+/* ---- when was it changed? ----
+   The record and the review decide by what a file holds.  Where that cannot say who wrote it, this file says only
+   whether it was changed after the run had stopped writing, to leave such a file to the user. */
+
+/** A turn of a hosted engine begins (@over 0), or its result has come (1): the moment is kept. */
+void wpe_openrun_turn_over(int over);
+
+/**
+ * wpe_openrun_after_turn - Was this name changed once the hosted engine's turn had ended?
+ *
+ * What the user gets: a file he edits in another program while the look after the turn is still to come is not
+ * taken for the engine's.
+ * Return: 1 when it was changed later, or nothing can say; 0 when not, or no turn has ended.
+ */
+int wpe_openrun_after_turn(const char *path);
+
+/**
+ * wpe_openrun_written_since - Was this name written, made or taken away in or after the second @since?
+ *
+ * What the user gets: a file he edited before the engine was told to end is not named among its last writes.  Of a
+ * file that is gone, its folder says when; when nothing says, the file is taken for written.
+ */
+int wpe_openrun_written_since(const char *path, time_t since);
+
 #endif /* WE_AI_OPENRUN_H */

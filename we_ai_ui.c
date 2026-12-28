@@ -24,6 +24,7 @@
 #include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
+#include "we_ai_openrun.h"
 #include "we_ai_wait.h"
 #include "we_ai_opgen.h"
 #include "we_startcmd.h"
@@ -29235,7 +29236,7 @@ static void host_turn_look(void *data)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
- wpe_ai_checkpoint_turn_over(1);            /* before anything of ours: what changes from here is not the turn's */
+ wpe_openrun_turn_over(1);                  /* before anything of ours: what changes from here is not the turn's */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
@@ -29323,7 +29324,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
- wpe_ai_checkpoint_turn_over(0);
+ wpe_openrun_turn_over(0);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();
