@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gui_owner  # noqa: E402
 import procinfo  # noqa: E402
 
-LET_GO, ASK, MEMBERS = b"\0", b"q", b"m"
+LET_GO, ASK, MEMBERS, ALONE = b"\0", b"q", b"m", b"a"
 KEEP_FD = 3
 BOUND_S = 2            # the bound for what an order or an end of file must do
 WATCH_S = 1.5          # how long a program that must live is watched: past the keeper's own grace
@@ -127,7 +127,7 @@ class Group:
             pass
 
     def ask(self):
-        """MEMBERS, or b"" when the keeper has ended, or None when it did not answer in the bound."""
+        """MEMBERS or ALONE, or b"" when the keeper has ended, or None when it did not answer in the bound."""
         self.send(ASK)
         try:
             return self.editor.recv(1)
@@ -185,8 +185,8 @@ def _end_of_group(way):
     g = Group("leave")
     if way == "let-go":
         g.send(LET_GO)
-    elif g.ask() != b"":
-        fail("a keeper alone in its group answered instead of ending")
+    elif g.ask() != ALONE:
+        fail("a keeper alone in its group did not say so")
     if not gone_within(g.keeper):
         fail("the keeper did not end (%s)" % way)
     return g
@@ -281,8 +281,8 @@ def walk_orders():
     g.send(bytes([signal.SIGTERM]))
     if not gone_within(g.member):
         fail("an order of SIGTERM did not reach the group")
-    if g.ask() != b"":
-        fail("a keeper left alone answered instead of ending")
+    if g.ask() != ALONE:
+        fail("a keeper left alone did not say so")
     g = Group("member")
     g.send(LET_GO)
     if not gone_within(g.keeper):

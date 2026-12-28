@@ -35,6 +35,12 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#ifdef __linux__
+# include <stddef.h>
+# include <sys/syscall.h>
+# include <linux/filter.h>
+# include <linux/seccomp.h>
+#endif
 #ifdef F_GETPATH
 # include <sys/param.h>   /* MAXPATHLEN: the room F_GETPATH writes into */
 #endif
@@ -3351,6 +3357,399 @@ static void test_a_group_it_may_not_signal_is_not_empty(void)
 	wpe_child_rest_open_for_test(g, 0);
 }
 
+/* ---- the keeper of an assistant command's group --------------------------- */
+
+#define KEEPER_HELPER      "xwpe-contain"        /* built beside the test */
+#define WAIT_ALL_PROBE_ARG "--wait-all-probe"
+#define KEPT_JOB_SAYS_PID  "sleep 30 & echo $!; read go; exit 0"
+#define KEPT_DEAF_JOB      "sh -c 'trap \"\" TERM; echo $$; exec sleep 30' & read go; exit 0"
+#define NOT_KEPT_TRACE     "-> not kept\n"
+#define WAITED_SAYS        "waited"
+#define SAID_MAX           64
+
+static char keeper_path[PATH_MAX];
+
+/* What a command that waits for all its children does: with a child it did
+ * not start it would wait for that one to end. */
+static int wait_all_probe_main(void)
+{
+	while (wait(NULL) > 0 || errno == EINTR)
+		;
+	puts(WAITED_SAYS);
+	return 0;
+}
+
+/* The sandbox record of an assistant child that is not sandboxed. */
+static const WpeChildContain *unsandboxed(const char *prog)
+{
+	static WpeChildContain contain;
+
+	memset(&contain, 0, sizeof contain);
+	contain.name = "test";
+	contain.prog = prog;
+	contain.envp = environ;
+	return &contain;
+}
+
+static void spec_ai(WpeChildSpec *spec, char **argv, const char *script)
+{
+	spec_sh(spec, argv, script);
+	spec->origin = WPE_CHILD_ORIGIN_AI;
+	spec->contain = unsandboxed("/bin/sh");
+	spec->rest = WPE_CHILD_REST_WITH_LEADER;
+	spec->stdin_null = 0;
+	spec->keeper = keeper_path;
+}
+
+static int start_ai(Run *r, const char *script)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(r, 0, sizeof *r);
+	spec_ai(&spec, argv, script);
+	return wpe_child_start(&spec, &r->c, on_ended, r);
+}
+
+/* Let the shell that reads a line go on and end, and take its report. */
+static void release_leader(Run *r)
+{
+	chk("the shell was told to end", write(r->c.in_fd, "go\n", 3), 3);
+	loop_until_ended(r, 1, SLACK_MS);
+	chk("the shell's end was reported", r->calls, 1);
+}
+
+static void close_all_ends(Run *r)
+{
+	if (r->c.in_fd >= 0)
+		close(r->c.in_fd);
+	r->c.in_fd = WPE_CHILD_NO_FD;
+	close_ends(r);
+}
+
+/* The keeper in the group @group, or 0; -1 where no process table says. */
+static pid_t keeper_in_group(pid_t group)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	char path[PATH_MAX], line[512], *at;
+	pid_t found = 0;
+	long pgrp;
+	FILE *f;
+
+	if (!d || access("/proc/self/stat", R_OK) != 0) {
+		if (d)
+			closedir(d);
+		return -1;
+	}
+	while (!found && (e = readdir(d)) != NULL) {
+		if (atol(e->d_name) <= 0)
+			continue;
+		snprintf(path, sizeof path, "/proc/%ld/stat", atol(e->d_name));
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (fgets(line, sizeof line, f) && strstr(line, "(" KEEPER_HELPER ")") &&
+		    (at = strrchr(line, ')')) != NULL &&
+		    sscanf(at + 1, " %*c %*d %ld", &pgrp) == 1 && pgrp == (long)group)
+			found = (pid_t)atol(e->d_name);
+		fclose(f);
+	}
+	closedir(d);
+	return found;
+}
+
+static int times_traced(const char *what)
+{
+	const char *at = traced;
+	int n = 0;
+
+	while ((at = strstr(at, what)) != NULL) {
+		n++;
+		at += strlen(what);
+	}
+	return n;
+}
+
+/* A group the user's `kill -STOP` or the command itself stopped has a keeper
+ * that cannot answer: the editor waits a moment at most and takes the group
+ * for one that has members, and the end it asks for is carried out when the
+ * group goes on. */
+static void test_a_stopped_group_never_holds_the_editor(void)
+{
+	static Run r;
+	pid_t leader, job;
+	long t0;
+
+	begin_with_no_earlier_record();
+	chk("start", start_ai(&r, KEPT_DEAF_JOB), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	release_leader(&r);
+	chk("the group is stopped", kill(-leader, SIGSTOP), 0);
+	t0 = now_ms();
+	chk("a stopped group has members", wpe_child_group_gone(leader), 0);
+	chk_true("and the editor was not held", now_ms() - t0 < SLACK_BOUND_MS);
+	wpe_child_rest_end(leader, SIGTERM);
+	chk("the group goes on", kill(-leader, SIGCONT), 0);
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	until_gone(job);
+	chk_true("and the end asked of it is carried out", child_pid_reaped(job));
+	close_all_ends(&r);
+}
+
+/* The keeper is all the editor has to reach a group whose shell is gone.
+ * Killed (by the command, by the system), nothing is sent to a number that
+ * may be another program's: the job is left running and the trace says it. */
+static void test_a_lost_keeper_signals_nothing(void)
+{
+	static Run r;
+	pid_t leader, job, keeper;
+
+	begin_with_no_earlier_record();
+	chk("start", start_ai(&r, KEPT_JOB_SAYS_PID), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	keeper = keeper_in_group(leader);
+	if (keeper < 0) {
+		printf("SKIP: no process table to find the keeper in\n");
+		wpe_child_end(&r.c, SIGKILL);
+		loop_until_ended(&r, 1, SLACK_MS);
+		close_all_ends(&r);
+		return;
+	}
+	chk_true("the command has a keeper in its group", keeper > 0);
+	trace_begin();
+	if (keeper > 0)
+		kill(keeper, SIGKILL);
+	release_leader(&r);
+	loop_for(WPE_CHILD_END_GRACE_MS + SLACK_BASE_MS);
+	chk_true("the job was not signalled", !child_pid_ended(job));
+	chk("the trace says once that it is not kept", times_traced(NOT_KEPT_TRACE), 1);
+	chk("and the group is no longer followed", wpe_child_rest_census_for_test(0), 0);
+	trace_end();
+	kill_known(job);
+	until_gone(job);
+	close_all_ends(&r);
+}
+
+/* A helper that cannot be run costs the user nothing but the guarantee: the
+ * command runs, and the next start has its keeper. */
+static void test_a_command_without_a_keeper_runs_and_the_next_has_one(void)
+{
+	static Run r, next;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t job;
+
+	begin_with_no_earlier_record();
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, KEPT_JOB_SAYS_PID);
+	spec.keeper = "/nonexistent/helper";
+	trace_begin();
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	job = read_pid(r.c.out_fd);
+	chk_true("the command runs", job > 0);
+	release_leader(&r);
+	loop_until_no_record(SLACK_MS);
+	chk("the trace says it is not kept", times_traced(NOT_KEPT_TRACE), 1);
+	chk_true("and nothing was sent to the job", !child_pid_ended(job));
+	trace_end();
+	kill_known(job);
+	until_gone(job);
+	close_all_ends(&r);
+
+	chk("the next start", start_ai(&next, KEPT_JOB_SAYS_PID), 0);
+	job = read_pid(next.c.out_fd);
+	chk_true("has its keeper", keeper_in_group(next.c.pid) != 0);
+	release_leader(&next);
+	until_gone(job);
+	chk_true("which ends what the shell leaves", child_pid_reaped(job));
+	close_all_ends(&next);
+}
+
+/* What the user starts himself is his: no keeper, whatever the spec holds. */
+static void test_a_command_of_the_users_has_no_keeper(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, "echo $$; read go");
+	spec.origin = WPE_CHILD_ORIGIN_USER;
+	spec.contain = NULL;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	chk_true("it runs", read_pid(r.c.out_fd) > 0);
+	chk_true("with no keeper beside it", keeper_in_group(r.c.pid) <= 0);
+	release_leader(&r);
+	close_all_ends(&r);
+}
+
+/* A command that waits for all its children, or reads its output to the end,
+ * sees only what it started. */
+static void test_the_keeper_is_no_child_of_the_command_and_holds_no_output(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[3], said_out[SAID_MAX];
+	size_t n = 0;
+	ssize_t got = -1;
+	long deadline;
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, "");
+	argv[0] = (char *)self_path;
+	argv[1] = (char *)WAIT_ALL_PROBE_ARG;
+	argv[2] = NULL;
+	spec.argv = argv;
+	spec.contain = unsandboxed(self_path);
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	deadline = now_ms() + SLACK_MS;
+	while (got != 0 && n < sizeof said_out - 1 && now_ms() < deadline) {
+		got = read(r.c.out_fd, said_out + n, sizeof said_out - 1 - n);
+		if (got > 0)
+			n += (size_t)got;
+		else if (got < 0)
+			wpe_fd_poll(LOOP_SLICE_MS);
+	}
+	said_out[n] = '\0';
+	chk("its output came to its end", got, 0);
+	chk_true("after it waited for its children", strstr(said_out, WAITED_SAYS) != NULL);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("and it ended", r.calls, 1);
+	if (!r.calls) {
+		wpe_child_end(&r.c, SIGKILL);
+		loop_until_ended(&r, 1, SLACK_MS);
+	}
+	close_all_ends(&r);
+}
+
+/* The keeper is made while 0, 1 and 2 are still the editor's: an editor whose
+ * output goes to a pipe must not have it held open by a command's keeper. */
+static void test_the_keeper_holds_nothing_of_the_editors(void)
+{
+	static Run r;
+	struct pollfd end;
+	int out[2], mine;
+	char byte;
+
+	fflush(stdout);
+	mine = dup(STDOUT_FILENO);
+	chk("a pipe stands for the editor's output", pipe(out), 0);
+	chk("it is the output now", dup2(out[1], STDOUT_FILENO), STDOUT_FILENO);
+	close(out[1]);
+	chk_true("start", start_ai(&r, "echo $$; read go") == 0);
+	dup2(mine, STDOUT_FILENO);
+	close(mine);
+	chk_true("the command runs", read_pid(r.c.out_fd) > 0);
+	end.fd = out[0];
+	end.events = POLLIN;
+	while (poll(&end, 1, (int)SLACK_MS) < 0 && errno == EINTR)
+		;
+	chk("the output of the editor came to its end", (end.revents & POLLHUP) != 0 && read(out[0], &byte, 1) == 0, 1);
+	close(out[0]);
+	release_leader(&r);
+	close_all_ends(&r);
+}
+
+/* A command that stops its own group as its first act does not stop the
+ * editor, and can still be ended. */
+static void test_a_command_that_stops_its_group_can_be_ended(void)
+{
+	static Run r;
+	long t0;
+
+	chk("start", start_ai(&r, "echo $$; kill -STOP 0; sleep 30"), 0);
+	chk_true("it runs", read_pid(r.c.out_fd) > 0);
+	t0 = now_ms();
+	chk("its group has members", wpe_child_group_gone(r.c.pid), 0);
+	chk_true("the editor was not held", now_ms() - t0 < SLACK_BOUND_MS);
+	wpe_child_end(&r.c, SIGKILL);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("it ended", r.calls, 1);
+	close_all_ends(&r);
+}
+
+/* The editor's end of the keeper's socket says by closing that the editor is
+ * gone, so no program it starts may hold it too. */
+static void test_the_keepers_socket_is_in_no_other_program(void)
+{
+	static Run r;
+	char before[FD_SCAN_MAX];
+	struct stat st;
+	int fd, sockets = 0;
+
+	for (fd = 0; fd < FD_SCAN_MAX; fd++)
+		before[fd] = fcntl(fd, F_GETFD) >= 0;
+	chk("start", start_ai(&r, KEPT_JOB_SAYS_PID), 0);
+	for (fd = 0; fd < FD_SCAN_MAX; fd++) {
+		if (before[fd] || fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode))
+			continue;
+		sockets++;
+		chk("a socket of the start is closed on exec", fcntl(fd, F_GETFD) & FD_CLOEXEC, FD_CLOEXEC);
+	}
+	chk("the start left one socket", sockets, 1);
+	chk_true("the job runs", read_pid(r.c.out_fd) > 0);
+	release_leader(&r);
+	loop_until_no_record(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	close_all_ends(&r);
+}
+
+/* A child that could not leave the editor's group gets no keeper: the keeper
+ * signals the group it is in, which would be the user's shell job.  In a
+ * process of its own, in a group of its own, which stands for that job; it
+ * answers on a pipe, the reaper of the rows before it being installed. */
+static void test_a_child_that_has_no_group_of_its_own_gets_no_keeper(void)
+{
+#ifdef __linux__
+	static struct sock_filter filter[] = {
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_setsid, 1, 0),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_setpgid, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+	};
+	static struct sock_fprog refuse = { sizeof filter / sizeof filter[0], filter };
+	static Run r;
+	int answer[2];
+	struct pollfd heard;
+	char verdict = 'n';
+	pid_t editor;
+
+	chk("a pipe for the answer", pipe(answer), 0);
+	fflush(stdout);
+	editor = fork();
+	if (editor == 0) {
+		fails = 0;
+		chk("a group of its own", setpgid(0, 0), 0);
+		if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+		    prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &refuse) != 0) {
+			printf("SKIP: no system call filter here\n");
+		} else {
+			chk("start", start_ai(&r, "echo $$; read go"), 0);
+			chk_true("it runs", read_pid(r.c.out_fd) > 0);
+			chk("no keeper in the editor's group", keeper_in_group(getpgrp()), 0);
+			release_leader(&r);
+		}
+		fflush(stdout);
+		verdict = fails ? 'n' : 'y';
+		_exit(write(answer[1], &verdict, 1) == 1 ? 0 : 1);
+	}
+	close(answer[1]);
+	heard.fd = answer[0];
+	heard.events = POLLIN;
+	while (poll(&heard, 1, (int)SLACK_MS) < 0 && errno == EINTR)
+		;
+	chk_true("the editor in a group of its own answered",
+	         read(answer[0], &verdict, 1) == 1 && verdict == 'y');
+	close(answer[0]);
+	until_gone(editor);
+#endif
+}
+
 /** run_named_row - Run one row under a hang guard of its own, armed afresh: a
  * row that waits out the end ladder several times on a loaded machine is
  * given the whole time, never what the rows before it left over, and a row
@@ -3412,7 +3811,11 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], TTY_PROBE_ARG) == 0)
 		return tty_probe_main();
+	if (argc > 1 && strcmp(argv[1], WAIT_ALL_PROBE_ARG) == 0)
+		return wait_all_probe_main();
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
+	chk_true("the keeper's helper is built beside the test",
+	         realpath(KEEPER_HELPER, keeper_path) != NULL);
 	bound_the_descriptor_table();
 	WpeChildWakeOpen();
 	wpe_child_say_set(on_say);
@@ -3491,6 +3894,15 @@ int main(int argc, char **argv)
 	run_row(test_a_start_made_inside_a_start_takes_a_slot_of_its_own);
 	run_row(test_a_child_the_owner_no_longer_follows_is_not_signalled);
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
+	run_row(test_a_stopped_group_never_holds_the_editor);
+	run_row(test_a_lost_keeper_signals_nothing);
+	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
+	run_row(test_a_command_of_the_users_has_no_keeper);
+	run_row(test_the_keeper_is_no_child_of_the_command_and_holds_no_output);
+	run_row(test_the_keeper_holds_nothing_of_the_editors);
+	run_row(test_a_command_that_stops_its_group_can_be_ended);
+	run_row(test_the_keepers_socket_is_in_no_other_program);
+	run_row(test_a_child_that_has_no_group_of_its_own_gets_no_keeper);
 
 	if (fails) {
 		printf("%d failure(s)\n", fails);

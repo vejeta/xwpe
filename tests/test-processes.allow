@@ -47,6 +47,7 @@ tests/harness/harness.py HC 1 a collection-only run started with cwd at the top 
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
 tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused
+tests/test_child.c HD 2 stops and continues the group of the command the row started, which holds only that command's processes while its keeper lives
 tests/keep_walk.py HD 3 the walk ends the stand-ins of the user's programs it made itself, in a namespace of its own where it is the first process: no number can be anybody else's
 # Rule HS: a child made without a Popen, which the owner's registry cannot
 # see.  Counted with the reason the code forks; a count may only fall.

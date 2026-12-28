@@ -87,14 +87,13 @@ static void keep_editor_gone(pid_t group)
 }
 
 /**
- * keep_answer - Tell the editor that the group has members.  A write that
- * fails means the editor's end is closed, which the next read says.
+ * keep_answer - Answer the editor's question: the group has members, or the
+ * keeper is alone in it.  A write that fails means the editor's end is
+ * closed, which the next read says.
  */
-static void keep_answer(void)
+static void keep_answer(char answer)
 {
- const char members = WPE_KEEP_MEMBERS;
-
- if (write(WPE_KEEP_FD, &members, 1) != 1)
+ if (write(WPE_KEEP_FD, &answer, 1) != 1)
   return;
 }
 
@@ -109,8 +108,11 @@ static int keep_order(pid_t group, unsigned char byte)
  if (byte == WPE_KEEP_ASK)
  {
   if (keep_alone(group))
+  {
+   keep_answer(WPE_KEEP_ALONE);
    return 0;
-  keep_answer();
+  }
+  keep_answer(WPE_KEEP_MEMBERS);
  }
  else if (byte < NSIG)
   keep_signal(group, byte);

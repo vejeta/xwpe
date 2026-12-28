@@ -452,7 +452,8 @@ static inline const char *wpe_contain_ipc_word(int abi)
      editor -> keeper, one byte each:
        a signal's number: send it to the group;
        WPE_KEEP_ASK: is anybody left but you?  With members it answers
-                     WPE_KEEP_MEMBERS; alone it ends;
+                     WPE_KEEP_MEMBERS; alone it answers WPE_KEEP_ALONE
+                     and ends, so the editor need not look for itself;
        WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing.
      The editor's end closes with no let go: the editor is gone, and the keeper
      ends the group (SIGTERM, then SIGKILL after the grace). */
@@ -460,6 +461,7 @@ static inline const char *wpe_contain_ipc_word(int abi)
 #define WPE_KEEP_FD       3
 #define WPE_KEEP_ASK      'q'
 #define WPE_KEEP_MEMBERS  'm'
+#define WPE_KEEP_ALONE    'a'
 #define WPE_KEEP_LET_GO   0
 #define WPE_KEEP_GRACE_MS      1000     /* what a command has to end once its editor has gone */
 #define WPE_KEEP_GRACE_STEP_MS 50       /* and how often the keeper looks meanwhile */

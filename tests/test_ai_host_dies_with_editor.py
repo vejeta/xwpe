@@ -1,4 +1,4 @@
-"""A hosted engine does not outlive an editor that is killed outright.
+"""A hosted engine, and a command's job, do not outlive an editor that is killed outright.
 
 The editor is killed with SIGKILL (a crash, the out-of-memory killer): it gets no time to end anything.  What the
 system can do is end the process the editor forked, by the parent-death signal; what that process started is left.
@@ -23,6 +23,7 @@ SEED = "int main(void){return 0;}\n"
 GONE_WITHIN_S = 5            # after the kill, before scaling
 POLL_S = 0.1
 FOUND_WITHIN_S = 30
+JOB_LIVES_S = 60             # the row ends it long before
 
 pytestmark = [requires("enable-ai-agent-host"),
               pytest.mark.skipif(not procinfo.parent_death_signal(), reason="no parent-death signal on this system")]
@@ -85,6 +86,72 @@ def _end_by_number(pids):
             os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):      # gone, or a process of another user's namespace: not ours to end
             pass
+
+
+def _start_job(folder, force, deaf):
+    """An editor whose assistant runs a command with a job under a shell; the job's number as the host sees it."""
+    job = folder / "job.py"
+    job.write_text("import signal\n"
+                   "signal.alarm(%d)                 # ends it if the row does not\n" % JOB_LIVES_S
+                   + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if deaf else "") +
+                   "signal.pause()\n")
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_MOCK_REPLY": "TOOL run_command python3 %s; true\n@@END@@TURN@@DONE ok" % job.name,
+           "XWPE_AI_TRACE": str(folder / "a.trace")}
+    if force:
+        env["XWPE_AI_CONTAIN_FORCE"] = force
+    return WpeSession(str(folder), SEED, env_extra=env, filename="t.c"), str(job.name)
+
+
+def _running_job(s, name, folder):
+    """Ask the assistant for the command and return the numbers of the job's processes."""
+    s.key(ALT.AI)
+    s.key("g", delay=0.5)
+    s.key("work")
+    s.key("\r", delay=0.8)
+    assert wait_until(s, lambda: _with_word(name, s.proc.pid), FOUND_WITHIN_S,
+                      what="the command's job to run"), (folder / "a.trace").read_text()[-600:]
+    return _with_word(name, s.proc.pid)
+
+
+# @scenario SC-ai-host-dies-with-editor
+@pytest.mark.parametrize("deaf", [False, True], ids=["plain", "ignores-term"])
+@pytest.mark.parametrize("force", ["", "none"], ids=["sandbox-if-any", "no-sandbox"])
+def test_job_of_a_command_ends_with_a_killed_editor(tmp_path, force, deaf):
+    """What a command of the assistant's left under its shell is gone soon after the editor was killed."""
+    session, name = _start_job(tmp_path, force, deaf)
+    seen = []
+    try:
+        with session as s:
+            seen = _running_job(s, name, tmp_path)
+            s.kill_editor()
+            s.proc.wait()
+            gone = [pid for pid in seen if _gone_within_bound(pid)]
+    finally:
+        _end_by_number(seen)
+    assert gone == seen, "the job still ran after the editor was killed: %s of %s" % (set(seen) - set(gone), seen)
+
+
+# @scenario SC-ai-host-dies-with-editor
+def test_only_the_killed_editor_s_job_ends(tmp_path):
+    """Two editors, each with a command running: killing one leaves the other's job alone."""
+    folders = [tmp_path / "one", tmp_path / "two"]
+    seen = []
+    try:
+        for folder in folders:
+            folder.mkdir()
+        first, name = _start_job(folders[0], "none", False)
+        second, other = _start_job(folders[1], "none", False)
+        with first as a, second as b:
+            ours = _running_job(a, name, folders[0])
+            theirs = _running_job(b, other, folders[1])
+            seen = ours + theirs
+            a.kill_editor()
+            a.proc.wait()
+            assert all(_gone_within_bound(pid) for pid in ours), "the killed editor's job still ran"
+            assert not any(_is_gone(pid) for pid in theirs), "the other editor's job was ended too"
+    finally:
+        _end_by_number(seen)
 
 
 # @scenario SC-ai-host-dies-with-editor
