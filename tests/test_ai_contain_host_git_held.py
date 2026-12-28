@@ -21,7 +21,7 @@ from build_config import requires
 from contain_support import home_outside_emptied, read_text
 import host_git
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_until
+from wpe_driver import ALT, F2_KEY, WpeSession, pane_text_with_history, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -379,6 +379,103 @@ def test_a_project_file_the_users_settings_run_is_marked_in_the_review(tmp_path,
         assert wait_until(s, lambda: "[%s]" % word in "\n".join(s.display()), WAIT_S, what="the mark"), "\n".join(s.display())
         row = [line for line in s.display() if "[%s]" % word in line]
         assert name in row[0], "\n".join(s.display())
+
+
+#: A second file git runs or reads in the row's repository: when it is named, the watch has looked.
+WITNESS = ".husky/commit-msg"
+
+
+def _late_repository(settings):
+    return SEED + " && mkdir .husky && echo '# a' > .husky/pre-commit && echo '# a' > " + WITNESS + " && " + settings
+
+
+def _turn_over(run, s):
+    run.start(s)
+    assert wait_until(s, lambda: "turn complete" in "\n".join(s.display()), SEEN_S, what="the end of the turn"), \
+        "\n".join(s.display())
+
+
+def _go(run, s):
+    """The program the command left does its work now, after the turn."""
+    (run.ws / "go").write_text("")
+    assert wait_until(s, lambda: (run.ws / "went").exists(), SEEN_S, what="the plant")
+
+
+@pytest.mark.parametrize("end", ["on", "exit", "kill"])
+@pytest.mark.parametrize("how", ["a hooks folder", "an include"])
+def test_a_project_file_the_users_git_runs_changed_after_the_turn_is_named(tmp_path, home, how, end):
+    settings, name, _ = RUN_BY_HIS_GIT[how]
+    run = Session(tmp_path, home, plant=_later("echo '# b' >> " + name), before=_late_repository(settings))
+    os.mkfifo(run.ws / "go")
+    with run.editor(rows=60) as s:
+        _turn_over(run, s)
+        if end == "on":
+            _go(run, s)
+            assert wait_until(s, lambda: name in run.said(), SEEN_S, what="the naming"), run.said()
+            s._drain(1.5)
+            assert run.said().count(name) == 1 and "by you or by the command" in run.said(), run.said()
+        elif end == "exit":
+            os.kill(s.proc.pid, signal.SIGSTOP)          # no look between the change and the end
+            (run.ws / "go").write_text("")
+            assert wait_until(s, lambda: (run.ws / "went").exists(), SEEN_S, what="the plant")
+            (run.ws / "stop.now").write_text("")
+            os.kill(s.proc.pid, signal.SIGCONT)
+            assert wait_until(s, lambda: name in run.said(), SEEN_S, what="the naming at the end"), run.said()
+        else:
+            os.kill(s.proc.pid, signal.SIGSTOP)
+            _go(run, s)
+            s.kill_editor()
+            s._drain(3.0)
+    assert (run.ws / name).read_text() == "# a\n# b\n", "it was moved or put back"
+    if end == "kill":
+        with run.editor(rows=60) as s:
+            s._drain(1.0)
+            s.key(ALT.AI, delay=0.5)
+            s.key("O", delay=1.0)
+            assert wait_until(s, lambda: any(name in line and "[git " in line for line in s.display()), SEEN_S,
+                              what="the next editor's review"), "\n".join(s.display()) + run.said()
+
+
+def test_an_equal_text_written_anew_makes_no_line(tmp_path, home):
+    plant = _later("cp -p .husky/pre-commit copy && rm .husky/pre-commit && cp -p copy .husky/pre-commit")
+    run = Session(tmp_path, home, plant=plant, before=_late_repository("git config core.hooksPath .husky"))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        _go(run, s)
+        sh("echo '# c' >> " + WITNESS, run.ws)
+        assert wait_until(s, lambda: WITNESS in run.said(), SEEN_S, what="the witness"), run.said()
+        s._drain(1.0)
+        assert ".husky/pre-commit" not in run.said(), run.said()
+
+
+def test_a_save_of_his_own_is_not_named(tmp_path, home):
+    #: the file the editor has open is one the settings include
+    run = Session(tmp_path, home, before=_late_repository(
+        "git config core.hooksPath .husky && echo '# a' > t.c && git config include.path ../t.c"))
+    with run.editor() as s:
+        _turn_over(run, s)
+        s.key("\033", delay=0.5)
+        s.key("\0331", delay=0.5)
+        s.key("#mine ", delay=0.5)
+        s.key(F2_KEY, delay=1.0)
+        assert "#mine" in (run.ws / "t.c").read_text(), "\n".join(s.display())
+        sh("echo '# c' >> " + WITNESS, run.ws)
+        assert wait_until(s, lambda: WITNESS in run.said(), SEEN_S, what="the witness"), run.said()
+        s._drain(1.0)
+        assert "ws/t.c " not in run.said(), run.said()
+
+
+def test_a_git_switch_of_his_names_each_file_once(tmp_path, home):
+    before = (_late_repository("git config core.hooksPath .husky") + " && git add .husky && git commit -qm h && "
+              "git switch -qc other && echo '# o' >> .husky/pre-commit && git commit -qam o && git switch -q master")
+    run = Session(tmp_path, home, before=before)
+    with run.editor() as s:
+        _turn_over(run, s)
+        sh("git switch -q other", run.ws)
+        assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
+        s._drain(1.5)
+        assert run.said().count("[AI]") == 1, run.said()
 
 
 @pytest.mark.parametrize("end", ["exit", "kill"])

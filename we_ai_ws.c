@@ -2973,6 +2973,7 @@ static void ws_turn_over(void)
 /** wpe_ai_checkpoint_turn - See we_ai.h. */
 void wpe_ai_checkpoint_turn(WpeAiTurn says)
 {
+ wpe_gitwatch_turn(says != WPE_AI_TURN_OVER);
  if (says == WPE_AI_TURN_REPORTS) ws_turn.reported = 1;
  if (says == WPE_AI_TURN_OVER) ws_turn_over();
  if (says != WPE_AI_TURN_BEGINS) return;
@@ -18352,6 +18353,40 @@ static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnsw
  return 0;
 }
 
+#define WS_HOOK_SHIMS "_"    /* the name of such a folder */
+
+/**
+ * ws_facts_watch_hook_shims -A hooks folder of a hook tool that only calls the scripts above it (.husky/_):
+ * the folder above is run by git too.
+ */
+static void ws_facts_watch_hook_shims(const char *folder)
+{
+ const char *slash = strrchr(folder, '/');
+ char above[WPE_PATH_SIZE];
+
+ if (!slash || strcmp(slash + 1, WS_HOOK_SHIMS) != 0 || !wpe_runmark_by_name(ws_path_under_root(folder, ck_dir)) ||
+     wpe_path_copy(above, sizeof above, folder) != 0)
+  return;
+ above[slash - folder] = '\0';
+ wpe_gitwatch_run_place(above, 1);
+}
+
+/** ws_facts_watch - Hand what git runs or reads to the watch of a session, which names a later change of it. */
+static void ws_facts_watch(const WpeGitFacts *facts)
+{
+ size_t i;
+
+ for (i = 0; i < facts->n; i++) {
+  const WpeGitPlace *p = &facts->v[i];
+
+  wpe_gitwatch_run_place(p->lex, p->folder);
+  if (strcmp(p->lex, p->real) != 0)
+   wpe_gitwatch_run_place(p->real, p->folder);
+  if (p->folder)
+   ws_facts_watch_hook_shims(p->lex);
+ }
+}
+
 /**
  * ws_facts_collect - What git says it reads and runs, for every repository the review covers.
  * @facts: initialised; filled, and marked failed when any answer is missing.
@@ -18381,6 +18416,7 @@ static void ws_facts_collect(WpeGitFacts *facts)
  ws_user_answer_free(&user);
  wpe_git_scan_free(&s);
  wpe_contain_facts_files_set(NULL, 0);
+ ws_facts_watch(facts);
 }
 
 /* ===================== files git does not show ============================ */
@@ -20269,6 +20305,7 @@ static int ws_rest_take(WpeRest *r)
  */
 static void ws_rest_refresh(const char *path)
 {
+ wpe_gitwatch_own_write(path);
  if (ws_rest_serial && wpe_rest_again(&ws_rest, path) != 0)
   ws_rest_forget();                      /* the list is not whole any more */
 }
