@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On a screen of 8 or 9 rows, the question about a command a folder sets showed
+  no button.  Its answers stay on the screen now and the text is read in pages.
+  On 6 or 7 rows it says that Run it needs 8 rows.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

@@ -263,6 +263,12 @@ offered.  When @samp{Run it} is not offered at all (a file that could not be
 read, a screen under 30 columns or 6 rows), the sentence that says why is on
 the first page.
 
+On a screen of 8 or 9 rows the question and the folder are read in the pages
+too, so that the buttons stay on the screen.  A screen of 6 or 7 rows has no
+row to read on: the box says @samp{Run it needs 8 rows} and offers
+@samp{Use mine} and @samp{Cancel}.  Make the window taller and @samp{Run it}
+comes with the text.
+
 Run, Install and a debugger that need a build first ask before the build
 starts, at your key: @samp{Cancel} builds nothing, and nothing is asked when
 the build ends.  What only the build brings (it wrote a start-up file for the
