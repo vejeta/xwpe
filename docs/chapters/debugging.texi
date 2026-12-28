@@ -187,6 +187,10 @@ status row then names @samp{^F2 Quit}, which ends the session.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
 bar goes to that line.  A program that handles SIGINT itself is not
 stopped by it: the status row says so at its next stop.
+Under pdb, a step off the end of a function of yours that a library
+called, or past the last line of your script, runs through the library
+and opens none of its files.  A library file you have open, or a line of
+it with a breakpoint of yours, is shown at its stop as any file of yours.
 jdb is not sent a signal: it is told @code{suspend}, which stops every
 thread of the Java VM and leaves jdb with no current thread.  xwpe lists
 the threads, makes current the first one that runs your code, and puts

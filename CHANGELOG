@@ -3606,6 +3606,11 @@ Changes
   "Program exited.".  At times it was reported as "a68g ended unexpectedly
   (exit status 0)", for one when a menu was open as the program ended.
 
+* Under pdb, F8 off the end of a function of yours that a library called runs
+  through the library to your own line and opens none of its files.  A library
+  file you have open, or a line of it with a breakpoint of yours, is shown at
+  its stop like any file of yours.
+
 * Under pdb, a Pause while the script is in a call that does not return says
   that Python stops at its next line, and now also that ^F2 Quit ends the
   session.

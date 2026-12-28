@@ -18841,6 +18841,26 @@ static int e_d_pdb_file_is_library(const char *file);   /* (below) */
 static int e_d_gp_leave_library(ECNT *cn);               /* (below) */
 
 /**
+ * e_d_pdb_library_stop_is_wanted - Did the user ask to stand in this file of
+ * a library?
+ * @cn: the editor; @file, @line: where pdb stopped.
+ *
+ * What he gets: a library file he has open in a window, or one he set a
+ * breakpoint on this line of, is shown at its stop as any file of his, so
+ * F7 and F8 walk through it.
+ * Return: 1 when the stop is to be shown.
+ */
+static int e_d_pdb_library_stop_is_wanted(ECNT *cn, const char *file, int line)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_d_brk_window_shows(cn->f[i], file))
+   return(1);
+ return(e_d_brk_index_of(file, line) >= 0);
+}
+
+/**
  * e_d_pdb_stop_shown - The rest of a stop of pdb's that is no Pause in its
  * own code: step past Python's own code, follow Finish with "up", or show
  * the stop once pdb has answered what it asks.
@@ -18868,7 +18888,9 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  }
  r->finish_up = 0;
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
- if (file[0] && e_d_pdb_file_is_library(file) && e_d_gp_leave_library(f->ed))
+ if (file[0] && e_d_pdb_file_is_library(file) &&
+     !e_d_pdb_library_stop_is_wanted(f->ed, file, line) &&
+     e_d_gp_leave_library(f->ed))
   return;
  e_d_switch_out(0);
  e_d_gp_stop_ask(f->ed, file, line);

@@ -20,6 +20,8 @@ from wpe_driver import WpeSession, wait_trace, wait_until
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
 CTRL_G = "\x07"
+CTRL_W = "\x17"
+DOWN = "\x1b[B"
 PAUSE_START_S = 90         # a build, an adapter and the program's first words
 PAUSE_STOP_S = 15          # the stop after Pause
 RUN_TO_THE_WAIT_S = 4.0    # the program reaches the call it waits in by then
@@ -138,14 +140,16 @@ def test_pause_in_a_python_call_that_does_not_return_names_the_way_out(tmp_path)
 def test_pause_in_a_script_below_a_folder_named_lib_python_marks_his_line(tmp_path):
     require("python3")
     (tmp_path / "lib" / "python3").mkdir(parents=True)
-    with WpeSession(str(tmp_path), PY_SLEEP, filename="lib/python3/p.py", wait=2.0) as w:
+    with WpeSession(str(tmp_path), PY_IN_SUBPROCESS, filename="lib/python3/p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: "pdb" in _text(w), PAUSE_START_S,
-                          what="the session under pdb"), _text(w)
-        w._drain(RUN_TO_THE_WAIT_S)                       # the script is in its sleep
+        w._drain(RUN_TO_THE_WAIT_S)                       # the script waits in the library
         w.key(CTRL_G, "i", delay=0.5)
-        assert wait_until(w, lambda: w.mark_line() == PY_SLEEP_LINE, PAUSE_STOP_S,
-                          what="the mark on the line of the sleep"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() == 2, PAUSE_STOP_S,
+                          what="the mark on the line that calls the library"), _text(w)
+        assert "subprocess.py" not in _text(w), _text(w)
 
 
 # A crash on a thread whose whole stack is libc's (abort is its start routine): no line is his.
@@ -1548,6 +1552,87 @@ def test_f8_after_the_last_line_of_a_script_ends_the_program_under_pdb(tmp_path)
                           what="the end of the program"), _text(w)
         assert all(line is None or line <= PY_LINES for line in seen), \
             "a line past his script was marked: %r" % (seen,)
+
+
+# A library of his machine (below a site-packages folder) that calls his function, and a script that
+# hands it one twice.
+LIBRARY_HELPER = "def run(f):\n    f()\n    x = 1\n    return x\n"
+LIBRARY_HELPER_LINES = (1, 2)          # where F7 into run() stands: its "def", or its first line
+CALLS_A_LIBRARY = ("import sys\nsys.path.insert(0, 'site-packages')\nimport helper\n\n"
+                   "def mine():\n    a = 1\n\nhelper.run(mine)\nhelper.run(mine)\nprint('done')\n")
+CALLBACK_LINE = 6                      # "a = 1", in his function
+CALL_LINE = 8                          # the first "helper.run(mine)"
+STEPS_OUT_OF_THE_CALLBACK = 6
+
+
+def _library(tmp_path):
+    (tmp_path / "site-packages").mkdir()
+    (tmp_path / "site-packages" / "helper.py").write_text(LIBRARY_HELPER)
+
+
+ACTIVE_TITLE = "\u2715"                # the close button: only the active window's title has it
+
+
+def _marked_in_the_active_window(w):
+    """The marked line, counted from the active window's title, which stands
+    lower when another window is open behind it."""
+    mark = w.mark_line()
+    titles = [y for y, row in enumerate(w.display(drain=0)) if ACTIVE_TITLE in row]
+    if mark is None or not titles:
+        return None
+    return mark - (titles[0] - 1)
+
+
+def _active_title(w):
+    return "".join(row for row in w.display(drain=0) if ACTIVE_TITLE in row)
+
+
+def _stop_on_line(w, line):
+    """A breakpoint on @line of the script, and the program run to it."""
+    w.key(*([DOWN] * (line - 1)), delay=0.3)
+    w.key(CTRL_G, "b", delay=0.5)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: _marked_in_the_active_window(w) == line, PAUSE_START_S,
+                      what="the stop on line %d" % line), _text(w)
+
+
+# F8 off the end of a function of his that a library called goes through the library to his own
+# line: the library's file is not opened in his editor.
+# @scenario SC-debug-172
+def test_f8_off_his_function_a_library_called_ends_on_his_line_under_pdb(tmp_path):
+    require("python3")
+    _library(tmp_path)
+    with WpeSession(str(tmp_path), CALLS_A_LIBRARY, filename="p.py", wait=2.0) as w:
+        _stop_on_line(w, CALLBACK_LINE)
+        for _ in range(STEPS_OUT_OF_THE_CALLBACK):
+            if w.mark_line() in (CALL_LINE, CALL_LINE + 1):
+                break
+            w.key(F8, delay=1.5)
+            assert "p.py" in _active_title(w), _text(w)   # no window of the library's came up
+        assert wait_until(w, lambda: w.mark_line() in (CALL_LINE, CALL_LINE + 1), PAUSE_STOP_S,
+                          what="the mark back on his own call"), _text(w)
+
+
+# A library file he opened himself is stepped through as any file of his, and so is a breakpoint he
+# set in it after he closed it again.
+# @scenario SC-debug-172
+def test_f7_into_a_library_file_he_has_open_shows_it_under_pdb(tmp_path):
+    require("python3")
+    _library(tmp_path)
+    with WpeSession(str(tmp_path), CALLS_A_LIBRARY, filename="p.py", wait=2.0,
+                    args=["site-packages/helper.py"]) as w:
+        _stop_on_line(w, CALL_LINE)
+        w.key(F7, delay=1.5)
+        assert wait_until(w, lambda: "helper.py" in _active_title(w)
+                          and _marked_in_the_active_window(w) in LIBRARY_HELPER_LINES,
+                          PAUSE_STOP_S, what="the stop inside the library file"), _text(w)
+        w.key(DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)                     # in the library, below the stop
+        w.key(CTRL_W, delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "helper.py" in _active_title(w)
+                          and _marked_in_the_active_window(w) == 3, PAUSE_STOP_S,
+                          what="the stop on his breakpoint in the library"), _text(w)
 
 
 # Esc while a watch is asked: the wait is given up with a line that names the expression, and the
