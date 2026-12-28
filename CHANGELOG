@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An editor that is killed outright (kill -9, the out-of-memory killer, a
+  crash) no longer leaves the assistant's engine or a command's background
+  jobs running: an engine behind a shell kept writing.  A small process stays
+  beside each command of the assistant's and ends its whole group when the
+  editor is gone: it asks first, waits a second, then kills.  What you run
+  yourself is not touched.  A program that makes a session of its own leaves
+  the group and is not reached.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,
