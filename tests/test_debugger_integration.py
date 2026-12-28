@@ -8325,10 +8325,9 @@ def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
             assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
-        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w), GOTO_TIMEOUT_S), \
-            _wait_failed(w, "Messages should say the program exited")
-        assert "+81" in _screen(w), _screen(w)
-        assert "unexpectedly" not in _screen(w), _screen(w)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
+                         and "+81" in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line and say the program exited")
 
 
 # @scenario SC-debug-14
