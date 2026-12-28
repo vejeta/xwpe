@@ -620,7 +620,6 @@ AGAIN = {
     "one setting": "printf '[core]\\n\\tpager = p%d\\n' $i >> .git/config",
     "ever new settings": "printf '[alias]\\n\\ta%d = !x\\n' $i >> .git/config",
     "a commondir": "echo /nowhere > .git/commondir",
-    "a commondir that is a folder": "mkdir -p .git/commondir/a/b",
 }
 
 

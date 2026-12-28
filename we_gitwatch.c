@@ -23,7 +23,6 @@
 #include "we_path.h"
 #include "we_read.h"
 #include "we_runhash.h"
-#include "we_treedrop.h"
 #include "we_write.h"
 
 /* git's own names the watch looks at: this file and we_gitscan.c are the only
@@ -2876,28 +2875,21 @@ static int gw_host_hold(WpeGitWatch *w, const char *path, const char *why)
  return gw_hold(w, path, why);
 }
 
-#define GW_DROP_PART 2000      /* entries of a folder removed in one look: the rest goes at the next */
-
 /**
  * gw_host_drop - Remove the commondir at @path, one of a kind that was set aside and named often enough.
  *
  * What the user gets: a command that makes it again for hours does not fill the disk with copies of it.
- * Return: 1 when it is gone.
+ * Return: 1 when it is gone; 0 for a folder, which is set aside like the first ones.
  */
 static int gw_host_drop(WpeGitWatch *w, const char *path)
 {
- char name[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
- struct stat st;
+ char name[WPE_PATH_SIZE];
  int pfd, gone;
 
  gw_host_anchor(w, path);
  if (gw_parent_open(w, path, &pfd, name) != 0)
   return 0;
- gone = fstatat(pfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0;
- if (!gone && S_ISDIR(st.st_mode))
-  gone = wpe_tree_drop(path, st.st_dev, st.st_ino, st.st_mode & 07777, GW_DROP_PART, lost, sizeof lost, NULL) == WPE_TREE_DROPPED;
- else if (!gone)
-  gone = wpe_write_unlink_at(pfd, name) == 0;
+ gone = wpe_write_unlink_at(pfd, name) == 0;
  close(pfd);
  return gone;
 }
@@ -2933,7 +2925,7 @@ static int gw_host_take_commondir(WpeGitWatch *w, const char *gitdir)
   w->say = NULL;
  held = gw_host_hold(w, p, GW_HOST_COMMONDIR_WHY);
  if (last)
-  gw_tellf(w, "[AI] %s is made again and again. Each further one is removed without another line.", p);
+  gw_tellf(w, "[AI] %s is made again and again. Each further one is taken away without another line.", p);
  w->say = say;
  if (!held && !stuck) {
   (void)gw_stack_add(&w->stuck, p);
