@@ -5341,6 +5341,39 @@ static int repo_shown(const char *root, const char *ws, const char *git)
 	return shown;
 }
 
+/**
+ * hv_home_checkout - A home that is a linked worktree of a repository the view hides, outside the home:
+ * the repository names the home back, and the home is still nobody's own.
+ */
+static void hv_home_checkout(const char *root)
+{
+	char dots[] = "/tmp/xwpe-hv-dots-XXXXXX";
+	char p[PATH_MAX], text[PATH_MAX * 2];
+	WpeContainView v;
+
+	if (!mkdtemp(dots)) {
+		chk_true("a folder for the home's repository", 0);
+		return;
+	}
+	hv_git_folder(dots, "repo", "");
+	hv_dirs(dots, "repo/worktrees/w");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/HEAD");
+	mk_file(p, "ref: refs/heads/w\n");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/commondir");
+	mk_file(p, "../..\n");
+	hv_path(p, sizeof p, dots, "repo/worktrees/w/gitdir");
+	snprintf(text, sizeof text, "%s/home/.git\n", root);
+	mk_file(p, text);
+	snprintf(text, sizeof text, "gitdir: %s/repo/worktrees/w\n", dots);
+	hv_path(p, sizeof p, root, "home/.git");
+	mk_file(p, text);
+	snprintf(p, sizeof p, "%s/repo", dots);
+	chk("a start in the home makes its view", hv_made(&v, &wpe_contain_host_command, root, "home"), 0);
+	chk_true("the home as a checkout is not the workspace's own", !list_has(&v.ro, p));
+	wpe_contain_view_free(&v);
+	rm_tree(dots);
+}
+
 /* @scenario SC-ai-contain-git-outside-own */
 static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
 {
@@ -5376,6 +5409,13 @@ static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
 	hv_git_folder(root, "home/.git/modules/m", "\tworktree = ../../../m\n");
 	hv_pointer(root, "home/m", "home/.git/modules/m");
 	chk("a submodule of the home's own repository is not", repo_shown(root, "home/m", "home/.git/modules/m"), 0);
+	hv_restore(root);
+
+	/* the home itself as a checkout: its .git is a file, so no .git folder of the home holds the data */
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_home_checkout(root);
 
 	hv_git_folder(root, "home/whole/.git", "");
 	hv_dirs(root, "home/whole/sub");
@@ -5465,6 +5505,9 @@ static void test_logins_kept_inside_a_toolchain_or_beside_another_configuration_
 		chk_true(secrets[i], list_has(&v.mask_files, p));
 	}
 	wpe_contain_view_free(&v);
+	/* the folder of the stored passwords holds a credential under ~/.config too, so no gate shows it */
+	hv_path(p, sizeof p, root, "home/.config/git");
+	chk("~/.config/git holds a credential", wpe_contain_holds_credentials(p), 1);
 	unsetenv("XDG_CONFIG_HOME");
 	hv_restore(root);
 }
