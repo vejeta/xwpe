@@ -865,9 +865,31 @@ static void ws_ck_set_state(int settled)
 
 static void ws_open_end(void);
 
+/* The names of the new files a commit's line made known to git, in the checkpoint's folder until it is settled. */
+#define WS_ADDED_LEAF "added"
+
+static int ws_open_path(const char *leaf, char *out, size_t n);
+
+/**
+ * ws_added_waits - Are there still new files of a killed commit marked in the index, for this kept review to unmark?
+ *
+ * What the user gets: the list of their names is in the review's folder, so an answer given while git holds the index
+ * removes neither: the next start takes the marks back and offers what is left.
+ */
+static int ws_added_waits(void)
+{
+ char path[WPE_PATH_SIZE];
+
+ return ck_mode == WS_CK_KEPT && ws_open_path(WS_ADDED_LEAF, path, sizeof path) == 0 && access(path, F_OK) == 0;
+}
+
 /** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
 static void ws_ck_settle(void)
 {
+ if (ws_added_waits()) {
+  ws_ck_set_state(0);
+  return;
+ }
  ws_ck_set_state(1);
  ws_open_end();
 }
@@ -8995,6 +9017,7 @@ static void ws_kept_say_open(void)
 /** ws_kept_forget - No review is kept: it was shown and answered, or there is nothing to show. */
 static void ws_kept_forget(void)
 {
+ if (ws_added_waits()) return;          /* the list says whose index the names are of */
  if (ck_kept.n > 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_KEPT_LEAF);
  wpe_kept_free(&ck_kept);
  ck_kept_unwritten = 0;
@@ -11274,7 +11297,6 @@ static char *ws_hook_report_note(int own, int *offer)
 
 #define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
 
-#define WS_ADDED_LEAF "added"          /* the same names in the checkpoint's folder, for as long as the run is not settled */
 #define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
 
 #define WS_HOOKCMT_FMT \

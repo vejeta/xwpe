@@ -124,6 +124,30 @@ def test_while_the_hook_still_works_the_names_wait(tmp_path):
         assert wait_until(s, lambda: ws.status() == ["??", "??"], 30, what="the marks to go"), ws.status()
 
 
+# @scenario SC-ai-commit-killed-09
+@pytest.mark.parametrize("answer", ["a", "r", "\033"], ids=["keep", "revert", "later"])
+def test_an_answer_given_while_the_hook_works_keeps_the_names(tmp_path, answer):
+    """git holds the index while he answers the review: the list of the marks outlives the answer, and the next
+    start takes them back."""
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer(answer)
+        assert wait_until(s, lambda: "changeset kept" in ws.trace() or ws.left(), 30), ws.trace()[-1500:]
+        s._drain(2.0)
+        assert ws.left(), "the only list of the marks is gone"
+        s.key("\033x", delay=1.0)
+        assert s.ended_within(30) is not None, shown(s)
+    ws.hook_goes_on()
+    assert ws.left(), "the only list of the marks is gone at the quit"
+    with ws.start() as s:
+        assert wait_until(s, lambda: marks_in(ws.dir).count(" A") == 0, 60, what="the marks to go"), ws.status()
+        assert wait_until(s, lambda: not ws.left(), 30, what="the names to go")
+
+
 # @scenario SC-ai-commit-killed-05
 def test_the_marks_go_at_the_next_start_though_he_never_opens_the_review(tmp_path):
     """His index is as it was before the commit without an act of his."""
