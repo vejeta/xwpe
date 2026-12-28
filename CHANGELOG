@@ -256,6 +256,8 @@ Bugs fixed in 1.6.x:
 * A block marked up to the start of a row, and copied, moved or pasted into a
   line, could leave the cursor behind the last character of a wrapped row.  It
   stands at the start of the next one.
+* With Trim Auto-indent on, an indent wider than the window stayed behind when
+  you left its line without typing on it.  It is taken off like any other.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or

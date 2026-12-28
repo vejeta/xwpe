@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from edit_model import keymap  # noqa: E402
+from edit_model import keymap, option_row  # noqa: E402
 from edit_model.oracle import EditSession  # noqa: E402
 
 STYLE = keymap.STYLE_OLD
@@ -16,10 +16,11 @@ BRACE = "          {delta_epsilon"
 RIGHT = ["right"]
 
 
-def _after(folder, columns, text, keys):
+def _after(folder, columns, text, keys, options=""):
     """The text and the block's two ends, as bytes of the text, after @keys."""
     folder.mkdir()
-    with EditSession(str(folder), text, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+    xwperc = "[General]\n%sMaxColumn : %d\n" % (options, columns)
+    with EditSession(str(folder), text, filename="t.c", xwperc=xwperc) as s:
         for key in keys:
             w = s.send([key] if len(key) == 1 else keymap.keys_for(STYLE, key)).win
         starts, off = [], 0
@@ -97,3 +98,45 @@ def test_a_shift_key_at_the_end_of_a_block_at_a_wrap_moves_that_end(tmp_path, be
     text = "a" * 31 + "\nend\n"
     narrow = _after(tmp_path / "narrow", 12, text, before + [key])
     assert narrow == _after(tmp_path / "wide", 250, text, before + [key])
+
+
+def _options(*bits):
+    return "Options2 : %d\n" % (option_row.OPTIONS2_BASE + option_row.OPT_AUTOINDENT_SOURCE + sum(bits))
+
+
+TRIM = _options(option_row.OPT_TRIM)     # Options > Editor > Trim Auto-indent, with auto-indent for source files
+NO_TRIM = _options()
+INDENTED = "top\n%sx\nend\n" % DEEP
+TO_ITS_END = RIGHT * (len("top\n") + len(DEEP) + 1)
+NEW_LINE = TO_ITS_END + ["enter"]        # the line under the x gets its indent
+LEAVE_UP = ["up", "up"]                  # at 12 columns the indent has two rows: the first Up stays on the line
+TO_ITS_START = ["left"] * len(DEEP)
+TRIMMED = "top\n%sx\n\nend\n" % DEEP
+KEPT = "top\n%sx\n%s\nend\n" % (DEEP, DEEP)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("options,text,keys,want", [
+    (TRIM, INDENTED, NEW_LINE + LEAVE_UP, TRIMMED),
+    (TRIM, INDENTED, NEW_LINE + ["down"], TRIMMED),
+    (TRIM, INDENTED, NEW_LINE + ["home"] + LEAVE_UP, TRIMMED),
+    (TRIM, INDENTED, NEW_LINE + ["enter"], "top\n%sx\n\n%s\nend\n" % (DEEP, DEEP)),
+    (TRIM, INDENTED, NEW_LINE + TO_ITS_START + ["enter"], None),
+    (TRIM, INDENTED, NEW_LINE + LEAVE_UP + ["undo"], KEPT),
+    (TRIM, INDENTED, NEW_LINE + ["enter", "undo"], KEPT),
+    (TRIM, INDENTED, NEW_LINE + LEAVE_UP + ["undo", "redo"], TRIMMED),
+    (TRIM, "top\n%sx" % DEEP, NEW_LINE + LEAVE_UP, None),
+    (TRIM, "top\n%sx" % DEEP, NEW_LINE + ["enter"], None),
+    (TRIM, "top\nx\nend\n", RIGHT * 3 + ["enter"] + [" "] * len(DEEP) + LEAVE_UP, "top\n%s\nx\nend\n" % DEEP),
+    (TRIM, "top\n%s\nend\n" % DEEP, RIGHT * (len("top\n") + len(DEEP)) + LEAVE_UP, "top\n%s\nend\n" % DEEP),
+    (TRIM, INDENTED, NEW_LINE + [" "] + LEAVE_UP, None),
+    (NO_TRIM, INDENTED, NEW_LINE + LEAVE_UP, KEPT),
+    (NO_TRIM, INDENTED, NEW_LINE + ["enter"], "top\n%sx\n%s\n%s\nend\n" % (DEEP, DEEP, DEEP)),
+], ids=["up", "down", "from-home", "enter", "enter-from-home", "undone", "enter-undone", "redone", "last-line",
+        "enter-on-the-last-line", "typed-blanks-stay", "blanks-of-the-file-stay", "a-blank-typed-behind-it",
+        "trim-off", "trim-off-enter"])
+def test_an_unused_indent_wider_than_the_window_is_taken_off(tmp_path, options, text, keys, want):
+    narrow, _block = _after(tmp_path / "narrow", 12, text, keys, options)
+    assert narrow == _after(tmp_path / "wide", 250, text, keys, options)[0]
+    if want is not None:
+        assert narrow.decode() == want

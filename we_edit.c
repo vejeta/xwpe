@@ -525,6 +525,8 @@ static int e_selection_tab(FENSTER *f);
 static int e_key_is_delete_char_letter(int c, int edopt);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
+static int e_auto_indent_first_row(const BUFFER *b, int y);
+static void e_auto_indent_empty_line(BUFFER *b, SCHIRM *s, int first, int last);
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens);
 
@@ -6021,13 +6023,15 @@ static int e_car_ret_head_len(BUFFER *b)
 /* What Enter does, read from the user's text before it is changed. */
 typedef struct {
  int indent;       /* the blanks the new line is indented by */
- int trim_row;     /* the cursor's row when it holds only the indent a
-                      previous Enter left (Options: Trim), else -1 */
+ int trim_above;   /* when the cursor's line holds only the indent a previous
+                      Enter left (Options: Trim): how many of its rows are
+                      above the cursor's, else -1 */
+ int trim_below;   /* and how many are below it */
 } ECarRetPlan;
 
 /**
  * e_car_ret_pieces - Take the indent a previous Enter left off the cursor's
- * row when @plan says it is still only that, break the line at the cursor
+ * line when @plan says it is still only that, break the line at the cursor
  * and, when the break was made, indent the new line by the blanks @plan
  * counts.
  *
@@ -6038,24 +6042,24 @@ typedef struct {
 static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  ECarRetPlan *p = plan;
- int y = b->b.y, len = wpe_row_len(b, y);
- int trims = p->trim_row >= 0 && len > 0;
- int break_first = trims && y == b->mxlines - 1 && !wpe_row_ends_line(b, y);
+ int first = b->b.y - p->trim_above, last = b->b.y + p->trim_below, y;
+ int trims = p->trim_above >= 0 && wpe_row_len(b, last) > 0;
+ int break_first = trims && last == b->mxlines - 1 && !wpe_row_ends_line(b, last);
  POINT at;
 
  if (trims && !break_first)
  {
-  e_del_nchar(b, s, 0, y, len);
-  e_buffer_cursor_set(b, y, 0);
+  e_auto_indent_empty_line(b, s, first, last);
+  e_buffer_cursor_set(b, first, 0);
  }
  if (break_first)
-  e_buffer_cursor_set(b, y, len);
+  e_buffer_cursor_set(b, last, wpe_row_len(b, last));
  if (e_car_ret_split_open(b, s, 1) != E_BUFFER_OK)
   return;
  if (break_first)
  {
-  e_del_nchar(b, s, 0, y, len);
-  e_buffer_cursor_set(b, y + 1, 0);
+  e_auto_indent_empty_line(b, s, first, last);
+  e_buffer_cursor_set(b, first + 1, 0);
  }
  if (p->indent <= 0)
   return;
@@ -6066,30 +6070,56 @@ static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 }
 
 /**
- * e_auto_indent_pending_row - The row that still holds only the indent
- * auto-indent put on it, in a window that takes such an indent off again.
+ * e_auto_indent_pending_row - The row that ends a line which still holds only
+ * the indent auto-indent put on it, in a window that takes such an indent off
+ * again.
  * @b: the buffer.
  *
- * The indent is pending while nothing was typed on its row: the row is
- * still exactly the blanks the owner marked (E_BUFFER_MARK_AUTO_INDENT) and
- * Options > Editor > Trim Auto-indent is on.  A mark the owner could not
+ * The indent is pending while nothing was typed on its line: its last row
+ * still ends where the owner marked it (E_BUFFER_MARK_AUTO_INDENT), all its
+ * rows are blanks and Options > Editor > Trim Auto-indent is on.  An indent
+ * wider than the window stands on several rows.  A mark the owner could not
  * keep true (a change in the row, the row gone) is not set.
- * Return: the row, or -1.
+ * Return: the line's last row, or -1.
  */
 static int e_auto_indent_pending_row(BUFFER *b)
 {
+ ELineReader r = {0, 0};
  POINT mark;
- int i;
+ int k, c;
 
  if (b->f == NULL || b->f->ed == NULL || !(b->f->ed->edopt & ED_TRIM_AUTO_INDENT))
   return(-1);
  mark = e_window_screen(b->f)->ai;
- if (!wpe_row_has(b, mark.y) || wpe_row_len(b, mark.y) != mark.x)
+ if (!wpe_row_has(b, mark.y) || wpe_row_len(b, mark.y) != mark.x ||
+     wpe_row_is_continuation(b, mark.y + 1))
   return(-1);
- for (i = 0; i < mark.x; i++)
-  if (wpe_row_byte(b, mark.y, i) != ' ' && wpe_row_byte(b, mark.y, i) != '\t')
+ r.y = e_auto_indent_first_row(b, mark.y);
+ for (k = 0; (c = e_line_byte(b, &r, k, NULL)) != E_LINE_BYTE_NONE; k++)
+  if (c != ' ' && c != '\t')
    return(-1);
  return(mark.y);
+}
+
+/** e_auto_indent_first_row - The row the line that holds row @y starts on. */
+static int e_auto_indent_first_row(const BUFFER *b, int y)
+{
+ while (y > 0 && wpe_row_is_continuation(b, y))
+  y--;
+ return(y);
+}
+
+/**
+ * e_auto_indent_empty_line - Take the blanks of the line on rows @first to
+ * @last away, on however many rows they stand: the line is left as one empty
+ * row @first (or goes, a last one with no line break).
+ */
+static void e_auto_indent_empty_line(BUFFER *b, SCHIRM *s, int first, int last)
+{
+ int y;
+
+ for (y = first; y <= last; y++)
+  e_del_nchar(b, s, 0, first, wpe_row_len(b, first));
 }
 
 /**
@@ -6103,10 +6133,14 @@ static int e_auto_indent_pending_row(BUFFER *b)
  */
 static void e_auto_indent_mark_new_line(BUFFER *b, int indent)
 {
+ int off = 0;
+
  if (b->f == NULL || b->f->ed == NULL || !(b->f->ed->edopt & ED_TRIM_AUTO_INDENT))
   return;
- if (indent > 0 && b->b.x == indent)
-  e_buffer_mark_set(b, E_BUFFER_MARK_AUTO_INDENT, b->b.y, indent);
+ if (indent > 0)
+  (void) e_cursor_line(b, &off);
+ if (indent > 0 && off == indent)
+  e_buffer_mark_set(b, E_BUFFER_MARK_AUTO_INDENT, b->b.y, b->b.x);
  else
   e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);
 }
@@ -6206,8 +6240,8 @@ static int e_block_holds_text(const SCHIRM *s)
  * @b: the buffer; @s: its screen.
  *
  * Called after every key while an indent is pending.  The cursor still on
- * the row keeps the indent (the user may type there); once it stands on
- * another row the row is emptied, inside the key's own step, so one Ctrl-U
+ * the line keeps the indent (the user may type there); once it stands on
+ * another line the line is emptied, inside the key's own step, so one Ctrl-U
  * brings the indent back with the key's move.  A last row with no line break
  * goes with its indent; the cursor stays where the key put it.  When the key
  * changed the text too (Duplicate Line), a block marked then is the step's:
@@ -6217,15 +6251,20 @@ static int e_block_holds_text(const SCHIRM *s)
  */
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
 {
- int y = e_auto_indent_pending_row(b);
+ int y = e_auto_indent_pending_row(b), first;
  int cursor_y = b->b.y, cursor_x = b->b.x;
 
- if (y < 0 || b->b.y == y)
+ if (y < 0)
+  return(0);
+ first = e_auto_indent_first_row(b, y);
+ if (cursor_y >= first && cursor_y <= y)
   return(0);
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);
  if (wpe_row_len(b, y) == 0)
   return(0);
- e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
+ e_auto_indent_empty_line(b, s, first, y);
+ if (cursor_y > y)
+  cursor_y -= y - first;            /* the line stands on one row now */
  if (wpe_row_has(b, cursor_y))
   e_buffer_cursor_set(b, cursor_y, cursor_x);
  e_buffer_cursor_view_grow(b);
@@ -6271,7 +6310,7 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
 {
  ECarRetPlan plan;
  POINT before = b->b;
- int y, at_wrap = (before.x == 0 && wpe_row_is_continuation(b, before.y));
+ int y, top, pending, at_wrap = (before.x == 0 && wpe_row_is_continuation(b, before.y));
 
  if (at_wrap)
  {
@@ -6279,14 +6318,21 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
   e_buffer_block_ends_to_cursor(b, &before);     /* so the break falls on the side it falls on in one row */
  }
  y = e_edit_action_row(b, b->b.y);
+ top = y;
  plan.indent = 0;
- plan.trim_row = -1;
+ plan.trim_above = -1;
+ plan.trim_below = 0;
  if (e_window_auto_indents(b->f) && !e_paste_text_streams() && b->b.y < b->mxlines)
   plan.indent = e_car_a_ind_width(b, b->b.y, e_car_ret_head_len(b));
- if (e_auto_indent_pending_row(b) == b->b.y)
-  plan.trim_row = b->b.y;
+ pending = e_auto_indent_pending_row(b);
+ if (pending >= 0 && b->b.y <= pending && b->b.y >= e_auto_indent_first_row(b, pending))
+ {
+  top = e_auto_indent_first_row(b, pending);
+  plan.trim_above = b->b.y - top;
+  plan.trim_below = pending - b->b.y;
+ }
  e_buffer_step_begin(b);
- if (e_edit_action_run(b, y, y, E_BUFFER_FAULT_ENTER, "a line break", e_car_ret_pieces,
+ if (e_edit_action_run(b, top, y, E_BUFFER_FAULT_ENTER, "a line break", e_car_ret_pieces,
                        &plan) == E_BUFFER_OK)
   e_auto_indent_mark_new_line(b, plan.indent);     /* the rows of both lines are filled as the key ends */
  else if (at_wrap)
@@ -6430,7 +6476,8 @@ static void e_sel_insert_piece(BUFFER *b, SCHIRM *s, int top, ESelReplacePlan *p
  else if (p->piece == E_SEL_PIECE_BREAK)
  {
   breaking.indent = p->indent;
-  breaking.trim_row = -1;
+  breaking.trim_above = -1;
+  breaking.trim_below = 0;
   e_car_ret_pieces(b, s, top, &breaking);
  }
 }
