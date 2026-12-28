@@ -54,6 +54,7 @@
 #include "we_platform.h"
 #ifdef WPE_CONTAIN_FACE
 #include "we_contain_face.h"
+#include "we_gitfront.h"
 #endif
 
 #define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null] -- PROGRAM [ARGUMENT...]\n" \
@@ -924,6 +925,18 @@ static void helper_end_everything(void)
  } while (errno != ECHILD);
 }
 
+#ifdef WPE_CONTAIN_FACE
+/** helper_become_git - Bound over a session's git: become the real one, words and name unchanged. */
+static int helper_become_git(char **argv)
+{
+ const char *real = wpe_gitfront_real();
+
+ if (real)
+  execv(real, argv);
+ return wpe_gitfront_say_unstarted(real);
+}
+#endif
+
 int main(int argc, char **argv)
 {
  struct sigaction sa;
@@ -937,6 +950,8 @@ int main(int argc, char **argv)
  int status, first = 0, step, err, report[2], changed;
 
 #ifdef WPE_CONTAIN_FACE
+ if (argc >= 1 && wpe_gitfront_wanted(argv[0]))
+  return helper_become_git(argv);
  if (wpe_face_wanted(argc, argv))
   return wpe_face_main(argc, argv);     /* a lane's command line: the same owner as the editor's */
 #endif
