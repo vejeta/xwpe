@@ -2103,6 +2103,21 @@ static void e_x_note_pointer_cell(const XButtonEvent *press)
 }
 
 /**
+ * e_x_press_is_beside - Was a button pressed beside the editor's window?
+ * @press: the ButtonPress, its cell already noted.
+ *
+ * What the user gets: while a button held on the editor keeps the pointer's
+ * grab, the server sends the editor a press made on another window.  That
+ * press is not the editor's: it opens no menu and no Help here.
+ * Return: 1 for such a press.
+ */
+static int e_x_press_is_beside(const XButtonEvent *press)
+{
+ return press->x < 0 || press->y < 0 ||
+        e_mouse.x >= MAXSCOL || e_mouse.y >= MAXSLNS;
+}
+
+/**
  * e_x_press_counts - Is a queued press something the user pressed?
  * @report: a KeyPress or a ButtonPress.
  *
@@ -2939,6 +2954,8 @@ int e_x_getch()
     break;
    case ButtonPress:
     e_x_note_pointer_cell(&report.xbutton);      /* a wheel step has a place too: the window under it scrolls */
+    if (e_x_press_is_beside(&report.xbutton))
+     break;
     c = e_x_wheel_key(report.xbutton.button);
     if (c != 0)
      return(c);
@@ -3003,6 +3020,8 @@ static int e_x_take_press(int *key)
  {
   e_x_click_modifiers(report.xbutton.state);
   e_x_note_pointer_cell(&report.xbutton);
+  if (e_x_press_is_beside(&report.xbutton))
+   return(WPE_TYPED_OTHER);
   c = 0;
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
