@@ -266,7 +266,8 @@ def test_next_start_names_the_rescued_text(tmp_path):
     with _session(tmp_path, "other.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
         said = "".join(line.strip(" x\u2502") for line in w.display(drain=0))     # the box wraps the path
-        assert folders[0] in said, said
+        # an "x" is also the border's character: a line may break before one of the path's
+        assert folders[0].replace("x", "") in said.replace("x", ""), said
     with WpeSession(folders[0], "other\n", filename="other.txt", args=("-r",), env_extra={"HOME": str(tmp_path)},
                     cols=100) as w:
         w.key(ALT_WINDOW % 1, delay=0.6)
