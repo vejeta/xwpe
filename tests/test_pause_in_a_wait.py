@@ -1101,9 +1101,15 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
 
 
 # FreeBSD's gdb (15.1): a Pause cuts a step short, and the first function of the program called at that stop meets the
-# rest of the step, a SIGTRAP inside the function.  This one ends at such a call, and writes down every other.
+# rest of the step, a SIGTRAP inside the function; a Continue ends in that SIGTRAP after one instruction.  This one ends
+# at such a call, answers such a Continue as gdb does there, and writes down every other call.
 GDB_THAT_TRAPS_A_CALL = r'''#!%(python)s -I
 import os, re, select, signal, subprocess, sys
+CLI_TRAP = (b"Continuing.\n\nProgram received signal SIGTRAP, Trace/breakpoint trap.\nTrace trap.\n"
+            b"waits () at p.c:8\n8\t  read\n(gdb) ")
+MI_TRAP = (b'TOKEN^running\n*running,thread-id="all"\n(gdb) \n*stopped,reason="signal-received",signal-name="SIGTRAP",'
+           b'signal-meaning="Trace/breakpoint trap",sigcode-meaning="Trace trap",frame={addr="0x1",func="waits",'
+           b'args=[],line="8"},thread-id="1",stopped-threads="all"\n(gdb) \n')
 STEPS = re.compile(rb"^\d*(-exec-(next|step|finish)|n|s|finish)\b", re.M)
 RUNS_ON = re.compile(rb"^\d*(-exec-continue|c)\b", re.M)
 read_end, write_end = os.pipe()
@@ -1132,6 +1138,12 @@ while True:
                 gdb.kill()
                 sys.exit(1)
             os.write(calls, b"c")
+        if RUNS_ON.search(command) and cut_short:
+            cut_short = False
+            os.write(calls, b"t")
+            token = re.match(rb"\d*", command).group()
+            os.write(1, MI_TRAP.replace(b"TOKEN", token) if token else CLI_TRAP)
+            continue
         if STEPS.search(command) or RUNS_ON.search(command):
             in_a_step, cut_short = bool(STEPS.search(command)), False
         gdb.stdin.write(command)
@@ -1166,8 +1178,9 @@ def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, i
         before = calls.read_text()
         w.key(CTRL_G, "r", delay=1.0)
         w.key(CTRL_G, "i")
-        assert wait_until(w, lambda: paused_on_the_read() and len(calls.read_text()) > len(before), PAUSE_STOP_S,
+        assert wait_until(w, lambda: paused_on_the_read() and len(calls.read_text()) > len(before) + 1, PAUSE_STOP_S,
                           what="Paused in the run, with his output fetched"), _text(w)
+        assert calls.read_text()[len(before):].startswith("t"), "the trap of the cut step never came"
 
 
 # Two waits on one line: F8 out of the first one goes on with a step of its own, and that step waits in the second.
