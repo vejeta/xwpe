@@ -2213,9 +2213,13 @@ project that leads out counts as outside) and judges where a path really lands:
   tools still run. When your workspace is the top folder of a linked worktree or
   a submodule whose repository lies elsewhere in your home, that repository is
   shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
-  and `add`, `commit`, `stash` and every other change fail. When a command that
-  changes the repository fails there, a line says so, and you commit in your own
-  terminal; an alias of yours gets git's own words only. The repository has to
+  and `add`, `commit`, `stash` and every other change fail. A line says why, and
+  you commit in your own terminal, when one of these fails: `add`, `commit`,
+  `stash`, `checkout`, `switch`, `reset`, `restore`, `revert`, `merge`, `rebase`,
+  `cherry-pick`, `am`, `pull`, `fetch`, `mv`, `rm`, `gc`, `update-index`,
+  `update-ref`, and `branch` or `tag` when they create, rename or delete. Every
+  other command (`config`, `worktree add`, `notes` and `remote add` among them)
+  and your aliases get git's own words only. The repository has to
   name your checkout itself, and a home kept as a repository is not opened this
   way. Know one limit: a bare repository that keeps your home's files under
   another name (`~/.dotfiles`) cannot be told from any other, so a linked
