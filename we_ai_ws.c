@@ -9749,6 +9749,7 @@ static int ws_his_goes_to_basket(FENSTER *f, const char *path)
  WpeSeen look;
  int dirfd, rc = -1;
 
+ if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
  if (!ws_basket_wanted())
   return ws_revert_his_stays(f, path, "would be deleted for good, as Options > File Manager says");
  if (ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 0) <= 0) return -1;
