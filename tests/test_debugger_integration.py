@@ -8306,6 +8306,30 @@ def test_a68g_end_is_one_line(tmp_path):
                             START_TIMEOUT_S)
 
 
+# @scenario SC-debug-13
+def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
+    """The editor is held while a68g prints the program's last line and exits,
+    so it learns of both at once, as on a busy machine: Messages shows the
+    line and that the program exited, not that a68g died."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 3, START_TIMEOUT_S)
+        _go_to_line(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        pid, = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            os.kill(w.proc.pid, signal.SIGSTOP)
+            os.kill(pid, signal.SIGCONT)
+            assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
+        finally:
+            os.kill(w.proc.pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
+                         and "+81" in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line and say the program exited")
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")
@@ -18064,3 +18088,186 @@ def test_a_second_file_with_no_breakpoint_left_sends_none_under_dlv(tmp_path):
         assert _wait_for(w, lambda: _mark_line(w) is None, START_TIMEOUT_S), \
             "Continue should run on, with no stop (mark on %r):\n%s" \
             % (_marked_text(w), _screen(w))
+
+
+# A script that imports modules from folders of its own.  "a/util.py" and "b/util.py" are
+# named alike: a breakpoint belongs to the file it was set in.
+PY_FOLDERS_MAIN = ("from a import util as first\n"
+                   "from b import util as second\n"
+                   "first.work()\n"
+                   "second.work()\n"
+                   "print('done')\n")
+PY_FOLDERS_MODULE = ("def work():\n"
+                     "    mine = %r\n"
+                     "    return mine\n")
+PY_FOLDERS_BREAK = 3
+
+
+def _python_folders_session(tmp_path):
+    require("python3")
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.py").write_text(PY_FOLDERS_MODULE % ("in " + folder))
+    return WpeSession(str(tmp_path), PY_FOLDERS_MAIN, filename="p.py", wait=1.5)
+
+
+def _close_to_the_script(w, script_text="first.work()"):
+    """Close the module's window and the File Manager it was opened from."""
+    w.key(CTRL_W, delay=1.0)
+    if "File-Manager" in _screen(w):
+        w.key(ESC, delay=1.0)
+    assert _wait_for(w, lambda: "File-Manager" not in _screen(w)
+                     and script_text in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("command", ["run", "step"])
+def test_pdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_path, command):
+    """A breakpoint in b/util.py, its window closed before the session starts:
+    Run, or F8 over the call, stops on it, in b/util.py and not in the module
+    of the same name in a/, which is run first."""
+    with _python_folders_session(tmp_path) as w:
+        _open_source_in_folder(w, "b", "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w)
+        if command == "run":
+            w.key(CTRL_G, "r", delay=1.0)
+        else:
+            w.key(F8, delay=1.0)
+            for line in (1, 2, 3):
+                assert _wait_for(w, lambda: _mark_line(w) == line, START_TIMEOUT_S), _screen(w)
+                w.key(F8, delay=0.5)
+            assert _wait_for(w, lambda: _mark_line(w) == 4, STEP_TIMEOUT_S), _screen(w)
+            w.key(F8, delay=0.5)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"),
+                         START_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: "mine = 'in b'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name(tmp_path):
+    """pdb reads a comma as the end of a place.  In "one, two" the script's own
+    breakpoint and a module's both stop, and one taken off in the session does
+    not stop again."""
+    folder = tmp_path / "one, two"
+    folder.mkdir()
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    source = "import util\nfor i in range(3):\n    x = util.work()\nprint('after', x)\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "util.work()")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "util.work()"), START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in util" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
+    """In a folder with a comma in its name the script puts lib/ in front of
+    its own folder, so pdb takes lib/util.py for the util.py he marked.  He is
+    told, Go to cursor leaves the program stopped, and Run goes to the end."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "u", delay=0.8)
+        assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_marks_only_the_file_of_the_folder_it_was_set_in(tmp_path):
+    """Two files named util.py in two folders: the mark set in b/util.py does
+    not show in a/util.py, and a toggle in a/util.py leaves b's in place."""
+    with _python_folders_session(tmp_path) as w:
+        _open_source_in_folder(w, "b", "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert len(w.breakpoint_lines()) == 1, _screen(w)
+        _close_to_the_script(w)
+        _open_source_in_folder(w, "../a", "util.py")     # the File Manager is still in b/
+        assert _wait_for(w, lambda: "mine = 'in a'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        assert w.breakpoint_lines(drain=0.5) == [], _screen(w)
+
+
+# Two files named alike in two folders, both compiled into one program: the debugger's
+# name for one of them must not name the other.
+C_FOLDERS_MAIN = ("#include <stdio.h>\n"
+                  "#include \"a/util.c\"\n"
+                  "#include \"b/util.c\"\n"
+                  "int main(void)\n"
+                  "{\n"
+                  "    int sum = first() + second();\n"
+                  "    printf(\"%d\\n\", sum);\n"
+                  "    return 0;\n"
+                  "}\n")
+C_FOLDERS_HEADER = ("static int %s(void)\n"
+                    "{\n"
+                    "    return %d;\n"
+                    "}\n")
+
+
+# @scenario SC-debug-05
+def test_gdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_path):
+    """A breakpoint in b/util.c, its window closed before the session starts:
+    the program stops there, and not at the same line of a/util.c, which runs
+    first."""
+    _need("gcc", "gdb")
+    for folder, function, value in (("a", "first", 1), ("b", "second", 2)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.c").write_text(C_FOLDERS_HEADER % (function, value))
+    with WpeSession(str(tmp_path), C_FOLDERS_MAIN, filename="p.c", wait=1.5) as w:
+        _open_source_in_folder(w, "b", "util.c")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "int main")
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return 2"),
+                         START_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-09
+def test_a_project_keeps_the_folder_of_a_breakpoint(tmp_path):
+    """The project file names a breakpoint in a subfolder by its path from the
+    project's folder, and after a restart it is in that file and no other."""
+    _need("gcc")
+    (tmp_path / "p.c").write_text(C_PROG)
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.c").write_text(C_PROG)
+    with WpeSession(str(tmp_path), PRJ_TEXT, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_source_in_folder(w, "b", "util.c")
+        _toggle_breakpoint_at(w, C_BREAK_LINE)
+        w.key("\033x", delay=1.0)    # Alt-X: the quit asks about the unwritten project list
+        assert _wait_for(w, lambda: "project list has unsaved" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key("s", delay=0.4)
+        w.ended_within(STEP_TIMEOUT_S, "the quit to end the editor")
+    saved = (tmp_path / "p.prj").read_text()
+    assert "BREAKPOINTS=\tb/util.c:%d" % C_BREAK_LINE in saved, saved
+    with WpeSession(str(tmp_path), saved, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_source_in_folder(w, "a", "util.c")
+        assert w.breakpoint_lines(drain=0.5) == [], _screen(w)
+        w.key(CTRL_W, delay=1.0)
+        _open_source_in_folder(w, "../b", "util.c")
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)

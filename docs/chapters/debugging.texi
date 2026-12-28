@@ -120,8 +120,9 @@ Search.
 Go to cursor works with every debugger.  gdb runs @code{advance} to
 the line of the file you pressed it in, also when it is in a function
 the program calls or in another source file.  The file is named as
-breakpoints name it, so with two source files of the same name in
-different directories gdb stops in the first one the program reaches.
+breakpoints name it: a file in a subfolder by its path, but a file in
+the program's own folder by its name alone, so gdb may stop first in a
+file of that name in another directory.
 pdb, jdb, a68g and the debug adapters get a breakpoint on the line that
 is removed at the next stop, wherever the program stops; a breakpoint
 of your own on that line stays.  Pressed before a session runs, with no
@@ -167,12 +168,21 @@ function at once.  When gdb takes the interrupt for itself (it says
 @samp{Quit}), because the program does not run yet, xwpe sends it again; when
 the command has not gone out, or the interrupt cut it short, you stay where
 you stood and the row says @samp{Paused}.
+A Python script stops on its next line, also in a loop that a Step Over,
+Finish or Go to cursor would never come back from.  It gets no
+@code{KeyboardInterrupt}: pdb itself is sent SIGINT after a Run, and
+during a step or Finish a signal of its own (SIGURG), so your script's
+Ctrl-C handler is not run then.  A script that handles SIGURG itself gets
+that signal when you press Pause during @kbd{F8} or Finish function.
 pdb stops inside its own signal handler, so the bar goes to the frame
 below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
 sends @code{return} until pdb is out of them, so the Stack window lists
 only your frames and one Continue runs the program on.  If pdb is still
-in its own code after 100 of these, the status row says so.  a68g
+in its own code after 100 of these, the status row says so.  Python takes the
+interrupt only when a call such as @code{time.sleep(8)} has ended, and the bar
+goes where pdb says the script is then: the line of the call, or, under
+Python 3.12, the line after it, which has not run yet.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
 bar goes to that line.  A program that handles SIGINT itself is not
 stopped by it: the status row says so at its next stop.
@@ -191,7 +201,11 @@ whatever reason the adapter gives it (lldb-dap says
 @samp{signal SIGSTOP}, dlv may stop inside Go's runtime): the status
 row says @samp{Paused}, the bar goes to the first frame of the stack that
 is in your program, and that frame is the one the Watches are read in.
-Continue goes on as after any stop.
+Continue goes on as after any stop.  Go's runtime interrupts a function for a
+moment of its own, and dlv leaves your function out of the stack there: xwpe
+lets the program go on and pauses it again, for a second at most, and only then
+says that no line of your own is on the stack.  A breakpoint, a panic or the
+program's end met on the way is shown as itself.
 A signal that stops the program on its own (@code{abort()} ends in the C
 library) is named in a box, and under gdb the bar goes to the same place as
 after Pause: the innermost frame of your code, the line that called into the
@@ -248,7 +262,8 @@ program runs until the
 current function returns and the green bar lands in the caller.  gdb
 runs @code{finish}; pdb runs @code{return} and then @code{up}, so the
 bar is on the line of the call; jdb runs @code{step up}; a debug
-adapter runs @code{stepOut}; a68g runs @code{finish}, which stops on
+adapter runs @code{stepOut} (@command{lldb-dap} runs to the instruction the
+caller goes on at); a68g runs @code{finish}, which stops on
 the caller's next line, the one after the call.  Under a debug adapter the
 function is the one the bar stands in, also after a Pause in a library call
 it made and after you chose it in the Stack window, and the caller is your own code, also when a library stands between
@@ -265,6 +280,11 @@ removed stops it no more; @kbd{Ctrl-G M} removes them all, and the
 program then runs to its end.  Your breakpoints outlive the session:
 after @kbd{Ctrl-G Q}, or a program that ran to its end, the next
 @kbd{Ctrl-G R} stops on them again.
+
+@cindex breakpoints, files of the same name
+A breakpoint belongs to the file you set it in, also once its window is
+closed: two files of the same name in two folders each keep their own.  A
+project names a file in one of its subfolders by @file{folder/name}.
 
 @cindex breakpoints, moved by an edit
 A breakpoint moves with its line when you add or delete lines above it
@@ -377,12 +397,16 @@ quotes.  A name that no form keeps whole is not sent: the breakpoint stays
 hollow and the status row says, as @samp{Breakpoint at line 8 not set: gdb
 cannot be told a file name with a quote and a blank, colon or comma:
 a,"b.c}.  That holds for gdb (a quote together with a blank, a colon or a
-comma, or a blank at the end), pdb (a comma in the path, two semicolons in
-a row, a blank at its start or end), dbx (a quote or a semicolon), jdb (a
+comma, or a blank at the end), pdb (a comma in the file's own name or in a
+folder that is not above the script, two semicolons in a row, a blank at its
+start or end), dbx (a quote or a semicolon), jdb (a
 class name with a blank or another byte a class name never holds), and xdb
 and sdb (a blank or other byte that ends a name).  Go to cursor says the same
 and leaves the program where it is stopped; the first run says it and goes
 on to run.  A line break in a name is never sent to any of them.
+When a folder above a Python script has a comma in its name, pdb looks the
+file up through @code{sys.path}.  If it finds another file of that name first,
+the breakpoint is not set and the status row names that file.
 
 @cindex breakpoints, in a project
 With a project open, the breakpoints are saved in the project file
@@ -1212,11 +1236,14 @@ Run/Continue (@kbd{Ctrl-G R}), Step Over (@kbd{F8}), Step Into (@kbd{F7}),
 watches (@kbd{Ctrl-G W}, evaluated with the DAP @code{evaluate} request),
 Show stack (@kbd{Ctrl-G K}, the @code{stackTrace} request), Finish function
 (@kbd{Ctrl-G F}, @code{stepOut}) and Quit (@kbd{Ctrl-G Q}) all work as with
-gdb.  @command{lldb-dap} (lldb 21) does not stop when it steps out into a
-function of Rust's library that was compiled into your program without its
-lines (@code{std::fs::read}): after a Pause in such a call, F8 and Finish
-function run on to the next breakpoint or the end, so set one, or press
-Pause again.  Quit asks the adapter to end the program and waits for its answer
+gdb.  The step out of @command{lldb-dap} (lldb 21) runs past a caller that goes
+on at an instruction without a line, as Rust makes them behind many calls into
+its library.  So xwpe has it stop at that instruction instead, and F8 after a
+Pause in the library and Finish function end on your line there too.  In a
+function that calls itself, Finish ends in the call that made this one.  lldb
+looks at each deeper call that returns on the way, some hundreds in a second,
+so thousands of them take a while.  Pause stops at the next of them, and Finish
+then starts from there.  Quit asks the adapter to end the program and waits for its answer
 and its exit, up to a few seconds for an adapter that does not answer
 (@command{lldb-dap} takes about a second), so no program is left
 running.  An adapter that names its program (gdb does, Bloop does not)

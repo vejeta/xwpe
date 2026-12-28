@@ -3212,7 +3212,9 @@ EXTRA_DIST = \
   tests/stubs/a68g/a68g \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
+  tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/gdb-dap-no-program/gdb \
+  tests/stubs/gdb-dap-pause-between-lines/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
   tests/stubs/gdb-no-library-symbols/gdb \

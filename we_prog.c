@@ -11782,7 +11782,8 @@ static void e_prj_put_marks(FILE *fp)
   for (i = 0; i < e_d_nbrpts; i++)
   {
    sep = wrote ? ";" : NULL;
-   if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep, e_d_sbrpts[i], E_PRJ_TAB_NO) == 0)
+   if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep,
+                             e_d_brk_project_name(e_d_sbrpts[i]), E_PRJ_TAB_NO) == 0)
    {
     fprintf(fp, ":%d", e_d_lbrpts[i]);    /* the file's line, whatever Max. Columns is */
     wrote = 1;

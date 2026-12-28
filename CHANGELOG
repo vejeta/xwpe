@@ -59,6 +59,24 @@ Bugs fixed in 1.6.x:
 * With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
   into your hooks folder without asking when its name has a space: the editor
   asked git in words that this git does not know.
+* Pause in a Go program that computes, on a busy machine, said now and then that
+  no line of your own is on the stack, and marked none.  It marks your line.
+* The manual says where Pause stops a Python script that sleeps: on the line of
+  the sleep, or under Python 3.12 on the line after it, when the sleep is over.
+* Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
+  past your function, often to the end of the program, and so did F8 after a
+  Pause in a call such as read_line.  They stop on your line, as with gdb.
+* Rust under lldb-dap: when a breakpoint stopped the program before Finish
+  function was done, the next Run stopped once more where the function returned.
+  It goes on to the next breakpoint or the end.
+* Rust under lldb-dap: Pause during a Finish function that passes many deeper
+  calls could go unheard.  It stops at the next of them.
+* Algol 68: on a busy machine the end of the program could read "a68g ended
+  unexpectedly", and its last output was lost.  Messages shows it all.
+* Python scripts in a folder with a comma in its name stop on their breakpoints.
+  pdb reads the comma as the end of the place, and xwpe refused to set them.
+  When pdb finds another file of that name first, xwpe says which one.
+* Starting a debug session with sdb or xdb could end the editor.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,
@@ -3600,9 +3618,16 @@ Changes
   your lines is on the stack (a runtime thread), nothing is marked and the
   status row says so; the Stack window shows where it stands.
 
+* A breakpoint belongs to the file it was set in. The list kept the file's
+  name only: in a subfolder, with the window closed before the session
+  started, a Python script did not stop on it, and two files of the same name
+  in two folders showed each other's marks and stopped at each other's lines.
+  A project now writes a file in one of its subfolders as folder/name.
+
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
-  raises KeyboardInterrupt in your script: nothing is sent, the status row
-  says Python stops at its next line, and the command ends there.
+  raises KeyboardInterrupt in your script, and stops on your script's next
+  line, also in an endless loop that a Step Over or Finish would never come
+  back from. It used to say Python stops at its next line and never stopped.
 
 * F8 off the end of a function of yours that a library calls (a comparator
   for qsort or a sort, a callback) steps out of the library to your code
