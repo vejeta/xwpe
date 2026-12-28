@@ -2970,7 +2970,7 @@ static void bits_hear(const char *path, mode_t was, mode_t now, void *data)
  bits_now = now & 07777;
 }
 
-/* @scenario SC-ai-revert-bits-U05: the two looks of the record tell each plain file with other bits, once, and no link. */
+/* @scenario SC-ai-revert-bits-U06: the two looks of the record tell each plain file with other bits, once, and no link. */
 static void row_bits_changed(void)
 {
  char w[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_ROW_MAX + 1];
