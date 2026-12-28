@@ -1648,6 +1648,13 @@ def _outside_case(tmp_path, lang):
     return "prog/p.py", "import m\n\nx = m.work()\nprint(x)\n", ("python3",), \
         {"PYTHONPATH": str(other)}, "m.py"
 
+def _window_on_top(w, module):
+    """True when the window entered, the second one, has @module in its title:
+    the row under the first window's title.  The frame tells the title from a
+    line of the program's text that names the file, as its #[path] line does."""
+    title = w.display()[2]
+    return module in title and "qq" in title
+
 
 # @scenario SC-debug-172
 @pytest.mark.parametrize("lang", ["rust", "go", "python"])
@@ -1659,17 +1666,17 @@ def test_a_file_entered_with_f7_is_stepped_through_wherever_it_lies(tmp_path, la
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the stop at the start"), _text(w)
         for _ in range(4):                          # to the call and into the module
-            if module in w.display()[2]:             # the entered file's window is the one on top
+            if _window_on_top(w, module):
                 break
             w.key(F7, delay=1.0)
-        assert wait_until(w, lambda: module in w.display()[2], PAUSE_STOP_S,
+        assert wait_until(w, lambda: _window_on_top(w, module), PAUSE_STOP_S,
                           what="the module he entered"), _text(w)
         for _ in range(2):
             line = w.mark_line()
             w.key(F8, delay=1.0)
             assert wait_until(w, lambda: w.mark_line() is not None and w.mark_line() != line,
                               PAUSE_STOP_S, what="a step inside the module"), _text(w)
-            assert module in w.display()[2], "F8 left the file he entered:\n%s" % _text(w)
+            assert _window_on_top(w, module), "F8 left the file he entered:\n%s" % _text(w)
 
 
 # A stop that a panic made is never taken for entering a file: F7 on a line that panics stays on his
