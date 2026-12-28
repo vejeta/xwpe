@@ -2281,11 +2281,14 @@ home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.asdf}, @file{~/.volta}, @file{~/.bun}, @file{~/.nodenv},
 @file{~/.local/share/mise}, @file{~/.local/share/pnpm}, the file
 @file{~/.tool-versions} and Maven's @file{~/.m2/repository}), are shown
-read-only, so its tools still run.  When your workspace is a linked worktree, a
-submodule or a subfolder whose repository lies elsewhere in your home, that
-repository is shown too: git can commit, and its config and hooks are
-read-only.  The repository has to name your checkout itself, and a home kept as
-a repository is not opened this way.  Anything else it needs from your home, a script or a
+read-only, so its tools still run.  When your workspace is the top folder of a
+linked worktree or a submodule whose repository lies elsewhere in your home,
+that repository is shown too, all of it read-only: @command{git status},
+@command{log}, @command{diff} and @command{show} work, and @command{add},
+@command{commit}, @command{stash} and every other change are refused with a line
+that says so, so you commit in your own terminal.  The repository has to name
+your checkout itself, and a home kept as a repository is not opened this way.  A
+folder below a checkout's top gets no repository.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is

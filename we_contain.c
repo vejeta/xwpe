@@ -72,6 +72,10 @@ static const char *contain_place_why_not(const WpeContainView *v, const char *pl
 static void contain_report_text(const WpeContainReport *rep, char *buf, size_t n);
 static const char *contain_name_why_place(const WpeContainView *v, const char *real);
 static int contain_runtime_touches(const char *real);
+static int contain_view_show_file(WpeContainView *v, const char *path);
+static int contain_dns_file_holds(const char *path, const char *text);
+static size_t contain_argv_count(char *const *argv);
+static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn);
 static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
@@ -4614,6 +4618,71 @@ static int contain_config_home(char *out, size_t n)
  return wpe_path_copy(out, n, own) == 0;
 }
 
+/** contain_config_default - The home's own .config, when XDG_CONFIG_HOME names another folder.  Return: 1 then. */
+static int contain_config_default(const char *home, char *out, size_t n)
+{
+ char cfg[WPE_PATH_SIZE];
+
+ return home[0] && wpe_path_join(out, n, home, ".config") == 0 &&
+        (!contain_config_home(cfg, sizeof cfg) || strcmp(cfg, out) != 0);
+}
+
+/** contain_mask_config_below - Hide the credential places below the configuration folder @cfg. */
+static int contain_mask_config_below(WpeContainView *v, const char *cfg)
+{
+ int i;
+
+ for (i = 0; contain_mask_config[i]; i++)
+  if (contain_mask_home_entry(v, cfg, contain_mask_config[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * The logins a version manager keeps inside one of its installs: every folder of @installs, below
+ * the home, holds the file @leaf.
+ */
+static const struct {
+ const char *installs, *leaf;
+} contain_install_secrets[] = {
+ { ".asdf/installs/rust", "credentials.toml" }, { ".asdf/installs/rust", "credentials" },
+ { ".asdf/installs/nodejs", "etc/npmrc" },
+ { ".local/share/mise/installs/node", "etc/npmrc" }, { ".local/share/mise/installs/nodejs", "etc/npmrc" },
+ { ".nodenv/versions", "etc/npmrc" }
+};
+#define CONTAIN_INSTALL_SECRETS (sizeof contain_install_secrets / sizeof contain_install_secrets[0])
+
+/** contain_mask_in_installs - Hide the file @leaf of every folder in @installs. */
+static int contain_mask_in_installs(WpeContainView *v, const char *installs, const char *leaf)
+{
+ char one[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
+ struct dirent *e;
+ DIR *d = opendir(installs);
+ int rc = 0;
+
+ while (d && rc == 0 && (e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0 &&
+      wpe_path_join(one, sizeof one, installs, e->d_name) == 0 &&
+      wpe_path_join(file, sizeof file, one, leaf) == 0)
+   rc = contain_mask_add(v, file);
+ if (d)
+  closedir(d);
+ return rc;
+}
+
+/** contain_mask_install_secrets - Hide every login kept inside an install under @home. */
+static int contain_mask_install_secrets(WpeContainView *v, const char *home)
+{
+ char dir[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; home[0] && i < CONTAIN_INSTALL_SECRETS; i++)
+  if (wpe_path_join(dir, sizeof dir, home, contain_install_secrets[i].installs) == 0 &&
+      contain_mask_in_installs(v, dir, contain_install_secrets[i].leaf))
+   return -1;
+ return 0;
+}
+
 /**
  * contain_masks_make - Fill in the masks: the credential places the home and
  * the configuration folder hold, the editor's own folders, and the runtime folder.
@@ -4627,6 +4696,10 @@ static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
  const char *run = getenv(CONTAIN_RUNTIME_ENV);
  int i;
 
+ if (contain_mask_install_secrets(v, v->home))
+  return -1;
+ if (contain_config_default(v->home, cfg, sizeof cfg) && contain_mask_config_below(v, cfg))
+  return -1;
  if (v->home[0]) {
   for (i = 0; contain_mask_home[i]; i++) {
    if (p->signing == WPE_CONTAIN_SIGN_GPG && strcmp(contain_mask_home[i], CONTAIN_GNUPG_NAME) == 0)
@@ -4637,10 +4710,8 @@ static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
   if (contain_mask_claude(v, v->home))
    return -1;
  }
- if (contain_config_home(cfg, sizeof cfg))
-  for (i = 0; contain_mask_config[i]; i++)
-   if (contain_mask_home_entry(v, cfg, contain_mask_config[i]))
-    return -1;
+ if (contain_config_home(cfg, sizeof cfg) && contain_mask_config_below(v, cfg))
+  return -1;
  if (wpe_config_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
   return -1;
  if (contain_state[0] && contain_mask_add(v, contain_state))
@@ -4972,6 +5043,17 @@ static void contain_mask_probe_home(WpeContainView *v, const char *home)
   closedir(d);
 }
 
+/** contain_mask_probe_config - Remember the places the masks hide below the configuration folder @cfg. */
+static void contain_mask_probe_config(WpeContainView *v, const char *cfg)
+{
+ char m[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; contain_mask_config[i]; i++)
+  if (wpe_path_join(m, sizeof m, cfg, contain_mask_config[i]) == 0)
+   contain_mask_probe_add(v, m);
+}
+
 /**
  * contain_mask_probe_make - Read once the real paths every mask of contain_masks_make hides.
  * @v: the view; @home: its home, or "" (an engine's host view has none).
@@ -4984,15 +5066,14 @@ static void contain_mask_probe_home(WpeContainView *v, const char *home)
 static void contain_mask_probe_make(WpeContainView *v, const char *home)
 {
  char own[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE], m[WPE_PATH_SIZE];
- int i;
 
  v->mask_probe_made = 1;
  if (home[0])
   contain_mask_probe_home(v, home);
  if (contain_config_home(cfg, sizeof cfg))
-  for (i = 0; contain_mask_config[i]; i++)
-   if (wpe_path_join(m, sizeof m, cfg, contain_mask_config[i]) == 0)
-    contain_mask_probe_add(v, m);
+  contain_mask_probe_config(v, cfg);
+ if (contain_config_default(home, m, sizeof m))
+  contain_mask_probe_config(v, m);
  if (wpe_config_dir(own, sizeof own) == 0)
   contain_mask_probe_add(v, own);
  if (wpe_home_state_dir(own, sizeof own) == 0)
@@ -5767,7 +5848,7 @@ static int contain_toolchains_make(WpeContainView *v, const char *path_env)
    rc = contain_list_add_existing(&v->ro, dir);
  for (i = 0; v->home[0] && contain_toolchain_files[i] && rc == 0; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0)
-   rc = contain_list_add_existing(&v->ro, dir);
+   rc = contain_view_show_file(v, dir);
  if (rc == 0)
   rc = contain_path_folders_make(v, path_env);
  return rc;
@@ -8767,48 +8848,76 @@ static void contain_git_not_shown(const char *common)
   wpe_child_trace_note(line);
 }
 
+/** contain_same_folder - Do the two names lead to one folder? */
+static int contain_same_folder(const char *a, const char *b)
+{
+ struct stat sa, sb;
+
+ return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
 /**
- * contain_git_may_open - May the repository of the checkout @top, hidden by the view, be shown?
- * @v: the view; @top, @gitdir, @common: what contain_git_repo_find gave.
- *
- * The home, or a folder above it, kept as a repository is not opened: its history holds whatever
- * was ever committed there.  Else the repository has to name the checkout itself.
+ * contain_git_of_the_home - Is @common, a real path, kept by a repository of the home or of a folder
+ * above it (its .git, or anything inside that, as a submodule's folder is)?
  */
-static int contain_git_may_open(WpeContainView *v, const char *top, const char *gitdir, const char *common)
+static int contain_git_of_the_home(const WpeContainView *v, const char *common)
+{
+ char folder[WPE_PATH_SIZE], dotgit[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ char *slash;
+
+ if (!v->home[0] || !realpath(v->home, folder))
+  return 0;
+ for (;;) {
+  if (wpe_git_entry_path(folder, dotgit, sizeof dotgit) == 0 && realpath(dotgit, real) &&
+      contain_inside(common, real))
+   return 1;
+  slash = strrchr(folder, '/');
+  if (!slash || slash == folder)
+   break;
+  *slash = '\0';
+ }
+ return wpe_git_entry_path("/", dotgit, sizeof dotgit) == 0 && realpath(dotgit, real) && contain_inside(common, real);
+}
+
+/**
+ * contain_git_is_own - Is the repository the workspace @root's own?
+ *
+ * The workspace has to be the top folder of its checkout (below it, the view holds only a part of
+ * the files the repository knows), and the repository has to name the checkout itself.  The home,
+ * or a folder above it, kept as a repository is nobody's own: its history holds whatever was ever
+ * committed there.
+ */
+static int contain_git_is_own(const WpeContainView *v, const char *root, const char *top, const char *gitdir,
+                              const char *common)
+{
+ if (!contain_same_folder(root, top) || (v->home[0] && contain_inside(v->home, top)))
+  return 0;
+ return !contain_git_of_the_home(v, common) && wpe_git_claims(top, gitdir, common);
+}
+
+/** contain_git_place_open - Is @common a place a view may show at all? */
+static int contain_git_place_open(WpeContainView *v, const char *common)
+{
+ return !contain_place_why_not(v, common, 1) && !contain_credential_inside(v, common) &&
+        !contain_runtime_touches(common);
+}
+
+/**
+ * contain_git_may_open - May the repository of the workspace @root, hidden by the view, be shown?
+ * @v: the view; @top, @gitdir, @common: what contain_git_repo_find gave.
+ */
+static int contain_git_may_open(WpeContainView *v, const char *root, const char *top, const char *gitdir,
+                                const char *common)
 {
  if (!contain_view_hides(v, common))
   return 0;
- if ((!v->home[0] || !contain_inside(v->home, top)) && wpe_git_claims(top, gitdir, common) &&
-     !contain_place_why_not(v, common, 1) && !contain_credential_inside(v, common))
+ if (contain_git_is_own(v, root, top, gitdir, common) && contain_git_place_open(v, common))
   return 1;
  contain_git_not_shown(common);
  return 0;
 }
 
-/**
- * contain_private_add - Give the command an empty folder of its own at @path, which it may write and
- * which is gone with it: what it writes there never reaches the disk.
- */
-static int contain_private_add(WpeContainView *v, const char *path)
-{
- return wpe_contain_list_add(&v->mask_dirs, path);
-}
-
-/** contain_git_code_hold - A folder git runs programs from that @common lacks is the command's own. */
-static int contain_git_code_hold(WpeContainView *v, const char *common)
-{
- const char *const *names = wpe_git_code_folders();
- char part[WPE_PATH_SIZE];
- int i;
-
- for (i = 0; names[i]; i++)
-  if (wpe_path_join(part, sizeof part, common, names[i]) == 0 && !contain_exists(part) &&
-      contain_private_add(v, part))
-   return -1;
- return 0;
-}
-
-/** contain_git_show_elsewhere - Show the checkout @top's repository, its entry, data and code-running names held. */
+/** contain_git_show_elsewhere - Show the checkout @top's repository, its entry and its data read-only. */
 static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const char *gitdir, const char *common)
 {
  WpeGitEntry e;
@@ -8820,25 +8929,39 @@ static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const 
  e.outside = 1;
  contain_path_set(e.gitdir, sizeof e.gitdir, gitdir);
  contain_path_set(e.common, sizeof e.common, common);
- return contain_git_entry(v, &e, 1) || contain_git_code_hold(v, common) ? -1 : 0;
+ return contain_git_entry(v, &e, 0) ? -1 : 0;
+}
+
+/** contain_git_note_show - Make the git note for the command's PATH @path and show it, read-only. */
+static int contain_git_note_show(WpeContainView *v, const char *path)
+{
+ char folder[WPE_PATH_SIZE];
+
+ if (!contain_git_note_place(path, folder, sizeof folder, v->git_note, sizeof v->git_note)) {
+  v->git_note[0] = '\0';
+  return 0;
+ }
+ return contain_list_add_existing(&v->ro, v->git_note) ? -1 : 0;
 }
 
 /**
  * contain_view_git_elsewhere - Show the repository of a workspace that keeps it elsewhere.
  * @v: the view, its roots made.  Return: 0, or -1 out of memory.
  *
- * What the user gets: git works in a linked worktree, a submodule or a subfolder of a project
- * although the repository lies outside the workspace: its data can be written, and what git runs
- * from it (config, hooks) is read-only.
+ * What the user gets: git status, log, diff and show work in a linked worktree or a submodule
+ * although the repository lies outside the workspace.  The whole repository is read-only, so a
+ * command can leave nothing in it that the user's own git would run or follow; changing it (add,
+ * commit, stash) is for the user's own terminal.
  */
-static int contain_view_git_elsewhere(WpeContainView *v)
+static int contain_view_git_elsewhere(WpeContainView *v, const char *path)
 {
  char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
  size_t i;
 
  for (i = 0; i < v->roots.n; i++) {
   if (contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top) &&
-      contain_git_may_open(v, top, gitdir, common) && contain_git_show_elsewhere(v, top, gitdir, common))
+      contain_git_may_open(v, v->roots.v[i], top, gitdir, common) &&
+      (contain_git_show_elsewhere(v, top, gitdir, common) || contain_git_note_show(v, path)))
    return -1;
  }
  return 0;
@@ -8962,7 +9085,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
 {
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
-     contain_view_git_elsewhere(v) || contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
+     contain_view_git_elsewhere(v, in ? in->path : NULL) ||contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
@@ -11618,9 +11741,12 @@ static int contain_dns_target(const char *resolv, char *out, size_t n)
 static char contain_dns_own[WPE_PATH_SIZE];
 static pid_t contain_dns_own_maker;      /* the process that made it: only that one takes it away */
 
-/* The three paths the end of the process takes away, kept as text so a signal's end can do it too: the two
-   files of the resolver file and the folder that holds them. */
-#define CONTAIN_DNS_OWN_PATHS 3
+/* The paths the end of the process takes away, kept as text so a signal's end can do it too: first the files
+   (the two resolver files and the git note), then the folders that hold them. */
+#define CONTAIN_DNS_OWN_FILES 3
+#define CONTAIN_DNS_OWN_PATHS 5
+#define CONTAIN_GIT_NOTE_SUB "bin"
+#define CONTAIN_GIT_NOTE_NAME "git"
 static char contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS][WPE_PATH_SIZE];
 
 /** contain_dns_own_name_paths - Write down the paths of the files and the folder the end takes away. */
@@ -11634,8 +11760,14 @@ static void contain_dns_own_name_paths(void)
   contain_dns_own_paths[0][0] = '\0';
  if (wpe_path_join(contain_dns_own_paths[1], WPE_PATH_SIZE, dir, CONTAIN_DNS_FILE_EMPTY) != 0)
   contain_dns_own_paths[1][0] = '\0';
- if (wpe_path_copy(contain_dns_own_paths[2], WPE_PATH_SIZE, dir) != 0)
+ if (wpe_path_copy(contain_dns_own_paths[3], WPE_PATH_SIZE, dir) != 0)
+  contain_dns_own_paths[3][0] = '\0';
+ if (wpe_path_join(dir, sizeof dir, contain_dns_own, CONTAIN_GIT_NOTE_SUB) != 0)
+  return;
+ if (wpe_path_join(contain_dns_own_paths[2], WPE_PATH_SIZE, dir, CONTAIN_GIT_NOTE_NAME) != 0)
   contain_dns_own_paths[2][0] = '\0';
+ if (wpe_path_copy(contain_dns_own_paths[4], WPE_PATH_SIZE, dir) != 0)
+  contain_dns_own_paths[4][0] = '\0';
 }
 
 /** contain_dns_own_signal - An end by a signal: take the folder away as the ordinary end does, then die of the signal. */
@@ -11694,13 +11826,84 @@ static void contain_dns_own_drop(void)
 
  if (!contain_dns_own[0] || getpid() != contain_dns_own_maker)
   return;     /* a child of the process that made the folder inherits this handler and must leave the folder to its parent */
- for (i = 0; i < CONTAIN_DNS_OWN_PATHS - 1; i++)
-  if (contain_dns_own_paths[i][0])
-   unlink(contain_dns_own_paths[i]);
- if (contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS - 1][0])
-  rmdir(contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS - 1]);
+ for (i = 0; i < CONTAIN_DNS_OWN_PATHS; i++)
+  if (contain_dns_own_paths[i][0]) {
+   if (i < CONTAIN_DNS_OWN_FILES)
+    unlink(contain_dns_own_paths[i]);
+   else
+    rmdir(contain_dns_own_paths[i]);
+  }
  rmdir(contain_dns_own);
  contain_dns_own[0] = '\0';
+}
+
+/* What the command's git says where the repository is shown read-only: the real git runs, and only a
+   command that failed there is told why. */
+#define CONTAIN_GIT_NOTE_FMT \
+ "#!/bin/sh\n" \
+ "'%s' \"$@\" && exit 0\n" \
+ "rc=$?\n" \
+ "d=$('%s' rev-parse --git-common-dir 2>/dev/null) && [ -d \"$d\" ] && [ ! -w \"$d\" ] &&\n" \
+ " echo 'xwpe: this repository is outside the workspace and is read-only here; commit in your own terminal.' >&2\n" \
+ "exit $rc\n"
+#define CONTAIN_GIT_NOTE_MOST (2 * WPE_PATH_SIZE + 512)
+
+/** contain_git_note_write - Make @file, a program that runs @git and says why a change did not happen.  Return: 0 made. */
+static int contain_git_note_write(const char *file, const char *folder, const char *git)
+{
+ char text[CONTAIN_GIT_NOTE_MOST];
+ WpeFileOpOutcome mode;
+
+ if (strchr(git, '\'') || WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, git, git) != WPE_FMT_OK)
+  return -1;
+ if (contain_dns_file_holds(file, text))
+  return 0;
+ if (wpe_write_record_folder(folder) != 0 || wpe_journal_write_whole(file, text, strlen(text)) != 0)
+  return -1;
+ return wpe_fileop_chmod(file, S_IRWXU, &mode) == 0 ? 0 : -1;
+}
+
+/**
+ * contain_git_note_place - The program that stands before git on the PATH of a command whose repository
+ * is read-only, made for this process.
+ * @path: the command's PATH; @folder, @n: receive the folder to put first; @file, @fn: the program.
+ * Return: 1 when it is made, else 0 (git then fails with its own words).
+ */
+static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn)
+{
+ char own[WPE_PATH_SIZE];
+ char *git = path ? wpe_contain_resolve(CONTAIN_GIT_NOTE_NAME, path) : NULL;
+ int made;
+
+ made = git && contain_dns_own_folder(own, sizeof own) &&
+        wpe_path_join(folder, n, own, CONTAIN_GIT_NOTE_SUB) == 0 &&
+        wpe_path_join(file, fn, folder, CONTAIN_GIT_NOTE_NAME) == 0 && contain_git_note_write(file, folder, git) == 0;
+ free(git);
+ return made;
+}
+
+/**
+ * contain_plan_git_note - Put the folder of the view's git note first on the command's PATH.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_plan_git_note(WpeContainPlan *plan, const WpeContainView *v)
+{
+ const char *path = contain_env_value(plan->vec, "PATH");
+ int folder = (int)(strrchr(v->git_note, '/') - v->git_note);
+ size_t count = contain_argv_count(plan->vec), room;
+ char *entry;
+ int rc;
+
+ if (!path)
+  return 0;
+ room = sizeof "PATH=:" + (size_t)folder + strlen(path);
+ entry = malloc(room);
+ if (!entry)
+  return -1;
+ rc = wpe_fmt_whole(entry, room, "PATH=%.*s:%s", folder, v->git_note, path) == WPE_FMT_OK
+       ? contain_env_set(plan->vec, &count, entry) : -1;
+ free(entry);
+ return rc;
 }
 
 /**
@@ -11958,7 +12161,7 @@ void wpe_contain_test_dns_own_drop(void)
  contain_dns_own_drop();
 }
 
-/** wpe_contain_test_dns_ensure -contain_dns_file_ensure for the unit tests. */
+/** wpe_contain_test_dns_ensure - contain_dns_file_ensure for the unit tests. */
 int wpe_contain_test_dns_ensure(const WpeContainDns *n)
 {
  return contain_dns_file_ensure(n);
@@ -13691,7 +13894,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
    free(program);
    return 0;
   }
-  plan->wrap = wpe_contain_ns_argv(&v, program);
+  plan->wrap = v.git_note[0] && contain_plan_git_note(plan, &v) != 0 ? NULL : wpe_contain_ns_argv(&v, program);
   wrap_err = plan->wrap ? 0 : errno;
   if (plan->wrap && contain_argv_count(plan->wrap) > CONTAIN_BWRAP_ARGS_MAX) {
    contain_plan_refuse_args(plan, contain_argv_count(plan->wrap));    /* said before the start, not by bubblewrap's error */

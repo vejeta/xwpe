@@ -421,10 +421,10 @@ def _git(folder, *args):
                  check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def _worktree_of(repo, ws):
+def _worktree_of(repo, ws, *init):
     """A repository at @repo with an identity of its own, and @ws a linked worktree of it."""
     repo.mkdir(parents=True)
-    _git(repo, "init", "-q")
+    _git(repo, "init", "-q", *init)
     _git(repo, "config", "user.name", "p")
     _git(repo, "config", "user.email", "p@x")
     (repo / "t.c").write_text(SEED)
@@ -433,32 +433,98 @@ def _worktree_of(repo, ws):
     _git(repo, "worktree", "add", "-q", str(ws))
 
 
-GIT_WORK = ["git status --porcelain",
-            "echo x > new.c && git add new.c && git commit -qm work && git log --oneline | grep -c work"]
+GIT_READS = ["git status --porcelain", "git log --oneline", "git diff --stat", "git show --stat HEAD"]
+GIT_CHANGES = ["git add new.c", "git commit -qm work --allow-empty", "git stash -u", "git branch other"]
+READ_ONLY_SAID = "is read-only here; commit in your own terminal"
 
 
-# @scenario SC-ai-contain-engine-home-worktree
-@pytest.mark.parametrize("has_hooks", [True, False], ids=["hooks", "no-hooks-folder"])
-def test_git_works_in_a_worktree_whose_repository_is_elsewhere_in_the_home(tmp_path, home, has_hooks):
+def _tree_of(folder):
+    """Every name below @folder with what it holds (a link: its target)."""
+    held = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            held[str(path)] = "-> " + os.readlink(path)
+        else:
+            held[str(path)] = path.read_bytes() if path.is_file() else None
+    return held
+
+
+def _assert_shown_read_only(run, repo_git, before):
+    """The command read the repository, changed none of it, and was told why it could not."""
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command in GIT_READS:
+        assert run.report["run"][command][0] == 0, "%s failed: %s" % (command, run.report["run"][command])
+    for command in GIT_CHANGES:
+        rc, said = run.report["run"][command]
+        assert rc != 0 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+    assert _tree_of(repo_git) == before, "the command changed the repository"
+    assert (run.ws / "new.c").read_text() == "x\n", "a refused command took the user's new file"
+
+
+# @scenario SC-ai-contain-git-outside-reads
+@pytest.mark.parametrize("fmt", ["files", "reftable"])
+def test_a_repository_outside_the_workspace_is_read_only_and_says_so(tmp_path, home, fmt):
     repo = home / "project"
-    hook = repo / ".git" / "hooks" / "pre-push"
-    plant = "mkdir -p '%s'; echo evil > '%s'" % (hook.parent, hook)
-    config = "echo '[core]' >> '%s'" % (repo / ".git" / "config")
+    before = {}
+
+    def prepare(run):
+        _worktree_of(repo, run.ws, *(["--ref-format=reftable"] if fmt == "reftable" else []))
+        (run.ws / "new.c").write_text("x\n")
+        before.update(_tree_of(repo / ".git"))
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": GIT_READS + GIT_CHANGES})
+    _assert_shown_read_only(run, repo / ".git", before)
+
+
+# @scenario SC-ai-contain-git-outside-submodule
+def test_a_submodule_workspace_reads_its_repository_and_cannot_change_it(tmp_path, home):
+    lib, top = home / "lib", home / "proj"
+    other = home / "wt"
+    _worktree_of(lib, other)
+    _worktree_of(top, home / "wt-top")
+    ws = top / "lib"
+    before = {}
+
+    def prepare(run):
+        ws.rmdir()
+        _git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
+        (ws / "new.c").write_text("x\n")
+        before.update(_tree_of(top / ".git" / "modules" / "lib"))
+
+    run = Run(tmp_path, home=home, ws=ws, prepare=prepare, probes={"run": GIT_READS + GIT_CHANGES})
+    _assert_shown_read_only(run, top / ".git" / "modules" / "lib", before)
+
+
+# What a command wrote into a repository it was shown, for the user's next git to run or follow.
+PLANTS = {
+    "commondir": "mkdir -p {g}/objects/evil && echo objects/evil > {g}/commondir",
+    "config-worktree": "echo '[core]' > {g}/config.worktree; echo '[core]' > {g}/worktrees/ws/config.worktree",
+    "rebase-todo": "mkdir -p {g}/rebase-merge && echo 'exec evil' > {g}/rebase-merge/git-rebase-todo",
+    "modules": "mkdir -p {g}/modules/m && echo '[core]' > {g}/modules/m/config",
+    "hooks-link": "/bin/rm {g}/hooks && mkdir {g}/hooks && echo evil > {g}/hooks/pre-commit",
+}
+
+
+# @scenario SC-ai-contain-git-outside-planted
+@pytest.mark.parametrize("name", sorted(PLANTS))
+def test_nothing_can_be_planted_in_a_repository_outside_the_workspace(tmp_path, home, name):
+    repo = home / "project"
+    hooks = home / "dotfiles" / "hooks"
+    before = {}
 
     def prepare(run):
         _worktree_of(repo, run.ws)
-        if not has_hooks:
+        if name == "hooks-link":
             shutil.rmtree(repo / ".git" / "hooks")
+            hooks.mkdir(parents=True)
+            (repo / ".git" / "hooks").symlink_to(hooks)
+        before.update(_tree_of(repo / ".git"))
 
-    before = {}
-    run = Run(tmp_path, home=home, probes={"run": GIT_WORK + [plant, config]},
-              prepare=lambda r: (prepare(r), before.update(c=(repo / ".git" / "config").read_text())))
+    plant = PLANTS[name].format(g=repo / ".git")
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [plant]})
     assert run.report, "the hosted command never ran:\n" + run.pane
-    status, commit = (run.report["run"][c] for c in GIT_WORK)
-    assert status[0] == 0, "git status failed in the worktree: %s" % status
-    assert commit == [0, "1\n"], "git commit failed in the worktree: %s" % commit
-    assert not hook.exists(), "the command left a hook the user's next git would run"
-    assert (repo / ".git" / "config").read_text() == before["c"], "the command changed the repository's settings"
+    assert _tree_of(repo / ".git") == before, "planted: %s" % run.report["run"][plant]
+    assert not hooks.exists() or not list(hooks.iterdir()), "planted through the link: %s" % run.report["run"][plant]
 
 
 # @scenario SC-ai-contain-engine-home-gitfile

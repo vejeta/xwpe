@@ -10,6 +10,7 @@
 
 #include "we_gitscan.h"
 #include "we_places.h"
+#include "we_read.h"
 #include "we_ai_ownnames.h"
 #include "we_seen.h"
 
@@ -33,15 +34,6 @@ static WpeGitScan *scan_latest;
 static const char *const gs_readonly_names[] = {
  "config", "config.worktree", "hooks", "info", "modules", "worktrees", "commondir", "gitdir", NULL
 };
-
-/* The folders git takes programs to run from. */
-static const char *const gs_code_folders[] = { "hooks", "info", NULL };
-
-/** wpe_git_code_folders - The folders of a git folder that git takes something to run from: NULL-terminated. */
-const char *const *wpe_git_code_folders(void)
-{
- return gs_code_folders;
-}
 
 /* Everything git keeps at the top of a git folder that a command without git
    work may not change: the read-only names and the data git writes. */
@@ -128,13 +120,68 @@ static void gs_common_of(const char *gitdir, char *common)
    common[0] = '\0';
 }
 
-/** gs_in_modules - Is @gitdir a submodule's folder, kept by a repository that holds @top? */
+/** gs_config_value - The value of a "name = value" line for @name, without blanks and quotes, or NULL. */
+static char *gs_config_value(char *line, const char *name)
+{
+ size_t n = strlen(name), end;
+ char *v = line + strspn(line, " \t");
+
+ if (strncasecmp(v, name, n) != 0)
+  return NULL;
+ v += n;
+ v += strspn(v, " \t");
+ if (*v != '=')
+  return NULL;
+ v += 1 + strspn(v + 1, " \t");
+ end = strlen(v);
+ while (end && (v[end - 1] == ' ' || v[end - 1] == '\t' || v[end - 1] == '\r' || v[end - 1] == '\n'))
+  v[--end] = '\0';
+ if (end > 1 && v[0] == '"' && v[end - 1] == '"') {
+  v[end - 1] = '\0';
+  v++;
+ }
+ return v;
+}
+
+/** gs_core_worktree - The work tree the git folder @gitdir names in its own settings.  1 when it names one. */
+static int gs_core_worktree(const char *gitdir, char *real)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
+ char file[WPE_PATH_SIZE], *text, *line, *next, *value;
+ int in_core = 0, found = 0;
+ WpeReadOutcome outcome;
+ size_t len = 0;
+
+ if (wpe_path_join(file, sizeof file, gitdir, GS_CONFIG) != 0 ||
+     !(text = wpe_read_text(file, &ask, &len, &outcome)))
+  return 0;
+ for (line = text; line; line = next) {
+  next = strchr(line, '\n');
+  if (next)
+   *next++ = '\0';
+  if (line[strspn(line, " \t")] == '[')
+   in_core = strncasecmp(line + strspn(line, " \t"), "[core]", 6) == 0;
+  else if (in_core && (value = gs_config_value(line, "worktree")) != NULL)
+   found = gs_resolve(gitdir, value, real);
+ }
+ free(text);
+ return found;
+}
+
+/**
+ * gs_in_modules - Is @gitdir the folder of the submodule at @top: kept by a repository that holds
+ * @top, and naming @top itself as its work tree?  Without the second half a .git file could name any
+ * other submodule's folder of that repository.
+ */
 static int gs_in_modules(const char *gitdir, const char *top)
 {
  const char *at = strstr(gitdir, "/" GS_DOTGIT "/" GS_MODULES "/");
  size_t n = at ? (size_t)(at - gitdir) : 0;
+ char tree[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
 
- return n && strncmp(top, gitdir, n) == 0 && top[n] == '/';
+ if (!n || strncmp(top, gitdir, n) != 0 || top[n] != '/')
+  return 0;
+ return gs_core_worktree(gitdir, tree) && realpath(top, real) && strcmp(tree, real) == 0;
 }
 
 /** gs_worktree_names - Is @gitdir one of @common's worktrees, and does it name @dotgit as its own? */
@@ -168,7 +215,7 @@ int wpe_git_claims(const char *top, const char *gitdir, const char *common)
  return (gs_is_folder(entry) && strcmp(gitdir, dotgit) == 0) || gs_in_modules(gitdir, top);
 }
 
-/** gs_keeps_reftable -Does the git folder @dir keep its refs in reftable? */
+/** gs_keeps_reftable - Does the git folder @dir keep its refs in reftable? */
 static int gs_keeps_reftable(const char *dir)
 {
  char p[WPE_PATH_SIZE];

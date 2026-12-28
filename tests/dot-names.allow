@@ -12,6 +12,7 @@ we_contain.c|walker|contain_mask_probe_home|the tool's own configuration folder,
 we_contain.c|walker|contain_path_links_add|one listed folder, to add its entries to a contained view
 we_contain.c|walker|contain_links_entries|a folder of packages, to count what it holds beside what the links lead to
 we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to deny names not explicitly allowed
+we_contain.c|walker|contain_mask_in_installs|a version manager's installs below the home, to hide the login each keeps
 we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
 we_contain.c|walker|contain_additive_dir|a folder of the workspace with a place to protect below it, to give each of its other entries to the helper by identity: it hides nothing and lists no name to a user
 we_treedrop.c|walker|tree_has_entries|a folder of the editor's own run folder: is a folder of it empty

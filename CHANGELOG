@@ -21,8 +21,11 @@ Cannot reproduce:
 
 Bugs fixed in 1.6.x:
 * Your own assistant command (AIHostCommand) did not find git in a linked
-  worktree whose repository lies elsewhere in your home.  It can commit there
-  now; the repository's config and hooks stay read-only.
+  worktree or submodule whose repository lies elsewhere in your home.  It can
+  read it now (status, log, diff, show).  The repository is read-only to it:
+  commit in your own terminal.
+* Logins kept inside an asdf, mise or nodenv install (Rust's credentials.toml,
+  Node's etc/npmrc) are hidden from a sandboxed command.
 * A tool behind an asdf, mise, Volta, Bun, nodenv or pnpm folder in your home
   was not found by that command.
 * ~/.config/git/credentials, the passwords git stores, is hidden like

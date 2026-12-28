@@ -129,7 +129,4 @@ int wpe_git_claims(const char *top, const char *gitdir, const char *common);
 /* The path of the folder @top's own git entry, whether it is there or not.  0, or -1 when it does not fit. */
 int wpe_git_entry_path(const char *top, char *out, size_t n);
 
-/* The folders of a git folder that git takes something to run from: NULL-terminated. */
-const char *const *wpe_git_code_folders(void);
-
 #endif /* WE_GITSCAN_H */

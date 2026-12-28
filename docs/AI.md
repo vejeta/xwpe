@@ -2189,11 +2189,13 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/.pyenv`, `~/go`, `~/.local/lib`, `~/.asdf`, `~/.volta`, `~/.bun`,
   `~/.nodenv`, `~/.local/share/mise`, `~/.local/share/pnpm`, the file
   `~/.tool-versions` and Maven's `~/.m2/repository`), are shown read-only, so its
-  tools still run. When your workspace is a linked worktree, a submodule or a
-  subfolder whose repository lies elsewhere in your home, that repository is
-  shown too: git can commit, and its config and hooks are read-only. The
-  repository has to name your checkout itself, and a home kept as a repository
-  is not opened this way. Anything else it needs from your home, a script or a data
+  tools still run. When your workspace is the top folder of a linked worktree or
+  a submodule whose repository lies elsewhere in your home, that repository is
+  shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
+  and `add`, `commit`, `stash` and every other change are refused with a line
+  that says so, so you commit in your own terminal. The repository has to name
+  your checkout itself, and a home kept as a repository is not opened this way.
+  A folder below a checkout's top gets no repository. Anything else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >
