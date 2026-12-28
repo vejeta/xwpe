@@ -19919,17 +19919,20 @@ static int e_d_a68g_feed(FENSTER *f)
  * e_d_a68g_say_end - The program ended: say how, and close the session.
  * @f: the window on top.
  *
- * The user reads one line in Messages that the program exited, and the
- * program's last output is in Messages and the User Screen already.
+ * The user reads one line in Messages: that the program exited, or, when
+ * a68g went without saying so, how a68g ended (e_d_quit).  The program's
+ * last output is in Messages and the User Screen already.
  */
 static void e_d_a68g_say_end(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
+ int died = r->ended && !e_d_a68g_said_finished(r);
 
- if (r->ended && !e_d_a68g_said_finished(r))
-  e_d_note_output_closed();   /* a68g died: the end says so */
  e_d_switch_out(0);
- e_d_say_program_exited(r->reply.buf, f);
+ if (died)
+  e_d_note_output_closed();
+ else
+  e_d_say_program_exited(r->reply.buf, f);
  e_d_quit(f);
 }
 

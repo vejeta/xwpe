@@ -3604,7 +3604,9 @@ Changes
 
 * An Algol 68 program that runs to its end under a68g is always reported as
   "Program exited.".  At times it was reported as "a68g ended unexpectedly
-  (exit status 0)", for one when a menu was open as the program ended.
+  (exit status 0)", for one when a menu was open as the program ended.  An
+  a68g that is killed, or goes without finishing, is now said once, as that:
+  Messages no longer also says "Program exited.".
 
 * Under pdb, F8 off the end of a function of yours that a library called runs
   through the library to your own line and opens none of its files.  A library

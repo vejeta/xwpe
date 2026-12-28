@@ -8339,6 +8339,23 @@ def test_a68g_that_ends_behind_an_open_menu_is_an_end_and_no_death(tmp_path):
 
 
 # @scenario SC-debug-13
+def test_a68g_that_is_killed_says_that_and_no_other_end(tmp_path):
+    """a68g killed while it runs his program: one line says how the session ended,
+    and none says that the program exited."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 1, START_TIMEOUT_S)
+        (pid,) = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)                 # held: it cannot end by itself
+        w.key(CTRL_G, "r", delay=0.5)
+        os.kill(pid, signal.SIGKILL)
+        assert _wait_for(w, lambda: "ended unexpectedly" in " ".join(_messages_lines(w)),
+                         GOTO_TIMEOUT_S), _wait_failed(w, "Messages should say a68g died")
+        assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+        assert "Program exited" not in _screen(w), _screen(w)
+
+
+# @scenario SC-debug-13
 def test_a68g_that_is_gone_before_its_last_words_are_read_keeps_them(tmp_path):
     """The editor hears that a68g ended before it has read what a68g wrote: the
     program's last output is in Messages, and its end is said as an end."""
