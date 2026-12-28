@@ -26,7 +26,16 @@ Bugs fixed in 1.6.x:
   not take the copy, in ~/.local/state/xwpe/rescue, and the next start says
   where.
 * Saving into a mount that had stopped answering froze the editor.  It now
-  says that the folder did not answer, and the window keeps your text.
+  says that the folder is not answering, and the window keeps your text.
+* With such a folder, the terminal closing could still lose text: two folders
+  of one dead mount used up the whole wait, and a second signal inside it
+  ended the editor before anything was written.  All folders are now asked at
+  once, and a second signal waits for the copies.
+* Save As, or going to a folder, froze the editor when the folder, or one in
+  the list, was on such a mount.
+* A rescue copy of a file with a very long name is kept under a shorter name.
+  The copies are readable by you alone, and where-from.txt beside them says
+  which folder each came from.
 * With a file open from a network mount that had stopped answering, nothing
   changed in it, closing its window or quitting froze the editor for good.
   Both work now.

@@ -10,6 +10,7 @@
  * Links we_far.c and the child owner; no editor.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -94,6 +95,20 @@ static void test_a_reaped_child_is_not_signalled(void)
  chk("a child already reaped gets no signal", sends, 0);
 }
 
+/* Run in every child the program forks once it is registered. */
+static void die_at_birth(void)
+{
+ raise(SIGKILL);
+}
+
+/* @scenario SC-editor-end-153 -- registers the handler for good: run it last. */
+static void test_a_killed_child_is_not_an_answer(void)
+{
+ chk("a folder that answers", wpe_far_answers("/", WPE_FAR_ANSWER_MS), 1);
+ chk("the fork handler is registered", pthread_atfork(NULL, NULL, die_at_birth), 0);
+ chk("a child killed before its byte is no answer", wpe_far_answers("/", WPE_FAR_ANSWER_MS), 0);
+}
+
 int main(void)
 {
  test_watchdog_case("test_far: a wait for a child never ended", HANG_SECONDS);
@@ -101,6 +116,8 @@ int main(void)
  wpe_far_kill_set(send_after_the_child_ended);
  test_the_number_is_still_ours_when_the_signal_goes();
  test_a_reaped_child_is_not_signalled();
+ wpe_far_kill_set(NULL);
+ test_a_killed_child_is_not_an_answer();
  if (fails)
  {
   printf("%d failure(s)\n", fails);

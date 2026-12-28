@@ -6,9 +6,12 @@
  * and no display, and a folder of its own that blocks no unmount.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/statvfs.h>
@@ -16,6 +19,18 @@
 
 #include "we_child.h"
 #include "we_far.h"
+
+/** One question on its way: the folder, the child that asks and where its byte comes. */
+typedef struct {
+ char *path;                     /* owned copy; NULL: no child to wait for */
+ pid_t pid;
+ int rd;
+} far_ask_t;
+
+/* The children that did not answer in time, one per folder: the next question
+   about that folder waits for the same child instead of sending another. */
+#define FAR_STUCK_MAX 16
+static far_ask_t far_stuck[FAR_STUCK_MAX];
 
 /** What sends the signal to a child that did not answer. */
 static int (*far_send)(pid_t pid, int sig) = kill;
@@ -62,25 +77,8 @@ static long far_clock_ms(void)
  return(t.tv_sec * 1000L + t.tv_nsec / 1000000L);
 }
 
-/** far_heard_within - Wait at most @ms for the child.  Return: 0 when the time ran out, else 1. */
-static int far_heard_within(int rd, int ms)
-{
- struct pollfd w;
- long end = far_clock_ms() + ms, left;
- int got;
-
- w.fd = rd;
- w.events = POLLIN;
- do
- {
-  left = end - far_clock_ms();
-  got = poll(&w, 1, left > 0 ? (int)left : 0);
- } while (got < 0 && errno == EINTR);
- return(got != 0);
-}
-
-/** far_start - Fork the child that asks about @path, its byte coming on @wr.  Return: its number, or -1. */
-static pid_t far_start(const char *path, int wr)
+/** far_fork - Fork the child that asks about @path, its byte coming on @wr.  Return: its number, or -1. */
+static pid_t far_fork(const char *path, int wr)
 {
  sigset_t all, held;
  pid_t pid;
@@ -104,20 +102,157 @@ void wpe_far_end(pid_t pid)
  WpeChildSignalRestore(&saved);
 }
 
+/** far_is_over - Has the child of @a said its byte or gone, without waiting? */
+static int far_is_over(const far_ask_t *a)
+{
+ struct pollfd w;
+
+ w.fd = a->rd;
+ w.events = POLLIN;
+ return(poll(&w, 1, 0) > 0);
+}
+
+/** far_forget - Give back the pipe and the name of a question that is over. */
+static void far_forget(far_ask_t *a)
+{
+ close(a->rd);
+ free(a->path);
+ a->path = NULL;
+}
+
+/** far_take_stuck - Move the child still asking about @path into @a.  Return: 1 when there is one. */
+static int far_take_stuck(const char *path, far_ask_t *a)
+{
+ int i;
+
+ for (i = 0; i < FAR_STUCK_MAX; i++)
+ {
+  if (far_stuck[i].path == NULL)
+   continue;
+  if (far_is_over(&far_stuck[i]))
+  {
+   far_forget(&far_stuck[i]);              /* it woke: what it found is old, ask again */
+   continue;
+  }
+  if (strcmp(far_stuck[i].path, path) != 0)
+   continue;
+  *a = far_stuck[i];
+  far_stuck[i].path = NULL;
+  return(1);
+ }
+ return(0);
+}
+
+/** far_ask_begin - Have a child asking about @path.  Return: 0 when nobody could be sent. */
+static int far_ask_begin(const char *path, far_ask_t *a)
+{
+ int p[2];
+
+ if (far_take_stuck(path, a))
+  return(1);
+ if (pipe(p) != 0)
+  return(0);
+ (void)fcntl(p[0], F_SETFD, FD_CLOEXEC);   /* it may be kept: no program run later holds it */
+ a->path = strdup(path);
+ a->pid = (a->path != NULL ? far_fork(path, p[1]) : -1);
+ a->rd = p[0];
+ close(p[1]);
+ if (a->pid >= 0)
+  return(1);
+ far_forget(a);
+ return(0);
+}
+
+/** far_hear - Read what came from the child of @a.  Return: 1 for its byte, 0 when it died without one. */
+static int far_hear(const far_ask_t *a)
+{
+ char said[2];                /* the whole answer is one byte */
+ ssize_t got;
+
+ do
+ {
+  got = read(a->rd, said, sizeof said);
+ } while (got < 0 && errno == EINTR);
+ return(got == 1);
+}
+
+/** far_collect - Wait at most @ms in all for the children of @a; each that
+ * ends is forgotten and, when it said its byte, marked in @answered. */
+static void far_collect(far_ask_t *a, int n, int ms, char *answered)
+{
+ struct pollfd w[WPE_FAR_ASK_MAX];
+ long end = far_clock_ms() + ms, left;
+ int i, waiting, got;
+
+ for (;;)
+ {
+  for (i = 0, waiting = 0; i < n; i++)
+  {
+   w[i].fd = (a[i].path != NULL ? a[i].rd : -1);
+   w[i].events = POLLIN;
+   w[i].revents = 0;
+   waiting += (a[i].path != NULL);
+  }
+  left = end - far_clock_ms();
+  if (waiting == 0)
+   return;
+  got = poll(w, (nfds_t)n, left > 0 ? (int)left : 0);
+  if (got < 0 && errno == EINTR)
+   continue;
+  if (got <= 0)
+   return;
+  for (i = 0; i < n; i++)
+   if (w[i].revents != 0)
+   {
+    answered[i] = (char)far_hear(&a[i]);
+    far_forget(&a[i]);
+   }
+ }
+}
+
+/** far_leave - End the child of @a, which did not answer, and remember it for the next question. */
+static void far_leave(far_ask_t *a)
+{
+ int i;
+
+ wpe_far_end(a->pid);
+ for (i = 0; i < FAR_STUCK_MAX; i++)
+  if (far_stuck[i].path == NULL)
+  {
+   far_stuck[i] = *a;
+   a->path = NULL;
+   return;
+  }
+ far_forget(a);
+}
+
+void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered)
+{
+ far_ask_t a[WPE_FAR_ASK_MAX];
+ int i;
+
+ if (n > WPE_FAR_ASK_MAX)
+ {
+  wpe_far_answers_each(path + WPE_FAR_ASK_MAX, n - WPE_FAR_ASK_MAX, ms, answered + WPE_FAR_ASK_MAX);
+  n = WPE_FAR_ASK_MAX;
+ }
+ for (i = 0; i < n; i++)
+ {
+  answered[i] = 0;
+  a[i].path = NULL;
+  if (ms > 0 && !far_ask_begin(path[i], &a[i]))
+   answered[i] = 1;
+ }
+ far_collect(a, n, ms, answered);
+ for (i = 0; i < n; i++)
+  if (a[i].path != NULL)
+   far_leave(&a[i]);
+}
+
 int wpe_far_answers(const char *path, int ms)
 {
- int p[2], yes;
- pid_t pid;
+ char yes;
 
- if (ms <= 0)
-  return(0);
- if (pipe(p) != 0)
-  return(1);
- pid = far_start(path, p[1]);
- close(p[1]);
- yes = (pid < 0 || far_heard_within(p[0], ms));
- close(p[0]);
- if (!yes)
-  wpe_far_end(pid);
+ wpe_far_answers_each(&path, 1, ms, &yes);
  return(yes);
 }

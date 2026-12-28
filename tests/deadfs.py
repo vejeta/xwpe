@@ -1,7 +1,7 @@
 """A small FUSE folder that stops answering when told to.  Run inside `unshare -Urm`.
 
 usage: deadfs.py MOUNTPOINT FLAGFILE SECONDS -- command...
-The folder holds a.txt, b.txt and many/f0..f99, and takes new files and writes.  While
+The folder holds a.txt, b.txt, d1/x, d2/x and many/f0..f99, and takes new files and writes.  While
 FLAGFILE exists no request is answered: a stat, open or read on it sleeps in the kernel,
 as on a dead network mount.  The command replaces this process.  The server ends with it,
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
@@ -29,7 +29,11 @@ class Node:
 NODES = {ROOT: Node(0, b"", stat.S_IFDIR | 0o755),
          2: Node(ROOT, b"a.txt", stat.S_IFREG | 0o644, b"alpha one\n" * 200),
          3: Node(ROOT, b"b.txt", stat.S_IFREG | 0o644, b"bravo two\n" * 200),
-         MANY: Node(ROOT, b"many", stat.S_IFDIR | 0o755)}
+         MANY: Node(ROOT, b"many", stat.S_IFDIR | 0o755),
+         5: Node(ROOT, b"d1", stat.S_IFDIR | 0o755),
+         6: Node(ROOT, b"d2", stat.S_IFDIR | 0o755),
+         7: Node(5, b"x", stat.S_IFREG | 0o644, b"delta one\n"),
+         8: Node(6, b"x", stat.S_IFREG | 0o644, b"delta two\n")}
 for i in range(100):
     NODES[10 + i] = Node(MANY, b"f%d" % i, stat.S_IFREG | 0o644, b"x\n")
 next_ino = 200

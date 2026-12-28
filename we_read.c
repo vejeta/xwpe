@@ -990,7 +990,7 @@ DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
  */
 int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
 {
- return wpe_seen_look_at(dirfd(d), name, 0, s);
+ return wpe_seen_look_listed(dirfd(d), name, 0, s);
 }
 
 /**
@@ -1005,7 +1005,7 @@ int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
  */
 int wpe_read_entry_look_target(DIR *d, const char *name, WpeSeen *s)
 {
- return wpe_seen_look_at(dirfd(d), name, 1, s);
+ return wpe_seen_look_listed(dirfd(d), name, 1, s);
 }
 
 /**

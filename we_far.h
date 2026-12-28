@@ -14,10 +14,22 @@
 #define WPE_FAR_ANSWER_MS 2000
 #define WPE_FAR_END_MS    6000
 
+/* How many folders are asked at the same time; more are asked in turns. */
+#define WPE_FAR_ASK_MAX   64
+
+/** wpe_far_answers_each - Ask the @n folders of @path all at once, waiting at
+ * most @ms milliseconds for all of them; @answered gets 1 or 0 for each.
+ *
+ * What the user gets: several dead folders cost one wait, and the folders that
+ * live are known however many dead ones stand before them.
+ */
+void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered);
+
 /** wpe_far_answers - Does the file system of the folder @path answer within
  * @ms milliseconds?
  * Return: 1 when it does, whatever it answers, and when nobody could be sent to
- * ask; 0 when it is silent, or when @ms is not above 0.
+ * ask; 0 when it is silent, when the child that asked was killed, or when @ms is
+ * not above 0.  A folder has one child asking about it at a time.
  *
  * What the user gets: the editor learns that a folder is dead without going
  * to sleep on it.

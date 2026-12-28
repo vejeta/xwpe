@@ -437,6 +437,11 @@ void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms));
 void wpe_write_rescue_note(const char *folder);
 int wpe_write_rescue_take(char *folder, size_t n);
 int wpe_write_rescue_sentence(char *out, size_t n, const char *folder);
+/* The list in that folder of each copy and the folder of its file; and the copy
+   at @path made readable by this user alone. */
+#define WPE_RESCUE_LIST "where-from.txt"
+void wpe_write_rescue_list(const char *text, size_t len);
+void wpe_write_rescue_private(const char *path);
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the
    one this window wrote or read this session), and only while it is still a

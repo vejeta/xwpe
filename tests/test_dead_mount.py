@@ -19,7 +19,8 @@ pytest.importorskip("pyte")
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
-from wpe_driver import WpeSession, wait_screen, wait_until  # noqa: E402
+from procinfo import descendants, descriptor_targets  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
 refusing_folder = pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a folder of mode 555")
@@ -31,7 +32,11 @@ ESC = "\x1b"
 ALT_WINDOW = "\x1b%d"              # go to window number %d
 DEADFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deadfs.py")
 TEXT_OF_THE_FILE = "alpha one"
-NO_ANSWER = "did not answer yet"
+NO_ANSWER = "is not answering"
+REFUSED_FOLDER = "Cannot open folder"
+RESCUE_LIST = "where-from.txt"
+SECOND_SIGNAL_AT_S = 1.3           # later than the second in which it counts as the same request
+LONG_NAME = "n" * 253
 NAMED_AT_START = "could not write beside your files"
 END_DEADLINE_S = 10                # the editor has closed or ended this long after the key
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
@@ -94,7 +99,7 @@ def _read(path):
 def _rescued(home):
     """The rescue copies in the state folder below @home, by their file names."""
     found = glob.glob(os.path.join(str(home), ".local", "state", "xwpe", "rescue", "*", "*"))
-    return {os.path.basename(path): _read(path) for path in found}
+    return {os.path.basename(path): _read(path) for path in found if os.path.basename(path) != RESCUE_LIST}
 
 
 def _far_window_and_local(tmp_path, monkeypatch, filename, args):
@@ -256,3 +261,129 @@ def test_next_start_names_the_rescued_text(tmp_path):
                     cols=100) as w:
         w.key(ALT_WINDOW % 1, delay=0.6)
         assert wait_screen(w, "ONE", END_DEADLINE_S), _screen(w)
+
+
+# @scenario SC-editor-end-154
+@dead_mount
+def test_hangup_dead_state_folder_and_two_folders_of_one_mount(tmp_path, monkeypatch):
+    """Three silent folders cost one wait, so the local folder is not taken for a fourth."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    for sub in ("d1", "d2"):
+        (tmp_path / "mnt" / sub).mkdir()
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/d1/x", "mnt/d2/x"),
+                  env={"XDG_STATE_HOME": str(tmp_path / "mnt")}) as w:
+        _type_into(w, "ONE", "TWO", "SIX")
+        flag.touch()
+        _hang_up(w, ONE_WAIT_S)
+    assert _read(tmp_path / "local.txt.ESV").startswith("SIX")
+
+
+# @scenario SC-editor-end-155
+@dead_mount
+def test_second_signal_inside_the_wait_keeps_the_local_text(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        os.kill(w.proc.pid, signal.SIGTERM)
+        w._read_for(SECOND_SIGNAL_AT_S, 0)       # not a wait to be stretched: the signal comes at this moment
+        assert w.proc.poll() is None, "the editor ended before the second signal"
+        os.kill(w.proc.pid, signal.SIGTERM)
+        assert _ended_with(w, HANGUP_DEADLINE_S) is not None, _screen(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+    assert _rescued(tmp_path).get("a.txt.ESV", "").startswith("ONE")
+
+
+def _save_as(w, name=None):
+    """File > Save As; with @name, the name typed and Alt-S."""
+    w.menu(ALT.FILE, "a", delay=4)
+    if name is not None:
+        w.key(name, "\033s", delay=4)
+
+
+# @scenario SC-editor-end-156
+@dead_mount
+def test_save_as_to_a_typed_path_of_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt") as w:
+        w.key("ONE")
+        flag.touch()
+        _save_as(w, str(tmp_path / "mnt" / "new.txt"))
+        assert wait_screen(w, REFUSED_FOLDER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("ONE")
+
+
+# @scenario SC-editor-end-157
+@dead_mount
+def test_save_as_after_a_refused_save_lists_the_folder_above_the_mount(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "mnt/a.txt", ("local.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        w.key(F2, delay=4)
+        w.key(ESC)
+        _save_as(w)
+        assert wait_screen(w, "local.txt", END_DEADLINE_S) and "Directory:" in _screen(w), _screen(w)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("ONE")
+    assert _rescued(tmp_path).get("a.txt.ESV", "").startswith("TWO")
+
+
+# @scenario SC-editor-end-158
+def test_hangup_keeps_a_file_whose_name_leaves_no_room_for_a_suffix(tmp_path):
+    with _session(tmp_path, LONG_NAME) as w:
+        w.key("ONE")
+        _hang_up(w)
+    kept = _rescued(tmp_path)
+    assert [name for name, text in kept.items() if name.startswith("nnn") and text.startswith("ONE")], list(kept)
+
+
+# @scenario SC-editor-end-159
+@refusing_folder
+def test_rescued_copies_are_private_and_listed_with_their_folders(tmp_path):
+    _end_beside_a_folder_that_refuses(tmp_path)
+    folder = glob.glob(str(tmp_path / ".local" / "state" / "xwpe" / "rescue" / "*"))[0]
+    assert os.stat(os.path.join(folder, "r.txt.ESV")).st_mode & 0o777 == 0o600
+    assert "r.txt.ESV: from %s/\n" % (tmp_path / "ro") in _read(os.path.join(folder, RESCUE_LIST))
+
+
+# @scenario SC-editor-end-160
+@dead_mount
+def test_closing_an_autosaved_window_of_a_dead_mount_leaves_an_editor_that_answers(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    conf = tmp_path / ".config" / "xwpe"
+    conf.mkdir(parents=True)
+    (conf / "xwperc").write_text("[General]\nAutosave : 2\nMaxChanges : 2\n")
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        for mark in "123":
+            w.key(mark, delay=0.6)
+        flag.touch()
+        w.key(CTRL_W, delay=1.0)
+        w.key("n")
+        assert wait_until(w, lambda: TEXT_OF_THE_FILE not in _screen(w), END_DEADLINE_S,
+                          what="the window to close"), _screen(w)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+# @scenario SC-editor-end-161
+@dead_mount
+def test_two_saves_to_a_dead_folder_leave_one_asking_child_that_holds_one_descriptor(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        for _ in range(2):
+            w.key(F2, delay=3)
+            w.key(ESC)
+        below = descendants(w.proc.pid)            # the mount's server and the asking children
+        held = [descriptor_targets(pid) or [] for pid in below]
+        only_a_pipe = [one for one in held if len(one) == 1 and one[0].startswith("pipe:")]
+        assert len(below) == 2 and len(only_a_pipe) == 1, (below, held)

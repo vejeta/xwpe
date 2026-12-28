@@ -25,6 +25,7 @@
 #include "we_endwork.h"
 #include "we_manpat.h"
 #include "we_layout.h"
+#include "we_far.h"
 
 #ifdef UNIX
 
@@ -886,11 +887,17 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   FENSTER *over = f;
   int err;
 
+  if(over == NULL)
+    over = cn->f[cn->mxedt];
+  if(!wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
+  {
+    /* it stays where it is: going to sleep on the folder would take the unsaved text along */
+    e_say_path_refused(over, "folder", dir, ETIMEDOUT);
+    return;
+  }
   if(chdir(dir) == 0)
     return;
   err = errno;
-  if(over == NULL)
-    over = cn->f[cn->mxedt];
   e_say_path_refused(over, "folder", dir, err);
 
   /* we cannot determine where we are, try the home */

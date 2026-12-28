@@ -4089,14 +4089,39 @@ int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n
 #define WRITE_RESCUE_NOTE_SUB "rescue-notes"
 #define WRITE_RESCUE_SUB_MAX  48
 
+/** write_rescue_sub - This editor's folder for its rescue copies, below the state folder. */
+static int write_rescue_sub(char *sub, size_t n)
+{
+ return(wpe_fmt_whole(sub, n, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) == WPE_FMT_OK ? 0 : -1);
+}
+
 int wpe_write_rescue_dir(WpeOwnDir *d)
 {
  char sub[WRITE_RESCUE_SUB_MAX];
  WpeWriteOutcome o;
 
- if (WPE_FMT_WHOLE(sub, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) != WPE_FMT_OK)
+ if (write_rescue_sub(sub, sizeof sub) != 0)
   return(-1);
  return(wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_MAKE, d, &o) != 0 ? -1 : 0);
+}
+
+void wpe_write_rescue_private(const char *path)
+{
+ WpeModeKept kept;
+
+ memset(&kept, 0, sizeof kept);
+ (void)wpe_write_set_perm(path, NULL, S_IRUSR | S_IWUSR, &kept);   /* refused: the folder is this user's alone */
+}
+
+void wpe_write_rescue_list(const char *text, size_t len)
+{
+ char sub[WRITE_RESCUE_SUB_MAX];
+ WpeWriteOutcome o;
+
+ if (write_rescue_sub(sub, sizeof sub) != 0)
+  return;
+ if (wpe_write_own_bytes(WPE_OWN_STATE, sub, WPE_RESCUE_LIST, text, len, &o) != 0)
+  return;                             /* the copies are there without their list */
 }
 
 void wpe_write_rescue_note(const char *folder)
@@ -4145,7 +4170,8 @@ int wpe_write_rescue_take(char *folder, size_t n)
 int wpe_write_rescue_sentence(char *out, size_t n, const char *folder)
 {
  (void)wpe_fmt_shown(out, n, "An editor that ended could not write beside your files.\n"
-                     "Your unsaved text is in: %s\nStart there with -r to open it.", folder);
+                     "Your unsaved text is in: %s\nStart there with -r to open it.\n"
+                     "%s there says where each copy came from.", folder, WPE_RESCUE_LIST);
  return(0);
 }
 
@@ -7950,7 +7976,7 @@ int wpe_write_sentence(char *out, size_t n, const WpeWriteOutcome *o, WpeWriteTh
   return((int)strlen(out));
  }
  if (o->no_answer)
-  (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder did not answer yet.  Nothing was written.",
+  (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder is not answering.  Nothing was written.",
                       write_base_name(o->path));
  else
   write_failed_head(head, sizeof head, o);

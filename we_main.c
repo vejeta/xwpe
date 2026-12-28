@@ -503,7 +503,7 @@ static void e_write_hooks_set(void)
 }
 
 #ifdef WPE_AI
-/** main_assistant_begins -Give the assistant its options, and tell the owners of the Save and of the quit about it. */
+/** main_assistant_begins - Give the assistant its options, and tell the owners of the Save and of the quit about it. */
 static void main_assistant_begins(void)
 {
  wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */

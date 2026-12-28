@@ -123,6 +123,9 @@ int  wpe_seen_ident_on_device(const struct stat *st, const WpeSeenIdent *dev);
 int  wpe_seen_look_fd(int fd, WpeSeen *s);
 int  wpe_seen_look_name(const char *path, int follow, WpeSeen *s);
 int  wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s);
+/* The same for a listed entry: a mount point is shown as the kernel holds it, so a
+   list of the folder above a dead mount does not wait for that mount. */
+int  wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s);
 void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);
 void wpe_seen_forget(WpeSeen *s);
