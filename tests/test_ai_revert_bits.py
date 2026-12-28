@@ -19,10 +19,11 @@ import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
 from seen_premise import reports_birth_time
+from test_ai_changeset import ORIG
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import ALT_X, AT_THE_START, Ws
-from wpe_driver import pane_text_with_history, wait_screen, wait_until
+from wpe_driver import OwnWaySession, pane_text_with_history, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
@@ -1323,3 +1324,50 @@ def test_a_link_whose_target_changed_its_bits_is_no_row(tmp_path):
     with ws.start() as s:
         screen = _reviewed(ws)
         assert "link.txt" not in screen and "mode 0644 to 0755" in screen, screen
+
+
+def _run_from(ws, folder):
+    """The review of @ws's run, the editor started in @folder, which is not the workspace; its screen.  No sandbox
+    holds the run, so a mode changed inside a git folder is there to be seen."""
+    env = dict(ws.env, XWPE_AI_CONTAIN_FORCE="none", XWPE_AI_TRACE=str(ws.top / "ai1.trace"),
+               XWPE_UI_TRACE=str(ws.top / "ui1.trace"))
+    ws.ai = ws.top / "ai1.trace"
+    ws.s = OwnWaySession(str(folder), ORIG, env_extra=env, filename=str(ws.dir / "t.c"), rows=50)
+    with ws.s:
+        return _reviewed(ws)
+
+
+def _folder_0755(path):
+    """@path, made with the bits 0755 whatever the umask."""
+    path.mkdir(parents=True, exist_ok=True)
+    path.chmod(0o755)
+    return path
+
+
+def _bare_repository(ws, path):
+    """A git folder at @path, of another name than .git, with its objects folder 0755."""
+    ws.git("init", "-q", "--bare", str(path))
+    _folder_0755(path / "objects")
+
+
+# @scenario SC-ai-revert-bits-56
+def test_a_git_folder_of_another_name_in_a_sub_folder_is_not_walked(tmp_path):
+    """d/store is a git folder: what is in it is no row, wherever the editor was started."""
+    ws = _workspace(tmp_path, True, "chmod 700 d/store/objects plain", {"b.txt": ("b\n", 0o644)})
+    _bare_repository(ws, _folder_0755(ws.dir / "d") / "store")
+    _folder_0755(ws.dir / "plain")
+    screen = _run_from(ws, _folder_0755(tmp_path / "elsewhere"))
+    assert "plain:1: [AI] folder mode" in screen, screen
+    assert "d/store/objects:1:" not in screen, screen
+
+
+# @scenario SC-ai-revert-bits-57
+def test_a_folder_named_as_a_git_folder_beside_the_editor_is_walked(tmp_path):
+    """e/notes is an ordinary folder.  x/notes is a git folder, and the editor was started in x."""
+    ws = _workspace(tmp_path, True, "chmod 700 e/notes/inner plain", {"b.txt": ("b\n", 0o644)})
+    _bare_repository(ws, _folder_0755(ws.dir / "x") / "notes")
+    _folder_0755(ws.dir / "e" / "notes" / "inner")
+    _folder_0755(ws.dir / "plain")
+    screen = _run_from(ws, ws.dir / "x")
+    assert "plain:1: [AI] folder mode" in screen, screen
+    assert "e/notes/inner:1: [AI] folder mode" in screen, screen

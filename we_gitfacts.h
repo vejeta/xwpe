@@ -59,7 +59,7 @@ typedef struct WpeGitFacts {
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
  int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
                                    asked, or was not known of before; it is to be asked again */
- int homeless;                  /* a "~name" path in it has no home: asked for again at the next task */
+ int named;                     /* a "~name" path is in it: asked again when git gives another home */
  char **branch;                /* the config files git takes for some branch or remote only ("includeIf.onbranch",
                                    "includeIf.hasconfig"): their values are asked for, since his next checkout or
                                    remote makes them count */
@@ -193,14 +193,15 @@ int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user
 const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const WpeGitFactsBefore *user,
                                           const WpeGitFactsBefore *own);
 
-/* The next name git has no home for, from *@at (0 to begin): 1 with it in
-   @name, else 0. */
-int wpe_gitfacts_next_homeless(size_t *at, char *name, size_t sz);
-/* A new task begins: the names git had no home for are forgotten (a user
-   database may have been away), and the kept answers that lacked one are asked
-   again.  They still stand as the last answer if git then refuses the config.
-   Homes git did give are kept. */
-void wpe_gitfacts_homes_retry(void);
+/* The next name whose home is to be asked for, from *@at (0 to begin): one git
+   had none for, or one not asked yet in this task.  1 with it in @name, else
+   0. */
+int wpe_gitfacts_next_home_to_ask(size_t *at, char *name, size_t sz);
+/* A new task begins: the names git had no home for are forgotten, and every
+   home kept is asked for anew.  Another home than the one
+   kept takes its place, the old one guarded until the next task, and the kept
+   answers that hung on a name are asked again.  "No home" displaces none. */
+void wpe_gitfacts_homes_new_task(void);
 
 /* Forget every kept answer (for a test, and for a new session). */
 void wpe_gitfacts_cache_clear(void);

@@ -67,7 +67,7 @@ we_edit.c|r22g:e_edit_open|1|keep|File > Open and the command line: the user ask
 we_fl_fkt.c|r22g:e_i_open_judged|1|keep|a help or info file is read a node at a time from its descriptor (libc.info is over 10 MB)
 we_fl_unix.c|r22g:fm_open_block_source|1|keep|Block > Read: the user asked for that file, so its size is not limited
 we_prog.c|r22g:e_algol68_sniff|1|keep|reads the first 200 lines with constant memory, and a regular file ends
-we_prog.c|r22g:e_check_header|1|keep|reads 120 bytes at a time with constant memory and a regular file ends; a bound in memory would remove the only brake the include recursion has
+we_prog.c|r22g:e_chk_scan_file|1|keep|reads 120 bytes at a time with constant memory, each file once, and a regular file ends
 we_progn.c|r22g:e_aopen_stream|1|keep|reads a line at a time with constant memory and a regular file ends
 we_startplan.c|r22g:startplan_is_build_output|1|keep|reads the first bytes of a build product from the descriptor, and no link is followed
 we_startplan.c|r22g:wpe_startplan_program_copies|1|keep|reads fixed-size headers and sized sections of a program, ELF or Mach-O, from the descriptor

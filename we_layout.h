@@ -106,7 +106,7 @@ typedef struct
 
 void wpe_layout_desk_set(const WpeLayoutDesk *desk);
 /* The editor's side (we_layout_desk.c; e_layout_desk_ready is in edit.h). */
-int  wpe_box_frame(WpeBox *box, char *title, int fr, int ft, int fes);
+int  wpe_box_frame(WpeBox *box, const char *title, int fr, int ft, int fes);
 int  wpe_box_dropdown_frame(WpeBox *box, int text_colour, int frame_colour);
 /* A command's console view is placed by FULL_SCREEN but is not a modal box. */
 void *wpe_box_command_view(int colour);

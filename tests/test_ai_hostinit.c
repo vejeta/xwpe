@@ -76,6 +76,25 @@ static void test_a_command_of_the_users_own_is_told_what_the_built_in_engine_is_
 	    && strstr(why, "\n[agent] the engine started with an MCP server (s)"), 1);
 }
 
+/* @scenario SC-ai-sandbox-init-unit */
+static void test_both_spellings_of_the_mode_are_judged_and_the_looser_one_counts(void)
+{
+	char why[WPE_HOST_INIT_WHY_MAX];
+
+	chk("a first spelling that is no text does not hide the second",
+	    judge(INIT_HEAD "\"permissionMode\":7,\"permission_mode\":\"yolo\"}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("nor one that asks", judge(INIT_HEAD "\"permissionMode\":\"default\",\"permission_mode\":\"yolo\"}", why, sizeof why),
+	    WPE_HOST_INIT_REFUSED);
+	chk("the sentence names the looser mode", strstr(why, "(yolo)") != NULL, 1);
+	chk("the looser one may stand first",
+	    judge(INIT_HEAD "\"permissionMode\":\"acceptEdits\",\"permission_mode\":\"default\"}", why, sizeof why),
+	    WPE_HOST_INIT_REFUSED);
+	chk("an own command is told of it",
+	    judge_asked(INIT_HEAD "\"permissionMode\":\"default\",\"permission_mode\":\"yolo\"}", &OWN_COMMAND, why, sizeof why),
+	    WPE_HOST_INIT_NOTE);
+	chk("by its name", strstr(why, "works in the mode yolo") != NULL, 1);
+}
+
 /** init_in - An init record that says the engine works in @cwd. */
 static const char *init_in(const char *cwd)
 {
@@ -188,6 +207,7 @@ int main(void)
 	test_a_command_of_the_users_own_is_told_what_the_built_in_engine_is_ended_for();
 	test_another_working_folder_is_told();
 	test_a_long_folder_is_cut_before_a_whole_letter();
+	test_both_spellings_of_the_mode_are_judged_and_the_looser_one_counts();
 	if (fails)
 		printf("%d failure(s)\n", fails);
 	else
