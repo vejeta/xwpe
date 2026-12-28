@@ -33,7 +33,8 @@ typedef enum {
  WPE_KEPT_ALONE   = 'x',      /* changed, and nothing holds the old text: named, r leaves it */
  WPE_KEPT_BITS    = 'm'       /* its permission bits alone were changed: r puts them back */
                               /* 'g' in the text: as ALONE with @pending; 'l': as MADE with @linked_in;
-                                 'f': as BITS, a folder, with @mark in the place of @after */
+                                 'f': as BITS, a folder, with @mark in the place of @after;
+                                 'o': as CHANGED with @his_over; 'k': as CHANGED with @link */
 } WpeKeptWhat;
 
 typedef struct {
@@ -49,7 +50,7 @@ typedef struct {
  char        after[WPE_KEPT_HEX]; /* the digest of the file as the run left it, "" when it is gone or was not read */
  char       *path;
  int         gone;                /* not in the text: the run took the file away */
- int         link;                /* not in the text: the run left a link under the name */
+ int         link;                /* the run left a link under the name; in the text only with an old text ('k') */
  int         in_basket;           /* not in the text: r moved it to the wastebasket, and the way back takes it from there */
  int         own_text;            /* not in the text: the assistant wrote this text itself, it is in the run's record */
  int         lost;                /* not in the text: r can put the old text back now, and could not at the next start */

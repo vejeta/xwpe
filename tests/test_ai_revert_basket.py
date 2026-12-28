@@ -452,6 +452,20 @@ def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left)
         assert there.read_text() == want, screen
 
 
+# @scenario SC-ai-revert-basket-27
+def test_a_link_the_run_put_over_a_file_is_still_taken_back_at_the_next_start(tmp_path):
+    """The editor ends with the review waiting and r not begun: the old text of a file the run replaced by a link is
+    in the checkpoint, and r at the next start puts it back."""
+    ws = _a_tracked_one(tmp_path, "ln -sfn nowhere 0.txt")
+    with ws.start() as s:
+        _review(ws)
+        assert (ws.dir / "0.txt").is_symlink(), shown(s)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
+
+
 # @scenario SC-ai-revert-basket-25
 @SECOND_DISK
 @pytest.mark.parametrize("key", ["r", "a"])

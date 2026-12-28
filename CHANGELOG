@@ -616,7 +616,8 @@ Bugs fixed in 1.6.x:
   put back, and a line says which.  r now writes down the file it is at, so an editor
   killed while it writes leaves no file empty or half written for good: the next start's
   r or a finishes that one, and no other, so what you cut off another file since stays
-  cut.  A copy that had reached a wastebasket on another disk counts as done.
+  cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
+  the run had replaced by a link gets its text back.
   Rows: tests/test_ai_revert_basket.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took

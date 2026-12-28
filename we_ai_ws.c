@@ -3989,6 +3989,8 @@ static void ws_changes_from_gitdiff(const char *diff, const char *path,
  */
 /* The row for a changed file whose path is too long to hand to git diff. */
 #define WS_CHANGED_UNREAD "[AI] changed"
+/* The row of a kept review whose name the run turned into a link: its old text is kept, and nothing is read through. */
+#define WS_CHANGED_TO_LINK "[AI] a link now"
 /* The row of a changed file whose own filter prints no difference. */
 #define WS_NO_DIFFERENCE  "[AI] no difference after your filter"
 
@@ -8687,7 +8689,8 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  int as_left;
 
  ws_ident_take(k->path, now, &size);
- as_left = (now->what == WS_ID_FILE && k->after[0] && strcmp(now->sha, k->after) == 0) || ws_is_still_unreadable(k);
+ as_left = (now->what == (k->link ? WS_ID_LINK : WS_ID_FILE) && k->after[0] && strcmp(now->sha, k->after) == 0) ||
+           ws_is_still_unreadable(k);
  switch (k->what) {
  case WPE_KEPT_MADE:
   if (now->what == WS_ID_GONE) return WS_KEPT_BACK;
@@ -8771,7 +8774,8 @@ static void ws_rows_of_kept_edit(ws_change **c, int *n, int *cap, const WpeKeptF
 
  now = ws_read_before_image(k->path, &len, &ro);
  if (ws_snapshot_path(copy, sizeof copy, k->image) == 0) old = ws_read_before_image(copy, &len, &ro);
- if (old && now) ws_rows_of_edit(c, n, cap, k->path, old, now);
+ if (old && now && !k->link) ws_rows_of_edit(c, n, cap, k->path, old, now);
+ else if (old && k->link) ws_row_of_unread_git_edit(c, n, cap, k->path, WS_CHANGED_TO_LINK);      /* a link is not read through */
  else if (old && ws_is_still_unreadable(k)) ws_row_of_unread_git_edit(c, n, cap, k->path, WS_CHANGED_UNREAD);
  else ws_rows_of_verdict(c, n, cap, &lost);
  free(old);
@@ -9053,6 +9057,17 @@ static void ws_folder_mark(const char *path, char *hex)
  (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
 }
 
+/** ws_kept_link_over_a_file - The run left a link here: does the checkpoint hold a plain file's text for the name? */
+static int ws_kept_link_over_a_file(const char *path)
+{
+ const char *rel = ws_workspace_rel(path);
+ int image;
+
+ if (!rel) return 0;
+ if (wpe_ckrec_may_restore(ck_rec, path, &image)) return 1;
+ return ck_mode == WS_CK_GIT && ws_git_entry_is_link(rel) == WS_GIT_NO;
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
@@ -9075,6 +9090,11 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
  k->link = now.what == WS_ID_LINK;
+ if (k->link && c->kind == WPE_CK_STAYED && ws_kept_link_over_a_file(c->path)) {
+  WPE_FMT_SHOWN(k->after, "%s", now.sha);      /* so that the next start knows the run's link from another one */
+  ws_kept_old_text(k);
+  return;
+ }
  if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
   k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
