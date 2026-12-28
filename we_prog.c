@@ -6353,8 +6353,9 @@ int e_check_header_refused(void)
  * A name with a folder is the window of that very file.  A name alone is any
  * window of that name: the compiler may find it beside the source that
  * includes it, which this scan does not follow.
+ * Return: 1 when it saved one, else 0.
  */
-static void e_chk_save_if_open(const char *file, ECNT *cn)
+static int e_chk_save_if_open(const char *file, ECNT *cn)
 {
  int i;
  int has_folder = strchr(file, DIRC) != NULL;
@@ -6364,11 +6365,13 @@ static void e_chk_save_if_open(const char *file, ECNT *cn)
   if (cn->f[i]->save && (has_folder ? e_build_window_holds(cn->f[i], file)
                                     : e_window_is_path(cn->f[i], file, 0)))
   {
-   if (!e_build_saved(cn->f[i]))
-    g_chk_header_refused = 1;
+   if (e_build_saved(cn->f[i]))
+    return(1);
+   g_chk_header_refused = 1;
    break;
   }
  }
+ return(0);
 }
 
 static char *e_chk_skip_block_comment(char *p, char *buf, FILE *fp)
@@ -6614,10 +6617,12 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
  {
   /* The file asked about was saved by the build that asks; what it includes
      is saved here, before it is read: a save may put a new file under the
-     name. */
-  if (i)
-   e_chk_save_if_open(scan.names[i], cn);
-  if (!e_chk_read_before(&scan, scan.names[i]))
+     name.  A file saved here is read again although it was read under another
+     name before the window was met; saved once, it has no edits left, so the
+     look ends. */
+  int saved = i ? e_chk_save_if_open(scan.names[i], cn) : 0;
+
+  if (!e_chk_read_before(&scan, scan.names[i]) || saved)
    sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
  }
  for (i = 0; i < scan.n; i++)
