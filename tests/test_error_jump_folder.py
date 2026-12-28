@@ -184,6 +184,59 @@ def test_a_file_gone_from_the_folder_make_named_opens_no_other_of_its_name(tmp_p
     assert _typed_at(tmp_path, "gen.c") == [], screen
 
 
+# A recipe of the make of sub/ that goes one folder further before it compiles,
+# and ninja in sub/build naming its source from there.
+FURTHER = {
+    "recipe-cds": "@cd src && echo '%s'; false" % (BOOM % ("a.c", 3)),
+    "ninja-in-a-build-folder": "@echo '%s'; false" % (BOOM % ("../src/a.c", 3)),
+}
+
+
+# @scenario SC-compile-42
+@pytest.mark.parametrize("how", sorted(FURTHER))
+def test_an_error_from_below_the_folder_make_named_lands_in_the_open_file(tmp_path, how):
+    """The open sub/src/a.c is the only one under sub/ the row can mean; the
+    lib/src/a.c beside sub/ is another file, open as well."""
+    _tree(tmp_path, [], sub_make=True)
+    (tmp_path / "sub" / "Makefile").write_text("all:\n\t%s\n" % FURTHER[how])
+    for folder in ("lib/src", "sub/src"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "a.c").write_text(_body(folder))
+    with _session(tmp_path, ("lib/src/a.c", "sub/src/a.c")) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _typed_at(tmp_path, "sub/src/a.c") == [3], screen
+    assert _typed_at(tmp_path, "lib/src/a.c") == [], screen
+
+
+# What make says of a folder it does not enter, then the make of that folder.
+ONLY_NAMED = {
+    "english-up-to-date": ("make[1]: '{ws}/sub' is up to date.",
+                           "make[1]: Entering directory '{ws}/sub'",
+                           "make[1]: Leaving directory '{ws}/sub'"),
+    "english-nothing-to-do": ("make[1]: Nothing to be done for '{ws}/sub'.",
+                              "make[1]: Entering directory '{ws}/sub'",
+                              "make[1]: Leaving directory '{ws}/sub'"),
+    "spanish-up-to-date": ("make[1]: '{ws}/sub' est\u00e1 actualizado.",
+                           "make[1]: se entra en el directorio '{ws}/sub'",
+                           "make[1]: se sale del directorio '{ws}/sub'"),
+}
+
+
+# @scenario SC-compile-43
+@pytest.mark.parametrize("said", sorted(ONLY_NAMED))
+def test_a_line_that_only_names_a_folder_does_not_take_its_entering(tmp_path, said):
+    named, enters, leaves = ONLY_NAMED[said]
+    _tree(tmp_path, [])
+    lines = (named, enters, BOOM % (TOP, 3), leaves)
+    (tmp_path / "said").write_text("".join(line.format(ws=tmp_path) + "\n" for line in lines),
+                                   encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat said\n\t@false\n")
+    screen = _jump_between_two(tmp_path)
+    assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
 LONE = 40
 
 

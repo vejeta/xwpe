@@ -5483,14 +5483,28 @@ static int e_err_window_at(ECNT *cn, const char *path)
  return(0);
 }
 
+/** e_err_path_under - Is the file @path inside the folder @folder? */
+static int e_err_path_under(const char *path, const char *folder)
+{
+ char *file = realpath(path, NULL), *dir = realpath(folder, NULL);
+ size_t len = dir ? strlen(dir) : 0;
+ int under = file && dir && !strncmp(file, dir, len) && file[len] == DIRC;
+
+ free(file);
+ free(dir);
+ return(under);
+}
+
 /**
  * e_err_only_window_ending - The open file whose path ends in @name, when
  * there is exactly one.
  * @cn: the desktop; @name: a row's file name; what it climbs (./ ../) is left
  * out, as it is from a folder the row does not tell.
+ * @under: the folder the file must be in, or NULL for any.
  * Return: a new path the caller frees, or NULL.
  */
-static char *e_err_only_window_ending(ECNT *cn, const char *name)
+static char *e_err_only_window_ending(ECNT *cn, const char *name,
+  const char *under)
 {
  char *only = NULL;
  size_t len;
@@ -5509,7 +5523,9 @@ static char *e_err_only_window_ending(ECNT *cn, const char *name)
    continue;
   path = e_mkfilename(w->dirct, w->datnam);
   have = strlen(path);
-  if (have > len && path[have - len - 1] == DIRC && !strcmp(path + have - len, name))
+  if (have > len && path[have - len - 1] == DIRC &&
+      !strcmp(path + have - len, name) &&
+      (!under || e_err_path_under(path, under)))
   {
    if (only)
    {
@@ -5533,7 +5549,8 @@ static char *e_err_only_window_ending(ECNT *cn, const char *name)
  * build says which that was (ninja, cmake, make --no-print-directory, another
  * language), so where nothing is there under that reading the row is looked
  * for as e_err_locate_file does, and then among the open files.  Where make
- * did name the folder, no other file of the name will do.
+ * did name the folder, only an open file under it will do: the recipe may
+ * have gone further down, but no file elsewhere is the one meant.
  * Return: a new path the caller frees; no file need be there.
  */
 static char *e_err_row_path(ECNT *cn, int n)
@@ -5543,10 +5560,12 @@ static char *e_err_row_path(ECNT *cn, int n)
  if (name[0] == DIRC)
   return(WpeStrdup(name));
  path = err_li[n].dir ? e_mkfilename(err_li[n].dir, name) : WpeStrdup(name);
- if (e_p_file_exists(path) || e_err_window_at(cn, path) || err_li[n].told)
+ if (e_p_file_exists(path) || e_err_window_at(cn, path))
   return(path);
- if (!(found = e_err_locate_file(cn, name)))
-  found = e_err_only_window_ending(cn, name);
+ if (err_li[n].told)
+  found = e_err_only_window_ending(cn, name, err_li[n].dir);
+ else if (!(found = e_err_locate_file(cn, name)))
+  found = e_err_only_window_ending(cn, name, NULL);
  if (!found)
   return(path);
  FREE(path);
@@ -5966,6 +5985,36 @@ static char *e_err_make_folder(const char *row)
  return(NULL);
 }
 
+/* Blanks and the marks a catalogue opens a quoted name with. */
+static const char *const e_make_opening[] = {
+ " ", "\xc2\xa0", "\xe2\x80\xaf", "'", "\"", "`",
+ "\xc2\xab", "\xc2\xbb",                      /* angle quotes                */
+ "\xe2\x80\x9c", "\xe2\x80\x9d", "\xe2\x80\x9e",
+ "\xe3\x80\x8c",                              /* corner bracket              */
+};
+
+/**
+ * e_err_make_opens_with_folder - Is the folder the first thing @row says?
+ *
+ * So does "'/x' is up to date." in every language, which enters and leaves
+ * nothing; the lines that do say words before the folder.
+ */
+static int e_err_make_opens_with_folder(const char *row)
+{
+ const char *at = e_err_make_said(row);
+ size_t i = 0, n = sizeof e_make_opening / sizeof *e_make_opening;
+
+ while (at && i < n)
+  if (!strncmp(at, e_make_opening[i], strlen(e_make_opening[i])))
+  {
+   at += strlen(e_make_opening[i]);
+   i = 0;
+  }
+  else
+   i++;
+ return(at && *at == DIRC);
+}
+
 /* A row of make's that names a folder. */
 typedef struct
 {
@@ -5986,7 +6035,7 @@ static int e_err_make_rows(BUFFER *b, E_MakeRow *rows)
 
   if (!folder)
    continue;
-  if (!(rows[n].said = WpeStrdup(text)))
+  if (e_err_make_opens_with_folder(text) || !(rows[n].said = WpeStrdup(text)))
   {
    FREE(folder);
    continue;
@@ -6002,12 +6051,14 @@ static int e_err_make_rows(BUFFER *b, E_MakeRow *rows)
 /**
  * e_err_answers - Does @b say about @a's folder, as the same make, something
  * else than @a did?  A make run by itself in its own folder (automake's all
- * and all-am) speaks of the same folder at another level.
+ * and all-am) speaks of the same folder at another level.  A line that says
+ * in English that it enters never leaves.
  */
 static int e_err_answers(const E_MakeRow *a, const E_MakeRow *b)
 {
  return(a->speaker == b->speaker && !strncmp(a->said, b->said, a->speaker) &&
-        !strcmp(a->folder, b->folder) && strcmp(a->said, b->said));
+        !strcmp(a->folder, b->folder) && strcmp(a->said, b->said) &&
+        !strstr(b->said, E_MAKE_ENTERS));
 }
 
 /** e_err_left_later - Does a row after @rows[@at] leave its folder? */
