@@ -30,6 +30,8 @@ Bugs fixed in 1.6.x:
 * Rust under lldb-dap: when a breakpoint stopped the program before Finish
   function was done, the next Run stopped once more where the function returned.
   It goes on to the next breakpoint or the end.
+* Algol 68: on a busy machine the end of the program could read "a68g ended
+  unexpectedly", and its last output was lost.  Messages shows it all.
 * Python scripts in a folder with a comma in its name stop on their breakpoints.
   pdb reads the comma as the end of the place, and xwpe refused to set them.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to

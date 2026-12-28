@@ -8306,6 +8306,31 @@ def test_a68g_end_is_one_line(tmp_path):
                             START_TIMEOUT_S)
 
 
+# @scenario SC-debug-13
+def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
+    """The editor is held while a68g prints the program's last line and exits,
+    so it learns of both at once, as on a busy machine: Messages shows the
+    line and that the program exited, not that a68g died."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 3, START_TIMEOUT_S)
+        _go_to_line(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        pid, = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            os.kill(w.proc.pid, signal.SIGSTOP)
+            os.kill(pid, signal.SIGCONT)
+            assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
+        finally:
+            os.kill(w.proc.pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say the program exited")
+        assert "+81" in _screen(w), _screen(w)
+        assert "unexpectedly" not in _screen(w), _screen(w)
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")

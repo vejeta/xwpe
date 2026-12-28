@@ -3764,6 +3764,31 @@ static void e_d_run_on_answer(int fd, void *data)
   e_d_run_on_gone();           /* ends the debugger now; e_d_quit draws later */
 }
 
+/* How often what an ended debugger wrote last is read: a process it left
+   behind may write on, and the editor does not follow that one. */
+#define E_D_RUN_REST_READS_MAX 64
+
+/**
+ * e_d_run_read_rest - The debugger has ended while the program ran: read
+ * what it wrote before that and nobody has read yet.
+ *
+ * a68g prints the program's last lines and is gone at once.  On a busy
+ * machine its end is known before those lines are read, and the user still
+ * reads them, and that the program exited.
+ */
+static void e_d_run_read_rest(void)
+{
+ int reads, fd;
+
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going(); reads++)
+ {
+  fd = e_d_run.ops->answer_fd();
+  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+   return;
+  e_d_run_on_answer(fd, NULL);
+ }
+}
+
 /**
  * e_d_run_mark_going - The program runs: refuse the debugger keys until
  * the run ends, and show the program's output in Messages meanwhile.
@@ -15432,6 +15457,7 @@ static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
   e_d_debugger_say_died_when_shown();
   return;
  }
+ e_d_run_read_rest();
  if (!e_d_dbg.live || e_d_dbg.end_expected)
   return;
  if (!e_d_dbg.asked_end)
@@ -19650,6 +19676,16 @@ static void e_d_a68g_keep_running_after_interrupt(E_D_A68G_RUN *r)
 }
 
 /**
+ * e_d_a68g_said_finished - Did a68g say that the program ran to its end?
+ * @r: the run.
+ * Return: 1 when it did, in a line shown before or in the answer kept.
+ */
+static int e_d_a68g_said_finished(const E_D_A68G_RUN *r)
+{
+ return(r->spill.finished || strstr(r->reply.buf, E_D_A68G_FINISHED) != NULL);
+}
+
+/**
  * e_d_a68g_feed - Read what a68g or the program has written so far.
  * @f: the window the run was started from.
  *
@@ -19678,6 +19714,8 @@ static int e_d_a68g_feed(FENSTER *f)
   if (n == 0)
   {  /* a68g exited: its last text is the program's end */
    r->ended = 1;
+   if (e_d_a68g_said_finished(r))
+    e_d_dbg.end_expected = 1;   /* the stop says the end, behind a box too */
    fed = E_D_FEED_STOPPED;
   }
   else if (e_d_a68g_asks_to_terminate(r))
@@ -19702,8 +19740,7 @@ static void e_d_a68g_say_end(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
 
- if (r->ended && !r->spill.finished &&
-     !strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended && !e_d_a68g_said_finished(r))
   e_d_note_output_closed();   /* a68g died: the end says so */
  e_d_switch_out(0);
  e_d_say_program_exited(r->reply.buf, f);
@@ -19766,8 +19803,7 @@ static void e_d_a68g_stopped(FENSTER *f)
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
- if (r->ended || r->spill.finished ||
-     strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended || e_d_a68g_said_finished(r))
  {
   e_d_a68g_say_end(f);
   return;
