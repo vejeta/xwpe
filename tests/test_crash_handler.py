@@ -20,7 +20,7 @@ import pytest
 pytest.importorskip("pyte")
 
 import terminfo  # noqa: E402
-from crash_rows import CRASHES, CRASH_KEY, END_S, SEED, TYPED, assert_crash_left  # noqa: E402
+from crash_rows import CRASHES, CRASH_KEY, CRASH_LINES, END_S, SEED, TYPED, assert_crash_left  # noqa: E402
 from host_tools import needs, skip_where_the_crash_cannot_be_made  # noqa: E402
 from test_terminal_owner import release_string  # noqa: E402
 from wpe_driver import WPE_BIN, WpeSession  # noqa: E402
@@ -46,8 +46,10 @@ def test_a_crash_ends_the_editor_and_gives_the_terminal_back(tmp_path, kind):
         code = w.ended_within(END_S, "the editor to crash")
         raw = bytes(w.raw)
     assert code == -sig, code
-    assert raw.endswith(release_string(database)), \
-        "the terminal was not given back:\n%r" % raw[-200:]
+    released, _, after = raw.partition(release_string(database))
+    assert released != raw, "the terminal was not given back:\n%r" % raw[-200:]
+    crash = os.path.join(state, "xwpe", "crash-%d.txt" % pid)
+    assert after.decode().replace("\r\n", "\n") in [line % crash for line in CRASH_LINES], after
     assert_crash_left(tmp_path, state, pid, kind, str(tmp_path / "t.c"))
 
 

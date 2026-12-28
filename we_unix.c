@@ -1041,8 +1041,9 @@ static void wpe_crash_deadline_fatal(void)
  * wpe_crash_file_write - Write what is known of a crash: the signal, the
  * calls that led to it and the size of the screen.  Only calls a signal
  * handler may make, and backtrace(), which wpe_crash_path_init made ready.
+ * Return: 0 when the file is whole, -1 when it is not there or was cut short.
  */
-static void wpe_crash_file_write(int sig)
+static int wpe_crash_file_write(int sig)
 {
  char line[WPE_CRASH_LINE_ROOM];
  size_t at;
@@ -1056,7 +1057,7 @@ static void wpe_crash_file_write(int sig)
  wpe_crash_deadline_fatal();   /* the state folder may be on a mount that died */
  fd = wpe_crash_file_open();
  if (fd < 0)
-  return;
+  return(-1);
  at = wpe_crash_add(line, sizeof line, 0, "CRASH: signal ");
  at = wpe_crash_add_number(line, sizeof line, at, sig);
  (void)wpe_crash_add(line, sizeof line, at, "\n");
@@ -1078,24 +1079,32 @@ static void wpe_crash_file_write(int sig)
  at = wpe_crash_add_number(line, sizeof line, at, MAXSCOL);
  (void)wpe_crash_add(line, sizeof line, at, "\n");
  if (writing)
-  (void)wpe_crash_say(fd, line);
- close(fd);
+  writing = (wpe_crash_say(fd, line) == 0);
+ if (close(fd) != 0)
+  writing = 0;
+ return(writing ? 0 : -1);
 }
 
 #if WPE_HAS_ASYNC_FORK
 /**
  * wpe_crash_file_alone - In the child: write the crash file, holding no
- * terminal and no display, and end.
+ * terminal and no display, and end.  How it ends says whether the file is whole.
  */
 static void wpe_crash_file_alone(int sig)
 {
+ int left;
+
  wpe_crash_filing_alone = 1;
  setsid();                     /* a terminal that closes does not reach it */
  wpe_child_close_from(0);
- wpe_crash_file_write(sig);
- _exit(0);
+ left = wpe_crash_file_write(sig);
+ _exit(left == 0 ? EXIT_SUCCESS : EXIT_FAILURE);
 }
 #endif
+
+/** What became of the crash file, as far as the editor waits for it. */
+enum { WPE_CRASH_FILE_UNDER_WAY, WPE_CRASH_FILE_WHOLE, WPE_CRASH_FILE_NOT_WHOLE };
+static volatile sig_atomic_t wpe_crash_file_is = WPE_CRASH_FILE_UNDER_WAY;
 
 /**
  * wpe_crash_file_leave - Leave the crash file without the editor waiting on its
@@ -1111,24 +1120,62 @@ static void wpe_crash_file_leave(int sig)
 {
 #if WPE_HAS_ASYNC_FORK
  pid_t pid = _Fork();
+ pid_t ended;
+ int how;
 
  if (pid == 0)
   wpe_crash_file_alone(sig);
  if (pid > 0)
  {
-  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
-   ;
+  do
+   ended = waitpid(pid, &how, 0);
+  while (ended < 0 && errno == EINTR);
+  if (ended != pid)
+   return;
+  if (WIFEXITED(how) && WEXITSTATUS(how) == EXIT_SUCCESS)
+   wpe_crash_file_is = WPE_CRASH_FILE_WHOLE;
+  else
+   wpe_crash_file_is = WPE_CRASH_FILE_NOT_WHOLE;
   return;
  }
 #endif
- wpe_crash_file_write(sig);
+ if (wpe_crash_file_write(sig) == 0)
+  wpe_crash_file_is = WPE_CRASH_FILE_WHOLE;
+ else
+  wpe_crash_file_is = WPE_CRASH_FILE_NOT_WHOLE;
+}
+
+/**
+ * wpe_crash_tell - Say on the shell's screen that the editor crashed and where
+ * its crash file is, or that there is none to be had.
+ *
+ * What the user gets: the name of the file to look at or to send with a
+ * report, and no search for one that a full or refused folder did not take.
+ * A terminal that takes no bytes now is not waited for.
+ */
+static void wpe_crash_tell(void)
+{
+ struct pollfd out = { STDERR_FILENO, POLLOUT, 0 };
+ const char *what = "xwpe crashed, and its crash file is not finished yet: ";
+
+ if (wpe_crash_filing_alone || poll(&out, 1, 0) != 1 || !(out.revents & POLLOUT))
+  return;
+ if (wpe_crash_file_is == WPE_CRASH_FILE_WHOLE)
+  what = "xwpe crashed.  What is known of it is in ";
+ if (wpe_crash_file_is == WPE_CRASH_FILE_NOT_WHOLE)
+  what = "xwpe crashed, and its crash file could not be written whole: ";
+ if (wpe_crash_say(STDERR_FILENO, what) == 0
+     && wpe_crash_say(STDERR_FILENO, wpe_crash_file) == 0)
+  (void)wpe_crash_say(STDERR_FILENO, "\n");
 }
 
 /* A crash that is being handled: its signal (0 for none), the thread that met
-   it, whether the display has been given back and the crash file written. */
+   it, whether the display has been given back, the crash file written and the
+   user told. */
 static volatile sig_atomic_t wpe_crash_signal;
 static volatile sig_atomic_t wpe_crash_released;
 static volatile sig_atomic_t wpe_crash_filed;
+static volatile sig_atomic_t wpe_crash_told;
 static pthread_t wpe_crash_thread;
 
 /**
@@ -1172,8 +1219,8 @@ static void wpe_crash_deadline_arm(void)
 }
 
 /**
- * wpe_crash_finish - Give the display back, then write the crash file, each
- * once, and end.  Where a crash handler goes when it has ended the editor's
+ * wpe_crash_finish - Give the display back, write the crash file and say where
+ * it is, each once, and end.  Where a crash handler goes when it has ended the editor's
  * programs, and when it cannot go on.  The terminal comes first: the file goes
  * to a folder that may not answer.  A terminal that takes no more bytes gets
  * the same bound as the rest, and the file is written after it.
@@ -1191,6 +1238,12 @@ static void wpe_crash_finish(void)
   wpe_crash_filed = 1;
   wpe_crash_deadline_arm();
   wpe_crash_file_leave(wpe_crash_signal);
+ }
+ if (!wpe_crash_told)
+ {
+  wpe_crash_told = 1;
+  wpe_crash_deadline_arm();
+  wpe_crash_tell();
  }
  wpe_crash_die();
 }

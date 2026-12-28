@@ -1220,7 +1220,9 @@ A crash never leaves a frozen window.  The editor gives the terminal back, has
 a child process write its crash file and ends by the signal of the crash.  It
 waits a few seconds at most: a folder that is only slow still gets the whole
 file, which the child goes on writing for up to a minute, and a folder that
-never answers costs the file and nothing else.  Where the system has no
+never answers costs the file; the child may then stay until that folder's
+file system answers or is unmounted.  One line on the terminal names the crash
+file, or says that it could not be written.  Where the system has no
 @code{_Fork} the editor writes the file itself, and with such a folder it may
 end with a partial file.  That holds for a crash in any of the editor's
 threads.  A terminal whose output is stopped (@key{Ctrl-s}, a

@@ -19,7 +19,7 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
-from crash_rows import CRASH_KEY, CRASHES, TRACE_LINES  # noqa: E402
+from crash_rows import CRASH_KEY, CRASH_NOT_FINISHED, CRASHES, TRACE_LINES  # noqa: E402
 from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets, seen_by  # noqa: E402
@@ -1019,10 +1019,12 @@ def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_p
             w.key(CRASH_KEY, delay=0)
             code = w.ended_within(END_DEADLINE_S, "the editor to crash")
             after = termios.tcgetattr(line)[3]
+            said = bytes(w.raw).decode("utf-8", "replace")
         finally:
             termios.tcflow(line, termios.TCOON)
             os.close(line)
     assert code == -died_of, code
+    assert stopped or CRASH_NOT_FINISHED.partition("%s")[0] in said, said[-300:]
     assert after & (termios.ICANON | termios.ECHO) == termios.ICANON | termios.ECHO, "the line settings stayed raw"
 
 
