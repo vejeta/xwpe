@@ -643,13 +643,13 @@ def test_a_step_from_a_pause_between_two_lines_of_his_function_stays_in_it(tmp_p
                           what="the next line of the function"), _text(w)
 
 
-# Built without debug information, the program has no line anywhere: neither the library it sleeps in nor his
+# Built without debug information, the program has no line anywhere: neither the library it waits in nor his
 # own functions below it name one.  With a second thread the C library waits in a function it exports no name of,
 # and there gdb refuses a step by lines ("Cannot find bounds of current function").
 NO_LINE_OF_HIS = "Paused: no line of your own is on the stack"
-RUST_OPTIONS_WITHOUT_LINES ="[Language/Rust]\nCompilerOptions : -C debuginfo=0\n"
-RUST_SLEEPS_ON = ("fn turns() {\n    loop {\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }\n}\n\n"
-                  "fn main() {\n    std::thread::spawn(turns);\n    turns();\n}\n")
+RUST_OPTIONS_WITHOUT_LINES = "[Language/Rust]\nCompilerOptions : -C debuginfo=0\n"
+RUST_WAITS_ON = ("extern \"C\" {\n    fn pause() -> i32;\n}\n\nfn turns() {\n    loop {\n        unsafe { pause(); }\n    }\n}\n\n"
+                 "fn main() {\n    std::thread::spawn(turns);\n    turns();\n}\n")
 
 
 # @scenario SC-debug-172
@@ -660,7 +660,7 @@ def test_a_step_from_a_pause_with_no_line_on_the_whole_stack_leaves_a_run_he_can
     config = tmp_path / ".xwpe"
     config.mkdir()
     (config / "xwperc").write_text(RUST_OPTIONS_WITHOUT_LINES)
-    with WpeSession(str(tmp_path), RUST_SLEEPS_ON, filename="main.rs", wait=2.0,
+    with WpeSession(str(tmp_path), RUST_WAITS_ON,filename="main.rs", wait=2.0,
                     env_extra=_under_symbols(NO_SYMBOLS, {"XWPE_DAP_ADAPTER": "gdb"})) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: "F8 Step" in w.display()[-1], PAUSE_START_S,

@@ -2678,7 +2678,7 @@ static void dap_launch_say_silent(const e_dap_session *s)
 
  if (!s->rio->notice || !dap_launch_is_silent(s))
   return;
- snprintf(msg, sizeof msg, E_D_LAUNCH_SILENT_FMT, name, s->deadline_s);
+ (void)WPE_FMT_SHOWN(msg, E_D_LAUNCH_SILENT_FMT, name, s->deadline_s);
  s->rio->notice(msg, s->rio->io);
 }
 
