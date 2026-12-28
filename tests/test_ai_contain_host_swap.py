@@ -29,7 +29,10 @@ SWAP_FOLDER = "@folder"        # the seam's word for "an empty real folder inste
 NOTHING_RUN = "the engine did not run, "
 REPLACED = " was replaced while the engine was being started. Start it again once nothing is changing that folder"
 NEEDLES = [NOTHING_RUN, REPLACED]
-BY_MOUNT = ("Can't mount on symlink destination", "Unable to mount source on destination: No such file or directory")
+LISTED = "granted"             # the folder he listed, which is the one swapped
+# 0.11 says the second for any mount it cannot make, so the words count only behind the listed folder's name.
+BY_MOUNT = ("Can't mount on symlink destination",
+            "/%s: Unable to mount source on destination: No such file or directory" % LISTED)
 BY_HELPER = ("a place was replaced after it was planned",)
 REASONS = [pytest.param("itself", BY_MOUNT, id="itself"), pytest.param("folder", BY_HELPER, id="folder")]
 WIDTHS = [80, 40]
@@ -53,10 +56,10 @@ def _session(tmp_path, kind, cols):
 
     Returns (whether the engine ended on its own, its output, both traces, the pane's text, the folder)."""
     up = tmp_path / "up"
-    listed = up / "granted"
+    listed = up / LISTED
     listed.mkdir(parents=True)
     other = tmp_path / "other"
-    (other / "granted").mkdir(parents=True)
+    (other / LISTED).mkdir(parents=True)
     write_config(tmp_path, ["AIHostRead : %s" % listed])
     env = hosted_env(tmp_path)
     if kind == "itself":
