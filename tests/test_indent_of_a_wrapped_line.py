@@ -114,6 +114,29 @@ def test_redo_of_enter_leaves_the_cursor_behind_an_indent_that_wraps(tmp_path, t
 
 
 # @scenario SC-edit-model-26
+def test_an_indent_as_wide_as_the_window_leaves_the_cursor_on_the_row_below(tmp_path):
+    """The text goes on below the blanks: that is where the cursor is drawn, not behind the end of their row."""
+    with EditSession(str(tmp_path), "        zz\nend\n", filename="t.c", xwperc="[General]\nMaxColumn : 8\n") as s:
+        for key in RIGHT * 9 + ["enter"]:
+            w = s.send([key] if len(key) == 1 else keymap.keys_for(STYLE, key)).win
+        y, x = w.cursor
+        assert x == 0 and w.lines[y - 1] == ("S", b"        "), (w.cursor, w.lines)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("text,keys", [
+    # a blank behind the words of a wrapped line is no indent
+    ("x\n    aaaaaa bb cc\nend\n", RIGHT * 13 + ["backspace"]),
+    # the blanks in front of what Backspace takes stay, and the block's ends in them
+    ("x\n          zz\nend\n", RIGHT * 3 + ["block_begin"] + RIGHT * 2 + ["block_end"] + RIGHT * 6 + ["backspace"]),
+    # a tab among them does not: the indent is put in as blanks
+    ("x\n  \t      zz\nend\n", RIGHT * 9 + ["backspace", "Q"]),
+], ids=["behind-words", "block-in-the-blanks", "tab-in-the-blanks"])
+def test_backspace_on_a_second_row_does_what_it_does_in_a_wide_window(tmp_path, text, keys):
+    assert _after(tmp_path / "narrow", 8, text, keys) == _after(tmp_path / "wide", 250, text, keys)
+
+
+# @scenario SC-edit-model-26
 def test_redo_of_enter_marks_the_break_and_the_indent_it_brings_back(tmp_path):
     """Where Ctrl-R leaves the cursor is one thing, what it marks another: the break and the indent, all of it."""
     keys = RIGHT * 11 + ["enter", "undo", "redo"]

@@ -127,6 +127,30 @@ def test_an_empty_match_is_replaced_once_where_a_row_ends(tmp_path, name, narrow
     assert b"Q" in seen[1] and b"QQ" not in seen[1]
 
 
+def test_the_rows_behind_the_report_are_drawn_filled(tmp_path):
+    """What the user sees behind the box, not only what the text holds: every row of it is on the screen."""
+    with _session(tmp_path / "got", TWO, 12) as s:
+        s.send([ESC_CTRL_A])
+        for k in ASK + [ALT_P, ALT_A]:
+            got = s.send([k]).win
+        drawn = s.display()
+    top = next(i for i, line in enumerate(drawn) if "aa bbbb" in line)
+    for at, (_end, data) in enumerate(got.lines[:2]):      # the report's box stands over the rows below
+        assert drawn[top + at][1:-1].split("...")[0].rstrip() == data.decode().rstrip(), (at, drawn[top:top + 2])
+
+
+def test_change_all_of_the_line_ends_asks_once_for_each_line(tmp_path):
+    """The rows are filled between two questions, and the search still goes on from the replacement."""
+    text = "x aa x cccc aacccc c aa \u00e9aa\naacccc\n"
+    keys = keymap.REPLACE_PRELUDE + ["$", keymap.alt("n")] + list("QQQQ") + [ALT_G, keymap.alt("r"), ALT_A, "y", "y"]
+    with _session(tmp_path / "got", text, 8) as s:
+        for k in keys:
+            got = s.send([k]).win
+        assert _text(_rows(got)).decode() == text.replace("\n", "QQQQ\n")
+        got = s.send([ENTER]).win            # the report: no third question stands
+        assert _text(_rows(s.send(["Z"]).win)).decode().count("Z") == 1
+
+
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("name,points,redone_at", REPLACES, ids=[r[0] for r in REPLACES])
 def test_replace_shows_filled_rows_behind_each_of_its_boxes(tmp_path, name, points, redone_at):
