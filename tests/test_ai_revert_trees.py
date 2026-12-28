@@ -248,7 +248,7 @@ def test_no_empty_folder_of_the_run_stays_behind_all(tmp_path, run, his, start, 
         assert (ws.dir / "b.txt").read_text() == "before\n", shown(s)
         assert (ws.dir / "x").exists() == his, shown(s)
         if his:
-            assert (ws.dir / "x" / "y" / "his").is_dir() and wait_screen(s, "1 kept, 0 not seen", 20), shown(s)
+            assert (ws.dir / "x" / "y" / "his").is_dir() and wait_screen(s, "1 kept (the pane", 20), shown(s)
         else:
             assert wait_screen(s, "ALL changes reverted", 20), shown(s)
 
@@ -409,7 +409,7 @@ def test_an_empty_folder_of_his_in_one_of_the_runs_is_named(tmp_path, git):
             assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 60, what="r %d" % turn), shown(s)
             assert (ws.dir / "x" / "y" / "his").is_dir() and (ws.dir / "x" / "c.txt").exists() == (turn == 2), shown(s)
             if turn != 2:
-                assert wait_screen(s, "reverted; 1 kept, 0 not seen", 20), shown(s)
+                assert wait_screen(s, "reverted; 1 kept (the pane", 20), shown(s)
                 assert said in " ".join("\n".join(pane_text_with_history(s, [said])).split()), shown(s)
             if turn < 3:
                 reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)

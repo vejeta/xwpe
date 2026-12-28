@@ -2415,17 +2415,20 @@ static void row_words(void)
   if (wpe_ckrec_note_trace(trace, sizeof trace, &n, "changeset") <= 0) say_fail("words", "a note of why %d has no trace line", (int)whys[i]);
  }
  rows++;
- wpe_ckrec_last_line(line, sizeof line, 0, 0, 0);
+ wpe_ckrec_last_line(line, sizeof line, 0, 0, 0, 0);
  if (!strstr(line, "ALL changes reverted")) say_fail("words", "the full revert is not said when nothing is left: %s", line);
- wpe_ckrec_last_line(line, sizeof line, 0, 1, 0);
+ wpe_ckrec_last_line(line, sizeof line, 0, 1, 0, 0);
  if (strstr(line, "ALL changes reverted")) say_fail("words", "a kept file is said as a full revert: %s", line);
- wpe_ckrec_last_line(line, sizeof line, 2, 1, 0);
- if (!strstr(line, "2 not put back, 1 kept")) say_fail("words", "what was refused is counted as kept: %s", line);
- wpe_ckrec_last_line(line, sizeof line, 1, 0, 0);
+ if (!strstr(line, "reverted; 1 kept (the pane")) say_fail("words", "a part that is zero is said: %s", line);
+ wpe_ckrec_last_line(line, sizeof line, 0, 0, 0, 2);
+ if (!strstr(line, "reverted; 2 saved by you (the pane")) say_fail("words", "what he saved is not counted alone: %s", line);
+ wpe_ckrec_last_line(line, sizeof line, 2, 1, 0, 0);
+ if (!strstr(line, "2 not put back, 1 kept (")) say_fail("words", "what was refused is counted as kept: %s", line);
+ wpe_ckrec_last_line(line, sizeof line, 1, 0, 0, 0);
  if (!strstr(line, "1 file not put back")) say_fail("words", "one refused file: %s", line);
  wpe_ckrec_last_line_closed(line, sizeof line, "d", 1);
  if (!strstr(line, "d stays closed")) say_fail("words", "a closed folder is not named: %s", line);
- wpe_ckrec_last_line(line, sizeof line, 0, 0, 1);
+ wpe_ckrec_last_line(line, sizeof line, 0, 0, 1, 0);
  if (strstr(line, "ALL changes reverted")) say_fail("words", "an unseen place is said as a full revert: %s", line);
  wpe_ckrec_header(line, sizeof line, 0, 0);
  if (!strstr(line, "no files changed")) say_fail("words", "the header of an empty review: %s", line);

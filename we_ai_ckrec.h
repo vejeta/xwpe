@@ -89,7 +89,9 @@ typedef enum {
  WPE_CK_MISSING,           /* the same for a file that is gone */
  WPE_CK_BITS,              /* its permission bits are others: r puts them back.  A row beside the file's other rows,
                               or alone (from the review's look at the bits, never from the record's judge) */
- WPE_CK_BITS_DOUBT         /* the same after an editor that ended in the middle: r leaves them, f asks */
+ WPE_CK_BITS_DOUBT,        /* the same after an editor that ended in the middle: r leaves them, f asks */
+ WPE_CK_SAVED_BY_YOU       /* his own Save over a change of the run: r leaves it (the caller that knows of the
+                              save gives it, the record's judge never) */
 } WpeCkVerdictKind;
 
 /** How a removed file's folder stands now: what r can do for it. */
@@ -230,6 +232,10 @@ void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkO
    does not list the file while it is still what that save left (a later write lists it again). */
 void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after);
 WPE_CK_RESULT int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now);
+/* One of his saves of @path wrote over a file that was not as the checkpoint holds it: the review lists it as
+   saved by him.  Said after wpe_ckrec_user_saved; it stays for the rest of the run. */
+void wpe_ckrec_saved_over(WpeCkRecord *r, const char *path);
+WPE_CK_RESULT int wpe_ckrec_saved_over_is(WpeCkRecord *r, const char *path);
 /* Is this name a copy that a write of this run kept?  The review and the revert skip it. */
 WPE_CK_RESULT int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name);
 /* The file a kept copy is the old text of, or NULL when @bak is not a kept copy. */
@@ -295,6 +301,8 @@ int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look);
 /* Did the run give this new name to a file that is older than the run and has another name elsewhere?  Its text is not
    the run's; r takes the name away while the other one stands. */
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);
+/* Was the object @look is of changed after the run began? */
+WPE_CK_RESULT int wpe_ckrec_written_in_run(const WpeCkRecord *r, const WpeSeen *look);
 /* May a revert put the checkpoint's copy back?  Gives the image's number. */
 WPE_CK_RESULT int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image);
 /* How many places were left unseen: notes of both moments and paths nobody
@@ -357,7 +365,7 @@ int wpe_ckrec_last_line_closed(char *out, size_t n, const char *folder, int fail
 /* The line above the header of a run that the editor's end cut off. */
 int wpe_ckrec_cut_off_line(char *out, size_t n, int files);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);
-int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
+int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen, int saved);
 int wpe_ckrec_snapshot_line(char *out, size_t n);
 int wpe_ckrec_private_folder_line(char *out, size_t n, const char *path);
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
