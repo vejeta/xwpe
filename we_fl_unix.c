@@ -26,6 +26,7 @@
 #include "we_manpat.h"
 #include "we_layout.h"
 #include "we_far.h"
+#include "we_places.h"
 
 #ifdef UNIX
 
@@ -164,7 +165,8 @@ void e_fm_centered_geometry(FENSTER *f)
 static char *WpeSaveAsTitleNext = NULL;
 
 static int e_execute_file(const char *name);
-static void fm_leave_silent_folder(ECNT *cn);
+static int fm_may_open(ECNT *cn);
+static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b);
 
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
 {
@@ -176,14 +178,8 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   int             allocate_size;  /* inital memory size for allocation */
   char           *sfile;
 
-  /* check whether we reached the maximum number of windows */
-  if(cn->mxedt >= MAXEDT)
-  {
-    e_error(e_msg[ERR_MAXWINS], 0, cn->fb);
+  if(!fm_may_open(cn))
     return(-1);
-  }
-
-  fm_leave_silent_folder(cn);
 
   /* search for a not used window ID number (j) */
   for(j = 1; j <= MAXEDT; j++)
@@ -884,20 +880,53 @@ static void fm_stand_at_home(ECNT *cn)
  */
 static void fm_leave_silent_folder(ECNT *cn)
 {
-  const char *home = getenv("HOME");
+  char home[WPE_PATH_SIZE];
   char *was;
 
   if(cn->dirct == NULL || wpe_far_answers(cn->dirct, WPE_FAR_ANSWER_MS))
     return;
-  if(home == NULL || !wpe_far_answers(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
+  if(wpe_user_home(home, sizeof home) != 0 || !wpe_far_answers(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
   {
     if(chdir("/") != 0)
-      e_error(e_msg[ERR_HOMEDIRACCESS], 1, cn->fb);
+      fm_stand_at_home(cn);               /* not even the root: end as with no home */
   }
   was = cn->dirct;
   cn->dirct = WpeGetCurrentDir(cn);
   e_say_path_refused(cn->f[cn->mxedt], "folder", was, ETIMEDOUT);
   FREE(was);
+}
+
+/**
+ * fm_may_open - May another File Manager window open?  Says why when not, and
+ * leaves a working folder that stopped answering before the window looks at it.
+ */
+static int fm_may_open(ECNT *cn)
+{
+  if(cn->mxedt >= MAXEDT)
+  {
+    e_error(e_msg[ERR_MAXWINS], 0, cn->fb);
+    return(0);
+  }
+  fm_leave_silent_folder(cn);
+  return(1);
+}
+
+/**
+ * fm_folder_to_return_to - The folder Save As and the project's window go back
+ * to when they close (NULL: they stay where they walked).  The folder may have
+ * stopped answering since the window opened, so it is left first.
+ */
+static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b)
+{
+  char *dir;
+
+  fm_leave_silent_folder(cn);
+  if(f->save != 1 && b->sw != 5)
+    return(NULL);
+  if((dir = MALLOC(strlen(f->ed->dirct) + 1)) == NULL)
+    e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+  strcpy(dir, f->ed->dirct);
+  return(dir);
 }
 
 /**
@@ -1397,16 +1426,7 @@ int WpeHandleFileManager(ECNT * cn)
   if(f->dtmd != DTMD_FILEMANAGER)
     return(0);
   sw = b->sw;
-  fm_leave_silent_folder(cn);             /* the folder may have died since the window opened */
-
-  /* if it is project management or saving mode
-     save the current directory to return to it */
-  if(f->save == 1 || b->sw == 5)
-  {
-    if((svdir = MALLOC(strlen(f->ed->dirct) + 1)) == NULL)
-      e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-    strcpy(svdir, f->ed->dirct);
-  }
+  svdir = fm_folder_to_return_to(cn, f, b);
 
   nco = b->cd->anz - 1;
   /* when searching among files, search hidden ones as well */
