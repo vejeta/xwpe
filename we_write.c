@@ -31,6 +31,7 @@
 #include "we_ai_ownnames.h"
 #include "we_buffer.h"
 #include "we_child.h"
+#include "we_far.h"
 #include "we_fmt.h"
 #include "we_lineend.h"
 #include "we_path.h"
@@ -5271,6 +5272,27 @@ void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutc
  write_user_saved_hook = fn;
 }
 
+/** What tells whether a folder answers (wpe_write_set_far_hook). */
+static int (*write_folder_answers)(const char *folder, int ms);
+
+void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms))
+{
+ write_folder_answers = answers;
+}
+
+/**
+ * write_folder_is_silent - Did @folder, a window's, give no answer in time?
+ *
+ * What the user gets: a Save on a mount that died is refused with a sentence
+ * and the window keeps its text, where the editor would sleep in the kernel and
+ * lose every window when its terminal closed.
+ */
+static int write_folder_is_silent(const char *folder)
+{
+ return(write_folder_answers != NULL && folder != NULL && folder[0] != '\0' &&
+        !(*write_folder_answers)(folder, WPE_FAR_ANSWER_MS));
+}
+
 /**
  * write_window_file - Write the whole window to the file its name says.
  * @f: the window; @plain_save: a Save onto the window's own name, which asks
@@ -5304,6 +5326,14 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
  if (!write_nul_confirmed(f, e_window_text(f)))
  {
   o->status = WPE_WRITE_DECLINED;
+  return(-1);
+ }
+ if (write_folder_is_silent(f->dirct))
+ {
+  o->status = WPE_WRITE_FAILED;
+  o->err = ETIMEDOUT;
+  o->no_answer = 1;
+  write_set_path(o, f->datnam);
   return(-1);
  }
  path = e_mkfilename(f->dirct, f->datnam);
@@ -7491,6 +7521,9 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
 
  if (o->read_only)
   snprintf(out, n, "%s is read-only.", write_base_name(path));
+ else if (o->no_answer)
+  snprintf(out, n, "Cannot write %s: its folder did not answer yet.  Nothing was written.",
+           write_base_name(path));
  else if (o->no_place)
   snprintf(out, n, "Cannot write %s: the editor has no folder of its own for it (no home "
            "folder is known).  Nothing was written.", write_base_name(path));

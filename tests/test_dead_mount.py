@@ -27,9 +27,12 @@ refusing_folder = pytest.mark.skipif(os.geteuid() == 0, reason="root writes into
 
 CTRL_W = "\x17"                    # Close the active window
 ALT_X = "\x1bx"                    # Quit
+F2 = "\x1bOQ"                      # Save
+ESC = "\x1b"
 ALT_WINDOW = "\x1b%d"              # go to window number %d
 DEADFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deadfs.py")
 TEXT_OF_THE_FILE = "alpha one"
+NO_ANSWER = "did not answer yet"
 NAMED_AT_START = "could not write beside your files"
 END_DEADLINE_S = 10                # the editor has closed or ended this long after the key
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
@@ -186,6 +189,42 @@ def test_hangup_folder_refuses_the_copy(tmp_path):
     kept = _rescued(tmp_path)
     assert kept.get("r.txt.ESV", "").startswith("ONE"), (kept, said[-600:])
     assert "r.txt.ESV saved!" in said, said[-600:]
+
+
+# @scenario SC-editor-end-147
+@dead_mount
+def test_hangup_after_a_save_that_got_no_answer(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "mnt/a.txt", ("local.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        w.key(F2, delay=1.0)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("ONE")
+    kept = _rescued(tmp_path)
+    assert kept.get("a.txt.ESV", "").startswith("TWO"), kept
+
+
+# @scenario SC-editor-end-148
+@dead_mount
+def test_save_to_a_dead_mount_says_so(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        w.key(F2, delay=1.5)                      # the mount alive: the save says nothing
+        assert NO_ANSWER not in _screen(w) and "Cannot" not in _screen(w), _screen(w)
+        w.key("TWO")
+        flag.touch()
+        w.key(F2)
+        assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        w.key("SIX")
+        assert wait_screen(w, "ONETWOSIX", END_DEADLINE_S), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+    kept = _rescued(tmp_path)                      # the window stayed changed, so it was rescued
+    assert kept.get("a.txt.ESV", "").startswith("ONETWOSIX"), kept
 
 
 # @scenario SC-editor-end-149

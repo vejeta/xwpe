@@ -23,6 +23,7 @@
 #include "we_testdump.h"
 #include "we_testseam.h"
 #include "we_write.h"
+#include "we_far.h"
 #include "we_rundir.h"      /* the editor's temporary folder of this run */
 
 #ifdef UNIX
@@ -655,6 +656,7 @@ int main(int argc, char **argv)
 #endif
  wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
  wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
+ wpe_write_set_far_hook(wpe_far_answers);                   /* a Save asks a folder before it writes there */
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI

@@ -1162,7 +1162,9 @@ is written instead into a folder of the editor's own,
 @file{rescue/@var{pid}} in the state folder (@file{$XDG_STATE_HOME/xwpe},
 else @file{~/.local/state/xwpe}), under the same name.  The end waits six
 seconds for folders in all.  The report names each copy, and the next start
-names the folder; start @command{wpe -r} there to reopen them.
+names the folder; start @command{wpe -r} there to reopen them.  A Save into a
+folder that does not answer within two seconds is refused, and the window
+stays changed.
 
 Two windows that would
 write the same name (two new windows, which are both @file{Noname}, or two

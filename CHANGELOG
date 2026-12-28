@@ -25,6 +25,8 @@ Bugs fixed in 1.6.x:
   is now saved beside its file, or, when its folder does not answer or does
   not take the copy, in ~/.local/state/xwpe/rescue, and the next start says
   where.
+* Saving into a mount that had stopped answering froze the editor.  It now
+  says that the folder did not answer, and the window keeps your text.
 * With a file open from a network mount that had stopped answering, nothing
   changed in it, closing its window or quitting froze the editor for good.
   Both work now.
