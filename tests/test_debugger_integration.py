@@ -29,6 +29,8 @@ import deep_folder
 import gui_owner
 import program_gate
 import procinfo
+import test_gui_owner as owner_rows
+import wpe_driver
 from host_tools import require, require_absent
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until, wait_trace,
@@ -174,8 +176,6 @@ def pytest_generate_tests(metafunc):
     mark = _gdb_value_mark(metafunc.definition)
     if mark is None and not _drives_gdb_itself(metafunc.function):
         return
-    if GDB_INTERFACE_FIXTURE not in metafunc.fixturenames:
-        metafunc.fixturenames.append(GDB_INTERFACE_FIXTURE)
     interfaces = _interfaces_of(name)
     if mark is not None:
         _parametrize_the_gdb_value(metafunc, mark, interfaces)
@@ -208,20 +208,39 @@ def one_scala_row_at_a_time(request):
         os.close(fd)
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def gdb_interface(request):
     """The interface this run drives gdb over, set in the environment of
     every editor the row starts (the owner's per-row channel: an editor is
     given nothing of the test process's own environment); None for a run
-    under another debugger."""
+    under another debugger.
+
+    Autouse, because pytest sets up only the fixtures in a row's own closure:
+    a row that does not name this one would get the "gdb-mi" id and drive
+    the line interface."""
     interface = getattr(request, "param", None)
     if interface is not None:
         gui_owner.current().row_env(request)[GDB_INTERFACE_ENV] = interface
     return interface
 
 
+def test_a_gdb_row_that_names_no_fixture_still_tells_its_editor(
+        request, tmp_path, monkeypatch):
+    """A row that drives gdb gets its interface into its editor without
+    asking for it, or a "gdb-mi" run would be the line interface again."""
+    records = tmp_path / "records"
+    monkeypatch.setattr(wpe_driver, "WPE_BIN",
+                        owner_rows._write_launcher(tmp_path, records))
+    with WpeSession(str(tmp_path), "int main(void){}\n", wait=0.2):
+        rec = owner_rows._wait_record(records)
+    interface = request.node.name.rstrip("]").rsplit("-", 1)[1]
+    assert interface in GDB_INTERFACES, request.node.name
+    assert rec["values"].get(GDB_INTERFACE_ENV) == interface, \
+        "the editor was told %r" % rec["values"].get(GDB_INTERFACE_ENV)
+
+
 POLL_S = 0.2
-START_TIMEOUT_S = 20    # build + debugger start, before scaling
+START_TIMEOUT_S = 20   # build + debugger start, before scaling
 STEP_TIMEOUT_S = 8
 IDLE_CPU_TICKS = 20     # below this per wall second the editor is idle
 
@@ -12218,7 +12237,11 @@ GDB_LOG_INIT = (
     "set logging overwrite on\n"
     "set logging enabled on\n"
 )
-GDB_SIGINT_REPORT = "Program received signal SIGINT"
+# gdb's report of a SIGINT stop: its sentence on the line interface, its stop
+# record on the machine interface.
+GDB_SIGINT_REPORT = re.compile(
+    r'Program received signal SIGINT'
+    r'|^\*stopped,reason="signal-received",signal-name="SIGINT"', re.M)
 GDB_TWO_TOGGLE_LINES = (9, 10)    # sleep(1); and n++; of GDB_LIVE_PROG
 
 
@@ -12227,7 +12250,7 @@ def _gdb_sigint_reports(tmp_path):
     log = tmp_path / GDB_LOG_NAME
     if not log.exists():
         return 0
-    return log.read_text(errors="replace").count(GDB_SIGINT_REPORT)
+    return len(GDB_SIGINT_REPORT.findall(log.read_text(errors="replace")))
 
 
 # @scenario SC-debug-07
@@ -12437,9 +12460,13 @@ GDB_SLOW_WHERE_INIT = (
 )
 
 
+# The question a stop asks gdb for its frames, on each interface.
+GDB_FRAMES_QUESTION = {"cli": "where", "mi": "-stack-list-frames"}
+
+
 # @scenario SC-debug-07
 def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
-        tmp_path):
+        tmp_path, gdb_interface):
     """The cursor goes one line down while gdb answers the stop's
     questions and Toggle breakpoint is typed there.  The stop then moves the
     cursor back to the marked line, so the toggle is applied while the
@@ -12447,24 +12474,20 @@ def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
     applied to its own line: the breakpoint is set on the line it was typed
     on and Continue stops there."""
     _need("gcc", "gdb")
-    marker = tmp_path / GDB_WHERE_MARKER
-    (tmp_path / ".gdbinit").write_text(
-        GDB_LOG_INIT % (tmp_path / GDB_LOG_NAME) +
-        GDB_SLOW_WHERE_INIT % (marker, GDB_SLOW_WHERE_S))
+    question = GDB_FRAMES_QUESTION[gdb_interface]
     line = GDB_RACE_BODY_LINE
     typed_on = line + 1               # the for line: it has code to stop on
-    with WpeSession(str(tmp_path), GDB_RACE_PROG, filename="p.c",
-                    wait=1.5) as w:
+    with WpeSession(str(tmp_path), GDB_RACE_PROG, filename="p.c", wait=1.5,
+                    env_extra=_gdb_stub_env(question, nth=2)) as w:
         _stop_on_a_breakpoint_at(w, line, START_TIMEOUT_S)
         assert _wait_for(w, lambda: "^Brk Pause" not in _bottom_bar(w),
                          STEP_TIMEOUT_S), _screen(w)
-        marker.unlink(missing_ok=True)
         os.write(w.master_fd, (CTRL_G + "r").encode())
-        assert gui_owner.holds_within(marker.exists, "gdb asked where",
-                                      STEP_TIMEOUT_S, poll=POLL_S), \
-            _screen(w)
+        _gdb_stub_holds(w, tmp_path, "")
         os.write(w.master_fd, DOWN.encode())
         os.write(w.master_fd, (CTRL_G + "b").encode())
+        w._drain(PAUSE_SETTLE_S)         # read by the editor before the answer
+        _gdb_stub_release(tmp_path)
         assert _wait_for(w, lambda: _mark_line(w) == line, STEP_TIMEOUT_S), \
             "the stop should be shown once gdb has answered:\n%s" % _screen(w)
         assert _wait_for(w, lambda: typed_on in _breakpoint_lines(w) +
@@ -13321,14 +13344,18 @@ def test_f7_steps_into_a_called_function_under_scala(tmp_path):
         _kill_jvm_programs_in(workdir)
 
 
-# gdb answers the watch's "p n" with a value, or, stopped where n is not in
-# scope (the hidden stop lands inside sleep), with "No symbol"; both count.
+# gdb answers the watch with a value, or, stopped where n is not in scope (the
+# hidden stop lands inside sleep), with "No symbol"; both count.  "p n" on the
+# line interface; on the machine interface a numbered record with a number for
+# a value.
 GDB_WATCH_ANSWER = re.compile(
-    r'\(gdb\) (?:\$\d+ = |[^\n]*No symbol "n" in current context)')
+    r'\(gdb\) (?:\$\d+ = |[^\n]*No symbol "n" in current context)'
+    r'|^\d+\^done,value="-?\d+"$'
+    r'|^\d+\^error,msg="No symbol \\"n\\" in current context', re.M)
 
 
 def _gdb_watch_answers(tmp_path):
-    """How many times gdb has answered the watch's "p n" so far."""
+    """How many times gdb has answered the watch so far."""
     log = tmp_path / GDB_LOG_NAME
     if not log.exists():
         return 0
@@ -14011,7 +14038,7 @@ MOVE_NEW_LINE = MOVE_BRK_LINE + 1
 GDB_LOGGING_STUB = ""             # XWPE_STUB_STALL that holds nothing
 # "b p.c:7" on gdb's line interface, -break-insert "p.c:7" on its machine
 # interface.
-MOVED_BREAK_RE = re.compile(r'^CMD (b|-break-insert) "?p\.c:%d"?$'
+MOVED_BREAK_RE = re.compile(r'^CMD (b|\d*-break-insert) "?p\.c:%d"?$'
                             % MOVE_NEW_LINE, re.M)
 
 
