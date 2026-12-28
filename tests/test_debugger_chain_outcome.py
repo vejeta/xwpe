@@ -21,6 +21,7 @@ import sys
 
 import pytest
 
+import gui_owner
 import procinfo
 import program_gate
 from wpe_driver import WpeSession, box_text_if_drawn, release_fifo_hold, wait_screen
@@ -386,8 +387,8 @@ def test_gdb_a_program_without_debug_information_is_no_refusal(tmp_path):
     with HeldGdb(folder, tmp_path) as held:
         s = held.s
         held.start_and_hold(folder.ws / "t.e")          # the build would write over it any sooner
-        subprocess.run([shutil.which("gcc") or shutil.which("cc"), "-s", "-o", str(folder.ws / "t.e"),
-                        str(folder.ws / "t.c")], check=True, timeout=BUILD_S)
+        gui_owner.run_tool([shutil.which("gcc") or shutil.which("cc"), "-s", "-o", str(folder.ws / "t.e"),
+                            str(folder.ws / "t.c")], BUILD_S, check=True)
         held.let_go()
         assert _wait(s, lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
             folder.traced()

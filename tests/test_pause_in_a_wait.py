@@ -108,8 +108,9 @@ def test_pause_and_a_new_breakpoint_reach_a_program_whose_gdb_loses_interrupts(t
     require("gcc", "gdb")
     held = tmp_path / "bin"
     held.mkdir()
-    (held / gdb_program()).write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
-    (held / gdb_program()).chmod(0o755)
+    stand_in = held / gdb_program()
+    stand_in.write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
+    stand_in.chmod(0o755)
     ws = tmp_path / "ws"
     ws.mkdir()
     env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-loses-interrupts:1",

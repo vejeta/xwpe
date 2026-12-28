@@ -6326,7 +6326,7 @@ const char *e_default_cxx_compiler(void)
 #define E_PYTHON             "python3"
 #define E_PYTHON_MINOR_FMT   E_PYTHON ".%d"
 #define E_PYTHON_MINOR_MAX   99
-#define E_PYTHON_NAME_MAX    16
+#define E_PYTHON_ROOM        16
 
 /**
  * e_default_python - The Python that runs and debugs a script when nobody
@@ -6340,16 +6340,22 @@ const char *e_default_cxx_compiler(void)
  */
 const char *e_default_python(void)
 {
- static char found[E_PYTHON_NAME_MAX];
+ static char versioned[E_PYTHON_ROOM];
+ static const char *found;
  int minor;
 
- if (found[0])
+ if (found)
   return(found);
- snprintf(found, sizeof found, "%s", E_PYTHON);
- for (minor = E_PYTHON_MINOR_MAX; minor >= 0 && !e_cmd_in_path(found); minor--)
-  snprintf(found, sizeof found, E_PYTHON_MINOR_FMT, minor);
- if (!e_cmd_in_path(found))
-  snprintf(found, sizeof found, "%s", E_PYTHON);
+ found = E_PYTHON;
+ if (e_cmd_in_path(E_PYTHON))
+  return(found);
+ for (minor = E_PYTHON_MINOR_MAX; minor >= 0; minor--)
+  if (WPE_FMT_WHOLE(versioned, E_PYTHON_MINOR_FMT, minor) == WPE_FMT_OK &&
+      e_cmd_in_path(versioned))
+  {
+   found = versioned;
+   break;
+  }
  return(found);
 }
 

@@ -1,10 +1,10 @@
 """The parts of a long test file are the whole file, once (tests/rows_part.py)."""
 import os
-import subprocess
 import sys
 
 import pytest
 
+import gui_owner
 import rows_part
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,18 +32,18 @@ def test_a_word_that_is_no_part_is_refused(word):
 
 
 def _collected(word):
-    """The rows pytest collects of this file when it is asked for the part @word, and its exit status."""
-    done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", THIS],
-                          cwd=os.path.dirname(HERE), env=dict(os.environ, **{rows_part.VARIABLE: word}),
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=COLLECT_S)
-    return [line for line in done.stdout.split("\n") if line.startswith(THIS + "::")], done
+    """The rows pytest collects of this file when it is asked for the part @word, its exit status, and all it said."""
+    done = gui_owner.run_nested([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", THIS],
+                                COLLECT_S, cwd=os.path.dirname(HERE), extra_env={rows_part.VARIABLE: word})
+    said = (done.stdout + done.stderr).decode()
+    return [line for line in said.split("\n") if line.startswith(THIS + "::")], done.returncode, said
 
 
 # @scenario SC-child-wait-17
 def test_pytest_runs_the_part_it_is_asked_for():
-    whole, done = _collected("")
-    assert done.returncode == 0 and len(whole) > 3, done.stdout
+    whole, status, said = _collected("")
+    assert status == 0 and len(whole) > 3, said
     parts = [_collected("%d/3" % k)[0] for k in (1, 2, 3)]
     assert sorted(sum(parts, [])) == sorted(whole), parts
-    _, done = _collected("4/3")
-    assert done.returncode != 0 and "a part is K/N" in done.stdout, done.stdout
+    _, status, said = _collected("4/3")
+    assert status != 0 and "a part is K/N" in said, said
