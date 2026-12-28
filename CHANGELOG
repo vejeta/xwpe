@@ -85,15 +85,17 @@ Bugs fixed in 1.6.x:
   ~/.git-credentials, also when you list your home.
 * A session of a hosted engine or of a command of your own could leave hooks
   and settings in your workspace's repository, or one in AIHostWrite, for your
-  next git to run.  Those names are now read-only for it from its start, and
-  nothing in your git folders is moved or put back when it ends, so what you do
-  with your own git meanwhile stays.  A commondir that appears in a repository
-  is set aside and said, and a new repository that could run a program is
-  named.  A name your own git rewrites during the session (git config does) is
-  no longer held until the next one.
+  next git to run.  Those names are now read-only for it from its start, so for
+  now its own git config, remote add, worktree add and submodule add fail there
+  too.  What you do with your own git meanwhile stays.  A commondir that appears
+  in a repository is set aside and said, and a new repository that could run a
+  program is named.  A name your own git writes anew during the session (git
+  config does) is held no longer; each setting or hook added or changed there is
+  then named, by you or by the command.
 * A login in pip.conf of a mise, asdf, uv or pyenv virtualenv Python, in
   Volta's npm, pnpm's global folder or SDKMAN's Maven settings.xml is hidden
-  from sandboxed commands.* A sandboxed command could open another repository of yours through a .git
+  from sandboxed commands.
+* A sandboxed command could open another repository of yours through a .git
   file or commondir planted inside the workspace.
 * Logins inside Volta, nvm, pnpm and pyenv installs are hidden from sandboxed
   commands.  mise's config.toml is shown to them when it names only versions.
