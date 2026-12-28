@@ -82,6 +82,21 @@ starts with @samp{-} or @samp{@@} is passed as @file{./-name} or
 @file{./@@name}, so the compiler, @command{ar} and @command{ranlib}
 never read it as an option or as a file of more options.
 
+@cindex object files of a project
+Each file of @code{FILES} becomes an object named after it, @file{b.c}
+into @file{b.o}.  Where two files would give one object (@file{b.c} and
+@file{sub/b.c}, or @file{b.c} and @file{b.cc}), each of them is named by
+its whole word instead, @samp{/} written @samp{%2F} and @samp{%} written
+@samp{%25}: @file{b.c.o} and @file{sub%2Fb.c.o}.  A name too long for a
+file system is cut short behind a number made from the whole of it.  A
+file listed twice is built and linked once.
+
+An object is used again only for the source it was made from, so a file
+swapped for another of its name is compiled.  The library of
+@code{LIBNAME} holds the objects of this project's files and no other:
+when the list changes, it is made anew from them, and the program is
+linked again.
+
 @subsection Example project file
 
 @example

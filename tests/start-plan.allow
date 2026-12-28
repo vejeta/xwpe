@@ -29,9 +29,7 @@ we_prog.c|e_prj_insert|2|plan|hands the library and object to e_make_library
 we_prog.c|e_prj_link_arg|3|plan|an object onto the link line, a path of the plan; its object against the library through e_build_current
 we_prog.c|e_prj_finish|1|plan|LDFLAGS onto the link line, words of the plan
 we_prog.c|e_prj_object_name|4|plan|the object's path through e_prj_object_of, as the plan names it
-we_prog.c|e_prj_object_base|3|plan|reads the object's name for the library test
-we_prog.c|e_prj_inserted_after_compile|1|plan|reads the object's name for the library test
-we_prog.c|e_prj_is_program_object|1|plan|reads the object's name for the library test
+we_prog.c|e_prj_plain_object|1|plan|names the object by its stem, for the library test
 we_prog.c|e_prj_object_current|2|plan|the editor's own up-to-date test of an object, through e_build_current
 we_prog.c|e_prj_program|2|plan|the project's program for the link, as the build plan names it: its EXENAME word under Exedir
 we_prog.c|e_build_plan_approve|1|plan|the build's plan reads the output folder
