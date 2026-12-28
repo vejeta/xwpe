@@ -102,26 +102,6 @@ int SpecialError(char *text, int sw, FARBE *f, char *file, int line)
 
 */
 
-/**
- * e_fm_centered_geometry - The File Manager window's size and place for the
- * screen as it is now.
- * @f: the File Manager window.
- *
- * It grows to about three-quarters of the screen, clamped to a sane minimum
- * (the classic ~56x21) and maximum, then centres it.  So on a big terminal
- * the dir-tree and file-list boxes get many more rows and a bit more width,
- * instead of a fixed small box pinned near the top-left; on an 80x24 terminal
- * it stays about its historical size.  Every inner widget already derives
- * from f->a/f->e (NUM_COLS/LINES_ON_SCREEN are window-relative), so this is
- * the one place the size needs choosing -- the rest scales for free.  The
- * window is placed by it when it opens and again after every resize, so the
- * user finds it, and a box over it, at the same place whether the terminal
- * had that size from the start or was made that size.  On a screen smaller
- * than the least size the window is cut to the room between the bar and the
- * status row, so its last line of keys and its lower edge stay on the
- * screen, and a window too low for its usual rows stands its field and lists
- * close together inside it (fm_is_low), so nothing goes past the status row.
- */
 #define FM_SHARE_NUM   3     /* the window takes this share of the screen ... */
 #define FM_SHARE_DEN   4
 #define FM_MIN_W      55     /* never smaller than the old box   */
@@ -148,7 +128,7 @@ static int fm_is_low(const FENSTER *f)
 /** fm_label_row - The row of "Files:" and "DirTree:", or of the word for the other list. */
 static int fm_label_row(const FENSTER *f);
 
-/** fm_has_labels -Is there a row for "Files:" and "DirTree:"? */
+/** fm_has_labels - Is there a row for "Files:" and "DirTree:"? */
 static int fm_has_labels(const FENSTER *f)
 {
   return(f->e.y - f->a.y >= FM_LABELLED_H);
@@ -173,6 +153,26 @@ static int fm_list_top(const FENSTER *f)
   return(fm_is_low(f) ? e_fm_field_row(f) + 1 : f->a.y + FM_LIST_TOP);
 }
 
+/**
+ * e_fm_centered_geometry - The File Manager window's size and place for the
+ * screen as it is now.
+ * @f: the File Manager window.
+ *
+ * It grows to about three-quarters of the screen, clamped to a sane minimum
+ * (the classic ~56x21) and maximum, then centres it.  So on a big terminal
+ * the dir-tree and file-list boxes get many more rows and a bit more width,
+ * instead of a fixed small box pinned near the top-left; on an 80x24 terminal
+ * it stays about its historical size.  Every inner widget already derives
+ * from f->a/f->e (NUM_COLS/LINES_ON_SCREEN are window-relative), so this is
+ * the one place the size needs choosing -- the rest scales for free.  The
+ * window is placed by it when it opens and again after every resize, so the
+ * user finds it, and a box over it, at the same place whether the terminal
+ * had that size from the start or was made that size.  On a screen smaller
+ * than the least size the window is cut to the room between the bar and the
+ * status row, so its last line of keys and its lower edge stay on the
+ * screen, and a window too low for its usual rows stands its field and lists
+ * close together inside it (fm_is_low), so nothing goes past the status row.
+ */
 void e_fm_centered_geometry(FENSTER *f)
 {
   int w = MAXSCOL * FM_SHARE_NUM / FM_SHARE_DEN;   /* width  as an (e.x - a.x) offset */
@@ -189,7 +189,7 @@ void e_fm_centered_geometry(FENSTER *f)
   if(h > room_h)  h = room_h;
   if(h < FM_TINY_H)  h = FM_TINY_H;
 
-  ax =(MAXSCOL - w) / 2;  if(ax < FM_FIRST) ax = FM_FIRST;
+  ax = (MAXSCOL - w) / 2;  if(ax < FM_FIRST) ax = FM_FIRST;
   ay = (MAXSLNS - h) / 2;  if(ay < FM_FIRST) ay = FM_FIRST;
   f->a = e_set_pnt(ax, ay);
   f->e = e_set_pnt(ax + w, ay + h);
@@ -591,7 +591,7 @@ static void fm_label_draw(FENSTER *f, int x, int limit, const char *plain, const
   for(i = 0; i < room; i++)
     e_pr_char(x + i, fm_label_row(f), ' ', f->fb->nt.fb);
   (void)wpe_fit_start(shown, sizeof shown, label, room);
-  (void)e_pr_text(x, fm_label_row(f),shown, f->fb->nt.fb, 0, hot, f->fb->nsnt.fb);
+  (void)e_pr_text(x, fm_label_row(f), shown,f->fb->nt.fb, 0, hot, f->fb->nsnt.fb);
 }
 
 static int fm_label_end(const FENSTER *f, const FLBFFR *b);
@@ -627,7 +627,7 @@ static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
 #define FM_HINT_LEFT   4        /* the column of the first hint, from the window's left edge */
 #define FM_HINT_GAP    3        /* the blanks between two hints */
 #define FM_HINT_GAP_TIGHT 2     /* one blank less where the words would not keep off the frame */
-#define FM_HINT_PAD    1      /* the blank e_pr_str puts after a word, kept off the frame */
+#define FM_HINT_PAD    1        /* the blank e_pr_str puts after a word, kept off the frame */
 #define FM_HINTS_MAX   6
 #define FM_HINT_ROWS_SHORT 17   /* a screen of this many rows or fewer has no row for the hints: they stand on the frame */
 

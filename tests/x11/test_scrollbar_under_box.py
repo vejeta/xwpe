@@ -14,6 +14,7 @@ from build_config import requires_gui
 import gui_owner
 from edit_model.gui_session import GuiEditSession
 from test_ai_model_list_fit import RIG, ALT_O, ALT_M
+from test_small_grid_windows import CELL_H, _resize_to
 
 LINES = "".join("L%03d\n" % i for i in range(150))
 BAR_X = 1019                  # a pixel column inside the bar of the window's right frame
@@ -29,6 +30,30 @@ def _bar(xwpe):
 
 def _differing(one, two):
     return sum(1 for a, b in zip(one, two) if a != b)
+
+
+ALT_F, ALT_S = "\033f", "\033s"
+TEXT_AT = 400, 100            # a pixel of the window's empty text, in the window's background colour
+# The box, the screen in cells, and a pixel line inside the box on the row of the window's horizontal bar
+# (the File menu; the Find box).
+BOXES = [([ALT_F], 80, 24, (152, 212, 274)), ([ALT_S, "f"], 60, 15, (152, 456, 172))]
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_STATE_DUMP": True, "XWPE_TEST_SOURCE": LINES,
+                                   "XWPE_UI_TRACE": "ui.trace"}], indirect=True)
+@pytest.mark.parametrize("keys,cols,rows,line", BOXES, ids=["menu", "dialog"])
+def test_no_bar_is_painted_across_a_box(xwpe, keys, cols, rows, line, tmp_path):
+    """The bars are cut away where a box covers them: nothing of the window shows inside a menu or a dialog."""
+    ses = GuiEditSession(xwpe, "t.c")
+    _resize_to(xwpe, cols, rows * CELL_H, str(tmp_path / "ui.trace"))
+    gui_owner.hold_for(1.0, "the frame of the new size to reach the screen")
+    window_colour = xwpe.screenshot().load()[TEXT_AT][:3]
+    ses.send(keys, timeout=20)
+    gui_owner.hold_for(1.0, "the box's frame to reach the screen")
+    pixels = xwpe.screenshot().load()
+    left, right, y = line
+    through = [x for x in range(left, right) if pixels[x, y][:3] == window_colour]
+    assert not through, "the window's bar is painted across the box, from x %d to %d" % (through[0], through[-1])
 
 
 @requires_gui("enable-ai")

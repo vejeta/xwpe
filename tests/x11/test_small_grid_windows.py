@@ -27,7 +27,7 @@ WINDOWS = ["\033w", "l"]
 CELL_W, CELL_H = 8, 17      # the cell the harness pins
 DOWN = "\033[B"
 TOP_LEFT = "\x01"           # the screen dump's code for a frame's top left corner
-TITLE_GRIP = 5              # a cell of the top edge, clear of the corner and the close box
+TITLE = "Windows"           # the list's title, on its top edge
 
 
 def _list_corner(screen):
@@ -93,8 +93,8 @@ def test_a_list_dragged_by_its_top_corner_on_a_low_screen_is_painted(xwpe, tmp_p
     _resize_to(xwpe, 80, 112, trace)
     col, row = _list_corner(ses.send([DOWN], timeout=20).screen)
     _drag_cells(xwpe, (col, row), 3)
-    ses.send([DOWN], timeout=20)
-    assert xwpe.proc.poll() is None, "the editor ended"
+    screen = ses.send([DOWN], timeout=20).screen
+    assert TITLE in screen.get(1, ""), "the list's title left the screen: %r" % (screen,)
 
 
 def _drag_cells(xwpe, cell, cols):
@@ -105,13 +105,14 @@ def _drag_cells(xwpe, cell, cols):
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 @pytest.mark.parametrize("height", [112, 164])
-def test_a_list_wider_than_the_screen_dragged_by_its_title_stays_on_it(xwpe, tmp_path, height):
-    """The list is wider and higher than a screen of 30 columns.  Dragged left by its title, its left and top
-    edges stay on the screen, where the user can reach its corner and close box again."""
+def test_a_list_dragged_left_by_its_title_stays_on_the_screen(xwpe, tmp_path, height):
+    """On 30 columns the list is as wide as the screen.  Dragged left by its title, its left edge stays in view,
+    where the user can reach its corner and close box again."""
     ses = GuiEditSession(xwpe, "t.c")
     _resize_to(xwpe, 30, height, str(tmp_path / TRACE))
     ses.send(WINDOWS, timeout=20)
-    col, row = _list_corner(ses.send([DOWN], timeout=20).screen)
-    _drag_cells(xwpe, (col + TITLE_GRIP, row), -4)
     screen = ses.send([DOWN], timeout=20).screen
-    assert screen.get(1, "").startswith(TOP_LEFT), "the list's top left corner left the screen: %r" % (screen,)
+    assert TITLE in screen.get(1, ""), "no list on the screen: %r" % (screen,)
+    _drag_cells(xwpe, (screen[1].index(TITLE), 1), -4)
+    screen = ses.send([DOWN], timeout=20).screen
+    assert screen.get(1, "").startswith(TOP_LEFT), "the list's left edge left the screen: %r" % (screen,)

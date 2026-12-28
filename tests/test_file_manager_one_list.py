@@ -59,6 +59,15 @@ def test_a_narrow_manager_shows_one_list_and_names_the_key_of_the_other(tmp_path
         _shows(s, FILES, TREE)
 
 
+@pytest.mark.parametrize("cols,rows", [(30, 6), (30, 7), (36, 6), (36, 7)])
+def test_the_field_of_a_manager_without_labels_ends_before_the_other_lists_word(tmp_path, cols, rows):
+    """Too low for a row of labels, the word for the other list stands on the field's row: it stays whole."""
+    _folder(tmp_path)
+    with WpeSession(str(tmp_path), SEED, cols=cols, rows=rows) as s:
+        _open_manager(s)
+        assert "Alt-T:Tree" in _screen(s), "the field covers the word for the other list:\n" + _screen(s)
+
+
 def _row_with(s, word):
     return next((row.rstrip() for row in s.display() if word in row), "")
 

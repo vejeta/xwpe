@@ -1204,9 +1204,10 @@ static int e_eck_window_moved(const EWinDrag *d)
  * @d: the drag; @x, @y: the pointer's cell, changed to the edges' place.
  *
  * A moved window stays on the desk and a corner never lets the window shrink
- * below its minimum.  On a screen smaller than the window or its minimum the
- * left and the top edge still stay on the desk, so the user keeps the title
- * and can drag the window again.
+ * below its minimum, as far as the desk has room for it: where the minimum
+ * would reach past the desk's edge the window is cut there.  No edge leaves
+ * the desk, so the status row stays free and the user keeps the title and the
+ * corners to drag the window again.
  */
 static void e_eck_limit(const EWinDrag *d, int *x, int *y)
 {
@@ -1248,6 +1249,10 @@ static void e_eck_limit(const EWinDrag *d, int *x, int *y)
   if (*y < f->a.y + d->ymin)
    *y = f->a.y + d->ymin;
  }
+ if (*x > MAXSCOL-1)
+  *x = MAXSCOL-1;
+ if (*y > MAXSLNS-2)
+  *y = MAXSLNS-2;
  if (*x < 0)
   *x = 0;
  if (*y < 1)
