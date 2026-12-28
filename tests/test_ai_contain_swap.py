@@ -30,7 +30,11 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 TOKEN = "FAKE-GH-TOKEN-FOR-THE-ROW"
 KEYRING = "FAKE-KEYRING-FOR-THE-ROW"
 BUSY = "busy"
-HELPER_NAME = "xwpe-contain"
+# The name the editor under test looks for beside itself: the sanitizer build
+# (we-asan) has a helper of its own (tests/run-tests.sh).
+HELPER_NAME = ("xwpe-contain-asan"
+               if os.path.basename(os.path.realpath(wpe_driver.WPE_BIN)) == "we-asan"
+               else "xwpe-contain")
 
 
 def _plant(home, files):
