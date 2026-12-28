@@ -15576,7 +15576,7 @@ static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps
   if (kind == 0) continue;
   if (kind != S_IFDIR) visit(path, data);
   else {
-   if (ws_walk_is_git_folder(ask.dirfd, e->d_name))
+   if (ws_walk_is_git_folder(dirfd(d), e->d_name))
     continue;
    if (visit_dir) visit_dir(path, data);
    if (ws_walk_push(ws_walk_name_is_deps(e->d_name) ? deps : s, path) != 0) whole = 0;
