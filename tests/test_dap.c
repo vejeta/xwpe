@@ -1846,7 +1846,6 @@ static int stop_of_two(int conn, e_dap_reader *rd, e_dap_session *s,
                        const char *first, const char *second, int line)
 {
  char buf[ADAPTER_BUF];
- struct pollfd p;
  struct json_object *m;
  int thread, seq;
 
@@ -1860,10 +1859,7 @@ static int stop_of_two(int conn, e_dap_reader *rd, e_dap_session *s,
  json_object_put(m);
  put_msg(conn, second);
  CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a stop told unlocated");
- p.fd = conn;
- p.events = POLLIN;
- p.revents = 0;
- if (rd->len > 0 || poll(&p, 1, 0) > 0)      /* the second event took its place */
+ if (sent_within(conn, rd, 0))               /* the second event took its place */
  {
   m = take_request(conn, rd, "stackTrace");
   if (!m)
