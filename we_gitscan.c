@@ -1,6 +1,7 @@
 /* we_gitscan.c -- where the git entries of a workspace are.  See we_gitscan.h. */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -361,7 +362,9 @@ static int gs_visit_child(WpeGitScan *s, const char *dir, const char *name, dev_
   s->partial = 1;
   return 0;
  }
- if (wpe_seen_look_name(child, 0, &seen) != 0 || !wpe_seen_known(&seen) || wpe_seen_kind(&seen) != S_IFDIR)
+ /* A mount point is taken as the kernel holds it: a dead mount is not waited for, and its other
+    device makes the scan partial below. */
+ if (wpe_seen_look_listed(AT_FDCWD, child, 0, &seen) != 0 || !wpe_seen_known(&seen) || wpe_seen_kind(&seen) != S_IFDIR)
   return 0;
  wpe_seen_ident_of_seen(&seen, &ident);
  if (wpe_seen_ident_known(&ident) && wpe_git_scan_is_git_folder(ident.ident_dev, ident.ident_ino))
@@ -373,6 +376,17 @@ static int gs_visit_child(WpeGitScan *s, const char *dir, const char *name, dev_
  if (gs_child_is_entry(s, child, &rc))
   return rc;
  return wpe_git_dirs_push(todo, child);
+}
+
+/** gs_may_be_folder - Can the listed entry be a folder?  A file is told by the list alone, so it costs no look. */
+static int gs_may_be_folder(const struct dirent *e)
+{
+#ifdef DT_DIR
+ return e->d_type == DT_DIR || e->d_type == DT_UNKNOWN;
+#else
+ (void)e;
+ return 1;
+#endif
 }
 
 /**
@@ -398,7 +412,8 @@ static int gs_visit(WpeGitScan *s, const char *dir, dev_t dev, WpeGitDirStack *t
   return 0;
  }
  while (rc == 0 && (e = readdir(d)) != NULL)
-  rc = gs_visit_child(s, dir, e->d_name, dev, todo);
+  if (gs_may_be_folder(e))
+   rc = gs_visit_child(s, dir, e->d_name, dev, todo);
  closedir(d);
  return rc;
 }

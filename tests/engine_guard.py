@@ -115,7 +115,7 @@ BASELINE_TOOLS = (
     "nroff", "tbl", "troff", "groff", "eqn", "pic", "preconv", "soelim",
     "refer", "zcat", "bzcat", "xzcat", "manpath",
     # debuggers and their stand-in helpers
-    "gdb", "lldb", "lldb-dap", "jdb", "java", "a68g", "dbx", "sdb", "dlv",
+    "gdb", "egdb", "lldb", "lldb-dap", "jdb", "java", "a68g", "dbx", "sdb", "dlv",
     "pdb", "valgrind", "strace",
     # language servers the LSP and DAP rows use
     "clangd", "rust-analyzer", "gopls", "metals", "pylsp", "pyright-langserver",

@@ -21,6 +21,7 @@
 #include "we_startplan.h"
 #include "we_fit.h"
 #include "we_endwork.h"
+#include "we_far.h"
 #include "we_shown.h"
 #include "we_render.h"
 #include <stdarg.h>
@@ -4894,6 +4895,12 @@ static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIden
 static void e_close_remove_copies(FENSTER *f)
 {
  if (f->dirct == NULL || f->datnam == NULL)
+  return;
+ /* A window that autosaved has a copy to take away, but not from a folder that stopped answering:
+    the copy stays there and the window closes. */
+ if (!wpe_seen_known(&f->copies.asv) && !wpe_seen_known(&f->copies.esv))
+  return;
+ if (!wpe_far_answers(f->dirct, WPE_FAR_ANSWER_MS))
   return;
  e_close_remove_one(f, ".ASV", &f->copies.asv);
  e_close_remove_one(f, ".ESV", &f->copies.esv);

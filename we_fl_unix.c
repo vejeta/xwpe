@@ -25,6 +25,8 @@
 #include "we_endwork.h"
 #include "we_manpat.h"
 #include "we_layout.h"
+#include "we_far.h"
+#include "we_places.h"
 
 #ifdef UNIX
 
@@ -290,6 +292,8 @@ static void e_list_draw_button(FENSTER *f, E_ListButton button, char *words, int
 static char *WpeSaveAsTitleNext = NULL;
 
 static int e_execute_file(const char *name);
+static int fm_may_open(ECNT *cn);
+static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b);
 
 /** fm_start_state - What a File Manager is before anything is chosen: no project picker, keys in Name. */
 static void fm_start_state(FLBFFR *b)
@@ -309,12 +313,8 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   int             allocate_size;  /* inital memory size for allocation */
   char           *sfile;
 
-  /* check whether we reached the maximum number of windows */
-  if(cn->mxedt >= MAXEDT)
-  {
-    e_error(e_msg[ERR_MAXWINS], 0, cn->fb);
+  if(!fm_may_open(cn))
     return(-1);
-  }
 
   /* search for a not used window ID number (j) */
   for(j = 1; j <= MAXEDT; j++)
@@ -1181,6 +1181,66 @@ static void fm_stand_at_home(ECNT *cn)
 }
 
 /**
+ * fm_leave_silent_folder - When the folder the editor stands in stopped
+ * answering, stand in one that answers (the home, else the root) and say which
+ * did not.
+ *
+ * What the user gets: File Manager and Save As open although he started the
+ * editor on a network folder that died, where the first look at it would put
+ * the editor to sleep with its unsaved text.
+ */
+static void fm_leave_silent_folder(ECNT *cn)
+{
+  char home[WPE_PATH_SIZE];
+  char *was;
+
+  if(cn->dirct == NULL || wpe_far_answers_asked(cn->dirct, WPE_FAR_ANSWER_MS))
+    return;
+  if(wpe_user_home(home, sizeof home) != 0 || !wpe_far_answers_asked(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
+  {
+    if(chdir("/") != 0)
+      fm_stand_at_home(cn);               /* not even the root: end as with no home */
+  }
+  was = cn->dirct;
+  cn->dirct = WpeGetCurrentDir(cn);
+  e_say_path_refused(cn->f[cn->mxedt], "folder", was, ETIMEDOUT);
+  FREE(was);
+}
+
+/**
+ * fm_may_open - May another File Manager window open?  Says why when not, and
+ * leaves a working folder that stopped answering before the window looks at it.
+ */
+static int fm_may_open(ECNT *cn)
+{
+  if(cn->mxedt >= MAXEDT)
+  {
+    e_error(e_msg[ERR_MAXWINS], 0, cn->fb);
+    return(0);
+  }
+  fm_leave_silent_folder(cn);
+  return(1);
+}
+
+/**
+ * fm_folder_to_return_to - The folder Save As and the project's window go back
+ * to when they close (NULL: they stay where they walked).  The folder may have
+ * stopped answering since the window opened, so it is left first.
+ */
+static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b)
+{
+  char *dir;
+
+  fm_leave_silent_folder(cn);
+  if(f->save != 1 && b->sw != 5)
+    return(NULL);
+  if((dir = MALLOC(strlen(f->ed->dirct) + 1)) == NULL)
+    e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+  strcpy(dir, f->ed->dirct);
+  return(dir);
+}
+
+/**
  * fm_change_folder - Move the editor into a folder, or say why it cannot.
  * @cn: the desktop; @f: the window the box opens over, or NULL for the one
  * on top; @dir: the folder.
@@ -1197,11 +1257,18 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   FENSTER *over = f;
   int err;
 
+  if(over == NULL)
+    over = cn->f[cn->mxedt];
+  if(!wpe_far_answers_asked(dir, WPE_FAR_ANSWER_MS))
+  {
+    /* it stays where it is: going to sleep on the folder would take the unsaved text along */
+    e_say_path_refused(over, "folder", dir, ETIMEDOUT);
+    fm_leave_silent_folder(cn);
+    return;
+  }
   if(chdir(dir) == 0)
     return;
   err = errno;
-  if(over == NULL)
-    over = cn->f[cn->mxedt];
   e_say_path_refused(over, "folder", dir, err);
 
   /* we cannot determine where we are, try the home */
@@ -1670,15 +1737,7 @@ int WpeHandleFileManager(ECNT * cn)
   if(f->dtmd != DTMD_FILEMANAGER)
     return(0);
   sw = b->sw;
-
-  /* if it is project management or saving mode 
-     save the current directory to return to it */
-  if(f->save == 1 || b->sw == 5)
-  {
-    if((svdir = MALLOC(strlen(f->ed->dirct) + 1)) == NULL)
-      e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-    strcpy(svdir, f->ed->dirct);
-  }
+  svdir = fm_folder_to_return_to(cn, f, b);
 
   nco = b->cd->anz - 1;
   /* when searching among files, search hidden ones as well */

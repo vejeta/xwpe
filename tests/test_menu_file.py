@@ -12,7 +12,7 @@ File-Manager dialog -- because driving the dialogs is exactly the point.
 import os
 import time
 
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until
 
 
 def test_save_persists_an_edit(tmp_path):
@@ -30,8 +30,9 @@ def test_save_all_persists_an_edit(tmp_path):
     with WpeSession(str(tmp_path), "AAA\nBBB\n") as w:
         w.key("Y")                       # insert at the top
         w.menu(ALT.FILE, "l")            # File -> Save aLl
+        saved = wait_until(w, lambda: w.text().startswith("Y"), what="the file on disk")
         assert w.alive(), "wpe died during File -> Save aLl"
-        assert w.text().startswith("Y"), \
+        assert saved, \
             "Save aLl should persist the typed char, got %r" % w.text()
 
 

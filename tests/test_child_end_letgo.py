@@ -39,6 +39,9 @@ KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job
 EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
 START_S = 15
 GONE_S = 10
+TYPED = "unsaved-words"
+ASKED_AGAIN_AFTER_S = 1.2         # later than the second in which a signal is the same request
+BETWEEN_SIGNALS_S = 0.1
 DONE_TRACE = "agent tool done status=0 timed_out=0"
 TIMEOUT_TRACE = "agent tool timed out:"
 KEEP_ALL_TRACE = "changeset keep all"
@@ -270,6 +273,48 @@ def test_a_signal_that_ends_the_editor_ends_a_kept_job(tmp_path, sig):
             # Its own end, before the session's close sends a second signal,
             # which cuts the rest of the end short.
             s.ended_within(EDITOR_END_BOUND_S, "the editor to end by %s" % sig.name)
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-3
+@pytest.mark.parametrize("sigs", [(signal.SIGTERM, signal.SIGTERM), (signal.SIGHUP, signal.SIGTERM),
+                                  (signal.SIGTERM, signal.SIGTERM, signal.SIGTERM)],
+                         ids=["term-term", "hup-term", "three"])
+def test_a_signal_sent_again_while_the_editor_ends_lets_the_end_finish(tmp_path, sigs):
+    """A session manager or a test driver asks again while the editor is
+    ending a kept job that ignores SIGTERM: the job is gone, the unsaved text
+    is in the .ESV and the editor's run folder is removed."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _kept_standin(gate, pidf, [True]))
+    pids = []
+    folder = None
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            s.key(TYPED, delay=0.6)
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            folder = s.run_folder()
+            assert folder and os.path.isdir(folder), "the editor said no run folder"
+            os.kill(s.proc.pid, sigs[0])
+            saved = s.path + ".ESV"
+            assert wait_until(s, lambda: os.path.exists(saved), GONE_S, what="the .ESV"), "no .ESV was written"
+            # In real seconds: the second in which a signal is the same request is the editor's own.
+            s._read_for(ASKED_AGAIN_AFTER_S, 0)
+            assert s.alive(), "the editor had ended before it was asked again"
+            for sig in sigs[1:]:
+                os.kill(s.proc.pid, sig)
+                s._read_for(BETWEEN_SIGNALS_S, 0)
+            assert s.ended_within(EDITOR_END_BOUND_S, "the editor to end") == -sigs[0]
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
+                              what="the kept job to end with the editor"), \
+                "the kept job (pid %d) outlived the editor" % pids[0]
+            with open(saved) as copy:
+                assert TYPED in copy.read()
+            assert not os.path.exists(folder), "the run folder was left: %s" % sorted(os.listdir(folder))
     finally:
         _end_members(pids)
 

@@ -215,9 +215,10 @@ static ProcidGroupLook procid_look_at_member(long pid, long pgid)
 
 /**
  * procid_look_at_group - One walk over the table for the members of the group @pgid.
- * @pgid: the group; @runs: receives the member the walk stopped at, the first that runs.
+ * @pgid: the group; @runs: receives the member the walk stopped at, the first that runs;
+ * @except: a member counted as ended whether it runs or not, 0 for none.
  */
-static ProcidGroupLook procid_look_at_group(long pgid, long *runs)
+static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(PROCID_WHAT);
  WpeReadOutcome o;
@@ -232,6 +233,8 @@ static ProcidGroupLook procid_look_at_group(long pgid, long *runs)
   if (wpe_procid_decimal_take(e->d_name, &pid) != 0 || pid > INT_MAX)
    continue;                                    /* no process */
   one = procid_look_at_member((long)pid, pgid);
+  if (one == PROCID_GROUP_NOT_ENDED && (long)pid == except)
+   one = PROCID_GROUP_ENDED;
   if (one == PROCID_GROUP_NOT_ENDED)
    *runs = (long)pid;
   if (one != PROCID_GROUP_NONE)
@@ -402,7 +405,7 @@ void wpe_procid_read(long pid, WpeProcid *out)
  * two, and the walk would then see only the one that ended.  The other is there from the start of
  * the second walk.
  */
-int wpe_procid_group_ended(long pgid, long *runs)
+int wpe_procid_group_ended(long pgid, long *runs, long except)
 {
  WpeProcid first;
 
@@ -414,8 +417,8 @@ int wpe_procid_group_ended(long pgid, long *runs)
  if (*runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
   return 0;
  *runs = 0;
- return procid_look_at_group(pgid, runs) == PROCID_GROUP_ENDED &&
-        procid_look_at_group(pgid, runs) == PROCID_GROUP_ENDED;
+ return procid_look_at_group(pgid, runs, except) == PROCID_GROUP_ENDED &&
+        procid_look_at_group(pgid, runs, except) == PROCID_GROUP_ENDED;
 }
 
 /** wpe_procid_own_start - See we_procid.h. */

@@ -31,6 +31,9 @@ typedef enum { CK_UNKNOWN, CK_ABSENT, CK_LISTED, CK_HELD } CkState;
 /** How far a folder was read. */
 typedef enum { CK_F_NONE, CK_F_LISTED, CK_F_CUT, CK_F_REFUSED, CK_F_ABSENT, CK_F_UNREAD } CkFolder;
 
+/** What a folder that was silent at the checkpoint said when the review asked it again. */
+typedef enum { CK_NOT_ASKED, CK_ANSWERS, CK_NO_ANSWER } CkAnswer;
+
 /** What a folder's state says about a name that the folder did not list. */
 typedef enum { CK_UNDER_ABSENT, CK_UNDER_MOVED, CK_UNDER_UNSAID } CkUnder;
 
@@ -40,6 +43,8 @@ typedef struct {
  WpeCkWhy why;            /* UNKNOWN: why the name was not reached */
  int      is_folder;
  CkFolder folder;         /* a folder: how far it was read */
+ int      silent;         /* a folder that did not answer: nothing at or below it is looked at */
+ CkAnswer answer;         /* silent at the checkpoint: what it said when this review asked it */
  int      hidden;         /* a source of identity only: never a row */
  int      ignored;        /* a file git ignores: present and known, never a row */
  int      root_link;      /* a watched root: it was a link at the checkpoint */
@@ -423,6 +428,13 @@ static void ck_set_folder(WpeCkRecord *r, WpeCkSide side, const char *dir, CkFol
  if (e) e->folder = how;
 }
 
+/** ck_set_silent - Mark a folder as one that did not answer. */
+static void ck_set_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
+{
+ CkEntry *e = ck_find(r, side, dir);
+ if (e) e->silent = 1;
+}
+
 /**
  * ck_folder_refused - Keep a folder the walk could not open.
  * @dir: the folder; @o: the read owner's refusal; @below: met while walking.
@@ -438,7 +450,61 @@ static void ck_folder_refused(WpeCkRecord *r, WpeCkSide side, const char *dir, c
   ck_say_trace(r, "walk refused a folder that became a link: %s", dir);
  if (wpe_read_outcome_missing(o)) { ck_set_folder(r, side, dir, CK_F_ABSENT); return; }
  ck_set_folder(r, side, dir, CK_F_REFUSED);
+ if (o->why == WPE_READ_REFUSED_BY_SYSTEM && o->err == ETIMEDOUT)
+  ck_set_silent(r, side, dir);
  ck_note_refusal(r, side, dir, o);
+}
+
+/** ck_is_silent - Did the folder @dir itself not answer the walk of @side? */
+static int ck_is_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
+{
+ const CkEntry *e = ck_find(r, side, dir);
+ return e && e->silent;
+}
+
+/**
+ * ck_then_still_silent - Is the folder @dir, silent at the checkpoint, silent
+ * now too?
+ * @below: a name in it is judged; 0 when the folder itself is.
+ *
+ * What the user gets: a mount that was only slow, or that came back, keeps no
+ * write of the run out of the review.  It is asked once a review, and only for
+ * a name in it that the record knows.
+ */
+static int ck_then_still_silent(WpeCkRecord *r, const char *dir, int below)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CK_READ_WHAT);
+ CkEntry *e = ck_find(r, WPE_CK_THEN, dir);
+ WpeReadOutcome ro;
+ DIR *d;
+
+ if (!e || !e->silent) return 0;
+ if (!below) return 1;
+ if (e->answer == CK_NOT_ASKED) {
+  d = wpe_read_folder(dir, &ask, &ro);
+  e->answer = d ? CK_ANSWERS : CK_NO_ANSWER;
+  if (d) closedir(d);
+ }
+ return e->answer == CK_NO_ANSWER;
+}
+
+/**
+ * ck_under_silent - Is @path, or a folder above it, one that does not answer?
+ *
+ * What the user gets: the review names a dead mount once and then leaves every
+ * name in it alone, where one look at such a name would hold the editor.  A
+ * folder dead before the run is listed by the checkpoint only.
+ */
+static int ck_under_silent(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ int below = 0;
+ if (WPE_FMT_WHOLE(p, "%s", path) != WPE_FMT_OK) return 0;
+ do {
+  if (ck_is_silent(r, WPE_CK_NOW, p) || ck_then_still_silent(r, p, below)) return 1;
+  below = 1;
+ } while (ckrec_parent(p));
+ return 0;
 }
 
 /** The bound was reached: say it once per side. */
@@ -924,7 +990,7 @@ static WpeCkWhy ck_unread_why(const CkEntry *e)
 static WpeCkThen ck_then_of_entry(const CkEntry *e, WpeSeen *seen, WpeCkWhy *why)
 {
  switch (e->state) {
- case CK_HELD:    return WPE_CK_THEN_HELD;
+ case CK_HELD:    *seen = e->seen; return WPE_CK_THEN_HELD;
  case CK_LISTED:  *seen = e->seen; return WPE_CK_THEN_LISTED;
  case CK_ABSENT:  return WPE_CK_THEN_ABSENT;
  case CK_UNKNOWN: break;
@@ -1223,6 +1289,10 @@ void wpe_ckrec_then_begin(WpeCkRecord *r)
 /** wpe_ckrec_now_begin - The review starts again: forget what the last look at "now" found. */
 void wpe_ckrec_now_begin(WpeCkRecord *r)
 {
+ CkSide *then = ck_side(r, WPE_CK_THEN);
+ int i;
+
+ for (i = 0; i < then->n; i++) then->e[i].answer = CK_NOT_ASKED;
  ck_side_free(&r->side[WPE_CK_NOW]);
  ck_free_notes(r, WPE_CK_NOW);
  free(r->tool_root[WPE_CK_NOW]);
@@ -1243,6 +1313,22 @@ void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const cha
  if (o) (void)wpe_read_reason(reason, sizeof reason, o);
  ck_side(r, side)->cause = why;
  ck_note(r, side, why, where, reason, 0);
+}
+
+/**
+ * wpe_ckrec_take_unreached - The places the checkpoint of @from could not reach
+ * are places of @to's checkpoint too.
+ *
+ * What the user gets: the review of a run that was cut off names the folder
+ * nobody looked at, as the review of a run that ended does.
+ */
+void wpe_ckrec_take_unreached(WpeCkRecord *to, const WpeCkRecord *from)
+{
+ const WpeCkNote *n = from->notes[WPE_CK_THEN];
+ int i;
+
+ for (i = 0; i < from->nnotes[WPE_CK_THEN]; i++)
+  ck_note(to, WPE_CK_THEN, n[i].why, n[i].where, n[i].reason, n[i].count);
 }
 
 int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side)
@@ -1733,6 +1819,23 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
 /** The largest number of an image or a count that is read. */
 #define CK_LINE_COUNT_MAX 100000000LL
 
+/** In a line, the state of a folder that was refused because it did not answer: behind the last CkFolder. */
+#define CK_LINE_F_SILENT (CK_F_UNREAD + 1)
+
+/**
+ * ck_in_folder - The next word as how far the folder of @e was read.
+ *
+ * What the user gets: an editor that reads the checkpoint of one that was
+ * ended still knows which mount was dead, and does not sleep in it.
+ */
+static void ck_in_folder(WpeLine *l, CkEntry *e)
+{
+ int how = (int)wpe_line_number(l, CK_F_NONE, CK_LINE_F_SILENT);
+
+ e->silent = (how == CK_LINE_F_SILENT);
+ e->folder = e->silent ? CK_F_REFUSED : (CkFolder)how;
+}
+
 /** ck_out_entry - The line of one name. */
 static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
 {
@@ -1740,7 +1843,7 @@ static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
  wpe_line_add_number(t, e->state);
  wpe_line_add_number(t, e->why);
  wpe_line_add_number(t, e->is_folder);
- wpe_line_add_number(t, e->folder);
+ wpe_line_add_number(t, e->silent ? CK_LINE_F_SILENT : (int)e->folder);
  wpe_line_add_number(t, e->hidden);
  wpe_line_add_number(t, e->ignored);
  wpe_line_add_number(t, e->root_link);
@@ -1877,7 +1980,7 @@ static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
  in.state = (CkState)ck_in_number(l, CK_UNKNOWN, CK_HELD);
  in.why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_BITS);
  in.is_folder = ck_in_yes(l);
- in.folder = (CkFolder)ck_in_number(l, CK_F_NONE, CK_F_UNREAD);
+ ck_in_folder(l, &in);
  in.hidden = ck_in_yes(l);
  in.ignored = ck_in_yes(l);
  in.root_link = ck_in_yes(l);
@@ -2525,6 +2628,7 @@ static int ck_emit_present(WpeCkRecord *r, const CkCall *calls, int *cap)
   const CkCall *c = &calls[i];
   WpeCkVerdict v;
   if (ck_is_own_name(e) || !ck_seen_state(e) || c->kind == WPE_CK_STAYED) continue;
+  if (ck_under_silent(r, e->path)) continue;
   if (ck_is_quiet(r, e)) { ck_note_quiet(r, e, c); continue; }
   ck_verdict_of_call(c, e, &v);
   if (c->kind == WPE_CK_MOVED && !e->is_folder) v.under_folder = ck_under_moved_folder(r, e, calls);
@@ -2717,7 +2821,9 @@ static int ck_emit_then_names(WpeCkRecord *r, int *cap)
  for (i = 0; i < s->n; i++) {
   CkEntry *t = &s->e[s->order[i]];
   WpeCkVerdict v;
-  CkByName by_name = ck_declared_by_name(r, t, &v);
+  CkByName by_name;
+  if (ck_under_silent(r, t->path)) continue;
+  by_name = ck_declared_by_name(r, t, &v);
   if (by_name == CK_BY_NAME_SILENT) continue;
   if (by_name == CK_BY_NAME_VERDICT) {
    if (ck_push_verdict(r, cap, &v) != 0) return -1;
@@ -3356,8 +3462,7 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_CHANGED_SINCE:
   return ck_say(out, n,"%s is not as the run left it: it was changed since. r leaves it.", v->path);
  case WPE_CK_DOUBT:
-  return ck_say(out, n,"%s was changed by the run or by you: the editor ended in the middle of the run. "
-                  "r leaves it, f asks.", v->path);
+  return ck_say(out, n,"%s was changed by the run or by you: nothing shows which. r leaves it, f asks.", v->path);
  case WPE_CK_MISSING:
   return ck_say(out, n,"%s is missing: removed by the run or by you. r leaves it so, f asks.", v->path);
  case WPE_CK_BITS:
@@ -3479,9 +3584,11 @@ void wpe_ckrec_each_folder(WpeCkRecord *r, WpeCkFolderSay say, void *data)
  CkSide *then = ck_side(r, WPE_CK_THEN);
  int i;
 
- for (i = 0; i < r->nbits; i++) say(r->bits[i].path, r->bits[i].bits, data);
+ for (i = 0; i < r->nbits; i++)
+  if (!ck_under_silent(r, r->bits[i].path)) say(r->bits[i].path, r->bits[i].bits, data);
  for (i = 0; i < then->n; i++)
-  if (then->e[i].is_folder && !then->e[i].hidden && then->e[i].path && wpe_seen_known(&then->e[i].seen))
+  if (then->e[i].is_folder && !then->e[i].hidden && then->e[i].path && wpe_seen_known(&then->e[i].seen) &&
+      !ck_under_silent(r, then->e[i].path))
    say(then->e[i].path, wpe_seen_mode(&then->e[i].seen) & 07777, data);
 }
 

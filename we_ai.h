@@ -11,6 +11,7 @@
 #ifdef WPE_AI
 
 #include <stddef.h>   /* size_t */
+#include <time.h>     /* time_t */
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
 #include "we_ai_usage.h"
@@ -857,9 +858,9 @@ int  wpe_ai_changeset_uncounted(void);
 int  wpe_ai_changeset_unkept(char *first, size_t sz);
 /* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
-/* The run is over and was looked at, and something may have been written after it: the next look reads the files
-   again, and names what is not as the run left it as changed since. */
-void wpe_ai_changeset_look_again(void);
+/* The run is over and was looked at, and an engine was told at @since to end, so it may have written after that
+   look: the next look reads the files again, and names what was written from @since on. */
+void wpe_ai_changeset_look_again(time_t since);
 /* At a start, and after each review he answered: take up the newest review of this window's workspace that
  * waits on disk, put aside by this editor or left by an earlier one, unanswered or cut off in the middle of the
  * run.  @left: receives what is known of it.  Returns 1 when one is held and waits for him, else 0: @left->engine
@@ -1150,6 +1151,10 @@ void  wpe_ai_checkpoint_engine(long pid);
 /* A command or tool of the run begins (@begins 1) or one of them is over (0).  While any is at work, the file of
    the open run says so once a second: a change made in such a time is the run's also when nobody looked. */
 void  wpe_ai_checkpoint_work(int begins);
+/* What a hosted engine's turn says of itself.  A turn that reports no tool is one time of work as a whole, so
+   that r takes back what such an engine wrote. */
+typedef enum { WPE_AI_TURN_BEGINS, WPE_AI_TURN_REPORTS, WPE_AI_TURN_OVER } WpeAiTurn;
+void  wpe_ai_checkpoint_turn(WpeAiTurn says);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit).
@@ -1175,6 +1180,10 @@ int   wpe_ai_changeset_put_aside(char *when, size_t n);
 /* Does an older review of this workspace wait on disk, put aside by this editor or left by one that is gone (what
  * wpe_ai_changeset_load_kept would find)?  Only reads. */
 int   wpe_ai_changeset_older_waits(void);
+/* Before the folder @folder of an earlier run is dropped: take back the `git add -N` marks a commit of that run left
+ * when the editor was killed in his hooks.  0: nothing of it stays in an index, drop it; -1: git did not take them
+ * back now, and the folder holds the only list of them. */
+int   wpe_ai_changeset_run_unmark(struct FNST *f, const char *folder);
 /* What a question says when it ignored what was typed before it.  Each
  * sentence is also given in two halves, for the 38-column Messages window
  * the docked pane leaves at 80 columns. */

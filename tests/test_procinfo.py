@@ -16,6 +16,7 @@ import pty
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -40,8 +41,11 @@ user     other       %(other)d    9 /dev     12 crw--w----   rw    pts/3
 
 
 def _sleeper(*pass_fds):
-    """A child that sleeps, holding @pass_fds open at the same numbers."""
-    return subprocess.Popen(["sleep", str(SLEEP_S)], pass_fds=pass_fds)
+    """A child that sleeps, holding @pass_fds open at the same numbers.  The process table may still show the Python
+    that started it for a moment, so it is handed over once its own words are there."""
+    child = subprocess.Popen(["sleep", str(SLEEP_S)], pass_fds=pass_fds)
+    _until(lambda: procinfo.command_line(child.pid) or "", lambda said: said.startswith("sleep"))
+    return child
 
 
 def _end(child):
@@ -103,7 +107,8 @@ def test_open_descriptors_without_a_procfs_answers_as_the_procfs_does(monkeypatc
     reader, writer = os.pipe()
     child = _sleeper(writer)
     try:
-        by_procfs = procinfo.open_descriptors(child.pid)
+        # a child just started still holds the library its loader reads
+        by_procfs = _until(lambda: procinfo.open_descriptors(child.pid), lambda held: held == [0, 1, 2, writer])
         monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
         by_lsof = procinfo.open_descriptors(child.pid)
     finally:
@@ -298,9 +303,13 @@ def _write_script(path, text):
     return path
 
 
+# The name env finds Python by: NetBSD's packages install it under its version only.
+ENV_PYTHON = "python3" if shutil.which("python3") else "python%d.%d" % sys.version_info[:2]
+
+
 def _stub_sleeper(gate, tmp_path):
     """A stub script that stays alive via the program gate."""
-    stub_text = ("#!/usr/bin/env python3\n"
+    stub_text = ("#!/usr/bin/env %s\n" % ENV_PYTHON +
                  "import os\n"
                  "import time\n"
                  "def stay():\n"
@@ -487,6 +496,31 @@ def test_a_command_column_cut_short_is_read_on_in_the_command_line(tmp_path, mon
     facts = procinfo.child_facts(pid)
     assert facts.exe == os.path.realpath(app)
     assert prog.runs(facts), prog.verdict(facts)
+
+
+@pytest.mark.parametrize("system", ["freebsd15", "netbsd11"])
+def test_a_bsds_kernel_says_the_words_the_executable_and_the_folder(tmp_path, monkeypatch, system):
+    """ps gives a bare name there and there is no lsof: the kernel names the interpreter, the script's word by the
+    folder the child stands in, and a word that holds a blank stays one word."""
+    shell = _write_binary(tmp_path / "bin" / "sh")
+    script = tmp_path / "work" / "tool"
+    script.parent.mkdir()
+    script.write_text("#!%s\n" % shell)
+    script.chmod(0o755)
+    pid = _fake_table(monkeypatch, "sh ./tool one word", "sh")
+    monkeypatch.setattr(procinfo.sys, "platform", system)
+    folder = str(script.parent)
+    said = {procinfo._kernel_question(pid, "argv"): b"sh\0./tool\0one word\0",
+            procinfo._kernel_question(pid, "exe"): os.fsencode(str(shell)) + b"\0",
+            procinfo._kernel_question(pid, "cwd"): os.fsencode(folder) + b"\0"}
+    monkeypatch.setattr(procinfo, "_sysctl", said.get)
+    if system == "freebsd15":                     # which asks pwdx for the folder
+        monkeypatch.setattr(procinfo, "_tool_output",
+                            lambda argv: "%d:  %s\n" % (pid, folder) if argv == ["pwdx", str(pid)] else None)
+    facts = procinfo.child_facts(pid)
+    assert facts.argv == ["sh", "./tool", "one word"]
+    assert (facts.exe, facts.cwd) == (os.path.realpath(shell), str(script.parent))
+    assert procinfo.program("tool", path=str(script.parent)).runs(facts)
 
 
 def test_the_command_column_is_resolved_to_its_real_path(tmp_path, monkeypatch):

@@ -19,7 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 
+#include "we_far.h"
 #include "we_platform.h"
 #include "we_testseam.h"
 
@@ -954,19 +956,42 @@ FILE *wpe_read_stream_open(const char *path, const WpeReadAsk *ask, WpeReadOutco
  return read_stream_of_bytes(text, len, o);   /* the stream owns the bytes now */
 }
 
+/** What tells whether a folder answers (wpe_read_set_far_hook). */
+static int (*read_folder_answers)(const char *folder, int ms);
+
+void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms))
+{
+ read_folder_answers = answers;
+}
+
+int wpe_read_mount_silent(const char *path)
+{
+ return(read_folder_answers != NULL && wpe_seen_is_mount_point(AT_FDCWD, path) &&
+        !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
+}
+
 /**
  * wpe_read_folder - Open a folder to list it.
  * @path: the name; @ask: what the caller asks for; @o: the outcome.
  *
  * The one way to list a folder: opened as a folder and judged on the
  * descriptor, so a name that is a pipe is refused by its kind before it is
- * opened.
+ * opened.  A mount point that does not answer is refused as timed out, where
+ * the open would sleep in the kernel with every window's text.
  * Return: the folder, to be closed with closedir, or NULL with the outcome set.
  */
 DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
  DIR *d;
- int fd = read_begin(path, ask, 1, o);
+ int fd;
+
+ if (wpe_read_mount_silent(path))
+ {
+  memset(o, 0, sizeof *o);
+  read_note_system(o, ETIMEDOUT);
+  return NULL;
+ }
+ fd = read_begin(path, ask, 1, o);
 
  if (fd < 0)
   return NULL;
@@ -990,7 +1015,7 @@ DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
  */
 int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
 {
- return wpe_seen_look_at(dirfd(d), name, 0, s);
+ return wpe_seen_look_listed(dirfd(d), name, 0, s);
 }
 
 /**
@@ -1005,7 +1030,7 @@ int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
  */
 int wpe_read_entry_look_target(DIR *d, const char *name, WpeSeen *s)
 {
- return wpe_seen_look_at(dirfd(d), name, 1, s);
+ return wpe_seen_look_listed(dirfd(d), name, 1, s);
 }
 
 /**

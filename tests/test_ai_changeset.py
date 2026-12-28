@@ -1495,8 +1495,76 @@ def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_
     assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
 
 
+# @scenario SC-ai-agent-63
+def test_an_esc_in_a_slow_post_commit_takes_back_what_the_formatter_staged(tmp_path):
+    """The formatter of the pre-commit staged its work and the user stops the slow post-commit: the line ends
+    before its last look at the index, and the settle still knows what git itself had left there."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def formatter(p, g):
+        hook = p / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho '/* fmt */' >> t.c\ngit add t.c\n")
+        hook.chmod(0o755)
+        (p / "other.c").write_text("int o;\n")
+        g("add", "other.c")
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nexec tail -f /dev/null\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             setup=formatter, esc_on=started, hook_name="post-commit")
+    assert r["end"], _hooks_lines(r["trace"])
+    assert r["log"].splitlines()[0] != "seed", r["log"]
+    assert r["status"] == "A  other.c\n", "the index is not as the user had it:\n" + r["status"]
+
+
+def _crlf_in_the_repository(p, g, how):
+    """t.c committed with CR LF line ends, in a repository that then converts line ends by @how."""
+    (p / "t.c").write_bytes(ORIG.replace("\n", "\r\n").encode())
+    g("add", "t.c")
+    g("commit", "-q", "-m", "crlf")
+    if how == "autocrlf":
+        g("config", "core.autocrlf", "true")
+    else:
+        (p / ".gitattributes").write_text("* text=auto\n")
+        g("add", ".gitattributes")
+        g("commit", "-q", "-m", "attributes")
+
+
+def _an_executable_bit_git_ignores(p, g):
+    g("config", "core.fileMode", "false")
+    (p / "t.c").chmod(0o755)
+
+
+# What git itself leaves in the index differs from the bytes on disk, or from its mode: the repository's settings.
+INDEX_OF_ITS_OWN = {
+    "autocrlf": lambda p, g: _crlf_in_the_repository(p, g, "autocrlf"),
+    "text-auto": lambda p, g: _crlf_in_the_repository(p, g, "text=auto"),
+    "filemode-false": _an_executable_bit_git_ignores,
+    "executable": lambda p, g: (p / "t.c").chmod(0o755),
+}
+
+
+# @scenario SC-ai-agent-63
+@pytest.mark.parametrize("repo", sorted(INDEX_OF_ITS_OWN))
+def test_an_esc_in_a_slow_post_commit_knows_what_git_left_by_its_settings(tmp_path, repo):
+    """As the row before, where the entry git makes is not the file's bytes and bits as they stand."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def setup(p, g):
+        INDEX_OF_ITS_OWN[repo](p, g)
+        hook = p / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nprintf '/* fmt */\\r\\n' >> t.c\ngit add t.c\n")
+        hook.chmod(0o755)
+    text = T_NEW.replace("\n", "\r\n") if repo in ("autocrlf", "text-auto") else T_NEW
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nexec tail -f /dev/null\n" % started, files={"t.c": text},
+                             setup=setup, esc_on=started, hook_name="post-commit")
+    assert b"return 99" in (tmp_path / "t.c").read_bytes()
+    assert r["end"], _hooks_lines(r["trace"])
+    if repo in ("autocrlf", "text-auto"):
+        assert b"return 99;}\r\n" in (tmp_path / "t.c").read_bytes(), "the run left no CR LF: the row asks nothing"
+    left = [line for line in r["status"].splitlines() if not line.endswith(".ai-bak")]      # the write door's own copy
+    assert left == [], "the index is not in step with the commit:\n" + r["status"]
+
+
 # `set -m` puts the background job in a process group of its own: the stop ends the hook's group and not it.
-GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
+GRANDCHILD_HOOK ="touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
 
 
 # @scenario SC-ai-agent-63

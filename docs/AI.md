@@ -1388,7 +1388,14 @@ nothing, unless the old text of a file could not be kept: then it names the file
 The next start in the same folder or project says it on the status row, and from
 when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
-file you changed since is listed as `changed since` and left alone. An editor that
+file you changed since is listed as `changed since` and left alone.
+
+In the session `r` leaves a file that was changed while none of the assistant's
+commands or tools ran and that its write tools did not leave: it is listed as
+`by it or by you`, and `f` asks you. A turn of a hosted engine that reports no
+tool counts as at work as a whole. What you save in another program while a
+command runs counts as the assistant's. The times are read on Linux ext4 and
+tmpfs; on other file systems nothing is dated. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and
@@ -1407,6 +1414,9 @@ such runs there are, how old the oldest is and how much space they take; type
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a
 time; a folder you kept is not asked about again in the session. At a start,
 the folders of editors that are gone and have nothing unreviewed are removed.
+Where the hooks ran on your own files and the editor was killed in them, the new
+files the commit had marked with `git add -N` are unmarked at the next start, or
+when `/runs` drops the run; while git holds the index the run stays.
 The record names the editor by pid, start time and boot, the machine by its
 id (`/etc/machine-id` on Linux, the host uuid by `sysctl` or `gethostuuid` on
 macOS and the BSDs, never the host name, which two machines can share) and the
@@ -1919,8 +1929,14 @@ project that leads out counts as outside) and judges where a path really lands:
   checked. The window: a command you
   stopped and one that ran out of time are looked at as soon as its sandbox has
   ended, and the editor ended by SIGTERM, SIGHUP or a quit looks at a running
-  command before it leaves. If the editor is killed (SIGKILL) or crashes, what
-  the command left stands until the editor is next used: before a command starts
+  command before it leaves. If the editor is killed (SIGKILL) or crashes, a small
+  process beside each assistant command ends that command's whole group, and the
+  engine's (politely first, a second later by force; what you ran yourself is
+  left; on Linux what took a group of its own in the command's session, as
+  `timeout` or a shell with job control does, ends too, and other systems leave
+  it; a group that is stopped is ended only when it goes on; a program that
+  makes a session of its own, as `setsid` does, is not reached); what the
+  command left stands until the editor is next used: before a command starts
   the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
   folder of its state folder, written whole and then renamed into place, tied to
   the editor's process, its start time and the boot), and the next editor to

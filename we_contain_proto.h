@@ -447,4 +447,37 @@ static inline const char *wpe_contain_ipc_word(int abi)
  return "seccomp-no-unix";
 }
 
+/* The keeper's mode (xwpe-keep.c): xwpe-contain --keep <group>, a member of
+   the group of an assistant's command.  The editor holds one end of a socket
+   pair and the keeper the other, on WPE_KEEP_FD.  The program that was
+   started forks the keeper, writes the keeper's pid on it (a pid_t) and ends
+   with status 0, so its starter has no child left when it goes on.
+     editor -> keeper, one byte each:
+       a signal's number: send it to the group, and to what of its session
+                     took a group of its own;
+       WPE_KEEP_ASK: is anybody left but you?  With members, in its group or
+                     in one of their own in its session, it answers
+                     WPE_KEEP_MEMBERS; alone it answers WPE_KEEP_ALONE and
+                     ends.  Its word is final: a look at the group would not
+                     show what left it;
+       WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing.
+     The editor's end closes with no let go: the editor is gone, and the keeper
+     ends the group (SIGTERM, then SIGKILL after the grace). */
+#define WPE_CONTAIN_HELPER_KEEP "--keep"
+#define WPE_KEEP_FD       3
+#define WPE_KEEP_ASK      'q'
+#define WPE_KEEP_MEMBERS  'm'
+#define WPE_KEEP_ALONE    'a'
+#define WPE_KEEP_LET_GO   0
+#define WPE_KEEP_GRACE_MS      1000     /* what a command has to end once its editor has gone */
+#define WPE_KEEP_GRACE_STEP_MS 50       /* and how often the keeper looks meanwhile */
+
+/**
+ * wpe_keep_main - Run as the keeper of a group.
+ * @argc, @argv: the helper's own command line.
+ * Return: the helper's exit status, 2 when the line is not a keeper's or the
+ * process is not in the group it names.
+ */
+int wpe_keep_main(int argc, char **argv);
+
 #endif /* WE_CONTAIN_PROTO_H */

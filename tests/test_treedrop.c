@@ -542,18 +542,20 @@ static int make_race_tree(const char *tree, const char *victim)
 #ifdef SYS_renameat2
 #define EXCHANGE_FLAG 2            /* RENAME_EXCHANGE */
 
-/* The racer: swap each folder with its link again and again until it is killed. */
-static void race_child(const char *tree)
+/* The racer: swap each folder with its link again and again until it is killed, or until the test
+   that started it (@parent) is gone: a test that is stopped half way leaves nobody to kill it. */
+static void race_child(const char *tree, pid_t parent)
 {
 	char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
 	int i;
 
-	for (;;)
+	while (getppid() == parent)
 		for (i = 0; i < RACE_FOLDERS; i++) {
 			numbered(a, sizeof a, tree, "s", i);
 			numbered(b, sizeof b, tree, "l", i);
 			syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, EXCHANGE_FLAG);
 		}
+	_exit(0);
 }
 
 /* Are all the victim's files still there? */
@@ -575,14 +577,14 @@ static int victim_whole(const char *victim)
 static int race_round(const char *tree, const char *victim, const struct stat *st)
 {
 	char lost[WPE_PATH_SIZE];
-	pid_t pid;
+	pid_t pid, self = getpid();
 	int rc;
 
 	if (make_race_tree(tree, victim) != 0)
 		return -1;
 	pid = fork();
 	if (pid == 0)
-		race_child(tree);
+		race_child(tree, self);
 	if (pid < 0)
 		return -1;
 	rc = drop(tree, st, 0, lost, sizeof lost);

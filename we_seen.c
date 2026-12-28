@@ -418,6 +418,24 @@ static int seen_statx_at(int dirfd, const char *leaf, int flags, WpeSeen *s)
  return(-1);
 }
 
+/** seen_statx_mount - Record @leaf when it is a mount point, from what the kernel
+ * holds, without a word to the mount.  Return: 1 when recorded, else 0. */
+static int seen_statx_mount(int dirfd, const char *leaf, int flags, WpeSeen *s)
+{
+#if defined(AT_STATX_DONT_SYNC) && defined(STATX_ATTR_MOUNT_ROOT)
+ struct statx sx;
+
+ if (statx(dirfd, leaf, flags | AT_STATX_DONT_SYNC, STATX_BASIC_STATS | STATX_BTIME, &sx) != 0 ||
+     (sx.stx_attributes & STATX_ATTR_MOUNT_ROOT) == 0)
+  return(0);
+ seen_fill_statx(s, &sx);
+ return(1);
+#else
+ (void)dirfd; (void)leaf; (void)flags; (void)s;
+ return(0);
+#endif
+}
+
 #endif /* WPE_SEEN_USE_STATX */
 
 /**
@@ -492,6 +510,27 @@ int wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s)
   return(rc);
 #endif
  return(seen_stat_at(dirfd, leaf, follow, s));
+}
+
+int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
+{
+#if WPE_SEEN_USE_STATX
+ if (seen_statx_mount(dirfd, leaf, follow ? 0 : AT_SYMLINK_NOFOLLOW, s))
+  return(0);
+#endif
+ return(wpe_seen_look_at(dirfd, leaf, follow, s));
+}
+
+int wpe_seen_is_mount_point(int dirfd, const char *leaf)
+{
+#if WPE_SEEN_USE_STATX
+ WpeSeen s;
+
+ return(seen_statx_mount(dirfd, leaf, AT_SYMLINK_NOFOLLOW, &s));
+#else
+ (void)dirfd; (void)leaf;
+ return(0);
+#endif
 }
 
 /**
@@ -582,16 +621,26 @@ int wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark)
  return(wpe_seen_known(s) && wpe_seen_known(mark) && !seen_time_later(&s->seen_ctime, &mark->seen_ctime));
 }
 
-/* The file systems of Linux on which a rename was seen to move the change time of what was renamed, and not that of
-   the files in a renamed folder: f_type of statfs. */
+/* The local file systems of Linux, f_type of statfs: the kernel alone sets a change time on them, by this machine's
+   clock.  Should one not move it at a rename, a file the run moved reads as changed outside the run and is left to
+   him, never taken back. */
 #define SEEN_FS_EXT   0xEF53UL
 #define SEEN_FS_TMPFS 0x01021994UL
+#define SEEN_FS_BTRFS 0x9123683EUL
+#define SEEN_FS_XFS   0x58465342UL
+
+/** wpe_seen_fs_stamps_here - May change times of this kind of file system be compared with this machine's clock?
+    (we_seen.h) */
+int wpe_seen_fs_stamps_here(unsigned long type)
+{
+ return(type == SEEN_FS_EXT || type == SEEN_FS_TMPFS || type == SEEN_FS_BTRFS || type == SEEN_FS_XFS);
+}
 
 /**
  * wpe_seen_disk_stamps_here - May a change time of a file there be compared with a moment of this machine?  (we_seen.h)
  *
- * What the user gets: a network folder has its server's clock, and a system where nobody has tried what a rename does
- * to the change time gets no answer from a date.
+ * What the user gets: his edits are told from the assistant's on the usual disks of a Linux system.  A network folder
+ * has its server's clock, and gets no answer from a date.
  */
 int wpe_seen_disk_stamps_here(const char *path)
 {
@@ -599,7 +648,7 @@ int wpe_seen_disk_stamps_here(const char *path)
  struct statfs fs;
 
  if (statfs(path, &fs) != 0) return(0);
- return((unsigned long)fs.f_type == SEEN_FS_EXT || (unsigned long)fs.f_type == SEEN_FS_TMPFS);
+ return(wpe_seen_fs_stamps_here((unsigned long)fs.f_type));
 #else
  (void)path;
  return(0);
@@ -651,10 +700,16 @@ void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s)
  if (wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL) m->moment_at = s->seen_birth;
 }
 
-/** wpe_seen_made_before - Is an object older than a moment?  (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
+/** wpe_seen_birth_told - Does the system say when this object was made?  (we_seen.h) */
+int wpe_seen_birth_told(const WpeSeen *s)
+{
+ return(wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL);
+}
+
+/** wpe_seen_made_before - Is an object older than a moment? (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
 int wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m)
 {
- if (!wpe_seen_known(s) || !s->seen_has_birth || s->seen_birth_trust != WPE_SEEN_BIRTH_KERNEL) return(0);
+ if (!wpe_seen_birth_told(s)) return(0);
  if (s->seen_birth.tv_nsec == 0) return(s->seen_birth.tv_sec < m->moment_at.tv_sec);
  return(seen_time_later(&m->moment_at, &s->seen_birth));
 }

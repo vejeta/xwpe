@@ -234,7 +234,7 @@ reach() {
 # them (the kind of each section a relocation lands in, the source spelling
 # of each symbol that leaves).  The canaries feed it listings of their own.
 reach_files() {
-  LC_ALL=C awk -v tfile="$1" -v hfile="$2" -v rfile="$3" "$OBJSYMS_AWK_LIB"'
+  LC_ALL=C awk -v tfile="$1" -v hfile="$2" -v rfile="$3" -v entry="$ENTRY" "$OBJSYMS_AWK_LIB"'
     function addend(t) {
       sub(/[-+](0x[0-9a-fA-F]+|[0-9]+)$/, "", t)
       return t
@@ -286,7 +286,7 @@ reach_files() {
     FILENAME == hfile {
       if ($1 ~ /^[0-9]+$/ && $2 ~ /^\./) {
         if ($2 ~ /^\.gnu\.lto_/) lto = 1
-        if ($2 ~ /^\.text\.wpe_child_exec(\.(isra|part|constprop)\.[0-9]+)*$/)
+        if ($2 ~ ("^\\.text\\." entry "(\\.(isra|part|constprop)\\.[0-9]+)*$"))
           entries[$2] = 1
       }
       next
@@ -477,7 +477,7 @@ check_object() {
 # branch holding only the call of wpe_child_exec.  Comments and the text of
 # strings are blanked.  With ATFORK set it only looks for pthread_atfork.
 child_branch_problems() {
-  awk -v file="$1" -v atfork="${2:-0}" "$BLANK_C"'
+  awk -v file="$1" -v atfork="${2:-0}" -v entry="$ENTRY" "$BLANK_C"'
     FNR == 1 { blank_incom = 0 }
     { all = all " " blank_c($0, 0) }
     END {
@@ -486,6 +486,12 @@ child_branch_problems() {
           print file ": pthread_atfork: a handler would run in the child outside both halves of the check"
         exit
       }
+      # The one other child made here: the helper that forks the keeper of the
+      # group, made from the child itself and executed at once.  Exactly that
+      # shape, and once: anything added to it counts as a fork of its own.
+      arg = "&?[A-Za-z_][A-Za-z0-9_]*"
+      keeper = "started[ \t]*=[ \t]*vfork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*if[ \t]*\\([ \t]*started[ \t]*==[ \t]*0[ \t]*\\)[ \t]*wpe_child_keeper_exec[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;"
+      sub(keeper, " ", all)
       forks = 0
       nprim = split("fork vfork forkpty _Fork clone clone3 __clone rfork", prim, " ")
       for (k = 1; k <= nprim; k++) {
@@ -503,12 +509,12 @@ child_branch_problems() {
       # nothing else runs in the child outside the part that is read.
       arg = "&?[A-Za-z_][A-Za-z0-9_]*"
       head = "pid[ \t]*=[ \t]*fork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*if[ \t]*\\([ \t]*pid[ \t]*==[ \t]*0[ \t]*\\)[ \t]*"
-      call = "wpe_child_exec[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;"
+      call = entry "[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;"
       pat = head call "|" head "\\{[ \t]*" call "[ \t]*\\}"
       matched = 0; s = all
       while (match(s, pat)) { matched++; s = substr(s, RSTART + RLENGTH) }
       if (matched != 1)
-        print file ": the fork must be `pid = fork();` followed at once by `if (pid == 0) wpe_child_exec(names);`: nothing between, no call in the arguments, no other condition"
+        print file ": the fork must be `pid = fork();` followed at once by `if (pid == 0) " entry "(names);`: nothing between, no call in the arguments, no other condition"
     }' "$1"
 }
 
@@ -915,6 +921,18 @@ run_source_canaries() {
   # Every other way to make a child.
   source_canary vfork named \
     'void f(void) {' ' pid = vfork();' ' if (pid == 0) wpe_child_exec(a);' '}'
+  source_canary keeper silent \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork();' ' if (started == 0)' \
+    '  wpe_child_keeper_exec(path, argv);' '}'
+  source_canary keeper-with-more named \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork();' ' if (started == 0)' ' {' '  setup();' \
+    '  wpe_child_keeper_exec(path, argv);' ' }' '}'
+  source_canary keeper-twice named \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork(); if (started == 0) wpe_child_keeper_exec(p);' \
+    ' started = vfork(); if (started == 0) wpe_child_keeper_exec(p);' '}'
   source_canary forkpty named \
     'void f(void) {' ' pid = forkpty(&m, 0, 0, 0);' ' if (pid == 0) wpe_child_exec(a);' '}'
   source_canary parenthesised-fork named \
@@ -993,16 +1011,41 @@ if [ "$MODE" = selftest ]; then
 fi
 
 status=0
-problems=$(check_object "$REALOBJ" "$ALLOW" 1)
-if [ -n "$problems" ]; then
-  echo "check-child-exec: the child path of we_child.c is not what it must be:"
-  printf '%s\n' "$problems" | sed 's/^/  /'
-  status=1
+
+# judge_path NAME ENTRY OBJECT ALLOW - both halves for one child path: the
+# object's calls against ALLOW and the fork in the source NAME.
+judge_path() {
+  ENTRY=$2
+  problems=$(check_object "$3" "$4" 1)
+  if [ -n "$problems" ]; then
+    echo "check-child-exec: the child path of $1 is not what it must be:"
+    printf '%s\n' "$problems" | sed 's/^/  /'
+    status=1
+  fi
+  branch=$(child_branch_problems "$SRCDIR/$1")
+  if [ -n "$branch" ]; then
+    echo "check-child-exec: the fork in $1:"
+    printf '%s\n' "$branch" | sed 's/^/  /'
+    status=1
+  fi
+}
+
+judge_path we_child.c wpe_child_exec "$REALOBJ" "$ALLOW"
+
+# The second fork of the product: the child that asks a folder whether it
+# answers, and ends without an exec.
+FAROBJ=$WORK/we_far.o
+FARALLOW=$SRCDIR/tests/far-child-safe.allow
+if ! compile "$SRCDIR/we_far.c" "$FAROBJ" > "$WORK/cc.out" 2>&1; then
+  echo "check-child-exec: we_far.c did not compile with the build's flags:"
+  sed 's/^/  /' "$WORK/cc.out"
+  exit $BAD
 fi
-branch=$(child_branch_problems "$SRCDIR/we_child.c"; atfork_problems "$SRCDIR")
-if [ -n "$branch" ]; then
-  echo "check-child-exec: the fork in we_child.c:"
-  printf '%s\n' "$branch" | sed 's/^/  /'
+judge_path we_far.c wpe_far_child "$FAROBJ" "$FARALLOW"
+
+hooks=$(atfork_problems "$SRCDIR")
+if [ -n "$hooks" ]; then
+  printf '%s\n' "$hooks" | sed 's/^/check-child-exec: /'
   status=1
 fi
 
