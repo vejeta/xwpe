@@ -6598,6 +6598,8 @@ static void buffer_record_from_shell(Undo *rec, int off)
  buffer_record_mark_from_shell(&rec->blk_left[0], off);
  buffer_record_mark_from_shell(&rec->blk_left[1], off);
  buffer_record_mark_from_shell(&rec->caret_left, off);
+ if (rec->flags & E_UNDO_REDO_CURSOR)
+  buffer_record_mark_from_shell(&rec->redo_at, off);
  if (rec->change == 0)
   return;
  buffer_record_mark_from_shell(&rec->start_back, off);
@@ -8052,11 +8054,12 @@ static void buffer_caret_land(BUFFER *b, const POINT *to, int recorded)
  */
 void e_buffer_record_cursor_after(BUFFER *b, int y, int x)
 {
- POINT to;
-
- to.y = y;
- to.x = x;
- buffer_caret_land(b, &to, 1);
+ e_buffer_cursor_set(b, y, x);
+ if (b->ud == NULL || b->ud->type != E_UNDO_LINES)
+  return;
+ /* the cursor alone: what Redo marks still begins where the change did */
+ b->ud->redo_at = b->b;
+ b->ud->flags |= E_UNDO_REDO_CURSOR;
 }
 
 /**
@@ -8914,7 +8917,7 @@ static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
     noted, so each keeps the rule of its own kind. */
  if (p->change == 'a' && rec->change != 'a')
   return(0);
- if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW))
+ if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW | E_UNDO_REDO_CURSOR))
   return(0);
  if (p->nmk > 0 || rec->nmk > 0)      /* the markers a record notes are counted from its own span */
   return(0);
@@ -11050,6 +11053,21 @@ static void buffer_replay_view_pass(BUFFER *b, int replaying, const POINT *at)
  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
 }
 
+/* As buffer_replay_view_pass for a step that only names the cursor of its Redo. */
+static void buffer_replay_redo_cursor_pass(BUFFER *b, int replaying, const POINT *at)
+{
+ Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
+ int n = b->step_pushed;
+
+ for (; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->flags |= E_UNDO_REDO_CURSOR;
+  rec->redo_at = *at;
+ }
+ if (replaying == E_BUFFER_REPLAY_REDO)
+  e_buffer_cursor_set(b, at->y, at->x);
+}
+
 /* Before a replay: which markers (bit n for marker n) still stand where the
    step with view @v left them on this side.  One the user has set since is
    the user's, and the replay does not take it back. */
@@ -11295,6 +11313,8 @@ static void buffer_replay_places(BUFFER *b, int replaying, const Undo *says)
   buffer_replay_cursor_pass(b, replaying, &says->undo_at, &says->redo_at);
  buffer_replay_key_pass(b, replaying, (says->flags & E_UNDO_KEY_AT) != 0, &says->key_at);
  buffer_replay_block_kind(b, replaying, b->replay_marked && !own_view, says->flags & E_UNDO_BLOCK_KINDS);
+ if (says->flags & E_UNDO_REDO_CURSOR)
+  buffer_replay_redo_cursor_pass(b, replaying, &says->redo_at);
 }
 
 /* A replay begins: the mark an earlier one left on the text it brought ends, so

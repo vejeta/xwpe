@@ -114,6 +114,13 @@ def test_redo_of_enter_leaves_the_cursor_behind_an_indent_that_wraps(tmp_path, t
 
 
 # @scenario SC-edit-model-26
+def test_redo_of_enter_marks_the_break_and_the_indent_it_brings_back(tmp_path):
+    """Where Ctrl-R leaves the cursor is one thing, what it marks another: the break and the indent, all of it."""
+    keys = RIGHT * 11 + ["enter", "undo", "redo"]
+    assert _after(tmp_path / "wide", 250, "         zz\nend\n", keys)[1] == (11, 21)
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("text,keys", [
     ("          x\n", RIGHT * 12 + ["enter", "backspace", "tab"]),
     ("            \n", ["tab"]),
