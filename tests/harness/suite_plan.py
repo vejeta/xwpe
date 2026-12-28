@@ -60,8 +60,9 @@ bare):
                                      the test workers of that shard
     logs     SHARD --plan PLAN.json  `yes` when the shard keeps a log tree
     status OUT.json --shard K --exit RC --started T --ended T --ids N
-           [--cut-report R.json] [--plan PLAN.json]
-                                     how one job ended, for the gate
+           [--cut-report R.json] [--plan PLAN.json] [--junit J.xml]
+                                     how one job ended, for the gate; with its
+                                     junit, how many of its rows never ran
     fetch --repo R --branch B --out OUT.json [--settle-ms N]
                                      the newest unexpired `suite-timings`
                                      artifact of that branch (gh api), merged
@@ -1326,23 +1327,43 @@ def shard_fact(plan, shard, key, default):
     return default if entry is None else entry.get(key, default)
 
 
+def rows_that_never_ran(plan, shard, junit):
+    """How many rows @plan gives to @shard have no result in the @junit file,
+    or None when no junit was named or the plan does not hold the shard.  A
+    shard that ended before pytest wrote its junit ran none that anybody can
+    read, so all of them count."""
+    if not junit or shard_of_plan(plan, shard) is None:
+        return None
+    rows = {node for node, held in plan["assignment"].items() if held == shard}
+    return len(rows - set(junit_outcomes(junit, rows)))
+
+
 def cmd_status(args):
     """Write how a shard's pytest ended: the exit code, whether the job was
     cut and whether the cut had to kill it (from the cut tool's report when it
     left one, else from the exit code: 124 and 137), the layer it ran and the
     minutes it was cut after (both from the plan it was run from), the times,
-    the number of rows it was given."""
+    the number of rows it was given and, with its junit, how many of them have
+    no result.  A shard with such rows says it in the job's own log and as a
+    warning on the run: a list of red rows does not show the rows that never
+    ran, and a reader takes them for green."""
     cut, killed = cut_facts(args.exit, read_cut_report(args.cut_report))
     plan = read_plan(args.plan)
+    never_ran = rows_that_never_ran(plan, args.shard, args.junit)
     status = {"shard": args.shard, "exit": args.exit,
               "cut": cut, "killed": killed,
               "layer": shard_fact(plan, args.shard, "layer", NCURSES),
               "cut_min": shard_fact(plan, args.shard, "cut_min", SHARD_CUT_MIN),
               "started": args.started,
               "ended": args.ended, "ids": args.ids}
+    if never_ran is not None:
+        status["never_ran"] = never_ran
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(status, fh, indent=1, sort_keys=True)
         fh.write("\n")
+    if never_ran:
+        print("::warning::shard %d: %d of its %d rows never ran (%s): they are neither green nor red"
+              % (args.shard, never_ran, args.ids, shard_reason(args.shard, {args.shard: status})))
     return 0
 
 
@@ -1920,6 +1941,7 @@ def build_parser():
     status.add_argument("--ended", default="")
     status.add_argument("--ids", type=int, default=0)
     status.add_argument("--cut-report", default="")
+    status.add_argument("--junit", default="")
     status.add_argument("--plan", default="")
     fetch = sub.add_parser("fetch")
     fetch.add_argument("--repo", required=True)

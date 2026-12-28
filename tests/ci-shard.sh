@@ -157,5 +157,6 @@ fi
 
 $PLAN status "$OUT/shard-$SHARD-status.json" --shard "$SHARD" --exit "$rc" \
   --started "$START" --ended "$END" --ids "$(grep -c '::' "$ARGS")" \
-  --cut-report "$OUT/shard-$SHARD-cut.json" --plan "$PLAN_JSON"
+  --cut-report "$OUT/shard-$SHARD-cut.json" --plan "$PLAN_JSON" \
+  --junit "$OUT/suite-junit-$SHARD.xml"
 exit "$rc"
