@@ -26,7 +26,7 @@ import pytest
 import procinfo
 from host_tools import needs
 
-from gui_owner import OwnerTimeout, wait_for
+from gui_owner import OwnerTimeout, holds_within, wait_for
 
 pytestmark = needs("wl-paste")
 
@@ -139,10 +139,10 @@ def test_a_reader_that_never_reads_does_not_hold_the_editor_pipe_for_ever(xwpe):
     before = _pipe_fds(xwpe.proc.pid)
     reader = _start_stalled_reader(xwpe.env)
     try:
-        _hold(STALL_SETTLE_S, "the reader to stop reading")
-        during = _pipe_fds(xwpe.proc.pid)
-        assert len(during) > len(before), \
-            "the editor holds no pipe for the reader: the row proves nothing"
+        # The reader opens a window, waits for the focus and only then asks: on a slow machine that takes seconds.
+        assert holds_within(lambda: len(_pipe_fds(xwpe.proc.pid)) > len(before),
+                            "the editor to hold a pipe for the reader", OWNER_WAIT_S), \
+            "the editor holds no pipe for the reader (its exit status: %r): the row proves nothing" % reader.poll()
         _hold(ABANDON_HOLD_S, "the editor to give the pipe up")
         after = _pipe_fds(xwpe.proc.pid)
         assert xwpe.proc.poll() is None, "xwpe died while a reader stalled"
