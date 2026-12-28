@@ -82,6 +82,9 @@ int  wpe_git_scan(const char *root, WpeGitScan *s);
    that must know which folders were there at the start.  @s need not be
    initialised by either: every scan starts from a cleared struct. */
 int  wpe_git_scan_recording(const char *root, WpeGitScan *s);
+/* The same as wpe_git_scan for a look made while other work goes on: the walk that consults the latest scan
+   keeps the one it had. */
+int  wpe_git_scan_aside(const char *root, WpeGitScan *s);
 void wpe_git_scan_free(WpeGitScan *s);
 
 /* The names inside a git folder that git runs or finds something to run
@@ -121,6 +124,11 @@ int wpe_git_is_worktree_folder(const char *dir);
  * setting that is not one of those git and everyday work write is taken for one that could name a program.
  */
 int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n);
+
+/* Every such thing of a repository: @fn hears its name and its content (a setting's line, what tells a hook's
+   file from another); a nonzero answer ends the walk and is returned. */
+typedef int (*WpeGitProgramFn)(const char *what, const char *content, void *data);
+int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn, void *data);
 
 /**
  * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?

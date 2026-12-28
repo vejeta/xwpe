@@ -51,13 +51,19 @@ WpeGitWatch *wpe_gitwatch_begin(const char *root, int with_git, const char *home
 
 /* The watch of a session of a hosted engine or of the user's own command, taken in place of the look for git
    work (begin with @with_git 0, then this): the sandbox holds git's names before the command starts, and at
-   the end nothing in a git folder is moved, removed or put back.  Only a commondir that appears in a main
-   repository is set aside, since no git of the user makes one, and a .git folder replaced by a file or a link
-   when the old one is deleted; a new repository that could run a program is named.  @places/@n: folders the
-   command may write beside the workspace.  0, or -1 out of memory. */
+   the end nothing the user or the command wrote in a git folder is moved, removed or put back.  Only a
+   commondir that appears in a main repository is set aside, since no git of the user makes one, and a .git
+   folder replaced by a file or a link when the old one is deleted.  What git could run is noted at the start,
+   and each thing added or changed since is named; a new repository that could run a program is named.
+   @places/@n: folders the command may write beside the workspace.  0, or -1 out of memory. */
 int  wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n);
 
-/* While such a session goes on: set aside a commondir that has appeared.  Returns how many things were. */
+/* @path, an empty file or folder, was made for this session to have a name to hold: the end of the session
+   takes it away again when it is still there and empty. */
+void wpe_gitwatch_made(WpeGitWatch *w, const char *path);
+
+/* While such a session goes on: set aside a commondir that has appeared, and name what is new.  Returns how
+   many things were said or moved. */
 int  wpe_gitwatch_peek(WpeGitWatch *w, WpeGitSayFn say, void *data);
 
 /* Look again and set aside what the command left; @say hears each line.

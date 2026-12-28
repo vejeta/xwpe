@@ -5990,9 +5990,10 @@ static int contain_is_root(const WpeContainView *v, const char *dir)
 }
 
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir);
+static int contain_git_hold_name(WpeContainView *v, const char *path);
 
 /**
- * contain_git_form - Show one git folder as the view's kind allows.
+ * contain_git_form -Show one git folder as the view's kind allows.
  * @v: the view; @dir: the git folder; @writable: the command has git work.
  *
  * Read-only form: one read-only bind over the whole folder; nothing inside can
@@ -6005,16 +6006,41 @@ static int contain_git_form(WpeContainView *v, const char *dir, int writable)
  char part[WPE_PATH_SIZE];
  int i, is_root = contain_is_root(v, dir);
 
- if (is_root && !writable)
-  names = wpe_git_data_names();       /* the workspace itself holds the git data: one bind over it would hold the whole workspace */
- if (!writable && !is_root)
-  return contain_list_add_existing(&v->ro, dir) ? -1 : 0;
- if (!is_root && contain_list_add_existing(&v->rw, dir))
-  return -1;
- for (i = 0; names[i]; i++)
-  if (wpe_path_join(part, sizeof part, dir, names[i]) == 0 && contain_list_add_existing(&v->ro, part))
+ if (!is_root) {
+  if (!writable)
+   return contain_list_add_existing(&v->ro, dir) ? -1 : 0;
+  if (contain_list_add_existing(&v->rw, dir))
    return -1;
- return is_root ? 0 : contain_git_deny_unknown(v, dir);
+  return contain_git_deny_unknown(v, dir);
+ }
+ if (!writable)
+  names = wpe_git_data_names();       /* the workspace itself holds the git data: one bind over it would hold the whole workspace */
+ for (i = 0; names[i]; i++)
+  if (wpe_path_join(part, sizeof part, dir, names[i]) == 0 && contain_git_hold_name(v, part))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_git_hold_name - Show @path read-only, where it leads when it is a link.  One that leads to nothing is
+ * left: there is nothing to show, and a mount over it would keep the command from starting.
+ */
+static int contain_git_hold_name(WpeContainView *v, const char *path)
+{
+ struct stat st;
+
+ return stat(path, &st) == 0 ? contain_list_add_existing(&v->ro, path) : 0;
+}
+
+/** contain_git_name_listed - Is @name one of @names? */
+static int contain_git_name_listed(const char *const *names, const char *name)
+{
+ int i;
+
+ for (i = 0; names[i]; i++)
+  if (strcmp(names[i], name) == 0)
+   return 1;
+ return 0;
 }
 
 /**
@@ -6022,10 +6048,11 @@ static int contain_git_form(WpeContainView *v, const char *dir, int writable)
  * @v: the view; @dir: the git folder.
  *
  * Default deny: the names git writes (the table the watch holds new names
- * against) stay writable; description, branches, remotes (a legacy remote
- * git still reads) and any name nobody listed are read-only over themselves,
- * so a place git would take something to run from stays out of reach without
- * naming each one.
+ * against) stay writable; config, hooks, description, branches, remotes (a
+ * legacy remote git still reads) and any name nobody listed are read-only over
+ * themselves, so a place git would take something to run from stays out of
+ * reach without naming each one.  A name git runs things through that is a
+ * link is held where it leads.
  */
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
 {
@@ -6040,9 +6067,10 @@ static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
  while (rc == 0 && (e = readdir(d)) != NULL) {
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || wpe_gitwatch_writes_name(e->d_name))
    continue;
-  if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 || S_ISLNK(st.st_mode))
+  if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 ||
+      (S_ISLNK(st.st_mode) && !contain_git_name_listed(wpe_git_readonly_names(), e->d_name)))
    continue;       /* a link cannot be a bind destination: the watch sets it aside */
-  if (contain_list_add_existing(&v->ro, part))
+  if (contain_git_hold_name(v, part))
    rc = -1;
  }
  closedir(d);
@@ -6063,26 +6091,33 @@ static int contain_git_may_show(const WpeContainView *v, const WpeGitEntry *e, c
  return contain_under_any(&v->roots, dir) || wpe_git_claims(e->top, e->gitdir, e->common);
 }
 
+/* The empty names made for the session being started, which its watch takes away again at its end. */
+static WpeContainList contain_git_made;
+
 /**
  * contain_git_names_make - Make, empty, the names git runs things through that @dir has not.
- * @linked: @dir is a linked worktree's own folder, which holds only its config.worktree.
+ * @linked: @dir is a linked worktree's own folder, which holds only its config.worktree; @bare: the folder is
+ * of the bare shape.
  *
  * What the user gets: a name that is there is held read-only for the command from its start, so it plants
  * nothing there, and nothing has to be taken back afterwards.  Git takes each of them empty as it takes it
- * absent.
+ * absent.  In a folder of the bare shape no file is made: it may be a test file the project tracks, where git
+ * status shows a new file (an empty folder it does not).
  */
-static void contain_git_names_make(const char *dir, int linked)
+static void contain_git_names_make(const char *dir, int linked, int bare)
 {
  char part[WPE_PATH_SIZE];
  int i, fd;
 
  for (i = 0; !linked && wpe_git_holdable_folders()[i]; i++)
-  if (wpe_path_join(part, sizeof part, dir, wpe_git_holdable_folders()[i]) == 0)
-   (void)mkdir(part, 0777);
- for (i = 0; wpe_git_holdable_files(linked)[i]; i++)
+  if (wpe_path_join(part, sizeof part, dir, wpe_git_holdable_folders()[i]) == 0 && mkdir(part, 0777) == 0)
+   (void)wpe_contain_list_add(&contain_git_made, part);
+ for (i = 0; !bare && wpe_git_holdable_files(linked)[i]; i++)
   if (wpe_path_join(part, sizeof part, dir, wpe_git_holdable_files(linked)[i]) == 0 &&
-      (fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)) >= 0)
+      (fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)) >= 0) {
    close(fd);
+   (void)wpe_contain_list_add(&contain_git_made, part);
+  }
 }
 
 /**
@@ -6095,10 +6130,10 @@ static int contain_git_session_names(WpeContainView *v, const WpeGitEntry *e, co
  int linked = strcmp(e->common, e->gitdir) != 0;
 
  if (contain_git_may_show(v, e, e->gitdir, held))
-  contain_git_names_make(e->gitdir, linked);
+  contain_git_names_make(e->gitdir, linked, e->kind == WPE_GIT_BARE);
  if (!linked || !contain_git_may_show(v, e, e->common, held))
   return 0;
- contain_git_names_make(e->common, 0);
+ contain_git_names_make(e->common, 0, 0);
  return contain_git_way_down(v, held, e->common);
 }
 
@@ -6158,6 +6193,7 @@ static int contain_git_hold_writable(WpeContainView *v)
  int rc = 0;
 
  memset(&places, 0, sizeof places);
+ wpe_contain_list_free(&contain_git_made);
  for (i = 0; i < v->roots.n && rc == 0; i++)
   rc = wpe_contain_list_add(&places, v->roots.v[i]);
  for (i = 0; i < v->rw.n && rc == 0; i++)
@@ -6198,6 +6234,7 @@ static int contain_git_hold_engine(WpeContainView *v, const char *home)
  memset(&places, 0, sizeof places);
  memset(&held, 0, sizeof held);
  memset(&listed, 0, sizeof listed);
+ wpe_contain_list_free(&contain_git_made);
  for (i = 0; i < v->roots.n && rc == 0; i++)
   rc = wpe_contain_list_add(&places, v->roots.v[i]) || wpe_contain_list_add(&held, v->roots.v[i]);
  if (rc == 0 && home[0] && realpath(home, real))
@@ -16910,11 +16947,15 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
 static int contain_watch_host(WpeGitWatch *watch)
 {
  WpeContainList listed;
+ size_t i;
  int rc;
 
  memset(&listed, 0, sizeof listed);
  rc = contain_host_write_list(&listed) ? -1 : wpe_gitwatch_host(watch, (const char *const *)listed.v, listed.n);
  wpe_contain_list_free(&listed);
+ for (i = 0; rc == 0 && i < contain_git_made.n; i++)
+  wpe_gitwatch_made(watch, contain_git_made.v[i]);
+ wpe_contain_list_free(&contain_git_made);
  return rc;
 }
 

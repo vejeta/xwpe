@@ -12,7 +12,6 @@ tests/test_ai_claudecli_init_gate.py
 tests/test_ai_question_row.py
 tests/wayland/test_ai_question_row.py
 tests/x11/test_ai_question_row.py
-tests/test_ai_contain_host_git_held.py
 tests/test_ai_host_text.py
 tests/test_ai_hosted_net.py
 tests/test_ai_hosted_net_options.py

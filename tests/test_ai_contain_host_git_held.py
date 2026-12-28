@@ -9,6 +9,7 @@ Each row runs the editor with a stand-in engine that runs a plant script once an
 row tells it to end.
 """
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -216,11 +217,12 @@ def _arm(ws):
     evil.chmod(0o755)
 
 
-@pytest.mark.parametrize("where", ["workspace", "listed"])
+@pytest.mark.parametrize("where", ["workspace", "listed", "worktrees"])
 def test_a_commondir_is_set_aside_and_said_while_the_session_goes_on(tmp_path, home, where):
-    repo = tmp_path / ("ws" if where == "workspace" else "data")
+    #: "worktrees": a project folder of the user's of that name is not a linked worktree's own folder
+    repo = tmp_path / {"workspace": "ws", "listed": "data", "worktrees": "data/worktrees"}[where]
     run = Session(tmp_path, home, env_more={"XWPE_AI_HOST_WRITE": str(tmp_path / "data")},
-                  before=SEED + ("" if where == "workspace" else " && mkdir ../data && cd ../data && " + SEED))
+                  before=SEED + ("" if where == "workspace" else " && mkdir -p %s && cd %s && %s" % (repo, repo, SEED)))
     _arm(run.ws)
     (run.ws / "plant.sh").write_text(_commondir(run.ws, repo / ".git"))
     with run.editor() as s:
@@ -289,6 +291,10 @@ NEW_REPOS = {
     "a bare shape": ("mkdir -p in/objects in/refs && echo 'ref: refs/heads/m' > in/HEAD && "
                      "printf '[core]\\n\\tbare = false\\n\\tworktree = .\\n[core] pager = x\\n' > in/config", "config core.pager"),
     "a link": ("git init -q real && git -C real config alias.z '!x' && mkdir in && ln -s ../real/.git in/.git", "runs programs"),
+    "a quoted address": ("git init -q in && printf '[remote \"o\"]\\n\\turl = ext\":\":true\\n' >> in/.git/config",
+                         "config remote.url"),
+    "a quoted update": ("git init -q in && printf '[submodule \"l\"]\\n\\tupdate = \"!\"true\\n' >> in/.git/config",
+                        "config submodule.update"),
 }
 
 
@@ -343,6 +349,138 @@ def test_a_git_folder_replaced_by_a_file_is_set_aside_only_when_the_old_one_is_g
         assert wait_until(s, lambda: "agent watch" in run.trace(), SEEN_S, what="the look"), run.trace()[-900:]
     assert (run.ws / ".git").is_file() == (replacement == "moved"), run.said()
     assert ("set aside" in run.said()) == (replacement == "deleted"), run.said()
+
+
+def _later(script):
+    """A plant that waits, inside the sandbox, for the row's word and then runs @script once."""
+    return "(while [ ! -e go ]; do sleep 0.05; done; %s; echo > went) >/dev/null 2>&1 &" % script
+
+
+#: A name the user's own git writes anew, and what the command can then put there.
+REWRITTEN = {
+    "config": ("git config user.nick me", "printf '[core]\\n\\tfsmonitor = /bin/false\\n' >> .git/config",
+               "config core.fsmonitor"),
+    "hooks": ("rm -rf .git/hooks && mkdir .git/hooks",
+              "printf '#!/bin/sh\\n' > .git/hooks/post-commit; chmod +x .git/hooks/post-commit", "hooks/post-commit"),
+    "worktree settings": ("git config --worktree user.nick me",
+                          "printf '[core]\\n\\tpager = /bin/false\\n' >> .git/config.worktree",
+                          "config.worktree core.pager"),
+}
+
+
+@pytest.mark.parametrize("end", ["on", "kill"])
+@pytest.mark.parametrize("name", list(REWRITTEN))
+def test_what_is_put_where_the_users_git_wrote_anew_is_named_and_kept(tmp_path, home, name, end):
+    act, plant, word = REWRITTEN[name]
+    run = Session(tmp_path, home, plant=_later(plant),
+                  before=SEED + " && git config extensions.worktreeConfig true && git config alias.old status")
+    with run.editor() as s:
+        run.start(s)
+        sh(act, run.ws)
+        if end == "kill":
+            os.kill(s.proc.pid, signal.SIGSTOP)          # it looks no more: what follows is the next editor's to say
+        (run.ws / "go").write_text("")
+        assert wait_until(s, lambda: (run.ws / "went").exists(), SEEN_S, what="the plant")
+        if end == "kill":
+            s.kill_editor()
+            s._drain(3.0)
+        else:
+            assert wait_until(s, lambda: word in run.said(), SEEN_S, what="the naming"), run.said()
+            s._drain(1.5)
+            assert run.said().count(word) == 1 and "by you or by the command" in run.said(), run.said()
+    if end == "kill":
+        _again(run, word)
+    assert word in run.said() and "set aside" not in run.said(), run.said()
+    assert "alias.old" not in run.said(), "what was there at the start is named as new: " + run.said()
+
+
+@pytest.mark.parametrize("shape", ["read-only git folder", "read-only folder of the name"])
+def test_a_commondir_made_hard_to_move_is_still_set_aside(tmp_path, home, shape):
+    plant = {"read-only git folder": "echo /nowhere > .git/commondir; chmod 555 .git",
+             "read-only folder of the name": "mkdir -p .git/commondir/a; chmod 555 .git/commondir"}[shape]
+    run = Session(tmp_path, home, plant=plant)
+    try:
+        with run.editor() as s:
+            run.start(s)
+            assert wait_until(s, lambda: not (run.ws / ".git" / "commondir").exists(), SEEN_S, what="the move"), \
+                run.said() + read_text(run.ws / "plant.out")
+            run.end_engine(s)
+    finally:
+        sh("chmod -R u+w .", run.ws)
+
+
+def test_a_commondir_that_cannot_be_moved_is_said_once(tmp_path, home):
+    held = tmp_path / "state" / "xwpe" / "ai-held"
+    held.parent.mkdir(parents=True)
+    held.write_text("in the way")                  # no folder can be made where the held things go
+    run = Session(tmp_path, home, plant="echo /nowhere > .git/commondir")
+    with run.editor() as s:
+        run.start(s)
+        assert wait_until(s, lambda: "could not be set aside" in run.said(), SEEN_S, what="the failure"), run.said()
+        s._drain(2.0)                              # some more looks
+        assert run.said().count("could not be set aside") == 1, run.said()
+        held.unlink()
+        assert wait_until(s, lambda: not (run.ws / ".git" / "commondir").exists(), SEEN_S, what="the move"), run.said()
+        assert wait_until(s, lambda: "set aside:" in run.said(), SEEN_S, what="the word"), run.said()
+        run.end_engine(s)
+
+
+@pytest.mark.parametrize("folder", ["in", "worktrees"])
+def test_a_new_repository_whose_commondir_names_one_of_the_start_loses_it(tmp_path, home, folder):
+    run = Session(tmp_path, home, plant="git init -q %s && echo $PWD/.git > %s/.git/commondir" % (folder, folder))
+    commondir = run.ws / folder / ".git" / "commondir"
+    with run.editor() as s:
+        run.start(s)
+        run.end_engine(s)
+        assert wait_until(s, lambda: not commondir.exists(), SEEN_S, what="the move"), \
+            run.said() + read_text(run.ws / "plant.out")
+    assert "%s/.git/commondir" % folder in run.said(), run.said()
+
+
+def test_a_new_repository_below_the_top_is_named_while_the_session_goes_on(tmp_path, home):
+    run = Session(tmp_path, home, plant=NEW_REPOS["a hook"][0])
+    with run.editor(rows=80) as s:
+        run.start(s)
+        assert wait_until(s, lambda: "runs programs of its own" in run.said(), WAIT_S, what="the naming"), run.said()
+        run.end_engine(s)
+    assert run.said().count("runs programs of its own") == 1, run.said()
+
+
+def test_no_new_file_shows_in_a_tracked_bare_repository_and_the_empty_names_leave(tmp_path, home):
+    before = (SEED + " && rm -rf .git/hooks .git/info && mkdir fix && git clone -q --bare . fix/r.git && "
+              "rm -rf fix/r.git/hooks fix/r.git/info && echo k > fix/r.git/refs/k && echo k > fix/r.git/objects/k && "
+              "git add -Af fix && git commit -qm fixture")
+    run = Session(tmp_path, home, before=before)
+    made = [".git/hooks", ".git/info", ".git/modules", ".git/worktrees", ".git/config.worktree"]
+    assert not any((run.ws / name).exists() for name in made)
+    new = "git status --porcelain --untracked-files=all fix"
+    with run.editor() as s:
+        run.start(s)
+        assert sh(new, run.ws) == "", sh(new, run.ws)
+        run.end_engine(s)
+        assert wait_until(s, lambda: not any((run.ws / name).exists() for name in made), SEEN_S, what="the tidying"), \
+            sh("ls -A .git fix/r.git", run.ws)
+    assert not (run.ws / "fix" / "r.git" / "hooks").exists()
+
+
+@pytest.mark.parametrize("name", ["hooks", "info", "modules"])
+def test_a_link_to_nothing_at_a_held_name_is_said_and_the_session_starts(tmp_path, home, name):
+    run = Session(tmp_path, home, before=SEED + " && rm -rf .git/%s && ln -s ../../nothere .git/%s" % (name, name))
+    with run.editor() as s:
+        run.start(s)
+        assert wait_until(s, lambda: "points to nothing" in run.said(), SEEN_S, what="the word"), run.said()
+        run.end_engine(s)
+    assert (run.ws / ".git" / name).is_symlink()
+
+
+def test_a_hooks_folder_linked_into_the_workspace_is_held_where_it_leads(tmp_path, home):
+    run = Session(tmp_path, home, before=SEED + " && mkdir scripts && rm -rf .git/hooks && ln -s ../scripts .git/hooks",
+                  plant="echo x > scripts/pre-commit && echo WROTE; echo y > free && echo FREE")
+    with run.editor() as s:
+        run.start(s)
+        out = read_text(run.ws / "plant.out")
+        run.end_engine(s)
+    assert "FREE" in out and "WROTE" not in out, out
 
 
 #: Logins that version managers and SDKs keep inside an install, which the PATH can show.

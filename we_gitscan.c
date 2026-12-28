@@ -3,6 +3,7 @@
 #include "we_fmt.h"
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 
 #include "we_gitscan.h"
 #include "we_places.h"
+#include "we_platform.h"
 #include "we_read.h"
 #include "we_ai_ownnames.h"
 #include "we_seen.h"
@@ -608,6 +610,16 @@ int wpe_git_scan(const char *root, WpeGitScan *s)
  return rc;
 }
 
+/** wpe_git_scan_aside - See we_gitscan.h. */
+int wpe_git_scan_aside(const char *root, WpeGitScan *s)
+{
+ WpeGitScan *before = scan_latest;
+ int rc = gs_scan(root, s, 0);
+
+ scan_latest = before;
+ return rc;
+}
+
 /** wpe_git_scan_recording - See we_gitscan.h. */
 int wpe_git_scan_recording(const char *root, WpeGitScan *s)
 {
@@ -660,8 +672,14 @@ int wpe_git_is_worktree_folder(const char *dir)
 {
  const char *leaf = strrchr(dir, '/');
  size_t n = leaf ? (size_t)(leaf - dir) : 0, k = strlen("/" GS_WORKTREES);
+ char main_dir[WPE_PATH_SIZE], head[WPE_PATH_SIZE];
+ struct stat st;
 
- return n >= k && strncmp(dir + n - k, "/" GS_WORKTREES, k) == 0;
+ if (n < k || n - k >= sizeof main_dir || strncmp(dir + n - k, "/" GS_WORKTREES, k) != 0)
+  return 0;
+ memcpy(main_dir, dir, n - k);       /* a project folder of the user's may be named "worktrees" too */
+ main_dir[n - k] = '\0';
+ return wpe_path_join(head, sizeof head, main_dir, "HEAD") == 0 && lstat(head, &st) == 0;
 }
 
 /* The settings git and everyday work write that name no program: "section.key", "*" for every key. */
@@ -682,8 +700,11 @@ static const char *const gs_plain_keys[] = {
 static int gs_value_is_plain(const char *key, const char *value)
 {
  size_t n = strlen(key);
+ int url = n > 3 && strcmp(key + n - 3, "url") == 0;
 
- if (n > 3 && strcmp(key + n - 3, "url") == 0 && strstr(value, GS_URL_HELPER))
+ if ((url || strcmp(key, "submodule.update") == 0) && strpbrk(value, "\"\\"))
+  return 0;                  /* quotes or escapes inside: git reads another value than these bytes */
+ if (url && strstr(value, GS_URL_HELPER))
   return 0;
  return strcmp(key, "submodule.update") != 0 || value[0] != '!';
 }
@@ -788,11 +809,12 @@ static int gs_line_key(const char *line, char *section, int *goes_on, char *key,
  return !gs_key_is_plain(key, value);
 }
 
-/** gs_config_runs - Has the config @file of @dir a setting that could name a program?  @what receives it. */
-static int gs_config_runs(const char *dir, const char *file, char *what, size_t n)
+/** gs_config_each - Every setting of the config @file of @dir that could name a program, with its lines. */
+static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
  char path[WPE_PATH_SIZE], section[GS_KEY_MAX] = "", key[2 * GS_KEY_MAX], *text, *line, *next;
+ char what[3 * GS_KEY_MAX] = "";
  WpeReadOutcome outcome;
  struct stat st;
  size_t len = 0;
@@ -802,28 +824,32 @@ static int gs_config_runs(const char *dir, const char *file, char *what, size_t 
   return 0;
  text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
  if (!text) {
-  wpe_fmt_shown(what, n, "%s (not read)", file);
-  return 1;
+  wpe_fmt_shown(what, sizeof what, "%s (not read)", file);
+  return fn(what, "", data);
  }
  line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
  for (; line && !found; line = next) {
   next = strchr(line, '\n');
   if (next)
    *next++ = '\0';
-  if (goes_on)
+  if (goes_on) {
    goes_on = gs_value_goes_on(line);
-  else if (gs_line_key(line, section, &goes_on, key, sizeof key)) {
-   wpe_fmt_shown(what, n, "%s %s", file, key);
-   found = 1;
+  } else if (gs_line_key(line, section, &goes_on, key, sizeof key)) {
+   wpe_fmt_shown(what, sizeof what, "%s %s", file, key);
+  } else {
+   what[0] = '\0';
   }
+  if (what[0])
+   found = fn(what, line, data);       /* a value's further lines belong to it */
  }
  free(text);
  return found;
 }
 
-/** gs_hooks_run - Has @dir a hook git would run?  @what receives its name. */
-static int gs_hooks_run(const char *dir, char *what, size_t n)
+/** gs_hooks_each - Every hook of @dir git would run, with what tells its file from another. */
+static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
 {
+ char what[NAME_MAX + 8], look[128];
  WpeReadAsk ask = WPE_READ_ASK_FOLDER("a repository's hooks");
  char hooks[WPE_PATH_SIZE], one[WPE_PATH_SIZE];
  WpeReadOutcome outcome;
@@ -832,6 +858,7 @@ static int gs_hooks_run(const char *dir, char *what, size_t n)
  DIR *d;
  int found = 0;
 
+ /* the folder, or one that links lead to: opendir follows them, as git does */
  if (wpe_path_join(hooks, sizeof hooks, dir, GS_HOOKS) != 0 || !(d = wpe_read_folder(hooks, &ask, &outcome)))
   return 0;
  while (!found && (e = readdir(d)) != NULL) {
@@ -841,18 +868,41 @@ static int gs_hooks_run(const char *dir, char *what, size_t n)
       wpe_path_join(one, sizeof one, hooks, e->d_name) != 0 || stat(one, &st) != 0 ||
       !S_ISREG(st.st_mode) || !(st.st_mode & GS_EXEC_BITS))
    continue;
-  wpe_fmt_shown(what, n, GS_HOOKS "/%s", e->d_name);
-  found = 1;
+  wpe_fmt_shown(what, sizeof what, GS_HOOKS "/%s", e->d_name);
+  wpe_fmt_shown(look, sizeof look, "%llu %lld %lld %ld", (unsigned long long)st.st_ino, (long long)st.st_size,
+                (long long)WPE_STAT_CTIM(&st).tv_sec, (long)WPE_STAT_CTIM(&st).tv_nsec);
+  found = fn(what, look, data);
  }
  closedir(d);
  return found;
 }
 
+/** What gs_first_program fills in. */
+typedef struct { char *what; size_t n; } GsFirst;
+
+/** gs_first_program - Keep the first thing named, and stop. */
+static int gs_first_program(const char *what, const char *content, void *data)
+{
+ GsFirst *f = data;
+
+ (void)content;
+ wpe_fmt_shown(f->what, f->n, "%s", what);
+ return 1;
+}
+
+/** wpe_git_programs - See we_gitscan.h. */
+int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn, void *data)
+{
+ return gs_hooks_each(common, fn, data) || gs_config_each(common, GS_CONFIG, fn, data) ||
+        gs_config_each(gitdir, GS_CONFIG_WORKTREE, fn, data);
+}
+
 /** wpe_git_runs_programs - See we_gitscan.h. */
 int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, size_t n)
 {
- return gs_hooks_run(common, what, n) || gs_config_runs(common, GS_CONFIG, what, n) ||
-        gs_config_runs(gitdir, GS_CONFIG_WORKTREE, what, n);
+ GsFirst first = { what, n };
+
+ return wpe_git_programs(common, gitdir, gs_first_program, &first);
 }
 
 /** wpe_git_scan_free - Free what wpe_git_scan found. */
