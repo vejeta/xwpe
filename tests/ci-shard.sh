@@ -15,8 +15,10 @@
 # depends on the cut program a runner ships.  Its exit status is kept in
 # shard-out/shard-K-status.json, which the gate reads, together with the tool's
 # own report of the cut (shard-out/shard-K-cut.json): 124 for a cut, 137 for a
-# cut that had to be killed.  The script ends with pytest's own status; the
-# workflow step does not fail the job on it, the gate does.
+# cut that had to be killed.  The script ends with pytest's own status, and
+# with 1 when that is 0 and a row of the shard has no result: a shard is green
+# when all its rows ran.  Where a gate reads the shards, as on Linux, the
+# workflow step does not fail the job on the status, the gate does.
 #
 # A shard of a display layer keeps the log tree of its rows under --basetemp:
 # every process's log, the session's Xvfb or weston log, and the crash file of
@@ -155,8 +157,10 @@ if [ -n "$SHARD_TEMP" ]; then
   rm -rf "$SHARD_TEMP"
 fi
 
-$PLAN status "$OUT/shard-$SHARD-status.json" --shard "$SHARD" --exit "$rc" \
-  --started "$START" --ended "$END" --ids "$(grep -c '::' "$ARGS")" \
-  --cut-report "$OUT/shard-$SHARD-cut.json" --plan "$PLAN_JSON" \
-  --junit "$OUT/suite-junit-$SHARD.xml"
+if ! $PLAN status "$OUT/shard-$SHARD-status.json" --shard "$SHARD" --exit "$rc" \
+     --started "$START" --ended "$END" --ids "$(grep -c '::' "$ARGS")" \
+     --cut-report "$OUT/shard-$SHARD-cut.json" --plan "$PLAN_JSON" \
+     --junit "$OUT/suite-junit-$SHARD.xml" && [ "$rc" -eq 0 ]; then
+  rc=1
+fi
 exit "$rc"

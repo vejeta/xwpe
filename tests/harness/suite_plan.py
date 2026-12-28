@@ -1346,7 +1346,8 @@ def cmd_status(args):
     the number of rows it was given and, with its junit, how many of them have
     no result.  A shard with such rows says it in the job's own log and as a
     warning on the run: a list of red rows does not show the rows that never
-    ran, and a reader takes them for green."""
+    ran, and a reader takes them for green.  Exits 1 when pytest ended with 0
+    and left such rows, so that the shard is not green without them."""
     cut, killed = cut_facts(args.exit, read_cut_report(args.cut_report))
     plan = read_plan(args.plan)
     never_ran = rows_that_never_ran(plan, args.shard, args.junit)
@@ -1364,7 +1365,7 @@ def cmd_status(args):
     if never_ran:
         print("::warning::shard %d: %d of its %d rows never ran (%s): they are neither green nor red"
               % (args.shard, never_ran, args.ids, shard_reason(args.shard, {args.shard: status})))
-    return 0
+    return 1 if never_ran and args.exit == 0 else 0
 
 
 def read_statuses(folder):
