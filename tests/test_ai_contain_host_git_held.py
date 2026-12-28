@@ -556,7 +556,8 @@ def test_what_is_done_again_and_again_does_not_fill_the_pane(tmp_path, home, wha
         s._drain(1.5)
         run.end_engine(s)
     lines = run.said().count("[AI]")
-    assert lines <= (41 if turns > 100 else 3), "%d lines\n%s" % (lines, run.said())
+    #: three lines and the one that says no more come; forty such lines in all
+    assert lines <= (41 if turns > 100 else 4), "%d lines\n%s" % (lines, run.said())
     assert "not named again" in run.said() or "The rest is not named" in run.said() or \
         "without another line" in run.said(), run.said()
     assert not (run.ws / ".git" / "commondir").exists()
