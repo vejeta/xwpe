@@ -3355,6 +3355,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_block.py \
   tests/test_block_asan.py \
   tests/test_click_popup.py \
+  tests/test_click_shown.py \
   tests/test_clipboard_osc52.py \
   tests/test_clip_handover.py \
   tests/test_project_closed.py \

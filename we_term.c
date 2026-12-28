@@ -197,7 +197,17 @@ static int s_t_mouse_queue_mods[E_T_MOUSE_QUEUE_MAX];   /* a raw report's modifi
 /* Is the read that is running the pointer's own (a hold's level read or
    wait), not the editor's wait for a key? */
 static int s_t_pointer_read = 0;
+/* The place of each queued report, of the one being applied and of the owed
+   clicks' report in the bytes of the terminal (we_click.h). */
+static uint32_t s_t_mouse_queue_place[E_T_MOUSE_QUEUE_MAX];
+static uint32_t s_t_apply_place, s_t_owed_place;
 #endif
+/* The bytes of the shortest mouse report of a press, "Esc [ < 0 ; 1 ; 1 M".
+   A report begins that far before its last byte, at least. */
+#define E_T_PRESS_BYTES 9
+/* The bytes read from the terminal so far; it wraps.  A key curses folded
+   counts as one, so the count is never ahead of what the terminal sent. */
+static uint32_t s_t_bytes_taken = 0;
 static int s_t_mouse_queue_head = 0;
 static int s_t_mouse_queue_n = 0;
 /* The modifiers a raw SGR mouse report carried (E_MOUSE_MOD_* bits); curses'
@@ -2467,6 +2477,26 @@ static int e_t_cell_left_alone(int i, int j, int rows, int cols)
 #endif
 }
 
+#if MOUSE
+/**
+ * e_t_tell_waiting_presses - Say which presses were made before this screen.
+ *
+ * What the user gets: a click is aimed at what the terminal showed when it was
+ * made.  The bytes read and the bytes still waiting came before what was just
+ * sent, so no press behind them can have seen it.
+ */
+static void e_t_tell_waiting_presses(void)
+{
+ int waiting = 0;
+
+ if (!e_click_screen_ask())
+  return;
+ if (ioctl(STDIN_FILENO, FIONREAD, &waiting) != 0 || waiting < 0)
+  waiting = 0;
+ e_click_screen_shows(1, s_t_bytes_taken + (uint32_t)waiting);
+}
+#endif
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
@@ -2557,6 +2587,9 @@ int e_t_refresh()
   }
  e_t_showing_end(x, y);
  sigprocmask(SIG_SETMASK, &prev, NULL);
+#if MOUSE
+ e_t_tell_waiting_presses();
+#endif
  return(0);
 }
 
@@ -2782,7 +2815,10 @@ static void e_t_block_fill(void)
   return;
  n = read(STDIN_FILENO, s_t_block + left, sizeof s_t_block - (size_t)left);
  if (n > 0)
+ {
   s_t_block_len += (int)n;
+  s_t_bytes_taken += (uint32_t)n;
+ }
 }
 
 #if MOUSE
@@ -3018,6 +3054,8 @@ static int e_t_next_byte(int mode)
   timeout(wait);
   c = getch();
   timeout(-1);
+  if (c != ERR)
+   s_t_bytes_taken += c == KEY_MOUSE ? E_T_PRESS_BYTES : 1;
   e_t_block_after(c);
  }
  if (s_t_decoder_paste && c != E_T_NO_BYTE)
@@ -4656,6 +4694,8 @@ static int e_t_mouse_queue_push(const MEVENT *mev, int mods)
  slot = (s_t_mouse_queue_head + s_t_mouse_queue_n) % E_T_MOUSE_QUEUE_MAX;
  s_t_mouse_queue[slot] = *mev;
  s_t_mouse_queue_mods[slot] = mods;
+ s_t_mouse_queue_place[slot] = s_t_bytes_taken - (uint32_t)e_t_keys_read_ahead()
+                               - E_T_PRESS_BYTES + 1;
  s_t_mouse_queue_n++;
  return 1;
 }
@@ -4718,6 +4758,7 @@ static int e_t_mouse_take(int for_a_hold)
    return E_T_MOUSE_DEFERRED;
   mev = s_t_mouse_queue[s_t_mouse_queue_head];
   s_t_raw_mods = s_t_mouse_queue_mods[s_t_mouse_queue_head];
+  s_t_apply_place = s_t_mouse_queue_place[s_t_mouse_queue_head];
   s_t_mouse_queue_head = (s_t_mouse_queue_head + 1) % E_T_MOUSE_QUEUE_MAX;
   s_t_mouse_queue_n--;
   e_t_mouse_apply_event(&mev);
@@ -4769,6 +4810,7 @@ static void e_t_owe_clicks(const MEVENT *mev)
  s_t_owed_x = mev->x;
  s_t_owed_y = mev->y;
  s_t_owed_mods = e_mouse.k;
+ s_t_owed_place = s_t_apply_place;
 }
 
 /**
@@ -4795,6 +4837,7 @@ static int e_t_replay_owed_click(void)
   e_mouse.y = s_t_owed_y;
   e_mouse.k = s_t_owed_mods;
   e_mouse.b = g_mouse_buttons;
+  e_click_stamp_place(&e_mouse.when, s_t_owed_place);
   s_t_pending_click_release = 1;
   e_t_sequence_closed = 1;
   return -1;
@@ -5260,6 +5303,8 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  if (e_mouse.k)
   wpe_ui_trace("mouse report with modifiers %d", e_mouse.k);
  e_mouse.b = g_mouse_buttons;
+ if (is_click || is_press)
+  e_click_stamp_place(&e_mouse.when, s_t_apply_place);
  if (is_click)
   s_t_pending_click_release = 1;
  else if (is_press || is_release)

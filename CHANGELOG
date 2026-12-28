@@ -45,6 +45,12 @@ Bugs fixed in 1.6.x:
   list, a menu or a box that was still shown is not taken for one on what it
   covered, however many there were and wherever on it.  A click beside it
   acts.  A click off a box that had opened by itself is no longer lost.
+  The same holds after Esc, and in the terminal: a click made before a new box
+  was on the screen does not answer it, and a click where a menu or a box was
+  acts also when you make it while a slow Save or Search is at work.
+* A menu opened by its Alt letter after a click could close at once on X11,
+  and a button let go outside the window followed by a click there could open
+  Help.
 * On X11 and Wayland, a click that a busy editor read after the pointer had
   gone on was taken for a drag to where the pointer was: the cursor and a
   letter typed next landed at the following click, and that click could be

@@ -32,28 +32,33 @@ static int        s_popup_click_row;
 static int        s_popup_click_col;
 static int        s_popup_dropped;  /* clicks dropped after this popup's click */
 
-/* The presses a display with click times held when it first showed what the
-   click in hand had done to the popups: the latest one's time. */
-static int      s_screen_asked;
+/* The presses the display held when it first showed what the click in hand had
+   done to the popups: none of them after `upto` in its order. */
+static int      s_screen_seen;
 static int      s_screen_queued;
+static uint32_t s_screen_upto;
+static int      s_popup_queued;
+static uint32_t s_popup_upto;
 
-/* The boxes the last closing click took off the screen, and which presses
-   were made while they were still shown: up to the server's time `latest`, or,
-   on a display with no click times, the unbroken line of presses waiting
-   behind that click. */
-#define E_CLICK_GONE_MAX 4
+/* The places boxes had left when a screen was shown, each with the presses
+   made while its box was still there: those not placed after `upto`. */
+#define E_CLICK_GONE_MAX 8
 typedef struct
 {
- int        n;                /* places kept; 0: nothing to watch */
- WpeBoxRect at[E_CLICK_GONE_MAX];
- int        queued;           /* presses waited when the screen was shown */
- uint32_t   latest_ms;        /* the latest of them */
- uint32_t   behind;           /* the last click of the line */
+ int        kept;             /* 0: nothing to watch */
+ WpeBoxRect at;
+ uint32_t   upto;
 } EClickGone;
-static EClickGone s_shown_gone;
-static uint32_t s_screen_latest_ms;
-static int      s_popup_queued;
-static uint32_t s_popup_latest_ms;
+static EClickGone s_gone[E_CLICK_GONE_MAX];
+static int        s_gone_next;
+
+/* A box newer than the screen some waiting press was made on. */
+static int      s_new_box;
+static uint32_t s_new_box_upto;
+
+/* How many boxes had been closed and opened at the last screen shown. */
+static unsigned long s_shown_closed;
+static unsigned long s_shown_opened;
 
 /* Which click a press is waiting behind, for a display with no click times. */
 static uint32_t s_click_serial;    /* the clicks numbered so far */
@@ -116,38 +121,64 @@ static unsigned long e_click_box_events(void)
 
 int e_click_screen_ask(void)
 {
- if (!s_click_known || s_screen_asked || wpe_box_closed_count() == s_click_gone)
-  return 0;
- s_screen_asked = 1;
- return 1;
+ return wpe_box_closed_count() != s_shown_closed ||
+        wpe_box_opened_count() != s_shown_opened;
 }
 
-void e_click_screen_shows(int queued, uint32_t latest_ms)
+/**
+ * e_click_keep_gone - Keep where the boxes gone since the last screen stood.
+ * @upto: the presses made on that screen are placed no later than this.
+ */
+static void e_click_keep_gone(uint32_t upto)
 {
- s_screen_queued = queued;
- s_screen_latest_ms = latest_ms;
+ WpeBoxRect at[E_CLICK_GONE_MAX];
+ int i, n = wpe_box_closed_since(s_shown_closed, at, E_CLICK_GONE_MAX);
+
+ for (i = 0; i < n; i++)
+ {
+  s_gone[s_gone_next].kept = 1;
+  s_gone[s_gone_next].at = at[i];
+  s_gone[s_gone_next].upto = upto;
+  s_gone_next = (s_gone_next + 1) % E_CLICK_GONE_MAX;
+ }
+}
+
+/** e_click_a_box_is_shown - Is any box on the screen? */
+static int e_click_a_box_is_shown(void)
+{
+ WpeBoxRect at;
+ int slot = 0;
+
+ return wpe_box_next_shown(&slot, &at);
+}
+
+void e_click_screen_shows(int queued, uint32_t upto)
+{
+ unsigned long closed = wpe_box_closed_count();
+ unsigned long opened = wpe_box_opened_count();
+
+ if (queued)
+ {
+  e_click_keep_gone(upto);
+  if (opened != s_shown_opened && e_click_a_box_is_shown())
+  {
+   s_new_box = 1;
+   s_new_box_upto = upto;
+  }
+ }
+ if (s_click_known && !s_screen_seen && closed != s_click_gone)
+ {
+  s_screen_seen = 1;
+  s_screen_queued = queued;
+  s_screen_upto = upto;
+ }
+ s_shown_closed = closed;
+ s_shown_opened = opened;
 }
 
 void e_click_box_aside(void)
 {
  s_click_known = 0;
-}
-
-/**
- * e_click_note_gone - Keep where the boxes the click closed had stood.
- */
-static void e_click_note_gone(void)
-{
- WpeBoxRect at[E_CLICK_GONE_MAX];
- int n = wpe_box_closed_since(s_click_gone, at, E_CLICK_GONE_MAX);
-
- if (n == 0)
-  return;
- memcpy(s_shown_gone.at, at, sizeof at);
- s_shown_gone.n = n;
- s_shown_gone.queued = s_screen_queued;
- s_shown_gone.latest_ms = s_screen_latest_ms;
- s_shown_gone.behind = s_click_when.serial;
 }
 
 /** e_click_inside - Is the cell (@row, @col) inside the place @at? */
@@ -158,35 +189,33 @@ static int e_click_inside(const WpeBoxRect *at, int row, int col)
 }
 
 /**
- * e_click_on_shown_gone - Was a press aimed at a box that was still shown?
+ * e_click_aimed_elsewhere - Was a press aimed at another screen than this one?
  * @when: when it was made; @row, @col: its cell.
  *
  * What the user gets: a press on a list, a menu or a dialog that was on the
- * screen never acts on what it covered, however many presses came before it.
- * A press beside those places acts.  The first press made after the screen
- * was seen ends the watch.
+ * screen never acts on what it covered, and a press made before a box was on
+ * the screen never answers it, however many presses came before.  A press
+ * beside a closed box's place acts, and so does every press made after the
+ * screen was seen: the first such press ends a watch.
  */
-static int e_click_on_shown_gone(const EClickWhen *when, int row, int col)
+static int e_click_aimed_elsewhere(const EClickWhen *when, int row, int col)
 {
- int i;
- int made_before;
+ int i, elsewhere = 0;
 
- if (s_shown_gone.n == 0)
-  return 0;
- made_before = when->behind != 0 && when->behind == s_shown_gone.behind;
- if (when->server)
-  made_before = s_shown_gone.queued &&
-                e_click_made_by(when, s_shown_gone.latest_ms);
- if (!made_before)
+ if (s_new_box)
  {
-  s_shown_gone.n = 0;
-  return 0;
+  s_new_box = e_click_made_by(when, s_new_box_upto);
+  elsewhere |= s_new_box;
  }
- s_shown_gone.behind = when->serial;
- for (i = 0; i < s_shown_gone.n; i++)
-  if (e_click_inside(&s_shown_gone.at[i], row, col))
-   return 1;
- return 0;
+ for (i = 0; i < E_CLICK_GONE_MAX; i++)
+ {
+  if (!s_gone[i].kept)
+   continue;
+  s_gone[i].kept = e_click_made_by(when, s_gone[i].upto);
+  if (s_gone[i].kept && e_click_inside(&s_gone[i].at, row, col))
+   elsewhere = 1;
+ }
+ return elsewhere;
 }
 
 /**
@@ -207,8 +236,22 @@ static void e_click_note_closed(void)
  s_popup_click_row = s_click_row;
  s_popup_click_col = s_click_col;
  s_popup_queued = s_screen_queued;
- s_popup_latest_ms = s_screen_latest_ms;
- e_click_note_gone();
+ s_popup_upto = s_screen_upto;
+}
+
+/**
+ * e_click_double - Did the user make two presses as one double click?
+ * @first, @second: when they were made, in that order.
+ *
+ * A press that waited while the editor worked is no sign of it where the
+ * display says where the press came: what was waiting when the screen was
+ * shown is asked apart.
+ */
+static int e_click_double(const EClickWhen *first, const EClickWhen *second)
+{
+ if (second->ordered && !second->server)
+  return (uint32_t)(second->ms - first->ms) <= (uint32_t)E_DCLICK_MS;
+ return e_click_same_run(first, second);
 }
 
 /**
@@ -228,8 +271,8 @@ static int e_click_is_second(const EClickWhen *when, int row, int col)
  if (!s_popup_click_known || row != s_popup_click_row ||
      dx < -E_DCLICK_CELLS || dx > E_DCLICK_CELLS)
   return 0;
- return e_click_same_run(&s_popup_click_when, when) ||
-        (s_popup_queued && e_click_made_by(when, s_popup_latest_ms));
+ return e_click_double(&s_popup_click_when, when) ||
+        (s_popup_queued && e_click_made_by(when, s_popup_upto));
 }
 
 /**
@@ -255,9 +298,9 @@ int e_click_drop(int c)
   return 0;
  }
  e_click_note_taken(&e_mouse.when);
- if (e_click_on_shown_gone(&e_mouse.when, e_mouse.y, e_mouse.x))
+ if (e_click_aimed_elsewhere(&e_mouse.when, e_mouse.y, e_mouse.x))
  {
-  e_hold_until_release("a click on a box that was still shown");
+  e_hold_until_release("a click aimed at a screen that is gone");
   return 1;                      /* not counted as a click of any run */
  }
  if (e_click_is_second(&e_mouse.when, e_mouse.y, e_mouse.x))
@@ -275,7 +318,7 @@ int e_click_drop(int c)
  s_click_row = e_mouse.y;
  s_click_closed = e_click_box_events();
  s_click_gone = wpe_box_closed_count();
- s_screen_asked = 0;
+ s_screen_seen = 0;
  s_screen_queued = 0;
  return 0;
 }
@@ -293,10 +336,10 @@ int e_click_screen_ask(void)
  return 0;
 }
 
-void e_click_screen_shows(int queued, uint32_t latest_ms)
+void e_click_screen_shows(int queued, uint32_t upto)
 {
  (void)queued;
- (void)latest_ms;
+ (void)upto;
 }
 
 void e_click_box_aside(void)

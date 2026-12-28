@@ -484,6 +484,10 @@ void wpe_box_close(WpeBox *box)
  below = layout_top_box();
  if (below != NULL && below->uncovered != NULL)
   below->uncovered(below);
+ /* The restored cells may have been sent before the box was counted gone:
+    this flush lets the click owner hear which presses came before, however
+    long the work that follows takes. */
+ wpe_paint_flush();
 }
 
 /**
@@ -526,6 +530,7 @@ void wpe_box_hide(WpeBox *box)
  {
   wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
   wpe_box_count_gone(box, 1);  /* off the screen: a click that runs its row is over with it */
+  wpe_paint_flush();           /* as at a close: the click owner hears of it now */
  }
 }
 

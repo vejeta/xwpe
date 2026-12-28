@@ -205,3 +205,142 @@ def test_a_press_on_a_box_a_slow_editor_still_shows_does_not_reach_the_text(xwpe
     place = _about_place(xwpe)
     _two_presses_inside(xwpe, *place)
     _the_text_was_not_clicked(xwpe)
+
+
+FILE_TITLE = (7, 0)            # "File" in the bar
+SYSTEM_TITLE = (1, 0)          # the System menu in the bar
+SAVE_ROW = (6, 5)              # "Save" in the File menu
+ABOUT_ROW = (4, 2)             # "About WE" in the System menu
+AWAY_CELL = (60, 30)           # a cell of the text, under no menu
+BOX_ANSWERED = "a click while an information box shows"
+
+
+GREP_PLACED = re.compile(r"layout placed a dialog at (\d+),(\d+) ")
+CANCEL_IN_GREP = (36, 14)      # a cell of Cancel, from the box's corner
+GREP_SIZE = (57, 17)
+
+
+def _grep_place(xwpe):
+    with open(xwpe.ui_trace) as fh:
+        return [int(v) for v in GREP_PLACED.findall(fh.read())[-1]]
+
+
+def _trace_count(xwpe, needle):
+    with open(xwpe.ui_trace) as fh:
+        return fh.read().count(needle)
+
+
+def _queue_clicks(xwpe, *cells):
+    for column, row in cells:
+        _click_cell(xwpe, column, row)
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_press_after_esc_on_a_box_still_shown_does_not_reach_the_text(xwpe):
+    left, top, width, height = _about_place(xwpe)
+    with owner_api.held(xwpe):
+        xwpe.key_now("Escape")
+        _click_cell(xwpe, left + 5, top + height - 3)
+    _the_text_was_not_clicked(xwpe)
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_press_made_before_a_new_box_was_shown_does_not_answer_it(xwpe):
+    """File's Grep, opened once to learn where its Cancel stands; then, with
+    the menu open, the row's letter and a press on that place before the box is
+    there."""
+    xwpe.key("alt+f")
+    xwpe.key("g", delay=1)
+    left, top = _grep_place(xwpe)
+    area = (left * CELL_W, top * CELL_H, (left + GREP_SIZE[0]) * CELL_W,
+            (top + GREP_SIZE[1]) * CELL_H)
+    shown = xwpe.screenshot().crop(area)
+    xwpe.key("Escape", delay=1)
+    xwpe.key("alt+f", delay=1)
+    with owner_api.held(xwpe):
+        xwpe.key_now("g")
+        _click_cell(xwpe, left + CANCEL_IN_GREP[0], top + CANCEL_IN_GREP[1])
+    _real_sleep(1.5)
+    changed = changed_pixels(shown, xwpe.screenshot().crop(area))
+    assert changed < GREP_SIZE[0] * GREP_SIZE[1] * CELL_W, \
+        "a press made before the box was shown closed it (%d pixels differ)" % changed
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_menu_opened_by_key_after_a_click_stays(xwpe):
+    """A click that is over, the pointer gone on, then Alt-F: the menu follows
+    no button and stays."""
+    dropdown = (3 * CELL_W, CELL_H, 25 * CELL_W, 14 * CELL_H)
+    _click_cell(xwpe, *AWAY_CELL)
+    _pointer_to(xwpe, 80 * CELL_W, 20 * CELL_H)
+    _real_sleep(0.5)
+    closed = xwpe.screenshot().crop(dropdown)
+    xwpe.key("alt+f")
+    _real_sleep(1)
+    assert changed_pixels(closed, xwpe.screenshot().crop(dropdown)) > 500, \
+        "the File menu closed at once"
+
+
+SLOW_SAVE_ENV = {"XWPE_TEST_SOURCE": "".join("L%04d %s\n" % (i, "a" * 60) for i in range(1000)),
+                 "XWPE_TEST_UI_TRACE": True, "XWPE_TEST_FAULT": "save-slow:300"}
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SLOW_SAVE_ENV], indirect=True)
+def test_a_click_where_a_menu_was_acts_after_a_slow_save(xwpe):
+    xwpe.type_now("x")
+    _real_sleep(1)
+    _click_cell(xwpe, *FILE_TITLE)
+    _real_sleep(1)
+    _click_cell(xwpe, *SAVE_ROW)
+    _real_sleep(1.5)                      # the menu is gone, the file still being written
+    _click_cell(xwpe, 10, 9)
+    owner_api.wait_for(lambda: _trace_has(xwpe, "work end Save"), "the save to end", 30)
+    _real_sleep(1)
+    xwpe.type_now("Q")
+    xwpe.save(settle=30)
+    assert _marks(xwpe) == [(9 - TEXT_TOP, 10 - TEXT_LEFT)], \
+        "the click was lost: %s" % _marks(xwpe)
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_press_queued_on_a_menu_whose_row_runs_does_not_reach_the_text(xwpe):
+    _click_cell(xwpe, *FILE_TITLE)
+    _real_sleep(1)
+    with owner_api.held(xwpe):
+        _queue_clicks(xwpe, SAVE_ROW, (10, 9))
+    _the_text_was_not_clicked(xwpe)
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.window_manager_xfwm4          # it honours a new size, so there is a beside
+@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
+def test_a_click_outside_the_window_after_a_drag_let_go_there_does_nothing(xwpe):
+    """A drag let go outside the window and a click there, both before the
+    editor looked: the pointer's grab still brings the press to the editor."""
+    if not hasattr(xwpe, "win"):
+        pytest.skip("only X11 sends a press made beside the window")
+    from resize_owner import resize_window
+    resize_window(xwpe, 640, 510, xwpe.ui_trace)
+    _pointer_to(xwpe, 20 * CELL_W + 4, 10 * CELL_H + 8)
+    button = xwpe.door.held_button(1)
+    button.__enter__()
+    _real_sleep(1)
+    with owner_api.held(xwpe):
+        button.__exit__(None, None, None)
+        _click_cell(xwpe, 90, 0)          # beside the window, on the bar's row
+    _real_sleep(1)
+    xwpe.type_now("Q")
+    xwpe.save()
+    assert _marks(xwpe) == [(10 - TEXT_TOP, 20 - TEXT_LEFT)], \
+        "the press beside the window acted:\n" + xwpe.saved_text()[:2000]
