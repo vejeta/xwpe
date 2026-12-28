@@ -2887,7 +2887,10 @@ def _indent_through_cursor(st, rows):
 
 def _line_spot(rows, first, off):
     """e_line_spot: the place @off bytes into the line that starts at row @first; where a row ends and the line goes on,
-    the start of the row below."""
+    the start of the row below; the end of the text when the line's row is gone, as a last row without a break goes with
+    its last byte."""
+    if first >= rows.nlines:
+        return rows.nlines - 1, rows.str_len(rows.nlines - 1)
     y = first
     while off >= rows.str_len(y) and rows.goes_on(y + 1):
         off -= rows.str_len(y)
