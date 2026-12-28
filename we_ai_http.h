@@ -181,7 +181,7 @@ typedef struct wpe_http_get wpe_http_get;
  * request and the whole answer run from the loop's descriptor and timer
  * callbacks (we_fdloop.c), so nobody waits for them.  The answer ends at
  * its framing, at the peer's close, or once @maxbytes of body came, or of
- * headers that had not ended (0: no limit);a GET still unanswered @deadline_ms after the start ends as
+ * headers that had not ended (0: no limit); a GET still unanswered @deadline_ms after the start ends as
  * TIMED_OUT, or as DONE with the part of the body that came.  @done is called
  * exactly once, from the loop, unless the GET is cancelled first.
  * Return: the GET, or NULL with the reason in errbuf when it failed at once

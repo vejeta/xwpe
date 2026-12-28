@@ -625,7 +625,7 @@ int  wpe_ai_list_models_now(int backend, char **names, int max);
 typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, const char *maker, void *ud);
 typedef struct wpe_ai_listing wpe_ai_listing;
 /* @endpoint NULL asks the server the settings name, with the user's key, for up to WPE_AI_LIST_DEADLINE_MS.
- * A given @endpoint (a base URL such as http://127.0.0.1:8080/v1,of the OpenAI shape) is asked for its
+ * A given @endpoint (a base URL such as http://127.0.0.1:8080/v1, of the OpenAI shape) is asked for its
  * models without the user's key and for up to WPE_AI_FIND_DEADLINE_MS: a server found on this machine is
  * never sent a key that belongs to another.  @maker, in done, names what the server's list says it is
  * ("llama.cpp", "vLLM", "LM Studio", "Ollama") and is "" when it says nothing. */
