@@ -5,7 +5,9 @@ of test_dialog_leaks.py: WPE_BIN=$PWD/wpe-asan.  Under a plain build they
 skip by name.  The model is the mock backend or a stand-in on 127.0.0.1.
 
 A row ends the editor with Alt-X and reads the sanitizer's report: nothing may
-be in it.  A thing the editor keeps and frees only at its end is no leak there,
+be in it, and the editor must have ended with code 0 or left a report.  The
+checker says nothing when it finds nothing, so an editor that ended by
+_exit(0), skipping the check, would pass.  A thing the editor keeps and frees only at its end is no leak there,
 so the last row asks while the editor runs, after 10 and after 60 turns, for
 every block that is live, and compares them by the place that allocated them.
 """
@@ -56,9 +58,13 @@ def _chat_env(tmp_path, **more):
 
 
 def _quit(s):
-    """Alt-X, and wait until the editor is gone: the leak check runs at its end."""
+    """Alt-X, and wait until the editor is gone: the leak check runs at its end.
+
+    An end by another code with no report is an end that ran no check."""
     s.key(ALT_X, delay=0.8)
-    s.ended_within(QUIT_S)
+    code = s.ended_within(QUIT_S)
+    assert code == 0 or _sanitizer_report(s.workdir), \
+        "the editor ended with %s and no report: the leak check did not run" % code
 
 
 def _assert_no_report(tmp_path):
@@ -322,12 +328,13 @@ SITE_DEPTH = 4
 FEW_TURNS = 10
 MANY_TURNS = 60
 # What one place may grow by in a turn and still be noise.
-NOISE_BYTES_A_TURN = 16
+NOISE_BYTES_A_TURN = 8
 # What a session keeps on purpose until its end, by the function that keeps it:
-# the text of the pane and its line table, which he scrolls back through, and
-# the conversation, which is sent to the model and saved.
+# the text of the pane and its line table, which he scrolls back through, the
+# conversation, which is sent to the model and saved, and what he typed, which
+# later writes are checked against.
 KEPT_ON_PURPOSE = ("e_buffer_set_line_ended", "buffer_splice_take",
-                   "wpe_rec_join", "conv_take_mine")
+                   "wpe_rec_join", "conv_take_mine", "wpe_ai_taint_typed_add")
 
 
 def _live_by_place(report):
