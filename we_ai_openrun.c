@@ -596,7 +596,7 @@ int wpe_openrun_way_is_folders(const char *top, const char *path)
  if (!name) return 0;
  for (slash = name + len; got && (slash = strchr(slash + 1, '/')) != NULL; *slash = '/') {
   *slash = '\0';
-  got = wpe_seen_look_name(name, 0, &s) == 0 && S_ISDIR(s.seen_kind);
+  got = wpe_seen_look_name(name, 0, &s) == 0 && S_ISDIR(wpe_seen_kind(&s));
  }
  free(name);
  return got;
