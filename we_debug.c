@@ -29668,7 +29668,7 @@ static void e_d_pdb_post_mortem_goes_on(E_D_GA_GO *go)
  e_d_cursor_brk.wanted = 0;        /* a line to go to: nothing runs to it */
  e_d_gg_reset(go, go->cn);
  go->how = E_D_GO_CONTINUE;
- snprintf(go->cmd, sizeof go->cmd, "c\n");
+ memcpy(go->cmd, "c\n", sizeof "c\n");
 }
 
 /**
