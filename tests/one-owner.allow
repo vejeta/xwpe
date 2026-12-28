@@ -165,7 +165,6 @@ we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to,
 # decides where the text goes.
 we_far.o fork 1 keep the one child that makes the call which may never return
 we_far.o poll 2 keep the wait for the children's bytes, never past its time limit, and the look without waiting whether a child left asking has ended
-we_far.o read 1 keep far_hear, the child's one byte, read only when the pipe is ready
 we_far.o waitpid 1 keep wpe_far_end's look, without waiting, whether the silent child still runs, with SIGCHLD held
 we_far.o kill 1 keep the signal to that child, the default of wpe_far_end's sender
 we_far.o write 1 keep the child's one byte on its own pipe
