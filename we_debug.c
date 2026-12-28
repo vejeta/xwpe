@@ -22634,7 +22634,8 @@ static void e_d_stop_shown_trace(int line, int asked)
 
 /**
  * e_d_source_is_users - Is @file a source of the user's own folder, by the
- * whole path gdb gave: absolute, below the editor's folder?
+ * whole path gdb gave: absolute, below the program's folder (the editor's when
+ * that is not known)?
  *
  * A library's source that is not here is skipped (the program runs on to
  * the next frame of the user's code); a source of the user's that has gone
@@ -22642,12 +22643,17 @@ static void e_d_stop_shown_trace(int line, int asked)
  */
 static int e_d_source_is_users(const char *file)
 {
- char here[WPE_PATH_SIZE];
+ char cwd[WPE_PATH_SIZE];
+ const char *here = e_d_program_folder;
  size_t n;
 
- if (file[0] != DIRC || !getcwd(here, sizeof here))
+ if (file[0] != DIRC)
+  return(0);
+ if (!here[0] && !(here = getcwd(cwd, sizeof cwd)))
   return(0);
  n = strlen(here);
+ if (n > 0 && here[n - 1] == DIRC)
+  n--;
  return(!strncmp(file, here, n) && file[n] == DIRC);
 }
 

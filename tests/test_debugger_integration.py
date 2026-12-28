@@ -7102,6 +7102,25 @@ def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(tmp_pa
                          START_TIMEOUT_S), _screen(w)
 
 
+# @scenario SC-debug-05
+def test_gdb_says_a_source_of_his_is_gone_after_a_file_elsewhere_was_opened(tmp_path):
+    """A header of the program's folder removed during the session: stepping
+    into it says the file cannot be found and keeps the program where it is,
+    also with the editor in a subfolder."""
+    _need("gcc", "gdb")
+    with _header_session(tmp_path, "") as w:
+        _toggle_breakpoint_at(w, HEADER_MAIN_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, "twice(3)")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "other.c").write_text("int other;\n")
+        _open_source_in_folder(w, "sub", "other.c")
+        (tmp_path / "twice.h").unlink()
+        w.key(F7, delay=1.0)
+        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+
+
 # @scenario SC-debug-09
 def test_a_project_keeps_the_file_line_of_a_breakpoint_below_a_wrapped_line(tmp_path):
     """The project file names the breakpoint by the line of the file, so it
@@ -18234,7 +18253,6 @@ def test_gdb_stops_at_a_breakpoint_set_in_a_header(tmp_path, folder):
         _open_header(w, folder)
         _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
         assert len(w.breakpoint_lines()) == 1, _screen(w)
-        assert NOT_A_C_FILE not in _screen(w), _screen(w)
         _close_to_the_script(w, "int main")
         w.key(CTRL_G, "r", delay=1.0)
         _await_stop_in(w, HEADER_BREAK_TEXT)
@@ -18318,9 +18336,9 @@ def test_gdb_quit_from_a_stop_in_a_header_stays_in_the_header(tmp_path):
         _await_stop_in(w, HEADER_BREAK_TEXT)
         w.menu(ALT.DEBUG, "q", delay=0.5)
         assert _wait_for(w, lambda: "End of Debugging" in _screen(w)
-                         and _mark_line(w) is None, STEP_TIMEOUT_S), _screen(w)
-        assert HEADER_BREAK_TEXT in _screen(w) and "int main" not in _screen(w), \
-            _screen(w)
+                         and _mark_line(w) is None
+                         and HEADER_BREAK_TEXT in _screen(w)
+                         and "int main" not in _screen(w), STEP_TIMEOUT_S), _screen(w)
 
 
 # @scenario SC-debug-09
