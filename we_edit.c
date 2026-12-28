@@ -526,6 +526,7 @@ static int e_key_is_delete_char_letter(int c, int edopt);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
 static int e_auto_indent_first_row(const BUFFER *b, int y);
+static int e_cursor_line(const BUFFER *b, int *off);
 static void e_auto_indent_empty_line(BUFFER *b, SCHIRM *s, int first, int last);
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens);
@@ -5403,39 +5404,48 @@ static void e_ins_blanks(BUFFER *b, SCHIRM *s, int x, int y, int n)
 /* What Tab with auto-indent does to the cursor's row, read before it is
    changed: the blanks behind the cursor it erases, then what it puts in. */
 typedef struct {
- int erase;        /* 1: erase @erase_n bytes at the cursor first */
+ int erase;        /* 1: erase @erase_n bytes of the line at the cursor */
  int erase_n;
+ int over_rows;    /* 1: the line stands on several rows and bytes of it go */
  int ins_tab;      /* 1: a TAB character goes in; 0: @ins_n blanks */
  int ins_n;
 } ETabPlan;
 
-/** e_row_blank_from - Is there nothing but blanks from byte @x of row @y to its end? */
-static int e_row_blank_from(const BUFFER *b, int y, int x)
+/**
+ * e_line_blank_from - How long is the line that starts at row @y, and are its
+ * bytes from @off on all blanks?
+ * @len: receives its length.
+ */
+static int e_line_blank_from(const BUFFER *b, int y, int off, int *len)
 {
- for (; x < wpe_row_len(b, y); x++)
-  if (!isspace(wpe_row_byte(b, y, x)))
-   return(0);
- return(1);
+ ELineReader r = {y, 0};
+ int k, c, blank = 1;
+
+ for (k = 0; (c = e_line_byte(b, &r, k, NULL)) != E_LINE_BYTE_NONE; k++)
+  if (k >= off && !isspace(c))
+   blank = 0;
+ *len = k;
+ return(blank);
 }
 
 /**
  * e_tab_a_ind_plan - Read what Tab with auto-indent will do on the cursor's
- * row of @b: the rows above give the indent the line takes.
+ * line of @b: the rows above give the indent the line takes.
  *
  * Every read happens before the first change, and the change on the
- * cursor's row moves neither the cursor nor any row above it, so the plan
- * holds for the pieces that follow.
+ * cursor's line moves no row above it, so the plan holds for the pieces
+ * that follow.
  */
 static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
  int line, x, cursor_col;
  int do_auto_indent = 0;
- int first_nospace_k;
- int line_ends;       /* the line ends with this row: blanks at its end are the line's last */
+ int indent, off, len, blank_from;
 
  p->erase = 0;
  p->erase_n = 0;
+ p->over_rows = 0;
  p->ins_tab = 1;
  p->ins_n = 1;
 
@@ -5445,45 +5455,30 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
     If left current pos there are only spaces and even if there
     are nospaces at the right, tab up to auto-indent pos.
     Otherwise, insert TAB char.
-    A line that runs over several rows has its indent on the first and its
-    tail spaces on the last: blanks where it wraps are in its middle.
+    The line is meant, on however many rows the window shows it: its indent
+    and its tail spaces, not those of the cursor's row.
  */
 
- line = b->b.y; /* current line */
- line_ends = wpe_row_ends_line(b, line) || line >= b->mxlines - 1;
+ line = e_cursor_line(b, &off);
+ indent = e_line_indent(b, line);
+ blank_from = e_line_blank_from(b, line, off, &len);
 
- first_nospace_k = FindFirstNospaceChar(b, line);
- if (first_nospace_k > -1)
+ if (e_line_first(b, line, indent) != E_LINE_BYTE_NONE && off > indent)
  {
-  /* there is a nospace char in the line; the cursor and it are both
-     bytes of the row */
-  if(b->b.x > first_nospace_k)
-  {
-   /* nospace char before curr pos: are there none under and after it? */
-   do_auto_indent = line_ends && e_row_blank_from(b, line, b->b.x);
-   if (do_auto_indent)
-   {
-    /* erase all tail spaces */
-    p->erase = 1;
-    p->erase_n = wpe_row_len(b, line) - b->b.x;
-   }
-  }
-  else
-  {
-   /* nospace char only at or after curr pos */
-   do_auto_indent = 1;
-  }
+  /* nospace char before curr pos: are there none under and after it? */
+  do_auto_indent = blank_from;
+  p->erase = blank_from;
  }
  else
  {
-  /* there are only space chars in the line */
+  /* only space chars in front of the cursor */
   do_auto_indent = 1;
-  if (wpe_row_len(b, line) > 0 && line_ends)
-  {
-   /* erase all tail spaces */
-   p->erase = 1;
-   p->erase_n = wpe_row_len(b, line) - b->b.x;
-  }
+  p->erase = len > 0 && e_line_first(b, line, indent) == E_LINE_BYTE_NONE;
+ }
+ if (p->erase)
+ {
+  p->erase_n = len - off;
+  p->over_rows = p->erase_n > 0 && wpe_row_is_continuation(b, line + 1);
  }
 
  if (!do_auto_indent || !e_cursor_indent_col(b, &cursor_col))
@@ -5491,7 +5486,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 
  /* the columns, not the bytes, are compared: a tab in the indent covers
     several columns and one byte */
- x = e_tab_a_ind_above_col(b, wpe_line_first_row(b, line));
+ x = e_tab_a_ind_above_col(b, line);
 
  if (cursor_col < x)
  {
@@ -5544,6 +5539,46 @@ static void e_indent_replace(BUFFER *b, SCHIRM *s, int x, int y, int out, int bl
 }
 
 /**
+ * e_line_take_out - Take @n bytes of the line that starts at row @line out,
+ * from its byte @off on, over however many rows they stand.
+ */
+static void e_line_take_out(BUFFER *b, SCHIRM *s, int line, int off, int n)
+{
+ int take;
+ POINT at;
+
+ for (; n > 0; n -= take)
+ {
+  at = e_line_spot(b, line, off);
+  take = wpe_row_len(b, at.y) - at.x;
+  if (take > n)
+   take = n;
+  if (take <= 0 || e_del_nchar(b, s, at.x, at.y, take) == E_CHAR_REFUSED)
+   break;
+ }
+}
+
+/**
+ * e_tab_line_pieces - e_tab_a_ind_pieces for a line on several rows: the
+ * indent goes in first, so the line always has a row, then the blanks behind
+ * it go.
+ */
+static void e_tab_line_pieces(BUFFER *b, SCHIRM *s, const ETabPlan *p)
+{
+ int off, line = e_cursor_line(b, &off), put = p->ins_n;
+ unsigned char tab = '\t';
+ POINT at = e_line_spot(b, line, off);
+
+ if (p->ins_tab)
+  e_ins_nchar(b, s, &tab, at.x, at.y, 1);
+ else
+  e_ins_blanks(b, s, at.x, at.y, put);
+ e_line_take_out(b, s, line, off + put, p->erase_n);
+ at = e_line_spot(b, line, off + put);
+ e_buffer_record_cursor_after(b, at.y, at.x);
+}
+
+/**
  * e_tab_a_ind_pieces - Erase the blanks behind the cursor of @b and put the
  * indent or the TAB in, as @plan says.
  */
@@ -5552,11 +5587,18 @@ static void e_tab_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  ETabPlan *p = plan;
  int out = 0, blanks = p->ins_n;
 
+ if (p->over_rows)
+ {
+  e_tab_line_pieces(b, s, p);
+  return;
+ }
  if (p->erase)
   out = p->erase_n;
  if (p->ins_tab)
   blanks = E_INDENT_TAB;
  e_indent_replace(b, s, b->b.x, b->b.y, out, blanks);
+ /* where what went in made the line wrap, the change did not end at the cursor */
+ e_buffer_record_cursor_after(b, b->b.y, b->b.x);
 }
 
 /**
@@ -5572,10 +5614,12 @@ static void e_tab_a_ind_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 int e_tab_a_ind(BUFFER *b, SCHIRM *s)
 {
  ETabPlan p;
- int y = e_edit_action_row(b, b->b.y);
+ int y = e_edit_action_row(b, b->b.y), from = y, off;
 
  e_tab_a_ind_plan(b, &p);
- if (e_edit_action_run(b, y, y, E_BUFFER_FAULT_INDENT, "the indent", e_tab_a_ind_pieces,
+ if (p.over_rows)
+  from = e_cursor_line(b, &off);
+ if (e_edit_action_run(b, from, y, E_BUFFER_FAULT_INDENT, "the indent", e_tab_a_ind_pieces,
                        &p) != E_BUFFER_OK)
   return(E_CHAR_REFUSED);
  return(b->b.x);
@@ -5718,7 +5762,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  */
 static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
 {
- int off, line = e_cursor_line(b, &off), lead = 0, left, take;
+ int off, line = e_cursor_line(b, &off), lead = 0;
  ELineReader r = {line, 0};
  POINT at;
 
@@ -5729,15 +5773,7 @@ static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
   at = e_line_spot(b, line, lead);
   e_ins_blanks(b, s, at.x, at.y, p->blanks_kept - lead);
  }
- for (left = p->bytes_gone - lead; left > 0; left -= take)
- {
-  at = e_line_spot(b, line, p->blanks_kept);
-  take = wpe_row_len(b, at.y) - at.x;
-  if (take > left)
-   take = left;
-  if (take <= 0 || e_del_nchar(b, s, at.x, at.y, take) == E_CHAR_REFUSED)
-   break;
- }
+ e_line_take_out(b, s, line, p->blanks_kept, p->bytes_gone - lead);
  at = e_line_spot(b, line, p->cursor_at);
  e_buffer_record_cursor_after(b, at.y, at.x);
  p->taken = p->bytes_gone - lead;

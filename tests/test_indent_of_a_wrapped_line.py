@@ -113,6 +113,24 @@ def test_redo_of_enter_leaves_the_cursor_behind_an_indent_that_wraps(tmp_path, t
     assert narrow == _after(tmp_path / "wide", 250, text, keys)[0]
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("text,keys", [
+    ("          x\n", RIGHT * 12 + ["enter", "backspace", "tab"]),
+    ("            \n", ["tab"]),
+    ("            \n", ["tab", "undo"]),
+    ("            \n", ["tab", "undo", "redo", "Q"]),
+    ("          x\n              \n", RIGHT * 12 + ["tab", "Q"]),
+    ("          x\n%szz\n" % DEEP, RIGHT * 14 + ["tab", "Q"]),
+    ("          x\nab%s" % DEEP, RIGHT * 14 + ["tab", "Q"]),
+    ("            ", RIGHT * 2 + ["tab", "Q"]),
+    ("             x\n    ab       \n", RIGHT * 18 + ["tab", "undo", "redo", "Q"]),
+], ids=["after-backspace", "on-blanks", "on-blanks-undone", "on-blanks-redone", "below-a-line", "in-front-of-words",
+        "behind-words", "on-the-last-line", "redone-where-the-line-wraps"])
+def test_tab_on_a_line_that_wraps_indents_the_line_and_not_the_row(tmp_path, text, keys):
+    narrow, _block = _after(tmp_path / "narrow", 8, text, keys)
+    assert narrow == _after(tmp_path / "wide", 250, text, keys)[0]
+
+
 def _options(*bits):
     return "Options2 : %d\n" % (option_row.OPTIONS2_BASE + option_row.OPT_AUTOINDENT_SOURCE + sum(bits))
 
