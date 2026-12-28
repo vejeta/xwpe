@@ -3682,6 +3682,71 @@ static void test_a_silent_keeper_keeps_what_left_the_group(void)
 	close_all_ends(&r);
 }
 
+#ifdef __linux__
+/* The editor's part: a command of the assistant's, with its keeper, whose job
+ * ends and is never waited for. */
+static void a_kept_group_of_an_ended_job_is_gone(const char *script)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job;
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, script);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;	/* as a command of the assistant's is */
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	chk_true("it has its keeper", keeper_in_group(leader) > 0);
+	release_leader(&r);
+	chk("a job that runs keeps the record", wpe_child_group_gone(leader), 0);
+	if (job > 0) {
+		chk("the job is ended", kill(job, SIGKILL), 0);
+		while (!child_pid_ended(job))
+			wpe_fd_poll(LOOP_SLICE_MS);
+		chk_true("nobody waited for it", !child_pid_reaped(job));
+		chk("the keeper says nobody is left", wpe_child_group_gone(leader), 1);
+		chk("a look closes the record", wpe_child_rest_gone(leader), 1);
+	}
+	close_all_ends(&r);
+}
+
+/* Under a first process that waits for nobody (a container without an init) an
+ * ended job stays in the table for good.  Its keeper counted it for good too,
+ * and after as many commands as the owner has records none could run.  This
+ * process plays the first one, and a child of it plays the editor: once for a
+ * job in the command's group, once for one that took a group of its own. */
+static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
+{
+	static const char *const jobs[] = { JOB_IN_THE_GROUP, JOB_IN_ITS_OWN_GROUP };
+	size_t i;
+	pid_t editor;
+	int before;
+
+	begin_with_no_earlier_record();
+	chk("this process takes the orphans", prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
+	for (i = 0; i < sizeof jobs / sizeof *jobs; i++) {
+		before = fails;
+		fflush(stdout);
+		editor = fork();
+		if (editor == 0) {
+			a_kept_group_of_an_ended_job_is_gone(jobs[i]);
+			fflush(stdout);
+			_exit(fails != before);
+		}
+		chk("the editor's part found the group gone", test_wait_child(editor, 2 * SLACK_MS), 0);
+	}
+	prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0);
+}
+#else
+static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
+{
+	printf("SKIP: a first process that waits for nobody is met in containers, on Linux\n");
+}
+#endif
+
 /* A child that leads a group in the editor's own session gets no keeper: what
  * the keeper ends beside its group is its session's, which would be his. */
 static void test_a_group_in_the_editors_session_has_no_keeper(void)
@@ -4100,6 +4165,7 @@ int main(int argc, char **argv)
 	run_row(test_a_stopped_group_never_holds_the_editor);
 	run_row(test_an_end_asked_reaches_a_stopped_group);
 	run_row(test_a_silent_keeper_keeps_what_left_the_group);
+	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
 	run_row(test_a_lost_keeper_signals_nothing);
 	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);

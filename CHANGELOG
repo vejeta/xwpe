@@ -32,6 +32,9 @@ Bugs fixed in 1.6.x:
   touched.
 * Quitting no longer waits two seconds for a background job of the
   assistant's that had ended at once.
+* In a container started without an init, commands of the assistant's that
+  left a short background job are no longer counted as running once the job
+  has ended: after 64 of them every command said "(could not run command)".
 * A second request to end, such as a session manager's second SIGTERM, cut
   the ending short and left the editor's temporary folder behind.  Once your
   text is saved the ending now finishes, within 8 seconds.
