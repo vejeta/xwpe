@@ -68,9 +68,19 @@
 #define DAP_REQ_OUT_STACK   10  /* before it: the caller's stack pointer      */
 #define DAP_REQ_OUT_PLACE   11  /* then: where the caller goes on             */
 #define DAP_REQ_OUT_SHARED  12  /* then: does the program stand there already? */
+#define DAP_REQ_TAIL        13  /* evaluate: end the program's unfinished line */
 
 /* Room for "0x" and the digits of an address. */
 #define E_DAP_ADDRESS_MAX 32
+
+/* gdb's adapter reads a program without a terminal from a pipe of its own, a
+   line at a time, and keeps a text with no line end to itself: a prompt while
+   the program is stopped, and at the end for good, as the pipe never closes
+   while gdb lives.  At each stop and at the end gdb is asked to write this
+   mark and a line end into that pipe (it is gdb's file 1): the text comes out
+   with them, and all the program printed before has come when the mark does. */
+#define DAP_TAIL_MARK "\x1e\x1f"
+#define DAP_TAIL_ASK  "python import os; os.write(1, b'\\x1e\\x1f\\n')"
 
 /* A DAP command name, as a request's owner keeps it for the waiting line. */
 #define DAP_CMD_MAX      48
@@ -182,7 +192,7 @@ struct e_dap_session {
                                  launch, before setBreakpoints (strict DAP order).*/
  int           listen_fd;     /* reverse TCP: waiting for the adapter to dial
                                  in, else -1                                    */
- char         *program_tty;   /* lldb-dap: the terminal the program gets, or NULL */
+ char         *program_tty;   /* the terminal the program has of its own (gdb, lldb-dap), or NULL */
  const char   *adapter_id;    /* the initialize request's adapterID              */
  int           step;          /* DAP_STEP_*: what the start waits for next       */
  int           goal;          /* the step at which the start is done             */
@@ -220,6 +230,8 @@ struct e_dap_session {
  int           exit_known;    /* the `exited` event named a code      */
  char         *exit_query;   /* gdb: what tells a signal's end from a code 0 */
  int           exit_query_sent;
+ int           end_line_asked; /* gdb was asked for the line the program ended on */
+ int           marks_due;     /* DAP_TAIL_MARKs asked for and not come back  */
  int           exit_code;     /* that code                           */
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
@@ -1070,6 +1082,46 @@ static void dap_breakpoint_event(e_dap_session *s, struct json_object *body)
 static void dap_out_end(e_dap_session *s);
 
 /**
+ * dap_ask_line_end - Ask gdb to end the line its program left unfinished,
+ * when gdb itself carries the program's output (no terminal: DAP_TAIL_ASK).
+ * @s: the session; gdb is the adapter that names an exit query.
+ *
+ * Nobody waits for the answer here: no key is held by it, and the text comes
+ * when the mark does (dap_line_end_came).
+ * Return: 1 when the question went out.
+ */
+static int dap_ask_line_end(e_dap_session *s)
+{
+ struct json_object *args;
+
+ if (!s->exit_query || s->program_tty)
+  return 0;
+ args = json_object_new_object();
+ json_object_object_add(args, "expression", json_object_new_string(DAP_TAIL_ASK));
+ json_object_object_add(args, "context", json_object_new_string("repl"));
+ if (dap_send_owned(s, "evaluate", args, DAP_REQ_TAIL) == DAP_NO_SEQ)
+  return 0;
+ s->marks_due++;
+ return 1;
+}
+
+/**
+ * dap_line_question_open - Does gdb still owe an answer to dap_ask_line_end?
+ * @s: the session.
+ * Return: 1 while one is unanswered, so a gdb that answers nothing is not
+ * asked at every stop.
+ */
+static int dap_line_question_open(const e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < DAP_PENDING_MAX; i++)
+  if (s->pending[i].kind == DAP_REQ_TAIL)
+   return 1;
+ return 0;
+}
+
+/**
  * dap_tell_stopped - The stop is located: tell the host and end the run.
  * @s: the session; @file, @line: the top frame's source (NULL, 0 when it
  * has none, e.g. Go's pre-main entry stop).
@@ -1084,6 +1136,9 @@ static void dap_tell_stopped(e_dap_session *s, const char *file, int line)
  s->run = DAP_RUN_STOPPED;
  s->stop_reported = 1;
  s->forward_output = 1;
+ /* Asked before the host can resume; not again while gdb owes an answer. */
+ if (!dap_line_question_open(s))
+  (void)dap_ask_line_end(s);
  if (s->host.on_stopped)
   s->host.on_stopped(file, line, s->stop_reason, s->host.ud);
 }
@@ -1681,6 +1736,7 @@ static void dap_disconnect_answered(e_dap_session *s)
 }
 
 static void dap_exit_query_answered(e_dap_session *s, struct json_object *m);
+static void dap_tail_answered(e_dap_session *s, struct json_object *m);
 
 /**
  * dap_answer_routed - Hand a response to the owner its kind names.
@@ -1718,6 +1774,9 @@ static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
    break;
   case DAP_REQ_EXITQUERY:
    dap_exit_query_answered(s, m);
+   break;
+  case DAP_REQ_TAIL:
+   dap_tail_answered(s, m);
    break;
   default:
    break;
@@ -1927,13 +1986,60 @@ static void dap_keep_start_words(e_dap_session *s, const char *txt)
  s->start_words_left_out += cut;
 }
 
+static void dap_end_go_on(e_dap_session *s);
+
+/**
+ * dap_mark_settled - One mark less is due: it came, or gdb refused to write
+ * it.  The end that waits for its own goes on once none is due.
+ * @s: the session.
+ */
+static void dap_mark_settled(e_dap_session *s)
+{
+ s->marks_due--;
+ if (!s->marks_due && s->end_line_asked && s->end_pending)
+  dap_end_go_on(s);
+}
+
+/**
+ * dap_line_end_came - The mark gdb was asked to write is back: what stands
+ * before it is a text the program left with no line end.
+ * @s: the session; @txt: the output event's text, holding DAP_TAIL_MARK.
+ *
+ * What the user gets: a prompt at the stop, a last text above the end line.
+ * The mark and the line end written with it are not shown.
+ */
+static void dap_line_end_came(e_dap_session *s, const char *txt)
+{
+ char *left = strndup(txt, (size_t)(strstr(txt, DAP_TAIL_MARK) - txt));
+
+ if (left && *left && s->forward_output && s->host.on_output)
+  s->host.on_output(left, s->host.ud);
+ free(left);
+ dap_mark_settled(s);
+}
+
+/**
+ * dap_tail_answered - gdb answered the question of an unfinished line.
+ * @s: the session; @m: the answer.
+ *
+ * A refusal (a gdb without Python) means no mark; else it is on its way.
+ */
+static void dap_tail_answered(e_dap_session *s, struct json_object *m)
+{
+ if (s->marks_due && dap_response_refused(m))
+  dap_mark_settled(s);
+}
+
 /**
  * dap_output_event - One "output" event: the program's words to the host.
  * @s: the session; @body: the event's body.
  *
- * An adapter that has no pty for the program (gdb, lldb-dap, the JVM's)
- * carries what the program prints here, so the user reads it in Messages
- * whatever the program printed and whenever it printed it.  Only the
+ * A program with a terminal of its own (gdb, lldb-dap: see
+ * e_dap_set_program_terminal) writes there, so what such an adapter says
+ * under "stdout" is its own: the line for a breakpoint it sets again when
+ * the program goes on, the child it let go.  Without a terminal (the JVM's
+ * adapters, or no pty to be had) what the program prints is carried here,
+ * so the user reads it in Messages whatever and whenever it printed.  Only the
  * program's own words go on: an adapter says its own under the same
  * categories while it starts (gdb's banner and its word for a mark it has
  * not placed yet, dlv's word for the build it began), and those stop at the
@@ -1949,12 +2055,19 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
  const char *txt = obj_str(body, "output");
  const char *cat = obj_str(body, "category");
 
+ if (s->marks_due && txt && strstr(txt, DAP_TAIL_MARK))
+ {
+  dap_line_end_came(s, txt);
+  return;
+ }
  if (!s->forward_output && txt && cat && strcmp(cat, DAP_OUT_STDERR) == 0)
   dap_keep_start_words(s, txt);
  if (!s->forward_output || !txt || !s->host.on_output)
   return;
  if (!dap_output_is_programs(obj_str(body, "category")))
   return;
+ if (s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0)
+  return;     /* the program writes to its terminal: these are the adapter's words */
  if (s->run == DAP_RUN_STOPPED &&
      (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt)))
   return;      /* gdb's word for the mark it set, or could not set, at this stop */
@@ -2019,12 +2132,29 @@ static int dap_end_waits_for_output(const e_dap_session *s)
 }
 
 /**
+ * dap_ask_last_line - Ask for the text the program ended on, and hold the end
+ * until its mark is back or the deadline passes.
+ * @s: the session, its program ended.
+ * Return: 1 when the question went out.
+ */
+static int dap_ask_last_line(e_dap_session *s)
+{
+ if (s->end_line_asked || !dap_end_waits_for_output(s) || !dap_ask_line_end(s))
+  return 0;
+ s->end_line_asked = 1;
+ dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
+ return 1;
+}
+
+/**
  * dap_end_go_on - The end of the program is to be told: through the
  * disconnect when the program's last words wait for it, else at once.
  * @s: the session.
  */
 static void dap_end_go_on(e_dap_session *s)
 {
+ if (dap_ask_last_line(s))
+  return;
  if (dap_end_waits_for_output(s) && e_dap_disconnect(s) == 0)
  {
   dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
@@ -2881,12 +3011,15 @@ void e_dap_set_panic_function(e_dap_session *s, const char *name)
 }
 
 /**
- * e_dap_set_program_terminal - Name the terminal lldb-dap gives its program.
+ * e_dap_set_program_terminal - Name the terminal the adapter's program has.
  * @s: the session, its launch not sent yet; @tty: the terminal's name.
  *
- * What the user gets: his program asks and is answered in Messages.  It goes
- * as lldb's own settings in the launch's initCommands: the launch's `stdio`
- * list, meant for this, is not taken by lldb-dap 21 (dap_add_lldb_settings).
+ * What the user gets: his program asks and is answered in Messages, and
+ * Messages shows none of the adapter's own lines as the program's
+ * (dap_output_event).  gdb is told the name in its command line; for lldb it
+ * goes as lldb's own settings in the launch's initCommands: the launch's
+ * `stdio` list, meant for this, is not taken by lldb-dap 21
+ * (dap_add_lldb_settings).
  */
 void e_dap_set_program_terminal(e_dap_session *s, const char *tty)
 {

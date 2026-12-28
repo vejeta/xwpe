@@ -12725,10 +12725,9 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  if (!s)
   e_d_pty_close();
  if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
- {
   e_dap_set_lldb(s);
+ if (e_d_dap_takes_terminal(adapter[0]))
   e_dap_set_program_terminal(s, e_d_pty_slave_name);
- }
  if (lang->panic_func)
   e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
