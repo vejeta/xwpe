@@ -10891,6 +10891,18 @@ static void e_prj_end(int result)
 }
 
 /**
+ * e_prj_end_unsaved - End the project build because a file was not saved.
+ *
+ * What the user gets: the status row's "not saved: nothing was built" stays,
+ * and nothing says a build failed when no compiler refused anything.
+ */
+static void e_prj_end_unsaved(void)
+{
+ g_build_chain_cancelled = 1;
+ e_prj_end(WPE_ESC);
+}
+
+/**
  * e_prj_step_done - A compile, ar or ranlib of the project has ended: go on
  * with the next file, or stop at the first file with errors.
  * @f: the top window; @result: the step's result; @data: unused.
@@ -11146,7 +11158,7 @@ static int e_prj_look_at_file(void)
  }
  if (!e_prj_save_file(k))
  {
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
   return(E_PRJ_WAIT);
  }
  e_prj_object_name(k);
@@ -11154,7 +11166,7 @@ static int e_prj_look_at_file(void)
 #ifdef CHECKHEADER
  if (e_check_header_refused())
  {
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
   return(E_PRJ_WAIT);
  }
 #endif
@@ -11303,7 +11315,7 @@ int e_c_project(FENSTER *f, e_build_cont done, void *data)
  if (e_prj_save_files())
   e_prj_run();
  else
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(0);

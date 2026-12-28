@@ -249,8 +249,7 @@ K5|result|we_prog.c|e_cl_project|2|returns the cancelled result code
 K5|result|we_prog.c|e_comp_start|6|returns the cancelled result code
 K5|result|we_prog.c|e_create_project|1|returns the cancelled result code
 K5|result|we_prog.c|e_exec_make|8|ends the build chain with its cancelled result
-K5|result|we_prog.c|e_prj_look_at_file|2|ends the project compile with its cancelled result when the window's save did not happen
-K5|result|we_prog.c|e_c_project|1|ends the project build with its cancelled result when a save at its start did not happen
+K5|result|we_prog.c|e_prj_end_unsaved|1|ends the project build with its cancelled result when a window's save did not happen
 K5|result|we_prog.c|e_install_lines_run|1|returns the cancelled result code
 K5|result|we_prog.c|e_install_run|1|returns the cancelled result code
 K5|result|we_prog.c|e_new_message|1|returns the cancelled result code

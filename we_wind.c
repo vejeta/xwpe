@@ -1905,6 +1905,25 @@ static int e_message_run(W_OPTSTR *o, const E_MsgTable *t, const E_MsgCheck *che
 }
 
 /**
+ * e_message_not_asked - A question that may not be put now: keep its words.
+ * @t: the buttons it would have had; @str: its words.
+ *
+ * What the user gets: a background job never opens a question over what he is
+ * typing.  Between two keys a notice says what would have been asked, and
+ * that nothing was done about it.
+ * Return: the table's answer for a question nobody answered.
+ */
+static int e_message_not_asked(const E_MsgTable *t, const char *str)
+{
+ char words[WPE_PAINT_NOTICE_TEXT];
+
+ wpe_ui_trace("question not asked %.40s", str);
+ (void)WPE_FMT_SHOWN(words, "Not asked, the editor was busy. Do it again. The question was: %s", str);
+ (void)wpe_paint_notice_keep(words, E_NOTICE_OK_BOX);
+ return(e_message_table_answer(t, E_MESSAGE_NOT_DRAWN));
+}
+
+/**
  * e_message_box - The message box: its text and the buttons of a table.
  * @t: the buttons; @title: the frame's title, NULL for "Message"; @str: the
  * text; @f: the window it is shown over; @crsw: the key Enter answers with,
@@ -1925,8 +1944,11 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
 {
  int ret;
  E_MsgBuild b;
- W_OPTSTR *o = e_init_opt_kst(f);
+ W_OPTSTR *o;
 
+ if (!wpe_paint_key_work_may())
+  return(e_message_not_asked(t, str));
+ o = e_init_opt_kst(f);
  if (!o)
   return(e_message_table_answer(t, E_MESSAGE_NOT_DRAWN));
 

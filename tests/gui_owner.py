@@ -413,12 +413,20 @@ class TaskStepUnderWait(OwnerFailure):
     under a wait, because the step's frames sit above the wait's."""
 
 
+class QuestionNotAsked(OwnerFailure):
+    """An editor's trace says a box was kept from opening inside a background
+    job ("question not asked"): the code that asked it has no place to ask
+    from, so the question must move to the user's key or to the turn.  A row
+    that provokes one on purpose says so with expect_not_asked."""
+
+
 # What an editor's own traces must never say, judged when the row ends it:
 # (the variable that names the trace, the line, the failure it is).
 TRACE_FAULTS = (
     ("XWPE_UI_TRACE", b"keys hold left open", KeysHoldLeftOpen),
     ("XWPE_AI_TRACE", b"kept wait outside a scope", WaitOutsideScope),
     ("XWPE_AI_TRACE", b"task step under a kept wait", TaskStepUnderWait),
+    ("XWPE_UI_TRACE", b"question not asked", QuestionNotAsked),
 )
 
 
@@ -3722,6 +3730,12 @@ class OwnedProcess:
         owner ends it when the session ends."""
         self.session_held = True
 
+    def expect_not_asked(self):
+        """Declare that the row has a background job ask a question, so this
+        editor's trace says "question not asked" by design.  Without this the
+        trace rule fails the row."""
+        self.not_asked_expected = True
+
     def expect_crash(self, sig):
         """Declare that this editor is made to die of the signal sig.
 
@@ -4060,6 +4074,8 @@ class OwnedProcess:
         for name, line, kind in TRACE_FAULTS:
             path = (self.env or {}).get(name)
             if not path or name not in self.trace_starts or not os.path.isabs(path):
+                continue
+            if kind is QuestionNotAsked and getattr(self, "not_asked_expected", False):
                 continue
             try:
                 with open(path, "rb") as fh:
