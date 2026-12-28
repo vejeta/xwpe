@@ -24,8 +24,9 @@ from wpe_driver import ALT, WpeSession, wait_until
 # The editor must be gone this long after the signal (idle machine; the owner
 # stretches every wait by the wait scale).
 EXIT_DEADLINE_S = 10
-# How long a save that cannot finish is given to show that it waits.
-HUNG_SAVE_WATCH_S = 1.5
+# How long a save that cannot finish is watched waiting: longer than the six seconds the end
+# keeps for its copies, within which a second signal is the same request.
+HUNG_SAVE_WATCH_S = 8
 # How often the end of the editor, or an adapter's answer, is looked for.
 EXIT_TURN_S = 0.1
 ADAPTER_TURN_S = 0.2
