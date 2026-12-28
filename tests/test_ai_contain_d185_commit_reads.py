@@ -68,7 +68,7 @@ import gdb
 state = [0]
 class Bp(gdb.Breakpoint):
     def stop(self):
-        if state[0] < 40:
+        if state[0] < 600:          # more than all the reads of every build: each build meets a new name
             open(%(dir)r + "/n%%d.c" %% state[0], "w").write("int n;\\n")
             state[0] += 1
         return False
@@ -98,15 +98,16 @@ def test_vA_a_write_put_back_around_the_diff_is_not_committed_unseen(tmp_path, m
 
 # @scenario SC-ai-contain-d185-c-path-set
 def test_vP_a_path_the_first_read_did_not_name_is_read_before_it_is_committed(tmp_path, monkeypatch):
-    """n.c appears at the first read; the review is built again and n.c is committed as shown.
-    Red when the check that both builds name the same paths always says yes."""
+    """n.c appears at the first read; the review is built again and lists it.  Nothing of the run's wrote it, so `c`
+    leaves it out and names it.  Red when the check that both builds name the same paths always says yes."""
     ws = tmp_path / "ws"
     _repo(ws)
     before = _head(ws, tmp_path)
     _under_gdb(tmp_path, monkeypatch, GDB_NEW_ONCE % {"path": str(ws / "n.c")})
     shown, trace = _session(tmp_path, ws, RUN_EDIT, _c_now)
     assert _head(ws, tmp_path) != before, trace[-800:] + shown
-    assert "n.c" in _out(ws, tmp_path, "ls-tree", "-r", "--name-only", "HEAD"), shown
+    assert "n.c" not in _out(ws, tmp_path, "ls-tree", "-r", "--name-only", "HEAD"), shown
+    assert "not committed, changed by it or by you: n.c" in _flat(shown), shown
 
 
 # @scenario SC-ai-contain-d185-c-unread-rows

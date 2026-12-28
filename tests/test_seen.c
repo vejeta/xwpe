@@ -1406,10 +1406,22 @@ static void test_the_disk_rows(void)
  seen_rows_remove(base);
 }
 
+/** Which file systems have their change times read: the local ones, by the number statfs gives each. */
+static void test_the_dated_file_systems(void)
+{
+ chk_int("ext2, ext3 and ext4 are dated", wpe_seen_fs_stamps_here(0xEF53UL), 1);
+ chk_int("tmpfs is dated", wpe_seen_fs_stamps_here(0x01021994UL), 1);
+ chk_int("btrfs is dated", wpe_seen_fs_stamps_here(0x9123683EUL), 1);
+ chk_int("xfs is dated", wpe_seen_fs_stamps_here(0x58465342UL), 1);
+ chk_int("NFS has its server's clock", wpe_seen_fs_stamps_here(0x6969UL), 0);
+ chk_int("a FUSE folder is not dated", wpe_seen_fs_stamps_here(0x65735546UL), 0);
+}
+
 int main(void)
 {
  if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
   return 2;
+ test_the_dated_file_systems();
  test_the_table();
  test_the_disk_rows();
  printf("test_seen: %d failure(s), %d skip(s)\n", fails + test_dir_failures, skips);

@@ -112,8 +112,9 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmglfo"
-#define KEPT_LETTERS_ASKS "ENDXMGLFO"
+#define KEPT_LETTERS      "endxmglfok"
+#define KEPT_LETTERS_ASKS "ENDXMGLFOK"
+#define KEPT_LINK_OVER    'k'          /* WPE_KEPT_CHANGED: the run left a link under the name, @after is that link's */
 #define KEPT_HIS_OVER     'o'          /* WPE_KEPT_CHANGED: the run put a file of his in the place of the old one */
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
 #define KEPT_LINKED_IN    'l'          /* WPE_KEPT_MADE, a name for a file that has another one elsewhere */
@@ -128,6 +129,7 @@ static char kept_letter(const WpeKeptFile *f)
  if (f->linked_in && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_LINKED_IN);
  if (f->mark[0] && f->what == WPE_KEPT_BITS) at = strchr(KEPT_LETTERS, KEPT_SHUT_FOLDER);
  if (f->his_over && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_HIS_OVER);
+ if (f->link && f->after[0] && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_LINK_OVER);
  if (at && !f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
@@ -146,6 +148,8 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  if (f->linked_in) f->what = WPE_KEPT_MADE;
  f->his_over = (char)f->what == KEPT_HIS_OVER;
  if (f->his_over) f->what = WPE_KEPT_CHANGED;
+ f->link = (char)f->what == KEPT_LINK_OVER;
+ if (f->link) f->what = WPE_KEPT_CHANGED;
  return 0;
 }
 

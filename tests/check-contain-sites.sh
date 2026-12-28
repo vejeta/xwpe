@@ -753,9 +753,10 @@ scan_scratch() {
 }
 # Rule 33 (over the text with its literals kept): the places a git is told to keep its objects and
 # its index are spelled in the builder of a read's exports and in the lines that make their own
-# (the checkpoint's, the one that makes it again for the next editor, and the hooks'), nowhere else.
+# (the checkpoint's, the one that makes it again for the next editor, and the hooks', in a private
+# copy and on the user's own files), nowhere else.
 scan_object_index_names() {
-  scan_outside_unit '(GIT_OBJECT_DIRECTORY|GIT_INDEX_FILE)=' 'ws_git_store_exports[(]|WS_CHECKPOINT_LINE|WS_TAKE_UP_LINE|WS_HOOKRUN_FMT|WS_COMMIT_FMT'
+  scan_outside_unit '(GIT_OBJECT_DIRECTORY|GIT_INDEX_FILE)=' 'ws_git_store_exports[(]|WS_CHECKPOINT_LINE|WS_TAKE_UP_LINE|WS_HOOKRUN_FMT|WS_HOOKCMT_FMT|WS_COMMIT_FMT'
 }
 # Rule 34 (over the text with its literals kept): no line of the editor's git makes a folder; the
 # editor makes them in the room before the start.

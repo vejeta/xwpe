@@ -2023,8 +2023,8 @@ int wpe_paint_keys_take_ahead(void)
 {
  int dropped = 0, esc;
 
- if (!paint_desk_known || !paint_desk.typed_take)
-  return 0;
+ if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
+  return 0;                  /* under a waiting box the keys are the box's: its Esc is not type-ahead of a file written there */
  paint_ctrl_c_seen = 0;
  esc = paint_keys_take_all_whole(&dropped);
  paint_ahead_n = paint_kept_n;       /* what the work must hand back, whatever it does */
@@ -2047,7 +2047,7 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 {
  int (*take)(WpeTypedKey *);
 
- if (!paint_desk_known)
+ if (!paint_desk_known || paint_hold_depth > 0)
   return 0;
  take = paint_desk.typed_look ? paint_desk.typed_look : paint_desk.typed_take;
  if (take == NULL)
