@@ -1502,7 +1502,9 @@ branch only (@code{includeIf "onbranch:..."}) or only once there is a certain
 remote (@code{includeIf "hasconfig:remote..."}).  A file outside the
 workspace that the repository's config includes is shown read-only to the git
 that is asked, never to the assistant's commands, and only the hooks folder
-is taken from it.  Not covered: a repository whose top is above the
+is taken from it.  git is asked whose home a @file{~name} path means at
+each new task: a home that changes while a task runs is seen at the next
+one.  Not covered: a repository whose top is above the
 workspace; the hooks folder it names is protected only if it is @file{.git},
 @file{.husky} or another name above.
 

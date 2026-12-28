@@ -475,7 +475,7 @@ static int gf_prefix_known;
 /* What git said of each "~name": the home it gave ("" for a name it has none for), the one it gave before when
    that changed in this task (else NULL), and whether it is to be asked anew, a new task having begun.  A name that is
    not here has not been asked. */
-typedef struct { char *name, *home, *was; int ask; } GfHome;
+typedef struct { char *name, *home, *was; int ask, away; } GfHome;       /* away: git had none when last asked */
 static GfHome gf_homes[GF_HOMES_MAX];
 static size_t gf_nhomes;
 
@@ -496,7 +496,7 @@ int wpe_gitfacts_next_home_to_ask(size_t *at, char *name, size_t sz)
  while (*at < gf_nhomes) {
   const GfHome *h = &gf_homes[(*at)++];
 
-  if ((h->ask || !h->home[0]) && wpe_path_copy(name, sz, h->name) == 0)
+  if ((h->ask || h->away || !h->home[0]) && wpe_path_copy(name, sz, h->name) == 0)
    return 1;
  }
  return 0;
@@ -514,6 +514,7 @@ static void gf_home_new_answer(GfHome *h, const char *home)
  char *copy;
 
  h->ask = 0;
+ h->away = !home[0];
  if (!home[0] || strcmp(home, h->home) == 0 || (copy = strdup(home)) == NULL)
   return;
  free(h->was);
@@ -527,7 +528,7 @@ static void gf_home_new_answer(GfHome *h, const char *home)
 /** wpe_gitfacts_home_set - See we_gitfacts.h. */
 void wpe_gitfacts_home_set(const char *name, const char *home)
 {
- GfHome *kept = gf_home_found(name, strlen(name)), added = { NULL, NULL, NULL, 0 };
+ GfHome *kept = gf_home_found(name, strlen(name)), added = { NULL, NULL, NULL, 0, 0 };
 
  if (kept) {
   gf_home_new_answer(kept, home);
@@ -1289,11 +1290,34 @@ const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const
  return kept;
 }
 
+/**
+ * gf_homes_forget_homeless - Forget the names git had no home for: a config that still has one has it asked again,
+ * and one that was taken out costs nothing and holds no place among the names.  Their answers are asked again.
+ */
+static void gf_homes_forget_homeless(void)
+{
+ size_t i, kept = 0;
+
+ for (i = 0; i < gf_nhomes; i++) {
+  if (gf_homes[i].home[0]) {
+   gf_homes[kept++] = gf_homes[i];
+   continue;
+  }
+  free(gf_homes[i].name);
+  free(gf_homes[i].home);
+  free(gf_homes[i].was);
+ }
+ if (kept < gf_nhomes)
+  gf_named_answers_stale();
+ gf_nhomes = kept;
+}
+
 /** wpe_gitfacts_homes_new_task - See we_gitfacts.h. */
 void wpe_gitfacts_homes_new_task(void)
 {
  size_t i;
 
+ gf_homes_forget_homeless();
  for (i = 0; i < gf_nhomes; i++) {
   free(gf_homes[i].was);
   gf_homes[i].was = NULL;

@@ -1092,19 +1092,192 @@ def _refusing_each_box(tmp_path, ws, env, turns, at_first_wait=None):
     return _trace_text(trace), pane
 
 
+def _tasks(tmp_path, ws, env, tasks, between=None):
+    """Run @tasks (each a list of turns) at auto in one editor, keeping what each wrote and refusing every box.
+    @between maps a task's index to a call made before it.  Return: the trace and the pane's text, scrolled back to
+    the line that says why git was not asked."""
+    trace = tmp_path / "trace.txt"
+    reply = "@@TURN@@".join("@@TURN@@".join(turns + ["DONE t"]) for turns in tasks)
+    env = dict(env, XWPE_AI_ENABLE="1", XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY=reply, XWPE_AI_POLICY="auto",
+               XWPE_AI_TRACE=str(trace), XDG_STATE_HOME=str(tmp_path / "state"))
+    boxed = gui_owner.box_settled("diff-box")
+    refused = 0
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        for number in range(len(tasks)):
+            (between or {}).get(number, lambda: None)()
+            had, done = len(_trace_text(trace)), _trace_text(trace).count(RUN_DONE)
+            for k in (ALT.AI, "g", "go", "\r"):
+                s.key(k)
+
+            def over():
+                now = _trace_text(trace)
+                return now.count(RUN_DONE) > done or REVIEW_SETTLED in now[had:]
+
+            while True:
+                assert wait_until(s, lambda: _trace_text(trace).count(boxed) > refused or over(), 90,
+                                  what="a box, or the end"), _trace_text(trace)[-1500:]
+                if _trace_text(trace).count(boxed) <= refused:
+                    break
+                refused += 1
+                s.key("n", delay=0.8)
+            if number + 1 < len(tasks) and wait_until(s, lambda: REVIEW_SETTLED in _trace_text(trace)[had:], 30,
+                                                      what="the review"):
+                kept = _trace_text(trace).count("changeset keep all")
+                for k in (ALT.AI, "o", "a"):
+                    s.key(k, delay=0.8)
+                assert wait_until(s, lambda: _trace_text(trace).count("changeset keep all") > kept, 30,
+                                  what="the review's answer"), _trace_text(trace)[-1500:]
+        pane = "\n".join(pane_text_with_history(s, ["ran out of time", "git gave no answer"]))
+    return _trace_text(trace), pane
+
+
+def _homes_from_a_file(tmp_path, first):
+    """A stand-in git whose answer about any name is the word in ws/answer: home1 or home2 (two folders in the
+    workspace), none, fails, killed, hangs or slow.  Return: the workspace, the environment, the answer file."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    answer = ws / "answer"
+    answer.write_text(first + "\n")
+    for i in "12":
+        (ws / ("home" + i) / "hooks").mkdir(parents=True)
+        (ws / ("home" + i) / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / ("shared" + i)))
+        (ws / ("shared" + i)).mkdir()
+    does = program_gate.sleeping_program(
+        'case "$(cat %s)" in home1) echo %s; exit 0;; home2) echo %s; exit 0;; none) exit 128;; fails) exit 3;; '
+        'killed) kill -9 $$;; hangs) sleep 1000;; slow) sleep 3; exit 128;; esac',
+        "the row proves what a user database that is slow, or never answers, costs")
+    env = _git_saying(tmp_path, "xwpe.home", does % (shlex.quote(str(answer)), shlex.quote(str(ws / "home1")),
+                                                     shlex.quote(str(ws / "home2"))))
+    return ws, env, answer
+
+
+def _taking_a_file_of(ws, name=NOBODY):
+    _git(ws, "config", "includeIf.onbranch:%s.path" % name, "~%s/feat.cfg" % name)
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("failure", ["fails", "killed"])
+def test_a_name_git_gives_no_answer_about_leaves_the_writes_asking(tmp_path, failure):
+    """git answers in one task and fails about the same name in the next: the home may have moved, so the writes of
+    that task ask and the pane says why."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "home1")
+    _taking_a_file_of(ws)
+    txt, pane = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], [_writing("shared2/pre-commit")]],
+                       {1: lambda: answer.write_text(failure + "\n")})
+    assert (ws / "n0.txt").exists() and not (ws / "shared2" / "pre-commit").exists(), txt[-1500:]
+    assert "git gave no answer" in pane, pane[-600:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_home_that_comes_after_no_such_user_is_asked_about_at_the_next_write(tmp_path):
+    """git had a home, then says there is no such user, then gives another one, within a task: asked about."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "home1")
+    _taking_a_file_of(ws)
+    second = [_writing("n1.txt"), "TOOL run_command echo home2 > answer", _writing("shared2/pre-commit")]
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], second], {1: lambda: answer.write_text("none\n")})[0]
+    assert (ws / "n1.txt").exists() and not (ws / "shared2" / "pre-commit").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_with_no_home_at_one_task_is_asked_about_at_the_next(tmp_path):
+    """There is no such user in one task and there is in the next, nothing else changed: the folder behind it asks."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "none")
+    _taking_a_file_of(ws)
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], [_writing("shared2/pre-commit")]],
+                 {1: lambda: answer.write_text("home2\n")})[0]
+    assert (ws / "n0.txt").exists() and not (ws / "shared2" / "pre-commit").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_taken_out_of_the_config_is_not_asked_about_again(tmp_path):
+    """git had no home for a name and the user takes it out of the config: a user database that then hangs costs the
+    next task nothing."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "none")
+    _taking_a_file_of(ws)
+
+    def taken_out():
+        _git(ws, "config", "--unset", "includeIf.onbranch:%s.path" % NOBODY)
+        answer.write_text("hangs\n")
+
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], [_writing("n1.txt"), _writing("n2.txt")]], {1: taken_out})[0]
+    assert (ws / "n1.txt").exists() and (ws / "n2.txt").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_no_such_user_in_later_tasks_does_not_take_a_known_home_away(tmp_path):
+    """The user database is away for two tasks after git gave a home: its hooks folder still asks in the second."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "home1")
+    _taking_a_file_of(ws)
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], [_writing("n1.txt")], [_writing("shared1/pre-commit")]],
+                 {1: lambda: answer.write_text("none\n")})[0]
+    assert not (ws / "shared1" / "pre-commit").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_old_home_is_guarded_only_until_the_next_task(tmp_path):
+    """A home moves.  In the task after the one that saw it, once git is asked again, the old folder is ordinary."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "home1")
+    _taking_a_file_of(ws)
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], [_writing("n1.txt")], [_writing("shared1/pre-commit")]],
+                 {1: lambda: answer.write_text("home2\n"), 2: lambda: _git(ws, "config", "x.y", "z")})[0]
+    assert (ws / "shared1" / "pre-commit").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_a_hooks_path_under_a_home_that_moves_is_guarded_at_both(tmp_path):
+    """core.hooksPath itself is "~name/...", for another branch: after a move the old folder and the new one ask."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "home1")
+    (ws / "feat.cfg").write_text("[core]\n\thooksPath = ~%s/hooks\n" % NOBODY)
+    _git(ws, "config", "includeIf.onbranch:feat.path", "../feat.cfg")
+    second = [_writing("home2/hooks/pre-commit"), _writing("home1/hooks/pre-commit")]
+    txt = _tasks(tmp_path, ws, env, [[_writing("n0.txt")], second], {1: lambda: answer.write_text("home2\n")})[0]
+    assert not (ws / "home2" / "hooks" / "pre-commit").exists(), txt[-1500:]
+    assert not (ws / "home1" / "hooks" / "pre-commit").exists(), txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_user_database_that_turns_slow_during_a_task_is_said_to_be_late(tmp_path):
+    """Names git had no home for are asked again at each write; when that now takes longer than the limit, the write
+    asks and the pane says the question ran out of time."""
+    ws, env, answer = _homes_from_a_file(tmp_path, "none")
+    for i in range(6):
+        _taking_a_file_of(ws, "%s%d" % (NOBODY, i))
+    turns = [_writing("n0.txt"), "TOOL run_command echo slow > answer", _writing("n1.txt")]
+    txt, pane = _tasks(tmp_path, ws, env, [turns])
+    assert (ws / "n0.txt").exists() and not (ws / "n1.txt").exists(), txt[-1500:]
+    assert "ran out of time" in pane, pane[-600:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_the_limit_of_the_names_is_each_questions_own(tmp_path):
+    """Three names take git 3 s each: every question, the write's and the checkpoint's, in this task and in the next,
+    has the whole limit for them, so none of four writes asks and the checkpoint knows what steers git."""
+    ws, env, _ = _homes_from_a_file(tmp_path, "slow")
+    for i in range(3):
+        _taking_a_file_of(ws, "%s%d" % (NOBODY, i))
+    names = ["n0.txt", "n1.txt", "n2.txt", "n3.txt"]
+    txt = _tasks(tmp_path, ws, env, [[_writing(n) for n in names[:3]], [_writing(names[3])]])[0]
+    assert all((ws / n).exists() for n in names), txt[-1500:]
+    assert "what steers git is not whole" not in txt, txt[-1500:]
+
+
 # @scenario SC-ai-contain-r5-facts-include
 def test_a_slow_user_database_costs_one_limit_for_all_the_names(tmp_path):
     """Each name takes git seconds: the question ends at its limit, not the limit once for each name, the writes
-    ask and the pane says why."""
-    ws = tmp_path / "ws"
-    _repo(ws)
+    ask and the pane says why.  A later task, the names gone from the config, asks nothing."""
+    ws, env, _ = _homes_from_a_file(tmp_path, "slow")
     for i in range(10):
-        _git(ws, "config", "includeIf.onbranch:feat%d.path" % i, "~%s%d/feat.cfg" % (NOBODY, i))
-    slow = program_gate.sleeping_program("sleep 3; exit 128", "the row proves what a slow user database costs")
-    env = _git_saying(tmp_path, "xwpe.home", slow)
-    txt, pane = _refusing_each_box(tmp_path, ws, env, [_writing("n0.txt"), _writing("n1.txt")])
+        _taking_a_file_of(ws, "%s%d" % (NOBODY, i))
+
+    def taken_out():
+        for i in range(10):
+            _git(ws, "config", "--unset", "includeIf.onbranch:%s%d.path" % (NOBODY, i))
+
+    txt, pane = _tasks(tmp_path, ws, env, [[_writing("n0.txt"), _writing("n1.txt")], [_writing("n2.txt")]],
+                       {1: taken_out})
     assert not (ws / "n0.txt").exists() and not (ws / "n1.txt").exists(), txt[-1500:]
     assert "ran out of time" in pane, pane[-600:]
+    assert (ws / "n2.txt").exists(), txt[-1500:]
 
 
 # @scenario SC-ai-contain-r5-facts-include

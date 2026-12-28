@@ -29,7 +29,8 @@ Bugs fixed in 1.6.x:
   is looked into now, by git, and Esc stops the wait; the names of one question
   share one time limit.  A home is asked for again at each new task, and one
   that changed guards both folders for that task.  A name git knows no home for
-  is asked about again at each write.
+  is asked about again at each write.  If git gives no answer about a name, the
+  writes of that task ask and the pane says so.
 * A git that could not say where it is installed made the assistant ask before
   every write, when a config wrote a path as "%(prefix)/...".
 * A hooks folder or an included file that your git config writes as

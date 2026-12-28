@@ -197,7 +197,8 @@ const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const
    had none for, or one not asked yet in this task.  1 with it in @name, else
    0. */
 int wpe_gitfacts_next_home_to_ask(size_t *at, char *name, size_t sz);
-/* A new task begins: every home is asked for anew.  Another home than the one
+/* A new task begins: the names git had no home for are forgotten, and every
+   home kept is asked for anew.  Another home than the one
    kept takes its place, the old one guarded until the next task, and the kept
    answers that hung on a name are asked again.  "No home" displaces none. */
 void wpe_gitfacts_homes_new_task(void);
