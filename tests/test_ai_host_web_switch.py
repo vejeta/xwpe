@@ -15,7 +15,7 @@ import os
 import procinfo
 from build_config import requires
 from test_ai_typed_through import WAITS, Typist
-from wpe_driver import ALT, OwnWaySession, pane_text_with_history, wait_screen, wait_until
+from wpe_driver import ALT, OwnWaySession, go_to_the_pane, pane_text_with_history, wait_screen, wait_until
 
 pytestmark = requires("enable-ai-agent-host")
 
@@ -44,8 +44,14 @@ while True:
         break
     turn += 1
     mode = open(os.path.join(OUT, "mode.txt")).read()
-    tools = ["Read"] if "--disallowedTools" in sys.argv else ["Read", "WebSearch", "WebFetch"]
+    tools = ["Read", "WebSearch", "WebFetch"]
+    if "--disallowedTools" in sys.argv and mode != "lists":
+        tools = ["Read"]
+    if mode == "mute":
+        signal.pause()                                  # it says nothing at all, and hears no interrupt
     emit({"type": "system", "subtype": "init", "session_id": %r, "tools": tools})
+    if mode == "deaf":
+        signal.pause()                                  # it gave its session word and hears no interrupt
     if mode == "half":
         say("HALF-AN-ANSWER")
         signal.pause()
@@ -87,7 +93,7 @@ class Stand:
         self.xwperc.write_text("[Programming]\nAIWeb : %s\n" % ("on" if web else "off"))
         script = ENGINE % (str(self.out), WORD)
         self.env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
-                    "XDG_STATE_HOME": str(home / "state"), "XWPE_AI_ENABLE": "1","XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "ask",
+                    "XDG_STATE_HOME": str(home / "state"), "XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "ask",
                     "XWPE_AI_CONTAIN_FORCE": "none", "XWPE_AI_TRACE": str(self.trace),
                     "XWPE_UI_TRACE": str(self.out / "ui.trace")}
         if own:
@@ -278,3 +284,39 @@ def test_the_web_switched_on_is_said_to_wait_for_the_next_session(tmp_path):
         _turn_done(s, stand, "goal two", count=2)
     assert "it takes effect with the next session" in pane, pane
     assert len(stand.noted("pid.txt").split()) == 1, "the running engine was ended"
+
+
+# @scenario SC-ai-sandbox-webswitch-9
+def test_a_web_tool_the_start_refused_is_still_refused_after_the_web_is_switched_on(tmp_path):
+    """The record is judged by what the engine was started with: one started without the web must not list it."""
+    stand = Stand(tmp_path, web=False)
+    with stand.editor() as s:
+        _turn_done(s, stand, "goal one")
+        stand.mode("lists")
+        _turn_the_web(s, stand, "on")
+        _turn_done(s, stand, "goal two", count=2)
+    assert "host init refused" in stand.traced(), \
+        "a tool the start had refused passed once the switch was turned:\n" + stand.traced()
+
+
+# @scenario SC-ai-sandbox-webswitch-10
+def test_the_web_turned_on_from_the_first_use_notice_is_said_to_wait_too(tmp_path):
+    stand = Stand(tmp_path, web=False)
+    stand.xwperc.write_text("[Programming]\nAISearchURL : http://127.0.0.1:9/search?q=%s\n")     # never asked
+    stand.env.update({"XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "TOOL web_search x@@TURN@@DONE",
+                      "XWPE_AI_POLICY": "auto"})     # the search itself asks nothing
+    with stand.editor() as s:
+        _turn_done(s, stand, "goal one")
+        s.key(ALT.AI)
+        s.key("a", delay=0.8)
+        s.key("news?")
+        s.key("\r", delay=1.0)
+        assert wait_screen(s, "enable web access", tmo=WAIT_S), "no notice:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: "question settled" in stand.traced(), WAIT_S, what="the notice to settle")
+        s.key("y", delay=1.0)
+        assert wait_until(s, lambda: "chat web access enabled" in stand.traced(), WAIT_S, what="the yes"), \
+            "\n".join(s.display())
+        assert wait_until(s, lambda: "chat done" in stand.traced(), WAIT_S, what="the chat's turn to end")
+        go_to_the_pane(s)
+        pane = "\n".join(pane_text_with_history(s, ["it takes effect with the next session"]))
+    assert "it takes effect with the next session" in pane, pane

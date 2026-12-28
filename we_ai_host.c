@@ -109,6 +109,7 @@ struct wpe_host {
  int             text_seen;             /* assistant text streamed this turn */
  int             init_refused;          /* the init event named something wider than asked: the session is over */
  int             own_command;           /* the engine is a command the user wrote, asked for nothing */
+ int             started_with_web;      /* the web switch as the engine was started: what its tools are judged by */
  char            start_dir[WPE_PATH_SIZE];        /* the folder it was started in, "" when it was the editor's */
  char            start_told[WPE_HOST_INIT_WHY_MAX];  /* what the pane was last told of a start record */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
@@ -1994,6 +1995,7 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
  h->out_fd = h->child.out_fd;
  h->adapter = e_ai_host_adapter;
  h->own_command = hostcmd && hostcmd[0];
+ h->started_with_web = wpe_ai_web_state() == WPE_AI_WEB_ON;
  if (cwd && wpe_path_copy(h->start_dir, sizeof h->start_dir, cwd))
   wpe_ai_trace("host start folder not kept: its record's folder is not judged");
  wpe_http_stream_init(&h->hs);
@@ -2322,6 +2324,19 @@ static void host_tell_start(wpe_host *h, const char *why, const wpe_host_events 
 }
 
 /**
+ * host_web_holds - May the engine's start record list the web tools?
+ *
+ * The built-in engine got or was refused them as it was started, whatever the switch says since.  A command of the
+ * user's own was given neither, so what the pane tells them of it goes by the switch as it is now.
+ */
+static int host_web_holds(const wpe_host *h)
+{
+ if (h->own_command)
+  return wpe_ai_web_state() == WPE_AI_WEB_ON;
+ return h->started_with_web;
+}
+
+/**
  * host_init_refused - Judge the engine's init event against what the editor asked for.
  * @h: the session; @o: the parsed event; @ev, @ud: where the sentence goes.
  *
@@ -2338,7 +2353,7 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
  char why[WPE_HOST_INIT_WHY_MAX];
  int verdict;
  ask.permission_mode = HOST_MODE_ASK;
- ask.refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
+ ask.refused_tools = host_web_holds(h) ? NULL : web_tools;
  ask.own_command = h->own_command;
  ask.cwd = h->start_dir[0] ? h->start_dir : NULL;
  verdict = wpe_host_init_gate(o, &ask, why, sizeof why);

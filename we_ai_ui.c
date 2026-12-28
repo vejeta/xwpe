@@ -20269,6 +20269,16 @@ static void ai_opt_engine_say(void)
 static void host_web_switched(int was_on);   /* with the hosted engine, below */
 #endif
 
+/** ai_web_reaches_engine - The web switch was turned (Options > AI or the first-use notice): tell a running engine. */
+static void ai_web_reaches_engine(int was_on)
+{
+#ifdef WPE_AI_AGENT_HOST
+ host_web_switched(was_on);
+#else
+ (void) was_on;
+#endif
+}
+
 /**
  * ai_opt_after_close - What Ok of Options > AI brings once the dialog is gone.
  * @agent_follows: 1 when the agent followed the pick of the backend; @web_was_on: the web switch before Ok.
@@ -20278,11 +20288,7 @@ static void host_web_switched(int was_on);   /* with the hosted engine, below */
 static void ai_opt_after_close(int agent_follows, int web_was_on)
 {
  if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
-#ifdef WPE_AI_AGENT_HOST
- host_web_switched(web_was_on);
-#else
- (void) web_was_on;
-#endif
+ ai_web_reaches_engine(web_was_on);
 }
 
 int e_ai_options(FENSTER *f)
@@ -25940,6 +25946,7 @@ static int ai_web_notice(FENSTER *f)
    wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
    ai_persist_settings(f);
    wpe_ai_trace("chat web access enabled");
+   ai_web_reaches_engine(0);            /* never answered until now, so it was not on */
    return 1;
   }
  }
@@ -28707,7 +28714,22 @@ static void host_talk_end_turn(FENSTER *f)
 }
 
 /**
- * host_note_unheard_end - Note, as the session ends, whether the engine ended before its first event with an exit
+ * host_talk_keep_cut_off - The session ends in a turn the user stopped (Esc): keep what /resume needs.
+ *
+ * What the user gets: an engine that did not end the turn he interrupted is ended, and if it had given its session
+ * word, the goal and the word are kept, so /resume goes on with that talk also when it was its first turn.
+ */
+static void host_talk_keep_cut_off(void)
+{
+ if (!g_host || !g_host_turn || !g_host_interrupting || !g_host_talk || !*wpe_host_session_id(g_host))
+  return;
+ host_talk_take_turn();
+ host_talk_keep_word();
+ g_host_resumed = 0;                    /* he stopped it: it did not fail to go on */
+}
+
+/**
+ * host_note_unheard_end -Note, as the session ends, whether the engine ended before its first event with an exit
  * that is not 0: that is how a resume it refuses looks, whatever its words, so the editor goes by that and not by words
  * (the engine's error stream goes nowhere: a program the engine starts could write whatever it likes there).
  */
@@ -29007,6 +29029,7 @@ static void e_ai_host_end(const char *why)
  host_end_deferred_clear();
  host_deadline_disarm();
  host_live_end();
+ host_talk_keep_cut_off();
  if (ai_question_waits_in_host())
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;

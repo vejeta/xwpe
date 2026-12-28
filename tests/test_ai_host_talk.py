@@ -17,6 +17,7 @@ import os
 import pytest
 
 from build_config import requires
+from test_ai_host_web_switch import WORD as STAND_WORD, Stand
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
 
 pytestmark = requires("enable-ai-agent-host")
@@ -642,3 +643,43 @@ def test_with_no_state_folder_nothing_is_kept_and_the_pane_says_so(tmp_path):
             "the pane does not say that nothing is kept:\n" + "\n".join(s.display())
     assert not glob.glob(str(blocker / "**" / "*.session"), recursive=True)
     assert not _talk_of_the_engine(ws)
+
+
+def _cut_off_the_first_turn(s, stand):
+    """Esc in a first turn whose engine does not end it: the session ends at the interrupt's bound."""
+    s._drain(0.5)
+    s.key(ALT.AI)
+    s.key("g")
+    s._drain(0.5)
+    s.key("goal one")
+    s.key("\r", delay=0.8)
+    assert wait_until(s, lambda: stand.noted("pid.txt") and "host send" in stand.traced(), WAIT_S,
+                      what="the turn to be sent")
+    s.key("\033", delay=0.5)
+    assert wait_until(s, lambda: "host end notice=" in stand.traced(), WAIT_S, what="the session to end"), \
+        "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("mode", ["deaf", "mute"])
+def test_a_first_turn_cut_off_keeps_the_session_word_the_engine_gave(tmp_path, mode):
+    """"deaf" gave its session word before it stopped listening; "mute" gave none, and /resume says so."""
+    stand = Stand(tmp_path, web=False, mode=mode)
+    stand.env["XWPE_AI_TOOL_TIMEOUT"] = "3"          # the bound of an interrupt
+    with stand.editor() as s:
+        _cut_off_the_first_turn(s, stand)
+        stand.mode("")
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("/resume")
+        s.key("\r", delay=0.8)
+        if mode == "deaf":
+            assert wait_until(s, lambda: "host result" in stand.traced(), WAIT_S, what="the resumed turn"), \
+                "nothing to resume:\n" + "\n".join(s.display())
+        else:
+            pane = "\n".join(pane_text_with_history(s, ["no talk with this engine is kept for this folder"]))
+    if mode == "deaf":
+        assert "--resume " + STAND_WORD in stand.noted("argv.txt").splitlines()[-1], stand.noted("argv.txt")
+    else:
+        assert "no talk with this engine is kept for this folder" in pane, pane

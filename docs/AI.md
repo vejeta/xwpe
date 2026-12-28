@@ -517,9 +517,12 @@ A hosted engine keeps the tools and the network it was started with. So when
 you switch the web off, a running built-in engine that was started with it is
 ended at once, in the middle of a turn too, its changes are reviewed as after
 any session, and `/resume` goes on with the same talk without the web, when the
-engine had answered in it. When you switch the web on, the pane says that it
-takes effect with the next session. A command of your own gets nothing from the
-switch and goes on.
+engine had answered in it. The engine is sent SIGTERM, and SIGKILL two seconds
+later if it is still there. When you switch the web on, in Options or at the
+first-use notice, the pane says that it takes effect with the next session. A
+command of your own gets nothing from the switch and goes on. When `Esc` in a
+turn ends the session, because the engine did not end the turn, `/resume` goes
+on with that talk if the engine had given its session word.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session
