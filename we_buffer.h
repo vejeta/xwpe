@@ -82,6 +82,9 @@
                                         a line: an Undo that gives it back gives the line */
 #define E_UNDO_KEY_AT         8192   /* key_at holds the cursor as the key that made the step was
                                         pressed: an Undo puts it back there */
+#define E_UNDO_REDO_CURSOR   16384   /* a Redo of this step ends with the cursor at redo_at, the
+                                        block as the records give it (a key that moved the cursor
+                                        behind its last change) */
 #define E_UNDO_BLOCK_KINDS (E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE)
 
 /* No two flags of a record share a bit: a flag added on another branch with the same
@@ -89,11 +92,11 @@
 #define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
                           E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
                           E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL | E_UNDO_CARET_LEFT | \
-                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE | E_UNDO_KEY_AT)
+                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE | E_UNDO_KEY_AT | E_UNDO_REDO_CURSOR)
 #define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
                           E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
                           E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL + E_UNDO_CARET_LEFT + \
-                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE + E_UNDO_KEY_AT)
+                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE + E_UNDO_KEY_AT + E_UNDO_REDO_CURSOR)
 _Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */
@@ -202,6 +205,7 @@ int    e_buffer_first_misplaced(BUFFER *b);
 void   e_buffer_pos_set(BUFFER *b, POINT *p, int y, int x);
 void   e_buffer_pos_set_col(BUFFER *b, POINT *p, int y, int col);
 int    e_buffer_col_of(const BUFFER *b, int y, int x);
+int    e_buffer_col_in_line(const BUFFER *b, int y, int off);
 void   e_buffer_pos_from_offset(BUFFER *b, POINT *p, int y, int off);
 void   e_buffer_pos_step(BUFFER *b, POINT *p, int dir);
 int    e_buffer_line_of_row(const BUFFER *b, int row);   /* the file's line of a row */
@@ -242,8 +246,7 @@ void   e_buffer_block_carry(BUFFER *b, const POINT *begin, const POINT *end);
 int    e_buffer_block_is_last_line(BUFFER *b);
 int    e_buffer_row_below_last(BUFFER *b);
 void   e_buffer_row_below_last_drop(BUFFER *b);
-int    e_buffer_block_is_open(BUFFER *b);
-int    e_buffer_step_pieces(const BUFFER *b);
+int    e_buffer_block_is_open(BUFFER *b);int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
 void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
 void   e_buffer_cursor_view_grow(BUFFER *b);
@@ -275,7 +278,8 @@ void   e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *t
 void   e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c);
 int    e_buffer_row_has_breakpoint(const BUFFER *b, int y);
 void   e_buffer_breakpoint_hand_down(BUFFER *b, int y);
-void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);
+void   e_buffer_find_set(BUFFER *b, int y, int xa, int y_end, int xe);
+int    e_buffer_find_covers(const SCHIRM *s, int y, int x);
 int    e_buffer_find_mark_erase_due(BUFFER *b);
 void   e_buffer_find_mark_erased(BUFFER *b);
 void   e_buffer_find_mark_shown(BUFFER *b);
@@ -485,6 +489,7 @@ void   e_buffer_cover_end(BUFFER *b);
 int    e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change);
 int    e_buffer_change_end(BUFFER *b);
 void   e_buffer_change_cursor_after(BUFFER *b);
+void   e_buffer_record_cursor_after(BUFFER *b, int y, int x);
 int    e_buffer_covered(BUFFER *b);
 int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_key_begin(BUFFER *b);

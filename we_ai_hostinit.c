@@ -96,7 +96,7 @@ static const char *init_name_of(struct json_object *e)
 	return NULL;
 }
 
-/** init_first_name -The name of the first entry of an array field (a string, or an object's "name"), in @out. */
+/** init_first_name - The name of the first entry of an array field (a string, or an object's "name"), in @out. */
 static void init_first_name(struct json_object *v, char *out, size_t n)
 {
 	const char *s;
@@ -115,7 +115,7 @@ static void init_end(WpeFmtText *t, char *text)
 		text[0] = '\0';
 }
 
-/** init_say -The sentence: what the engine started with, and what to do. */
+/** init_say - The sentence: what the engine started with, and what to do. */
 static void init_say(char *why, size_t n, const char *what, const char *name)
 {
 	WpeFmtText t;
@@ -159,7 +159,7 @@ static int init_mode_is_wide(const char *mode)
 	return 0;
 }
 
-/** init_refused_tool -The first tool of the event's "tools" that the editor disallowed, in @out, or "". */
+/** init_refused_tool - The first tool of the event's "tools" that the editor disallowed, in @out, or "". */
 static void init_refused_tool(struct json_object *tools, const char *const *refused, char *out, size_t n)
 {
 	size_t i, k;

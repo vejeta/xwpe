@@ -16,7 +16,7 @@ import os
 import procinfo
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_until, wait_screen
+from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_until, wait_screen
 
 pytestmark = requires("enable-ai")
 
@@ -38,7 +38,7 @@ def _record(**fields):
 class Engine:
     """The stand-in `claude`: where it keeps its words, its pid and its two gates."""
 
-    def __init__(self, tmp_path, init, lead_gate=False):
+    def __init__(self, tmp_path, init, lead_gate=False, reply=None):
         self.dir = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -51,12 +51,15 @@ class Engine:
         os.mkfifo(self.more)
         lines = [json.dumps(init),
                  json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
-                 json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": REPLY})]
+                 json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                             "result": REPLY if reply is None else reply})]
         wait_lead = "read _ < %s\n" % self.lead if lead_gate else ""
-        script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\ncat > /dev/null\n%s"
+        self.starts = tmp_path / "starts.txt"
+        script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\necho start >> %s\ncat > /dev/null\n%s"
                   "cat <<'EOF_FIRST'\n%s\nEOF_FIRST\nread _ < %s\ntouch %s\n"
                   "cat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
-                  % (self.argv, self.pid, wait_lead, lines[0], self.more, self.did_more, "\n".join(lines[1:])))
+                  % (self.argv, self.pid, self.starts, wait_lead, lines[0], self.more, self.did_more,
+                     "\n".join(lines[1:])))
         stub = self.bin / "claude"
         stub.write_text(script)
         stub.chmod(0o755)
@@ -202,6 +205,76 @@ def test_the_web_turned_off_stops_a_chat_reply_that_holds_it(tmp_path):
 def test_the_web_turned_off_stops_a_task_that_holds_it(tmp_path):
     screen = _stopped_for_the_web(tmp_path, "task", _start_task)
     assert "web access was switched off, so the task was stopped" in screen, screen
+
+
+SECOND = "a second request"
+KEPT_LINE = "the queued request is kept and runs without the web"
+TALL = 90                      # rows enough for the pane to hold both requests and what was said between them
+
+
+def _queue_a_task(s):
+    s.key(ALT.AI)
+    s.key("g")
+    s.key(SECOND)
+    s.key("\r", delay=1.0)
+    assert wait_screen(s, "queued"), "the second request was not queued:\n" + "\n".join(s.display(drain=0))
+
+
+def _starts(eng):
+    """How many engines were started (each run has a process space of its own, so their numbers repeat)."""
+    return len(eng.starts.read_text().split()) if eng.starts.exists() else 0
+
+
+def _second_engine_started(s, eng):
+    """The queued request reached an engine of its own, started without the web."""
+    assert wait_until(s, lambda: _starts(eng) > 1 and eng.still_there(), 30,
+                      what="the queued request to start"), "it was dropped:\n" + "\n".join(s.display())
+    argv = eng.argv.read_text()
+    assert "WebSearch" in argv.split("--disallowedTools")[-1], "it started with the web: " + argv
+
+
+@pytest.mark.parametrize("kind,start", [("task", _start_task), ("chat", _start_chat)])
+# @scenario SC-ai-sandbox-webswitch-14
+def test_a_request_queued_behind_the_stopped_one_starts_without_the_web(tmp_path, kind, start):
+    eng, xwperc = _engine_waiting(tmp_path, web_at_start=True)
+    with WpeSession(str(tmp_path), SEED, rows=TALL, env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin")) as s:
+        start(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        _queue_a_task(s)
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, lambda: "%s stopped, web switched off" % kind in _trace(tmp_path), 10,
+                          what="the request to be stopped"), "it went on:\n" + "\n".join(s.display())
+        _second_engine_started(s, eng)
+        screen = "\n".join(pane_text_with_history(s, [KEPT_LINE]))
+    assert KEPT_LINE in screen, "the pane does not say so:\n" + screen
+
+
+# @scenario SC-ai-sandbox-webswitch-15
+def test_a_queued_request_waits_for_the_review_of_the_stopped_task(tmp_path):
+    eng = Engine(tmp_path, _record(tools=["Read"]), reply="TOOL write_file old.txt\nthe run's\n@@END")
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    xwperc = cfg / "xwperc"
+    xwperc.write_text("[Programming]\nAIWeb : on\n")
+    with WpeSession(str(tmp_path), SEED,
+                    env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="edits")) as s:
+        _start_task(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        _queue_a_task(s)
+        assert eng.open_gate(s, eng.more), "the first step never waited"
+        assert wait_until(s, lambda: (tmp_path / "old.txt").exists() and _starts(eng) == 2 and eng.still_there(),
+                          30, what="the step after the write"), "\n".join(s.display())
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, lambda: "review question waits for the user" in _trace(tmp_path), 20,
+                          what="the queued request to wait"), "\n".join(s.display())
+        assert _starts(eng) == 2, "the queued request did not wait:\n" + "\n".join(s.display())
+        s.open_question_by_key()
+        s.key("a", delay=1.0)
+        assert wait_screen(s, "AI agent task", tmo=30), "it never came back:\n" + "\n".join(s.display())
+        assert SECOND in "\n".join(s.display()) and _starts(eng) == 2, "\n".join(s.display())
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: _starts(eng) == 3 and eng.still_there(), 30, what="the queued request"), \
+            "it did not start:\n" + "\n".join(s.display())
 
 
 # @scenario SC-ai-sandbox-webswitch-13

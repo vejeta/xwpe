@@ -18627,7 +18627,8 @@ def test_gdb_steps_back_out_of_a_library_that_names_a_source_not_here(
     _need("gcc", "gdb")
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "helper.c").write_text(LIBRARY_SOURCE)
-    subprocess.run(["gcc", "-g", "-c", "helper.c"], cwd=str(tmp_path / "lib"), check=True)
+    gui_owner.run_tool(["gcc", "-g", "-c", "helper.c"], FRAME_LIBRARY_BUILD_S,
+                       cwd=str(tmp_path / "lib"), check=True)
     (tmp_path / "lib" / "helper.c").unlink()
     (tmp_path / "proj").mkdir()
     (tmp_path / "proj" / "p.c").write_text(LIBRARY_CALLER)

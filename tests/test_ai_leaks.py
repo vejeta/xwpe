@@ -41,6 +41,7 @@ CHAT_TURNS = 10
 PANE_ROUNDS = 10
 MODEL_ROUNDS = 5
 QUIT_S = 120
+COMPILE_S = 60
 RUN_S = 60
 REPLY = "An answer of two lines.\nThe second line."
 CHAT_DONE = "chat done"
@@ -362,8 +363,8 @@ def _ask_heap(s, tmp_path, number, seen):
 def test_what_a_session_holds_does_not_grow_with_every_turn(tmp_path):
     source, library = tmp_path / "heap_ask.c", tmp_path / "heap_ask.so"
     source.write_text(HEAP_ASK_C)
-    subprocess.run(["cc", "-shared", "-fPIC", "-o", str(library), str(source),
-                    "-lpthread", "-ldl"], check=True)
+    gui_owner.run_tool(["cc", "-shared", "-fPIC", "-o", str(library), str(source),
+                        "-lpthread", "-ldl"], COMPILE_S, check=True)
     os.mkfifo(tmp_path / "ask")
     env = _chat_env(tmp_path, LD_PRELOAD=str(library), XWPE_HEAP_ASK=str(tmp_path / "ask"),
                     LSAN_OPTIONS=NO_ROOTS + ":exitcode=0")

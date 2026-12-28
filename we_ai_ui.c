@@ -4139,7 +4139,7 @@ static void ai_chat_say_last(ai_chat_session *s, const char *line, int role)
 }
 
 /**
- * ai_chat_report_transport_error -Tell the user the peer hung up.
+ * ai_chat_report_transport_error - Tell the user the peer hung up.
  * @s: the chat whose connection died.
  *
  * A server that closes without a byte, or answers something that is not
@@ -15340,17 +15340,16 @@ enum ai_dropped {
 };
 
 /**
- * ai_drop_task_saying - End the running task and what is queued behind it, and say @line in the pane.
+ * ai_end_task_saying - End the running task and say @line in the pane; what is queued behind it stays.
  * @f: receives the window it belonged to, set only for AI_DROPPED_TASK.
  *
  * No window changes its place here: what the user sees next is the caller's.
  */
-static enum ai_dropped ai_drop_task_saying(FENSTER **f, const char *line)
+static enum ai_dropped ai_end_task_saying(FENSTER **f, const char *line)
 {
  ai_async_op *op = g_ai_op;
  enum ai_dropped what = AI_DROPPED_TASK;
  const char *kind;
- ai_queue_clear();                   /* a cancel discards any queued follow-up */
  if (!op) return AI_DROPPED_NOTHING;
  kind = op->kind ? op->kind : "task";
  *f = op->f;
@@ -15365,10 +15364,11 @@ static enum ai_dropped ai_drop_task_saying(FENSTER **f, const char *line)
  return what;
 }
 
-/** ai_drop_task - ai_drop_task_saying with the word for a task that was cancelled. */
+/** ai_drop_task - A cancel: end the running task, and discard the request queued behind it too. */
 static enum ai_dropped ai_drop_task(FENSTER **f)
 {
- return ai_drop_task_saying(f, "[AI] cancelled");
+ ai_queue_clear();
+ return ai_end_task_saying(f, "[AI] cancelled");
 }
 
 /**
@@ -20287,6 +20287,15 @@ static void host_web_switched(int was_on);   /* with the hosted engine, below */
 #define AI_WEB_STOPPED_TASK_LINE \
  "[AI] web access was switched off, so the task was stopped; ask again to run it without the web"
 
+#define AI_WEB_QUEUED_KEPT_LINE "[AI] the queued request is kept and runs without the web"
+
+/** ai_web_say_queued - Tell the user that what he queued behind the stopped request is not lost. */
+static void ai_web_say_queued(void)
+{
+ if (g_ai_queue.pending && e_window_is_open(g_ai_queue.cn, g_ai_queue.f))
+  ai_pane(g_ai_queue.f, AI_WEB_QUEUED_KEPT_LINE, AI_ROLE_MACHINERY, 0);
+}
+
 /** ai_web_stops_chat_reply - A chat reply whose program holds the web is stopped, and the pane says why. */
 static void ai_web_stops_chat_reply(void)
 {
@@ -20297,10 +20306,15 @@ static void ai_web_stops_chat_reply(void)
  wpe_ai_trace("chat stopped, web switched off");
  s->failed = 1;                              /* it was not answered */
  ai_chat_say_last(s, AI_WEB_STOPPED_REPLY_LINE, AI_ROLE_MACHINERY);
- ai_chat_turn_over(s);
+ ai_web_say_queued();
+ ai_chat_turn_over(s);                       /* which starts what is queued */
 }
 
-/** ai_web_stops_task - A task waiting for a reply of a program that holds the web is stopped the same way. */
+/**
+ * ai_web_stops_task - A task waiting for a reply of a program that holds the web is stopped the same way.
+ *
+ * What the user gets: a request queued behind it still starts, after the review the stopped task may have left.
+ */
 static void ai_web_stops_task(void)
 {
  FENSTER *f = NULL;
@@ -20308,8 +20322,10 @@ static void ai_web_stops_task(void)
  if (!g_ai_op || !wpe_ai_stream_holds_web(g_ai_op->st))
   return;
  wpe_ai_trace("task stopped, web switched off");
- if (ai_drop_task_saying(&f, AI_WEB_STOPPED_TASK_LINE) == AI_DROPPED_TASK)
+ if (ai_end_task_saying(&f, AI_WEB_STOPPED_TASK_LINE) == AI_DROPPED_TASK)
   ai_finished_say(AI_STOPPED_WORDS);
+ ai_web_say_queued();
+ ai_queue_run();
 }
 
 /**
@@ -28780,7 +28796,7 @@ static void host_talk_keep_cut_off(void)
 }
 
 /**
- * host_note_unheard_end -Note, as the session ends, whether the engine ended before its first event with an exit
+ * host_note_unheard_end - Note, as the session ends, whether the engine ended before its first event with an exit
  * that is not 0: that is how a resume it refuses looks, whatever its words, so the editor goes by that and not by words
  * (the engine's error stream goes nowhere: a program the engine starts could write whatever it likes there).
  */
