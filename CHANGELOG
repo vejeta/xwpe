@@ -275,7 +275,9 @@ Bugs fixed in 1.6.x:
   When pdb finds another file of that name first, xwpe says which one.
 * Starting a debug session with sdb or xdb could end the editor.
 * X11 and Wayland: with a dialog open, the scroll bars of the window behind
-  it could turn into the character-cell bars until the dialog closed.
+  it could turn into the character-cell bars until the dialog closed.  The
+  thumb also follows text that scrolls under a box, as when Replace shows the
+  hit it asks about.
 * On a screen under 12 rows the File Manager drew its lists over the status
   row.  It stays inside its frame now.  A row of key words that ended at the
   frame could paint over it.

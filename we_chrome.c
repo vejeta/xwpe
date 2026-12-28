@@ -133,7 +133,7 @@ typedef struct {
  int rows, top, columns, left;
 } ChromeScroll;
 
-/* The places last painted with no box on the screen, by the window's number. */
+/* The places of the text that is on the screen, by the window's number. */
 static ChromeScroll chrome_shown[MAXEDT + 1];
 
 /** chrome_scroll_now - Where the text of @f stands at this moment. */
@@ -151,18 +151,36 @@ static ChromeScroll chrome_scroll_now(const FENSTER *f)
  return at;
 }
 
+/** chrome_numbered - Is @f a window whose place is kept? */
+static int chrome_numbered(const FENSTER *f)
+{
+ return f->winnum >= 0 && f->winnum <= MAXEDT;
+}
+
+/**
+ * wpe_chrome_text_painted - The text of window @f was just painted.
+ *
+ * What the user gets: the thumbs stand beside the text that is on the screen,
+ * also when it scrolled under a box (Replace showing the hit it asks about).
+ */
+void wpe_chrome_text_painted(const FENSTER *f)
+{
+ if (chrome_numbered(f))
+  chrome_shown[f->winnum] = chrome_scroll_now(f);
+}
+
 /**
  * chrome_scroll_shown - What the bars of the window @f are to show.
  *
  * What the user gets: a program's output that waits behind an open box moves
- * nothing under it.  The text on the screen stays as it was until the box
- * closes, and the thumbs beside it stay with that text.
+ * nothing under it.  Under a box the thumbs stay where the last paint of the
+ * window's text put them; with no box they follow the window.
  */
 static ChromeScroll chrome_scroll_shown(const FENSTER *f)
 {
  ChromeScroll *shown;
 
- if (f->winnum < 0 || f->winnum > MAXEDT)
+ if (!chrome_numbered(f))
   return chrome_scroll_now(f);
  shown = &chrome_shown[f->winnum];
  if (wpe_paint_modal_depth() == 0 || !shown->known)

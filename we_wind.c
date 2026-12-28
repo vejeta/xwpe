@@ -22,6 +22,7 @@
 #include "we_fit.h"
 #include "we_endwork.h"
 #include "we_shown.h"
+#include "we_render.h"
 #include <stdarg.h>
 #include <wchar.h>
 #ifdef WPE_AI
@@ -4565,6 +4566,7 @@ int e_schirm(FENSTER *f, int sw)
    e_pr_line(j, f);
  for (; j < LINE_NUM_ON_SCREEN_BOTTOM ; j++ )
   e_blk((NUM_COLS_ON_SCREEN - 1), f->a.x + 1, j - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1, f->fb->et.fb);
+ wpe_chrome_text_painted(f);          /* the scroll bars stand beside what is painted */
  return(j);
 }
 

@@ -56,6 +56,28 @@ def test_no_bar_is_painted_across_a_box(xwpe, keys, cols, rows, line, tmp_path):
     assert not through, "the window's bar is painted across the box, from x %d to %d" % (through[0], through[-1])
 
 
+FAR_HIT = "".join("needle\n" if i == 120 else "L%03d\n" % i for i in range(300))
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_STATE_DUMP": True, "XWPE_TEST_SOURCE": FAR_HIT}], indirect=True)
+def test_the_bar_stands_where_the_text_behind_a_box_stands(xwpe):
+    """Replace scrolls to its hit and asks: the thumb is beside that text, at the question and at the report."""
+    ses = GuiEditSession(xwpe, "t.c")
+    before = _bar(xwpe)
+    ses.send([ALT_S, "r", *"needle", "\033n", *"pin", ENTER], timeout=20)    # the question about line 121
+    gui_owner.hold_for(1.5, "the question's frame to reach the screen")
+    at_question = _bar(xwpe)
+    ses.send(["n"], timeout=20)                                              # the "Found 1" report
+    gui_owner.hold_for(1.5, "the report's frame to reach the screen")
+    at_report = _bar(xwpe)
+    ses.send([ENTER], timeout=20)
+    gui_owner.hold_for(1.5, "the frame without a box to reach the screen")
+    after = _bar(xwpe)
+    assert _differing(before, after), "the text did not scroll, so the row shows nothing"
+    assert _differing(at_question, after) == 0, "behind the question the thumb stands at another place"
+    assert _differing(at_report, after) == 0, "behind the report the thumb stands at another place"
+
+
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": RIG, "XWPE_TEST_STATE_DUMP": True,
                                    "XWPE_TEST_SOURCE": LINES}], indirect=True)

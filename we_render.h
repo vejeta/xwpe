@@ -60,10 +60,12 @@ void wpe_render_chrome(void);
 struct FNST;
 static inline int wpe_chrome_hit_vthumb_of(struct FNST *f, int col, int row) { (void)f; (void)col; (void)row; return 0; }
 static inline int wpe_chrome_hit_hthumb_of(struct FNST *f, int col, int row) { (void)f; (void)col; (void)row; return 0; }
+static inline void wpe_chrome_text_painted(const struct FNST *f) { (void)f; }
 #else
 struct FNST;
 int wpe_chrome_hit_vthumb_of(struct FNST *f, int col, int row);
 int wpe_chrome_hit_hthumb_of(struct FNST *f, int col, int row);
+void wpe_chrome_text_painted(const struct FNST *f);
 #endif
 
 #endif
