@@ -4,6 +4,7 @@
  * the next one can make a review of; or, worse, a text of the user's is taken for the run's and a revert puts
  * an older one over it.  The rows write the file as the editor does, cut it, spoil it and read it back.
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -455,6 +456,24 @@ static void put_file(const char *dir, const char *name, const char *text)
  if (!f || fputs(text, f) == EOF || fclose(f) != 0) chk("dated: a file of the row", 0);
 }
 
+/* Give @to the text time of @from, as `touch -r` does. */
+static void take_the_text_time(const char *dir, const char *from, const char *to)
+{
+ char source[TEST_DIR_PATH_SIZE], target[TEST_DIR_PATH_SIZE];
+ struct timespec times[2];
+ struct stat st;
+
+ in_dir(source, dir, from);
+ in_dir(target, dir, to);
+ if (stat(source, &st) != 0) {
+  chk("dated: a time of the row", 0);
+  return;
+ }
+ times[0] = st.st_atim;
+ times[1] = st.st_mtim;
+ chk("dated: a time of the row", utimensat(AT_FDCWD, target, times, 0) == 0);
+}
+
 static int dated(const WpeOpenRun *o, const char *dir, const char *name)
 {
  char path[TEST_DIR_PATH_SIZE];
@@ -492,6 +511,7 @@ static void row_dated_by_the_work(void)
  chk("dated: a command sets the bits of what he saved before it", chmod(path, 0600) == 0);
  put_file(dir, "first", "run\n");
  put_file(dir, "src/first", "run\n");
+ put_file(dir, "src/made", "run\n");
  in_dir(path, dir, "sub/removed");
  chk("dated: removed by the run", unlink(path) == 0);
  in_dir(path, dir, "removed");
@@ -499,10 +519,16 @@ static void row_dated_by_the_work(void)
  c[1] = between();
  put_file(dir, "between", "his\n");
  put_file(dir, "touched", "his between\n");
+ put_file(dir, "copied", "his, with the time of a command's file\n");
+ take_the_text_time(dir, "first", "copied");
  c[2] = between();
  put_file(dir, "second", "run\n");
  in_dir(path, dir, "touched");
  chk("dated: the run sets the bits of his file", chmod(path, 0600) == 0);
+ in_dir(path, dir, "copied");
+ chk("dated: the second sets the bits of his copy of a time", chmod(path, 0600) == 0);
+ in_dir(path, dir, "src/made");
+ chk("dated: the second sets the bits of a file of the first", chmod(path, 0640) == 0);
  c[3] = between();
  chk("dated: read", read_work(&o, kind, c, 4) == WPE_OPENRUN_READ && o.spans == 2);
  now = between();
@@ -523,6 +549,8 @@ static void row_dated_by_the_work(void)
  chk("dated: saved before the first command, then touched by it", !dated(&o, dir, "early"));
  chk("dated: written between two commands", !dated(&o, dir, "between"));
  chk("dated: written between, then touched by a command", !dated(&o, dir, "touched"));
+ chk("dated: given the text time of an earlier command, then touched", !dated(&o, dir, "copied"));
+ chk("dated: a file of one command whose bits a later one set is a doubt", !dated(&o, dir, "src/made"));
  chk("dated: removed from a folder", dated(&o, dir, "sub/removed"));
  chk("dated: his file in the folder of a removal", !dated(&o, dir, "sub/kept"));
  put_file(dir, "after", "his\n");
