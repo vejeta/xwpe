@@ -3872,17 +3872,20 @@ if MODE == "stay":
 END_NOT_ANSWERED = "did not answer"
 
 
-def _fake_gdb_session(tmp_path, mode):
+def _fake_gdb_session(tmp_path, mode, pty=False):
+    """A session under the stand-in gdb.  It carries the program's words in its
+    messages, as gdb does only when there is no pty to be had, so none is
+    given; with @pty the program has its terminal, as a user's does, and the
+    stand-in's words are the adapter's own."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     _write_script(bindir / "gdb", FAKE_GDB_DAP % {
         "python": sys.executable, "mode": mode})
     _write_script(bindir / "rustc", FAKE_RUSTC)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-           "XWPE_DAP_ADAPTER": "gdb",
-           # No pty to be had: the stand-in carries the program's words in its
-           # messages, as gdb does then.
-           "XWPE_TEST_FAULT": "openpty:9"}
+           "XWPE_DAP_ADAPTER": "gdb"}
+    if not pty:
+        env["XWPE_TEST_FAULT"] = "openpty:9"
     return WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
                       wait=1.5, env_extra=env)
 
@@ -3895,21 +3898,24 @@ def _run_to_the_program_end(w):
 
 
 # @scenario SC-debug-05
-@pytest.mark.parametrize("mode", ["leave", "stay"])
+@pytest.mark.parametrize("mode,pty", [("leave", False), ("stay", False), ("stay", True)],
+                         ids=["leave", "stay", "stay-with-pty"])
 def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
-        tmp_path, mode):
+        tmp_path, mode, pty):
     """The program prints, exits and the adapter is done (it left after a
     burst of output, or it stays): Messages ends with the exit once, and no
-    line says the adapter did not answer `disconnect`."""
-    with _fake_gdb_session(tmp_path, mode) as w:
+    line says the adapter did not answer `disconnect`.  With a terminal for the
+    program, what the adapter says under "stdout" is not shown as its words."""
+    with _fake_gdb_session(tmp_path, mode, pty) as w:
         _run_to_the_program_end(w)
         assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
                          STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
-        assert not _wait_for(w, lambda: END_NOT_ANSWERED in _screen(w),
+        unwanted = [END_NOT_ANSWERED] + (["FIRSTWORD"] if pty else [])
+        assert not _wait_for(w, lambda: any(t in _screen(w) for t in unwanted),
                              DAP_QUIET_S + 3), \
-            "a normal end must not say the adapter did not answer:\n%s" \
-            % _screen(w)
+            "a normal end says neither that the adapter did not answer nor, " \
+            "with a terminal, the adapter's own words:\n%s" % _screen(w)
         if mode == "leave":
             screen = _screen(w)
             assert "LASTWORD" in screen, \
