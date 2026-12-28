@@ -319,28 +319,3 @@ def test_a_press_queued_on_a_menu_whose_row_runs_does_not_reach_the_text(xwpe):
     with owner_api.held(xwpe):
         _queue_clicks(xwpe, SAVE_ROW, (10, 9))
     _the_text_was_not_clicked(xwpe)
-
-
-# @scenario SC-box-04
-@requires_gui()
-@pytest.mark.window_manager_xfwm4          # it honours a new size, so there is a beside
-@pytest.mark.parametrize("xwpe", [SHOWN_ENV], indirect=True)
-def test_a_click_outside_the_window_after_a_drag_let_go_there_does_nothing(xwpe):
-    """A drag let go outside the window and a click there, both before the
-    editor looked: the pointer's grab still brings the press to the editor."""
-    if not hasattr(xwpe, "win"):
-        pytest.skip("only X11 sends a press made beside the window")
-    from resize_owner import resize_window
-    resize_window(xwpe, 640, 510, xwpe.ui_trace)
-    _pointer_to(xwpe, 20 * CELL_W + 4, 10 * CELL_H + 8)
-    button = xwpe.door.held_button(1)
-    button.__enter__()
-    _real_sleep(1)
-    with owner_api.held(xwpe):
-        button.__exit__(None, None, None)
-        _click_cell(xwpe, 90, 0)          # beside the window, on the bar's row
-    _real_sleep(1)
-    xwpe.type_now("Q")
-    xwpe.save()
-    assert _marks(xwpe) == [(10 - TEXT_TOP, 20 - TEXT_LEFT)], \
-        "the press beside the window acted:\n" + xwpe.saved_text()[:2000]

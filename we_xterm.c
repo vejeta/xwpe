@@ -2118,6 +2118,32 @@ static int e_x_press_is_beside(const XButtonEvent *press)
 }
 
 /**
+ * e_x_button_press - What the key reader gets for a ButtonPress.
+ * @press: the ButtonPress.
+ *
+ * A wheel step has a place too: the window under it scrolls.
+ * Return: the wheel's scroll key, a click as its negative button mask, or 0
+ * for a press that is not the editor's.
+ */
+static int e_x_button_press(const XButtonEvent *press)
+{
+ int c;
+
+ e_x_note_pointer_cell(press);
+ if (e_x_press_is_beside(press))
+  return 0;
+ c = e_x_wheel_key(press->button);
+ if (c != 0)
+  return c;
+ e_x_click_modifiers(press->state);
+ if (press->button == 1) c |= 1;
+ if (press->button == 2) c |= 2;
+ if (press->button == 3) c |= 4;
+ e_mouse.b = c;
+ return -c;
+}
+
+/**
  * e_x_press_counts - Is a queued press something the user pressed?
  * @report: a KeyPress or a ButtonPress.
  *
@@ -2953,19 +2979,7 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
-    e_x_note_pointer_cell(&report.xbutton);      /* a wheel step has a place too: the window under it scrolls */
-    if (e_x_press_is_beside(&report.xbutton))
-     break;
-    c = e_x_wheel_key(report.xbutton.button);
-    if (c != 0)
-     return(c);
-    e_x_click_modifiers(report.xbutton.state);
-    c = 0;
-    if (report.xbutton.button == 1) c |= 1;
-    if (report.xbutton.button == 2) c |= 2;
-    if (report.xbutton.button == 3) c |= 4;
-    e_mouse.b = c;
-    return(-c);
+    return(e_x_button_press(&report.xbutton));
    case SelectionRequest:
    case SelectionClear:
    case PropertyNotify:

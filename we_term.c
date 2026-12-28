@@ -2448,13 +2448,41 @@ static void e_t_showing_begin(void)
  fk_cursor(0);
 }
 
+#if MOUSE
+/**
+ * e_t_press_place_now - The place after the last byte the terminal has sent.
+ *
+ * What the user gets: a click is aimed at what the terminal showed when it was
+ * made.  The bytes read and the bytes waiting before a screen is sent came
+ * before the user saw it.  Asked before the flush: after it, a quick press on
+ * the new screen could be waiting too.
+ */
+static uint32_t e_t_press_place_now(void)
+{
+ int waiting = 0;
+
+ if (ioctl(STDIN_FILENO, FIONREAD, &waiting) != 0 || waiting < 0)
+  waiting = 0;
+ return s_t_bytes_taken + (uint32_t)waiting;
+}
+#endif
+
 /** e_t_showing_end - The cells are sent: show the cursor at column @x of row @y, and flush. */
 static void e_t_showing_end(int x, int y)
 {
+#if MOUSE
+ int popups_changed = e_click_screen_ask();
+ uint32_t before = popups_changed ? e_t_press_place_now() : 0;
+#endif
+
  fk_cursor(1);
  fk_locate(x, y);
  s_t_showing = 0;
  term_refresh();
+#if MOUSE
+ if (popups_changed)
+  e_click_screen_shows(1, before);
+#endif
 }
 
 /**
@@ -2476,26 +2504,6 @@ static int e_t_cell_left_alone(int i, int j, int rows, int cols)
  return(i == rows - 1 && j == cols - 1);
 #endif
 }
-
-#if MOUSE
-/**
- * e_t_tell_waiting_presses - Say which presses were made before this screen.
- *
- * What the user gets: a click is aimed at what the terminal showed when it was
- * made.  The bytes read and the bytes still waiting came before what was just
- * sent, so no press behind them can have seen it.
- */
-static void e_t_tell_waiting_presses(void)
-{
- int waiting = 0;
-
- if (!e_click_screen_ask())
-  return;
- if (ioctl(STDIN_FILENO, FIONREAD, &waiting) != 0 || waiting < 0)
-  waiting = 0;
- e_click_screen_shows(1, s_t_bytes_taken + (uint32_t)waiting);
-}
-#endif
 
 int e_t_refresh()
 {
@@ -2587,9 +2595,6 @@ int e_t_refresh()
   }
  e_t_showing_end(x, y);
  sigprocmask(SIG_SETMASK, &prev, NULL);
-#if MOUSE
- e_t_tell_waiting_presses();
-#endif
  return(0);
 }
 

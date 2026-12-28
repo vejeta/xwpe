@@ -4380,6 +4380,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_picker_mouse.py \
   tests/x11/test_ai_question_row.py \
   tests/x11/test_click_popup_gui.py \
+  tests/x11/test_press_beside.py \
   tests/x11/test_double_click_word.py \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
