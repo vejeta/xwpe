@@ -47,11 +47,14 @@ tests/harness/harness.py HC 1 a collection-only run started with cwd at the top 
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
 tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused
+tests/test_child.c HD 2 stops and continues the group of the command the row started, which holds only that command's processes while its keeper lives
+tests/keep_walk.py HD 3 the walk ends the stand-ins of the user's programs it made itself, in a namespace of its own where it is the first process: no number can be anybody else's
 # Rule HS: a child made without a Popen, which the owner's registry cannot
 # see.  Counted with the reason the code forks; a count may only fall.
 tests/contain_probe.py HS 1 runs inside the sandbox under test, not in pytest: forks one child that makes the call only the helper's filter ends, and reads how it ended
 tests/contain_floor_probe.py HS 1 runs inside the sandbox under test, not in pytest: forks the leftover process the probe then reports
 tests/inner_job_cut.py HS 1 runs as the command of the job-cut rows, not in pytest: forks one child of the burst into a session of its own
+tests/keep_walk.py HS 5 the forks make the leader, the member and the keeper of a group as the editor's child does, and give a program the exact number the walk chooses; a Popen cannot do either, and the walk is the first process of a namespace of its own
 tests/test_ai_contain_end_all.py HS 3 two forks make the middle process and the helper in a fresh namespace (the helper's parent must end first), and one makes the subreaper of that namespace; a Popen cannot give the helper that parent
 tests/test_gui_owner.py HS 16 twelve forks run in the stand-in programs the owner starts (not in pytest), and four in pytest on purpose: a running child in a session of its own, an ended own child, the ended child of the leak-note row and the children of the direct-children row, none with a Popen to owe it a wait
 # Rule HO: a Popen outside the owner.  Each file holds the process itself for

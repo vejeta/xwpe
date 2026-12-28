@@ -486,6 +486,12 @@ child_branch_problems() {
           print file ": pthread_atfork: a handler would run in the child outside both halves of the check"
         exit
       }
+      # The one other child made here: the helper that forks the keeper of the
+      # group, made from the child itself and executed at once.  Exactly that
+      # shape, and once: anything added to it counts as a fork of its own.
+      arg = "&?[A-Za-z_][A-Za-z0-9_]*"
+      keeper = "started[ \t]*=[ \t]*vfork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*if[ \t]*\\([ \t]*started[ \t]*==[ \t]*0[ \t]*\\)[ \t]*wpe_child_keeper_exec[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;"
+      sub(keeper, " ", all)
       forks = 0
       nprim = split("fork vfork forkpty _Fork clone clone3 __clone rfork", prim, " ")
       for (k = 1; k <= nprim; k++) {
@@ -915,6 +921,18 @@ run_source_canaries() {
   # Every other way to make a child.
   source_canary vfork named \
     'void f(void) {' ' pid = vfork();' ' if (pid == 0) wpe_child_exec(a);' '}'
+  source_canary keeper silent \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork();' ' if (started == 0)' \
+    '  wpe_child_keeper_exec(path, argv);' '}'
+  source_canary keeper-with-more named \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork();' ' if (started == 0)' ' {' '  setup();' \
+    '  wpe_child_keeper_exec(path, argv);' ' }' '}'
+  source_canary keeper-twice named \
+    'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' '}' \
+    'void k(void) {' ' started = vfork(); if (started == 0) wpe_child_keeper_exec(p);' \
+    ' started = vfork(); if (started == 0) wpe_child_keeper_exec(p);' '}'
   source_canary forkpty named \
     'void f(void) {' ' pid = forkpty(&m, 0, 0, 0);' ' if (pid == 0) wpe_child_exec(a);' '}'
   source_canary parenthesised-fork named \

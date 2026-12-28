@@ -347,6 +347,17 @@ def reads_made(pid):
     return None
 
 
+def choose_next_pid(number):
+    """Make @number the number the next process of this process namespace gets (Linux, as the root of a namespace of its
+    own: a row that needs a number used again, with no waiting for the system to wrap around).  Return True when it was set."""
+    try:
+        with open(os.path.join(PROC_ROOT, "sys", "kernel", "ns_last_pid"), "w") as f:
+            f.write(str(number - 1))
+    except OSError:
+        return False
+    return True
+
+
 def thread_blocked_mask(pid, name):
     """The signals blocked in the thread of pid called @name, as the number
     whose bit n - 1 is signal n, or None when the process has no such thread

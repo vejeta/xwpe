@@ -4396,6 +4396,31 @@ void wpe_contain_system(WpeContainSystem *s)
  contain_system_force(s);
 }
 
+#define CONTAIN_NO_KEEPER_TRACE "contain keeper: no helper, so this command is not ended if the editor is killed"
+
+/**
+ * contain_start_policy - What the profile says becomes of an assistant's
+ * command: how far a signal reaches, what it leaves running, and the helper
+ * that stays beside it and ends it if the editor is killed.
+ * @spec: the start, its plan made, so the system has been asked and the helper
+ * found; @p: the profile.
+ *
+ * The helper is the one this session runs, also where no sandbox can be made.
+ * With none the command runs as it did and one trace line says so.
+ */
+static void contain_start_policy(WpeChildSpec *spec, const WpeContainProfile *p)
+{
+ spec->rest = p->rest;
+ spec->reach = p->reach;
+ spec->keeper = NULL;
+ if (spec->rest != WPE_CHILD_REST_WITH_LEADER && spec->rest != WPE_CHILD_REST_WITH_EDITOR)
+  return;
+ if (contain_sys.helper[0])
+  spec->keeper = contain_sys.helper;
+ else
+  wpe_child_trace_note(CONTAIN_NO_KEEPER_TRACE);
+}
+
 /**
  * contain_system_for - What this system gives the profile @p.
  * @p: the profile; @s: receives it.
@@ -16267,8 +16292,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   return contain_start_refused(WPE_CONTAIN_NOT_MADE_SYSTEM, errno);
  if (p) {
   spec->contain = &plan.child;
-  spec->rest = p->rest;
-  spec->reach = p->reach;
+  contain_start_policy(spec, p);
  }
  run = contain_run_make(p, spec, &refused, rec != NULL);
  if (refused) {

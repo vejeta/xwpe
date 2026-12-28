@@ -12,8 +12,10 @@
 
 procwitness.c|SIGALRM|1|keep|names the signal in the table it reports its masks, its ignored and its caught signals from; it arms no alarm
 sigstate.c|SIGALRM|1|keep|names the signal in a table of the signals it reports as ignored; it arms no alarm
+test_child.c|wait|1|keep|the program a keeper row starts, which waits for all its children as a command of the user's might: the wait is what the row is about
+test_child.c|poll|2|keep|bounded waits for the end of a pipe a keeper must not hold, and for the answer of the editor a row forked into a group of its own
 test_child.c|waitid|1|keep|peeks at an ended child with WNOWAIT to see that the owner has not reaped it yet
-test_child.c|waitpid|2|keep|the rows of the owner itself: that a child it was not told about is still there, that one the test started is left for the test's own wait
+test_child.c|waitpid|3|keep|the rows of the owner itself: that a child it was not told about is still there, that one the test started is left for the test's own wait, and the program holding a number the owner must not signal (the test's own child, not the owner's)
 test_childsafe.c|waitid|1|keep|peeks, with WNOWAIT, at how a released child exited before the owner reaps it, to read whether the report pipe's closing killed it
 test_childsafe.c|waitpid|4|keep|reaps the children the test forked itself, to read how the program ended after the child path ran
 test_ai_contain_face.c|poll|1|keep|the hook that raises the stop signal just before the face's wait for room on a full output pipe, then calls the real poll: it is the case's own seam, no wait of its own

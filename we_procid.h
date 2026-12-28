@@ -53,8 +53,10 @@ void wpe_procid_read(long pid, WpeProcid *out);
    started without an init): what he stopped there is over, and does not hold his workspace for good.
    @runs is the caller's note of the member that ran at the last look, 0 at first: while that one runs a
    look reads one process, and only when it is over the whole table (tens of milliseconds on a busy machine).
+   @except is a member that does not count (0 for none): the helper that stays in a command's group
+   and ends by itself once it is alone there, so that a group holding only it has ended.
    Read on Linux only; elsewhere the answer is 0. */
-int  wpe_procid_group_ended(long pgid, long *runs);
+int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
 /* The start of this editor, for the owner line of a record; value 0 when it is not known. */
 void wpe_procid_own_start(WpeProcidStart *out);

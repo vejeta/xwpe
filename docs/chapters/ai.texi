@@ -1948,8 +1948,16 @@ through only while a bisect or a rebase is on.  A changed @file{shallow} file
 is said, not changed: look at it before you rely on @command{git log} or
 @command{blame}.  An index of a SHA-256 repository, or of a version the editor
 does not know, is not changed, and the pane says its marks were not checked.
-If the editor is killed (SIGKILL) or crashes, what the command left stands
-until the editor is next used.  Before a command starts the editor writes a
+If the editor is killed (SIGKILL) or crashes, a small process beside each
+assistant command ends that command's whole group, and the engine's: it asks
+first and a second later uses force.  What you ran yourself is left.  On
+Linux what took a group of its own in the command's session, as
+@command{timeout} or a shell with job control does, ends too; other systems
+leave it.  A group that is stopped is ended only when it goes on, and a
+program that makes a session of its own, as @command{setsid} does, is not
+reached.
+What the command left stands until the editor is next used.  Before a command
+starts the editor writes a
 record of what it saw (a @file{j-@var{pid}-@var{n}} file in the @file{ai-watch}
 folder of its state folder, written whole and then renamed into place, tied to
 the editor's process, its start time and the boot).  The next editor to start

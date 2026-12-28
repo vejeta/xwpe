@@ -288,7 +288,8 @@ pkglibexec_PROGRAMS = xwpe-contain
 xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
   we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c \
   we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c \
-  we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+  we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c \
+  xwpe-keep.c
 xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
 xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS) $(PTHREAD_LIBS)
 if WPE_AI_TLS
@@ -3321,6 +3322,8 @@ tests/stubs/slowbuild/gcc \
   tests/host_stub_perm.py \
   tests/host_tools.py \
   tests/procinfo.py \
+  tests/test_keep.py \
+  tests/keep_walk.py \
   tests/procinfo-record.sh \
   tests/test_procwitness.py \
   tests/build_config.py \
@@ -3761,6 +3764,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
+  tests/test_ai_host_dies_with_editor.py \
   tests/test_ai_host_farewell.py \
   tests/test_ai_held_from_before.py \
   tests/test_ai_host_nudge.py \

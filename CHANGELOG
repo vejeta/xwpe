@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An editor that is killed outright (kill -9, the out-of-memory killer, a
+  crash) no longer leaves the assistant's engine or a command's background
+  jobs running: an engine behind a shell kept writing.  A small process stays
+  beside each command of the assistant's and ends its whole group when the
+  editor is gone: it asks first, waits a second, then kills.  On Linux it also
+  ends what took a group of its own in the command's session (`timeout`, a
+  shell with job control); other systems leave those.  A group that is stopped
+  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
+  session of its own (`setsid`) is not reached.  What you run yourself is not
+  touched.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
