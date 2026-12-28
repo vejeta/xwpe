@@ -13,6 +13,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 
 import pytest
 
@@ -24,7 +25,9 @@ from test_ai_contain_d185_commit import COMMIT_ENDS
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_revert_basket import GIT, _again, _killed_at, _r, _review, _ws
 from test_ai_review_kept import ALT_X
-from wpe_driver import pane_text_with_history, wait_screen, wait_until
+from wpe_driver import ALT, pane_text_with_history, wait_screen, wait_until
+
+F3 = "\033OR"                                 # File -> File-Manager
 
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai"), needs("nsenter", "fact:bind-mount")]
 
@@ -257,6 +260,41 @@ def test_a_full_disk_on_the_revert_after_the_way_back_keeps_his_text(disk_of, en
     disk.free()
     with ws.start() as s:
         _at_the_next_start(ws, s)
+        _r_puts_it_back(ws, s)
+
+
+def _saves_it_unchanged(ws, s):
+    """Open big.txt, type a letter and take it away, save: the bytes are those r left."""
+    cut = (ws.dir / "big.txt").read_text()
+    before = (ws.dir / "big.txt").stat()
+    s.key(F3, delay=1.2)
+    s.key("big.txt", delay=0.6)
+    s.key("\r", delay=1.5)
+    s.key("x", delay=0.3)
+    s.key("\x7f", delay=0.3)
+    s.key(ALT.FILE, "s", delay=0.5)
+    assert wait_until(s, lambda: (ws.dir / "big.txt").stat().st_mtime_ns != before.st_mtime_ns, 20,
+                      what="the save"), shown(s)
+    s._drain(0.5)
+    assert (ws.dir / "big.txt").read_text() == cut, "the save changed the text:\n" + shown(s)
+
+
+# @scenario SC-ai-revert-basket-48
+def test_saving_the_half_file_unchanged_keeps_its_row(disk_of, monkeypatch):
+    """A save that changes no byte does not make the half file his: the review names it and r puts the text back."""
+    # lines of 32 bytes: the disk cuts at a block, so at the end of a line, and a save adds nothing
+    monkeypatch.setattr(sys.modules[__name__], "OLD_BIG",
+                        "".join("line %06d of the only copy...\n" % i for i in range(2800)))
+    ws, disk = disk_of(RUNS["file"], True)
+    with ws.start() as s:
+        _review(ws)
+        disk.fill()
+        _r(ws)
+        _cut(ws.dir / "big.txt")
+        disk.free()
+        _saves_it_unchanged(ws, s)
+        in_his_file(s)
+        _again(ws)
         _r_puts_it_back(ws, s)
 
 

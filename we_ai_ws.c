@@ -4062,6 +4062,7 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 static int ws_is_written_since(const char *path);
 static int ws_row_is_left_to_him(const char *path, WpeCkVerdictKind kind, int *gone);
 static int ws_half_is(const char *path);
+static int ws_is_owed(const char *path);
 
 /** ws_kind_says_all - Is one row of this kind all there is to say of a file, without its hunks? */
 static int ws_kind_says_all(WpeCkVerdictKind kind)
@@ -4083,7 +4084,7 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
  char *np = ws_strdup(path);
  char row[WPE_PATH_SIZE * 2 + 80];
  int i, same_file, gone = 0, bits = kind == WPE_CK_BITS || kind == WPE_CK_BITS_DOUBT;      /* judged already: what he wrote into the file says nothing of them */
- if (ws_is_run_backup(path) || (!bits && ws_is_user_save(path))) { free(np); return; }
+ if (ws_is_run_backup(path) || (!bits && ws_is_user_save(path) && !ws_is_owed(path))) { free(np); return; }      /* a save that changed nothing leaves it half */
  same_file = *n > 0 && (*c)[*n - 1].path && strcmp((*c)[*n - 1].path, path) == 0;      /* the next hunk of it: judged already */
  if (!bits && same_file && ws_kind_says_all((*c)[*n - 1].kind)) { free(np); return; }
  if (!bits && !same_file) {      /* one row, and no hunk of it is the run's to take back */
@@ -9333,6 +9334,14 @@ static int ws_kept_may_be_half(const WpeKeptFile *k)
  return ws_kept_is_begun(k, &now, size);
 }
 
+/** ws_is_owed - Is the old text of this file still owed to him, because what stands there may be half written? */
+static int ws_is_owed(const char *path)
+{
+ const WpeKeptFile *k = ck_mode == WS_CK_KEPT ? wpe_kept_find(&ck_kept, path) : NULL;
+
+ return ws_half_is(path) || (k && ws_kept_may_be_half(k));
+}
+
 /**
  * ws_say_half - Name in the pane a file that may be half written.
  */
@@ -10389,7 +10398,7 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  way.his_over = from && from->his_back;      /* his file is back now: a revert of this finds it there */ ws_heap_took = ws_heap_stopped = 0;
  if (writes) {
   ws_ident_take(path, &was, &size);
-  owed = ws_half_is(path) || (ck_mode == WS_CK_KEPT && from && ws_kept_may_be_half(from));
+  owed = ws_is_owed(path);
   ws_hand_say(ws_workspace_rel(path));
   wpe_ai_mock_hold("in-hand");
  }
