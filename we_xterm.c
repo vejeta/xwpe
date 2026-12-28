@@ -2113,8 +2113,9 @@ static void e_x_note_pointer_cell(const XButtonEvent *press)
  */
 static int e_x_press_is_beside(const XButtonEvent *press)
 {
+ /* cell MAXSCOL or MAXSLNS is the window's own margin past the last cell */
  return press->x < 0 || press->y < 0 ||
-        e_mouse.x >= MAXSCOL || e_mouse.y >= MAXSLNS;
+        e_mouse.x > MAXSCOL || e_mouse.y > MAXSLNS;
 }
 
 /**
