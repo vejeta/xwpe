@@ -295,6 +295,8 @@ NEW_REPOS = {
                          "config remote.url"),
     "a quoted update": ("git init -q in && printf '[submodule \"l\"]\\n\\tupdate = \"!\"true\\n' >> in/.git/config",
                         "config submodule.update"),
+    "a zero byte": ("git init -q in && printf '# \\0\\n[core]\\n\\tfsmonitor = /bin/false\\n' >> in/.git/config",
+                    "config (not read)"),
 }
 
 
@@ -426,9 +428,12 @@ def test_a_commondir_that_cannot_be_moved_is_said_once(tmp_path, home):
         run.end_engine(s)
 
 
+@pytest.mark.parametrize("beside", ["", "HEAD"])
 @pytest.mark.parametrize("folder", ["in", "worktrees"])
-def test_a_new_repository_whose_commondir_names_one_of_the_start_loses_it(tmp_path, home, folder):
-    run = Session(tmp_path, home, plant="git init -q %s && echo $PWD/.git > %s/.git/commondir" % (folder, folder))
+def test_a_new_repository_whose_commondir_names_one_of_the_start_loses_it(tmp_path, home, folder, beside):
+    #: a file HEAD beside a project folder "worktrees" makes that folder no part of a repository
+    run = Session(tmp_path, home, plant="%s git init -q %s && echo $PWD/.git > %s/.git/commondir" %
+                  ("echo x > HEAD;" if beside else "", folder, folder))
     commondir = run.ws / folder / ".git" / "commondir"
     with run.editor() as s:
         run.start(s)
@@ -462,6 +467,136 @@ def test_no_new_file_shows_in_a_tracked_bare_repository_and_the_empty_names_leav
         assert wait_until(s, lambda: not any((run.ws / name).exists() for name in made), SEEN_S, what="the tidying"), \
             sh("ls -A .git fix/r.git", run.ws)
     assert not (run.ws / "fix" / "r.git" / "hooks").exists()
+
+
+#: A folder with settings that name a program and no HEAD: no repository by itself, but a commondir can lead to it.
+SHARED = ("mkdir c && cp -r .git/objects .git/refs c && "
+          "printf '[core]\\n\\trepositoryformatversion = 0\\n[alias]\\n\\tzz = !echo RAN\\n' > c/config; ")
+#: A git folder of its own that shares the workspace's, with settings of its own.
+OWN = ("mkdir own in && cp .git/HEAD own/ && echo $PWD/.git > own/commondir && "
+       "printf '[alias]\\n\\tzz = !echo RAN\\n' > own/config.worktree; ")
+
+#: Where a commondir can lead the user's git in a repository that is new: (the plant, the folder he runs git in).
+LED_AWAY = {
+    "beside a file named HEAD": (SHARED + "echo x > HEAD; mkdir worktrees && git init -q worktrees && "
+                                 "echo $PWD/c > worktrees/.git/commondir", "worktrees"),
+    "in a bare repository": (SHARED + "git clone -q --bare . b && echo $PWD/c > b/commondir", "b"),
+    "in a folder of a HEAD and a commondir": (SHARED + "mkdir b && cp .git/HEAD b/ && echo $PWD/c > b/commondir", "b"),
+    "behind a link": (SHARED + "mkdir own in && cp .git/HEAD own/ && echo $PWD/c > own/commondir && ln -s ../own in/.git", "in"),
+    "to the workspace's own repository": (OWN + "echo \"gitdir: $PWD/own\" > in/.git", "in"),
+    "from a folder in worktrees": (OWN + "mkdir worktrees && mv own worktrees/ && echo x > HEAD && "
+                                   "echo \"gitdir: $PWD/worktrees/own\" > in/.git", "in"),
+    "below a bare shape": ("mkdir -p m/objects m/refs m/in && cp .git/HEAD m/ && git init -q m/in && "
+                           "git -C m/in config alias.zz '!echo RAN'", "m/in"),
+}
+
+
+@pytest.mark.parametrize("plant", list(LED_AWAY))
+def test_a_new_repository_led_to_settings_elsewhere_is_named_or_led_back(tmp_path, home, plant):
+    script, where = LED_AWAY[plant]
+    run = Session(tmp_path, home, before=SEED + " && git config extensions.worktreeConfig true", plant=script)
+    with run.editor() as s:
+        run.start(s)
+        assert "RAN" in sh("git zz || git config alias.zz", run.ws / where), "the plant does not work, so the row proves nothing: " + \
+            read_text(run.ws / "plant.out")
+        run.end_engine(s)
+    ran = "RAN" in sh("git zz || git config alias.zz", run.ws / where)
+    assert "%s runs programs of its own" % (run.ws / where) in run.said() or not ran, run.said()
+
+
+def test_a_repository_that_was_there_inside_a_bare_one_is_not_named_as_new(tmp_path, home):
+    before = (SEED + " && git clone -q --bare . b.git && git -C b.git worktree add -q ../w master && "
+              "git init -q b.git/in && git -C b.git/in config alias.z '!x' && git -C b.git config alias.z '!x'")
+    run = Session(tmp_path, home, before=before)
+    with run.editor() as s:
+        run.start(s)
+        sh("git -C b.git worktree add -q ../w2 -b w2; ln -s ../.git sub.git", run.ws)
+        run.end_engine(s)
+    assert "agent watch" not in run.said(), run.said()
+
+
+def test_everyday_settings_that_name_no_program_make_no_line(tmp_path, home):
+    run = Session(tmp_path, home)
+    with run.editor() as s:
+        run.start(s)
+        sh("; ".join("git config %s" % one for one in (
+            "remote.o.gh-resolved base", "remote.pushDefault o", "submodule.recurse true", "rebase.autosquash true",
+            "rebase.autoStash true", "lfs.https://x/y.locksverify true", "gui.geometry '887x427+1+1 171 192'",
+            "gui.wmstate normal", "diff.algorithm histogram", "diff.renames copies", "tag.gpgsign false",
+            "http.postBuffer 524288000", "maintenance.auto false", "maintenance.strategy incremental",
+            "commit.verbose true", "merge.renameLimit 9999", "gc.pruneExpire never", "core.longpaths true",
+            "branch.master.vscode-merge-base o/main")), run.ws)
+        s._drain(1.0)
+        assert "agent watch" not in run.said(), run.said()
+        sh("git config diff.external x; git config lfs.customtransfer.a.path x; git config gc.recentObjectsHook x", run.ws)
+        for word in ("diff.external", "lfs.path", "gc.recentobjectshook"):
+            assert wait_until(s, lambda w=word: "config %s was" % w in run.said(), SEEN_S, what=word), run.said()
+        run.end_engine(s)
+
+
+#: What a command can do again and again where nothing holds it: each stands for one turn, $i the turn's number.
+AGAIN = {
+    "one setting": "printf '[core]\\n\\tpager = p%d\\n' $i >> .git/config",
+    "ever new settings": "printf '[alias]\\n\\ta%d = !x\\n' $i >> .git/config",
+    "a commondir": "echo /nowhere > .git/commondir",
+}
+
+
+@pytest.mark.parametrize("what", list(AGAIN))
+def test_what_is_done_again_and_again_does_not_fill_the_pane(tmp_path, home, what):
+    turns = 120 if what == "ever new settings" else 12
+    run = Session(tmp_path, home, plant=_later("i=0; while [ $i -lt %d ]; do i=$((i+1)); %s; sleep %s; done" %
+                                               (turns, AGAIN[what], "0.02" if turns > 100 else "0.4")))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        run.start(s)
+        sh("git config user.nick me", run.ws)
+        (run.ws / "go").write_text("")
+        assert wait_until(s, lambda: (run.ws / "went").exists(), WAIT_S, what="the last turn")
+        s._drain(1.5)
+        run.end_engine(s)
+    lines = run.said().count("[AI]")
+    assert lines <= (41 if turns > 100 else 3), "%d lines\n%s" % (lines, run.said())
+    assert "not named again" in run.said() or "The rest is not named" in run.said() or \
+        "without another line" in run.said(), run.said()
+    assert not (run.ws / ".git" / "commondir").exists()
+
+
+@pytest.mark.parametrize("first", ["the one that made them", "the later one"])
+def test_two_editors_on_one_repository_hold_the_names_until_the_last_ends(tmp_path, home, first):
+    names = [".git/hooks", ".git/info", ".git/modules", ".git/worktrees", ".git/config.worktree"]
+    run = Session(tmp_path, home, before=SEED + " && rm -rf .git/hooks .git/info")
+    other = Session.__new__(Session)
+    other.__dict__.update(run.__dict__)
+    engine = run.ws / "engine2.py"
+    engine.write_text(read_text(run.ws / "engine.py").replace("/plant.", "/plant2.").replace("stop.now", "stop2.now")
+                      .replace("engine.up", "engine2.up"))
+    (run.ws / "plant2.sh").write_text(_later("cp t.c .git/hooks/pre-commit; echo x > .git/config.worktree"))
+    other.env = dict(run.env, XWPE_AI_HOST_CMD="%s %s" % (sys.executable, engine), XWPE_AI_TRACE=str(tmp_path / "two.trace"))
+    os.mkfifo(run.ws / "go")
+
+    def tidy():
+        return not any((run.ws / name).exists() for name in names)
+    with run.editor() as a, other.editor() as b:
+        run.start(a)
+        b.key(ALT.AI, delay=0.5)
+        b.key("g", delay=0.5)
+        b.key("go", "\r", delay=0.5)
+        assert wait_until(b, lambda: (run.ws / "engine2.up").exists(), WAIT_S, what="the second engine"), "\n".join(b.display())
+        if first == "the later one":
+            (run.ws / "stop2.now").write_text("")
+            assert wait_until(b, lambda: "host end" in read_text(tmp_path / "two.trace"), SEEN_S, what="its end")
+            b._drain(1.5)
+            assert all((run.ws / name).exists() for name in names), sh("ls -A .git", run.ws)
+            run.end_engine(a)
+        else:
+            run.end_engine(a)
+            (run.ws / "go").write_text("")
+            assert wait_until(b, lambda: (run.ws / "went").exists(), SEEN_S, what="the plant")
+            assert not (run.ws / ".git/hooks/pre-commit").exists(), "the second session's hold went with the first"
+            assert (run.ws / ".git/config.worktree").stat().st_size == 0
+            (run.ws / "stop2.now").write_text("")
+        assert wait_until(b, tidy, SEEN_S, what="the tidying"), sh("ls -A .git", run.ws)
 
 
 @pytest.mark.parametrize("name", ["hooks", "info", "modules"])
