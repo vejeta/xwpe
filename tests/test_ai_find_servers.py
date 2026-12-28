@@ -220,7 +220,11 @@ def test_esc_ends_the_look_and_leaves_the_dialog(tmp_path, servers):
         looking = _await(s, lambda t: LOOKING in t, "the waiting line", turn_s=0.1)   # it stands for one second
         s.key("\033", delay=0.3)
         after = _await(s, lambda t: "was cancelled" in t, "the word that it was cancelled")
-    assert LOOKING + " ... (Esc cancels)" in looking, looking
+    said = LOOKING + " ... (Esc cancels)"
+    rows = looking.split("\n")
+    at = next(i for i, row in enumerate(rows) if said in row)
+    # The box is as wide as its line: its bottom right corner stands behind the last word.
+    assert rows[at + 1].rfind("j") >= rows[at].index(said) + len(said), looking
     assert LOOKING not in after and "AI settings" in after, after
 
 
@@ -243,8 +247,11 @@ def test_a_row_chosen_sets_the_endpoint_and_the_model_and_a_row_not_chosen_sets_
 
 # @scenario SC-ai-options-find
 def test_the_users_key_is_not_sent_to_what_is_found(tmp_path, servers):
+    """The settings name a server of this machine, which may have the key; the user empties the field to look
+    around, and what is found gets none."""
     srv = servers([MODEL])
-    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port], OPENAI_API_KEY=SECRET)) as s:
+    env = _env(tmp_path, [srv.port], endpoint="http://127.0.0.1:%d/v1" % free_port(), OPENAI_API_KEY=SECRET)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _open_dialog(s)
         _empty_endpoint(s)
         _ask(s, _listed)
