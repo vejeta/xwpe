@@ -946,6 +946,59 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
   }
 }
 
+/* A text of @n lines "int @name = 2;", each broken over several rows by the filler when @long_lines. */
+static char *many_lines(const char *name, int n, int long_lines)
+{
+ size_t room = strlen(name) + sizeof FILLER + 32;
+ char *text = malloc((size_t)n * room + 1), *p = text;
+ int i;
+
+ for (i = 0; i < n; i++)
+  p += snprintf(p, room, "%sint %s = 2;\n", long_lines ? FILLER : "", name);
+ return text;
+}
+
+/* @scenario SC-buffer-01 */
+/* A rename in more lines than the diff reads at once leaves the caret behind the name it stood behind. */
+static void case_the_caret_stays_on_its_text_in_a_change_too_large_to_read_whole(void)
+{
+ static const int widths[] = {24, 400};
+ static const int long_lines[] = {0, 1};
+ char *old_text, *new_text, name[160];
+ WpeLinePlace from, got;
+ size_t w, l;
+ POINT p;
+
+ for (w = 0; w < sizeof widths / sizeof widths[0]; w++)
+  for (l = 0; l < sizeof long_lines / sizeof long_lines[0]; l++)
+  {
+   int before = long_lines[l] ? (int)strlen(FILLER) : 0;
+
+   old_text = many_lines("gamma", E_BUFFER_DIFF_MAX, long_lines[l]);
+   new_text = many_lines("g5", E_BUFFER_DIFF_MAX, long_lines[l]);
+   fixture(1, E_BUFFER_HISTORY_FULL);
+   buf.mx.x = widths[w];
+   load_text(old_text);
+   from.line = E_BUFFER_DIFF_MAX / 2;
+   from.byte = before + (int)strlen("int gamma");
+   e_buffer_row_place(&buf, &from, &p);
+   e_buffer_cursor_set(&buf, p.y, p.x);
+   snprintf(name, sizeof name, "11c %s lines at %d columns", long_lines[l] ? "long" : "short", widths[w]);
+   chk(name, e_buffer_replace_all(&buf, new_text, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk(name, got.line, from.line);
+   chk(name, got.byte, before + (int)strlen("int g5"));
+   e_buffer_undo(&buf, &scr);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk("11c Undo gives the caret back", got.line * 10000 + got.byte, from.line * 10000 + from.byte);
+   fixture_free();
+   free(old_text);
+   free(new_text);
+  }
+}
+
 /* @scenario SC-buffer-01 */
 static void case_a_format_is_cut_into_hunks(void)
 {
@@ -5032,6 +5085,7 @@ int main(void)
  case_replace_all_changes_only_the_middle();
  case_a_format_is_cut_into_hunks();
  case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced();
+ case_the_caret_stays_on_its_text_in_a_change_too_large_to_read_whole();
  case_a_refused_swap_changes_nothing();
  case_a_swap_inside_a_block_operation();
  case_a_swap_beyond_the_bound_is_one_hunk();

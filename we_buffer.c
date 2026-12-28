@@ -7932,6 +7932,51 @@ static int buffer_caret_in_pair(const BUFFER *b, const STRING *lines, int n, con
  return(ok);
 }
 
+/** buffer_lines_ended - How many lines end in the @n rows of @rows. */
+static int buffer_lines_ended(const STRING *rows, int n)
+{
+ int y, ended = 0;
+
+ for (y = 0; y < n; y++)
+  ended += buffer_rows_end_line(rows, y) != 0;
+ return(ended);
+}
+
+/** buffer_line_rows - Where line @line of the @n rows of @rows begins and how many rows it has. */
+static void buffer_line_rows(const STRING *rows, int n, int line, int *at, int *count)
+{
+ int y;
+
+ for (y = 0; y < n && line > 0; y++)
+  line -= buffer_rows_end_line(rows, y) != 0;
+ *at = y;
+ while (y < n - 1 && !buffer_rows_end_line(rows, y))
+  y++;
+ *count = y < n ? y - *at + 1 : 0;
+}
+
+/**
+ * buffer_caret_line_pair - Pair the caret's line with the line of the same turn in the text that takes its place.
+ * @p: whole lines on both sides.  Return: 1 with @line set, or 0 when the two have different numbers of lines.
+ *
+ * What the user gets: after a rename in more lines than can be read together, the caret is still behind the
+ * name it was behind, because a rename puts a line where each line was.
+ */
+static int buffer_caret_line_pair(const BUFFER *b, const STRING *lines, const BufferRowsPair *p, BufferRowsPair *line)
+{
+ const STRING *old = b->bf + p->old_at, *new = lines + p->new_at;
+ int turn;
+
+ if (buffer_lines_ended(old, p->n_old) != buffer_lines_ended(new, p->n_new))
+  return(0);
+ turn = buffer_lines_ended(old, b->b.y - p->old_at);
+ buffer_line_rows(old, p->n_old, turn, &line->old_at, &line->n_old);
+ buffer_line_rows(new, p->n_new, turn, &line->new_at, &line->n_new);
+ line->old_at += p->old_at;
+ line->new_at += p->new_at;
+ return(1);
+}
+
 /**
  * buffer_caret_aim - Where the caret stands in the text that is about to take the place of the buffer's.
  * @lines, @n: the new rows; @d, @head, @tail: the swap's hunks and the rows alike at both ends; @to: receives the place.
@@ -7939,13 +7984,13 @@ static int buffer_caret_in_pair(const BUFFER *b, const STRING *lines, int n, con
  * What the user gets: a rename, a format or a file read again leaves him at the character he was at,
  * whatever Max. Columns is and however the lines around it wrap.  All that changed is read together, so
  * the answer does not depend on where rows end; a change too large for that is read in the caret's own
- * hunk.
+ * line, or in its own hunk when lines came or went.
  * Return: 1, or 0 when the caret is left to the row arithmetic.
  */
 static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const BufferDiff *d, int head, int tail,
                             POINT *to)
 {
- BufferRowsPair p = {head, b->mxlines - head - tail, head, n - head - tail};
+ BufferRowsPair p = {head, b->mxlines - head - tail, head, n - head - tail}, line;
  const BufferHunk *hk;
  int offset;
 
@@ -7961,6 +8006,8 @@ static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const B
   return(1);
  }
  if (buffer_caret_in_pair(b, lines, n, &p, to))
+  return(1);
+ if (buffer_caret_line_pair(b, lines, &p, &line) && buffer_caret_in_pair(b, lines, n, &line, to))
   return(1);
  hk = buffer_hunk_at(d, b->b.y - head, &offset);
  if (hk == NULL)
