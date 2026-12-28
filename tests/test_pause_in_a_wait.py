@@ -1706,7 +1706,9 @@ def _outside_case(tmp_path, lang):
     other.mkdir()
     if lang == "rust":
         (other / "m.rs").write_text(OUTSIDE_RS)
-        text = ('#[path = "%s"]\nmod m;\n\nfn main() {\n    let x = m::work();\n'
+        # The path stands below the first line: the row reads the module's name from the screen's row 2, where a short
+        # path would show it before the module is entered.
+        text = ('// the program\n#[path = "%s"]\nmod m;\n\nfn main() {\n    let x = m::work();\n'
                 '    std::process::exit(x - 3);\n}\n' % (other / "m.rs"))
         return "prog/main.rs", text, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}, "m.rs"
     if lang == "go":

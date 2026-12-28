@@ -80,6 +80,7 @@ static const char *place_name_of(E_D_SYNTAX syntax)
 	case E_D_SYNTAX_GDB_MI:
 		return ("gdb");
 	case E_D_SYNTAX_PDB:
+	case E_D_SYNTAX_PDB_CLEAR:
 		return ("pdb");
 	case E_D_SYNTAX_JDB:
 		return ("jdb");
@@ -320,14 +321,15 @@ static int place_gdb(PLACE_W *p, E_D_SYNTAX syntax, const char *file, int line,
 /**
  * place_pdb - A place for pdb: the path as it is, never quoted (a quoted
  * path is not found), refused when it holds what pdb reads as more than a
- * path.
+ * path.  Only "b" takes a condition behind a comma: "clear" reads it as a
+ * part of the path.
  */
-static int place_pdb(PLACE_W *p, const char *file, int line, char *why,
-                     size_t why_n)
+static int place_pdb(PLACE_W *p, E_D_SYNTAX syntax, const char *file, int line,
+                     char *why, size_t why_n)
 {
 	size_t last = strlen(file) - 1;
 
-	if (strchr(file, PLACE_COMMA))
+	if (syntax == E_D_SYNTAX_PDB && strchr(file, PLACE_COMMA))
 		return (place_refuse(E_D_SYNTAX_PDB, file, WHAT_COMMA, why, why_n));
 	if (strstr(file, ";;"))
 		return (place_refuse(E_D_SYNTAX_PDB, file, WHAT_DOUBLE_SEMI, why,
@@ -412,7 +414,8 @@ static int place_dispatch(PLACE_W *p, E_D_SYNTAX syntax, const char *file,
 		p->mi = 1;
 		return (place_gdb(p, syntax, file, line, why, why_n));
 	case E_D_SYNTAX_PDB:
-		return (place_pdb(p, file, line, why, why_n));
+	case E_D_SYNTAX_PDB_CLEAR:
+		return (place_pdb(p, syntax, file, line, why, why_n));
 	case E_D_SYNTAX_JDB:
 		return (place_jdb(p, file, line, why, why_n));
 	case E_D_SYNTAX_DBX:
