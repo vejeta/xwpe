@@ -6292,14 +6292,6 @@ static int e_key_leaves(ECNT *e, BUFFER *b, EAutoIndentStep *step)
  return(indent || sign);
 }
 
-/** e_block_holds_text - Is a block marked on @s that is not empty? */
-static int e_block_holds_text(const SCHIRM *s)
-{
- if (s == NULL || s->mark_begin.y < 0 || s->mark_end.y < s->mark_begin.y)
-  return(0);
- return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
-}
-
 /**
  * e_auto_indent_take_off - The key left the line auto-indent indented: the
  * indent goes, if nothing was typed on it.
@@ -6334,7 +6326,7 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  if (wpe_row_has(b, cursor_y))
   e_buffer_cursor_set(b, cursor_y, cursor_x);
  e_buffer_cursor_view_grow(b);
- if (e_buffer_step_pieces(b) > 1 && e_block_holds_text(s))
+ if (e_buffer_step_pieces(b) > 1 && s != NULL && !e_block_marks_nothing(b, s))
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));
  return(1);
 }

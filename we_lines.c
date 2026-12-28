@@ -65,17 +65,6 @@ static int e_lines_last_row(BUFFER *b, int y)
 }
 
 /**
- * e_lines_block_marked - Does the window mark a block that holds a character?
- * @s: the window's screen.
- */
-static int e_lines_block_marked(const SCHIRM *s)
-{
- if (s->mark_end.y < s->mark_begin.y)
-  return(0);
- return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
-}
-
-/**
  * e_lines_rows - The rows of the lines a line command works on.
  * @f: the text window; @first, @last: out.
  *
@@ -90,7 +79,7 @@ static void e_lines_rows(FENSTER *f, int *first, int *last)
  SCHIRM *s = e_window_screen(f);
  int y0 = b->b.y, y1 = b->b.y;
 
- if (e_lines_block_marked(s))
+ if (!e_block_marks_nothing(b, s))
  {
   y0 = s->mark_begin.y;
   y1 = s->mark_end.y;
@@ -132,7 +121,7 @@ static void e_lines_place_note(FENSTER *f, ELinesPlace *p)
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
 
- p->had_block = e_lines_block_marked(s);
+ p->had_block = !e_block_marks_nothing(b, s);
  p->begin = s->mark_begin;
  p->end = s->mark_end;
  p->cursor = b->b;

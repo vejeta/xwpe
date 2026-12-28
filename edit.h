@@ -684,6 +684,7 @@ void e_free_find(FIND *fd);
 /*   we_block.c   */
 int e_blck_del(FENSTER *f);
 int e_blck_dup(char *dup, FENSTER *f);
+int e_block_marks_nothing(BUFFER *b, const SCHIRM *s);
 int e_show_clipboard(FENSTER *f);
 int e_edt_del(FENSTER *f);
 int e_edt_copy(FENSTER *f);
