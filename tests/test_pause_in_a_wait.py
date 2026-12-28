@@ -515,7 +515,8 @@ def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path, pdb
             _text(w)
         assert "ended unexpectedly" not in _text(w), _text(w)
         # what Python printed stays in Messages: the row of the file, or, one line more below it, the row under that
-        shown = '  File "' if pdb == "this-pdb" else "    x = ="
+        ends_itself = pdb == "pdb-that-ends-itself" or sys.version_info < (3, 13)
+        shown = "    x = =" if ends_itself else '  File "'
         assert wait_until(w, lambda: shown in _text(w), PAUSE_STOP_S,
                           what="the file and line in Messages"), _text(w)
 
