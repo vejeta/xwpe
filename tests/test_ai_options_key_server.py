@@ -167,8 +167,9 @@ def _ask(s):
 
 
 def _words(screen):
-    """The screen's text as one line, so a sentence the pane wrapped is found whole."""
-    return " ".join(" ".join(line.strip(" |\u2502\u2551") for line in screen.splitlines()).split())
+    """The screen's text as one line, so a sentence the pane wrapped is found whole: the frame's two columns and
+    the mark of a wrapped line are left out."""
+    return " ".join(" ".join(line[1:-1].strip(" |") for line in screen.splitlines()).split())
 
 
 # @scenario SC-ai-options-key-server
