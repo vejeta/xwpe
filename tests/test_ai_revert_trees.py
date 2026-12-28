@@ -341,9 +341,8 @@ def test_beside_a_closed_folder_of_his_no_folder_of_the_run_is_passed_over(tmp_p
             assert (ws.dir / "b.txt").read_text() == "before\n", shown(s)
             assert (ws.dir / "made").exists() == (not birth), shown(s)
             assert "ALL changes" not in s.text(), shown(s)
-            why = "Not every folder could be reached or dated"
-            said = "\n".join(pane_text_with_history(s, [why]))       # it pages the pane, so it is last
-            assert why in said, said
+            said = "\n".join(pane_text_with_history(s, ["Not every folder could be reached or dated"]))      # pages, so last
+            assert "Not every folder could be reached or dated" in said, said
     finally:
         (ws.dir / "shut").chmod(0o700)
 
