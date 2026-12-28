@@ -1273,6 +1273,38 @@ void WpeSignalChild(int sig)
 
 static void e_err_save_report_from_handler(void);
 
+/* How long a terminal gets to take what gives it back at an end that was asked. */
+#define WPE_END_RELEASE_S 3
+/* The end (the signal, or a lost display) whose terminal is being given back
+   under that bound; 0 for none. */
+static volatile sig_atomic_t wpe_end_releasing;
+
+/**
+ * wpe_end_release_bound - The terminal is about to be given back for the end
+ * @asked: start the clock on it.  Async-signal-safe.
+ *
+ * What the user gets: a SIGTERM or SIGHUP ends the editor even when the
+ * terminal takes no bytes (Ctrl-S, a stalled connection), and the shell he
+ * gets back echoes and reads lines.
+ */
+static void wpe_end_release_bound(int asked)
+{
+ sigset_t bell;
+
+ wpe_end_releasing = asked;
+ sigemptyset(&bell);
+ sigaddset(&bell, SIGALRM);
+ pthread_sigmask(SIG_UNBLOCK, &bell, NULL);
+ alarm(WPE_END_RELEASE_S);
+}
+
+/** wpe_end_release_done - The terminal took it all: the clock stops. */
+static void wpe_end_release_done(void)
+{
+ alarm(0);
+ wpe_end_releasing = 0;
+}
+
 /**
  * wpe_end_now - In a signal handler: end the editor at once, keeping nothing.
  * @sig: the SIGTERM or SIGHUP that asked for the end.
@@ -1290,6 +1322,7 @@ static void e_err_save_report_from_handler(void);
 static void wpe_end_now(int sig)
 {
  wpe_end_children_from_handler();
+ wpe_end_release_bound(sig);           /* the handler may write to a terminal that takes nothing */
  (*WpeDisplayReleaseFromHandler)();
  e_err_save_report_from_handler();     /* the copies already written are still named */
  wpe_run_folder_end_from_handler();
@@ -1414,7 +1447,28 @@ static void wpe_end_deadline_cancel(void)
 }
 
 /**
- * WpeEndDeadline - SIGALRM handler: the end request was not served in time.
+ * wpe_end_unwritten - In the handler: the terminal did not take what gives it
+ * back in time.  The line settings go back and the editor ends as @asked.
+ */
+static void wpe_end_unwritten(int asked)
+{
+ sigset_t one;
+
+ (*WpeDisplayReleaseFromHandler)();    /* begun already: only the line settings, nothing is written twice */
+ wpe_run_folder_end_from_handler();
+ if (asked == WPE_END_DISPLAY_LOST)
+  _exit(1);
+ signal(asked, SIG_DFL);
+ sigemptyset(&one);
+ sigaddset(&one, asked);
+ pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+ raise(asked);
+ _exit(1);
+}
+
+/**
+ * WpeEndDeadline - SIGALRM handler: the end request was not served in time, or
+ * the terminal it gives back takes nothing (wpe_end_unwritten).
  * @sig: SIGALRM, unused.
  *
  * Does nothing when the end has begun or none was asked for.  Otherwise the
@@ -1429,6 +1483,8 @@ static void WpeEndDeadline(int sig)
  int asked = wpe_end_signal;
 
  (void)sig;
+ if (wpe_end_releasing != 0)
+  wpe_end_unwritten(wpe_end_releasing);
  if (e_exit_started || asked == WPE_END_NONE)
   return;
  if (asked == WPE_END_DISPLAY_LOST)
@@ -2309,6 +2365,8 @@ static void e_exit_teardown(void)
   wpe_ai_checkpoint_end();           /* the checkpoint's copies go with a review that was answered */
  }
 #endif
+ if (wpe_end_signal != WPE_END_NONE)
+  wpe_end_release_bound(wpe_end_signal);   /* nobody may be there to let the output go on */
  (*WpeDisplayEnd)();
 }
 
@@ -2340,6 +2398,7 @@ static void e_exit_session(int keep_work)
 #endif
  e_exit_teardown();
  e_notices_print_kept();  /* after the display's end, where the user can read them */
+ wpe_end_release_done();
  wpe_run_folder_end();    /* last: the teardown above still writes below it */
 }
 
