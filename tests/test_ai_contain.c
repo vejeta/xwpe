@@ -3164,6 +3164,14 @@ static void test_the_scan_finds_every_git_entry_a_workspace_holds(void)
 	chk("no bound was hit", s.partial, 0);
 	the_walk_in_parts_finds_the_same(root, s.n);
 	wpe_git_scan_free(&s);
+	chk("the look for the own one alone runs", wpe_git_scan_own(root, &s), 0);
+	chk("the own one is there", has_entry(&s, WPE_GIT_FOLDER, "/.git"), 1);
+	chk("no folder below was looked at", (int)s.folders + has_entry(&s, WPE_GIT_FOLDER, "/sub/inner/.git"), 0);
+	wpe_git_scan_free(&s);
+	snprintf(p, sizeof p, "%s/bare", root);
+	chk("from a folder without one", wpe_git_scan_own(p, &s), 0);
+	chk("the one above is found", s.n == 2 && s.v[1].outside, 1);
+	wpe_git_scan_free(&s);
 	rm_tree(root);
 }
 

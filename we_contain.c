@@ -6303,7 +6303,7 @@ static int contain_git_repo_find(const char *root, char *top, char *gitdir, char
  size_t i, best = 0, bestlen = 0;
  int found = 0;
 
- if (wpe_git_scan(root, &s) != 0)
+ if (wpe_git_scan_own(root, &s) != 0)
   return 0;
  for (i = 0; i < s.n; i++) {
   const WpeGitEntry *e = &s.v[i];
@@ -10301,6 +10301,28 @@ static int contain_root_overlaid(const WpeContainView *v, const char *root)
  return realpath(root, real) && contain_overlay_has(v, real);
 }
 
+#define CONTAIN_ROOM_IN            "in"
+#define CONTAIN_ROOM_OUT           "out"
+
+/** contain_is_room_part - Is @path the room's folder named @part (in, out)? */
+static int contain_is_room_part(const WpeContainView *v, const char *path, const char *part)
+{
+ char want[WPE_PATH_SIZE];
+
+ return v->room[0] && wpe_path_join(want, sizeof want, v->room, part) == 0 && strcmp(want, path) == 0;
+}
+
+/** contain_writes_only_out - Is the room's out/ all that the view shows writable? */
+static int contain_writes_only_out(const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->rw.n; i++)
+  if (!contain_is_room_part(v, v->rw.v[i], CONTAIN_ROOM_OUT))
+   return 0;
+ return 1;
+}
+
 /**
  * contain_check_git_form - An editor git's view has the form its profile names.
  * @v: the view; @p: the profile.
@@ -10308,13 +10330,15 @@ static int contain_root_overlaid(const WpeContainView *v, const char *root)
  * What the user gets: no git of the editor runs with workspace code and a
  * writable git folder at once.  In every form each workspace root is
  * read-only; in the read form no git folder of the workspace is writable
- * either.  Only the profile's own form sets these (contain_git_place).
+ * either.  Only the profile's own form sets these (contain_git_place).  With no writable place but the
+ * room's own out/ no repository can lie in one, and the folders are not walked for it: a turn starts git a
+ * dozen times, and the user's keys wait for each walk of a large project.
  * Return: 0, or -1 so the start is refused.
  */
 static int contain_check_git_form(const WpeContainView *v, const WpeContainProfile *p)
 {
  size_t i, k;
- int rc = 0;
+ int rc = 0, only_out = contain_writes_only_out(v);
 
  if (p->view != WPE_CONTAIN_VIEW_GIT || p->git_form == WPE_CONTAIN_FORM_NONE)
   return p->view == WPE_CONTAIN_VIEW_GIT ? -1 : 0;      /* a git view with no form is refused */
@@ -10325,7 +10349,7 @@ static int contain_check_git_form(const WpeContainView *v, const WpeContainProfi
    return -1;
   if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !contain_root_overlaid(v, v->roots.v[i]))
    return -1;                     /* the hooks write: only into a layer that is dropped */
-  if (p->git_form != WPE_CONTAIN_FORM_READ)
+  if (p->git_form != WPE_CONTAIN_FORM_READ || only_out)
    continue;
   if (wpe_git_scan(v->roots.v[i], &s) != 0)
    return -1;
@@ -10346,8 +10370,6 @@ static int contain_check_git_form(const WpeContainView *v, const WpeContainProfi
 #define CONTAIN_WORD_LAYER_PLACE   "git-layer-place"     /* 4: an overlay layer outside layers/ or under a bound place */
 #define CONTAIN_WORD_ROOM_PAIR     "git-room-pair"       /* 5: a read-only place of a room inside a writable one, or the reverse */
 #define CONTAIN_WORD_HOOKS_INPUT   "git-hooks-input"     /* 6: in the hooks form, a read-only place of the editor's that is not its input */
-#define CONTAIN_ROOM_IN            "in"
-#define CONTAIN_ROOM_OUT           "out"
 
 static const char *contain_refusal_word = "";
 
@@ -10362,14 +10384,6 @@ static int contain_refuse(const char *word)
 const char *wpe_contain_refusal_word(void)
 {
  return contain_refusal_word;
-}
-
-/** contain_is_room_part - Is @path the room's folder named @part (in, out)? */
-static int contain_is_room_part(const WpeContainView *v, const char *path, const char *part)
-{
- char want[WPE_PATH_SIZE];
-
- return wpe_path_join(want, sizeof want, v->room, part) == 0 && strcmp(want, path) == 0;
 }
 
 /** contain_rooms_folder_of - The folder that holds the view's room (and the others), or "" . */

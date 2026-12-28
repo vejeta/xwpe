@@ -109,7 +109,11 @@ Bugs fixed in 1.6.x:
   in a repository is set aside and said, and a new repository that could run a
   program is named.  A name your own git writes anew during the session (git
   config does) is held no longer; each setting or hook added or changed there is
-  then named, by you or by the command, three times at most.
+  then named, by you or by the command, three times at most.  A repository led
+  elsewhere in a way the editor cannot read is named as not read, and a folder
+  it cannot list is said.
+* In a git project of many folders the editor took no key for up to a second at
+  a time, for some six seconds, at the end of each turn of a hosted session.
 * A login in pip.conf of a mise, asdf, uv or pyenv virtualenv Python, in
   Volta's npm, pnpm's global folder or SDKMAN's Maven settings.xml is hidden
   from sandboxed commands.
