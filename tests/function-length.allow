@@ -56,7 +56,7 @@ we_fl_unix.c WpeCreateFileManager 241
 we_fl_unix.c WpeCreateWorkingDirTree 94
 we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
-we_fl_unix.c WpeHandleFileManager 950
+we_fl_unix.c WpeHandleFileManager 947
 we_fl_unix.c WpeSearchFiles 122
 we_fl_unix.c e_data_eingabe 132
 we_fl_unix.c e_data_first 140
