@@ -301,7 +301,7 @@ def _write_script(path, text):
 
 
 # The name env finds Python by: NetBSD's packages install it under its version only.
-ENV_PYTHON = "python3" if shutil.which("python3") else os.path.basename(sys.executable)
+ENV_PYTHON = "python3" if shutil.which("python3") else "python%d.%d" % sys.version_info[:2]
 
 
 def _stub_sleeper(gate, tmp_path):
