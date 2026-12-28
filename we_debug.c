@@ -18208,7 +18208,17 @@ static const char *e_d_jdb_signal_name(int sig)
   { SIGILL, "SIGILL" }, { SIGABRT, "SIGABRT" }, { SIGFPE, "SIGFPE" },
   { SIGKILL, "SIGKILL" }, { SIGBUS, "SIGBUS" }, { SIGSEGV, "SIGSEGV" },
   { SIGPIPE, "SIGPIPE" }, { SIGALRM, "SIGALRM" }, { SIGTERM, "SIGTERM" },
-  { SIGUSR1, "SIGUSR1" }, { SIGUSR2, "SIGUSR2" }
+  { SIGUSR1, "SIGUSR1" }, { SIGUSR2, "SIGUSR2" }, { SIGXCPU, "SIGXCPU" },
+  { SIGXFSZ, "SIGXFSZ" }, { SIGVTALRM, "SIGVTALRM" }, { SIGSYS, "SIGSYS" },
+#ifdef SIGSTKFLT
+  { SIGSTKFLT, "SIGSTKFLT" },
+#endif
+#ifdef SIGPWR
+  { SIGPWR, "SIGPWR" },
+#endif
+#ifdef SIGIO
+  { SIGIO, "SIGIO" },
+#endif
  };
  size_t i;
 
