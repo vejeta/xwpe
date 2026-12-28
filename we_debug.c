@@ -29544,10 +29544,11 @@ static void e_d_place_brk_verdict(int i, int id, const E_D_ANSWER *ans)
 
 /**
  * e_d_pdb_set_at - Read where pdb says it set a breakpoint.
- * @text: its answer; @path: receives the file (WPE_PATH_SIZE); @line: the line.
+ * @text: its answer; @set_in: receives the file (WPE_PATH_SIZE); @line: the
+ * line.
  * Return: the number pdb gave it, or 0 when no row of the answer says so.
  */
-static int e_d_pdb_set_at(const char *text, char path[WPE_PATH_SIZE], int *line)
+static int e_d_pdb_set_at(const char *text, char set_in[WPE_PATH_SIZE], int *line)
 {
  const char *row = text;
  char *at, *colon;
@@ -29568,9 +29569,9 @@ static int e_d_pdb_set_at(const char *text, char path[WPE_PATH_SIZE], int *line)
   return(0);
  at += sizeof(E_D_GP_SET_AT) - 1;
  len = strcspn(at, "\n");
- if (wpe_fmt_whole(path, WPE_PATH_SIZE, "%.*s", (int)len, at) != WPE_FMT_OK)
+ if (wpe_fmt_whole(set_in, WPE_PATH_SIZE, "%.*s", (int)len, at) != WPE_FMT_OK)
   return(0);
- colon = strrchr(path, ':');
+ colon = strrchr(set_in, ':');
  if (!colon)
   return(0);
  *line = atoi(colon + 1);
