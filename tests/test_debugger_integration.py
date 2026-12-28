@@ -19,6 +19,7 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -96,6 +97,7 @@ GDB_OWN_INTERFACE_ROWS = frozenset((
     "test_a_breakpoint_answer_past_the_bound_keeps_the_session",
     "test_the_stack_window_says_so_when_its_frames_are_past_the_bound",
     "test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said",
+    "test_gdb_says_a_source_is_gone_in_a_folder_reached_through_a_link",
 ))
 # Rows named for gdb that drive gdb's debug adapter, not gdb itself.
 GDB_ADAPTER_WORDS = ("gdb_dap", "rust", "adapter")
@@ -7082,7 +7084,8 @@ def test_breakpoints_survive_an_editor_restart_through_the_project(tmp_path):
 
 
 # @scenario SC-debug-05
-def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(tmp_path):
+def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(
+        tmp_path, gdb_interface):
     """The File Manager leaves the editor in the folder it last showed.  A
     project's program names its source from the project's folder: the stop is
     shown there, and the program does not run on past it."""
@@ -7103,7 +7106,8 @@ def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(tmp_pa
 
 
 # @scenario SC-debug-05
-def test_gdb_says_a_source_of_his_is_gone_after_a_file_elsewhere_was_opened(tmp_path):
+def test_gdb_says_a_source_of_his_is_gone_after_a_file_elsewhere_was_opened(
+        tmp_path, gdb_interface):
     """A header of the program's folder removed during the session: stepping
     into it says the file cannot be found and keeps the program where it is,
     also with the editor in a subfolder."""
@@ -18246,7 +18250,7 @@ def _await_stop_in(w, text, timeout=START_TIMEOUT_S):
 
 # @scenario SC-debug-05
 @pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
-def test_gdb_stops_at_a_breakpoint_set_in_a_header(tmp_path, folder):
+def test_gdb_stops_at_a_breakpoint_set_in_a_header(tmp_path, folder, gdb_interface):
     """A breakpoint set in a header before the start, the header's window then
     closed: the program stops on it and the header comes to the front."""
     with _header_session(tmp_path, folder) as w:
@@ -18260,7 +18264,8 @@ def test_gdb_stops_at_a_breakpoint_set_in_a_header(tmp_path, folder):
 
 # @scenario SC-debug-05
 @pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
-def test_gdb_takes_a_header_breakpoint_on_and_off_while_stopped(tmp_path, folder):
+def test_gdb_takes_a_header_breakpoint_on_and_off_while_stopped(
+        tmp_path, folder, gdb_interface):
     """Stopped in p.c, a breakpoint set in the header stops there; taken off at
     that stop, the second call runs past it to the program's end."""
     with _header_session(tmp_path, folder) as w:
@@ -18282,7 +18287,7 @@ def test_gdb_takes_a_header_breakpoint_on_and_off_while_stopped(tmp_path, folder
 # @scenario SC-debug-05
 @pytest.mark.parametrize("when", ["before", "stopped"])
 @pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
-def test_gdb_runs_to_the_cursor_in_a_header(tmp_path, folder, when):
+def test_gdb_runs_to_the_cursor_in_a_header(tmp_path, folder, when, gdb_interface):
     """Go to cursor on a header's line, as the first command or at a stop in
     p.c, stops on that line of the header."""
     with _header_session(tmp_path, folder) as w:
@@ -18314,7 +18319,7 @@ TEMPLATE_MAIN = ("#include <cstdio>\n"
 
 
 # @scenario SC-debug-05
-def test_gdb_stops_at_a_breakpoint_set_in_a_cpp_template(tmp_path):
+def test_gdb_stops_at_a_breakpoint_set_in_a_cpp_template(tmp_path, gdb_interface):
     """A breakpoint in a template of a .hpp stops where it is instantiated."""
     require("g++")
     with _header_session(tmp_path, "sub", "thrice.hpp", TEMPLATE_TEXT,
@@ -18326,7 +18331,7 @@ def test_gdb_stops_at_a_breakpoint_set_in_a_cpp_template(tmp_path):
 
 
 # @scenario SC-debug-05
-def test_gdb_quit_from_a_stop_in_a_header_stays_in_the_header(tmp_path):
+def test_gdb_quit_from_a_stop_in_a_header_stays_in_the_header(tmp_path, gdb_interface):
     """Debug > Quit at a stop in a header leaves the user in the header, not in
     the source that was under it."""
     with _header_session(tmp_path, "") as w:
@@ -18343,7 +18348,7 @@ def test_gdb_quit_from_a_stop_in_a_header_stays_in_the_header(tmp_path):
 
 # @scenario SC-debug-09
 @pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
-def test_gdb_keeps_a_header_breakpoint_in_the_project(tmp_path, folder):
+def test_gdb_keeps_a_header_breakpoint_in_the_project(tmp_path, folder, gdb_interface):
     """A header's breakpoint is written to the project file, is back in the
     margin after a restart, and stops the program."""
     _need("gcc", "gdb")
@@ -18406,3 +18411,164 @@ def test_a_text_file_takes_no_breakpoint(tmp_path):
         assert _wait_for(w, lambda: NOT_A_C_FILE in _screen(w),
                          STEP_TIMEOUT_S), _screen(w)
         assert w.breakpoint_lines(drain=0.5) == [], _screen(w)
+
+
+# @scenario SC-debug-05
+def test_a_scala_file_takes_a_breakpoint(tmp_path):
+    """A source a debug adapter debugs has a compiler entry, so it takes a
+    breakpoint like any other source."""
+    with WpeSession(str(tmp_path), HEADER_TEXT, filename="t.scala",
+                    wait=1.5) as w:
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
+
+
+def _listed_windows(w, name):
+    """How many windows the Window list names @name."""
+    w.key(ALT_0, delay=0.8)
+    assert _wait_for(w, lambda: WINDOW_LIST_TITLE in _screen(w)
+                     and "Show" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+    listed = len(re.findall(r"x {3}%s {2,}" % re.escape(name), _screen(w)))
+    w.key(ESC, delay=1.0)
+    return listed
+
+
+def _answer_the_projects_asks_until(w, reached):
+    """Alt-R (Run it) to every box the project's session asks, until
+    @reached."""
+    asked = "Command from p.prj"
+    for _ in range(5):
+        assert _wait_for(w, lambda: reached() or asked in _screen(w),
+                         START_TIMEOUT_S), _screen(w)
+        if reached():
+            return
+        w.key("\033r", delay=1.0)
+        _wait_for(w, lambda: reached() or asked not in _screen(w), STEP_TIMEOUT_S)
+    assert reached(), _screen(w)
+
+
+def _project_session(tmp_path, folder, source):
+    """The editor in @folder on a project that names its source @source and
+    holds a breakpoint in C_PROG's main."""
+    _need("gcc", "gdb")
+    project = PRJ_TEXT.replace("p.c", source) + "CMPFLAGS=\t-g\n"
+    (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / folder / "p.prj").write_text(project)
+    return WpeSession(str(tmp_path / folder), project, filename="p.prj", wait=1.5)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder, source, home", [
+    ("build", "../src/p.c", "src"), ("", "./p.c", "")],
+    ids=["from-build", "dot"])
+def test_gdb_stops_in_the_window_of_a_project_file_named_with_dots(
+        tmp_path, folder, source, home, gdb_interface):
+    """A project names its source with . or .. in it: the stop is marked in
+    the window opened from the project, and no second window of the file
+    opens."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / home / "p.c").write_text(C_PROG)
+    with _project_session(tmp_path, folder, source) as w:
+        _open_the_project(w)
+        _toggle_breakpoint_at(w, C_BREAK_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "int x = 3" in (_marked_text(w) or ""))
+        assert _listed_windows(w, "p.c") == 1, _screen(w)
+
+
+# @scenario SC-debug-05
+def test_gdb_picks_the_right_one_of_two_files_of_one_name(tmp_path, gdb_interface):
+    """src/p.c and other/p.c are open, the project's named with ..: the stop
+    is marked in src's window and no third window opens."""
+    for folder, text in (("src", C_PROG), ("other", "int other;\n")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "p.c").write_text(text)
+    with _project_session(tmp_path, "build", "../src/p.c") as w:
+        _open_the_project(w)
+        _toggle_breakpoint_at(w, C_BREAK_LINE)
+        _open_source_in_folder(w, "../other", "p.c")
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "int x = 3" in (_marked_text(w) or ""))
+        assert _listed_windows(w, "p.c") == 2, _screen(w)
+
+
+# @scenario SC-debug-05
+def test_gdb_stops_in_the_open_header_included_by_a_dotted_name(tmp_path, gdb_interface):
+    """A header included as "../inc/twice.h" and open: the stop is marked in
+    its window, not in a second one."""
+    _need("gcc", "gdb")
+    for folder in ("src", "inc"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "inc" / "twice.h").write_text(HEADER_TEXT)
+    with WpeSession(str(tmp_path / "src"), HEADER_MAIN % "../inc/twice.h",
+                    filename="p.c", wait=1.5) as w:
+        _open_source_in_folder(w, "../inc", "twice.h")
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, HEADER_BREAK_TEXT)
+        assert _listed_windows(w, "twice.h") == 1, _screen(w)
+
+
+# @scenario SC-debug-05
+def test_gdb_says_a_source_is_gone_in_a_folder_reached_through_a_link(tmp_path):
+    """A project opened through a link, its program naming the sources by the
+    real path, and a header removed during the session: stepping into it says
+    the file cannot be found.  Only MI names the header by a full path here."""
+    _need("gcc", "gdb")
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    (tmp_path / "real" / "twice.h").write_text(HEADER_TEXT)
+    (tmp_path / "real" / "p.c").write_text(HEADER_MAIN % "twice.h")
+    project = HEADER_PRJ + "BREAKPOINTS=\tp.c:%d\n" % HEADER_MAIN_LINE
+    (tmp_path / "real" / "p.prj").write_text(project)
+    with WpeSession(str(tmp_path / "real"), project,
+                    filename=str(tmp_path / "link" / "p.prj"), wait=1.5,
+                    env_extra={GDB_INTERFACE_ENV: "mi"}) as w:
+        _open_the_project(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "twice(3)" in (_marked_text(w) or ""))
+        (tmp_path / "real" / "twice.h").unlink()
+        w.key(F7, delay=1.0)
+        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+
+
+LIBRARY_SOURCE = "int helper(int v)\n{\n    return v + 1;\n}\n"
+LIBRARY_CALLER = ("int helper(int v);\n"
+                  "int main(void)\n"
+                  "{\n"
+                  "    int a = helper(3);\n"
+                  "    return a - 4;\n"
+                  "}\n")
+
+
+# @scenario SC-debug-05
+def test_gdb_steps_back_out_of_a_library_that_names_a_source_not_here(
+        tmp_path, gdb_interface):
+    """A library built elsewhere names its source without a folder and the
+    source is not here: F7 into it comes back to the user's line, with no
+    word of a missing file."""
+    _need("gcc", "gdb")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "helper.c").write_text(LIBRARY_SOURCE)
+    subprocess.run(["gcc", "-g", "-c", "helper.c"], cwd=str(tmp_path / "lib"), check=True)
+    (tmp_path / "lib" / "helper.c").unlink()
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "p.c").write_text(LIBRARY_CALLER)
+    project = (PRJ_TEXT + "CMPFLAGS=\t-g\nLDFLAGS=\t../lib/helper.o\n"
+               "BREAKPOINTS=\tp.c:4\n")
+    (tmp_path / "proj" / "p.prj").write_text(project)
+    with WpeSession(str(tmp_path / "proj"), project, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "helper(3)" in (_marked_text(w) or ""))
+        w.key(F7, delay=1.0)
+        assert _wait_for(w, lambda: "return a - 4" in (_marked_text(w) or "")
+                         or "helper(3)" in (_marked_text(w) or ""), STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: "Can't find file" not in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)

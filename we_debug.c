@@ -1652,7 +1652,6 @@ static void e_d_debugger_deliver_held(void);    /* the debugger's end */
 static void e_d_start_deliver_held(void *data); /* all of the start's holds */
 static void e_d_start_deliver_later(void);      /* (below) */
 static int  e_d_start_may_ask(void);            /* (below) */
-static int  e_d_dap_source_ext(const char *datnam);
 static int  e_d_may_hold_breakpoint(char *datnam);
 static int  e_d_dap_start(FENSTER *f);
 static int  e_d_dap_run(FENSTER *f);
@@ -7510,6 +7509,7 @@ static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
+static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
 static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id);
 static void e_d_brk_disarm_all(ECNT *cn);
@@ -11220,16 +11220,6 @@ static const e_d_dap_lang *e_d_dap_lang_of_name(const char *name)
  return(NULL);
 }
 
-/* True if `datnam` ends in a DAP-debugged language's extension: a build-server
-   language like Scala (.scala is built by Bloop, not an xwpe compiler entry)
-   is one e_check_c_file does not know. */
-static int e_d_dap_source_ext(const char *datnam)
-{
- if (!datnam)
-  return(0);
- return(e_d_dap_lang_of_name(datnam) != NULL);
-}
-
 /* The endings of the headers of the C family.  Their code is compiled as part
    of the source that includes them, so no compiler entry names them. */
 static const char *const e_d_header_endings[] = {
@@ -11258,8 +11248,9 @@ static int e_d_header_ext(const char *datnam)
  * e_d_may_hold_breakpoint - May the program stop in file @datnam?
  * @datnam: a file name.
  *
- * What the user gets: a breakpoint in a source that has a compiler or a debug
- * adapter, and in a header, where inline functions and templates live; and the
+ * What the user gets: a breakpoint in a source that has a compiler (a debug
+ * adapter's too), and in a header, where inline functions and templates live;
+ * and the
  * end of a session leaves him in such a file.  Not the question of what to
  * compile: a header is never built by itself.
  * Return: 1 when it may.
@@ -11268,7 +11259,7 @@ static int e_d_may_hold_breakpoint(char *datnam)
 {
  if (!datnam)
   return(0);
- if (e_d_header_ext(datnam) || e_d_dap_source_ext(datnam))
+ if (e_d_header_ext(datnam))
   return(1);
  return(e_check_c_file(datnam) != 0);
 }
@@ -16910,18 +16901,13 @@ int e_run_debug(FENSTER *f)
  */
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n)
 {
- int i, len;
+ int i;
 
  for (i = cn->mxedt; i > 0; i--)
  {
   if (!e_window_title_is(cn->f[i], name))
    continue;
-  len = strlen(cn->f[i]->dirct);
-  if (len > 0 && cn->f[i]->dirct[len - 1] == DIRC)
-   snprintf(out, n, "%s%s", cn->f[i]->dirct, name);
-  else
-   snprintf(out, n, "%s%c%s", cn->f[i]->dirct, DIRC, name);
-  return(1);
+  return(!wpe_path_join(out, n, cn->f[i]->dirct, name));
  }
  return(0);
 }
@@ -22633,9 +22619,48 @@ static void e_d_stop_shown_trace(int line, int asked)
 }
 
 /**
+ * e_d_file_to_show - The name under which a stop shows the debugger's @file:
+ * the open window's when one holds that file, so no second one opens.
+ * @out, @n: room for a path.
+ * Return: @out, or @file as it is when the program's folder is not known.
+ */
+static char *e_d_file_to_show(ECNT *cn, char *file, char *out, size_t n)
+{
+ char named[WPE_PATH_SIZE];
+ char *full = e_d_named_source(file, named, sizeof named);
+
+ if (full[0] != DIRC)
+  return(file);
+ e_d_gm_window_file(cn, full, out, n);
+ return(out);
+}
+
+/**
+ * e_d_real_as_far_as_there -@path without links, "." and "..", or the nearest
+ * folder above it that is still on the disk.
+ * @path: a full path; @out: room for WPE_PATH_SIZE bytes.
+ * Return: 1 when @out holds one.
+ */
+static int e_d_real_as_far_as_there(const char *path, char *out)
+{
+ char rest[WPE_PATH_SIZE], *slash;
+
+ if (wpe_path_copy(rest, sizeof rest, path))
+  return(0);
+ while (!realpath(rest, out))
+ {
+  slash = strrchr(rest, DIRC);
+  if (!slash || slash == rest)
+   return(0);
+  *slash = '\0';
+ }
+ return(1);
+}
+
+/**
  * e_d_source_is_users - Is @file a source of the user's own folder, by the
- * whole path gdb gave: absolute, below the program's folder (the editor's when
- * that is not known)?
+ * whole path gdb gave: absolute, below the program's folder?  The two are
+ * compared without links, as gdb may name one through a link and one not.
  *
  * A library's source that is not here is skipped (the program runs on to
  * the next frame of the user's code); a source of the user's that has gone
@@ -22643,18 +22668,17 @@ static void e_d_stop_shown_trace(int line, int asked)
  */
 static int e_d_source_is_users(const char *file)
 {
- char cwd[WPE_PATH_SIZE];
- const char *here = e_d_program_folder;
+ char here[WPE_PATH_SIZE], there[WPE_PATH_SIZE];
  size_t n;
 
- if (file[0] != DIRC)
-  return(0);
- if (!here[0] && !(here = getcwd(cwd, sizeof cwd)))
+ if (file[0] != DIRC || !e_d_program_folder[0] ||
+     !e_d_real_as_far_as_there(e_d_program_folder, here) ||
+     !e_d_real_as_far_as_there(file, there))
   return(0);
  n = strlen(here);
  if (n > 0 && here[n - 1] == DIRC)
   n--;
- return(!strncmp(file, here, n) && file[n] == DIRC);
+ return(!strncmp(there, here, n) && (there[n] == DIRC || !there[n]));
 }
 
 #define E_D_STOPPED_IN_LINE " Stopped at the mark. Your line to the program goes on here, Enter ends it"
@@ -22722,13 +22746,13 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  FENSTER ftmp;
  int i;
  WpeReadOutcome open_why;
- char str[WPE_PATH_SIZE + 64], named[WPE_PATH_SIZE];
+ char str[WPE_PATH_SIZE + 64], shown[WPE_PATH_SIZE];
 
 /*   if(schirm != e_d_save_schirm) e_d_switch_out(0);  */
  e_d_switch_out(0);
  ftmp.ed = cn;
  ftmp.fb = f->fb;
- file = e_d_named_source(file, named, sizeof named);
+ file = e_d_file_to_show(cn, file, shown, sizeof shown);
  WpeFilenameToPathFile(file, &ftmp.dirct, &ftmp.datnam);
  e_d_out_clear();
  for (i = cn->mxedt; i > 0; i--)
@@ -34291,25 +34315,35 @@ static int e_d_gm_flush_cmd(char *cmd, size_t n, void *ctx)
 }
 
 /**
- * e_d_gm_window_file - The name the editor's own window gives the file a
- * frame names by its full path, so the stop is marked in the window the
- * user has open and not in a second one; the full path when no window
- * shows it.
- * @cn: the editor; @full: gdb's fullname; @out, @n: the name to mark.
+ * e_d_gm_window_file - The name the editor's own window gives a file named
+ * by its full path, so the stop is marked in the window the user has open and
+ * not in a second one; the full path when no window shows it.
+ * @cn: the editor; @full: the full path, which may go through "..", "." or a
+ * link; @out, @n: the name to mark.
+ *
+ * Every window of that base name is asked: two files of one name may be open.
  */
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n)
 {
  char path[WPE_PATH_SIZE], real_win[WPE_PATH_SIZE], real_full[WPE_PATH_SIZE];
  const char *slash = strrchr(full, DIRC);
  const char *name = slash ? slash + 1 : full;
+ int i;
 
  snprintf(out, n, "%s", full);
  if (!realpath(full, real_full))
   return;
- if (!e_d_window_path_of(cn, name, path, sizeof path))
-  return;
- if (realpath(path, real_win) && !strcmp(real_win, real_full))
-  snprintf(out, n, "%s", path);
+ for (i = cn->mxedt; i > 0; i--)
+ {
+  if (!e_window_title_is(cn->f[i], name))
+   continue;
+  if (!wpe_path_join(path, sizeof path, cn->f[i]->dirct, name) &&
+      realpath(path, real_win) && !strcmp(real_win, real_full))
+  {
+   snprintf(out, n, "%s", path);
+   return;
+  }
+ }
 }
 
 static int e_d_gm_frames_cmd(char *cmd, size_t n, void *ctx)
@@ -34320,9 +34354,23 @@ static int e_d_gm_frames_cmd(char *cmd, size_t n, void *ctx)
 }
 
 /**
+ * e_d_gm_stop_in_his_gone_source - Is the program stopped in a source of the
+ * user's that is no longer on the disk?
+ */
+static int e_d_gm_stop_in_his_gone_source(void)
+{
+ const E_DS_FRAME *fr = &e_d_session.frames[0];
+
+ if (e_d_session.nframes < 1 || fr->line <= 0 || !fr->file[0])
+  return(0);
+ return(access(fr->file, F_OK) != 0 && e_d_source_is_users(fr->file));
+}
+
+/**
  * e_d_gm_mark_from_session - Mark the stop on the innermost frame the
  * session holds whose source is here, and after Pause make that frame gdb's
- * selected one, so the watches read the user's locals.
+ * selected one, so the watches read the user's locals.  A source of the
+ * user's that has gone takes the mark all the same, so he is told of it.
  * @st: the stop's context.
  */
 static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
@@ -34333,6 +34381,8 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  st->where_rows = e_d_session.nframes;
  e_d_where_frame = 0;
  m = e_d_session.marked_frame;
+ if (e_d_gm_stop_in_his_gone_source())
+  m = 0;
  if (m < 0 || m >= e_d_session.nframes)
  {
   st->line = -1;

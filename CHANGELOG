@@ -3569,6 +3569,13 @@ Changes
   state, a source of yours removed during the session was stepped over like
   library code; the box says it cannot be found.
 
+* A stop no longer opens a second window of a file you already have open when
+  the compiler or your source named it through "." or ".." (FILES=../src/p.c,
+  #include "../inc/twice.h") or through a linked folder, also with two files of
+  one name open.  In a program's folder opened through a link, gdb's MI
+  interface now says a removed source of yours cannot be found instead of
+  stepping out of it.
+
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
   raises KeyboardInterrupt in your script, and stops on your script's next
   line, also in an endless loop that a Step Over or Finish would never come
