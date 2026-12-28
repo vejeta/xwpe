@@ -1015,6 +1015,21 @@ static void wpe_test_crash_in_handler(void)
   pause();
 }
 
+static void wpe_crash_deadline_arm(void);
+
+/**
+ * wpe_crash_deadline_fatal - Bound a call that may sleep in the kernel where
+ * no handler gets it out: the alarm then ends the process.
+ *
+ * What the user gets: a crash ends the editor even when the folder its crash
+ * file goes to never answers.
+ */
+static void wpe_crash_deadline_fatal(void)
+{
+ signal(SIGALRM, SIG_DFL);
+ alarm(WPE_CRASH_DEADLINE_S);
+}
+
 /**
  * wpe_crash_file_write - Write what is known of a crash: the signal, the
  * calls that led to it and the size of the screen.  Only calls a signal
@@ -1024,19 +1039,22 @@ static void wpe_crash_file_write(int sig)
 {
  char line[WPE_CRASH_LINE_ROOM];
  size_t at;
- int fd = wpe_crash_file_open();
+ int fd;
  int writing;                  /* 0 once a write failed: the file ends at a whole line */
 #if WPE_HAS_BACKTRACE
  void *bt[WPE_CRASH_FRAMES];
  int n;
 #endif
 
+ wpe_crash_deadline_fatal();   /* the state folder may be on a mount that died */
+ fd = wpe_crash_file_open();
  if (fd < 0)
   return;
  at = wpe_crash_add(line, sizeof line, 0, "CRASH: signal ");
  at = wpe_crash_add_number(line, sizeof line, at, sig);
  (void)wpe_crash_add(line, sizeof line, at, "\n");
  writing = (wpe_crash_say(fd, line) == 0);
+ wpe_crash_deadline_arm();
  wpe_test_crash_in_handler();
 #if WPE_HAS_BACKTRACE
  n = backtrace(bt, WPE_CRASH_FRAMES);
@@ -1058,9 +1076,10 @@ static void wpe_crash_file_write(int sig)
 }
 
 /* A crash that is being handled: its signal (0 for none), the thread that met
-   it, and whether the display has been given back. */
+   it, whether the display has been given back and the crash file written. */
 static volatile sig_atomic_t wpe_crash_signal;
 static volatile sig_atomic_t wpe_crash_released;
+static volatile sig_atomic_t wpe_crash_filed;
 static pthread_t wpe_crash_thread;
 
 /**
@@ -1102,9 +1121,11 @@ static void wpe_crash_deadline_arm(void)
 }
 
 /**
- * wpe_crash_finish - Give the display back, once, and end.  Where a crash
- * handler goes when it is done, and when it cannot go on.  A terminal that
- * takes no more bytes gets the same bound as the rest.
+ * wpe_crash_finish - Give the display back, then write the crash file, each
+ * once, and end.  Where a crash handler goes when it has ended the editor's
+ * programs, and when it cannot go on.  The terminal comes first: the file goes
+ * to a folder that may not answer.  A terminal that takes no more bytes gets
+ * the same bound as the rest, and the file is written after it.
  */
 static void wpe_crash_finish(void)
 {
@@ -1113,6 +1134,12 @@ static void wpe_crash_finish(void)
   wpe_crash_released = 1;
   wpe_crash_deadline_arm();
   (*WpeDisplayReleaseFromHandler)();
+ }
+ if (!wpe_crash_filed)
+ {
+  wpe_crash_filed = 1;
+  wpe_crash_deadline_arm();
+  wpe_crash_file_write(wpe_crash_signal);
  }
  wpe_crash_die();
 }
@@ -1123,13 +1150,20 @@ static void wpe_crash_finish(void)
  */
 static void WpeCrashDeadline(int sig)
 {
- (void)sig;
+ if (!pthread_equal(pthread_self(), wpe_crash_thread))
+ {
+  /* Another thread took the alarm: the crashed one goes on, and its calls are
+     the ones the crash file names. */
+  (void)pthread_kill(wpe_crash_thread, sig);
+  return;
+ }
  wpe_crash_finish();
 }
 
 /**
- * WpeSignalUnknown - The editor crashed: end its programs, write the crash
- * file, give the terminal back and die by the same signal.
+ * WpeSignalUnknown - The editor crashed: end its programs, give the terminal
+ * back, write the crash file and die by the same signal (by SIGALRM when the
+ * crash file's folder never answers).
  *
  * What the user gets: a crash never leaves a frozen window or a terminal in
  * raw mode, whatever it damaged.  A crash inside this handler comes back here
@@ -1149,7 +1183,6 @@ void WpeSignalUnknown(int sig)
  wpe_crash_deadline_arm();
  wpe_end_children_from_handler();
  wpe_run_folder_end_from_handler();    /* quick, and every way on from here ends */
- wpe_crash_file_write(sig);
  wpe_crash_finish();
 }
 

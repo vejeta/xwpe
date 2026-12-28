@@ -11,6 +11,7 @@ import os
 import shlex
 import signal
 import sys
+import termios
 
 import pytest
 
@@ -18,6 +19,7 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
+from crash_rows import CRASH_KEY  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
@@ -75,12 +77,13 @@ def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_
     return flag
 
 
-def _session(workdir, filename, args=(), env=None):
+def _session(workdir, filename, args=(), env=None, expect_crash=None):
     """The editor on @args and then @filename.  A file under mnt is seeded below the mount, never seen."""
     extra = {"XWPE_TEST_TOOLS": "unshare"}
     extra.update(env or {})
     seed = "under the mount\n" if filename.startswith("mnt/") else "local text\n"
-    return WpeSession(str(workdir), seed, filename=filename, args=args, env_extra=extra, cols=100)
+    return WpeSession(str(workdir), seed, filename=filename, args=args, env_extra=extra, cols=100,
+                      expect_crash=expect_crash)
 
 
 def _screen(w):
@@ -848,3 +851,28 @@ def test_a_note_left_under_this_editors_own_number_is_said(tmp_path, monkeypatch
     monkeypatch.setattr(wpe_driver, "WPE_BIN", str(starter))
     with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "state")}) as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
+
+
+# @scenario SC-platform-crash-end-05
+@dead_mount
+@pytest.mark.parametrize("stopped", [False, True], ids=["terminal", "stopped"])
+def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_path, monkeypatch, stopped):
+    """The crash file's folder never answers: the line settings come back first and the editor still ends."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "mnt"),
+                                              "XWPE_TEST_CRASH": "thread"},
+                  expect_crash=signal.SIGALRM) as w:
+        _type_into(w, "ONE")
+        line = os.dup(w.slave_fd)       # the editor's terminal, kept past its end
+        try:
+            flag.touch()
+            if stopped:
+                termios.tcflow(line, termios.TCOOFF)
+            w.key(CRASH_KEY, delay=0)
+            code = w.ended_within(END_DEADLINE_S, "the editor to crash")
+            after = termios.tcgetattr(line)[3]
+        finally:
+            termios.tcflow(line, termios.TCOON)
+            os.close(line)
+    assert code == -signal.SIGALRM, code
+    assert after & (termios.ICANON | termios.ECHO) == termios.ICANON | termios.ECHO, "the line settings stayed raw"
