@@ -72,9 +72,11 @@ DEEP = " " * 14              # an indent wider than a window of 12 columns
     ("%sa b c d\n" % DEEP, 0, 13, ["backspace", "Q"], None),
     ("      }\n%s}\n" % DEEP, 1, 14, ["backspace", "undo", "Q"], "      }\n%sQ}\n" % DEEP),
     ("top\n%s# x\nend\n" % DEEP, 1, 14, ["enter", "Q"], "top\n%s\n%sQ# x\nend\n" % (DEEP, DEEP)),
+    ("      }\n\n%s}\n" % DEEP, 2, 14, ["backspace", "undo", "redo", "Q"], "      }\n\n      Q}\n"),
+    ("#\n%sa\n" % DEEP, 1, 13, ["backspace", "undo", "redo", "Q"], None),
 ], ids=["backspace-to-the-indent-above", "backspace-over-tabs", "backspace-to-no-indent", "backspace-tabs-on-one-row",
         "backspace-in-the-first-line",
-        "backspace-undone", "enter"])
+        "backspace-undone", "enter", "backspace-redone", "backspace-redone-with-no-indent-above"])
 def test_an_indent_wider_than_the_window_is_edited_like_any_other(tmp_path, text, line, byte, keys, want):
     go = RIGHT * (sum(len(row) + 1 for row in text.split("\n")[:line]) + byte)
     narrow, _block = _after(tmp_path / "narrow", 12, text, go + keys)

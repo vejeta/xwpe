@@ -251,6 +251,8 @@ Bugs fixed in 1.6.x:
 * With an indent wider than the window, Backspace took one blank or tab where a
   wider window goes back to the indent above, and Enter could put the cursor
   some characters off.  Both act on the whole indent, however it wraps.
+* On a last line of blanks with no line break, Ctrl-R of Tab left the cursor at
+  the start of the line.  It stands behind the indent, as after the key.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or

@@ -485,7 +485,7 @@ void   e_buffer_cover_end(BUFFER *b);
 int    e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change);
 int    e_buffer_change_end(BUFFER *b);
 void   e_buffer_change_cursor_after(BUFFER *b);
-void   e_buffer_splice_cursor_after(BUFFER *b, int y, int x);
+void   e_buffer_record_cursor_after(BUFFER *b, int y, int x);
 int    e_buffer_covered(BUFFER *b);
 int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_key_begin(BUFFER *b);

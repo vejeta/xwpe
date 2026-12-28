@@ -8033,17 +8033,22 @@ static void buffer_caret_land(BUFFER *b, const POINT *to, int recorded)
  e_buffer_cursor_set(b, to->y, to->x);
  if (!recorded || b->ud == NULL || b->ud->type != E_UNDO_LINES)
   return;
+ if (b->ud->change != 0)         /* the record of a letter typed or deleted */
+ {
+  b->ud->start_fwd = b->b;
+  return;
+ }
  b->ud->caret_left = b->b;
  b->ud->flags |= E_UNDO_CARET_LEFT;
 }
 
 /**
- * e_buffer_splice_cursor_after - Put the cursor where the key that just spliced rows in leaves it.
+ * e_buffer_record_cursor_after - Put the cursor where the key leaves it, its last change already made.
  *
- * For a splice that was a step of its own (E_BUFFER_STEP_NEW) and succeeded.  Ctrl-R then brings the cursor
- * where the key left it, not in front of what it put back.
+ * For a key that moves the cursor behind the change that made the newest record.  Ctrl-R then brings the
+ * cursor where the key left it, not where that change ended.
  */
-void e_buffer_splice_cursor_after(BUFFER *b, int y, int x)
+void e_buffer_record_cursor_after(BUFFER *b, int y, int x)
 {
  POINT to;
 

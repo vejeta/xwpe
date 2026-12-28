@@ -4678,7 +4678,7 @@ static int e_help_page_end_insert(BUFFER *b)
    wpe_buffer_say_nomem(b, "a new line");
   return(r);
  }
- e_buffer_splice_cursor_after(b, b->b.y, line.len);
+ e_buffer_record_cursor_after(b, b->b.y, line.len);
  return(E_BUFFER_OK);
 }
 
@@ -5538,7 +5538,7 @@ static void e_indent_replace(BUFFER *b, SCHIRM *s, int x, int y, int out, int bl
   return;
  cursor_x = b->b.x - out;
  e_del_nchar(b, s, x, y, out);
- e_buffer_cursor_set(b, y, cursor_x);
+ e_buffer_record_cursor_after(b, y, cursor_x);
 }
 
 /**
@@ -5622,6 +5622,14 @@ static int e_indent_above(const BUFFER *b, int y, int col)
  return(-1);
 }
 
+/** e_cursor_line - The row the cursor's line starts on, and in @off the byte of the line the cursor stands at. */
+static int e_cursor_line(const BUFFER *b, int *off)
+{
+ POINT at = b->b;
+
+ return(e_buffer_line_place(b, &at, off));
+}
+
 /* What Backspace with auto-indent does to the cursor's row, read before it
    is changed. */
 typedef struct {
@@ -5688,7 +5696,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
     the line is indented as one, not the row. */
  if (!wpe_row_is_continuation(b, y) && !p->reindent)
   return;
- line = e_buffer_line_place(b, &b->b, &off);
+ line = e_cursor_line(b, &off);
  if (line == 0 || off >= e_line_indent(b, line))
   return;
  col = e_line_indent_col(b, line, off + 1) - 1;
@@ -5708,7 +5716,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  */
 static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
 {
- int off, line = e_buffer_line_place(b, &b->b, &off), lead = 0, left, take;
+ int off, line = e_cursor_line(b, &off), lead = 0, left, take;
  ELineReader r = {line, 0};
  POINT at;
 
@@ -5729,7 +5737,7 @@ static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
    break;
  }
  at = e_line_spot(b, line, p->cursor_at);
- e_buffer_cursor_set(b, at.y, at.x);
+ e_buffer_record_cursor_after(b, at.y, at.x);
  p->taken = p->bytes_gone - lead;
 }
 
@@ -5778,7 +5786,7 @@ int e_del_a_ind(BUFFER *b, SCHIRM *s)
 
  e_del_a_ind_plan(b, &p);
  if (p.in_line)
-  from = e_buffer_line_place(b, &b->b, &off);
+  from = e_cursor_line(b, &off);
  if (e_edit_action_run(b, from, y, E_BUFFER_FAULT_INDENT, "the deletion", e_del_a_ind_pieces,
                        &p) != E_BUFFER_OK)
   return(E_CHAR_REFUSED);
