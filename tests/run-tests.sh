@@ -99,11 +99,19 @@ asan_source_list() {
 
 # asan_copy_sources - refresh the build directory with the sources as they are
 # now, uncommitted edits included: the sanitizer tests this tree, not the last
-# commit.  rsync rewrites only the files whose size or mtime changed, so make
-# sees a new timestamp exactly where an edit happened and rebuilds that much.
+# commit.  Into a directory that has been built, only a file whose text changed
+# is written, and it takes the time of the copy: an edit saved while the last
+# build compiled is older than that build's object, and with its own time make
+# would leave the old object in the binary.  The first copy keeps the times, so
+# that a release tarball's configure stays newer than its configure.ac.
 asan_copy_sources() {
   mkdir -p "$asan_src"
-  asan_source_list | rsync -a --files-from=- "$top/" "$asan_src/"
+  asan_copy_how=--times
+  if [ -f "$asan_src/configure" ]; then
+    asan_copy_how='--no-times --checksum'
+  fi
+  # shellcheck disable=SC2086 # two options, two words
+  asan_source_list | rsync -a $asan_copy_how --files-from=- "$top/" "$asan_src/"
 }
 
 # asan_bootstrap - (re)generate the build system in the build directory.
