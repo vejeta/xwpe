@@ -48,6 +48,9 @@ Bugs fixed in 1.6.x:
 * On FreeBSD and NetBSD, Finish function (Ctrl-G F) in the function a thread
   was started with ran the thread out of it, and the session then waited for gdb
   without end.  It says now that the frame is the outermost one, and stays there.
+* On NetBSD, Pause under gdb, or a breakpoint set or moved while the program
+  ran, never stopped the program: its gdb was busy with itself from then on.
+  The program stops now.
 * A y at a question of the assistant whose text goes on below the box says
   "Read to the end first: PgDn".  It could say "Press y again in a second",
   which did not help.

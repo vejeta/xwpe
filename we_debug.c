@@ -50,6 +50,7 @@
 /* jdb protocol tracing now routes through the unified WPE_TRACE facility
    (build with ./configure --enable-trace); records are line-tagged "[jdb]".
    The jdb_trace() spelling is kept so existing call sites are unchanged. */
+#include "we_testseam.h"
 #include "we_trace.h"
 #define jdb_trace(...) WPE_TRACE("jdb", __VA_ARGS__)
 
@@ -2566,6 +2567,39 @@ static int e_d_interrupt_debugger(void)
                                SIGINT));
 }
 
+/**
+ * e_d_gdb_loses_interrupts - Must the program be sent the interrupt, since
+ * gdb here does not hand on the one it gets?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-loses-interrupts:1.
+ */
+static int e_d_gdb_loses_interrupts(void)
+{
+ return(!WPE_PLATFORM_GDB_PASSES_INTERRUPT ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_LOSES_INTERRUPTS) != 0);
+}
+
+/**
+ * e_d_interrupt_gdb - Pause the program gdb runs.
+ *
+ * The user presses Pause, or sets a breakpoint while the program runs, and
+ * gdb stops the program.  gdb gets the signal, as from Ctrl-C in a shell,
+ * except where it would lose it: there the program gets it, which gdb
+ * started as the first process of the terminal it was given, so the
+ * terminal's foreground group has its number.
+ * Return: 0 when the signal was sent, -1 when there is nobody to send it to
+ * (the program is not running yet, or has no terminal of its own).
+ */
+static int e_d_interrupt_gdb(void)
+{
+ if (!e_d_gdb_loses_interrupts())
+  return(e_d_interrupt_debugger());
+ if (e_d_pty_master < 0)
+  return(-1);
+ return(wpe_child_signal_named(&e_d_dbg.child, tcgetpgrp(e_d_pty_master),
+                               SIGINT));
+}
+
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
 static int e_d_gdb_settle_later(ECNT *cn, int owed, int why);  /* (below) */
 static void e_d_gdb_stopped(FENSTER *f);                   /* (below) */
@@ -2584,7 +2618,7 @@ static const E_D_RUN_OPS e_d_gdb_run_ops =
  e_d_line_output_fd,
  e_d_gdb_feed,
  e_d_gdb_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,
@@ -34722,7 +34756,7 @@ static const E_D_RUN_OPS e_d_gdbmi_ops =
  e_d_line_output_fd,
  e_d_gdbmi_feed,
  e_d_gdbmi_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,

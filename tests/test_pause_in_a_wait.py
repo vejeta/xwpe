@@ -14,7 +14,7 @@ import pytest
 
 import gui_owner
 import program_gate
-from host_tools import require
+from host_tools import gdb_program, require
 from wpe_driver import WpeSession, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
@@ -95,6 +95,38 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
         assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
                           what="the mark on the line the program waits on"), \
             "mark on %s, not on line %d:\n%s" % (w.mark_line(), line, _text(w))
+
+
+GDB_THAT_LOSES_INTERRUPTS = "#!/bin/sh\ntrap '' INT\n'%s' \"$@\"\n"      # the shell gets the SIGINT; gdb never hears of it
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["cli", "mi"])
+def test_pause_and_a_new_breakpoint_reach_a_program_whose_gdb_loses_interrupts(tmp_path, interface):
+    """NetBSD's gdb does not hand an interrupt on to its program, and spins for ever on the first one.  The program is
+    sent it there: Pause marks his line, and a breakpoint set while the program waits is met when it goes on."""
+    require("gcc", "gdb")
+    held = tmp_path / "bin"
+    held.mkdir()
+    (held / gdb_program()).write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
+    (held / gdb_program()).chmod(0o755)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-loses-interrupts:1",
+           "PATH": "%s:%s" % (held, os.environ["PATH"])}
+    with WpeSession(str(ws), C_READS, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S, what="the program's words"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == C_READS_LINE, PAUSE_STOP_S, what="the mark after Pause"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)                     # on: it waits in the same call
+        w.key("\033OB", delay=0.2)
+        w.key(CTRL_G, "b", delay=1.0)                     # the line behind the read, while the program waits
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("x\r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == C_READS_LINE + 1, PAUSE_STOP_S, what="the breakpoint"), _text(w)
 
 
 # @scenario SC-debug-172
@@ -1000,6 +1032,7 @@ def test_pause_after_a_step_ended_says_the_program_is_stopped_under_an_adapter(
 C_READS = ("#include <errno.h>\n#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  char c;\n  long n;\n"
            "  printf(\"R\" \"DY\\n\");\n  fflush(stdout);\n  while ((n = read(0, &c, 1)) < 0 && errno == EINTR) continue;\n"
            "  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
+C_READS_LINE = 11
 PAUSE_AGAIN_CASES = [
     ("gdb-cli", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "cli"}, ("gcc", "gdb")),
     ("gdb-mi", "p.c", C_READS, {"XWPE_GDB_INTERFACE": "mi"}, ("gcc", "gdb")),
