@@ -6,7 +6,7 @@
  *
  *   XWPE_TEST_SEAMS = "1"                        the guard
  *   XWPE_TEST_FAULT = <fault> { "," <fault> }    the faults, each <name> ":" <N> [ "@" <k> ]
- *   XWPE_TEST_CRASH = "1"                        the editor kills itself
+ *   XWPE_TEST_CRASH = <crash>                    the editor kills itself (WpeTestCrash)
  *
  * A step that a test makes fail (a terminal that cannot be made, a file
  * operation that stops half way, a password file that has no home) is one
@@ -181,7 +181,7 @@ typedef enum {
  WPE_TEST_PARSE_BAD_COUNT,       /* the count is not a number in range */
  WPE_TEST_PARSE_ENTRY_NOT_TAKEN, /* '@' after a fault that takes none */
  WPE_TEST_PARSE_BAD_ENTRY,       /* the entry is not a number in range */
- WPE_TEST_PARSE_BAD_CRASH,       /* XWPE_TEST_CRASH is not "1" */
+ WPE_TEST_PARSE_BAD_CRASH,       /* XWPE_TEST_CRASH names no crash */
  WPE_TEST_PARSE_DUPLICATE,       /* a row named twice in one value */
  WPE_TEST_PARSE_TOO_LONG         /* one fault of a value is longer than any can be */
 } WpeTestFaultParse;
@@ -215,9 +215,25 @@ int  wpe_test_fault_count(WpeTestFault id);
     fault is not armed. */
 int  wpe_test_fault_entry(WpeTestFault id);
 
-/** 1 when the test asked the editor to crash itself.  Only the terminal
-    backend honours it (the hook waits for a key in we_term.c); a graphical
-    editor accepts the value and does nothing. */
+/** The crashes a test can ask for, by the value of XWPE_TEST_CRASH.  "1": a
+    SIGSEGV at the terminal's first wait for a key (we_term.c).  The others
+    happen at the first '~' typed, on every backend (we_unix.c): "heap", the C
+    library ends the editor from inside free(); "stack", a recursion with no
+    end; "nested", the crash handler faults while it writes its file; "hang",
+    the crash handler never comes back. */
+typedef enum {
+ WPE_TEST_CRASH_NONE = 0,
+ WPE_TEST_CRASH_RAISE,
+ WPE_TEST_CRASH_HEAP,
+ WPE_TEST_CRASH_STACK,
+ WPE_TEST_CRASH_NESTED,
+ WPE_TEST_CRASH_HANG
+} WpeTestCrash;
+
+/** The crash the test asked for, WPE_TEST_CRASH_NONE without the guard. */
+WpeTestCrash wpe_test_crash(void);
+
+/** 1 when the test asked for the crash of "1". */
 int  wpe_test_crash_wanted(void);
 
 /** 1 when the harness says that the home of this run counts as a project folder
@@ -234,7 +250,7 @@ const char *wpe_test_fault_name(WpeTestFault id);
     value is a list of them separated by commas), into @out, or say why not. */
 WpeTestFaultParse wpe_test_fault_parse(const char *text, WpeTestFaultSpec *out);
 
-/** The same for XWPE_TEST_CRASH: OK for "1", BAD_CRASH for anything else. */
+/** The same for XWPE_TEST_CRASH: OK for a crash of WpeTestCrash, else BAD_CRASH. */
 WpeTestFaultParse wpe_test_crash_parse(const char *text);
 
 /** Write the stderr line for a refused @variable with value @text into @buf

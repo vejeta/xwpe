@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A crash could leave the editor frozen instead of ending it: after damage to
+  its own memory it waited for ever with the window on screen, and the crash
+  file held only the signal.  The same crash now writes its trace and ends at
+  once, and no crash can take more than a few seconds to end.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

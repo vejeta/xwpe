@@ -724,7 +724,7 @@ def _require_clean_display(owner):
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
                   detached_from_terminal=False, terminal_fd=None,
-                  state_dump=False, state_pipe_bytes=None):
+                  state_dump=False, state_pipe_bytes=None, expect_crash=None):
     """Start xwpe with `args` on the suite's display, in `workdir`, which is
     also its HOME, and return the owner's record of it.
 
@@ -745,7 +745,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
             request=request, dump=False,
             detached_from_terminal=detached_from_terminal,
             stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
-            state_dump=state_dump, state_pipe_bytes=state_pipe_bytes)
+            state_dump=state_dump, state_pipe_bytes=state_pipe_bytes,
+            expect_crash=expect_crash)
 
 
 @contextlib.contextmanager
@@ -969,6 +970,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # suite lets its settle run out for such a row; here no settle can, so
     # the parameter is only taken off the editor's environment.
     param.pop("XWPE_TEST_STREAMING", False)
+    # XWPE_TEST_EXPECT_CRASH: the signal the row makes the editor die of,
+    # declared at its start (gui_owner.Editor.start, expect_crash).
+    expect_crash = param.pop("XWPE_TEST_EXPECT_CRASH", None)
     pty_master = pty_slave = None
     if on_pty:
         pty_master, pty_slave = pty.openpty()
@@ -977,7 +981,8 @@ def xwpe(xserver, gui_owner, tmp_path, request):
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
                               terminal_fd=pty_slave, state_dump=state_dump,
-                              state_pipe_bytes=state_pipe_bytes)
+                              state_pipe_bytes=state_pipe_bytes,
+                              expect_crash=expect_crash)
     finally:
         if pty_slave is not None:
             os.close(pty_slave)

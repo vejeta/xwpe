@@ -130,7 +130,7 @@ def test_a_crash_value_other_than_one_stops_the_start():
     done = _run_editor({CRASH: "2"})
     err = done.stderr.decode("utf-8", "replace")
     assert done.returncode == EXIT_REFUSED, (done.returncode, err)
-    assert "%s '2': the only value is 1" % CRASH in err, err
+    assert "%s '2': the values are 1, heap, stack, nested and hang" % CRASH in err, err
 
 
 # @scenario SC-test-seams-01

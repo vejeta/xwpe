@@ -205,6 +205,18 @@ def usable(*tools):
     return unmet(tools) is None
 
 
+def skip_where_the_crash_cannot_be_made(kind, program):
+    """Skip the running row where @program cannot be crashed the way @kind
+    says (XWPE_TEST_CRASH): a sanitizer build has its own heap and reports a
+    damaged one or a used-up stack itself, and the damaged heap is the GNU C
+    library's."""
+    import pytest
+    if "asan" in os.path.basename(program) and kind in ("heap", "stack"):
+        pytest.skip("the sanitizer takes a damaged heap and a used-up stack for itself")
+    if kind == "heap" and not sys.platform.startswith("linux"):
+        pytest.skip("the damaged heap is the GNU C library's")
+
+
 def needs(*tools):
     """Mark a module, a class or a test as needing the host tools named.
 

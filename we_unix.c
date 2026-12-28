@@ -125,6 +125,8 @@ WpeGfxBackend e_gfx_backend = WPE_GFX_X11;
 
 void WpeSignalUnknown(int sig);
 static void wpe_crash_path_init(void);
+static void wpe_crash_signals_take(void);
+static void wpe_test_crash_arm(void);
 void WpeSignalChild(int sig);
 void WpeSignalTerm(int sig);
 static void wpe_end_request_open(void);
@@ -669,31 +671,16 @@ int e_ini_unix(int *argc, char **argv)
  }
 #endif
  e_ini_children_display();
+ wpe_test_crash_arm();
  e_menu_bar_from_heads(wpe_menu_bar_composition(WpeIsProg() != 0));
 
  /* Unknown error signal handling */
  wpe_crash_path_init();
- act.sa_handler = WpeSignalUnknown;
- sigfillset(&act.sa_mask); /* Mask all signals while running */
- act.sa_flags = 0;
  if (!debug)
- {
-  sigaction(SIGQUIT, &act, NULL);
-  sigaction(SIGILL, &act, NULL);
-  sigaction(SIGABRT, &act, NULL);
-  sigaction(SIGFPE, &act, NULL);
-  sigaction(SIGSEGV, &act, NULL);
-#ifdef SIGTRAP
-  sigaction(SIGTRAP, &act, NULL);
-#endif
-#ifdef SIGIOT
-  sigaction(SIGIOT, &act, NULL);
-#endif
-#ifdef SIGBUS
-  sigaction(SIGBUS, &act, NULL);
-#endif
- }
+  wpe_crash_signals_take();
  /* Ignore SIGINT */
+ sigfillset(&act.sa_mask);
+ act.sa_flags = 0;
  act.sa_handler = SIG_IGN;
  sigaction(SIGINT, &act, NULL);
  /* Ignore SIGPIPE process-wide: writes to a child that has exited (a crashed
@@ -764,6 +751,11 @@ static void wpe_end_children_from_handler(void)
 #define WPE_CRASH_FILE_MODE 0600
 /** The room for the process number in the crash file's name. */
 #define WPE_CRASH_NAME_ROOM 64
+/** The room for one line of the crash file, and the frames of its trace. */
+#define WPE_CRASH_LINE_ROOM 256
+#define WPE_CRASH_FRAMES    32
+/** Seconds the crash handler gets before the editor ends without the rest. */
+#define WPE_CRASH_DEADLINE_S 3
 /** Where a crash file goes when no state folder is known. */
 #define WPE_CRASH_FALLBACK_DIR "/tmp"
 
@@ -784,6 +776,13 @@ static char wpe_crash_file[WPE_PATH_SIZE];   /* the crash file's name, one per p
 static void wpe_crash_path_init(void)
 {
  char name[WPE_CRASH_NAME_ROOM];
+#if WPE_HAS_BACKTRACE
+ void *first[1];
+
+ /* The first call loads the unwinder, which allocates: from the handler
+    that waits for ever when the crash left the heap's lock held. */
+ (void)backtrace(first, 1);
+#endif
 
  wpe_crash_dir[0] = '\0';
  if (wpe_state_dir(wpe_crash_dir, sizeof wpe_crash_dir) == 0)
@@ -855,38 +854,329 @@ static int wpe_crash_file_open(void)
              WPE_CRASH_FILE_MODE));
 }
 
+/* The crashes a test asks for with XWPE_TEST_CRASH (we_testseam.h). */
+
+/** The key that sets off a crash a test asked for. */
+#define WPE_TEST_CRASH_KEY '~'
+/** The block whose neighbour is damaged: too large for the C library's lists of
+    small blocks, so freeing it looks at the neighbour under the heap's lock. */
+#define WPE_TEST_CRASH_BLOCK 0x1000
+/** The C library keeps freed small blocks by size, outside its lock: taken
+    out before the damage, so that whatever allocates after it needs the lock. */
+#define WPE_TEST_CRASH_DRAIN_TO   0x1000
+#define WPE_TEST_CRASH_DRAIN_STEP 16
+#define WPE_TEST_CRASH_DRAIN_EACH 64
+
+static int (*wpe_test_crash_getch)(void);   /* the display's own key read */
+
+/**
+ * wpe_test_crash_fault - Write through a null pointer.
+ */
+static void wpe_test_crash_fault(void)
+{
+ volatile int *nowhere = NULL;
+
+ *nowhere = 1;
+}
+
+/**
+ * wpe_test_crash_heap_drain - Use up the small blocks the C library has at
+ * hand, never giving them back.
+ */
+static void wpe_test_crash_heap_drain(void)
+{
+ static void *volatile kept;
+ size_t size;
+ int i;
+
+ for (size = WPE_TEST_CRASH_DRAIN_STEP; size <= WPE_TEST_CRASH_DRAIN_TO; size += WPE_TEST_CRASH_DRAIN_STEP)
+  for (i = 0; i < WPE_TEST_CRASH_DRAIN_EACH; i++)
+   kept = malloc(size);
+ (void)kept;
+}
+
+/**
+ * wpe_test_crash_wait_for_ever - A thread with nothing to do: the C library
+ * takes its heap locks only in a process with more than one thread.
+ */
+static void *wpe_test_crash_wait_for_ever(void *unused)
+{
+ (void)unused;
+ for (;;)
+  pause();
+}
+
+/**
+ * wpe_test_crash_heap - Damage the heap so the C library ends the editor from
+ * inside free(), with its own lock held, as a stray write in the editor would.
+ * Without the GNU library the editor aborts, which shows the same file.
+ */
+static void wpe_test_crash_heap(void)
+{
+#if WPE_HAS_GLIBC_HEAP
+ char *volatile block = malloc(WPE_TEST_CRASH_BLOCK);
+
+ if (block != NULL)
+ {
+  size_t length = ((size_t *)(void *)block)[-1] & ~(size_t)7;   /* the library's size of the block */
+  pthread_t idle;
+
+  if (pthread_create(&idle, NULL, wpe_test_crash_wait_for_ever, NULL) != 0)
+   abort();
+  wpe_test_crash_heap_drain();
+  ((size_t *)(void *)(block + length))[-1] = 1;   /* the neighbour's size: smaller than any block */
+  free(block);
+ }
+#endif
+ abort();
+}
+
+/**
+ * wpe_test_crash_stack - Call itself until the stack is used up.
+ */
+static int wpe_test_crash_stack(int depth)
+{
+ volatile char frame[4096];
+
+ frame[0] = (char)depth;
+ if (depth < 0)
+  return(0);
+ return(wpe_test_crash_stack(depth + 1) + frame[0]);
+}
+
+/**
+ * wpe_test_crash_key - The display's key read, with the crash a test asked for
+ * at its key.
+ */
+static int wpe_test_crash_key(void)
+{
+ int key = (*wpe_test_crash_getch)();
+
+ if (key != WPE_TEST_CRASH_KEY)
+  return(key);
+ if (wpe_test_crash() == WPE_TEST_CRASH_HEAP)
+  wpe_test_crash_heap();
+ if (wpe_test_crash() == WPE_TEST_CRASH_STACK)
+  return(wpe_test_crash_stack(0));
+ raise(SIGSEGV);
+ return(key);
+}
+
+/**
+ * wpe_test_crash_arm - Once the display is up: put the crash a test asked for
+ * behind its key.  "1" is the terminal's own (we_term.c).
+ */
+static void wpe_test_crash_arm(void)
+{
+ if (wpe_test_crash() <= WPE_TEST_CRASH_RAISE)
+  return;
+ wpe_test_crash_getch = e_u_getch;
+ e_u_getch = wpe_test_crash_key;
+}
+
+/**
+ * wpe_test_crash_in_handler - The part of a crash a test asked for that
+ * happens in the crash handler: a second fault, or a call that never returns.
+ */
+static void wpe_test_crash_in_handler(void)
+{
+ if (wpe_test_crash() == WPE_TEST_CRASH_NESTED)
+  wpe_test_crash_fault();
+ while (wpe_test_crash() == WPE_TEST_CRASH_HANG)
+  pause();
+}
+
+/**
+ * wpe_crash_file_write - Write what is known of a crash: the signal, the
+ * calls that led to it and the size of the screen.  Only calls a signal
+ * handler may make, and backtrace(), which wpe_crash_path_init made ready.
+ */
+static void wpe_crash_file_write(int sig)
+{
+ char line[WPE_CRASH_LINE_ROOM];
+ size_t at;
+ int fd = wpe_crash_file_open();
+ int writing;                  /* 0 once a write failed: the file ends at a whole line */
+#if WPE_HAS_BACKTRACE
+ void *bt[WPE_CRASH_FRAMES];
+ int n;
+#endif
+
+ if (fd < 0)
+  return;
+ at = wpe_crash_add(line, sizeof line, 0, "CRASH: signal ");
+ at = wpe_crash_add_number(line, sizeof line, at, sig);
+ (void)wpe_crash_add(line, sizeof line, at, "\n");
+ writing = (wpe_crash_say(fd, line) == 0);
+ wpe_test_crash_in_handler();
+#if WPE_HAS_BACKTRACE
+ n = backtrace(bt, WPE_CRASH_FRAMES);
+ if (writing)
+  backtrace_symbols_fd(bt, n, fd);
+#else
+ /* No backtrace on this system: the crash file names the signal only. */
+ if (writing)
+  writing = (wpe_crash_say(fd, "no backtrace on this system\n") == 0);
+#endif
+ at = wpe_crash_add(line, sizeof line, 0, "MAXSLNS=");
+ at = wpe_crash_add_number(line, sizeof line, at, MAXSLNS);
+ at = wpe_crash_add(line, sizeof line, at, " MAXSCOL=");
+ at = wpe_crash_add_number(line, sizeof line, at, MAXSCOL);
+ (void)wpe_crash_add(line, sizeof line, at, "\n");
+ if (writing)
+  (void)wpe_crash_say(fd, line);
+ close(fd);
+}
+
+/* A crash that is being handled: its signal (0 for none), the thread that met
+   it, and whether the display has been given back. */
+static volatile sig_atomic_t wpe_crash_signal;
+static volatile sig_atomic_t wpe_crash_released;
+static pthread_t wpe_crash_thread;
+
+/**
+ * wpe_crash_die - End by the signal of the crash, as if there were no handler.
+ */
+static void wpe_crash_die(void)
+{
+ int sig = wpe_crash_signal;
+ sigset_t one;
+
+ signal(sig, SIG_DFL);
+ sigemptyset(&one);
+ sigaddset(&one, sig);
+ pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+ raise(sig);
+ _exit(EXIT_FAILURE);
+}
+
+static void WpeCrashDeadline(int sig);
+
+/**
+ * wpe_crash_deadline_arm - Bound what follows, so that a crash never leaves a
+ * frozen editor.
+ */
+static void wpe_crash_deadline_arm(void)
+{
+ struct sigaction act;
+ sigset_t bell;
+
+ memset(&act, 0, sizeof act);
+ act.sa_handler = WpeCrashDeadline;
+ sigfillset(&act.sa_mask);
+ act.sa_flags = SA_ONSTACK;
+ sigaction(SIGALRM, &act, NULL);
+ sigemptyset(&bell);
+ sigaddset(&bell, SIGALRM);
+ pthread_sigmask(SIG_UNBLOCK, &bell, NULL);
+ alarm(WPE_CRASH_DEADLINE_S);
+}
+
+/**
+ * wpe_crash_finish - Give the display back, once, and end.  Where a crash
+ * handler goes when it is done, and when it cannot go on.  A terminal that
+ * takes no more bytes gets the same bound as the rest.
+ */
+static void wpe_crash_finish(void)
+{
+ if (!wpe_crash_released)
+ {
+  wpe_crash_released = 1;
+  wpe_crash_deadline_arm();
+  (*WpeDisplayReleaseFromHandler)();
+ }
+ wpe_crash_die();
+}
+
+/**
+ * WpeCrashDeadline - The crash handler did not finish in its time: a lock the
+ * crash left held, or a file or terminal that does not answer.
+ */
+static void WpeCrashDeadline(int sig)
+{
+ (void)sig;
+ wpe_crash_finish();
+}
+
+/**
+ * WpeSignalUnknown - The editor crashed: end its programs, write the crash
+ * file, give the terminal back and die by the same signal.
+ *
+ * What the user gets: a crash never leaves a frozen window or a terminal in
+ * raw mode, whatever it damaged.  A crash inside this handler comes back here
+ * and goes straight to the end; another thread's waits for the first.
+ */
 void WpeSignalUnknown(int sig)
 {
- wpe_end_children_from_handler();
- int fd = wpe_crash_file_open();
- if (fd >= 0)
+ if (wpe_crash_signal != 0)
  {
-  char line[256];
-  void *bt[32];
-  int n;
-  int writing = 1;       /* 0 once a write failed: the file ends at a whole line */
-
-  if (WPE_FMT_WHOLE(line, "CRASH: signal %d\n", sig) == WPE_FMT_OK)
-   writing = (wpe_crash_say(fd, line) == 0);
-#if WPE_HAS_BACKTRACE
-  n = backtrace(bt, 32);
-  if (writing)
-   backtrace_symbols_fd(bt, n, fd);
-#else
-  /* No backtrace on this system: the crash file names the signal only. */
-  (void) bt;
-  (void) n;
-  if (writing && WPE_FMT_WHOLE(line, "no backtrace on this system\n") == WPE_FMT_OK)
-   writing = (wpe_crash_say(fd, line) == 0);
-#endif
-  if (writing && WPE_FMT_WHOLE(line, "MAXSLNS=%d MAXSCOL=%d\n", MAXSLNS, MAXSCOL) == WPE_FMT_OK)
-   writing = (wpe_crash_say(fd, line) == 0);
-  close(fd);
+  if (!pthread_equal(pthread_self(), wpe_crash_thread))
+   for (;;)
+    pause();
+  wpe_crash_finish();
  }
- (*WpeDisplayReleaseFromHandler)();
- wpe_run_folder_end_from_handler();
- signal(sig, SIG_DFL);
- raise(sig);
+ wpe_crash_thread = pthread_self();
+ wpe_crash_signal = sig;
+ wpe_crash_deadline_arm();
+ wpe_end_children_from_handler();
+ wpe_run_folder_end_from_handler();    /* quick, and every way on from here ends */
+ wpe_crash_file_write(sig);
+ wpe_crash_finish();
+}
+
+/** Room for the handler's own stack: the one that overflowed cannot run it. */
+#define WPE_CRASH_STACK_ROOM (64 * 1024)
+
+/**
+ * wpe_crash_stack_init - Give the crash signals of the editor's thread a stack
+ * of their own, unless something (a sanitizer) already did.
+ */
+static void wpe_crash_stack_init(void)
+{
+ static char room[WPE_CRASH_STACK_ROOM];
+ stack_t have, ours;
+
+ if (sigaltstack(NULL, &have) != 0 || !(have.ss_flags & SS_DISABLE))
+  return;
+ memset(&ours, 0, sizeof ours);
+ ours.ss_sp = room;
+ ours.ss_size = sizeof room;
+ sigaltstack(&ours, NULL);
+}
+
+/**
+ * wpe_crash_signals_take - Hand the signals of a crash to WpeSignalUnknown.
+ *
+ * None of them is held while the handler runs: a second crash inside it comes
+ * back to it, and does not end the editor with the terminal still raw.
+ */
+static void wpe_crash_signals_take(void)
+{
+ static const int crashes[] =
+ {
+  SIGQUIT, SIGILL, SIGABRT, SIGFPE, SIGSEGV,
+#ifdef SIGTRAP
+  SIGTRAP,
+#endif
+#ifdef SIGIOT
+  SIGIOT,
+#endif
+#ifdef SIGBUS
+  SIGBUS,
+#endif
+ };
+ struct sigaction act;
+ size_t i;
+
+ wpe_crash_stack_init();
+ memset(&act, 0, sizeof act);
+ act.sa_handler = WpeSignalUnknown;
+ sigfillset(&act.sa_mask);
+ for (i = 0; i < sizeof crashes / sizeof crashes[0]; i++)
+  sigdelset(&act.sa_mask, crashes[i]);
+ act.sa_flags = SA_NODEFER | SA_ONSTACK;
+ for (i = 0; i < sizeof crashes / sizeof crashes[0]; i++)
+  sigaction(crashes[i], &act, NULL);
 }
 
 /* The children's owner is we_child.c: their slots, the pipe that wakes the

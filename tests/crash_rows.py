@@ -1,0 +1,34 @@
+"""What the crash rows of the terminal and of the two graphical suites share."""
+import os
+import signal
+
+SEED = "int x;\n"
+TYPED = "not saved "
+CRASH_KEY = "~"
+END_S = 10          # seconds the editor gets to be gone; the handler's own bound is shorter
+# Frames a whole trace has at the very least: the handler and what called it.
+TRACE_LINES = 3
+
+# kind: (the signal the editor dies of, whether the file holds the trace)
+CRASHES = {
+    "heap": (signal.SIGABRT, True),
+    "stack": (signal.SIGSEGV, True),
+    "nested": (signal.SIGSEGV, False),
+    "hang": (signal.SIGSEGV, False),
+}
+
+
+def assert_crash_left(tmp_path, state, pid, kind, source, text=SEED):
+    """The crash file says what happened and the text on disk is as it was."""
+    sig, traced = CRASHES[kind]
+    crash = os.path.join(state, "xwpe", "crash-%d.txt" % pid)
+    with open(crash) as fh:
+        lines = fh.read().splitlines()
+    assert lines and lines[0] == "CRASH: signal %d" % sig, lines
+    if traced:
+        assert lines[-1].startswith("MAXSLNS=") and len(lines) >= TRACE_LINES + 2, \
+            "the file does not hold the trace:\n" + "\n".join(lines)
+    with open(source) as fh:
+        assert fh.read() == text
+    left = [n for n in os.listdir(str(tmp_path)) if n.endswith(".ESV")]
+    assert not left, "a crash wrote %s" % left

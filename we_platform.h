@@ -677,7 +677,18 @@ typedef off_t WpePlatformStreamOffset;
 #endif
 
 /**
- * WPE_X11_DEFAULT_ALTMASK - The X modifier the editor takes as Alt when the
+ * WPE_HAS_GLIBC_HEAP - The C library's heap keeps a block's size in the word
+ * before it, and checks a neighbour under its own lock when the block is
+ * freed.  Only the crash a test asks for (XWPE_TEST_CRASH=heap) relies on it.
+ */
+#if defined(__GLIBC__)
+# define WPE_HAS_GLIBC_HEAP 1
+#else
+# define WPE_HAS_GLIBC_HEAP 0
+#endif
+
+/**
+ * WPE_X11_DEFAULT_ALTMASK -The X modifier the editor takes as Alt when the
  * display's own modifier map says nothing.
  *
  * The X11 backend asks XGetModifierMapping at start (x_alt_mask_choose in

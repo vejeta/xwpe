@@ -45,6 +45,10 @@
   {"id": "SC-platform-crash-line-01", "requirement": "A crash file's line that a write took short is written whole: the writer goes on with the rest of it", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
   {"id": "SC-platform-crash-line-02", "requirement": "A crash file's line whose write was interrupted is tried again and written whole", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
   {"id": "SC-platform-crash-line-03", "requirement": "A write that fails ends the crash file's line: the writer says so and writes nothing more", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
-  {"id": "SC-platform-crash-line-04", "requirement": "A write that takes no byte ends the crash file's line at once, so the writer never loops for ever", "layer": "c-unit", "test": "test_crash_say", "status": "new"}
+  {"id": "SC-platform-crash-line-04", "requirement": "A write that takes no byte ends the crash file's line at once, so the writer never loops for ever", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
+  {"id": "SC-platform-crash-line-05", "requirement": "A line of the crash file is built without printf, which a signal handler may not call, and never runs past its room", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
+  {"id": "SC-platform-crash-end-01", "requirement": "A damaged heap, a used-up stack, a second crash or a call that never returns still ends the editor by the crash's signal within seconds, the terminal given back and the file on disk as it was", "layer": "ncurses", "test": "tests/test_crash_handler.py::test_a_crash_ends_the_editor_and_gives_the_terminal_back", "status": "new", "needs": ["python3", "tput"]},
+  {"id": "SC-platform-crash-end-02", "requirement": "A damaged heap ends the X11 editor within seconds with its trace in the crash file", "layer": "x11", "test": "tests/x11/test_crash_end.py::test_a_damaged_heap_ends_the_editor_with_its_trace", "status": "new"},
+  {"id": "SC-platform-crash-end-03", "requirement": "A damaged heap ends the Wayland editor within seconds with its trace in the crash file", "layer": "wayland", "test": "tests/wayland/test_crash_end.py::test_a_damaged_heap_ends_the_editor_with_its_trace", "status": "new"}
  ]
 }
