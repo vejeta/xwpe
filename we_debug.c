@@ -10079,22 +10079,6 @@ static WpeStartPlan *e_d_plan_own_debugger(FENSTER *f, int own)
 }
 
 /**
- * e_d_plan_word_shown - Does the box name this word of the command line?
- * @p: the plan; @i: the word's index.
- *
- * The program of a debugger that starts apart is named on a line of its own
- * ("Debugs:"), so it is left out of the command, whether the debugger takes
- * it as a word (pdb) or the editor loads it (gdb).
- * Return: 1 when the word is part of the command shown.
- */
-static int e_d_plan_word_shown(const WpeStartPlan *p, int i)
-{
- if (wpe_startplan_word_is_guard(p, i) || wpe_startplan_word_is_once(p, i))
-  return(0);
- return(!(wpe_startplan_is_apart(p) && p->word[i].role == WPE_WORD_OPERAND));
-}
-
-/**
  * e_d_plan_shown - The debugger's command line as the box shows it.
  * @p: the plan.
  * Return: the words joined by blanks, malloc'd, or NULL out of memory.
@@ -10112,7 +10096,7 @@ static char *e_d_plan_shown(const WpeStartPlan *p)
  text[0] = '\0';
  for (i = 0; i < p->nword; i++)
  {
-  if (!e_d_plan_word_shown(p, i))
+  if (!wpe_startplan_word_is_shown(p, i))
    continue;
   if (text[0])
    strcat(text, " ");
@@ -12762,15 +12746,12 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
 {
  const char *tool = e_d_dap_tool(argv[0]);
  WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, tool);
- int i;
 
  if (!p)
   return(NULL);
  if (cwd)
   wpe_startplan_contain(p, E_D_DAP_ROW_KEY, e_d_dap_row_program(argv[0]), cwd, NULL);
- wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, WPE_FROM_USER, NULL);
- for (i = 1; argv[i]; i++)
-  wpe_startplan_word(p, argv[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ wpe_startplan_adapter_words(p, argv);
  if (program && program[0])
   wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
                      NULL);
@@ -31349,6 +31330,11 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - SIGURG runs pdb's own Ctrl-C handler, so Pause stops a step or Finish
      on its next line without sending Ctrl-C into the script
      (e_d_pdb_interrupt); a forked child gets the default back.
+   - Python 3.14 ignores set_trace while pdb is still inside a stop, and
+     the script has been told to go on there before it has left: the signal
+     that lands then would be lost with one press.  From the command that
+     sets it going (left) to the next stop (up), again lets set_trace
+     through, so the script stops on its next line.
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
@@ -31400,10 +31386,20 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "ed=[]\\n" \
  "def own(p):\\n" \
- " c,l=p.postcmd,p.postloop\\n" \
+ " c,l,u,t=p.postcmd,p.postloop,p.setup,p.set_trace\\n" \
+ " def up(*a,**k):\\n" \
+ "  p.left=0\\n" \
+ "  return u(*a,**k)\\n" \
+ " def again(frame=None,**k):\\n" \
+ "  f=frame or sys._getframe().f_back\\n" \
+ "  e=p.__dict__.get('left') and getattr(p,'enterframe',None)\\n" \
+ "  if not e: return t(f,**k)\\n" \
+ "  p.enterframe=None\\n" \
+ "  try: t(f,**k)\\n" \
+ "  finally: p.enterframe=e\\n" \
  " def after(stop,line):\\n" \
  "  stop=c(stop,line)\\n" \
- "  if stop: p.allow_kbdint,p.goes=False,1\\n" \
+ "  if stop: p.allow_kbdint,p.goes,p.left=False,1,1\\n" \
  "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
  "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
  "  if ed: ed.clear(); sys.stdin=tty()\\n" \
@@ -31413,7 +31409,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  if p.__dict__.pop('goes',0):\\n" \
  "   d.stdout.flush()\\n" \
  "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
- " p.postcmd,p.postloop=after,last\\n" \
+ " p.postcmd,p.postloop,p.setup,p.set_trace=after,last,up,again\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \

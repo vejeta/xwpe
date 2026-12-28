@@ -5803,16 +5803,53 @@ static int startplan_guard_word(WpeStartPlan *p, const char *text)
  return 0;
 }
 
-/** wpe_startplan_word_is_guard - Is word @index one the box names in a line? */
-int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index)
+/**
+ * wpe_startplan_word_is_shown - Does the box name word @index of the command line?
+ *
+ * What the user reads is what he, the folder and the program's start set: the
+ * editor's own words that keep the folder out, change at every start or set
+ * the debugger up for the editor are left out.  A word of the folder or the
+ * user that reads the same is shown.  The program of a debugger that starts
+ * apart is named on a line of its own, so it is left out of the command too.
+ * Return: 1 when the word is part of the command shown.
+ */
+int wpe_startplan_word_is_shown(const WpeStartPlan *p, int index)
 {
- return p && index >= 0 && index < p->nword && p->word[index].guard;
+ const WpeStartWord *w;
+
+ if (!p || index < 0 || index >= p->nword)
+  return 0;
+ w = &p->word[index];
+ if (w->guard || w->once || w->setting)
+  return 0;
+ return !(w->role == WPE_WORD_OPERAND && wpe_startplan_is_apart(p));
 }
 
-/** wpe_startplan_word_is_once - Is word @index one that is another at every start? */
-int wpe_startplan_word_is_once(const WpeStartPlan *p, int index)
+/**
+ * wpe_startplan_adapter_words - Put a debug adapter's command line into its plan.
+ * @p: the plan; @argv: the adapter's program and the editor's fixed words
+ * for it, nothing of the folder or the user among them.
+ *
+ * The program is the one the user's system names; the words are the editor's.
+ * A switch that only hands gdb a setting of the editor's, and the setting, are
+ * marked, so the box does not show them as if somebody had asked for them.
+ * Return: 0, or -1 as wpe_startplan_word.
+ */
+int wpe_startplan_adapter_words(WpeStartPlan *p, char *const argv[])
 {
- return p && index >= 0 && index < p->nword && p->word[index].once;
+ int i, value = 0, is_switch;
+
+ if (wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, WPE_FROM_USER, NULL) < 0)
+  return -1;
+ for (i = 1; argv[i]; i++)
+ {
+  if (wpe_startplan_word(p, argv[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+   return -1;
+  is_switch = !value && strcmp(argv[i], STARTPLAN_IEX) == 0;
+  p->word[p->nword - 1].setting = value || is_switch;
+  value = is_switch;
+ }
+ return 0;
 }
 
 /**

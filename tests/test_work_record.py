@@ -1,6 +1,7 @@
 """Esc stops the Undo of a step of thousands of records, in the middle of it (terminal).
 
-One Change All on one long line makes a step of one record per hit.  Undo asks
+One Change All over many lines makes a step of one record per changed line (a
+line is rewritten once, however many hits it has).  Undo asks
 before each record it prepares, so a stop lands in the middle of the step, and
 the step is put back whole: the text is the replaced text still, and the same
 key afterwards undoes the whole step.  The editor holds a fifo
@@ -15,7 +16,7 @@ import gui_owner
 from wpe_driver import ALT, WpeSession, release_fifo_hold, wait_trace
 
 HITS = 3000
-SEED = ("a b " * HITS) + "\nend\n"
+SEED = ("a b\n" * HITS) + "end\n"
 REPLACED = SEED.replace("a", "ZZ")
 CTRL_U = "\x15"
 ESC = "\033"
