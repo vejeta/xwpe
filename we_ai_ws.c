@@ -15913,13 +15913,38 @@ static char *ws_git_path_of(const char *key, const char *word)
  return out;
 }
 
-/** ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.  Return: 0, or -1 with no answer. */
+/* The names of one question to git share one limit: what they have taken of it, and whether it ran out. */
+static long ws_homes_spent_ms;
+static int ws_homes_late;
+
+/** ws_homes_round_begin - A new question to git begins: its names have the whole limit. */
+static void ws_homes_round_begin(void)
+{
+ ws_homes_spent_ms = 0;
+ ws_homes_late = 0;
+}
+
+/** ws_homes_round_how - How a question ended, @how by its wait: late, too, when its names used up the limit. */
+static int ws_homes_round_how(int how)
+{
+ return how == WPE_AI_WAIT_WHOLE && ws_homes_late ? WPE_AI_WAIT_LATE : how;
+}
+
+/**
+ * ws_git_home_learn - Ask git for the home of "~@name" and keep what it says.
+ * Return: 0, or -1 with no answer, or with no time left for the question's names: a slow user database costs
+ * the limit once, not once for each name.
+ */
 static int ws_git_home_learn(const char *name)
 {
  char word[WPE_PATH_SIZE], *home;
+ long began;
 
- if (WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
+ if (ws_homes_spent_ms >= WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND) ws_homes_late = 1;
+ if (ws_homes_late || WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
+ began = ws_now_ms();
  home = ws_git_path_of("xwpe.home", word);
+ ws_homes_spent_ms += ws_now_ms() - began;
  if (!home) return -1;
  wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
  free(home);
@@ -16007,6 +16032,7 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUser
  size_t i, n = 0;
  const char **files;
 
+ ws_homes_round_begin();                       /* every question to git starts here */
  ws_user_ask_until_still(user, dir);
  ws_facts_give_user_files(facts, user, dir);
  if (!user->text) return;
@@ -16507,11 +16533,15 @@ static const WpeGitFacts *ws_facts_keep(WpeGitFacts *facts, WpeGitFacts *own, co
 static char ws_facts_given_up[WPE_PATH_SIZE];
 static int ws_facts_give_up_how;              /* how that question ended, until the pane said so; WPE_AI_WAIT_WHOLE once said */
 
+/* A question given up because git failed, its wait whole: beside the wait's outcomes, which are not negative. */
+#define WS_GIVEN_UP_UNANSWERED (-1)
+
 /* What the pane says once when a write's question to git was given up; %s is the workspace. */
+#define WS_FACTS_UNANSWERED_FMT "[agent] git gave no answer about what it reads and runs in %s: every write there asks you until this task ends."
 #define WS_FACTS_STOPPED_FMT "[agent] the question to git about what it reads and runs in %s was stopped: every write there asks you until this task ends."
 #define WS_FACTS_LATE_FMT    "[agent] the question to git about what it reads and runs in %s ran out of time: every write there asks you until this task ends."
 
-/** ws_facts_give_up - Remember that the user, or the limit, ended the question to git about @rroot; @how: the wait's outcome. */
+/** ws_facts_give_up - Remember that the question to git about @rroot was given up; @how: the wait's outcome, or WS_GIVEN_UP_UNANSWERED. */
 static void ws_facts_give_up(const char *rroot, int how)
 {
  WPE_FMT_SHOWN(ws_facts_given_up, "%s", rroot);
@@ -16529,7 +16559,7 @@ static int ws_facts_is_given_up(const char *rroot)
  * ws_facts_say_given_up - Say, once, that the writes of this task are asked about because git's answer was given up.
  * @f: the window whose pane shows it.
  *
- * What the user gets: after Esc (or the limit) in the box "checking what git reads and runs", the write boxes
+ * What the user gets: after Esc (or the limit, or a git that failed) in the box "checking what git reads and runs", the write boxes
  * that follow mark every file of the workspace as one that may run code; this line says that it is because
  * git was not asked, and for how long, instead of leaving the mark to read as git's own answer.  Nothing is
  * said while the editor leaves.
@@ -16537,13 +16567,15 @@ static int ws_facts_is_given_up(const char *rroot)
 static void ws_facts_say_given_up(FENSTER *f)
 {
  char line[WPE_PATH_SIZE + 160];
- int late = ws_facts_give_up_how == WPE_AI_WAIT_LATE;
+ int how = ws_facts_give_up_how, said;
 
- if (ws_facts_give_up_how == WPE_AI_WAIT_WHOLE || !ws_facts_given_up[0]) return;
+ if (how == WPE_AI_WAIT_WHOLE || !ws_facts_given_up[0]) return;
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
  if (!f || wpe_end_requested()) return;
- if (late && WPE_FMT_SHOWN(line, WS_FACTS_LATE_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
- if (!late && WPE_FMT_SHOWN(line, WS_FACTS_STOPPED_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
+ if (how == WPE_AI_WAIT_LATE) said = WPE_FMT_SHOWN(line, WS_FACTS_LATE_FMT, ws_facts_given_up);
+ else if (how == WS_GIVEN_UP_UNANSWERED) said = WPE_FMT_SHOWN(line, WS_FACTS_UNANSWERED_FMT, ws_facts_given_up);
+ else said = WPE_FMT_SHOWN(line, WS_FACTS_STOPPED_FMT, ws_facts_given_up);
+ if (said != WPE_FMT_OK) return;
  wpe_ai_pane_error(f, line);
 }
 
@@ -16567,7 +16599,7 @@ void wpe_ai_task_begins(void)
  ws_projects_partial = WS_PARTIAL_NO;
  ws_projects_forget();
  ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
- wpe_gitfacts_homes_retry();
+ wpe_gitfacts_homes_new_task();
 }
 
 /**
@@ -16597,7 +16629,7 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  wpe_gitfacts_before_free(&place.before);
  ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
- how = wpe_ai_wait_scope_leave(&scope);
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
  if (how != WPE_AI_WAIT_WHOLE) {
   ws_facts_give_up(rroot, how);
   kept = NULL;
@@ -16612,26 +16644,30 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
 }
 
 /**
- * ws_homes_ask_again - Before a write is judged, ask git again for the "~name" homes it had none of.
+ * ws_homes_ask_again - Before a write is judged, ask git for the "~name" homes not known to be current: those it
+ * had none of, and those not asked yet in this task.
  * @root: the workspace.
  *
- * What the user gets: a user database that comes back in the middle of a task does not let a write into a hooks
- * folder behind such a name through unasked.  A config whose names all have a home costs nothing; each name
- * without one costs a start of git at each write.  Esc, or the limit, leaves every write of the task asking.
+ * What the user gets: a user database that comes back in the middle of a task, or that gives another home in a
+ * later one, does not let a write into a hooks folder behind such a name through unasked.  A config with no such
+ * name costs nothing; a name costs a start of git at the task's first question, one without a home at each write.
+ * Esc, the limit, or a git that gives no answer leaves every write of the task asking.
  */
 static void ws_homes_ask_again(const char *root)
 {
  char rroot[WPE_PATH_RESOLVED_MAX], name[WPE_PATH_SIZE];
  WpeAiWaitScope scope;
  size_t at = 0;
- int how;
+ int how, unanswered;
 
- if (!wpe_gitfacts_next_homeless(&at, name, sizeof name) ||
+ if (!wpe_gitfacts_next_home_to_ask(&at, name, sizeof name) ||
      wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED || ws_facts_is_given_up(rroot))
   return;
+ ws_homes_round_begin();
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
- while (ws_git_home_learn(name) == 0 && wpe_gitfacts_next_homeless(&at, name, sizeof name)) {}
- how = wpe_ai_wait_scope_leave(&scope);
+ while ((unanswered = ws_git_home_learn(name)) == 0 && wpe_gitfacts_next_home_to_ask(&at, name, sizeof name)) {}
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
+ if (how == WPE_AI_WAIT_WHOLE && unanswered) how = WS_GIVEN_UP_UNANSWERED;
  if (how != WPE_AI_WAIT_WHOLE) ws_facts_give_up(rroot, how);
 }
 
@@ -16837,7 +16873,7 @@ static int ws_projects_ask(void)
  ws_facts_each(ask.place + users, ask.n - users, ws_projects_take, &ask);
  ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
- how = wpe_ai_wait_scope_leave(&scope);
+ how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
  wpe_ai_trace("gitfacts of the workspace's repositories asked=%d of=%d", ask.n, (int)ws_projects.n);
  free(ask.place);
  free(ask.project);
