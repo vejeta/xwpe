@@ -25,7 +25,7 @@ import pytest
 from build_config import requires
 
 from test_ai_consent_contracts import _enable_in_options
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, wait_screen
 
 
 pytestmark = requires("enable-ai")
@@ -412,6 +412,23 @@ def test_a_typed_key_replaces_an_old_key_file_with_a_private_new_one(tmp_path):
     text = old.read_text()
     assert "new-key-value" in text, "the typed key was not kept:\n" + text
     assert stat.S_IMODE(old.stat().st_mode) == 0o600, "the key file is not private"
+
+
+# @scenario SC-ai-chosen-names-24
+def test_the_settings_show_the_key_that_is_stored(tmp_path):
+    """The assistant's settings open with the stored key in its field, so the
+    user sees that one is set and does not type it again."""
+    home = tmp_path / "home"
+    (_own_config_folder(home) / "openai-api-key").write_text("stored-key-value\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    with WpeSession(str(work), SEED, env_extra=_home_env(home, {"XWPE_AI_ENABLE": "1"})) as s:
+        s.key("\033o", delay=0.5)
+        s.key("i", delay=0.6)
+        assert wait_screen(s, "API key (Alt-K):"), "no settings:\n" + "\n".join(s.display())
+        field = [row for row in s.display() if "API key (Alt-K):" in row][0]
+        assert "stored-key-value" in field, "the stored key is not shown: " + field
+        s.key("\033", delay=0.5)
 
 
 # @scenario SC-ai-chosen-names-24b

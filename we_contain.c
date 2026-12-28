@@ -10101,10 +10101,80 @@ static int contain_credential_shown(const WpeContainView *v, const WpeContainPro
  return !contain_masked(v, place);
 }
 
+/* A shown folder as a refusal names it: the list the user put it on. */
+typedef struct {
+ const char *path;   /* NULL when there is none */
+ const char *key;    /* NULL for the workspace */
+} ContainShown;
+
+/**
+ * contain_shown_find - The first shown folder that lies above @place (@wider) or at or inside it.
+ * @v: the view; @place: a real path.
+ * Return: the folder and its list, with path NULL when no list has one.
+ */
+static ContainShown contain_shown_find(const WpeContainView *v, const char *place, int wider)
+{
+ const WpeContainList *lists[] = { &v->roots, &v->grants, &v->rw, &v->ro };
+ static const char *const keys[] = { NULL, "the read access you granted", "the writable folders", "AIContainRead" };
+ ContainShown found = { NULL, NULL };
+ size_t l, i;
+
+ for (l = 0; l < sizeof lists / sizeof lists[0]; l++)
+  for (i = 0; i < lists[l]->n; i++) {
+   const char *shown = lists[l]->v[i];
+   int above = contain_inside(place, shown) && strcmp(place, shown) != 0;
+
+   if (wider ? above : contain_inside(shown, place)) {
+    found.path = shown;
+    found.key = keys[l];
+    return found;
+   }
+  }
+ return found;
+}
+
+/* The refusal of a view that would show a credential place: what shows it, what
+   keeps it from being hidden, and the way out last (the status row keeps the end). */
+#define CONTAIN_SAY_CREDENTIAL_WS_FMT \
+ "[AI] not started: your workspace %s holds %s, a place your credentials are kept in, and %s (%s) keeps it from being " \
+ "hidden there. Remove %s from %s, or open a project folder."
+#define CONTAIN_SAY_CREDENTIAL_IN_WS_FMT \
+ "[AI] not started: %s (%s) holds %s, a place your credentials are kept in, and your workspace %s keeps it from being " \
+ "hidden there. Remove %s from %s, or move your project out of %s."
+#define CONTAIN_SAY_CREDENTIAL_LISTS_FMT \
+ "[AI] not started: %s (%s) holds %s, a place your credentials are kept in, and %s (%s) keeps it from being " \
+ "hidden there. Remove %s from %s."
+
+/**
+ * contain_refuse_credential - Refuse a view that would show the credential place @place, naming the folders.
+ * @v: the view.
+ *
+ * What the user gets: the pane names the folder that shows the place, the folder chosen at or inside it,
+ * and which of the two to change.
+ */
+static void contain_refuse_credential(WpeContainView *v, const char *place)
+{
+ ContainShown outer = contain_shown_find(v, place, 1);
+ ContainShown inner = contain_shown_find(v, place, 0);
+
+ contain_host_refuse(v, v->chdir, CONTAIN_WHY_CHECK_HIDDEN, CONTAIN_KEY_VIEW);
+ if (!outer.path || !inner.path || (!outer.key && !inner.key))
+  return;
+ if (!outer.key)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_CREDENTIAL_WS_FMT, outer.path, place, inner.path, inner.key,
+                inner.path, inner.key);
+ else if (!inner.key)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_CREDENTIAL_IN_WS_FMT, outer.path, outer.key, place, inner.path,
+                outer.path, outer.key, place);
+ else
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_CREDENTIAL_LISTS_FMT, outer.path, outer.key, place, inner.path,
+                inner.key, inner.path, inner.key);
+}
+
 /**
  * contain_check_hidden - Every credential place a bound place holds is hidden, from the lists and not from
  * what the masks were asked to do.
- * @v: the view; @p: the profile.
+ * @v: the view; @p: the profile, NULL for a view of the host's own command.
  *
  * What the user gets: a folder shown to the command, whoever chose it and in whatever order the places were
  * added, never shows a login, a key or a token the empty home keeps out of reach.
@@ -10117,8 +10187,11 @@ static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p)
  if (!v->mask_probe_made)
   contain_mask_probe_make(v, v->home);
  for (i = 0; i < v->mask_probe.n; i++)
-  if (contain_credential_shown(v, p, v->mask_probe.v[i]))
+  if (contain_credential_shown(v, p, v->mask_probe.v[i])) {
+   if (p)
+    contain_refuse_credential(v, v->mask_probe.v[i]);
    return -1;
+  }
  return contain_check_reach(v);
 }
 

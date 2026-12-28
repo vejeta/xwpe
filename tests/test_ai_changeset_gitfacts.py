@@ -59,10 +59,12 @@ def _review_rows(tmp_path, ws, files, env=None):
     return _review_all(tmp_path, ws, files, env)[0]
 
 
-def _review_all(tmp_path, ws, files, env=None, pane_words=(), settle=60):
+def _review_all(tmp_path, ws, files, env=None, pane_words=(), settle=60, start=None, then=()):
     """As _review_rows, and also the trace text and the pane's lines (paged
     back until every phrase of @pane_words is in view).  @settle is the
-    seconds the review has to settle."""
+    seconds the review has to settle.  The editor starts in the workspace, or
+    in @start[0] on the file @start[1]; @then are commands the run makes in the
+    workspace after the writes."""
     trace = tmp_path / "trace.txt"
     state = tmp_path / "state"
     # one line per command: the text goes through printf %b, its newlines as \n
@@ -70,11 +72,13 @@ def _review_all(tmp_path, ws, files, env=None, pane_words=(), settle=60):
              % (shlex.quote(str(ws)), shlex.quote(os.path.dirname(name) or "."),
                 shlex.quote(text.replace("\\", "\\\\").replace("\n", "\\n")), shlex.quote(name))
              for name, text in files]
+    turns += ["TOOL run_command cd %s && %s" % (shlex.quote(str(ws)), command) for command in then]
     reply = "@@TURN@@".join(turns + ["DONE wrote them"])
     extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
              "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state)}
     extra.update(env or {})
-    with WpeSession(str(ws), ORIG, env_extra=extra, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+    folder, filename = start or (ws, "t.c")
+    with WpeSession(str(folder), ORIG, filename=filename, env_extra=extra, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("write them")
@@ -226,6 +230,47 @@ def test_a_file_no_git_value_names_stays_unmarked(tmp_path):
     rows = _review_rows(tmp_path, ws, [("tools/b.txt", "notes\n")])
     row = _row(rows, "b.txt")
     assert row and "[git" not in row, "an unrelated file is marked:\n" + "\n".join(rows)
+
+
+# More entries than the record's walk looks at (WS_WALK_ENTRIES_MAX, 20000).
+STORE_ENTRIES = 21000
+
+
+# @scenario SC-ai-contain-r5-facts-store
+def test_a_nested_repositorys_own_store_does_not_use_up_the_records_walk(tmp_path):
+    """A repository inside the workspace with a large object store: the
+    record of what the run changed is still whole, because the walk does not
+    enter a git folder.  The editor is started in the folder above, where no
+    ".git" of its own stands for the one the walk meets."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _repo(ws / "sub")
+    store = ws / "sub" / ".git" / "store"
+    store.mkdir()
+    for n in range(STORE_ENTRIES):
+        (store / str(n)).touch()
+    rows, txt, _pane = _review_all(tmp_path, ws, [NOTES], start=(tmp_path, "ws/t.c"))
+    looks = re.findall(r"runhash (then|now) [^\n]*whole=(\d)", txt)
+    assert {when for when, _ in looks} == {"then", "now"}, "the record was not taken:\n" + txt[-2000:]
+    assert all(whole == "1" for _, whole in looks), "the walk did not read the record whole: %s" % looks
+    assert "runhash now steered=0" in txt, txt[-2000:]
+
+
+# @scenario SC-ai-contain-r5-facts-samename
+def test_a_folder_named_like_a_git_folder_of_the_workspace_is_still_recorded(tmp_path):
+    """A bare repository x stands at the top of the workspace and an ordinary
+    folder a/x below it: what the run writes in a/x steers git and is seen as
+    such, and a change of the folder's permission bits is listed."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "init", "-q", "--bare", "x")
+    (ws / "a" / "x").mkdir(parents=True)
+    (ws / "a" / "x").chmod(0o755)
+    rows, txt, _pane = _review_all(tmp_path, ws, [("a/x/.gitattributes", "*.c ident\n")],
+                                   then=["chmod 700 a/x"])
+    shown = "\n".join(rows)
+    assert "runhash now steered=1" in txt, "the attributes file did not count:\n" + txt[-2000:]
+    assert re.search(r"a/x:\d+: \[AI\] folder mode 0755 to 0700", shown), "the folder's bits are not listed:\n" + shown
 
 
 # ---- files git ignores that a tool of yours runs: the hash record ------------------
