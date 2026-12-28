@@ -398,6 +398,7 @@ we_paint.c:wpe_paint_key_read:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:paint_panel_answer:WPE_RESIZE 1 the screen owner reads for a loop
 we_edit.c:e_test_desk_dialog:AltO 2 dialog field editing
 we_edit.c:e_test_desk_dialog:AltT 1 dialog field editing
+we_edit.c:e_test_says_dialog:AltO 2 dialog field editing
 we_paint.c:wpe_paint_loop_fold:WPE_RESIZE 2 the screen owner reads for a loop
 we_paint.c:wpe_paint_loop_key:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_loop_user_key:WPE_RESIZE 2 the screen owner reads for a loop

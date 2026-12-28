@@ -13,11 +13,10 @@ went is read from disk: a letter is typed where the cursor landed and saved.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_error_jump_folder.py
 """
 import os
-import subprocess
 
 import pytest
 
-from host_tools import needs
+from host_tools import make_speaks, needs
 from test_compile_and_messages import ALT_K, ALT_T, BUILD_WAIT, FIND_TIMEOUT, screen_text
 from wpe_driver import WpeSession, wait_screen
 
@@ -105,16 +104,6 @@ def test_the_folder_make_says_it_leaves_is_the_one_left(tmp_path):
     assert _typed_at(tmp_path, TWIN) == [3] and _typed_at(tmp_path, ONLY) == [], screen
 
 
-def _speaks(locale):
-    """The environment in which make prints @locale's words; else the row is skipped."""
-    env = {"LANG": locale, "LC_ALL": locale, "LANGUAGE": locale.split(".")[0]}
-    said = subprocess.run(["make", "-C", "/", "-n", "-f", "/dev/null"], capture_output=True,
-                          env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")
-    if not said or "directory '/'" in said:
-        pytest.skip("make does not speak %s here" % locale)
-    return env
-
-
 def _jump_between_two(ws, env=None):
     """Build in ws with b.c and sub/b.c open; mark where the editor jumped."""
     with WpeSession(str(ws), "int t;\n", filename=MAIN, args=(TOP, SUB), cols=200, rows=30,
@@ -130,7 +119,7 @@ def _jump_between_two(ws, env=None):
 def test_a_make_that_speaks_the_users_language_is_followed(tmp_path, locale):
     """The real make, in the user's language: of two files of one name, the
     error of the make of sub/ goes to the one in sub/."""
-    env = _speaks(locale)
+    env = make_speaks(locale)
     _tree(tmp_path, [BOOM % (TOP, 3)], sub_make=True)
     screen = _jump_between_two(tmp_path, env)
     assert _marked(tmp_path) == [(SUB, 3)], screen

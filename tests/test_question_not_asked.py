@@ -67,7 +67,8 @@ def test_a_dialog_opened_by_a_callback_is_not_shown_and_a_notice_names_it(tmp_pa
     with s:
         s.owned.expect_not_asked()
         desk.ask()
-        wait_until(s, lambda: "test callback says kind=14" in desk.text(), WAIT_S, what="the seam")
+        assert wait_until(s, lambda: "test callback says kind=14" in desk.text(), WAIT_S,
+                          what="the seam"), desk.text()
         assert "test callback says kind=14 answer=27" in desk.text(), desk.text()
         assert wait_screen(s, "was not shown", tmo=WAIT_S), _screen(s)
         screen = _screen(s)

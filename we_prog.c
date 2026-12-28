@@ -3275,9 +3275,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
 #ifdef CHECKHEADER
  /* The headers are looked at with or without an object: that saves them. */
  int object_current = e_build_current(ostr, NULL, 0, NULL, obuf);
- int header_changed = e_check_header(fstr, object_current ? obuf->st_mtime : 0, cn, 0);
- int header_stale = !object_current || header_changed;
-
+ int header_stale = e_check_header(fstr, object_current ? obuf->st_mtime : 0, cn, 0) | !object_current;
  if (e_check_header_refused())
  {
   /* No on the question about a header: the text on disk is older than the
@@ -6484,25 +6482,29 @@ static int e_chk_refused_header(const WpeReadOutcome *o, int sw)
 }
 
 /**
- * e_chk_include_path - The header @named that the source @file includes.
- * @beside/@sz: room for the path next to @file.
+ * e_chk_beside - The header @named next to the file @file that includes it.
  *
  * The compiler looks in the including file's own folder first, so a header
  * there is the one meant; else the name as written, from the build's folder.
- * Return: @beside or @named.
+ * Return: a new path the caller frees, or NULL when none is there.
  */
-static char *e_chk_include_path(const char *file, char *named, char *beside, size_t sz)
+static char *e_chk_beside(const char *file, char *named)
 {
  const char *slash = strrchr(file, DIRC);
+ char *dir, *path;
  struct stat there;
- int len;
 
- if (!slash || named[0] == DIRC)
-  return(named);
- len = snprintf(beside, sz, "%.*s%s", (int)(slash - file) + 1, file, named);
- if (len < 0 || (size_t)len >= sz || stat(beside, &there))
-  return(named);
- return(beside);
+ if (!slash || named[0] == DIRC || !(dir = WpeStrdup(file)))
+  return(NULL);
+ dir[slash - file + 1] = '\0';
+ path = e_mkfilename(dir, named);
+ FREE(dir);
+ if (path && stat(path, &there))
+ {
+  FREE(path);
+  return(NULL);
+ }
+ return(path);
 }
 
 /* One look at a source and its headers: the names still to read, in the order
@@ -6590,9 +6592,11 @@ static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, i
   if (skip_depth == 0 && e_chk_is_directive(p, "include")
       && e_chk_extract_include(p, str2, sizeof(str2)))
   {
-   char beside[WPE_PATH_SIZE];
+   char *beside = e_chk_beside(file, str2);
 
-   e_chk_queue(scan, e_chk_include_path(file, str2, beside, sizeof beside));
+   e_chk_queue(scan, beside ? beside : str2);
+   if (beside)
+    FREE(beside);
   }
  }
  fclose(fp);
