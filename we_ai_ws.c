@@ -18304,8 +18304,8 @@ static int ws_written_since(const char *path, time_t since)
 
  if (lstat(path, &st) == 0) return st.st_ctime >= since;
  slash = strrchr(path, '/');
- if (WPE_FMT_SHOWN(folder, "%.*s", slash ? (int)(slash - path) : 1, slash ? path : ".") == WPE_FMT_FAILED ||
-     stat(folder, &st) != 0) return 1;
+ if (!slash || WPE_FMT_SHOWN(folder, "%.*s", (int)(slash - path), path) == WPE_FMT_FAILED || stat(folder, &st) != 0)
+  return 1;
  return st.st_ctime >= since;
 }
 
