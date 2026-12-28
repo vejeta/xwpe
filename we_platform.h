@@ -827,4 +827,17 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 1
 #endif
 
+/**
+ * WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP - May gdb call a function of the program where an interrupt cut a step short?
+ *
+ * FreeBSD's gdb (15.1) leaves the thread stepping there: the call ends at its first instruction with a SIGTRAP and the
+ * program is left inside the function (48 of 48 with gdb alone; a call after another step, or where an interrupt
+ * stopped a program that ran, is whole).
+ */
+#if defined(__FreeBSD__)
+# define WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP 0
+#else
+# define WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP 1
+#endif
+
 #endif /* WE_PLATFORM_H */
