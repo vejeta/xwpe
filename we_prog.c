@@ -11065,12 +11065,28 @@ static int e_prj_save_file(int k)
 }
 
 /**
- * e_prj_save_files - Save every file of the project that has edits, before
- * the first compile.
+ * e_prj_save_headers - Save the edited headers project file @k includes.
+ * Return: 0 when one could not be saved (the status row said why), else 1.
+ */
+static int e_prj_save_headers(int k)
+{
+#ifdef CHECKHEADER
+ (void)e_check_header(g_prj.df->name[k], 0, g_prj.cn, 0);
+ return(!e_check_header_refused());
+#else
+ (void)k;
+ return(1);
+#endif
+}
+
+/**
+ * e_prj_save_files - Save every file of the project that has edits, and the
+ * headers they include, before the first compile.
  *
  * What the user gets: a save that needs his word (the file was replaced on
  * disk, or lost bytes when it was read) asks while his finger is still on the
  * key, not after the files before it compiled, in the middle of his typing.
+ * A header is saved although the object of its source is stale or missing.
  * Return: 0 when one was not saved: nothing is to be built.  Else 1.
  */
 static int e_prj_save_files(void)
@@ -11078,7 +11094,7 @@ static int e_prj_save_files(void)
  int k;
 
  for (k = 0; k < g_prj.df->anz; k++)
-  if (!e_prj_save_file(k))
+  if (!e_prj_save_file(k) || !e_prj_save_headers(k))
    return(0);
  return(1);
 }

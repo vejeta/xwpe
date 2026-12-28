@@ -103,12 +103,11 @@ FOREIGN = "/* another program wrote this */\n" + HEADER
 
 # @scenario SC-callback-says-43
 @needs("gcc")
-def test_a_header_question_known_only_after_a_compile_is_not_asked_in_it(tmp_path):
-    """b.c is up to date and a.c is not.  b.c's header has an edit and was
-    replaced on disk, which the build finds only once a.c has compiled: the
-    question does not open there, nothing is written, the row says why the
-    build stopped and the notice says to do it again.  The next F9, with a.c
-    compiled, asks at the key."""
+def test_a_header_of_a_later_file_is_asked_about_at_the_key_however_stale_the_first(tmp_path):
+    """a.c is stale at every F9 (its time is in the future) and b.c's header has
+    an edit and was replaced on disk.  The question comes at the first F9,
+    before a compiler runs, and No builds nothing: no notice asks to try
+    again, which would never get further."""
     folder = Folder(tmp_path)
     (folder.ws / "h.h").write_text(HEADER)
     (folder.ws / "a.c").write_text("int b(void);\nint main(void) { return b(); }\n")
@@ -116,35 +115,24 @@ def test_a_header_question_known_only_after_a_compile_is_not_asked_in_it(tmp_pat
     (folder.ws / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\ta.c b.c\n")
     folder.own_config("[Programming]\nProject : %s\n" % (folder.ws / "demo.prj"))
     with folder.session(filename="h.h", seed=HEADER) as s:
-        s.owned.expect_not_asked()
         s.key(F9, delay=0.8)
         assert wait_until(s, (folder.ws / "demo").exists, WAIT_S, what="the first build"), _screen(s)
-        later = (folder.ws / "a.o").stat().st_mtime + 10
+        assert wait_screen(s, "0 errors", tmo=WAIT_S), _screen(s)
+        later = (folder.ws / "a.o").stat().st_mtime + 3600
         os.utime(folder.ws / "a.c", (later, later))
+        built = (folder.ws / "a.o").stat().st_mtime_ns
         s.key("\0331", delay=0.8)
         s.key(" ", delay=0.4)
         other = folder.ws / "other"
         other.write_text(FOREIGN)
         os.replace(other, folder.ws / "h.h")
         s.key(F9, delay=0.8)
-        assert wait_screen(s, "Do it again", tmo=WAIT_S), "no notice:\n" + _screen(s)
-        told = _screen(s)
-        close_box(s, _Trace(folder))
-        assert wait_until(s, lambda: "Do it again" not in _screen(s), WAIT_S, what="the notice to close"), \
-            _screen(s)
-        after = _screen(s)
-        s.key(F9, delay=0.8)
-        asked_again = wait_screen(s, "replaced on disk", tmo=WAIT_S)
+        asked = wait_screen(s, "replaced on disk", tmo=WAIT_S)
         s.key("n", delay=0.8)
-    assert "replaced on disk" in told, told
-    assert "build failed" not in after, "no compiler refused anything:\n" + after
-    assert asked_again, "the next F9 did not ask:\n" + after
+        assert wait_screen(s, "nothing was built", tmo=WAIT_S), _screen(s)
+        after = _screen(s)
+    assert asked, "the first F9 did not ask:\n" + after
+    assert "Do it again" not in after, after
+    assert (folder.ws / "a.o").stat().st_mtime_ns == built, "a file was compiled after No"
     assert (folder.ws / "h.h").read_text() == FOREIGN
-    assert UNDER_CALLBACK not in folder.traced(), folder.traced()
-
-
-class _Trace:
-    """The trace of a Folder row, as close_box reads it."""
-
-    def __init__(self, folder):
-        self.text = folder.traced
+    assert NOT_ASKED not in folder.traced(), folder.traced()

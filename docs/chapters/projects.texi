@@ -241,10 +241,10 @@ on disk, or lost NUL bytes when it was opened), xwpe asks at once, before the
 compiler starts.  Answer @samp{No} and nothing is built.  What you type into a
 file while the build runs is saved when that file's turn to compile comes.
 
-A changed header of a later file may be found only after the files before it
-compiled.  xwpe asks no question in the middle of a running build: the build
-stops and a notice says what would have been asked.  Press @kbd{F9} again,
-and the question comes at once.
+The headers these files include are saved at the same moment.  xwpe asks no
+question in the middle of a running build: if a file needs your answer only
+then, the build stops and a notice says what would have been asked.  Press
+@kbd{F9} again, and the question comes at once.
 
 @cindex project directory
 A project builds in the directory that holds its @file{.prj} file,
