@@ -306,7 +306,7 @@ def changed_pixels(img_a, img_b, thresh=40):
     return diff.point(lambda p: 255 if p > thresh else 0).histogram()[255]
 
 
-class XwpeSession(procinfo.ChildAsker):
+class XwpeSession(wpe_driver.HisPace, procinfo.ChildAsker):
     """A running xwpe instance under the headless display, with helpers
     to send input and screenshot the result.
 
@@ -363,6 +363,8 @@ class XwpeSession(procinfo.ChildAsker):
         """Send one key with no settle after it (see type_now)."""
         self._note_children()
         self.door.key(_to_keycodes(key), window=self.win)
+
+    _press_alone = key_now      # wpe_driver.HisPace presses with it
 
     def click(self, px, py, delay=0.5, button=1, hold=None):
         """Click at (px,py) with `button` (1 left, 2 middle, 3 right).  `hold`

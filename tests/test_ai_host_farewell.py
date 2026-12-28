@@ -169,11 +169,7 @@ def test_a_new_task_waits_for_the_engine_that_still_ends(tmp_path, monkeypatch, 
         _start(s, trace, side, True)
         s.key(ALT.AI, delay=0.5)
         s.key("g", delay=0.8)
-        s.key(ESC, delay=0.1)
-        s.key(ALT.AI, delay=0.1)
-        s.key("g", delay=0.1)
-        s.key("second task", delay=0.1)
-        s.key("\r", delay=0.1)
+        s.key_at_his_pace(ESC, ALT.AI, "g", "second task", "\r", pace=0.1)      # inside the two seconds an engine gets
         assert wait_until(s, lambda: _release(side / "go"), 5, what="the engine at its last file"), trace.read_text()[-900:]
         if not late:
             assert wait_until(s, lambda: trace.read_text().count("host send") == 2, 30), trace.read_text()[-1500:]

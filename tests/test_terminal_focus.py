@@ -29,7 +29,7 @@ def test_a_y_right_after_he_came_back_is_no_answer(tmp_path, kind):
     with q.ws.start() as s:
         q.opens(s)
         s.key(LEFT, delay=SECOND_S)
-        s.key(CAME, delay=0.2)
+        s.key_at_his_pace(CAME, pace=0.2)
         s.key("y", delay=SECOND_S)
         assert q.answer() is None, "it answered %s:\n" % q.answer() + q.ws.trace()[-1200:]
         s.key("y", delay=0.3)

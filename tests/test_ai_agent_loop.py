@@ -17,7 +17,7 @@ import subprocess
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_answering_asks, wait_trace
 
 SEED = "int main(void){return 0;}\n"
 AGENT_STEPS = 40            # the editor's step limit
@@ -58,7 +58,8 @@ def _run(tmp_path, turns, xwperc=None, env=None):
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env_extra) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key("look around"); s.key("\r", delay=0.8)
-        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, 1), _trace(tmp_path)
+        wait_answering_asks(s, tmp_path / "ai.trace", lambda: "agent end reason=" in _trace(tmp_path), POLL_S,
+                            what="the run's end")
         screen = _screen(s)
     return _trace(tmp_path), screen
 

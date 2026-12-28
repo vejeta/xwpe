@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, typed_bytes, wait_question_readable,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, wait_question_readable,
                         wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -42,8 +42,7 @@ def _screen(s):
 
 def _write(s, text, wait):
     """One write to the terminal, then wait: the keys of a user, or of a held key."""
-    os.write(s.input_fd, text.encode())
-    s._read_for(wait, wait)
+    s.key_at_his_pace(text, pace=wait)
 
 
 HOST_ASKS = textwrap.dedent('''\
@@ -110,8 +109,8 @@ def test_a_busy_editor_is_not_the_users_silence(tmp_path, stop_s, first_gap):
             os.kill(s.proc.pid, signal.SIGCONT)
         for _ in range(int(2.0 / HELD_GAP_S)):
             _write(s, "y", HELD_GAP_S)
+        s._drain(SILENCE_S)
         assert _answers(tmp_path) == 1, "a y that piled up answered the second request:\n" + _read(tmp_path / "answers.txt")
-        s._read_for(SILENCE_S, SILENCE_S)
         s.key("y", delay=1.0)
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the answer after a real second"), _screen(s)
 
@@ -127,9 +126,9 @@ def test_a_y_pressed_every_so_often_says_what_to_do(tmp_path, pace):
         _write(s, "y", pace)
         _write(s, "y", pace)
         _write(s, "y", pace)
-        assert _answers(tmp_path) == 1, _read(tmp_path / "answers.txt")
         assert PRESS_AGAIN in _screen(s), "the question did not say what to do:\n" + _screen(s)
-        s._read_for(SILENCE_S, SILENCE_S)
+        s._drain(SILENCE_S)
+        assert _answers(tmp_path) == 1, _read(tmp_path / "answers.txt")
         s.key("y", delay=1.0)
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the fourth press"), _screen(s)
 
@@ -149,8 +148,8 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence(tmp_path, b
         _write(s, "y", 0.2)
         _write(s, between, 0.2)
         _write(s, "y", 0.3)
+        s._drain(SILENCE_S)
         assert _answers(tmp_path) == 1, "a y after a %r answered unread:\n%s" % (between, _read(tmp_path / "answers.txt"))
-        s._read_for(SILENCE_S, SILENCE_S)
         s.key("y", delay=1.0)
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the answer after a real second"), _screen(s)
 
@@ -163,8 +162,8 @@ def test_y_enter_y_enter_in_half_a_second_allows_one(tmp_path):
         _first_question(s, tmp_path)
         for key in ("y", RETURN, "y", RETURN):
             _write(s, key, 0.12)
+        s._drain(SILENCE_S)
         assert _answers(tmp_path) == 1, "two answers in half a second:\n" + _read(tmp_path / "answers.txt")
-        s._read_for(SILENCE_S, SILENCE_S)
         s.key("y", delay=1.0)
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the answer after a real second"), _screen(s)
 
@@ -194,6 +193,7 @@ def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, mov
         text = _read(trace)
         assert gui_owner.QUESTION_QUIET not in text[text.rfind(gui_owner.QUESTION_SETTLED):], text[-300:]
         _write(s, move + "y", 0.3)                # inside the second: it starts it again
+        s._drain(SILENCE_S)
         assert _answers(tmp_path) == 0, "a y just after a moving key answered inside the second"
         # The editor says when the second is over; then the moving key is a way of reading.
         assert wait_until(s, lambda: _quiet_since_the_last_key(trace), what="the second"), _read(trace)[-300:]
@@ -207,7 +207,7 @@ def test_three_questions_answered_by_a_user_who_reads(tmp_path):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 3), filename="t.c") as s:
         _first_question(s, tmp_path)
         for n in range(3):
-            _write(s, "y", 1.3)
+            s.key("y", delay=1.3)
         assert wait_until(s, lambda: _answers(tmp_path) == 3, what="three answers"), \
             _read(tmp_path / "answers.txt") + _screen(s)
 
@@ -234,9 +234,7 @@ def _request(s, text="go"):
 
 
 def _type(s, keys, gap=0.2):
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(gap, gap * 10)
+    s.key_at_his_pace(*keys, pace=gap)
 
 
 @pytest.mark.parametrize("typed", ["he", "y", "yy"])
@@ -266,6 +264,7 @@ def test_text_typed_while_the_question_settles_answers_nothing(tmp_path, typed, 
             assert wait_trace(s, tmp_path / "ai.trace", "question settled", 10), _read(tmp_path / "ai.trace")
             os.close(release)
         _write(s, "y", 0.3)
+        s._drain(SILENCE_S)         # a slow machine runs what was answered a moment later
         assert not marker.exists(), "a y inside the second approved the command:\n" + _screen(s)
         if not held:
             return              # the letters reached the open question: it waits for Alt-A O, as for any typing
@@ -295,8 +294,7 @@ def test_the_key_alt_a_o_leaves_is_good_for_its_run_only(tmp_path, after, probe)
         _request(s)
         _type(s, "bcdefgh")
         assert wait_trace(s, tmp_path / "ai.trace", "waits for the user", 10), _screen(s)
-        os.write(s.input_fd, (ALT.AI + "o" + after).encode())
-        s._read_for(0.6, 0.6)
+        s.key_at_his_pace(ALT.AI + "o" + after, pace=0.6)
         if after == ESC:
             assert wait_trace(s, tmp_path / "ai.trace", "agent cancelled", 10), _read(tmp_path / "ai.trace")
         elif not marker.exists() and "APPROVE?" in _screen(s):
@@ -311,6 +309,7 @@ def test_the_key_alt_a_o_leaves_is_good_for_its_run_only(tmp_path, after, probe)
             _type(s, "hey")
             _write(s, RETURN, 0.3)
             _write(s, "y", 0.3)
+        s._drain(SILENCE_S)
         assert not marker.exists(), "the key Alt-A O left made this question armed:\n" + _screen(s)
         s.key(ESC)
 
@@ -327,5 +326,6 @@ def test_alt_a_o_with_no_question_waiting_leaves_nothing(tmp_path):
         assert wait_screen(s, "APPROVE?"), _screen(s)
         for _ in range(12):
             _write(s, RETURN, HELD_GAP_S)
+        s._drain(SILENCE_S)
         assert not marker.exists(), "an Alt-A O with nothing waiting made the next question armed"
         s.key(ESC)

@@ -550,7 +550,9 @@ def test_a_run_in_one_folder_reads_lists_runs_and_writes_in_that_folder(tmp_path
     said = json.dumps(srv.bodies[-1])
     assert "the notes of folder B" in said and "the notes of folder A" not in said, said[-600:]
     assert "only_in_b.txt" in said, "the listing was not of B: " + said[-600:]
-    assert str(b).rstrip("/") + "/\\n" in said, "the command did not run in B: " + said[-600:]
+    # The command is told its folder with a slash at the end inside a sandbox, and with none where there is no sandbox.
+    ran_in = str(b).rstrip("/")
+    assert ran_in + "/\\n" in said or ran_in + "\\n" in said, "the command did not run in B: " + said[-600:]
     assert (b / "made.txt").exists() and not (a / "made.txt").exists(), "the file was written in the wrong folder"
 
 

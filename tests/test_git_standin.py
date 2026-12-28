@@ -16,6 +16,7 @@ import subprocess
 import pytest
 
 import gui_owner
+import procinfo
 from git_standin import GitStandin, HoldOnAnotherStart
 from gui_owner import (ROUND_BOX, CHECKPOINT_BOX, LOOK_BEFORE_BOX, UNSCOPED_FAMILY, OwnerTimeout,
                        StartLinesUnpaired, family_started, family_starts, first_start_after,
@@ -150,6 +151,25 @@ def test_the_stand_in_holds_the_family_it_is_told_and_lets_go_on_release(tmp_pat
     finally:
         standin.release()
     assert REAL_ANSWER in _answers(proc)
+
+
+# @scenario SC-ai-capture-wait-start-lines
+def test_a_held_git_is_found_where_no_table_says_who_holds_the_fifo(tmp_path, monkeypatch):
+    """A system with no /proc, whose lsof names no holder of a fifo (macOS): the stand-in's own word finds the git
+    that waits, under the start the row meant, and a git that was ended is held no more."""
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    monkeypatch.setattr(procinfo, "holders_of", lambda path: [])
+    standin = _armed(tmp_path, ROUND_BOX, ROUND_BOX.hold)
+    proc = _run_standin(standin, *HOLD_ARGS)
+    try:
+        gui_owner.wait_for(standin.held_pids, "the stand-in to wait on the hold", DEADLINE_S)
+        assert standin.held_pids() == [proc.pid]
+        proc.kill()
+        proc.wait()
+        assert standin.held_pids() == []
+    finally:
+        standin.release()
+        proc.communicate()
 
 
 # @scenario SC-ai-capture-wait-start-lines

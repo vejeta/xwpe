@@ -198,9 +198,24 @@ def test_a_shard_runs_its_node_ids_and_says_it_ended_with_zero(tmp_path):
     assert status == 0, text[-1500:]
     written = json.loads((out / "shard-0-status.json").read_text())
     assert written["exit"] == 0 and not written["cut"] and written["ids"] == 2, written
+    assert written["never_ran"] == 0 and "never ran" not in text, text[-1500:]
     junit = (out / "suite-junit-0.xml").read_text()
     for node in QUICK:
         assert node.split("::")[1] in junit, node
+
+
+@needs_the_job_plugins
+# @scenario SC-platform-ci-shard-12
+def test_a_shard_whose_pytest_passed_without_one_of_its_rows_is_not_green(tmp_path):
+    """pytest ends with 0 when a row of the plan was left out of the run: the shard ends with 1, and its status
+    keeps pytest's 0 and says how many rows have no result."""
+    plan_dir = make_plan(tmp_path, QUICK)
+    leaves_one_out = "-p inner_row_clock --deselect=%s" % QUICK[1]
+    status, out, text = run_shard(tmp_path, plan_dir, "100s", extra_env={"PYTEST_ADDOPTS": leaves_one_out})
+    written = json.loads((out / "shard-0-status.json").read_text())
+    assert written["exit"] == 0 and written["never_ran"] == 1, written
+    assert status == 1, "a shard with a row that never ran is green: %s\n%s" % (status, text[-1500:])
+    assert "1 of its 2 rows never ran" in text, text[-1500:]
 
 
 @needs_the_job_plugins
@@ -211,6 +226,9 @@ def test_a_cut_shard_keeps_exit_124_and_the_junit_of_the_rows_it_finished(tmp_pa
     assert status == 124, "the cut is not masked: %s\n%s" % (status, text[-1500:])
     written = json.loads((out / "shard-0-status.json").read_text())
     assert written["exit"] == 124 and written["cut"], written
+    # The row that was cut has no result: the job says so, or a reader takes it for green.
+    assert written["never_ran"] == 1, written
+    assert "::warning::shard 0: 1 of its 3 rows never ran (not run: shard 0 was cut" in text, text[-1500:]
     junit = (out / "suite-junit-0.xml").read_text()
     for node in QUICK:
         assert node.split("::")[1] in junit, "a finished row is not in the junit"

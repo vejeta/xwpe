@@ -46,6 +46,7 @@ import pyte
 
 import build_config
 import gui_owner
+import host_tools
 import procinfo
 from test_utf8_border import SafeScreen
 
@@ -1054,6 +1055,13 @@ def wait_command(session, path, tmo=60, nth=1):
 
 APPROVE_OPEN = "approve question open"
 NO_SANDBOX_ASK = "no sandbox holds the command asked about"      # the editor's line before the question it asks for that
+QUESTION_SLEEPS = "question opens unarmed"                       # it opened behind the window the user types in
+
+
+def no_sandbox_here():
+    """Whether the editor may say that it has no sandbox: this host gives it none, or the run takes it away
+    (CONTAIN_FORCE_VARIABLE).  Anywhere else the words are a fault of the editor, and no row answers their question."""
+    return bool(os.environ.get(CONTAIN_FORCE_VARIABLE)) or not host_tools.fact_holds("namespaces")
 
 
 def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
@@ -1063,27 +1071,64 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     something every command asks (the taint rule, "no sandbox"), even at the policy auto: the question is the
     editor's rule and a row that is about something else answers it.  The trace at @path says each time a
     question opened; one @key is sent for each, but only for a question the editor said is that one (the line
-    NO_SANDBOX_ASK before it).  Any other question fails the row with the trace: where a sandbox holds the command
-    no question may open, and a fault of the consent rule must stay red.  Where a sandbox holds the command and
+    NO_SANDBOX_ASK before it), and only where there is no sandbox (no_sandbox_here).  Any other question fails the
+    row with the trace: where a sandbox holds the command no question may open, and a fault of the consent rule, or
+    of the editor's look for its sandbox, must stay red.  Where a sandbox holds the command and
     none opens, this is wait_until, except that a wait that runs out raises with the trace's tail and does not
-    return False: a row that forgets to read the answer cannot go on."""
-    answered = [0]
+    return False: a row that forgets to read the answer cannot go on.  A second wait of the same session goes on
+    after the questions the first one answered.
+
+    @key is pressed once the question has settled and takes the keys (_takes_his_answer): a key sent as it opens was
+    typed before it, and the editor drops it."""
+    answered = _asks_answered(session, path)
 
     def ready():
-        kinds = questions_opened(gui_owner.trace_text(path))
-        while len(kinds) > answered[0]:
+        text = gui_owner.trace_text(path)
+        kinds = questions_opened(text)
+        if len(kinds) > answered[0]:
             if not kinds[answered[0]]:
                 raise AssertionError(
                     "a question opened that is not the one of a system with no sandbox (the trace has no %r "
                     "before it): the row is not about it and does not answer it:\n%s"
-                    % (NO_SANDBOX_ASK, trace_tail_lines(gui_owner.trace_text(path))))
+                    % (NO_SANDBOX_ASK, trace_tail_lines(text)))
+            if not no_sandbox_here():
+                raise AssertionError("the editor says no sandbox holds the command, and this host gives it one:\n"
+                                     + trace_tail_lines(text))
+            if not _takes_his_answer(session, text, answered[0]):
+                return False
             answered[0] += 1
             session.key(key, delay=0.3)
-        return predicate()
+        return len(kinds) == answered[0] and predicate()
     if not wait_until(session, ready, tmo, what=what):
         raise AssertionError("%s did not come within %s s:\n%s"
                              % (what, tmo, trace_tail_lines(gui_owner.trace_text(path))))
     return True
+
+
+def _takes_his_answer(session, trace_text, nth):
+    """Whether the question number @nth (from 0) of the trace has settled and takes the user's keys.  One that opened
+    while they were in their file sleeps until they go to it: the session goes, once, and the next look answers."""
+    said = trace_text.split(APPROVE_OPEN)
+    before, after = said[nth], said[nth + 1]
+    if gui_owner.QUESTION_SETTLED not in after:
+        return False
+    if QUESTION_SLEEPS in before and gui_owner.QUESTION_ARMED not in after:
+        session.open_question_by_key()
+        return False
+    return True
+
+
+def _asks_answered(session, path):
+    """The session's own count, in a list of one, of the questions of the trace at @path a wait has answered."""
+    if not hasattr(session, "asks_answered"):
+        session.asks_answered = {}
+    return session.asks_answered.setdefault(str(path), [0])
+
+
+def wait_command_answering(session, path, tmo=60, nth=1):
+    """wait_command for a run whose @nth command is asked about where no sandbox can hold it (wait_answering_asks)."""
+    return wait_answering_asks(session, path, lambda: gui_owner.command_start(path, nth) is not None, tmo,
+                               what="the run's command to start")
 
 
 def questions_opened(trace_text):
@@ -2156,7 +2201,41 @@ def cols_for(*texts, tail=0, at_least=COLS):
     return max(at_least, longest + tail + SCREEN_ROW_MARGIN)
 
 
-class WpeSession(procinfo.ChildAsker):
+# The second of silence a question waits for is the editor's own (WPE_PAINT_QUIET_TICKS ticks of
+# WPE_PAINT_QUIET_TICK_MS): it lasts the same on a slow machine, whatever the scale of the waits.
+QUIET_SECOND_S = 1.0
+
+
+class HisPace:
+    """The one door for keys pressed at the user's own pace, for the terminal, X11 and Wayland sessions alike.
+
+    The delay of key() is a wait: the scale stretches it, so that a slow machine has the time to paint.  A row
+    about the editor's own second must not have it stretched: at scale 5 "a y 0.3 s after the question" came
+    after 1.5 s, and the editor took it for an answer, as it should.  Here the pause is in real seconds, as a
+    user's fingers are.  What the row then waits for it asks of an owner wait, which is stretched.
+
+    A session gives _press_alone(key), which sends one key and waits for nothing."""
+
+    def key_at_his_pace(self, *keys, pace=0.3):
+        """Press each of @keys and let @pace real seconds go by after it."""
+        for k in keys:
+            self._press_alone(k)
+            self.pause_at_his_pace(pace)
+        return self
+
+    def pause_at_his_pace(self, pace):
+        """Let @pace real seconds go by: less than the editor's second, for a longer one is a wait."""
+        if not 0 <= pace < QUIET_SECOND_S:
+            raise ValueError("a pace of %s s: from %s s on it is a wait, which the scale stretches (key, wait_until)"
+                             % (pace, QUIET_SECOND_S))
+        self._real_time(pace)
+
+    def _real_time(self, seconds):
+        """Let @seconds go by as they are; a session that reads its editor meanwhile has its own."""
+        time.sleep(seconds)
+
+
+class WpeSession(HisPace, procinfo.ChildAsker):
     """A live wpe instance under a pyte-backed pty, with helpers to send
     keys, drive menus, save, and read back the file or the screen.
 
@@ -2583,32 +2662,40 @@ class WpeSession(procinfo.ChildAsker):
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
-            self._note_pressed(k)
-            data = typed_bytes(k, self.typing_codec)
-            done = 0
-            deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
-            # All that is left is written at once, as one write when the
-            # terminal takes it (an escape sequence and a character are never
-            # cut), and the editor's output is read only when the terminal is
-            # full: a blocking write of more than its input queue holds (macOS
-            # keeps about 1 KB, Linux about 20) waits for an editor that waits
-            # for its own output to be read, and the row hangs past its budget.
-            os.set_blocking(self.input_fd, False)
-            try:
-                while done < len(data) and time.time() < deadline:
-                    try:
-                        done += os.write(self.input_fd, data[done:])
-                    except BlockingIOError:
-                        select.select([], [self.input_fd], [], PASTE_POLL_S)
-                        self._drain(PASTE_POLL_S)
-            finally:
-                os.set_blocking(self.input_fd, True)
-            if done < len(data):
-                raise TypedTextError("the terminal took %d of the %d bytes of a key "
-                                     "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+            self._press_alone(k)
             self._drain(delay)
             self.go_to_a_waiting_question()
         return self
+
+    def _press_alone(self, k):
+        """Send the one key @k and wait for nothing."""
+        self._note_pressed(k)
+        data = typed_bytes(k, self.typing_codec)
+        done = 0
+        deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
+        # All that is left is written at once, as one write when the
+        # terminal takes it (an escape sequence and a character are never
+        # cut), and the editor's output is read only when the terminal is
+        # full: a blocking write of more than its input queue holds (macOS
+        # keeps about 1 KB, Linux about 20) waits for an editor that waits
+        # for its own output to be read, and the row hangs past its budget.
+        os.set_blocking(self.input_fd, False)
+        try:
+            while done < len(data) and time.time() < deadline:
+                try:
+                    done += os.write(self.input_fd, data[done:])
+                except BlockingIOError:
+                    select.select([], [self.input_fd], [], PASTE_POLL_S)
+                    self._drain(PASTE_POLL_S)
+        finally:
+            os.set_blocking(self.input_fd, True)
+        if done < len(data):
+            raise TypedTextError("the terminal took %d of the %d bytes of a key "
+                                 "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+
+    def _real_time(self, seconds):
+        """Read what the editor writes for @seconds, as they are and to their end."""
+        self._read_for(seconds, 0)
 
     def burst(self, *keys, delay=0.45):
         """Send every key in ONE write, with no drain between them, then

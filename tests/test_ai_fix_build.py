@@ -72,7 +72,7 @@ def test_build_and_fix_ends_and_starts_again_however_he_leaves_its_review(tmp_pa
         s._drain(0.5)
         s.key(ALT.AI, delay=0.3)
         s.key("b", delay=0.5)
-        assert wait_until(s, lambda: said("agent done") == 1, 30, what="the run's end"), gui_owner.trace_text(trace)[-1500:]
+        wait_answering_asks(s, trace, lambda: said("agent done") == 1, 30, what="the run's end")
         assert wait_until(s, lambda: said("question waits for the user") or said(gui_owner.REVIEW_SETTLED), 30, what="its review"), \
             gui_owner.trace_text(trace)[-1500:]
         if not said(gui_owner.REVIEW_SETTLED):
@@ -87,5 +87,5 @@ def test_build_and_fix_ends_and_starts_again_however_he_leaves_its_review(tmp_pa
         assert "working" not in "\n".join(s.display()).rsplit("done", 1)[-1], "\n".join(s.display())
         s.key(ALT.AI, delay=0.3)
         s.key("b", delay=0.5)
-        assert wait_until(s, lambda: said("agent done") == 2, 30, what="the second run's end"), gui_owner.trace_text(trace)[-1500:]
+        wait_answering_asks(s, trace, lambda: said("agent done") == 2, 30, what="the second run's end")
         assert said("changeset put aside kept=1") == (0 if key == "a" else 1), gui_owner.trace_text(trace)[-1500:]

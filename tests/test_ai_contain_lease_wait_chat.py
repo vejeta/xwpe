@@ -8,8 +8,8 @@ pane says that the wait was stopped, never that a command failed.  The chat does
 request to the model once the user stopped its step.
 
 The folder is no git repository, the sandbox is off and the test seam that sets no timer for the wait's
-bound is on, so the wait ends only by Esc.  No program of the row runs for ever: the busy loop is capped
-by `ulimit -t`, and the editor ends it with the test process.
+bound is on, so the wait ends only by Esc.  No program of the row runs for ever: the row ends the busy
+loop by its process number, and `ulimit -t` caps it if the row does not.
 """
 import os
 import re
@@ -18,20 +18,27 @@ import pytest
 
 import gui_owner
 from build_config import requires
+from test_ai_contain_lease_wait import NO_SANDBOX, _end_the_loop
 from wpe_driver import ALT, OwnWaySession, home_beside, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
+
+@pytest.fixture(autouse=True)
+def the_loop_ends_with_the_row(tmp_path):
+    """The command's busy loop is ended by its process number however the row ends."""
+    yield
+    _end_the_loop(tmp_path)
+
 
 ESC = "\033"
 COLS, ROWS = 160, 40      # wide enough for the pane's longest line of this row on one row
 SEED = "int main(void){return 0;}\n"
 CHANGED = "int main(void){return 2;}\n"
-# The command of the agent task: it ignores the end signals, leaves a busy loop that is a child of its shell
-# (killed, it stays in the group as an ended orphan of the test process), says it is there, and waits.
-# An ended member alone does not hold a workspace.  The seam procid-start-unknown plays a system whose process
-# table cannot be read: the editor cannot know that the member has ended, and goes on waiting for it.
-STUB = "ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo r > ready; wait"
-NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1"}
+# The command of the agent task: it ignores the end signals, leaves a busy loop that is a child of its shell,
+# writes the loop's process number, and waits.  The loop runs until the row ends it (NO_SANDBOX of
+# test_ai_contain_lease_wait: the end ladder leaves its SIGKILL out once), so the group holds the workspace on every
+# system.  An ended orphan would hold it only where the test process adopts orphans (Linux): elsewhere init reaps it.
+STUB = "ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo $! > ready; wait"
 BOX_WORDS = "waiting for the stopped command"
 BOX_LINE = re.compile(re.escape(BOX_WORDS) + r" \(\d+ s\)")
 BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)

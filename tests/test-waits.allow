@@ -306,3 +306,24 @@ tests/x11/test_write_owner.py WS=1
 # the check refuses it.
 # Rule WG, measured on the tree: no row names a start line.
 # Rule WL, measured on the tree: no loop left.
+# Rule WV: a key or a drain given less than the editor's second through a stretched
+# wait, in a file whose rows keep that second.  The sites left are the pauses on the
+# way to a question and behind an answer, which may last longer; a pause inside the
+# second is wpe_driver.HisPace (key_at_his_pace, pause_at_his_pace).
+tests/test_ai_contain_d185_box_fixes.py WV=26
+tests/test_ai_held_from_before.py WV=5
+tests/test_ai_net_events.py WV=6
+tests/test_ai_question_two_keys.py WV=10
+tests/test_ai_review_typed.py WV=2
+tests/test_ai_second_kinds.py WV=2
+tests/test_box_reflow_queued_keys.py WV=5
+tests/test_startcmd_reflow_keys.py WV=7
+tests/test_startcmd_reflow_pages.py WV=5
+tests/test_terminal_focus.py WV=9
+tests/x11/test_ai_net_rows.py WV=1
+tests/x11/test_ai_question_focus.py WV=2
+tests/x11/test_ai_question_net.py WV=7
+tests/x11/test_ai_question_two_keys.py WV=2
+tests/x11/test_ai_review_list.py WV=2
+tests/x11/test_ai_second_kinds.py WV=1
+tests/x11/test_menu_low_screen.py WV=3

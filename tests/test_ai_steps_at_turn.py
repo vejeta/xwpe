@@ -11,12 +11,10 @@ a task go through the same function).
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_steps_at_turn.py
 """
-import os
-
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, WAIT_SCALE, wait_screen,
                         wait_trace, wait_until)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -156,6 +154,7 @@ def test_a_window_closed_before_the_turn_gets_no_box(tmp_path):
 # it, and that key is never the answer.
 
 KEY_GAP_S = 0.3                 # one key every 300 ms
+SILENCE_S = 1.2                 # longer than the second a question waits for
 OPEN_QUESTION = "o"             # Alt-A O
 WAITS = "a question waits for you"
 APPROVE = "APPROVE?"
@@ -171,9 +170,7 @@ def _ask_env(tmp_path, reply, delay_ms=ASK_REPLY_DELAY_MS):
 
 def _type_on(s, keys):
     """One key every KEY_GAP_S, whatever the wait scale."""
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(KEY_GAP_S, KEY_GAP_S * 10)
+    s.key_at_his_pace(*keys, pace=KEY_GAP_S)
 
 
 def _start_agent(s, task):
@@ -199,6 +196,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_command(tmp_path, probe):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "touch it")
         _type_on(s, "bc" + probe + "defghijklmn")
+        s._drain(SILENCE_S)                  # a slow machine runs what was answered a moment later
         assert not marker.exists(), "the command ran on a key typed for the text"
         assert APPROVE not in _screen(s) or "to answer" in _screen(s), _screen(s)
         assert wait_screen(s, WAITS) or "to answer" in _screen(s), \
@@ -245,6 +243,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_write(tmp_path):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "write it")
         _type_on(s, "bcydefghijklmn")
+        s._drain(SILENCE_S)
         assert not target.exists(), "the file was written on a key typed for the text"
         assert wait_screen(s, WAITS) or "to answer" in _screen(s), _screen(s)
         _open_the_question(s)

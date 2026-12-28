@@ -25,10 +25,8 @@ REACHING = "choosing a model from 127.0.0.1"
 
 
 def ask_for_the_chat(s):
-    """Alt-A A, then the letters he types at once."""
-    s.key(ALT.AI, delay=0.3)
-    s.key("a", delay=0.3)
-    s.key(TYPED, delay=0.3)
+    """Alt-A A, then the letters he types at once: the server's answer comes after a time of its own."""
+    s.key_at_his_pace(ALT.AI, "a", TYPED, pace=0.3)
 
 
 def check_over(s):
@@ -50,7 +48,8 @@ def test_what_he_types_before_the_server_answers_is_in_the_chats_input_row(tmp_p
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url), filename="t.c") as s:
             ask_for_the_chat(s)
-            waiting = screen(s, 0.3)
+            s.pause_at_his_pace(0.3)
+            waiting = screen(s, 0)
             check_over(s)
             s.key("\r", delay=1.0)
             after = screen(s, 0.5)
