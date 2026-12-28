@@ -26624,9 +26624,9 @@ static int e_d_gs_source_cmd(char *cmd, size_t n, void *ctx)
  char named[WPE_PATH_SIZE];
 
  if (st->line <= 0 || !e_d_program_folder[0] ||
-     e_d_named_source(st->file, named, sizeof named)[0] == DIRC)
+     e_d_named_source(st->file, named, sizeof named)[0] == DIRC ||
+     wpe_path_copy(cmd, n, E_D_GDB_SOURCE_INFO))
   return(E_D_STEP_CMD_NONE);
- snprintf(cmd, n, "%s", E_D_GDB_SOURCE_INFO);
  return(E_D_STEP_CMD_SEND);
 }
 
