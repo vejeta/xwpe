@@ -4094,7 +4094,7 @@ int wpe_write_rescue_dir(WpeOwnDir *d)
  char sub[WRITE_RESCUE_SUB_MAX];
  WpeWriteOutcome o;
 
- if (wpe_fmt_whole(sub, sizeof sub, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(sub, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) != WPE_FMT_OK)
   return(-1);
  return(wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_MAKE, d, &o) != 0 ? -1 : 0);
 }
@@ -5474,6 +5474,11 @@ static int write_own_base(WpeOwnKind kind, char *buf, size_t n)
   return(wpe_legacy_dir(buf, n));
  }
  return(-1);
+}
+
+int wpe_write_state_path(char *out, size_t n)
+{
+ return(write_own_base(WPE_OWN_STATE, out, n));
 }
 
 /**
@@ -7521,9 +7526,6 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
 
  if (o->read_only)
   snprintf(out, n, "%s is read-only.", write_base_name(path));
- else if (o->no_answer)
-  snprintf(out, n, "Cannot write %s: its folder did not answer yet.  Nothing was written.",
-           write_base_name(path));
  else if (o->no_place)
   snprintf(out, n, "Cannot write %s: the editor has no folder of its own for it (no home "
            "folder is known).  Nothing was written.", write_base_name(path));
@@ -7947,7 +7949,11 @@ int wpe_write_sentence(char *out, size_t n, const WpeWriteOutcome *o, WpeWriteTh
   write_other_file_sentence(out, n, o, then);
   return((int)strlen(out));
  }
- write_failed_head(head, sizeof head, o);
+ if (o->no_answer)
+  (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder did not answer yet.  Nothing was written.",
+                      write_base_name(o->path));
+ else
+  write_failed_head(head, sizeof head, o);
  if (write_other_file_is_not_a_save(then))
   snprintf(out, n, "%s", head);
  else

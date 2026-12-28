@@ -1607,7 +1607,7 @@ static void e_err_save_one(FENSTER *f)
  int saved = 0;
 
  f->copies.rescue_path[0] = '\0';
- (void)wpe_fmt_shown(shown, sizeof shown, "%s", f->datnam);
+ (void)WPE_FMT_SHOWN(shown, "%s", f->datnam);
  if (e_err_save_reaches(f->dirct))
   saved = (e_err_save_window(f, shown, sizeof shown) == 0);
  if (!saved)
@@ -1624,7 +1624,7 @@ static void e_err_save_begin(void)
  char state[WPE_PATH_SIZE];
 
  e_esv_far.by = wpe_end_clock_ms() + WPE_FAR_END_MS;
- e_esv_far.state_answers = (wpe_state_dir(state, sizeof state) == 0 && e_err_save_reaches(state));
+ e_esv_far.state_answers = (wpe_write_state_path(state, sizeof state) == 0 && e_err_save_reaches(state));
 }
 
 void e_err_save()

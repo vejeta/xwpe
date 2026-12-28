@@ -5,12 +5,11 @@
 #   symbol|mark|reason[|fact]
 _exit|SAFE|ends the child without running any handler or flush
 chdir|SAFE|in the list: the child leaves the folder it was started in, so it blocks no unmount
-close|SAFE|in the list
+wpe_child_close_from|SAFE|the owner of child starts closing descriptors: its one step, close_range, closefrom or close, which the we_child.c pass reads
 dup2|SAFE|in the list
 signal|SAFE|in the list
 sigemptyset|SAFE|in the list (a macro on OpenBSD and an inline on NetBSD: no object imports it there)|optional
 sigprocmask|SAFE|in the list (the child is single threaded)
 write|SAFE|in the list
-close_range|SYSCALL|one system call, tried first and followed by a loop of close on failure|WPE_HAS_CLOSE_RANGE
 statvfs|SYSCALL|one system call (statfs) converted into the caller's structure: the question itself, takes no lock and allocates nothing
 __stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0

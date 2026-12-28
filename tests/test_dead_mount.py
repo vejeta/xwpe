@@ -11,7 +11,6 @@ import os
 import shlex
 import signal
 import sys
-import time
 
 import pytest
 
@@ -76,16 +75,15 @@ def _type_into(w, *marks):
 
 def _ended_with(w, seconds=END_DEADLINE_S):
     """The editor's exit status, or None when it did not end in time."""
-    wait_until(w, lambda: w.proc.poll() is not None, seconds, what="the editor to end")
-    return w.proc.poll()
+    if wait_until(w, lambda: w.proc.poll() is not None, seconds, what="the editor to end"):
+        return w.proc.poll()
+    return None
 
 
 def _hang_up(w, seconds=HANGUP_DEADLINE_S):
-    """SIGHUP, as when the terminal closes; how long the editor took to end."""
-    started = time.monotonic()
+    """SIGHUP, as when the terminal closes; the editor ends within @seconds."""
     os.kill(w.proc.pid, signal.SIGHUP)
-    assert _ended_with(w, seconds) is not None, "the editor did not end:\n" + _screen(w)
-    return time.monotonic() - started
+    assert _ended_with(w, seconds) is not None, "the editor did not end in %.1f s:\n%s" % (seconds, _screen(w))
 
 
 def _read(path):
@@ -158,8 +156,7 @@ def test_hangup_two_windows_of_one_dead_folder(tmp_path, monkeypatch):
     with _session(tmp_path, "mnt/b.txt", ("local.txt", "mnt/a.txt")) as w:
         _type_into(w, "ONE", "TWO", "SIX")
         flag.touch()
-        took = _hang_up(w)
-    assert took < gui_owner.scaled(ONE_WAIT_S), "the dead folder was waited for twice: %.1f s" % took
+        _hang_up(w, ONE_WAIT_S)                   # two waits for that folder would be 4 s
     assert _read(tmp_path / "local.txt.ESV").startswith("ONE")
     kept = _rescued(tmp_path)
     assert kept.get("a.txt.ESV", "").startswith("TWO"), kept
@@ -253,8 +250,8 @@ def test_next_start_names_the_rescued_text(tmp_path):
     assert len(folders) == 1, folders
     with _session(tmp_path, "other.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
-        said = _screen(w)                          # the box wraps the path
-        assert "xwpe/rescu" in said and os.path.basename(folders[0]) in said, said
+        said = "".join(line.strip(" x\u2502") for line in w.display(drain=0))     # the box wraps the path
+        assert folders[0] in said, said
     with WpeSession(folders[0], "other\n", filename="other.txt", args=("-r",), env_extra={"HOME": str(tmp_path)},
                     cols=100) as w:
         w.key(ALT_WINDOW % 1, delay=0.6)

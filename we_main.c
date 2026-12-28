@@ -494,8 +494,16 @@ static void e_cut_saves_say(ECNT *cn)
  }
 }
 
+/** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */
+static void e_write_hooks_set(void)
+{
+ wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
+ wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
+ wpe_write_set_far_hook(wpe_far_answers);      /* a Save asks a folder before it writes there */
+}
+
 #ifdef WPE_AI
-/** main_assistant_begins - Give the assistant its options, and tell the owners of the Save and of the quit about it. */
+/** main_assistant_begins -Give the assistant its options, and tell the owners of the Save and of the quit about it. */
 static void main_assistant_begins(void)
 {
  wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
@@ -654,9 +662,7 @@ int main(int argc, char **argv)
 #ifdef DEBUGGER
  wpe_binding_set_session_probe(e_d_session_runs);   /* F10 steps while a session is open */
 #endif
- wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
- wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
- wpe_write_set_far_hook(wpe_far_answers);                   /* a Save asks a folder before it writes there */
+ e_write_hooks_set();
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI

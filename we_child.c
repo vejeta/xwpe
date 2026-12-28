@@ -3959,6 +3959,11 @@ static void wpe_child_close_span(int lo, int hi, int ceiling)
   close(fd);
 }
 
+void wpe_child_close_from(int lo)
+{
+ wpe_child_close_span(lo, WPE_CHILD_FD_TO_END, WPE_CHILD_FD_CEILING);
+}
+
 /**
  * wpe_child_close_others - In the child, after 0, 1 and 2 are set and
  * before exec: every descriptor above 2 not in @k is closed, so the

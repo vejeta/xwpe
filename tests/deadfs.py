@@ -6,7 +6,7 @@ FLAGFILE exists no request is answered: a stat, open or read on it sleeps in the
 as on a dead network mount.  The command replaces this process.  The server ends with it,
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
 behind."""
-import ctypes, errno, os, signal, stat, struct, sys, time
+import ctypes, errno, os, signal, stat, struct, sys
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -166,6 +166,5 @@ def serve():
 
 if os.fork() == 0:
     serve()
-os.close(fd)
-time.sleep(0.2)
+os.close(fd)                            # the folder is mounted: a request waits for the server in the kernel
 os.execvp(cmd[0], cmd)

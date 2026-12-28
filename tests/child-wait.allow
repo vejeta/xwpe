@@ -9,6 +9,8 @@
 # calls test_wait_child or test_wait_gone (tests/test_watchdog.h); the lines
 # below are the rows that test the owner of children itself, or play a child
 # or an adapter, where the wait is what is under test or has no owner to ask.
+test_far.c|waitid|2|keep|in place of the signal: waits, with WNOWAIT, for the child to have ended and reads whether its number is still its own
+test_far.c|waitpid|1|keep|reaps the child the row forked itself, to make the number one that was already given back
 
 procwitness.c|SIGALRM|1|keep|names the signal in the table it reports its masks, its ignored and its caught signals from; it arms no alarm
 sigstate.c|SIGALRM|1|keep|names the signal in a table of the signals it reports as ignored; it arms no alarm

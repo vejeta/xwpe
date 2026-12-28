@@ -540,6 +540,10 @@ typedef struct {
  char path[WPE_PATH_SIZE];
 } WpeOwnDir;
 
+/* Where the state folder is, by name alone: nothing on disk is looked at, so a
+   caller can ask whether it answers before the first call on it.  Return 0, or
+   -1 with no home folder. */
+int wpe_write_state_path(char *out, size_t n);
 /* This editor's folder for rescue copies (see wpe_write_rescue_note), made. */
 int wpe_write_rescue_dir(WpeOwnDir *d);
 
