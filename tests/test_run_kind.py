@@ -223,10 +223,10 @@ def test_a_folders_java_is_shown_with_its_class_in_the_box(tmp_path):
     with kit.session(filename="T.java", seed=SEED_J) as s:
         s.key(CTRL_F9, delay=2.0)
         assert _asked(s), pn._text(s)
-        flat = _flat(s)
         s.key(ESC, delay=1.0)
         pn._intact(s, "the box of a Java Run")
-    assert "jdk/java" in flat and "TA1" in flat, flat
+    # Read from the trace: the box wraps a path as long as the row's folder makes it.
+    assert "startcmd ask run/Java %s T A1" % (kit.ws / "jdk" / "java") in kit.trace(), kit.trace()
     assert not kit.starts("java"), "java started after Esc: %r" % kit.lines()
 
 
