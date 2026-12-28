@@ -3617,7 +3617,12 @@ Changes
 
 * Under pdb the editor asks Python once where its libraries are, so a library
   in a folder of an unusual name, as under lib64, is not taken for a file of
-  yours.
+  yours.  A Python installed below the folder you work in is known as well, so
+  a Pause in one of its calls marks your line.
+
+* Under pdb, F8 or F7 off the end of a function of yours that a library's
+  endless loop called can be paused again.  The script ran on and Pause did
+  nothing.
 
 * Under pdb, a Pause while the script is in a call that does not return says
   that Python stops at its next line, and now also that ^F2 Quit ends the

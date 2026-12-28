@@ -157,6 +157,162 @@ def test_pause_that_reaches_pdb_before_the_run_does_stops_the_script(tmp_path):
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
+PY_STOPS_ITSELF = ("def forever():\n    n = 0\n    while True:\n        n += 1\n\n"
+                   "%s\npass\nforever()\n")
+STOPS_ITSELF_LINES = (6, 7)      # where it stands: the call's own line (3.14) or the one after
+CALL_OF_FOREVER = 8
+FOREVER_LINES = range(1, 5)
+
+
+# A script that stops itself, by breakpoint() or a debugger object of its own, can still be paused after it.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("stops_itself", ["breakpoint()", "import pdb; pdb.Pdb().set_trace()"],
+                         ids=["breakpoint", "own_pdb"])
+@pytest.mark.parametrize("go", [CTRL_G + "r", "\033[19~"], ids=["run", "f8"])
+def test_pause_still_works_after_the_script_stopped_itself_under_pdb(tmp_path, stops_itself, go):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_STOPS_ITSELF % stops_itself, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in STOPS_ITSELF_LINES, PAUSE_START_S,
+                          what="the stop the script asked for"), _text(w)
+        for _ in range(CALL_OF_FOREVER - STOPS_ITSELF_LINES[0]):
+            if w.mark_line() == CALL_OF_FOREVER:
+                break
+            w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == CALL_OF_FOREVER, PAUSE_STOP_S,
+                          what="the step to the call"), _text(w)
+        w.key(go, delay=1.0)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in FOREVER_LINES,
+                          PAUSE_STOP_S, what="the Pause's stop in the loop"), _text(w)
+
+
+# A python3 whose pdb is made slow or unwilling at one place, so what happens there can be seen.
+def _python_that(tmp_path, patch):
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text("import pdb, time\n" + patch)
+    return {"PYTHONPATH": str(tmp_path / "patch")}
+
+
+PDB_IS_SLOW_TO_GO_ON = "pdb.Pdb.postloop = lambda self: time.sleep(0.3)\n"
+PY_COUNTS_LINES = range(1, 4)      # line 1 when the signal stops it before it has moved
+
+
+# A Pause that lands while pdb is still putting its prompt away stops the script too.
+# @scenario SC-debug-172
+def test_pause_while_pdb_is_between_the_command_and_the_script_stops_it(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
+                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_TO_GO_ON)) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=1.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
+                          PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
+
+
+PDB_IS_SLOW_OUT_OF_ITS_LOOP = (
+    "loop = pdb.Pdb.cmdloop\n"
+    "def slow(self, *a):\n"
+    "    loop(self, *a)\n"
+    "    time.sleep(0.3)\n"
+    "pdb.Pdb.cmdloop = slow\n")
+
+
+# A Pause that lands after pdb has said it goes on is never answered at its prompt: the script is not
+# shown as stopped while it runs, and a Pause stops it.  (On Python 3.14 a signal that lands inside pdb
+# itself is dropped, so the second press is the one that must stop it.)
+# @scenario SC-debug-172
+def test_pause_as_pdb_leaves_its_loop_never_shows_a_running_script_as_stopped(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
+                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_OUT_OF_ITS_LOOP)) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=3.0)
+        assert "did not stop" not in w.display()[-1], _text(w)
+        if "Paused" not in w.display()[-1]:
+            w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
+                          PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
+
+
+# A library (below a site-packages folder) that calls his function once and then waits for ever.
+SERVES = "def serve(f):\n    f()\n    while True:\n        pass\n\n\ndef spin():\n    while True:\n        pass\n"
+CALLS_A_SERVER = ("import sys\nsys.path.insert(0, 'site-packages')\nimport helper\n\n"
+                  "def mine():\n    a = 1\n\nhelper.serve(mine)\n")
+SERVE_CALL_LINE = 8
+PDB_IS_SLOW_WHERE = (
+    "where = pdb.Pdb.do_where\n"
+    "def slow(self, arg):\n"
+    "    open('where.asked', 'w').close()\n"
+    "    time.sleep(2)\n"
+    "    return where(self, arg)\n"
+    "pdb.Pdb.do_w = pdb.Pdb.do_bt = pdb.Pdb.do_where = slow\n")
+
+
+def _server(tmp_path):
+    (tmp_path / "site-packages").mkdir()
+    (tmp_path / "site-packages" / "helper.py").write_text(SERVES)
+
+
+def _paused_on(w, line):
+    return wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                      PAUSE_STOP_S, what="the Pause's stop on line %d" % line)
+
+
+# F8 or F7 off the end of a function of his that a library's endless loop called: Pause still stops it.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("step", ["\033[19~", "\033[18~"], ids=["over", "into"])
+def test_pause_after_a_step_off_a_callback_of_an_endless_library_loop_marks_his_call(tmp_path, step):
+    require("python3")
+    _server(tmp_path)
+    with WpeSession(str(tmp_path), CALLS_A_SERVER, filename="p.py", wait=2.0) as w:
+        _stop_on_line(w, CALLBACK_LINE)
+        w.key(step, delay=1.5)
+        w.key(step, delay=1.5)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _paused_on(w, SERVE_CALL_LINE), _text(w)
+
+
+# A Pause pressed while pdb is asked how to leave the library is not lost.
+# @scenario SC-debug-172
+def test_pause_while_pdb_is_asked_the_way_out_of_a_library_is_kept(tmp_path):
+    require("python3")
+    _server(tmp_path)
+    with WpeSession(str(tmp_path), CALLS_A_SERVER, filename="p.py", wait=2.0,
+                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_WHERE)) as w:
+        _stop_on_line(w, CALLBACK_LINE)
+        w.key(F8, delay=4.0)                       # the "--Return--" of mine, its own "where" done
+        (tmp_path / "where.asked").unlink(missing_ok=True)
+        w.key(F8, delay=0.2)
+        assert wait_until(w, lambda: (tmp_path / "where.asked").exists(), PAUSE_STOP_S,
+                          what="pdb asked where it stands"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _paused_on(w, SERVE_CALL_LINE), _text(w)
+
+
+# Run, Pause, F8, Pause in a library's endless loop: each Pause marks his own call.
+# @scenario SC-debug-172
+def test_pause_again_after_f8_from_a_pause_in_a_library_loop(tmp_path):
+    require("python3")
+    _server(tmp_path)
+    seed = ("import sys\nsys.path.insert(0, 'site-packages')\nimport helper\n"
+            "print('R' + 'DY', flush=True)\nhelper.spin()\n")
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S,
+                          what="the script's words before the library's loop"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _paused_on(w, 5), _text(w)
+        w.key(F8, delay=1.5)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _paused_on(w, 5), _text(w)
+
+
 # A script of his that lies in a folder named like the interpreter's library (lib/python3) is his: the
 # Pause marks its line, as for a script anywhere else.
 # @scenario SC-debug-172
@@ -1659,13 +1815,16 @@ PYTHON_WITH_ITS_OWN_FOLDERS = ('#!/bin/sh\n[ "$1" = -I ] && { printf \'%%s\\n\' 
                                'exec %s "$@"\n')
 
 
-# A library is known by the folders the interpreter names, not only by their usual names.
+# A library is known by the folders the interpreter names, not only by their usual names, wherever
+# they lie: an interpreter installed below the folder he works in is one.
 # @scenario SC-debug-172
-def test_f8_goes_through_a_library_the_interpreter_names_under_pdb(tmp_path):
+@pytest.mark.parametrize("place", ["interpreter-lib", "work/miniconda3/interpreter-lib"],
+                         ids=["outside_his_folder", "below_his_folder"])
+def test_f8_goes_through_a_library_the_interpreter_names_under_pdb(tmp_path, place):
     require("python3")
-    work, library, tools = tmp_path / "work", tmp_path / "interpreter-lib", tmp_path / "tools"
+    work, library, tools = tmp_path / "work", tmp_path / place, tmp_path / "tools"
     for folder in (work, library, tools):
-        folder.mkdir()
+        folder.mkdir(parents=True, exist_ok=True)
     (library / "helper.py").write_text(LIBRARY_HELPER)
     (tools / "python3").write_text(PYTHON_WITH_ITS_OWN_FOLDERS % (library, shutil.which("python3")))
     (tools / "python3").chmod(0o755)

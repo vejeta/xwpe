@@ -18829,8 +18829,6 @@ static int e_d_pdb_feed(FENSTER *f)
   }
  }
  fcntl(wfildes[0], F_SETFL, flags);
- if (fed == E_D_FEED_STOPPED)
-  e_d_pdb_command_taken();     /* a command it refused is read as well */
  return(fed);
 }
 
@@ -29990,9 +29988,10 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  *
  * Told by the folders' usual names (e_d_pdb_library_parts), which hold for
  * the system's library, a distribution's dist-packages, a virtual
- * environment's and a --user install's site-packages, and for a file outside
- * his own folder also by the folders the interpreter itself names
- * (e_d_pdb_folders_ask), whatever they are called.
+ * environment's and a --user install's site-packages, and by the folders the
+ * interpreter itself names (e_d_pdb_folders_ask), whatever they are called.
+ * An interpreter installed below the folder he works in is named so too; a
+ * lib/python folder of his own that is none of those stays his.
  */
 static int e_d_pdb_file_is_library(const char *file)
 {
@@ -30003,8 +30002,6 @@ static int e_d_pdb_file_is_library(const char *file)
  for (i = from; i < E_D_PDB_LIBRARY_PARTS_N; i++)
   if (strstr(file, e_d_pdb_library_parts[i]))
    return(1);
- if (from == E_D_PDB_LIBRARY_PARTS_OWN)
-  return(0);
  return(e_d_pdb_below_interpreter_folder(file));
 }
 
@@ -30199,7 +30196,10 @@ static void e_d_gp_leave_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
+ e_d_run.stop_on_loop = 0;           /* the run goes on: an interrupt reaches it */
  e_d_pdb_send_on(e_d_gp_leave_cmd);
+ e_d_run_keep_command();             /* this is what runs now, no step of his */
+ e_d_gg_send_kept_pause(e_d_run_window(e_d_run.cn));
 }
 
 /**
@@ -30516,12 +30516,16 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "ed=[]\\n" \
- "def after(stop,line):\\n" \
- " if stop:\\n" \
- "  d.allow_kbdint=False\\n" \
- "  print('(pdb goes on)',file=d.stdout,flush=True)\\n" \
+ "def after(self,stop,line):\\n" \
+ " if stop: self.allow_kbdint,self.goes=False,1\\n" \
  " if ed: ed.clear(); sys.stdin=tty()\\n" \
  " return stop\\n" \
+ "pl=m.Pdb.postloop\\n" \
+ "def last(self):\\n" \
+ " pl(self)\\n" \
+ " if self.__dict__.pop('goes',0):\\n" \
+ "  d.stdout.flush()\\n" \
+ "  os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
@@ -30537,7 +30541,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " m.Pdb.__init__=init\\n" \
  " r=sys.modules.get('readline')\\n" \
  " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): ed.append(1)\\n" \
- " d.postcmd=after\\n" \
+ " m.Pdb.postcmd,m.Pdb.postloop=after,last\\n" \
  "\",{})"
 #define E_D_PDB_HAND_TRACE "pdb is asked to give the script the terminal"
 #define E_D_PDB_HAND_REFUSED_FMT "Debugger stopped: pdb did not give the script a terminal: %s"
