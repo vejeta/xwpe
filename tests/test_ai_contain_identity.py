@@ -327,6 +327,24 @@ def test_the_c_of_the_review_says_when_the_project_blanks_the_users_author(tmp_p
     assert "it commits as (from this project): %s <%s>" % (NAME, EMAIL) in " ".join(shown.split()), shown
 
 
+# @scenario SC-ai-contain-identity-blanked
+@pytest.mark.parametrize("only,carried", [("", EMAIL), ("\tuseConfigOnly = true\n", "")],
+                         ids=["plain", "use-config-only"])
+def test_the_c_of_the_review_says_when_a_blanked_author_leaves_the_address_to_the_variable(tmp_path, request, only,
+                                                                                           carried):
+    """The user keeps an author address and no user.email; the project empties it: the commit carries $EMAIL, or
+    with user.useConfigOnly no address at all, and either is said."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "author.email", "")
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    config = "[user]\n\tname = %s\n%s[author]\n\temail = %s\n" % (NAME, only, OTHER_EMAIL)
+    env.update(HOME=user_home(tmp_path, request, config), XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1", EMAIL=EMAIL)
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, env)
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, carried, NAME, carried), trace[-400:]
+    assert "it commits as (from this project): %s <%s>" % (NAME, carried) in " ".join(shown.split()), shown
+
+
 def tree_text(tmp_path, skip):
     """Every file under @tmp_path (not below a folder of @skip) as (path, bytes)."""
     for root, dirs, files in os.walk(str(tmp_path)):

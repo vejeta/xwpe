@@ -16447,10 +16447,27 @@ static const char *ws_identity_part(char *const set[WPE_GIT_IDENTITY_VALUES], si
   blanked = from_project && set[key] && project[key];
   key = ws_identity_from[part].general;
  }
- if (!set[key])
-  return "";
- if (from_project) *from_project = blanked || project[key];
- return set[key];
+ if (from_project) *from_project = blanked || (set[key] && project[key]);
+ return set[key] ? set[key] : "";
+}
+
+/**
+ * ws_identity_carried - One value a commit carries: by the settings @set, or for an address by $EMAIL.
+ * @from_project: as ws_identity_part.
+ */
+static const char *ws_identity_carried(char *const set[WPE_GIT_IDENTITY_VALUES], size_t part,
+                                       const unsigned char *project, int *from_project)
+{
+ const char *value = ws_identity_part(set, part, project, from_project), *mail;
+ const char *who[WPE_GIT_IDENTITY_VALUES];
+ size_t i;
+
+ if (*value || ws_identity_from[part].general != WPE_GIT_USER_EMAIL)
+  return value;
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+  who[i] = set[i] && *set[i] ? set[i] : NULL;      /* as wpe_gitfacts_identity, which the commit is handed from */
+ mail = ws_identity_mail_variable(who);
+ return mail ? mail : value;
 }
 
 /** wpe_ai_git_identity_of_project - See we_ai.h. */
@@ -16466,8 +16483,8 @@ char *wpe_ai_git_identity_of_project(FENSTER *f)
  if (!kept)
   return NULL;
  for (i = 0; i < WS_IDENTITY_PARTS; i++) {
-  here[i] = ws_identity_part(kept->git_identity, i, kept->identity_from_project, &project);
-  another |= project && strcmp(here[i], ws_identity_part(kept->user_git_identity, i, NULL, NULL)) != 0;
+  here[i] = ws_identity_carried(kept->git_identity, i, kept->identity_from_project, &project);
+  another |= project && strcmp(here[i], ws_identity_carried(kept->user_git_identity, i, NULL, NULL)) != 0;
  }
  if (!another)
   return NULL;
