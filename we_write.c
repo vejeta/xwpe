@@ -5388,11 +5388,27 @@ void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
  write_folder_spent = spent;
 }
 
+/**
+ * write_name_may_lead_away - Is the file at @path somewhere else than the
+ * folder that holds its name, so that it has to be asked too?
+ *
+ * A link leads away, and so does a file that is itself a mount point (a
+ * container's bound file).  The mount point is told without a look at the
+ * file, which would sleep on a dead mount.
+ */
+static int write_name_may_lead_away(const char *path)
+{
+ struct stat st;
+
+ if (wpe_seen_is_mount_point(AT_FDCWD, path))
+  return(1);
+ return(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
+}
+
 int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder, int ms),
                             char *silent, size_t n)
 {
  char path[WPE_PATH_SIZE];
- struct stat st;
 
  if (answers == NULL || f->dirct == NULL || f->dirct[0] == '\0')
   return(0);
@@ -5402,9 +5418,9 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
    silent[0] = '\0';
   return(1);
  }
- /* The folder answers, so the name in it can be looked at; where a link leads may still be silent. */
- if (wpe_path_join(path, sizeof path, f->dirct, f->datnam) != 0 || lstat(path, &st) != 0 ||
-     !S_ISLNK(st.st_mode) || (*answers)(path, WPE_FAR_ANSWER_MS))
+ /* The folder answers, so the name in it can be looked at; where it leads may still be silent. */
+ if (wpe_path_join(path, sizeof path, f->dirct, f->datnam) != 0 || !write_name_may_lead_away(path) ||
+     (*answers)(path, WPE_FAR_ANSWER_MS))
   return(0);
  if (wpe_path_copy(silent, n, path) != 0)
   silent[0] = '\0';

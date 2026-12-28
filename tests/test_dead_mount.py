@@ -420,6 +420,35 @@ def test_save_of_a_link_into_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch
     assert _read(tmp_path / "link.txt.ESV").startswith("ONE")
 
 
+def _editor_with_a_file_bound_from_the_mount(tmp_path, monkeypatch):
+    """bound.txt in a local folder is a bind mount of a file of the mount, as a container's bound file is."""
+    (tmp_path / "bound.txt").write_text("")
+    inner = tmp_path / "wpe"
+    inner.write_text("#!/bin/sh\nmount --bind %s %s\nexec %s \"$@\"\n"
+                     % (shlex.quote(str(tmp_path / "mnt" / "a.txt")), shlex.quote(str(tmp_path / "bound.txt")),
+                        shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
+    inner.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))
+    return _editor_over_dead_mount(tmp_path, monkeypatch)
+
+
+# @scenario SC-editor-end-179
+@dead_mount
+def test_save_of_a_file_bound_from_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    """The window's folder is local; its file is itself a mount point of the dead folder."""
+    flag = _editor_with_a_file_bound_from_the_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt", ("bound.txt",), env={"XWPE_TEST_TOOLS": "unshare mount"}) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F2)
+        assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+    assert _read(tmp_path / "bound.txt.ESV").startswith("ONE")
+
+
 @dead_mount
 @pytest.mark.parametrize("name", ["mnt/a.txt", "link.txt"])
 def test_typing_past_the_autosave_count_on_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch, name):
