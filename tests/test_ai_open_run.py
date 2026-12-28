@@ -54,9 +54,19 @@ ENGINE = textwrap.dedent('''\
     sys.stdin.readline()
     for name, text in @WRITES@:
         write(name, text, name)
+    if @SAYS@:                  # the engine reports the command that does the rest, as a real one does
+        put = {"command": "make cmd"}
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "cmd", "name": "Bash", "input": put}]}})
+        emit({"type": "control_request", "request_id": "cmd", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": put, "tool_use_id": "cmd"}})
+        sys.stdin.readline()
     with open("cmd.txt", "w") as fh:
         fh.write("by a command\\n")
     os.unlink("gone.txt")
+    if @SAYS@:
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "cmd", "is_error": False, "content": "done"}]}})
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE"}]}})
     open("began", "w").close()
     @THEN@
@@ -68,7 +78,7 @@ READS_ON = "while sys.stdin.readline(): pass\n"
 class Cut(Ws):
     """A workspace whose run has done its four changes and still works."""
 
-    def __init__(self, tmp_path, kind="builtin", git=True, command=COMMAND, then=READS_ON, **more):
+    def __init__(self, tmp_path, kind="builtin", git=True, command=COMMAND, then=READS_ON, says=False, **more):
         self.kind = kind
         script = None
         if kind == "builtin":
@@ -80,7 +90,8 @@ class Cut(Ws):
         os.mkfifo(self.dir / "go")
         if kind == "hosted":
             writes = [(n, RUNS[n]) for n in ("old.txt", "made.txt")]
-            (self.dir / "engine.py").write_text(ENGINE.replace("@WRITES@", json.dumps(writes)).replace("@THEN@", then))
+            (self.dir / "engine.py").write_text(ENGINE.replace("@WRITES@", json.dumps(writes)).replace("@SAYS@", str(says))
+                                        .replace("@THEN@", then))
         if git:
             self.commit(*HIS, "engine.py")
 

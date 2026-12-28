@@ -139,6 +139,10 @@ void wpe_openrun_clock(WpeOpenRunClock *c, WpeOpenRunWork work);
 /** The line that says @work at the clock @c.  Malloc'd, NULL out of memory. */
 char *wpe_openrun_line_work(WpeOpenRunWork work, const WpeOpenRunClock *c);
 
+/** Take that saying into @o's times of work: what reading such a line does, also for the editor at work, which
+    holds the times of its own run in a zeroed WpeOpenRun.  Return: 0, or -1 out of memory. */
+int wpe_openrun_work_note(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunClock *c);
+
 /**
  * wpe_openrun_dates_count - May a change be dated against this run's times of work?
  * @o: the run; @top: the workspace; @now: the clock now, with this boot.
@@ -182,5 +186,13 @@ char *wpe_openrun_steer_text(const WpeRunHashes *h);
 int   wpe_openrun_steer_read(WpeRunHashes *h, const char *text);
 
 void wpe_openrun_free(WpeOpenRun *o);
+
+/**
+ * wpe_openrun_written_since - Was this name written, made or taken away in or after the second @since?
+ *
+ * What the user gets: a file he edited before the engine was told to end is not named among its last writes.  Of a
+ * file that is gone, its folder says when; when nothing says, the file is taken for written.
+ */
+int wpe_openrun_written_since(const char *path, time_t since);
 
 #endif /* WE_AI_OPENRUN_H */

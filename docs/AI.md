@@ -1374,7 +1374,13 @@ nothing, unless the old text of a file could not be kept: then it names the file
 The next start in the same folder or project says it on the status row, and from
 when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
-file you changed since is listed as `changed since` and left alone. An editor that
+file you changed since is listed as `changed since` and left alone.
+
+`r` puts back only what is known to be the assistant's, in the session and at
+the next start alike: a text its write tools left, and what changed while one
+of its commands or tools ran (Linux ext4 or tmpfs). Any other changed file is
+listed as `by it or by you`: `r` leaves it and `f` asks you. What you save in
+another program while a command runs counts as the assistant's. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and
@@ -1393,6 +1399,9 @@ such runs there are, how old the oldest is and how much space they take; type
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a
 time; a folder you kept is not asked about again in the session. At a start,
 the folders of editors that are gone and have nothing unreviewed are removed.
+Where the hooks ran on your own files and the editor was killed in them, the new
+files the commit had marked with `git add -N` are unmarked at the next start, or
+when `/runs` drops the run; while git holds the index the run stays.
 The record names the editor by pid, start time and boot, the machine by its
 id (`/etc/machine-id` on Linux, the host uuid by `sysctl` or `gethostuuid` on
 macOS and the BSDs, never the host name, which two machines can share) and the

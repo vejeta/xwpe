@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include "we_ai_ckrec.h"
@@ -195,8 +196,8 @@ static int openrun_span_new(WpeOpenRun *o, const WpeSeenMoment *at)
  return 0;
 }
 
-/** openrun_work_at - A line about the work, read: its clock is judged, and the time of work begins or goes on. */
-static int openrun_work_at(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunClock *c)
+/** wpe_openrun_work_note - A line about the work: its clock is judged, and the time of work begins or goes on. */
+int wpe_openrun_work_note(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunClock *c)
 {
  if (!o->boot[0]) {
   memcpy(o->boot, c->boot, sizeof o->boot);
@@ -224,7 +225,7 @@ static int openrun_take_work(WpeOpenRun *o, WpeLine *l)
  boot = wpe_line_word(l);
  if (!wpe_line_whole(l) || strlen(kind) != 1 || !strchr("bae", kind[0]) || strlen(boot) >= sizeof c.boot) return -1;
  memcpy(c.boot, boot, strlen(boot) + 1);
- return openrun_work_at(o, (WpeOpenRunWork)kind[0], &c);
+ return wpe_openrun_work_note(o, (WpeOpenRunWork)kind[0], &c);
 }
 
 /** openrun_slot - Where a file's number stands in the table, or the free place it would get.  The table is never full. */
@@ -543,6 +544,24 @@ static int openrun_on_disk(const WpeSeen *s, unsigned long long disk)
 }
 
 /**
+ * openrun_cut_at_stand_in - Cut a name to the first thing on its way that stands where a folder was.
+ *
+ * What the user gets: a command that moved a folder aside and put a link or a file at its name is dated by what it
+ * put there, not by what that leads to.
+ */
+static void openrun_cut_at_stand_in(char *name, size_t top)
+{
+ char *slash = name + top;
+ WpeSeen s;
+
+ while (*slash && (slash = strchr(slash + 1, '/')) != NULL) {
+  *slash = '\0';
+  if (wpe_seen_look_name(name, 0, &s) != 0 || !S_ISDIR(s.seen_kind)) return;
+  *slash = '/';
+ }
+}
+
+/**
  * openrun_dated_name - The walk of wpe_openrun_dated on a name it may cut.
  *
  * The first thing that is there is what was changed: the file itself, or for a file that is gone the nearest
@@ -577,6 +596,7 @@ int wpe_openrun_dated(const WpeOpenRun *o, const char *top, const char *path)
  if (!o->spans || !wpe_line_path_below(path, top) || strcmp(path, top) == 0) return 0;
  if (wpe_seen_look_name(top, 0, &s) != 0 || !wpe_seen_object_key(&s, &disk, &ino)) return 0;
  name = strdup(path);
+ if (name) openrun_cut_at_stand_in(name, strlen(top));
  got = name && openrun_dated_name(o, name, strlen(top), disk);
  free(name);
  return got;
@@ -670,4 +690,19 @@ void wpe_openrun_free(WpeOpenRun *o)
  free(o->engine_start);
  free(o->span);
  memset(o, 0, sizeof *o);
+}
+
+/** wpe_openrun_written_since - See we_ai_openrun.h. */
+int wpe_openrun_written_since(const char *path, time_t since)
+{
+ const char *slash = strrchr(path, '/');
+ struct stat st;
+ char *folder;
+ int rc;
+
+ if (lstat(path, &st) == 0) return st.st_ctime >= since;
+ folder = slash ? strndup(path, (size_t)(slash - path)) : NULL;
+ rc = !folder || stat(folder, &st) != 0 || st.st_ctime >= since;
+ free(folder);
+ return rc;
 }

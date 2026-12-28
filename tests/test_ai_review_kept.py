@@ -49,24 +49,38 @@ ENGINE = textwrap.dedent('''\
             fh.write(text)
         emit({"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
+    def command(call):
+        put = {"command": "make " + call}
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": call, "name": "Bash", "input": put}]}})
+        emit({"type": "control_request", "request_id": call, "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": put, "tool_use_id": call}})
+        sys.stdin.readline()
+    def done(call):
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
     emit({"type": "system", "subtype": "init", "session_id": "k"})
     turn = 0
     while sys.stdin.readline():
         turn += 1
         if MODE == "many":
             import glob
+            command("many")
             for name in glob.glob("f*.txt"):
                 with open(name, "w") as fh:
                     fh.write("new\\n")
             for name in glob.glob("gone.txt"):
                 import os
                 os.unlink(name)
+            done("many")
             sys.exit(3)
         if MODE == "links":
             import os
+            command("links")
             os.unlink("old.txt")
             for name in ("old.txt", "made1.txt"):
                 os.symlink("t.c", name)
+            done("links")
             sys.exit(3)
         write("made%d.txt" % turn, "made\\n", "m%d" % turn)
         write("old.txt", "turn %d\\n" % turn, "o%d" % turn)

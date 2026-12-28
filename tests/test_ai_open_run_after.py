@@ -388,7 +388,7 @@ def test_after_a_turn_the_review_is_that_turns_and_in_the_next_one_the_runs(tmp_
     """The look at the turn's end saw how the run had left the four files, one of them removed: r takes them back, in
     the next turn too.  A file that came after the look is named, and r leaves it: nobody can say whose it is."""
     second = 'sys.stdin.readline()\nwrite("second.txt", "by the second turn\\n", "s")\nopen("again", "w").close()\n'
-    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + (second if then == "works-again" else "") + READS_ON)
+    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + (second if then == "works-again" else "") + READS_ON, says=True)
     with ws.start() as s:
         ws.works()
         assert wait_until(s, lambda: "\nq 1\n" in ws.open_file().read_text(), 60, what="the look at the turn's end"), \

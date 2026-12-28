@@ -3356,8 +3356,7 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_CHANGED_SINCE:
   return ck_say(out, n,"%s is not as the run left it: it was changed since. r leaves it.", v->path);
  case WPE_CK_DOUBT:
-  return ck_say(out, n,"%s was changed by the run or by you: the editor ended in the middle of the run. "
-                  "r leaves it, f asks.", v->path);
+  return ck_say(out, n,"%s was changed by the run or by you: nothing shows which. r leaves it, f asks.", v->path);
  case WPE_CK_MISSING:
   return ck_say(out, n,"%s is missing: removed by the run or by you. r leaves it so, f asks.", v->path);
  case WPE_CK_BITS:
