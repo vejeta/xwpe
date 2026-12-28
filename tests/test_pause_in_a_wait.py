@@ -1165,6 +1165,33 @@ def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, i
                           what="Paused in the run, with his output fetched"), _text(w)
 
 
+# Two waits on one line: F8 out of the first one goes on with a step of its own, and that step waits in the second.
+C_TWO_WAITS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d); sleep(3600);\n"
+               "  return 0;\n}\n" % _asleep_s(6))
+TWO_WAITS_LINE = 6
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_pause_reaches_the_step_that_follows_the_way_out_of_a_call(tmp_path, interface):
+    """Pause, F8, and the rest of his line waits: the next Pause stops the program there too.  On FreeBSD the read of a
+    program that asks again after EINTR is such a line, for a Pause ends the call it met."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_TWO_WAITS, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface, "XWPE_UI_TRACE": str(tmp_path / "ui")}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == TWO_WAITS_LINE, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="Paused in the first"), _text(w)
+        w.key(F8)
+        w._drain(_asleep_s(8))                         # the first wait is over and the second one has begun
+        assert w.mark_line() is None, _text(w)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == TWO_WAITS_LINE, PAUSE_STOP_S,
+                          what="Paused in the second"), _text(w)
+
+
 # The first press is enough, whatever gdb does at that moment.  gdb takes an interrupt for itself in two ways, and
 # says "Quit" for both: it has not read the command yet (the program is about to run, with no interrupt left), or it
 # was reading it (the command is gone and nothing runs).  The stand-in makes each of them happen: it holds one command

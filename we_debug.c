@@ -2189,6 +2189,7 @@ static int e_d_gdb_follow_up_after_finish(void)
  }
  if (!mid_line)
   return(0);
+ e_d_run.stop_on_loop = 1;         /* the stop the user sees comes later; the step that goes out ends this */
  e_d_ga_go_on(cmd);
  return(1);
 }
@@ -3989,6 +3990,7 @@ static int e_d_run_resume(void)
  ECNT *cn = e_d_run.cn;
 
  e_d_run_keep_command();
+ e_d_run.stop_on_loop = 0;       /* a run that goes is no stop being judged: a Pause reaches it */
  if (e_d_run_watch(e_d_run.ops) == 0)
   return(0);
  e_d_quit(e_d_run_window(cn));
@@ -27758,10 +27760,7 @@ static void e_d_gdb_stopped(FENSTER *f)
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gdb_follow_up_after_finish())
- {
-  e_d_run.stop_on_loop = 1;        /* the stop the user sees comes later */
   return;
- }
  e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
