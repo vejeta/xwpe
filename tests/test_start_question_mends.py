@@ -26,7 +26,7 @@ def _words_on(pages):
 
 @pytest.mark.parametrize("cols,rows,turns,new_cols,new_rows", [
     (30, 8, 12, 30, 14), (30, 8, 12, 80, 8), (30, 10, 10, 80, 10), (30, 8, 5, 80, 24), (30, 8, 9, 30, 24),
-    (40, 12, 3, 30, 8)])
+    (40, 12, 3, 30, 8), (30, 8, 8, 30, 13)])
 def test_no_row_is_skipped_when_the_size_changes_in_the_middle_of_the_pages(tmp_path, cols, rows, turns,
                                                                            new_cols, new_rows):
     folder = Folder(tmp_path, MANY)
@@ -38,8 +38,13 @@ def test_no_row_is_skipped_when_the_size_changes_in_the_middle_of_the_pages(tmp_
                 break
             s.key(PAGE_DOWN, delay=0.4)
             seen.append(_screen(s))
+        read = _words_on(seen)
         s.resize(new_cols, new_rows)
         s.key("", delay=1.0)
+        here = _words_on([_screen(s)])
+        if read and here:
+            next_unread = "w%02d" % (int(max(read)[1:]) + 1)
+            assert min(here) <= next_unread, "the box went on past words not read:\n" + _screen(s)
         seen += _read_all(s)
         missing = sorted(set(WORDS) - _words_on(seen))
         assert not missing, "never on the screen before Run it: %s\n%s" % (missing, seen[-1])
