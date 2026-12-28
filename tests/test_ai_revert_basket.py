@@ -430,10 +430,10 @@ def _esc_in_the_copy(ws, count):
 @pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
 def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, other_disk, then):
     """The editor stops with his file in the wastebasket and the old text not back, and is killed there.  The old text
-    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself."""
+    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself.  Where the system
+    does not tell when a file was made, no file is known for his: nothing goes to the wastebasket, and r does not stop."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    if not reports_birth_time(tmp_path):
-        pytest.skip("the system does not tell when a file was made, so no file is known for his")
+    told = reports_birth_time(tmp_path)
     there = ws.dir / "d" / "a.txt"
     there.write_text("the old one, not committed\n")
     basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
@@ -443,6 +443,10 @@ def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, othe
     ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
     with ws.start() as s:
         _review(ws)
+        if not told:
+            screen = _r(ws)
+            assert there.read_text() == "the old one, not committed\n" and _held(basket) == [], screen
+            return
         ws.answer("r")
         assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
         assert not there.exists() and open(kept).read() == HIS
