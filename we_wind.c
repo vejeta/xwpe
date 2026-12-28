@@ -56,7 +56,7 @@ static int g_rahmen_hdr_frb = -1;
 /* A window's title is its path and the mark after it. */
 #define TITLE_PARTS               2
 
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number);
 
 static int e_scale_y(int val, int old_slns, int new_slns)
@@ -4403,7 +4403,7 @@ int e_size_move(FENSTER *f)
 }
 
 /*       Standard Box                                  */
-PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
+PIC *e_std_kst(int xa, int ya, int xe, int ye, const char *name, int sw, int fr,
   int ft, int fes)
 {
  PIC *pic = e_open_view(xa, ya, xe, ye, ft, 1);
@@ -6426,7 +6426,7 @@ static void e_frame_title_draw(int xa, int ya, int xe, const char *name, int col
  WpeFree(shown);
 }
 
-void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
+void e_std_rahmen(int xa, int ya, int xe, int ye, const char *name, int sw, int frb,
   int fes)
 {
  e_frame_draw(xa, ya, xe, ye, name, sw, frb, fes, 0);
@@ -6438,7 +6438,7 @@ void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
  * @has_number: whether the caller draws the window number in the top row,
  * which takes room from the title.
  */
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number)
 {
  int i, hfrb;

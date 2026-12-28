@@ -137,7 +137,7 @@ static void e_layout_force_cells(const WpeBox *box)
  * drops it on a resize and the loop's close puts back only a current one.
  * Return: 0, or -1 when there was no memory for the background.
  */
-int wpe_box_frame(WpeBox *box, char *title, int fr, int ft, int fes)
+int wpe_box_frame(WpeBox *box, const char *title, int fr, int ft, int fes)
 {
  PIC *pic;
 
