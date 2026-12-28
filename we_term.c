@@ -244,7 +244,6 @@ static int e_t_paste_swallows_lf(int c)
    had when it was typed, and the readers see that (e_t_paste_given_back). */
 static int s_t_decoder_paste = 0;
 static void e_t_paste_text_mode(int on);
-static int e_t_bytes_behind(void);
 static int e_t_keys_read_ahead(void);
 
 /* The bytes of the streaming paste taken so far, and when it began, on the
@@ -2747,6 +2746,10 @@ static long e_t_input_deadline(void)
 /* The longest byte string a terminal description gives a key. */
 #define E_T_KEY_STRING_MAX 16
 
+/* What e_t_block_take gives when curses is to be read: no byte of the block,
+   or a key it put in curses' own queue. */
+#define E_T_BLOCK_EMPTY (ERR - 1)
+
 static unsigned char s_t_block[E_T_BLOCK_MAX];
 static int s_t_block_at, s_t_block_len;
 
@@ -2774,6 +2777,100 @@ static void e_t_block_fill(void)
   s_t_block_len += (int)n;
 }
 
+#if MOUSE
+/* The old mouse report: its key is followed by the button, the column and
+   the line, one byte each, above these offsets. */
+#define E_T_REPORT_BYTES  3
+#define E_T_REPORT_BUTTON 32
+#define E_T_REPORT_CELL   33
+/* The button bits of the report: which button, or none for a release, the
+   keys held with it, and the wheel. */
+#define E_T_REPORT_WHICH    3
+#define E_T_REPORT_RELEASED 3
+#define E_T_REPORT_SHIFT    4
+#define E_T_REPORT_ALT      8
+#define E_T_REPORT_CTRL     16
+#define E_T_REPORT_WHEEL    64
+/* How long a report cut in two may take to come whole. */
+#define E_T_REPORT_WAIT_MS 1000
+static mmask_t e_t_sgr_bstate(int b, int final);
+static int s_t_block_need;
+
+/** e_t_block_has_need - Does the block hold the bytes waited for? */
+static int e_t_block_has_need(void)
+{
+ e_t_block_fill();
+ return(e_t_block_left() >= s_t_block_need);
+}
+
+/**
+ * e_t_block_wait - Wait, for a bounded time, until the block holds @need bytes.
+ * Return: 1 when it does.
+ */
+static int e_t_block_wait(int need)
+{
+ long start = (long)wpe_clock_ms();
+
+ s_t_block_need = need;
+ while (e_t_block_left() < need && (long)wpe_clock_ms() - start < E_T_REPORT_WAIT_MS)
+  (void)wpe_fd_wait_for(e_t_block_has_need, E_T_REPORT_WAIT_MS, "the mouse report");
+ return(e_t_block_left() >= need);
+}
+
+/** e_t_begins_mouse_report - Are the @n bytes of @name the start of the mouse key? */
+static int e_t_begins_mouse_report(const char *name, int n)
+{
+ const char *kmous = tigetstr("kmous");
+
+ if (n < 2 || kmous == NULL || kmous == (char *)-1)
+  return(0);
+ return(strncmp(name, kmous, (size_t)n) == 0 && key_defined(kmous) == KEY_MOUSE);
+}
+
+/** e_t_report_bstate - The buttons of a report whose first byte says @b. */
+static mmask_t e_t_report_bstate(int b)
+{
+ int released = (b & E_T_REPORT_WHICH) == E_T_REPORT_RELEASED && !(b & E_T_REPORT_WHEEL);
+ mmask_t bstate = released ? e_t_sgr_bstate(0, 'm') : e_t_sgr_bstate(b, 'M');
+
+ if (b & E_T_REPORT_SHIFT)
+  bstate |= BUTTON_SHIFT;
+ if (b & E_T_REPORT_ALT)
+  bstate |= BUTTON_ALT;
+ if (b & E_T_REPORT_CTRL)
+  bstate |= BUTTON_CTRL;
+ return(bstate);
+}
+
+/**
+ * e_t_block_mouse - The mouse key was taken off the block: read the report
+ * behind it and hand it to curses, as curses does with one it reads itself.
+ *
+ * What the user gets: a click that comes with the end of a paste is a click,
+ * and none of its bytes are text.
+ * Return: E_T_BLOCK_EMPTY, or E_T_NO_BYTE for a report that never came whole.
+ */
+static int e_t_block_mouse(void)
+{
+ const unsigned char *report;
+ MEVENT ev;
+
+ if (!e_t_block_wait(E_T_REPORT_BYTES))
+ {
+  s_t_block_at = s_t_block_len;
+  return(E_T_NO_BYTE);
+ }
+ report = s_t_block + s_t_block_at;
+ memset(&ev, 0, sizeof ev);
+ ev.bstate = e_t_report_bstate(report[0] - E_T_REPORT_BUTTON);
+ ev.x = report[1] - E_T_REPORT_CELL;
+ ev.y = report[2] - E_T_REPORT_CELL;
+ s_t_block_at += E_T_REPORT_BYTES;
+ ungetmouse(&ev);
+ return(E_T_BLOCK_EMPTY);
+}
+#endif
+
 /**
  * e_t_block_take - The next byte of the block, or the key it begins.
  *
@@ -2793,6 +2890,10 @@ static int e_t_block_take(void)
  {
   if (n == e_t_block_left())
    e_t_block_fill();
+#if MOUSE
+  if (n == e_t_block_left() && e_t_begins_mouse_report(name, n))
+   (void)e_t_block_wait(n + 1);
+#endif
   if (n == e_t_block_left())
    break;
   name[n] = (char)s_t_block[s_t_block_at + n];
@@ -2802,6 +2903,10 @@ static int e_t_block_take(void)
  if (key <= 0)
   return(s_t_block[s_t_block_at++]);
  s_t_block_at += n;
+#if MOUSE
+ if (key == KEY_MOUSE)
+  return(e_t_block_mouse());
+#endif
  return(key);
 }
 
@@ -2861,9 +2966,10 @@ static int e_t_next_byte(int mode)
    wait = (int)left;
   }
  }
+ c = E_T_BLOCK_EMPTY;
  if (e_t_block_left() > 0)
   c = e_t_block_take();
- else
+ if (c == E_T_BLOCK_EMPTY)
  {
   timeout(wait);
   c = getch();
@@ -3114,10 +3220,10 @@ static int e_t_feed_token(int mode)
   int look[E_T_PASTE_LOOK_MAX + 1], n = 1, b, i;
 
   look[0] = c;
-  while (n <= E_T_PASTE_LOOK_MAX && e_t_bytes_behind() &&
+  while (n <= E_T_PASTE_LOOK_MAX && WpeTermKeyWaiting() &&
          (b = e_t_next_byte(E_T_READ_NO_WAIT)) != E_T_NO_BYTE)
    look[n++] = b;
-  if (n == 1 || (!e_t_bytes_behind() && wpe_keydec_is_one_key(look, n, s_t_assemble_utf8)))
+  if (n == 1 || (!WpeTermKeyWaiting() &&wpe_keydec_is_one_key(look, n, s_t_assemble_utf8)))
    e_t_paste_text_mode(0);
   wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
   for (i = 1; i < n; i++)
@@ -4325,14 +4431,16 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 }
 
 /**
- * e_t_bytes_behind - Are more bytes waiting right behind the key just decoded?
+ * WpeTermKeyWaiting - Has the keyboard a byte the editor has not taken, read
+ * ahead with a paste or still in the terminal?
  *
  * What the user gets: a key a person presses comes alone, and an Esc key
  * with more bytes in the same read is part of text a terminal pasted in
- * pieces, even after a second of silence.
- * Return: non-zero when the keyboard has a byte ready now.
+ * pieces, even after a second of silence; and a key typed behind a paste ends
+ * a held mouse click as any key does.
+ * Return: non-zero when a byte is ready now.
  */
-static int e_t_bytes_behind(void)
+int WpeTermKeyWaiting(void)
 {
  return(e_t_keys_read_ahead() > 0 ||
         wpe_fd_readable_now(STDIN_FILENO) == WPE_FD_READABLE);
@@ -4359,7 +4467,7 @@ static int e_t_event_leaves_paste(const WpeKeyDecEvent *ev)
   return(0);
  if (s_t_paste_key_gap_ms < E_T_PASTE_SILENT_MS)
   return(0);
- if (e_t_bytes_behind())
+ if (WpeTermKeyWaiting())
   return(0);
  if (ev->kind == WPE_KEYDEC_KEY)
   return(ev->decided != 0 && ev->decided != E_T_KEY_AS_GIVEN);

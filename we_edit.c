@@ -2099,12 +2099,17 @@ static int e_paint_take_resize(void)
  return((*e_u_take_resize)());
 }
 
+static void e_paste_paint_owed(void *unused);
+
 /**
  * e_paint_box_opens - A box takes the screen: a status line kept until the
- * next key gives way, or it would come back on the box's bottom row.
+ * next key gives way, or it would come back on the box's bottom row.  A paint
+ * a paste still owes is made first, so a question typed behind a paste opens
+ * over the pasted text.
  */
 static void e_paint_box_opens(void)
 {
+ e_paste_paint_owed(NULL);
  e_bottom_row_box_opens();
  e_status_drop_held();
 }

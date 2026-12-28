@@ -1823,6 +1823,9 @@ int WpeTermGpmWatched(void);
 int WpeTermHoldWalkRan(void);
 #endif
 
+/* we_term.c: a key read ahead or waiting in the terminal */
+int WpeTermKeyWaiting(void);
+
 /* WeLinux.c: defined where configure found the Linux console ioctls
    (WPE_HAS_LINUX_CONSOLE); a caller asks the same fact before it calls. */
 int WpeLinuxBioskey(void);
