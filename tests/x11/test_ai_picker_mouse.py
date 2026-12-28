@@ -106,8 +106,9 @@ def _painted(xwpe, box, blank):
     return wait_for(drawn, "the box to be painted", WAIT_S)
 
 
-def _wait_for_the_focus(xwpe, dleft, dtop):
-    """Until the dialog shows which control has the keys.
+def _wait_for_the_focus(xwpe, dleft, dtop, on_first=True):
+    """Until the dialog shows that its first control has the keys, or, with
+    `on_first` false, that it has them no more.
 
     The dialog paints its text first and the bar over the focused control
     (the Enable AI assistant box) last, so a picture taken at the first
@@ -119,9 +120,22 @@ def _wait_for_the_focus(xwpe, dleft, dtop):
         now = xwpe.screenshot().convert("RGB")
         mark, label = (now.getpixel(((dleft + col) * CELL_W + 1, row))
                        for col in (AI_FIRST_MARK_COL, AI_FIRST_LABEL_COL))
-        return mark != label
+        return (mark != label) == on_first
 
     wait_for(shown, "the dialog to show which control has the keys", WAIT_S)
+
+
+def _wait_for_the_clicks(xwpe, dleft, dtop):
+    """Until the editor has served every click sent so far.
+
+    A Tab sent behind the clicks is read after them: once the bar has left
+    the first control and is back on it, no click is still on its way and the
+    dialog stands as they left it."""
+    _wait_for_the_focus(xwpe, dleft, dtop)
+    xwpe.key_now("Tab")
+    _wait_for_the_focus(xwpe, dleft, dtop, on_first=False)
+    xwpe.key_now("shift+Tab")
+    _wait_for_the_focus(xwpe, dleft, dtop)
 
 
 def _open_the_list(xwpe, dialog_open=False):
@@ -253,6 +267,7 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, coun
              "a model to be chosen by the first click", WAIT_S)
     wait_for(lambda: changed_pixels(before_list.crop(bottom), xwpe.screenshot().crop(bottom)) == 0,
              "the list to leave the screen", WAIT_S)
+    _wait_for_the_clicks(xwpe, dleft, dtop)
     assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
         "the second click changed what lay under the list (%s)" % over
 

@@ -267,6 +267,9 @@ def test_a_signal_that_ends_the_editor_ends_a_kept_job(tmp_path, sig):
             assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
                               what="the kept job to end with the editor"), \
                 "the kept job (pid %d) outlived the editor ended by %s" % (pids[0], sig.name)
+            # Its own end, before the session's close sends a second signal,
+            # which cuts the rest of the end short.
+            s.ended_within(EDITOR_END_BOUND_S, "the editor to end by %s" % sig.name)
     finally:
         _end_members(pids)
 
