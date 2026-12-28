@@ -16301,9 +16301,8 @@ static E_D_DEBUGGER_PROGRAM e_d_debugger_programs[] = {
  { DEB_DBX,  "dbx",     "-i" },
  { DEB_XDB,  "xdb",     "-L" },
  { DEB_JDB,  "jdb",     NULL },
- { DEB_PDB,  "python3", NULL },
  { DEB_A68G, "a68g",    "--monitor" },
-};
+};                                     /* pdb and gdb are found on the machine (e_d_select_debugger) */
 #define E_D_DEBUGGER_PROGRAMS \
  ((int)(sizeof e_d_debugger_programs / sizeof e_d_debugger_programs[0]))
 #define E_D_GDB_PROGRAM "gdb"
@@ -16356,6 +16355,12 @@ static void e_d_select_debugger(int type)
    e_deb_swtch = e_d_debugger_programs[i].swtch;
    return;
   }
+ if (type == DEB_PDB)
+ {
+  e_debugger = (char *)e_default_python();
+  e_deb_swtch = NULL;
+  return;
+ }
  e_debugger = e_d_gdb_program();
  e_deb_swtch = e_d_gdbmi_wanted();
 }
