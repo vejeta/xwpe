@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Rust under lldb-dap: a program ended by kill -9 was said to have "exited with
+  code 9".  Where lldb cannot tell a signal from an exit code, Messages says both.
 * Go under dlv: Pause could mark the line before the one your program was on,
   when Go was preempting it, and F8 from there could run it to its end.  And a
   Pause during F7 or F8 that met Go's runtime let the program run on, past the

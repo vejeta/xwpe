@@ -706,6 +706,7 @@
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_function_a_library_calls_goes_to_his_own_caller", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_steps_in_a_thread_pause_found_mark_each_stop", "status": "new", "needs": ["rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_pause_that_caught_go_being_preempted_goes_on_to_a_stop_of_its_own", "status": "new", "needs": ["dlv", "go"]},
-  {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_pause_during_a_step_never_lets_the_program_run_on", "status": "new", "needs": ["dlv", "go"]}
+  {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_pause_in_a_wait.py::test_pause_during_a_step_never_lets_the_program_run_on", "status": "new", "needs": ["dlv", "go"]},
+  {"id": "SC-debug-172", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_lldb_exit_words.py::test_the_end_line_claims_only_what_lldb_tells", "status": "new", "needs": ["rustc", "lldb-dap"]}
  ]
 }

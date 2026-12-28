@@ -280,6 +280,11 @@ void e_dap_select_frame(e_dap_session *s, int frame_id);
  * when the adapter reported one, else 0 (`terminated` carries none). */
 int e_dap_exit_code(const e_dap_session *s, int *code);
 
+/* 1 when the code may be a signal's number: lldb-dap reports a program a
+   signal ended with the signal's number as its exit code and says nothing
+   else, for the signals it does not stop at. */
+int e_dap_exit_code_may_be_signal(const e_dap_session *s);
+
 /* An adapter whose `exited` event says code 0 for a program a signal ended
  * (gdb's): when the code is 0, @expr is asked of the adapter before the end
  * is told, and its answer "$N = S" with S > 0 makes the code 128 + S, as in

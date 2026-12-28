@@ -50,6 +50,7 @@
 #define DAP_PAUSE_AGAIN    2    /* e_dap_pause_again's: unless the adapter
                                    gives the stop another cause              */
 #define DAP_NO_BP_ID        0
+#define DAP_FIRST_REALTIME_SIGNAL 32
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
@@ -2910,6 +2911,28 @@ int e_dap_exit_code(const e_dap_session *s, int *code)
   return 0;
  *code = s->exit_code;
  return 1;
+}
+
+/**
+ * dap_is_signal_lldb_passes_by - Is @n a signal that can end a program under
+ * lldb without a stop first?
+ *
+ * No debugger can hold SIGKILL, and lldb does not stop at the alarm and
+ * profiling timers or at the realtime signals.
+ */
+static int dap_is_signal_lldb_passes_by(int n)
+{
+#ifdef SIGRTMAX
+ if (n >= DAP_FIRST_REALTIME_SIGNAL && n <= SIGRTMAX)
+  return 1;
+#endif
+ return n == SIGKILL || n == SIGALRM || n == SIGPROF;
+}
+
+int e_dap_exit_code_may_be_signal(const e_dap_session *s)
+{
+ return s && s->lldb && s->exit_known &&
+        dap_is_signal_lldb_passes_by(s->exit_code);
 }
 
 /* ---- adapter spawn (reverse-connect TCP) ------------------------------ */

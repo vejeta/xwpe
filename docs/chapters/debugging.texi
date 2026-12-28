@@ -717,7 +717,12 @@ Program exited with code 3
 @noindent
 gdb gives the code for every program; pdb gives it when the script
 calls @code{sys.exit}, and 0 when the script runs off its end; a debug
-adapter gives the code it reports when the program exits.  Under jdb the
+adapter gives the code it reports when the program exits.  lldb-dap reports
+a program that a signal ended, one lldb does not stop at (@code{SIGKILL},
+@code{SIGALRM}, @code{SIGPROF} and the realtime signals), with the signal's
+number as the code and nothing else, so for those numbers Messages says
+@samp{Program exited: code 9 or signal 9 (lldb does not say which)}.
+Under jdb the
 editor reads the code from the Java VM it started: a failure code is
 named as under gdb, a VM killed by a signal gives @samp{Program
 terminated with signal SIGKILL}, and a program that ended normally gives

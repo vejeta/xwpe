@@ -1660,6 +1660,7 @@ static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
 static void e_d_dap_take_output(void);          /* what waits in the adapter's terminal */
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
+static void e_d_dap_exit_line(char *msg, size_t n, long code);
 static int  e_d_p_frames(ECNT *cn, int is, int sw); /* the call stack (below) */
 static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
@@ -1993,6 +1994,9 @@ static long e_d_pdb_exit_status_of(const char *word);
 #define E_D_EXIT_SIGNAL_FMT "Program terminated with signal %s"
 #define E_D_EXIT_SIGNAL_NUM_FMT "Program terminated with signal %d"
 #define E_D_EXIT_LINE_MAX   96
+/* lldb-dap tells a signal's end and an exit with that number alike. */
+#define E_D_DAP_EXIT_OR_SIGNAL_FMT \
+ "Program exited: code %ld or signal %ld (lldb does not say which)"
 /* jdb's words for its end ("The application exited", which has no "exited"
    the shorter word of every other backend would match), for a stop (its
    prompt alone is not one: jdb echoes the prompt before the program's
@@ -2104,7 +2108,7 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
  long code;
 
  if (e_d_exit_code_of(line, &code))
-  snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, code);
+  e_d_dap_exit_line(msg, sizeof msg, code);
  else
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
  e_d_say_after_output(msg, f, 0);
@@ -11328,6 +11332,19 @@ static int e_d_dap_exit_code(long *code)
   return(0);
  *code = c;
  return(1);
+}
+
+/**
+ * e_d_dap_exit_line - The line for a program's end with a code: it claims an
+ * exit with that code only where the adapter can tell it from a signal.
+ * @msg, @n: the line and its size; @code: the code reported.
+ */
+static void e_d_dap_exit_line(char *msg, size_t n, long code)
+{
+ if (e_deb_type == DEB_DAP && g_dap && e_dap_exit_code_may_be_signal(g_dap))
+  snprintf(msg, n, E_D_DAP_EXIT_OR_SIGNAL_FMT, code, code);
+ else
+  snprintf(msg, n, E_D_EXIT_CODE_FMT, code);
 }
 
 /**
