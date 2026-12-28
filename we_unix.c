@@ -1026,8 +1026,10 @@ static volatile sig_atomic_t wpe_crash_filing_alone;
  * wpe_crash_deadline_fatal - Bound a call that may sleep in the kernel where
  * no handler gets it out: the alarm then ends the process.
  *
- * What the user gets: a crash leaves no process behind for ever when the
- * folder its crash file goes to never answers.
+ * What the user gets: a crash leaves no process behind when the folder its
+ * crash file goes to stays silent.  One case is left to the kernel: a request
+ * the mount has taken and never answers cannot be given up, not even by a
+ * fatal signal, and the process ends when the mount goes away.
  */
 static void wpe_crash_deadline_fatal(void)
 {
