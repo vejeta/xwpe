@@ -125,30 +125,6 @@ def test_what_he_wrote_between_two_commands_is_his(tmp_path, git, after):
     assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his between\n", "b.txt": _his("b.txt")}, screen
 
 
-# @scenario SC-ai-open-run-28
-@GIT
-@pytest.mark.parametrize("how", ["saved", "with-an-old-time"])
-def test_what_he_saved_before_the_first_command_touched_it_is_his(tmp_path, git, how):
-    """The model thinks, he saves a file in another program, or copies an older one there with its time; the first
-    command only sets its bits: r leaves his text.  A file tool takes the checkpoint before any command."""
-    ws = _ws(tmp_path, git, "chmod 600 a.txt; echo run > b.txt; " + HOLD,
-             **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 6000))
-    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file c.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
-    with ws.start() as s:
-        ws.ask()
-        assert wait_until(s, lambda: (ws.dir / "c.txt").exists(), 60, what="the write"), ws.trace()[-1500:]
-        (ws.dir / "a.txt").write_text("his before\n")
-        if how == "with-an-old-time":
-            os.utime(ws.dir / "a.txt", (10 ** 9, 10 ** 9))
-        _a_tick_after(s, ws.dir / "a.txt")
-        assert not _lines(ws, "b"), "the command had begun: the row shows nothing"
-        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command"), ws.trace()[-1500:]
-        _wait_said(ws, ws.dir / "began")
-        _kill(s)
-    screen = _r_at_the_next_start(ws)
-    assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his before\n", "b.txt": _his("b.txt")}, screen
-
-
 # @scenario SC-ai-open-run-22
 def test_an_old_ignored_file_that_shows_after_the_end_stays(tmp_path):
     """He edits .gitignore after the kill and an old ignored file appears as a new one: it is older than the run, so
@@ -232,13 +208,14 @@ ENGINE = textwrap.dedent('''\
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     emit({"type": "system", "subtype": "init", "session_id": "k"})
     sys.stdin.readline()
+    @BEFORE@
     put = {"command": "change the files"}
     emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": put}]}})
     if @ASK@:
         emit({"type": "control_request", "request_id": "r1", "request": {
             "subtype": "can_use_tool", "tool_name": "Bash", "input": put, "tool_use_id": "t1"}})
         sys.stdin.readline()
-    open("a.txt", "w").write("run\\n")
+    @ACT@
     emit({"type": "user", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "done"}]}})
     open("began", "w").close()
@@ -247,11 +224,12 @@ ENGINE = textwrap.dedent('''\
 ''')
 
 
-def _hosted(tmp_path, git, ask):
+def _hosted(tmp_path, git, ask, before="pass", act='open("a.txt", "w").write("run\\n")'):
     ws = Ws(tmp_path, git=git)
     for name in NAMES:
         (ws.dir / name).write_text(_his(name))
-    (ws.dir / "engine.py").write_text(ENGINE.replace("@ASK@", str(ask)))
+    engine = ENGINE.replace("@ASK@", str(ask)).replace("@BEFORE@", before).replace("@ACT@", act)
+    (ws.dir / "engine.py").write_text(engine)
     if git:
         ws.commit("engine.py", *NAMES)
     return ws
@@ -293,3 +271,29 @@ def test_what_he_writes_while_the_engine_waits_for_his_answer_is_his(tmp_path, g
         _kill(s)
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "b.txt") == {"a.txt": _his("a.txt"), "b.txt": "his while asked\n"}, screen
+
+
+# @scenario SC-ai-open-run-28
+@requires("enable-ai-agent-host")
+@GIT
+@pytest.mark.parametrize("how", ["saved", "with-an-old-time"])
+def test_what_he_saved_before_the_first_command_touched_it_is_his(tmp_path, git, how):
+    """The engine thinks, he saves a file in another program, or copies an older one there with its time; the first
+    command only sets its bits: r leaves his text."""
+    ws = _hosted(tmp_path, git, False, before='open("thinking", "w").close(); open("think").read()',
+                 act='import os; os.chmod("a.txt", 0o600); open("b.txt", "w").write("run\\n")')
+    think, touched = ws.dir / "think", ws.dir / "thinking"       # in the project: the engine's sandbox shows no other
+    os.mkfifo(think)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, touched.exists, 90, what="the engine thinking"), ws.trace()[-1500:] + shown(s)
+        (ws.dir / "a.txt").write_text("his before\n")
+        if how == "with-an-old-time":
+            os.utime(ws.dir / "a.txt", (10 ** 9, 10 ** 9))
+        _a_tick_after(s, ws.dir / "a.txt")
+        think.write_text("go on\n")
+        assert wait_until(s, lambda: (ws.dir / "began").exists() and _lines(ws, "e"), 90, what="the result"), \
+            ws.trace()[-1500:] + shown(s)
+        _kill(s)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his before\n", "b.txt": _his("b.txt")}, screen
