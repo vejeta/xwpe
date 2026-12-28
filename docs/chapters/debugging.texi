@@ -1229,7 +1229,10 @@ Show stack (@kbd{Ctrl-G K}, the @code{stackTrace} request), Finish function
 gdb.  The step out of @command{lldb-dap} (lldb 21) runs past a caller that goes
 on at an instruction without a line, as Rust makes them behind many calls into
 its library.  So xwpe has it stop at that instruction instead, and F8 after a
-Pause in the library and Finish function end on your line there too.  Quit asks the adapter to end the program and waits for its answer
+Pause in the library and Finish function end on your line there too.  In a
+function that calls itself, Finish ends in the call that made this one.  lldb
+looks at each deeper call that returns on the way, some hundreds in a second,
+so thousands of them take a while; Pause works meanwhile.  Quit asks the adapter to end the program and waits for its answer
 and its exit, up to a few seconds for an adapter that does not answer
 (@command{lldb-dap} takes about a second), so no program is left
 running.  An adapter that names its program (gdb does, Bloop does not)

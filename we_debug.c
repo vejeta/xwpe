@@ -13650,8 +13650,6 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
- int out_depth;            /* a way out to an instruction: how many frames
-                              the stack holds there; 0 without one       */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -24547,10 +24545,9 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | next stop
  *
  * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  Two rows are for it, before (b): the
- * stop is in a deeper call of the same function, and it is left as in (c);
- * and the instruction is in his file but has no line, and one step OVER goes
- * on to the line behind the call.
+ * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
+ * instruction is in his file but has no line, and one step OVER goes on to the
+ * line behind the call.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -24627,15 +24624,12 @@ static int e_d_dap_go(const char *verb)
 {
  int to;
 
- g_dap_run.out_depth = 0;
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
  if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
   return(e_dap_resume(g_dap, verb));
- if (e_d_nframes < E_D_FRAMES_MAX)
-  g_dap_run.out_depth = e_d_nframes - to;
- return(e_dap_run_out_to(g_dap, e_d_frames[to].at));
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[to].at));
 }
 
 /**
@@ -24661,8 +24655,6 @@ static int e_d_dap_after_step(void)
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
- if (g_dap_run.out_depth > 0 && e_d_nframes > g_dap_run.out_depth)
-  return(e_d_dap_step_out_again());               /* a deeper call got there first */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
   return(E_D_AFTER_STEP_OVER);
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
