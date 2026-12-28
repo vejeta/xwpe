@@ -17348,7 +17348,7 @@ static int ws_walk_is_git_folder(int dirfd, const char *name)
  WpeSeen seen;
  WpeSeenIdent ident;
 
- if (wpe_seen_look_at(dirfd, name, 1, &seen) != 0)
+ if (wpe_seen_look_listed(dirfd, name, 1, &seen) != 0)
   return 0;
  wpe_seen_ident_of_seen(&seen, &ident);
  if (!wpe_seen_ident_known(&ident))
@@ -17384,6 +17384,7 @@ static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps
   else {
    if (ws_walk_is_git_folder(dirfd(d), e->d_name))
     continue;
+   if (wpe_read_mount_silent(path)) { whole = 0; continue; }   /* the record's walk names it */
    if (visit_dir) visit_dir(path, data);
    if (ws_walk_push(ws_walk_name_is_deps(e->d_name) ? deps : s, path) != 0) whole = 0;
   }

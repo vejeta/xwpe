@@ -158,6 +158,17 @@ we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to,
 # the search over a row: the engine, the end-of-line flag and the word test
 # are the owner's (we_rowfind.c), and the check allows no line for its names.
 
+# The child that asks a folder whether it answers (we_far.c).  It runs no
+# program, so the owner of children has no start for it, and it is asked at the
+# editor's end and before a Save, a change of folder or the removal of a copy,
+# where the wait is meant to block: the loop serves nothing while the editor
+# decides where the text goes.
+we_far.o fork 1 keep the one child that makes the call which may never return
+we_far.o poll 2 keep the wait for the children's bytes, never past its time limit, and the look without waiting whether a child left asking has ended
+we_far.o waitpid 1 keep wpe_far_end's look, without waiting, whether the silent child still runs, with SIGCHLD held
+we_far.o kill 1 keep the signal to that child, the default of wpe_far_end's sender
+we_far.o write 1 keep the child's one byte on its own pipe
+
 # the owner of writing the user's text (we_write.c) copies and writes files
 # through descriptors; nothing it writes is a child's input.
 we_write.o write 4 keep the backup copy and restore, the text writers and the file written aside, write the user's files; and one write adds whole lines behind a record of the editor's own, in the state folder (wpe_write_record_add)

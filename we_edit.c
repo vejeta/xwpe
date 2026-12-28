@@ -37,6 +37,7 @@
 #include <poll.h>
 #include<sys/types.h> /*  included for digital station  */
 #include<sys/stat.h>
+#include "we_far.h"
 #include<stdarg.h>
 
 /* Room for the status line that says a change was refused for memory. */
@@ -8372,8 +8373,18 @@ static void e_autosave_say_failed(FENSTER *f, const WpeWriteOutcome *o)
 static void e_autosave_copy(FENSTER *f)
 {
  WpeWriteOutcome o;
- char *path = e_asv_path(f);
+ char silent[WPE_PATH_SIZE];
+ char *path;
 
+ if (wpe_write_window_silent(f, wpe_far_answers, silent, sizeof silent))
+ {
+  memset(&o, 0, sizeof o);
+  o.err = ETIMEDOUT;
+  (void)WPE_FMT_SHOWN(o.path, "%s.ASV", f->datnam);   /* for the sentence only: cut is good enough */
+  e_autosave_say_failed(f, &o);
+  return;
+ }
+ path = e_asv_path(f);
  if (path == NULL)
   return;
  WpeMouseChangeShape(WpeWorkingShape);

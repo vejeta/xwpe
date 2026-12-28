@@ -40,6 +40,7 @@ typedef struct {
  WpeCkWhy why;            /* UNKNOWN: why the name was not reached */
  int      is_folder;
  CkFolder folder;         /* a folder: how far it was read */
+ int      silent;         /* a folder that did not answer: nothing at or below it is looked at */
  int      hidden;         /* a source of identity only: never a row */
  int      ignored;        /* a file git ignores: present and known, never a row */
  int      root_link;      /* a watched root: it was a link at the checkpoint */
@@ -423,6 +424,13 @@ static void ck_set_folder(WpeCkRecord *r, WpeCkSide side, const char *dir, CkFol
  if (e) e->folder = how;
 }
 
+/** ck_set_silent - Mark a folder as one that did not answer. */
+static void ck_set_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
+{
+ CkEntry *e = ck_find(r, side, dir);
+ if (e) e->silent = 1;
+}
+
 /**
  * ck_folder_refused - Keep a folder the walk could not open.
  * @dir: the folder; @o: the read owner's refusal; @below: met while walking.
@@ -438,7 +446,34 @@ static void ck_folder_refused(WpeCkRecord *r, WpeCkSide side, const char *dir, c
   ck_say_trace(r, "walk refused a folder that became a link: %s", dir);
  if (wpe_read_outcome_missing(o)) { ck_set_folder(r, side, dir, CK_F_ABSENT); return; }
  ck_set_folder(r, side, dir, CK_F_REFUSED);
+ if (o->why == WPE_READ_REFUSED_BY_SYSTEM && o->err == ETIMEDOUT)
+  ck_set_silent(r, side, dir);
  ck_note_refusal(r, side, dir, o);
+}
+
+/** ck_is_silent - Did the folder @dir itself not answer the walk of @side? */
+static int ck_is_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
+{
+ const CkEntry *e = ck_find(r, side, dir);
+ return e && e->silent;
+}
+
+/**
+ * ck_under_silent - Is @path, or a folder above it, one that did not answer
+ * the checkpoint's walk or the review's?
+ *
+ * What the user gets: the review names a dead mount once and then leaves every
+ * name in it alone, where one look at such a name would hold the editor.  A
+ * folder dead before the run is listed by the checkpoint only.
+ */
+static int ck_under_silent(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ if (WPE_FMT_WHOLE(p, "%s", path) != WPE_FMT_OK) return 0;
+ do {
+  if (ck_is_silent(r, WPE_CK_NOW, p) || ck_is_silent(r, WPE_CK_THEN, p)) return 1;
+ } while (ckrec_parent(p));
+ return 0;
 }
 
 /** The bound was reached: say it once per side. */
@@ -2525,6 +2560,7 @@ static int ck_emit_present(WpeCkRecord *r, const CkCall *calls, int *cap)
   const CkCall *c = &calls[i];
   WpeCkVerdict v;
   if (ck_is_own_name(e) || !ck_seen_state(e) || c->kind == WPE_CK_STAYED) continue;
+  if (ck_under_silent(r, e->path)) continue;
   if (ck_is_quiet(r, e)) { ck_note_quiet(r, e, c); continue; }
   ck_verdict_of_call(c, e, &v);
   if (c->kind == WPE_CK_MOVED && !e->is_folder) v.under_folder = ck_under_moved_folder(r, e, calls);
@@ -2717,7 +2753,9 @@ static int ck_emit_then_names(WpeCkRecord *r, int *cap)
  for (i = 0; i < s->n; i++) {
   CkEntry *t = &s->e[s->order[i]];
   WpeCkVerdict v;
-  CkByName by_name = ck_declared_by_name(r, t, &v);
+  CkByName by_name;
+  if (ck_under_silent(r, t->path)) continue;
+  by_name = ck_declared_by_name(r, t, &v);
   if (by_name == CK_BY_NAME_SILENT) continue;
   if (by_name == CK_BY_NAME_VERDICT) {
    if (ck_push_verdict(r, cap, &v) != 0) return -1;
@@ -3479,9 +3517,11 @@ void wpe_ckrec_each_folder(WpeCkRecord *r, WpeCkFolderSay say, void *data)
  CkSide *then = ck_side(r, WPE_CK_THEN);
  int i;
 
- for (i = 0; i < r->nbits; i++) say(r->bits[i].path, r->bits[i].bits, data);
+ for (i = 0; i < r->nbits; i++)
+  if (!ck_under_silent(r, r->bits[i].path)) say(r->bits[i].path, r->bits[i].bits, data);
  for (i = 0; i < then->n; i++)
-  if (then->e[i].is_folder && !then->e[i].hidden && then->e[i].path && wpe_seen_known(&then->e[i].seen))
+  if (then->e[i].is_folder && !then->e[i].hidden && then->e[i].path && wpe_seen_known(&then->e[i].seen) &&
+      !ck_under_silent(r, then->e[i].path))
    say(then->e[i].path, wpe_seen_mode(&then->e[i].seen) & 07777, data);
 }
 

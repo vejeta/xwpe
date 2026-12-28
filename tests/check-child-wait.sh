@@ -104,6 +104,7 @@ ALLOWABLE_CALLS="$OWN_WAIT_CALLS|$OWN_REAP_CALLS|$NO_ALARM_CALLS|SIGALRM"
 LOOP_WAIT_CALLS='wpe_fd_wait_for|wpe_fd_poll_held|wpe_fd_poll'
 NO_EXIT_FD_RE='[A-Za-z0-9_]*[Pp][Ii][Dd][Ff][Dd][A-Za-z0-9_]*|(^|[^A-Za-z0-9_])kqueue1?[ \t]*[(]|(^|[^A-Za-z0-9_])EVFILT_PROC([^A-Za-z0-9_]|$)'
 SIGALRM_RE='(^|[^A-Za-z0-9_])SIGALRM([^A-Za-z0-9_]|$)'
+PIN_RE='(^|[^A-Za-z0-9_])wpe_platform_pin(_signal)?[ \t]*[(]'
 OPEN_ENDED_DEFINE_RE='^[ \t]*#[ \t]*define[ \t]+[A-Za-z0-9_]*(NO_DEADLINE|FOREVER)([^A-Za-z0-9_]|$)'
 # Every top level we_*_sync.c is a sync layer that waits for a child, except
 # the files named here, which wait for something else.  A new file of that
@@ -183,6 +184,14 @@ scan_calls() {
       alln += length(seg[nl])
     }
     END { if (nl) flush() }' "$@"
+}
+
+# A signal for a held process is no death notice: the two calls that make it,
+# and the line that asks whether they exist, are let through as they are written
+# in the platform header alone, and its functions (PIN_RE) are
+# for the keeper alone, which waits on neither.
+not_the_pinned_signal() {
+  grep -vE '(^|/)we_platform\.h:[0-9]+: +(# if defined\(SYS_pidfd_open\) && defined\(SYS_pidfd_send_signal\)|return \(int\)syscall\(SYS_pidfd_(open, pid, 0|send_signal, held, sig, NULL, 0)\);)$'
 }
 
 # scan_regex RE FILE... - "file:line: text" for each line whose blanked text
@@ -425,7 +434,8 @@ fi
 
 # no-exit-fd: anywhere, no allow line.
 # shellcheck disable=SC2046
-banned=$(scan_regex "$NO_EXIT_FD_RE" $(top_sources); scan_build_regex "$NO_EXIT_FD_RE" "$SRCDIR/configure.ac" "$SRCDIR/Makefile.am")
+banned=$( (scan_regex "$NO_EXIT_FD_RE" $(top_sources); scan_build_regex "$NO_EXIT_FD_RE" "$SRCDIR/configure.ac" "$SRCDIR/Makefile.am") | not_the_pinned_signal
+  scan_regex "$PIN_RE" $(top_sources) | grep -vE '(^|/)(we_platform\.h|xwpe-keep\.c):')
 if [ -n "$banned" ]; then
   echo "check-child-wait: a second death notice (pidfd, kqueue, EVFILT_PROC) outside comments:"
   echo "$banned"
@@ -476,6 +486,7 @@ canary() {
 # Each rule's scanner as one word for canary.
 c_calls() { own_calls "$@"; }
 c_banned() { scan_regex "$NO_EXIT_FD_RE" "$@"; }
+c_pin() { scan_regex "$PIN_RE" "$@"; }
 c_open() { scan_open_ended "$@"; }
 
 blind=0
@@ -499,6 +510,15 @@ canary string c_calls 'int f(void) { return puts("std::thread::sleep(1); poll(-1
 canary guard c_calls 'void f(void) { test_watchdog_arm("x", 5); test_wait_child(p, 100); test_wait_gone(p, 100); }' 0 || blind=1
 canary pidfd c_banned 'int f(void) { return syscall(SYS_pidfd_open, pid, 0); }' 1 || blind=1
 canary pidfd-name c_banned 'int f(void) { return pidfd_open(pid, 0); }' 1 || blind=1
+pinned='./we_platform.h:8: return (int)syscall(SYS_pidfd_open, pid, 0);'
+elsewhere='./we_dap.c:8: return (int)syscall(SYS_pidfd_open, pid, 0);'
+[ -z "$(printf '%s\n' "$pinned" | not_the_pinned_signal)" ] || { echo "canary pinned: the platform header's signal was named"; blind=1; }
+[ -n "$(printf '%s\n' "$elsewhere" | not_the_pinned_signal)" ] || { echo "canary pinned-elsewhere: not named"; blind=1; }
+other='./we_platform.h:8: return (int)syscall(SYS_pidfd_open, getppid(), 0);'
+[ -n "$(printf '%s\n' "$other" | not_the_pinned_signal)" ] || { echo "canary pinned-other: not named"; blind=1; }
+canary pin c_pin 'int f(void) { return wpe_platform_pin(pid); }' 1 || blind=1
+canary pin-signal c_pin 'int f(void) { return wpe_platform_pin_signal(held, 9); }' 1 || blind=1
+canary pin-longer-name c_pin 'int f(void) { return wpe_platform_pinned(pid); }' 0 || blind=1
 canary kqueue c_banned 'int f(void) { return kqueue(); }' 1 || blind=1
 canary evfilt c_banned 'void f(void) { EV_SET(&e, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, 0); }' 1 || blind=1
 canary no-pidfd c_banned '#ifdef DAP_NO_PIDFD

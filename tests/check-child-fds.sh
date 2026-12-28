@@ -16,8 +16,10 @@
 # starts at a line in column 0 that names an identifier followed by "(" and
 # does not end in ";"):
 #  F1. One exec site: a call of execl, execlp, execle, execlpe, execv, execvp,
-#      execve or execvpe appears in we_child.c once, in wpe_child_exec, and
-#      nowhere else but the lines tests/child-fds.allow counts.
+#      execve or execvpe appears in we_child.c once in wpe_child_exec, and at
+#      most once in wpe_child_keeper_exec (the keeper's helper), after its
+#      call of wpe_child_close_span; and nowhere else but the lines
+#      tests/child-fds.allow counts.
 #  F2. The step cannot be skipped: wpe_child_exec calls wpe_child_close_others
 #      once, after its wpe_child_io call and before its exec; no other
 #      function calls it.  With F1 there is no way to an exec without it.
@@ -79,7 +81,7 @@ scan() {
         next
       }
       s = out
-      while (match(s, /(^|[^A-Za-z0-9_.>])(exec(l|lp|le|lpe|v|vp|ve|vpe)|wpe_child_io|wpe_child_close_others|close_range|closefrom)[ \t]*\(/)) {
+      while (match(s, /(^|[^A-Za-z0-9_.>])(exec(l|lp|le|lpe|v|vp|ve|vpe)|wpe_child_io|wpe_child_close_others|wpe_child_close_span|close_range|closefrom)[ \t]*\(/)) {
         record(substr(s, RSTART, RLENGTH))
         s = substr(s, RSTART + RLENGTH)
       }
@@ -107,6 +109,7 @@ judge() {
     $4 ~ /^exec/ {
       if ($1 == "we_child.c") {
         if ($2 == "wpe_child_exec") { nexec++; execat = $3 }
+        else if ($2 == "wpe_child_keeper_exec" && spanned && !nkeeper++) ;
         else print "F1: " $4 " in " $1 " function " $2 " line " $3 ": the one exec is in wpe_child_exec"
       } else {
         key = $1 "|" $4
@@ -117,6 +120,10 @@ judge() {
     }
     $4 == "wpe_child_io" {
       if ($1 == "we_child.c" && $2 == "wpe_child_exec") { nio++; ioat = $3 }
+      next
+    }
+    $4 == "wpe_child_close_span" {
+      if ($1 == "we_child.c" && $2 == "wpe_child_keeper_exec") spanned = 1
       next
     }
     $4 == "wpe_child_close_others" {
@@ -257,6 +264,24 @@ canary step-twice "$WORK/bad/we_child.c" 1 || blind=1
  wpe_child_close_others(k);
 }'; } > "$WORK/bad/we_child.c"
 canary step-elsewhere "$WORK/bad/we_child.c" 1 || blind=1
+{ cat "$WORK/owner.c"; printf '%s\n' 'static void wpe_child_keeper_exec(const char *path)
+{
+ wpe_child_close_span(4, -1, 9);
+ execv(path, 0);
+}'; } > "$WORK/bad/we_child.c"
+canary keeper-exec "$WORK/bad/we_child.c" 0 || blind=1
+{ cat "$WORK/owner.c"; printf '%s\n' 'static void wpe_child_keeper_exec(const char *path)
+{
+ execv(path, 0);
+}'; } > "$WORK/bad/we_child.c"
+canary keeper-exec-keeps-descriptors "$WORK/bad/we_child.c" 1 || blind=1
+{ cat "$WORK/owner.c"; printf '%s\n' 'static void wpe_child_keeper_exec(const char *path)
+{
+ wpe_child_close_span(4, -1, 9);
+ execv(path, 0);
+ execv(path, 0);
+}'; } > "$WORK/bad/we_child.c"
+canary keeper-exec-twice "$WORK/bad/we_child.c" 1 || blind=1
 
 # F3: a closer outside its function, in another file and in the owner.
 printf '%s\n' 'void f(void) { close_range(3, ~0U, 0); }' > "$WORK/bad/we_other.c"
