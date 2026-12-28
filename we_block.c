@@ -4111,7 +4111,7 @@ int e_replace(FENSTER *f)
  e_add_pswstr(0, 33, 7, 0, AltF, 0, "Forward from Cursor", o);
  e_add_pswstr(0, 33, 8, 0, AltB, fd->sw & 4 ? 1 : 0, "Back from Cursor   ", o);
  e_add_pswstr(0, 33, 9, 0, AltG, fd->sw & 2 ? 1 : 0, "Global Replace     ", o);
- if (s->mark_end.y)
+ if (!e_blk_marks_empty(f))       /* a block of the first line is a block too */
   e_add_pswstr(0, 33, 10, 0, AltS, fd->sw & 10 ? 1 : 0, "Selected Text      ", o);
  e_add_bttstr(10, 12, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(41, 12, -1, WPE_ESC, "Cancel", NULL, o);
