@@ -2973,7 +2973,7 @@ static void ws_turn_over(void)
 /** wpe_ai_checkpoint_turn - See we_ai.h. */
 void wpe_ai_checkpoint_turn(WpeAiTurn says)
 {
- wpe_gitwatch_turn(says != WPE_AI_TURN_OVER);
+ if (says != WPE_AI_TURN_REPORTS) wpe_gitwatch_turn(says == WPE_AI_TURN_BEGINS);   /* a report can come after its turn */
  if (says == WPE_AI_TURN_REPORTS) ws_turn.reported = 1;
  if (says == WPE_AI_TURN_OVER) ws_turn_over();
  if (says != WPE_AI_TURN_BEGINS) return;
@@ -4048,8 +4048,15 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  WpeCkText now;
  size_t size;
  (void)f;
- if (o && o->path[0]) ws_rest_refresh(o->path);
- if (o && o->bak_path[0]) ws_rest_refresh(o->bak_path);
+ wpe_paint_test_hold("save-written");   /* a test writes the file between the save and the editor's look at it */
+ if (o && o->path[0]) {
+  wpe_gitwatch_own_write(o->path, &o->written);
+  ws_rest_refresh(o->path);
+ }
+ if (o && o->bak_path[0]) {
+  if (wpe_seen_look_name(o->bak_path, 0, &after) == 0) wpe_gitwatch_own_write(o->bak_path, &after);
+  ws_rest_refresh(o->bak_path);
+ }
  if (!ck_rec || !ck_mode || !o || !o->path[0] || wpe_seen_look_name(o->path, 0, &after) != 0) return;
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
@@ -8124,6 +8131,7 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
   wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
   return ws_revert_failed(f, "restore", path, say);
  }
+ wpe_gitwatch_own_write(path, &o.written);
  if (w) wpe_write_window_wrote_file(w, &o.written, o.byte_sum);
  if (wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0)
   wpe_ai_pane_error(f, say);
@@ -14720,6 +14728,7 @@ static int ws_apply_write_into(FENSTER *f, const WsApplyItem *it, int dirfd, con
   wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
   return ws_revert_failed(f, "restore", it->full, say);
  }
+ wpe_gitwatch_own_write(it->full, &o.written);
  if (w) wpe_write_window_wrote_file(w, &o.written, o.byte_sum);
  if (wrote) *wrote = o.written;
  if (wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0) wpe_ai_pane_error(f, say);
@@ -20305,7 +20314,6 @@ static int ws_rest_take(WpeRest *r)
  */
 static void ws_rest_refresh(const char *path)
 {
- wpe_gitwatch_own_write(path);
  if (ws_rest_serial && wpe_rest_again(&ws_rest, path) != 0)
   ws_rest_forget();                      /* the list is not whole any more */
 }

@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A program the assistant left running could change a hook in a folder like
+  .husky, or a config file your git includes, after you had seen its review,
+  and nothing told you before your next commit ran it.  The pane names it now.
 * On FreeBSD, Pause close behind a step in a C program could bring a box about
   signal SIGTRAP and leave the bar where it was.  You are paused on your line.
 * A second Pause in a C program could stay without effect: when F8 after the

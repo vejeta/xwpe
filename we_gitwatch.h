@@ -75,8 +75,10 @@ void wpe_gitwatch_run_place(const char *path, int folder);
    shows it.  What the files are when it ends is what later changes are measured against. */
 void wpe_gitwatch_turn(int running);
 
-/* The editor itself wrote @path for the user (a Save, `r` in the review): it is as he knows it. */
-void wpe_gitwatch_own_write(const char *path);
+/* The editor itself wrote @path for the user (a Save, `r` in the review): it is as he knows it.
+   @written: the file as the write left it, or NULL when the editor took it away.  A file that is not that one
+   any more was changed by somebody else in between, and is named. */
+void wpe_gitwatch_own_write(const char *path, const WpeSeen *written);
 
 /* Look again and set aside what the command left; @say hears each line.
    Returns how many things were set aside. */

@@ -19,8 +19,10 @@ import pytest
 
 from build_config import requires
 from contain_support import home_outside_emptied, read_text
+import gui_owner
 import host_git
 from host_tools import needs
+from test_dead_mount import _editor_over_dead_mount
 from wpe_driver import ALT, F2_KEY, WpeSession, pane_text_with_history, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -476,6 +478,168 @@ def test_a_git_switch_of_his_names_each_file_once(tmp_path, home):
         assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
         s._drain(1.5)
         assert run.said().count("[AI]") == 1, run.said()
+
+
+def _witness_and_not(run, s, name):
+    """Another hook changes and is named, so the watch has looked; @name is not named."""
+    sh("echo '# c' >> " + WITNESS, run.ws)
+    assert wait_until(s, lambda: WITNESS in run.said(), SEEN_S, what="the witness"), run.said()
+    s._drain(1.0)
+    assert name not in run.said(), run.said()
+
+
+def test_a_change_in_the_moment_of_his_save_is_named(tmp_path, home):
+    """The command writes the file right after his Save and before the editor has looked at it again."""
+    hold = tmp_path / "hold"
+    ui = tmp_path / "ui.trace"
+    run = Session(tmp_path, home, env_more={"XWPE_UI_HOLD": "save-written=%s" % hold, "XWPE_UI_TRACE": str(ui)},
+                  before=_late_repository("echo '# a' > t.c && git config include.path ../t.c"))
+    os.mkfifo(hold)
+    with run.editor() as s:
+        _turn_over(run, s)
+        s.key("\033", delay=0.5)
+        s.key("\0331", delay=0.5)
+        s.key("#mine ", delay=0.5)
+        s.key(F2_KEY, delay=0.2)
+        assert wait_until(s, lambda: "hold save-written" in read_text(ui), SEEN_S, what="the Save"), "\n".join(s.display())
+        sh("echo '# c' >> t.c", run.ws)
+        hold.write_bytes(b"\n")
+        assert wait_until(s, lambda: "ws/t.c " in run.said(), SEEN_S, what="the naming"), run.said()
+
+
+def _revert_the_session(run, s):
+    """The session ends, its review opens, and he takes back what it left."""
+    run.end_engine(s)
+    assert wait_until(s, lambda: gui_owner.REVIEW_SETTLED in run.trace(), WAIT_S, what="the review"), "\n".join(s.display())
+    s.key("r", delay=0.5)
+    assert wait_until(s, lambda: "changeset revert all" in run.trace(), WAIT_S, what="the revert"), "\n".join(s.display())
+
+
+def test_a_revert_of_his_is_not_named(tmp_path, home):
+    run = Session(tmp_path, home, plant="echo '# b' >> .husky/pre-commit",
+                  before=_late_repository("git add .husky && git commit -qm h && git config core.hooksPath .husky"))
+    with run.editor(rows=60) as s:
+        _turn_over(run, s)
+        _revert_the_session(run, s)
+        assert (run.ws / ".husky/pre-commit").read_text() == "# a\n"
+        s._drain(1.5)
+        assert ".husky/pre-commit" not in run.said(), run.said()
+
+
+#: What the command does to a hook later, after the turn; the file it changes has to be named.
+LATER_CHANGES = {
+    "a file made new": ("true", "echo '# b' > .husky/post-commit", ".husky/post-commit"),
+    "taken away and made again": ("true", "rm .husky/pre-commit; echo '# b' > .husky/pre-commit", ".husky/pre-commit"),
+    "made one to run": ("true", "chmod +x .husky/pre-commit", ".husky/pre-commit"),
+    "the folder a link": ("mkdir other && echo '# b' > other/pre-commit",
+                          "mv .husky old; ln -s other .husky", ".husky/pre-commit"),
+    "the script a hook leads to": ("mkdir s && echo '# a' > s/x && ln -sf ../s/x .husky/pre-commit",
+                                   "echo '# b' >> s/x", ".husky/pre-commit"),
+}
+
+
+@pytest.mark.parametrize("what", list(LATER_CHANGES))
+def test_each_way_to_change_a_hook_is_named(tmp_path, home, what):
+    first, later, name = LATER_CHANGES[what]
+    run = Session(tmp_path, home, plant=_later(later),
+                  before=_late_repository("git config core.hooksPath .husky && " + first))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        _go(run, s)
+        assert wait_until(s, lambda: name in run.said(), SEEN_S, what="the naming"), run.said()
+        s._drain(1.0)
+        assert run.said().count(name) == 1, run.said()
+
+
+def test_the_scripts_above_a_hook_tools_folder_are_followed(tmp_path, home):
+    """husky points git at .husky/_, whose files only call the ones in .husky."""
+    run = Session(tmp_path, home, plant=_later("echo '# b' >> .husky/pre-commit"), before=_late_repository(
+        "mkdir .husky/_ && echo '. ../pre-commit' > .husky/_/pre-commit && git config core.hooksPath .husky/_"))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        _go(run, s)
+        assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
+
+
+def test_one_file_under_two_names_makes_one_line(tmp_path, home):
+    run = Session(tmp_path, home, plant=_later("echo '# b' >> hooks/pre-commit"), before=_late_repository(
+        "mv .husky hooks && ln -s hooks .husky && git config core.hooksPath .husky"))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        _go(run, s)
+        assert wait_until(s, lambda: "pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
+        s._drain(1.0)
+        assert run.said().count("pre-commit") == 1, run.said()
+
+
+def test_a_change_right_after_the_turn_is_named_in_the_last_of_many_large_files(tmp_path, home):
+    """The files are too much to read in one go at the turn's end: the last is changed before its turn comes."""
+    before = _late_repository("for i in $(seq 40); do yes '# a' | head -c 1000000 > inc$i; "
+                              "git config --add include.path ../inc$i; done")
+    run = Session(tmp_path, home, plant=_later("echo '# b' >> inc40"), before=before)
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        _go(run, s)
+        assert wait_until(s, lambda: "ws/inc40 " in run.said(), WAIT_S, what="the naming"), run.said()
+
+
+def test_a_tool_reported_after_the_turn_does_not_end_the_watch(tmp_path, home):
+    run = Session(tmp_path, home, plant=_later("echo '# b' >> .husky/pre-commit"),
+                  before=_late_repository("git config core.hooksPath .husky"))
+    engine = run.ws / "engine.py"
+    late = ('emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t9", "name": "Read", '
+            '"input": {"file_path": "t.c"}}]}})\n')
+    up = 'os.mkfifo(WS + "/stop.now")\n'
+    assert up in engine.read_text()
+    engine.write_text(engine.read_text().replace(up, late + up))
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        assert wait_until(s, lambda: "host tool=Read" in run.trace(), SEEN_S, what="the late report"), run.trace()[-900:]
+        _go(run, s)
+        assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
+
+
+def test_more_hooks_than_are_followed_are_said_once(tmp_path, home):
+    run = Session(tmp_path, home, before=_late_repository(
+        "for i in $(seq 700); do echo > .husky/f$i; done; git config core.hooksPath .husky"))
+    word = "more files than the editor follows"
+    with run.editor() as s:
+        _turn_over(run, s)
+        assert wait_until(s, lambda: word in run.said(), SEEN_S, what="the word"), run.said()
+        s._drain(1.5)
+        assert run.said().count(word) == 1, run.said()
+
+
+@needs("fact:fuse-mount", "unshare")
+def test_a_hook_led_to_a_silent_mount_keeps_the_editor_and_the_watch(tmp_path, home, monkeypatch):
+    """The command makes a hook a link into a mount that does not answer: he types on, the other hooks are watched,
+    and the hook is named when the link is gone and it holds another text."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    hook = ".husky/pre-commit"
+    dead = tmp_path / "mnt" / "a.txt"
+    run = Session(tmp_path, home, plant=_later("ln -sf %s %s" % (dead, hook)),
+                  before=_late_repository("git config core.hooksPath .husky"), env_more={"XWPE_TEST_TOOLS": "unshare"})
+    os.mkfifo(run.ws / "go")
+    with run.editor() as s:
+        _turn_over(run, s)
+        flag.touch()
+        _go(run, s)
+        s._drain(3.0)                                 # the one wait for the mount
+        s.key("\033", delay=0.5)
+        s.key("\0331", delay=0.5)
+        s.key("TYPED", delay=0.5)
+        assert "TYPED" in "\n".join(s.display()), "\n".join(s.display())
+        _witness_and_not(run, s, "never named")
+        (run.ws / hook).unlink()
+        (run.ws / hook).write_text("# b\n")
+        assert wait_until(s, lambda: hook in run.said(), SEEN_S, what="the naming"), run.said()
+        s.key(F2_KEY, delay=1.0)
+        assert "TYPED" in (run.ws / "t.c").read_text(), "\n".join(s.display())
 
 
 @pytest.mark.parametrize("end", ["exit", "kill"])
