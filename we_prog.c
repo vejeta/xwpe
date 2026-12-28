@@ -96,7 +96,7 @@ const char *e_get_start_symbol(void)
    entry was read from, kind what the compiler called it, colunit what x
    counts (E_COL_UNIT_*). */
 /* dir: the folder a relative @file is named from, or NULL */
-struct ERR_LI  {  char *file, *text, *srch, *dir;  int x, y, line, row, kind, colunit, told;  } *err_li = NULL;
+struct ERR_LI  {  char *file, *text, *srch, *dir, *chosen;  int x, y, line, row, kind, colunit, others, told;  } *err_li = NULL;
 /* What a compiler's column counts: display columns (gcc 11 and later) or
    bytes of the line (clang, gcc before 11, gcc told to). */
 #define E_COL_UNIT_DISPLAY 0
@@ -4903,7 +4903,7 @@ static void e_build_chain_report(ECNT *cn, int result)
     count whatever the height of Messages.  A jump that could not happen
     has already said why on that row ("cannot find <name>"), and that word
     matters more than the count, so it stays. */
- if (jumped == 0)
+ if (jumped == 0 && !(e_build_has_error_to_jump_to(result) && err_li[err_no].others))
   e_status_say(cn->f[cn->mxedt], g_build_count_line);
 }
 
@@ -5554,6 +5554,8 @@ static char *e_err_row_path(ECNT *cn, int n)
 {
  char *name = err_li[n].file, *path, *found;
 
+ if (err_li[n].chosen)
+  return(WpeStrdup(err_li[n].chosen));
  if (name[0] == DIRC)
   return(WpeStrdup(name));
  path = err_li[n].dir ? e_mkfilename(err_li[n].dir, name) : WpeStrdup(name);
@@ -5568,6 +5570,8 @@ static char *e_err_row_path(ECNT *cn, int n)
  FREE(path);
  return(found);
 }
+
+#define E_ERR_OTHERS_SAY "other files of the project have the name this row gives"
 
 /**
  * e_err_go_to_file - Put the window of row @n's file on top, opening it.
@@ -5593,6 +5597,8 @@ static int e_err_go_to_file(ECNT *cn, int n)
  else if (i <= 0 && e_edit(cn, path))
   ret = WPE_ESC;
  FREE(path);
+ if (!ret && err_li[n].others)
+  e_status_say(cn->f[cn->mxedt], E_ERR_OTHERS_SAY);
  return(ret);
 }
 
@@ -5895,6 +5901,7 @@ static void e_err_list_free(void)
   if(err_li[i].text) FREE(err_li[i].text);
   if(err_li[i].srch) FREE(err_li[i].srch);
   if(err_li[i].dir) FREE(err_li[i].dir);
+  if(err_li[i].chosen) FREE(err_li[i].chosen);
  }
  FREE(err_li);
  err_li = NULL;
@@ -6101,23 +6108,156 @@ static int e_err_follow_make(const E_MakeRow *rows, int n, int at,
 }
 
 /**
+ * e_err_quoted_line - The source line the compiler printed under row @k's
+ * message ("  12 | text"), or NULL.
+ */
+static const char *e_err_quoted_line(BUFFER *b, int k)
+{
+ const char *p;
+
+ if (err_li[k].row + 1 >= b->mxlines)
+  return(NULL);
+ p = (const char *)wpe_row_text(b, err_li[k].row + 1, 0);
+ p += strspn(p, " ");
+ if (!isdigit((unsigned char)*p) || atoi(p) != err_li[k].line)
+  return(NULL);
+ p += strspn(p, "0123456789 ");
+ return(*p == '|' ? p + 1 : NULL);
+}
+
+/** e_err_same_text - Are @a and @b the same but for their blanks? */
+static int e_err_same_text(const char *a, const char *b)
+{
+ for (;; a++, b++)
+ {
+  while (isspace((unsigned char)*a))
+   a++;
+  while (isspace((unsigned char)*b))
+   b++;
+  if (*a != *b)
+   return(0);
+  if (!*a)
+   return(1);
+ }
+}
+
+/** e_err_line_is - Is line @line of the file @path the text @quoted? */
+static int e_err_line_is(const char *path, int line, const char *quoted)
+{
+ WpeReadAsk ask = WPE_READ_ASK_SCAN("source");
+ WpeReadOutcome o;
+ FILE *fp = wpe_read_stream_open(path, &ask, &o);
+ char text[1024];
+ int at = 1, same = 0;
+
+ if (!fp)
+  return(0);
+ while (at <= line && fgets(text, sizeof text, fp))
+ {
+  if (at == line)
+  {
+   same = e_err_same_text(text, quoted);
+   break;
+  }
+  if (strchr(text, '\n'))
+   at++;
+ }
+ fclose(fp);
+ return(same);
+}
+
+/**
+ * e_err_choose_in_project - Among the project's files that row @k's name can
+ * mean, take the one with the line the compiler quoted.
+ * @files: the project's files; @folder: the folder they are named from.
+ *
+ * For a row whose folder the build did not tell.  When none or several have
+ * the line, the row keeps its usual reading and is marked as one of several.
+ */
+static void e_err_choose_in_project(BUFFER *b, int k, const struct dirfile *files,
+  char *folder)
+{
+ const char *name = err_li[k].file, *quoted = e_err_quoted_line(b, k);
+ char *only = NULL;
+ struct stat one, other;
+ int i, fit = 0, have = 0;
+ size_t len;
+
+ if (name[0] == DIRC)
+  return;
+ while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
+  name = strchr(name, DIRC) + 1;
+ len = strlen(name);
+ for (i = 0; i < files->anz; i++)
+ {
+  char *path = files->name[i][0] == DIRC ? WpeStrdup(files->name[i])
+                                        : e_mkfilename(folder, files->name[i]);
+  size_t n = path ? strlen(path) : 0;
+
+  if (n > len && path[n - len - 1] == DIRC && !strcmp(path + n - len, name))
+  {
+   fit++;
+   if (quoted && e_err_line_is(path, err_li[k].line, quoted))
+   {
+    /* A file listed twice, or under two names, is one file. */
+    if (!only || stat(only, &one) || stat(path, &other) ||
+        one.st_dev != other.st_dev || one.st_ino != other.st_ino)
+     have++;
+    if (!only)
+    {
+     only = path;
+     continue;
+    }
+   }
+  }
+  if (path)
+   FREE(path);
+ }
+ if (fit > 1 && have == 1)
+  err_li[k].chosen = only;
+ else
+ {
+  err_li[k].others = fit > 1;
+  if (only)
+   FREE(only);
+ }
+}
+
+extern int p_v_n;                               /* the project's variables */
+struct dirfile *e_p_get_var(char *string);
+
+/** e_err_project_files - The open project's files, or NULL; freedf frees them. */
+static struct dirfile *e_err_project_files(FENSTER *f)
+{
+ WpeReadOutcome why;
+
+ if (!e_project_is_open() || (!p_v_n && e_read_var(f, &why) != 0))
+  return(NULL);
+ return(e_p_get_var("FILES"));
+}
+
+/**
  * e_err_note_folders - Say for every row of the list where its names are from.
- * @b: the Messages text the list was read from; the list is in its row order.
+ * @f: the Messages window; @b: its text, which the list was read from; the
+ * list is in its row order.
  *
  * What the user gets: an error of a make run in sub/ opens the file in sub/,
  * also when the jump is taken later from another folder.  A row make did not
  * enclose is named from the folder the editor is in as the list is read,
  * which is the one the build ran in.
  */
-static void e_err_note_folders(BUFFER *b)
+static void e_err_note_folders(FENSTER *f, BUFFER *b)
 {
- char here[WPE_PATH_SIZE];
+ char here[WPE_PATH_SIZE], *project;
  const E_MakeRow *in[E_MAKE_DEPTH_MAX];
  E_MakeRow *rows;
+ struct dirfile *files;
  int row, n, at = 0, k = 0, depth = 0;
 
  if (!getcwd(here, sizeof here) || !(rows = MALLOC(sizeof *rows * (b->mxlines + 1))))
   return;
+ files = e_err_project_files(f);
+ project = files ? e_prj_dir() : NULL;
  n = e_err_make_rows(b, rows);
  for (row = 0; row < b->mxlines && k < err_num; row++)
  {
@@ -6127,8 +6267,14 @@ static void e_err_note_folders(BUFFER *b)
   {
    err_li[k].dir = WpeStrdup(depth ? in[depth - 1]->folder : here);
    err_li[k].told = depth > 0;
+   if (!depth && project)
+    e_err_choose_in_project(b, k, files, project);
   }
  }
+ if (project)
+  FREE(project);
+ if (files)
+  freedf(files);
  while (n--)
  {
   FREE(rows[n].folder);
@@ -6157,7 +6303,7 @@ int e_make_error_list(FENSTER *f)
  ret = e_p_scan_messages(f, b, &run);
  e_p_say_costly_row(&run);
  e_p_run_end(&run);
- e_err_note_folders(b);
+ e_err_note_folders(f, b);
  return(ret);
 }
 
@@ -6184,6 +6330,8 @@ int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
   err_li[i].text = WpeStrdup(texts && texts[i] ? texts[i] : "");
   err_li[i].srch = NULL;
   err_li[i].dir = NULL;
+  err_li[i].chosen = NULL;
+  err_li[i].others = 0;
   err_li[i].told = 0;
   err_li[i].x = 0;
   err_li[i].y = ys ? ys[i] : 0;

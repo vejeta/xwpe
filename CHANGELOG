@@ -67,6 +67,8 @@ Bugs fixed in 1.6.x:
   A row from a folder the build did not tell (ninja, cmake, make
   --no-print-directory) lands in the one open file it can mean.  make's
   "entering directory" lines are followed in whatever language make speaks.
+  Where a project has two files of the name, the one holding the line the
+  compiler quotes is taken, and the status row says when none or both do.
 * Switching the web off in Options > AI left a running Claude Code engine with
   its web tools and its network, also one that was answering a chat question or
   running a task.  It is now stopped at once; for an agent session /resume goes
