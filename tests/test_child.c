@@ -3594,7 +3594,7 @@ static void test_the_keeper_is_no_child_of_the_command_and_holds_no_output(void)
 {
 	static Run r;
 	WpeChildSpec spec;
-	char *argv[3], said_out[SAID_MAX];
+	char *argv[4], said_out[SAID_MAX];
 	size_t n = 0;
 	ssize_t got = -1;
 	long deadline;
