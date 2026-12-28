@@ -2831,6 +2831,7 @@ EXTRA_DIST = \
   tests/test_ai_revert_bits.py \
   tests/test_ai_revert_trees.py \
   tests/test_ai_revert_basket.py \
+  tests/test_ai_revert_full_disk.py \
   tests/test_ai_openrun.c \
   tests/test_ai_open_run.py \
   tests/test_ai_commit_killed.py \

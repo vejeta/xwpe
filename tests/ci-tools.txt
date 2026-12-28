@@ -113,6 +113,7 @@ fact:sanitizers|-|condition|a host fact: gcc builds a program with the address a
 fact:bind-mount|-|condition|a host fact: a bind mount made in own mounts (unshare -Urm), then a command run mapped back to the user; it needs unshare and mount, which the image has, and a kernel that gives an unprivileged user namespace mount rights
 fact:fuse-mount|-|condition|a host fact: a FUSE folder mounts in namespaces of its own (unshare -Urm); the hosted Ubuntu image refuses a plain user namespace, so the rows of tests/test_dead_mount.py that need it read as a declared absence there
 unshare|-|image|the runner image ships util-linux's unshare
+nsenter|-|image|the runner image ships util-linux's nsenter
 /proc|-|condition|
 linux|-|condition|
 darwin|-|condition|a macOS host; the macos and macos-gui layers of tests/harness/run.sh skip without it

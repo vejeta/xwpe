@@ -109,21 +109,45 @@ def _log_repo(ws):
 # @scenario SC-ai-contain-d185-c-read-before-diff
 def test_v1_a_write_between_the_diff_and_the_first_read_is_not_committed_unseen(tmp_path, monkeypatch):
     """A write that lands between a row's diff and the first read of its file must not become the
-    reviewed identity: the review is built again from those bytes, so what `c` commits was shown."""
+    reviewed identity.  It was no command of the run's, so the review says the text may be his, and `c`
+    commits the rest and names the file it leaves out."""
     ws = tmp_path / "ws"
-    _repo(ws)
+    _log_repo(ws)
+    was = _show(ws, tmp_path, "HEAD:t.c")
     _under_gdb(tmp_path, monkeypatch, GDB_ONCE % str(ws / "t.c"))
 
     def c_now(s, trace):
         _press_c(s)
         _end_of_commit(s, trace)
 
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, c_now)
+    shown, trace = _session(tmp_path, ws, "printf 'b\\n' > log.txt && " + RUN_EDIT, c_now)
     assert (ws / "t.c").read_text() == SNEAKY, "the debugger's write did not happen"
-    committed = _show(ws, tmp_path, "HEAD:t.c")
-    if committed == SNEAKY:
-        # the review lists counts, so the three lines it was built from show as +3
-        assert "t.c:1: [AI] +3 -1" in shown, "the commit holds three lines but the review showed only:\n" + shown
+    assert "t.c:1: [AI] by it or by you" in shown, shown
+    assert _show(ws, tmp_path, "HEAD:t.c") == was, "a text that may be his was committed:\n" + shown
+    assert _show(ws, tmp_path, "HEAD:log.txt") == "b\n", "the run's own file is not in the commit:\n" + shown
+    assert "not committed, changed by it or by you: t.c" in _flat(shown), shown
+
+
+# @scenario SC-ai-contain-d185-c-changed-since
+def test_c_leaves_out_and_names_a_file_the_review_lists_as_changed_since(tmp_path):
+    """He writes a file of the run's while the review stands.  The first `c` makes no commit, the review comes back
+    with "changed since", and the second commits the other file and names his."""
+    ws = tmp_path / "ws"
+    _log_repo(ws)
+    was = _show(ws, tmp_path, "HEAD:t.c")
+
+    def steps(s, trace):
+        (ws / "t.c").write_text(SNEAKY)
+        _press_c(s)
+        _review_again(s, trace, 2)
+        _press_c(s)
+        _end_of_commit(s, trace, count=2)
+
+    shown, trace = _session(tmp_path, ws, "printf 'b\\n' > log.txt && " + RUN_EDIT, steps)
+    assert (ws / "t.c").read_text() == SNEAKY
+    assert _show(ws, tmp_path, "HEAD:t.c") == was, "a file he changed was committed:\n" + shown
+    assert _show(ws, tmp_path, "HEAD:log.txt") == "b\n", "the run's own file is not in the commit:\n" + shown
+    assert "not committed, changed by it or by you: t.c" in _flat(shown), shown
 
 
 # @scenario SC-ai-contain-d185-c-keeps-changing

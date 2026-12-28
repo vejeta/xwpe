@@ -27,6 +27,37 @@ Bugs fixed in 1.6.x:
   stayed on the bottom row and the program ran on.  It stops there now.
 * In a C program with threads, F8 after a Pause ran past your breakpoint on
   the rest of the same line under gdb's line interface.  It stops at it now.
+* When the disk filled while r wrote a file back, a, then or at the next start,
+  could throw away the only whole copy of your old text.  The review now stays,
+  names the file as maybe half written, and r writes it once there is room.
+  f offers it too: y keeps it as it is.  c leaves it out of the commit.  The
+  same holds for such a file whose folder has become a link, and y on a file
+  the editor was writing when it was killed is no longer written over.
+* The same full disk while you took a revert back, or reverted again after
+  that, lost your old text.  It is now a review you owe, and r writes it.
+* An editor killed while it brought the assistant's work back after r, or
+  while it reverted that again, lost your old texts, and so did a disk too
+  full to keep them.  They are on disk now before the first one is written
+  over; with no room for that nothing is brought back, and Messages says so.
+* After such a cut the next way back brought a half text of the assistant's.
+  It brings the whole one.
+* Saving such a half written file without changing it took it off the review,
+  which then had nothing to show.  It stays listed, also when the save ended
+  the line at which the text was cut off.
+* A hook's change to a file that c leaves out of the commit (one you had
+  before the run, for one) could be applied to your project over it.  It is
+  shown and left alone.
+* c in the review committed files the review listed as changed since or by it
+  or by you, with your text in them.  They are left out of the commit now, and
+  the pane names each one.
+* The assistant's review could be given up, and the old texts with it, while a
+  file was not put back: after r could not write one and you quit, or after
+  the editor was killed in r and you answered a.  The review now stays until
+  every file is put back, kept whole, or answered in f.
+* r after a restart said ALL changes reverted while an empty folder of yours
+  that the run had moved or removed was still missing.  It is made again.
+* A file you saved just as r, after an end of the editor, compared it with its
+  copy in the wastebasket was deleted.  It stays, and r says so.
 * A crash could leave the editor frozen instead of ending it: after damage to
   its own memory it waited for ever with the window on screen, and the crash
   file held only the signal.  The same crash now writes its trace and ends at
@@ -150,6 +181,31 @@ Bugs fixed in 1.6.x:
   looked into git's own folders of your project, and could pass over an
   ordinary folder that had the name of a git folder where you started, so
   that a change of its permissions was not in the review.
+* A file you changed in another program while the assistant was at work, between
+  its commands or after its turn, was listed as the assistant's work, and r put
+  the old text back over yours, at once or at the next start.  A file the
+  system shows was changed while none of its commands or tools ran, and that
+  its write tools did not leave, is listed as by it or by you: r leaves it and
+  f asks.  A turn of a hosted engine that reports no tool counts as at work as
+  a whole.  This needs ext4, btrfs, xfs or tmpfs on Linux; elsewhere nothing is
+  dated.  What
+  you save while a command runs still counts as the assistant's.
+* A file a hosted engine wrote as it was going, after its turn, was not in the
+  list the next start reads when you quit, or when the editor was killed with
+  the review of a turn that had changed files unanswered.  It is named there
+  now, as by it or by you, and r leaves it.  A quit waits for the engine to be
+  gone, three seconds at most, and a key typed meanwhile no longer ends the
+  wait.
+* Esc in a slow post-commit hook, after a formatter in pre-commit had run git
+  add, left the file staged at the text from before the formatter and nothing
+  said so.  The index is put in step, as when the hooks end by themselves.
+* After the editor was killed in a commit's hooks, the new files stayed marked
+  in your index (git add -N) until you opened the review, and for good when you
+  dropped the run with /runs.  They are unmarked at the next start, and before
+  /runs drops the run.
+* A project that set your author.name or author.email to nothing made a commit
+  carry your user.name or user.email, and nothing said so.  It is shown as
+  (from this project) now, before you answer.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
@@ -382,7 +438,8 @@ Bugs fixed in 1.6.x:
   command, between two or afterwards stays yours, also with an older time on it
   (cp -p, a moved backup, touch -r).  A file that one command wrote and a later one
   only set the permissions of is named and left to you.  After a restart of the computer,
-  with the clock set meanwhile, or off ext4 and tmpfs on Linux, nothing changes.
+  with the clock set meanwhile, or off ext4, btrfs, xfs and tmpfs on Linux,
+  nothing changes.
   Rows: tests/test_ai_open_run_after.py, tests/test_ai_open_run_dated.py.
 * A run in a folder with many projects below it could take minutes to start on a
   busy machine: git was started for each project alone.  It is asked about many
@@ -1021,7 +1078,39 @@ Bugs fixed in 1.6.x:
   yours that git does not have, and that a command moved over one it has, goes there too
   before the old text comes back, also when the review is answered at the next start; r
   wrote over it, and it was the only one.  An editor killed between the two goes on
-  with r at its next start.  Rows: tests/test_ai_revert_basket.py.
+  with r at its next start, and a, which keeps the changes, no longer leaves the name
+  empty or half written: your file comes back from the wastebasket, or the old text is
+  put back, and a line says which.  r now writes down the file it is at, so an editor
+  killed while it writes leaves no file empty or half written for good: the next start's
+  r or a finishes that one, and no other, so what you cut off another file since stays
+  cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
+  the run had replaced by a link gets its old text back where the checkpoint holds it.
+  Rows: tests/test_ai_revert_basket.py.
+* While r went through many files its box could be up and Esc do nothing: a file written in
+  between took the key.  Esc stops the revert, and the files not reached are shown again.
+  Rows: tests/test_ai_revert_basket.py.
+* After the editor was killed in the middle of r, and its note of the file in hand was lost
+  or damaged, the old text of a half-written file was dropped with the review.  The file is
+  left and named, the review waits, and f offers the old text.
+  Rows: tests/test_ai_revert_basket.py.
+* After r and the way back, a second r wrote over your file again with no copy in the
+  wastebasket, if you had emptied it meanwhile.  It goes there again now.
+  Rows: tests/test_ai_revert_basket.py.
+* Without git, a file of yours that a command had moved over another one was written over
+  by r.  It goes into the wastebasket first now, as with git.
+  Rows: tests/test_ai_revert_basket.py.
+* After you emptied the wastebasket yourself, r can put files into it again: it left a new
+  file in the project and said it could not move it.
+  Rows: tests/test_ai_revert_basket.py.
+* An empty folder that a command moved or removed did not come back with r, which could
+  still say that all changes were reverted.  It is made again and named.
+  Rows: tests/test_ai_revert_trees.py.
+* With a folder you keep closed, or a project of more than 20,000 names, r no longer says
+  ALL changes reverted while empty folders of the run stay.  It takes those the system
+  can date as made during the run, and says so where it cannot.
+  Rows: tests/test_ai_revert_trees.py.
+* An empty folder that r takes away, one you made while the run worked too, is now named
+  in the assistant pane.  Rows: tests/test_ai_revert_trees.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
   it away, and it was the only one.  Files that a package tool linked in from its store

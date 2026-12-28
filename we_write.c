@@ -120,23 +120,6 @@ static int write_error_number(int err)
  return(err != 0 ? err : EIO);
 }
 
-#define WRITE_MS_PER_S      1000L
-#define WRITE_NS_PER_MS     1000000L
-
-/** write_test_slow - A test seam of a slow disk: spend its N milliseconds; none when it is not armed. */
-static void write_test_slow(WpeTestFault seam)
-{
- long ms = wpe_test_fault_count(seam);
- struct timespec left;
-
- if (ms <= 0)
-  return;
- left.tv_sec = ms / WRITE_MS_PER_S;
- left.tv_nsec = (ms % WRITE_MS_PER_S) * WRITE_NS_PER_MS;
- while (nanosleep(&left, &left) != 0 && errno == EINTR)
-  ;
-}
-
 /**
  * write_copy_fd_sum - Copy what is left of one descriptor to another, and
  * add the bytes to a digest as they go.
@@ -163,7 +146,7 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
   if (write_end_watch != NULL)
    write_end_tick(NULL);          /* a Save's backup copy: the end may be asked for now */
   if (stoppable)
-   write_test_slow(WPE_TEST_FAULT_COPY_SLOW);
+   wpe_test_slow(WPE_TEST_FAULT_COPY_SLOW);
   if (stoppable && wpe_write_work_stop != NULL && wpe_write_work_stop())
    return(ECANCELED);
   if (full_at > 0 && --full_at == 0)
@@ -3610,7 +3593,7 @@ static void write_test_emergency_hang(const WriteAim *aim)
 static void write_test_emergency_slow(const WriteAim *aim)
 {
  if (write_how_makes_new(aim->open) && e_emergency_save_running())
-  write_test_slow(WPE_TEST_FAULT_EMERGENCY_SAVE_SLOW);
+  wpe_test_slow(WPE_TEST_FAULT_EMERGENCY_SAVE_SLOW);
 }
 
 /**
@@ -3971,7 +3954,7 @@ static void write_end_notice(WriteEndWatch *w)
 static void write_end_slow_disk(const WriteEndWatch *w)
 {
  if (w->path != NULL)
-  write_test_slow(WPE_TEST_FAULT_SAVE_SLOW);
+  wpe_test_slow(WPE_TEST_FAULT_SAVE_SLOW);
 }
 
 /**
