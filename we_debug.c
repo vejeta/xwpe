@@ -7967,9 +7967,9 @@ static const char *e_d_brk_pdb_name(const char *file)
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
  * called, so the breakpoint is set, and cleared, in the one the user marked:
  * its name alone, as a program's debug data has it; its whole path when the
- * list also knows a file of that name in another folder; and for gdb, which
- * matches the end of a path, the path from the debugged program's folder for
- * a file in a subfolder of it.
+ * project or the list knows a file of that name in another folder; and for
+ * gdb, which matches the end of a path, the path from the debugged program's
+ * folder for a file in a subfolder of it.
  * @syntax: how the debugger reads a place; @file: the list's name for it.
  * Return: a part of @file.
  */
@@ -7979,6 +7979,8 @@ static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
  const char *below;
  int i;
 
+ if (e_project_shares_name(name))
+  return(file);
  for (i = 0; i < e_d_nbrpts; i++)
   if (strcmp(e_d_sbrpts[i], file) &&
       !strcmp(e_ds_file_last_name(e_d_sbrpts[i]), name))

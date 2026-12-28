@@ -167,11 +167,11 @@ were in.
 @cindex up to date
 When there is nothing to do, because xwpe built the object file (for
 @kbd{Alt-C}) or the program (for @kbd{Alt-M}) in this folder from these
-very sources, with the compiler asked the same, and no header is newer,
+very sources, with the compiler asked the same, and no header has changed,
 Messages starts afresh with one line, for example
 @samp{nothing to build: t.e is up to date}, and the keys stay in the
 source window.  What xwpe built is remembered in your state folder
-(@file{$XDG_STATE_HOME/xwpe/built-outputs}), never in the project, so the
+(@file{$XDG_STATE_HOME/xwpe/built-records}), never in the project, so the
 first @kbd{Alt-M} or @kbd{Ctrl-F9} in a fresh clone, or in a folder built
 elsewhere, compiles and links once.  When that record cannot be read or
 written, the status row says so once and every @kbd{Alt-M} builds.

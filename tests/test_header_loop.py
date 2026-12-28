@@ -97,7 +97,7 @@ def test_headers_that_include_each_other_are_read_once(tmp_path, shape):
 
 
 ALT_1, ALT_2 = "\0331", "\0332"      # the window of @opened, and b.c's
-LONG_AGO, LATER = 200, 5
+LATER = 5
 NO_BOX_S = 1.5                       # a box that was going to open has opened by then
 ASKED = "replaced on disk"
 
@@ -106,15 +106,6 @@ def _built(ws):
     """The newest time of what F9 made."""
     made = [os.stat(str(p)).st_mtime for p in ws.glob("b.[oe]")]
     return max(made) if made else 0.0
-
-
-def _age(ws):
-    """Set every header into the past.  What was built is left alone, and the
-    source: the editor only trusts an object as it made it, from the source
-    as it was."""
-    past = _built(ws) - LONG_AGO
-    for path in ws.glob("*.h"):
-        os.utime(str(path), (past, past))
 
 
 def _stamps_newer(ws, made):
@@ -155,7 +146,6 @@ def test_a_newer_header_anywhere_in_the_loop_is_compiled_again(tmp_path, shape, 
     shape(tmp_path)
     with _session(tmp_path, ["h1.h"]) as s:
         _f9(s, DONE)
-        _age(tmp_path)
         _f9(s, CURRENT)
         _a_second_after_the_build(s, tmp_path)
         later = _built(tmp_path) + LATER
@@ -170,7 +160,7 @@ def test_a_header_that_cannot_be_read_counts_as_newer(tmp_path):
     _pair(tmp_path)
     with _session(tmp_path, ["h1.h"]) as s:
         _f9(s, DONE)
-        _age(tmp_path)
+        _f9(s, CURRENT)
         (tmp_path / "h2.h").chmod(0)
         _f9(s, "1 error,")
 
@@ -195,7 +185,6 @@ def test_a_header_with_unsaved_text_is_saved_and_compiled(tmp_path, case):
     with _session(tmp_path, includes, opened=(opened,)) as s:
         s.key(ALT_2, delay=0.6)
         _f9(s, DONE)
-        _age(tmp_path)
         _a_second_after_the_build(s, tmp_path)
         _f9(s, CURRENT)
         s.key(ALT_1, delay=0.6)

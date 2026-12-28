@@ -8,13 +8,14 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_project_obj
 """
 import os
 import re
+import shutil
 
 import pytest
 
 import gui_owner
 from host_tools import needs
 from test_startplan import Folder
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, wait_until, write_user_store
 
 pytestmark = needs("gcc")
 
@@ -27,6 +28,9 @@ ASKS = "Run it"
 LONG_WAIT = 240
 MOST = 5000                     # files a project's build takes
 PAST_THE_MOST = MOST + 1
+STORE = "built-records"         # where the editor keeps what it built
+PUBLISHED_STORE = "built-outputs"  # and where the editors before it did
+AHEAD = 3600                    # seconds a clock was ahead of the right time
 
 
 def _one(name, value):
@@ -164,7 +168,7 @@ def test_an_object_recorded_without_its_source_is_compiled_again(tmp_path):
     p = Project(tmp_path, {"a.c": _main("one"), "sub/b.c": _one("one", 2),
                            "b.c": _one("one", 1)}, "a.c b.c")
     assert p.returns() == 1
-    store = p.folder.store.with_name("built-outputs")
+    store = p.folder.store.with_name(STORE)
     lines = store.read_text().splitlines()
     store.write_text("".join("\t".join(line.split("\t")[:9]) + "\n" for line in lines))
     p.list("a.c sub/b.c")
@@ -487,3 +491,185 @@ def test_a_project_past_the_most_files_is_refused_in_words(tmp_path):
                   LONG_WAIT)
         screen = "\n".join(s.display())
     assert "the most a build takes is %d" % MOST in screen, screen
+
+
+# @scenario SC-compile-47
+def test_a_folder_link_that_becomes_a_folder_leaves_no_old_member(tmp_path):
+    """sub a link to "." makes sub/b.c and b.c one file, then two."""
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)},
+                "a.c b.c sub/b.c", LIB)
+    (p.ws / "sub").symlink_to(".")
+    assert p.returns() == 1
+    (p.ws / "sub").unlink()
+    p.write("sub/b.c", _one("other", 7))
+    p.write("b.c", _one("one", 3))
+    assert p.returns() == 3
+    p.write("b.c", _one("one", 5))
+    assert p.returns() == 5
+
+
+# @scenario SC-compile-46
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_two_links_of_one_folder_are_one_source(tmp_path, kind):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)},
+                "a.c b.c l.c", KINDS[kind])
+    _linked(p, "l.c", "b.c")
+    assert p.returns() == 1
+
+
+# @scenario SC-compile-48
+def test_the_records_of_an_editor_before_this_one_are_left_alone(tmp_path):
+    """An older editor reads its own file, and refuses one it cannot read."""
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)}, "a.c b.c")
+    old = p.folder.store.with_name(PUBLISHED_STORE)
+    text = "xwpe-built-outputs 1\n"
+    write_user_store(old, text)
+    assert p.returns() == 1
+    assert old.read_text() == text
+
+
+def _made_ahead(p, seconds):
+    """What was built, and its record, as if the clock had been @seconds
+    ahead while it was made."""
+    store = p.folder.store.with_name(STORE)
+    lines = []
+    for line in store.read_text().splitlines():
+        f = line.split("\t")
+        if len(f) >= 9:
+            st = os.stat(f[1])
+            os.utime(f[1], ns=(st.st_atime_ns, st.st_mtime_ns + seconds * 10**9))
+            st = os.stat(f[1])
+            f[5], f[6] = str(st.st_mtime_ns // 10**9), str(st.st_mtime_ns % 10**9)
+            f[7], f[8] = str(st.st_ctime_ns // 10**9), str(st.st_ctime_ns % 10**9)
+        lines.append("\t".join(f))
+    store.write_text("\n".join(lines) + "\n")
+
+
+# @scenario SC-compile-48
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_an_edit_after_a_clock_set_back_reaches_the_program(tmp_path, kind):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)}, "a.c b.c",
+                KINDS[kind])
+    assert p.returns() == 1
+    _made_ahead(p, AHEAD)
+    p.write("b.c", _one("one", 3))
+    assert p.returns() == 3
+    assert UP_TO_DATE in p.f9()
+
+
+# @scenario SC-compile-46
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_after_the_build_of_an_edit_there_is_nothing_to_build(tmp_path, kind):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)}, "a.c b.c",
+                KINDS[kind])
+    assert p.returns() == 1
+    p.write("b.c", _one("one", 3))
+    assert p.returns() == 3
+    before = p.made()
+    screen = p.f9()
+    assert UP_TO_DATE in screen and p.made() == before, screen
+
+
+# Fails while the file "no-ar" stands beside it.
+STAND_IN_AR = ('#!/bin/sh\n[ -e "${0%%/*}/no-ar" ] && exit 1\n'
+               'exec %s "$@"\n')
+
+
+# @scenario SC-compile-47
+def test_an_object_its_library_did_not_take_goes_in_at_the_next_f9(tmp_path):
+    """The library was stamped by a clock ahead, and ar failed once."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ar").write_text(STAND_IN_AR % shutil.which("ar"))
+    (bin_dir / "ar").chmod(0o755)
+    env = {"PATH": "%s%s%s" % (bin_dir, os.pathsep, os.environ["PATH"])}
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)}, "a.c b.c", LIB)
+    p.f9(env=env)
+    _made_ahead(p, AHEAD)
+    p.write("b.c", _one("one", 3))
+    (bin_dir / "no-ar").write_text("")
+    p.f9(env=env)
+    (bin_dir / "no-ar").unlink()
+    screen = p.f9(env=env)
+    assert gui_owner.run_tool([str(p.ws / "demo")], 10).returncode == 3, screen
+
+
+# @scenario SC-compile-48
+def test_a_file_whose_name_begins_like_the_programs_reaches_the_library(tmp_path):
+    p = Project(tmp_path, {"a.c": _main("one"), "demo_x.c": _one("one", 1)},
+                "a.c demo_x.c", LIB)
+    assert p.returns() == 1
+    p.write("demo_x.c", _one("one", 3))
+    assert p.returns() == 3
+    screen = p.f9()
+    assert UP_TO_DATE in screen, screen
+
+
+INCLUDES = '#include "h.h"\nint one(void) { return H; }\n'
+
+
+def _with_header(tmp_path):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": INCLUDES, "h.h": "#define H 1\n"},
+                "a.c b.c")
+    assert p.returns() == 1
+    return p
+
+
+# @scenario SC-compile-48
+def test_an_older_header_moved_over_is_compiled(tmp_path):
+    p = _with_header(tmp_path)
+    _move_an_older_file_over(p.ws / "h.h", "#define H 3\n")
+    assert p.returns() == 3
+
+
+# @scenario SC-compile-46
+def test_a_header_dated_ahead_is_compiled_once(tmp_path):
+    p = _with_header(tmp_path)
+    os.utime(str(p.ws / "h.h"), (4000000000, 4000000000))
+    assert p.returns() == 1
+    before = p.made()
+    screen = p.f9()
+    assert UP_TO_DATE in screen and p.made() == before, screen
+
+
+# @scenario SC-compile-48
+def test_an_older_header_of_a_single_file_is_compiled(tmp_path):
+    (tmp_path / "h").mkdir()
+    header = tmp_path / "h" / "h.h"
+    header.write_text("#define H 1\n")
+    seed = '#include "%s"\nint main(void) { return H; }\n' % header
+
+    def change(_):
+        _move_an_older_file_over(header, "#define H 2\n")
+
+    screens = _single(tmp_path, "b.c", seed, change)
+    ran = gui_owner.run_tool([str(tmp_path / "ws" / "b.e")], 10).returncode
+    assert ran == 2, screens[1]
+
+
+BRK_FN = "int %s(void)\n{\n  return %d;\n}\n"
+GDB_INTERFACES = ("cli", "mi")
+
+
+# @scenario SC-compile-49
+@needs("gdb")
+@pytest.mark.parametrize("interface", GDB_INTERFACES)
+@pytest.mark.parametrize("where", ["b.c", "sub/b.c"])
+@pytest.mark.parametrize("listed", ["a.c b.c sub/b.c", "a.c sub/b.c b.c"])
+def test_a_breakpoint_stops_in_the_file_it_was_set_in(tmp_path, interface, where, listed):
+    """Both files have a line 3; the text on the screen tells which."""
+    texts = {"b.c": BRK_FN % ("one", 1), "sub/b.c": BRK_FN % ("two", 2)}
+    p = Project(tmp_path, dict(texts, **{"a.c": _main("one", "two")}), listed,
+                "CMPFLAGS=\t-g\n")
+    assert p.returns() == 12
+    with WpeSession(str(p.ws), texts[where], filename=where,
+                    env_extra={"HOME": str(p.folder.home),
+                               "XWPE_GDB_INTERFACE": interface}) as s:
+        s.key("\033[B\033[B", delay=0.4)
+        s.key(CTRL_G, "b", delay=0.6)
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(s, lambda: s.mark_line() == 3, BUILD_WAIT,
+                          what="the stop"), "\n".join(s.display())
+        screen = "\n".join(s.display())
+    mine, other = ("return 1", "return 2")[::1 if where == "b.c" else -1]
+    assert mine in screen and other not in screen, screen

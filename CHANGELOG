@@ -213,6 +213,13 @@ Bugs fixed in 1.6.x:
   file in a source's place (a restore, an archive).  Both are compiled now.
   A source dated ahead of the clock is compiled once, not at every F9, and a
   single Rust or Free Pascal file that is built says "nothing to build".
+* F9 did not see a header replaced by one with an older date (a restore, an
+  archive) and said "nothing to build".  A header now counts as changed like a
+  source does.  After the clock was set back, an edited file now reaches the
+  program too.
+* A breakpoint set in sub/b.c stopped in b.c, in a project that has both.
+  xwpe now remembers what it built in built-records; the file the earlier
+  releases use is left as it is.
 * A LIBNAME library made anew by a build that stopped at an error lacked the
   files after it for good.  It is made anew again at the next F9.  A project
   whose files all go on the link line (main.c and sub/main.c) links even

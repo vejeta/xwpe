@@ -90,14 +90,15 @@ its whole word instead, @samp{/} written @samp{%2F} and @samp{%} written
 @samp{%25}: @file{b.c.o} and @file{sub%2Fb.c.o}.  A name too long for a
 file system is cut short behind a number made from the whole of it.  A
 file @file{b.c.o} already there is replaced like any @file{.o}.  A file
-listed twice is built and linked once; two links to one file in
-different folders are two files, each compiled with the headers beside
-it.  @code{FILES} takes at most 5000 files.
+listed twice is built and linked once, and so are two links of one folder
+to one file of the same extension.  Two links to one file in different
+folders are two files, each compiled with the headers beside it.
+@code{FILES} takes at most 5000 files.
 
-An object is used again only while its source is the very file it was
-made from, under that name, and the compiler is asked the same, so a file
-swapped for another of its name, an older file put in its place, and a
-changed @code{CMPFLAGS} are compiled.  The library of @code{LIBNAME}
+An object is used again only while its source and headers are the very
+files it was made from, under those names, and the compiler is asked the
+same, so a file swapped for another of its name, an older file put in its
+place, and a changed @code{CMPFLAGS} are compiled.  The library of @code{LIBNAME}
 holds the objects of this project's files and no other: when the list
 changes, or a build that was making it stopped, it is made anew from them,
 and the program is linked again.

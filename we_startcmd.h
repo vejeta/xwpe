@@ -57,8 +57,10 @@
    for the same reason (a clone could ship it).  A program, an object or a
    library counts as current only when it is the very file the editor wrote
    here (device, inode, modification and change times in nanoseconds, size),
-   so a built file a clone ships never makes a build skip. */
-#define WPE_BUILT_STORE_NAME  "built-outputs"
+   so a built file a clone ships never makes a build skip.  Editors up to
+   1.6.6 keep theirs in "built-outputs" and refuse a record with a field they
+   do not know, so records with one more field have a file of their own. */
+#define WPE_BUILT_STORE_NAME  "built-records"
 #define WPE_BUILT_STORE_MAGIC "xwpe-built-outputs 1"
 /* The most records the store keeps, in all; the oldest go first.  There is no
    cap per folder: a project of many files must keep its own records. */

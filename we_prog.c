@@ -121,7 +121,6 @@ int e_prj_select_pending = 0;
 int e_prj_new_pending = 0;
 char **e_arg = NULL;
 char *e__arguments = NULL;
-M_TIME last_time;
 /* The project's library, kept whole on the heap: LIBNAME is a path, and the
    80 bytes that held it cut it on Save. */
 static char *e_prj_library_text;
@@ -639,6 +638,7 @@ static void e_build_note_up_to_date(const char *target);
    once per step. */
 #define E_BUILT_STEP_MAX 2   /* the most outputs one step writes: object and program */
 #define E_MARK_ROOM 17       /* the sixteen digits of what an output is made from */
+#define E_BUILD_OPT_OUTPUT "-o" /* the option whose next word is the output       */
 
 static WpeBuiltSet g_built;     /* the records of the build's folder             */
 static int g_built_ready;       /* g_built is loaded for the build in progress    */
@@ -650,6 +650,18 @@ static struct {
 } g_built_before[E_BUILT_STEP_MAX];
 static int g_built_nbefore;     /* outputs of the step in progress                */
 static char g_prj_mark[E_MARK_ROOM];  /* the project's library and files, at this build */
+static char **g_prj_objects;          /* the objects of those files                     */
+static int g_prj_nobjects;
+
+/** e_prj_objects_forget - Start the list of objects anew, with room for @n. */
+static void e_prj_objects_forget(int n)
+{
+ while (g_prj_nobjects > 0)
+  FREE(g_prj_objects[--g_prj_nobjects]);
+ if (g_prj_objects)
+  FREE(g_prj_objects);
+ g_prj_objects = MALLOC(sizeof *g_prj_objects * (size_t)(n + 1));
+}
 
 /**
  * e_build_record_begin - Read the records of the folder a build runs in.
@@ -702,34 +714,24 @@ static int e_build_stat(const char *output, struct stat *st)
 }
 
 /**
- * e_build_current - Is an output up to date: built here, and no older than
- * what it is made of?
- * @output: the output; @source: the file it is made of, or NULL;
- * @since: it must be no older than this time, or 0; @newest: raised to the
- * output's time when it exists, or NULL; @out_st: receives its stat when it
- * exists, or NULL.
+ * e_build_current - Is an output the one this editor built here?
+ * @output: the output; @out_st: receives its stat when it exists, or NULL.
  *
- * The build's one up-to-date rule.  A time stamp alone never makes a shipped
- * file current: the record of what this editor built must hold this very
+ * What it was made of is its record's mark (wpe_startcmd_made_from), never an
+ * order of file times.  A time stamp alone never makes a shipped file
+ * current: the record of what this editor built must hold this very
  * file (device, inode, times, size).  So the first F9 in a fresh clone
  * builds once, then "nothing to build" works as it always did.
  * Return: 1 when the output is current.
  */
-static int e_build_current(const char *output, const char *source, M_TIME since, M_TIME *newest,
-                           struct stat *out_st)
+static int e_build_current(const char *output, struct stat *out_st)
 {
- struct stat st, sb;
+ struct stat st;
 
  if (e_build_stat(output, &st))
   return(0);
  if (out_st)
   *out_st = st;
- if (newest && st.st_mtime > *newest)
-  *newest = st.st_mtime;
- if (source && (e_build_stat(source, &sb) || st.st_mtime < sb.st_mtime))
-  return(0);
- if (st.st_mtime < since)
-  return(0);
  return(wpe_startcmd_built_here(&g_built, output, &st));
 }
 
@@ -805,15 +807,16 @@ static void e_build_real_name(const char *path, char out[WPE_PATH_SIZE])
 /**
  * e_build_source_mark - The word that stands for one compile.
  * @source: the file as the build names it; @words/@n: the compile's command
- * line; @mark: receives the word.
+ * line; @headers: what e_check_header found the headers to be; @mark:
+ * receives the word.
  *
- * What the user gets: an object is kept while its source is the very file it
- * was made of, under that name, and the compiler is asked the same.  Changed
- * flags compile again, and so does an older file moved over the source; a
- * source dated ahead of the clock is compiled once.
+ * What the user gets: an object is kept while its source and headers are the
+ * very files it was made of, under those names, and the compiler is asked the
+ * same.  Changed flags compile again, and so does an older file moved over the
+ * source or a header; one dated ahead of the clock is compiled once.
  */
 static void e_build_source_mark(const char *source, char *const *words, int n,
-                                char mark[E_MARK_ROOM])
+                                unsigned long long headers, char mark[E_MARK_ROOM])
 {
  char path[WPE_PATH_SIZE], named[WPE_PATH_SIZE], state[WPE_PATH_MSG_MAX];
  unsigned long long hash;
@@ -831,23 +834,47 @@ static void e_build_source_mark(const char *source, char *const *words, int n,
  for (i = 0; i < n; i++)
   if (words[i])
    hash = wpe_progname_hash(hash, words[i]);
- e_build_mark(mark, hash);
+ WPE_FMT_SHOWN(state, "%016llx", headers);
+ e_build_mark(mark, wpe_progname_hash(hash, state));
+}
+
+/** e_build_file_state - wpe_startcmd_source_state of a file the build names. */
+static const char *e_build_file_state(const char *name, char *state, size_t sz)
+{
+ char path[WPE_PATH_SIZE];
+
+ state[0] = '\0';
+ if (name[0] == DIRC ? !wpe_path_copy(path, sizeof path, name)
+                     : !wpe_path_join(path, sizeof path, g_built.folder, name))
+  wpe_startcmd_source_state(path, state, sz);
+ return(state);
 }
 
 /**
  * e_build_link_mark - The word that stands for what a link is made of: the
- * command's words and, for a project, its library and files.
+ * command's words and the files they name and, for a project, its library
+ * and files.
+ *
+ * The files and not their times against the program's: an object made after
+ * the clock was set back still reaches the program.  The word after -o is the
+ * program the link writes.
  */
 static void e_build_link_mark(char mark[E_MARK_ROOM])
 {
  unsigned long long hash = WPE_HASH_START;
+ char state[WPE_PATH_MSG_MAX];
  int i;
 
  if (e__project)
   hash = wpe_progname_hash(hash, g_prj_mark);
  for (i = 1; i < e_argc; i++)
-  if (e_arg[i])
-   hash = wpe_progname_hash(hash, e_arg[i]);
+ {
+  if (!e_arg[i])
+   continue;
+  hash = wpe_progname_hash(hash, e_arg[i]);
+  if (!e_arg[i - 1] || strcmp(e_arg[i - 1], E_BUILD_OPT_OUTPUT))
+   hash = wpe_progname_hash(hash, e_build_file_state(e_arg[i], state, sizeof state));
+ }
  e_build_mark(mark, hash);
 }
 
@@ -856,14 +883,13 @@ static char g_link_mark[E_MARK_ROOM];  /* and what that link makes it from  */
 
 /**
  * e_p_link_current - Is @program linked, and from what would be linked now?
- * @program: the program, which the link begun next writes; @object: the file
- * it must not be older than, or NULL; @since: the same as a time, or 0.
+ * @program: the program, which the link begun next writes.
  */
-static int e_p_link_current(const char *program, const char *object, M_TIME since)
+static int e_p_link_current(const char *program)
 {
  g_link_program = program;
  e_build_link_mark(g_link_mark);
- return(e_build_current(program, object, since, NULL, NULL) &&
+ return(e_build_current(program, NULL) &&
         wpe_startcmd_made_from(&g_built, program, g_link_mark));
 }
 
@@ -882,9 +908,9 @@ static void e_built_link_begin(void)
  * with no such record is compiled again.
  */
 static int e_build_object_current(const char *object, const char *mark,
-                                  M_TIME *newest, struct stat *st)
+                                  struct stat *st)
 {
- return(e_build_current(object, NULL, 0, newest, st) &&
+ return(e_build_current(object, st) &&
         wpe_startcmd_made_from(&g_built, object, mark));
 }
 
@@ -1052,12 +1078,12 @@ static void e_p_make_link(ECNT *cn)
   }
   e_argc = e_add_arg(&e_arg, estr, 2, e_argc);
   e_argc = e_add_arg(&e_arg, ostr, 3, e_argc);
-  if (e_p_link_current(estr, ostr, 0))
+  if (e_p_link_current(estr))
    linkRequest = 0;
  }
  else
  {
-  if (e_p_link_current(e_prj_program(), NULL, last_time) && !e_p_l_comp)
+  if (e_p_link_current(e_prj_program()) && !e_p_l_comp)
    linkRequest = 0;
  }
  /* Non-GNU compilers (fpc, javac) handle linking internally during
@@ -2941,7 +2967,6 @@ static void e_prog_take_own(const struct e_s_prog *own)
 #define E_BUILD_SRC_MAX 128
 /* The literal options a build adds. */
 #define E_BUILD_OPT_COMPILE "-c"
-#define E_BUILD_OPT_OUTPUT  "-o"
 
 /* The values one single-file build takes, and whose they are. */
 typedef struct {
@@ -3168,16 +3193,16 @@ static void e_comp_step_begin(FENSTER *f, const char *ostr, const char *mark)
  * Return: the current output, or NULL.
  */
 static const char *e_comp_current(FENSTER *f, const char *ostr, char **arg,
-                                  int argc, char mark[E_MARK_ROOM],
-                                  struct stat *st)
+                                  int argc, unsigned long long headers,
+                                  char mark[E_MARK_ROOM], struct stat *st)
 {
  static char estr[WPE_PATH_SIZE];
 
- e_build_source_mark(f->datnam, arg, argc, mark);
- if (e_build_object_current(ostr, mark, NULL, st))
+ e_build_source_mark(f->datnam, arg, argc, headers, mark);
+ if (e_build_object_current(ostr, mark, st))
   return(ostr);
  if (e_comp_own_program(f, estr, sizeof estr) &&
-     e_build_object_current(estr, mark, NULL, st))
+     e_build_object_current(estr, mark, st))
   return(estr);
  return(NULL);
 }
@@ -3347,6 +3372,28 @@ static int e_build_plan_approve(FENSTER *f)
 }
 
 /**
+ * e_comp_headers - The open file's headers, saved and as they now are.
+ * @source: the file; @cn: the desktop; @headers: receives their hash.
+ *
+ * Looked at with or without an object, as that saves them, and before the
+ * compile's mark is made of what they then are.
+ * Return: 1 when one cannot be read, -1 when nothing is to be built (the
+ * user's No to a save: the text on disk is older than the window's), else 0.
+ */
+static int e_comp_headers(char *source, ECNT *cn, unsigned long long *headers)
+{
+ int unread = 0;
+
+ *headers = WPE_HASH_START;
+#ifdef CHECKHEADER
+ unread = e_check_header(source, cn, headers) != 0;
+ if (e_check_header_refused())
+  return(-1);
+#endif
+ return(unread);
+}
+
+/**
  * e_comp_start - Start the compile of the current file (or the project).
  * @f: the window the key was pressed in; @done, @data: what runs when the
  * compile has ended.
@@ -3365,6 +3412,8 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
  char cwd_saved[WPE_PATH_SIZE];
  int i, file = -1, len, argc, cwd_chg = 0; const char *current;
  struct stat obuf[1];
+ unsigned long long headers;
+ int unread;
 
  wpe_ui_trace("e_comp ENTER datnam=%s", f && f->datnam ? f->datnam : "?");
  e__project = e_project_is_open();
@@ -3445,24 +3494,17 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
     relative, so without this they would land in / be looked for in wpe's
     launch directory when it differs from the file's. */
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
- current = e_comp_current(f, ostr, arg, argc, mark, obuf);
-#ifdef CHECKHEADER
- /* The headers are looked at with or without an object: that saves them. */
- int header_stale = e_check_header(fstr, current ? obuf->st_mtime : 0, cn, 0) | !current;
- if (e_check_header_refused())
+ unread = e_comp_headers(fstr, cn, &headers);
+ if (unread < 0)
  {
-  /* No on the question about a header: the text on disk is older than the
-     window's, so nothing is built from it. */
   e_sys_end();
   e_free_arg(arg, argc);
   if (cwd_chg)
    e_build_popd(cwd_saved);
   return(WPE_ESC);
  }
- if (header_stale)
-#else
- if (!current)
-#endif
+ current = e_comp_current(f, ostr, arg, argc, headers, mark, obuf);
+ if (unread || !current)
  {
   if (e_new_message(f))
   {
@@ -7057,16 +7099,11 @@ static int e_chk_read_before(E_HeaderScan *scan, const char *name)
  return(0);
 }
 
-/* The file the look is asked about: its compile's record tells whether it
-   changed, so a source dated ahead of the clock is not compiled at every F9. */
-#define E_CHK_NOT_BY_TIME ((M_TIME)-1)
-
 /**
  * e_chk_scan_file - Queue the headers @file includes.
- * Return: @sw, one more when @file cannot be read, or is newer than @otime
- * where that is a time.
+ * Return: @sw, one more when @file is there and cannot be read.
  */
-static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, int sw)
+static int e_chk_scan_file(E_HeaderScan *scan, const char *file, int sw)
 {
  FILE *fp;
  char *p, str[120], str2[120];
@@ -7076,8 +7113,6 @@ static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, i
 
  if ((fp = wpe_read_stream_open(file, &ask, &o)) == NULL)
   return(e_chk_refused_header(&o, sw));
- if (otime != E_CHK_NOT_BY_TIME && otime < o.mtime)
-  sw++;
  while (fgets(str, 120, fp))
  {
   p = e_chk_next_directive(str, fp);
@@ -7098,10 +7133,30 @@ static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, i
  return(sw);
 }
 
-int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
+/** e_chk_add_state - Put the header @name, as it now is, into @states. */
+static void e_chk_add_state(const char *name, unsigned long long *states)
+{
+ char state[WPE_PATH_MSG_MAX];
+
+ wpe_startcmd_source_state(name, state, sizeof state);
+ *states = wpe_progname_hash(wpe_progname_hash(*states, name), state);
+}
+
+/**
+ * e_check_header - Save the edited headers @file includes, and say what they
+ * then are.
+ * @file: a source; @cn: the desktop; @states: receives a hash of each header's
+ * name, inode, size and time.
+ *
+ * What the user gets: a header replaced by one with an older date, from a
+ * backup or an archive, is compiled, as is one saved after the clock was set
+ * back.
+ * Return: how many headers are there and cannot be read.
+ */
+int e_check_header(char *file, ECNT *cn, unsigned long long *states)
 {
  E_HeaderScan scan;
- int i;
+ int i, unread = 0;
 
  memset(&scan, 0, sizeof scan);
  e_chk_queue(&scan, file);
@@ -7119,7 +7174,11 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
   if (saved < 0)
    break;
   if (!e_chk_read_before(&scan, scan.names[i]) || saved)
-   sw = e_chk_scan_file(&scan, scan.names[i], i ? otime : E_CHK_NOT_BY_TIME, sw);
+  {
+   if (i)
+    e_chk_add_state(scan.names[i], states);
+   unread = e_chk_scan_file(&scan, scan.names[i], unread);
+  }
  }
  for (i = 0; i < scan.n; i++)
   FREE(scan.names[i]);
@@ -7127,7 +7186,7 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
   FREE(scan.names);
  if (scan.read)
   FREE(scan.read);
- return(sw);
+ return(unread);
 }
 #endif
 
@@ -11068,6 +11127,7 @@ static struct {
  char program[WPE_PATH_SIZE]; /* the project's program, placed (e_prj_program) */
  struct stat obuf;
  int lib_remove;           /* a library this editor did not build is in the way */
+ unsigned long long headers; /* what file k's headers were when it was looked at */
  enum e_prj_phase phase;
  e_build_cont done;
  void *data;
@@ -11312,6 +11372,7 @@ static void e_prj_plan_line(WpeStartPlan *plan, const struct e_s_prog *own, int 
 }
 
 static int e_prj_program_path(char *out, size_t sz, struct dirfile *df, const char *exedir);
+static void e_prj_ids_read(const struct dirfile *files);
 static int e_prj_object_of(const struct dirfile *files, const char *file,
   const char *exedir, char *out, size_t sz);
 
@@ -11360,6 +11421,7 @@ static int e_prj_plan_files(WpeStartPlan *plan, const char *exedir)
  if (!df)
   return(0);
  snprintf(source, sizeof source, E_PRJ_SRC_FMT, e_prj_file_name(), "FILES");
+ e_prj_ids_read(df);
  for (k = 0; k < df->anz; k++)
  {
   if (wpe_startplan_operand(named, sizeof named, NULL, df->name[k]) ||
@@ -11651,7 +11713,6 @@ static int e_prj_setup(FENSTER *f)
  char ofile[WPE_PATH_SIZE];
  WpeReadOutcome why;
 
- last_time = (M_TIME) 0;
  e_p_l_comp = 0;
  if (e_new_message(f)) return(WPE_ESC);
  f = cn->f[cn->mxedt];
@@ -11900,6 +11961,88 @@ static int e_prj_one_file(const char *a, const char *b)
  return(!strcmp(one, other));
 }
 
+/* Which file each FILES word is, asked of the disk once for a plan or build. */
+typedef struct {
+ WpeSeen file;                /* known 0 when it cannot be looked at */
+ unsigned long long folder;   /* a hash of its real folder           */
+} E_PrjId;
+static E_PrjId *g_prj_ids;
+static const struct dirfile *g_prj_ids_of;
+
+/** e_prj_ids_read - Look at every file of @files, for e_prj_same_source. */
+static void e_prj_ids_read(const struct dirfile *files)
+{
+ char real[WPE_PATH_SIZE], *slash;
+ int k;
+
+ if (g_prj_ids)
+  FREE(g_prj_ids);
+ g_prj_ids_of = files;
+ if (!(g_prj_ids = MALLOC(sizeof *g_prj_ids * (size_t)(files->anz + 1))))
+  return;
+ for (k = 0; k < files->anz; k++)
+ {
+  memset(&g_prj_ids[k], 0, sizeof g_prj_ids[k]);
+  if (wpe_seen_look_name(files->name[k], 1, &g_prj_ids[k].file))
+  {
+   g_prj_ids[k].file.known = 0;
+   continue;
+  }
+  e_build_real_name(files->name[k], real);
+  if ((slash = strrchr(real, DIRC)))
+   *slash = '\0';
+  g_prj_ids[k].folder = wpe_progname_hash(WPE_HASH_START, real);
+ }
+}
+
+/**
+ * e_prj_same_source - Are FILES words @i and @j one source?
+ *
+ * One file by e_prj_one_file, or two links of one folder to one file: both
+ * read the same headers, so the second gives nothing the first has not.  Not
+ * when the suffixes differ: x.c and x.cc are compiled as two languages.
+ */
+static int e_prj_same_source(const struct dirfile *files, int i, int j)
+{
+ const E_PrjId *a, *b;
+
+ if (e_prj_one_file(files->name[i], files->name[j]))
+  return(1);
+ /* A plan made while a build runs looks at a list of its own. */
+ if (g_prj_ids_of != files)
+  e_prj_ids_read(files);
+ if (!g_prj_ids)
+  return(0);
+ a = &g_prj_ids[i];
+ b = &g_prj_ids[j];
+ return(a->file.known && b->file.known && a->folder == b->folder &&
+        wpe_seen_judge(&a->file, &b->file) != WPE_SEEN_OTHER &&
+        !strcmp(wpe_progname_extension(files->name[i]),
+                wpe_progname_extension(files->name[j])));
+}
+
+/**
+ * e_project_shares_name - Do two files of the open project have the name
+ * @name in different folders?  A breakpoint then needs the whole path.
+ */
+int e_project_shares_name(const char *name)
+{
+ struct dirfile *files = e_project_is_open() && p_v_n ? e_p_get_var("FILES") : NULL;
+ int k, seen = -1, shared = 0;
+
+ for (k = 0; files && !shared && k < files->anz; k++)
+ {
+  if (strcmp(e_prj_object_base(files->name[k]), name))
+   continue;
+  shared = seen >= 0 && !e_prj_one_file(files->name[seen], files->name[k]);
+  if (seen < 0)
+   seen = k;
+ }
+ if (files)
+  freedf(files);
+ return(shared);
+}
+
 /**
  * e_prj_stem_shared - Would the object "stem.o" of @file be another file's?
  *
@@ -11910,10 +12053,12 @@ static int e_prj_one_file(const char *a, const char *b)
 static int e_prj_stem_shared(const struct dirfile *files, const char *file)
 {
  char stem[WPE_PATH_SIZE], other[WPE_PATH_SIZE];
- int k;
+ int k, self = 0;
 
  if (wpe_progname_stem(stem, sizeof stem, file))
   return(0);
+ while (self < files->anz && files->name[self] != file)
+  self++;
  for (k = 0; k < files->anz; k++)
  {
   if (!((!wpe_progname_stem(other, sizeof other, files->name[k]) &&
@@ -11922,7 +12067,8 @@ static int e_prj_stem_shared(const struct dirfile *files, const char *file)
          !strcmp(stem, other))))
    continue;
   /* Last, as it asks the disk. */
-  if (!e_prj_one_file(files->name[k], file))
+  if (self == files->anz ? !e_prj_one_file(files->name[k], file)
+                         : !e_prj_same_source(files, k, self))
    return(1);
  }
  return(0);
@@ -11934,7 +12080,7 @@ static int e_prj_listed_before(const struct dirfile *files, int k)
  int i;
 
  for (i = 0; i < k; i++)
-  if (e_prj_one_file(files->name[i], files->name[k]))
+  if (e_prj_same_source(files, i, k))
    return(1);
  return(0);
 }
@@ -11948,11 +12094,43 @@ static int e_prj_listed_before(const struct dirfile *files, int k)
  */
 static void e_prj_files_mark(const struct dirfile *files, char *mark)
 {
+ /* (fills g_prj_objects, one object a source, for e_prj_library_mark) */
  unsigned long long hash = wpe_progname_hash(WPE_HASH_START, e_prj_library());
+ char object[WPE_PATH_SIZE];
  int k;
 
+ /* The object too: a link that becomes a file of its own changes which
+    objects there are, and no word of FILES. */
+ e_prj_objects_forget(files->anz);
  for (k = 0; k < files->anz; k++)
+ {
   hash = wpe_progname_hash(hash, e_prj_word(files->name[k]));
+  if (e_prj_listed_before(files, k) ||
+      e_prj_object_of(files, files->name[k], e_prog.exedir, object, sizeof object))
+   object[0] = '\0';
+  hash = wpe_progname_hash(hash, object);
+  if (object[0] && g_prj_objects &&
+      (g_prj_objects[g_prj_nobjects] = WpeStrdup(object)) != NULL)
+   g_prj_nobjects++;
+ }
+ e_build_mark(mark, hash);
+}
+
+/**
+ * e_prj_library_mark - The word that stands for a library that holds every
+ * object as it now is.
+ *
+ * What the user gets: an object the library did not take, as ar failed or the
+ * build was stopped, is in it after the next F9, whatever the clock says.
+ */
+static void e_prj_library_mark(char mark[E_MARK_ROOM])
+{
+ unsigned long long hash = wpe_progname_hash(WPE_HASH_START, g_prj_mark);
+ char state[WPE_PATH_MSG_MAX];
+ int i;
+
+ for (i = 0; i < g_prj_nobjects; i++)
+  hash = wpe_progname_hash(hash, e_build_file_state(g_prj_objects[i], state, sizeof state));
  e_build_mark(mark, hash);
 }
 
@@ -11964,21 +12142,25 @@ static void e_prj_files_mark(const struct dirfile *files, char *mark)
  * A library this editor did not build here is no library of the build: every
  * object goes into one made anew, and the shipped one, with any member it
  * carries, is removed before the first insert.  So is one made for other
- * files, as ar never drops a member by itself.  Only a library this editor
- * built is ever added to, so no member of the user's own is lost.
+ * files, as ar never drops a member by itself, and one that may have missed
+ * an object.  Only a library this editor built is ever added to, so no member
+ * of the user's own is lost.
  */
 static void e_prj_library_begin(const struct dirfile *files)
 {
  const char *library = e_prj_library();
+ char mark[E_MARK_ROOM];
  struct stat st;
 
+ e_prj_ids_read(files);
  e_prj_files_mark(files, g_prj_mark);
  if (library[0] == '\0')
   return;
+ e_prj_library_mark(mark);
  if (e_build_stat(library, &st))
   g_prj.exlib = 1;
- else if (!e_build_current(library, NULL, 0, NULL, &st) ||
-          !wpe_startcmd_made_from(&g_built, library, g_prj_mark))
+ else if (!e_build_current(library, &st) ||
+          !wpe_startcmd_made_from(&g_built, library, mark))
   g_prj.exlib = g_prj.lib_remove = 1;
 }
 
@@ -12021,15 +12203,14 @@ static void e_prj_object_name(int k)
 static int e_prj_object_current(int k)
 {
  char mark[E_MARK_ROOM];
+ int unread = 0;
 
- e_build_source_mark(g_prj.df->name[k], g_prj.arg, g_prj.argc, mark);
- if (!e_build_object_current(g_prj.ofile, mark, &last_time, &g_prj.obuf))
-  return(0);
+ g_prj.headers = WPE_HASH_START;
 #ifdef CHECKHEADER
- return(!e_check_header(g_prj.df->name[k], g_prj.obuf.st_mtime, g_prj.cn, 0));
-#else
- return(1);
+ unread = e_check_header(g_prj.df->name[k], g_prj.cn, &g_prj.headers);
 #endif
+ e_build_source_mark(g_prj.df->name[k], g_prj.arg, g_prj.argc, g_prj.headers, mark);
+ return(!unread && e_build_object_current(g_prj.ofile, mark, &g_prj.obuf));
 }
 
 /**
@@ -12056,7 +12237,9 @@ static int e_prj_save_file(int k)
 static int e_prj_save_headers(int k)
 {
 #ifdef CHECKHEADER
- (void)e_check_header(g_prj.df->name[k], 0, g_prj.cn, 0);
+ unsigned long long states = WPE_HASH_START;
+
+ (void)e_check_header(g_prj.df->name[k], g_prj.cn, &states);
  return(!e_check_header_refused());
 #else
  (void)k;
@@ -12097,7 +12280,7 @@ static int e_prj_compile_file(int k)
 
  /* Before the file's own words join the line, and before the compiler
     reads the source: an edit made while it compiles is seen next time. */
- e_build_source_mark(g_prj.df->name[k], g_prj.arg, g_prj.argc, mark);
+ e_build_source_mark(g_prj.df->name[k], g_prj.arg, g_prj.argc, g_prj.headers, mark);
  g_prj.argc = e_add_arg(&g_prj.arg, g_prj.df->name[k], g_prj.argc, g_prj.argc);
 #ifndef NO_MINUS_C_MINUS_O
  g_prj.argc = e_add_arg(&g_prj.arg, "-o", g_prj.argc, g_prj.argc);
@@ -12161,32 +12344,14 @@ static int e_prj_is_program_object(void)
 }
 
 /**
- * e_prj_inserted_after_compile - Is a freshly compiled object put into the
- * library at once?  The test the project build has always made.
- */
-static int e_prj_inserted_after_compile(void)
-{
- char plain[WPE_PATH_SIZE];
- const char *base = e_prj_object_base(e_prj_plain_object(plain, sizeof plain));
- const char *program = e_prj_program();
- size_t len = strlen(program);
-
- if (g_prj.exlib || e_prj_library()[0] == '\0' || !strcmp(base, "main.o"))
-  return(0);
- return(strncmp(program, base, len) || plain[len] == '.');
-}
-
-/**
  * e_prj_library_step_begin - A step is about to write the project's library.
  *
- * One being made anew does not hold every file until the build ends
- * (e_prj_finish), so no step of it says what it was made from.
+ * It may not hold every object until the build ends (e_prj_finish), so no
+ * step of it says what it was made from.
  */
 static void e_prj_library_step_begin(void)
 {
  e_built_step_begin(e_prj_library(), NULL);
- if (!g_prj.exlib)
-  e_built_step_from(g_prj_mark);
 }
 
 /**
@@ -12217,7 +12382,9 @@ static int e_prj_insert(enum e_prj_phase next)
 static int e_prj_after_compile(void)
 {
  g_prj.phase = PRJ_INSERTED;
- if (e_prj_inserted_after_compile())
+ /* A library in place takes each object as it is compiled; one being made
+    anew takes them all in e_prj_link_arg. */
+ if (!g_prj.exlib && e_prj_library()[0] != '\0' && !e_prj_is_program_object())
   return(e_prj_insert(PRJ_INSERTED));
  return(E_PRJ_GO_ON);
 }
@@ -12248,7 +12415,7 @@ static int e_prj_link_arg(void)
   e_argc = e_add_arg(&e_arg, g_prj.ofile, e_argc, e_argc);
   return(E_PRJ_GO_ON);
  }
- if (g_prj.exlib || !e_build_current(e_prj_library(), g_prj.ofile, 0, NULL, NULL))
+ if (g_prj.exlib)
   return(e_prj_insert(PRJ_NEXT));
  return(E_PRJ_GO_ON);
 }
@@ -12279,7 +12446,7 @@ static int e_prj_look_at_file(void)
   return(E_PRJ_WAIT);
  }
  e_prj_object_name(k);
- current = e_prj_object_current(k);
+ current =e_prj_object_current(k);
 #ifdef CHECKHEADER
  if (e_check_header_refused())
  {
@@ -12330,8 +12497,8 @@ static int e_prj_ranlib(void)
 }
 
 /**
- * e_built_note_whole - A library made anew holds every object: say from what.
- * @library: the library; @mark: the files it was made for.
+ * e_built_note_whole - A library holds every object: say from what.
+ * @library: the library; @mark: the word of e_prj_library_mark.
  *
  * Said only at the end of the build, so a build that stopped half way leaves
  * a library the next F9 makes anew, with no file missing from it.
@@ -12340,7 +12507,8 @@ static void e_built_note_whole(FENSTER *f, const char *library, const char *mark
 {
  struct stat st;
 
- if (!g_built_ready || !e_build_current(library, NULL, 0, NULL, &st))
+ if (!g_built_ready || !e_build_current(library, &st) ||
+     wpe_startcmd_made_from(&g_built, library, mark))
   return;
  wpe_startcmd_note_made(&g_built, library, &st, mark);
  if (g_built.dirty && wpe_startcmd_built_save(&g_built))
@@ -12367,10 +12535,14 @@ static int e_prj_finish(void)
  void *data = g_prj.data;
  int k;
 
- if (g_prj.exlib && g_prj.libsw)
-  e_built_note_whole(e_prj_top(), e_prj_library(), g_prj_mark);
  if (e_prj_library_in_link())
+ {
+  char mark[E_MARK_ROOM];
+
+  e_prj_library_mark(mark);
+  e_built_note_whole(e_prj_top(), e_prj_library(), mark);
   e_argc = e_add_arg(&e_arg, e_prj_library(), e_argc, e_argc);
+ }
  freedf(g_prj.df);
  g_prj.df = NULL;
  df = e_prj_var(E_PRJ_VAR_LDFLAGS);
