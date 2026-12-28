@@ -157,17 +157,17 @@ def test_a_kill_before_anyone_looked_still_gives_back_what_a_command_changed(tmp
 
 # @scenario SC-ai-open-run-20
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
-@pytest.mark.parametrize("doubt", ["open-other-boot", "open-clock-set"])
+@pytest.mark.parametrize("doubt", ["open-other-boot:1", "open-clock-set:1"], ids=["open-other-boot", "open-clock-set"])
 def test_no_date_counts_after_another_boot_or_a_clock_that_was_set(tmp_path, git, doubt):
     """The times cannot be compared: r leaves what only a command changed, and each file is named."""
     ws, names = _many(tmp_path, git, "for f in m*.txt; do echo run > $f; [ $f = m199.txt ] && break; done; "
                       ": > began; read x < go")
-    if doubt == "open-clock-set":
-        ws.env["XWPE_TEST_FAULT"] = doubt + ":1"    # the first editor: its clock is set back under the run
+    if doubt.startswith("open-clock-set"):
+        ws.env["XWPE_TEST_FAULT"] = doubt           # the first editor: its clock is set back under the run
     touched = _killed_after_the_writes(ws, names, "m199.txt")
     ws.env.pop("XWPE_TEST_FAULT", None)
-    if doubt == "open-other-boot":
-        ws.env["XWPE_TEST_FAULT"] = doubt + ":1"
+    if doubt.startswith("open-other-boot"):
+        ws.env["XWPE_TEST_FAULT"] = doubt
     with ws.start() as s:
         assert wait_screen(s, "ended while the assistant worked", 30), shown(s)
         ws.open_it()
