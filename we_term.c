@@ -2800,22 +2800,23 @@ static void e_t_block_fill(void)
 static mmask_t e_t_sgr_bstate(int b, int final);
 
 /* The bytes at the head of the block that wait for the rest of a mouse key or
-   its report: how many, until when, and whether the key itself is whole.
-   Nothing waits for them: the next read the keyboard wakes finds them. */
-static int s_t_held_len, s_t_held_report;
+   its report: how many, how many make the report whole (0 while the key itself
+   is not) and until when.  Nothing waits for them: the next read the keyboard
+   wakes finds them. */
+static int s_t_held_len, s_t_held_need;
 static long s_t_held_until;
 
 /**
  * e_t_block_hold - Leave what the block holds there for the bytes still to come.
- * @report: 1 when the mouse key is whole and its report is not.
+ * @need: how many bytes make the report whole, 0 while its key is not.
  * Return: E_T_NO_BYTE, what a read with no key gives.
  */
-static int e_t_block_hold(int report)
+static int e_t_block_hold(int need)
 {
  if (s_t_held_len == 0)
   s_t_held_until = (long)wpe_clock_ms() + E_T_REPORT_HELD_MS;
  s_t_held_len = e_t_block_left();
- s_t_held_report = report;
+ s_t_held_need = need;
  return(E_T_NO_BYTE);
 }
 
@@ -2825,10 +2826,17 @@ static int e_t_block_held_too_long(void)
  return(s_t_held_len > 0 && (long)wpe_clock_ms() >= s_t_held_until);
 }
 
-/** e_t_block_drop_stale - Throw away a report whose rest never came. */
+/**
+ * e_t_block_drop_stale - Throw away a report whose rest never came.  What
+ * waits to be read is read first: a rest that came in time while the editor
+ * was busy is there, and makes the report whole.
+ */
 static void e_t_block_drop_stale(void)
 {
- if (!e_t_block_held_too_long() || !s_t_held_report)
+ if (!e_t_block_held_too_long() || s_t_held_need == 0)
+  return;
+ e_t_block_fill();
+ if (e_t_block_left() >= s_t_held_need)
   return;
  s_t_block_at += s_t_held_len;
  s_t_held_len = 0;
@@ -2876,7 +2884,7 @@ static int e_t_block_mouse(int n)
  if (e_t_block_left() < n + E_T_REPORT_BYTES)
   e_t_block_fill();
  if (e_t_block_left() < n + E_T_REPORT_BYTES)
-  return(e_t_block_hold(1));
+  return(e_t_block_hold(n + E_T_REPORT_BYTES));
  report = s_t_block + s_t_block_at + n;
  memset(&ev, 0, sizeof ev);
  ev.bstate = e_t_report_bstate(report[0] - E_T_REPORT_BUTTON);

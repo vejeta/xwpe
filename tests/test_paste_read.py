@@ -214,6 +214,30 @@ def test_a_report_whose_rest_never_comes_keeps_no_later_key(tmp_path):
     assert disk.rstrip("\n") == text + "Q", repr(disk[-60:])
 
 
+def test_a_report_whose_rest_came_while_the_editor_was_busy_is_a_click(tmp_path):
+    """The rest of a report comes at once, but the editor is too busy to read
+    it for longer than it holds half a report: it is a click all the same."""
+    paste = PASTE_BEG + _rows(600) + PASTE_END
+    want = _saved_after_a_click(tmp_path / "alone", "tmux-256color", [paste, CLICK, "Q"])
+    where = tmp_path / "busy"
+    where.mkdir()
+    with WpeSession(str(where), "", filename="t.txt",
+                    env_extra={"TERM": "tmux-256color"}) as s:
+        s.key(paste + CLICK[:4], delay=0.3)
+        assert wait_screen(s, "row 0599", 60), _screen(s)
+        s._read_for(1.0, 1.0)
+        os.kill(s.proc.pid, signal.SIGSTOP)
+        try:
+            s.key(CLICK[4:] + "Q", delay=0)
+            s._read_for(1.5, 1.5)   # longer than the editor holds a half report
+        finally:
+            os.kill(s.proc.pid, signal.SIGCONT)
+        assert wait_until(s, lambda: "Q" in _screen(s), 60, "the typed letter")
+        s.save()
+        got = s.text()
+    assert got == want, repr(got[-80:])
+
+
 def test_a_question_opens_while_half_a_mouse_report_waits(tmp_path):
     """Paste, Alt-X and the first bytes of a report in one write: the save
     question opens and takes its answer."""
