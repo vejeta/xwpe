@@ -51,6 +51,8 @@
                                    gives the stop another cause              */
 #define DAP_NO_BP_ID        0
 #define DAP_FIRST_REALTIME_SIGNAL 32
+#define DAP_VERB_CONTINUE  "continue"
+#define DAP_AT_BRK_MAX     32  /* threads at a breakpoint remembered for one stop */
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
@@ -240,6 +242,11 @@ struct e_dap_session {
  int           n_panic_ids;
  int           stop_hit_panic; /* the last stopped event was a hit on one of them */
  int           stop_only_panic; /* and on none of the user's breakpoints */
+ int           at_brk[DAP_AT_BRK_MAX];     /* lldb-dap: the threads told at a breakpoint at this stop */
+ int           n_at_brk;
+ int           was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
+ int           n_was_at_brk;
+ int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
  char          out_at[E_DAP_ADDRESS_MAX]; /* where a way out ends, "" for none */
@@ -1144,6 +1151,21 @@ static void dap_out_end(e_dap_session *s)
 }
 
 /**
+ * dap_leave_breakpoints - The program goes on: keep which threads stood at a
+ * breakpoint, so lldb-dap telling them again is not taken for a new hit.
+ * @s: the session; @verb: the request that resumes.
+ *
+ * Continue takes every thread from its place, so none is kept for it.
+ */
+static void dap_leave_breakpoints(e_dap_session *s, const char *verb)
+{
+ memcpy(s->was_at_brk, s->at_brk, sizeof s->was_at_brk);
+ s->n_was_at_brk = strcmp(verb, DAP_VERB_CONTINUE) ? s->n_at_brk : 0;
+ s->n_at_brk = 0;
+ s->brk_news = 0;
+}
+
+/**
  * dap_send_resume - Send a request that lets the stopped thread go on.
  * @s: the session; @verb: "continue", "next", "stepIn" or "stepOut".
  * Return: its seq, or DAP_NO_SEQ when it was not sent.
@@ -1153,6 +1175,7 @@ static int dap_send_resume(e_dap_session *s, const char *verb)
  struct json_object *args = json_object_new_object();
 
  json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
+ dap_leave_breakpoints(s, verb);
  return dap_send_owned(s, verb, args, DAP_REQ_RESUME);
 }
 
@@ -1433,10 +1456,43 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
  return s ? s->stop_hit_panic : 0;
 }
 
+/**
+ * dap_met_breakpoint_beside - Did a thread beside the one in focus come to a
+ * breakpoint at this stop?
+ * @s: the session; @body: the `stopped` event's body.
+ *
+ * lldb-dap says it once: gone on from, the breakpoint is never told again, so
+ * this is the stop to show.  A thread that stood at a breakpoint at the stop
+ * stepped from was shown or left then, and a Pause's stop is the user's own.
+ * Return: 1 when it did.
+ */
+static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
+{
+ const char *why = obj_str(body, "reason");
+ int id = obj_int(body, "threadId", 0), i;
+
+ if (!s->lldb || !why || strcmp(why, DAP_REASON_BREAKPOINT))
+  return 0;
+ if (s->n_at_brk < DAP_AT_BRK_MAX)
+  s->at_brk[s->n_at_brk++] = id;
+ if (!obj_bool(body, "preserveFocusHint") || s->brk_news || s->pause_pending ||
+     (s->run == DAP_RUN_LOCATING && !strcmp(s->stop_reason, DAP_REASON_PAUSE)))
+  return 0;
+ for (i = 0; i < s->n_was_at_brk; i++)
+  if (s->was_at_brk[i] == id)
+   return 0;
+ return 1;
+}
+
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
- if (dap_stop_is_beside_the_focus(s, body))
-  return;
+ int news = dap_met_breakpoint_beside(s, body);
+
+ if (!news && (s->brk_news || dap_stop_is_beside_the_focus(s, body)))
+  return;                      /* the focus event after a breakpoint taken is left too */
+ if (news && s->run == DAP_RUN_LOCATING)
+  s->run = DAP_RUN_GOING;      /* the focus event came first: ask where this one is */
+ s->brk_news = news;
  dap_note_panic_hit(s, body);
  if (dap_out_met_by_another(s, body))
   return;

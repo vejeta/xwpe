@@ -658,6 +658,79 @@ def _go_to_line(w, line):
     w.key("\r", delay=0.6)
 
 
+# `worker` calls wake() over and over, `other` spins until wake() has counted and then comes to its
+# own line.  F8 over wake() ends about when `other` reaches its breakpoint, often at the same stop.
+TWO_MEET = """use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+static GO: AtomicU64 = AtomicU64::new(0);
+#[inline(never)]
+fn wake() {
+    GO.fetch_add(1, SeqCst);
+}
+fn worker() {
+    loop {
+        wake();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+fn other() {
+    let mut met = 0u64;
+    loop {
+        while GO.load(SeqCst) == met { std::hint::spin_loop(); }
+        met += 1;
+        std::hint::black_box(met);
+    }
+}
+fn main() {
+    let a = std::thread::spawn(FIRST);
+    let b = std::thread::spawn(SECOND);
+    a.join().unwrap();
+    b.join().unwrap();
+}
+"""
+TWO_MEET_WAKE, TWO_MEET_AFTER, TWO_MEET_MET = 9, 10, 17
+TWO_MEET_ROUNDS = 5
+TWO_MEET_PRESSES = 8          # Run at most this often to stand on the call of wake() again
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,second", [("worker", "other"), ("other", "worker")],
+                         ids=["worker-first", "other-first"])
+def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, first, second):
+    """F8 over a call that lets another thread come to a breakpoint: that hit is
+    shown, at the F8 or at the next Run.  lldb tells it once, also when the step
+    ends at the same stop, and a hit passed by there is lost."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    source = TWO_MEET.replace("FIRST", first).replace("SECOND", second)
+    with WpeSession(str(tmp_path), source, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        for line in (TWO_MEET_WAKE, TWO_MEET_MET):
+            _go_to_line(w, line)
+            w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after(*keys):
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(*keys, delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
+            return w.mark_line()
+
+        line = stop_after(CTRL_G, "r")
+        for _ in range(TWO_MEET_ROUNDS):
+            for _ in range(TWO_MEET_PRESSES):
+                if line == TWO_MEET_WAKE:
+                    break
+                line = stop_after(CTRL_G, "r")
+            assert line == TWO_MEET_WAKE, "never on the call of wake():\n" + _text(w)
+            line = stop_after(F8)
+            if line == TWO_MEET_AFTER:          # the step ended first: the hit is still to come
+                line = stop_after(CTRL_G, "r")
+            assert line == TWO_MEET_MET, "F8 over wake() lost the other thread's breakpoint:\n" + _text(w)
+
+
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("name,filename,text,line,tools,env",
                          [pytest.param(*c, id=c[0]) for c in SORT_CASES])
