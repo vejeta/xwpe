@@ -59,6 +59,7 @@ def _git_repo(tmp_path):
                      cwd=tmp_path, check=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     g("init", "-q")
+    host_git.name_its_user(tmp_path)       # the commit of a review is the editor's, and has no -c of the row's
     (tmp_path / "t.c").write_text(ORIG)
     g("add", "t.c")
     g("commit", "-q", "-m", "seed")
