@@ -645,11 +645,14 @@ static int s_t_looking;
  * a command: curses is told not to make function keys of it (keypad off) and
  * the decoder makes a key of each byte (wpe_keydec_set_literal).  Both go
  * back as they were when the paste ends or the terminal changes hands.
+ * Before curses has started there is no window to tell: NetBSD's own curses
+ * ends the program when it is given none.
  */
 static void e_t_paste_text_mode(int on)
 {
 #ifdef NCURSES
- keypad(stdscr, on ? FALSE : TRUE);
+ if (stdscr)
+  keypad(stdscr, on ? FALSE : TRUE);
 #endif
  wpe_keydec_set_literal(&s_t_keydec, on);
  if (!on)
