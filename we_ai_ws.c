@@ -4001,6 +4001,13 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 }
 
 static int ws_is_written_since(const char *path);
+static int ws_row_is_left_to_him(const char *path, WpeCkVerdictKind kind, int *gone);
+
+/** ws_kind_says_all - Is one row of this kind all there is to say of a file, without its hunks? */
+static int ws_kind_says_all(WpeCkVerdictKind kind)
+{
+ return kind == WPE_CK_CHANGED_SINCE || kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING;
+}
 
 /**
  * ws_add_change - Add one row to the review.
@@ -4015,17 +4022,22 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
 {
  char *np = ws_strdup(path);
  char row[WPE_PATH_SIZE * 2 + 80];
- int i, same_file, bits = kind == WPE_CK_BITS || kind == WPE_CK_BITS_DOUBT;      /* judged already: what he wrote into the file says nothing of them */
+ int i, same_file, gone = 0, bits = kind == WPE_CK_BITS || kind == WPE_CK_BITS_DOUBT;      /* judged already: what he wrote into the file says nothing of them */
  if (ws_is_run_backup(path) || (!bits && ws_is_user_save(path))) { free(np); return; }
  same_file = *n > 0 && (*c)[*n - 1].path && strcmp((*c)[*n - 1].path, path) == 0;      /* the next hunk of it: judged already */
- if (!bits && same_file && (*c)[*n - 1].kind == WPE_CK_CHANGED_SINCE) { free(np); return; }
- if (!bits && !same_file && ws_is_written_since(path)) {      /* one row, and no hunk of it is the run's to take back */
-  WpeCkVerdict v = wpe_ckrec_verdict_kept(WPE_CK_CHANGED_SINCE, path, WPE_CK_NO_IMAGE);
+ if (!bits && same_file && ws_kind_says_all((*c)[*n - 1].kind)) { free(np); return; }
+ if (!bits && !same_file) {      /* one row, and no hunk of it is the run's to take back */
+  int since = ws_is_written_since(path);
 
-  ws_keep_sentence(&v);
-  kind = v.kind;
-  text = wpe_ckrec_row_text(&v);
-  line = 1;
+  if (since || ws_row_is_left_to_him(path, kind, &gone)) {
+   WpeCkVerdict v = wpe_ckrec_verdict_kept(since ? WPE_CK_CHANGED_SINCE : gone ? WPE_CK_MISSING : WPE_CK_DOUBT,
+                                           path, WPE_CK_NO_IMAGE);
+
+   ws_keep_sentence(&v);
+   kind = v.kind;
+   text = wpe_ckrec_row_text(&v);
+   line = 1;
+  }
  }
  text = ws_row_text(path, text, row, sizeof row);
  if (np) wpe_path_collapse_slashes(np);
@@ -9102,37 +9114,25 @@ static int ws_name_leads_elsewhere(const char *path)
 }
 
 /**
- * ws_rows_leave_to_him - In the review of this run, the rows of a file that may be his are doubts, as at a next start.
- * @c: the review's rows; @n: how many.
+ * ws_row_is_left_to_him - Is this row of the session's review a doubt, as it would be at a next start?
+ * @path: the file; @kind: what the record says of it; @gone: receives 1 when nothing is at the name.
  *
- * What the user gets: r leaves such a file and names it, f asks about it.
+ * What the user gets: r leaves such a file and names it, f asks about it.  Not so for a look that only makes a list,
+ * for a kept review (its list says it), or where r refuses the name by its own words.
  */
-static void ws_rows_leave_to_him(ws_change *c, int n)
+static int ws_row_is_left_to_him(const char *path, WpeCkVerdictKind kind, int *gone)
 {
- char row[WPE_PATH_SIZE * 2 + 80];
- int i;
+ const WpeKeptFile *k;
+ WsIdent now;
+ size_t size;
 
- /* A kept review's rows come from the list, which says it already; a replaced workspace folder is refused by r. */
- if (ck_mode == WS_CK_KEPT || !ws_root_unchanged()) return;
-
- for (i = 0; i < n; i++) {
-  const WpeKeptFile *k = wpe_kept_find(&ck_kept, c[i].path);
-  WpeCkVerdict v;
-  WsIdent now;
-  size_t size;
-
-  if (c[i].folder || c[i].kind == WPE_CK_BITS || c[i].kind == WPE_CK_CANNOT_SAY || c[i].kind == WPE_CK_NOT_READABLE_NOW ||
-      wpe_ckrec_kind_is_kept(c[i].kind) || ws_name_leads_elsewhere(c[i].path))
-   continue;
-  ws_ident_take(c[i].path, &now, &size);
-  if (!(k ? k->asks : ws_nobody_saw_it_written(c[i].path, &now))) continue;
-  v = wpe_ckrec_verdict_kept(now.what == WS_ID_GONE ? WPE_CK_MISSING : WPE_CK_DOUBT, c[i].path, WPE_CK_NO_IMAGE);
-  ws_keep_sentence(&v);
-  free(c[i].text);
-  c[i].text = ws_strdup(ws_row_text(c[i].path, wpe_ckrec_row_text(&v), row, sizeof row));
-  c[i].line = 1;
-  c[i].kind = v.kind;
- }
+ if (ws_names_only || ws_cut.waits || ck_mode == WS_CK_KEPT || !ws_root_unchanged()) return 0;
+ if (kind != WPE_CK_STAYED && kind != WPE_CK_CREATED && kind != WPE_CK_REMOVED) return 0;
+ if (ws_name_leads_elsewhere(path)) return 0;
+ ws_ident_take(path, &now, &size);
+ *gone = now.what == WS_ID_GONE;
+ k = wpe_kept_find(&ck_kept, path);
+ return k ? k->asks : ws_nobody_saw_it_written(path, &now);
 }
 
 /** ws_kept_entry - What the kept list says of one row's file. */
@@ -18505,7 +18505,6 @@ static void ws_look_again(FENSTER *f, ws_change **c, int *n)
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_ids_forget();
  ws_collect_changes(c, n);
- ws_rows_leave_to_him(*c, *n);
  if (ck_kept.n > 0 && ck_mode != WS_CK_KEPT) ws_kept_write(f, WS_LOOK_KEEP_ALL);
  wpe_ai_wait_scope_leave(&scope);
 }
@@ -20212,7 +20211,6 @@ static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, 
  }
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
- ws_rows_leave_to_him(*c, *n);
  ws_round_unread();
  if (ck_mode == WS_CK_GIT) ws_review_note_where();
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);
