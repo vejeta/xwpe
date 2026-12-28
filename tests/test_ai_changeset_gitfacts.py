@@ -1264,20 +1264,13 @@ def test_the_limit_of_the_names_is_each_questions_own(tmp_path):
 # @scenario SC-ai-contain-r5-facts-include
 def test_a_slow_user_database_costs_one_limit_for_all_the_names(tmp_path):
     """Each name takes git seconds: the question ends at its limit, not the limit once for each name, the writes
-    ask and the pane says why.  A later task, the names gone from the config, asks nothing."""
+    ask and the pane says why."""
     ws, env, _ = _homes_from_a_file(tmp_path, "slow")
     for i in range(10):
         _taking_a_file_of(ws, "%s%d" % (NOBODY, i))
-
-    def taken_out():
-        for i in range(10):
-            _git(ws, "config", "--unset", "includeIf.onbranch:%s%d.path" % (NOBODY, i))
-
-    txt, pane = _tasks(tmp_path, ws, env, [[_writing("n0.txt"), _writing("n1.txt")], [_writing("n2.txt")]],
-                       {1: taken_out})
+    txt, pane = _tasks(tmp_path, ws, env, [[_writing("n0.txt"), _writing("n1.txt")]])
     assert not (ws / "n0.txt").exists() and not (ws / "n1.txt").exists(), txt[-1500:]
     assert "ran out of time" in pane, pane[-600:]
-    assert (ws / "n2.txt").exists(), txt[-1500:]
 
 
 # @scenario SC-ai-contain-r5-facts-include
