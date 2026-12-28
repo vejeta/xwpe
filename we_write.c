@@ -5308,12 +5308,15 @@ void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutc
  write_user_saved_hook = fn;
 }
 
-/** What tells whether a folder answers (wpe_write_set_far_hook). */
+/** What tells whether a folder answers, and whether it is past asking (wpe_write_set_far_hook). */
 static int (*write_folder_answers)(const char *folder, int ms);
+static int (*write_folder_spent)(const char *folder);
 
-void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms))
+void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
+                            int (*spent)(const char *folder))
 {
  write_folder_answers = answers;
+ write_folder_spent = spent;
 }
 
 /**
@@ -5369,6 +5372,7 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   o->status = WPE_WRITE_FAILED;
   o->err = ETIMEDOUT;
   o->no_answer = 1;
+  o->asked_no_more = (write_folder_spent != NULL && (*write_folder_spent)(f->dirct));
   write_set_path(o, f->datnam);
   return(-1);
  }
@@ -7985,7 +7989,10 @@ int wpe_write_sentence(char *out, size_t n, const WpeWriteOutcome *o, WpeWriteTh
   write_other_file_sentence(out, n, o, then);
   return((int)strlen(out));
  }
- if (o->no_answer)
+ if (o->asked_no_more)
+  (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder is not answering and is asked no more.  "
+                      "Use Save As into a folder of this machine.", write_base_name(o->path));
+ else if (o->no_answer)
   (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder is not answering.  Nothing was written.",
                       write_base_name(o->path));
  else

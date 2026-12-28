@@ -10,7 +10,6 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -20,6 +19,7 @@
 
 #include "we_child.h"
 #include "we_far.h"
+#include "we_testseam.h"
 
 /** One question on its way: the folder, the child that asks and where its byte comes. */
 typedef struct {
@@ -27,20 +27,19 @@ typedef struct {
  pid_t pid;
  int rd;
  long sent;                      /* when the child was sent, by far_clock_ms */
- long mount;                     /* the mount the folder was on then (far_mount_of) */
 } far_ask_t;
 
 /* The children that did not answer in time.  Such a child is no proof about its
-   folder, so the next question sends another, FAR_PER_FOLDER of them on one mount
-   at most; past that the newest is waited for.  A folder mounted anew since is on
-   another mount and is asked afresh. */
+   folder, so the next question sends another, FAR_LOOK_MAX of them at most; past
+   that the newest is waited for.  A request of the user's still sends one more
+   when the newest is FAR_AGAIN_MS old, up to FAR_ASKED_MAX for the folder: the
+   folder may be mounted anew or answer again, and the old children never hear it.
+   A child that ends gives its place back. */
 #define FAR_STUCK_MAX   64
-#define FAR_PER_FOLDER  3
+#define FAR_LOOK_MAX    3
+#define FAR_ASKED_MAX   16
+#define FAR_AGAIN_MS    10000L
 static far_ask_t far_stuck[FAR_STUCK_MAX];
-
-/* The table of mounts, and the longest of its lines that is read whole. */
-#define FAR_MOUNTS      "/proc/self/mountinfo"
-#define FAR_MOUNT_LINE  8192
 
 /** What sends the signal to a child that did not answer. */
 static int (*far_send)(pid_t pid, int sig) = kill;
@@ -138,64 +137,15 @@ static void far_forget(far_ask_t *a)
  a->path = NULL;
 }
 
-/** far_unescape - Read the \ooo of a name in the table of mounts, in place.  Return: its length. */
-static size_t far_unescape(char *name)
+/** far_held - The children still waiting on @path, after those that ended gave
+ * their places back.  @newest gets the last one sent (-1: none), @used the places
+ * taken by all folders. */
+static int far_held(const char *path, int *newest, int *used)
 {
- const char *from = name;
- char *to = name;
+ int i, held = 0;
 
- while (*from != '\0')
-  if (from[0] == '\\' && from[1] != '\0' && from[2] != '\0' && from[3] != '\0')
-  {
-   *to++ = (char)((from[1] - '0') * 64 + (from[2] - '0') * 8 + (from[3] - '0'));
-   from += 4;
-  }
-  else
-   *to++ = *from++;
- *to = '\0';
- return((size_t)(to - name));
-}
-
-/** far_is_below - Is @path the folder @at, of @n bytes, or inside it? */
-static int far_is_below(const char *path, const char *at, size_t n)
-{
- return(strncmp(path, at, n) == 0 && (n == 1 || path[n] == '\0' || path[n] == '/'));
-}
-
-/**
- * far_mount_of - Which mount the folder @path is on: read from the table of
- * mounts, never from the folder.  Return: its number, 0 where there is no table.
- */
-static long far_mount_of(const char *path)
-{
- char line[FAR_MOUNT_LINE], at[FAR_MOUNT_LINE];
- long id, found = 0;
- size_t n, deepest = 0;
- FILE *fp = fopen(FAR_MOUNTS, "re");
-
- if (fp == NULL)
-  return(0);
- while (fgets(line, sizeof line, fp) != NULL)
- {
-  if (sscanf(line, "%ld %*d %*s %*s %8191s", &id, at) != 2)
-   continue;
-  n = far_unescape(at);
-  if (n >= deepest && far_is_below(path, at, n))      /* a later one lies over an earlier */
-  {
-   deepest = n;
-   found = id;
-  }
- }
- fclose(fp);
- return(found);
-}
-
-/** far_take_stuck - When @path on @mount has all the asking children it may have,
- * move the newest into @a to be waited for again.  Return: 1 when it did, 0 to send one. */
-static int far_take_stuck(const char *path, long mount, far_ask_t *a)
-{
- int i, held = 0, newest = -1;
-
+ *newest = -1;
+ *used = 0;
  for (i = 0; i < FAR_STUCK_MAX; i++)
  {
   if (far_stuck[i].path == NULL)
@@ -205,26 +155,67 @@ static int far_take_stuck(const char *path, long mount, far_ask_t *a)
    far_forget(&far_stuck[i]);              /* it woke: what it found is old */
    continue;
   }
-  if (far_stuck[i].mount != mount || strcmp(far_stuck[i].path, path) != 0)
+  (*used)++;
+  if (strcmp(far_stuck[i].path, path) != 0)
    continue;
   held++;
-  if (newest < 0 || far_stuck[i].sent > far_stuck[newest].sent)
-   newest = i;
+  if (*newest < 0 || far_stuck[i].sent > far_stuck[*newest].sent)
+   *newest = i;
  }
- if (held < FAR_PER_FOLDER)
+ return(held);
+}
+
+/** far_is_spent - Is a folder with @held children, @used places being taken in
+ * all, past sending even a request of the user's? */
+static int far_is_spent(int held, int used)
+{
+ if (held >= FAR_ASKED_MAX)
+  return(1);
+ return(held >= FAR_LOOK_MAX && used >= FAR_STUCK_MAX);   /* no place to remember one more */
+}
+
+/** far_again_ms - How old the newest child is before the user's request sends one more. */
+static long far_again_ms(void)
+{
+ int shortened = wpe_test_fault_count(WPE_TEST_FAULT_FAR_AGAIN);
+
+ if (shortened > 0)
+  return(shortened);
+ return(FAR_AGAIN_MS);
+}
+
+/** far_take_stuck - When no child is to be sent for @path, move the newest one
+ * that waits there into @a to be waited for again.  @asked: the user asked for
+ * this.  Return: 1 when it did, 0 to send one. */
+static int far_take_stuck(const char *path, int asked, far_ask_t *a)
+{
+ int newest, used;
+ int held = far_held(path, &newest, &used);
+
+ if (held < FAR_LOOK_MAX)
+  return(0);
+ if (asked && !far_is_spent(held, used) && far_clock_ms() - far_stuck[newest].sent >= far_again_ms())
   return(0);
  *a = far_stuck[newest];
  far_stuck[newest].path = NULL;
  return(1);
 }
 
-/** far_ask_begin - Have a child asking about @path.  Return: 0 when nobody could be sent. */
-static int far_ask_begin(const char *path, far_ask_t *a)
+int wpe_far_asks_no_more(const char *path)
 {
- long mount = far_mount_of(path);
+ int newest, used;
+ int held = far_held(path, &newest, &used);
+
+ return(far_is_spent(held, used));
+}
+
+/** far_ask_begin - Have a child asking about @path, for a request of the user's
+ * when @asked.  Return: 0 when nobody could be sent. */
+static int far_ask_begin(const char *path, int asked, far_ask_t *a)
+{
  int p[2];
 
- if (far_take_stuck(path, mount, a))
+ if (far_take_stuck(path, asked, a))
   return(1);
  if (pipe(p) != 0)
   return(0);
@@ -233,7 +224,6 @@ static int far_ask_begin(const char *path, far_ask_t *a)
  a->pid = (a->path != NULL ? far_fork(path, p[1]) : -1);
  a->rd = p[0];
  a->sent = far_clock_ms();
- a->mount = mount;
  close(p[1]);
  if (a->pid >= 0)
   return(1);
@@ -318,23 +308,24 @@ static void far_leave(far_ask_t *a)
  a->path = NULL;
 }
 
-void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answered,
-                              int (*heard)(void *data), void *data)
+/** far_ask_all - wpe_far_answers_as_heard, for a request of the user's when @asked. */
+static void far_ask_all(const char *const *path, int n, int ms, char *answered, int asked,
+                        int (*heard)(void *data), void *data)
 {
  far_ask_t a[WPE_FAR_ASK_MAX];
  int i;
 
  if (n > WPE_FAR_ASK_MAX)
  {
-  wpe_far_answers_as_heard(path + WPE_FAR_ASK_MAX, n - WPE_FAR_ASK_MAX, ms,
-                           answered + WPE_FAR_ASK_MAX, NULL, NULL);
+  far_ask_all(path + WPE_FAR_ASK_MAX, n - WPE_FAR_ASK_MAX, ms,
+              answered + WPE_FAR_ASK_MAX, asked, NULL, NULL);
   n = WPE_FAR_ASK_MAX;
  }
  for (i = 0; i < n; i++)
  {
   answered[i] = 0;
   a[i].path = NULL;
-  if (ms > 0 && !far_ask_begin(path[i], &a[i]))
+  if (ms > 0 && !far_ask_begin(path[i], asked, &a[i]))
    answered[i] = 1;
  }
  if (heard == NULL || (*heard)(data))          /* those nobody could be sent for */
@@ -344,9 +335,23 @@ void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answ
    far_leave(&a[i]);
 }
 
+void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answered,
+                              int (*heard)(void *data), void *data)
+{
+ far_ask_all(path, n, ms, answered, 0, heard, data);
+}
+
 void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered)
 {
  wpe_far_answers_as_heard(path, n, ms, answered, NULL, NULL);
+}
+
+int wpe_far_answers_asked(const char *path, int ms)
+{
+ char yes;
+
+ far_ask_all(&path, 1, ms, &yes, 1, NULL, NULL);
+ return(yes);
 }
 
 int wpe_far_answers(const char *path, int ms)

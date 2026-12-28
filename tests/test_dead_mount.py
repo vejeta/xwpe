@@ -40,7 +40,13 @@ LONG_NAME = "n" * 253
 F3 = "\x1bOR"                      # File Manager
 FIRST_SIGNAL_AT_S = 0.3            # inside the wait for a folder
 CHILDREN_A_FOLDER = 3              # asking children a silent folder may have at once
-SAVES_OVER_TEN_SECONDS = 7         # this many refused Saves, 2.5 s apart
+CHILDREN_WHEN_ASKED = 16           # and at most, when the user goes on asking
+ASKED_AGAIN_S = 10                 # one more for the user when the newest is this old
+PAST_ASKED_AGAIN_S = 10.5          # a wait that is past it
+SAVE_EVERY_S = 2.5                 # one refused Save every this long
+LONG_LIFE_S = 150                  # a mount of a row that asks for longer than MOUNT_LIFE_S
+NO_MORE_TRIES = "asked no more"
+REPLACED_ON_DISK = "was replaced on disk"
 KILL_AT_S = 0.5                    # inside the wait for a folder, time enough for a local copy
 SECOND_SIGNAL_WHILE_COPYING_S = 3.5  # after the question's wait and one copy's, with copies left
 NAMED_AT_START = "could not write beside your files"
@@ -50,7 +56,7 @@ ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
 
 
-def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None):
+def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S):
     """A starter named wpe that mounts the folder at tmp_path/mnt and becomes the editor; the flag that kills it.
     With @standing_in, the editor's working folder is that folder of the mount."""
     flag = tmp_path / "dead"
@@ -58,7 +64,7 @@ def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None):
     (tmp_path / "starter").mkdir()
     starter = tmp_path / "starter" / "wpe"
     words = ["unshare", "-Urm", sys.executable, "-I", DEADFS, str(tmp_path / "mnt"), str(flag),
-             str(int(gui_owner.scaled(MOUNT_LIFE_S))), "--"]
+             str(int(gui_owner.scaled(life))), "--"]
     if standing_in is not None:
         words += ["/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", str(tmp_path / "mnt" / standing_in)]
     words.append(os.path.abspath(wpe_driver.WPE_BIN))
@@ -391,13 +397,41 @@ def test_saves_to_a_dead_folder_leave_a_few_asking_children_that_hold_one_descri
         assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
         w.key("ONE")
         flag.touch()
-        for _ in range(SAVES_OVER_TEN_SECONDS):    # the limit holds however long the asking goes on
-            w.key(F2, delay=2.5)
-            w.key(ESC)
+        for _ in range(CHILDREN_A_FOLDER + 1):     # the last comes too soon after the third for one more
+            _refused_save(w)
         below = descendants(w.proc.pid)            # the mount's server and the asking children
-        held = [descriptor_targets(pid) or [] for pid in below]
-        only_a_pipe = [one for one in held if len(one) == 1 and one[0].startswith("pipe:")]
-        assert len(below) == 1 + CHILDREN_A_FOLDER and len(only_a_pipe) == CHILDREN_A_FOLDER, (below, held)
+        assert len(below) == 1 + CHILDREN_A_FOLDER and len(_askers(w)) == CHILDREN_A_FOLDER, (below, _askers(w))
+
+
+def _refused_save(w):
+    """F2 on a folder that does not answer; the box that says so is read and closed."""
+    w.key(F2, delay=0)
+    assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+    w.key(ESC, delay=0.2)
+    assert wait_until(w, lambda: NO_ANSWER not in _screen(w), END_DEADLINE_S, what="the box to close"), _screen(w)
+
+
+def _askers(w):
+    """The children that ask about a folder: each holds its pipe and nothing else."""
+    held = [descriptor_targets(pid) or [] for pid in descendants(w.proc.pid)]
+    return [one for one in held if len(one) == 1 and one[0].startswith("pipe:")]
+
+
+def _mount_anew(w, flag):
+    """The mount is taken away and mounted anew; what was asked of the old one stays unanswered."""
+    server, = [pid for pid in descendants(w.proc.pid) if "/dev/fuse" in (descriptor_targets(pid) or [])]
+    os.kill(server, signal.SIGUSR1)
+    assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder mounted anew")
+
+
+def _saves(w):
+    """F2 once, past the wait for the folder.  A folder mounted anew can be another device to the
+    editor, which then asks before it writes over the file."""
+    w.key(F2, delay=3)
+    assert NO_ANSWER not in _screen(w), _screen(w)
+    if REPLACED_ON_DISK in _screen(w):
+        w.key("y", delay=3)
+        assert NO_ANSWER not in _screen(w), _screen(w)
 
 
 def _save_as_dead_path(w, tmp_path):
@@ -467,25 +501,119 @@ def test_a_dead_working_folder_opens_the_file_manager_elsewhere(tmp_path, monkey
 
 # @scenario SC-editor-end-164
 @dead_mount
-def test_save_works_again_when_the_folder_answers_again(tmp_path, monkeypatch):
+@pytest.mark.parametrize("refusals", [2, 4, 24])
+def test_save_works_again_when_the_folder_answers_again(tmp_path, monkeypatch, refusals):
     """The folder's mount is taken away and mounted anew: what was asked of the old one stays
-    unanswered, and as many children as a folder may have are waiting on it."""
+    unanswered.  Saves pressed for a minute add one child in ten seconds at most."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        asking = gui_owner.Stopwatch()
+        for number in range(refusals):
+            w._read_for(max(0, number * SAVE_EVERY_S - asking.took()), 0)
+            _refused_save(w)
+        asked_for = asking.took()
+        children = len(_askers(w))
+        at_most = CHILDREN_A_FOLDER + int(asked_for // ASKED_AGAIN_S)
+        assert min(refusals, CHILDREN_A_FOLDER) <= children <= at_most, (children, asked_for)
+        if asked_for > 3 * ASKED_AGAIN_S:             # long enough that the user was given more
+            assert children > CHILDREN_A_FOLDER, (children, asked_for)
+        _mount_anew(w, flag)
+        if refusals >= CHILDREN_A_FOLDER:
+            w._read_for(PAST_ASKED_AGAIN_S, 0)       # the product's own ten seconds, not to be stretched
+        _saves(w)
+        _hang_up(w)
+    assert _rescued(tmp_path) == {}, "the window was still unsaved"
+
+
+# @scenario SC-editor-end-169
+@dead_mount
+def test_save_through_a_link_works_again_when_the_folder_is_mounted_anew(tmp_path, monkeypatch):
+    """The window's folder is a link into the mount."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "mnt" / "d1").mkdir()                # below the mount, for the seeding before it
+    (tmp_path / "link").symlink_to("mnt/d1")
+    with _session(tmp_path, "link/x") as w:
+        assert wait_screen(w, "delta one", END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        for _ in range(CHILDREN_A_FOLDER + 1):
+            _refused_save(w)
+        _mount_anew(w, flag)
+        w._read_for(PAST_ASKED_AGAIN_S, 0)
+        _saves(w)
+        _hang_up(w)
+    assert _rescued(tmp_path) == {}, "the window was still unsaved"
+
+
+# @scenario SC-editor-end-170
+@dead_mount
+def test_save_works_again_when_the_same_mount_answers_again(tmp_path, monkeypatch):
+    """The server lost the requests it had and answers the new ones: no mount changes."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "mnt/a.txt") as w:
         assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
         w.key("ONE")
         flag.touch()
-        for _ in range(CHILDREN_A_FOLDER):
-            w.key(F2, delay=2.5)
-            assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
-            w.key(ESC)
-        server, = [pid for pid in descendants(w.proc.pid) if "/dev/fuse" in (descriptor_targets(pid) or [])]
-        os.kill(server, signal.SIGUSR1)
-        assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder mounted anew")
-        w.key(F2, delay=3)
-        assert NO_ANSWER not in _screen(w), _screen(w)
+        for _ in range(CHILDREN_A_FOLDER + 1):
+            _refused_save(w)
+        flag.unlink()
+        w._read_for(PAST_ASKED_AGAIN_S, 0)
+        _saves(w)
         _hang_up(w)
     assert _rescued(tmp_path) == {}, "the window was still unsaved"
+
+
+# The test's seam: a millisecond stands for the ten seconds.
+ASKED_AT_ONCE = {"XWPE_TEST_FAULT": "far-again:1"}
+
+
+# @scenario SC-editor-end-171
+@dead_mount
+def test_a_folder_asked_to_the_end_is_refused_with_what_to_do_instead(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    with _session(tmp_path, "mnt/a.txt", env=ASKED_AT_ONCE) as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        for _ in range(CHILDREN_WHEN_ASKED - 1):
+            _refused_save(w)
+        assert len(_askers(w)) == CHILDREN_WHEN_ASKED - 1, _askers(w)
+        for _ in range(3):
+            w.key(F2, delay=0)
+            assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+            said = _screen(w)
+            w.key(ESC, delay=0.2)
+            assert wait_until(w, lambda: NO_ANSWER not in _screen(w), END_DEADLINE_S, what="the box to close")
+        assert NO_MORE_TRIES in said, said
+        assert len(_askers(w)) == CHILDREN_WHEN_ASKED, _askers(w)
+        _save_as(w, str(tmp_path / "kept.txt"))
+        w.key("\033s", delay=2)                      # the path typed moved the box there: Save
+        assert wait_until(w, lambda: (tmp_path / "kept.txt").exists(), END_DEADLINE_S, what="Save As"), _screen(w)
+    assert _read(tmp_path / "kept.txt").startswith("ONE")
+
+
+# @scenario SC-editor-end-172
+@dead_mount
+def test_the_editors_own_look_sends_no_child_past_the_first_three(tmp_path, monkeypatch):
+    """Closing an autosaved window asks its folder, and that is no request of the user's to go on."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    conf = tmp_path / ".config" / "xwpe"
+    conf.mkdir(parents=True)
+    (conf / "xwperc").write_text("[General]\nAutosave : 2\nMaxChanges : 2\n")
+    with _session(tmp_path, "mnt/a.txt", env=ASKED_AT_ONCE) as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE", delay=2)
+        flag.touch()
+        for _ in range(CHILDREN_A_FOLDER):
+            _refused_save(w)
+        _close_without_saving(w, tmp_path)
+        assert wait_until(w, lambda: TEXT_OF_THE_FILE not in _screen(w), END_DEADLINE_S,
+                          what="the window to close"), _screen(w)
+        w._read_for(ONE_WAIT_S, 0)
+        assert len(_askers(w)) == CHILDREN_A_FOLDER, _askers(w)
 
 
 def _term_then_kill(w, after):

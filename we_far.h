@@ -35,12 +35,29 @@ void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answ
  * Return: 1 when it does, whatever it answers, and when nobody could be sent to
  * ask; 0 when it is silent, when the child that asked was killed, or when @ms is
  * not above 0.  A child that stayed silent is not taken as proof about its
- * folder: the next question sends another, a few per folder at most.
+ * folder: the next question sends another, a few per folder at most.  This and
+ * the two above are the editor's own looks.
  *
  * What the user gets: the editor learns that a folder is dead without going
  * to sleep on it.
  */
 int wpe_far_answers(const char *path, int ms);
+
+/** wpe_far_answers_asked - wpe_far_answers for what the user asked for (Save,
+ * Save As, the File Manager): past the few, one more child is sent when the
+ * newest is some seconds old, up to a larger limit for the folder.
+ *
+ * What the user gets: pressing again reaches a folder that answers again or was
+ * mounted anew.
+ */
+int wpe_far_answers_asked(const char *path, int ms);
+
+/** wpe_far_asks_no_more - Is @path past that larger limit?
+ *
+ * What the user gets: the editor can tell him to save somewhere else instead of
+ * letting him try for ever.
+ */
+int wpe_far_asks_no_more(const char *path);
 
 /** wpe_far_set_end - Name what gives the descriptor that turns readable when
  * the editor is asked to end (-1: none, or the end is at work already).  Every

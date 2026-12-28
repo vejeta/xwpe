@@ -165,6 +165,7 @@
  X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
  X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)") \
  X(PROCID_MACHINE_UNKNOWN, "procid-machine-unknown", 0, WPE_SEAM_ALWAYS, "the machine id cannot be read, so this machine has no id (we_procid.c)") \
+ X(FAR_AGAIN, "far-again", 0, WPE_SEAM_ALWAYS, "N milliseconds stand for the age of the newest asking child from which a request of the user's sends one more (we_far.c)") \
  X(PROCID_MACHINE_ZEROS, "procid-machine-zeros", 0, WPE_SEAM_ALWAYS, "the system's machine id reads as 32 zeros, an id many machines share (we_procid.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */

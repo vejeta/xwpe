@@ -47,7 +47,10 @@ Bugs fixed in 1.6.x:
   second signal waits for the copies.
 * Save As, the File Manager, or going to a folder froze the editor when the
   folder, one in the list, or the folder you started in was on such a mount.
-* A Save stayed refused after the mount came back.
+* A Save stayed refused after the mount came back, also for a file opened
+  through a link.  Press it again after ten seconds; a folder that stays
+  silent through many tries is given up, and the box says to use Save As into
+  a folder of this machine.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says
   which folder each came from.

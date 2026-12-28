@@ -883,9 +883,9 @@ static void fm_leave_silent_folder(ECNT *cn)
   char home[WPE_PATH_SIZE];
   char *was;
 
-  if(cn->dirct == NULL || wpe_far_answers(cn->dirct, WPE_FAR_ANSWER_MS))
+  if(cn->dirct == NULL || wpe_far_answers_asked(cn->dirct, WPE_FAR_ANSWER_MS))
     return;
-  if(wpe_user_home(home, sizeof home) != 0 || !wpe_far_answers(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
+  if(wpe_user_home(home, sizeof home) != 0 || !wpe_far_answers_asked(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
   {
     if(chdir("/") != 0)
       fm_stand_at_home(cn);               /* not even the root: end as with no home */
@@ -948,7 +948,7 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
 
   if(over == NULL)
     over = cn->f[cn->mxedt];
-  if(!wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
+  if(!wpe_far_answers_asked(dir, WPE_FAR_ANSWER_MS))
   {
     /* it stays where it is: going to sleep on the folder would take the unsaved text along */
     e_say_path_refused(over, "folder", dir, ETIMEDOUT);
