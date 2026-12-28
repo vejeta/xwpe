@@ -722,6 +722,8 @@ def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, firs
             if line == TWO_MEET_AFTER:          # the step ended first: the hit is still to come
                 line = stop_after(CTRL_G, "r")
             assert line == TWO_MEET_MET, "F8 over wake() lost the other thread's breakpoint:\n" + _text(w)
+            line = stop_after(F8)               # the thread shown is the one a step goes to
+            assert line == TWO_MEET_MET + 1, "F8 did not step the thread shown:\n" + _text(w)
             line = stop_after(CTRL_G, "r")
 
 
