@@ -11,12 +11,10 @@ a task go through the same function).
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_steps_at_turn.py
 """
-import os
-
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, WAIT_SCALE, wait_screen,
                         wait_trace, wait_until)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -171,9 +169,7 @@ def _ask_env(tmp_path, reply, delay_ms=ASK_REPLY_DELAY_MS):
 
 def _type_on(s, keys):
     """One key every KEY_GAP_S, whatever the wait scale."""
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(KEY_GAP_S, KEY_GAP_S * 10)
+    s.key_at_his_pace(*keys, pace=KEY_GAP_S)
 
 
 def _start_agent(s, task):

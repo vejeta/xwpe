@@ -128,8 +128,7 @@ class Run:
 
 
 def press(s, key, wait):
-    os.write(s.input_fd, key.encode())
-    s._read_for(wait, wait)
+    s.key_at_his_pace(key, pace=wait)
 
 
 @pytest.mark.parametrize("kind", sorted(k for k in KINDS if k not in ("files", "longwrite", "review", "revert")))   # a review opens by his key alone
@@ -155,7 +154,7 @@ def test_every_kind_waits_for_its_second(tmp_path, kind):
         assert wait_until(s, lambda: quiet_since_the_last_key() or r.answered(), 20,
                           what="the second"), r.ai()[-500:]
         still = r.answered()
-        press(s, r.key, 1.2)
+        press(s, r.key, 0.5)
         assert not early and not still, "the key answered inside the second:\n" + r.scr()
         assert wait_until(s, r.answered, 10, what="the answer after the second"), \
             "one press after the second did not answer:\n" + r.scr()

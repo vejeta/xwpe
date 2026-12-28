@@ -3994,6 +3994,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_harness_tmp.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
+  tests/test_his_pace.py \
   tests/test_host_git.py \
   tests/test_host_tools.py \
   tests/test_input_eof.py \

@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, typed_bytes, wait_question_readable,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, wait_question_readable,
                         wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -42,8 +42,7 @@ def _screen(s):
 
 def _write(s, text, wait):
     """One write to the terminal, then wait: the keys of a user, or of a held key."""
-    os.write(s.input_fd, text.encode())
-    s._read_for(wait, wait)
+    s.key_at_his_pace(text, pace=wait)
 
 
 HOST_ASKS = textwrap.dedent('''\
@@ -207,7 +206,7 @@ def test_three_questions_answered_by_a_user_who_reads(tmp_path):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 3), filename="t.c") as s:
         _first_question(s, tmp_path)
         for n in range(3):
-            _write(s, "y", 1.3)
+            s.key("y", delay=1.3)
         assert wait_until(s, lambda: _answers(tmp_path) == 3, what="three answers"), \
             _read(tmp_path / "answers.txt") + _screen(s)
 
@@ -234,9 +233,7 @@ def _request(s, text="go"):
 
 
 def _type(s, keys, gap=0.2):
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(gap, gap * 10)
+    s.key_at_his_pace(*keys, pace=gap)
 
 
 @pytest.mark.parametrize("typed", ["he", "y", "yy"])
@@ -295,8 +292,7 @@ def test_the_key_alt_a_o_leaves_is_good_for_its_run_only(tmp_path, after, probe)
         _request(s)
         _type(s, "bcdefgh")
         assert wait_trace(s, tmp_path / "ai.trace", "waits for the user", 10), _screen(s)
-        os.write(s.input_fd, (ALT.AI + "o" + after).encode())
-        s._read_for(0.6, 0.6)
+        s.key_at_his_pace(ALT.AI + "o" + after, pace=0.6)
         if after == ESC:
             assert wait_trace(s, tmp_path / "ai.trace", "agent cancelled", 10), _read(tmp_path / "ai.trace")
         elif not marker.exists() and "APPROVE?" in _screen(s):

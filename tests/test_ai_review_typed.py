@@ -9,7 +9,6 @@ tests/test_ai_net_events.py.)
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_review_typed.py
 """
-import os
 import subprocess
 
 import pytest
@@ -17,7 +16,7 @@ import host_git
 import gui_owner
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, OwnWaySession, typed_bytes, wait_box_keys, wait_trace,
+from wpe_driver import (ALT, OwnWaySession, wait_box_keys, wait_trace,
                         open_the_waiting_question)
 from gui_owner import REVIEW_SETTLED
 
@@ -43,9 +42,7 @@ def _screen(s):
 
 
 def _type_on(s, keys, gap=KEY_GAP_S):
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(gap, gap * 10)
+    s.key_at_his_pace(*keys, pace=gap)
 
 
 def _workspace(work, with_git):

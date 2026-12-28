@@ -2156,7 +2156,41 @@ def cols_for(*texts, tail=0, at_least=COLS):
     return max(at_least, longest + tail + SCREEN_ROW_MARGIN)
 
 
-class WpeSession(procinfo.ChildAsker):
+# The second of silence a question waits for is the editor's own (WPE_PAINT_QUIET_TICKS ticks of
+# WPE_PAINT_QUIET_TICK_MS): it lasts the same on a slow machine, whatever the scale of the waits.
+QUIET_SECOND_S = 1.0
+
+
+class HisPace:
+    """The one door for keys pressed at the user's own pace, for the terminal, X11 and Wayland sessions alike.
+
+    The delay of key() is a wait: the scale stretches it, so that a slow machine has the time to paint.  A row
+    about the editor's own second must not have it stretched: at scale 5 "a y 0.3 s after the question" came
+    after 1.5 s, and the editor took it for an answer, as it should.  Here the pause is in real seconds, as a
+    user's fingers are.  What the row then waits for it asks of an owner wait, which is stretched.
+
+    A session gives _press_alone(key), which sends one key and waits for nothing."""
+
+    def key_at_his_pace(self, *keys, pace=0.3):
+        """Press each of @keys and let @pace real seconds go by after it."""
+        for k in keys:
+            self._press_alone(k)
+            self.pause_at_his_pace(pace)
+        return self
+
+    def pause_at_his_pace(self, pace):
+        """Let @pace real seconds go by: less than the editor's second, for a longer one is a wait."""
+        if not 0 <= pace < QUIET_SECOND_S:
+            raise ValueError("a pace of %s s: from %s s on it is a wait, which the scale stretches (key, wait_until)"
+                             % (pace, QUIET_SECOND_S))
+        self._real_time(pace)
+
+    def _real_time(self, seconds):
+        """Let @seconds go by as they are; a session that reads its editor meanwhile has its own."""
+        time.sleep(seconds)
+
+
+class WpeSession(HisPace, procinfo.ChildAsker):
     """A live wpe instance under a pyte-backed pty, with helpers to send
     keys, drive menus, save, and read back the file or the screen.
 
@@ -2583,32 +2617,40 @@ class WpeSession(procinfo.ChildAsker):
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
-            self._note_pressed(k)
-            data = typed_bytes(k, self.typing_codec)
-            done = 0
-            deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
-            # All that is left is written at once, as one write when the
-            # terminal takes it (an escape sequence and a character are never
-            # cut), and the editor's output is read only when the terminal is
-            # full: a blocking write of more than its input queue holds (macOS
-            # keeps about 1 KB, Linux about 20) waits for an editor that waits
-            # for its own output to be read, and the row hangs past its budget.
-            os.set_blocking(self.input_fd, False)
-            try:
-                while done < len(data) and time.time() < deadline:
-                    try:
-                        done += os.write(self.input_fd, data[done:])
-                    except BlockingIOError:
-                        select.select([], [self.input_fd], [], PASTE_POLL_S)
-                        self._drain(PASTE_POLL_S)
-            finally:
-                os.set_blocking(self.input_fd, True)
-            if done < len(data):
-                raise TypedTextError("the terminal took %d of the %d bytes of a key "
-                                     "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+            self._press_alone(k)
             self._drain(delay)
             self.go_to_a_waiting_question()
         return self
+
+    def _press_alone(self, k):
+        """Send the one key @k and wait for nothing."""
+        self._note_pressed(k)
+        data = typed_bytes(k, self.typing_codec)
+        done = 0
+        deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
+        # All that is left is written at once, as one write when the
+        # terminal takes it (an escape sequence and a character are never
+        # cut), and the editor's output is read only when the terminal is
+        # full: a blocking write of more than its input queue holds (macOS
+        # keeps about 1 KB, Linux about 20) waits for an editor that waits
+        # for its own output to be read, and the row hangs past its budget.
+        os.set_blocking(self.input_fd, False)
+        try:
+            while done < len(data) and time.time() < deadline:
+                try:
+                    done += os.write(self.input_fd, data[done:])
+                except BlockingIOError:
+                    select.select([], [self.input_fd], [], PASTE_POLL_S)
+                    self._drain(PASTE_POLL_S)
+        finally:
+            os.set_blocking(self.input_fd, True)
+        if done < len(data):
+            raise TypedTextError("the terminal took %d of the %d bytes of a key "
+                                 "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+
+    def _real_time(self, seconds):
+        """Read what the editor writes for @seconds, as they are and to their end."""
+        self._read_for(seconds, 0)
 
     def burst(self, *keys, delay=0.45):
         """Send every key in ONE write, with no drain between them, then

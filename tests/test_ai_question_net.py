@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, WAIT_SCALE, wait_screen,
                         wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -70,9 +70,7 @@ def _env(tmp_path, reply, policy="ask", delay_ms=REPLY_DELAY_MS):
 
 
 def _type_on(s, keys, gap=KEY_GAP_S):
-    for ch in keys:
-        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
-        s._read_for(gap, gap * 10)
+    s.key_at_his_pace(*keys, pace=gap)
 
 
 def _start(s, key="g", task="go"):
@@ -234,7 +232,7 @@ def test_the_held_enter_that_sent_the_request_answers_nothing(tmp_path):
         s.key(ALT.AI)
         s.key("g")
         s.key("go")
-        os.write(s.input_fd, typed_bytes(RETURN, s.typing_codec))
+        s.key_at_his_pace(RETURN, pace=0)
         assert wait_screen(s, APPROVE), _screen(s)
         _type_on(s, RETURN * 12, gap=0.1)       # held: one every 100 ms, after it opened
         assert not marker.exists(), "a held Enter approved the command"
