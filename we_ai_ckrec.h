@@ -232,6 +232,13 @@ void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkO
    does not list the file while it is still what that save left (a later write lists it again). */
 void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after);
 WPE_CK_RESULT int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now);
+/* The digest of the text that save left ("" when nobody could read it), said after wpe_ckrec_user_saved. */
+void wpe_ckrec_user_saved_text(WpeCkRecord *r, const char *path, const char *hex);
+/* The file was touched since that save: are its bytes to be read, because they may still be what he saved?  Then
+   _still answers from their digest, with @now the look taken before they were read. */
+WPE_CK_RESULT int wpe_ckrec_user_saved_asks_text(WpeCkRecord *r, const char *path, const WpeSeen *now);
+WPE_CK_RESULT int wpe_ckrec_user_saved_still(WpeCkRecord *r, const char *path, const WpeSeen *now,
+                                             const WpeCkText *text);
 /* One of his saves of @path wrote over a file that was not as the checkpoint holds it: the review lists it as
    saved by him.  Said after wpe_ckrec_user_saved; it stays for the rest of the run. */
 void wpe_ckrec_saved_over(WpeCkRecord *r, const char *path);

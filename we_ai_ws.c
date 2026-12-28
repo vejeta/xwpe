@@ -4027,14 +4027,20 @@ static const char *ws_row_text(const char *path, const char *text, char *out, si
  * @path: a file as the review names it.
  *
  * What the user gains: a save of his own is not the assistant's change, so a run that changed nothing
- * ends with no review because he saved a file meanwhile.  A later write of the run lists it again.
+ * ends with no review because he saved a file meanwhile.  A later write of the run lists it again; a
+ * command that only sets its bits does not.
  * Return: 1 when it is.
  */
 static int ws_is_user_save(const char *path)
 {
  WpeSeen now;
+ WpeCkText text;
+ size_t size;
  if (!ck_rec || !path || wpe_seen_look_name(path, 0, &now) != 0) return 0;
- return wpe_ckrec_user_saved_is(ck_rec, path, &now);
+ if (wpe_ckrec_user_saved_is(ck_rec, path, &now)) return 1;
+ if (!wpe_ckrec_user_saved_asks_text(ck_rec, path, &now)) return 0;
+ ws_door_text(path, &text, &size);
+ return wpe_ckrec_user_saved_still(ck_rec, path, &now, &text);
 }
 
 /** The Save under way writes over a file that is not as the checkpoint holds it. */
@@ -4056,8 +4062,7 @@ void wpe_ai_user_saving(const char *path)
  ws_save_is_over_a_change = 0;
  if (!ck_rec || !ck_mode || !path) return;
  if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_seen_known(&now)) {
-  ws_save_is_over_a_change = !wpe_ckrec_user_saved_is(ck_rec, path, &now) &&
-                             wpe_ckrec_written_in_run(ck_rec, &now);
+  ws_save_is_over_a_change = !ws_is_user_save(path) && wpe_ckrec_written_in_run(ck_rec, &now);
   return;
  }
  held = wpe_ckrec_then_of(ck_rec, path, NULL, &then, &why);      /* gone: was it there at the checkpoint? */
@@ -4070,7 +4075,7 @@ void wpe_ai_user_saving(const char *path)
  */
 void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 {
- WpeSeen after;
+ WpeSeen after, read;
  WpeCkText now;
  size_t size;
  (void)f;
@@ -4081,10 +4086,12 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  if (ws_save_is_over_a_change) wpe_ckrec_saved_over(ck_rec, o->path);
  ws_save_is_over_a_change = 0;
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
+ ws_door_text(o->path, &now, &size);
+ if (wpe_seen_look_name(o->path, 0, &read) == 0 && wpe_ckrec_user_saved_is(ck_rec, o->path, &read))
+  wpe_ckrec_user_saved_text(ck_rec, o->path, now.hex);      /* nobody wrote between the save and the reading */
  if (!ws_open_stands) return;
  wpe_paint_test_hold("open-saved");     /* a test ends the editor between the save and its line */
  ws_open_say_path(o->path, WS_OPEN_LATER);
- ws_door_text(o->path, &now, &size);
  ws_open_say_text(WPE_OPENRUN_SAVED, o->path, now.hex);
 }
 

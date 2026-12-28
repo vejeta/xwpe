@@ -98,6 +98,7 @@ typedef struct {
 typedef struct {
  char    *path;
  WpeSeen  seen;
+ WpeCkText text;      /* the text it left */
  int      over;       /* a save of his wrote over a file that was not as the checkpoint holds it */
 } CkUserSave;
 
@@ -1785,7 +1786,11 @@ void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after
  int i;
  if (!r || !after || ckrec_spell(path, p, sizeof p) != 0) return;
  i = ck_saves_find(r, p);
- if (i >= 0) { r->saves[i].seen = *after; return; }
+ if (i >= 0) {
+  if (wpe_seen_judge_untouched(&r->saves[i].seen, after) != WPE_SEEN_SAME) r->saves[i].text.known = 0;
+  r->saves[i].seen = *after;
+  return;
+ }
  if (r->nsaves == r->saves_cap) {
   int cap = r->saves_cap ? r->saves_cap * 2 : CK_GROW_FIRST;
   CkUserSave *ns = realloc(r->saves, (size_t)cap * sizeof *ns);
@@ -1794,10 +1799,10 @@ void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after
   r->saves_cap = cap;
  }
  s = &r->saves[r->nsaves];
+ memset(s, 0, sizeof *s);
  s->path = ckrec_strdup(p);
  if (!s->path) return;
  s->seen = *after;
- s->over = 0;
  r->nsaves++;
 }
 
@@ -1837,6 +1842,37 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
  if (!r || !now || ckrec_spell(path, p, sizeof p) != 0) return 0;
  i = ck_saves_find(r, p);
  return i >= 0 && wpe_seen_judge_untouched(&r->saves[i].seen, now) == WPE_SEEN_SAME;
+}
+
+/** wpe_ckrec_user_saved_text - The digest of the text his last save of a path left (we_ai_ckrec.h). */
+void wpe_ckrec_user_saved_text(WpeCkRecord *r, const char *path, const char *hex)
+{
+ CkUserSave *s = ck_save_of(r, path);
+ if (!s) return;
+ s->text.known = hex[0] != '\0' && WPE_FMT_WHOLE(s->text.hex, "%s", hex) == WPE_FMT_OK;
+}
+
+/** wpe_ckrec_user_saved_asks_text - Can only its bytes tell whether a file is as he saved it (we_ai_ckrec.h)? */
+int wpe_ckrec_user_saved_asks_text(WpeCkRecord *r, const char *path, const WpeSeen *now)
+{
+ const CkUserSave *s = ck_save_of(r, path);
+ return s && s->text.known && wpe_seen_known(now) && wpe_seen_size(&s->seen) == wpe_seen_size(now);
+}
+
+/**
+ * wpe_ckrec_user_saved_still - Is a file that was touched since his save still the text he saved?
+ * @now: the look taken before the text was read; @text: the digest of the text.
+ *
+ * What the user gets: a command that sets the bits of a file he saved, or gives it another name beside its own,
+ * does not make his text the run's, which r would take back.
+ * Return: 1 when it is; the file as it stands is then what his save left.
+ */
+int wpe_ckrec_user_saved_still(WpeCkRecord *r, const char *path, const WpeSeen *now, const WpeCkText *text)
+{
+ CkUserSave *s = ck_save_of(r, path);
+ if (!s || !ck_same_text(&s->text, text)) return 0;
+ s->seen = *now;
+ return 1;
 }
 
 /* ---- the checkpoint's side as lines ------------------------------------------

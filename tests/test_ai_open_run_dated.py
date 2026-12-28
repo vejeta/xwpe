@@ -416,3 +416,35 @@ def test_his_save_of_a_file_the_run_left_alone_is_not_listed(tmp_path, git):
         ws.answer("r")
         assert wait_screen(s, "ALL changes reverted", 30), shown(s)
     assert "// mine" in mine.read_text(), "his save is gone"
+
+
+# @scenario SC-ai-open-run-32
+@GIT
+@pytest.mark.parametrize("then", ["writes-again", "sets-its-bits"])
+def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, git, then):
+    """He saves a file while a command works.  When that command then writes into it, the file is the run's again
+    and has its rows; when it only sets the file's bits, the text is still his and r leaves it."""
+    ws = _ws(tmp_path, git, HOLD + "; " + ("echo run >> t.c" if then == "writes-again" else "chmod 600 t.c"))
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key("// mine\r", delay=0.4)
+        s.key("\033OQ", delay=0.8)            # F2
+        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
+        text = mine.read_text()
+        (ws.dir / "go").write_text("on\n")
+        ws.owed()
+        ws.open_it()
+        assert "saved by you" not in shown(s), shown(s)
+        if then == "writes-again":
+            assert wait_screen(s, "t.c", 20) and "[AI]" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=0 " in ws.trace(), 90, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        screen = shown(s)
+    if then == "writes-again":
+        assert "run\n" not in mine.read_text(), "the run's line stayed\n" + screen
+    else:
+        assert mine.read_text() == text, "his save is gone\n" + screen

@@ -3146,6 +3146,49 @@ static void row_lines_of_one_path(void)
  wpe_ckrec_free(s);
 }
 
+/* @scenario SC-ai-open-run-U20: his save of a file the run had changed is known again from its line, a line cut before
+   its end leaves what the lines before it say, and a write in place after his save makes the file the run's. */
+static void row_lines_of_a_save_over_a_change(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], *text, *more, *cut;
+ WpeCkRecord *r = new_record(BOUND_BIG), *s = new_record(BOUND_BIG);
+ WpeCkText same = { 1, "aa" }, other = { 1, "bb" };
+ WpeSeen saved, now;
+ row_folder(w, sizeof w);
+ put_file(w, "a.c", "then\n");
+ walk_side(r, WPE_CK_THEN, w);
+ text = wpe_ckrec_then_lines(r);
+ path_of(p, sizeof p, w, "a.c");
+ rows++;
+ if (wpe_seen_look_name(p, 0, &saved) != 0) say_fail("save over", "no look at the file");
+ wpe_ckrec_user_saved(r, p, &saved);
+ wpe_ckrec_saved_over(r, p);
+ more = wpe_ckrec_path_lines(r, p);
+ rows++;
+ if (!text || !more || take_lines(s, w, text) != 0 || take_lines(s, w, more) != 0) say_fail("save over", "refused");
+ rows++;
+ if (!wpe_ckrec_user_saved_is(s, p, &saved) || !wpe_ckrec_saved_over_is(s, p)) say_fail("save over", "not known again: %s", more ? more : "NULL");
+ cut = more ? strstr(more, "U ") : NULL;
+ if (cut) cut[strlen("U 1,2")] = '\0';
+ rows++;
+ if (!cut || wpe_ckrec_take_line(s, w, NULL, cut) == 0 || !wpe_ckrec_user_saved_is(s, p, &saved) || !wpe_ckrec_saved_over_is(s, p))
+  say_fail("save over", "a line that was cut changed what was known");
+ wpe_ckrec_user_saved_text(s, p, "aa");
+ rows++;
+ if (chmod(p, 0600) != 0 || wpe_seen_look_name(p, 0, &now) != 0 || wpe_ckrec_user_saved_is(s, p, &now) ||
+     !wpe_ckrec_user_saved_asks_text(s, p, &now) || wpe_ckrec_user_saved_still(s, p, &now, &other) ||
+     !wpe_ckrec_user_saved_still(s, p, &now, &same) || !wpe_ckrec_user_saved_is(s, p, &now))
+  say_fail("save over", "a file whose bits were set is not told by its text");
+ put_file(w, "a.c", "then the run\n");
+ rows++;
+ if (wpe_seen_look_name(p, 0, &now) != 0 || wpe_ckrec_user_saved_is(s, p, &now) || wpe_ckrec_user_saved_asks_text(s, p, &now))
+  say_fail("save over", "a write in place after his save still counts as his");
+ free(more);
+ free(text);
+ wpe_ckrec_free(r);
+ wpe_ckrec_free(s);
+}
+
 /* @scenario SC-ai-open-run-U03: a line that is not whole, or not of this workspace, is refused and changes nothing. */
 static void row_lines_foreign_text(void)
 {
@@ -3309,6 +3352,7 @@ int main(void)
  row_lines_round_trip(BOUND_BIG * 10);
  row_lines_round_trip(BOUND_SMALL);
  row_lines_of_one_path();
+ row_lines_of_a_save_over_a_change();
  row_lines_foreign_text();
  row_lines_other_device();
  remove_test_folder();
