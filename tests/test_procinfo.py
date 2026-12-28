@@ -16,6 +16,7 @@ import pty
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -299,9 +300,13 @@ def _write_script(path, text):
     return path
 
 
+# The name env finds Python by: NetBSD's packages install it under its version only.
+ENV_PYTHON = "python3" if shutil.which("python3") else os.path.basename(sys.executable)
+
+
 def _stub_sleeper(gate, tmp_path):
     """A stub script that stays alive via the program gate."""
-    stub_text = ("#!/usr/bin/env python3\n"
+    stub_text = ("#!/usr/bin/env %s\n" % ENV_PYTHON +
                  "import os\n"
                  "import time\n"
                  "def stay():\n"

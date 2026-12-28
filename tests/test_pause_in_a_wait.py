@@ -51,8 +51,15 @@ def _asleep_s(seconds):
     return round(gui_owner.scaled(seconds))
 
 
-# A call that waits (sleep, read) goes on after a debugger stopped the program in it; FreeBSD's kernel ends it (EINTR).
-A_STOPPED_WAIT_GOES_ON = not sys.platform.startswith("freebsd")
+# A call that waits (sleep, read) goes on after a debugger stopped the program in it.  FreeBSD's kernel ends it (EINTR),
+# and NetBSD's does for the signal of a Pause, which goes to the program there.
+A_STOPPED_WAIT_GOES_ON = not sys.platform.startswith(("freebsd", "netbsd"))
+
+
+def _run_by_this_python(source):
+    """The text of a stand-in, run by the Python the tests run under: NetBSD has no program called python3."""
+    return source.replace("#!/usr/bin/env python3\n", "#!%s -I\n" % sys.executable, 1)
+
 
 PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
             % _asleep_s(8))
@@ -1156,7 +1163,7 @@ def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, i
     """F8 on a read that waits, then Pause: he is paused there with the session alive, on FreeBSD too, where a call at
     that stop brought a box about SIGTRAP.  At the stop of a Pause in a Run his program's functions are called again,
     so what it has written without a line end is shown."""
-    require("gcc", "gdb")
+    require("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     calls, bindir, ws = tmp_path / "calls", tmp_path / "bin", tmp_path / "ws"
     bindir.mkdir()
     ws.mkdir()
@@ -1493,13 +1500,20 @@ def test_f8_after_pause_does_not_stop_on_the_line_he_is_on(tmp_path, interface, 
 
 
 # @scenario SC-debug-172
-@pytest.mark.parametrize("interface", ["mi", "cli"])
-def test_f8_after_pause_stops_at_his_breakpoint_on_the_same_line(tmp_path, interface):
+@pytest.mark.parametrize("interface,threads", [("mi", False), ("cli", False), ("cli", True)],
+                         ids=["mi", "cli", "cli-of-threads"])
+def test_f8_after_pause_stops_at_his_breakpoint_on_the_same_line(tmp_path, interface, threads):
     """The finish ends where he has just set a breakpoint, on the second statement of the line: that stop is his, and
-    the rest of the line waits for his next key."""
+    the rest of the line waits for his next key.  gdb names the thread first in a program that has more than one."""
     require("gcc", "gdb")
-    with WpeSession(str(tmp_path), C_SLEEP_THEN_A_BLOCK, filename="p.c", wait=2.0,
-                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+    env = {"XWPE_GDB_INTERFACE": interface}
+    if threads:
+        stand_in = tmp_path / "bin" / gdb_program()
+        stand_in.parent.mkdir()
+        stand_in.write_text(_gdb_in_other_words(OF_THREADS, english=()))
+        stand_in.chmod(0o755)
+        env.update(XWPE_REAL_GDB=shutil.which(gdb_program()), PATH="%s:%s" % (stand_in.parent, os.environ["PATH"]))
+    with WpeSession(str(tmp_path), C_SLEEP_THEN_A_BLOCK, filename="p.c", wait=2.0, env_extra=env) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
@@ -1589,7 +1603,7 @@ def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stand_in = bindir / gdb_program()
-    stand_in.write_text(HELD_INFO_LINE_SOURCE)
+    stand_in.write_text(_run_by_this_python(HELD_INFO_LINE_SOURCE))
     stand_in.chmod(0o755)
     held, go = tmp_path / "held", tmp_path / "go"
     env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": shutil.which(gdb_program()),
@@ -1628,8 +1642,8 @@ import subprocess
 import sys
 
 REAL = os.environ["XWPE_REAL_GDB"]
-TABLE = ((b"exited normally", b"wurde normal beendet"), (b"exited with code", b"beendet mit Code"))
-ENGLISH = ("C", "POSIX")
+TABLE = @@TABLE@@
+ENGLISH = @@ENGLISH@@
 
 
 def messages_are_english():
@@ -1668,6 +1682,16 @@ while True:
         os.write(1, translated(data))
 sys.exit(gdb.wait())
 '''
+GERMAN = ((b"exited normally", b"wurde normal beendet"), (b"exited with code", b"beendet mit Code"))
+OF_THREADS = ((b"\nBreakpoint 2", b"\nThread 2 \"p.e\" hit Breakpoint 2"),)
+
+
+def _gdb_in_other_words(table, english=("C", "POSIX")):
+    """The stand-in that says the words of @table in another way, unless the language of its messages is @english."""
+    return _run_by_this_python(TRANSLATING_GDB_SOURCE.replace("@@TABLE@@", repr(table))
+                               .replace("@@ENGLISH@@", repr(english)))
+
+
 C_LOCALE_PRINT = ("#include <stdio.h>\n#include <stdlib.h>\n\nstatic const char *v(const char *n)\n{\n"
                   "  const char *s = getenv(n);\n  return s ? s : \"-\";\n}\n\nint main(void)\n{\n"
                   "  printf(\"LC=%s|%s|%s\\n\", v(\"LC_ALL\"), v(\"LC_MESSAGES\"), v(\"LC_CTYPE\"));\n"
@@ -1683,7 +1707,7 @@ def test_gdb_speaks_c_and_his_program_keeps_his_language(tmp_path, interface):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stand_in = bindir / gdb_program()
-    stand_in.write_text(TRANSLATING_GDB_SOURCE)
+    stand_in.write_text(_gdb_in_other_words(GERMAN))
     stand_in.chmod(0o755)
     env = {"XWPE_GDB_INTERFACE": interface, "XWPE_REAL_GDB": shutil.which(gdb_program()),
            "LC_ALL": "de_DE.UTF-8", "LC_MESSAGES": "fr_FR.UTF-8", "LC_CTYPE": None,

@@ -1697,6 +1697,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
                                    void *ud);      /* the adapter's word */
 static void e_d_cursor_brk_clear(void);           /* Go to cursor's (below) */
 static int e_d_gdb_says_signal(const char *line); /* a signal's report (below) */
+static int e_d_gdb_says_breakpoint(const char *line);
 static void e_d_dap_add_start_cursor(void);       /* Go to cursor's (below) */
 static void e_d_cursor_brk_reset(void);           /* Go to cursor's (below) */
 /* The debug adapters' answers on the fd loop (below, after the line
@@ -2180,8 +2181,7 @@ static int e_d_gdb_follow_up_after_finish(void)
  for (i = 0; i < SVLINES; i++)
  {
   if (e_d_line_says_program_exited(e_d_sp[i]) ||
-      !strncmp(e_d_sp[i], e_d_msg[ERR_BREAKPOINT],
-               strlen(e_d_msg[ERR_BREAKPOINT])) ||
+      e_d_gdb_says_breakpoint(e_d_sp[i]) ||
       e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
@@ -23147,6 +23147,7 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 /* A threaded program's report: Thread 2 "name" received signal SIGSEGV */
 #define E_D_GDB_THREAD_LEAD   "Thread "
 #define E_D_GDB_THREAD_SIGNAL " received signal "
+#define E_D_GDB_THREAD_HIT    " hit Breakpoint "
 
 /**
  * e_d_gdb_says_signal - Does a line of gdb's report say a signal stopped
@@ -23160,6 +23161,20 @@ static int e_d_gdb_says_signal(const char *line)
   return(1);
  return(!strncmp(line, E_D_GDB_THREAD_LEAD, sizeof(E_D_GDB_THREAD_LEAD) - 1) &&
         strstr(line, E_D_GDB_THREAD_SIGNAL) != NULL);
+}
+
+/**
+ * e_d_gdb_says_breakpoint - Does a line of gdb's report say a breakpoint
+ * stopped the program?  "Breakpoint 2, main () ..." for a program of one
+ * thread, "Thread 2 "name" hit Breakpoint 2, ..." once it has more.
+ * @line: a line of the report.
+ */
+static int e_d_gdb_says_breakpoint(const char *line)
+{
+ if (!strncmp(line, e_d_msg[ERR_BREAKPOINT], strlen(e_d_msg[ERR_BREAKPOINT])))
+  return(1);
+ return(!strncmp(line, E_D_GDB_THREAD_LEAD, sizeof(E_D_GDB_THREAD_LEAD) - 1) &&
+        strstr(line, E_D_GDB_THREAD_HIT) != NULL);
 }
 
 typedef struct e_d_ga_ctx E_D_GA_CTX;     /* what a chain's steps learn */

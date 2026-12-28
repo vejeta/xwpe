@@ -14768,7 +14768,7 @@ def test_gdb_continue_after_an_owed_interrupt_does_not_stop_falsely(tmp_path):
     breakpoint, and the extra prompt is never taken for a stop.  (Read as
     the stop, it was hidden only because the stop's own `where` put the mark
     right again, so the order of the commands is what this row checks.)"""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5,
                     env_extra=_gdb_stand_in(tmp_path, "quit-on-signal")) as w:
@@ -14843,8 +14843,8 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
     the next line of the user's code.  (Sent first, the step had that
     prompt read as its stop, and only the stop's own `where` put the mark
     right again.)"""
-    _need("gcc", "gdb")
-    fifo = str(tmp_path / GDB_FIFO_NAME)
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
+    fifo =str(tmp_path / GDB_FIFO_NAME)
     os.mkfifo(fifo)
     env = _gdb_stand_in(tmp_path, "quit-before-next")
     env["XWPE_STAND_IN_HOLD"] = "finish"
