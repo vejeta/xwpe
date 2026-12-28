@@ -14,7 +14,7 @@ FM_MIN_W, FM_MAX_W = 55, 77
 FM_MIN_H, FM_MAX_H = 20, 29
 FM_FIRST = 1
 FM_BELOW = 1          # the status row: a smaller screen cuts the window above it
-FM_LEAST_H = 6 + 2 + 1  # never cut below: lists from row 6, two rows, a row under them
+FM_LEAST_H = 3        # never cut below: a field and one row of names
 
 
 def _clamp(value, low, high):

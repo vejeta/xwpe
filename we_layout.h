@@ -120,6 +120,10 @@ void        wpe_box_hide(WpeBox *box);
    pressed after it was shown) or is a place to type or move
    (wpe_paint_modal_getch, keeping what was typed ahead). */
 int         wpe_box_depth(void);
+/* The next box on the screen from stack place *slot on: 1 with the cells it
+   covers in *at and *slot moved past it, 0 when there is none.  For what a
+   display paints over the cells. */
+int         wpe_box_next_shown(int *slot, WpeBoxRect *at);
 /* Does no other box lie over this one?  A box that writes on itself outside its
    own keys (an answer that arrived) asks this first. */
 int         wpe_box_on_top(const WpeBox *box);

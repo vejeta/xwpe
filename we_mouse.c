@@ -378,10 +378,10 @@ int WpeMngMouseInFileManager(FENSTER * f)
         c = AltE;
     }
 
-    if(e_mouse.y == f->a.y + 3 && e_mouse.x >= f->a.x + b->xfa
+    if(e_mouse.y == e_fm_field_row(f) && e_mouse.x >= f->a.x + b->xfa
        && e_mouse.x <= f->a.x + b->xfa + b->xfd)
       c = AltN;
-    else if(e_mouse.y == f->a.y + 3 && e_mouse.x >= f->a.x + b->xda
+    else if(e_mouse.y == e_fm_field_row(f) && e_mouse.x >= f->a.x + b->xda
             && e_mouse.x <= f->a.x + b->xda + b->xdd)
       c = AltD;
     else if(e_mouse.y >= b->fw->ya && e_mouse.y <= b->fw->ye
@@ -1204,9 +1204,10 @@ static int e_eck_window_moved(const EWinDrag *d)
  * @d: the drag; @x, @y: the pointer's cell, changed to the edges' place.
  *
  * A moved window stays on the desk and a corner never lets the window shrink
- * below its minimum.  On a screen smaller than the window or its minimum the
- * left and the top edge still stay on the desk, so the user keeps the title
- * and can drag the window again.
+ * below its minimum, as far as the desk has room for it: where the minimum
+ * would reach past the desk's edge the window is cut there.  No edge leaves
+ * the desk, so the status row stays free and the user keeps the title and the
+ * corners to drag the window again.
  */
 static void e_eck_limit(const EWinDrag *d, int *x, int *y)
 {
@@ -1248,6 +1249,10 @@ static void e_eck_limit(const EWinDrag *d, int *x, int *y)
   if (*y < f->a.y + d->ymin)
    *y = f->a.y + d->ymin;
  }
+ if (*x > MAXSCOL-1)
+  *x = MAXSCOL-1;
+ if (*y > MAXSLNS-2)
+  *y = MAXSLNS-2;
  if (*x < 0)
   *x = 0;
  if (*y < 1)
@@ -1950,6 +1955,14 @@ int e_opt_bs_mouse()
    return(e_mouse_color_entry_code(sw));
 }
 
+/** e_on_list_button - Is the pointer on this button of the list window @f? */
+static int e_on_list_button(const FENSTER *f, E_ListButton button)
+{
+   extern struct mouse e_mouse;
+   return(e_mouse.y == e_list_button_row(f, button)
+	  && e_mouse.x >= f->e.x-9 && e_mouse.x <= f->e.x-3);
+}
+
 int e_data_ein_mouse(f)
      FENSTER *f;
 {
@@ -1986,18 +1999,14 @@ int e_data_ein_mouse(f)
 				&& e_mouse.x < f->e.x) e_eck_mouse(f, 0);
    else if(e_mouse.y >= fw->ya && e_mouse.y <= fw->ye &&
 	e_mouse.x >= fw->xa && e_mouse.x <= fw->xe)  c = AltF;
-   else if(e_mouse.y == f->e.y-2 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = WPE_ESC;
-   else if(wpe_listsel_is_result_kind(kind) && e_mouse.y == f->e.y-4
-	    && e_mouse.x >= f->e.x-9 && e_mouse.x <= f->e.x-3) c = AltS;
-   else if(past_results && e_mouse.y == f->e.y-8 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltA;
-   else if(past_results && e_mouse.y == f->e.y-6 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltE;
-   else if(past_results && e_mouse.y == f->e.y-4 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltD;
-   else if(kind == WPE_LISTKIND_PROJECT_FILES && e_mouse.y == f->e.y-10 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltO;
+   else if(e_on_list_button(f, E_LIST_BUTTON_SAVE)) c = WPE_ESC;
+   else if(wpe_listsel_is_result_kind(kind)
+	    && e_on_list_button(f, E_LIST_BUTTON_SHOW)) c = AltS;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_ADD)) c = AltA;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_EDIT)) c = AltE;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_DELETE)) c = AltD;
+   else if(kind == WPE_LISTKIND_PROJECT_FILES
+	    && e_on_list_button(f, E_LIST_BUTTON_OPTIONS)) c = AltO;
    else c = AltF;
    if (!e_hold_until_release("a click on a list window"))
     return(0);

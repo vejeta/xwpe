@@ -117,6 +117,7 @@ TRACE = "ui.trace"
 
 OPEN_WAIT_S = 12
 BUILD_WAIT_S = 20
+SLOW_BUILD_WAIT_S = 60          # the build of SLOW_SOURCE's functions, on a busy machine
 KEY_WAIT_S = 10
 
 NEEDS_TEXT = "needs a text window"
@@ -708,6 +709,7 @@ def test_enter_in_a_read_only_file_named_like_a_pane_does_not_act_as_the_pane(
 # --- K20: the replay is a second path to the same stale read ------------
 
 # K20
+@pytest.mark.wpe_row_budget(150)     # two waits for a slow build, which takes 80 s on a loaded machine
 def test_a_build_that_ends_behind_a_menu_is_not_read_as_the_project_windows_text(
         tmp_path):
     """The Project window is on top, a slow build runs, and the File menu is
@@ -729,12 +731,12 @@ def test_a_build_that_ends_behind_a_menu_is_not_read_as_the_project_windows_text
         w.key(F9, delay=0.6)             # a compile long enough to end behind a box
         w.key(ALT_F, delay=0.4)          # the File menu takes the screen
         assert wait_until(w, lambda: DEFERRED_BUILD in trace_text(trace),
-                          tmo=BUILD_WAIT_S,
+                          tmo=SLOW_BUILD_WAIT_S,
                           what="the build's end kept behind the File menu"), \
             "%s\ntrace:\n%s" % (screen_text(w), trace_text(trace))
         w.key(ESC, delay=0.6)            # the menu gives the screen back
         assert wait_until(w, lambda: REPLAYED_BUILD in trace_text(trace),
-                          tmo=BUILD_WAIT_S,
+                          tmo=SLOW_BUILD_WAIT_S,
                           what="the build's end shown once the menu closed"), \
             "%s\ntrace:\n%s" % (screen_text(w), trace_text(trace))
         w.key("x", delay=0.8)

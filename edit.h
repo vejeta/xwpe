@@ -549,9 +549,15 @@ typedef struct FLBFF {
  char sw;
  char prj_sel;       /* project-picker mode: FM_PRJ_* (0 when not a picker) */
  int xfa, xfd, xda, xdd;
+ char one_list;      /* too narrow for two lists: only @side's is drawn */
+ char side;          /* FM_SIDE_*: which of the two the keys were last in */
  WpeFieldMemory name_mem;   /* the name entry and the folder entry remember an edit */
  WpeFieldMemory dir_mem;    /* a resize interrupted */
 } FLBFFR;
+
+/* FLBFFR.side values: the files with their Name field, or the tree with its Directory field. */
+#define FM_SIDE_FILES 0
+#define FM_SIDE_TREE  1
 
 /* FLBFFR.prj_sel values: how the File Manager treats the chosen name. */
 #define FM_PRJ_NONE 0   /* ordinary File Manager (not a project picker) */
@@ -935,6 +941,18 @@ int e_pr_str_scan(int x, int y, char *str, int col, int b2, int n2, int col2,
 /*   we_fl_unix.c   */
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct);
 void e_fm_centered_geometry(FENSTER *f);
+int e_fm_field_row(const FENSTER *f);
+void e_list_window_geometry(FENSTER *f);
+/* The buttons of a list window, counted from its lower edge up. */
+typedef enum {
+  E_LIST_BUTTON_SAVE = 1,
+  E_LIST_BUTTON_SHOW = 2,        /* Show and Delete share a place: no window has both */
+  E_LIST_BUTTON_DELETE = 2,
+  E_LIST_BUTTON_EDIT = 3,
+  E_LIST_BUTTON_ADD = 4,
+  E_LIST_BUTTON_OPTIONS = 5
+} E_ListButton;
+int e_list_button_row(const FENSTER *f, E_ListButton button);
 int WpeDrawFileManager(FENSTER *f);
 int WpeManagerFirst(FENSTER *f);
 int WpeManager(FENSTER *f);

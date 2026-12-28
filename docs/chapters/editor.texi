@@ -858,6 +858,13 @@ and @kbd{Ctrl-End} for those.
 The file manager (@kbd{Alt-F M}) provides a full-screen file browser
 for opening, copying, moving, renaming, and deleting files.
 
+On a screen under 40 columns it shows one list at a time, the files or
+the tree, with its field, and names on the screen the key that goes to the
+other (@samp{Alt-T:Tree}, @samp{Alt-F:Files}); a click on those words and
+@key{Tab} go there too.  Made wider, it shows both again.  On a screen
+under 12 rows its field and lists stand close together inside the frame,
+and under 8 rows there is no room for the @samp{Files:} label.
+
 @multitable @columnfractions .15 .25 .60
 @headitem Key @tab Field @tab Action
 @item @kbd{Alt-N} @tab Name @tab Enter a file name or mask (e.g.@: @code{*.c}).

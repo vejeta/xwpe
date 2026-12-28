@@ -102,6 +102,57 @@ int SpecialError(char *text, int sw, FARBE *f, char *file, int line)
 
 */
 
+#define FM_SHARE_NUM   3     /* the window takes this share of the screen ... */
+#define FM_SHARE_DEN   4
+#define FM_MIN_W      55     /* never smaller than the old box   */
+#define FM_MAX_W      77     /* ...nor stretched edge to edge     */
+#define FM_MIN_H      20
+#define FM_MAX_H      29     /* cap height -> ~20 rows of listing */
+#define FM_FIRST       1     /* first column and row it may start on */
+#define FM_BELOW       1     /* the status row under its last row */
+#define FM_LIST_TOP    6     /* the lists' first row, below the window's top */
+#define FM_SHORT_LIST_BELOW 1 /* a short window's list ends this far above its lower edge */
+#define FM_LEAST_LIST_ROWS  2 /* the scroll bar's two arrows */
+#define FM_LEAST_H     (FM_LIST_TOP + FM_LEAST_LIST_ROWS + FM_SHORT_LIST_BELOW)  /* lower: close rows */
+#define FM_LABELLED_H  5     /* the least low window with a row for the lists' labels */
+#define FM_TINY_H      3     /* a field and one row of names, the list's bar on the frame */
+#define FM_TITLE_ROW   2     /* the rows below the top of the window: "Name:" ... */
+#define FM_FIELD_ROW   3     /* ... and its field */
+
+/** fm_is_low - Has the window too few rows for the title, field, label and list apart? */
+static int fm_is_low(const FENSTER *f)
+{
+  return(f->e.y - f->a.y < FM_LEAST_H);
+}
+
+/** fm_label_row - The row of "Files:" and "DirTree:", or of the word for the other list. */
+static int fm_label_row(const FENSTER *f);
+
+/** fm_has_labels - Is there a row for "Files:" and "DirTree:"? */
+static int fm_has_labels(const FENSTER *f)
+{
+  return(f->e.y - f->a.y >= FM_LABELLED_H);
+}
+
+/**
+ * e_fm_field_row - The screen row of the Name and Directory fields.
+ *
+ * What the user gets: in a low window the field stands under the frame, or under the label, and a click
+ * finds it where it is drawn.
+ */
+int e_fm_field_row(const FENSTER *f)
+{
+  if(!fm_is_low(f))
+    return(f->a.y + FM_FIELD_ROW);
+  return(f->a.y + (fm_has_labels(f) ? 2 : 1));
+}
+
+/** fm_list_top - The lists' first screen row. */
+static int fm_list_top(const FENSTER *f)
+{
+  return(fm_is_low(f) ? e_fm_field_row(f) + 1 : f->a.y + FM_LIST_TOP);
+}
+
 /**
  * e_fm_centered_geometry - The File Manager window's size and place for the
  * screen as it is now.
@@ -119,23 +170,9 @@ int SpecialError(char *text, int sw, FARBE *f, char *file, int line)
  * had that size from the start or was made that size.  On a screen smaller
  * than the least size the window is cut to the room between the bar and the
  * status row, so its last line of keys and its lower edge stay on the
- * screen; never below the height its lists need for a row of names between
- * their scroll bar's arrows, so on a screen shorter than that the lists stay
- * whole and the window's lower rows go past the status row instead.
+ * screen, and a window too low for its usual rows stands its field and lists
+ * close together inside it (fm_is_low), so nothing goes past the status row.
  */
-#define FM_SHARE_NUM   3     /* the window takes this share of the screen ... */
-#define FM_SHARE_DEN   4
-#define FM_MIN_W      55     /* never smaller than the old box   */
-#define FM_MAX_W      77     /* ...nor stretched edge to edge     */
-#define FM_MIN_H      20
-#define FM_MAX_H      29     /* cap height -> ~20 rows of listing */
-#define FM_FIRST       1     /* first column and row it may start on */
-#define FM_BELOW       1     /* the status row under its last row */
-#define FM_LIST_TOP    6     /* the lists' first row, below the window's top */
-#define FM_SHORT_LIST_BELOW 1 /* a short window's list ends this far above its lower edge */
-#define FM_LEAST_LIST_ROWS  2 /* the scroll bar's two arrows */
-#define FM_LEAST_H     (FM_LIST_TOP + FM_LEAST_LIST_ROWS + FM_SHORT_LIST_BELOW)
-
 void e_fm_centered_geometry(FENSTER *f)
 {
   int w = MAXSCOL * FM_SHARE_NUM / FM_SHARE_DEN;   /* width  as an (e.x - a.x) offset */
@@ -150,7 +187,7 @@ void e_fm_centered_geometry(FENSTER *f)
   else if(h > FM_MAX_H)  h = FM_MAX_H;
   if(w > room_w)  w = room_w;
   if(h > room_h)  h = room_h;
-  if(h < FM_LEAST_H)  h = FM_LEAST_H;
+  if(h < FM_TINY_H)  h = FM_TINY_H;
 
   ax = (MAXSCOL - w) / 2;  if(ax < FM_FIRST) ax = FM_FIRST;
   ay = (MAXSLNS - h) / 2;  if(ay < FM_FIRST) ay = FM_FIRST;
@@ -158,11 +195,109 @@ void e_fm_centered_geometry(FENSTER *f)
   f->e = e_set_pnt(ax + w, ay + h);
 }
 
+/*
+ * Where a list window (Function-Index, Grep, Find, Project, Windows) opens and
+ * how big it is, in columns and rows of its corners' distance.
+ */
+#define LIST_X       22
+#define LIST_Y        3
+#define LIST_W       35
+#define LIST_H       18
+#define LIST_SHORT_H  6     /* a lower window starts its list under the frame, with no label above it */
+#define LIST_HEAD_ROWS 3    /* else the list starts this far down, under the blank row and the label */
+
+/** e_list_first_row - The screen row a list window's first entry stands on. */
+static int e_list_first_row(const FENSTER *f)
+{
+  if(f->e.y - f->a.y < LIST_SHORT_H)
+    return(f->a.y + 1);
+  return(f->a.y + LIST_HEAD_ROWS);
+}
+
+/** e_list_label - The word above a list, where the window has a row for one. */
+static void e_list_label(FENSTER *f, int x, WpeListKind kind)
+{
+  char *words = NULL;
+
+  if(kind == WPE_LISTKIND_FUNCTIONS)
+    words = "Functions:";
+  else if(kind == WPE_LISTKIND_FOUND)
+    words = "Directories:";
+  if(words == NULL)
+    return;
+  e_pr_str(x, f->a.y + 2, words, f->fb->nt.fb, 0, 1, f->fb->nsnt.fb, f->fb->nt.fb);
+}
+
+/**
+ * e_list_window_geometry - A list window's size and place for the screen as it is now.
+ * @f: the list window.
+ *
+ * What the user gets: the window stands where it always did, and on a screen
+ * too small for that it is moved and cut to the screen, so its title, its
+ * names and its buttons are in view.
+ */
+void e_list_window_geometry(FENSTER *f)
+{
+  int w = LIST_W < MAXSCOL - 1 ? LIST_W : MAXSCOL - 1;
+  int h = LIST_H < MAXSLNS - 3 ? LIST_H : MAXSLNS - 3;
+  int ax, ay;
+
+  ax = LIST_X < MAXSCOL - 1 - w ? LIST_X : MAXSCOL - 1 - w;
+  ay = LIST_Y < MAXSLNS - 2 - h ? LIST_Y : MAXSLNS - 2 - h;    /* h leaves row 1 at least */
+  f->a = e_set_pnt(ax, ay);
+  f->e = e_set_pnt(ax + w, ay + h);
+}
+
+/** e_list_top_button - The uppermost button a window of this kind has. */
+static E_ListButton e_list_top_button(WpeListKind kind)
+{
+  if(kind == WPE_LISTKIND_PROJECT_FILES)
+    return(E_LIST_BUTTON_OPTIONS);
+  if(wpe_listsel_is_sealed_kind(kind))
+    return(E_LIST_BUTTON_ADD);
+  return(E_LIST_BUTTON_SHOW);
+}
+
+/**
+ * e_list_button_row - The row a button of a list window stands on.
+ * @f: the list window; @button: which one.
+ *
+ * What the user gets: the buttons stand a row apart where the window has the
+ * rows, and close together in a low one, so they can be seen and clicked.
+ * The drawing and the mouse both ask here.
+ * Return: the screen row, or -1 when the window has no row for it.
+ */
+int e_list_button_row(const FENSTER *f, E_ListButton button)
+{
+  int apart = f->e.y - 2 * (int)e_list_top_button(e_window_list_kind(f)) > f->a.y;
+  int row = f->e.y - (apart ? 2 : 1) * (int)button;
+
+  return(row > f->a.y ? row : -1);
+}
+
+/** e_list_draw_button - Draw one button of a list window, where it has a row. */
+static void e_list_draw_button(FENSTER *f, E_ListButton button, char *words, int hot)
+{
+  int row = e_list_button_row(f, button);
+
+  if(row >= 0)
+    e_pr_str((f->e.x - 9), row, words, f->fb->nz.fb, hot, -1,
+             f->fb->ns.fb, f->fb->nt.fb);
+}
+
 /* The frame title of the next Save As dialog, set by WpeSaveAsManagerTitled
    and taken (then cleared) by WpeCreateFileManager; NULL: "File-Manager". */
 static char *WpeSaveAsTitleNext = NULL;
 
 static int e_execute_file(const char *name);
+
+/** fm_start_state - What a File Manager is before anything is chosen: no project picker, keys in Name. */
+static void fm_start_state(FLBFFR *b)
+{
+  b->prj_sel = FM_PRJ_NONE;
+  b->side = FM_SIDE_FILES;
+  b->one_list = 0;                              /* until the window is drawn */
+}
 
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
 {
@@ -318,7 +453,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
 
   /* Open-Project mode: filter to *.prj and tag this manager so that
      selecting a file opens it as the project (see WpeHandleFileManager). */
-  b->prj_sel = FM_PRJ_NONE;
+  fm_start_state(b);
   {
     extern int e_prj_select_pending, e_prj_new_pending;
     if (sw == 0 && e_prj_new_pending)
@@ -426,6 +561,11 @@ static void e_fm_key_hint(FENSTER *f, int x, int y, char *text)
 #define FM_LABEL_CELLS_MAX 24   /* the longest label, "DirTree (stopped):", with room to spare */
 #define FM_LABEL_GAP 1          /* the blank between the tree's label and the files' */
 
+static int fm_label_row(const FENSTER *f)
+{
+  return(f->a.y + (fm_is_low(f) ? 1 : FM_LABEL_ROW));
+}
+
 /**
  * fm_label_draw - Put the label of one list at its place, after the old one is blanked.
  * @f: the File Manager; @x: the column the label starts at; @limit: the cells it may use, up to the next list or
@@ -449,9 +589,17 @@ static void fm_label_draw(FENSTER *f, int x, int limit, const char *plain, const
   if(room > limit)
     room = limit;
   for(i = 0; i < room; i++)
-    e_pr_char(x + i, f->a.y + FM_LABEL_ROW, ' ', f->fb->nt.fb);
+    e_pr_char(x + i, fm_label_row(f), ' ', f->fb->nt.fb);
   (void)wpe_fit_start(shown, sizeof shown, label, room);
-  (void)e_pr_text(x, f->a.y + FM_LABEL_ROW, shown, f->fb->nt.fb, 0, hot, f->fb->nsnt.fb);
+  (void)e_pr_text(x, fm_label_row(f), shown,f->fb->nt.fb, 0, hot, f->fb->nsnt.fb);
+}
+
+static int fm_label_end(const FENSTER *f, const FLBFFR *b);
+
+/** fm_side_shown - Is this side of the File Manager on the screen? */
+static int fm_side_shown(const FLBFFR *b, int side)
+{
+  return(!b->one_list || b->side == side);
 }
 
 /**
@@ -463,14 +611,24 @@ static void fm_label_draw(FENSTER *f, int x, int limit, const char *plain, const
  */
 static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
 {
-  fm_label_draw(f, f->a.x + b->xfa, f->e.x - f->a.x - b->xfa, FM_FILES_LABEL, FM_FILES_STOPPED, b->fw->stopped, 0);
-  fm_label_draw(f, f->a.x + b->xda, b->xfa - b->xda - FM_LABEL_GAP, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL,
-                b->dw->stopped, 3);
+  /* Side by side a label ends before the other list; alone it has the row to the frame. */
+  int end = b->one_list ? fm_label_end(f, b) : f->e.x - f->a.x;
+  int tree_end = b->one_list ? end : b->xfa - FM_LABEL_GAP;
+
+  if(!fm_has_labels(f))
+    return;                                        /* the field has that row */
+  if(fm_side_shown(b, FM_SIDE_FILES))
+    fm_label_draw(f, f->a.x + b->xfa, end - b->xfa, FM_FILES_LABEL, FM_FILES_STOPPED, b->fw->stopped, 0);
+  if(fm_side_shown(b, FM_SIDE_TREE))
+    fm_label_draw(f, f->a.x + b->xda, tree_end - b->xda, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL,
+                  b->dw->stopped, 3);
 }
 
 #define FM_HINT_LEFT   4        /* the column of the first hint, from the window's left edge */
 #define FM_HINT_GAP    3        /* the blanks between two hints */
-#define FM_HINTS_MAX   5
+#define FM_HINT_GAP_TIGHT 2     /* one blank less where the words would not keep off the frame */
+#define FM_HINT_PAD    1        /* the blank e_pr_str puts after a word, kept off the frame */
+#define FM_HINTS_MAX   6
 #define FM_HINT_ROWS_SHORT 17   /* a screen of this many rows or fewer has no row for the hints: they stand on the frame */
 
 /** One word that names a key of the File Manager at the bottom of its window. */
@@ -483,6 +641,14 @@ typedef struct {
   int         shown;
   int         x;                /* the column of its first cell, when shown */
 } FmHint;
+
+/** fm_swap_hint - The word that names the key of the list that is away. */
+static FmHint fm_swap_hint(const FLBFFR *b)
+{
+  if(b->side == FM_SIDE_FILES)
+    return((FmHint){ "Alt-T:Tree", 0, 0, 2, AltT, 0, 0 });
+  return((FmHint){ "Alt-F:Files", 0, 0, 2, AltF, 0, 0 });
+}
 
 /**
  * fm_hints_collect - The hints this window has, in the order they stand.
@@ -499,7 +665,9 @@ static int fm_hints_collect(const FLBFFR *b, FmHint *h)
   int n = 0, action_key = 0;
 
   h[n++] = (FmHint){ b->sw == 5 ? "Esc:Done" : "Esc:Cancel", 0, 0, 1, WPE_ESC, 0, 0 };
-  h[n++] = (FmHint){ "Alt-C:ChDir", 0, 0, 2, AltC, 0, 0 };
+  if(b->one_list)                        /* the way to the list that is away comes before ChDir */
+    h[n++] = fm_swap_hint(b);
+  h[n++] = (FmHint){ "Alt-C:ChDir", 0, 0, 3, AltC, 0, 0 };
   if(b->sw == 1)
   {
     action = "Alt-R:Read";
@@ -533,20 +701,20 @@ static int fm_hints_collect(const FLBFFR *b, FmHint *h)
     h[n++] = (FmHint){ action, 0, 0, 0, action_key, 0, 0 };
   else if(b->sw == 0)
   {
-    h[n++] = (FmHint){ "MKdir", 1, 1, 3, AltK, 0, 0 };
-    h[n++] = (FmHint){ "Attributes", 1, 0, 4, AltA, 0, 0 };
+    h[n++] = (FmHint){ "MKdir", 1, 1, 4, AltK, 0, 0 };
+    h[n++] = (FmHint){ "Attributes", 1, 0, 5, AltA, 0, 0 };
   }
   return(n);
 }
 
 /**
  * fm_hints_pack - Choose the hints that fit whole.
- * @h: the hints; @n: how many; @room: the cells the row has.
+ * @h: the hints; @n: how many; @room: the cells the row has; @gap: the blanks between two.
  *
  * What the user gets: a hint is shown whole or not at all; the ones that go are the lowest in rank, so the
  * window's action and Cancel stay as long as anything does.  Their keys work whether they are shown or not.
  */
-static void fm_hints_pack(FmHint *h, int n, int room)
+static void fm_hints_pack(FmHint *h, int n, int room, int gap)
 {
   int cells[FM_HINTS_MAX], ranks[FM_HINTS_MAX], shown[FM_HINTS_MAX], i;
 
@@ -555,9 +723,41 @@ static void fm_hints_pack(FmHint *h, int n, int room)
     cells[i] = (int)strlen(h[i].text);
     ranks[i] = h[i].rank;
   }
-  (void)wpe_fit_pack_by_rank(cells, ranks, n, room, FM_HINT_GAP, shown);
+  (void)wpe_fit_pack_by_rank(cells, ranks, n, room, gap, shown);
   for(i = 0; i < n; i++)
     h[i].shown = shown[i];
+}
+
+/** fm_hints_cells - The cells from the first shown hint to the end of the last, @gap blanks between two. */
+static int fm_hints_cells(const FmHint *h, int n, int gap)
+{
+  int i, cells = 0;
+
+  for(i = 0; i < n; i++)
+    if(h[i].shown)
+      cells += (cells ? gap : 0) + (int)strlen(h[i].text);
+  return(cells);
+}
+
+/**
+ * fm_hints_fit - Choose the hints of the row and the blanks between them.
+ * @h: the hints; @n: how many; @room: the cells from the first hint's column to the frame;
+ * @one_list: the window shows one list.
+ * Return: the blanks between two hints.
+ *
+ * What the user gets: the frame stays whole.  Words that would end on it, their last blank over it, stand
+ * one blank closer instead, as they do in the narrow window that shows one list.
+ */
+static int fm_hints_fit(FmHint *h, int n, int room, int one_list)
+{
+  if(!one_list)
+  {
+    fm_hints_pack(h, n, room, FM_HINT_GAP);
+    if(fm_hints_cells(h, n, FM_HINT_GAP) <= room - FM_HINT_PAD)
+      return(FM_HINT_GAP);
+  }
+  fm_hints_pack(h, n, room - FM_HINT_PAD, FM_HINT_GAP_TIGHT);
+  return(FM_HINT_GAP_TIGHT);
 }
 
 /**
@@ -570,14 +770,14 @@ static void fm_hints_pack(FmHint *h, int n, int room)
 static int fm_hints_place(const FENSTER *f, const FLBFFR *b, FmHint *h)
 {
   int n = fm_hints_collect(b, h), i, x = f->a.x + FM_HINT_LEFT;
+  int gap = fm_hints_fit(h, n, f->e.x - f->a.x - FM_HINT_LEFT, b->one_list);
 
-  fm_hints_pack(h, n, f->e.x - f->a.x - FM_HINT_LEFT);
   for(i = 0; i < n; i++)
   {
     if(!h[i].shown)
       continue;
     h[i].x = x;
-    x += (int)strlen(h[i].text) + FM_HINT_GAP;
+    x += (int)strlen(h[i].text) + gap;
   }
   return(n);
 }
@@ -611,6 +811,54 @@ static int fm_hint_geometry(const FENSTER *f, const FLBFFR *b, int *by)
 }
 
 /**
+ * fm_swap_place - Where the word for the other list stands, in a window that shows one.
+ * @f: the File Manager; @b: its lists; @word: receives the word with its column.
+ * Return: the screen row: the row of the hints when the word has its place there, else the row of the list's
+ * label, at its right end, which every window has.
+ */
+static int fm_swap_place(const FENSTER *f, const FLBFFR *b, FmHint *word)
+{
+  FmHint h[FM_HINTS_MAX];
+  int by, n, i, key_y = fm_hint_geometry(f, b, &by);
+
+  *word = fm_swap_hint(b);
+  if(key_y > 0)
+  {
+    n = fm_hints_place(f, b, h);
+    for(i = 0; i < n; i++)
+      if(h[i].shown && h[i].key == word->key)
+      {
+        word->x = h[i].x;
+        return(key_y);
+      }
+  }
+  word->x = f->e.x - 1 - (int)strlen(word->text);
+  return(fm_label_row(f));                  /* the field's row where there is no label: the field ends before it */
+}
+
+/** fm_swap_draw - Name the key of the list that is away, when one is. */
+static void fm_swap_draw(FENSTER *f, const FLBFFR *b)
+{
+  FmHint word;
+  int y;
+
+  if(!b->one_list)
+    return;
+  y = fm_swap_place(f, b, &word);
+  e_fm_key_hint(f, word.x, y, (char *)word.text);
+}
+
+/** fm_label_end - The column a lone list's label stops before: the word on its row, else the frame. */
+static int fm_label_end(const FENSTER *f, const FLBFFR *b)
+{
+  FmHint word;
+
+  if(fm_swap_place(f, b, &word) == fm_label_row(f))
+    return(word.x - f->a.x - FM_LABEL_GAP);
+  return(f->e.x - f->a.x);
+}
+
+/**
  * WpeFileManagerHintKey - The key of the hint that stands on a cell of the File Manager, if any.
  * @f: the File Manager; @x, @y: a screen cell, as the mouse gives it.
  * Return: the key the word names, 0 when the cell is no word that a click answers.
@@ -623,7 +871,10 @@ int WpeFileManagerHintKey(FENSTER *f, int x, int y)
   FLBFFR *b = e_window_files(f);
   FmHint h[FM_HINTS_MAX];
   int by, n, i, key_y = fm_hint_geometry(f, b, &by);
+  FmHint word;
 
+  if(b->one_list && y == fm_swap_place(f, b, &word) && x >= word.x && x < word.x + (int)strlen(word.text))
+    return(word.key);
   if(key_y <= 0 || y != key_y)
     return(0);
   n = fm_hints_place(f, b, h);
@@ -653,14 +904,117 @@ static void fm_hints_draw(FENSTER *f, const FLBFFR *b, int y)
   }
 }
 
+#define FM_LEAST_LIST_CELLS 16   /* a list narrower than this shows too little of a name */
+#define FM_ONE_LIST_X        2   /* the column of the list that has the window to itself */
+
+/**
+ * fm_place_columns - The columns of the two sides: side by side, or one of them over the whole window.
+ * @f: the File Manager; @b: its lists, which receive the columns and widths.
+ *
+ * What the user gets: where two lists would each be too narrow to read a name (a screen under 40 columns),
+ * the list the keys are in takes the window.  The side that is away has a width under 0, so neither the
+ * mouse nor a drawing finds it.
+ */
+static void fm_place_columns(const FENSTER *f, FLBFFR *b)
+{
+  int             bx1 = 1, bx2 = 1, bx3 = 1;
+
+  if(NUM_COLS_ON_SCREEN < 45)
+    bx3 = 0;
+  if(NUM_COLS_ON_SCREEN < 44)
+    bx2 = 0;
+  if(NUM_COLS_ON_SCREEN < 43)
+    bx1 = 0;
+  b->xfd = (NUM_COLS_ON_SCREEN - bx1 - bx2 - bx3 - 6) / 2;
+  b->xdd = NUM_COLS_ON_SCREEN - bx1 - bx2 - bx3 - b->xfd - 6;
+  b->xda = 2 + bx1;
+  b->xfa = 4 + bx1 + bx2 + b->xdd;
+  b->one_list = b->xfd < FM_LEAST_LIST_CELLS;
+  if(!b->one_list)
+    return;
+  b->xda = b->xfa = FM_ONE_LIST_X;
+  b->xfd = b->xdd = NUM_COLS_ON_SCREEN - 2 * FM_ONE_LIST_X;
+  if(!fm_has_labels(f))      /* the word for the other list stands on the field's row, the field ends before */
+    b->xfd = b->xdd = b->xfd - (int)strlen(fm_swap_hint(b).text) - 2 * FM_LABEL_GAP;
+  if(b->side == FM_SIDE_TREE)
+    b->xfd = -1;
+  else
+    b->xdd = -1;
+}
+
+/** fm_draw_field - A side's entry field, under its title where the window has the row. */
+static void fm_draw_field(FENSTER *f, int x, int cells, char *title, char *text)
+{
+  if(!fm_is_low(f))
+    e_pr_str(f->a.x + x, f->a.y + FM_TITLE_ROW, title, f->fb->nt.fb, 0, 1, f->fb->nsnt.fb, f->fb->nt.fb);
+  e_schr_nchar_wsv(text, f->a.x + x, e_fm_field_row(f), 0, cells + 1, f->fb->fr.fb, f->fb->fz.fb);
+}
+
+/**
+ * fm_place_list - Give a list its rectangle, and draw it with its scroll bars when its side is shown.
+ * @f: the File Manager; @lw: the list; @x, @cells: its column and width, under 0 when it is away;
+ * @bottom: its last row.
+ */
+static void fm_place_list(FENSTER *f, FLWND *lw, int x, int cells, int bottom)
+{
+  lw->mxa = f->a.x;
+  lw->mxe = f->e.x;
+  lw->mya = f->a.y;
+  lw->mye = f->e.y;
+  lw->xa = f->a.x + x;
+  lw->xe = lw->xa + cells;
+  lw->ya = fm_list_top(f);
+  lw->ye = fm_is_low(f) ? f->e.y : bottom;       /* a low window's lists run down to the frame */
+  if(cells < 0)
+    return;
+  e_mouse_bar(lw->xe, lw->ya, lw->ye - lw->ya, 0, lw->f->fb->em.fb);
+  e_mouse_bar(lw->xa, lw->ye, lw->xe - lw->xa, 1, lw->f->fb->em.fb);
+  e_pr_file_window(lw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
+}
+
+/**
+ * fm_follow_side - Show the side the keys go to.
+ * @f: the File Manager; @b: its lists; @c: the key that names the field or list they go to next.
+ *
+ * What the user gets: in a window that shows one list, Alt-T, Alt-D, Alt-F, Alt-N, Tab and a click that go
+ * to the other side bring it up.
+ */
+static void fm_follow_side(FENSTER *f, FLBFFR *b, int c)
+{
+  int side = b->side;
+
+  if(c == AltD || c == AltT)
+    side = FM_SIDE_TREE;
+  else if(c == AltN || c == AltF)
+    side = FM_SIDE_FILES;
+  if(side == b->side)
+    return;
+  b->side = side;
+  if(b->one_list)
+    WpeDrawFileManager(f);
+}
+
+/**
+ * fm_show_lists - The lists as they are before the next key.
+ * @f: the File Manager; @b: its lists; @c: the key that is answered next.
+ */
+static void fm_show_lists(FENSTER *f, FLBFFR *b, int c)
+{
+  fm_follow_side(f, b, c);
+  e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
+  e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
+  WpeDrawFileManagerLabels(f, b);
+}
+
 /* drawing out the file-manager,
    first buttons, than the dir tree and file list */
 int WpeDrawFileManager(FENSTER * f)
 {
   FLBFFR         *b = e_window_files(f);
   int             i, j;
-  int             bx1 = 1, bx2 = 1, bx3 = 1, by, key_y;
+  int             by, key_y;
 
+  fm_place_columns(f, b);
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
       e_pr_char(i, j, ' ', f->fb->nt.fb);
@@ -690,57 +1044,14 @@ int WpeDrawFileManager(FENSTER * f)
                f->fb->ns.fb, f->fb->nt.fb);
 
   }
-  if(NUM_COLS_ON_SCREEN < 45)
-    bx3 = 0;
-  if(NUM_COLS_ON_SCREEN < 44)
-    bx2 = 0;
-  if(NUM_COLS_ON_SCREEN < 43)
-    bx1 = 0;
-  b->xfd = (NUM_COLS_ON_SCREEN - bx1 - bx2 - bx3 - 6) / 2;
-  b->xdd = NUM_COLS_ON_SCREEN - bx1 - bx2 - bx3 - b->xfd - 6;
-  b->xda = 2 + bx1;
-  b->xfa = 4 + bx1 + bx2 + b->xdd;
-
-  e_pr_str((f->a.x + b->xfa), f->a.y + 2, "Name:", f->fb->nt.fb, 0, 1,
-           f->fb->nsnt.fb, f->fb->nt.fb);
-/*    e_schr_nchar(b->rdfile, f->a.x+b->xfa, f->a.y+3, 0, b->xfd+1, f->fb->fr.fb);   */
-  e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,
-                   f->fb->fr.fb, f->fb->fz.fb);
-  e_pr_str((f->a.x + b->xda), f->a.y + 2, "Directory:", f->fb->nt.fb, 0, 1,
-           f->fb->nsnt.fb, f->fb->nt.fb);
-/*    e_schr_nchar(f->dirct, f->a.x+b->xda, f->a.y+3, 0, b->xdd+1, f->fb->fr.fb);   */
-  e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, f->a.y + 3, 0, b->xdd + 1,
-                   f->fb->fr.fb, f->fb->fz.fb);
+  if(fm_side_shown(b, FM_SIDE_FILES))
+    fm_draw_field(f, b->xfa, b->xfd, "Name:", b->rdfile);
+  if(fm_side_shown(b, FM_SIDE_TREE))
+    fm_draw_field(f, b->xda, b->xdd, "Directory:", f->dirct);
   WpeDrawFileManagerLabels(f, b);
-
-  b->fw->mxa = f->a.x;
-  b->fw->mxe = f->e.x;
-  b->fw->mya = f->a.y;
-  b->fw->mye = f->e.y;
-  b->fw->xa = f->a.x + b->xfa;
-  b->fw->xe = b->fw->xa + b->xfd;
-  b->fw->ya = f->a.y + FM_LIST_TOP;
-  b->fw->ye = f->e.y - 2 - by;
-  b->dw->mxa = f->a.x;
-  b->dw->mxe = f->e.x;
-  b->dw->mya = f->a.y;
-  b->dw->mye = f->e.y;
-  b->dw->xa = f->a.x + b->xda;
-  b->dw->xe = b->dw->xa + b->xdd;
-  b->dw->ya = f->a.y + FM_LIST_TOP;
-  b->dw->ye = f->e.y - 2 - by;
-
-  /* slider bars for file list */
-  e_mouse_bar(b->fw->xe, b->fw->ya, b->fw->ye - b->fw->ya, 0, b->fw->f->fb->em.fb);
-  e_mouse_bar(b->fw->xa, b->fw->ye, b->fw->xe - b->fw->xa, 1, b->fw->f->fb->em.fb);
-  /* file list window */
-  e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
-
-  /* slide bars for directory window */
-  e_mouse_bar(b->dw->xe, b->dw->ya, b->dw->ye - b->dw->ya, 0, b->dw->f->fb->em.fb);
-  e_mouse_bar(b->dw->xa, b->dw->ye, b->dw->xe - b->dw->xa, 1, b->dw->f->fb->em.fb);
-  /* directory window */
-  e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
+  fm_swap_draw(f, b);
+  fm_place_list(f, b->fw, b->xfa, b->xfd, f->e.y - 2 - by);
+  fm_place_list(f, b->dw, b->xda, b->xdd, f->e.y - 2 - by);
   return(0);
 }
 
@@ -1393,10 +1704,7 @@ int WpeHandleFileManager(ECNT * cn)
   /* go until quit */
   while(c != WPE_ESC)
   {
-    /* draw out dir tree and file list windows */
-    e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
-    e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
-    WpeDrawFileManagerLabels(f, b);
+    fm_show_lists(f, b, c);                    /* the dir tree and the file list */
 
     switch(c)
     {
@@ -1406,7 +1714,7 @@ int WpeHandleFileManager(ECNT * cn)
         fk_cursor(1);
         /* get some answer from the name entry box, 
            result file copied into b->rdfile */
-        c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, WPE_PATH_FIELD_MAX,
+        c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, e_fm_field_row(f), b->xfd + 1, WPE_PATH_FIELD_MAX,
                                f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f, &b->name_mem);
         if(c == WPE_TOP_CHANGED)
           return(fm_left_behind(cn, f, sw, svdir));
@@ -1440,7 +1748,7 @@ int WpeHandleFileManager(ECNT * cn)
         if(wpe_binding_window_number(c) != 0)
         {
           /* window changing, make the entry unhighlighted */
-          e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,
+          e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, e_fm_field_row(f), 0, b->xfd + 1,
                            f->fb->fr.fb, f->fb->fz.fb);
           break;
         }
@@ -1492,7 +1800,7 @@ int WpeHandleFileManager(ECNT * cn)
         }
         /* entry window is left, make the entry unhighlighted */
         if(c != AltN)
-          e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,
+          e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, e_fm_field_row(f), 0, b->xfd + 1,
                            f->fb->fr.fb, f->fb->fz.fb);
         fk_cursor(0);
         break;
@@ -1511,7 +1819,7 @@ int WpeHandleFileManager(ECNT * cn)
         if (wpe_path_copy(dirtmp, WPE_PATH_SIZE, f->dirct) != 0)
           dirtmp[0] = '\0';
 
-        c = e_schr_lst_wsv(dirtmp, f->a.x + b->xda, f->a.y + 3, b->xdd + 1, WPE_PATH_FIELD_MAX,
+        c = e_schr_lst_wsv(dirtmp, f->a.x + b->xda, e_fm_field_row(f), b->xdd + 1, WPE_PATH_FIELD_MAX,
                                f->fb->fr.fb, f->fb->fz.fb, &f->ed->ddf, f, &b->dir_mem);
         if(c == WPE_TOP_CHANGED)
         {
@@ -1536,7 +1844,7 @@ int WpeHandleFileManager(ECNT * cn)
           c = AltC;
         /* window left, make the entry unhighlighted */
         if(c != AltD)
-          e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, f->a.y + 3, 0, b->xdd + 1,
+          e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, e_fm_field_row(f), 0, b->xdd + 1,
                            f->fb->fr.fb, f->fb->fz.fb);
         fk_cursor(0);
         break;
@@ -1567,7 +1875,7 @@ int WpeHandleFileManager(ECNT * cn)
           {
             FREE(f->dirct);
             f->dirct = dirtmp;
-            e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, f->a.y + 3, 0, b->xdd + 1,
+            e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, e_fm_field_row(f), 0, b->xdd + 1,
                              f->fb->fr.fb, f->fb->fz.fb);
             f->ed->ddf = e_add_df(f->dirct, f->ed->ddf);
             c = AltC;
@@ -1586,7 +1894,7 @@ int WpeHandleFileManager(ECNT * cn)
         if(b->df->anz < 1)
         {
           c = cold;
-          if(c == AltF)          /* the list is empty and was where the keys came from: the name field is next */
+          if(c == AltF || b->one_list)   /* an empty list takes no keys: its field does, and shows it */
             c = AltN;
           break;
         }
@@ -4800,8 +5108,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   fw->names = NULL;
   f->fb = cn->fb;
   cn->f[cn->mxedt] = f;
-  f->a = e_set_pnt(22, 3);
-  f->e = e_set_pnt(f->a.x + 35, f->a.y + 18);
+  e_list_window_geometry(f);
   f->winnum = cn->curedt;
   f->dtmd = DTMD_DATA;
   f->ins = 0;      /* the insert mode of text, which a list has none of: the kind is held below */
@@ -4890,7 +5197,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   fw->mye = f->e.y;
   fw->xa = f->a.x + 3;
   fw->xe = f->e.x - 13;
-  fw->ya = f->a.y + 3;
+  fw->ya = e_list_first_row(f);
   fw->ye = f->e.y - 1;
   fw->f = f;
   fw->ia = fw->nf = fw->nxfo = fw->nyfo = 0;
@@ -4919,26 +5226,18 @@ int e_data_schirm(FENSTER * f)
   if(NUM_COLS_ON_SCREEN > 25)
   {
     if(wpe_listsel_is_result_kind(kind))
-      e_pr_str((f->e.x - 9), f->e.y - 4, "Show", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
+      e_list_draw_button(f, E_LIST_BUTTON_SHOW, "Show", 0);
     else if(wpe_listsel_is_sealed_kind(kind))
     {
-      e_pr_str((f->e.x - 9), f->e.y - 8, "Add", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      e_pr_str((f->e.x - 9), f->e.y - 6, "Edit", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      e_pr_str((f->e.x - 9), f->e.y - 4, "Delete", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      if(kind == WPE_LISTKIND_PROJECT_FILES && f->a.y < f->e.y - 10)
-      {
-        e_pr_str((f->e.x - 9), f->e.y - 10, "Options", f->fb->nz.fb,
-                 0, -1, f->fb->ns.fb, f->fb->nt.fb);
-      }
+      e_list_draw_button(f, E_LIST_BUTTON_ADD, "Add", 0);
+      e_list_draw_button(f, E_LIST_BUTTON_EDIT, "Edit", 0);
+      e_list_draw_button(f, E_LIST_BUTTON_DELETE, "Delete", 0);
+      if(kind == WPE_LISTKIND_PROJECT_FILES)
+        e_list_draw_button(f, E_LIST_BUTTON_OPTIONS, "Options", 0);
     }
     /* Project window auto-saves the .prj on close, so the exit button is
        labelled Save (Esc does the same -- consistent, no surprise). */
-    e_pr_str((f->e.x - 9), f->e.y - 2, "Save", f->fb->nz.fb, -1, -1,
-             f->fb->ns.fb, f->fb->nt.fb);
+    e_list_draw_button(f, E_LIST_BUTTON_SAVE, "Save", -1);
   }
 
   if(NUM_COLS_ON_SCREEN > 25)
@@ -4956,18 +5255,13 @@ int e_data_schirm(FENSTER * f)
   fw->mya = f->a.y;
   fw->mye = f->e.y;
   fw->xa = f->a.x + 3;
-  fw->ya = f->a.y + 3;
+  fw->ya = e_list_first_row(f);
   fw->ye = f->e.y - 1;
 #ifdef PROG
   if(kind == WPE_LISTKIND_PROJECT_FILES)
     fw->df = e_p_df[0];
 #endif
-  if(kind == WPE_LISTKIND_FUNCTIONS)
-    e_pr_str(fw->xa, f->a.y + 2, "Functions:", f->fb->nt.fb, 0, 1,
-             f->fb->nsnt.fb, f->fb->nt.fb);
-  else if(kind == WPE_LISTKIND_FOUND)
-    e_pr_str(fw->xa, f->a.y + 2, "Directories:", f->fb->nt.fb, 0, 1,
-             f->fb->nsnt.fb, f->fb->nt.fb);
+  e_list_label(f, fw->xa, kind);
   e_mouse_bar(fw->xe, fw->ya, fw->ye - fw->ya, 0, fw->f->fb->em.fb);
   e_mouse_bar(fw->xa, fw->ye, fw->xe - fw->xa, 1, fw->f->fb->em.fb);
   e_pr_file_window(fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);

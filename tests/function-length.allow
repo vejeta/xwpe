@@ -54,14 +54,12 @@ we_fl_fkt.c e_read_info 76
 we_fl_unix.c WpeAssemblePath 68
 we_fl_unix.c WpeCreateFileManager 245
 we_fl_unix.c WpeCreateWorkingDirTree 94
-we_fl_unix.c WpeDrawFileManager 86
 we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
-we_fl_unix.c WpeHandleFileManager 958
+we_fl_unix.c WpeHandleFileManager 955
 we_fl_unix.c WpeSearchFiles 122
 we_fl_unix.c e_data_eingabe 132
-we_fl_unix.c e_data_first 141
-we_fl_unix.c e_data_schirm 65
+we_fl_unix.c e_data_first 140
 we_fl_unix.c e_ed_man 114
 we_fl_unix.c e_make_funct 95
 we_lsp.c lsp_answer_request 76
@@ -112,7 +110,7 @@ we_wayland.c wl_keytest 126
 we_wind.c e_ed_rahmen 93
 we_wind.c e_ed_tile 131
 we_wind.c e_error_run 76
-we_wind.c e_relayout_windows 110
+we_wind.c e_relayout_windows 105
 we_wind.c e_size_move 69
 we_write.c wpe_write_aside_commit 64
 we_write.c write_failed_head 77
