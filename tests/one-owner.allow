@@ -173,6 +173,7 @@ we_far.o write 1 keep the child's one byte on its own pipe
 # locks and allocates, cannot make it; the editor is dying when it is waited for.
 we_unix.o setsid 1 keep the crash file's child leaves the terminal's group, so a terminal that closes does not end it
 we_unix.o waitpid 1 keep the crash handler's wait for that child, bounded by the crash's deadline
+we_unix.o poll 1 keep the crash handler's look, without waiting, whether the terminal takes the line that names the crash file
 
 # the owner of writing the user's text (we_write.c) copies and writes files
 # through descriptors; nothing it writes is a child's input.
