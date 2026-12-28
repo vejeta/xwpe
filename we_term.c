@@ -3516,6 +3516,7 @@ static int e_t_key_sleep(WpeKeyDecEvent *ev)
  if (e_t_keydec_timer_sync())
   return(E_T_TURN_AGAIN);
  wait_mark = wpe_paint_wait_begin();
+ e_click_reader_sleeps();     /* nothing typed is waiting: a later click is not */
  e_fd_key_wait(s_t_stdin_registered);
  notice = wpe_paint_wait_notice(&wait_mark);
  if (notice)

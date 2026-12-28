@@ -1848,6 +1848,7 @@ static void e_key_set_click(const WpeTypedKey *k)
  e_mouse.y = k->mouse_y;
  e_mouse.k = k->mouse_k;
  e_mouse.b = k->mouse_b;
+ e_mouse.when = k->click_when;
 #else
  (void)k;
 #endif
@@ -1869,6 +1870,7 @@ static void e_key_note_click(WpeTypedKey *k)
  k->mouse_y = e_mouse.y;
  k->mouse_k = e_mouse.k;
  k->mouse_b = e_mouse.b;
+ k->click_when = e_mouse.when;
 #else
  (void)k;
 #endif
@@ -2024,6 +2026,7 @@ static int e_key_wait(void)
  do
  {
   wpe_end_serve();           /* an end that was asked for comes before the next key, however many wait */
+  e_click_reader_waits();    /* the click before this key is handled */
   if (e_row_key_second(&c))
    return(c);                /* the O of an Alt-A O clicked on the status row */
   if (!e_key_given_back(&c))

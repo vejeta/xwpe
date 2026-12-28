@@ -83,12 +83,14 @@ extern int MENOPT;
            (0 when none), a meaning of its own, never a button;
      b     the buttons that were down at the press: E_MOUSE_BTN_* bits (0 when
            none).  The held-button owner reads this to know that a button was
-           down, also when the release was read before it looked. */
+           down, also when the release was read before it looked.
+     when  when it was made, for the double click (we_click.h). */
 struct mouse {
  int x;
  int y;
  int k;
  int b;
+ EClickWhen when;
 };
 
 #define E_MOUSE_MOD_SHIFT 3

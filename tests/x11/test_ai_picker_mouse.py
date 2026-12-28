@@ -12,6 +12,7 @@ import re
 import socket
 import threading
 import pytest
+import gui_owner as owner_api
 from build_config import requires_gui
 from conftest import changed_pixels
 from gui_owner import wait_for
@@ -39,6 +40,10 @@ ENV = {"XWPE_UI_TRACE": UI_TRACE, "XWPE_AI_TRACE": AI_TRACE,
        "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "ollama",
        "XWPE_AI_MODEL": "model-00",
        "XWPE_AI_ENDPOINT": "http://127.0.0.1:%d" % PORT}
+# every key the editor reads costs it longer than a double click's time
+SLOW_ENV = dict(ENV, XWPE_TEST_FAULT="key-slow:700")
+PAUSE_BETWEEN_CLICKS_MS = 800    # longer than the editor's double-click time
+PAUSE_INSIDE_A_RUN_MS = 300      # shorter than it; two of them are longer
 
 
 @pytest.fixture(autouse=True)
@@ -215,14 +220,14 @@ def test_two_separate_clicks_both_act(xwpe):
              "the click on the Off mark to change it", WAIT_S)
 
 
-def _multi_click(xwpe, px, py, count):
+def _multi_click(xwpe, px, py, count, delay_ms=None):
     """`count` clicks in a row: the pointer goes there and the button is
-    pressed and let go `count` times with nothing between, as a hand does it."""
+    pressed and let go `count` times with nothing between, as a hand does it;
+    `delay_ms` spaces the presses that far apart."""
     window = getattr(xwpe, "win", None) or xwpe.wid
     xwpe.door.pointer(px, py, window=window)
     xwpe.door.pointer(px + 1, py, window=window)
-    for _ in range(count):
-        xwpe.door.click(1)
+    xwpe.door.click(1, repeat=count, delay_ms=delay_ms)
 
 
 def _dialog_place(xwpe):
@@ -241,6 +246,66 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, coun
     """The first click chooses the row and closes the list, the second (and a
     third) lands on what the list covered: over the Containment marks it
     changed the setting, over Ok it closed the dialog."""
+    _double_click_over_the_list(xwpe, over, count)
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [SLOW_ENV], indirect=True)
+@pytest.mark.parametrize("over,count", [("containment", 2), ("ok", 2), ("containment", 3)])
+def test_a_double_click_a_slow_editor_takes_late_is_still_one(xwpe, over, count):
+    """The editor takes longer than a double click over each key it reads, as
+    on a loaded machine: the second press (and a third) was made with the
+    first and is still its double (triple) click."""
+    _double_click_over_the_list(xwpe, over, count)
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_third_click_is_timed_from_the_press_of_the_second(xwpe):
+    """Three presses, each within a double click's time of the one before and
+    the third later than that after the first, read together: one triple
+    click, and nothing under the list changes."""
+    kept, shown, _, _, px, py = _list_over_a_setting(xwpe, "containment")
+    dleft, dtop = _dialog_place(xwpe)[:2]
+    with owner_api.held(xwpe):
+        _multi_click(xwpe, px, py, 3, delay_ms=PAUSE_INSIDE_A_RUN_MS)
+    wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
+             "a model to be chosen by the first click", WAIT_S)
+    _wait_for_the_clicks(xwpe, dleft, dtop)
+    assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
+        "the third click changed what lay under the list"
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+@pytest.mark.parametrize("over", ["containment", "ok"])
+def test_two_clicks_made_apart_both_act_however_late_they_are_read(xwpe, over):
+    """The editor is held while the user clicks a row of the list and, well
+    after a double click's time, clicks again on the same cell: it reads the
+    two together, and the second is still a click of its own."""
+    blank = xwpe.screenshot()
+    kept, shown, _, _, px, py = _list_over_a_setting(xwpe, over)
+
+    def acted():
+        now = xwpe.screenshot().crop(kept)
+        if over == "ok":                 # Ok closes the dialog: bare editor again
+            return changed_pixels(blank.crop(kept), now) == 0
+        return changed_pixels(shown, now) > 0
+
+    with owner_api.held(xwpe):
+        _multi_click(xwpe, px, py, 2, delay_ms=PAUSE_BETWEEN_CLICKS_MS)
+    wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
+             "a model to be chosen by the first click", WAIT_S)
+    wait_for(acted, "the second click to act on the %s row" % over, WAIT_S)
+
+
+def _list_over_a_setting(xwpe, over):
+    """The dialog with the model list open over its `over` row: the box of the
+    dialog a click there would change and how it looks, the screen before the
+    list, the list's bottom row, and the pixel to click."""
     blank = xwpe.screenshot()
     _open_the_dialog(xwpe)
     dleft, dtop, dwidth, dheight = _dialog_place(xwpe)
@@ -262,7 +327,16 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, coun
     bottom = (left * CELL_W, (top + height - 1) * CELL_H,
               (left + width) * CELL_W, (top + height) * CELL_H)
     _painted(xwpe, bottom, before_list)
-    _multi_click(xwpe, col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2, count)
+    return (kept, shown, before_list, bottom,
+            col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+
+
+def _double_click_over_the_list(xwpe, over, count):
+    """`count` clicks in a row on a row of the list over `over`: the first
+    chooses it and nothing under the list changes."""
+    kept, shown, before_list, bottom, px, py = _list_over_a_setting(xwpe, over)
+    dleft, dtop = _dialog_place(xwpe)[:2]
+    _multi_click(xwpe, px, py, count)
     wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
              "a model to be chosen by the first click", WAIT_S)
     wait_for(lambda: changed_pixels(before_list.crop(bottom), xwpe.screenshot().crop(bottom)) == 0,

@@ -356,11 +356,17 @@ class Door:
             args += ["mousemove", WINDOW_OPTION, str(window), str(x), str(y)]
         self._run(*args)
 
-    def click(self, button=1, repeat=1):
-        """Click @button where the pointer is.  Never sent to a window: a
-        button event sent to a compositor's window aborts it."""
+    def click(self, button=1, repeat=1, delay_ms=None):
+        """Click @button where the pointer is, @repeat times from one call of
+        the sender, @delay_ms apart (the sender's own pause when None): the
+        presses are spaced as asked however loaded the machine is.  Never
+        sent to a window: a button event sent to a compositor's window aborts
+        it."""
         self._require_pointer("a click")
-        self._run("click", "--repeat", str(repeat), str(button))
+        args = ["click", "--repeat", str(repeat)]
+        if delay_ms is not None:
+            args += ["--delay", str(delay_ms)]
+        self._run(*(args + [str(button)]))
 
     def wheel(self, direction, count=1):
         """Scroll the wheel @count steps, "up" or "down", where the pointer

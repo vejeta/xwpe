@@ -637,6 +637,12 @@ check_PROGRAMS += test_page
 test_page_SOURCES = tests/test_page.c we_page.h
 test_page_CFLAGS = $(TEST_CFLAGS)
 
+# When two presses are one double click (we_click.h): the two clocks, the
+# server's 32-bit wrap, and a press that was waiting.  The header alone.
+check_PROGRAMS += test_click_time
+test_click_time_SOURCES = tests/test_click_time.c we_click.h
+test_click_time_CFLAGS = $(TEST_CFLAGS)
+
 check_PROGRAMS += test_rowread
 test_rowread_SOURCES = tests/test_rowread.c we_rowread.h
 test_rowread_CFLAGS = $(TEST_CFLAGS)
@@ -1356,7 +1362,7 @@ TESTS += tests/check-ai-liveness.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_page
+TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_page test_click_time
 
 # The records of an editor that ends without its end are kept in every build
 # (the run folder's record), so their rows are not the assistant's.
@@ -2867,6 +2873,7 @@ EXTRA_DIST = \
   tests/test_rowread.c \
   tests/test_thumb.c \
   tests/test_page.c \
+  tests/test_click_time.c \
   tests/test_page_keys.py \
   tests/test_row_readers.py \
   tests/test_help_paint.py \
@@ -3012,6 +3019,8 @@ EXTRA_DIST = \
   tests/wayland/test_option_codec.py \
   tests/wayland/test_display_row.py \
   tests/x11/test_display_row.py \
+  tests/x11/test_messages_click_time.py \
+  tests/wayland/test_messages_click_time.py \
   tests/test_child_fds.py \
   tests/x11/test_child_fds.py \
   tests/wayland/test_child_fds.py \

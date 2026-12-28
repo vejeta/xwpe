@@ -1748,6 +1748,42 @@ def test_double_click_on_a_list_row_leaves_what_lies_under_it(tmp_path, what):
         % _same_but_the_model(opened, after)
 
 
+SLOW_KEY_MS = 700            # longer than the editor's double-click time
+SLOW_CLICKS_SERVED_S = 4.5   # the four mouse reports, each read that slowly, and some
+
+
+# @scenario SC-ai-options-19
+@pytest.mark.parametrize("what,count", [("Containment:", 2), ("Ok", 2), ("Containment:", 3)])
+def test_a_double_click_a_slow_editor_takes_late_is_still_one(tmp_path, what, count):
+    """The editor takes longer than a double click over each key it reads, as
+    on a loaded machine: the second click (and a third) was already sent when
+    it had served the first, so it is still that click's double (triple) and
+    changes nothing under the list."""
+    names = ["model-%02d" % i for i in range(30)]
+    srv, port = _fake_ollama_server(names)
+    env = _traced_env(tmp_path, "http://127.0.0.1:%d" % port, names[0])
+    env["XWPE_TEST_FAULT"] = "key-slow:%d" % SLOW_KEY_MS
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", rows=40,
+                        env_extra=env) as s:
+            opened, listed = _open_model_box(s, "PgUp/PgDn")
+            top = _box_frame(listed, "Model (30)", LIST_HINT)[0]
+            y = next(i for i, r in enumerate(opened)
+                     if what in r and MODEL_FIELD_LABEL not in r and i > top)
+            x = opened[y].rindex(what) if what == "Ok" else opened[y].index(") Off") - 1
+            one = SGR_PRESS % (0, x + 1, y + 1) + SGR_RELEASE % (x + 1, y + 1)
+            s.key(one * count, delay=SLOW_CLICKS_SERVED_S * count / 2)
+            after = s.display(drain=0.6)
+    finally:
+        srv.shutdown()
+    assert _models_set(tmp_path), "the first click did not choose a row"
+    assert MODEL_FIELD_LABEL in "\n".join(after), \
+        "the dialog is gone after the double click:\n" + "\n".join(after)
+    assert not _same_but_the_model(opened, after), \
+        "the second click changed the dialog under the list: %r" \
+        % _same_but_the_model(opened, after)
+
+
 # @scenario SC-ai-options-19
 def test_two_separate_clicks_still_do_what_they_say(tmp_path):
     # A click that chooses a row, then a click on another row of the dialog

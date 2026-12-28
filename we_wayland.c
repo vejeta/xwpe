@@ -106,6 +106,7 @@ typedef struct WlPtrEvent
  int code;
  int x, y;                        /* the cell, as e_mouse.x / e_mouse.y */
  int k;                           /* the modifiers, as e_mouse.k */
+ uint32_t time;                   /* the server's time of a press, else 0 */
  long keys_ahead;                 /* keys accepted before it: it is read once
                                      that many have left the key queue */
 } WlPtrEvent;
@@ -208,6 +209,7 @@ static int wl_ptr_fifo_pop(WlPtrEvent *ev)
  e_mouse.y = ev->y;
  e_mouse.k = ev->k;
  e_mouse.b = (ev->code < 0) ? -ev->code : 0;   /* a button press: its bits negated */
+ e_click_stamp(&e_mouse.when, ev->time);
  return 1;
 }
 
@@ -1392,16 +1394,19 @@ static void wl_note_release_order(void)
 /**
  * wl_ptr_enqueue_here - Keep a click or wheel step made where the pointer is.
  * @code: -bit for a press, WPE_SCROLL_UP or WPE_SCROLL_DOWN for a wheel step.
+ * @time: the server's time of the press; 0 for a wheel step, which has no
+ *        double click.
  *
  * What the user gets: the gesture is acted on at the cell it was made in, with
  * the modifiers held then, after those made before it.
  */
-static void wl_ptr_enqueue_here(int code)
+static void wl_ptr_enqueue_here(int code, uint32_t time)
 {
  WlPtrEvent ev;
  int ctrl, shift, alt;
 
  ev.code = code;
+ ev.time = time;
  ev.x = WpeRender.font_width > 0 ? wpe_pixel_to_cell(g_ptr_px, WpeRender.font_width) : e_mouse.x;
  ev.y = WpeRender.font_height > 0 ? wpe_pixel_to_cell(g_ptr_py, WpeRender.font_height) : e_mouse.y;
  if (code < 0)
@@ -1418,7 +1423,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
 {
  int bit = wl_btn_bit(button);
 
- (void)data; (void)p; (void)time;
+ (void)data; (void)p;
  WpeWl.last_serial = serial;     /* freshest serial for set_selection */
  g_ptr_events++;
  WPE_TRACE("wayland", "ptr_button button=%u state=%u bit=%d px=%d py=%d\n",
@@ -1431,7 +1436,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
   /* A press the editor can act on in e_w_getch (the X11 ButtonPress path):
      it is queued with its cell and modifiers, and e_mouse is set only when
      the reader takes it. */
-  wl_ptr_enqueue_here(-bit);
+  wl_ptr_enqueue_here(-bit, time);
  }
  else
  {
@@ -1461,7 +1466,7 @@ static void wl_axis_enqueue_steps(int steps)
  if (steps < 0)
   steps = -steps;
  for (; steps > 0; steps--)
-  wl_ptr_enqueue_here(code);
+  wl_ptr_enqueue_here(code, 0);
 }
 
 /**

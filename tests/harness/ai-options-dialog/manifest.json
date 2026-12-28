@@ -250,6 +250,55 @@
   {
    "id": "SC-ai-options-19",
    "requirement": "Model picker",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_a_double_click_a_slow_editor_takes_late_is_still_one",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_a_double_click_a_slow_editor_takes_late_is_still_one",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_a_double_click_a_slow_editor_takes_late_is_still_one",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_two_clicks_made_apart_both_act_however_late_they_are_read",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_two_clicks_made_apart_both_act_however_late_they_are_read",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_a_third_click_is_timed_from_the_press_of_the_second",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_a_third_click_is_timed_from_the_press_of_the_second",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
    "layer": "x11",
    "test": "tests/x11/test_ai_picker_mouse.py::test_two_separate_clicks_both_act",
    "status": "new"

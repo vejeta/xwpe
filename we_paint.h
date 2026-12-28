@@ -18,6 +18,7 @@
 #define WE_PAINT_H
 
 #include <stdint.h>
+#include "we_click.h"       /* when a kept click was made */
 
 /* Distinct paints kept while a box is up; one more is refused, and the
    status row names it once the editor is back. */
@@ -90,6 +91,7 @@ typedef struct WpeTypedKey
  int key;                         /* the code, not folded for any reader */
  int mouse_x, mouse_y, mouse_k;   /* the click's place, for a click */
  int mouse_b;                     /* the buttons down at it (struct mouse b) */
+ EClickWhen click_when;           /* when it was pressed (struct mouse when) */
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
  unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */

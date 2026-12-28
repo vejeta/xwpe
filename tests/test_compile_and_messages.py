@@ -19,7 +19,7 @@ import pytest
 
 import deep_folder
 from host_tools import needs, require
-from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen, watch_for,
+from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen, wait_until, watch_for,
                         COMPILER_LINE_TAIL, active_window_title, cols_for,
                         late_reader_c_program, paste_text, end_paste_until,
                         PASTE_LINES,
@@ -787,6 +787,25 @@ def test_double_click_on_a_messages_row_jumps_to_it(tmp_path):
         line, _ = active_position(w)
         assert w.alive()
     assert title == "t.c", "the double click did not leave Messages"
+    assert line == 6, "the double click went to line %d, not 6" % line
+
+
+# @scenario SC-compile-06
+def test_a_double_click_on_messages_a_slow_editor_takes_late_still_jumps(tmp_path):
+    """The editor takes longer than a double click over each key it reads,
+    as on a loaded machine: both clicks were already sent when it had served
+    the first, so they are still one double click."""
+    need("gcc")
+    with WpeSession(str(tmp_path), TWO_WARNINGS_C, filename="t.c",
+                    cols=wide_for(tmp_path, "t.c"), rows=TALL,
+                    env_extra={"XWPE_TEST_FAULT": "key-slow:700"}) as w:
+        built_with_warnings(w)
+        y = screen_row_with(w, "6:15: warning")
+        w.key(*(sgr_click(CLICK_COL, y) + sgr_click(CLICK_COL, y)),
+              delay=DOUBLE_CLICK_GAP)
+        assert wait_until(w, lambda: active_title(w) == "t.c", tmo=FIND_TIMEOUT), \
+            "the double click did not leave Messages:\n" + screen_text(w)
+        line, _ = active_position(w)
     assert line == 6, "the double click went to line %d, not 6" % line
 
 
