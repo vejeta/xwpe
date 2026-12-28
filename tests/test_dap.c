@@ -812,22 +812,29 @@ static e_dap_session *ready_session(const e_dap_host *host, int *conn,
  return s;
 }
 
-/* The engine's next request, if it sent one within @ms.  Returns its seq,
-   or -1 (a CHECK failure) when it sent none: never a blocked test. */
-static int request_within(int fd, e_dap_reader *rd, int ms,
-                          const char *command)
+/* Did the engine send a request within @ms?  It is a CHECK failure when it
+   sent none, and never a blocked test. */
+static int request_came(int fd, e_dap_reader *rd, int ms, const char *command)
 {
  struct pollfd p;
 
  p.fd = fd;
  p.events = POLLIN;
  p.revents = 0;
- if (rd->len == 0 && poll(&p, 1, ms) <= 0)
- {
-  printf("FAIL: the engine sent no %s request\n", command);
-  failures++;
+ if (rd->len > 0 || poll(&p, 1, ms) > 0)
+  return 1;
+ printf("FAIL: the engine sent no %s request\n", command);
+ failures++;
+ return 0;
+}
+
+/* The engine's next request, if it sent one within @ms.  Returns its seq,
+   or -1 (a CHECK failure) when it sent none. */
+static int request_within(int fd, e_dap_reader *rd, int ms,
+                          const char *command)
+{
+ if (!request_came(fd, rd, ms, command))
   return -1;
- }
  return expect_request(fd, rd, command);
 }
 
@@ -1484,20 +1491,12 @@ static void test_pause_stop_whatever_its_reason(void)
 #define OUT_ASK_WAIT_MS 2000
 
 /* The engine's next request on a way out, or NULL (a CHECK failure) when it
-   sends none: never a blocked test. */
+   sends none. */
 static struct json_object *take_out_request(int fd, e_dap_reader *rd,
                                             const char *command)
 {
- struct pollfd p;
-
- p.fd = fd;
- p.events = POLLIN;
- p.revents = 0;
- if (rd->len == 0 && poll(&p, 1, OUT_ASK_WAIT_MS) <= 0)
- {
-  CHECK(0, command);
+ if (!request_came(fd, rd, OUT_ASK_WAIT_MS, command))
   return NULL;
- }
  return take_request(fd, rd, command);
 }
 
