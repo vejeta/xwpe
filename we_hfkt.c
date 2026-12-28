@@ -344,6 +344,23 @@ void e_status_over(const char *text)
 }
 
 /**
+ * e_status_keep_under - Keep an answer while another line lies over the row.
+ * @text: the answer.
+ *
+ * What the user gets: a paste too long for its input says so when the paste
+ * is over.  Drawn over the paste's count, the answer went with it.
+ * Return: 1 when the answer is kept and shows once the row is free, until the
+ * next key; 0 when nothing lies over the row and the caller draws it.
+ */
+int e_status_keep_under(const char *text)
+{
+ if (!e_status_over_line)
+  return(0);
+ e_status_hold(text);
+ return(1);
+}
+
+/**
  * e_status_drop_held - Forget the status line kept until the next key.
  *
  * A newer status line takes the row, so an older one must not come back

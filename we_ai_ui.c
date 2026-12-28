@@ -22658,6 +22658,7 @@ static void ai_flash_draw(void *data)
  if (!g_ai_flash_ask.ask) return;
  g_ai_flash_ask.ask = 0;
  if (!f || !e_window_is_open(g_ai_flash_ask.cn, f)) return;
+ if (e_status_keep_under(g_ai_flash_ask.msg)) return;          /* shown when the line over the row goes */
  e_blk(MAXSCOL, 0, MAXSLNS - 1, f->fb->mt.fb);                 /* clear the bar row */
  e_pr_str(AI_FLASH_COL, MAXSLNS - 1, g_ai_flash_ask.msg, f->fb->ms.fb, -1, -1, f->fb->ms.fb, f->fb->mt.fb);
  e_row_keys_drawn(g_ai_flash_ask.msg, g_ai_flash_ask.msg, AI_FLASH_COL);

@@ -3734,7 +3734,7 @@ void e_build_refuse(FENSTER *f)
  */
 void e_status_say(FENSTER *f, const char *text)
 {
- if (!f || !f->fb)
+ if (!f || !f->fb || e_status_keep_under(text))
   return;
  e_status_drop_held();
  e_status_paint(f->fb, text);
