@@ -3684,7 +3684,7 @@ static void ai_listing_free(struct wpe_ai_listing *l)
  */
 static char *ai_listed_name_copy(const char *name, size_t len)
 {
- if (strlen(name) != len || !wpe_optline_name_ok(name)) {
+ if (strlen(name) != len || !wpe_optline_name_ok(name) || strspn(name, " ") == len) {
   wpe_ai_trace("model listing: a name with a control byte or no name was left out");
   return NULL;
  }
