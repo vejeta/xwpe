@@ -35,6 +35,10 @@ Bugs fixed in 1.6.x:
   window's event reader) now ends the editor like any other: the terminal is
   given back and the crash file is written, also when that thread used up its
   stack.
+* A crash with its state folder on a mount that stopped answering never
+  ended the editor, and a slow folder got half a crash file.  The editor now
+  ends within seconds by the signal of the crash, and a slow folder still gets
+  the whole file.
 * A crash while the terminal's output was stopped (Ctrl-s, a stalled
   connection) left the shell without echo and line editing.  The line settings
   are now restored first.
@@ -85,6 +89,65 @@ Bugs fixed in 1.6.x:
 * pdb: after you saved the file during a debug session, the next breakpoint you
   set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
   the file was edited goes to Messages and is no longer read as a refusal.
+* An editor that is killed outright (kill -9, the out-of-memory killer, a
+  crash) no longer leaves the assistant's engine or a command's background
+  jobs running: an engine behind a shell kept writing.  A small process stays
+  beside each command of the assistant's and ends its whole group when the
+  editor is gone: it asks first, waits a second, then kills.  On Linux it also
+  ends what took a group of its own in the command's session (`timeout`, a
+  shell with job control); other systems leave those.  A group that is stopped
+  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
+  session of its own (`setsid`) is not reached.  What you run yourself is not
+  touched.
+* Quitting no longer waits two seconds for a background job of the
+  assistant's that had ended at once.
+* In a container started without an init, commands of the assistant's that
+  left a short background job are no longer counted as running once the job
+  has ended: after 64 of them every command said "(could not run command)".
+* A second request to end, such as a session manager's second SIGTERM, cut
+  the ending short and left the editor's temporary folder behind.  Once your
+  text is saved the ending now finishes, within 8 seconds.
+* When the terminal closed while a file of a network mount that had stopped
+  answering was open, the unsaved text of every window was lost.  Each window
+  is now saved beside its file, or, when its folder does not answer or does
+  not take the copy, in ~/.local/state/xwpe/rescue, and the next start says
+  where.
+* Saving into a mount that had stopped answering froze the editor.  It now
+  says that the folder is not answering, and the window keeps your text.
+  The same for a file that is a link into such a mount or is itself mounted
+  from it (a container's bound file), and for the
+  autosave, which froze the editor as you typed: it says on the bottom row
+  that its copy was not written.
+* With such a folder, the terminal closing could still lose text: two folders
+  of one dead mount used up the whole wait, and a second signal inside it
+  ended the editor before anything was written.  All folders are now asked at
+  once, a terminal closed while a folder is being asked ends at once, and a
+  second signal waits for the copies.
+* Save As, the File Manager, or going to a folder froze the editor when the
+  folder, one in the list, or the folder you started in was on such a mount.
+* A Save stayed refused after the mount came back, also for a file opened
+  through a link.  Press it again after ten seconds; a folder that stays
+  silent through many tries is given up, and the box says to use Save As into
+  a folder of this machine.
+* After such a mount was mounted anew and a Save reached it, the autosave
+  still waited two seconds and said it was not written.
+* A mount that had stopped answering inside the project froze the assistant
+  and the editor with it, at the checkpoint or when a command ended.  Such a
+  folder is now asked first and left out, and the review names it.  When it
+  answers again during the work, what the assistant wrote in it is reviewed.
+  The review of work that the editor's end cut off no longer freezes on such
+  a folder either, and names it.
+  A git project still waits for git itself, which you can stop.
+* A rescue copy of a file with a very long name is kept under a shorter name.
+  The copies are readable by you alone, and where-from.txt beside them says
+  which folder each came from.
+* With a file open from a network mount that had stopped answering, nothing
+  changed in it, closing its window or quitting froze the editor for good.
+  Both work now.
+* Started from another folder than the file's ("wpe proj/a.c"), the assistant
+  looked into git's own folders of your project, and could pass over an
+  ordinary folder that had the name of a git folder where you started, so
+  that a change of its permissions was not in the review.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
@@ -223,13 +286,6 @@ Bugs fixed in 1.6.x:
   network.
 * A hosted engine that ended by itself in its first turn took the talk with it,
   though it had named its session.  /resume now goes on with it.
-* With a file open from a network mount that had stopped answering, nothing
-  changed in it, closing its window or quitting froze the editor for good.
-  Both work now.
-* Started from another folder than the file's ("wpe proj/a.c"), the assistant
-  looked into git's own folders of your project, and could pass over an
-  ordinary folder that had the name of a git folder where you started, so
-  that a change of its permissions was not in the review.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

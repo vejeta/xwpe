@@ -257,6 +257,8 @@ void wpe_ckrec_now_begin(WpeCkRecord *r);
 /* A place the "now" side could not reach, and why. */
 void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const char *where,
                          const WpeReadOutcome *o);
+/* The places the checkpoint of @from could not reach are places of @to's checkpoint too. */
+void wpe_ckrec_take_unreached(WpeCkRecord *to, const WpeCkRecord *from);
 /* How many files one side had listed when it stopped at its limit, 0 when it listed all; and the same said again in the
    record of a review that was kept. */
 int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side);

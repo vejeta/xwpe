@@ -795,38 +795,61 @@ static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
 	pid_t a = member_of(0), b = member_of(a), odd;
 	long runs = 0;
 
-	chk("both run", wpe_procid_group_ended(a, &runs), 0);
+	chk("both run", wpe_procid_group_ended(a, &runs, 0), 0);
 	chk_true("one of them is noted", runs == a || runs == b);
 	until_ended(a);
 	runs = a;
-	chk("the noted one has ended, the other runs", wpe_procid_group_ended(a, &runs), 0);
+	chk("the noted one has ended, the other runs", wpe_procid_group_ended(a, &runs, 0), 0);
 	chk("and is noted now", runs, b);
 	until_ended(b);
-	chk("both have ended, nobody waited", wpe_procid_group_ended(a, &runs), 1);
+	chk("both have ended, nobody waited", wpe_procid_group_ended(a, &runs, 0), 1);
 	chk("and none is noted", runs, 0);
 	runs = getpid();
-	chk("a note of a process of another group keeps nothing", wpe_procid_group_ended(a, &runs), 1);
+	chk("a note of a process of another group keeps nothing", wpe_procid_group_ended(a, &runs, 0), 1);
 	arm_seam("procid-start-unknown:1");
-	chk("a table that cannot be read says nobody has ended", wpe_procid_group_ended(a, &runs), 0);
+	chk("a table that cannot be read says nobody has ended", wpe_procid_group_ended(a, &runs, 0), 0);
 	arm_seam(NULL);
 	waitpid(a, NULL, 0);
 	waitpid(b, NULL, 0);
-	chk("a group nobody knows is not said to have ended", wpe_procid_group_ended(a, &runs), 0);
-	chk("nor is the group of no number", wpe_procid_group_ended(0, &runs), 0);
+	chk("a group nobody knows is not said to have ended", wpe_procid_group_ended(a, &runs, 0), 0);
+	chk("nor is the group of no number", wpe_procid_group_ended(0, &runs, 0), 0);
 
 	odd = member_whose_main_thread_ended();
 	while (!child_pid_ended(odd))
 		poll(NULL, 0, MEMBER_STEP_MS);
-	chk("a process whose main thread alone ended runs", wpe_procid_group_ended(odd, &runs), 0);
+	chk("a process whose main thread alone ended runs", wpe_procid_group_ended(odd, &runs, 0), 0);
 	kill(odd, SIGKILL);
 	waitpid(odd, NULL, 0);
+}
+
+/* A member that does not count (the helper kept beside a command): a group
+ * holding only it has ended, one with another member that runs has not. */
+/* @scenario SC-procid-group-ended */
+static void test_a_group_holding_only_the_excepted_member_has_ended(void)
+{
+	pid_t kept = member_of(0), other = member_of(kept);
+	long runs = 0;
+
+	chk("another member runs beside the excepted one", wpe_procid_group_ended(kept, &runs, kept), 0);
+	chk("and it is the one noted", runs, other);
+	until_ended(other);
+	chk("the other has ended, the excepted one runs", wpe_procid_group_ended(kept, &runs, kept), 1);
+	chk("nothing is excepted: the group runs", wpe_procid_group_ended(kept, &runs, 0), 0);
+	waitpid(other, NULL, 0);
+	runs = 0;
+	chk("only the excepted one is left", wpe_procid_group_ended(kept, &runs, kept), 1);
+	kill(kept, SIGKILL);
+	waitpid(kept, NULL, 0);
 }
 #else
 static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
 {
 	long runs = 0;
 
-	chk("no reader of a group here, so nothing is said to have ended", wpe_procid_group_ended((long)getpgrp(), &runs), 0);
+	chk("no reader of a group here, so nothing is said to have ended", wpe_procid_group_ended((long)getpgrp(), &runs, 0), 0);
+}
+static void test_a_group_holding_only_the_excepted_member_has_ended(void)
+{
 }
 #endif
 
@@ -847,6 +870,7 @@ int main(void)
 	test_a_start_is_written_and_read_as_its_word();
 	test_the_group_and_the_threads_are_read_from_the_stat_line();
 	test_a_group_is_ended_only_when_nobody_of_it_runs();
+	test_a_group_holding_only_the_excepted_member_has_ended();
 	test_the_start_time_is_the_same_at_every_read();
 	test_a_process_started_later_has_another_start_time();
 	test_the_start_agrees_with_the_systems_own_table();

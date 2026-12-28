@@ -418,6 +418,24 @@ static int seen_statx_at(int dirfd, const char *leaf, int flags, WpeSeen *s)
  return(-1);
 }
 
+/** seen_statx_mount - Record @leaf when it is a mount point, from what the kernel
+ * holds, without a word to the mount.  Return: 1 when recorded, else 0. */
+static int seen_statx_mount(int dirfd, const char *leaf, int flags, WpeSeen *s)
+{
+#if defined(AT_STATX_DONT_SYNC) && defined(STATX_ATTR_MOUNT_ROOT)
+ struct statx sx;
+
+ if (statx(dirfd, leaf, flags | AT_STATX_DONT_SYNC, STATX_BASIC_STATS | STATX_BTIME, &sx) != 0 ||
+     (sx.stx_attributes & STATX_ATTR_MOUNT_ROOT) == 0)
+  return(0);
+ seen_fill_statx(s, &sx);
+ return(1);
+#else
+ (void)dirfd; (void)leaf; (void)flags; (void)s;
+ return(0);
+#endif
+}
+
 #endif /* WPE_SEEN_USE_STATX */
 
 /**
@@ -492,6 +510,27 @@ int wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s)
   return(rc);
 #endif
  return(seen_stat_at(dirfd, leaf, follow, s));
+}
+
+int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
+{
+#if WPE_SEEN_USE_STATX
+ if (seen_statx_mount(dirfd, leaf, follow ? 0 : AT_SYMLINK_NOFOLLOW, s))
+  return(0);
+#endif
+ return(wpe_seen_look_at(dirfd, leaf, follow, s));
+}
+
+int wpe_seen_is_mount_point(int dirfd, const char *leaf)
+{
+#if WPE_SEEN_USE_STATX
+ WpeSeen s;
+
+ return(seen_statx_mount(dirfd, leaf, AT_SYMLINK_NOFOLLOW, &s));
+#else
+ (void)dirfd; (void)leaf;
+ return(0);
+#endif
 }
 
 /**

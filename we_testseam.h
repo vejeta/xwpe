@@ -133,7 +133,8 @@
  X(OPEN_CLOCK_SET, "open-clock-set", 0, WPE_SEAM_ALWAYS, "the clock counts as set back an hour after the first line about the run's work (we_ai_ws.c)") \
  X(REVERT_NOT_HIS, "revert-not-his",0, WPE_SEAM_ALWAYS, "a read-only file or folder a revert meets looks owned by another user (we_ai_ws.c)") \
  X(WRITE_REPLACEMENT_CHECK_NO, "write-replacement-check-no", 0, WPE_SEAM_ALWAYS, "the look that asks whether a replaced file may be asked about says no (we_write.c)") \
- X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
+ X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before the first byte of its Nth copy, as a save on a dead disk would (we_write.c)") \
+ X(EMERGENCY_SAVE_SLOW, "emergency-save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass before each copy of the emergency save, as on a slow disk (we_write.c)") \
  X(SAVE_SLOW, "save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every 64 rows of a window's Save, as on a slow disk, and the end of the editor is looked for there (we_write.c)") \
  X(COPY_SLOW, "copy-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every block of a copy the user may stop, as on a slow disk (we_write.c)") \
  X(COPY_NO_ROOM, "copy-no-room", 0, WPE_SEAM_ALWAYS, "the Nth block of a copy the user may stop finds no space left, as on a full disk (we_write.c)") \
@@ -166,6 +167,7 @@
  X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
  X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)") \
  X(PROCID_MACHINE_UNKNOWN, "procid-machine-unknown", 0, WPE_SEAM_ALWAYS, "the machine id cannot be read, so this machine has no id (we_procid.c)") \
+ X(FAR_AGAIN, "far-again", 0, WPE_SEAM_ALWAYS, "N milliseconds stand for the age of the newest asking child from which a request of the user's sends one more (we_far.c)") \
  X(PROCID_MACHINE_ZEROS, "procid-machine-zeros", 0, WPE_SEAM_ALWAYS, "the system's machine id reads as 32 zeros, an id many machines share (we_procid.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */

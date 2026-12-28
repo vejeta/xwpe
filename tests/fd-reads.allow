@@ -25,8 +25,11 @@ we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; ask
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_hold_on_fd|1|child||a held start reads the helper's words when the loop says the channel is readable, within the start's own deadline, and asks again after EINTR
 we_child.c|wpe_child_hold_on_gate|1|loop|wpe_test_hold_open|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away
+we_child.c|wpe_child_keeper_read|1|child||the editor's end of a keeper's socket waits at most its receive time limit, set when the pair is made, and asks again after EINTR
+we_child.c|wpe_child_keeper_ask|1|child||throws away an answer that came too late, without waiting (MSG_DONTWAIT), until nothing is there
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
+we_far.c|far_hear|1|child||the one-byte answer of the child that asked a folder, read once its pipe is ready, again after EINTR
 we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound
 
 we_contain_lock.c|lock_witness_wait|1|handshake||the witness process waits for end of file on the pipe its helper made: it reads no line and keeps no byte, and ends when the helper closes its end or dies
@@ -89,6 +92,7 @@ we_contain_hold.c|hold_drain|1|loop|hold_instance|the editor's one inotify queue
 xwpe-contain.c|helper_wait_go|1|handshake||the held helper waits for the editor's go or abort on its channel before its command exists: the editor decides, or its end of the channel ends the wait
 xwpe-contain.c|helper_order|1|handshake||the helper reads the one order its supervisor sends on its channel
 xwpe-contain.c|helper_exec_errno|1|handshake||the helper reads, from a pipe it made, whether its command process executed the program: the pipe closes on a good exec or carries one errno, so the read ends at once
+xwpe-keep.c|keep_serve|1|handshake||the keeper, a process of its own, waits for the editor's orders on its socket and does nothing else: the end of the socket is the signal that the editor is gone
 
 # --- exceptions that are to go ---
 we_debug.c|e_d_err_skip_rest|1|pass:errline||the error stream is non-blocking and drained from the loop: "not 1" is "nothing more now"; it hands a line out in pieces when it arrives in pieces. Back: that reader is next changed, or a warning is shown as two
