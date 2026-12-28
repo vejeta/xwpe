@@ -176,7 +176,7 @@ struct e_dap_session {
                                  launch, before setBreakpoints (strict DAP order).*/
  int           listen_fd;     /* reverse TCP: waiting for the adapter to dial
                                  in, else -1                                    */
- char         *program_tty;   /* lldb-dap: the terminal the program gets, or NULL */
+ char         *program_tty;   /* the terminal the program has of its own (gdb, lldb-dap), or NULL */
  const char   *adapter_id;    /* the initialize request's adapterID              */
  int           step;          /* DAP_STEP_*: what the start waits for next       */
  int           goal;          /* the step at which the start is done             */
@@ -1750,9 +1750,12 @@ static void dap_keep_start_words(e_dap_session *s, const char *txt)
  * dap_output_event - One "output" event: the program's words to the host.
  * @s: the session; @body: the event's body.
  *
- * An adapter that has no pty for the program (gdb, lldb-dap, the JVM's)
- * carries what the program prints here, so the user reads it in Messages
- * whatever the program printed and whenever it printed it.  Only the
+ * A program with a terminal of its own (gdb, lldb-dap: see
+ * e_dap_set_program_terminal) writes there, so what such an adapter says
+ * under "stdout" is its own: the line for a breakpoint it sets again when
+ * the program goes on, the child it let go.  Without a terminal (the JVM's
+ * adapters, or no pty to be had) what the program prints is carried here,
+ * so the user reads it in Messages whatever and whenever it printed.  Only the
  * program's own words go on: an adapter says its own under the same
  * categories while it starts (gdb's banner and its word for a mark it has
  * not placed yet, dlv's word for the build it began), and those stop at the
@@ -1774,6 +1777,8 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
   return;
  if (!dap_output_is_programs(obj_str(body, "category")))
   return;
+ if (s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0)
+  return;      /* the program writes to its terminal: these are the adapter's words */
  if (s->run == DAP_RUN_STOPPED &&
      (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt)))
   return;      /* gdb's word for the mark it set, or could not set, at this stop */
@@ -2648,12 +2653,15 @@ void e_dap_set_panic_function(e_dap_session *s, const char *name)
 }
 
 /**
- * e_dap_set_program_terminal - Name the terminal lldb-dap gives its program.
+ * e_dap_set_program_terminal - Name the terminal the adapter's program has.
  * @s: the session, its launch not sent yet; @tty: the terminal's name.
  *
- * What the user gets: his program asks and is answered in Messages.  It goes
- * as lldb's own settings in the launch's initCommands: the launch's `stdio`
- * list, meant for this, is not taken by lldb-dap 21 (dap_add_lldb_settings).
+ * What the user gets: his program asks and is answered in Messages, and
+ * Messages shows none of the adapter's own lines as the program's
+ * (dap_output_event).  gdb is told the name in its command line; for lldb it
+ * goes as lldb's own settings in the launch's initCommands: the launch's
+ * `stdio` list, meant for this, is not taken by lldb-dap 21
+ * (dap_add_lldb_settings).
  */
 void e_dap_set_program_terminal(e_dap_session *s, const char *tty)
 {

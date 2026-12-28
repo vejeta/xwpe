@@ -12,7 +12,7 @@ import re
 import time
 
 from host_tools import needs
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, expect_until
 
 # Iterative factorial; `fact` grows 1 -> 2 -> 6 -> 24 -> 120.  The breakpoint
 # goes on line 6 (the multiply), reached every loop iteration.
@@ -91,3 +91,43 @@ def test_rust_dap_run_step_watch(tmp_path):
         assert w.alive(), "wpe died continuing the Rust program"
         assert any(v > 1 for v in seen), \
             "watch on `fact` never grew past 1 (saw %s)" % sorted(seen)
+
+
+# A program that starts another one and prints: gdb has its own words for both
+# the child and a breakpoint set during the session.
+SPAWNING_PROG = (
+    "fn main() {\n"
+    "    let mut n = 1;\n"                                        # line 2
+    "    println!(\"program says {}\", n);\n"                     # line 3
+    "    let _ = std::process::Command::new(\"true\").status();\n"
+    "    n = n + 1;\n"                                            # line 5
+    "    println!(\"result: {}\", n);\n"
+    "}\n"
+)
+SPAWN_FIRST_LINE, SPAWN_SECOND_LINE = 2, 5
+SPAWN_START_S = 90
+# What gdb says of itself: a breakpoint it set, a child it let go.
+GDB_OWN_WORDS = ("Breakpoint ", "Detaching")
+
+
+# @scenario SC-debug-01
+def test_gdbs_own_words_are_not_shown_as_the_programs(tmp_path):
+    """A breakpoint set at a stop and a child the program starts: Messages
+    shows what the program printed and none of gdb's own lines."""
+    with WpeSession(str(tmp_path), SPAWNING_PROG, filename="main.rs", wait=2.0) as w:
+        for _ in range(SPAWN_FIRST_LINE - 1):
+            w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: w.mark_line() == SPAWN_FIRST_LINE, SPAWN_START_S,
+                     "the stop at the first breakpoint")
+        for _ in range(SPAWN_SECOND_LINE - SPAWN_FIRST_LINE):
+            w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: w.mark_line() == SPAWN_SECOND_LINE
+                     and "program says 1" in _text(w), SPAWN_START_S,
+                     "the stop at the second breakpoint with the program's line")
+        w._drain(1.0)
+        leaked = [line for line in w.display() if any(word in line for word in GDB_OWN_WORDS)]
+        assert not leaked, "gdb's own words stand in Messages:\n%s" % _text(w)
