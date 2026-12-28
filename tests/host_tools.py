@@ -911,7 +911,7 @@ def _ask_gdb_kill_is_the_end():
     """`yes` when gdb reports a SIGKILL at once as the program's end (Linux); FreeBSD's gdb reports it first as
     a stop, with the program still there."""
     cc = shutil.which("gcc") or shutil.which("cc")
-    gdb = shutil.which("gdb")
+    gdb = shutil.which(gdb_program())
     if not cc or not gdb:
         return MISSING_FORMAT % ("gdb" if cc else "C compiler")
     with tempfile.TemporaryDirectory(prefix="xwpe-fact-") as folder:

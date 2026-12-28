@@ -410,6 +410,17 @@ def test_a_gdb_that_refuses_a_command_and_ends_well_is_told(owner, monkeypatch, 
 
 
 # @scenario SC-platform-host-tools-05
+def test_the_kill_fact_asks_the_gdb_the_editor_starts(owner, monkeypatch, tmp_path):
+    """On OpenBSD the editor starts egdb where it is installed, so the base gdb's answer is not the one that counts."""
+    bin_dir = plant_program(tmp_path / "bin", "gdb", GDB_REFUSES)
+    plant_program(bin_dir, "egdb", '#!/bin/sh\necho "%s, Killed."\n' % owner.GDB_KILL_IS_THE_END)
+    plant_program(bin_dir, "cc", "#!/bin/sh\nexit 0\n")
+    only_on_path(monkeypatch, bin_dir)
+    monkeypatch.setattr(owner.sys, "platform", "openbsd8")
+    assert owner.fact("gdb-kill-is-the-end") == "yes"
+
+
+# @scenario SC-platform-host-tools-05
 def test_a_copied_system_tool_that_only_works_under_its_own_name_is_told(owner, monkeypatch, tmp_path):
     only_on_path(monkeypatch, plant_program(tmp_path / "bin", "sleep", MULTICALL_SLEEP))
     assert owner.fact("renamed-tool-runs") == "no"
