@@ -221,6 +221,21 @@ def needs(*tools):
     return pytest.mark.wpe_needs(*tools)
 
 
+def make_speaks(locale):
+    """The environment in which make prints @locale's words.
+
+    The row skips where this host has no such locale or make has no catalogue
+    for it."""
+    import pytest
+    env = {"LANG": locale, "LC_ALL": locale, "LANGUAGE": locale.split(".")[0]}
+    import gui_owner
+    said = gui_owner.run_tool(["make", "-C", "/", "-n", "-f", "/dev/null"], 20,
+                              extra_env=env).stdout.decode("utf-8", "replace")
+    if not said or "directory '/'" in said:
+        pytest.skip("make does not speak %s here" % locale)
+    return env
+
+
 def refuse_undeclarable(tools):
     """Raise ValueError when a spec of @tools names a fact a row may not declare."""
     for spec in tools:

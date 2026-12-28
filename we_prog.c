@@ -94,7 +94,8 @@ const char *e_get_start_symbol(void)
    first row of an include chain that leads to it), row the Messages row the
    entry was read from, kind what the compiler called it, colunit what x
    counts (E_COL_UNIT_*). */
-struct ERR_LI  {  char *file, *text, *srch;  int x, y, line, row, kind, colunit;  } *err_li = NULL;
+/* dir: the folder a relative @file is named from, or NULL */
+struct ERR_LI  {  char *file, *text, *srch, *dir;  int x, y, line, row, kind, colunit, told;  } *err_li = NULL;
 /* What a compiler's column counts: display columns (gcc 11 and later) or
    bytes of the line (clang, gcc before 11, gcc told to). */
 #define E_COL_UNIT_DISPLAY 0
@@ -3272,9 +3273,9 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
     launch directory when it differs from the file's. */
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
 #ifdef CHECKHEADER
- int header_stale = (!e_build_current(ostr, NULL, 0, NULL, obuf) ||
-                     e_check_header(fstr, obuf->st_mtime, cn, 0));
-
+ /* The headers are looked at with or without an object: that saves them. */
+ int object_current = e_build_current(ostr, NULL, 0, NULL, obuf);
+ int header_stale = e_check_header(fstr, object_current ? obuf->st_mtime : 0, cn, 0) | !object_current;
  if (e_check_header_refused())
  {
   /* No on the question about a header: the text on disk is older than the
@@ -3744,18 +3745,83 @@ void e_status_say(FENSTER *f, const char *text)
  * @w: the window with edits.
  * Return: 1 when its file holds the text, 0 when it does not (the file
  * changed since the window read it and the user said No, or it could not be
- * written): the build is not started and the status row says so, so it never
- * runs on text older than the window's.
+ * written): the build goes no further and the status row says so, so it never
+ * runs on text older than the window's.  Once a step has run, Messages keeps
+ * that the build stopped.
  */
 int e_build_saved(FENSTER *w)
 {
  char say[WPE_NAME_SIZE];
+ FENSTER *mf;
 
  if (e_save(w) == WPE_WRITE_WRITTEN)
   return(1);
- (void)WPE_FMT_SHOWN(say, "%s was not saved: nothing was built", w->datnam);
+ if (!g_build_chain_ran)
+  (void)WPE_FMT_SHOWN(say, "%s was not saved: nothing was built", w->datnam);
+ else
+ {
+  (void)WPE_FMT_SHOWN(say, "%s was not saved: the build stopped", w->datnam);
+  if ((mf = e_build_messages(w->ed)) != NULL)
+  {
+   e_view_append(e_window_text(mf), say);
+   e_messages_scroll_to_bottom(mf);
+  }
+ }
  e_status_say(w, say);
  return(0);
+}
+
+/**
+ * e_build_same_file - Is @named, on the disk now, the file @w holds?
+ */
+static int e_build_same_file(const FENSTER *w, const char *named)
+{
+ char *path = e_mkfilename(w->dirct, w->datnam);
+ struct stat listed, open_as;
+ int same = !stat(named, &listed) && !stat(path, &open_as) &&
+            listed.st_dev == open_as.st_dev && listed.st_ino == open_as.st_ino;
+
+ FREE(path);
+ return(same);
+}
+
+/**
+ * e_build_window_holds - Does a window hold the file a build names?
+ * @w: the window; @named: the file as the project lists it or a source
+ * includes it: a name alone or with a folder, from the folder the build
+ * works in.
+ *
+ * What the user gets: "sub/b.c", "./b.c" and "sub/../b.c" are all found in
+ * their window, also when the file has left the disk, and a file of the same
+ * name in another folder is never taken for it.  A link does not matter, to
+ * the folder or to the file, whichever of the two names is the link.
+ * Return: 1 when it does, else 0.
+ */
+static int e_build_window_holds(const FENSTER *w, const char *named)
+{
+ char folder[WPE_PATH_SIZE] = ".";
+ const char *slash = strrchr(named, DIRC);
+ struct stat listed, open_in;
+
+ /* Only a window of a file of the user's: Messages has a name too. */
+ if (!w->dirct || !w->datnam || !e_window_title_is(w, w->datnam))
+  return(0);
+ if (e_build_same_file(w, named))
+  return(1);
+ /* A file that is not on the disk now is known by its name and folder. */
+ if (!e_window_title_is(w, slash ? slash + 1 : named))
+  return(0);
+ if (slash)
+ {
+  size_t len = (size_t)(slash - named) + 1;   /* the slash stays: "/" is a folder */
+
+  if (len >= sizeof folder)
+   return(0);
+  memcpy(folder, named, len);
+  folder[len] = '\0';
+ }
+ return(!stat(folder, &listed) && !stat(w->dirct, &open_in) &&
+        listed.st_dev == open_in.st_dev && listed.st_ino == open_in.st_ino);
 }
 
 /**
@@ -4677,8 +4743,12 @@ static void e_build_say_pattern(BUFFER *b)
 int e_build_words_listed(FENSTER *f)
 {
  FENSTER *mf = e_find_or_create_messages(f->ed);
+ char cwd_saved[WPE_PATH_SIZE];
+ int cwd_chg = e_build_pushd(e_p_source_window(f->ed), cwd_saved, sizeof cwd_saved);
 
- e_make_error_list(mf);
+ e_make_error_list(mf);       /* the adapter built in the build's folder */
+ if (cwd_chg)
+  e_build_popd(cwd_saved);
  return(e_show_error(0, f));
 }
 
@@ -5402,62 +5472,127 @@ static char *e_err_locate_file(ECNT *cn, const char *name)
  return(NULL);
 }
 
+/** e_err_window_at - Is there a window holding the file @path names? */
+static int e_err_window_at(ECNT *cn, const char *path)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_build_window_holds(cn->f[i], path))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_err_only_window_ending - The open file whose path ends in @name, when
+ * there is exactly one.
+ * @cn: the desktop; @name: a row's file name; what it climbs (./ ../) is left
+ * out, as it is from a folder the row does not tell.
+ * Return: a new path the caller frees, or NULL.
+ */
+static char *e_err_only_window_ending(ECNT *cn, const char *name)
+{
+ char *only = NULL;
+ size_t len;
+ int i;
+
+ while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
+  name = strchr(name, DIRC) + 1;
+ len = strlen(name);
+ for (i = cn->mxedt; i > 0; i--)
+ {
+  FENSTER *w = cn->f[i];
+  char *path;
+  size_t have;
+
+  if (!w->dirct || !w->datnam || !e_window_title_is(w, w->datnam))
+   continue;
+  path = e_mkfilename(w->dirct, w->datnam);
+  have = strlen(path);
+  if (have > len && path[have - len - 1] == DIRC && !strcmp(path + have - len, name))
+  {
+   if (only)
+   {
+    FREE(only);
+    FREE(path);
+    return(NULL);
+   }
+   only = path;
+  }
+  else
+   FREE(path);
+ }
+ return(only);
+}
+
+/**
+ * e_err_row_path - The file row @n of the error list names.
+ * @cn: the desktop; @n: a row of the list.
+ *
+ * A compiler's row is read from the folder it was printed in.  Not every
+ * build says which that was (ninja, cmake, make --no-print-directory, another
+ * language), so where nothing is there under that reading the row is looked
+ * for as e_err_locate_file does, and then among the open files.  Where make
+ * did name the folder, no other file of the name will do.
+ * Return: a new path the caller frees; no file need be there.
+ */
+static char *e_err_row_path(ECNT *cn, int n)
+{
+ char *name = err_li[n].file, *path, *found;
+
+ if (name[0] == DIRC)
+  return(WpeStrdup(name));
+ path = err_li[n].dir ? e_mkfilename(err_li[n].dir, name) : WpeStrdup(name);
+ if (e_p_file_exists(path) || e_err_window_at(cn, path) || err_li[n].told)
+  return(path);
+ if (!(found = e_err_locate_file(cn, name)))
+  found = e_err_only_window_ending(cn, name);
+ if (!found)
+  return(path);
+ FREE(path);
+ return(found);
+}
+
+/**
+ * e_err_go_to_file - Put the window of row @n's file on top, opening it.
+ * @cn: the desktop; @n: a row of the list.
+ *
+ * Only that file will do: a window of the same name from another folder is
+ * left alone, and a file that is not there is said to be missing.
+ * Return: 0 when it is on top, 1 when it is missing, WPE_ESC when it could
+ * not be opened.
+ */
+static int e_err_go_to_file(ECNT *cn, int n)
+{
+ char *path = e_err_row_path(cn, n);
+ int i, ret = 0;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_build_window_holds(cn->f[i], path))
+   break;
+ if (i > 0 && i < cn->mxedt)
+  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ else if (i <= 0 && !e_p_file_exists(path))
+  ret = e_err_say_missing(cn->f[cn->mxedt], err_li[n].file);
+ else if (i <= 0 && e_edit(cn, path))
+  ret = WPE_ESC;
+ FREE(path);
+ return(ret);
+}
+
 /* show source-position of error number "n" from actual errorlist */
 int e_show_error(int n, FENSTER *f)
 {
  ECNT *cn = f->ed;
- BUFFER *b = e_window_text(cn->f[cn->mxedt]);
- int i, bg = 0, whole_path;
+ BUFFER *b;
+ int i, ret;
 
  if (!err_li || n >= err_num || n < 0)
   return(1);
  err_walked = 1;
  e_err_show_row_in_messages(cn, n);
- f = cn->f[cn->mxedt];
- if (err_li[n].file[0] == '.' && err_li[n].file[1] == DIRC)
-  bg = 2;
- whole_path = (err_li[n].file[0] == DIRC);
- if (!e_window_is_path(f, err_li[n].file+bg, whole_path))
- {
-  for (i = cn->mxedt - 1; i > 0; i--)
-  {
-   if (e_window_is_path(cn->f[i], err_li[n].file+bg, whole_path))
-   {
-    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-    break;
-   }
-  }
-  if (i <= 0)
-  {
-   /* Fallback: try matching by basename only.  Compilers like pdflatex
-      and py_compile report relative paths (e.g. "docs/examples/file.tex")
-      that don't match the open file's datnam ("file.tex"). */
-   char *_bn = strrchr(err_li[n].file + bg, '/');
-   if (_bn)
-   {
-    _bn++;  /* skip the '/' */
-    for (i = cn->mxedt; i > 0; i--)
-     if (e_window_title_is(cn->f[i], _bn))
-     {
-      e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-      break;
-     }
-   }
-   if (i <= 0)
-   {
-    char *where = e_err_locate_file(cn, err_li[n].file);
-
-    if (!where)
-     return(e_err_say_missing(f, err_li[n].file));
-    if (e_edit(cn, where))
-    {
-     FREE(where);
-     return(WPE_ESC);
-    }
-    FREE(where);
-   }
-  }
- }
+ if ((ret = e_err_go_to_file(cn, n)) != 0)
+  return(ret);
  b = e_window_text(cn->f[cn->mxedt]);
  /* a line past the end of the file lands on its last row: the owner clamps */
  e_buffer_cursor_set(b, e_buffer_row_of_line(b, err_li[n].line), 0);
@@ -5731,6 +5866,223 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
  return(ret);
 }
 
+/** e_err_list_free - Give the error list back and leave it empty. */
+static void e_err_list_free(void)
+{
+ int i;
+
+ if (!err_li)
+  return;
+ for (i = 0; i < err_num; i++)
+ {
+  if(err_li[i].file) FREE(err_li[i].file);
+  if(err_li[i].text) FREE(err_li[i].text);
+  if(err_li[i].srch) FREE(err_li[i].srch);
+  if(err_li[i].dir) FREE(err_li[i].dir);
+ }
+ FREE(err_li);
+ err_li = NULL;
+}
+
+/* What GNU make prints around the rows of a make it ran in another folder:
+   "make[1]: Entering directory '/path'", in the user's language: "make[1]: se
+   entra en el directorio '/path'", "make[1]: Verzeichnis ... wird betreten".
+   The words that enter and leave differ, the folder is the same. */
+#define E_MAKE_NAME "make"
+#define E_GMAKE_NAME "gmake"
+#define E_MAKE_ENTERS ": Entering directory "
+#define E_MAKE_DEPTH_MAX 32
+
+/* The marks the languages' catalogues close the folder's name with. */
+static const char *const e_make_closing[] = {
+ "'", "\"",
+ "\xc2\xbb",                                  /* angle quote                 */
+ "\xe2\x80\x9c", "\xe2\x80\x9d",              /* double quotes               */
+ "\xe3\x80\x8d",                              /* corner bracket              */
+};
+
+/** e_err_make_said - What follows "make[N]:" at the start of @row, or NULL. */
+static const char *e_err_make_said(const char *row)
+{
+ if (!strncmp(row, E_MAKE_NAME, strlen(E_MAKE_NAME)))
+  row += strlen(E_MAKE_NAME);
+ else if (!strncmp(row, E_GMAKE_NAME, strlen(E_GMAKE_NAME)))
+  row += strlen(E_GMAKE_NAME);
+ else
+  return(NULL);
+ if (*row == '[')
+  row += strspn(row + 1, "0123456789") + 1;
+ if (*row == ']')
+  row++;
+ row += strspn(row, " \xc2\xa0");             /* French: a space, then ':'   */
+ return(*row == ':' ? row + 1 : NULL);
+}
+
+/** e_err_blank_before - The bytes of the space that ends @from up to @n, or 0. */
+static size_t e_err_blank_before(const char *from, size_t n)
+{
+ if (n > 0 && from[n - 1] == ' ')
+  return(1);
+ if (n > 1 && !strncmp(from + n - 2, "\xc2\xa0", 2))
+  return(2);
+ if (n > 2 && !strncmp(from + n - 3, "\xe2\x80\xaf", 3))
+  return(3);
+ return(0);
+}
+
+/**
+ * e_err_make_folder - The folder a row of make names.
+ * @row: a Messages row.
+ *
+ * From its first slash to the last closing quote, when that is a folder.
+ * Return: a new path the caller frees, or NULL when the row names none.
+ */
+static char *e_err_make_folder(const char *row)
+{
+ const char *said = e_err_make_said(row), *from, *at, *to;
+ char *folder;
+ struct stat there;
+ size_t i, n;
+
+ if (!said || !(from = strchr(said, DIRC)) || !(folder = MALLOC(strlen(from) + 1)))
+  return(NULL);
+ for (i = 0; i < sizeof e_make_closing / sizeof *e_make_closing; i++)
+ {
+  for (to = NULL, at = from; (at = strstr(at, e_make_closing[i])) != NULL; at++)
+   to = at;
+  if (!to)
+   continue;
+  for (n = (size_t)(to - from); e_err_blank_before(from, n); )
+   n -= e_err_blank_before(from, n);
+  memcpy(folder, from, n);
+  folder[n] = '\0';
+  if (!stat(folder, &there) && S_ISDIR(there.st_mode))
+  {
+   wpe_ui_trace("make folder %s", folder);
+   return(folder);
+  }
+ }
+ FREE(folder);
+ return(NULL);
+}
+
+/* A row of make's that names a folder. */
+typedef struct
+{
+ int row;
+ char *folder, *said;    /* the folder, and the whole line               */
+ size_t speaker;         /* its "make[N]": the same text up to the ':'   */
+} E_MakeRow;
+
+/** e_err_make_rows - The rows of @b that name a folder, each read once. */
+static int e_err_make_rows(BUFFER *b, E_MakeRow *rows)
+{
+ int row, n = 0;
+
+ for (row = 0; row < b->mxlines; row++)
+ {
+  const char *text = (const char *)wpe_row_text(b, row, 0);
+  char *folder = e_err_make_folder(text);
+
+  if (!folder)
+   continue;
+  if (!(rows[n].said = WpeStrdup(text)))
+  {
+   FREE(folder);
+   continue;
+  }
+  rows[n].row = row;
+  rows[n].folder = folder;
+  rows[n].speaker = strcspn(text, ":");
+  n++;
+ }
+ return(n);
+}
+
+/**
+ * e_err_answers - Does @b say about @a's folder, as the same make, something
+ * else than @a did?  A make run by itself in its own folder (automake's all
+ * and all-am) speaks of the same folder at another level.
+ */
+static int e_err_answers(const E_MakeRow *a, const E_MakeRow *b)
+{
+ return(a->speaker == b->speaker && !strncmp(a->said, b->said, a->speaker) &&
+        !strcmp(a->folder, b->folder) && strcmp(a->said, b->said));
+}
+
+/** e_err_left_later - Does a row after @rows[@at] leave its folder? */
+static int e_err_left_later(const E_MakeRow *rows, int n, int at)
+{
+ int i = at + 1;
+
+ while (i < n && !e_err_answers(&rows[at], &rows[i]))
+  i++;
+ return(i < n);
+}
+
+/**
+ * e_err_follow_make - Take the folder @rows[@at] names into or out of @in.
+ *
+ * Under make -j the lines of two makes cross, so the one left need not be the
+ * last one entered.  A line that only names a folder ("'/x' is up to date.")
+ * is never answered and enters nothing.
+ * Return: the new depth.
+ */
+static int e_err_follow_make(const E_MakeRow *rows, int n, int at,
+  const E_MakeRow **in, int depth)
+{
+ int i = depth - 1;
+
+ while (i >= 0 && !e_err_answers(in[i], &rows[at]))
+  i--;
+ if (i >= 0)
+ {
+  memmove(in + i, in + i + 1, sizeof *in * (size_t)(depth - i - 1));
+  return(depth - 1);
+ }
+ if (depth < E_MAKE_DEPTH_MAX &&
+     (strstr(rows[at].said, E_MAKE_ENTERS) || e_err_left_later(rows, n, at)))
+  in[depth++] = &rows[at];
+ return(depth);
+}
+
+/**
+ * e_err_note_folders - Say for every row of the list where its names are from.
+ * @b: the Messages text the list was read from; the list is in its row order.
+ *
+ * What the user gets: an error of a make run in sub/ opens the file in sub/,
+ * also when the jump is taken later from another folder.  A row make did not
+ * enclose is named from the folder the editor is in as the list is read,
+ * which is the one the build ran in.
+ */
+static void e_err_note_folders(BUFFER *b)
+{
+ char here[WPE_PATH_SIZE];
+ const E_MakeRow *in[E_MAKE_DEPTH_MAX];
+ E_MakeRow *rows;
+ int row, n, at = 0, k = 0, depth = 0;
+
+ if (!getcwd(here, sizeof here) || !(rows = MALLOC(sizeof *rows * (b->mxlines + 1))))
+  return;
+ n = e_err_make_rows(b, rows);
+ for (row = 0; row < b->mxlines && k < err_num; row++)
+ {
+  if (at < n && rows[at].row == row)
+   depth = e_err_follow_make(rows, n, at++, in, depth);
+  for (; k < err_num && err_li[k].row <= row; k++)
+  {
+   err_li[k].dir = WpeStrdup(depth ? in[depth - 1]->folder : here);
+   err_li[k].told = depth > 0;
+  }
+ }
+ while (n--)
+ {
+  FREE(rows[n].folder);
+  FREE(rows[n].said);
+ }
+ FREE(rows);
+}
+
 int e_make_error_list(FENSTER *f)
 {
  /* The list is read from the window the caller handed over, which is the
@@ -5739,19 +6091,11 @@ int e_make_error_list(FENSTER *f)
     as the compiler's output. */
  BUFFER *b = e_window_text(f);
  struct e_p_run run;
- int i, ret;
+ int ret;
 
- if (err_li)
- {
-  for (i = 0; i < err_num; i++)
-  {
-   if(err_li[i].file) FREE(err_li[i].file);
-   if(err_li[i].text) FREE(err_li[i].text);
-   if(err_li[i].srch) FREE(err_li[i].srch);
-  }
-  FREE(err_li);
- }
+ e_err_list_free();
  err_li = MALLOC(sizeof(struct ERR_LI) * b->mxlines);
+ memset(err_li, 0, sizeof(struct ERR_LI) * b->mxlines);
  err_num = 0;
  err_walked = 0;
  g_build_pattern_say[0] = '\0';
@@ -5759,6 +6103,7 @@ int e_make_error_list(FENSTER *f)
  ret = e_p_scan_messages(f, b, &run);
  e_p_say_costly_row(&run);
  e_p_run_end(&run);
+ e_err_note_folders(b);
  return(ret);
 }
 
@@ -5772,17 +6117,7 @@ int e_make_error_list(FENSTER *f)
 int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
 {
  int i;
- if (err_li)
- {
-  for (i = 0; i < err_num; i++)
-  {
-   if(err_li[i].file) FREE(err_li[i].file);
-   if(err_li[i].text) FREE(err_li[i].text);
-   if(err_li[i].srch) FREE(err_li[i].srch);
-  }
-  FREE(err_li);
-  err_li = NULL;
- }
+ e_err_list_free();
  err_num = 0;
  err_no = 0;
  err_walked = 0;
@@ -5794,6 +6129,8 @@ int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
   err_li[i].file = WpeStrdup(files[i] ? files[i] : "");
   err_li[i].text = WpeStrdup(texts && texts[i] ? texts[i] : "");
   err_li[i].srch = NULL;
+  err_li[i].dir = NULL;
+  err_li[i].told = 0;
   err_li[i].x = 0;
   err_li[i].y = ys ? ys[i] : 0;
   err_li[i].row = err_li[i].y;
@@ -5808,28 +6145,18 @@ int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
  * e_err_row_in_window - Does row @n of the error list name the file in @f?
  * @n: a row of the list; @f: a window.
  *
- * The same rule e_show_error applies when it opens a row: a row written as
- * "name" or "./name" is compared to the window's file name, a row written
- * with a directory to the window's full name.  Lets Alt-T and Alt-V step
- * within the file the user is in before moving to the next file's rows.
+ * The same rule e_show_error applies when it opens a row.  Lets Alt-T and
+ * Alt-V step within the file the user is in before moving to the next file's
+ * rows.
  *
  * Return: 1 when the row belongs to the window's file, else 0.
  */
 static int e_err_row_in_window(int n, FENSTER *f)
 {
- int bg = 0, same;
- char *filename;
+ char *path = e_err_row_path(f->ed, n);
+ int same = e_build_window_holds(f, path);
 
- if (err_li[n].file[0] == '.' && err_li[n].file[1] == DIRC)
-  bg = 2;
- if (err_li[n].file[0] == DIRC)
- {
-  filename = e_mkfilename(f->dirct, f->datnam);
-  same = !strcmp(err_li[n].file + bg, filename);
-  FREE(filename);
- }
- else
-  same = e_window_title_is(f, err_li[n].file + bg);
+ FREE(path);
  return(same);
 }
 
@@ -6037,15 +6364,24 @@ int e_check_header_refused(void)
  return(refused);
 }
 
-/** e_chk_save_if_open - Save the window of @file when it has edits; 1 when it did. */
-static int e_chk_save_if_open(char *file, ECNT *cn)
+/**
+ * e_chk_save_if_open - Save the window of an included file when it has edits.
+ * @file: the name as the source includes it; @cn: the desktop.
+ *
+ * A name with a folder is the window of that very file.  A name alone is any
+ * window of that name: the compiler may find it beside the source that
+ * includes it, which this scan does not follow.
+ * Return: 1 when it saved one, else 0.
+ */
+static int e_chk_save_if_open(const char *file, ECNT *cn)
 {
  int i;
- int whole_path = (file[0] == DIRC);
+ int has_folder = strchr(file, DIRC) != NULL;
 
  for (i = cn->mxedt; i > 0; i--)
  {
-  if (e_window_is_path(cn->f[i], file, whole_path) && cn->f[i]->save)
+  if (cn->f[i]->save && (has_folder ? e_build_window_holds(cn->f[i], file)
+                                    : e_window_is_path(cn->f[i], file, 0)))
   {
    if (e_build_saved(cn->f[i]))
     return(1);
@@ -6166,6 +6502,32 @@ static int e_chk_refused_header(const WpeReadOutcome *o, int sw)
  return(sw + 1);
 }
 
+/**
+ * e_chk_beside - The header @named next to the file @file that includes it.
+ *
+ * The compiler looks in the including file's own folder first, so a header
+ * there is the one meant; else the name as written, from the build's folder.
+ * Return: a new path the caller frees, or NULL when none is there.
+ */
+static char *e_chk_beside(const char *file, char *named)
+{
+ const char *slash = strrchr(file, DIRC);
+ char *dir, *path;
+ struct stat there;
+
+ if (!slash || named[0] == DIRC || !(dir = WpeStrdup(file)))
+  return(NULL);
+ dir[slash - file + 1] = '\0';
+ path = e_mkfilename(dir, named);
+ FREE(dir);
+ if (path && stat(path, &there))
+ {
+  FREE(path);
+  return(NULL);
+ }
+ return(path);
+}
+
 /* One look at a source and its headers: the names still to read, in the order
    the includes were met, and the files already read.  A list and not a call
    per include: headers include each other, and a long chain of them would use
@@ -6227,7 +6589,7 @@ static int e_chk_read_before(E_HeaderScan *scan, const char *name)
 }
 
 /**
- * e_chk_scan_file - Note the includes of @file, saving the ones being edited.
+ * e_chk_scan_file - Queue the headers @file includes.
  * Return: @sw, one more when @file is newer than @otime or cannot be read.
  */
 static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, int sw)
@@ -6250,7 +6612,13 @@ static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, i
   e_chk_track_conditional(p, &if_depth, &skip_depth);
   if (skip_depth == 0 && e_chk_is_directive(p, "include")
       && e_chk_extract_include(p, str2, sizeof(str2)))
-   e_chk_queue(scan, str2);
+  {
+   char *beside = e_chk_beside(file, str2);
+
+   e_chk_queue(scan, beside ? beside : str2);
+   if (beside)
+    FREE(beside);
+  }
  }
  fclose(fp);
  return(sw);
@@ -6265,10 +6633,12 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
  e_chk_queue(&scan, file);
  for (i = 0; i < scan.n; i++)
  {
-  /* Saved first: a save may put a new file under the name.  A file saved
-     here is read again although it was read under another name before the
-     window was met; saved once, it has no edits left, so the look ends. */
-  int saved = e_chk_save_if_open(scan.names[i], cn);
+  /* The file asked about was saved by the build that asks; what it includes
+     is saved here, before it is read: a save may put a new file under the
+     name.  A file saved here is read again although it was read under another
+     name before the window was met; saved once, it has no edits left, so the
+     look ends. */
+  int saved = i ? e_chk_save_if_open(scan.names[i], cn) : 0;
 
   if (!e_chk_read_before(&scan, scan.names[i]) || saved)
    sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
@@ -10936,6 +11306,18 @@ static void e_prj_end(int result)
 }
 
 /**
+ * e_prj_end_unsaved - End the project build because a file was not saved.
+ *
+ * What the user gets: the status row's "not saved: nothing was built" stays,
+ * and nothing says a build failed when no compiler refused anything.
+ */
+static void e_prj_end_unsaved(void)
+{
+ g_build_chain_cancelled = 1;
+ e_prj_end(WPE_ESC);
+}
+
+/**
  * e_prj_step_done - A compile, ar or ranlib of the project has ended: go on
  * with the next file, or stop at the first file with errors.
  * @f: the top window; @result: the step's result; @data: unused.
@@ -11006,19 +11388,35 @@ static int e_prj_save_file(int k)
  int j;
 
  for (j = cn->mxedt; j > 0; j--)
-  if (cn->f[j]->save && e_window_title_is(cn->f[j], g_prj.df->name[k]) &&
+  if (cn->f[j]->save && e_build_window_holds(cn->f[j], g_prj.df->name[k]) &&
       !e_build_saved(cn->f[j]))
    return(0);
  return(1);
 }
 
 /**
- * e_prj_save_files - Save every file of the project that has edits, before
- * the first compile.
+ * e_prj_save_headers - Save the edited headers project file @k includes.
+ * Return: 0 when one could not be saved (the status row said why), else 1.
+ */
+static int e_prj_save_headers(int k)
+{
+#ifdef CHECKHEADER
+ (void)e_check_header(g_prj.df->name[k], 0, g_prj.cn, 0);
+ return(!e_check_header_refused());
+#else
+ (void)k;
+ return(1);
+#endif
+}
+
+/**
+ * e_prj_save_files - Save every file of the project that has edits, and the
+ * headers they include, before the first compile.
  *
  * What the user gets: a save that needs his word (the file was replaced on
  * disk, or lost bytes when it was read) asks while his finger is still on the
  * key, not after the files before it compiled, in the middle of his typing.
+ * A header is saved although the object of its source is stale or missing.
  * Return: 0 when one was not saved: nothing is to be built.  Else 1.
  */
 static int e_prj_save_files(void)
@@ -11026,7 +11424,7 @@ static int e_prj_save_files(void)
  int k;
 
  for (k = 0; k < g_prj.df->anz; k++)
-  if (!e_prj_save_file(k))
+  if (!e_prj_save_file(k) || !e_prj_save_headers(k))
    return(0);
  return(1);
 }
@@ -11191,7 +11589,7 @@ static int e_prj_look_at_file(void)
  }
  if (!e_prj_save_file(k))
  {
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
   return(E_PRJ_WAIT);
  }
  e_prj_object_name(k);
@@ -11199,7 +11597,7 @@ static int e_prj_look_at_file(void)
 #ifdef CHECKHEADER
  if (e_check_header_refused())
  {
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
   return(E_PRJ_WAIT);
  }
 #endif
@@ -11348,7 +11746,7 @@ int e_c_project(FENSTER *f, e_build_cont done, void *data)
  if (e_prj_save_files())
   e_prj_run();
  else
-  e_prj_end(WPE_ESC);
+  e_prj_end_unsaved();
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(0);

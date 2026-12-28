@@ -30,21 +30,22 @@ STATE_TAIL = 1500
 class Rig(Desk):
     """A project of t.c and b.c, and a compiler that notes its start."""
 
-    def __init__(self):
+    def __init__(self, listed="b.c"):
+        self.listed = listed
         self.started = None
         self.b = None
 
     def __call__(self, tmp_path):
         Desk.__init__(self, tmp_path)
         self.started = tmp_path / "gcc.started"
-        self.b = tmp_path / "b.c"
+        self.b = tmp_path / self.listed
         stubs = tmp_path / "stub-bin"
         stubs.mkdir()
         compiler = stubs / "gcc"
         compiler.write_text("#!/bin/sh\necho x >> '%s'\nexec %s \"$@\"\n"
                             % (self.started, shutil.which("gcc")))
         compiler.chmod(0o755)
-        (tmp_path / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\tt.c b.c\n")
+        (tmp_path / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\tt.c %s\n" % self.listed)
         config = tmp_path / ".config" / "xwpe"
         config.mkdir(parents=True, exist_ok=True)
         (config / "xwperc").write_text("[Programming]\nProject : %s\n" % (tmp_path / "demo.prj"))
@@ -60,6 +61,23 @@ class Rig(Desk):
 
 
 PARAM = {"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": A, "XWPE_TEST_ALSO": {"b.c": B}}
+DOT_PARAM = {"XWPE_TEST_ENV_FOR": Rig("./b.c"), "XWPE_TEST_SOURCE": A, "XWPE_TEST_ALSO": {"b.c": B}}
+
+
+# @scenario SC-compile-41
+@requires_gui()
+@needs("gcc")
+@pytest.mark.parametrize("xwpe", [DOT_PARAM], indirect=True, ids=["dot"])
+def test_a_file_listed_with_a_folder_is_saved_at_f9(xwpe, request):
+    """The list names ./b.c: F9 saves the edit in its window."""
+    rig = request.node.callspec.params["xwpe"]["XWPE_TEST_ENV_FOR"]
+    xwpe.key("alt+1", delay=1.0)
+    xwpe.key("space", delay=0.5)
+    xwpe.key("alt+2", delay=1.0)
+    xwpe.key("F9", delay=1.0)
+    wait_for(lambda: rig.b.read_text() == " " + B and rig.started.exists(),
+             "the file to be saved and compiled", WAIT_S, state_fn=rig.state)
+    assert xwpe.proc.poll() is None, rig.state()
 
 
 # @scenario SC-compile-40

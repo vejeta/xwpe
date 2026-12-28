@@ -3027,6 +3027,8 @@ static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_LONG_TEXT "The project file /home/someone/a-very-long-folder-name/and/another/folder/below/it/demo.prj " \
                               "could not be opened: Permission denied"
 #define E_TEST_SAYS_START     12     /* a folder's start that must be asked about */
+#define E_TEST_SAYS_DIALOG    14     /* a box of the dialog engine, no message box */
+#define E_TEST_SAYS_DIALOG_TITLE "said by a dialog"
 #define E_TEST_SAYS_BURST_COUNT      4
 #define E_TEST_SAYS_BURST_MANY_COUNT 12
 #define E_TEST_SAYS_HOSTILE_TEXT "\033]0;OWNED\007\033[31mred"
@@ -3081,6 +3083,23 @@ static void e_test_says_start_asked(void)
   word = "cancel";
  wpe_startplan_free(plan);
  wpe_ui_trace("test callback says kind=%d answer=%s", E_TEST_SAYS_START, word);
+}
+
+/** e_test_says_dialog - A box with one button, run by the dialog engine. */
+static void e_test_says_dialog(void)
+{
+ W_OPTSTR *o = e_init_opt_kst(WpeEditor->f[WpeEditor->mxedt]);
+ int answer;
+
+ if (!o)
+  return;
+ o->xa = 10;  o->ya = 5;  o->xe = 50;  o->ye = 11;
+ o->name = E_TEST_SAYS_DIALOG_TITLE;
+ o->crsw = AltO;
+ e_add_bttstr(17, 4, -1, AltO, " Ok ", NULL, o);
+ answer = e_opt_kst(o);
+ freeostr(o);
+ wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_DIALOG, answer);
 }
 
 /** e_test_says_from_replay - The error said from a paint replay. */
@@ -3190,6 +3209,8 @@ static void e_test_says_piece(int kind)
   e_test_says_replay();
  else if (kind == E_TEST_SAYS_START)
   e_test_says_start_asked();
+ else if (kind == E_TEST_SAYS_DIALOG)
+  e_test_says_dialog();
 }
 
 static void e_test_says_poll(void *data);

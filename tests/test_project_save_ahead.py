@@ -25,7 +25,8 @@ pytestmark = needs("gcc")
 F9 = "\033[20~"
 ENTER = "\r"
 ALT_1 = "\0331"            # b.c's window
-ALT_2 = "\0332"            # a.c's window
+ALT_2 = "\0332"            # a.c's window, the second file opened
+ALT_3 = "\0333"
 A ="int b(void);\nint main(void) { return b(); }\n"
 B = "int b(void) { return 0; }\n"
 FOREIGN = "/* another program wrote this */\n" + B
@@ -57,9 +58,9 @@ class Project:
         self.folder.own_config("[Programming]\nProject : %s\n" % (self.ws / "demo.prj"))
         self.gate = Gate(self.folder)
 
-    def session(self):
+    def session(self, opened=None):
         env = dict(self.gate.env, HOME=str(self.folder.home), XWPE_UI_TRACE=str(self.folder.trace))
-        return WpeSession(str(self.ws), A, filename="a.c", args=(self.b_name,), env_extra=env)
+        return WpeSession(str(self.ws), A, filename="a.c", args=opened or (self.b_name,), env_extra=env)
 
     def edit_b(self, s):
         """An unsaved change in b.c's window, then back to a.c."""
@@ -144,3 +145,161 @@ def test_what_is_typed_into_the_second_file_during_the_build_is_compiled(tmp_pat
         screen = _screen(s)
     assert built, "both files were not built:\n" + screen
     assert project.b.read_text() == "//%s\n%s" % (TYPED, B), project.b.read_text()
+
+
+# @scenario SC-compile-40
+def test_a_save_refused_in_mid_build_says_the_build_stopped_and_messages_keeps_it(tmp_path):
+    """b.c is edited and replaced on disk while a.c compiles: at b.c's turn no
+    box opens.  The words do not say that nothing was built, and after the
+    notice is closed Messages still says that the build stopped."""
+    project = Project(tmp_path)
+    with project.session() as s:
+        s.owned.expect_not_asked()
+        s.key(F9, delay=0.8)
+        assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        project.replace_b()
+        project.gate.open()
+        assert wait_screen(s, "Do it again", tmo=BUILD_WAIT), "no notice:\n" + _screen(s)
+        s.key("\033", delay=0.8)
+        assert wait_until(s, lambda: "Do it again" not in _screen(s), BOX_WAIT, what="the notice"), _screen(s)
+        after = _screen(s)
+    assert "b.c was not saved: the build stopped" in after, after
+    assert "nothing was built" not in after and "build failed" not in after, after
+    assert project.b.read_text() == FOREIGN, project.b.read_text()
+
+
+# The ways a project's list can name a file, with the file it then is.
+SPELLINGS = [("sub/b.c", "sub/b.c"), ("./b.c", "b.c"), ("sub/../b.c", "b.c")]
+
+
+def _f9_and_build(s, project):
+    s.key(F9, delay=0.8)
+    assert wait_until(s, project.gate.is_reached, BUILD_WAIT, what="compiler"), _screen(s)
+    project.gate.open()
+    assert wait_until(s, (project.ws / "demo").exists, BUILD_WAIT, what="program"), _screen(s)
+    # The program is there before the build has ended.
+    assert wait_screen(s, "0 errors", tmo=BUILD_WAIT), _screen(s)
+
+
+# How b.c reaches a file of another name or folder: the list's name, the
+# window's name, and the links made to the file real/b.c.
+LINKS = [("b.c", "real/b.c", "b.c"), ("real/b.c", "l.c", "l.c"), ("l.c", "real/b.c", "l.c")]
+
+
+# @scenario SC-compile-41
+@pytest.mark.parametrize("listed,window,link", LINKS,
+                         ids=["list-the-link", "window-the-link", "list-another-link"])
+def test_a_file_reached_through_a_link_is_saved_before_it_is_compiled(tmp_path, listed, window, link):
+    """The list and the window name the same file, one of them by a link: F9
+    saves the edit before compiling it."""
+    (tmp_path / "ws" / "real").mkdir(parents=True)
+    project = Project(tmp_path, listed="a.c " + listed, b_name="real/b.c")
+    os.symlink("real/b.c", str(project.ws / link))
+    with project.session(opened=(window,)) as s:
+        project.edit_b(s)
+        _f9_and_build(s, project)
+    assert project.b.read_text() == " " + B, project.b.read_text()
+
+
+# @scenario SC-compile-41
+@pytest.mark.parametrize("gone", [False, True], ids=["on-disk", "gone-from-disk"])
+@pytest.mark.parametrize("listed,name", SPELLINGS, ids=["folder", "dot", "up"])
+def test_a_file_listed_with_a_folder_is_saved_before_it_is_compiled(tmp_path, listed, name, gone):
+    """The list names b.c with a folder in front of it: F9 still saves the edit
+    in its window before compiling, also when the file has left the disk."""
+    (tmp_path / "ws" / "sub").mkdir(parents=True)
+    project = Project(tmp_path, listed="a.c " + listed, b_name=name)
+    with project.session() as s:
+        project.edit_b(s)
+        if gone:
+            project.b.unlink()
+        _f9_and_build(s, project)
+    assert project.b.read_text() == " " + B, project.b.read_text()
+
+
+# Where b.c's header lies and how b.c, in sub/, names it: from its own folder.
+BESIDE = [("sub/inc/h.h", "inc/h.h"), ("inc/h.h", "../inc/h.h"), ("sub/h.h", "h.h")]
+
+
+# @scenario SC-compile-44
+@pytest.mark.parametrize("header,written", BESIDE, ids=["below", "above", "beside"])
+def test_a_header_named_from_its_sources_folder_is_saved(tmp_path, header, written):
+    """The first F9 of a project whose sub/b.c includes a header the way the
+    compiler finds it: the edit in the header's window is saved."""
+    (tmp_path / "ws" / "sub" / "inc").mkdir(parents=True)
+    (tmp_path / "ws" / "inc").mkdir()
+    h = tmp_path / "ws" / header
+    h.write_text("int b(void);\n")
+    project = Project(tmp_path, listed="a.c sub/b.c", b_name="sub/b.c",
+                      b=('#include "%s"\n' % written + B).encode())
+    with project.session(opened=("sub/b.c", header)) as s:
+        s.key(ALT_2, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_3, delay=0.6)
+        _f9_and_build(s, project)
+    assert h.read_text() == " int b(void);\n", h.read_text()
+
+
+# @scenario SC-compile-44
+def test_a_header_is_saved_before_the_first_compile_of_a_single_file(tmp_path):
+    """No project and no object yet: F9 saves the edited header before the
+    compiler reads it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "h.h").write_text("int b(void);\n")
+    main = '#include "h.h"\nint main(void) { return 0; }\n'
+    env = {"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+    with WpeSession(str(ws), main, filename="t.c", args=("h.h",), env_extra=env) as s:
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_2, delay=0.6)
+        s.key(F9, delay=0.8)
+        assert wait_screen(s, "0 errors", tmo=BUILD_WAIT), _screen(s)
+    assert (ws / "h.h").read_text() == " int b(void);\n", (ws / "h.h").read_text()
+
+
+# @scenario SC-compile-41
+def test_a_header_included_with_a_folder_is_saved_before_the_build_looks_at_it(tmp_path):
+    """b.c includes "inc/h.h", whose window has an edit while b.o is up to date:
+    F9 saves the header before it decides what to compile."""
+    (tmp_path / "ws" / "inc").mkdir(parents=True)
+    header = tmp_path / "ws" / "inc" / "h.h"
+    header.write_text("int b(void);\n")
+    project = Project(tmp_path, b=('#include "inc/h.h"\n' + B).encode())
+    with project.session(opened=("b.c", "inc/h.h")) as s:
+        _f9_and_build(s, project)
+        program = project.ws / "demo"
+        program.unlink()
+        s.key(ALT_2, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(F9, delay=0.8)
+        assert wait_until(s, program.exists, BUILD_WAIT, what="the second program"), _screen(s)
+    assert header.read_text() == " int b(void);\n", header.read_text()
+
+
+# @scenario SC-compile-41
+def test_a_file_of_the_same_name_in_another_folder_is_not_saved_for_the_project(tmp_path):
+    """The project lists b.c, and another folder's b.c is open with an edit too:
+    F9 saves the project's alone, at the first build and at one where the
+    project's object is up to date."""
+    (tmp_path / "ws" / "other").mkdir(parents=True)
+    (tmp_path / "ws" / "other" / "b.c").write_text(B)
+    project = Project(tmp_path)
+    stranger = project.ws / "other" / "b.c"
+    with project.session(opened=("b.c", "other/b.c")) as s:
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_2, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_3, delay=0.6)
+        _f9_and_build(s, project)
+        first = stranger.read_text()
+        program = project.ws / "demo"
+        program.unlink()
+        s.key(F9, delay=0.8)
+        assert wait_until(s, program.exists, BUILD_WAIT, what="the second program"), _screen(s)
+    assert project.b.read_text() == " " + B, project.b.read_text()
+    assert first == B, "the other folder's file was written: " + first
+    assert stranger.read_text() == B, "the second build wrote the other folder's file"

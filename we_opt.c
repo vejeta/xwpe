@@ -8138,23 +8138,66 @@ static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask)
    return(ret);
 }
 
+/* What a box with no title is called in the words about it. */
+#define E_OPT_NAMELESS "A dialog"
+
+/* One run of a box, as the key gate is handed it. */
+typedef struct
+{
+   W_OPTSTR   *o;
+   WpeTestCtx kind;
+   int        refuse;
+   int        ret;
+} EOptRun;
+
+/**
+ * e_opt_run_work - Draw the box of @data and read its keys until it ends.
+ */
+static void e_opt_run_work(void *data)
+{
+   EOptRun *run = (EOptRun *)data;
+
+   wpe_test_ctx_enter(run->kind, run->o->name);
+   run->ret = e_opt_kst_run(run->o, run->refuse);
+   e_opt_unscroll(run->o);
+   wpe_test_ctx_leave();
+}
+
+/**
+ * e_opt_say_not_shown - Tell him a box was kept from opening over his typing.
+ * @o: the box.
+ *
+ * What the user gets: between two keys, the title of the box and what to do to
+ * see it.
+ */
+static void e_opt_say_not_shown(const W_OPTSTR *o)
+{
+   const char *title = o->name && o->name[0] ? o->name : E_OPT_NAMELESS;
+   char words[WPE_PAINT_NOTICE_TEXT];
+
+   wpe_ui_trace("question not asked %s", title);
+   (void)WPE_FMT_SHOWN(words, "\"%s\" was not shown: the editor was busy. Do it again.", title);
+   (void)wpe_paint_notice_keep(words, E_NOTICE_OK_BOX);
+}
+
 /**
  * e_opt_kst_as - Run the box @o; its keys are read for @kind.
  * Return: what the run gave, E_OPT_NOT_ANSWERED when the box was not drawn.
  * A dialog's callers get it through e_opt_dialog_answer, as Esc.
+ *
+ * A box opens from the user's own key or at the key loop's turn (the screen's
+ * key gate).  Asked for by a background job it is not shown, so it never takes
+ * the keys he is typing, and a notice says so.
  */
 static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind)
 {
-   int ret;
-   int refuse = 0;
+   EOptRun run = { o, kind, 0, E_OPT_NOT_ANSWERED };
 
    if (kind == WPE_TEST_CTX_DIALOG)
-      refuse = e_opt_dialog_refused_by_test();
-   wpe_test_ctx_enter(kind, o->name);
-   ret = e_opt_kst_run(o, refuse);
-   e_opt_unscroll(o);
-   wpe_test_ctx_leave();
-   return(ret);
+      run.refuse = e_opt_dialog_refused_by_test();
+   if (wpe_paint_key_work(e_opt_run_work, &run, o->name) == WPE_KEY_WORK_REFUSED)
+      e_opt_say_not_shown(o);
+   return(run.ret);
 }
 
 /**

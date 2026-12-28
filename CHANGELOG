@@ -33,6 +33,29 @@ Bugs fixed in 1.6.x:
   your letters, and Enter could write the file without its NUL bytes.  The
   files of the project are now saved, and any question asked, when you press
   the key, before the compiler starts.
+* A project whose list names a file with a folder ("sub/b.c", "./b.c") did not
+  save that file's unsaved changes on F9: the old text was compiled and counted
+  no error.  It is saved now, and a file of the same name in another folder is
+  no longer saved in its place.  The same holds for a header included with a
+  folder.  A file reached by a link is saved too, whether the list or the
+  window names the link.
+* A project build saves the edited headers of its files on the key as well,
+  also while an object is stale or not built yet.  A header you name from your
+  source's own folder is saved too, and before a single file's first compile.
+* A build stopped part way by a file that could not be saved no longer says
+  that nothing was built, and Messages keeps that it stopped.
+* A question could open while a job was running in the background and take
+  the keys you were typing, as one about a changed header did during a project
+  build.  Such a question is no longer shown there: a notice between two keys
+  says what would have been asked, and you do the action again to answer it.
+* The jump to a compiler error could land in a file of the same name from
+  another folder: "sub/b.c" in your b.c, an error from a make run in sub/ in
+  the b.c above it, or, after the build, in the folder you started the editor
+  in.  It now opens the file the row names, and says "cannot find" when it is
+  not there.  Alt-T no longer starts over inside a file named with a folder.
+  A row from a folder the build did not tell (ninja, cmake, make
+  --no-print-directory) lands in the one open file it can mean.  make's
+  "entering directory" lines are followed in whatever language make speaks.
 * Switching the web off in Options > AI left a running Claude Code engine with
   its web tools and its network, also one that was answering a chat question or
   running a task.  It is now stopped at once; for an agent session /resume goes
