@@ -196,6 +196,47 @@ def test_a_file_listed_with_a_folder_is_saved_before_it_is_compiled(tmp_path, li
     assert project.b.read_text() == " " + B, project.b.read_text()
 
 
+# Where b.c's header lies and how b.c, in sub/, names it: from its own folder.
+BESIDE = [("sub/inc/h.h", "inc/h.h"), ("inc/h.h", "../inc/h.h"), ("sub/h.h", "h.h")]
+
+
+# @scenario SC-compile-44
+@pytest.mark.parametrize("header,written", BESIDE, ids=["below", "above", "beside"])
+def test_a_header_named_from_its_sources_folder_is_saved(tmp_path, header, written):
+    """The first F9 of a project whose sub/b.c includes a header the way the
+    compiler finds it: the edit in the header's window is saved."""
+    (tmp_path / "ws" / "sub" / "inc").mkdir(parents=True)
+    (tmp_path / "ws" / "inc").mkdir()
+    h = tmp_path / "ws" / header
+    h.write_text("int b(void);\n")
+    project = Project(tmp_path, listed="a.c sub/b.c", b_name="sub/b.c",
+                      b=('#include "%s"\n' % written + B).encode())
+    with project.session(opened=("sub/b.c", header)) as s:
+        s.key(ALT_2, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_3, delay=0.6)
+        _f9_and_build(s, project)
+    assert h.read_text() == " int b(void);\n", h.read_text()
+
+
+# @scenario SC-compile-44
+def test_a_header_is_saved_before_the_first_compile_of_a_single_file(tmp_path):
+    """No project and no object yet: F9 saves the edited header before the
+    compiler reads it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "h.h").write_text("int b(void);\n")
+    main = '#include "h.h"\nint main(void) { return 0; }\n'
+    env = {"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+    with WpeSession(str(ws), main, filename="t.c", args=("h.h",), env_extra=env) as s:
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_2, delay=0.6)
+        s.key(F9, delay=0.8)
+        assert wait_screen(s, "0 errors", tmo=BUILD_WAIT), _screen(s)
+    assert (ws / "h.h").read_text() == " int b(void);\n", (ws / "h.h").read_text()
+
+
 # @scenario SC-compile-41
 def test_a_header_included_with_a_folder_is_saved_before_the_build_looks_at_it(tmp_path):
     """b.c includes "inc/h.h", whose window has an edit while b.o is up to date:

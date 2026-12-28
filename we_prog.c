@@ -3273,8 +3273,10 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
     launch directory when it differs from the file's. */
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
 #ifdef CHECKHEADER
- int header_stale = (!e_build_current(ostr, NULL, 0, NULL, obuf) ||
-                     e_check_header(fstr, obuf->st_mtime, cn, 0));
+ /* The headers are looked at with or without an object: that saves them. */
+ int object_current = e_build_current(ostr, NULL, 0, NULL, obuf);
+ int header_changed = e_check_header(fstr, object_current ? obuf->st_mtime : 0, cn, 0);
+ int header_stale = !object_current || header_changed;
 
  if (e_check_header_refused())
  {
@@ -6291,6 +6293,28 @@ static int e_chk_refused_header(const WpeReadOutcome *o, int sw)
  return(sw + 1);
 }
 
+/**
+ * e_chk_include_path - The header @named that the source @file includes.
+ * @beside/@sz: room for the path next to @file.
+ *
+ * The compiler looks in the including file's own folder first, so a header
+ * there is the one meant; else the name as written, from the build's folder.
+ * Return: @beside or @named.
+ */
+static char *e_chk_include_path(const char *file, char *named, char *beside, size_t sz)
+{
+ const char *slash = strrchr(file, DIRC);
+ struct stat there;
+ int len;
+
+ if (!slash || named[0] == DIRC)
+  return(named);
+ len = snprintf(beside, sz, "%.*s%s", (int)(slash - file) + 1, file, named);
+ if (len < 0 || (size_t)len >= sz || stat(beside, &there))
+  return(named);
+ return(beside);
+}
+
 int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
 {
  FILE *fp;
@@ -6314,8 +6338,11 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
   if (skip_depth == 0 && e_chk_is_directive(p, "include")
       && e_chk_extract_include(p, str2, sizeof(str2)))
   {
-   e_chk_save_if_open(str2, cn);
-   sw = e_check_header(str2, otime, cn, sw);
+   char beside[WPE_PATH_SIZE];
+   char *header = e_chk_include_path(file, str2, beside, sizeof beside);
+
+   e_chk_save_if_open(header, cn);
+   sw = e_check_header(header, otime, cn, sw);
   }
  }
  fclose(fp);
