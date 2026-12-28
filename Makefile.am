@@ -3215,6 +3215,7 @@ EXTRA_DIST = \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
+  tests/stubs/gdb-no-library-symbols/gdb \
   tests/stubs/full-pipe/lldb-dap \
   tests/stubs/jdb/jdb \
   tests/stubs/legacy/legacy-debugger \

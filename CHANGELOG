@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On a system without the C library's debug symbols (gdb installed without the
+  packages it recommends), F8 off the end of a comparator that qsort called
+  marked the line of the qsort call and then stood still at every further F8.
+  F8 or F7 after a Pause in a sleep of a Rust program under gdb's adapter
+  showed a program that ran for ever.  Both keys come back to your code now.
+* F7 after a Pause in a library call, under the debug adapters, comes back to
+  your code, as F8 does; it opened an error box about a library file.  Rows:
+  tests/test_pause_in_a_wait.py.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

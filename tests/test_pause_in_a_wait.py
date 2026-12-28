@@ -565,12 +565,29 @@ RUST_WORKER = (
 RUST_WORKER_LINES = (8, 9, 10)
 
 
+# With the C library's debug symbols (the package gdb recommends) its frames name a file and a line;
+# without them they name neither.  F8 leaves the library the same in both.
+NO_SYMBOLS_STUB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "stubs", "gdb-no-library-symbols")
+AS_IT_IS, NO_SYMBOLS = "as-it-is", "no-symbols"
+SYMBOLS = (AS_IT_IS, NO_SYMBOLS)
+
+
+def _under_symbols(symbols, env):
+    """@env, with the gdb that finds no symbols of a library in front when @symbols says so."""
+    if symbols == NO_SYMBOLS:
+        return dict(env, PATH=NO_SYMBOLS_STUB_DIR + ":" + os.environ.get("PATH", ""))
+    return env
+
+
 # @scenario SC-debug-172
-@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
-def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapter, tool):
+@pytest.mark.parametrize("step", [F8, F7], ids=["over", "into"])
+@pytest.mark.parametrize("adapter,tool,symbols", [("lldb", "lldb-dap", AS_IT_IS), ("gdb", "gdb", AS_IT_IS),
+                                                  ("gdb", "gdb", NO_SYMBOLS)])
+def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapter, tool, symbols, step):
     require("rustc", tool)
     with WpeSession(str(tmp_path), RUST_WORKER, filename="main.rs", wait=2.0,
-                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+                    env_extra=_under_symbols(symbols, {"XWPE_DAP_ADAPTER": adapter})) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the stop at the start"), _text(w)
@@ -581,7 +598,7 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
         w.key(CTRL_G, "i", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() in RUST_WORKER_LINES, PAUSE_STOP_S,
                           what="the mark on the worker's loop"), _text(w)
-        w.key(F8, delay=0.5)
+        w.key(step, delay=0.5)
         assert wait_until(w, lambda: w.mark_line() in RUST_WORKER_LINES
                           and "Pause" not in w.display()[-1], PAUSE_STOP_S,
                           what="the step's own stop in the worker's code"), _text(w)
@@ -642,11 +659,12 @@ C_QSORT_CMP_LINE = 5
 
 
 # @scenario SC-debug-172
+@pytest.mark.parametrize("symbols", SYMBOLS)
 @pytest.mark.parametrize("interface", ["mi", "cli"])
-def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path, interface):
+def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path, interface, symbols):
     require("gcc", "gdb")
     with WpeSession(str(tmp_path), C_QSORT, filename="p.c", wait=2.0,
-                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+                    env_extra=_under_symbols(symbols, {"XWPE_GDB_INTERFACE": interface})) as w:
         _go_to_line(w, C_QSORT_CMP_LINE)
         w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
@@ -850,12 +868,13 @@ def test_pause_at_the_stop_of_f8_in_a_library_is_kept_under_gdb(tmp_path):
 
 
 # @scenario SC-debug-172
-def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path):
+@pytest.mark.parametrize("symbols", SYMBOLS)
+def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path, symbols):
     """Between two finishes of the way out the stop is judged and not shown: the Pause kept there wins."""
     require("gcc", "gdb")
     hold = StepHold(tmp_path)
     with WpeSession(str(tmp_path), C_QSORT_BIG, filename="p.c", wait=2.0,
-                    env_extra=hold.env({"XWPE_GDB_INTERFACE": "cli"})) as w:
+                    env_extra=hold.env(_under_symbols(symbols, {"XWPE_GDB_INTERFACE": "cli"}))) as w:
         _gdb_to_the_comparator(w)
         w.key(F8)
         assert hold.held(w), "the stop of the first F8 was not held"

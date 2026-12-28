@@ -13817,12 +13817,19 @@ static int e_d_dap_run(FENSTER *f)
  return(e_d_dap_resume_run(f, "continue", E_D_DAP_ON_STOP_CONTINUE));
 }
 
+static int e_d_dap_stands_below_his_code(void);   /* (below) */
+static int e_d_dap_stands_on_no_line(void);       /* (below) */
+
 /**
  * e_d_dap_step - F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
  * @f: the source window.
  *
  * The first step of a session shows the stop it starts at without
  * advancing, like the text backends; later steps run under the controller.
+ * After a Pause in a library call both keys come back to his code: there is
+ * nothing of his to step into there.  A library without debug symbols has no
+ * line to step over either, and gdb's adapter then drops the request without
+ * a word, so the call is stepped out of.
  * Return: 0, or the end of the session.
  */
 static int e_d_dap_step(FENSTER *f, int sw)
@@ -13831,7 +13838,9 @@ static int e_d_dap_step(FENSTER *f, int sw)
   return(-1);
  if (g_dap_first)
   return(e_d_dap_take_first_run(f, E_D_DAP_ON_STOP_SHOW));
- if (sw)
+ if (e_d_dap_stands_on_no_line())
+  return(e_d_dap_resume_run(f, "stepOut", E_D_DAP_ON_STOP_OVER));
+ if (sw || e_d_dap_stands_below_his_code())
   return(e_d_dap_resume_run(f, "next", E_D_DAP_ON_STOP_OVER));
  return(e_d_dap_resume_run(f, "stepIn", E_D_DAP_ON_STOP_INTO));
 }
@@ -24348,6 +24357,7 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_AFTER_STEP_OUT      1
 #define E_D_AFTER_STEP_GO_ON    2
 #define E_D_DAP_REASON_STEP     "step"
+#define E_D_DAP_REASON_NOT_SAID "stopped"
 /* The bound of a step out of a library is a word, not an end: where he stands and the key
    that goes on (the line interface of gdb and the adapters say the same). */
 #define E_D_STANDS_IN_LIBRARY_LINE \
@@ -24377,6 +24387,21 @@ static int e_d_dap_step_out_again(void)
 }
 
 /**
+ * e_d_dap_stop_ends_step - Is the stop the end of the step that was asked, and
+ * not a breakpoint, a panic or a signal on the way?
+ *
+ * gdb's adapter gives no reason of its own for a step out of a function
+ * without debug symbols and says the general word; no other stop of a running
+ * program has it.
+ * Return: 1 when it is.
+ */
+static int e_d_dap_stop_ends_step(void)
+{
+ return(!strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP) ||
+        !strcmp(g_dap_stop_reason, E_D_DAP_REASON_NOT_SAID));
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
  * Return: E_D_AFTER_STEP_SHOW, _OUT or _GO_ON.
@@ -24385,7 +24410,7 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
+ if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || !e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
@@ -24535,6 +24560,27 @@ static int e_d_dap_stack_has_users_frame(void)
   if (e_d_dap_frame_is_users(&e_d_frames[i]))
    return(1);
  return(0);
+}
+
+/**
+ * e_d_dap_stands_below_his_code - Is the program inside a call his code made,
+ * in code that is not his?
+ * Return: 1 when it is, as after a Pause in a sleep.
+ */
+static int e_d_dap_stands_below_his_code(void)
+{
+ return(e_d_nframes > 0 && !e_d_dap_frame_is_users(&e_d_frames[0]) &&
+        e_d_dap_stack_has_users_frame());
+}
+
+/**
+ * e_d_dap_stands_on_no_line - Is it so, and names the adapter no line for the
+ * place (a library without debug symbols)?
+ * Return: 1 when a step by lines has nothing to go by.
+ */
+static int e_d_dap_stands_on_no_line(void)
+{
+ return(e_d_dap_stands_below_his_code() && e_d_frames[0].line <= 0);
 }
 
 /**
@@ -26130,9 +26176,28 @@ static int e_d_gs_where_row(E_D_GA_CTX *st, char *row)
 }
 
 /**
+ * e_d_gs_where_is_below_his - Did a step end in a library that has no debug
+ * symbols, below the line `where` named?
+ * @st: the context, `where` read.
+ *
+ * gdb names no line for such a frame, and the first line of the listing is the
+ * one his call stands on.  The program has not come back to it: a mark there
+ * would stand still at every further F8.  At the program's start none of his
+ * code was reached yet, and the line stays.
+ * Return: 1 when the stop is the library's.
+ */
+static int e_d_gs_where_is_below_his(const E_D_GA_CTX *st)
+{
+ return(e_deb_type == DEB_GDB && st->line >= 0 && e_d_where_frame > 0 &&
+        e_d_reached_his_code && !e_d_stop_marks_user_frame());
+}
+
+/**
  * e_d_gs_where_answered - Find the frame to mark in `where`'s rows: the
  * innermost one with a line, or after Pause the innermost one whose source
  * is here, whose frame is then selected so the watches read its locals.
+ * A step that ended in a library without symbols has no line: it goes on out
+ * of it (e_d_gs_mark).
  */
 static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
@@ -26151,6 +26216,8 @@ static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  }
  if (st->no_stack)
   return(E_D_STEP_STOP);
+ if (e_d_gs_where_is_below_his(st))
+  st->line = -1;
  if (st->line >= 0 && e_d_stop_marks_user_frame() && e_d_where_frame > 0)
   st->pause_frame = e_d_where_frame;
  return(E_D_STEP_NEXT);

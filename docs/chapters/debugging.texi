@@ -53,7 +53,7 @@ a bound, to the line of your code that is below; when the bound is reached
 @code{main}) the program goes on to its end or to the next stop.  A
 breakpoint, a panic, a signal or an exception always stops and is always
 shown.  This holds for gdb (both of its interfaces) and for the debug
-adapters.
+adapters, with or without the debug symbols of the library.
 
 @item
 Press @kbd{Ctrl-G W} (Modern: @kbd{Ctrl-F7}), type a variable name, press @key{Return}.
