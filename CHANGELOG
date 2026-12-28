@@ -49,6 +49,16 @@ Bugs fixed in 1.6.x:
   the dialog's Ok now, Advanced included.  "Save current as..." writes the
   profile when you choose it (it was lost if you then cancelled) and the
   Provider button says "(saved)".
+* A named AI provider with no key of its own is no longer sent the generic key
+  (openai-api-key or OPENAI_API_KEY): if you relied on that, type the key for
+  the provider in Options > AI and press Ok.  A key saved for a provider is
+  also no longer sent once the address is another server.  When the server
+  refuses, the pane says so and where to type the key.
+* Ok with a settings file that cannot be written left the typed key in its
+  file; key files are now written only after the settings.
+* "Save current as..." under the active name, then Cancel, left the new key
+  with the old address.  It now saves address, model and key together.
+* A long provider name no longer cuts off "(saved)".
 * A key typed for one provider is no longer sent to the server of the provider
   picked next.
 * A model name made of blanks only is no longer offered.

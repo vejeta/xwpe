@@ -56,3 +56,18 @@ def test_save_current_as_stands_after_cancel_and_cancel_writes_nothing_else(xwpe
     assert "AIProviderName : mine" not in saved.splitlines(), saved
     assert _read(xwpe, "openai-api-key-mine").strip() == KEY, saved
     assert _read(xwpe, "openai-api-key") == "", saved
+
+
+# @scenario SC-ai-options-key-server
+@needs_ai_build
+@pytest.mark.parametrize("xwpe", [dict(ENV, XWPE_TEST_XWPERC=XWPERC + "AIProviderName : alpha\n")], indirect=True)
+def test_ok_stores_a_typed_key_with_the_address_it_was_typed_for(xwpe):
+    xwpe.menu("o", "i", delay=1.0)                  # alpha is active, the address is not its profile's
+    xwpe.key("alt+k", delay=0.4)
+    xwpe.type(KEY)
+    xwpe.key("alt+o", delay=1.0)                    # Ok
+    wait_for(lambda: _read(xwpe, "openai-api-key-alpha").strip() == KEY, "alpha's key file", 6.0,
+             poll=POLL_S, state_fn=lambda: _read(xwpe, "xwperc") or "(no file)")
+    assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
+    saved = _read(xwpe, "xwperc")
+    assert "AIProvider : alpha|%s|alpha-model|" % AT in saved.splitlines(), saved

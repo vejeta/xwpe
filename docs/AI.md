@@ -913,7 +913,11 @@ and a resized terminal puts it back at the field. What you pick or type in
 Options > AI, in **Advanced** too, is written when you press the dialog's Ok;
 Cancel leaves the settings and the key files as they were. One thing saves at
 once: **Save current as...** in the provider list writes the profile and its
-key, and the button says `(saved)`. Host names are looked up
+key, and the button says `(saved)`; under the active name the running address,
+model and key move with it. A key goes only to the server it was typed for. A
+named provider uses only its own key file, never `openai-api-key` or
+`OPENAI_API_KEY`, and only while the address is that of its profile; type the
+key together with a new address and Ok moves both. Host names are looked up
 before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
@@ -2183,7 +2187,8 @@ project that leads out counts as outside) and judges where a path really lands:
   that says the engine could not run names the file, with the exit status and
   what to do (`could not run python3: the sandbox does not show
   ~/tools/engine.py (exit status 2). To let the engine read it, add its folder
-  /home/you/tools to Host reads (Options > AI > Advanced)`). A script right in
+  /home/you/tools to Host reads (Options > AI > Advanced), then Ok both
+  boxes`). A script right in
   the home, or in a place your credentials are kept in, is not offered for
   listing, since the listing would show the whole home or be refused: the line
   says to move it to a folder of its own and list that. Only the program of the

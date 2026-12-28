@@ -457,6 +457,15 @@ extern char *e_ai_provider;
  * (the key file is named openai-api-key-<name>, so '/' would make a path). */
 int         wpe_ai_provider_name_usable(const char *name);
 extern char *e_ai_key;        /* session OpenAI key from the dialog; NULL=use files */
+/* The address e_ai_key was typed for: it is sent to that server only (NULL: none was noted). */
+extern char *e_ai_key_for;
+/** wpe_ai_same_server - Do two addresses name one server: the same scheme, host and port? */
+int         wpe_ai_same_server(const char *a, const char *b);
+/** wpe_ai_saved_key_for - The stored key that may go to @endpoint under @provider: a named provider's own file,
+ * only while the address is its profile's server; with no provider the unnamed file.  free it; NULL if none. */
+char       *wpe_ai_saved_key_for(const char *provider, const char *endpoint);
+/** wpe_ai_provider_forget - Take the profile @name out of the list, as after a save of it that failed. */
+void        wpe_ai_provider_forget(const char *name);
 /* Persist an OpenAI key to <config folder>/openai-api-key[-<provider>] as a new
  * file readable by you alone, never through a link at that name.  0, or -1 with
  * @o saying why (no home folder, a link or another user's file in the way). */

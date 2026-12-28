@@ -3804,6 +3804,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_options_persist.py \
   tests/test_ai_options.py \
   tests/test_ai_options_cancel.py \
+  tests/test_ai_options_key_server.py \
   tests/test_ai_options_render.py \
   tests/test_options_probe.py \
   tests/test_ai_options_web.py \

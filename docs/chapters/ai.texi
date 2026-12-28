@@ -371,6 +371,29 @@ wider than the list is cut between letters and ends in @samp{...}, and the
 list is as wide as the widest name in the cells it takes, not in bytes.  A
 reason the server gives that is too long to keep is cut the same way.
 
+@cindex AI settings, what is written and when
+What you pick or type in @samp{Options}, @samp{AI}, and in its
+@samp{Advanced} box, is written when you press @samp{Ok} in the main dialog.
+@samp{Ok} in @samp{Advanced} only closes that box.  @samp{Cancel} leaves the
+settings file and the key files as they were.  One button saves at once:
+@samp{Save current as...} in the provider list writes the profile (address,
+model, CA file) and then its key file, and the @samp{Provider} button says
+@samp{(saved)}.  Under the name that is already active it also moves the
+address, model and key of the running settings, and @samp{Cancel} keeps them.
+A key file is written only after the settings file was saved, so a settings
+file that cannot be written leaves no key behind.
+
+@cindex AI, which server gets an API key
+A key goes to the server it was typed for, and to no other.  With a named
+provider only that provider's own key file is used, and only while the address
+has the scheme, host and port of its profile.  Type a key while the
+@samp{Endpoint} field holds a new address and @samp{Ok} moves the profile to
+that address together with the key.  A change of address with no key typed
+sends none, and @samp{Save current as...} under a name whose key belongs to
+another address asks you to type the key first.  When a server then refuses
+the request, the pane says that no key is saved for the provider, or which
+address the saved one is for, and where to type it.
+
 @cindex AI, window gauge
 @cindex AI, token counts
 While an agent or plan turn waits, its line reads @samp{[agent] working -
@@ -2281,7 +2304,8 @@ script of your hosted command kept there (@code{python3 ~/engine.py}) is not
 found, and the line that says the engine could not run names the file, with
 the exit status and what to do (@samp{could not run python3: the sandbox does
 not show ~/tools/engine.py (exit status 2). To let the engine read it, add its
-folder /home/you/tools to Host reads (Options > AI > Advanced)}).  A script right
+folder /home/you/tools to Host reads (Options > AI > Advanced), then Ok both
+boxes}).  A script right
 in the home, or in a place your credentials are kept in, is not offered for
 listing (the listing would show the whole home or be refused): the line says to
 move it to a folder of its own and list that.  Only the program of the line, and
@@ -3584,9 +3608,10 @@ several.  Pick one, or save the current settings as a new one, with the
 @samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it switches the
 backend to OpenAI-compatible and applies the profile's endpoint, model and CA
 file.  Each profile's API key lives in
-@file{~/.config/xwpe/openai-api-key-@var{name}} (falling back to the generic
-@file{openai-api-key}), so Groq, a Proton Lumo bridge and so on can each carry
-their own key.  A key you type in the settings is written as a new file
+@file{~/.config/xwpe/openai-api-key-@var{name}}, so Groq, a Proton Lumo bridge
+and so on can each carry their own key.  A named provider never uses the
+generic @file{openai-api-key} or @env{OPENAI_API_KEY}: those serve the settings
+with no provider name.  A key you type in the settings is written as a new file
 readable by you alone; a link at that name is not written through, and the
 dialog says the key was not kept.  A relative @env{XDG_CONFIG_HOME} is
 ignored, so a key is never read from a folder under the one you started in.
@@ -3721,8 +3746,9 @@ line that does not fit, never the editor, and a program the editor starts
 never inherits it; the same holds for @env{XWPE_UI_TRACE},
 @env{XWPE_LSP_TRACE} and @env{XWPE_WL_FRAME_TRACE}.  API keys are read from the standard environment variable first
 (@env{ANTHROPIC_API_KEY}, @env{OPENAI_API_KEY}), then from @code{@var{NAME}_FILE},
-then from @file{~/.config/xwpe/anthropic-api-key} (or @file{openai-api-key}, or a
-provider's own @file{openai-api-key-@var{name}}); the @code{claudecli} backend
+then from @file{~/.config/xwpe/anthropic-api-key} (or @file{openai-api-key}); a
+named provider reads only its own @file{openai-api-key-@var{name}}, not the
+variable and not the generic file.  The @code{claudecli} backend
 needs none of this.  A Claude key that belongs to your organization rather than
 to one workspace also needs the workspace's ID, found the same way:
 @env{ANTHROPIC_WORKSPACE_ID}, then @env{ANTHROPIC_WORKSPACE_ID_FILE}, then

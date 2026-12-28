@@ -2317,6 +2317,14 @@ adapter says so with @env{XWPE_DAP_ADAPTER} in the environment it is started
 from.  The reason: a project you cloned must not decide which program the
 debugger starts or which files Help reads.
 
+@item A named AI provider uses only its own key
+@cindex AI provider, key
+Before 1.7 a provider with no @file{openai-api-key-@var{name}} file was sent
+the generic @file{openai-api-key} or @env{OPENAI_API_KEY}.  It is now sent no
+key: save one for it (@samp{Options}, @samp{AI}, @key{Alt-K}, then
+@samp{Ok}).  The same holds when its address is no longer the server of its
+profile.  The reason: a key goes only to the server it was typed for.
+
 @item The options are saved whole or not at all
 A save wrote straight into the option file, so a disk that filled up left it
 cut.  It is now written whole beside the file and renamed over it: a full

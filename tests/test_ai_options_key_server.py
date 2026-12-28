@@ -1,0 +1,333 @@
+"""A key goes only to the server it was typed for, and Options > AI stores key and address together.
+
+What a user expects of a key: it reaches the server they typed it for and no other.  A named provider never
+borrows the unnamed key file or the key variable, a new address does not inherit the old one's key, a key file
+is written only when the settings that name its address were saved, and "Save current as..." under the active
+name moves address, model and key at once.  The stand-in servers record every key they were sent.
+"""
+import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+import wpe_driver
+from build_config import requires
+from find_stand_in import Server
+from host_tools import needs
+from loopback_room import ROOM_NEEDS, Room
+from wpe_driver import WpeSession, wait_until
+
+SEED = "int main(void){return 0;}\n"
+KEY = "sk-typed-for-one-server"
+SAVED = "sk-saved-for-one"
+UNNAMED = "sk-of-the-unnamed-file"
+SEEN_WAIT_S = 12.0
+QUIET = "http://127.0.0.1:1/v1"                  # nothing is ever asked there
+LONG_NAME = "a-very-long-provider-name"
+
+pytestmark = [requires("enable-ai")]
+
+
+class Refusing:
+    """A server on 127.0.0.1 that wants a key it does not get: every request is answered 401."""
+
+    def __init__(self):
+        self.sent = []                           # the Authorization header of each request
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def refuse(self):
+                outer.sent.append(self.headers.get("Authorization", ""))
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                body = json.dumps({"error": {"message": "Invalid API Key"}}).encode()
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = refuse
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d/v1" % self.httpd.server_address[1]
+        self.hostport = "127.0.0.1:%d" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def got(self, key):
+        return any(key in header for header in self.sent)
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture
+def server():
+    stand_in = Refusing()
+    yield stand_in
+    stand_in.stop()
+
+
+class Config:
+    """The row's own config folder: the settings file and the key files beside it."""
+
+    def __init__(self, tmp_path, endpoint=QUIET, active=None, providers=(), keys=()):
+        self.home = tmp_path / "home"
+        self.folder = self.home / ".config" / "xwpe"
+        self.folder.mkdir(parents=True)
+        lines = ["[Programming]", "AIBackend : 1", "AIEndpoint : " + endpoint, "AIModel : model-before",
+                 "AIPolicy : ask"]
+        lines += ["AIProvider : %s|%s|%s-model|" % (name, url, name) for name, url in providers]
+        if active:
+            lines.append("AIProviderName : " + active)
+        (self.folder / "xwperc").write_text("\n".join(lines) + "\n")
+        for name, key in keys:
+            self.key_path(name).write_text(key + "\n")
+
+    def env(self, key_variable=""):
+        return {"XWPE_AI_ENABLE": "1", "HOME": str(self.home), "OPENAI_API_KEY": key_variable}
+
+    def lines(self):
+        return (self.folder / "xwperc").read_text().splitlines()
+
+    def key_path(self, provider=None):
+        return self.folder / ("openai-api-key" + ("-" + provider if provider else ""))
+
+    def key(self, provider=None):
+        """The text of a provider's key file, or None when there is none."""
+        path = self.key_path(provider)
+        return path.read_text().strip() if path.exists() else None
+
+
+def _await(s, done, what):
+    seen = []
+
+    def ready():
+        seen[:] = ["\n".join(s.screen.display)]
+        return done(seen[0])
+    assert wait_until(s, ready, tmo=SEEN_WAIT_S), what + " never came:\n" + "".join(seen)
+    return seen[0]
+
+
+def _open_dialog(s):
+    s.key("\033o", delay=0.5)
+    s.key("i", delay=0.6)
+    _await(s, lambda t: "AI settings" in t, "the AI settings")
+
+
+def _type_key(s, key=KEY):
+    s.key("\033k", delay=0.3)
+    s.key(key, delay=0.3)
+
+
+def _type_endpoint(s, url):
+    s.key("\033u", delay=0.3)
+    s.key("\x05", delay=0.1)                     # the end of the field, then rub the old address out
+    s.key("\x7f" * 60, delay=0.3)
+    s.key(url, delay=0.3)
+
+
+def _pick(s, row):
+    """Alt-V and the @row-th entry of the provider list, counted from the first."""
+    s.key("\033v", delay=0.3)
+    _await(s, lambda t: "AI providers" in t, "the provider list")
+    for _ in range(row):
+        s.key("\033[B", delay=0.1)
+    s.key("\r", delay=0.3)
+
+
+def _save_as(s, row, name):
+    _pick(s, row)                                # "[ + Save current as... ]" is the last row
+    s.key(name, delay=0.3)
+    s.key("\r", delay=0.8)
+
+
+def _ok(s):
+    s.key("\033o", delay=0.8)
+    _await(s, lambda t: "AI settings" not in t, "the closed settings")
+
+
+def _cancel(s):
+    s.key("\033", delay=0.8)
+    _await(s, lambda t: "AI settings" not in t, "the closed settings")
+
+
+def _ask(s):
+    """Alt-A a, a question; returns the screen once the server's refusal is on it."""
+    s.key("\033a", delay=0.6)
+    s.key("a", delay=0.8)
+    s.key("hi", delay=0.3)
+    s.key("\r", delay=0.5)
+    return _await(s, lambda t: "Invalid API Key" in t, "the server's refusal")
+
+
+def _words(screen):
+    """The screen's text as one line, so a sentence the pane wrapped is found whole."""
+    return " ".join(" ".join(line.strip(" |\u2502\u2551") for line in screen.splitlines()).split())
+
+
+# @scenario SC-ai-options-key-server
+def test_a_key_typed_with_no_provider_is_not_sent_to_the_provider_picked_next(tmp_path, server):
+    config = Config(tmp_path, providers=[("two", server.url)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_key(s)
+        _pick(s, 0)
+        _ok(s)
+        screen = _ask(s)
+    assert server.sent and not server.got(KEY), server.sent
+    assert "no key is saved for two" in _words(screen), screen
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("variable", ["", UNNAMED], ids=["unnamed-file", "key-variable"])
+def test_a_named_provider_with_no_key_of_its_own_gets_no_other(tmp_path, server, variable):
+    config = Config(tmp_path, endpoint=server.url, active="two", providers=[("two", server.url)],
+                    keys=[(None, UNNAMED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env(variable)) as s:
+        screen = _ask(s)
+    assert server.sent and not server.got(UNNAMED), server.sent
+    assert "no key is saved for two" in _words(screen) and "API key field" in _words(screen), screen
+
+
+# @scenario SC-ai-options-key-server
+def test_the_saved_key_of_a_provider_is_not_sent_to_an_address_typed_over_its_own(tmp_path, server):
+    config = Config(tmp_path, endpoint=QUIET, active="one", providers=[("one", QUIET)], keys=[("one", SAVED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _ok(s)
+        screen = _ask(s)
+    assert server.sent and not server.got(SAVED), server.sent
+    assert "the key saved for one is for 127.0.0.1:1" in _words(screen), screen
+    assert "AIProvider : one|%s|one-model|" % QUIET in config.lines() and config.key("one") == SAVED
+
+
+# @scenario SC-ai-options-key-server
+def test_a_key_typed_with_a_new_address_moves_the_provider_to_it_at_ok(tmp_path, server):
+    config = Config(tmp_path, active="one", providers=[("one", QUIET)], keys=[("one", SAVED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _type_key(s, "\x05" + "\x7f" * 40 + KEY)
+        _ok(s)
+        _ask(s)
+    assert server.got(KEY) and config.key("one") == KEY, (server.sent, config.key("one"))
+    assert "AIProvider : one|%s|one-model|" % server.url in config.lines(), config.lines()
+
+
+# @scenario SC-ai-options-key-server
+def test_a_session_key_does_not_follow_a_later_change_of_address(tmp_path, server):
+    config = Config(tmp_path, active="one", providers=[("one", QUIET)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_key(s)
+        _ok(s)
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _ok(s)
+        _ask(s)
+    assert server.sent and not server.got(KEY), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_save_current_as_under_the_active_name_takes_address_and_key_and_cancel_keeps_them(tmp_path, server):
+    config = Config(tmp_path, active="one", providers=[("one", QUIET)], keys=[("one", SAVED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _type_key(s, "\x05" + "\x7f" * 40 + KEY)
+        _save_as(s, 1, "one")
+        _cancel(s)
+        lines = config.lines()
+        _ask(s)
+    assert "AIEndpoint : " + server.url in lines, lines
+    assert "AIProvider : one|%s|model-before|" % server.url in lines and "AIProviderName : one" in lines, lines
+    assert config.key("one") == KEY and server.got(KEY) and not server.got(SAVED), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_save_current_as_does_not_move_a_saved_key_to_another_address(tmp_path, server):
+    config = Config(tmp_path, active="one", providers=[("one", QUIET)], keys=[("one", SAVED)])
+    before = config.lines()
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _save_as(s, 1, "one")
+        _await(s, lambda t: "type the key for this address" in _words(t), "why it was not saved")
+        s.key("\r", delay=0.5)
+        _cancel(s)
+    assert config.lines() == before and config.key("one") == SAVED, config.lines()
+
+
+def _unwritable(config, how):
+    """Put the settings file out of reach of a save: read only, or a folder in its place."""
+    settings = config.folder / "xwperc"
+    if how == "read-only":
+        settings.chmod(0o444)
+        return
+    settings.unlink()
+    settings.mkdir()
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read only file")
+@pytest.mark.parametrize("how", ["read-only", "a-folder"])
+@pytest.mark.parametrize("button", ["ok", "save-as"])
+def test_no_key_file_is_written_when_the_settings_were_not_saved(tmp_path, how, button):
+    config = Config(tmp_path)
+    _unwritable(config, how)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        s.key("\r", delay=0.5)                   # a box about the settings file, if the start showed one
+        _open_dialog(s)
+        _type_key(s)
+        if button == "ok":
+            s.key("\033o", delay=1.0)
+        else:
+            _save_as(s, 0, "mine")
+        s.key("\r", delay=0.8)                   # the box that says the settings were not saved
+        written = sorted(p.name for p in config.folder.glob("openai-api-key*"))
+    assert written == [], written
+
+
+# @scenario SC-ai-options-key-server
+def test_a_long_provider_name_keeps_the_word_saved_whole(tmp_path):
+    config = Config(tmp_path)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _save_as(s, 0, LONG_NAME)
+        screen = _await(s, lambda t: "(saved)" in t, "the whole word")
+        _cancel(s)
+    assert "a-very-long" in screen and "... (saved)" in screen, screen
+
+
+# @scenario SC-ai-options-key-server
+@needs(*ROOM_NEEDS)
+def test_a_server_taken_from_the_list_does_not_get_the_active_provider_s_key(tmp_path, monkeypatch):
+    room = Room()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", room.program(tmp_path / "room", wpe_driver.WPE_BIN))
+    srv = Server(room, ["found-listed"], port=8080)
+    srv.start()
+    try:
+        config = Config(tmp_path, endpoint="http://127.0.0.1:7777/v1", active="one",
+                        providers=[("one", "http://127.0.0.1:7777/v1")], keys=[("one", SAVED)])
+        with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+            _open_dialog(s)
+            _type_endpoint(s, "")
+            s.key("\033m", delay=0.3)
+            _await(s, lambda t: "found-listed" in t, "the server's model")
+            s.key("\r", delay=0.8)
+            _ok(s)
+            _open_dialog(s)
+            asked_before = len(srv.asked)
+            s.key("\033m", delay=0.3)            # listing the new address carries no key either
+            _await(s, lambda t: len(srv.asked) > asked_before, "the second listing")
+    finally:
+        srv.stop()
+        room.close()
+    assert srv.asked and not any(SAVED in sent for sent in srv.authorization), srv.authorization
