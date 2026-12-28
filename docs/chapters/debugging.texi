@@ -172,7 +172,8 @@ A Python script stops on its next line, also in a loop that a Step Over,
 Finish or Go to cursor would never come back from.  It gets no
 @code{KeyboardInterrupt}: pdb itself is sent SIGINT after a Run, and
 during a step or Finish a signal of its own (SIGURG), so your script's
-Ctrl-C handler is not run then.
+Ctrl-C handler is not run then.  A script that handles SIGURG itself gets
+that signal when you press Pause during @kbd{F8} or Finish function.
 pdb stops inside its own signal handler, so the bar goes to the frame
 below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
