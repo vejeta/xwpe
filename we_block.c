@@ -4431,22 +4431,6 @@ static void e_line_free(ELinePass *p)
  free(p->orig);
 }
 
-/** e_line_last_row - The last row of the line row @y is part of. */
-static int e_line_last_row(const BUFFER *b, int y)
-{
- while (y < b->mxlines - 1 && !wpe_row_ends_line(b, y))
-  y++;
- return(y);
-}
-
-/** e_line_first_row - The first row of the line row @y is part of. */
-static int e_line_first_row(const BUFFER *b, int y)
-{
- while (y > 0 && !wpe_row_ends_line(b, y - 1))
-  y--;
- return(y);
-}
-
 /**
  * e_line_load - Take the rows from @p->y0 to the end of their line into the
  * pass, with the positions that stand on them.
@@ -4455,7 +4439,7 @@ static int e_line_first_row(const BUFFER *b, int y)
 static int e_line_load(ELinePass *p)
 {
  BUFFER *b = p->b;
- int end = e_line_last_row(b, p->y0), i, len, off = 0;
+ int end = e_find_line_last(b, p->y0), i, len, off = 0;
  const POINT *at;
 
  p->nrows = end - p->y0 + 1;
@@ -4585,9 +4569,9 @@ static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePl
                              int *go_on)
 {
  ELinePass p;
- int y = b->b.y, first = e_line_first_row(b, y);
+ int y = b->b.y, first = e_find_line_first(b, y);
 
- if (first == e_line_last_row(b, y) && wpe_row_len(b, y) - fd->sn + fd->rn <= b->mx.x)
+ if (first == e_find_line_last(b, y) &&wpe_row_len(b, y) - fd->sn + fd->rn <= b->mx.x)
   return(0);
  memset(&p, 0, sizeof p);
  p.b = b;
@@ -4621,13 +4605,13 @@ static int e_change_all_past_line(BUFFER *b, SCHIRM *s, FIND *fd)
 
  if (fd->sw & E_FIND_BACKWARDS)
  {
-  if ((y = e_line_first_row(b, b->b.y) - 1) < 0)
+  if ((y = e_find_line_first(b, b->b.y) - 1) < 0)
    return(0);
   e_buffer_cursor_set(b, y, wpe_row_len(b, y));
  }
  else
  {
-  if ((y = e_line_last_row(b, b->b.y) + 1) >= b->mxlines)
+  if ((y = e_find_line_last(b, b->b.y) + 1) >= b->mxlines)
    return(0);
   e_buffer_cursor_set(b, y, 0);
  }
