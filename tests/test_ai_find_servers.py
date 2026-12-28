@@ -231,6 +231,9 @@ def test_a_server_that_does_not_answer_in_a_second_is_left_out(tmp_path, servers
         _empty_endpoint(s)
         screen = _ask(s, _listed)
     assert "(alpha)" in screen and "slow-model" not in screen, screen
+    # The deadline the editor gave up at, in its own words: a wall clock of the row would count the load too.
+    trace = (tmp_path / "ai.trace").read_text()
+    assert "no answer from 127.0.0.1:%d within 1 s" % slow.port in trace, trace
 
 
 # @scenario SC-ai-options-find
@@ -433,3 +436,160 @@ def test_ollama_with_the_default_address_and_nothing_there_does_not_look(tmp_pat
         _open_dialog(s)
         screen = _ask(s, lambda t: "q Model q" in t and "localhost:11434" in _words(t))
     assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)
+
+
+def _said_of_the_look(tmp_path, ports):
+    """Ask with an empty Endpoint and return the words of the box that says why there is no list."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, ports)) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        return _words(_ask(s, lambda t: "q Model q" in t and LOOKING not in t))
+
+
+# @scenario SC-ai-options-find-answered
+def test_a_server_that_wants_a_key_is_named_with_where_to_type_it(tmp_path, servers):
+    """One server answered, with a refusal: the box does not say that none did.  A web server on an earlier
+    port, which only does not know the path, does not take its place."""
+    page = servers(["none"], status=404)
+    locked = servers([MODEL], owned_by="vllm", status=401)
+    said = _said_of_the_look(tmp_path, [page.port, locked.port])
+    assert NOTHING not in said, said
+    assert "http://127.0.0.1:%d/v1 answered, but gave no model: HTTP 401 from 127.0.0.1:%d:" % (
+        locked.port, locked.port) in said, said
+    assert "wants a key" in said and "in Endpoint (Alt-U)" in said and "in API key (Alt-K)" in said, said
+
+
+# @scenario SC-ai-options-find-answered
+@pytest.mark.parametrize("null", [False, True], ids=["empty", "null"])
+def test_a_server_with_no_model_is_named_with_how_to_get_one(tmp_path, servers, null):
+    """An Ollama with nothing pulled answers its list empty, or null."""
+    srv = servers([], null=null)
+    said = _said_of_the_look(tmp_path, [srv.port])
+    assert NOTHING not in said, said
+    assert "http://127.0.0.1:%d/v1 answered, but gave no model: it lists none" % srv.port in said, said
+    assert "ollama pull <model>" in said, said
+
+
+# @scenario SC-ai-options-find-answered
+def test_a_name_of_blanks_is_not_a_model(tmp_path, servers):
+    srv = servers(["   ", "alpha"])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "/v1 (alpha)" in screen, screen
+
+
+def _cancel_and_reopen(s):
+    """Esc closes the picker's box already closed by the caller; here Esc leaves the dialog, then it is opened
+    again, which shows what the session holds."""
+    s.key("\033", delay=0.3)
+    _await(s, lambda t: "AI settings" not in t, "the closed settings")
+    _open_dialog(s)
+    return _screen(s)
+
+
+# @scenario SC-ai-options-find-cancel
+def test_cancel_takes_back_the_server_and_the_model_picked_in_the_dialog(tmp_path, servers):
+    srv = servers([MODEL])
+    url = "http://127.0.0.1:%d/v1" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        _ask(s, _listed)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: not _listed(t) and url in t, "the chosen address in the field")
+        again = _cancel_and_reopen(s)
+    assert url not in again and MODEL not in again, again
+
+
+# @scenario SC-ai-options-find-cancel
+def test_cancel_takes_back_a_typed_address_that_was_asked_for_its_models(tmp_path, servers):
+    """Alt-M commits the field to ask that server; Cancel takes the commit back."""
+    srv = servers(["typed-model"])
+    typed = "http://127.0.0.1:%d" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [free_port()])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s.key(typed, delay=0.3)
+        _ask(s, lambda t: "typed-model" in t)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: "q Model q" not in t and "typed-model" in t, "the model on its button")
+        again = _cancel_and_reopen(s)
+    assert typed not in again and "typed-model" not in again, again
+
+
+def _box_of(rows, title):
+    """The frame whose title row holds @title, as (top row, column inside its title, bottom row or None)."""
+    top = next(y for y, row in enumerate(rows) if title in row)
+    at = rows[top].index(title)
+    left = rows[top].rfind("l", 0, at + 1)
+    bottom = next((y for y in range(top + 1, len(rows)) if rows[y][left] == "m"), None)
+    return top, left, bottom
+
+
+def _whole_frame(text, title):
+    """Whether the box has both sides on every row between its corners, and both bottom corners."""
+    rows = text.split("\n")
+    top, left, bottom = _box_of(rows, title)
+    if bottom is None:
+        return False
+    right = rows[top].find("k", left)
+    return rows[bottom][right] == "j" and not rows_without_a_side(rows, top, left + 1, range(top + 1, bottom))
+
+
+SMALL = {"cols": 40, "rows": 12}
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_waiting_line_of_the_look_stays_inside_its_box(tmp_path, servers):
+    slow = servers(["slow-model"], holds=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [slow.port]), **SMALL) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s.key("\033m", delay=0.05)
+        looking = _await(s, lambda t: "q Model q" in t and "looking" in t, "the waiting line", turn_s=0.1)
+    assert "(Esc cancels)" in looking and _whole_frame(looking, "q Model q"), looking
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_waiting_line_keeps_the_port_and_the_way_out(tmp_path, servers):
+    """The server the settings name, which may take five seconds; Enter meanwhile says it has not come."""
+    slow = servers(["slow-model"], holds=True)
+    at = "127.0.0.1:%d" % slow.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [free_port()], endpoint="http://" + at),
+                    **SMALL) as s:
+        _open_dialog(s)
+        s.key("\033m", delay=0.05)
+        _await(s, lambda t: "q Model q" in t, "the waiting box", turn_s=0.1)
+        s.key("\r", delay=0.05)
+        waiting = _await(s, lambda t: "(Esc cancels)" in t and "list" in t, "the word that it has not come",
+                         turn_s=0.1)
+        s.key("\033", delay=0.3)
+    assert "%s (Esc cancels)" % at.split("127.")[1] in waiting, waiting
+    assert _whole_frame(waiting, "q Model q"), waiting
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_keys_of_the_list_stay_inside_its_box(tmp_path, servers):
+    srv = servers([MODEL])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port]), **SMALL) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, lambda t: "Servers on this" in t and "http://" in t)
+    assert "Esc cancel" in screen and _whole_frame(screen, "Servers on this"), screen
+    assert "http://127.0.0.1:%d/" % srv.port in screen, screen
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_refused_inside_the_connect_leads_to_the_servers_too(tmp_path, room, servers):
+    """Where the connect fails at once the listing never begins, and the look takes its place from there."""
+    room.refuse_at_once(DEFAULT_PORT)
+    srv = servers([MODEL], port=USUAL_PORTS[0])
+    env = dict(_untouched(tmp_path), XWPE_AI_TRACE=str(tmp_path / "ai.trace"))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        screen = _ask(s, _listed)
+    assert "http://127.0.0.1:%d/v1 (%s)" % (srv.port, MODEL) in screen, screen
+    trace = (tmp_path / "ai.trace").read_text()
+    assert "err=cannot connect to localhost:%d (Permission denied)" % DEFAULT_PORT in trace, trace

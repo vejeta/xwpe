@@ -52,6 +52,13 @@ class Room:
             raise OSError("no socket at %s port %d in the room: %s" % (host, port, said.decode()))
         return socket.socket(fileno=fds[0])
 
+    def refuse_at_once(self, port):
+        """Make a connect to TCP @port in the room fail inside the call, not later on the socket."""
+        self.control.send(("refuse %d" % port).encode())
+        said = self.control.recv(ASK_BYTES)
+        if said != UP:
+            raise RuntimeError("the room cannot refuse port %d at once: %s" % (port, said.decode()))
+
     def program(self, folder, real):
         """Return a script in @folder, of @real's name, that runs @real inside the room."""
         folder.mkdir(exist_ok=True)
@@ -77,11 +84,30 @@ def _listening(host, port):
 
 
 def main(argv):
-    """Hand out a listening socket for each "PORT HOST" read from the descriptor @argv[0]."""
+    """Answer each "PORT HOST" and "refuse PORT" read from the descriptor @argv[0]."""
     control = socket.socket(fileno=int(argv[0]))
     control.send(UP)
     for asked in iter(lambda: control.recv(ASK_BYTES), b""):
-        _hand_out(control, asked)
+        if asked.startswith(b"refuse "):
+            _refuse(control, int(asked.split()[1]))
+        else:
+            _hand_out(control, asked)
+
+
+def _refuse(control, port):
+    """Route rules of the room that prohibit TCP @port: the lookup a connect does then fails at once.  The
+    rule of the local table is moved behind them, or it would answer first."""
+    rules = []
+    for family in ("-4", "-6"):
+        rules += [(family, "add", "pref", "10", "ipproto", "tcp", "dport", str(port), "prohibit"),
+                  (family, "add", "pref", "100", "lookup", "local"),
+                  (family, "del", "pref", "0")]
+    for family, *rule in rules:
+        done = subprocess.run([shutil.which("ip"), family, "rule"] + rule, capture_output=True)
+        if done.returncode:
+            control.send(done.stderr[:ASK_BYTES] or b"ip rule failed")
+            return
+    control.send(UP)
 
 
 def _hand_out(control, asked):

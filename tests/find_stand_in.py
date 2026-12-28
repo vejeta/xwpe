@@ -18,10 +18,10 @@ FLOOD_BLOCK = 64 * 1024
 
 class Server(threading.Thread):
     """Lists @models in @room; @holds keeps the answer back until the stand-in stops; @port 0 takes any free
-    one; @host "::1" listens there; @status refuses with that HTTP status."""
+    one; @host "::1" listens there; @status refuses with that HTTP status; @null lists ``"data": null``."""
 
     def __init__(self, room, models, owned_by="llamacpp", meta=True, holds=False, port=0, host="127.0.0.1",
-                 status=200):
+                 status=200, null=False):
         super().__init__(daemon=True)
         self.asked = []
         self.authorization = []
@@ -45,7 +45,7 @@ class Server(threading.Thread):
                 if self.path == "/api/tags":
                     answer = {"models": [{"name": m} for m in models]}
                 else:
-                    answer = {"object": "list", "data": entries}
+                    answer = {"object": "list", "data": None if null else entries}
                 body = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
