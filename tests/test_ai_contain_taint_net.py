@@ -62,6 +62,29 @@ def test_n_is_not_asked_twice_until_the_user_speaks_again(tmp_path):
     assert not (tmp_path / "ran6").exists(), "a refused command ran"
 
 
+UNREAD_FORM = '<tool_call>{"name": "run_command", "arguments": {"command": "printf x > ran7"}}</tool_call>'
+
+
+# @scenario SC-ai-sandbox-taint-37
+def test_a_form_that_is_asked_again_counts_nothing_and_answers_nothing(tmp_path):
+    """A reply in a form the editor does not read runs nothing, reads nothing and is no answer to the question:
+    after an n, the same command in a form that is asked again and then in a form that is read is still refused,
+    and the question was put once."""
+    shots, trace = _agent_no_sandbox(
+        tmp_path, [READ, "TOOL run_command printf x > ran7", UNREAD_FORM, "TOOL run_command printf x > ran7"], ["n"])
+    assert trace.count(COMMAND_TRACE) == 1, "a form asked again made the refused command ask again:\n" + trace[-700:]
+    assert "agent unreadable" in trace, trace[-700:]
+    assert not (tmp_path / "ran7").exists(), "a refused command ran"
+
+
+# @scenario SC-ai-sandbox-taint-37
+def test_a_form_asked_again_before_the_read_leaves_the_conversation_unread(tmp_path):
+    """The form is asked again before anything was read: nothing counts as read, so the command asks nothing."""
+    shots, trace = _agent_no_sandbox(tmp_path, [UNREAD_FORM, "TOOL run_command printf x > ran7"], [])
+    assert COMMAND_TRACE not in trace, "a form asked again counted as a read:\n" + trace[-700:]
+    assert (tmp_path / "ran7").exists()
+
+
 # @scenario SC-ai-sandbox-taint-38
 def test_a_chat_that_read_is_still_read_when_the_agent_goes_on_with_its_turns(tmp_path):
     requests = []
