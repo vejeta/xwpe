@@ -6182,18 +6182,18 @@ static char *e_err_quoted_line(BUFFER *b, int k)
  */
 static int e_err_rest_is(FILE *fp, const char *quoted)
 {
- int c;
+ int byte;
 
  for (;;)
  {
   do
-   c = getc(fp);
-  while (c != EOF && c != '\n' && isspace(c));
+   byte = getc(fp);
+  while (byte != EOF && byte != '\n' && isspace(byte));
   while (isspace((unsigned char)*quoted))
    quoted++;
-  if (c == EOF || c == '\n')
+  if (byte == EOF || byte == '\n')
    return(!*quoted);
-  if (c != (unsigned char)*quoted++)
+  if (byte != (unsigned char)*quoted++)
    return(0);
  }
 }

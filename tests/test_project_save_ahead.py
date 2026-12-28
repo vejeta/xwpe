@@ -243,7 +243,7 @@ def _built_returns(s, program, code):
 
 
 # @scenario SC-compile-46
-@needs("cc")
+@needs("gcc", "g++")
 @pytest.mark.parametrize("pair", sorted(SAME_NAME))
 def test_two_sources_of_one_name_are_both_built_and_linked(tmp_path, pair):
     """Each gets an object of its own; a change in one is built again."""
