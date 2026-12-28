@@ -422,6 +422,7 @@ def test_after_the_build_the_name_is_still_read_from_the_builds_folder(tmp_path)
 WRONG = "int f(void)\n{\treturn nothing_of_this_name; }\n"
 RIGHT = "int g(void)\n{ return 0; }\n"
 OTHERS = "other files of the project"
+NOTICE = "name not unique"      # beside the count of the build
 
 
 def _project(ws, top, listed="b.c sub/b.c"):
@@ -502,8 +503,62 @@ def test_two_project_files_with_the_quoted_line_are_told_of(tmp_path):
     folder = _project(tmp_path, WRONG)
     screen = _make_and_type(folder)
     assert _typed_at(folder.ws, "b.c") == [2] and _typed_at(folder.ws, "sub/b.c") == [], screen
-    assert any(OTHERS in row and "1 error, 0 warnings" in row for row in screen.splitlines()), \
+    assert any(NOTICE in row and "1 error, 0 warnings" in row for row in screen.splitlines()), \
         "the count and the notice are not on one row:\n" + screen
+
+
+# The same line 2 in two files that can both be linked: a warning.
+WARNS = "int %s(void)\n{\tint unused_thing; return 0; }\n"
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+@pytest.mark.parametrize("cols", [80, 40])
+def test_a_make_that_fails_after_a_warning_keeps_the_count_on_the_row(tmp_path, cols):
+    """make ends the build with its own status, a long count line: the word
+    about other files does not push the count off the row."""
+    folder = _project(tmp_path, WARNS % "f")
+    (folder.ws / "sub" / "b.c").write_text(WARNS % "g")
+    (folder.ws / "sub" / "Makefile").write_text("all:\n\t@gcc -Wall -c b.c\n\t@false\n")
+    env = {"LC_ALL": "C.UTF-8", "HOME": str(folder.home)}
+    with WpeSession(str(folder.ws), "int t;\n", cols=cols, env_extra=env) as w:
+        _build(w, shown="0 errors")           # 40 columns cut the line's middle
+        rows = w.display()
+    count = [row for row in rows if "0 errors, 1 warning" in row]
+    assert count, "\n".join(rows)
+    if cols == 80:
+        assert any(NOTICE in row for row in count), "\n".join(rows)
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_the_rows_of_every_file_f9_compiled_are_not_told_of_as_two(tmp_path):
+    """b.c, sub/b.c and then a.c compiled by F9 itself: the warning of b.c is
+    b.c's, whatever was compiled last."""
+    folder = _project(tmp_path, WARNS % "f", listed="b.c sub/b.c a.c")
+    (folder.ws / "sub" / "b.c").write_text(WARNS % "g")
+    (folder.ws / "a.c").write_text("int main(void) { return nothing_of_this_name; }\n")
+    text = (folder.ws / "demo.prj").read_text()
+    (folder.ws / "demo.prj").write_text("CMPFLAGS=\t-Wall\n" + text)
+    with folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as w:
+        w.key(F9, delay=1.0)
+        assert wait_screen(w, "Run it", tmo=BUILD_WAIT), screen_text(w)   # -Wall
+        w.key("r", delay=0.8)
+        assert wait_screen(w, "2 warnings", tmo=BUILD_WAIT), screen_text(w)
+        w._drain(1.0)
+        screen = screen_text(w)
+    assert NOTICE not in screen and OTHERS not in screen, screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_the_one_project_file_of_a_name_is_taken_from_its_folder(tmp_path):
+    """The project has sub/b.c alone and the build folder no b.c at all."""
+    folder = _project(tmp_path, RIGHT, listed="sub/b.c")
+    (folder.ws / "b.c").unlink()
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [2], screen
+    assert OTHERS not in screen, screen
 
 
 # @scenario SC-compile-42

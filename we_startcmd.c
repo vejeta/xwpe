@@ -798,8 +798,10 @@ int wpe_startcmd_remember(const char *folder, const char *key, const char *text,
 
 /* ---- What this editor built: the built-outputs store ---------------------- */
 
-/* A record: folder, output, dev, ino, size, mtime s and ns, ctime s and ns. */
+/* A record: folder, output, dev, ino, size, mtime s and ns, ctime s and ns,
+   and, where the editor said it, what the output was made from. */
 #define BUILT_FIELDS 9
+#define BUILT_FIELDS_WITH_FROM (BUILT_FIELDS + 1)
 
 #define BUILT_MTIM(st) WPE_STAT_MTIM(st)
 #define BUILT_CTIM(st) WPE_STAT_CTIM(st)
@@ -809,8 +811,10 @@ static void built_rec_free(WpeBuiltRec *r)
 {
  free(r->folder);
  free(r->output);
+ free(r->from);
  r->folder = NULL;
  r->output = NULL;
+ r->from = NULL;
 }
 
 /** built_recs_free - Free a list of records. */
@@ -885,7 +889,8 @@ static int built_recs_add(WpeBuiltRec **rec, int *n, const char *folder, const c
  *r = *id;
  r->folder = startcmd_dup(folder);
  r->output = startcmd_dup(output);
- if (!r->folder || !r->output) {
+ r->from = startcmd_dup(id->from ? id->from : "");
+ if (!r->folder || !r->output || !r->from) {
   built_rec_free(r);
   return -1;
  }
@@ -926,18 +931,19 @@ static int built_signed(const char *text, long long *out)
 
 /**
  * built_split - Cut a record line at its tabs.
- * @line: changed in place; @field: receives BUILT_FIELDS fields.
- * Return: 0 for exactly that many, else -1.
+ * @line: changed in place; @field: receives the fields, the last NULL for a
+ * record that does not say what the output was made from.
+ * Return: 0 for BUILT_FIELDS or BUILT_FIELDS_WITH_FROM fields, else -1.
  */
-static int built_split(char *line, char *field[BUILT_FIELDS])
+static int built_split(char *line, char *field[BUILT_FIELDS_WITH_FROM])
 {
  int i;
  char *p = line, *tab;
- for (i = 0; i < BUILT_FIELDS; i++) {
+ field[BUILT_FIELDS] = NULL;
+ for (i = 0; i < BUILT_FIELDS_WITH_FROM; i++) {
   field[i] = p;
   tab = strchr(p, '\t');
-  if (i == BUILT_FIELDS - 1) return tab ? -1 : 0;
-  if (!tab) return -1;
+  if (!tab) return i >= BUILT_FIELDS - 1 ? 0 : -1;
   *tab = '\0';
   p = tab + 1;
  }
@@ -952,11 +958,13 @@ static int built_split(char *line, char *field[BUILT_FIELDS])
  */
 static int built_parse_record(char *line, const char *only, WpeBuiltRec **rec, int *n)
 {
- char *f[BUILT_FIELDS];
+ char *f[BUILT_FIELDS_WITH_FROM];
  WpeBuiltRec id;
  int i;
  memset(&id, 0, sizeof id);
  if (built_split(line, f) < 0) return -1;
+ if (f[BUILT_FIELDS] && startcmd_unescape(f[BUILT_FIELDS]) < 0) return -1;
+ id.from = f[BUILT_FIELDS];
  for (i = 0; i < 2; i++)
   if (startcmd_unescape(f[i]) < 0 || !f[i][0]) return -1;
  if (built_number(f[2], &id.dev) < 0 || built_number(f[3], &id.ino) < 0 ||
@@ -1105,16 +1113,49 @@ int wpe_startcmd_built_here(const WpeBuiltSet *set, const char *output, const st
 }
 
 /**
+ * wpe_startcmd_made_from - Was @output made from @from?
+ * @set: the folder's records; @output: the output; @from: the word the step
+ * was noted with.
+ *
+ * What the user gets: an object, a program or a library of other sources than
+ * today's is built again, however new its time stamp is.
+ * Return: 1 for a record that says @from, else 0.
+ */
+int wpe_startcmd_made_from(const WpeBuiltSet *set, const char *output, const char *from)
+{
+ char real[WPE_STARTCMD_FOLDER_MAX];
+ int i;
+ if (set->state == WPE_STARTCMD_STORE_BAD) return 0;
+ if (built_real_path(set, output, real) < 0) return 0;
+ i = built_set_find(set, real);
+ return i >= 0 && set->rec[i].from && strcmp(set->rec[i].from, from) == 0;
+}
+
+/**
  * wpe_startcmd_note_built - This editor just built @output: it is now its own.
  * @set: the folder's records; @output: the output; @st: the stat the caller
  * made of it after the step.
+ *
+ * wpe_startcmd_note_made with nothing to say about what it was made from.
+ * Return: as wpe_startcmd_note_made.
+ */
+int wpe_startcmd_note_built(WpeBuiltSet *set, const char *output, const struct stat *st)
+{
+ return wpe_startcmd_note_made(set, output, st, "");
+}
+
+/**
+ * wpe_startcmd_note_made - Note an output and what it was made from.
+ * @set: the folder's records; @output: the output; @st: the stat the caller
+ * made of it after the step; @from: the word wpe_startcmd_made_from asks for.
  *
  * Kept in memory, one record per real path, replaced in place; the store is
  * written by wpe_startcmd_built_save, once per step.
  * Return: 0, or -1 for a refused store, an output that cannot be resolved
  * or out of memory.
  */
-int wpe_startcmd_note_built(WpeBuiltSet *set, const char *output, const struct stat *st)
+int wpe_startcmd_note_made(WpeBuiltSet *set, const char *output, const struct stat *st,
+                           const char *from)
 {
  char real[WPE_STARTCMD_FOLDER_MAX];
  WpeBuiltRec id;
@@ -1123,6 +1164,7 @@ int wpe_startcmd_note_built(WpeBuiltSet *set, const char *output, const struct s
  if (built_real_path(set, output, real) < 0) return -1;
  memset(&id, 0, sizeof id);
  built_rec_identify(&id, st);
+ id.from = (char *)from;
  i = built_set_find(set, real);
  if (i >= 0) built_recs_drop(set->rec, &set->n, i);
  if (built_recs_add(&set->rec, &set->n, set->folder, real, &id) < 0) return -1;
@@ -1175,7 +1217,7 @@ static size_t startcmd_escaped_len(const char *text)
 static size_t built_record_text_max(const WpeBuiltRec *r)
 {
  return startcmd_escaped_len(r->folder) + 1 + startcmd_escaped_len(r->output) +
-        BUILT_NUMBERS_TEXT_MAX;
+        BUILT_NUMBERS_TEXT_MAX + (r->from ? 1 + startcmd_escaped_len(r->from) : 0);
 }
 
 /**
@@ -1209,8 +1251,13 @@ static int built_write_list(FILE *fp, const void *ctx)
   startcmd_put_escaped(fp, r->folder);
   fputc('\t', fp);
   startcmd_put_escaped(fp, r->output);
-  fprintf(fp, "\t%llu\t%llu\t%llu\t%lld\t%lld\t%lld\t%lld\n", r->dev, r->ino, r->size,
+  fprintf(fp, "\t%llu\t%llu\t%llu\t%lld\t%lld\t%lld\t%lld", r->dev, r->ino, r->size,
           r->mtime_s, r->mtime_ns, r->ctime_s, r->ctime_ns);
+  if (r->from && r->from[0]) {
+   fputc('\t', fp);
+   startcmd_put_escaped(fp, r->from);
+  }
+  fputc('\n', fp);
  }
  if (fflush(fp) != 0 || ferror(fp)) return -1;
  return 0;

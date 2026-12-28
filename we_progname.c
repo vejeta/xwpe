@@ -4,6 +4,7 @@
 
 #include <string.h>
 
+#include "we_fmt.h"
 #include "we_path.h"
 #include "we_startplan.h"
 
@@ -207,10 +208,79 @@ int wpe_progname_program(char *out, size_t n, const WpeProgramSource *s)
  return progname_place(out, n, s->exedir, name);
 }
 
+#define PROGNAME_HASH_PRIME 0x100000001b3ULL
+#define PROGNAME_HASH_MARK  "%-"     /* no encoded word holds "%-" */
+#define PROGNAME_HASH_LEN   18       /* the mark and sixteen digits */
+#define PROGNAME_ENCODED_MAX (3 * WPE_PATH_SIZE)
+
+/**
+ * wpe_progname_hash - Carry a hash on over a text and its end.
+ * @h: WPE_HASH_START, or what the texts before gave; @text: the next one.
+ *
+ * Return: the hash of all of them.
+ */
+unsigned long long wpe_progname_hash(unsigned long long h, const char *text)
+{
+ do
+ {
+  h ^= (unsigned char)*text;
+  h *= PROGNAME_HASH_PRIME;
+ } while (*text++);
+ return h;
+}
+
+/**
+ * progname_encode - A FILES word as one file name that no other word gives.
+ * @out: room for PROGNAME_ENCODED_MAX; @word: shorter than WPE_PATH_SIZE.
+ */
+static void progname_encode(char *out, const char *word)
+{
+ for (; *word; word++)
+ {
+  if (*word != PROGNAME_DIR_SEP && *word != '%')
+  {
+   *out++ = *word;
+   continue;
+  }
+  memcpy(out, *word == '%' ? "%25" : "%2F", 3);
+  out += 3;
+ }
+ *out = '\0';
+}
+
+/**
+ * wpe_progname_whole_name - The name of a source whose stem is not its own.
+ * @out/@n: receive it; @word: the source as the project names it.
+ *
+ * A name too long for a file system keeps its end, behind a hash of the whole.
+ * Return: 0, or -1 with @out empty when it does not fit.
+ */
+int wpe_progname_whole_name(char *out, size_t n, const char *word)
+{
+ char encoded[PROGNAME_ENCODED_MAX];
+ const char *tail;
+ size_t len;
+
+ while (!strncmp(word, "./", 2))
+  word += 2;
+ if (strlen(word) >= WPE_PATH_SIZE)
+  return progname_refuse(out, n);
+ progname_encode(encoded, word);
+ len = strlen(encoded);
+ if (len <= WPE_WHOLE_NAME_MAX)
+  return wpe_path_copy(out, n, encoded) ? progname_refuse(out, n) : 0;
+ tail = encoded + len - (WPE_WHOLE_NAME_MAX - PROGNAME_HASH_LEN);
+ while ((unsigned char)*tail >= 0x80)    /* not into the middle of a character */
+  tail++;
+ if (wpe_fmt_whole(out, n, "%s%016llx%s", PROGNAME_HASH_MARK,
+                   wpe_progname_hash(WPE_HASH_START, encoded), tail) != WPE_FMT_OK)
+  return progname_refuse(out, n);
+ return 0;
+}
+
 /**
  * progname_whole_object - The object of a source whose stem another file of
- * the project has: its path as the project names it, folders joined with '_',
- * and ".o".
+ * the project has: its whole name and ".o".
  * @out/@n: receive the path; @s: the source.
  *
  * Return: 0, or -1 with @out empty.
@@ -219,16 +289,10 @@ static int progname_whole_object(char *out, size_t n,
                                  const WpeProgramSource *s)
 {
  char name[WPE_PATH_SIZE];
- const char *word = s->name;
- char *slash;
 
- while (!strncmp(word, "./", 2))
-  word += 2;
- if (wpe_path_copy(name, sizeof name, word) ||
+ if (wpe_progname_whole_name(name, sizeof name, s->name) ||
      wpe_path_cat(name, sizeof name, WPE_OBJECT_SUFFIX))
   return progname_refuse(out, n);
- while ((slash = strchr(name, '/')) != NULL)
-  *slash = '_';
  return progname_place(out, n, s->exedir, name);
 }
 
