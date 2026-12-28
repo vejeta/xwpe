@@ -8,12 +8,14 @@ file after he ended it.
 import fcntl
 import os
 import signal
+import subprocess
 import sys
 import textwrap
 
 import pytest
 
 import gui_owner
+import host_git
 from build_config import requires
 from test_ai_review_kept import QUIET
 from wpe_driver import ALT, WpeSession, wait_box_keys, wait_screen, wait_trace, wait_until
@@ -51,13 +53,13 @@ ENGINE = textwrap.dedent('''\
 ''')
 
 
-def _session(tmp_path, kind):
+def _session(tmp_path, kind, **extra):
     ws, side = tmp_path / "ws", tmp_path / "side"
     ws.mkdir()
     side.mkdir()
     (ws / "engine.py").write_text(ENGINE % {"kind": kind, "side": str(side)})
     (tmp_path / "home").mkdir()
-    return WpeSession(str(ws), "x\n", env_extra=_env(tmp_path), filename="t.c"), side
+    return WpeSession(str(ws), "x\n", env_extra=dict(_env(tmp_path), **extra), filename="t.c"), side
 
 
 def _env(tmp_path):
@@ -256,6 +258,61 @@ def test_an_editor_killed_after_the_engines_last_write_still_names_it(tmp_path, 
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
     _next_start_names_the_late_file(tmp_path, _env(tmp_path))
+
+
+def _emit_write(name, text):
+    """The stand-in engine's own lines for one Write it asks for, does, and reports."""
+    return textwrap.dedent('''\
+        put = {"file_path": %r, "content": %r}
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "Write", "input": put}]}})
+        emit({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Write", "input": put, "tool_use_id": "toolu_1"}})
+        sys.stdin.readline()
+        open(put["file_path"], "w").write(put["content"])
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1", "is_error": False, "content": "done"}]}})
+        ''') % (name, text)
+
+
+# @scenario SC-ai-agent-53j
+@pytest.mark.parametrize("how", ["quit", "signal"])
+def test_his_edit_before_the_look_after_the_turn_is_not_taken_back(tmp_path, monkeypatch, how):
+    """A turn in a git project; he changes his.txt in another program before the turn ends.  Nobody can show
+    that the engine left that text: r at the next start takes back the engine's own file and leaves his."""
+    turn = _emit_write("made.txt", "made\n") + "open(os.path.join(SIDE, 'go')).read()\n"
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", ENGINE.replace(
+        'if KIND != "busy":', turn + 'if KIND != "busy":'))
+    session, side = _session(tmp_path, "polite", XWPE_AI_POLICY="auto")
+    ws, trace = tmp_path / "ws", tmp_path / "ai.trace"
+    his = ws / "his.txt"
+    his.write_text("old words\n")
+    for words in (["init", "-q"], ["add", "his.txt"], ["commit", "-q", "-m", "seed"]):
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *words], cwd=ws, check=True,
+                     stdout=subprocess.DEVNULL)
+    os.mkfifo(side / "go")
+    env = dict(_env(tmp_path), XWPE_AI_POLICY="auto")
+    with session as s:
+        _start(s, trace, side, False)
+        assert wait_until(s, lambda: (ws / "made.txt").exists(), 30), trace.read_text()[-1500:]
+        his.write_text("his own words\n")
+        assert wait_until(s, lambda: _release(side / "go"), 20, what="the engine before its result")
+        assert wait_until(s, lambda: "changeset kept files=" in trace.read_text(), 60), trace.read_text()[-1500:]
+        if how == "quit":
+            s.key(QUIT, delay=1.0)
+        else:
+            os.kill(s.proc.pid, signal.SIGTERM)
+        assert s.ended_within(30) is not None, "\n".join(s.display())
+    trace2 = tmp_path / "ai2.trace"
+    with WpeSession(str(ws), "x\n", env_extra=dict(env, XWPE_AI_TRACE=str(trace2)), filename="t.c") as s:
+        assert wait_screen(s, "Alt-A O", tmo=30), "\n".join(s.display())     # a review waits, or a run was cut off
+        s.open_question_by_key()
+        wait_box_keys(s, trace2, gui_owner.REVIEW_SETTLED)
+        assert wait_screen(s, "by it or by you", tmo=20), "\n".join(s.display())
+        s.key("r", delay=0.8)
+        assert wait_trace(s, trace2, "changeset revert all failed=", 30), trace2.read_text()[-1500:]
+    assert his.read_text() == "his own words\n", "r took back a text nobody can show the engine left"
+    assert not (ws / "made.txt").exists(), "r left the file the engine's own Write made"
 
 
 # @scenario SC-ai-agent-53e

@@ -638,6 +638,7 @@ static int           ck_places_said;   /* how many places it could not open the 
 static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
 static int           ck_kept_unwritten;   /* the last try to put ck_kept on disk failed */
 static int           ck_look_again;    /* something may have been written after that list: the next look reads the files, and the list stays */
+static time_t        ck_look_since;    /* and when that may have begun */
 static int           ws_look_was_cut;     /* the last look was stopped before its end (Esc, the editor's end) */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
@@ -724,7 +725,12 @@ void wpe_ai_changeset_stale(void)
 }
 
 /** wpe_ai_changeset_look_again - See we_ai.h. */
-void wpe_ai_changeset_look_again(void) { ck_look_files = WS_LOOK_NONE; ck_look_again = ck_kept_current; }
+void wpe_ai_changeset_look_again(time_t since)
+{
+ ck_look_files = WS_LOOK_NONE;
+ ck_look_again = ck_kept_current;
+ ck_look_since = since;
+}
 unsigned long wpe_ai_checkpoint_serial(void) { return ck_serial; }
 
 /**
@@ -2599,6 +2605,9 @@ static int ws_open_rests;            /* nothing of the run is at work: a session
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
 static long ws_open_engine;          /* the hosted engine that lives, 0 for none, and which process that is */
 static char ws_open_engine_start[WPE_JOURNAL_OWNER_MAX];
+/* A hosted engine wrote under this checkpoint.  It writes on its own, so a text the record does not have as its
+   write may as well be the user's. */
+static int ws_engine_ran;
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -2822,6 +2831,7 @@ static void ws_open_rest_over(void)
 void wpe_ai_checkpoint_engine(long pid)
 {
  ws_open_engine = pid;
+ if (pid) ws_engine_ran = 1;
  if (pid && wpe_journal_program_put(pid, ws_open_engine_start, sizeof ws_open_engine_start) != 0)
   ws_open_engine = 0;                /* nobody could tell it from another process later */
  if (ws_open_stands) ws_open_add(wpe_openrun_line_engine(ws_open_engine, ws_open_engine_start), WS_OPEN_LATER);
@@ -3207,6 +3217,7 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  if (wpe_ai_changeset_unseen()) (void)wpe_ai_changeset_keep(f, 0);   /* its caller shows it first; what it could not show, the next start does */
  wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
+ ws_engine_ran = ws_open_engine != 0;
  ck_serial++;
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
  built =ws_checkpoint_build(f, scope, nscope);
@@ -8794,6 +8805,23 @@ static void ws_folder_mark(const char *path, char *hex)
  (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
 }
 
+/**
+ * ws_nobody_saw_it_written - May the text in this file be the user's, though the look finds it changed?
+ * @path: the file; @now: what is in it.
+ *
+ * What the user gets: beside a hosted engine he may edit a file in another program, or a command of the engine's
+ * may change it, and nothing tells the two apart.  Such a file is named "by it or by you", r leaves it and f asks.
+ * Return: 1 for a file or a link that the engine's own write tools did not leave so.
+ */
+static int ws_nobody_saw_it_written(const char *path, const WsIdent *now)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!ws_engine_ran || (now->what != WS_ID_FILE && now->what != WS_ID_LINK)) return 0;
+ return now->what != WS_ID_FILE || ws_open_real_name(path, real, sizeof real) != 0 ||
+        !wpe_ckrec_is_wrote(ck_rec, real, now->sha);
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
@@ -8815,6 +8843,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->folder && ws_folder_is_closed(c->path)) ws_folder_mark(c->path, k->mark);
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
+ k->asks = ws_nobody_saw_it_written(c->path, &now);
  k->link = now.what == WS_ID_LINK;
  if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
   k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
@@ -8959,7 +8988,8 @@ static void ws_kept_say_open(void)
  int i;
 
  if (ws_open_run_over) return;
- for (i = 0; i < ck_kept.n; i++) ws_open_say_text(WPE_OPENRUN_WROTE, ck_kept.file[i].path, ck_kept.file[i].after);
+ for (i = 0; i < ck_kept.n; i++)
+  if (!ck_kept.file[i].asks) ws_open_say_text(WPE_OPENRUN_WROTE, ck_kept.file[i].path, ck_kept.file[i].after);
 }
 
 /** ws_kept_forget - No review is kept: it was shown and answered, or there is nothing to show. */
@@ -18216,11 +18246,30 @@ static int ws_round_git_silent(void)
 }
 
 /**
- * ws_kept_add_since - Put what a later look found beside the list, as changed since.
+ * ws_written_since - Was this name written, made or taken away since @since?
+ *
+ * What the user gets: a file he edited before the engine was told to end is not named among its last writes.  Of a
+ * file that is gone, its folder says when; when nothing says, the file is taken for written.
+ */
+static int ws_written_since(const char *path, time_t since)
+{
+ char folder[WPE_PATH_SIZE];
+ const char *slash;
+ struct stat st;
+
+ if (lstat(path, &st) == 0) return st.st_ctime >= since;
+ slash = strrchr(path, '/');
+ if (WPE_FMT_SHOWN(folder, "%.*s", slash ? (int)(slash - path) : 1, slash ? path : ".") == WPE_FMT_FAILED ||
+     stat(folder, &st) != 0) return 1;
+ return st.st_ctime >= since;
+}
+
+/**
+ * ws_kept_add_since - Put what a later look found beside the list.
  * @c/@n: the rows of the look.  Return: how many files were added.
  *
  * What the user gets: a file that was written when the run was over, an engine's last words or his own, is named at
- * the next start too, and r leaves it: the entry holds no text the run is known to have left.
+ * the next start too, "by it or by you": r leaves it and f asks.
  */
 static int ws_kept_add_since(const ws_change *c, int n)
 {
@@ -18229,14 +18278,13 @@ static int ws_kept_add_since(const ws_change *c, int n)
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
-  if (wpe_kept_find(&ck_kept, c[i].path)) continue;
+  if (wpe_kept_find(&ck_kept, c[i].path) || !ws_written_since(c[i].path, ck_look_since)) continue;
   if (!ck_kept.root) {
    if (wpe_kept_begin(&ck_kept, ck_rdir) != 0) break;
    ws_kept_stopped(&ck_kept);
   }
   ws_kept_entry(&c[i], &k);
-  if (k.what == WPE_KEPT_REMOVED) k.what = WPE_KEPT_CHANGED;      /* "gone" would read as the run's own doing */
-  k.after[0] = '\0';
+  k.asks = 1;                        /* the engine could write it, and so could he */
   if (wpe_kept_add(&ck_kept, &k) == 0) added++;
  }
  return added;

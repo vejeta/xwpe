@@ -28659,6 +28659,7 @@ static void host_end_deferred_clear(void);
 static int           g_host_farewell_timer = WPE_TIMER_NONE;
 static int           g_host_farewell_looks;    /* the looks at it still to make */
 static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
+static time_t        g_host_farewell_told;     /* when its input was ended */
 static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it, or NULL */
 
 /**
@@ -28692,7 +28693,7 @@ static void host_farewell_look(void *data)
  wpe_timer_del(g_host_farewell_timer);
  g_host_farewell_timer = WPE_TIMER_NONE;
  if (g_host_farewell_serial == wpe_ai_checkpoint_serial()) {
-  wpe_ai_changeset_look_again();
+  wpe_ai_changeset_look_again(g_host_farewell_told);
   host_session_over();
   g_ai_review_unlooked = 1;
  }
@@ -28738,6 +28739,7 @@ static void host_farewell_begin(void)
 {
  wpe_timer_del(g_host_farewell_timer);
  g_host_farewell_serial = wpe_ai_checkpoint_serial();
+ g_host_farewell_told = time(NULL);   /* before anything it may still write */
  g_host_farewell_looks = HOST_FAREWELL_MAX_MS / HOST_FAREWELL_LOOK_MS + 1;
  g_host_farewell_timer = wpe_timer_add(HOST_FAREWELL_LOOK_MS, 1, host_farewell_look, NULL);
  if (g_host_farewell_timer >= 0)
@@ -32065,10 +32067,14 @@ static void ai_endwork_prepare(void)
 
 static void ai_end_runs(void);
 
-/** ai_leave_wait - The leaving editor waits, @ms at the most, until @gone says what it told to end has ended. */
+/**
+ * ai_leave_wait - The leaving editor waits, @ms at the most, until @gone says what it told to end has ended.
+ *
+ * A key he types meanwhile stays queued and ends nothing: what is waited for decides what the next start reads.
+ */
 static void ai_leave_wait(int (*gone)(void), int ms, const char *what)
 {
- (void)wpe_fd_wait_for(gone, ms, what);
+ (void)wpe_fd_wait_serving(gone, what, -1, NULL, ms);
 }
 
 /* The longest he waits for what the assistant's commands left running: the owner asks, and kills after its grace. */
@@ -32180,7 +32186,7 @@ static void ai_endwork_last_words(void)
   return;
  wpe_ai_checkpoint_engine(0);                /* as host_session_over, without the review */
  wpe_ai_checkpoint_run_over();
- wpe_ai_changeset_look_again();
+ wpe_ai_changeset_look_again(g_host_farewell_told);
 #endif
 }
 

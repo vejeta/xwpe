@@ -11,6 +11,7 @@
 #ifdef WPE_AI
 
 #include <stddef.h>   /* size_t */
+#include <time.h>     /* time_t */
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
 #include "we_ai_usage.h"
@@ -841,9 +842,9 @@ int  wpe_ai_changeset_uncounted(void);
 int  wpe_ai_changeset_unkept(char *first, size_t sz);
 /* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
-/* The run is over and was looked at, and something may have been written after it: the next look reads the files
-   again, and names what is not as the run left it as changed since. */
-void wpe_ai_changeset_look_again(void);
+/* The run is over and was looked at, and an engine was told at @since to end, so it may have written after that
+   look: the next look reads the files again, and names what was written from @since on. */
+void wpe_ai_changeset_look_again(time_t since);
 /* At a start, and after each review he answered: take up the newest review of this window's workspace that
  * waits on disk, put aside by this editor or left by an earlier one, unanswered or cut off in the middle of the
  * run.  @left: receives what is known of it.  Returns 1 when one is held and waits for him, else 0: @left->engine
