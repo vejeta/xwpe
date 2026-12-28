@@ -8325,9 +8325,9 @@ def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
             assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
-        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
-                         and "+81" in _screen(w), GOTO_TIMEOUT_S), \
-            _wait_failed(w, "Messages should show the last line and say the program exited")
+        assert _wait_for(w, lambda: {"Program exited.", "End of Debugging"} <= set(_messages_lines(w))
+                         and "+81" in _screen(w) and "unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line, say the program exited, and no more")
 
 
 # @scenario SC-debug-14
@@ -18146,6 +18146,40 @@ def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
         assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("his_own", [False, True], ids=["none-of-his", "one-of-his"])
+def test_what_pdb_set_in_the_wrong_file_is_cleared_alone(tmp_path, his_own):
+    """pdb set the breakpoint of util.py in lib/util.py.  The program does not
+    stop there for it, and does for a breakpoint he set there himself."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        if his_own:
+            _open_source_in_folder(w, "lib", "util.py")
+            _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+            _close_to_the_script(w, "import util")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        if his_own:
+            _open_source_in_folder(w, "..", "util.py")     # the File Manager is still in lib/
+        else:
+            _open_source_file(w, "util.py")
+        assert _wait_for(w, lambda: "'in util'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        if his_own:
+            assert _wait_for(w, lambda: _stopped_in_text(w, "return mine") and "'in lib'" in _screen(w),
+                             STEP_TIMEOUT_S), _screen(w)
+        else:
+            assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
 
 
 # @scenario SC-debug-05
