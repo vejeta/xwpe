@@ -155,14 +155,28 @@ static void keep_editor_gone(pid_t group)
 }
 
 /**
- * keep_answer - Answer the editor's question: the group has members, or the
- * keeper is alone in it.  A write that fails means the editor's end is
- * closed, which the next read says.
+ * keep_answer - Answer the editor's question: see we_contain_proto.h.  A
+ * write that fails means the editor's end is closed, which the next read
+ * says.
  */
 static void keep_answer(char answer)
 {
  if (write(WPE_KEEP_FD, &answer, 1) != 1)
   return;
+}
+
+/**
+ * keep_ask - Say whether anything of the command is left.  What took a group
+ * of its own counts, and is looked for after the keeper has seen whether its
+ * group is empty, so a job that leaves the group meanwhile is not missed.
+ * Return: 0 when nothing is left and the keeper is to end.
+ */
+static int keep_ask(pid_t group)
+{
+ const int left = !keep_done(group);
+
+ keep_answer(left ? WPE_KEEP_MEMBERS : WPE_KEEP_ALONE);
+ return left;
 }
 
 /**
@@ -174,16 +188,12 @@ static int keep_order(pid_t group, unsigned char byte)
  if (byte == WPE_KEEP_LET_GO)
   return 0;
  if (byte == WPE_KEEP_ASK)
+  return keep_ask(group);
+ if (byte < NSIG)
  {
-  if (keep_alone(group))
-  {
-   keep_answer(WPE_KEEP_ALONE);
-   return 0;
-  }
-  keep_answer(WPE_KEEP_MEMBERS);
- }
- else if (byte < NSIG)
+  keep_strays(group, byte);        /* first: a KILL of the group ends the keeper */
   keep_signal(group, byte);
+ }
  return 1;
 }
 

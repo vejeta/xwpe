@@ -31,6 +31,7 @@
 #include <sys/utsname.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -3366,6 +3367,8 @@ static void test_a_group_it_may_not_signal_is_not_empty(void)
 #define WAIT_ALL_PROBE_ARG "--wait-all-probe"
 #define KEPT_JOB_SAYS_PID  "sleep 30 & echo $!; read go; exit 0"
 #define KEPT_DEAF_JOB      "sh -c 'trap \"\" TERM; echo $$; exec sleep 30' & read go; exit 0"
+#define JOB_IN_ITS_OWN_GROUP \
+	"bash -c 'set -m; sleep 30 >/dev/null 2>&1 & echo $!'; read go; exit 0"
 #define NOT_KEPT_TRACE     "-> not kept\n"
 #define WAITED_SAYS        "waited"
 #define SAID_MAX           64
@@ -3521,6 +3524,84 @@ static void test_an_end_asked_reaches_a_stopped_group(void)
 	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
 	until_gone(job);
 	chk_true("the stopped job was ended", child_pid_reaped(job));
+	kill_known(job);
+	close_all_ends(&r);
+}
+
+/* Signals that come closer together than one read of a keeper waits, for two
+ * seconds and no longer. */
+#define SIGNAL_EVERY_US    20000
+#define SIGNALS_SENT       100
+#define SIGNALLED_LOOK_MS  1000
+static volatile sig_atomic_t signals_left;
+
+static void on_repeated_signal(int sig)
+{
+	static const struct itimerval off;
+
+	(void)sig;
+	if (--signals_left <= 0)
+		(void)setitimer(ITIMER_REAL, &off, NULL);
+}
+
+/* One look at @group while signals keep interrupting it: how long it took. */
+static long look_under_signals_ms(pid_t group)
+{
+	const struct itimerval every = { { 0, SIGNAL_EVERY_US }, { 0, SIGNAL_EVERY_US } };
+	static const struct itimerval off;
+	struct sigaction counted, before;
+	long from;
+
+	memset(&counted, 0, sizeof counted);
+	counted.sa_handler = on_repeated_signal;
+	sigemptyset(&counted.sa_mask);
+	signals_left = SIGNALS_SENT;
+	chk("the signals are taken", sigaction(SIGALRM, &counted, &before), 0);
+	from = now_ms();
+	chk("the signals start", setitimer(ITIMER_REAL, &every, NULL), 0);
+	chk("a stopped keeper's group is kept", wpe_child_group_gone(group), 0);
+	from = now_ms() - from;
+	chk("the signals stop", setitimer(ITIMER_REAL, &off, NULL), 0);
+	sigaction(SIGALRM, &before, NULL);
+	return from;
+}
+
+/* A shell with job control gives its job a group of its own and ends: the
+ * command's group is then empty, and only its keeper can say what is left.  A
+ * keeper too slow to say it (stopped here, a loaded machine otherwise) keeps
+ * the record, so the job is still reached. */
+static void test_a_silent_keeper_keeps_what_left_the_group(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job, keeper;
+
+	begin_with_no_earlier_record();
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, JOB_IN_ITS_OWN_GROUP);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;	/* as a command of the assistant's is */
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	keeper = keeper_in_group(leader);
+	if (keeper > 0) {
+		chk("the keeper is stopped", kill(keeper, SIGSTOP), 0);
+		release_leader(&r);
+		chk("its silence is not the end", wpe_child_group_gone(leader), 0);
+		chk_true("signals do not start the wait for it again",
+		         look_under_signals_ms(leader) < SIGNALLED_LOOK_MS);
+		chk("the keeper goes on", kill(keeper, SIGCONT), 0);
+		chk("it says the job is there", wpe_child_group_gone(leader), 0);
+		wpe_child_rest_end(leader, SIGTERM);
+		loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+		until_gone(job);
+		chk_true("the job was ended", child_pid_reaped(job));
+	} else {
+		printf("SKIP: no process table to find the keeper in\n");
+		release_leader(&r);
+	}
 	kill_known(job);
 	close_all_ends(&r);
 }
@@ -3939,6 +4020,7 @@ int main(int argc, char **argv)
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
 	run_row(test_a_stopped_group_never_holds_the_editor);
 	run_row(test_an_end_asked_reaches_a_stopped_group);
+	run_row(test_a_silent_keeper_keeps_what_left_the_group);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
 	run_row(test_a_lost_keeper_signals_nothing);
 	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);

@@ -186,14 +186,15 @@ scan_calls() {
     END { if (nl) flush() }' "$@"
 }
 
-# A signal for a held process is no death notice: the two calls that make it
-# are let through in the platform header alone, and its functions (PIN_RE) are
+# A signal for a held process is no death notice: the two calls that make it,
+# and the line that asks whether they exist, are let through as they are written
+# in the platform header alone, and its functions (PIN_RE) are
 # for the keeper alone, which waits on neither.
 not_the_pinned_signal() {
-  grep -vE '(^|/)we_platform\.h:[0-9]+: .*SYS_pidfd_(open|send_signal)'
+  grep -vE '(^|/)we_platform\.h:[0-9]+: +(# if defined\(SYS_pidfd_open\) && defined\(SYS_pidfd_send_signal\)|return \(int\)syscall\(SYS_pidfd_(open, pid, 0|send_signal, held, sig, NULL, 0)\);)$'
 }
 
-# scan_regex RE FILE... -"file:line: text" for each line whose blanked text
+# scan_regex RE FILE... - "file:line: text" for each line whose blanked text
 # matches RE.  Strings are blanked, comments too.
 scan_regex() {
   regex=$1
@@ -485,6 +486,7 @@ canary() {
 # Each rule's scanner as one word for canary.
 c_calls() { own_calls "$@"; }
 c_banned() { scan_regex "$NO_EXIT_FD_RE" "$@"; }
+c_pin() { scan_regex "$PIN_RE" "$@"; }
 c_open() { scan_open_ended "$@"; }
 
 blind=0
@@ -512,6 +514,11 @@ pinned='./we_platform.h:8: return (int)syscall(SYS_pidfd_open, pid, 0);'
 elsewhere='./we_dap.c:8: return (int)syscall(SYS_pidfd_open, pid, 0);'
 [ -z "$(printf '%s\n' "$pinned" | not_the_pinned_signal)" ] || { echo "canary pinned: the platform header's signal was named"; blind=1; }
 [ -n "$(printf '%s\n' "$elsewhere" | not_the_pinned_signal)" ] || { echo "canary pinned-elsewhere: not named"; blind=1; }
+other='./we_platform.h:8: return (int)syscall(SYS_pidfd_open, getppid(), 0);'
+[ -n "$(printf '%s\n' "$other" | not_the_pinned_signal)" ] || { echo "canary pinned-other: not named"; blind=1; }
+canary pin c_pin 'int f(void) { return wpe_platform_pin(pid); }' 1 || blind=1
+canary pin-signal c_pin 'int f(void) { return wpe_platform_pin_signal(held, 9); }' 1 || blind=1
+canary pin-longer-name c_pin 'int f(void) { return wpe_platform_pinned(pid); }' 0 || blind=1
 canary kqueue c_banned 'int f(void) { return kqueue(); }' 1 || blind=1
 canary evfilt c_banned 'void f(void) { EV_SET(&e, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, 0); }' 1 || blind=1
 canary no-pidfd c_banned '#ifdef DAP_NO_PIDFD

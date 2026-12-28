@@ -25,9 +25,13 @@ GONE_WITHIN_S = 5            # after the kill, before scaling
 POLL_S = 0.1
 FOUND_WITHIN_S = 30
 JOB_LIVES_S = 60             # the row ends it long before
+STEP_DONE = "agent tool done status=0 timed_out=0"
+SHELL_ENDED_FOR_S = 1.0      # in real seconds, for the editor to have looked at what the shell left
 # A command whose job moves to a group of its own before it runs, which is what `timeout` does with its own.
 OWN_GROUP_AS_TIMEOUT_DOES = ("python3 -c 'import os; os.setpgid(0, 0); "
                              "os.execlp(\"python3\", \"python3\", \"%s\")'; true")
+# The same, left running by a shell that returns at once; the job takes its group around the time the shell ends.
+OWN_GROUP_AFTER_ITS_SHELL = OWN_GROUP_AS_TIMEOUT_DOES.replace("; true", " >/dev/null 2>&1 & echo started")
 
 pytestmark = [requires("enable-ai-agent-host"),
               pytest.mark.skipif(not procinfo.parent_death_signal(), reason="no parent-death signal on this system")]
@@ -154,6 +158,49 @@ def test_job_in_a_group_of_its_own_ends_with_a_killed_editor(tmp_path, command):
     finally:
         _end_by_number(seen)
     assert gone == seen, "the job still ran after the editor was killed: %s of %s" % (set(seen) - set(gone), seen)
+
+
+def _job_after_its_shell(s, folder):
+    """Ask for the command and, once it has returned, the numbers of the job and of its group's leader."""
+    s.key(ALT.AI)
+    s.key("g", delay=0.5)
+    s.key("work")
+    s.key("\r", delay=0.8)
+    trace = folder / "a.trace"
+    said = folder / "job.pid"
+    assert wait_until(s, lambda: said.exists() and said.read_text().endswith("\n")
+                      and STEP_DONE in gui_owner.after_command_start(trace), FOUND_WITHIN_S,
+                      what="the command to return and its job to run"), trace.read_text()[-600:]
+    job = [int(n) for n in said.read_text().split()]
+    s._read_for(SHELL_ENDED_FOR_S, 0)          # the editor has looked at what the shell left
+    assert all(not _is_gone(pid) for pid in job), "the job did not outlive its shell: %s" % job
+    return job
+
+
+# @scenario SC-ai-host-dies-with-editor
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux ends a group the command made for itself")
+@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM], ids=["killed", "asked-to-end"])
+@pytest.mark.parametrize("command", [OWN_GROUP_AFTER_ITS_SHELL,
+                                     "bash -c 'set -m; python3 %s >/dev/null 2>&1 & echo started'"],
+                         ids=["takes-a-group", "job-control"])
+def test_job_in_a_group_of_its_own_ends_after_its_shell_has_ended(tmp_path, command, sig):
+    """The command has returned and its job, in a group of its own, runs on: it ends with the editor."""
+    session, _ = _start_job(tmp_path, "none", False, command)
+    (tmp_path / "job.py").write_text("import os, signal\n"
+                                     "signal.alarm(%d)\n" % JOB_LIVES_S +
+                                     "with open('job.pid', 'w') as fh:\n"
+                                     "    fh.write('%d %d\\n' % (os.getpid(), os.getpgrp()))\n"
+                                     "signal.pause()\n")
+    seen = []
+    try:
+        with session as s:
+            seen = _job_after_its_shell(s, tmp_path)
+            s.kill_editor(sig)
+            s.proc.wait()
+            gone = [pid for pid in seen if _gone_within_bound(pid)]
+    finally:
+        _end_by_number(seen)
+    assert gone == seen, "the job still ran after the editor ended: %s of %s" % (set(seen) - set(gone), seen)
 
 
 # @scenario SC-ai-host-dies-with-editor
