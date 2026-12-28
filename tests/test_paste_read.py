@@ -23,6 +23,7 @@ HOME = ESC + "OH"
 CTRL_PAGE_UP = ESC + "[5;5~"        # to the start of the file
 F2_SAVE = ESC + "OQ"
 LINUX_CONSOLE_F2 = ESC + "[[B"
+ALT_F5 = ESC + "[15;3~"           # the user screen, which waits for a key
 
 # Far fewer reads than one for every byte pasted: the program makes other
 # reads of its own while a paste goes in, so the bound leaves them room.
@@ -212,6 +213,26 @@ def test_a_report_whose_rest_never_comes_keeps_no_later_key(tmp_path):
         s.save()
         disk = s.text()
     assert disk.rstrip("\n") == text + "Q", repr(disk[-60:])
+
+
+@pytest.mark.parametrize("held", [3, 4, 5])
+def test_a_report_given_up_by_a_blocking_read_cuts_no_later_paste(tmp_path, held):
+    """Half a mouse report held while the user screen waits for its key: the
+    editor gives it up, and the end mark of the next paste stays whole."""
+    first = _rows(300)
+    second = _rows(900)
+    with WpeSession(str(tmp_path), "", filename="t.txt",
+                    env_extra={"TERM": "tmux-256color"}) as s:
+        s.key(PASTE_BEG + first + PASTE_END + ALT_F5 + CLICK[:held], delay=1.0)
+        s._read_for(1.5, 1.5)   # longer than the editor holds a half report
+        s.key(" ", delay=1.0)
+        s.key(PASTE_BEG + second + PASTE_END, delay=1.0)
+        s.key("Q", delay=0.3)
+        assert wait_until(s, lambda: "Q" in _screen(s), 60,
+                          "the letter behind the paste"), _screen(s)
+        s.save()
+        disk = s.text()
+    assert disk.rstrip("\n") == first + second + "Q", repr(disk[-80:])
 
 
 def test_a_report_whose_rest_came_while_the_editor_was_busy_is_a_click(tmp_path):

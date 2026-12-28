@@ -3010,6 +3010,7 @@ static int e_t_next_byte(int mode)
  if (c == E_T_NO_BYTE && mode == E_T_READ_BLOCK)
  {
   s_t_block_at = s_t_block_len;   /* a report never finished: read on */
+  s_t_held_len = 0;
   c = E_T_BLOCK_EMPTY;
  }
  if (c == E_T_BLOCK_EMPTY)

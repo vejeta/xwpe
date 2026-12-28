@@ -54,6 +54,8 @@ Bugs fixed in 1.6.x:
   made just as a large paste ended was typed into the text.  It is a click.
   A save question asked right behind a paste now opens over the pasted text,
   and on the Linux console a key typed behind a paste ends a held mouse button.
+* In the same terminals, a mouse report cut short while the User Screen waited
+  for its key could make a later paste never end.  It ends now.
 * In a terminal, choosing another window right behind a paste (Alt-1) could
   show the pasted text over that window until it was drawn again.
 * pdb: a watched value that starts with "The program " no longer runs the
