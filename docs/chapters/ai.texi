@@ -1679,6 +1679,7 @@ The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
 holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},
 @file{~/.kube}, @file{~/.docker}, @file{~/.netrc}, @file{~/.git-credentials},
+@file{~/.config/git/credentials},
 @file{~/.npmrc}, @file{~/.pypirc}, @file{~/.password-store},
 @file{~/.local/share/keyrings}, @file{~/.claude*}, @file{~/.qwen},
 @file{~/.codex}, @file{~/.azure}, @file{~/.vault-token}, @file{~/.terraform.d},
@@ -2276,9 +2277,15 @@ switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
-@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib}
-and Maven's @file{~/.m2/repository}), are shown read-only,
-so its tools still run.  Anything else it needs from your home, a script or a
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib},
+@file{~/.asdf}, @file{~/.volta}, @file{~/.bun}, @file{~/.nodenv},
+@file{~/.local/share/mise}, @file{~/.local/share/pnpm}, the file
+@file{~/.tool-versions} and Maven's @file{~/.m2/repository}), are shown
+read-only, so its tools still run.  When your workspace is a linked worktree, a
+submodule or a subfolder whose repository lies elsewhere in your home, that
+repository is shown too: git can commit, and its config and hooks are
+read-only.  The repository has to name your checkout itself, and a home kept as
+a repository is not opened this way.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is

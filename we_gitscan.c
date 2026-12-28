@@ -26,11 +26,22 @@ static WpeGitScan *scan_latest;
 #define GS_REFTABLE   "reftable"
 #define GS_MODULES    "modules"
 #define GS_CONFIG     "config"
+#define GS_WORKTREES  "worktrees"
+#define GS_BACKLINK   "gitdir"
 #define GS_LINE_MAX   (WPE_PATH_SIZE + 16)
 
 static const char *const gs_readonly_names[] = {
  "config", "config.worktree", "hooks", "info", "modules", "worktrees", "commondir", "gitdir", NULL
 };
+
+/* The folders git takes programs to run from. */
+static const char *const gs_code_folders[] = { "hooks", "info", NULL };
+
+/** wpe_git_code_folders - The folders of a git folder that git takes something to run from: NULL-terminated. */
+const char *const *wpe_git_code_folders(void)
+{
+ return gs_code_folders;
+}
 
 /* Everything git keeps at the top of a git folder that a command without git
    work may not change: the read-only names and the data git writes. */
@@ -117,7 +128,47 @@ static void gs_common_of(const char *gitdir, char *common)
    common[0] = '\0';
 }
 
-/** gs_keeps_reftable - Does the git folder @dir keep its refs in reftable? */
+/** gs_in_modules - Is @gitdir a submodule's folder, kept by a repository that holds @top? */
+static int gs_in_modules(const char *gitdir, const char *top)
+{
+ const char *at = strstr(gitdir, "/" GS_DOTGIT "/" GS_MODULES "/");
+ size_t n = at ? (size_t)(at - gitdir) : 0;
+
+ return n && strncmp(top, gitdir, n) == 0 && top[n] == '/';
+}
+
+/** gs_worktree_names - Is @gitdir one of @common's worktrees, and does it name @dotgit as its own? */
+static int gs_worktree_names(const char *gitdir, const char *common, const char *dotgit)
+{
+ char folder[WPE_PATH_SIZE], file[WPE_PATH_SIZE], line[GS_LINE_MAX], named[WPE_PATH_SIZE];
+ const char *leaf = strrchr(gitdir, '/');
+
+ if (!leaf || wpe_path_join(folder, sizeof folder, common, GS_WORKTREES) != 0 ||
+     strlen(folder) != (size_t)(leaf - gitdir) || strncmp(gitdir, folder, strlen(folder)) != 0)
+  return 0;
+ return wpe_path_join(file, sizeof file, gitdir, GS_BACKLINK) == 0 && gs_first_line(file, line, sizeof line) &&
+        line[0] && gs_resolve(gitdir, line, named) && strcmp(named, dotgit) == 0;
+}
+
+/** wpe_git_entry_path - See we_gitscan.h. */
+int wpe_git_entry_path(const char *top, char *out, size_t n)
+{
+ return wpe_path_join(out, n, top, GS_DOTGIT);
+}
+
+/** wpe_git_claims - See we_gitscan.h. */
+int wpe_git_claims(const char *top, const char *gitdir, const char *common)
+{
+ char entry[WPE_PATH_SIZE], dotgit[WPE_PATH_SIZE];
+
+ if (!wpe_git_has_shape(common) || wpe_git_entry_path(top, entry, sizeof entry) != 0 || !realpath(entry, dotgit))
+  return 0;
+ if (strcmp(gitdir, common) != 0)
+  return gs_worktree_names(gitdir, common, dotgit);
+ return (gs_is_folder(entry) && strcmp(gitdir, dotgit) == 0) || gs_in_modules(gitdir, top);
+}
+
+/** gs_keeps_reftable -Does the git folder @dir keep its refs in reftable? */
 static int gs_keeps_reftable(const char *dir)
 {
  char p[WPE_PATH_SIZE];

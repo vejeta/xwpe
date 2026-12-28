@@ -115,4 +115,21 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino);
 /* Has @dir the shape git takes for a git folder (HEAD, objects/, refs/), whatever its name is? */
 int wpe_git_has_shape(const char *dir);
 
+/**
+ * wpe_git_claims - Does the repository itself say that @top is a checkout of it?
+ * @top: the folder that holds the .git entry; @gitdir, @common: the folders that entry leads to.
+ * Return: 1 for the folder's own .git, for a linked worktree whose folder names @top back, and for a
+ * submodule of a repository that holds @top; 0 otherwise.
+ *
+ * What the user gets: a .git file that came with a project, or that a program wrote into it, cannot
+ * make the editor open another repository of theirs, or any other folder, to a command.
+ */
+int wpe_git_claims(const char *top, const char *gitdir, const char *common);
+
+/* The path of the folder @top's own git entry, whether it is there or not.  0, or -1 when it does not fit. */
+int wpe_git_entry_path(const char *top, char *out, size_t n);
+
+/* The folders of a git folder that git takes something to run from: NULL-terminated. */
+const char *const *wpe_git_code_folders(void);
+
 #endif /* WE_GITSCAN_H */

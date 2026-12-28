@@ -4435,8 +4435,12 @@ static const char *const contain_toolchain_homes[] = {
  ".local/share/uv/python", ".pyenv", "go",
  ".local/lib",            /* the modules of the tools in ~/.local/bin (pip --user) */
  ".m2/repository",        /* Maven builds offline from it, read-only (measured); ~/.m2 keeps the settings and stays hidden */
+ ".asdf", ".volta", ".bun", ".nodenv", ".local/share/mise", ".local/share/pnpm",
  NULL
 };
+
+/* The files under the home a toolchain reads to choose its version: shown read-only beside the folders. */
+static const char *const contain_toolchain_files[] = { ".tool-versions", NULL };
 
 /* Hidden in every sandbox whatever is bound over them: the places a home
    keeps credentials in.  Relative to the home. */
@@ -4457,7 +4461,7 @@ static const char *const contain_mask_home[] = {
 /* The same, relative to the configuration folder. */
 static const char *const contain_mask_config[] = {
  "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "hub", "Bitwarden",
- "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", NULL
+ "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", "git/credentials", NULL
 };
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"
@@ -5760,6 +5764,9 @@ static int contain_toolchains_make(WpeContainView *v, const char *path_env)
 
  for (i = 0; v->home[0] && contain_toolchain_homes[i] && rc == 0; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_homes[i]) == 0)
+   rc = contain_list_add_existing(&v->ro, dir);
+ for (i = 0; v->home[0] && contain_toolchain_files[i] && rc == 0; i++)
+  if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0)
    rc = contain_list_add_existing(&v->ro, dir);
  if (rc == 0)
   rc = contain_path_folders_make(v, path_env);
@@ -8707,6 +8714,26 @@ static int contain_view_show_command(WpeContainView *v, char *const *argv)
 }
 
 /**
+ * contain_view_show_file - Show one file of the user's, read-only, at the name he gives it.
+ * @v: the view, its writable places added; @path: the name.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a settings file a tool reads is found, also when it is a link into his
+ * dotfiles.  Nothing is added for a file that is not there, a credential place, or one a shown
+ * folder already holds (he may be working on it).
+ */
+static int contain_view_show_file(WpeContainView *v, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (!realpath(path, real) || stat(real, &st) != 0 || !S_ISREG(st.st_mode) || contain_credential_inside(v, real))
+  return 0;
+ if (!contain_bound_under(v, real) && contain_list_add_existing(&v->ro, real))
+  return -1;
+ return contain_name_remember(v, path, real);
+}
+
+/**
  * contain_view_show_toolchains - Ask for the toolchain homes below the home (read-only, when they are there).
  * @v: the view.  Return: 0, or -1 out of memory.
  *
@@ -8723,6 +8750,97 @@ static int contain_view_show_toolchains(WpeContainView *v)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_homes[i]) == 0 &&
       contain_name_ask(v, dir, WPE_CONTAIN_NAME_TOOLCHAIN, NULL))
    return -1;
+ for (i = 0; v->home[0] && contain_toolchain_files[i]; i++)
+  if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0 && contain_view_show_file(v, dir))
+   return -1;
+ return 0;
+}
+
+#define CONTAIN_TRACE_GIT_NOT_SHOWN "contain repository not shown: "
+
+/** contain_git_not_shown - Say in the trace which repository outside the workspace stays hidden. */
+static void contain_git_not_shown(const char *common)
+{
+ char line[sizeof CONTAIN_TRACE_GIT_NOT_SHOWN + WPE_PATH_SIZE];
+
+ if (WPE_FMT_SHOWN(line, "%s%s", CONTAIN_TRACE_GIT_NOT_SHOWN, common) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+}
+
+/**
+ * contain_git_may_open - May the repository of the checkout @top, hidden by the view, be shown?
+ * @v: the view; @top, @gitdir, @common: what contain_git_repo_find gave.
+ *
+ * The home, or a folder above it, kept as a repository is not opened: its history holds whatever
+ * was ever committed there.  Else the repository has to name the checkout itself.
+ */
+static int contain_git_may_open(WpeContainView *v, const char *top, const char *gitdir, const char *common)
+{
+ if (!contain_view_hides(v, common))
+  return 0;
+ if ((!v->home[0] || !contain_inside(v->home, top)) && wpe_git_claims(top, gitdir, common) &&
+     !contain_place_why_not(v, common, 1) && !contain_credential_inside(v, common))
+  return 1;
+ contain_git_not_shown(common);
+ return 0;
+}
+
+/**
+ * contain_private_add - Give the command an empty folder of its own at @path, which it may write and
+ * which is gone with it: what it writes there never reaches the disk.
+ */
+static int contain_private_add(WpeContainView *v, const char *path)
+{
+ return wpe_contain_list_add(&v->mask_dirs, path);
+}
+
+/** contain_git_code_hold - A folder git runs programs from that @common lacks is the command's own. */
+static int contain_git_code_hold(WpeContainView *v, const char *common)
+{
+ const char *const *names = wpe_git_code_folders();
+ char part[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; names[i]; i++)
+  if (wpe_path_join(part, sizeof part, common, names[i]) == 0 && !contain_exists(part) &&
+      contain_private_add(v, part))
+   return -1;
+ return 0;
+}
+
+/** contain_git_show_elsewhere - Show the checkout @top's repository, its entry, data and code-running names held. */
+static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const char *gitdir, const char *common)
+{
+ WpeGitEntry e;
+
+ memset(&e, 0, sizeof e);
+ if (wpe_git_entry_path(top, e.path, sizeof e.path) != 0)
+  return 0;
+ e.kind = contain_is_folder(e.path) ? WPE_GIT_FOLDER : WPE_GIT_FILE;
+ e.outside = 1;
+ contain_path_set(e.gitdir, sizeof e.gitdir, gitdir);
+ contain_path_set(e.common, sizeof e.common, common);
+ return contain_git_entry(v, &e, 1) || contain_git_code_hold(v, common) ? -1 : 0;
+}
+
+/**
+ * contain_view_git_elsewhere - Show the repository of a workspace that keeps it elsewhere.
+ * @v: the view, its roots made.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: git works in a linked worktree, a submodule or a subfolder of a project
+ * although the repository lies outside the workspace: its data can be written, and what git runs
+ * from it (config, hooks) is read-only.
+ */
+static int contain_view_git_elsewhere(WpeContainView *v)
+{
+ char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++) {
+  if (contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top) &&
+      contain_git_may_open(v, top, gitdir, common) && contain_git_show_elsewhere(v, top, gitdir, common))
+   return -1;
+ }
  return 0;
 }
 
@@ -8844,7 +8962,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
 {
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
-     contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
+     contain_view_git_elsewhere(v) || contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;

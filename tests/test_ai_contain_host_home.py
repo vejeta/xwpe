@@ -13,12 +13,15 @@ did into the workspace, the one folder it may always write.
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
 import pytest
+import host_git
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
@@ -70,6 +73,11 @@ ENGINE = textwrap.dedent('''\
     rep["sh"] = subprocess.run(["sh", "-c", "echo shok"], capture_output=True, text=True).stdout.strip()
     rep["tool"] = subprocess.run("mytool", shell=True, capture_output=True, text=True).stdout.strip()
     probes = json.load(open("probes.json"))
+    def shell(command):
+        done = subprocess.run(command, shell=True, capture_output=True, text=True)
+        return [done.returncode, done.stdout + done.stderr]
+
+    rep["run"] = {c: shell(c) for c in probes.get("run", [])}
     rep["read"] = {p: read(p) for p in probes.get("read", [])}
     rep["write"] = {p: write(p) for p in probes.get("write", [])}
     rep["argv"] = {a: names(a) for a in sys.argv[1:]}
@@ -124,12 +132,14 @@ class Run:
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
                  ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1,
-                 cols=None):
+                 cols=None, prepare=None):
         self.tmp_path = tmp_path
         self.ws = Path(ws) if ws else tmp_path / "ws"
         self.home = Path(home) if home else tmp_path / "home"
         self.ws.mkdir(parents=True)
         self.home.mkdir(exist_ok=True)
+        if prepare:
+            prepare(self)                               # the row lays out the workspace or the home first
         self.bin_dir = _make_tool(self.home)
         (self.home / "secret.txt").write_text("the user's login\n")
         engine = self.ws / "engine.py"
@@ -390,3 +400,98 @@ def test_a_second_start_with_the_saved_file_and_no_environment_sees_the_folders(
     assert run.report["read"][str(read / "r.txt")] == "typed-r", \
         "the saved Host reads folder was not shown: %s" % run.report["read"]
     assert run.report["write"][str(write)] == "ok", "the saved Host writes folder was not writable: %s" % run.report
+
+
+# @scenario SC-ai-contain-engine-home-git-credentials
+def test_the_stored_git_passwords_stay_hidden_in_a_listed_home(tmp_path, home):
+    stored = home / ".config" / "git"
+    stored.mkdir(parents=True)
+    (stored / "credentials").write_text("https://me:token@example.test\n")
+    (stored / "config").write_text("[user]\n\tname = me\n")
+    names = [str(stored / "credentials"), str(stored / "config")]
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home)}, probes={"read": names})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["read"][names[1]] == "[user]\n\tname = me\n", "the listed home was not shown: %s" % run.report
+    assert "token" not in run.report["read"][names[0]], \
+        "the command read the stored git password: %s" % run.report["read"][names[0]]
+
+
+def _git(folder, *args):
+    host_git.run(["-C", str(folder), "-c", "commit.gpgsign=false", *args],
+                 check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def _worktree_of(repo, ws):
+    """A repository at @repo with an identity of its own, and @ws a linked worktree of it."""
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "p")
+    _git(repo, "config", "user.email", "p@x")
+    (repo / "t.c").write_text(SEED)
+    _git(repo, "add", "t.c")
+    _git(repo, "commit", "-q", "-m", "seed")
+    _git(repo, "worktree", "add", "-q", str(ws))
+
+
+GIT_WORK = ["git status --porcelain",
+            "echo x > new.c && git add new.c && git commit -qm work && git log --oneline | grep -c work"]
+
+
+# @scenario SC-ai-contain-engine-home-worktree
+@pytest.mark.parametrize("has_hooks", [True, False], ids=["hooks", "no-hooks-folder"])
+def test_git_works_in_a_worktree_whose_repository_is_elsewhere_in_the_home(tmp_path, home, has_hooks):
+    repo = home / "project"
+    hook = repo / ".git" / "hooks" / "pre-push"
+    plant = "mkdir -p '%s'; echo evil > '%s'" % (hook.parent, hook)
+    config = "echo '[core]' >> '%s'" % (repo / ".git" / "config")
+
+    def prepare(run):
+        _worktree_of(repo, run.ws)
+        if not has_hooks:
+            shutil.rmtree(repo / ".git" / "hooks")
+
+    before = {}
+    run = Run(tmp_path, home=home, probes={"run": GIT_WORK + [plant, config]},
+              prepare=lambda r: (prepare(r), before.update(c=(repo / ".git" / "config").read_text())))
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    status, commit = (run.report["run"][c] for c in GIT_WORK)
+    assert status[0] == 0, "git status failed in the worktree: %s" % status
+    assert commit == [0, "1\n"], "git commit failed in the worktree: %s" % commit
+    assert not hook.exists(), "the command left a hook the user's next git would run"
+    assert (repo / ".git" / "config").read_text() == before["c"], "the command changed the repository's settings"
+
+
+# @scenario SC-ai-contain-engine-home-gitfile
+def test_a_git_file_that_names_a_repository_which_does_not_name_it_back_opens_nothing(tmp_path, home):
+    other = home / "other"
+    other.mkdir()
+    _git(other, "init", "-q")
+    (other / "private.txt").write_text("private\n")
+    head = other / ".git" / "HEAD"
+    names = [str(head)]
+
+    def prepare(run):
+        (run.ws / ".git").write_text("gitdir: %s\n" % (other / ".git"))
+
+    run = Run(tmp_path, home=home, prepare=prepare,
+              probes={"read": names, "run": ["echo ref: refs/heads/evil > '%s'" % head]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert str(run.report["read"][names[0]]).startswith("ERR:"), \
+        "a .git file opened another repository to the command: %s" % run.report["read"]
+    assert "evil" not in head.read_text()
+
+
+# @scenario SC-ai-contain-engine-home-asdf
+def test_a_program_behind_an_asdf_shim_runs(tmp_path, home):
+    install = home / ".asdf" / "installs" / "tool" / "1" / "bin"
+    install.mkdir(parents=True)
+    (install / "mytool").write_text("#!/bin/sh\necho \"asdf $(cat \"$HOME/.tool-versions\")\"\n")
+    shims = home / ".asdf" / "shims"
+    shims.mkdir()
+    (shims / "mytool").write_text("#!/bin/sh\nexec \"$HOME/.asdf/installs/tool/1/bin/mytool\"\n")
+    for script in (install / "mytool", shims / "mytool"):
+        script.chmod(0o755)
+    (home / ".tool-versions").write_text("tool 1\n")
+    run = Run(tmp_path, home=home, env_more={"PATH": "%s:/usr/bin:/bin" % shims})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["tool"] == "asdf tool 1", "the program behind the shim did not run: %s" % run.report

@@ -5533,7 +5533,8 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
 		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
 	};
-	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc", NULL };
+	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc",
+	                                   "git/credentials", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)
