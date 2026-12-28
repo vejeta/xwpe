@@ -5179,20 +5179,6 @@ int e_tst_dfkt(FENSTER *f, int c)
 }
 
 /****************************************/
-int FindFirstNospaceChar(BUFFER *b, int line)
-/* returns char number in the line, -1 otherwise */
-{
-  int k;
-  /* advance x while char[k] == space() */
-  for(k = 0; k < wpe_row_len(b, line); k++) {
-    if(!isspace(wpe_row_byte(b, line, k))) {
-      return k;
-    }
-  }
-  return -1;
-}
-
-/****************************************/
 
 /* Where e_line_byte is in the line it reads: on row @y, with @before bytes of the
    line on the rows above.  It starts as {the line's first row, 0} and goes on from

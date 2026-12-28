@@ -269,6 +269,8 @@ Bugs fixed in 1.6.x:
 * A block marked up to the start of a row, and copied, moved or pasted into a
   line, could leave the cursor behind the last character of a wrapped row.  It
   stands at the start of the next one.
+* Tab with an indent as wide as the window drew the cursor behind the blanks of
+  the first row, not in front of the text on the row below.
 * Tab on a line that wraps took only the blanks of the row the cursor stood on,
   and could indent too far.  It takes the line's, as in a wide window, and
   Ctrl-R puts the cursor where Tab left it.
