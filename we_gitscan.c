@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -206,11 +207,9 @@ static int gs_in_modules(const char *gitdir, const char *top)
 /** gs_worktree_names - Is @gitdir one of @common's worktrees, and does it name @dotgit as its own? */
 static int gs_worktree_names(const char *gitdir, const char *common, const char *dotgit)
 {
- char folder[WPE_PATH_SIZE], file[WPE_PATH_SIZE], line[GS_LINE_MAX], named[WPE_PATH_SIZE];
- const char *leaf = strrchr(gitdir, '/');
+ char file[WPE_PATH_SIZE], line[GS_LINE_MAX], named[WPE_PATH_SIZE];
 
- if (!leaf || wpe_path_join(folder, sizeof folder, common, GS_WORKTREES) != 0 ||
-     strlen(folder) != (size_t)(leaf - gitdir) || strncmp(gitdir, folder, strlen(folder)) != 0)
+ if (!wpe_git_is_worktree_of(gitdir, common))
   return 0;
  return wpe_path_join(file, sizeof file, gitdir, GS_BACKLINK) == 0 && gs_first_line(file, line, sizeof line) &&
         line[0] && gs_resolve(gitdir, line, named) && strcmp(named, dotgit) == 0;
@@ -447,15 +446,52 @@ void wpe_git_dirs_free(WpeGitDirStack *p)
  memset(p, 0, sizeof *p);
 }
 
-/** gs_child_is_entry - Is @child a git folder of the bare shape? If so it is kept, never entered. */
+/** gs_is_led - Is @dir a folder git takes for its own by a HEAD and a commondir, the rest being elsewhere? */
+static int gs_is_led(const char *dir)
+{
+ char p[WPE_PATH_SIZE];
+
+ return wpe_path_join(p, sizeof p, dir, GS_HEAD) == 0 && gs_is_file(p) &&
+        wpe_path_join(p, sizeof p, dir, GS_COMMONDIR) == 0 && gs_is_file(p);
+}
+
+/** gs_child_is_entry - Is @child a git folder of the bare shape? If so it is kept, and entered by a wide walk only. */
 static int gs_child_is_entry(WpeGitScan *s, const char *child, int *rc)
 {
+ int led = s->wide && gs_is_led(child);
  char real[WPE_PATH_SIZE];
+ size_t before = s->n;
 
- if (!gs_is_bare(child) || !realpath(child, real))
+ if ((!led && !gs_is_bare(child)) || !realpath(child, real))
   return 0;
  *rc = gs_add(s, WPE_GIT_BARE, 0, child, real, real, "");
- return 1;
+ if (led && s->n > before)
+  s->v[s->n - 1].inner = 1;
+ return *rc != 0 || !s->wide;
+}
+
+/** gs_inside_bare - Does @path lie in a git folder of the bare shape the scan has met? */
+static int gs_inside_bare(const WpeGitScan *s, const char *path)
+{
+ size_t i, n;
+
+ for (i = 0; i < s->n; i++) {
+  n = strlen(s->v[i].path);
+  if (s->v[i].kind == WPE_GIT_BARE && strncmp(path, s->v[i].path, n) == 0 && path[n] == '/')
+   return 1;
+ }
+ return 0;
+}
+
+/** gs_is_no_folder - Does the listing itself say that @e is no folder?  Then nothing is asked of the disk. */
+static int gs_is_no_folder(const struct dirent *e)
+{
+#if defined(DT_UNKNOWN) && defined(DT_DIR)
+ return e->d_type != DT_UNKNOWN && e->d_type != DT_DIR;
+#else
+ (void)e;
+ return 0;
+#endif
 }
 
 /**
@@ -503,11 +539,14 @@ static int gs_visit(WpeGitScan *s, const char *dir, dev_t dev, WpeGitDirStack *t
 {
  struct dirent *e;
  DIR *d;
- int rc = 0;
+ int rc = 0, bare = s->wide && gs_is_bare(dir);
+ size_t before = s->n;
 
  gs_note_dir(s, dir);
  if (gs_dotgit(s, dir, 0) < 0)
   return -1;
+ if (s->wide && s->n > before)
+  s->v[s->n - 1].inner = gs_inside_bare(s, dir) || bare;
  d = opendir(dir);
  if (!d) {
   if (errno != ENOENT && errno != EACCES && errno != ENOTDIR)
@@ -515,9 +554,28 @@ static int gs_visit(WpeGitScan *s, const char *dir, dev_t dev, WpeGitDirStack *t
   return 0;
  }
  while (rc == 0 && (e = readdir(d)) != NULL)
-  rc = gs_visit_child(s, dir, e->d_name, dev, todo);
+  if (!gs_is_no_folder(e) && !(bare && strcmp(e->d_name, GS_OBJECTS) == 0))
+   rc = gs_visit_child(s, dir, e->d_name, dev, todo);
  closedir(d);
  return rc;
+}
+
+/** gs_next - Look at one folder more of a walk.  1 when it goes on, 0 when it is done, -1 out of memory. */
+static int gs_next(WpeGitScan *s, dev_t dev, WpeGitDirStack *todo)
+{
+ char *dir;
+ int rc;
+
+ if (!todo->n)
+  return 0;
+ if (++s->folders > WPE_GIT_WALK_FOLDERS) {
+  s->partial = 1;
+  return 0;
+ }
+ dir = todo->v[--todo->n];
+ rc = gs_visit(s, dir, dev, todo);
+ free(dir);
+ return rc < 0 ? -1 : 1;
 }
 
 /**
@@ -533,17 +591,9 @@ static int gs_walk(WpeGitScan *s, const char *root, dev_t dev)
  memset(&todo, 0, sizeof todo);
  if (wpe_git_dirs_push(&todo, root) != 0)
   return -1;
- while (rc == 0 && todo.n > 0) {
-  char *dir = todo.v[--todo.n];
-
-  if (++s->folders > WPE_GIT_WALK_FOLDERS)
-   s->partial = 1;
-  else
-   rc = gs_visit(s, dir, dev, &todo);
-  free(dir);
-  if (s->partial && s->folders > WPE_GIT_WALK_FOLDERS)
-   break;
- }
+ do
+  rc = gs_next(s, dev, &todo);
+ while (rc > 0);
  wpe_git_dirs_free(&todo);
  return rc;
 }
@@ -608,14 +658,70 @@ int wpe_git_scan(const char *root, WpeGitScan *s)
  return rc;
 }
 
-/** wpe_git_scan_aside - See we_gitscan.h. */
-int wpe_git_scan_aside(const char *root, WpeGitScan *s)
+/** wpe_git_walk_begin - See we_gitscan.h. */
+int wpe_git_walk_begin(WpeGitWalk *k, const char *root)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+
+ memset(k, 0, sizeof *k);
+ k->found.wide = 1;
+ if (!realpath(root, real) || lstat(real, &st) != 0 || !S_ISDIR(st.st_mode))
+  return -1;
+ k->dev = st.st_dev;
+ /* the root itself can be the git folder, as in gs_scan */
+ if (gs_is_bare(real) && gs_add(&k->found, WPE_GIT_BARE, 0, real, real, real, "") != 0)
+  return -1;
+ return wpe_git_dirs_push(&k->todo, real);
+}
+
+/** gs_ms_since - Milliseconds since @began on a clock that only goes forward. */
+static long gs_ms_since(const struct timespec *began)
+{
+ struct timespec now;
+
+ if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+  return 0;
+ return (long)(now.tv_sec - began->tv_sec) * 1000 + (now.tv_nsec - began->tv_nsec) / 1000000;
+}
+
+/** wpe_git_walk_on - See we_gitscan.h. */
+int wpe_git_walk_on(WpeGitWalk *k, long ms)
 {
  WpeGitScan *before = scan_latest;
- int rc = gs_scan(root, s, 0);
+ struct timespec began = { 0, 0 };
+ int rc;
 
+ (void)clock_gettime(CLOCK_MONOTONIC, &began);
+ scan_latest = &k->found;             /* a .git folder this walk has met is not entered */
+ do
+  rc = gs_next(&k->found, k->dev, &k->todo);
+ while (rc > 0 && (ms == 0 || gs_ms_since(&began) < ms));
  scan_latest = before;
  return rc;
+}
+
+/** wpe_git_walk_free - See we_gitscan.h. */
+void wpe_git_walk_free(WpeGitWalk *k)
+{
+ wpe_git_dirs_free(&k->todo);
+ wpe_git_scan_free(&k->found);
+}
+
+/** wpe_git_common_of - See we_gitscan.h. */
+void wpe_git_common_of(const char *gitdir, char *common)
+{
+ gs_common_of(gitdir, common);
+}
+
+/** wpe_git_is_worktree_of - See we_gitscan.h. */
+int wpe_git_is_worktree_of(const char *gitdir, const char *common)
+{
+ char all[WPE_PATH_SIZE];
+ const char *leaf = strrchr(gitdir, '/');
+
+ return leaf && wpe_path_join(all, sizeof all, common, GS_WORKTREES) == 0 &&
+        strlen(all) == (size_t)(leaf - gitdir) && strncmp(gitdir, all, strlen(all)) == 0;
 }
 
 /** wpe_git_scan_recording - See we_gitscan.h. */
@@ -663,21 +769,6 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino)
 int wpe_git_commondir_path(const char *gitdir, char *out, size_t n)
 {
  return wpe_path_join(out, n, gitdir, GS_COMMONDIR) == 0 ? 0 : -1;
-}
-
-/** wpe_git_is_worktree_folder - See we_gitscan.h. */
-int wpe_git_is_worktree_folder(const char *dir)
-{
- const char *leaf = strrchr(dir, '/');
- size_t n = leaf ? (size_t)(leaf - dir) : 0, k = strlen("/" GS_WORKTREES);
- char main_dir[WPE_PATH_SIZE], head[WPE_PATH_SIZE];
- struct stat st;
-
- if (n < k || n - k >= sizeof main_dir || strncmp(dir + n - k, "/" GS_WORKTREES, k) != 0)
-  return 0;
- memcpy(main_dir, dir, n - k);       /* a project folder of the user's may be named "worktrees" too */
- main_dir[n - k] = '\0';
- return wpe_path_join(head, sizeof head, main_dir, "HEAD") == 0 && lstat(head, &st) == 0;
 }
 
 /* The settings git and everyday work write that name no program: "section.key", "*" for every key. */

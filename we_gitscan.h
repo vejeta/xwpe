@@ -47,6 +47,8 @@ typedef struct WpeGitEntry {
  char common[WPE_PATH_SIZE];     /* the folder objects and refs are shared in (gitdir if none) */
  char top[WPE_PATH_SIZE];        /* the work tree's folder; "" for a bare shape */
  int reftable;                   /* the refs are kept in reftable: the editor cannot check them */
+ int inner;                      /* found by a WpeGitWalk only, which no scan reports: inside a git folder of
+                                    the bare shape, or a folder of only a HEAD and a commondir */
 } WpeGitEntry;
 
 typedef struct WpeGitScan {
@@ -56,6 +58,8 @@ typedef struct WpeGitScan {
                                     another device, a path too long, an entry count): repositories
                                     there are not known, and git work is refused */
  size_t folders;                 /* folders visited */
+ int wide;                       /* set by wpe_git_walk_begin only: git folders of the bare shape are entered
+                                    too, and a folder of a HEAD and a commondir is an entry */
  int record_dirs;                /* set by wpe_git_scan_recording only: the folders visited are kept in @dirs */
  char **dirs;                    /* the folders visited (real paths), when asked for */
  size_t ndirs, dcap;
@@ -82,10 +86,28 @@ int  wpe_git_scan(const char *root, WpeGitScan *s);
    that must know which folders were there at the start.  @s need not be
    initialised by either: every scan starts from a cleared struct. */
 int  wpe_git_scan_recording(const char *root, WpeGitScan *s);
-/* The same as wpe_git_scan for a look made while other work goes on: the walk that consults the latest scan
-   keeps the one it had. */
-int  wpe_git_scan_aside(const char *root, WpeGitScan *s);
 void wpe_git_scan_free(WpeGitScan *s);
+
+/* A look for new repositories made in parts, so that the user can type while it goes on in a large project
+   or over a slow network.  It finds what wpe_git_scan finds below @root (not the entry above it), and what
+   that one leaves out: see WpeGitScan.wide.  The walk that consults the latest scan keeps the one it had. */
+typedef struct WpeGitWalk {
+ WpeGitScan found;               /* the entries, whole once wpe_git_walk_on answers 0 */
+ WpeGitDirStack todo;            /* the folders still to look at */
+ dev_t dev;                      /* the device of the root */
+} WpeGitWalk;
+int  wpe_git_walk_begin(WpeGitWalk *k, const char *root);     /* 0, or -1: @root is no folder, or out of memory */
+/* Go on for @ms milliseconds (0: to the end), at least one folder: 1 when more is left, 0 when it is done,
+   -1 out of memory. */
+int  wpe_git_walk_on(WpeGitWalk *k, long ms);
+void wpe_git_walk_free(WpeGitWalk *k);
+
+/* The folder the git folder @gitdir takes its settings and hooks from: the one its commondir names, or itself.
+   @common: WPE_PATH_SIZE bytes, "" when the path does not fit. */
+void wpe_git_common_of(const char *gitdir, char *common);
+
+/* Is @gitdir one of the folders the repository @common keeps for its linked worktrees? */
+int  wpe_git_is_worktree_of(const char *gitdir, const char *common);
 
 /* The names inside a git folder that git runs or finds something to run
    through, which a command with git work may not change: NULL-terminated. */
@@ -110,9 +132,6 @@ const char *const *wpe_git_data_names(void);
 /* The path of the file by which the git folder @gitdir would take its settings and hooks from another one.
    0, or -1 when it does not fit. */
 int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
-
-/* Is @dir the folder a repository keeps for a linked worktree of its own? */
-int wpe_git_is_worktree_folder(const char *dir);
 
 /**
  * wpe_git_runs_programs - Could the user's git run a program this repository brought with it?
