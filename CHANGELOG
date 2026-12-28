@@ -37,6 +37,9 @@ Bugs fixed in 1.6.x:
 * In a line that wraps, Tab and Backspace could write other bytes than in a
   wide window: a TAB where Tab indents with blanks, or blanks in place of a tab
   Backspace keeps.  The width of the window no longer decides.
+* With auto-indent, Backspace below a line of blanks that wraps only joined the
+  two lines, so the blanks went in front of your text.  It takes the line of
+  blanks away, as in a wide window.
 * After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
   indent Enter puts in a narrow window, the block could start and end one
   character late.  It marks what came back.

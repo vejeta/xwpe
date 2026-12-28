@@ -5552,6 +5552,8 @@ static void e_line_take_out(BUFFER *b, SCHIRM *s, int line, int off, int n)
  {
   at = e_line_spot(b, line, off);
   take = wpe_row_len(b, at.y) - at.x;
+  if (wpe_row_ends_line(b, at.y))
+   take++;                       /* the line break counts when @n reaches it */
   if (take > n)
    take = n;
   if (take <= 0 || e_del_nchar(b, s, at.x, at.y, take) == E_CHAR_REFUSED)
@@ -5694,6 +5696,22 @@ typedef struct {
 } EDelAIndPlan;
 
 /**
+ * e_cursor_in_indent - Is the cursor of @b, @off bytes into the line that
+ * starts at row @line, inside that line's indent?
+ *
+ * The line break of a line of blanks counts, so Backspace below such a line
+ * does the same however many rows show it.
+ */
+static int e_cursor_in_indent(BUFFER *b, int line, int off)
+{
+ int k = e_line_indent(b, line);
+
+ if (off != k)
+  return(off < k);
+ return(e_line_first(b, line, k) == E_LINE_BYTE_NONE && e_char_is_blank_at(b, b->b.x, b->b.y));
+}
+
+/**
  * e_del_a_ind_plan - Read what Backspace with auto-indent will do on the
  * cursor's row of @b: the rows above give the indent the line goes back to.
  *
@@ -5745,7 +5763,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  if (!wpe_row_is_continuation(b, y) && !p->reindent)
   return;
  line = e_cursor_line(b, &off);
- if (line == 0 || off >= e_line_indent(b, line))
+ if (line == 0 || !e_cursor_in_indent(b, line, off))
   return;
  col = e_line_indent_col(b, line, off + 1) - 1;
  above = e_indent_above(b, line, col);

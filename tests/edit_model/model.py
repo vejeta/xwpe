@@ -2865,6 +2865,8 @@ def _backspace(st, rows):
     if autoindent and _indent_through_cursor(st, rows):
         _backspace_reindent(st, rows, st.x)
         return False
+    if autoindent and rows.goes_on(st.y) and rows.hard(st.y) and _backspace_line(st, rows):
+        return False
     rows.del_nchar(st.x, st.y, rows._char_bytes_at(st.x, st.y))
     return False
 
@@ -2911,7 +2913,8 @@ def _backspace_line(st, rows, tabs=False):
     indent = 0
     while indent < len(text) and _isspace(text[indent]):
         indent += 1
-    if first == 0 or off >= indent:
+    on_break = indent == len(text) and off == indent and st.x == rows.str_len(st.y) and rows.hard(st.y)
+    if first == 0 or (off >= indent and not on_break):
         return False
     st.fired.extend(["backspace_autoindent", "backspace_indent_one_step"])
     tabn = st.options.tabn
@@ -2942,7 +2945,7 @@ def _backspace_line(st, rows, tabs=False):
     left = gone - lead
     while left > 0:
         y, x = _line_spot(rows, first, kept)
-        take = min(rows.str_len(y) - x, left)
+        take = min(rows.str_len(y) + rows.hard(y) - x, left)
         if take <= 0:
             break
         rows.del_nchar(x, y, take)

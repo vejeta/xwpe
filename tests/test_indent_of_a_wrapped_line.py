@@ -198,6 +198,22 @@ def test_the_window_width_does_not_decide_which_bytes_go_in(tmp_path, columns, t
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("above,blanks", [
+    ("a", " " * 12), ("    a", " " * 12), ("a", "\t\t\t    "),
+], ids=["no-indent-above", "indent-above", "tabs"])
+def test_backspace_below_a_line_of_blanks_that_wraps(tmp_path, above, blanks):
+    """The line of blanks goes with its break, as in a wide window, and one Ctrl-U brings it back."""
+    text = "%s\n%s\nx\n" % (above, blanks)
+    keys = RIGHT * (len(above) + len(blanks) + 2) + ["backspace"]
+    for more in ([], ["undo"], ["undo", "redo", "Q"]):
+        name = "-".join(more) or "once"
+        narrow, _block = _after(tmp_path / ("narrow" + name), 8, text, keys + more, "Tab : 4\n")
+        assert narrow == _after(tmp_path / ("wide" + name), 250, text, keys + more, "Tab : 4\n")[0]
+        if more == ["undo"]:
+            assert narrow.decode() == text
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("columns", [8, 9, 120])
 def test_redo_of_an_enter_marks_what_it_brought_back_at_any_width(tmp_path, columns):
     """The new line's indent is wider than the narrow windows: it goes in over several rows."""
