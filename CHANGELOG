@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* pdb: after you saved the file during a debug session, the next breakpoint you
+  set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
+  the file was edited goes to Messages and is no longer read as a refusal.
 * Pause in a Go program that computes, on a busy machine, said now and then that
   no line of your own is on the stack, and marked none.  It marks your line.
 * The manual says where Pause stops a Python script that sleeps: on the line of

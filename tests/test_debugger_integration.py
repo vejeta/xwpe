@@ -15046,6 +15046,38 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
         _assert_solid(w, PDB_TOGGLE_LINE, "set while pdb was held")
 
 
+# A pdb that looks at the file's time before every command, as Python 3.13's does on any Python.
+def _pdb_checks_the_file_before_every_command(tmp_path):
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(
+        "import pdb\n"
+        "real = pdb.Pdb.onecmd\n"
+        "def onecmd(self, line):\n"
+        "    getattr(self, '_validate_file_mtime', lambda: None)()\n"
+        "    return real(self, line)\n"
+        "pdb.Pdb.onecmd = onecmd\n")
+    return {"PYTHONPATH": str(tmp_path / "patch")}
+
+
+# A file saved at a stop makes pdb warn in front of its next answer: the warning is not that answer.
+# @scenario SC-debug-49
+def test_pdb_answers_after_a_save_at_a_stop_are_not_refusals(tmp_path):
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py", wait=1.5,
+                    env_extra=_pdb_checks_the_file_before_every_command(tmp_path)) as w:
+        _stop_on(w, PDB_STEPS_BREAK_LINE)
+        _go_to_line(w, PDB_TOGGLE_LINE)
+        w.save()
+        w.key(CTRL_G, "b", delay=0.4)
+        _assert_solid(w, PDB_TOGGLE_LINE, "set after a save")
+        assert _wait_for(w, lambda: "WARNING: file" in " ".join(_messages_lines(w)),
+                         GOTO_TIMEOUT_S), _wait_failed(w, "Messages should pass pdb's warning on")
+        w.save()
+        _add_watch(w, PDB_WATCH)
+        assert _wait_for(w, lambda: _watch_value(w, PDB_WATCH) == 42, GOTO_TIMEOUT_S), \
+            _wait_failed(w, "the watch should show g's value")
+
+
 # @scenario SC-debug-49
 def test_pdb_remove_all_typed_while_it_answers_is_applied(tmp_path):
     """Ctrl-G M typed while pdb has not answered a watch at a step's stop is

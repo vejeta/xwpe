@@ -23248,8 +23248,8 @@ struct e_d_ga_backend
     lines are no answer's, what they say, what came when nothing was
     asked, whether it is still writing an event with nothing asked (its
     output is then read on), and a sequence of answers over, after which
-    an event kept meanwhile is shown.  NULL for gdb and pdb, which report
-    none. */
+    an event kept meanwhile is shown.  pdb has the first two, for its
+    warning that a source was saved; NULL for gdb. */
  int  (*line_is_async)(const char *line, void *io);
  void (*deliver_async)(const char *line, void *io);
  void (*unsolicited)(const char *bytes, size_t n);
@@ -35495,6 +35495,7 @@ static const E_D_RUN_OPS *e_d_gdbmi_run_ops(void)
    style lines of the start did not empty it (a symbol, then this word). */
 #define E_D_GDB_WARNING_MARK  "warning: "
 #define E_D_PDB_REFUSED_MARK  "*** "
+#define E_D_PDB_EDITED_WARNING "*** WARNING: file '"
 #define E_D_JDB_NO_OPEN_MARK  "Could not open:"
 #define E_D_JDB_UNKNOWN_MARK  "Unrecognized command:"
 #define E_D_ASCII_LIMIT       0x80
@@ -35621,6 +35622,35 @@ static int e_d_line_with_mark(const char *text, const char *mark, int keep_mark,
 static int e_d_pdb_refused_words(const E_D_ANSWER *ans, char *words, size_t n)
 {
  return(e_d_line_with_mark(ans->text, E_D_PDB_REFUSED_MARK, 0, words, n));
+}
+
+/**
+ * e_d_pdb_line_is_async - Is the line pdb's warning that a source was saved
+ * since it last looked?
+ * @line: the line, without its end; @io: unused.
+ *
+ * pdb writes it in front of whatever it is asked next (Python 3.13: any
+ * command), with the stars of a refusal.  Taken for part of the answer, a
+ * breakpoint pdb did set stays hollow and a watch shows the warning.
+ */
+static int e_d_pdb_line_is_async(const char *line, void *io)
+{
+ (void)io;
+ return(!strncmp(line, E_D_PDB_EDITED_WARNING, strlen(E_D_PDB_EDITED_WARNING)));
+}
+
+/**
+ * e_d_pdb_deliver_async - Pass the warning on in Messages: the program still
+ * runs the code from before the save.
+ * @line: the line; @io: unused.
+ */
+static void e_d_pdb_deliver_async(const char *line, void *io)
+{
+ char said[E_D_GA_LINE_MAX];
+
+ (void)io;
+ (void)WPE_FMT_SHOWN(said, "%s", line);
+ e_d_p_message(said, e_d_ga_window(), 0);
 }
 
 /**
@@ -35786,8 +35816,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  e_d_ga_ends_in_prompt,
  NULL,
  e_d_pdb_cursor_brk_cmd,
- NULL,
- NULL,
+ e_d_pdb_line_is_async,
+ e_d_pdb_deliver_async,
  NULL,
  NULL,
  NULL,
