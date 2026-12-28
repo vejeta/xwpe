@@ -62,6 +62,8 @@ typedef struct {
                                      outside: r takes it away only while it still has that one */
  int         his_over;            /* 'o' in the text, as CHANGED: what stands there is a file of the user's that the run
                                      moved over the old one, so r keeps it before the old text comes back */
+ int         his_back;            /* not in the text, in a way back: the revert moved his file away, so what this entry
+                                     puts back is his, and whoever reverts again finds @his_over */
 } WpeKeptFile;
 
 /** A folder the run made.  No review shows one, and r takes it away when only such folders are in it. */

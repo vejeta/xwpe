@@ -8481,14 +8481,19 @@ static int ws_heap_refused(FENSTER *f, const char *path, const WpeFileOpOutcome 
  return ws_revert_failed(f, "move to the wastebasket", path, strerror(o->err ? o->err : EIO));
 }
 
-/** ws_heap_has_it_already - Does the wastebasket hold these very bytes under the name the file r was writing would take? */
+/**
+ * ws_heap_has_it_already - Does the wastebasket hold these very bytes under the name the file would take there?
+ *
+ * So it is after a revert that was killed between its copy and its removal, and when the user reverts again after a
+ * way back that wrote his text anew: there is one copy of it already, and the file can go.
+ */
 static int ws_heap_has_it_already(const char *path, const char *rel)
 {
  char held[WPE_PATH_SIZE];
  WsIdent here, there;
  size_t size, held_size;
 
- if (!rel || !ws_hand_cut[0] || strcmp(rel, ws_hand_cut) != 0 || wpe_path_join(held, sizeof held, ws_heap.path, rel) != 0) return 0;
+ if (!rel || wpe_path_join(held, sizeof held, ws_heap.path, rel) != 0) return 0;
  ws_ident_take(path, &here, &size);
  ws_ident_take(held, &there, &held_size);
  return here.what == WS_ID_FILE && there.what == WS_ID_FILE && size == held_size && strcmp(here.sha, there.sha) == 0;
@@ -9828,6 +9833,8 @@ static int ws_text_is_the_runs_own(const char *path)
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
 static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
+ const WpeKeptFile *from = ck_mode == WS_CK_KEPT ? wpe_kept_find(&ck_kept, path) : NULL;
+ int his_files = ws_heap_his;
  WpeKeptFile way;
  char *text;
  size_t len;
@@ -9835,7 +9842,8 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
 
  ws_ways_to(path);
  ws_back_before(path, kind, &way, &text, &len);
- way.own_text = ws_text_is_the_runs_own(path); ws_heap_took = ws_heap_stopped = 0;
+ way.own_text = ws_text_is_the_runs_own(path);
+ way.his_over = from && from->his_back;      /* his file is back now: a revert of this finds it there */ ws_heap_took = ws_heap_stopped = 0;
  if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS) {      /* an old text is written there */
   ws_hand_say(ws_workspace_rel(path));
   wpe_ai_mock_hold("in-hand");
@@ -9843,6 +9851,7 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  rc = ws_revert_path(f, path, kind);
  if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS && rc == 0) ws_hand_say(WS_HAND_NONE);
  ws_remains_fresh = 0;
+ way.his_back = ws_heap_his > his_files;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
  if (rc == 0 && kind == WPE_CK_CREATED) ws_made_folders_go(path);
  if (rc == 0) ws_back_after(f, &way, text, len);

@@ -703,6 +703,9 @@ Bugs fixed in 1.6.x:
   cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
   the run had replaced by a link gets its text back.
   Rows: tests/test_ai_revert_basket.py.
+* After r and the way back, a second r wrote over your file again with no copy in the
+  wastebasket, if you had emptied it meanwhile.  It goes there again now.
+  Rows: tests/test_ai_revert_basket.py.
 * Without git, a file of yours that a command had moved over another one was written over
   by r.  It goes into the wastebasket first now, as with git.
   Rows: tests/test_ai_revert_basket.py.

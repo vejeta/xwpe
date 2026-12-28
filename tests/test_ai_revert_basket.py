@@ -154,6 +154,26 @@ def test_r_after_he_emptied_the_wastebasket_takes_the_file_again(tmp_path):
         assert _in_basket(ws) == {"ws-reverted/n.txt": "new\n"}, screen
 
 
+# @scenario SC-ai-revert-basket-30
+def test_a_second_r_after_he_emptied_the_wastebasket_keeps_his_text_again(tmp_path):
+    """r puts the old text back and his file, moved there by the run, into the wastebasket; the way back brings it;
+    he empties the wastebasket; r once more: his text is in the wastebasket again."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket
+    with ws.start() as s:
+        _review(ws)
+        _r(ws, 1)
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "d" / "a.txt").read_text() == HIS, shown(s)
+        shutil.rmtree(_basket(ws), ignore_errors=True)
+        _again(ws)
+        screen = _r(ws, 3)
+        assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+        assert HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+
+
 # @scenario SC-ai-revert-basket-04
 def test_two_reviews_are_not_mixed_and_his_own_name_stays(tmp_path):
     ws = _ws(tmp_path, "echo new > n.txt")
