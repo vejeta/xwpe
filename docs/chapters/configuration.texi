@@ -1163,8 +1163,10 @@ is written instead into a folder of the editor's own,
 else @file{~/.local/state/xwpe}), under the same name, shortened when the name
 leaves no room for the suffix.  These copies are readable by you alone, and
 @file{where-from.txt} beside them says which folder each came from.  The end
-asks all the folders at once and waits two seconds for them; the copies beside
-their files are written first.  A second signal waits while the folders are
+asks all the folders at once and waits two seconds for them at most.  A copy
+beside its file is written as soon as that folder has answered, so it does not
+wait for the others; the folder of the state directory is waited for only when
+a copy goes there.  A second signal waits while the folders are
 asked, while copy follows copy and while the editor closes after them; when a
 copy has not moved for a second, it ends the editor and the copies already
 written are named.  The report names each copy, and the next start names

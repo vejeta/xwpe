@@ -3606,6 +3606,13 @@ static void write_test_emergency_hang(const WriteAim *aim)
   pause();
 }
 
+/** write_test_emergency_slow - Test seam emergency-save-slow: each copy of the emergency save takes its time. */
+static void write_test_emergency_slow(const WriteAim *aim)
+{
+ if (write_how_makes_new(aim->open) && e_emergency_save_running())
+  write_test_slow(WPE_TEST_FAULT_EMERGENCY_SAVE_SLOW);
+}
+
 /**
  * write_test_rescue_no_room - Test seam rescue-no-room: the folder has no room for the emergency copy.
  * @aim: what the write is for.
@@ -3689,6 +3696,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
  }
  write_mode_before_data(t, s, aim);
  write_test_emergency_hang(aim);
+ write_test_emergency_slow(aim);
  return(0);
 }
 

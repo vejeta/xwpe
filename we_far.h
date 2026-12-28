@@ -23,6 +23,13 @@
  */
 void wpe_far_answers_each(const char *const *path, int n, int ms, char *answered);
 
+/** wpe_far_answers_as_heard - wpe_far_answers_each, calling @heard with @data
+ * each time answers have been marked, so that work on a folder does not wait for
+ * the others.  @heard returns 0 when nothing more is waited for.
+ */
+void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answered,
+                              int (*heard)(void *data), void *data);
+
 /** wpe_far_answers - Does the file system of the folder @path answer within
  * @ms milliseconds?
  * Return: 1 when it does, whatever it answers, and when nobody could be sent to

@@ -128,7 +128,9 @@ editor stands in is the one that stopped, File Manager and Save As open in your
 home folder, or in @file{/}, and say which folder is not answering.  Opening a
 file, Quick Open, the start of the editor, an autosave and a list that holds a
 link into the mount can still wait for it, and the editor takes no key until
-the mount answers or is unmounted.  The @file{.ESV} lines named when a signal
+the mount answers or is unmounted.  With Autosave on, a key typed into a file
+of such a mount freezes the editor in the same way, and if the editor is then
+ended, what that window holds is lost.  The @file{.ESV} lines named when a signal
 ends a copy that hangs are those of the copies already written.
 @item Scala hover/completion need an LTS JDK for Metals (auto-handled)
 Metals' presentation compiler (hover, completion, go-to-definition) runs on the

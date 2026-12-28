@@ -40,6 +40,9 @@ LONG_NAME = "n" * 253
 F3 = "\x1bOR"                      # File Manager
 FIRST_SIGNAL_AT_S = 0.3            # inside the wait for a folder
 CHILDREN_A_FOLDER = 3              # asking children a silent folder may have at once
+SAVES_OVER_TEN_SECONDS = 7         # this many refused Saves, 2.5 s apart
+KILL_AT_S = 0.5                    # inside the wait for a folder, time enough for a local copy
+SECOND_SIGNAL_WHILE_COPYING_S = 3.5  # after the question's wait and one copy's, with copies left
 NAMED_AT_START = "could not write beside your files"
 END_DEADLINE_S = 10                # the editor has closed or ended this long after the key
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
@@ -387,7 +390,7 @@ def test_saves_to_a_dead_folder_leave_a_few_asking_children_that_hold_one_descri
         assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
         w.key("ONE")
         flag.touch()
-        for _ in range(4):
+        for _ in range(SAVES_OVER_TEN_SECONDS):    # the limit holds however long the asking goes on
             w.key(F2, delay=2.5)
             w.key(ESC)
         below = descendants(w.proc.pid)            # the mount's server and the asking children
@@ -464,20 +467,79 @@ def test_a_dead_working_folder_opens_the_file_manager_elsewhere(tmp_path, monkey
 # @scenario SC-editor-end-164
 @dead_mount
 def test_save_works_again_when_the_folder_answers_again(tmp_path, monkeypatch):
-    """The stand-in never answers what it was asked while dead, as a mount taken away and mounted anew."""
+    """The folder's mount is taken away and mounted anew: what was asked of the old one stays
+    unanswered, and as many children as a folder may have are waiting on it."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "mnt/a.txt") as w:
         assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
         w.key("ONE")
         flag.touch()
-        w.key(F2)
-        assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
-        w.key(ESC)
-        flag.unlink()
+        for _ in range(CHILDREN_A_FOLDER):
+            w.key(F2, delay=2.5)
+            assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+            w.key(ESC)
+        (tmp_path / "dead.anew").touch()
+        assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder mounted anew")
         w.key(F2, delay=3)
         assert NO_ANSWER not in _screen(w), _screen(w)
         _hang_up(w)
     assert _rescued(tmp_path) == {}, "the window was still unsaved"
+
+
+def _term_then_kill(w, after):
+    """SIGTERM and, @after seconds later, SIGKILL: a logout that does not wait."""
+    os.kill(w.proc.pid, signal.SIGTERM)
+    w._read_for(after, 0)                      # not a wait to be stretched: the kill comes at this moment
+    if w.proc.poll() is None:                  # it may have ended already, which is as good
+        w.kill_editor()
+    assert _ended_with(w, HANGUP_DEADLINE_S) is not None, _screen(w)
+
+
+# @scenario SC-editor-end-166
+@dead_mount
+@pytest.mark.parametrize("first, second", [("local.txt", "mnt/a.txt"), ("mnt/a.txt", "local.txt")],
+                         ids=["local_window_first", "far_window_first"])
+def test_a_kill_while_a_folder_is_asked_finds_the_local_copy(tmp_path, monkeypatch, first, second):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, second, (first,)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        _term_then_kill(w, KILL_AT_S)
+    mark = "ONE" if first == "local.txt" else "TWO"
+    assert _read(tmp_path / "local.txt.ESV").startswith(mark)
+
+
+# @scenario SC-editor-end-167
+@dead_mount
+def test_local_copies_do_not_wait_for_a_dead_state_folder(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    (tmp_path / "other.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("other.txt",),
+                  env={"XDG_STATE_HOME": str(tmp_path / "mnt")}) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        _term_then_kill(w, KILL_AT_S)
+    assert _read(tmp_path / "other.txt.ESV").startswith("ONE")
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+
+
+# @scenario SC-editor-end-168
+def test_a_second_signal_waits_while_copy_follows_copy(tmp_path):
+    """Six copies of 0.7 s each: longer than the question and one copy's wait together."""
+    names = ["f%d.txt" % n for n in range(6)]
+    for name in names:
+        (tmp_path / name).write_text("local text\n")
+    with WpeSession(str(tmp_path), "local text\n", filename=names[-1], args=tuple(names[:-1]),
+                    env_extra={"XWPE_TEST_FAULT": "emergency-save-slow:700"}, cols=100) as w:
+        _type_into(w, "ONE", "TWO", "SIX", "TEN", "ELF", "NIL")
+        os.kill(w.proc.pid, signal.SIGTERM)
+        w._read_for(SECOND_SIGNAL_WHILE_COPYING_S, 0)
+        assert w.proc.poll() is None, "the copies were too quick to test anything"
+        os.kill(w.proc.pid, signal.SIGTERM)
+        assert _ended_with(w) is not None, _screen(w)
+    assert sorted(p.name for p in tmp_path.glob("*.ESV")) == [name + ".ESV" for name in names]
 
 
 # @scenario SC-editor-end-165

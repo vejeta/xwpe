@@ -5,8 +5,9 @@ The folder holds a.txt, b.txt, d1/x, d2/x and many/f0..f99, and takes new files 
 FLAGFILE exists no request is answered: a stat, open or read on it sleeps in the kernel,
 as on a dead network mount.  The command replaces this process.  The server ends with it,
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
-behind."""
-import ctypes, errno, os, signal, stat, struct, sys
+behind.  When FLAGFILE.anew appears the mount is taken away (lazily) and the folder mounted
+anew at the same place, answering again; what was asked of the old mount stays unanswered."""
+import ctypes, errno, os, select, signal, stat, struct, sys
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -39,10 +40,20 @@ for i in range(100):
 next_ino = 200
 
 libc = ctypes.CDLL(None, use_errno=True)
-fd = os.open(FUSE_DEVICE, os.O_RDWR)
-opts = "fd=%d,rootmode=40000,user_id=0,group_id=0" % fd
-if libc.mount(b"deadfs", mnt.encode(), b"fuse.deadfs", 0, opts.encode()) != 0:
-    sys.exit("mount: " + os.strerror(ctypes.get_errno()))
+MNT_DETACH = 2
+ANEW_LOOK_S = 0.1
+
+
+def mounted():
+    """The folder mounted at @mnt, and the descriptor its requests come on."""
+    got = os.open(FUSE_DEVICE, os.O_RDWR)
+    opts = "fd=%d,rootmode=40000,user_id=0,group_id=0" % got
+    if libc.mount(b"deadfs", mnt.encode(), b"fuse.deadfs", 0, opts.encode()) != 0:
+        sys.exit("mount: " + os.strerror(ctypes.get_errno()))
+    return got
+
+
+fd = mounted()
 
 
 def attr(ino):
@@ -148,7 +159,18 @@ def serve():
     for std in (0, 1, 2):
         os.dup2(quiet, std)             # the command's terminal is not held open
     signal.alarm(secs)
+    global fd
+    old = []                            # held open: a request of a mount taken away stays unanswered
     while True:
+        if os.path.exists(flag + ".anew"):
+            libc.umount2(mnt.encode(), MNT_DETACH)
+            old.append(fd)
+            fd = mounted()
+            for name in (flag, flag + ".anew"):
+                if os.path.exists(name):
+                    os.unlink(name)
+        if not select.select([fd], [], [], ANEW_LOOK_S)[0]:
+            continue
         try:
             req = os.read(fd, 1 << 18)
         except OSError as e:
