@@ -4199,14 +4199,14 @@ static void case_a_find_mark_snaps_outward(void)
 
  pos_fixture("\xC3\xA9" "a", 3);
  for (i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
-  e_buffer_find_set(&buf, 0, CASES[i][0], CASES[i][1]);
+  e_buffer_find_set(&buf, 0, CASES[i][0], 0, CASES[i][1]);
   snprintf(what, sizeof what, "65 hit %d,%d starts at 0", CASES[i][0], CASES[i][1]);
   chk(what, scr.fa.x, 0);
   snprintf(what, sizeof what, "65 hit %d,%d ends at 2", CASES[i][0], CASES[i][1]);
   chk(what, scr.fe.x, 2);
   chk("65 the hit is on its row", scr.fa.y == 0 && scr.fe.y == 0, 1);
  }
- e_buffer_find_set(&buf, 0, 2, 3);
+ e_buffer_find_set(&buf, 0, 2, 0, 3);
  chk("65 a hit on whole glyphs stays: start", scr.fa.x, 2);
  chk("65 a hit on whole glyphs stays: end", scr.fe.x, 3);
  fixture_free();
@@ -4238,7 +4238,7 @@ static void case_a_find_mark_snaps_outward_to_places(void)
  places_locale_on();
  pos_fixture(ROW, (int) sizeof ROW - 1);
  for (i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
-  e_buffer_find_set(&buf, 0, CASES[i][0], CASES[i][1]);
+  e_buffer_find_set(&buf, 0, CASES[i][0], 0, CASES[i][1]);
   snprintf(what, sizeof what, "66 hit %d,%d starts at the place", CASES[i][0], CASES[i][1]);
   chk(what, scr.fa.x, CASES[i][2]);
   snprintf(what, sizeof what, "66 hit %d,%d ends after the place", CASES[i][0], CASES[i][1]);
@@ -4557,7 +4557,7 @@ static void case_the_find_mark_follows_an_edit(void)
  STRING l;
 
  pos_fixture("abcdefgh", 8);
- e_buffer_find_set(&buf, 0, 4, 6);
+ e_buffer_find_set(&buf, 0, 4, 0, 6);
  memmove(buf.bf[0].s + 2, buf.bf[0].s, 9);
  buf.bf[0].len = 10;
  e_buffer_text_inserted(&buf, 0, 1, 2);
