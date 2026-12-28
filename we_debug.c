@@ -19098,7 +19098,8 @@ static void e_d_pdb_stop_shown(FENSTER *f)
 #define E_D_PDB_UNCAUGHT       "Uncaught exception. Entering post mortem debugging"
 #define E_D_PDB_UNCAUGHT_FMT   "Uncaught %s"
 #define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
-#define E_D_PDB_CRASH_STATUS   "Exit status: 1"   /* what Python's own exit is for an exception */
+/* what Python's own exit is for an exception */
+#define E_D_PDB_CRASH_STATUS   E_D_PDB_EXIT_STATUS "1"
 static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
 #define E_D_PDB_MORE_LINES_MAX 5                 /* lines of the text besides its first */
 static char g_pdb_uncaught_more[E_D_PDB_MORE_LINES_MAX][E_D_LINE_MAX];
