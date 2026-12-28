@@ -519,7 +519,10 @@ moment later.
 
 - A command that runs with the open network is ended with everything it started,
   and a page that is being fetched is given up. The pane says so, the model is
-  told that in place of the result, and the work goes on without the web.
+  told that in place of the result, and the work goes on without the web. Where
+  there is no sandbox, xwpe cannot close a command's network: the command is
+  ended, a program that detached itself runs on, and the pane and the model are
+  told exactly that.
 - A reply or a task that the `claude` command-line program is still working on
   with the web is stopped, the pane says why, and you can ask again. A request
   you had queued behind it is kept and starts without the web, after your answer
@@ -528,7 +531,8 @@ moment later.
   running built-in engine that was started with the web is ended, in the middle
   of a turn too. Its changes are reviewed as after any session, and `/resume`
   goes on with the same talk without the web. A command of your own gets nothing
-  from the switch and goes on.
+  from the switch and goes on: the pane says that it keeps its network, that
+  `Esc` at the prompt ends it and that `AIEgressHosts` limits it.
 
 When you switch the web on, in Options or at the first-use notice, the pane says
 that it takes effect with the next session of a hosted engine. When a session
@@ -2424,9 +2428,11 @@ than 0 is said in the pane whatever the model answers:
 `[agent] run_command failed, exit status N: ` and the first line it printed
 with words, or the status alone when it printed none (status 127 and
 `not found` for a program the sandbox does not show). The bound reaches the command's process
-group; a command that detaches itself from it (`setsid`, `nohup ... &`) is
-beyond it and runs on. A command whose shell ends by itself and leaves a job
-running in the background (`server &`) leaves it running: the status row says
+group. With a sandbox nothing runs on after its command: a detached program
+(`setsid`, `nohup ... &`) and a background job (`server &`) end with it.
+Without one, a command that detaches itself from the group is beyond the limit
+and runs on, and a command whose shell ends by itself and leaves a job in the
+background leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and
 the job lives until you quit the editor, which asks it to end, kills one that
 ignores that after two seconds, and kills it at once when the editor is ended

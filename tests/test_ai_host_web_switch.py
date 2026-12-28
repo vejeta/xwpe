@@ -273,7 +273,11 @@ def test_a_command_of_the_users_own_goes_on_when_the_web_is_switched_off(tmp_pat
     with stand.editor() as s:
         _turn_done(s, stand, "goal one")
         _turn_the_web(s, stand, "off")
+        pane = "\n".join(pane_text_with_history(
+            s, ["your own command keeps its network; Esc at the prompt ends it, AIEgressHosts limits it"]))
         _turn_done(s, stand, "goal two", count=2)
+    assert "your own command keeps its network; Esc at the prompt ends it, AIEgressHosts limits it" in pane, \
+        "nothing is said at the switch:\n" + pane
     assert len(stand.noted("pid.txt").split()) == 1, "his command was started again"
     assert "web access was switched off" not in stand.traced(), stand.traced()
 

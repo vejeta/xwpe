@@ -25218,6 +25218,12 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
 #define AI_WEB_ENDED_COMMAND_RESULT "TOOL ERROR: the command was ended because web access was switched off"
 #define AI_WEB_ENDED_COMMAND_LINE \
  "[AI] the command was ended because web access was switched off; the assistant goes on without the web"
+/* Where no sandbox can close a command's network, nor hold what it starts: no more is claimed than was done. */
+#define AI_WEB_ENDED_UNHELD_WORDS \
+ "this system cannot close a command's network, and a program that detached itself runs on"
+#define AI_WEB_ENDED_UNHELD_RESULT AI_WEB_ENDED_COMMAND_RESULT "; " AI_WEB_ENDED_UNHELD_WORDS
+#define AI_WEB_ENDED_UNHELD_LINE \
+ "[AI] the command was ended because web access was switched off; " AI_WEB_ENDED_UNHELD_WORDS
 #define AI_WEB_ENDED_PAGE_WHY "the page was not read because web access was switched off"
 #define AI_WEB_ENDED_PAGE_LINE \
  "[AI] the page was not read because web access was switched off; the assistant goes on without the web"
@@ -25232,21 +25238,35 @@ static void ai_web_say_ended(const char *line)
 }
 
 /**
+ * ai_web_ends_command - End the command a step waits for, and say what that did on this system.
+ *
+ * What the user gets: with a sandbox, the command and all it started are gone and the work goes on without the
+ * web; without one, the command is ended and the pane and the model read that the network is not closed and a
+ * program that detached itself runs on.
+ */
+static void ai_web_ends_command(void)
+{
+ int held = wpe_contain_net_can_close();
+
+ wpe_ai_trace("command ended, web switched off");
+ ai_web_say_ended(held ? AI_WEB_ENDED_COMMAND_LINE : AI_WEB_ENDED_UNHELD_LINE);
+ g_ai_page.web_ended = 1;
+ wpe_ai_capture_end_with(g_ai_page.capture, held ? AI_WEB_ENDED_COMMAND_RESULT : AI_WEB_ENDED_UNHELD_RESULT);
+}
+
+/**
  * ai_web_ends_step - The web was switched off while a tool step holds it: end its command or its page.
  *
- * What the user gets: a command that runs with the open network is ended with its whole group, and a page being
- * read is given up; the pane says which, the model reads it as the tool's result, and the work goes on without
- * the web.  A command whose network is closed runs on.
+ * What the user gets: a command that runs with the open network is ended (ai_web_ends_command), and a page being
+ * read is given up; the pane says which, the model reads it as the tool's result, and the work goes on.  A
+ * command whose network is closed runs on.
  */
 static void ai_web_ends_step(void)
 {
  if (!g_ai_page.op)
   return;
  if (wpe_ai_capture_holds_web(g_ai_page.capture)) {
-  wpe_ai_trace("command ended, web switched off");
-  ai_web_say_ended(AI_WEB_ENDED_COMMAND_LINE);
-  g_ai_page.web_ended = 1;
-  wpe_ai_capture_end_with(g_ai_page.capture, AI_WEB_ENDED_COMMAND_RESULT);
+  ai_web_ends_command();
  } else if (g_ai_page.fetch) {
   wpe_ai_trace("web page given up, web switched off");
   ai_web_say_ended(AI_WEB_ENDED_PAGE_LINE);
@@ -29197,6 +29217,8 @@ static void host_end_session_notice(void)
  "[agent] web access was switched off, so the session was ended, since a running engine cannot be held from the web"
 #define HOST_WEB_ENDED_RESUME HOST_WEB_ENDED "; " HOST_RESUME_WORD " goes on with the same talk without the web"
 #define HOST_WEB_LATER_LINE "[agent] web access was switched on: it takes effect with the next session"
+#define HOST_WEB_OWN_KEPT_LINE \
+ "[agent] your own command keeps its network; Esc at the prompt ends it, AIEgressHosts limits it"
 
 /**
  * host_end_for_the_web - End the session of an engine that holds a web the user switched off.
@@ -29222,7 +29244,7 @@ static void host_end_for_the_web(void)
  *
  * A running engine keeps what it was started with: one that holds the web is ended when the web is switched off, one
  * that was started without it is said to get it with the next session.  A command of the user's own got nothing from
- * the switch and goes on.
+ * the switch and goes on; switched off, the pane says that it keeps its network and what ends or limits it.
  */
 static void host_web_switched(int was_on)
 {
@@ -29230,8 +29252,11 @@ static void host_web_switched(int was_on)
   return;
  if (host_holds_switched_off_web())
   host_end_for_the_web();
- else if (g_host_web == HOST_WEB_STARTED_WITHOUT && !ai_web_is_off() &&
-          e_window_is_open(g_host_cn, g_host_win))
+ else if (!e_window_is_open(g_host_cn, g_host_win))
+  return;
+ else if (g_host_web == HOST_WEB_NOT_ITS && ai_web_is_off())
+  ai_pane(g_host_win, HOST_WEB_OWN_KEPT_LINE, AI_ROLE_MACHINERY, 1);
+ else if (g_host_web == HOST_WEB_STARTED_WITHOUT && !ai_web_is_off())
   ai_pane(g_host_win, HOST_WEB_LATER_LINE, AI_ROLE_MACHINERY, 1);
 }
 

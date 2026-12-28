@@ -1485,7 +1485,10 @@ moment later.
 @item
 A command that runs with the open network is ended with everything it started,
 and a page that is being fetched is given up.  The pane says so, the model is
-told that in place of the result, and the work goes on without the web.
+told that in place of the result, and the work goes on without the web.  Where
+there is no sandbox, xwpe cannot close a command's network: the command is
+ended, a program that detached itself runs on, and the pane and the model are
+told exactly that.
 @item
 A reply or a task that the @code{claude} command-line program is still working on
 with the web is stopped, the pane says why, and you can ask again.  A request you
@@ -1496,7 +1499,8 @@ A hosted engine keeps the tools and the network it was started with, so a runnin
 built-in engine that was started with the web is ended, in the middle of a turn
 too.  Its changes are reviewed as after any session, and @kbd{/resume} goes on
 with the same talk without the web.  A command of your own gets nothing from the
-switch and goes on.
+switch and goes on: the pane says that it keeps its network, that @kbd{Esc} at
+the prompt ends it and that @code{AIEgressHosts} limits it.
 @end itemize
 
 When you switch the web on, in Options or at the first-use notice, the pane says
@@ -2564,10 +2568,12 @@ ends with a status other than 0 is said in the pane whatever the model answers:
 printed with words, or the status alone when it printed none (status 127 and
 @samp{not found} for a program the sandbox does not show).  A command that
 ignores SIGTERM therefore ends at the limit plus those two seconds.  The bound
-reaches the command's process group; a command that detaches itself from it
-(@command{setsid}, @command{nohup @dots{} &}) is beyond it and runs on.  A
-command whose shell ends by itself and leaves a job running in the
-background (@command{server &}) leaves it running: the status row says
+reaches the command's process group.  With a sandbox nothing runs on after its
+command: a detached program (@command{setsid}, @command{nohup @dots{} &}) and a
+background job (@command{server &}) end with it.  Without one, a command that
+detaches itself from the group is beyond the limit and runs on, and a command
+whose shell ends by itself and leaves a job in the background leaves it running:
+the status row says
 @samp{the tool command left programs running; they end with the
 editor}, and the job lives until you quit the editor, which asks it to end,
 kills one that ignores that after two seconds, and kills it at once when the
@@ -3477,8 +3483,9 @@ the model @samp{TOOL ERROR: timed out after @var{N} s}; default 600.  Also
 settable with @env{XWPE_AI_TOOL_TIMEOUT}, for one session.  Covers the agent's
 @code{run_command}, the read-only tools (@code{list_dir}, @code{grep},
 @code{glob}) in every loop, and the post-edit hook (@code{AIEditHook}).  The
-bound ends the command's process group; a command that detaches itself from it
-(@command{setsid}, @command{nohup @dots{} &}) is beyond it.  The value is whole
+bound ends the command's process group; without a sandbox, a command that
+detaches itself from it (@command{setsid}, @command{nohup @dots{} &}) is beyond
+it.  The value is whole
 seconds, at most 86400 (a day); a value that is not all digits (@samp{30s},
 @samp{-5}, an empty one), is 0, or is above 86400 means the default, so a
 mistyped key never leaves a command running for as long as it likes.  The key is
