@@ -28655,6 +28655,8 @@ static int           g_host_farewell_looks;    /* the looks at it still to make 
 static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
 static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it, or NULL */
 
+static void host_works_over(void);
+
 /**
  * host_session_over - The engine is gone and writes no more: what its session changed is shown.
  *
@@ -28664,6 +28666,7 @@ static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it,
  */
 static void host_session_over(void)
 {
+ host_works_over();
  wpe_ai_checkpoint_engine(0);
  wpe_ai_checkpoint_run_over();
  ai_review_owe();
@@ -29079,6 +29082,58 @@ static char g_host_cur_id[HOST_CALL_ID_MAX];      /* the id of the call now bein
 
 static void host_taint_note_tool(const char *tool, const char *arg);
 
+/* The calls of the engine that may change files and are at work: from the report, or the yes, to the result.  Not
+   while a question about one waits for him: what he saves then is his (we_ai_openrun.h). */
+#define HOST_WORKS_MAX 32
+#define HOST_TOOL_MCP_PREFIX "mcp__"
+static char g_host_works[HOST_WORKS_MAX][HOST_CALL_ID_MAX];
+static int g_host_nworks;
+
+/** host_tool_changes_files - May a call of this tool change files without the editor learning their text? */
+static int host_tool_changes_files(const char *tool)
+{
+ return tool && (!strcmp(tool, HOST_TOOL_BASH) || !strncmp(tool, HOST_TOOL_MCP_PREFIX, strlen(HOST_TOOL_MCP_PREFIX)));
+}
+
+/** host_work_at - Where the call @id stands among those at work, or -1. */
+static int host_work_at(const char *id)
+{
+ int i;
+
+ for (i = 0; i < g_host_nworks; i++)
+  if (!strncmp(g_host_works[i], id, HOST_CALL_ID_MAX - 1)) return i;
+ return -1;
+}
+
+/** host_work_begins - The call @id of @tool is at work from now on. */
+static void host_work_begins(const char *tool, const char *id)
+{
+ if (!host_tool_changes_files(tool) || !id || !id[0] || host_work_at(id) >= 0 || g_host_nworks >= HOST_WORKS_MAX) return;
+ (void)WPE_FMT_SHOWN(g_host_works[g_host_nworks], "%s", id);
+ g_host_nworks++;
+ wpe_ai_checkpoint_work(1);
+}
+
+/** host_work_over - The call @id is not at work: its result came, or a question about it waits. */
+static void host_work_over(const char *id)
+{
+ int i = id ? host_work_at(id) : -1;
+
+ if (i < 0) return;
+ g_host_nworks--;
+ if (i != g_host_nworks) (void)WPE_FMT_SHOWN(g_host_works[i], "%s", g_host_works[g_host_nworks]);
+ wpe_ai_checkpoint_work(0);
+}
+
+/** host_works_over - No call of the engine is at work any more. */
+static void host_works_over(void)
+{
+ while (g_host_nworks > 0) {
+  g_host_nworks--;
+  wpe_ai_checkpoint_work(0);
+ }
+}
+
 /** host_calls_forget - No call waits for a result any more (the turn ended). */
 static void host_calls_forget(void)
 {
@@ -29086,6 +29141,7 @@ static void host_calls_forget(void)
 
  for (i = 0; i < g_host_ncalls; i++) free(g_host_calls[i].command);
  g_host_ncalls = 0;
+ host_works_over();
  memset(g_host_cur_id, 0, sizeof g_host_cur_id);
 }
 
@@ -29127,6 +29183,7 @@ static void host_ev_tool_result(const char *id, void *ud)
  int i;
 
  (void)ud;
+ host_work_over(id);
  for (i = 0; i < g_host_ncalls; i++) {
   if (strcmp(g_host_calls[i].id, id)) continue;
   ai_taint_use_host();
@@ -29147,6 +29204,7 @@ static void host_ev_text(const char *text, void *ud)
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  ai_taint_use_host();
+ host_work_begins(tool, g_host_cur_id);
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
  else
@@ -30626,6 +30684,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
+ if (act) host_work_over(act->tool_use_id);        /* not at work while he is asked */
  owed = host_taint_owes(f, tool, shown, host, sizeof host);
  if (owed == AI_TAINT_COMMAND_REFUSED)        /* he said no to this command and has not spoken since: no question */
   ok = 0;
@@ -30633,6 +30692,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
  ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
+ if (ok && act) host_work_begins(tool, act->tool_use_id);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
  if (!ok && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
@@ -30729,8 +30789,9 @@ static int host_ev_holds_request(const char *tool, const wpe_host_act *act, void
 {
  enum host_tool_class cls = ai_host_tool_class(tool);
 
- (void)act;
  (void)ud;
+ if (act && !ai_dial_passes(ai_host_tool_asks_under_edits(cls)))
+  host_work_over(act->tool_use_id);              /* its question may wait for him: the engine does nothing with it */
  if (cls == HOST_TOOL_CLASS_READ)
   return 0;
  if (ai_question_may_open() && (cls == HOST_TOOL_CLASS_WRITE || !ai_pane_question_is_elsewhere(g_host_cn)))

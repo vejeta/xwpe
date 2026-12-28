@@ -2606,6 +2606,8 @@ static int ws_open_rests;            /* nothing of the run is at work: a session
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
 static long ws_open_engine;          /* the hosted engine that lives, 0 for none, and which process that is */
 static char ws_open_engine_start[WPE_JOURNAL_OWNER_MAX];
+static int ws_work_n;                /* the commands and tools of the run at work now */
+static void ws_work_say(WpeOpenRunWork work);
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -2613,8 +2615,9 @@ static struct {
  WpeKeptList seen;                   /* the list of the last look the other editor made, if it made one: how the run
                                         had left each file then */
  int        waits;                   /* what it changed was not looked at yet: its list is still to be made */
+ int        dated;                   /* a change may be dated against its times of work (we_ai_openrun.h) */
  int        shown;                   /* the review that is held is of such a run */
- int        by_name;                 /* what git needs is gone: its files are those the run is known to have written */
+ int        by_name;                /* what git needs is gone: its files are those the run is known to have written */
 } ws_cut;
 
 /** ws_cut_forget - No run that was cut off is held. */
@@ -2622,7 +2625,7 @@ static void ws_cut_forget(void)
 {
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
- ws_cut.waits = ws_cut.shown = ws_cut.by_name = 0;
+ ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = 0;
 }
 
 static char *ws_hash_steer_text(void);
@@ -2784,6 +2787,8 @@ static void ws_open_begin(FENSTER *f)
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
+ wpe_ai_capture_watch_runs(wpe_ai_checkpoint_work);
+ if (ws_work_n > 0) ws_work_say(WPE_OPENRUN_BEGINS);        /* a session's next checkpoint, with a tool at work */
  if (!ws_open_stands || base != 0) wpe_ai_pane_note(f, WS_OPEN_NOT_WHOLE);
  wpe_ai_trace("open run stands=%d base=%d", ws_open_stands, base == 0);
 }
@@ -2845,6 +2850,64 @@ void wpe_ai_checkpoint_engine(long pid)
  if (pid && wpe_journal_program_put(pid, ws_open_engine_start, sizeof ws_open_engine_start) != 0)
   ws_open_engine = 0;                /* nobody could tell it from another process later */
  if (ws_open_stands) ws_open_add(wpe_openrun_line_engine(ws_open_engine, ws_open_engine_start), WS_OPEN_LATER);
+}
+
+/* ---- when the run was at work ----
+   While a command or a tool of the run is at work the file of the open run says so, once a second: what changed in
+   such a time is the run's also when the editor was killed before it looked (we_ai_openrun.h). */
+
+#define WS_WORK_SAY_MS 1000                 /* how often it says that one is still at work */
+/** What the seams open-other-boot and open-clock-set make of the clock. */
+#define WS_WORK_SEAM_BOOT  "another boot"
+#define WS_WORK_SEAM_SET_MS 3600000LL
+
+static int ws_work_timer = WPE_TIMER_NONE;
+static int ws_work_lines;                   /* lines said about them, for the seam of the clock */
+
+/** ws_work_clock - The clock now, with the name of this boot. */
+static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work)
+{
+ char boot[WPE_JOURNAL_BOOT_MAX];
+
+ wpe_openrun_clock(c, work);
+ wpe_journal_boot(boot, sizeof boot);
+ WPE_FMT_SHOWN(c->boot, "%s", boot);
+ if (wpe_test_fault_count(WPE_TEST_FAULT_OPEN_OTHER_BOOT) != 0) WPE_FMT_SHOWN(c->boot, "%s", WS_WORK_SEAM_BOOT);
+ if (ws_work_lines > 0 && wpe_test_fault_count(WPE_TEST_FAULT_OPEN_CLOCK_SET) != 0) c->off_ms -= WS_WORK_SEAM_SET_MS;
+}
+
+/** ws_work_say - Add the line that says @work now. */
+static void ws_work_say(WpeOpenRunWork work)
+{
+ WpeOpenRunClock c;
+
+ if (!ws_open_stands) return;
+ ws_work_clock(&c, work);
+ ws_work_lines++;
+ ws_open_add(wpe_openrun_line_work(work, &c), WS_OPEN_LATER);
+ wpe_ai_trace("open run work %c", (char)work);
+}
+
+/** ws_work_still - The timer: a command or tool is still at work. */
+static void ws_work_still(void *data)
+{
+ (void)data;
+ ws_work_say(WPE_OPENRUN_WORKS);
+}
+
+/** wpe_ai_checkpoint_work - See we_ai.h. */
+void wpe_ai_checkpoint_work(int begins)
+{
+ if (begins) {
+  if (ws_work_n++ > 0) return;
+  ws_work_say(WPE_OPENRUN_BEGINS);
+  ws_work_timer = wpe_timer_add(WS_WORK_SAY_MS, 1, ws_work_still, NULL);
+  return;
+ }
+ if (ws_work_n == 0 || --ws_work_n > 0) return;
+ if (ws_work_timer > WPE_TIMER_NONE) wpe_timer_del(ws_work_timer);
+ ws_work_timer = WPE_TIMER_NONE;
+ ws_work_say(WPE_OPENRUN_ENDS);
 }
 
 /** What the door knows of a file when it is about to be written, or was just written. */
@@ -3897,6 +3960,7 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
  if (!ws_open_stands) return;
+ wpe_paint_test_hold("open-saved");     /* a test ends the editor between the save and its line */
  ws_open_say_path(o->path, WS_OPEN_LATER);
  ws_door_text(o->path, &now, &size);
  ws_open_say_text(WPE_OPENRUN_SAVED, o->path, now.hex);
@@ -19054,6 +19118,21 @@ static void ws_cut_collect(ws_change **c, int *n)
 }
 
 /**
+ * ws_cut_was_dated - Was the entry changed while a command or tool of the run was at work?
+ * @k: the entry; @then: what the other editor's last look had of it, or NULL.
+ *
+ * What the user gets: a kill before anyone looked no longer leaves every file for him to judge.  What he saved in
+ * the editor stays his, and a run that was at rest is told by its last look.
+ */
+static int ws_cut_was_dated(const WpeKeptFile *k, const WpeKeptFile *then)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!ws_cut.dated || (ws_cut.run.quiet && then) || ws_open_real_name(k->path, real, sizeof real) != 0) return 0;
+ return !wpe_openrun_he_saved(&ws_cut.run, real) && wpe_openrun_dated(&ws_cut.run, ck_rdir, real);
+}
+
+/**
  * ws_cut_whose - Whose is the change of an entry?
  * @k: the entry; receives @asks when nobody can show that it is the run's.
  * Return: 1 when it belongs in the review, 0 for a text he said yes to already.
@@ -19070,7 +19149,8 @@ static int ws_cut_whose(WpeKeptFile *k)
   return 1;
  }
  if (known && wpe_openrun_is_kept(&ws_cut.run, real, k->after)) return 0;
- k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k);
+ k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k) &&
+           !ws_cut_was_dated(k, then);
  if (k->asks && k->after[0] && ws_cut.run.quiet && then && then->after[0] && !then->asks) {
   memcpy(k->after, then->after, sizeof k->after);      /* the run was at rest and had left another text: "changed since" */
   k->asks = 0;
@@ -19206,9 +19286,13 @@ static int ws_cut_list_make(FENSTER *f, const ws_change *c, int n)
 static int ws_cut_look(FENSTER *f)
 {
  ws_change *c = NULL;
+ WpeOpenRunClock now;
  int n = 0, rc = -1;
 
  ck_mode = ck_ref[0] ? WS_CK_GIT : WS_CK_SNAPSHOT;
+ ws_work_clock(&now, WPE_OPENRUN_WORKS);
+ ws_cut.dated = wpe_openrun_dates_count(&ws_cut.run, ck_rdir, &now);
+ wpe_ai_trace("open run dates count=%d", ws_cut.dated);
  ws_ways_begin();
  if (!ws_cut.by_name) ws_cut_collect(&c, &n);
  if (!wpe_ai_wait_scope_over() && (ws_cut.by_name || !ws_round_git_silent())) rc = ws_cut_list_make(f, c, n);
