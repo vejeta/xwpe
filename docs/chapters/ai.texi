@@ -1903,7 +1903,9 @@ and the new bytes come from the hooks: what the file held before and its mode
 are read by the editor itself.  A file the review did not list is applied only
 when git tracks it, it is not hidden (assume-unchanged, skip-worktree) and it
 holds exactly what @code{HEAD} holds; a file you changed while the hooks ran, a
-removal, a link, a mode change or a new executable is shown and left out.  A
+removal, a link, a mode change or a new executable is shown and left out.  So is
+a change to a file the commit leaves out (maybe yours, there before the run, or
+ignored): it is left as it is.  A
 commit message the hooks changed is offered too, and your pre-commit cache is
 seen read-only.  The commit
 itself is made by the editor on your repository with hooks off: the bytes the

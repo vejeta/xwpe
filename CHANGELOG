@@ -30,6 +30,9 @@ Bugs fixed in 1.6.x:
   that, lost your old text.  It is now a review you owe, and r writes it.
 * Saving such a half written file without changing it took it off the review,
   which then had nothing to show.  It stays listed.
+* A hook's change to a file that c leaves out of the commit (one you had
+  before the run, for one) could be applied to your project over it.  It is
+  shown and left alone.
 * c in the review committed files the review listed as changed since or by it
   or by you, with your text in them.  They are left out of the commit now, and
   the pane names each one.

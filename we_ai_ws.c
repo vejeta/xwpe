@@ -11343,6 +11343,7 @@ typedef struct {
  size_t      old_len, new_len;
  const char *why_not;                /* NULL when the editor can apply it, else the words that say why not */
  int         unlisted;               /* a tracked file the review did not list: only its own y applies it */
+ int         left_out;               /* the commit leaves this file out: the apply leaves it alone */
 } WsHookChange;
 
 /** What the user's hooks did in the copy. */
@@ -11700,12 +11701,22 @@ static const char *ws_apply_name_why(const WsNested *nested, const char *rel)
  return NULL;
 }
 
+/** ws_hook_mark_left_out - Note the changes of files the commit leaves out: maybe his, older than the run, or ignored. */
+static void ws_hook_mark_left_out(const WsStage *stage, WsHookRun *r)
+{
+ int i, j;
+
+ for (i = 0; i < r->nch; i++)
+  for (j = 0; r->ch[i].rel && j < stage->n; j++)
+   if (stage->e[j].left_out && strcmp(stage->e[j].rel, r->ch[i].rel) == 0) r->ch[i].left_out = 1;
+}
+
 /**
  * ws_hook_why_not - Why can the editor not apply this change to the project?
  * @f: any window of the editor; @c/@n: the changeset on screen; @nested: the nested repositories; @ch: the change.
  * Return: the words, or NULL when it can be applied.
  *
- * Only a file modified in its bytes alone, or a plain new file nobody has at
+ * What the commit leaves out is left alone: a hook's copy of it is not written over it.  Else only a file modified in its bytes alone, or a plain new file nobody has at
  * that name, is applied; a removal, a link or a mode change is not something
  * the editor writes for a hook.  A tracked file the review did not list is
  * marked @ch->unlisted: it could overwrite what the user changed there, so
@@ -11725,6 +11736,7 @@ static const char *ws_hook_why_not(FENSTER *f, ws_change *c, int n, const WsNest
  if (!ch->rel || !ws_rel_stays_inside(ch->rel)) return "it is not in a place the editor writes for a hook";
  why = ws_apply_name_why(nested, ch->rel);
  if (why) return why;
+ if (ch->left_out) return "the commit leaves it out";
  if (!ch->new_text || (ch->status == 'M' && !ch->old_text)) return "its bytes could not be read back";
  if (ws_hook_has_nul(ch->new_text, ch->new_len) || ws_hook_has_nul(ch->old_text, ch->old_len)) return "it is not text";
  if (ch->status == 'A') {
@@ -11940,6 +11952,7 @@ static void ws_hook_read_changes(FENSTER *f, ws_change *c, int n, WsStage *stage
  if (!r->unread) ws_hook_drop_own(r);
  if (!r->unread) ws_hook_trust_old(stage, r);
  if (!r->unread && ws_hook_test_plants()) ws_hook_plant_test(r);
+ if (!r->unread) ws_hook_mark_left_out(stage, r);
  if (!r->unread) ws_hook_judge(f, c, n, r);
 }
 
