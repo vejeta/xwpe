@@ -2090,6 +2090,78 @@ def test_pause_during_a_step_that_met_gos_interrupt_says_the_line_is_not_exact(t
         assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
 
 
+# work() computes for good beside goroutines that do the same elsewhere, so a Pause stops whichever.
+GO_BESIDE = ("package main\n\nimport \"fmt\"\n\nfunc work() int {\n\tn := 0\n\tfor i := 0; i < 1<<62; i++ {\n"
+             "\t\tn += i % 7\n\t\tn ^= i\n\t}\n\treturn n\n}\n\nfunc spin() {\n\tm := 0\n\tfor {\n\t\tm++\n\t}\n}\n\n"
+             "func main() {\n\tgo spin()\n\tgo spin()\n\tgo spin()\n\tn := work()\n\tfmt.Println(\"after\", n)\n}\n")
+GO_BESIDE_CALL = 25
+GO_BESIDE_WORK_LINES = tuple(range(5, 13))
+GO_BESIDE_SPIN_LINES = tuple(range(14, 20))
+GO_BESIDE_ROUNDS = 4
+GO_BESIDE_ROWS = 50            # the whole file in the window: mark_line() counts screen rows
+OTHER_GOROUTINE_WORDS = "shows another goroutine than the one you stepped"
+
+
+def _into_work(tmp_path, w, trace):
+    """Past the call: the program is stopped in work(), with no breakpoint left."""
+    def stop_after(seconds, *keys):
+        shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+        w.key(*keys, delay=0.3)
+        assert wait_trace(w, str(trace), STOP_SHOWN, seconds, count=shown + 1), "no stop shown:\n" + _text(w)
+
+    _go_to_line(w, GO_BESIDE_CALL)
+    w.key(CTRL_G, "b", delay=0.5)
+    stop_after(PAUSE_START_S, CTRL_G, "r")
+    if "%s %d\n" % (STOP_SHOWN, GO_BESIDE_CALL) not in trace.read_text():
+        stop_after(PAUSE_STOP_S, CTRL_G, "r")
+    w.key(CTRL_G, "b", delay=0.5)    # the line's breakpoint goes: only the step and Pause stop it now
+    stop_after(PAUSE_STOP_S, F7)
+    assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_WORK_LINES, PAUSE_STOP_S, what="work()"), _text(w)
+    return stop_after
+
+
+def _go_beside(tmp_path, **more):
+    require("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    trace = tmp_path / "ui.trace"
+    env = {"XWPE_UI_TRACE": str(trace)}
+    env.update(more)
+    return WpeSession(str(tmp_path), GO_BESIDE, filename="main.go", wait=2.0, rows=GO_BESIDE_ROWS,
+                      env_extra=env), trace
+
+
+# @scenario SC-debug-172
+def test_pause_during_a_finish_marks_the_goroutine_he_was_stepping(tmp_path):
+    """Finish in work() while other goroutines compute, then Pause: the mark is
+    in work(), where he was, not in whichever goroutine dlv stopped."""
+    session, trace = _go_beside(tmp_path)
+    with session as w:
+        stop_after = _into_work(tmp_path, w, trace)
+        for _ in range(GO_BESIDE_ROUNDS):
+            w.key(CTRL_G, "f", delay=0.5)
+            assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="Finish runs"), _text(w)
+            stop_after(PAUSE_STOP_S, CTRL_G, "i")
+            assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_WORK_LINES, PAUSE_STOP_S,
+                              what="the mark in the goroutine he was stepping"), _text(w)
+            assert OTHER_GOROUTINE_WORDS not in _text(w), _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_that_shows_another_goroutine_than_the_one_stepped_says_so(tmp_path):
+    """The goroutine stepped is in Go's runtime with no line of his: the mark is
+    in another one that runs his code, and the status row says it is another."""
+    session, trace = _go_beside(tmp_path, XWPE_STUB_BLIND_STEPPED="1", XWPE_STUB_RUNTIME_PAUSES="0",
+                                PATH=RUNTIME_PAUSE_STUB_DIR + ":" + os.environ.get("PATH", ""))
+    with session as w:
+        stop_after = _into_work(tmp_path, w, trace)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="Finish runs"), _text(w)
+        stop_after(PAUSE_STOP_S, CTRL_G, "i")
+        assert wait_until(w, lambda: OTHER_GOROUTINE_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_SPIN_LINES, PAUSE_STOP_S,
+                          what="the mark in another goroutine"), _text(w)
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("name,then,line,words", [pytest.param(*s, id=s[0]) for s in OWN_STOPS])
 def test_a_stop_of_the_program_before_the_second_pause_is_shown_as_itself(tmp_path, name, then, line, words):

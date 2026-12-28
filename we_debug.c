@@ -2918,6 +2918,9 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSED_IN_PREEMPTION_LINE \
  " Paused in Go's own interrupt: the program may be past the line marked"
 static int g_dap_pause_preempted;  /* Pause met Go's preemption: the line marked is not exact */
+#define E_D_PAUSED_OTHER_GOROUTINE_LINE \
+ " Paused: shows another goroutine than the one you stepped"
+static int g_dap_pause_other_goroutine; /* shown after a step: not the goroutine stepped */
 static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 static int g_dap_pause_other_thread; /* the stack shown is another thread's than the paused one */
 static int g_pdb_post_mortem;        /* pdb's stop shown is an uncaught exception's */
@@ -3047,7 +3050,9 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (pause == E_D_PAUSE_ASKED && e_d_step_open)
   pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
- if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
+ if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_goroutine && !g_dap_pause_no_user)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_GOROUTINE_LINE);
+ else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
  else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
@@ -5571,6 +5576,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
  g_dap_pause_preempted = 0;
+ g_dap_pause_other_goroutine = 0;
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_leave_steps = 0;
@@ -13775,6 +13781,7 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
+ int stepped;              /* the thread the command went to */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -14091,6 +14098,7 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
  g_dap_first = 0;
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
+ g_dap_run.stepped = e_dap_thread(g_dap);
  g_dap_run.runtime_steps = 0;
  g_dap_run.pauses_again = 0;
  ret = e_d_run_hand_over(f, e_d_dap_run_ops(), 0);
@@ -14112,6 +14120,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
   return(e_d_dap_end_session(f));
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
+ g_dap_run.stepped = e_dap_thread(g_dap);
  g_dap_run.runtime_steps = 0;
  g_dap_run.pauses_again = 0;
  if (e_d_dap_go(verb) != 0)
@@ -24840,6 +24849,7 @@ typedef struct
  int orig_thread;            /* the thread Pause stopped */
  int thread_found;           /* one of them runs his code and is shown */
  int thread_restore;         /* none does: the paused thread's stack is asked again */
+ int not_stepped;            /* the goroutine shown is not the one stepped */
  const char *leave_verb;     /* the stop is left: the request that goes on from it, or NULL */
 } E_D_DAP_CTX;
 
@@ -25029,6 +25039,45 @@ static int e_d_dap_pause_pick(int by_pause)
  return(0);
 }
 
+/* step: a Pause during F7, F8 or Finish of a Go program stops whichever
+   goroutine dlv picks; the one he was stepping is looked at first */
+
+/**
+ * e_d_dc_pause_of_a_go_step - Is this the stop of a Pause that met a step of
+ * a Go program?
+ * @st: the context.
+ * Return: 1 when it is.
+ */
+static int e_d_dc_pause_of_a_go_step(const E_D_DAP_CTX *st)
+{
+ return(st->pause && g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE &&
+        !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+        g_dap_run.stepped != 0);
+}
+
+static int e_d_dc_stepped_cmd(char *cmd, size_t n, void *ctx)
+{
+ if (!e_d_dc_pause_of_a_go_step(ctx) || e_dap_thread(g_dap) == g_dap_run.stepped)
+  return(0);
+ return(e_dap_stage_stack_trace_of(g_dap, g_dap_run.stepped, E_D_FRAMES_MAX, cmd, n));
+}
+
+static int e_d_dc_stepped_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ (void)how;
+ e_d_dap_take_frames(ans);
+ if (!e_d_dap_stack_has_users_frame())
+ {
+  st->not_stepped = 1;
+  return(E_D_STEP_NEXT);
+ }
+ e_dap_select_thread(g_dap, g_dap_run.stepped);
+ g_dap_stop_file[0] = '\0';        /* the mark is chosen from this goroutine's frames */
+ return(E_D_STEP_NEXT);
+}
+
 /* step: the stack of the stop (Stack window, Finish function, Pause) */
 
 static int e_d_dc_frames_cmd(char *cmd, size_t n, void *ctx)
@@ -25140,6 +25189,7 @@ static void e_d_dc_thread_adopt(E_D_DAP_CTX *st, int id)
  e_dap_select_thread(g_dap, id);
  e_d_dap_pause_pick(1);
  g_dap_pause_other_thread = 1;      /* the status row says it is not the paused one */
+ st->not_stepped = e_d_dc_pause_of_a_go_step(st) && id != g_dap_run.stepped;
  st->thread_found = 1;
 }
 
@@ -25277,6 +25327,7 @@ static int e_d_dc_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
 static const E_D_STEP e_d_dap_stop_steps[] =
 {
+ { e_d_dc_stepped_cmd, e_d_dc_stepped_answered },
  { e_d_dc_frames_cmd, e_d_dc_frames_answered },
  { e_d_dc_threads_cmd, e_d_dc_threads_answered },
  { e_d_dc_thread_cmd, e_d_dc_thread_answered },
@@ -25441,6 +25492,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dap_stop_tail(cn, 0);
   return;
  }
+ g_dap_pause_other_goroutine = st->pause && st->not_stepped;
  g_dap_pause_preempted = st->pause && !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
                          e_d_dap_pause_met_preemption();
  e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);

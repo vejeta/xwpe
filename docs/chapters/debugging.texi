@@ -210,7 +210,10 @@ preempting your function, where dlv names the line before the one the program
 is on.  A Pause during F7, F8 or Finish never lets the program go on: the step
 stops where it was met, and where Go was preempting your function there the
 row says @samp{Paused in Go's own interrupt: the program may be past the line
-marked}.
+marked}.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
+bar goes to the goroutine you were stepping when a line of yours is on its
+stack, and where another one is shown the row says @samp{Paused: shows
+another goroutine than the one you stepped}.
 
 Under lldb-dap, a thread that comes to one of your breakpoints while you step
 another one is shown there, on the breakpoint's line.

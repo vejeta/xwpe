@@ -12,6 +12,10 @@ keep every frame and get frames of those names above them: the interrupt met Go
 preempting the goroutine, where the line of his frame below is not to be
 trusted.
 
+With XWPE_STUB_BLIND_STEPPED set, the stacks of the goroutine the last step was
+sent to hold no frame of package main at a Pause's stop: it is in the runtime,
+while others run his code.
+
 XWPE_STUB_THEN names a file it makes at the first such stop, for a program that
 goes on to a stop of its own then; a later Pause is answered and not passed on,
 so that stop comes first.  XWPE_STUB_ASKED names a file that gets a line for
@@ -36,6 +40,8 @@ THEN = os.environ.get("XWPE_STUB_THEN", "")
 ASKED = os.environ.get("XWPE_STUB_ASKED", "")
 PREEMPTED = os.environ.get("XWPE_STUB_PREEMPTED", "")
 HANDLER = tuple(name for name in PREEMPTED.split(",") if name)
+BLIND_STEPPED = os.environ.get("XWPE_STUB_BLIND_STEPPED", "")
+STEPS = ("next", "stepIn", "stepOut")
 RUNS = ("continue", "next", "stepIn", "stepOut", "pause", "disconnect")
 SENDING = threading.Lock()
 
@@ -84,6 +90,10 @@ def to_dlv(editor, dlv, state):
             send(editor, {"seq": 0, "type": "response", "command": "pause", "success": True,
                           "request_seq": message["seq"]})
             continue                                # the program is to reach its own stop first
+        if message.get("command") in STEPS:
+            state["stepped"] = message["arguments"]["threadId"]
+        if message.get("command") == "stackTrace":
+            state["stacks"][message["seq"]] = message["arguments"]["threadId"]
         send(dlv, message)
     dlv.shutdown(socket.SHUT_WR)
 
@@ -92,6 +102,7 @@ def without_his_frames(message, state):
     """The message, a stack without package main while such a Pause's stop lasts."""
     if message.get("event") == "stopped":
         state["pauses"] += (message.get("body") or {}).get("reason") == "pause"
+        state["paused"] = (message.get("body") or {}).get("reason") == "pause"
         state["inside"] = (message.get("body") or {}).get("reason") == "pause" and state["pauses"] <= RUNTIME_PAUSES
         if state["inside"] and THEN:
             open(THEN, "w").close()
@@ -101,6 +112,11 @@ def without_his_frames(message, state):
             kept = [{"id": 0, "name": name, "line": 0, "column": 0} for name in HANDLER] + frames
         else:
             kept = [f for f in frames if not f["name"].startswith("main.")]
+        message["body"]["stackFrames"] = kept
+        message["body"]["totalFrames"] = len(kept)
+    stepped = state["stacks"].get(message.get("request_seq")) == state["stepped"]
+    if BLIND_STEPPED and state["paused"] and stepped and message.get("command") == "stackTrace" and message.get("body"):
+        kept = [f for f in message["body"]["stackFrames"] if not f["name"].startswith("main.")]
         message["body"]["stackFrames"] = kept
         message["body"]["totalFrames"] = len(kept)
     return message
@@ -119,7 +135,7 @@ def main():
     child = subprocess.Popen([real_dlv()] + args)
     dlv = listener.accept()[0]
     editor = socket.create_connection((host, int(port)))
-    state = {"pauses": 0, "inside": False}
+    state = {"pauses": 0, "inside": False, "paused": False, "stepped": None, "stacks": {}}
     threading.Thread(target=to_dlv, args=(editor, dlv, state), daemon=True).start()
     for body in messages(dlv):
         send(editor, without_his_frames(json.loads(body), state))
