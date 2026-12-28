@@ -2895,11 +2895,12 @@ def _line_spot(rows, first, off):
     return y, off
 
 
-def _backspace_line(st, rows):
-    """Backspace with auto-indent inside an indent that runs on below the line's first row (e_del_a_ind_plan's in_line,
-    e_del_a_ind_line_pieces): the whole line goes back to the indent of the last line above, however it wraps.  The
-    cursor stands on the byte to take.  Returns False when this is not such a place."""
-    if not rows.goes_on(st.y):
+def _backspace_line(st, rows, tabs=False):
+    """Backspace with auto-indent inside an indent that runs on below the line's first row, or that has tabs to become
+    blanks (@tabs), which can carry it there (e_del_a_ind_plan's in_line, e_del_a_ind_line_pieces): the line goes back
+    to the indent of the last line above, however it wraps, and the blanks it begins with stay.  The cursor stands on
+    the byte to take.  Returns False when this is not such a place."""
+    if not tabs and not rows.goes_on(st.y):
         return False
     first = rows.line_first(st.y)
     off = sum(rows.str_len(k) for k in range(first, st.y)) + st.x
@@ -2964,6 +2965,8 @@ def _backspace_reindent(st, rows, x0):
         j += 1
     if col != j:
         st.fired.append("backspace_autoindent_detail")
+        if _backspace_line(st, rows, tabs=True):
+            return
         _indent_replace(st, rows, 0, y, j, b" " * col)
         bx = col - 1
     found = False

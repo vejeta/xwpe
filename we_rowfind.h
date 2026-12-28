@@ -69,6 +69,10 @@ int wpe_letter_change(unsigned char *s, int avail, int up);
 /* How the search runs. */
 #define WPE_ROWFIND_BACKWARD   4u /* the hit that starts last, with eo <= to */
 #define WPE_ROWFIND_AFTER_HIT  8u /* the search goes on from a hit: no zero-width hit where it starts */
+/* @row and @row_len are those of the last call and no byte of them changed
+   since: the call then costs what it scans and not the row's length, so a
+   pass over a long line does not read all of it again at each hit. */
+#define WPE_ROWFIND_SAME_TEXT 16u
 
 /* The work and the memory one call of wpe_rowfind_row may spend, as the
    owner counts them (we_rowfind.c, section "the bound"). */
@@ -128,6 +132,9 @@ void wpe_rowfind_forget_resume(void);
 
 /** The work counted by the last wpe_rowfind_row, in the owner's units. */
 unsigned long long wpe_rowfind_test_cost(void);
+
+/** How many calls have read their row from end to end so far. */
+unsigned long wpe_rowfind_test_reads(void);
 
 /** Lower a limit of the engine so the row that hits it fits a test: the heap
  *  in KiB, the depth, the JIT stack in bytes; 0 puts the owner's own back. */
