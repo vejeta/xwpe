@@ -154,6 +154,7 @@ def test_a_window_closed_before_the_turn_gets_no_box(tmp_path):
 # it, and that key is never the answer.
 
 KEY_GAP_S = 0.3                 # one key every 300 ms
+SILENCE_S = 1.2                 # longer than the second a question waits for
 OPEN_QUESTION = "o"             # Alt-A O
 WAITS = "a question waits for you"
 APPROVE = "APPROVE?"
@@ -195,6 +196,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_command(tmp_path, probe):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "touch it")
         _type_on(s, "bc" + probe + "defghijklmn")
+        s._drain(SILENCE_S)                  # a slow machine runs what was answered a moment later
         assert not marker.exists(), "the command ran on a key typed for the text"
         assert APPROVE not in _screen(s) or "to answer" in _screen(s), _screen(s)
         assert wait_screen(s, WAITS) or "to answer" in _screen(s), \
@@ -241,6 +243,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_write(tmp_path):
     with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "write it")
         _type_on(s, "bcydefghijklmn")
+        s._drain(SILENCE_S)
         assert not target.exists(), "the file was written on a key typed for the text"
         assert wait_screen(s, WAITS) or "to answer" in _screen(s), _screen(s)
         _open_the_question(s)

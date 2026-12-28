@@ -30,6 +30,7 @@ CMD = "TOOL run_command touch %s"
 REPLY_DELAY_MS = 300
 HELD_PRESSES = 12
 HELD_GAP_S = 0.05
+SILENCE_S = 1.2            # longer than the second a question waits for
 
 ENGINE = textwrap.dedent('''\
     import sys, json
@@ -213,7 +214,8 @@ def test_file_by_file_waits_for_its_own_second(tmp_path, key):
                           what="the first file's question"), r.ai()[-600:]
         for _ in range(HELD_PRESSES):
             press(s, key, HELD_GAP_S)
-        left = sorted(x for x in os.listdir(str(r.ws)) if x.endswith(".txt"))
+        s._drain(SILENCE_S)                  # a slow machine does what was answered a moment later
+        left =sorted(x for x in os.listdir(str(r.ws)) if x.endswith(".txt"))
         assert left == ["a.txt", "b.txt", "c.txt"], (left, r.ai()[-500:])
         assert r.ai().count(SETTLED) == 2, "a held key moved the file by file on:\n" + r.ai()[-500:]
 

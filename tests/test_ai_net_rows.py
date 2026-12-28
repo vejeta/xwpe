@@ -140,8 +140,8 @@ def test_a_held_key_answers_one_question(tmp_path):
             return "agent question waits" in ws.trace() or ws.trace().count("question settled") == 2
         assert wait_until(s, held_until_the_second, 60, what="the second command to be asked"), ws.trace()[-1200:]
         s.key_at_his_pace(*"y" * 40, pace=0.04)
-        assert (ws.dir / "one.now").exists() and not (ws.dir / "two.now").exists(), ws.trace()[-1200:]
         s._drain(SECOND_S)
+        assert (ws.dir / "one.now").exists() and not (ws.dir / "two.now").exists(), ws.trace()[-1200:]
         _opens_it(s)
         s.key_at_his_pace("y")
         assert wait_until(s, (ws.dir / "two.now").exists, 30, what="the second command"), shown(s) + ws.trace()[-1200:]
@@ -166,8 +166,8 @@ def test_a_second_y_right_behind_the_first_question(tmp_path, after):
         s.key_at_his_pace("y", pace=0.8)
         two = ws.dir / "two.now"
         if at_once:
+            s._drain(SECOND_S)               # a slow machine runs what was answered a moment later
             assert not two.exists(), "the y ran a command that had just come:\n" + ws.trace()[-1200:]
-            s._drain(SECOND_S)
             s.key_at_his_pace("y")
         assert wait_until(s, two.exists, 30, what="the second command"), shown(s) + ws.trace()[-1200:]
 
@@ -191,8 +191,8 @@ def test_y_at_a_text_not_seen_to_its_end(tmp_path):
             return "question last page shown" in ws.trace()
         assert wait_until(s, the_last_page, 20, what="the last page"), shown(s)
         s.key_at_his_pace("y", pace=0.6)
-        assert not long.exists(), "the last page had just come:\n" + ws.trace()[-800:]
         s._drain(SECOND_S)
+        assert not long.exists(), "the last page had just come:\n" + ws.trace()[-800:]
         s.key_at_his_pace("y")
         assert wait_until(s, long.exists, 30, what="the write"), shown(s) + ws.trace()[-800:]
 
