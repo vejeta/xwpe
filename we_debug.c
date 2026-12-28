@@ -31330,6 +31330,11 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - SIGURG runs pdb's own Ctrl-C handler, so Pause stops a step or Finish
      on its next line without sending Ctrl-C into the script
      (e_d_pdb_interrupt); a forked child gets the default back.
+   - Python 3.14 ignores set_trace while pdb is still inside a stop, and
+     the script has been told to go on there before it has left: the signal
+     that lands then would be lost with one press.  From the command that
+     sets it going (left) to the next stop (up), again lets set_trace
+     through, so the script stops on its next line.
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
@@ -31381,10 +31386,20 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "ed=[]\\n" \
  "def own(p):\\n" \
- " c,l=p.postcmd,p.postloop\\n" \
+ " c,l,u,t=p.postcmd,p.postloop,p.setup,p.set_trace\\n" \
+ " def up(*a,**k):\\n" \
+ "  p.left=0\\n" \
+ "  return u(*a,**k)\\n" \
+ " def again(frame=None,**k):\\n" \
+ "  f=frame or sys._getframe().f_back\\n" \
+ "  e=p.__dict__.get('left') and getattr(p,'enterframe',None)\\n" \
+ "  if not e: return t(f,**k)\\n" \
+ "  p.enterframe=None\\n" \
+ "  try: t(f,**k)\\n" \
+ "  finally: p.enterframe=e\\n" \
  " def after(stop,line):\\n" \
  "  stop=c(stop,line)\\n" \
- "  if stop: p.allow_kbdint,p.goes=False,1\\n" \
+ "  if stop: p.allow_kbdint,p.goes,p.left=False,1,1\\n" \
  "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
  "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
  "  if ed: ed.clear(); sys.stdin=tty()\\n" \
@@ -31394,7 +31409,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  if p.__dict__.pop('goes',0):\\n" \
  "   d.stdout.flush()\\n" \
  "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
- " p.postcmd,p.postloop=after,last\\n" \
+ " p.postcmd,p.postloop,p.setup,p.set_trace=after,last,up,again\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \

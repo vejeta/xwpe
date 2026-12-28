@@ -300,6 +300,35 @@ def test_pause_while_pdb_is_between_the_command_and_the_script_stops_it(tmp_path
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
+HELD_ON_ITS_WAY_OUT = ("real = pdb.Pdb.user_line\n"
+                       "def held(self, frame):\n"
+                       "    real(self, frame)\n"
+                       "    if os.path.exists('armed'):\n"
+                       "        os.remove('armed')\n"
+                       "        %s\n"
+                       "pdb.Pdb.user_line = held\n")
+
+
+# One press stops the script when it lands after pdb has said it goes on and before it has left the
+# stop: Python 3.14 makes nothing of a signal it takes there.
+# @scenario SC-debug-172
+def test_pause_while_pdb_is_on_its_way_out_of_a_stop_stops_the_script(tmp_path):
+    require("python3")
+    env, gate = _python_held(tmp_path, HELD_ON_ITS_WAY_OUT)
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0, env_extra=env) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        (tmp_path / "armed").write_text("")
+        w.key(CTRL_G + "r", delay=0.2)
+        _pdb_waits_there(w, gate)
+        w.key(CTRL_G, "i", delay=0.5)
+        w._drain(RUN_TO_THE_WAIT_S)                 # the signal reaches pdb there
+        gate.open(1)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
+                          PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
+
+
 HELD_OUT_OF_ITS_LOOP = ("real = pdb.Pdb.cmdloop\n"
                         "def held(self, *a):\n"
                         "    real(self, *a)\n"

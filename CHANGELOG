@@ -63,6 +63,8 @@ Bugs fixed in 1.6.x:
   end; sys.exit() with a text starting with a tab or a return says code 1.
 * pdb on Python 3.13: after a Pause, every other F8 or F7 could stay on the
   same line.
+* pdb on Python 3.14: a Pause pressed just as the script was set going could
+  be lost, with "Pause asked" left on the bottom row.  One press now stops it.
 * pdb: after a script stopped itself with a Pdb subclass of its own that
   overrides postloop or postcmd, Pause did nothing.
 * pdb: sys.exit('') and sys.exit of a text that starts with a new line were
