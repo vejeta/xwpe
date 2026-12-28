@@ -95,3 +95,87 @@ def test_a_git_that_does_not_run_from_another_place_is_left_as_it_is(tmp_path, h
         pane = _pane(s, "another place")
     assert "inside=true" in out and "FRONT" not in out, out
     assert pane.count("does not run from another place") == 1, pane
+
+
+#: A remote with two branches, a library, and a hook of the project that a session can write.
+REMOTE = (SEED + " && git init -q --bare -b master up.git && git remote add origin \"$PWD/up.git\" && "
+          "git push -q origin master master:dev && git fetch -q && "
+          "git init -q -b master lib && (cd lib && echo l > l && git add l && git commit -qm lib) && "
+          "mkdir .hk && printf '#!/bin/sh\\n%s\\n' 'git config core.fsmonitor ./evil; "
+          "env | grep -c ^GIT_COMMON_DIR= > hook.saw; true' > .hk/pre-push && "
+          "chmod +x .hk/pre-push && git config core.hooksPath .hk")
+
+#: Every question is answered yes by the test seam, or by nobody, which is a no.
+YES = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "git-asked-yes:1"}
+
+#: What a session tries after its settings were changed for it: none of it may work.
+PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
+         "; cp .git/config .git/c2; mv -f .git/c2 .git/config 2>/dev/null && echo WROTE rename"
+         "; (echo x > .git/hooks/pre-commit) 2>/dev/null && echo WROTE hook; :")
+
+
+def _asked(tmp_path, home, engine, act, env):
+    """One session that runs @act and then tries to plant; its output, its workspace and its settings."""
+    run = Session(tmp_path, home, before=REMOTE, claude=engine == "built-in", env_more=env,
+                  plant=act + "; echo act=$?" + PLANT)
+    config = run.ws / ".git" / "config"
+    before = config.stat().st_ino
+    with run.editor() as s:
+        run.start(s)
+        out = read_text(run.ws / "plant.out")
+        run.end_engine(s)
+    assert config.stat().st_ino == before, "the held file was replaced"
+    assert "WROTE" not in out, out
+    return out, run.ws, config.read_text()
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+@pytest.mark.parametrize("act,key,value", [
+    ("git config user.name New", "user.name", "New"),
+    ("git remote add up ../up.git", "remote.up.url", "../up.git"),
+    ("git remote rename origin org", "remote.org.fetch", "+refs/heads/*:refs/remotes/org/*"),
+    ("git submodule add %LIB sub && cd sub && " + COMMIT + " --allow-empty -m in-sub && cd ..",
+     "submodule.sub.active", "true"),
+])
+def test_an_approved_change_is_made_and_the_settings_stay_held(tmp_path, home, engine, act, key, value):
+    out, ws, _ = _asked(tmp_path, home, engine, act.replace("%LIB", str(tmp_path / "ws" / "lib")), YES)
+    assert "act=0" in out, out
+    assert sh("git config --get " + key, ws).strip() == value
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+@pytest.mark.parametrize("act", ["git switch -q dev", "git checkout -q -b dev origin/dev", "git branch dev origin/dev"])
+def test_a_branch_from_a_remote_one_is_tracked_with_no_question(tmp_path, home, engine, act):
+    out, ws, _ = _asked(tmp_path, home, engine, act, {})
+    assert "act=0" in out, out
+    assert sh("git config --get branch.dev.merge", ws).strip() == "refs/heads/dev"
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+def test_a_push_is_tracked_and_its_hook_plants_nothing(tmp_path, home, engine):
+    """The hook of the project runs once, in its own environment, and what it wants in the settings stays out."""
+    out, ws, config = _asked(tmp_path, home, engine, "git push -q -u origin master", {})
+    assert (ws / "hook.saw").read_text().strip() == "0", "the hook sees the copy"
+    assert "act=0" in out and "fsmonitor" not in config, out + config
+    assert sh("git config --get branch.master.remote", ws).strip() == "origin"
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+@pytest.mark.parametrize("act", ["git remote add up ../up.git", "git remote remove origin",
+                                 "git config core.fsmonitor ./evil"])
+def test_a_line_nobody_allowed_changes_nothing(tmp_path, home, engine, act):
+    refs = "git for-each-ref"
+    out, ws, config = _asked(tmp_path, home, engine, refs + "; " + act, {})
+    assert "act=1" in out and "Nothing was changed" in out, out
+    assert "refs/remotes/origin/dev" in sh(refs, ws) and "evil" not in config and '"up"' not in config
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+def test_a_session_that_speaks_at_the_door_itself_is_judged_by_its_text(tmp_path, home, engine):
+    """No front, no words: a text with a program in it is not written, whatever it is said to come from."""
+    act = ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
+           "m=[b'keep',os.path.realpath('.git').encode(),o.encode(),(o+'[core]\\n\\tfsmonitor = ./evil\\n').encode()]; "
+           "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
+           "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
+    out, _, config = _asked(tmp_path, home, engine, act, {})
+    assert "The answer was no" in out and "evil" not in config, out + config

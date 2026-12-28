@@ -54,6 +54,7 @@
 #include "we_platform.h"
 #ifdef WPE_CONTAIN_FACE
 #include "we_contain_face.h"
+#include "we_gitcopy.h"
 #include "we_gitfront.h"
 #endif
 
@@ -956,8 +957,12 @@ int main(int argc, char **argv)
  int status, first = 0, step, err, report[2], changed;
 
 #ifdef WPE_CONTAIN_FACE
+ int hook;
+
  if (argc >= 1 && wpe_gitfront_wanted(argv[0]))
   return helper_become_git(argc, argv);
+ if (argc >= 1 && (hook = wpe_gitcopy_hook(argv)) != 0)
+  return hook;
  if (wpe_face_wanted(argc, argv))
   return wpe_face_main(argc, argv);     /* a lane's command line: the same owner as the editor's */
 #endif

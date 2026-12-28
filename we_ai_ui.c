@@ -36,6 +36,7 @@
 #include "we_ai_instr.h"
 #include "we_ai_toolread.h"
 #include "we_contain.h"
+#include "we_gitserve.h"
 #include "we_homehold.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
@@ -31741,6 +31742,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  if (resume[0])
   wpe_ai_taint_read(wpe_conv_read(g_host_talk));
  wpe_contain_told_set(host_say_what_was_set_aside);
+ wpe_gitserve_begin();
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);

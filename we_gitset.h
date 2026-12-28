@@ -1,0 +1,22 @@
+/* we_gitset.h -- what differs between two texts of a repository's settings, and who has to hear of it.
+ *
+ * A session's git works on a copy of the settings, and the editor alone writes the held file.  So the editor
+ * judges the text it is asked to write, never the command that is said to have made it: what is not a
+ * branch's own tracking, and was not in the words the user saw, is asked by its name before it is written.
+ *
+ * Plain C: texts in, an answer out. */
+#ifndef WE_GITSET_H
+#define WE_GITSET_H
+
+#include <stddef.h>
+
+/** wpe_gitset_tracks - Is every change a branch's tracking of a remote the settings already name?
+ *  What the user gets: `git push -u` and `git switch dev` ask him nothing, and nothing else passes as they do. */
+int wpe_gitset_tracks(const char *from, const char *to);
+
+/** wpe_gitset_unshown - The first change the words @argv did not show.
+ *  @name, @n: receives its name and value for a sentence.  Return: 1 when there is one, 0 when the words
+ *  showed every change, -1 out of memory. */
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, char *name, size_t n);
+
+#endif /* WE_GITSET_H */

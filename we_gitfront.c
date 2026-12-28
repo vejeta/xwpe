@@ -11,6 +11,7 @@
 
 #include "we_fmt.h"
 #include "we_gitacts.h"
+#include "we_gitcopy.h"
 #include "we_gitdoor.h"
 #include "we_gitfront.h"
 #include "we_path.h"
@@ -20,6 +21,7 @@
 #define GF_LINK_HEAD  "git-"
 #define GF_SELF       "/proc/self/exe"
 #define GF_NULL       "/dev/null"
+#define GF_GONE       "git: The editor has gone. The repository's settings are as they were."
 #define GF_NOT_RUN    126
 #define GF_NOT_FOUND  127
 #define GF_SAY_MAX    (WPE_PATH_SIZE + 128)
@@ -137,52 +139,170 @@ static int gf_held(void *data, const char *name)
         access(folder, W_OK) != 0 && errno == EROFS;
 }
 
-/** gf_settings_held - Are the settings of the line's repository read-only here? */
-static int gf_settings_held(GfLine *l)
-{
- static const char *const words[] = { "rev-parse", "--git-common-dir", NULL };
- char common[WPE_PATH_SIZE], file[WPE_PATH_SIZE], at[WPE_PATH_SIZE];
- int i;
-
- if (gf_git(l, words, common, sizeof common) != 0 || WPE_FMT_WHOLE(file, "%s/config", common) != 0)
-  return 0;
- /* git answers from the folder "-C" leads to */
- at[0] = '\0';
- for (i = 1; i < l->options; i++)
-  if (strcmp(l->argv[i], "-C") == 0) {
-   const char *to = l->argv[++i];
-   char joined[WPE_PATH_SIZE];
-
-   if (to[0] == '/' || !at[0] ? WPE_FMT_WHOLE(joined, "%s", to) : WPE_FMT_WHOLE(joined, "%s/%s", at, to))
-    return 0;
-   memcpy(at, joined, sizeof at);
-  }
- if (at[0] && file[0] != '/') {
-  char joined[WPE_PATH_SIZE];
-
-  if (WPE_FMT_WHOLE(joined, "%s/%s", at, file) != 0)
-   return 0;
-  memcpy(file, joined, sizeof file);
- }
- return access(file, W_OK) != 0 && errno == EROFS;
-}
-
-/** gf_elsewhere - Is git told by its environment to work somewhere the editor would not see? */
+/** gf_elsewhere - Is git told by its environment to work somewhere else, or by settings of its own? */
 static int gf_elsewhere(void)
 {
- return getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_COMMON_DIR") || getenv("GIT_CONFIG");
+ return getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_COMMON_DIR") || getenv("GIT_CONFIG") ||
+        getenv("GIT_CONFIG_COUNT");
+}
+
+/** gf_say - A sentence of the editor's, where git says why it stops. */
+static void gf_say(const char *sentence)
+{
+ fputs(sentence, stderr);
+ fputc('\n', stderr);
+}
+
+/** gf_ask - Say @count texts at the door @fd and wait for the answer.  Return: 1 for yes, 0 for no, which is said. */
+static int gf_ask(int fd, int count, const char *const *texts)
+{
+ WpeGitdoorMsg answer;
+ int yes = 0;
+
+ memset(&answer, 0, sizeof answer);
+ if (fd < 0 || wpe_gitdoor_say(fd, count, texts) != 0 || wpe_gitdoor_hear(fd, &answer) != 1 || answer.count < 2)
+  gf_say(GF_GONE);
+ else if (strcmp(answer.text[0], WPE_GITDOOR_YES) == 0)
+  yes = 1;
+ else
+  gf_say(answer.text[1]);
+ wpe_gitdoor_forget(&answer);
+ return yes;
+}
+
+/** gf_may_run - Ask the user for the line @argv.  Return: 1 for yes. */
+static int gf_may_run(int fd, int argc, char *const *argv)
+{
+ const char *texts[WPE_GITDOOR_TEXTS];
+ char cwd[WPE_PATH_SIZE];
+ int i;
+
+ if (!getcwd(cwd, sizeof cwd))
+  return 0;
+ texts[0] = WPE_GITDOOR_ASK;
+ texts[1] = cwd;
+ texts[2] = GF_NAME;
+ for (i = 1; i < argc; i++)
+  texts[i + 2] = argv[i];
+ return gf_ask(fd, argc + 2, texts);
+}
+
+/** gf_keep - Have the editor write the settings git left in the copy.  Return: 1 when they stand. */
+static int gf_keep(int fd, const WpeGitcopy *c)
+{
+ const char *texts[4];
+ char *left = wpe_gitcopy_text(c);
+ int kept, own = -1;
+
+ if (left && strcmp(left, c->from) == 0) {
+  free(left);
+  return 1;
+ }
+ if (fd < 0)
+  fd = own = wpe_gitdoor_connect(WPE_GITDOOR_PATH);
+ texts[0] = WPE_GITDOOR_KEEP;
+ texts[1] = c->common;
+ texts[2] = c->from;
+ texts[3] = left ? left : "";
+ kept = left && gf_ask(fd, 4, texts);
+ if (own >= 0)
+  close(own);
+ free(left);
+ return kept;
+}
+
+/**
+ * gf_submodule_clone - Bring the submodule of `submodule add` into its own folder first.
+ *
+ * Git keeps a new submodule's repository among the held names, where neither it nor a later commit in the
+ * submodule could write.  One that is there already is taken as it is, and keeps its git folder in itself.
+ * Return: the status of the clone, 0 when nothing had to be cloned.
+ */
+static int gf_submodule_clone(const GfLine *l, int argc)
+{
+ char *words[WPE_GITACT_WORDS + 8], *url = NULL, *path = NULL;
+ int i, n, plain = 0;
+
+ for (n = 0; n <= l->options; n++)
+  words[n] = l->argv[n];
+ words[n++] = "clone";
+ for (i = l->options + 3; i < argc; i++) {
+  char *w = l->argv[i];
+  const int option = !plain && w[0] == '-';
+
+  if (option && strcmp(w, "--") == 0) {
+   plain = 1;
+  } else if (option && (strcmp(w, "-b") == 0 || strcmp(w, "--branch") == 0 || strcmp(w, "--depth") == 0 ||
+                        strcmp(w, "--reference") == 0) && i + 1 < argc) {
+   words[n++] = w;
+   words[n++] = l->argv[++i];
+  } else if (option && strcmp(w, "--name") == 0) {
+   i++;
+  } else if (option && (strcmp(w, "-q") == 0 || strcmp(w, "--quiet") == 0)) {
+   words[n++] = w;
+  } else if (!option && !url) {
+   url = w;
+  } else if (!option) {
+   path = w;
+  }
+ }
+ if (!url || strncmp(url, "./", 2) == 0 || strncmp(url, "../", 3) == 0 || (path && access(path, F_OK) == 0))
+  return 0;                       /* git's own word on it: a relative one is looked up from the remote */
+ words[n++] = "--";
+ words[n++] = url;
+ if (path)
+  words[n++] = path;
+ words[n] = NULL;
+ return wpe_gitcopy_run(NULL, l->real, words);
+}
+
+/** gf_reaches - Can a git on a copy do the act @act of @l, or does it write a held name beside the settings? */
+static int gf_reaches(const WpeGitAct *act, const GfLine *l)
+{
+ const char *sub = l->argv[l->options + 1];
+
+ if (act->cls == WPE_GITACT_PASS || (act->opens & (WPE_GITACT_INFO | WPE_GITACT_WORKTREE)))
+  return 0;
+ if (!(act->opens & WPE_GITACT_MODULES))
+  return 1;
+ sub = sub ? l->argv[l->options + 2] : NULL;
+ return sub && strcmp(sub, "update") != 0 && strcmp(sub, "absorbgitdirs") != 0;
+}
+
+/** gf_on_copy - Run the line on a copy of the settings, asked first when it is no mere tracking.
+ *  Return: the status, or -1 when the line is git's own business. */
+static int gf_on_copy(const WpeGitAct *act, const GfLine *l, int argc, const WpeGitAsk *ask)
+{
+ const int asks = act->cls == WPE_GITACT_SETTINGS;
+ WpeGitcopy copy;
+ int fd = -1, status = -1;
+
+ if (wpe_gitcopy_make(&copy, ask) != 0)
+  return -1;
+ if (!asks || (fd = wpe_gitdoor_connect(WPE_GITDOOR_PATH)) >= 0) {
+  status = asks && !gf_may_run(fd, argc, l->argv) ? 1 : 0;
+  if (!status && (act->opens & WPE_GITACT_MODULES) && strcmp(l->argv[l->options + 2], "add") == 0)
+   status = gf_submodule_clone(l, argc);
+  if (!status) {
+   status = wpe_gitcopy_run(&copy, l->real, l->argv);
+   if (!gf_keep(fd, &copy) && !status)
+    status = 1;
+  }
+ }
+ if (fd >= 0)
+  close(fd);
+ wpe_gitcopy_drop(&copy);
+ return status;
 }
 
 int wpe_gitfront_asked(int argc, char **argv)
 {
  static char *expanded[WPE_GITACT_WORDS + 1], text[WPE_PATH_SIZE];
  const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
- char cwd[WPE_PATH_SIZE];
  WpeGitAsk ask;
  WpeGitAct act;
  GfLine line;
- char *first = argv[0];
- int count, status;
+ int count;
 
  line.real = wpe_gitfront_real();
  if (!line.real || strcmp(name, GF_NAME) != 0 || argc > WPE_GITACT_WORDS || gf_elsewhere() ||
@@ -202,13 +322,7 @@ int wpe_gitfront_asked(int argc, char **argv)
   line.argv = argv;
  }
  act = wpe_gitact_judge(argc, argv, &ask);
- if (act.cls == WPE_GITACT_PASS || (act.opens != WPE_GITACT_WORKTREE && !gf_settings_held(&line)) ||
-     !getcwd(cwd, sizeof cwd))
-  return -1;
- argv[0] = (char *)GF_NAME;
- status = wpe_gitdoor_ask(WPE_GITDOOR_PATH, cwd, argc, argv);
- argv[0] = first;
- return status;
+ return gf_reaches(&act, &line) ? gf_on_copy(&act, &line, argc, &ask) : -1;
 }
 
 int wpe_gitfront_say_unstarted(const char *path)

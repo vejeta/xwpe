@@ -22,6 +22,8 @@
 
 # --- the owners ---
 we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; asked again after EINTR, EAGAIN goes back to poll
+we_gitfront.c|gf_first_line|1|handshake||the front over a session's git, a program of its own, reads the answer of the git it asked; asked again after EINTR
+we_gitdoor.c|wpe_gitdoor_hear|1|loop|gd_own|the editor's end does not wait and is read when the loop says it is readable; the front's end is a program of the session that waits for the user's answer
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_hold_on_fd|1|child||a held start reads the helper's words when the loop says the channel is readable, within the start's own deadline, and asks again after EINTR
 we_child.c|wpe_child_hold_on_gate|1|loop|wpe_test_hold_open|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away

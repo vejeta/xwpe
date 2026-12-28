@@ -1,0 +1,309 @@
+/* we_gitserve.c -- the editor's end of the door a session's git comes to.  See we_gitserve.h.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "we_ai.h"
+#include "we_contain.h"
+#include "we_fdloop.h"
+#include "we_fmt.h"
+#include "we_gitdoor.h"
+#include "we_gitscan.h"
+#include "we_gitserve.h"
+#include "we_gitset.h"
+#include "we_path.h"
+#include "we_read.h"
+#include "we_testseam.h"
+#include "we_write.h"
+
+#define SERVE_LEAF       "git-door"
+#define SERVE_CALLERS    8
+#define SERVE_LOCK_TAIL  ".lock"     /* git's own rule: who writes a file holds this name beside it */
+#define SERVE_SAID       512
+
+#define SERVE_NO         "git: The answer was no. Nothing was changed."
+#define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
+#define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
+#define SERVE_MEANWHILE  "git: The repository's settings were changed meanwhile. Run the command again."
+#define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
+
+/** What a caller waits for. */
+typedef enum { SERVE_IDLE, SERVE_MAY_RUN, SERVE_MAY_KEEP } ServeWait;
+
+/** One front at the door. */
+typedef struct {
+ int fd, id;
+ ServeWait wait;
+ int put;                         /* its question is before the user */
+ int shown;                       /* the user said yes to the words in @line */
+ WpeGitdoorMsg line;              /* the ASK: the folder and the words */
+ WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
+ char more[SERVE_SAID];           /* what the words did not show */
+} ServeCaller;
+
+static ServeCaller *serve_callers[SERVE_CALLERS];
+static WpeGitserveAsker serve_asker;
+static int serve_door = -1, serve_next_id = 1;
+
+static void serve_ask_next(void);
+
+/** serve_say - Answer the message of @c with @word and the sentence @why. */
+static void serve_say(ServeCaller *c, const char *word, const char *why)
+{
+ const char *texts[2];
+
+ texts[0] = word;
+ texts[1] = why;
+ wpe_ai_trace("git door: %s %s", word, why);
+ if (wpe_gitdoor_say(c->fd, 2, texts) != 0)
+  wpe_ai_trace("git door: nobody took the answer");
+ wpe_gitdoor_forget(&c->now);
+ c->wait = SERVE_IDLE;
+ c->put = 0;
+}
+
+/** serve_drop - The caller at @i is gone: take its question back and free it. */
+static void serve_drop(int i)
+{
+ ServeCaller *c = serve_callers[i];
+
+ serve_callers[i] = NULL;
+ wpe_fd_del(c->fd);
+ close(c->fd);
+ if (c->put && serve_asker)
+  serve_asker(c->id, "", 0, NULL, NULL);
+ wpe_gitdoor_forget(&c->line);
+ wpe_gitdoor_forget(&c->now);
+ free(c);
+}
+
+/** serve_read - The settings @path holds now.  Return: a text to free, or NULL. */
+static char *serve_read(const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
+ WpeReadOutcome outcome;
+ size_t len = 0;
+
+ return wpe_read_text(path, &ask, &len, &outcome);
+}
+
+/**
+ * serve_write - Write @to into the file @path itself, when it still holds @from.
+ *
+ * The bytes go into the file that is there, whose hold stays; the whole new text is on the disk beside it
+ * first, and a write that fails puts the old text back.
+ * Return: NULL, or why it was not written (@said may hold the sentence).
+ */
+static const char *serve_write(const char *path, const char *from, const char *to, char *said, size_t n)
+{
+ WpeWriteAside aside;
+ WpeWriteOutcome o;
+ char *now = serve_read(path);
+ const int same = now && strcmp(now, from) == 0;
+
+ free(now);
+ if (!same)
+  return SERVE_MEANWHILE;
+ if (wpe_write_aside_make(&aside, path, WPE_WRITE_NOFOLLOW, to, &o) == 0) {
+  aside.in_place = 1;
+  if (wpe_write_aside_commit(&aside, to, &o) == 0)
+   return NULL;
+ }
+ if (wpe_write_sentence(said, n, &o, WPE_WRITE_THEN_NOTHING_MORE) != 0)
+  wpe_fmt_shown(said, n, "git: %s: %s", path, strerror(o.err));
+ return said;
+}
+
+/** serve_keep - Write the text the caller @c left, under git's own lock, and answer it. */
+static void serve_keep(ServeCaller *c)
+{
+ char path[WPE_PATH_SIZE], lock[WPE_PATH_SIZE], said[WPE_WRITE_SENTENCE_MAX];
+ const char *why = SERVE_LOCKED;
+ int fd;
+
+ if (wpe_git_config_path(c->now.text[1], path, sizeof path) != 0 ||
+     WPE_FMT_WHOLE(lock, "%s" SERVE_LOCK_TAIL, path) != 0) {
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+  return;
+ }
+ fd = open(lock, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+ if (fd >= 0) {
+  close(fd);
+  why = serve_write(path, c->now.text[2], c->now.text[3], said, sizeof said);
+  if (unlink(lock) != 0)
+   wpe_ai_trace("git door: the lock stays: %s", strerror(errno));
+ }
+ serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
+}
+
+/** serve_judge_keep - Is the text of @c written at once, asked by name, or refused? */
+static void serve_judge_keep(ServeCaller *c)
+{
+ const char *from = c->now.text[2], *to = c->now.text[3];
+ int unshown;
+
+ if (c->now.count != 4 || !wpe_contain_git_holds(c->now.text[1])) {
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+  return;
+ }
+ unshown = wpe_gitset_tracks(from, to) ? 0 :
+           wpe_gitset_unshown(from, to, c->shown ? c->line.count - 2 : 0, c->line.text + 2, c->more, sizeof c->more);
+ if (unshown == 0) {
+  serve_keep(c);
+  return;
+ }
+ if (unshown < 0)
+  c->more[0] = '\0';
+ c->wait = SERVE_MAY_KEEP;
+}
+
+/** serve_hear - One whole message of @c. */
+static void serve_hear(ServeCaller *c)
+{
+ const char *what = c->now.text[0];
+
+ if (strcmp(what, WPE_GITDOOR_KEEP) == 0) {
+  serve_judge_keep(c);
+ } else if (strcmp(what, WPE_GITDOOR_ASK) == 0 && c->now.count > 2) {
+  wpe_gitdoor_forget(&c->line);
+  c->line = c->now;               /* the words are kept for the text that follows them */
+  memset(&c->now, 0, sizeof c->now);
+  c->shown = 0;
+  c->more[0] = '\0';
+  c->wait = SERVE_MAY_RUN;
+ } else {
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+ }
+}
+
+/** serve_on_caller - A front said something, or went away. */
+static void serve_on_caller(int fd, void *data)
+{
+ ServeCaller *c = data;
+ int i, heard;
+
+ for (i = 0; i < SERVE_CALLERS && serve_callers[i] != c; i++)
+  ;
+ if (i == SERVE_CALLERS)
+  return;
+ heard = wpe_gitdoor_hear(fd, &c->now);
+ if (heard < 0 || (heard && c->wait != SERVE_IDLE))
+  serve_drop(i);                  /* gone, or it speaks while its question waits */
+ else if (heard)
+  serve_hear(c);
+ serve_ask_next();
+}
+
+/** serve_question - Put the question of @c. */
+static void serve_question(ServeCaller *c)
+{
+ static char *const nameless[] = { "git", NULL };
+ const int has_line = c->line.count > 2;
+
+ c->put = 1;
+ serve_asker(c->id, has_line ? c->line.text[1] : "", has_line ? c->line.count - 2 : 1,
+             has_line ? c->line.text + 2 : nameless, c->wait == SERVE_MAY_KEEP ? c->more : NULL);
+}
+
+/** serve_ask_next - One question at a time: put the oldest that waits, or answer no where nobody asks. */
+static void serve_ask_next(void)
+{
+ ServeCaller *oldest = NULL;
+ int i;
+
+ for (i = 0; i < SERVE_CALLERS; i++) {
+  ServeCaller *c = serve_callers[i];
+
+  if (!c || c->wait == SERVE_IDLE)
+   continue;
+  if (c->put)
+   return;
+  if (!oldest || c->id < oldest->id)
+   oldest = c;
+ }
+ if (!oldest)
+  return;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_GIT_ASKED_YES) != 0)
+  wpe_gitserve_answer(oldest->id, 1);
+ else if (serve_asker)
+  serve_question(oldest);
+ else
+  wpe_gitserve_answer(oldest->id, 0);
+}
+
+void wpe_gitserve_answer(int id, int yes)
+{
+ int i;
+
+ for (i = 0; i < SERVE_CALLERS; i++) {
+  ServeCaller *c = serve_callers[i];
+
+  if (!c || c->id != id || c->wait == SERVE_IDLE)
+   continue;
+  if (c->wait == SERVE_MAY_KEEP && yes)
+   serve_keep(c);
+  else if (c->wait == SERVE_MAY_KEEP)
+   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_KEPT);
+  else
+   serve_say(c, yes ? WPE_GITDOOR_YES : WPE_GITDOOR_NO, yes ? "" : SERVE_NO);
+  c->shown = yes;
+  serve_ask_next();
+  return;
+ }
+}
+
+/** serve_on_door - Somebody is at the door; with all places taken they are sent away. */
+static void serve_on_door(int listener, void *data)
+{
+ const int fd = wpe_gitdoor_accept(listener);
+ ServeCaller *c;
+ int i;
+
+ (void)data;
+ if (fd < 0)
+  return;
+ for (i = 0; i < SERVE_CALLERS && serve_callers[i]; i++)
+  ;
+ c = i < SERVE_CALLERS ? calloc(1, sizeof *c) : NULL;
+ if (c && wpe_fd_add(fd, POLLIN,serve_on_caller, c) != 0) {
+  free(c);
+  c = NULL;
+ }
+ if (!c) {
+  close(fd);
+  return;
+ }
+ c->fd = fd;
+ c->id = serve_next_id++;
+ serve_callers[i] = c;
+}
+
+void wpe_gitserve_asker_set(WpeGitserveAsker ask)
+{
+ serve_asker = ask;
+}
+
+void wpe_gitserve_begin(void)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ char path[WPE_PATH_SIZE];
+
+ if (serve_door >= 0)
+  return;
+ if (wpe_own_dir(WPE_OWN_RUN, NULL, WPE_OWN_LOOK, &d, &o) != 0 ||
+     wpe_path_join(path, sizeof path, d.path, SERVE_LEAF) != 0 || (serve_door = wpe_gitdoor_listen(path)) < 0) {
+  wpe_ai_trace("git door: not opened: %s", strerror(errno));
+  return;
+ }
+ if (wpe_fd_add(serve_door, POLLIN,serve_on_door, NULL) != 0) {
+  close(serve_door);
+  serve_door = -1;
+  return;
+ }
+ wpe_contain_git_door_set(path);
+}

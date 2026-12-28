@@ -114,12 +114,15 @@ int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
 /* Is @dir the folder a repository keeps for a linked worktree of its own? */
 int wpe_git_is_worktree_folder(const char *dir);
 
-/** wpe_git_setting_is_plain - Is the setting @name (as typed, "remote.up.url") with @value one git or everyday
- *  work writes, naming no program? */
-int wpe_git_setting_is_plain(const char *name, const char *value);
+/* The path of the settings of the git folder @common.  0, or -1 when it does not fit. */
+int wpe_git_config_path(const char *common, char *out, size_t n);
+
+/** wpe_git_setting_is_plain - Is the setting @key ("remote.url": no name between, lower case) with @value one
+ *  git or everyday work writes, naming no program? */
+int wpe_git_setting_is_plain(const char *key, const char *value);
 
 /**
- * wpe_git_runs_programs -Could the user's git run a program this repository brought with it?
+ * wpe_git_runs_programs - Could the user's git run a program this repository brought with it?
  * @common: the folder that holds its config and hooks; @gitdir: its git folder; @what: receives the first such
  * thing ("hooks/pre-commit", "config core.fsmonitor").
  * Return: 1 when it could, else 0.

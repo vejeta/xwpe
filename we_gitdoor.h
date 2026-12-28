@@ -1,7 +1,10 @@
-/* we_gitdoor.h -- the door a session's git knocks on to have the repository's settings changed.
+/* we_gitdoor.h -- the talk between the front over a session's git and the editor.
  *
- * The front over git (we_gitfront.h) sends the words and the folder; the editor asks the user and answers
- * with what the one approved git printed and its status.  Both ends of that talk are here.
+ * Two things are said through it, each a list of texts:
+ *   WPE_GITDOOR_ASK, the folder, the words of the line   -> _YES, or _NO and a sentence
+ *   WPE_GITDOOR_KEEP, the repository's common folder, the text git started from, the text it left
+ *                                                        -> _YES, or _NO and a sentence
+ * An ASK that was answered yes counts for the KEEP that follows on the same connection.
  *
  * Plain C: sockets and the owner of formatted text. */
 #ifndef WE_GITDOOR_H
@@ -9,46 +12,44 @@
 
 #include <stddef.h>
 
-#include "we_gitacts.h"
-
 /* Where a session finds the door, beside the real git. */
 #define WPE_GITDOOR_PATH   "/run/xwpe-git/door"
-#define WPE_GITDOOR_MAX    (64u * 1024u)   /* the largest request and the largest answer */
 
-/* What the front says when the editor ends before its answer. */
-#define WPE_GITDOOR_GONE        "git: The editor has gone. Nothing was changed.\n"
-#define WPE_GITDOOR_GONE_BEGUN  "git: The editor has gone. The change may not be complete.\n"
+#define WPE_GITDOOR_ASK    "ask"
+#define WPE_GITDOOR_KEEP   "keep"
+#define WPE_GITDOOR_YES    "yes"
+#define WPE_GITDOOR_NO     "no"
 
-/** One request as the editor has it. */
+#define WPE_GITDOOR_MAX    (512u * 1024u)  /* the bytes of one message */
+#define WPE_GITDOOR_TEXTS  1040            /* the texts of one message */
+
+/** One message, as far as it has arrived. */
 typedef struct {
- int fd;                                  /* the connection, -1 when none */
- char *text;                              /* the request's bytes */
- const char *cwd;                         /* the folder the line was typed in */
- char *argv[WPE_GITACT_WORDS + 1];        /* the words, argv[0] is "git" */
- int argc;
-} WpeGitRequest;
+ unsigned char head[4];
+ size_t got;                      /* bytes read, the four of the head included */
+ char *bytes;
+ int count;
+ char *text[WPE_GITDOOR_TEXTS + 1];
+} WpeGitdoorMsg;
 
-/** wpe_gitdoor_ask - The front's end: ask for @argv typed in @cwd and print the answer.
- *  Return: the status to end with, or -1 when there is no door to ask at. */
-int wpe_gitdoor_ask(const char *path, const char *cwd, int argc, char *const *argv);
+/** wpe_gitdoor_connect - Go to the door at @path.  Return: a descriptor, or -1 when there is none. */
+int wpe_gitdoor_connect(const char *path);
 
-/** wpe_gitdoor_listen - Open the door at @path.  Return: its descriptor, or -1 (errno). */
+/** wpe_gitdoor_listen - Open the door at @path.  Return: its descriptor, which does not wait, or -1 (errno). */
 int wpe_gitdoor_listen(const char *path);
 
-/** wpe_gitdoor_take - Read the next request from the door @listener into @r.
- *  Return: 0, or -1 when there is none or it could not be read whole (nothing to close). */
-int wpe_gitdoor_take(int listener, WpeGitRequest *r);
+/** wpe_gitdoor_accept - The next one at the door @listener.  Return: a descriptor that does not wait, or -1. */
+int wpe_gitdoor_accept(int listener);
 
-/** wpe_gitdoor_gone - Has the one who asked gone away? */
-int wpe_gitdoor_gone(const WpeGitRequest *r);
+/** wpe_gitdoor_say - Send @count texts.  Return: 0, or -1 when they are too long or the other end is gone. */
+int wpe_gitdoor_say(int fd, int count, const char *const *texts);
 
-/** wpe_gitdoor_begun - Tell the one who asked that git runs now. */
-void wpe_gitdoor_begun(const WpeGitRequest *r);
+/** wpe_gitdoor_hear - Take what has arrived of a message on @fd.
+ *  Return: 1 when @m is whole, 0 when more is to come (a descriptor that waits never gives it), -1 when the
+ *  other end is gone or says what is no message.  Free @m with wpe_gitdoor_forget before the next one. */
+int wpe_gitdoor_hear(int fd, WpeGitdoorMsg *m);
 
-/** wpe_gitdoor_answer - Give @status and @n bytes of @out to the one who asked, and close. */
-void wpe_gitdoor_answer(WpeGitRequest *r, int status, const char *out, size_t n);
-
-/** wpe_gitdoor_close - Close without an answer and free the request. */
-void wpe_gitdoor_close(WpeGitRequest *r);
+/** wpe_gitdoor_forget - Free a message and make it ready for the next one. */
+void wpe_gitdoor_forget(WpeGitdoorMsg *m);
 
 #endif /* WE_GITDOOR_H */

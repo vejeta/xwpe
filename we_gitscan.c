@@ -722,16 +722,13 @@ static int gs_key_is_plain(const char *key, const char *value)
  return 0;
 }
 
-int wpe_git_setting_is_plain(const char *name, const char *value)
+int wpe_git_config_path(const char *common, char *out, size_t n)
 {
- const char *first = strchr(name, '.'), *last = strrchr(name, '.');
- char key[GS_KEY_MAX];
- size_t i;
+ return wpe_path_join(out, n, common, GS_CONFIG) == 0 ? 0 : -1;
+}
 
- if (!first || wpe_fmt_whole(key, sizeof key, "%.*s%s", (int)(first - name), name, last) != 0)
-  return 0;
- for (i = 0; key[i]; i++)
-  key[i] = (char)tolower((unsigned char)key[i]);
+int wpe_git_setting_is_plain(const char *key, const char *value)
+{
  return gs_key_is_plain(key, value);
 }
 
