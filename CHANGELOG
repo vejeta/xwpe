@@ -3623,6 +3623,10 @@ Changes
   that Python stops at its next line, and now also that ^F2 Quit ends the
   session.
 
+* Under pdb, a Pause pressed right after Run or a step stops the script.  When
+  pdb had not yet read the Run, the editor showed it as stopped while it ran
+  on, and no line was marked.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

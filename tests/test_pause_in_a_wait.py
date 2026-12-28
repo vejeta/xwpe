@@ -8,6 +8,7 @@ the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
 import shutil
+import signal
 import sys
 
 import pytest
@@ -132,6 +133,28 @@ def test_pause_in_a_python_call_that_does_not_return_names_the_way_out(tmp_path)
         w.key(CTRL_G, "i", delay=0.5)
         assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] and "^F2 Quit" in w.display()[-1],
                           PAUSE_STOP_S, what="the words that name the way out"), _text(w)
+
+
+PY_COUNTS = "n = 0\nwhile True:\n    n += 1\n"
+
+
+# Run and Pause typed faster than pdb reads them stop the script all the same.  pdb is held still while
+# the two keys arrive, so both are there before it has read either.
+# @scenario SC-debug-172
+def test_pause_that_reaches_pdb_before_the_run_does_stops_the_script(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        pdb = w.running("python3")[0]
+        os.kill(pdb, signal.SIGSTOP)
+        try:
+            w.key(CTRL_G + "r" + CTRL_G + "i", delay=1.0)
+        finally:
+            os.kill(pdb, signal.SIGCONT)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() is not None,
+                          PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
 # A script of his that lies in a folder named like the interpreter's library (lib/python3) is his: the

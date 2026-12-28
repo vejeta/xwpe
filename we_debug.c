@@ -2574,6 +2574,8 @@ static int e_d_interrupt_debugger(void)
  return(e_d_signal_debugger(SIGINT));
 }
 
+static int e_d_pdb_signal_when_taken(int sig);             /* (below) */
+
 /**
  * e_d_pdb_interrupt - Pause or a breakpoint change under pdb.
  *
@@ -2584,11 +2586,15 @@ static int e_d_interrupt_debugger(void)
  * (E_D_PDB_HAND_FMT) and which does nothing to a process that has none.
  * The user gets the script stopped on its next line, whatever key set it
  * going, and his Ctrl-C handler is left alone.
- * Return: 0 when the signal was sent, -1 when there is no debugger.
+ * A signal that met pdb before it had read that command would be answered at
+ * its prompt and the script would run on unstopped, so it is held until pdb
+ * says it is going on (e_d_pdb_command_taken).
+ * Return: 0 when the signal was sent or is held, -1 when there is no
+ * debugger.
  */
 static int e_d_pdb_interrupt(void)
 {
- return(e_d_signal_debugger(e_d_run.cont ? SIGINT : SIGURG));
+ return(e_d_pdb_signal_when_taken(e_d_run.cont ? SIGINT : SIGURG));
 }
 
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
@@ -18600,6 +18606,9 @@ static int e_d_pdb_answer_place(const char *kept, E_D_PDB_SPILL *sp,
 
 /* The prompt pdb ends every answer with: the program stopped. */
 #define E_D_PDB_PROMPT "(Pdb) "
+/* The line pdb writes when it has read a command that sets the script going
+   (E_D_PDB_HAND_FMT). */
+#define E_D_PDB_GOES_ON "(pdb goes on)\n"
 /* How many times a stop in Python's own code is stepped past, looking for
    the script's own lines, before the run is left where it is. */
 #define E_D_PDB_INTERNAL_STEPS_MAX 100
@@ -18624,9 +18633,24 @@ typedef struct {
  int pause_seen;                /* Pause: the script's line is known: */
  char pause_file[E_D_STOP_PATH_MAX];   /* its file */
  int pause_line;                       /* and line */
+ int command_unread;            /* pdb has not said it took the run's command */
+ int held_signal;               /* the interrupt that waits for it, or 0 */
 } E_D_PDB_RUN;
 
 static E_D_PDB_RUN e_d_pdb_run;
+
+/**
+ * e_d_pdb_signal_when_taken - Send pdb @sig, or keep it for the moment pdb
+ * says it has read the run's command.
+ * Return: 0 when it was sent or is kept, -1 when there is no debugger.
+ */
+static int e_d_pdb_signal_when_taken(int sig)
+{
+ if (!e_d_pdb_run.command_unread)
+  return(e_d_signal_debugger(sig));
+ e_d_pdb_run.held_signal = sig;
+ return(0);
+}
 
 /**
  * e_d_pdb_answer_reset - Start reading a new answer from pdb.
@@ -18639,6 +18663,39 @@ static void e_d_pdb_answer_reset(void)
  memset(&e_d_pdb_run.spill, 0, sizeof e_d_pdb_run.spill);
  e_d_step_reply_init(&e_d_pdb_run.reply);
  e_d_pdb_run.returned = 0;
+ e_d_pdb_run.command_unread = 1;
+ e_d_pdb_run.held_signal = 0;
+}
+
+/**
+ * e_d_pdb_command_taken - pdb has read the command that sets the script
+ * going: an interrupt the user asked for meanwhile goes out now, and stops
+ * the script.
+ */
+static void e_d_pdb_command_taken(void)
+{
+ int sig = e_d_pdb_run.held_signal;
+
+ e_d_pdb_run.command_unread = 0;
+ e_d_pdb_run.held_signal = 0;
+ if (sig)
+  e_d_signal_debugger(sig);
+}
+
+/**
+ * e_d_pdb_take_goes_on - Take pdb's own line that it is going on
+ * (E_D_PDB_GOES_ON) out of its answer.
+ */
+static void e_d_pdb_take_goes_on(E_D_STEP_REPLY *r)
+{
+ char *mark = strstr(r->buf, E_D_PDB_GOES_ON);
+ int len = (int)strlen(E_D_PDB_GOES_ON);
+
+ if (!mark)
+  return;
+ memmove(mark, mark + len, (size_t)(r->buf + r->len - (mark + len)) + 1);
+ r->len -= len;
+ e_d_pdb_command_taken();
 }
 
 /* The interpreter whose folders are asked for: the one that runs pdb. */
@@ -18764,10 +18821,16 @@ static int e_d_pdb_feed(FENSTER *f)
    e_d_note_output_closed();
    fed = E_D_FEED_GONE;
   }
-  else if (strstr(r->reply.buf, E_D_PDB_PROMPT))
-   fed = E_D_FEED_STOPPED;
+  else
+  {
+   e_d_pdb_take_goes_on(&r->reply);
+   if (strstr(r->reply.buf, E_D_PDB_PROMPT))
+    fed = E_D_FEED_STOPPED;
+  }
  }
  fcntl(wfildes[0], F_SETFL, flags);
+ if (fed == E_D_FEED_STOPPED)
+  e_d_pdb_command_taken();     /* a command it refused is read as well */
  return(fed);
 }
 
@@ -30452,9 +30515,12 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
+ "ed=[]\\n" \
  "def after(stop,line):\\n" \
- " del d.postcmd\\n" \
- " sys.stdin=tty()\\n" \
+ " if stop:\\n" \
+ "  d.allow_kbdint=False\\n" \
+ "  print('(pdb goes on)',file=d.stdout,flush=True)\\n" \
+ " if ed: ed.clear(); sys.stdin=tty()\\n" \
  " return stop\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
@@ -30470,7 +30536,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " old=m.Pdb.__init__\\n" \
  " m.Pdb.__init__=init\\n" \
  " r=sys.modules.get('readline')\\n" \
- " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): d.postcmd=after\\n" \
+ " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): ed.append(1)\\n" \
+ " d.postcmd=after\\n" \
  "\",{})"
 #define E_D_PDB_HAND_TRACE "pdb is asked to give the script the terminal"
 #define E_D_PDB_HAND_REFUSED_FMT "Debugger stopped: pdb did not give the script a terminal: %s"
