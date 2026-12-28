@@ -487,12 +487,43 @@ static const char *gf_home_found(const char *name, size_t n)
  return NULL;
 }
 
+/** wpe_gitfacts_next_homeless - See we_gitfacts.h. */
+int wpe_gitfacts_next_homeless(size_t *at, char *name, size_t sz)
+{
+ for (; *at < gf_nhomes; (*at)++)
+  if (!gf_homes[*at].home[0] && wpe_path_copy(name, sz, gf_homes[*at].name) == 0) {
+   (*at)++;
+   return 1;
+  }
+ return 0;
+}
+
+static void gf_homeless_answers_stale(void);
+
+/** gf_home_back - git has a home now for a name it had none for: keep it, and ask again for what lacked it. */
+static void gf_home_back(const char *name, const char *home)
+{
+ size_t i;
+ char *h;
+
+ for (i = 0; i < gf_nhomes; i++)
+  if (strcmp(gf_homes[i].name, name) == 0 && !gf_homes[i].home[0] && home[0] && (h = strdup(home)) != NULL) {
+   free(gf_homes[i].home);
+   gf_homes[i].home = h;
+   gf_homeless_answers_stale();
+  }
+}
+
 /** wpe_gitfacts_home_set - See we_gitfacts.h. */
 void wpe_gitfacts_home_set(const char *name, const char *home)
 {
  char *n, *h;
 
- if (gf_nhomes >= GF_HOMES_MAX || gf_home_found(name, strlen(name)))
+ if (gf_home_found(name, strlen(name))) {
+  gf_home_back(name, home);
+  return;
+ }
+ if (gf_nhomes >= GF_HOMES_MAX)
   return;
  n = strdup(name);
  h = strdup(home);
@@ -704,7 +735,7 @@ static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir
  char path[WPE_PATH_SIZE];
 
  gf_home_note(f, value);
- if (!value[0] ||gf_expand(f, value, path, sizeof path) != 0)
+ if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, dir, path, 1, 1) != 0)
   return -1;
@@ -927,6 +958,7 @@ typedef struct {
  char *dir;                     /* the workspace the answer was asked for; NULL: slot free */
  WpeGitFacts facts;
  WpeRunHashes ids;              /* the state of every config file the answer came from */
+ int stale;                     /* to be asked again, and still the last answer if git then refuses */
 } GfCacheEntry;
 
 /** gf_place_is_read_config - Is this place a file git reads (a config file, or an include that may not be there yet)? */
@@ -997,7 +1029,7 @@ const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
 {
  GfCacheEntry *e = gf_cache_find(dir);
 
- if (!e)
+ if (!e || e->stale)
   return NULL;
  return gf_cache_fresh(e) ? &e->facts : NULL;
 }
@@ -1169,6 +1201,7 @@ static const WpeGitFacts *gf_cache_hold(const char *dir, WpeGitFacts *f, WpeRunH
  e->ids = *now;
  wpe_runhash_init(now);
  e->facts.held = 1;
+ e->stale = 0;
  wpe_gitfacts_free(f);
  return &e->facts;
 }
@@ -1223,9 +1256,17 @@ void wpe_gitfacts_homes_retry(void)
   free(gf_homes[i].home);
  }
  gf_nhomes = kept;
+ gf_homeless_answers_stale();
+}
+
+/** gf_homeless_answers_stale - The kept answers that lacked a home are to be asked again. */
+static void gf_homeless_answers_stale(void)
+{
+ size_t i;
+
  for (i = 0; i < GF_CACHE_MAX; i++)
   if (gf_cache[i].dir && gf_cache[i].facts.homeless)
-   gf_cache_drop(&gf_cache[i]);
+   gf_cache[i].stale = 1;
 }
 
 /** wpe_gitfacts_cache_clear - See we_gitfacts.h. */

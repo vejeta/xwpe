@@ -6450,6 +6450,7 @@ static int ws_protect_home(int where, int access, const char *root, const char *
 }
 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+static void ws_homes_ask_again(const char *root);
 static int ws_protect_git_places(int where, int access, const char *root, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 static void ws_projects_say_partial(FENSTER *f);
@@ -6534,6 +6535,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  if (!rp) return WPE_SCOPE_OUTSIDE;              /* no usable root: nothing is inside, so the caller asks */
  if (!pp) return WPE_SCOPE_OUTSIDE;
  if (access == WPE_SCOPE_READ) ws_collect_read_grants(&grants, &ngrants);
+ if (access == WPE_SCOPE_WRITE) ws_homes_ask_again(rp);
  where = wpe_scope_classify(rp, (const char *const *)grants, ngrants, pp, access,
                             resolved, sizeof resolved);
  wpe_ai_free_list(grants, ngrants);
@@ -15270,6 +15272,30 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  }
  wpe_ai_trace("gitfacts for the edit tool places=%d files=%d", (int)kept->n, (int)kept->nfiles);
  return kept;
+}
+
+/**
+ * ws_homes_ask_again - Before a write is judged, ask git again for the "~name" homes it had none of.
+ * @root: the workspace.
+ *
+ * What the user gets: a user database that comes back in the middle of a task does not let a write into a hooks
+ * folder behind such a name through unasked.  A config whose names all have a home costs nothing; each name
+ * without one costs a start of git at each write.  Esc, or the limit, leaves every write of the task asking.
+ */
+static void ws_homes_ask_again(const char *root)
+{
+ char rroot[WPE_PATH_RESOLVED_MAX], name[WPE_PATH_SIZE];
+ WpeAiWaitScope scope;
+ size_t at = 0;
+ int how;
+
+ if (!wpe_gitfacts_next_homeless(&at, name, sizeof name) ||
+     wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED || ws_facts_is_given_up(rroot))
+  return;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+ while (ws_git_home_learn(name) == 0 && wpe_gitfacts_next_homeless(&at, name, sizeof name)) {}
+ how = wpe_ai_wait_scope_leave(&scope);
+ if (how != WPE_AI_WAIT_WHOLE) ws_facts_give_up(rroot, how);
 }
 
 /**
