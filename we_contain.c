@@ -9085,7 +9085,8 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
 {
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
-     contain_view_git_elsewhere(v, in ? in->path : NULL) ||contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
+     contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_host_grants_make(v) ||
+     contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
