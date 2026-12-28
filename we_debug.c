@@ -7508,6 +7508,7 @@ static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
 static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id);
@@ -7745,7 +7746,9 @@ static char e_d_place_why[E_D_BRK_MSG_MAX];
 static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
                         char *place, size_t n)
 {
- if (syntax != E_D_SYNTAX_PDB && syntax != E_D_SYNTAX_JDB)
+ if (syntax == E_D_SYNTAX_PDB)
+  file = e_d_brk_pdb_name(file);
+ else if (syntax != E_D_SYNTAX_PDB_CLEAR && syntax != E_D_SYNTAX_JDB)
   file = e_d_brk_name(syntax, file);
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
@@ -7802,6 +7805,49 @@ static E_D_BRK_GONE *e_d_brk_gone;
 static int e_d_brk_ngone;
 
 /**
+ * e_d_path_below_program - The path of @file from the folder of the program
+ * that is debugged.
+ * Return: a part of @file, or NULL when it lies elsewhere.
+ */
+static const char *e_d_path_below_program(const char *file)
+{
+ char main_path[WPE_PATH_SIZE];
+ const char *folder_end;
+ size_t len;
+
+ if (!e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path))
+  return(NULL);
+ folder_end = strrchr(main_path, DIRC);
+ if (!folder_end)
+  return(NULL);
+ len = folder_end - main_path + 1;
+ if (strncmp(file, main_path, len))
+  return(NULL);
+ return(file + len);
+}
+
+/**
+ * e_d_brk_pdb_name - What pdb's "b" is told the file @file is called: its
+ * whole path, but with a comma in it the path from the script's folder.
+ *
+ * pdb reads a comma as the end of the place, and there is no way to quote it.
+ * It looks a path that is not whole up from the script's folder, so a script
+ * in a folder with a comma in its name stops on its breakpoints too.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_pdb_name(const char *file)
+{
+ const char *below;
+
+ if (!strchr(file, ','))
+  return(file);
+ below = e_d_path_below_program(file);
+ if (!below)
+  return(file);
+ return(below);
+}
+
+/**
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
  * called, so the breakpoint is set, and cleared, in the one the user marked:
  * its name alone, as a program's debug data has it; its whole path when the
@@ -7814,9 +7860,7 @@ static int e_d_brk_ngone;
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
 {
  const char *name = e_ds_file_last_name(file);
- char main_path[WPE_PATH_SIZE];
- const char *folder_end;
- size_t len;
+ const char *below;
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
@@ -7827,13 +7871,11 @@ static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
   if (strcmp(e_d_brk_gone[i].file, file) &&
       !strcmp(e_ds_file_last_name(e_d_brk_gone[i].file), name))
    return(file);
- if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
-     e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) &&
-     (folder_end = strrchr(main_path, DIRC)) != NULL)
+ if (syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI)
  {
-  len = folder_end - main_path + 1;
-  if (!strncmp(file, main_path, len))
-   return(file + len);
+  below = e_d_path_below_program(file);
+  if (below)
+   return(below);
  }
  return(name);
 }
@@ -21357,7 +21399,7 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
  if (e_deb_type == DEB_PDB && set)
   told = e_d_place_verb("b %s\n", E_D_SYNTAX_PDB, path, line, out, size);
  else if (e_deb_type == DEB_PDB)
-  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB, path, line, out, size);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
   e_d_brk_jdb_class(file, cls, sizeof(cls));
@@ -29394,8 +29436,8 @@ static int e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
  char path[WPE_PATH_SIZE];
 
  e_d_gp_place_of(g->file, path, sizeof path);
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, path, g->line, cmd,
-                       n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR, path, g->line,
+                       cmd, n));
 }
 
 /**
@@ -29554,8 +29596,8 @@ static int e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
  if (set)
   return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
                         e_d_cursor_brk.line, cmd, n));
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
-                       e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR,
+                       e_d_cursor_brk.path, e_d_cursor_brk.line, cmd, n));
 }
 
 /* step: Go to cursor's own breakpoint goes at the first stop after it.

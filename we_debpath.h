@@ -57,7 +57,8 @@ int e_d_read_tty_name(int fd, char *out, size_t n);
 typedef enum {
 	E_D_SYNTAX_GDB,         /* gdb's line interface and console */
 	E_D_SYNTAX_GDB_MI,      /* inside an MI string of -break-insert */
-	E_D_SYNTAX_PDB,
+	E_D_SYNTAX_PDB,         /* its "b", which reads a comma as the end of the place */
+	E_D_SYNTAX_PDB_CLEAR,   /* its "clear", which does not */
 	E_D_SYNTAX_JDB,         /* a class name, not a file */
 	E_D_SYNTAX_DBX,
 	E_D_SYNTAX_XDB,

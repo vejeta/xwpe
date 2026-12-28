@@ -18076,6 +18076,31 @@ def test_pdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_pat
 
 
 # @scenario SC-debug-05
+def test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name(tmp_path):
+    """pdb reads a comma as the end of a place.  In "one, two" the script's own
+    breakpoint and a module's both stop, and one taken off in the session does
+    not stop again."""
+    folder = tmp_path / "one, two"
+    folder.mkdir()
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    source = "import util\nfor i in range(3):\n    x = util.work()\nprint('after', x)\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "util.work()")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "util.work()"), START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in util" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
 def test_a_breakpoint_marks_only_the_file_of_the_folder_it_was_set_in(tmp_path):
     """Two files named util.py in two folders: the mark set in b/util.py does
     not show in a/util.py, and a toggle in a/util.py leaves b's in place."""

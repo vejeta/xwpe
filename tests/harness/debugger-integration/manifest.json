@@ -706,6 +706,7 @@
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_function_a_library_calls_goes_to_his_own_caller", "status": "new", "needs": ["dlv", "go", "rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_recursion_returns_to_the_call_that_made_it", "status": "new", "needs": ["rustc", "gdb", "lldb-dap"]},
   {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_after_a_finish_cut_short_by_a_breakpoint_run_goes_to_the_end", "status": "new", "needs": ["rustc", "lldb-dap"]},
-  {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_thread_does_not_stop_where_another_thread_returns", "status": "new", "needs": ["rustc", "lldb-dap"]}
+  {"id": "SC-debug-181", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_finish_out_of_a_library.py::test_finish_in_a_thread_does_not_stop_where_another_thread_returns", "status": "new", "needs": ["rustc", "lldb-dap"]},
+  {"id": "SC-debug-05", "requirement": "Stepping and the mark", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name", "status": "new", "needs": ["python3"]}
  ]
 }
