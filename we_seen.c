@@ -651,10 +651,16 @@ void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s)
  if (wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL) m->moment_at = s->seen_birth;
 }
 
-/** wpe_seen_made_before - Is an object older than a moment?  (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
+/** wpe_seen_birth_told - Does the system say when this object was made?  (we_seen.h) */
+int wpe_seen_birth_told(const WpeSeen *s)
+{
+ return(wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL);
+}
+
+/** wpe_seen_made_before - Is an object older than a moment? (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
 int wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m)
 {
- if (!wpe_seen_known(s) || !s->seen_has_birth || s->seen_birth_trust != WPE_SEEN_BIRTH_KERNEL) return(0);
+ if (!wpe_seen_birth_told(s)) return(0);
  if (s->seen_birth.tv_nsec == 0) return(s->seen_birth.tv_sec < m->moment_at.tv_sec);
  return(seen_time_later(&m->moment_at, &s->seen_birth));
 }

@@ -986,7 +986,39 @@ Bugs fixed in 1.6.x:
   yours that git does not have, and that a command moved over one it has, goes there too
   before the old text comes back, also when the review is answered at the next start; r
   wrote over it, and it was the only one.  An editor killed between the two goes on
-  with r at its next start.  Rows: tests/test_ai_revert_basket.py.
+  with r at its next start, and a, which keeps the changes, no longer leaves the name
+  empty or half written: your file comes back from the wastebasket, or the old text is
+  put back, and a line says which.  r now writes down the file it is at, so an editor
+  killed while it writes leaves no file empty or half written for good: the next start's
+  r or a finishes that one, and no other, so what you cut off another file since stays
+  cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
+  the run had replaced by a link gets its old text back where the checkpoint holds it.
+  Rows: tests/test_ai_revert_basket.py.
+* While r went through many files its box could be up and Esc do nothing: a file written in
+  between took the key.  Esc stops the revert, and the files not reached are shown again.
+  Rows: tests/test_ai_revert_basket.py.
+* After the editor was killed in the middle of r, and its note of the file in hand was lost
+  or damaged, the old text of a half-written file was dropped with the review.  The file is
+  left and named, the review waits, and f offers the old text.
+  Rows: tests/test_ai_revert_basket.py.
+* After r and the way back, a second r wrote over your file again with no copy in the
+  wastebasket, if you had emptied it meanwhile.  It goes there again now.
+  Rows: tests/test_ai_revert_basket.py.
+* Without git, a file of yours that a command had moved over another one was written over
+  by r.  It goes into the wastebasket first now, as with git.
+  Rows: tests/test_ai_revert_basket.py.
+* After you emptied the wastebasket yourself, r can put files into it again: it left a new
+  file in the project and said it could not move it.
+  Rows: tests/test_ai_revert_basket.py.
+* An empty folder that a command moved or removed did not come back with r, which could
+  still say that all changes were reverted.  It is made again and named.
+  Rows: tests/test_ai_revert_trees.py.
+* With a folder you keep closed, or a project of more than 20,000 names, r no longer says
+  ALL changes reverted while empty folders of the run stay.  It takes those the system
+  can date as made during the run, and says so where it cannot.
+  Rows: tests/test_ai_revert_trees.py.
+* An empty folder that r takes away, one you made while the run worked too, is now named
+  in the assistant pane.  Rows: tests/test_ai_revert_trees.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
   it away, and it was the only one.  Files that a package tool linked in from its store
