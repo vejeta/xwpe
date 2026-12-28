@@ -23,6 +23,8 @@ Bugs fixed in 1.6.x:
 * Debugging Rust under gdb, Messages showed gdb's own lines ("Breakpoint 5 at
   0x...", "[Detaching after vfork ...]") as if your program had printed them.
   It shows what the program prints.
+* Debugging Rust under gdb on a system with no pty to give the program, a
+  last text with no line end was never shown.  It stands above the exit line.
 * Pause in a Go program that computes, on a busy machine, said now and then that
   no line of your own is on the stack, and marked none.  It marks your line.
 * The manual says where Pause stops a Python script that sleeps: on the line of

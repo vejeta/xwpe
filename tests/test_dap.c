@@ -1100,6 +1100,98 @@ static void test_program_output_starts_at_the_process_event(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* A program with a terminal of its own writes there: what such an adapter
+ * says under "stdout" is its own and stays out, and what it says under
+ * "stderr" still reaches the user. */
+static void test_a_program_with_a_terminal_keeps_the_adapters_stdout_out(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_program_terminal(s, "/dev/pts/none");
+ process_event(conn, s, "{\"name\":\"p\",\"isLocalProcess\":false}");
+ output_event(conn, s, "stdout", "own word\\n");
+ CHECK(strstr(r.out, "own word") == NULL, "an adapter's own word was shown "
+                                          "as the program's");
+ output_event(conn, s, "stderr", "warning\\n");
+ CHECK(strstr(r.out, "warning") != NULL, "what the adapter said under stderr "
+                                         "was dropped");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* gdb's session, its program ended with no terminal: the engine asks gdb to
+   end the program's last line. Return: the question's seq. */
+static int end_of_a_gdb_program(int conn, e_dap_reader *rd, e_dap_session *s)
+{
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ process_event(conn, s, "{\"name\":\"p\",\"isLocalProcess\":false}");
+ put_msg(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING,
+       "the end was told before the last line was asked for");
+ return expect_request(conn, rd, "evaluate");
+}
+
+/* The mark gdb writes brings the last text with it: the host gets the text
+ * without the mark, and only then is the adapter disconnected.
+ * @scenario SC-debug-05 */
+static void test_the_last_line_comes_before_the_disconnect(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ seq = end_of_a_gdb_program(conn, &rd, s);
+ answer_plain(buf, sizeof buf, seq, "evaluate", 1);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the answer ended the run");
+ put_msg(conn, "{\"seq\":6,\"type\":\"event\",\"event\":\"output\","
+               "\"body\":{\"category\":\"stdout\","
+               "\"output\":\"tail\\u001e\\u001f\\n\"}}");
+ adapter_answers_the_end(conn, &rd, s, &r);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
+ CHECK(!strcmp(r.out, "tail"), "the last text, and it alone, must be shown");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A gdb that cannot run the question (no Python in it) holds nothing up. */
+static void test_a_refused_last_line_question_ends_the_program(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ seq = end_of_a_gdb_program(conn, &rd, s);
+ answer_plain(buf, sizeof buf, seq, "evaluate", 0);
+ put_msg(conn, buf);
+ adapter_answers_the_end(conn, &rd, s, &r);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* The breakpoint answer of TEST_FILE lines 6 (pending) and 9 (verified). */
 static void answer_breakpoints_pending(char *dst, size_t sz, int seq)
 {
@@ -3974,6 +4066,9 @@ int main(int argc, char **argv)
  RUN(test_pump_going_stopped_ended);
  RUN(test_only_a_launched_local_program_is_named);
  RUN(test_program_output_starts_at_the_process_event);
+ RUN(test_a_program_with_a_terminal_keeps_the_adapters_stdout_out);
+ RUN(test_the_last_line_comes_before_the_disconnect);
+ RUN(test_a_refused_last_line_question_ends_the_program);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_a_breakpoint_not_taken_with_no_words_says_so);
  RUN(test_frame_path_longer_than_1023_is_kept_whole);

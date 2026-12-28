@@ -11,6 +11,8 @@ Requires `rustc` and `gdb`.  Skips otherwise.
 import re
 import time
 
+import pytest
+
 from host_tools import needs
 from wpe_driver import WpeSession, expect_until
 
@@ -131,3 +133,51 @@ def test_gdbs_own_words_are_not_shown_as_the_programs(tmp_path):
         w._drain(1.0)
         leaked = [line for line in w.display() if any(word in line for word in GDB_OWN_WORDS)]
         assert not leaked, "gdb's own words stand in Messages:\n%s" % _text(w)
+
+
+# More rows than one read of a pipe takes, then a last text.
+TAIL_ROWS = 3000
+TAIL_PROG = (
+    "fn main() {\n"
+    "    let rows = %d;\n"                                        # line 2
+    "    for i in 0..rows {\n"
+    "        println!(\"row {}\", i);\n"
+    "    }\n"
+    "    print!(\"%%s\", \"%%s\");\n"
+    "}\n"
+) % TAIL_ROWS
+TAIL_FIRST_LINE = 2
+NO_PTY = {"XWPE_TEST_FAULT": "openpty:9"}      # every try for a terminal fails
+END_LINE = "Program exited with code 0"
+END_S = 90
+
+
+def _rows_above_the_end_line(w, count):
+    """The text of the @count rows of Messages above the program's end line."""
+    disp = list(w.display(drain=0))
+    at = max(i for i, row in enumerate(disp) if END_LINE in row)
+    return [row[1:-1].rstrip() for row in disp[at - count:at]]
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("adapter", [
+    "gdb", pytest.param("lldb", marks=needs("lldb-dap"))])
+@pytest.mark.parametrize("last_text,shown", [
+    ("the-tail", ["row %d" % (TAIL_ROWS - 1), "the-tail"]),
+    ("the-tail\\n", ["row %d" % (TAIL_ROWS - 1), "the-tail"]),
+], ids=["no-line-end", "line-end"])
+def test_a_rust_program_with_no_terminal_keeps_its_last_text(tmp_path, adapter, last_text, shown):
+    """With no pty to be had the adapter carries what the program prints: the
+    text it ends on is shown, with a line end or without, and no empty row
+    stands between it and the end line."""
+    env = dict(NO_PTY, XWPE_DAP_ADAPTER=adapter)
+    with WpeSession(str(tmp_path), TAIL_PROG % ("{}", last_text), filename="main.rs",
+                    wait=2.0, env_extra=env) as w:
+        w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: w.mark_line() == TAIL_FIRST_LINE, END_S, "the stop at the breakpoint")
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: END_LINE in _text(w), END_S, "the program's end line")
+        assert _rows_above_the_end_line(w, len(shown)) == shown, \
+            "the program's last text is not above its end line:\n%s" % _text(w)

@@ -3837,6 +3837,10 @@ while True:
     if request is None:
         break
     command = request["command"]
+    if command == "evaluate" and "os.write(1" in request["arguments"]["expression"]:
+        answer(request)      # as gdb does: the mark it was asked to write comes back
+        event("output", {"category": "stdout", "output": "\x1e\x1f\n"})
+        continue
     if command == "disconnect":
         if MODE == "hang":
             continue
@@ -3875,7 +3879,10 @@ def _fake_gdb_session(tmp_path, mode):
         "python": sys.executable, "mode": mode})
     _write_script(bindir / "rustc", FAKE_RUSTC)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-           "XWPE_DAP_ADAPTER": "gdb"}
+           "XWPE_DAP_ADAPTER": "gdb",
+           # No pty to be had: the stand-in carries the program's words in its
+           # messages, as gdb does then.
+           "XWPE_TEST_FAULT": "openpty:9"}
     return WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
                       wait=1.5, env_extra=env)
 
