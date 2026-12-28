@@ -11262,8 +11262,8 @@ static char *ws_hook_report_note(int own, int *offer)
  "[ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || { cat \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" > %s; } 2>/dev/null; " \
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && { " \
- /* what `commit --only` itself will leave for the listed files, noted before its hooks run: a stop in a slow \
-    post-commit ends the line before the look below.  A file this cannot name (a link) stays as git leaves it. */ \
+ /* what `commit --only` itself will leave for the listed files, noted before its hooks run */ \
+ /* (a stop in a slow post-commit ends the line before the look below; a link stays as git leaves it) */ \
  "xargs -0 -n 1 sh -c 'p=${1#\":(top,literal)\"}; [ -f \"$p\" ] && [ ! -h \"$p\" ] || exit 0; " \
  "m=100644; [ ! -x \"$p\" ] || m=100755; " \
  "h=$(" WS_GIT_WORD " hash-object --path=\"$p\" -- \"$p\") && printf \"%%s %%s 0\\t%%s\\0\" $m \"$h\" \"$p\"' sh < " \

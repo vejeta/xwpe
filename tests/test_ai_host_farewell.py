@@ -209,10 +209,9 @@ def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypa
 
 
 def _writes_late(monkeypatch, turn_writes):
-    """An engine that writes late.txt a second after the end of its input, and early.txt in its turn when
-    @turn_writes.  The second is the engine's own slowness, inside the grace it is given; no row waits for it."""
-    source = ENGINE.replace("while KIND ==",
-                            "import time\ntime.sleep(1)\nopen('late.txt', 'w').write('late')\nwhile KIND ==")
+    """An engine that writes late.txt after the end of its input and its little work, and early.txt in its turn
+    when @turn_writes."""
+    source = ENGINE.replace("while KIND ==", "open('late.txt', 'w').write('late')\nwhile KIND ==")
     if turn_writes:
         source = source.replace('if KIND != "busy":', 'open("early.txt", "w").write("early")\nif KIND != "busy":')
     monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
@@ -227,7 +226,7 @@ def _next_start_names_the_late_file(tmp_path, env):
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         assert wait_screen(s, "late.txt", tmo=20), "\n".join(s.display())
         s.key("r", delay=0.8)
-        assert wait_until(s, lambda: "changeset revert" in trace.read_text(), 30), trace.read_text()[-1500:]
+        assert wait_trace(s, trace, "changeset revert all failed=", 30), trace.read_text()[-1500:]
     assert (tmp_path / "ws" / "late.txt").read_text() == "late", "r took away a file nobody saw the run leave"
 
 

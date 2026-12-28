@@ -32065,6 +32065,12 @@ static void ai_endwork_prepare(void)
 
 static void ai_end_runs(void);
 
+/** ai_leave_wait - The leaving editor waits, @ms at the most, until @gone says what it told to end has ended. */
+static void ai_leave_wait(int (*gone)(void), int ms, const char *what)
+{
+ (void)wpe_fd_wait_for(gone, ms, what);
+}
+
 /* The longest he waits for what the assistant's commands left running: the owner asks, and kills after its grace. */
 #define AI_LEAVE_PROGRAMS_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
 
@@ -32088,7 +32094,7 @@ static void ai_endwork_leave(void)
  ai_end_runs();
  if (wpe_child_rest_of_commands() > 0) {       /* first its programs end, then the look: what they wrote last is in the review */
   wpe_child_rest_end_all(SIGTERM);
-  (void)wpe_fd_wait_for(ai_programs_gone, AI_LEAVE_PROGRAMS_MS, "the assistant's programs to end");
+  ai_leave_wait(ai_programs_gone, AI_LEAVE_PROGRAMS_MS, "the assistant's programs to end");
   wpe_ai_changeset_stale();
  }
  ai_leave_save();
@@ -32169,7 +32175,7 @@ static void ai_endwork_last_words(void)
   return;
  wpe_timer_del(g_host_farewell_timer);       /* its look would open a review in an editor that is leaving */
  g_host_farewell_timer = WPE_TIMER_NONE;
- (void)wpe_fd_wait_for(ai_engine_gone, HOST_FAREWELL_MAX_MS, "the engine's last writes");
+ ai_leave_wait(ai_engine_gone, HOST_FAREWELL_MAX_MS, "the engine's last writes");
  if (g_host_farewell_serial != wpe_ai_checkpoint_serial())
   return;
  wpe_ai_checkpoint_engine(0);                /* as host_session_over, without the review */
