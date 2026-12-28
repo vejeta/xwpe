@@ -46,6 +46,7 @@ import pyte
 
 import build_config
 import gui_owner
+import host_tools
 import procinfo
 from test_utf8_border import SafeScreen
 
@@ -1057,6 +1058,12 @@ NO_SANDBOX_ASK = "no sandbox holds the command asked about"      # the editor's 
 QUESTION_SLEEPS = "question opens unarmed"                       # it opened behind the window the user types in
 
 
+def no_sandbox_here():
+    """Whether the editor may say that it has no sandbox: this host gives it none, or the run takes it away
+    (CONTAIN_FORCE_VARIABLE).  Anywhere else the words are a fault of the editor, and no row answers their question."""
+    return bool(os.environ.get(CONTAIN_FORCE_VARIABLE)) or not host_tools.fact_holds("namespaces")
+
+
 def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     """wait_until(@predicate), answering @key to each question the assistant asks of the user meanwhile.
 
@@ -1064,8 +1071,9 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     something every command asks (the taint rule, "no sandbox"), even at the policy auto: the question is the
     editor's rule and a row that is about something else answers it.  The trace at @path says each time a
     question opened; one @key is sent for each, but only for a question the editor said is that one (the line
-    NO_SANDBOX_ASK before it).  Any other question fails the row with the trace: where a sandbox holds the command
-    no question may open, and a fault of the consent rule must stay red.  Where a sandbox holds the command and
+    NO_SANDBOX_ASK before it), and only where there is no sandbox (no_sandbox_here).  Any other question fails the
+    row with the trace: where a sandbox holds the command no question may open, and a fault of the consent rule, or
+    of the editor's look for its sandbox, must stay red.  Where a sandbox holds the command and
     none opens, this is wait_until, except that a wait that runs out raises with the trace's tail and does not
     return False: a row that forgets to read the answer cannot go on.  A second wait of the same session goes on
     after the questions the first one answered.
@@ -1083,6 +1091,9 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
                     "a question opened that is not the one of a system with no sandbox (the trace has no %r "
                     "before it): the row is not about it and does not answer it:\n%s"
                     % (NO_SANDBOX_ASK, trace_tail_lines(text)))
+            if not no_sandbox_here():
+                raise AssertionError("the editor says no sandbox holds the command, and this host gives it one:\n"
+                                     + trace_tail_lines(text))
             if not _takes_his_answer(session, text, answered[0]):
                 return False
             answered[0] += 1

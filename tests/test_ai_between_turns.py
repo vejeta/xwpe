@@ -13,7 +13,7 @@ import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, OWED_S, Ws
-from wpe_driver import ALT, F2_KEY, wait_until
+from wpe_driver import ALT, F2_KEY, no_sandbox_here, wait_until
 
 pytestmark = pytest.mark.wpe_row_budget(150)
 
@@ -66,6 +66,7 @@ def _let_the_hooks_fix_in(ws):
         return HOOK_FIX_BOX in ws.trace() or HOOKS_ON_HIS_FILES in ws.trace()
     assert wait_until(s, asked, OWED_S, what="the hook's question"), ws.trace()[-1200:]
     if HOOKS_ON_HIS_FILES in ws.trace():
+        assert no_sandbox_here(), "the editor made no private copy, and this host gives it one:\n" + ws.trace()[-1200:]
         assert wait_until(s, lambda: "hooks run at a commit, and here" in shown(s), OWED_S, what="its words"), shown(s)
         s.key("y", delay=0.5)
         return False
