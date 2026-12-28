@@ -556,12 +556,15 @@ def test_a_hooks_folder_named_by_a_project_the_run_made_asks(tmp_path):
     assert not (ws / "shared" / "pre-commit").exists()
 
 
-def _release(fifo):
-    """Let the command that reads the fifo go on; False while nobody reads it yet."""
+def _release(fifo, while_it_waits=None):
+    """Let the command that reads the fifo go on; False while nobody reads it yet.  @while_it_waits is done once the
+    command is there and before it goes on."""
     try:
         fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     except OSError:
         return False
+    if while_it_waits:
+        while_it_waits()
     os.write(fd, b"\n")
     os.close(fd)
     return True
@@ -724,11 +727,9 @@ def test_a_config_that_changes_while_a_write_asks_git_is_asked_about_again(tmp_p
     held = HeldGit(tmp_path, ws, armed=False)
 
     def before(s):
-        def released():
-            if not held.armed.exists() and "agent auto-approve" in _trace(tmp_path):
-                held.arm()
-            return held.armed.exists() and _release(ws / "go")
-        assert wait_until(s, released, WAIT_RUN_SECONDS), _trace(tmp_path)[-1500:]
+        # armed once the command runs: the checkpoint taken before it asks git the same question, and a git held
+        # there is one the editor gives up on
+        assert wait_until(s, lambda: _release(ws / "go", held.arm), WAIT_RUN_SECONDS), _trace(tmp_path)[-1500:]
 
     def act():
         with open(ws / ".git" / "config", "a") as fh:
