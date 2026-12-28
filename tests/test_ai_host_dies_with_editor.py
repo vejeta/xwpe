@@ -30,6 +30,8 @@ SHELL_ENDED_FOR_S = 1.0      # in real seconds, for the editor to have looked at
 # A command whose job moves to a group of its own before it runs, which is what `timeout` does with its own.
 OWN_GROUP_AS_TIMEOUT_DOES = ("python3 -c 'import os; os.setpgid(0, 0); "
                              "os.execlp(\"python3\", \"python3\", \"%s\")'; true")
+# The same, left running by a shell that returns at once; the job takes its group around the time the shell ends.
+OWN_GROUP_AFTER_ITS_SHELL = OWN_GROUP_AS_TIMEOUT_DOES.replace("; true", " >/dev/null 2>&1 & echo started")
 
 pytestmark = [requires("enable-ai-agent-host"),
               pytest.mark.skipif(not procinfo.parent_death_signal(), reason="no parent-death signal on this system")]
@@ -94,7 +96,7 @@ def _end_by_number(pids):
             pass
 
 
-def _start_job(folder, force, deaf, command="python3 %s; true", tools=""):
+def _start_job(folder, force, deaf, command="python3 %s; true"):
     """An editor whose assistant runs @command, which runs a job under a shell; the job's name."""
     job = folder / "job.py"
     job.write_text("import signal\n"
@@ -106,8 +108,6 @@ def _start_job(folder, force, deaf, command="python3 %s; true", tools=""):
            "XWPE_AI_TRACE": str(folder / "a.trace")}
     if force:
         env["XWPE_AI_CONTAIN_FORCE"] = force
-    if tools:
-        env["XWPE_TEST_TOOLS"] = tools
     return WpeSession(str(folder), SEED, env_extra=env, filename="t.c"), str(job.name)
 
 
@@ -180,12 +180,12 @@ def _job_after_its_shell(s, folder):
 # @scenario SC-ai-host-dies-with-editor
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux ends a group the command made for itself")
 @pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM], ids=["killed", "asked-to-end"])
-@pytest.mark.parametrize("command", ["timeout 900 python3 %s >/dev/null 2>&1 & echo started",
+@pytest.mark.parametrize("command", [OWN_GROUP_AFTER_ITS_SHELL,
                                      "bash -c 'set -m; python3 %s >/dev/null 2>&1 & echo started'"],
-                         ids=["timeout", "job-control"])
+                         ids=["takes-a-group", "job-control"])
 def test_job_in_a_group_of_its_own_ends_after_its_shell_has_ended(tmp_path, command, sig):
     """The command has returned and its job, in a group of its own, runs on: it ends with the editor."""
-    session, _ = _start_job(tmp_path, "none", False, command, tools="timeout")
+    session, _ = _start_job(tmp_path, "none", False, command)
     (tmp_path / "job.py").write_text("import os, signal\n"
                                      "signal.alarm(%d)\n" % JOB_LIVES_S +
                                      "with open('job.pid', 'w') as fh:\n"

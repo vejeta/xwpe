@@ -101,9 +101,6 @@ tests/test_ai_advanced_limit.py WD=1
 # to the row's clock.  A hook that never ends is `exec tail -f /dev/null`,
 # with no clock.
 tests/test_ai_changeset.py WF=1
-# The `timeout` of this row is the program under test, for the group of its own that it makes: its 900 seconds
-# never pass and the row waits for nothing of it.
-tests/test_ai_host_dies_with_editor.py WF=1
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=2
