@@ -7,6 +7,7 @@ folder, and the next start takes back what is still only an intent to add when h
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_commit_killed.py
 """
 import os
+import shutil
 import signal
 
 import pytest
@@ -86,13 +87,16 @@ def test_the_next_start_takes_back_what_a_killed_commit_had_marked(tmp_path, he_
 
 
 # @scenario SC-ai-commit-killed-04
-@pytest.mark.parametrize("he_stages", [False, True], ids=["deleted", "staged-and-deleted"])
+@pytest.mark.parametrize("he_stages", ["", "as-it-is", "empty"],
+                         ids=["deleted", "staged-and-deleted", "staged-empty-and-deleted"])
 def test_the_mark_of_a_deleted_file_goes_and_staged_bytes_stay(tmp_path, he_stages):
     ws = Killed(tmp_path, hook_ends=1)
     with ws.start():
         ws.dies_in_the_hook()
     ws.hook_goes_on()
     if he_stages:
+        if he_stages == "empty":
+            (ws.dir / NEW[0]).write_text("")
         ws.git("add", NEW[0])
     (ws.dir / NEW[0]).unlink()
     with ws.start() as s:
@@ -149,9 +153,39 @@ def answers_runs_with_drop(ws, elsewhere):
     assert wait_screen(s, "nothing is removed by", 30), shown(s)
     s.key("/runs", delay=0.3)
     s.key("\r", delay=1.0)
-    assert wait_screen(s, "removes the copies of", 30), shown(s)
+    assert wait_screen(s, "removes the copies", 30), shown(s)       # the box breaks its words by the path's length
+    s._drain(1.6)                             # past the quiet second of the question
     s.key("n", delay=1.0)
     return s
+
+
+# @scenario SC-ai-commit-killed-07
+def test_when_git_cannot_take_the_marks_back_the_names_are_kept(tmp_path):
+    """An index git cannot read: nothing is mended, so the only list of the marks stays for a later time."""
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    ws.hook_goes_on()
+    index = ws.dir / ".git" / "index"
+    good = index.read_bytes()
+    index.write_bytes(b"not an index")
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        assert wait_screen(s, "did not take that back", 30), shown(s)
+        assert ws.left(), "the only list of the marks is gone"
+    index.write_bytes(good)
+
+
+# @scenario SC-ai-commit-killed-08
+def test_the_run_of_a_project_that_is_no_repository_any_more_is_dropped(tmp_path):
+    ws = Killed(tmp_path, hook_ends=1)
+    with ws.start():
+        ws.dies_in_the_hook()
+    ws.hook_goes_on()
+    shutil.rmtree(ws.dir / ".git")
+    with answers_runs_with_drop(ws, tmp_path / "elsewhere") as s:
+        assert wait_screen(s, "1 dropped", 30), shown(s)
+        assert not ws.left(), "the run is still there"
 
 
 # @scenario SC-ai-commit-killed-06

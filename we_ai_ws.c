@@ -11604,18 +11604,24 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
  */
 static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen)
 {
+ /* A folder that is no repository any more has no index to mend.  In a repository a step that git fails ends the
+    line with a failure, so the list of names is kept for the next time. */
  static const char not_made[] =
-  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
-  "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; "
-  /* a mark whose file he deleted holds the empty blob; a file he staged and then deleted holds his bytes, and stays */
-  "E=$(" WS_GIT_WORD " hash-object -t blob /dev/null); export E; xargs -0 -n 1 sh -c 'P=${1#\":(top,literal)\"}; "
-  "[ -e \"$P\" ] || [ -h \"$P\" ] || { set -- \"$P\" $(" WS_GIT_WORD " --literal-pathspecs ls-files -s -- \"$P\"); "
-  "[ \"$3\" != \"$E\" ] || printf \"%%s\\0\" \"$P\"; }' sh < \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- "
-  "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
-  "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
-  WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
+  "cd %s || exit 1; D=$PWD; while [ -n \"$D\" ] && [ ! -e \"$D/.git\" ]; do D=${D%%/*}; done; [ -n \"$D\" ] || exit 0; "
+  "T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\" && "
+  "{ if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
+  "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\" && "
+  /* of a file he deleted diff-files says nothing: its entry is a mark when the index has nothing staged for it, and
+     a file he staged, an empty one too, and then deleted has */
+  "xargs -0 -n 1 sh -c 'P=${1#\":(top,literal)\"}; [ -e \"$P\" ] || [ -h \"$P\" ] || { "
+  "L=$(" WS_GIT_WORD " --literal-pathspecs ls-files -- \"$P\") || exit 255; [ -z \"$L\" ] || { "
+  WS_GIT_WORD " --literal-pathspecs diff --cached --quiet --ita-invisible-in-index -- \"$P\"; "
+  "case $? in 0) printf \"%%s\\0\" \"$P\";; 1) ;; *) exit 255;; esac; }; }' sh < \"$" WS_ROOM_IN_VAR "/names\" "
+  ">> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; } && "
+  "{ if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only "
+  "--diff-filter=D HEAD -- < \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; } && "
+  "{ if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
+  WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi; }";
  WsRoomInput in[2];
  size_t nin = 0;
  int rc;
