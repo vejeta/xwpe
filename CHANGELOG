@@ -35,6 +35,11 @@ Bugs fixed in 1.6.x:
   the keys you were typing, as one about a changed header did during a project
   build.  Such a question is no longer shown there: a notice between two keys
   says what would have been asked, and you do the action again to answer it.
+* The jump to a compiler error could land in a file of the same name from
+  another folder: "sub/b.c" in your b.c, an error from a make run in sub/ in
+  the b.c above it, or, after the build, in the folder you started the editor
+  in.  It now opens the file the row names, and says "cannot find" when it is
+  not there.  Alt-T no longer starts over inside a file named with a folder.
 * With ~/.config, or git's folder in it, a link into a folder of dotfiles,
   the assistant's look at your git settings did not see them, and a hooks
   folder given there for another branch was written to without asking.

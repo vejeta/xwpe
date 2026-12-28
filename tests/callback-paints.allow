@@ -149,9 +149,9 @@ site|we_prog.c|e_run_program|e_repaint_desk|1|M5|reached from e_run_after_make
 site|we_prog.c|e_run_program|e_schirm|1|M5|reached from e_run_after_make
 site|we_prog.c|e_run_show_messages|e_refresh|1|M5|reached from e_run_show_messages
 site|we_prog.c|e_run_show_messages|e_schirm|1|M5|reached from e_run_show_messages
-site|we_prog.c|e_show_error|e_edit|1|M5|reached from e_d_step_next
+site|we_prog.c|e_err_go_to_file|e_edit|1|M5|reached from e_d_step_next
+site|we_prog.c|e_err_go_to_file|e_switch_window|1|M5|reached from e_d_step_next
 site|we_prog.c|e_show_error|e_schirm|1|M5|reached from e_d_step_next
-site|we_prog.c|e_show_error|e_switch_window|2|M5|reached from e_d_step_next
 site|we_prog.c|e_status_say|e_refresh|1|M5|reached from e_lsp_rq_waiting
 site|we_prog.c|e_status_say_until_key|e_refresh|1|M5|reached from e_d_bsp_notice
 site|we_wind.c|e_end_raise|e_switch_window|1|M5|reached from e_d_act_run_next and e_d_start_deliver_held, through a window's close

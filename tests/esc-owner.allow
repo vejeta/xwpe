@@ -267,7 +267,7 @@ K5|result|we_prog.c|e_run_options|1|returns the cancelled result code
 K5|loop|we_prog.c|e_run_serve_key|1|Run's own Ctrl-C reader: it interrupts the program, not an activity
 K5|loop|we_prog.c|e_run_text_serve_key|1|Run's own Ctrl-C reader: it interrupts the program, not an activity
 K5|result|we_prog.c|e_select_project|3|returns the cancelled result code
-K5|result|we_prog.c|e_show_error|1|returns the cancelled result code
+K5|result|we_prog.c|e_err_go_to_file|1|returns the cancelled result code
 K5|result|we_progn.c|e_p_beautify|2|a dialog's Cancel button code and its result
 K5|result|we_progn.c|e_program_opt|2|a dialog's Cancel button code and its result
 K5|word|we_term.c|e_find_key|1|compares a function key's number with 27, not a key with the escape byte

@@ -1,0 +1,148 @@
+"""A compiler error goes to the file it names, not to one of the same name.
+
+Two files are called b.c, one in the folder the build works in and one in
+sub/.  The jump to an error used to fall back to the name alone when the
+window was not found by the name as printed, and put the user in the other
+b.c; a row make printed between "Entering directory" and "Leaving directory"
+was read from the folder above; and after the build, a name was looked for in
+the folder the editor was started in first.
+
+make is real and each row it "compiles" is one it echoes.  Where the jump
+went is read from disk: a letter is typed where the cursor landed and saved.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_error_jump_folder.py
+"""
+import os
+
+import pytest
+
+from host_tools import needs
+from test_compile_and_messages import ALT_K, ALT_T, BUILD_WAIT, FIND_TIMEOUT, screen_text
+from wpe_driver import WpeSession, wait_screen
+
+pytestmark = needs("make")
+
+F2 = "\033OQ"
+LINES = 5
+BOOM = "%s:%d:1: error: boom"
+TOP, SUB, MAIN = "b.c", "sub/b.c", "t.c"
+
+
+def _body(what):
+    return "".join("/* %s %d */\n" % (what, n) for n in range(1, LINES + 1))
+
+
+def _tree(ws, rows, sub_make=False):
+    """ws with b.c, sub/b.c, a link to sub and a Makefile that prints @rows."""
+    (ws / "sub").mkdir(parents=True)
+    (ws / "link").symlink_to("sub")
+    (ws / TOP).write_text(_body("top"))
+    (ws / SUB).write_text(_body("sub"))
+    echo = "".join("\t@echo '%s'\n" % row for row in rows) + "\t@false\n"
+    if sub_make:
+        (ws / "Makefile").write_text("all:\n\t@$(MAKE) -C sub\n")
+        (ws / "sub" / "Makefile").write_text("all:\n" + echo)
+    else:
+        (ws / "Makefile").write_text("all:\n" + echo)
+
+
+def _session(cwd, opened=(), main=MAIN):
+    return WpeSession(str(cwd), "int t;\n", filename=main, args=opened, cols=120, rows=30)
+
+
+def _build(w, shown="boom"):
+    w.key(ALT_K, delay=0.8)
+    assert wait_screen(w, shown, tmo=BUILD_WAIT), screen_text(w)
+    w._drain(1.0)
+
+
+def _mark(w):
+    """Type a letter where the cursor is and save that window."""
+    w.key("Z", delay=0.4)
+    w.key(F2, delay=1.2)
+
+
+def _marked(ws):
+    """(file, line) of every letter typed into a b.c."""
+    found = []
+    for name in (TOP, SUB):
+        for n, line in enumerate((ws / name).read_text().splitlines(), 1):
+            if "Z" in line:
+                found.append((name, n))
+    return found
+
+
+OPENED = {"both": (TOP, SUB), "top": (TOP,), "sub": (SUB,), "none": ()}
+
+
+# @scenario SC-compile-42
+@pytest.mark.parametrize("sub_make", [False, True], ids=["by-path", "entering"])
+@pytest.mark.parametrize("opened", sorted(OPENED))
+def test_an_error_in_sub_goes_to_subs_file(tmp_path, opened, sub_make):
+    """The error is in sub/b.c, named with its folder or printed by the make of
+    sub/: the cursor lands there whichever b.c is open."""
+    _tree(tmp_path, [BOOM % (TOP if sub_make else SUB, 3)], sub_make)
+    with _session(tmp_path, OPENED[opened]) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
+# @scenario SC-compile-42
+@pytest.mark.parametrize("name, sub_make, wanted", [
+    ("./sub/b.c", False, SUB), ("sub/../b.c", False, TOP), ("link/b.c", False, SUB),
+    ("../b.c", True, TOP), ("./b.c", True, SUB),
+], ids=["dot", "up", "link", "sub-make-up", "sub-make-dot"])
+def test_the_folder_in_the_name_is_followed(tmp_path, name, sub_make, wanted):
+    """./, ../ and a link to the folder lead to the file they name."""
+    _tree(tmp_path, [BOOM % (name, 3)], sub_make)
+    with _session(tmp_path, OPENED["both"]) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _marked(tmp_path) == [(wanted, 3)], screen
+
+
+# @scenario SC-compile-42
+def test_a_name_no_file_answers_to_says_so_and_opens_no_other(tmp_path):
+    """gone/b.c is not there: the row says it cannot be found, and the open b.c
+    is not taken for it."""
+    _tree(tmp_path, [BOOM % ("gone/b.c", 3)])
+    with _session(tmp_path, OPENED["both"]) as w:
+        _build(w)
+        said = wait_screen(w, "cannot find gone/b.c", tmo=FIND_TIMEOUT)
+        _mark(w)
+        screen = screen_text(w)
+    assert said, screen
+    assert _marked(tmp_path) == [], screen
+
+
+# @scenario SC-compile-42
+def test_alt_t_walks_on_inside_a_file_named_with_its_folder(tmp_path):
+    """Two errors in sub/b.c: Alt-T from the first goes to the second, not back
+    to the start of the list."""
+    _tree(tmp_path, [BOOM % (SUB, 2), BOOM % (SUB, 4)])
+    with _session(tmp_path, OPENED["both"]) as w:
+        _build(w)
+        w.key(ALT_T, delay=1.5)
+        _mark(w)
+        screen = screen_text(w)
+    assert _marked(tmp_path) == [(SUB, 4)], screen
+
+
+# @scenario SC-compile-42
+def test_after_the_build_the_name_is_still_read_from_the_builds_folder(tmp_path):
+    """The editor was started one folder up, which has its own sub/b.c: Alt-T,
+    pressed after the build, opens the project's file."""
+    ws = tmp_path / "ws"
+    _tree(ws, [BOOM % (MAIN, 1), BOOM % (SUB, 3)])
+    (tmp_path / "sub").mkdir()
+    (tmp_path / SUB).write_text(_body("other"))
+    with _session(tmp_path, main="ws/" + MAIN) as w:
+        _build(w)
+        w.key(ALT_T, delay=1.5)
+        _mark(w)
+        screen = screen_text(w)
+    assert (tmp_path / SUB).read_text() == _body("other"), "the other folder's file was written:\n" + screen
+    assert _marked(ws) == [(SUB, 3)], screen

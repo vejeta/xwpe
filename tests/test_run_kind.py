@@ -300,12 +300,12 @@ def test_a_folders_scala_compiler_asks_again_before_its_scala_starts(tmp_path):
         assert _asked(s), "the folder's compiler was not asked:\n" + pn._text(s)
         s.key(RUN_IT, delay=2.0)
         asked_run = wait_screen(s, RUN_BOX, tmo=ASK_WAIT)
-        flat = _flat(s)
         s.key(ESC, delay=1.0)
         s._drain(1.0)
         pn._intact(s, "a folder's scalac with its own scala")
     assert asked_run, "the folder's scala was not asked about: %r" % kit.lines()
-    assert "sdk/scala" in flat, flat
+    # Read from the trace: the box wraps a path as long as the row's folder makes it.
+    assert "startcmd ask run/Scala %s T" % (sdk / "scala") in kit.trace(), kit.trace()
     assert not kit.starts("fscala"), "the folder's scala started: %r" % kit.lines()
     assert not kit.starts("fscalac"), "the build ran after No to Run: %r" % kit.lines()
 

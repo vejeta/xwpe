@@ -94,7 +94,8 @@ const char *e_get_start_symbol(void)
    first row of an include chain that leads to it), row the Messages row the
    entry was read from, kind what the compiler called it, colunit what x
    counts (E_COL_UNIT_*). */
-struct ERR_LI  {  char *file, *text, *srch;  int x, y, line, row, kind, colunit;  } *err_li = NULL;
+/* dir: the folder a relative @file is named from, or NULL */
+struct ERR_LI  {  char *file, *text, *srch, *dir;  int x, y, line, row, kind, colunit;  } *err_li = NULL;
 /* What a compiler's column counts: display columns (gcc 11 and later) or
    bytes of the line (clang, gcc before 11, gcc told to). */
 #define E_COL_UNIT_DISPLAY 0
@@ -4711,8 +4712,12 @@ static void e_build_say_pattern(BUFFER *b)
 int e_build_words_listed(FENSTER *f)
 {
  FENSTER *mf = e_find_or_create_messages(f->ed);
+ char cwd_saved[WPE_PATH_SIZE];
+ int cwd_chg = e_build_pushd(e_p_source_window(f->ed), cwd_saved, sizeof cwd_saved);
 
- e_make_error_list(mf);
+ e_make_error_list(mf);       /* the adapter built in the build's folder */
+ if (cwd_chg)
+  e_build_popd(cwd_saved);
  return(e_show_error(0, f));
 }
 
@@ -5436,62 +5441,66 @@ static char *e_err_locate_file(ECNT *cn, const char *name)
  return(NULL);
 }
 
+/**
+ * e_err_row_path - The file row @n of the error list names.
+ * @cn: the desktop; @n: a row of the list.
+ *
+ * A compiler's row is read from the folder it was printed in.  A row another
+ * tool filed has none and is looked for as e_err_locate_file does.
+ * Return: a new path the caller frees; no file need be there.
+ */
+static char *e_err_row_path(ECNT *cn, int n)
+{
+ char *name = err_li[n].file, *found;
+
+ if (name[0] == DIRC)
+  return(WpeStrdup(name));
+ if (err_li[n].dir)
+  return(e_mkfilename(err_li[n].dir, name));
+ found = e_err_locate_file(cn, name);
+ return(found ? found : WpeStrdup(name));
+}
+
+/**
+ * e_err_go_to_file - Put the window of row @n's file on top, opening it.
+ * @cn: the desktop; @n: a row of the list.
+ *
+ * Only that file will do: a window of the same name from another folder is
+ * left alone, and a file that is not there is said to be missing.
+ * Return: 0 when it is on top, 1 when it is missing, WPE_ESC when it could
+ * not be opened.
+ */
+static int e_err_go_to_file(ECNT *cn, int n)
+{
+ char *path = e_err_row_path(cn, n);
+ int i, ret = 0;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_build_window_holds(cn->f[i], path))
+   break;
+ if (i > 0 && i < cn->mxedt)
+  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ else if (i <= 0 && !e_p_file_exists(path))
+  ret = e_err_say_missing(cn->f[cn->mxedt], err_li[n].file);
+ else if (i <= 0 && e_edit(cn, path))
+  ret = WPE_ESC;
+ FREE(path);
+ return(ret);
+}
+
 /* show source-position of error number "n" from actual errorlist */
 int e_show_error(int n, FENSTER *f)
 {
  ECNT *cn = f->ed;
- BUFFER *b = e_window_text(cn->f[cn->mxedt]);
- int i, bg = 0, whole_path;
+ BUFFER *b;
+ int i, ret;
 
  if (!err_li || n >= err_num || n < 0)
   return(1);
  err_walked = 1;
  e_err_show_row_in_messages(cn, n);
- f = cn->f[cn->mxedt];
- if (err_li[n].file[0] == '.' && err_li[n].file[1] == DIRC)
-  bg = 2;
- whole_path = (err_li[n].file[0] == DIRC);
- if (!e_window_is_path(f, err_li[n].file+bg, whole_path))
- {
-  for (i = cn->mxedt - 1; i > 0; i--)
-  {
-   if (e_window_is_path(cn->f[i], err_li[n].file+bg, whole_path))
-   {
-    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-    break;
-   }
-  }
-  if (i <= 0)
-  {
-   /* Fallback: try matching by basename only.  Compilers like pdflatex
-      and py_compile report relative paths (e.g. "docs/examples/file.tex")
-      that don't match the open file's datnam ("file.tex"). */
-   char *_bn = strrchr(err_li[n].file + bg, '/');
-   if (_bn)
-   {
-    _bn++;  /* skip the '/' */
-    for (i = cn->mxedt; i > 0; i--)
-     if (e_window_title_is(cn->f[i], _bn))
-     {
-      e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-      break;
-     }
-   }
-   if (i <= 0)
-   {
-    char *where = e_err_locate_file(cn, err_li[n].file);
-
-    if (!where)
-     return(e_err_say_missing(f, err_li[n].file));
-    if (e_edit(cn, where))
-    {
-     FREE(where);
-     return(WPE_ESC);
-    }
-    FREE(where);
-   }
-  }
- }
+ if ((ret = e_err_go_to_file(cn, n)) != 0)
+  return(ret);
  b = e_window_text(cn->f[cn->mxedt]);
  /* a line past the end of the file lands on its last row: the owner clamps */
  e_buffer_cursor_set(b, e_buffer_row_of_line(b, err_li[n].line), 0);
@@ -5765,6 +5774,90 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
  return(ret);
 }
 
+/** e_err_list_free - Give the error list back and leave it empty. */
+static void e_err_list_free(void)
+{
+ int i;
+
+ if (!err_li)
+  return;
+ for (i = 0; i < err_num; i++)
+ {
+  if(err_li[i].file) FREE(err_li[i].file);
+  if(err_li[i].text) FREE(err_li[i].text);
+  if(err_li[i].srch) FREE(err_li[i].srch);
+  if(err_li[i].dir) FREE(err_li[i].dir);
+ }
+ FREE(err_li);
+ err_li = NULL;
+}
+
+/* What GNU make prints around the rows of a make it ran in another folder:
+   "make[1]: Entering directory '/path'".  Older ones open the quote with `. */
+#define E_MAKE_PREFIX "make"
+#define E_MAKE_ENTERS ": Entering directory "
+#define E_MAKE_LEAVES ": Leaving directory "
+#define E_MAKE_DEPTH_MAX 32
+
+/**
+ * e_err_make_folder - The folder a row says make entered.
+ * @row: a Messages row.
+ * Return: a new path the caller frees, or NULL when the row says no such thing.
+ */
+static char *e_err_make_folder(const char *row)
+{
+ const char *from, *to;
+ char *folder;
+
+ if (strncmp(row, E_MAKE_PREFIX, strlen(E_MAKE_PREFIX)) ||
+     !(from = strstr(row, E_MAKE_ENTERS)))
+  return(NULL);
+ from += strlen(E_MAKE_ENTERS);
+ if (*from != '\'' && *from != '`')
+  return(NULL);
+ from++;
+ to = strrchr(from, '\'');
+ if (!to || to == from || !(folder = MALLOC((size_t)(to - from) + 1)))
+  return(NULL);
+ memcpy(folder, from, (size_t)(to - from));
+ folder[to - from] = '\0';
+ return(folder);
+}
+
+/**
+ * e_err_note_folders - Say for every row of the list where its names are from.
+ * @b: the Messages text the list was read from; the list is in its row order.
+ *
+ * What the user gets: an error of a make run in sub/ opens the file in sub/,
+ * also when the jump is taken later from another folder.  A row make did not
+ * enclose is named from the folder the editor is in as the list is read,
+ * which is the one the build ran in.
+ */
+static void e_err_note_folders(BUFFER *b)
+{
+ char here[WPE_PATH_SIZE], *stack[E_MAKE_DEPTH_MAX];
+ int row, k = 0, depth = 0;
+
+ if (!getcwd(here, sizeof here))
+  return;
+ for (row = 0; row < b->mxlines && k < err_num; row++)
+ {
+  const char *text = (const char *)wpe_row_text(b, row, 0);
+  char *entered = e_err_make_folder(text);
+
+  if (entered && depth < E_MAKE_DEPTH_MAX)
+   stack[depth++] = entered;
+  else if (entered)
+   FREE(entered);
+  else if (depth && strstr(text, E_MAKE_LEAVES))
+   FREE(stack[--depth]);
+  for (; k < err_num && err_li[k].row <= row; k++)
+   err_li[k].dir = WpeStrdup(depth ? stack[depth - 1] : here);
+ }
+ while (depth)
+  FREE(stack[--depth]);
+}
+
 int e_make_error_list(FENSTER *f)
 {
  /* The list is read from the window the caller handed over, which is the
@@ -5773,19 +5866,11 @@ int e_make_error_list(FENSTER *f)
     as the compiler's output. */
  BUFFER *b = e_window_text(f);
  struct e_p_run run;
- int i, ret;
+ int ret;
 
- if (err_li)
- {
-  for (i = 0; i < err_num; i++)
-  {
-   if(err_li[i].file) FREE(err_li[i].file);
-   if(err_li[i].text) FREE(err_li[i].text);
-   if(err_li[i].srch) FREE(err_li[i].srch);
-  }
-  FREE(err_li);
- }
+ e_err_list_free();
  err_li = MALLOC(sizeof(struct ERR_LI) * b->mxlines);
+ memset(err_li, 0, sizeof(struct ERR_LI) * b->mxlines);
  err_num = 0;
  err_walked = 0;
  g_build_pattern_say[0] = '\0';
@@ -5793,6 +5878,7 @@ int e_make_error_list(FENSTER *f)
  ret = e_p_scan_messages(f, b, &run);
  e_p_say_costly_row(&run);
  e_p_run_end(&run);
+ e_err_note_folders(b);
  return(ret);
 }
 
@@ -5806,17 +5892,7 @@ int e_make_error_list(FENSTER *f)
 int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
 {
  int i;
- if (err_li)
- {
-  for (i = 0; i < err_num; i++)
-  {
-   if(err_li[i].file) FREE(err_li[i].file);
-   if(err_li[i].text) FREE(err_li[i].text);
-   if(err_li[i].srch) FREE(err_li[i].srch);
-  }
-  FREE(err_li);
-  err_li = NULL;
- }
+ e_err_list_free();
  err_num = 0;
  err_no = 0;
  err_walked = 0;
@@ -5828,6 +5904,7 @@ int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
   err_li[i].file = WpeStrdup(files[i] ? files[i] : "");
   err_li[i].text = WpeStrdup(texts && texts[i] ? texts[i] : "");
   err_li[i].srch = NULL;
+  err_li[i].dir = NULL;
   err_li[i].x = 0;
   err_li[i].y = ys ? ys[i] : 0;
   err_li[i].row = err_li[i].y;
@@ -5842,28 +5919,18 @@ int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts)
  * e_err_row_in_window - Does row @n of the error list name the file in @f?
  * @n: a row of the list; @f: a window.
  *
- * The same rule e_show_error applies when it opens a row: a row written as
- * "name" or "./name" is compared to the window's file name, a row written
- * with a directory to the window's full name.  Lets Alt-T and Alt-V step
- * within the file the user is in before moving to the next file's rows.
+ * The same rule e_show_error applies when it opens a row.  Lets Alt-T and
+ * Alt-V step within the file the user is in before moving to the next file's
+ * rows.
  *
  * Return: 1 when the row belongs to the window's file, else 0.
  */
 static int e_err_row_in_window(int n, FENSTER *f)
 {
- int bg = 0, same;
- char *filename;
+ char *path = e_err_row_path(f->ed, n);
+ int same = e_build_window_holds(f, path);
 
- if (err_li[n].file[0] == '.' && err_li[n].file[1] == DIRC)
-  bg = 2;
- if (err_li[n].file[0] == DIRC)
- {
-  filename = e_mkfilename(f->dirct, f->datnam);
-  same = !strcmp(err_li[n].file + bg, filename);
-  FREE(filename);
- }
- else
-  same = e_window_title_is(f, err_li[n].file + bg);
+ FREE(path);
  return(same);
 }
 
