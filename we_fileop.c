@@ -1589,11 +1589,12 @@ static int fileop_heap_enter(WpeFileOpHeap *h, const char *wb, int wbfd, const c
 /** wpe_fileop_heap_forget_gone - See we_fileop.h. */
 void wpe_fileop_heap_forget_gone(WpeFileOpHeap *h)
 {
- struct stat held, there;
+ WpeSeen held, there;
 
  if (h->fd < 0)
   return;
- if (fstat(h->fd, &held) == 0 && lstat(h->path, &there) == 0 && held.st_dev == there.st_dev && held.st_ino == there.st_ino)
+ if (wpe_seen_look_fd(h->fd, &held) == 0 && wpe_seen_look_name(h->path, 0, &there) == 0 &&
+     wpe_seen_judge(&held, &there) != WPE_SEEN_OTHER)       /* the number of a folder held open is given to no other */
   return;
  close(h->fd);
  wpe_fileop_heap_none(h);
