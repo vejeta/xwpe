@@ -1746,8 +1746,30 @@ def test_f8_after_the_last_line_of_a_script_ends_the_program_under_pdb(tmp_path)
             seen.append(w.mark_line())
         assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
                           what="the end of the program"), _text(w)
-        assert all(line is None or line <= PY_LINES for line in seen), \
-            "a line past his script was marked: %r" % (seen,)
+        # one step a line, one onto the end of the script, and the next ends the program
+        assert seen == list(range(1, PY_LINES + 1)) + [PY_LINES, None], seen
+
+
+# A value only a library's weak dictionary still knows goes as his function returns, and the library's
+# own code runs then: F8 stays in his script and reaches its end.
+PY_LETS_A_WEAK_VALUE_GO = ("import weakref\nclass T: pass\nd = weakref.WeakValueDictionary()\n"
+                           "def mine():\n    t = T()\n    d[1] = t\nmine()\nprint('done')\n")
+WEAK_LAST_LINE = 8
+
+
+# @scenario SC-debug-172
+def test_f8_past_a_return_that_runs_a_librarys_callback_stays_in_his_script(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_LETS_A_WEAK_VALUE_GO, filename="s.py", wait=2.0) as w:
+        _stop_on_line(w, 6)
+        for _ in range(8):
+            if PY_EXIT_WORDS % 0 in _text(w):
+                break
+            w.key(F8, delay=1.5)
+            assert "weakref.py" not in _text(w), _text(w)
+            assert (w.mark_line() or 0) <= WEAK_LAST_LINE, _text(w)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the program"), _text(w)
 
 
 # A library of his machine (below a site-packages folder) that calls his function, and a script that

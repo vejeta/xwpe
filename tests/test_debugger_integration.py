@@ -8338,6 +8338,39 @@ def test_a68g_that_ends_behind_an_open_menu_is_an_end_and_no_death(tmp_path):
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-13
+def test_a68g_that_is_gone_before_its_last_words_are_read_keeps_them(tmp_path):
+    """The editor hears that a68g ended before it has read what a68g wrote: the
+    program's last output is in Messages, and its end is said as an end."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 1, START_TIMEOUT_S)
+        (pid,) = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            os.kill(w.proc.pid, signal.SIGSTOP)      # the editor is held while a68g ends
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        try:
+            assert _wait_for(w, lambda: _is_over(pid), GOTO_TIMEOUT_S), "a68g should end"
+        finally:
+            os.kill(w.proc.pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
+                         and "+100000" in _screen(w)
+                         and "ended unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "the program's last output and its end")
+
+
+def _is_over(pid):
+    """Has the process @pid ended, waited for or not?"""
+    try:
+        with open("/proc/%d/stat" % pid) as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")
