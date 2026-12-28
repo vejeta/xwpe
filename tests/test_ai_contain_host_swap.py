@@ -6,7 +6,8 @@ never runs, and the pane says which folder was replaced, that the engine did not
 "exit 126", never only "session ended"), at 80 and at 40 columns.  Two ways end the start and both are
 read:
 
- * "itself": the folder is swapped for a link; bubblewrap refuses to mount on it;
+ * "itself": the folder is swapped for a link; bubblewrap refuses to mount on it (0.11 follows the link and finds
+   nothing to mount on, a later one names the link);
  * "folder": the folder is swapped for another real folder; bubblewrap mounts it, and the sandbox's
    first process finds it is not the one that was judged and refuses.
 
@@ -18,7 +19,7 @@ from build_config import requires
 from host_tools import needs
 from hosted_net_support import hosted_env, write_config, NET_WAIT_S, SEED
 import test_ai_contain_egress as base
-from wpe_driver import ALT, WpeSession, wait_until, pane_text_with_history
+from wpe_driver import ALT, WpeSession, pane_says, wait_until, pane_text_with_history
 
 pytestmark = [requires("enable-ai"), requires("enable-ai-agent-host"), needs("fact:namespaces")]
 
@@ -28,8 +29,9 @@ SWAP_FOLDER = "@folder"        # the seam's word for "an empty real folder inste
 NOTHING_RUN = "the engine did not run, "
 REPLACED = " was replaced while the engine was being started. Start it again once nothing is changing that folder"
 NEEDLES = [NOTHING_RUN, REPLACED]
-BY_MOUNT = "Can't mount on symlink destination"
-BY_HELPER = "a place was replaced after it was planned"
+BY_MOUNT = ("Can't mount on symlink destination", "Unable to mount source on destination: No such file or directory")
+BY_HELPER = ("a place was replaced after it was planned",)
+REASONS = [pytest.param("itself", BY_MOUNT, id="itself"), pytest.param("folder", BY_HELPER, id="folder")]
 WIDTHS = [80, 40]
 KEEP = "a"                     # the review's answer
 PANE_WINDOW = "\0332"          # Alt-2: the pane is the second window, his file the first
@@ -78,22 +80,16 @@ def _session(tmp_path, kind, cols):
 
 
 # @scenario SC-ai-review-engine-03
-@pytest.mark.parametrize("kind,reason", [("itself", BY_MOUNT), ("folder", BY_HELPER)])
+@pytest.mark.parametrize("kind,reason", REASONS)
 def test_an_engine_that_never_ran_has_nothing_to_review(tmp_path, kind, reason):
     """The folder is swapped between the checkpoint and the start, so something did change; the engine never ran, so
     it is not the assistant's.  Nothing asks him for a review, now or at the quit, and no copies are left."""
     _, _, trace, _, _ = _session(tmp_path, kind, 80)
-    assert reason in trace, trace[-1500:]
+    assert any(words in trace for words in reason), trace[-1500:]
     assert "changeset dropped: nothing of the assistant ran" in trace, trace[-1500:]
     assert "changeset looked" not in trace and "review question waits" not in trace, trace[-1500:]
     kept = tmp_path / ".local/state/xwpe/checkpoints"
     assert not kept.exists() or not list(kept.iterdir()), list(kept.iterdir())
-
-
-def _says(pane, words):
-    """Whether the pane says @words, blanks aside: the length of the folder's path moves the wrap, and a
-    row that ends exactly at a blank is joined to the next one without it."""
-    return "".join(words.split()) in "".join(pane.split())
 
 
 def test_a_hosted_engine_with_nothing_swapped_starts(tmp_path):
@@ -102,11 +98,11 @@ def test_a_hosted_engine_with_nothing_swapped_starts(tmp_path):
 
 
 @pytest.mark.parametrize("cols", WIDTHS)
-@pytest.mark.parametrize("kind,reason", [("itself", BY_MOUNT), ("folder", BY_HELPER)])
+@pytest.mark.parametrize("kind,reason", REASONS)
 def test_a_hosted_engine_whose_listed_folder_was_swapped_never_runs_and_the_pane_says_which(tmp_path, kind, reason, cols):
     ended, written, trace, pane, folder = _session(tmp_path, kind, cols)
     assert not ended, "the engine ran in a view whose listed folder was swapped:\n" + written
-    assert reason in trace, "the start did not end the way this row is about (%s):\n%s" % (reason, trace)
-    assert _says(pane, NOTHING_RUN) and _says(pane, REPLACED), pane
+    assert any(words in trace for words in reason), "the start did not end the way this row is about (%s):\n%s" % (reason, trace)
+    assert pane_says(pane, NOTHING_RUN) and pane_says(pane, REPLACED), pane
     assert folder.name in pane, "the pane does not name the folder:\n" + pane
     assert "exit 126" not in pane and "session ended" not in pane, pane
