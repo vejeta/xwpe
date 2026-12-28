@@ -10,6 +10,7 @@ Needs a build with --enable-ai-agent-host and a system with a parent-death signa
 """
 import os
 import signal
+import sys
 import textwrap
 
 import pytest
@@ -88,18 +89,20 @@ def _end_by_number(pids):
             pass
 
 
-def _start_job(folder, force, deaf):
-    """An editor whose assistant runs a command with a job under a shell; the job's number as the host sees it."""
+def _start_job(folder, force, deaf, command="python3 %s; true"):
+    """An editor whose assistant runs @command, which runs a job under a shell; the job's name."""
     job = folder / "job.py"
     job.write_text("import signal\n"
                    "signal.alarm(%d)                 # ends it if the row does not\n" % JOB_LIVES_S
                    + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if deaf else "") +
                    "signal.pause()\n")
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
-           "XWPE_AI_MOCK_REPLY": "TOOL run_command python3 %s; true\n@@END@@TURN@@DONE ok" % job.name,
+           "XWPE_AI_MOCK_REPLY": "TOOL run_command %s\n@@END@@TURN@@DONE ok" % (command % job.name),
            "XWPE_AI_TRACE": str(folder / "a.trace")}
     if force:
         env["XWPE_AI_CONTAIN_FORCE"] = force
+    if command.startswith("timeout "):
+        env["XWPE_TEST_TOOLS"] = "timeout"
     return WpeSession(str(folder), SEED, env_extra=env, filename="t.c"), str(job.name)
 
 
@@ -120,6 +123,26 @@ def _running_job(s, name, folder):
 def test_job_of_a_command_ends_with_a_killed_editor(tmp_path, force, deaf):
     """What a command of the assistant's left under its shell is gone soon after the editor was killed."""
     session, name = _start_job(tmp_path, force, deaf)
+    seen = []
+    try:
+        with session as s:
+            seen = _running_job(s, name, tmp_path)
+            s.kill_editor()
+            s.proc.wait()
+            gone = [pid for pid in seen if _gone_within_bound(pid)]
+    finally:
+        _end_by_number(seen)
+    assert gone == seen, "the job still ran after the editor was killed: %s of %s" % (set(seen) - set(gone), seen)
+
+
+# @scenario SC-ai-host-dies-with-editor
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux ends a group the command made for itself")
+@pytest.mark.parametrize("command", ["timeout 900 python3 %s; true", "bash -c 'set -m; python3 %s & wait'"],
+                         ids=["timeout", "job-control"])
+def test_job_in_a_group_of_its_own_ends_with_a_killed_editor(tmp_path, command):
+    """`timeout` and a shell with job control give their job a group of its own: it ends with the editor too.  With no
+    sandbox, which would end it by itself."""
+    session, name = _start_job(tmp_path, "none", False, command)
     seen = []
     try:
         with session as s:

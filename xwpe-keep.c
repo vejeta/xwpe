@@ -13,10 +13,17 @@
  * WPE_KEEP_GRACE_MS, killed.  A keeper that is alone in its group ends, so
  * none stays behind a command that is over.
  *
+ * Some programs of a command take a group of their own (`timeout`, a shell
+ * with job control).  They are still in the command's session, and when the
+ * editor is gone they end too, where the system can signal a process without
+ * the risk of reaching another one that was given its number (Linux).  A
+ * program that makes a session of its own is not reached.
+ *
  * Its starter has made it deaf to the signals a group is sent, has given it
  * /dev/null as its input and output and has closed every other descriptor
  * (we_child.c).
  */
+#include <dirent.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -25,6 +32,8 @@
 #include <unistd.h>
 
 #include "we_contain_proto.h"
+#define WPE_PLATFORM_WANTS_PINNED_SIGNAL
+#include "we_platform.h"
 
 #define KEEP_ORDERS_AT_ONCE 16     /* the most orders one read takes */
 
@@ -56,6 +65,63 @@ static void keep_signal(pid_t group, int sig)
   kill(0, sig);
 }
 
+#if WPE_PLATFORM_PINNED_SIGNAL
+/**
+ * keep_stray - Signal @pid with @sig when it is a program of the keeper's
+ * session that is not in @group.  The process is held before it is asked
+ * about, so the one signalled is the one that was found in the session.
+ * Return: 1 when there is such a program.
+ */
+static int keep_stray(pid_t group, pid_t pid, int sig)
+{
+ int found = 0;
+ int held;
+
+ if (pid <= 1 || pid == getpid() || getsid(pid) != group)
+  return 0;
+ held = wpe_platform_pin(pid);
+ if (held < 0)
+  return 0;
+ if (getsid(pid) == group && getpgid(pid) != group)
+  found = wpe_platform_pin_signal(held, sig) == 0;
+ close(held);
+ return found;
+}
+#endif
+
+/**
+ * keep_strays - Signal every program of the command's session that has a
+ * group of its own; @sig 0 only asks.  Never in a session the command does
+ * not lead, which would be the user's.
+ * Return: how many there are, 0 also where they cannot be told.
+ */
+static int keep_strays(pid_t group, int sig)
+{
+ int n = 0;
+#if WPE_PLATFORM_PINNED_SIGNAL
+ DIR *table = getsid(0) == group ? opendir("/proc") : NULL;
+ struct dirent *row;
+
+ if (!table)
+  return 0;
+ while ((row = readdir(table)) != NULL)
+  n += keep_stray(group, (pid_t)strtol(row->d_name, NULL, 10), sig);
+ closedir(table);
+#else
+ (void)group;
+ (void)sig;
+#endif
+ return n;
+}
+
+/**
+ * keep_done - Is nothing of the command left beside the keeper?
+ */
+static int keep_done(pid_t group)
+{
+ return keep_alone(group) && !keep_strays(group, 0);
+}
+
 /** keep_nap - One step of the time a command has to end after its editor has gone. */
 static void keep_nap(void)
 {
@@ -66,23 +132,25 @@ static void keep_nap(void)
 }
 
 /**
- * keep_editor_gone - The editor has gone and the command has not: ask the
- * group to end, give it the grace, then kill it.  Returns as soon as the
- * keeper is alone; the kill ends the keeper too.
+ * keep_editor_gone - The editor has gone and the command has not: ask it to
+ * end, give it the grace, then kill it.  Returns as soon as nothing of the
+ * command is left beside the keeper; the kill of the group ends the keeper.
  */
 static void keep_editor_gone(pid_t group)
 {
  int i;
 
- if (keep_alone(group))
+ if (keep_done(group))
   return;
+ keep_strays(group, SIGTERM);
  keep_signal(group, SIGTERM);
  for (i = 0; i < WPE_KEEP_GRACE_MS / WPE_KEEP_GRACE_STEP_MS; i++)
  {
   keep_nap();
-  if (keep_alone(group))
+  if (keep_done(group))
    return;
  }
+ keep_strays(group, SIGKILL);
  keep_signal(group, SIGKILL);
 }
 
