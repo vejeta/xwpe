@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* pdb: a watched value that starts with "The program " no longer runs the
+  script's exit functions; after an uncaught exception they now run to their
+  end; sys.exit() with a text starting with a tab or a return says code 1.
 * pdb on Python 3.13: after a Pause, every other F8 or F7 could stay on the
   same line.
 * pdb: after a script stopped itself with a Pdb subclass of its own that

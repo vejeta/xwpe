@@ -601,6 +601,8 @@ ENDINGS = {
     "exit-empty-text": "import sys\nsys.exit('')\n",
     "exit-text-after-a-newline": "import sys\nsys.exit('\\nlead')\n",
     "exit-number-after-a-blank": "import sys\nsys.exit(' 3')\n",
+    "exit-number-after-a-tab": "import sys\nsys.exit('\\t3')\n",
+    "exit-number-after-a-return": "import sys\nsys.exit('\\r3')\n",
     "raise-text": "raise ValueError('boom')\n",
     "raise-bare": "raise ValueError\n",
     "raise-two-lines": "raise ValueError('first\\nsecond')\n",
@@ -745,6 +747,88 @@ def test_an_exit_function_that_calls_os_exit_ends_the_session(tmp_path):
         _run_pdb_to_its_end(w)
         assert wait_until(w, lambda: "ATEXIT-ONE" in _text(w) and "ended unexpectedly" in _text(w),
                           PAUSE_STOP_S, what="the words and the end of pdb"), _text(w)
+
+
+# A watched value may read like pdb's own words.  The source splits them, so that only the value
+# can put them on the screen whole.
+PY_TALKS_LIKE_PDB = ("import atexit, threading\n"
+                     "class Prog:\n"
+                     "    def __repr__(self):\n"
+                     "        return 'The program ' + 'counter'\n"
+                     "x = Prog()\n"
+                     "atexit.register(lambda: open('log.txt', 'a').write('ATEXIT RAN'))\n"
+                     "%s"
+                     "print('on')\n"
+                     "print('again')\n")
+TALKS_LIKE_PDB_THREADS = {"no-thread": "",
+                          "thread": "threading.Thread(target=threading.Event().wait).start()\n"}
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(TALKS_LIKE_PDB_THREADS))
+def test_a_watch_that_reads_like_pdbs_own_words_does_not_end_the_script(tmp_path, name):
+    require("python3")
+    seed = PY_TALKS_LIKE_PDB % TALKS_LIKE_PDB_THREADS[name]
+    line = seed.splitlines().index("print('on')") + 1
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        w.key(*[DOWN] * (line - 1), delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_START_S,
+                          what="the stop at the breakpoint"), _text(w)
+        w.key(CTRL_G, "w", delay=0.8)
+        w.key("x", delay=0.2)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: "The program counter" in _text(w), PAUSE_STOP_S,
+                          what="the value"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == line + 1, PAUSE_STOP_S,
+                          what="a step behind the watch"), _text(w)
+        assert not (tmp_path / "log.txt").exists()
+
+
+# What python3 does after an exception nothing caught: the script's threads, then its exit
+# functions.  Each leaves a line in the file 'cleaned', which tells that it ran, and once.
+PY_CLEANS_UP = ("import atexit, os, threading, time\n"
+                "def last():\n"
+                "    print('AT' + 'EXIT-LATE')\n"
+                "    open('cleaned', 'a').write('exit function\\n')\n"
+                "def held():\n%s\n    last()\n"
+                "atexit.register(%s)\n"
+                "%s"
+                "1 / 0\n") % (program_gate.MARKER, "%s", "%s")
+CLEAN_UPS = {
+    "exit-function": ("last", "", None),
+    "slow-exit-function": ("held", "", 1),
+    "thread": ("last", "threading.Thread(target=held).start()\n", 1),
+}
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("key", [(CTRL_G, "r"), (F8,)], ids=["run", "step"])
+@pytest.mark.parametrize("name", sorted(CLEAN_UPS))
+def test_the_clean_up_after_an_uncaught_exception_is_done_under_pdb(tmp_path, name, key):
+    require("python3")
+    exit_function, more, held = CLEAN_UPS[name]
+    gate = program_gate.ProgramGate(tmp_path)
+    seed = gate.fill(PY_CLEANS_UP % (exit_function, more), "py", fixed_pass=1)
+    cleaned = tmp_path / "cleaned"
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: "Uncaught" in _text(w), PAUSE_STOP_S,
+                          what="the exception's stop"), _text(w)
+        w.key(*key, delay=1.0)
+        if held:
+            assert wait_until(w, lambda: gate.has_arrived(1), PAUSE_STOP_S,
+                              what="the clean up, held"), _text(w)
+            w._drain(RUN_TO_THE_WAIT_S)
+            assert PY_EXIT_WORDS % 1 not in _text(w), _text(w)
+            gate.open(1)
+        screen = lambda: _text(w)
+        assert wait_until(w, lambda: 0 <= screen().find("ATEXIT-LATE")
+                          < screen().find(PY_EXIT_WORDS % 1),
+                          PAUSE_STOP_S, what="the last words, then the end"), _text(w)
+        assert cleaned.read_text().count("exit function") == (2 if name == "thread" else 1)
 
 
 # A breakpoint in an exit function is not reached, as the manual says.

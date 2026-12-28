@@ -19145,8 +19145,6 @@ static void e_d_pdb_stop_shown(FENSTER *f)
 #define E_D_PDB_UNCAUGHT       "Uncaught exception. Entering post mortem debugging"
 #define E_D_PDB_UNCAUGHT_FMT   "Uncaught %s"
 #define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
-/* what Python's own exit is for an exception */
-#define E_D_PDB_CRASH_STATUS   E_D_PDB_EXIT_STATUS "1"
 static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
 #define E_D_PDB_MORE_LINES_MAX 5                 /* lines of the text besides its first */
 static char g_pdb_uncaught_more[E_D_PDB_MORE_LINES_MAX][E_D_LINE_MAX];
@@ -19333,26 +19331,6 @@ static void e_d_pdb_say_uncaught(FENSTER *f)
  for (i = 0; i < g_pdb_uncaught_n_more; i++)
   e_d_p_message(g_pdb_uncaught_more[i], f, 0);
  e_status_say_until_key(f, g_pdb_uncaught_words);
-}
-
-/**
- * e_d_pdb_post_mortem_ends - A resume is asked at an uncaught exception's
- * stop: pdb would run the script again, so the session ends instead, with
- * the code the crashed script gives.
- * Return: 1 when the session was ended.
- */
-static int e_d_pdb_post_mortem_ends(void)
-{
- FENSTER *f;
-
- if (e_deb_type != DEB_PDB || !g_pdb_post_mortem)
-  return(0);
- g_pdb_post_mortem = 0;
- f = e_d_ga_window();
- e_d_switch_out(0);
- e_d_say_program_exited(E_D_PDB_CRASH_STATUS, f);
- e_d_quit(f);
- return(1);
 }
 
 /**
@@ -29514,6 +29492,25 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
 }
 
 /**
+ * e_d_pdb_post_mortem_goes_on - A resume is asked at an uncaught
+ * exception's stop: whatever key it was, Continue goes out, so the script's
+ * threads and exit functions run as under python3.  The module pdb got at
+ * its first prompt then says the end with the code of a crash (ends_crash in
+ * E_D_PDB_HAND_FMT), before pdb can run the script again.
+ * @go: the resume asked for.
+ */
+static void e_d_pdb_post_mortem_goes_on(E_D_GA_GO *go)
+{
+ if (e_deb_type != DEB_PDB || !g_pdb_post_mortem)
+  return;
+ g_pdb_post_mortem = 0;
+ e_d_cursor_brk.wanted = 0;        /* a line to go to: nothing runs to it */
+ e_d_gg_reset(go, go->cn);
+ go->how = E_D_GO_CONTINUE;
+ snprintf(go->cmd, sizeof go->cmd, "c\n");
+}
+
+/**
  * e_d_gg_launch - Send the resume at once, or first ask gdb what it owes.
  * @go: the context.
  *
@@ -29526,8 +29523,7 @@ static int e_d_gg_launch(E_D_GA_GO *go)
 {
  int kind = E_D_GA_RESUME;
 
- if (e_d_pdb_post_mortem_ends())
-  return(0);
+ e_d_pdb_post_mortem_goes_on(go);
  if (!e_d_gg_asks_first(go))
   return(e_d_gg_hand_over(go));
  if (go->how == E_D_GO_ON)
@@ -30666,7 +30662,13 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      gets one that writes to pdb's stream.  The session ends at that line, so
      the script's threads and exit functions run before it (ends), as before
      the status in a terminal: otherwise they ran when the editor ended pdb,
-     and what they printed was never shown.  Nothing traces them then.
+     and what they printed was never shown.  Nothing traces them then.  Only
+     pdb's own end does that: a print made by main(), outside an exception
+     or for sys.exit().  The text of a print says nothing, as the answer to
+     "p x" goes the same way.
+   - after an uncaught exception that end is the return of the post-mortem
+     prompt (ends_crash): threads and exit functions, then the status of a
+     crash, then the prompt again, so the script is not run a second time.
    - sys.exit('') and a text that starts with a new line leave pdb's status
      line empty, as sys.exit() does: say puts a blank in front of such a
      text, which marks it as his (e_d_pdb_exit_code_word).
@@ -30712,9 +30714,17 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "def say(*a,**k):\\n" \
  " if a and isinstance(a[0],SystemExit):\\n" \
  "  c=a[0].code\\n" \
- "  if isinstance(c,str) and c[:1] in ('',chr(10),' '): a=(' '+c.lstrip(chr(10)),)\\n" \
- " elif a and str(a[0]).startswith('The program '): ends()\\n" \
+ "  if isinstance(c,str) and (not c or c[:1].isspace()): a=(' '+c.lstrip(chr(10)),)\\n" \
+ " elif sys._getframe(1).f_code is m.main.__code__ and isinstance(sys.exc_info()[1],(SystemExit,type(None))): ends()\\n" \
  " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
+ "def ends_crash(inter):\\n" \
+ " def crash(frame,tb):\\n" \
+ "  inter(frame,tb)\\n" \
+ "  if frame is None and not d._user_requested_quit:\\n" \
+ "   ends()\\n" \
+ "   say('" E_D_PDB_EXIT_STATUS "1')\\n" \
+ "   inter(frame,tb)\\n" \
+ " d.interaction=crash\\n" \
  "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):\\n" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
  " own(self)\\n" \
@@ -30757,6 +30767,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " s.signal(s.SIGURG,d.sigint_handler)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
+ " ends_crash(d.interaction)\\n" \
  " if hasattr(os,'register_at_fork'): os.register_at_fork(after_in_child=child)\\n" \
  " old=m.Pdb.__init__\\n" \
  " m.Pdb.__init__=init\\n" \

@@ -1527,8 +1527,9 @@ waiting.
 @samp{Program exited with code 0}; one that
 calls @code{sys.exit(3)} says code 3.  The functions the script registered
 with @code{atexit} run to their end first, and what they print comes before
-that line; a breakpoint in one is not reached, and after an uncaught
-exception what they print is not shown.
+that line; a breakpoint in one is not reached.  After an uncaught
+exception they run the same way when you go on from its stop, and the
+code is 1.
 @end itemize
 
 Requires @command{python3} (Debian/Ubuntu).
