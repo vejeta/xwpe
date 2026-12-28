@@ -4403,16 +4403,18 @@ static void e_line_take(ELinePass *p, const WpeRowHit *hit)
 }
 
 /** e_line_mark - The window's position number @i of the list the pass follows. */
-static const POINT *e_line_mark(const SCHIRM *s, int i)
+static POINT e_line_mark(const SCHIRM *s, int i)
 {
- const POINT *fixed[E_LINE_FIXED_MARKS];
+ POINT fixed[E_LINE_FIXED_MARKS];
 
- fixed[0] = &s->mark_begin;
- fixed[1] = &s->mark_end;
- fixed[2] = &s->fa;
- fixed[3] = &s->fe;
- fixed[4] = &s->ks;
- return(i < E_LINE_FIXED_MARKS ? fixed[i] : &s->pt[i - E_LINE_FIXED_MARKS]);
+ if (i >= E_LINE_FIXED_MARKS)
+  return(s->pt[i - E_LINE_FIXED_MARKS]);
+ fixed[0] = s->mark_begin;
+ fixed[1] = s->mark_end;
+ fixed[2] = s->fa;
+ fixed[3] = s->fe;
+ fixed[4] = s->ks;
+ return(fixed[i]);
 }
 
 /** e_line_mark_id - The name the buffer's owner gives that position. */
@@ -4440,7 +4442,7 @@ static int e_line_load(ELinePass *p)
 {
  BUFFER *b = p->b;
  int end = e_find_line_last(b, p->y0), i, len, off = 0;
- const POINT *at;
+ POINT at;
 
  p->nrows = end - p->y0 + 1;
  p->ends_in_break = wpe_row_ends_line(b, end) != 0;
@@ -4475,8 +4477,8 @@ static int e_line_load(ELinePass *p)
  {
   at = e_line_mark(p->s, i);
   p->pos[i] = E_LINE_NOWHERE;
-  if (at->y >= p->y0 && at->y <= end)
-   p->pos[i] = p->starts[at->y - p->y0] + at->x;
+  if (at.y >= p->y0 && at.y <= end)
+   p->pos[i] = p->starts[at.y - p->y0] + at.x;
  }
  return(1);
 }
