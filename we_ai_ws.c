@@ -11247,15 +11247,6 @@ static char *ws_hook_report_note(int own, int *offer)
 #define WS_ADDED_LEAF "added"          /* the same names in the checkpoint's folder, for as long as the run is not settled */
 #define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
 
-/* What `commit --only` itself leaves in the index for the listed files, written to `after` before the commit
-   starts: a stop in a slow post-commit ends the line before its own look, and a formatter's staging would stay.
-   It is asked of a copy of the index, as git would add them; when that fails, `after` says nothing. */
-#define WS_HOOKCMT_FORESEE \
- "( X=\"$" WS_ROOM_OUT_VAR "/foreseen\"; I=$(" WS_GIT_WORD " rev-parse --git-path index) && cp \"$I\" \"$X\" && " \
- "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " add -f --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) " --pathspec-file-nul && " \
- "GIT_INDEX_FILE=\"$X\" xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
- " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\" ) >/dev/null 2>&1; "       /* the room takes the copy with it */
-
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
  "( cd \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\" && find . -type f -exec sh -c " \
@@ -11271,7 +11262,12 @@ static char *ws_hook_report_note(int own, int *offer)
  "[ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || { cat \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" > %s; } 2>/dev/null; " \
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && { " \
- WS_HOOKCMT_FORESEE \
+ /* what `commit --only` itself will leave for the listed files, noted before its hooks run: a stop in a slow \
+    post-commit ends the line before the look below.  A file this cannot name (a link) stays as git leaves it. */ \
+ "xargs -0 -n 1 sh -c 'p=${1#\":(top,literal)\"}; [ -f \"$p\" ] && [ ! -h \"$p\" ] || exit 0; " \
+ "m=100644; [ ! -x \"$p\" ] || m=100755; " \
+ "h=$(" WS_GIT_WORD " hash-object --path=\"$p\" -- \"$p\") && printf \"%%s %%s 0\\t%%s\\0\" $m \"$h\" \"$p\"' sh < " \
+ WS_STAGE_FILE(WS_STAGE_LIST_TOP) " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\" 2>/dev/null; " \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
  " --pathspec-file-nul 2>&1; }; R=$?; " \
  /* what the index holds of the listed files when the line ends: the settle takes back only entries still so */ \
