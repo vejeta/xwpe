@@ -70,14 +70,16 @@ static void init_shown(char *out, size_t n, const char *s)
 /** init_folder_shown - A folder as the pane may show it: a long name keeps its end, which tells folders apart. */
 static void init_folder_shown(char *out, size_t n, const char *path)
 {
-	size_t len = strlen(path), from;
+	const unsigned char *s = (const unsigned char *)path;
+	int len = (int)strlen(path), cut, from;
 
 	while (len > 1 && path[len - 1] == '/')          /* the editor's folders end in a slash */
 		len--;
-	from = len > INIT_FOLDER_SHOWN_MAX ? len - INIT_FOLDER_SHOWN_MAX : 0;
-	while (e_utf8_is_continuation((unsigned char)path[from]))     /* never inside a letter */
-		from++;
-	(void)wpe_fmt_shown(out, n, "%s%.*s", from ? WPE_FMT_CUT_MARK : "", (int)(len - from), path + from);
+	cut = len > INIT_FOLDER_SHOWN_MAX ? len - INIT_FOLDER_SHOWN_MAX : 0;
+	from = e_utf8_cluster_floor(s, len, cut);
+	if (from < cut)                                  /* never inside a letter or before its accent */
+		from = e_utf8_cluster_after(s, from, len);
+	(void)wpe_fmt_shown(out, n, "%s%.*s", from ? WPE_FMT_CUT_MARK : "", len - from, path + from);
 	init_printable(out);
 }
 

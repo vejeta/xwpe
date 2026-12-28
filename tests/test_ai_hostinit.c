@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <locale.h>
 #include <json-c/json.h>
 
 #include "linebuf.h"
@@ -113,6 +114,32 @@ static void test_another_working_folder_is_told(void)
 	rmdir(dir);
 }
 
+#define E_AND_ACCENT "e\xcc\x81"      /* one letter of two code points, three bytes */
+#define ACCENTED_LETTERS 50           /* more bytes than the sentence shows of a folder */
+
+/* @scenario SC-ai-sandbox-init-unit */
+static void test_a_long_folder_is_cut_before_a_whole_letter(void)
+{
+	const WpeHostInitAsk ask = { .permission_mode = "manual", .cwd = "/usr/share/" };
+	char why[WPE_HOST_INIT_WHY_MAX], dir[] = "/var/tmp/xwpe-hostinit-XXXXXX", name[ACCENTED_LETTERS * 3 + 2] = "", real[256];
+	int i;
+
+	if (!mkdtemp(dir)) {
+		chk("the row's own folder", 0, 1);
+		return;
+	}
+	for (i = 0; i < ACCENTED_LETTERS; i++)
+		memcpy(name + 3 * i, E_AND_ACCENT, 3);
+	memcpy(name + 3 * i, "z", 2);              /* one byte more: the cut falls between the letter and its accent */
+	snprintf(real, sizeof real, "%s/%s", dir, name);
+	chk("the row's long folder", mkdir(real, 0700), 0);
+	chk("the long folder is told", judge_asked(init_in(real), &ask, why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("its end begins with a whole letter", strstr(why, "works in ..." E_AND_ACCENT) != NULL, 1);
+	chk("and is whole", strstr(why, E_AND_ACCENT "z, not in /usr/share: ") != NULL, 1);
+	rmdir(real);
+	rmdir(dir);
+}
+
 /* @scenario SC-ai-sandbox-init-unit */
 static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(void)
 {
@@ -155,9 +182,12 @@ static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(voi
 
 int main(void)
 {
+	if (!setlocale(LC_ALL, "C.UTF-8") && !setlocale(LC_ALL, "en_US.UTF-8"))   /* which code points are accents */
+		chk("a UTF-8 locale", 0, 1);
 	test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know();
 	test_a_command_of_the_users_own_is_told_what_the_built_in_engine_is_ended_for();
 	test_another_working_folder_is_told();
+	test_a_long_folder_is_cut_before_a_whole_letter();
 	if (fails)
 		printf("%d failure(s)\n", fails);
 	else

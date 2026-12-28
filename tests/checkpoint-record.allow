@@ -126,6 +126,9 @@ we_ai_ws.c|e:ws_door_ask_git|2|keep|the door's question to git (is the file as t
 we_ai_ws.c|a:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|b:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|e:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|a:ws_homes_ask_again|2|keep|the question whose home a name in a config is, asked of git before a write as a level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|b:ws_homes_ask_again|2|keep|the question whose home a name in a config is, asked of git before a write as a level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|e:ws_homes_ask_again|2|keep|the question whose home a name in a config is, asked of git before a write as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|a:ws_hook_touched_turn|2|keep|the question which of the files the way back brought are hooks, as one level of the one wait (box and stop); it notes names, and touches no file and no record
 we_ai_ws.c|b:ws_hook_touched_turn|2|keep|the question which of the files the way back brought are hooks, as one level of the one wait (box and stop); it notes names, and touches no file and no record
 we_ai_ws.c|e:ws_hook_touched_turn|2|keep|the question which of the files the way back brought are hooks, as one level of the one wait (box and stop); it notes names, and touches no file and no record
