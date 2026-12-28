@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Behind the question and the report of Search > Replace, a long line that
+  is shown in several rows could have a row that ended early.  Its rows are
+  filled before the box opens.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

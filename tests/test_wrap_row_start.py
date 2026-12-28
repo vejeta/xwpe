@@ -1,0 +1,121 @@
+"""Changing the first cells of a row that a long line continues on.
+
+Whatever takes a letter from the start of such a row, the row above is filled again: the rows are those the file
+reader makes of the text.  One Undo gives back the text, the rows and the cursor; one Redo the changed ones.
+"""
+import pytest
+
+pytest.importorskip("pyte")
+
+from edit_model import keymap  # noqa: E402
+from edit_model.oracle import (BACKSPACE, DELETE, DOWN, ENTER, HOME, INSERT, RIGHT, SHIFT_DEL,  # noqa: E402
+                               EditSession, ctrl)
+from test_edit_model_wrap_keys import ESC_CTRL_A, SHIFT_RIGHT, WIDE, _rows, _rows_of_text, _text  # noqa: E402
+
+# A wide letter starts the second row, at 8 columns: without it "h" fits on the first.
+EMOJI = "abcdefg\U0001f600hijklmnopq\n"
+CJK = "abcdefg\u4e2dhijklmnopq\n"
+ACCENT = "abcdefg\u20ac\u0301hijklmnopq\n"
+# A tab starts the second row: without it the word behind it fits on the first.
+TAB_ROW = "abcd \tef ghijkl\n"
+# The second row starts a word too long for the room the first has left.
+LONG_WORD = "aaaa bbbbbbbb c dd\n"
+WORDS = "aa bbbb cccc dddd eeee ffff\n"
+
+
+def _block_delete():
+    return [ctrl("k"), "b", RIGHT, ctrl("k"), "k", ctrl("k"), "y"]
+
+
+# (name, text, width, letters Right over in the wide window, (rows Down, letters Right over) in the narrow one, keys)
+CASES = [
+    ("delete_an_emoji", EMOJI, 8, 7, (1, 0), [DELETE]),
+    ("delete_a_wide_letter", CJK, 8, 7, (1, 0), [DELETE]),
+    ("delete_a_letter_with_its_accent", ACCENT, 8, 7, (1, 0), [DELETE]),
+    ("overwrite_an_emoji", EMOJI, 8, 7, (1, 0), [INSERT, "Z"]),
+    ("overwrite_a_letter_with_its_accent", ACCENT, 8, 7, (1, 0), [INSERT, "Z"]),
+    ("backspace_from_the_rows_start", EMOJI, 8, 7, (1, 0), [BACKSPACE]),
+    ("cut_an_emoji", EMOJI, 8, 7, (1, 0), [SHIFT_RIGHT, SHIFT_DEL]),
+    ("delete_a_marked_block", EMOJI, 8, 7, (1, 0), _block_delete()),
+    ("delete_a_tab", TAB_ROW, 8, 5, (1, 0), [DELETE]),
+    ("delete_a_word", LONG_WORD, 10, 5, (1, 0), [ctrl("t")]),
+    ("delete_the_word_to_the_left", LONG_WORD, 10, 5, (1, 0), [ctrl("o"), "t"]),
+    ("delete_to_the_end_of_the_row", LONG_WORD, 10, 5, (1, 0), [ctrl("z")]),
+]
+
+# Two lines, each with a word at the start of its second row that a shorter one brings up.
+TWO = "aa bbbb cccc dddd\naa bbbb cccc dddd\n"
+TWO_AFTER = "aa bbbb c dddd\naa bbbb c dddd\n"
+ONE_AFTER = "aa bbbb c dddd\naa bbbb cccc dddd\n"
+ALT_A, ALT_G, ALT_P = keymap.alt("a"), keymap.alt("g"), keymap.alt("p")
+# The Replace dialog, filled: "cccc" to "c", the whole file.
+ASK = keymap.REPLACE_PRELUDE + list("cccc") + [keymap.alt("n"), "c", ALT_G]
+# Where one Redo leaves the cursor after Ok replaced one occurrence: behind the replacement, as in a window that
+# wraps nothing.  None: where the command left it.
+BEHIND_THE_ONE = (0, 9)
+# (name, keys to each point the user reads the screen at and the text that stands there, the cursor after Redo)
+REPLACES = [
+    ("change_all", [(ASK + [ALT_P, ALT_A], TWO_AFTER)], None),
+    ("change_all_asking", [(ASK + [ALT_A], TWO), (["y"], ONE_AFTER), (["y"], TWO_AFTER)], None),
+    ("one_occurrence_asking", [(ASK + ["\r"], TWO), (["y"], ONE_AFTER)], BEHIND_THE_ONE),
+    ("one_occurrence", [(ASK + [ALT_P, "\r"], ONE_AFTER)], BEHIND_THE_ONE),
+]
+
+
+def _session(folder, text, width):
+    folder.mkdir()
+    rc = "[General]\nMaxColumn : %d\n" % width
+    return EditSession(str(folder), text, filename="t.txt", xwperc=rc)
+
+
+def _wide_text(folder, text, wide_steps, keys):
+    with _session(folder, text, WIDE) as s:
+        s.send([ESC_CTRL_A])
+        for k in [RIGHT] * (wide_steps or 0):
+            s.send([k])
+        for k in keys:
+            got = s.send([k]).win
+    return _text(_rows(got))
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name,text,width,wide_steps,narrow,keys", CASES, ids=[c[0] for c in CASES])
+def test_the_first_cells_of_a_continued_row_change_and_the_rows_are_filled_again(
+        tmp_path, name, text, width, wide_steps, narrow, keys):
+    want_text = _wide_text(tmp_path / "wide", text, wide_steps, keys)
+    want_rows = _rows_of_text(tmp_path / "reader", want_text, width)
+    downs, rights = narrow
+    with _session(tmp_path / "got", text, width) as s:
+        s.send([ESC_CTRL_A])
+        go = [DOWN] * downs + [HOME] + [RIGHT] * rights
+        before = s.send(go).win
+        for k in keys:
+            got = s.send([k]).win
+        assert _text(_rows(got)) == want_text
+        assert _rows(got) == want_rows, "the rows after the keys, and those of the file reader"
+        steps = got.ud
+        back = got
+        for _ in range(steps):
+            back = s.send([ctrl("u")]).win
+        assert _rows(back) == _rows(before), "Undo gives back the rows"
+        for _ in range(steps):
+            back = s.send([ctrl("r")]).win
+        assert _rows(back) == want_rows, "Redo gives the changed rows"
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name,points,redone_at", REPLACES, ids=[r[0] for r in REPLACES])
+def test_replace_shows_filled_rows_behind_each_of_its_boxes(tmp_path, name, points, redone_at):
+    """The question about the next occurrence and the report stand over the text: its rows are filled by then."""
+    with _session(tmp_path / "got", TWO, 12) as s:
+        before = s.send([ESC_CTRL_A]).win
+        for at, (keys, text) in enumerate(points):
+            for k in keys:
+                got = s.send([k]).win
+            assert _text(_rows(got)) == text.encode(), "point %d" % at
+            assert _rows(got) == _rows_of_text(tmp_path / ("reader%d" % at), text.encode(), 12), "point %d" % at
+        left = s.send([ENTER]).win
+        assert _rows(left) == _rows(got)
+        assert _rows(s.send([ctrl("u")]).win) == _rows(before), "one Undo gives back every row"
+        back = s.send([ctrl("r")]).win
+        assert (_rows(back), back.cursor) == (_rows(left), redone_at or left.cursor), "one Redo, and the cursor"

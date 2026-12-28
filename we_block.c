@@ -3867,6 +3867,23 @@ static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
 }
 
 /**
+ * e_replace_fill_rows - Fill the rows of the lines Replace has changed so far,
+ * before the next question or the report stands over the text.
+ *
+ * What the user gets: no row behind those boxes ends early.  A search that
+ * goes on from the replacement still does when the cursor's row moved.
+ */
+static void e_replace_fill_rows(FENSTER *f, const FIND *fd)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (!e_buffer_key_settle(b))
+  return;
+ e_find_note_resume(b, fd->sw & E_FIND_BACKWARDS);
+ e_schirm(f, 1);
+}
+
+/**
  * e_replace_each - Replace on the user's text one occurrence at a time:
  * Replace's OK button and Change All with Prompt on Replace.
  * @ret: the button (AltA for Change All); @r: what was done, for the box.
@@ -3913,6 +3930,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
   {
    r->replaced++;
    e_rep_search_on_after(b, s, fd->sw & E_FIND_BACKWARDS, found_y, hit_x);
+   e_replace_fill_rows(f, fd);
   }
   else
    e_rep_search_past_hit(b, s, fd);
@@ -4040,6 +4058,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
  r->replaced = p.replaced;
  WPE_FMT_SHOWN(r->refusal, "%s", p.refusal);
  e_replace_show_hit(f, p.last_y);
+ e_replace_fill_rows(f, fd);
 }
 
 /**
