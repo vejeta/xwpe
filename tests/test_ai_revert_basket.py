@@ -594,6 +594,21 @@ def test_a_revert_that_fails_keeps_its_old_text(tmp_path, end):
     assert texts() == old, screen
 
 
+# @scenario SC-ai-revert-basket-38
+@pytest.mark.parametrize("command", ["mv his moved", "rmdir his"])
+@GIT
+def test_a_folder_of_his_that_the_run_took_is_there_again_after_r_at_the_next_start(tmp_path, command, git):
+    """An empty folder of his, moved or removed by the run: r after a restart makes it again, as r at once does."""
+    ws = _ws(tmp_path, command + "; echo new > n.txt", git)
+    (ws.dir / "his").mkdir()
+    with ws.start() as s:
+        _review(ws)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert (ws.dir / "his").is_dir() and not (ws.dir / "moved").exists() and ALL in screen, screen
+
+
 # @scenario SC-ai-revert-basket-31
 @pytest.mark.parametrize("when", ["at-once", "after-r"])
 @pytest.mark.parametrize("note", ["empty", "wrong", "none"])

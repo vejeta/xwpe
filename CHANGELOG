@@ -24,6 +24,8 @@ Bugs fixed in 1.6.x:
   file was not put back: after r could not write one and you quit, or after
   the editor was killed in r and you answered a.  The review now stays until
   every file is put back, kept whole, or answered in f.
+* r after a restart said ALL changes reverted while an empty folder of yours
+  that the run had moved or removed was still missing.  It is made again.
 * A crash could leave the editor frozen instead of ending it: after damage to
   its own memory it waited for ever with the window on screen, and the crash
   file held only the signal.  The same crash now writes its trace and ends at

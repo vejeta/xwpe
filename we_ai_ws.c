@@ -9601,6 +9601,49 @@ static void ws_kept_forget(void)
  ck_kept_unwritten = 0;
 }
 
+#define WS_GONE_FOLDERS_LEAF "gone-folders"      /* in the checkpoint's folder: a list of the form of the kept one */
+
+/**
+ * ws_gone_folders_keep - The run is over: write down which folders of the checkpoint are gone.
+ *
+ * What the user gets: r after a restart makes his moved or removed folder again, as r at once does.
+ */
+static void ws_gone_folders_keep(FENSTER *f)
+{
+ WpeKeptList gone;
+ WpeWriteOutcome wo;
+ WsIdent now;
+ size_t size;
+ char *text;
+ int i;
+
+ ws_folders_then_take();
+ if (wpe_kept_begin(&gone, ck_dir) != 0) return;
+ for (i = 0; i < ck_folders_then.folders; i++) {
+  ws_ident_take(ck_folders_then.folder[i].path, &now, &size);
+  if (now.what == WS_ID_GONE) (void)wpe_kept_add_folder(&gone, ck_folders_then.folder[i].path, 0);
+ }
+ if (gone.folders == 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_GONE_FOLDERS_LEAF);
+ else if ((text = wpe_kept_text(&gone)) != NULL) {
+  if (ws_write_state_file(ck_leaf, WS_GONE_FOLDERS_LEAF, text, &wo) != 0) ws_write_failed(f, "keep the review in", ck_snapdir, errno);
+  free(text);
+ }
+ wpe_kept_free(&gone);
+}
+
+/** ws_gone_folders_read - A review of an earlier start: the folders it wrote down as gone take the place of the checkpoint's. */
+static void ws_gone_folders_read(void)
+{
+ char at[WPE_PATH_SIZE], *text = NULL;
+ const char *why;
+ size_t len;
+
+ wpe_kept_free(&ck_folders_then);
+ if (ws_open_path(WS_GONE_FOLDERS_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
+ (void)wpe_kept_read(&ck_folders_then, text);
+ free(text);
+}
+
 /**
  * ws_kept_take - Make the list from the rows of the look just made, and write it.
  * @f: any window of the editor; @c/@n: the rows; @keep: as ws_kept_fetch.
@@ -9629,6 +9672,7 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
  ws_left_folders_take(c, n);
  ws_kept_say_open();
  ws_kept_write(f, keep);
+ if (ck_mode != WS_CK_KEPT) ws_gone_folders_keep(f);
 }
 
 /** What a revert answers for a file that the record says r leaves where the run put it. */
@@ -10047,8 +10091,8 @@ static void ws_old_folders_make(FENSTER *f, int rootfd)
  size_t size;
  int i;
 
- if (ck_mode == WS_CK_KEPT) return;          /* no record of the checkpoint to go by */
- ws_folders_then_take();
+ if (ck_mode == WS_CK_KEPT) ws_gone_folders_read();
+ else ws_folders_then_take();
  for (i = 0; i < ck_folders_then.folders; i++) {
   const char *path = ck_folders_then.folder[i].path, *rel = ws_workspace_rel(path);
   char *line;
