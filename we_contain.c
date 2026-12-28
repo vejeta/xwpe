@@ -32,6 +32,7 @@
 #include "we_gitfacts.h"
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
+#include "we_gitfront.h"
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_pin.h"
@@ -232,7 +233,7 @@ const WpeContainProfile wpe_contain_cli_text = {
 const WpeContainProfile wpe_contain_host_claude = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 /* While the web switch is on an engine's own WebFetch and WebSearch need the web: its network is the open one. */
 const WpeContainProfile wpe_contain_cli_text_web = {
  .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
@@ -241,15 +242,15 @@ const WpeContainProfile wpe_contain_cli_text_web = {
 const WpeContainProfile wpe_contain_host_claude_web = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 const WpeContainProfile wpe_contain_host_command_own = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 /* An engine that talks to a model server on this machine: no login variable at all (it has no secret), and
    a network whose one port leads to the Ollama filter, not to the server. */
 const WpeContainProfile wpe_contain_local_model = {
@@ -3328,11 +3329,20 @@ static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
 }
 
 /** contain_argv_files - What the command is shown of the files: the host's own, or the system, the places and the masks. */
+/** contain_argv_git_front - The real git at its own place in /run, and the front over the file `git` leads to. */
+static int contain_argv_git_front(ContainVec *a, const WpeContainView *v)
+{
+ if (!v->git_over[0])
+  return 0;
+ return contain_vec_add3(a, CONTAIN_BW_RO, v->git_over, WPE_GITFRONT_REAL) ||
+        contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over);
+}
+
 static int contain_argv_files(ContainVec *a, const WpeContainView *v)
 {
  if (v->host_files)
-  return contain_argv_host_files(a, v);
- return contain_argv_system(a, v) || contain_argv_places(a, v);
+  return contain_argv_host_files(a, v) || contain_argv_git_front(a, v);
+ return contain_argv_system(a, v) || contain_argv_places(a, v) || contain_argv_git_front(a, v);
 }
 
 /**
@@ -9958,6 +9968,97 @@ static int contain_view_helper_refused(WpeContainView *v, const WpeContainProfil
  return 1;
 }
 
+/* Said once when git cannot be run from the front's place, with the file it is. */
+#define CONTAIN_GIT_FRONT_NOT_FMT \
+ "[AI] %s does not run from another place, so the session is given it as it is: git works, and a change " \
+ "of the repository's settings is refused."
+
+static void contain_notes_add(const char *line, void *data);
+
+/**
+ * contain_front_starts - Does the git at @git run from where the front finds it?
+ * @bwrap: the wrapper; @front: the program shown in git's place; @git: the file `git` leads to; @path: the
+ * session's PATH, which a shim of the user's searches for the git behind it.
+ * Return: 1 when `git --version` through the front ends well.
+ *
+ * What the user gets: the front never breaks git.  One that finds its files beside itself (a relocatable
+ * build), or a shim that takes its own folder off PATH and would then find the front again, is left as it is.
+ */
+static int contain_front_starts(const char *bwrap, const char *front, const char *git, const char *path)
+{
+ char *program[3] = { (char *)git, (char *)"--version", NULL };
+ char *env[2] = { wpe_fmt_dup("PATH=%s", path), NULL };
+ char folder[WPE_PATH_SIZE], out[CONTAIN_PROBE_OUT];
+ WpeContainView v;
+ WpeChildContain c;
+ char **argv = NULL, *slash;
+ int status = 0, ran;
+
+ memset(&v, 0, sizeof v);
+ v.bwrap = bwrap;
+ v.host_files = 1;
+ v.net = WPE_CONTAIN_NET_OFF;
+ v.streams = WPE_CONTAIN_STREAMS_OUT;
+ if (wpe_path_copy(v.git_over, sizeof v.git_over, git) == 0 &&
+     wpe_path_copy(v.git_front, sizeof v.git_front, front) == 0 &&
+     wpe_path_copy(folder, sizeof folder, git) == 0 && (slash = strrchr(folder, '/')) != NULL) {
+  *slash = '\0';
+  if (contain_list_add_existing(&v.ro, folder) == 0)      /* shown also where the folder is an emptied one */
+   argv = wpe_contain_ns_argv(&v, program);
+ }
+ wpe_contain_view_free(&v);
+ if (!argv || !env[0]) {
+  wpe_contain_env_free(argv);
+  free(env[0]);
+  return 0;
+ }
+ memset(&c, 0, sizeof c);
+ c.name = wpe_contain_probe.name;
+ c.prog = bwrap;
+ c.envp = env;
+ c.argv = argv;
+ c.core_zero = 1;
+ c.words_apart = 1;
+ ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status, "git through its front");
+ wpe_contain_env_free(argv);
+ free(env[0]);
+ return wpe_capture_succeeded(ran, status);
+}
+
+/**
+ * contain_view_git_front - Name the git the session finds, and the front to show in its place.
+ * @v: the view of a hosted session; @path: the PATH its engine is given.
+ *
+ * Left as git is where there is no helper, no git, one inside the workspace, or one that does not run
+ * from the front's place; the last is said once.
+ */
+static void contain_view_git_front(WpeContainView *v, const char *path)
+{
+ static char tried[WPE_PATH_SIZE];
+ static int starts;
+ char git[WPE_PATH_SIZE], said[WPE_PATH_SIZE + sizeof CONTAIN_GIT_FRONT_NOT_FMT], *found;
+
+ if (!v->hosted_check || !v->bwrap || !path || !(found = wpe_contain_resolve("git", path)))
+  return;
+ if (!realpath(found, git) || contain_under_any(&v->roots, git))
+  git[0] = '\0';
+ free(found);
+ if (!git[0])
+  return;
+ if (strcmp(tried, git) != 0) {
+  starts = contain_front_starts(v->bwrap, v->hosted_check, git, path);
+  if (wpe_path_copy(tried, sizeof tried, git) != 0)
+   tried[0] = '\0';
+  if (!starts) {
+   WPE_FMT_SHOWN(said, CONTAIN_GIT_FRONT_NOT_FMT, git);
+   contain_notes_add(said, NULL);
+  }
+ }
+ if (!starts || wpe_path_copy(v->git_front, sizeof v->git_front, v->hosted_check) != 0 ||
+     wpe_path_copy(v->git_over, sizeof v->git_over, git) != 0)
+  v->git_over[0] = '\0';
+}
+
 /**
  * contain_view_make - What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
@@ -9976,6 +10077,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
   return 0;
  if (p->view == WPE_CONTAIN_VIEW_HOST) {
   made = contain_view_host_files(v, p, spec, in);
+  if (!made && p->git_front && !v->refused_why)
+   contain_view_git_front(v, in ? in->path : NULL);
   return made ? made : contain_view_pin(v);
  }
  contain_view_lock(v, p, sys);

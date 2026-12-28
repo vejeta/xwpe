@@ -81,6 +81,15 @@ def test_the_front_keeps_the_name_it_was_called_by(tmp_path, wpe_bin):
     assert ours.stdout and (ours.returncode, ours.stdout) == (real.returncode, real.stdout)
 
 
+def test_the_front_becomes_git(tmp_path, wpe_bin):
+    """The same process runs on as git, so the terminal, the signals and Ctrl-C are git's own."""
+    ws = _repo(tmp_path)
+    words = ["sh", "-c", 'echo $$; exec "$0" "$@"', _front(tmp_path, wpe_bin, "git"), "-c", "alias.w=!echo $PPID", "w"]
+    out = _run(tmp_path, ws, words, host_git.real_path())
+    started, as_git = out.stdout.split()
+    assert started == as_git, out
+
+
 @pytest.mark.parametrize("named,status", [("none", 127), ("itself", 126)])
 def test_a_real_git_that_cannot_start_is_said(tmp_path, wpe_bin, named, status):
     ws = _repo(tmp_path)

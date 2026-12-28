@@ -170,7 +170,7 @@ scan_bind_sites() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     line ~ /^(static|int|void)[^;]*\(/ && line !~ /;[[:space:]]*$/ { fn = line }
     line ~ /CONTAIN_BW_(BIND|RO)/ && line !~ /#define/ {
-      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|swap_bind|argv_swap|argv_swap_masks)\(/)
+      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|argv_git_front|swap_bind|argv_swap|argv_swap_masks)\(/)
         print $0
     }'
 }
@@ -250,7 +250,10 @@ scan_bind_names() {
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
         n = call_args(after, arg)
-        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
+        # the git front: the real git at its own place in /run, and the front over the file git leads to
+        front = fn ~ /(^|[^A-Za-z0-9_])contain_argv_git_front[[:space:]]*\(/ && arg[2] == "CONTAIN_BW_RO" &&
+                ((arg[3] == "v->git_over" && arg[4] == "WPE_GITFRONT_REAL") || (arg[3] == "v->git_front" && arg[4] == "v->git_over"))
+        if (!(front || arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
         rest = after
       }
       if (stmt ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/ && fn !~ /(^|[^A-Za-z0-9_])contain_argv_swap(_masks)?[[:space:]]*\(/) print $0
@@ -1026,6 +1029,7 @@ clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_SYMLINK,
 clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.file, v->dns.target);
 named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.other, v->dns.target);
 named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_BIND, v->dns.file, v->dns.target);
+named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--bind", src, name);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--symlink", src, name);
 clean|scan_bind_words|blank_keep| #define CONTAIN_BW_BIND     "--bind"

@@ -92,6 +92,7 @@ typedef struct WpeContainProfile {
  int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
  int endpoint;                   /* WPE_CONTAIN_ENDPOINT_*: what a network of kind ENDPOINT reaches */
  int home_read;                  /* the user's home is shown read-only, its credential places hidden (the hooks form only) */
+ int git_front;                  /* a hosted session: its git is the helper under that name, which sees a line before it runs */
 } WpeContainProfile;
 
 /* What the one forwarded port of an ENDPOINT network leads to. */
@@ -648,6 +649,8 @@ typedef struct WpeContainView {
                                     before the pin; the plan takes it over, and the start looks at it once the
                                     helper is ready (we_contain_hold.h) */
  char git_note[WPE_PATH_SIZE];   /* the program before git on the PATH that says why a change failed, "" for none */
+ char git_over[WPE_PATH_SIZE];   /* a hosted session: the file its git resolves to, "" when git is left as it is ... */
+ char git_front[WPE_PATH_SIZE];  /* ... and the program shown in its place; the real git is at WPE_GITFRONT_REAL */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
