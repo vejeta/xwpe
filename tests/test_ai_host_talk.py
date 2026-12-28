@@ -372,6 +372,18 @@ def test_an_answer_longer_than_the_record_holds_is_kept_cut_with_a_mark_and_the_
 DECLINED_WORDS = "could not be gone on with now"
 
 
+def _trace_length(ws):
+    """How far engine "one"'s trace has got.  It is taken before an editor is started: the trace is added to, and
+    an earlier editor that left with its session open has written an end of its own there."""
+    return len((ws / "h_one.trace").read_text())
+
+
+def _wait_for_this_end(s, ws, earlier):
+    """Wait until the session of the editor on screen has ended: an end written after @earlier."""
+    assert wait_until(s, lambda: "host end notice" in (ws / "h_one.trace").read_text()[earlier:], WAIT_S,
+                      what="the session to end"), "the session did not end:\n" + "\n".join(s.display())
+
+
 def _declined_resume(tmp_path, mode):
     """A first talk, then /resume with a stand-in that fails in @mode before its first event, with an exit that is not 0:
     the pane says the conversation could not be gone on with now, whatever the engine wrote on its error stream.
@@ -379,10 +391,10 @@ def _declined_resume(tmp_path, mode):
     ws = _first_run(tmp_path)
     (path, before), = _talk_of_the_engine(ws)
     _mode(ws, mode)
+    earlier = _trace_length(ws)
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        assert wait_until(s, lambda: "host end notice" in (ws / "h_one.trace").read_text(), WAIT_S,
-                          what="the session to end"), "the session did not end:\n" + "\n".join(s.display())
+        _wait_for_this_end(s, ws, earlier)
         # The lines come in one burst and scroll the first ones out of the small pane: read its history.
         screen = "\n".join(pane_text_with_history(s, [DECLINED_WORDS]))
         assert DECLINED_WORDS in " ".join(screen.split()), "the pane does not say it:\n" + screen
@@ -407,10 +419,10 @@ def test_a_resume_the_engine_cannot_go_on_with_is_said_by_how_it_ended_not_by_wo
 def test_a_declined_talk_is_not_offered_again_by_itself_and_the_next_task_starts_a_new_one(tmp_path):
     ws = _first_run(tmp_path)
     _mode(ws, "unknown")
+    earlier = _trace_length(ws)
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        assert wait_until(s, lambda: "host end notice" in (ws / "h_one.trace").read_text(), WAIT_S,
-                          what="the session to end")
+        _wait_for_this_end(s, ws, earlier)
         _mode(ws, "")
         before = len((ws / "argv.txt").read_text().splitlines())
         _type_goal(s, SECOND)
