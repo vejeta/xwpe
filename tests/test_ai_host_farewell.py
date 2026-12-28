@@ -11,7 +11,6 @@ import signal
 import subprocess
 import sys
 import textwrap
-import time
 
 import pytest
 
@@ -247,6 +246,12 @@ def test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start(tm
     _next_start_names_the_late_file(tmp_path, _env(tmp_path))
 
 
+def _stamped_later(probe, than):
+    """True once the file system stamps a new write with a later second than @than has."""
+    probe.write_text("")
+    return int(probe.stat().st_ctime) > int(than.stat().st_ctime)
+
+
 # @scenario SC-ai-agent-53i
 def test_what_he_wrote_before_the_engine_was_told_to_end_is_not_among_its_last_writes(tmp_path, monkeypatch):
     """He writes a file of his after the turn and only then leaves: the next start names the engine's late file,
@@ -259,7 +264,7 @@ def test_what_he_wrote_before_the_engine_was_told_to_end_is_not_among_its_last_w
         assert wait_until(s, lambda: "changeset kept files=" in trace.read_text(), 60), trace.read_text()[-1500:]
         mine.write_text("mine\n")
         # file times are compared by their second: the quit comes in a later one
-        assert wait_until(s, lambda: int(time.time()) > int(mine.stat().st_ctime), 5, what="the next second")
+        assert wait_until(s, lambda: _stamped_later(tmp_path / "probe", mine), 5, what="the next second")
         s.key(QUIT, delay=1.0)
         assert s.ended_within(30) is not None, "\n".join(s.display())
     trace2 = tmp_path / "ai2.trace"
