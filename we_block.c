@@ -3499,6 +3499,19 @@ int e_rep_search_previous(FENSTER *f)
 }
 
 /**
+ * e_find_match_below - Does the row under @j, which goes on with its line,
+ * start with a match that has letters in it?
+ */
+static int e_find_match_below(BUFFER *b, const FIND *fd, int j)
+{
+ int len = wpe_row_len(b, j + 1);
+ WpeRowHit hit;
+
+ return(wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j + 1, NULL), len, e_find_row_kind(b, j + 1),
+                        0, len, 0, &hit) == 1 && hit.so == 0);
+}
+
+/**
  * e_find_in_row - Look for the Find text on row @j of @b, inside the scope.
  * @jend, @iend: where the scope ends (e_find_scope_end).
  * @hit: receives the columns of the occurrence.
@@ -3512,7 +3525,7 @@ static int e_find_in_row(BUFFER *b, const FIND *fd, int j, int jend, int iend, W
 {
  int backward = (fd->sw & E_FIND_BACKWARDS) != 0;
  int len = wpe_row_len(b, j);
- int from, to;
+ int from, to, found;
  unsigned how = backward ? WPE_ROWFIND_BACKWARD : 0;
 
  if (j == b->b.y && e_find_goes_on(b, fd))
@@ -3527,8 +3540,13 @@ static int e_find_in_row(BUFFER *b, const FIND *fd, int j, int jend, int iend, W
   from = (j == jend) ? iend : 0;
   to = (j == b->b.y) ? b->b.x : len;
  }
- return(wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j, NULL), len, e_find_row_kind(b, j),
-                        from, to, how, hit));
+ found = wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j, NULL), len, e_find_row_kind(b, j),
+                         from, to, how, hit);
+ /* nothing matched at the end of a row is the start of the row below, where the letters that follow have their say */
+ if (found == 1 && !backward && hit->so == len && j < jend && !wpe_row_ends_line(b, j) &&
+     e_find_match_below(b, fd, j))
+  return(0);
+ return(found);
 }
 
 /**

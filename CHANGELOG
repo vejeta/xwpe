@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Change All of a regular expression that can match nothing, such as b*, could
+  put the new text in once too often where a line wraps.  It does what it does
+  in a wide window.
 * After a block copied or moved into a line that wraps, Ctrl-K Z could put the
   cursor at the end of the row above the place the block ends.  It goes where
   the copy left the cursor, at the start of the row below.

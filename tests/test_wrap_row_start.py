@@ -103,6 +103,30 @@ def test_the_first_cells_of_a_continued_row_change_and_the_rows_are_filled_again
         assert _rows(back) == want_rows, "Redo gives the changed rows"
 
 
+# Change All of a regular expression that matches nothing: (name, width, text, what it looks for, whole file).
+NOTHING = [
+    ("letters_that_wrap", 8, "aaaaaaaaaaaaaaaaaaaa\n", "z*"),
+    ("words_that_wrap", 8, "aaaa bbbb cccc dddd\n", "b*"),
+    ("end_of_line", 8, "aaaa bbbb cccc dddd\nee\n", "$"),
+    ("a_replacement_that_ends_a_row", 9, "a \u4e2dab b \u4e2d\u00e9\u00e9\u00e9\u4e2d\u00e9ab\n", "b*"),
+]
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name,narrow,text,find", NOTHING, ids=[r[0] for r in NOTHING])
+def test_an_empty_match_is_replaced_once_where_a_row_ends(tmp_path, name, narrow, text, find):
+    """The end of a row that goes on and the start of the row below are one place: Change All goes there once."""
+    keys = keymap.REPLACE_PRELUDE + list(find) + [keymap.alt("n"), "Q", ALT_G, keymap.alt("r"), ALT_P, ALT_A, ENTER]
+    seen = []
+    for width in (narrow, 120):
+        with _session(tmp_path / str(width), text, width) as s:
+            for k in keys:
+                got = s.send([k]).win
+            seen.append(_text(_rows(got)))
+    assert seen[0] == seen[1]
+    assert b"Q" in seen[1] and b"QQ" not in seen[1]
+
+
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("name,points,redone_at", REPLACES, ids=[r[0] for r in REPLACES])
 def test_replace_shows_filled_rows_behind_each_of_its_boxes(tmp_path, name, points, redone_at):
