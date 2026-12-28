@@ -116,15 +116,16 @@ static char *startplan_dup(const char *s)
 }
 
 /**
- * startplan_grow - Make room for one more element of an array.
- * @arr: the array; @n: its length; @size: one element's size.
- * Return: 0, or -1 out of memory or past WPE_STARTPLAN_WORDS_MAX.
+ * startplan_grow_to - Make room for one more element of an array.
+ * @arr: the array; @n: its length; @size: one element's size; @max: the
+ * most elements it takes.
+ * Return: 0, or -1 out of memory or past @max.
  */
-static int startplan_grow(void **arr, int n, size_t size)
+static int startplan_grow_to(void **arr, int n, size_t size, int max)
 {
  void *grown;
 
- if (n >= WPE_STARTPLAN_WORDS_MAX)
+ if (n >= max)
   return -1;
  if (n % STARTPLAN_GROW)
   return 0;
@@ -133,6 +134,12 @@ static int startplan_grow(void **arr, int n, size_t size)
   return -1;
  *arr = grown;
  return 0;
+}
+
+/** startplan_grow - startplan_grow_to, to WPE_STARTPLAN_WORDS_MAX elements. */
+static int startplan_grow(void **arr, int n, size_t size)
+{
+ return startplan_grow_to(arr, n, size, WPE_STARTPLAN_WORDS_MAX);
 }
 
 /**
@@ -460,7 +467,8 @@ int wpe_startplan_path(WpeStartPlan *p, const char *path, int role, int from,
  char real[WPE_PATH_SIZE];
  int resolved;
 
- if (!path || startplan_grow((void **)&p->path, p->npath, sizeof *p->path) < 0)
+ if (!path || startplan_grow_to((void **)&p->path, p->npath, sizeof *p->path,
+                                WPE_STARTPLAN_PATHS_MAX) < 0)
   return -1;
  s = &p->path[p->npath];
  memset(s, 0, sizeof *s);

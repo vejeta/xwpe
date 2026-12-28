@@ -855,6 +855,27 @@ static int built_rec_is(const WpeBuiltRec *r, const struct stat *st)
 }
 
 /**
+ * wpe_startcmd_source_state - What tells that a source is the one an output
+ * was made of.
+ * @path: the source; @out/@n: receive the text, "" when it cannot be looked
+ * at.
+ *
+ * Not the change time: a chmod or a second name leaves the text as it is.
+ */
+void wpe_startcmd_source_state(const char *path, char *out, size_t n)
+{
+ WpeBuiltRec now;
+ struct stat st;
+
+ out[0] = '\0';
+ if (stat(path, &st))
+  return;
+ built_rec_identify(&now, &st);
+ wpe_fmt_shown(out, n, "%llu %llu %lld %lld", now.ino, now.size,
+               now.mtime_s, now.mtime_ns);
+}
+
+/**
  * wpe_startcmd_same_file - Is a file, as it is now, the file it was before?
  * @before: the stat taken before a step; @now: the stat taken after it.
  *
