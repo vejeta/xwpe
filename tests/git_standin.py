@@ -26,10 +26,19 @@ class HoldOnAnotherStart(gui_owner.OwnerFailure):
     start line of another start (two starts made while it was reading), so the hold is on the wrong git."""
 
 
+HELD_PREFIX = "held."        # an empty file with the pid of each stand-in that began to wait, beside the fifo
+# The stand-in's wait.  Its folder is read-only in a sandbox, where nothing is written and /proc answers: the write
+# is made in a subshell, for a redirection that fails ends the shell that makes it on `:`.
+WAIT_ON_THE_HOLD = ("wait_on_the_hold() {\n"
+                    "  ( : > %(held)s$$ ) 2>/dev/null\n"
+                    "  read held < %(fifo)s\n"
+                    "}\n")
+
+
 class GitStandin:
     """A git that waits while the row holds a family, and otherwise is the real one."""
 
-    SCRIPT = ("#!/bin/sh\n"
+    SCRIPT = ("#!/bin/sh\n" + WAIT_ON_THE_HOLD +
               "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
               "  fam=$(cat %(family)s 2>/dev/null)\n"
               "  m=$(cat %(match)s 2>/dev/null)\n"
@@ -39,8 +48,8 @@ class GitStandin:
               "  done < %(trace)s\n"
               "  case $last in\n"
               "    *\" family=$fam\")\n"
-              "      if [ -z \"$m\" ]; then read held < %(fifo)s; else\n"
-              "        for a in \"$@\"; do if [ \"$a\" = \"$m\" ]; then read held < %(fifo)s; break; fi; done\n"
+              "      if [ -z \"$m\" ]; then wait_on_the_hold; else\n"
+              "        for a in \"$@\"; do if [ \"$a\" = \"$m\" ]; then wait_on_the_hold; break; fi; done\n"
               "      fi ;;\n"
               "  esac\n"
               "fi\n"
@@ -56,7 +65,7 @@ class GitStandin:
         self.family_file.write_text("")
         self.match_file.write_text("")
         prog = self.dir / "git"
-        prog.write_text(self.SCRIPT % {"fifo": self.fifo, "trace": self.trace_path,
+        prog.write_text(self.SCRIPT % {"fifo": self.fifo, "held": self.dir / HELD_PREFIX, "trace": self.trace_path,
                                        "family": self.family_file, "match": self.match_file,
                                        "start": gui_owner.START_FAMILY_LINE,
                                        "real": host_git.real_path()})
@@ -90,12 +99,19 @@ class GitStandin:
         self.writer = None
 
     def held_pids(self):
-        """The pids of the processes that wait on the fifo now, found by what they hold open: the inode
-        through /proc, or the path through lsof where there is no /proc (procinfo.holders_of; no command
-        line or environment is read)."""
+        """The pids of the processes that wait on the fifo now.  Linux answers by what they hold open
+        (procinfo.holders_of: the inode through /proc, right for a git in a sandbox too, whose own number is
+        another one there).  Elsewhere no sandbox gives a git another number, and the stand-in wrote its own
+        before it waited: lsof on macOS named no holder of the fifo of a git that was waiting."""
         if self.writer is None:
             return []
-        return procinfo.holders_of(self.fifo)
+        if procinfo.has_procfs():
+            return procinfo.holders_of(self.fifo)
+        return sorted(pid for pid in self._said_pids() if gui_owner.process_running(pid))
+
+    def _said_pids(self):
+        """The numbers the stand-ins wrote as they began to wait."""
+        return [int(name[len(HELD_PREFIX):]) for name in os.listdir(self.dir) if name.startswith(HELD_PREFIX)]
 
     def assert_held_under(self, pid):
         """Raise HoldOnAnotherStart unless a git is held and every held git descends from @pid, the leader
@@ -114,7 +130,7 @@ TOOL_START_LINE = "agent tool start n="      # the line the editor writes before
 class KthGit(GitStandin):
     """A git that waits on the fifo at the start the row names (counted in the editor's trace), then goes on.
     Armed with @later it waits at every start after that one too, as a git that hangs does."""
-    SCRIPT = ("#!/bin/sh\n"
+    SCRIPT = ("#!/bin/sh\n" + WAIT_ON_THE_HOLD +
               "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
               "  want=$(cat %(family)s 2>/dev/null)\n"
               "  n=0\n"
@@ -122,7 +138,7 @@ class KthGit(GitStandin):
               "    case $line in \"" + TOOL_START_LINE + "\"*) n=$((n+1)) ;; esac\n"
               "  done < %(trace)s\n"
               "  : \"%(start)s\"\n"
-              "  if [ \"$n\" = \"$want\" ] || { [ -s %(match)s ] && [ \"$n\" -gt \"$want\" ]; }; then read held < %(fifo)s; fi\n"
+              "  if [ \"$n\" = \"$want\" ] || { [ -s %(match)s ] && [ \"$n\" -gt \"$want\" ]; }; then wait_on_the_hold; fi\n"
               "fi\n"
               "exec %(real)s \"$@\"\n")
 
