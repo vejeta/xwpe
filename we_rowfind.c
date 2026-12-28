@@ -2454,7 +2454,9 @@ static void meter_start(int eng_len)
 
 /**
  * engine_give_back - After a call on a big engine text, give back the match
- * data and the JIT stack, which keep the frames of the largest call.
+ * data and the JIT stack, which keep the frames of the largest call.  A call
+ * on the same text as the last is one hit of a pass with more to come, and
+ * allocating both again for every hit cost ten times the search.
  */
 static void engine_give_back(RowfindCache *c, int eng_len)
 {
@@ -2515,7 +2517,8 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
   found = search_backward(&g_cache, &x, from, to, hit);
  else
   found = walk(&g_cache, &x, from, from, to, 0, hit);
- engine_give_back(&g_cache, x.eng_len);
+ if (!(how & WPE_ROWFIND_SAME_TEXT))
+  engine_give_back(&g_cache, x.eng_len);
  return(found);
 }
 
