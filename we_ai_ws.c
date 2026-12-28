@@ -8413,8 +8413,8 @@ static int           ws_heap_stopped;   /* Esc ended the copy of the file r is a
 #define WS_HAND_LEAF "hand"              /* the file r is writing now, by its name below the workspace; the same folder */
 #define WS_HAND_NONE "/"                 /* the record says: no file is half written */
 static char ws_hand_cut[WPE_PATH_SIZE];  /* the file the killed editor's r was writing, "" when none */
-static int  ws_hand_known;               /* that editor's record is read and names a file of this review, or none */
-static int  ws_hand_earlier;             /* the review is of an earlier start, whose r may have been killed */
+static int  ws_hand_known;               /* that editor kept the record; one of an earlier version did not */
+static int  ws_hand_lost;                /* of an earlier start, and its record does not say: gone, torn, or naming no file of the review */
 
 /** ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole.  No record stays rather than an old one. */
 static void ws_hand_say(const char *rel)
@@ -8434,12 +8434,12 @@ static void ws_hand_settle(void)
  size_t len;
 
  if (ck_mode != WS_CK_KEPT || ck_back_way) return;
- ws_hand_earlier = 1;
+ ws_hand_lost = 1;
  if (ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
  ws_hand_known = 1;
+ ws_hand_lost = strcmp(text, WS_HAND_NONE) != 0 && (wpe_path_join(at, sizeof at, ck_dir, text) != 0 || !wpe_kept_find(&ck_kept, at));
  if (strcmp(text, WS_HAND_NONE) == 0 || wpe_path_copy(ws_hand_cut, sizeof ws_hand_cut, text) != 0)
   WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
- else ws_hand_known = wpe_path_join(at, sizeof at, ck_dir, text) == 0 && wpe_kept_find(&ck_kept, at) != NULL;      /* torn, or of another list */
  free(text);
 }
 
@@ -8813,7 +8813,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  if (as_left) return k->asks ? WS_KEPT_ASKS : WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
  /* A record that is torn or missing cannot say which file a killed r was writing: f offers the old text of each that may be it. */
- if (k->what != WPE_KEPT_MADE && ws_hand_earlier && ws_kept_is_begun(k, now, size)) return ws_kept_copy_is_whole(k) ? WS_KEPT_ASKS : WS_KEPT_NO_COPY;
+ if (k->what != WPE_KEPT_MADE && ws_hand_lost && ws_kept_is_begun(k, now, size)) return ws_kept_copy_is_whole(k) ? WS_KEPT_ASKS : WS_KEPT_NO_COPY;
  return WS_KEPT_SINCE;
 }
 
@@ -9042,7 +9042,7 @@ static int ws_kept_may_be_half(FENSTER *f)
  size_t size;
  int i, n = 0;
 
- for (i = 0; ck_mode == WS_CK_KEPT && ws_hand_earlier && !ws_hand_known && i < ck_kept.n; i++) {
+ for (i = 0; ck_mode == WS_CK_KEPT && ws_hand_lost && i < ck_kept.n; i++) {
   const WpeKeptFile *k = &ck_kept.file[i];
 
   if (k->what != WPE_KEPT_CHANGED || !ws_kept_copy_is_whole(k)) continue;
@@ -9434,7 +9434,7 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
- ws_heap_was_cut = ws_hand_known = ws_hand_earlier = 0;
+ ws_heap_was_cut = ws_hand_known = ws_hand_lost = 0;
  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
  ck_back_way = 0;
 }
