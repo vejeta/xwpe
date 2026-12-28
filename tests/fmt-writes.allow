@@ -19,7 +19,6 @@ FMT|we_ai.c|ai_mock_open|1|move
 FMT|we_ai.c|ai_reached|1|move
 FMT|we_ai.c|ai_stream_open_http|1|move
 FMT|we_ai.c|ai_web_page_text|1|move
-FMT|we_ai.c|wpe_ai_list_models_start|1|move
 FMT|we_ai.c|wpe_ai_preflight_start|3|move
 FMT|we_ai.c|wpe_ai_stream_error_message|2|move
 FMT|we_ai.c|wpe_ai_stream_start|3|move

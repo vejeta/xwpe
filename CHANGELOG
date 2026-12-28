@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With the OpenAI-compatible backend and nothing in the Endpoint field, the
+  key that lists models (Alt-M in Options > AI) now looks for a server on
+  this machine: it asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
+  (vLLM) and 11434 (Ollama) at 127.0.0.1 and ::1 only, all together, each for
+  at most a second, and shows what answers as rows like "llama.cpp at
+  http://127.0.0.1:8080/v1 (qwen4-35b-a3b)". Esc ends it. Nothing is asked
+  before you press the key, nothing is set before you choose a row (a row
+  sets Endpoint and the model), and your key is not sent with these questions.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

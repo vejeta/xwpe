@@ -15691,10 +15691,11 @@ static int ai_ready_profile_step(ai_async_op *op)
  * ai_ready_listed - The model listing answered (or failed).
  * @n, @names: the models; @why: the reason when n < 0; @ud: the check's task.
  */
-static void ai_ready_listed(int n, char **names, const char *why, void *ud)
+static void ai_ready_listed(int n, char **names, const char *why, const char *maker, void *ud)
 {
  ai_async_op *op = ud;
  ai_ready_wait *w = op->ud;
+ (void)maker;
  w->listing = NULL;
  snprintf(w->why, sizeof w->why, "%s", why ? why : "");
  w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
@@ -15724,7 +15725,7 @@ static int ai_ready_model_step(ai_async_op *op)
  }
  if (rc != WPE_AI_LIST_ONLINE)
   return AI_READY_STEP_FAILED;
- w->listing = wpe_ai_list_models_start(e_ai_backend, ai_ready_listed, op,
+ w->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_ready_listed, op,
                                        w->why, sizeof w->why);
  if (!w->listing)
   return AI_READY_STEP_FAILED;
@@ -18756,7 +18757,10 @@ typedef struct {
  int  cols;                    /* the longest row: the box is as wide as it */
 } ai_mp_reason;
 
-typedef struct {
+#define AI_FIND_WAIT_LINE " looking for a server on this machine ... (Esc cancels) "
+struct ai_find;
+
+typedef struct ai_model_picker {
  FENSTER        *f;
  wpe_ai_listing *listing;                 /* out while state is AI_MP_LISTING */
  int             state;
@@ -18770,6 +18774,8 @@ typedef struct {
  char            why[AI_LISTING_LINE_MAX];
  ai_mp_reason    reason;                  /* why, broken into the box's rows   */
  WpeBox          box;                     /* the box the layout owner places   */
+ struct ai_find *find;                    /* the look for servers on this machine, when that is what is listed */
+ int            *pick;                    /* with it: the server each row stands for */
 } ai_model_picker;
 
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
@@ -18790,6 +18796,18 @@ static void ai_mp_close_box(ai_model_picker *p)
 }
 
 /**
+ * ai_mp_wait_line - What the picker says while it waits: where it asks.
+ * @p: the picker; @line, @size: receives the line.
+ */
+static void ai_mp_wait_line(const ai_model_picker *p, char *line, size_t size)
+{
+ if (p->find)
+  (void) wpe_fmt_shown(line, size, "%s", AI_FIND_WAIT_LINE);
+ else
+  ai_listing_wait_line(line, size);
+}
+
+/**
  * ai_mp_waiting_draw - Draw the box while the list is awaited: where it is asked.
  * @p: the picker, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
@@ -18798,7 +18816,7 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
  char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
- ai_listing_wait_line(line, sizeof line);
+ ai_mp_wait_line(p, line, sizeof line);
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
@@ -18910,10 +18928,11 @@ static WpeBoxDrawn ai_mp_failed_draw(ai_model_picker *p)
  */
 static int ai_mp_box_width(const ai_model_picker *p)
 {
- int i, maxw = 0;
+ /* A found server's row ends in the model's name: it takes what the screen gives, so the name is read. */
+ int i, maxw = 0, most = p->find ? MAXSCOL : AI_PICK_MAXW;
  for (i = 0; i < p->n; i++)
   if (wpe_fit_cells(p->names[i]) > maxw) maxw = wpe_fit_cells(p->names[i]);
- if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
+ if (maxw > most) maxw = most;
  if (maxw < wpe_fit_cells(p->title)) maxw = wpe_fit_cells(p->title);
  if (maxw < wpe_fit_cells(AI_MP_HINT)) maxw = wpe_fit_cells(AI_MP_HINT);
  if (maxw + AI_MP_SIDE_COLS > MAXSCOL - AI_MP_SIDE_COLS)
@@ -19005,7 +19024,7 @@ static void ai_mp_refresh(WpeBox *box)
  char line[AI_LISTING_LINE_MAX];
 
  if (p->state == AI_MP_LISTING) {
-  ai_listing_wait_line(line, sizeof line);
+  ai_mp_wait_line(p, line, sizeof line);
   box->place.w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
   box->place.h = AI_LISTING_BOX_ROWS;
  } else if (p->state == AI_MP_FAILED) {
@@ -19114,9 +19133,10 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
  * ai_mp_listed - The listing answered while the picker waits in its loop.
  * @n, @names, @why: the answer; @ud: the picker.
  */
-static void ai_mp_listed(int n, char **names, const char *why, void *ud)
+static void ai_mp_listed(int n, char **names, const char *why, const char *maker, void *ud)
 {
  ai_model_picker *p = ud;
+ (void)maker;
  p->listing = NULL;
  if (n > 0)
   ai_mp_take_names(p, names, n);
@@ -19239,15 +19259,225 @@ static int ai_mp_open(ai_model_picker *p)
  return 0;
 }
 
+/* ---- the look for a server on this machine -----------------------------------------------------------
+ * With the OpenAI-compatible backend and nothing in the Endpoint field, the key that lists models asks
+ * the ports where such servers usually listen (llama.cpp 8080, LM Studio 1234, vLLM 8000, Ollama's
+ * OpenAI door 11434), at this machine's two loopback addresses and no other, all together, each for at
+ * most a second, on the editor's loop.  What answers is a row of the picker:
+ * "llama.cpp at http://127.0.0.1:8080/v1 (model)".  Nothing is asked before the key is pressed and nothing
+ * is set before a row is chosen; the user's key is not sent with these questions. */
+#define AI_FIND_PORTS_MAX 4
+#define AI_FIND_ADDRS     2
+#define AI_FIND_SLOTS_MAX (AI_FIND_PORTS_MAX * AI_FIND_ADDRS)
+#define AI_FIND_URL_MAX   64
+#define AI_FIND_ROW_MAX   (AI_FIND_URL_MAX + 160)
+#define AI_FIND_PORT_LIMIT 65535
+#define AI_FIND_PORTS_TEXT 64    /* room for the ports named in a sentence */
+#define AI_FIND_SEAM_ENV  "XWPE_AI_FIND_PORTS"     /* a test seam: the ports, comma separated */
+static const int ai_find_default_ports[AI_FIND_PORTS_MAX] = { 8080, 1234, 8000, 11434 };
+/* The loopback by number: a name such as localhost is whatever the resolver says it is.  IPv4 first: when
+   one server answers at both, it has one row. */
+static const char *const ai_find_hosts[AI_FIND_ADDRS] = { "127.0.0.1", "[::1]" };
+
+typedef struct ai_find_slot {
+ struct ai_find *owner;
+ wpe_ai_listing *listing;
+ char            url[AI_FIND_URL_MAX];
+ const char     *maker;          /* what its list says it is, "" when nothing */
+ char           *model;          /* the first model it lists, NULL when it answered none */
+ int             more;           /* and how many others */
+} ai_find_slot;
+
+typedef struct ai_find {
+ ai_model_picker *p;
+ ai_find_slot     slot[AI_FIND_SLOTS_MAX];   /* port by port, each port's addresses together */
+ int              port[AI_FIND_PORTS_MAX];
+ int              ports;         /* ports looked at */
+ int              pending;       /* answers still awaited */
+} ai_find;
+
+/**
+ * ai_find_ports - The ports to look at.
+ * @ports: AI_FIND_PORTS_MAX room.  Return: how many.
+ *
+ * The four usual ones; the environment may name others (the tests', whose servers cannot take the fixed ones).
+ */
+static int ai_find_ports(int *ports)
+{
+ const char *seam = getenv(AI_FIND_SEAM_ENV);
+ int n = 0, i;
+ if (seam && *seam) {
+  while (*seam && n < AI_FIND_PORTS_MAX) {
+   char *end;
+   long v = strtol(seam, &end, 10);
+   if (end == seam) break;
+   if (v > 0 && v <= AI_FIND_PORT_LIMIT) ports[n++] = (int)v;
+   seam = *end == ',' ? end + 1 : end;
+  }
+  return n;
+ }
+ for (i = 0; i < AI_FIND_PORTS_MAX; i++) ports[i] = ai_find_default_ports[i];
+ return AI_FIND_PORTS_MAX;
+}
+
+/**
+ * ai_find_row - The row of the picker for the server in @s.
+ * @s: a slot that answered; @out: AI_FIND_ROW_MAX bytes.
+ */
+static void ai_find_row(const ai_find_slot *s, char *out, size_t n)
+{
+ char more[24] = "";
+ if (s->more > 0) WPE_FMT_SHOWN(more, ", +%d more", s->more);
+ (void) wpe_fmt_shown(out, n, "%s at %s (%s%s)", s->maker && *s->maker ? s->maker : "server", s->url,
+                      s->model, more);
+}
+
+/**
+ * ai_find_port_answer - The server found at one port.
+ * @f: the look; @port: which of its ports.  Return: the slot of the address that listed a model, or -1.
+ */
+static int ai_find_port_answer(const ai_find *f, int port)
+{
+ int a;
+ for (a = 0; a < AI_FIND_ADDRS; a++)
+  if (f->slot[port * AI_FIND_ADDRS + a].model) return port * AI_FIND_ADDRS + a;
+ return -1;
+}
+
+/**
+ * ai_find_nothing - Say that no server was found, where it was looked for and what to start.
+ * @f: the look; @why, @size: receives the sentence.
+ */
+static void ai_find_nothing(const ai_find *f, char *why, size_t size)
+{
+ char at[AI_FIND_PORTS_TEXT] = "";
+ int i;
+ for (i = 0; i < f->ports; i++) {
+  const char *between = i == 0 ? "" : i == f->ports - 1 ? " or " : ", ";
+  size_t used = strlen(at);
+  (void) wpe_fmt_shown(at + used, sizeof at - used, "%s%d", between, f->port[i]);
+ }
+ (void) wpe_fmt_shown(why, size,
+          "No model server on this machine answered at port %s.  Start llama.cpp (llama-server), LM Studio, "
+          "vLLM or Ollama, or type your server's address in Endpoint.", at);
+}
+
+/**
+ * ai_find_finish - Every ask has ended: the picker shows what answered, or says nothing did.
+ * @f: the look.
+ */
+static void ai_find_finish(ai_find *f)
+{
+ ai_model_picker *p = f->p;
+ int i, rows = 0;
+ p->names = calloc(AI_FIND_PORTS_MAX, sizeof *p->names);
+ p->pick = calloc(AI_FIND_PORTS_MAX, sizeof *p->pick);
+ for (i = 0; p->names && p->pick && i < f->ports; i++) {
+  char row[AI_FIND_ROW_MAX];
+  int answer = ai_find_port_answer(f, i);
+  if (answer < 0) continue;
+  ai_find_row(&f->slot[answer], row, sizeof row);
+  p->names[rows] = strdup(row);
+  if (!p->names[rows]) continue;
+  p->pick[rows++] = answer;
+ }
+ p->n = rows;
+ if (rows > 0) {
+  p->sel = 0;
+  ai_mp_rows_shown(p);
+  p->sel += p->moves + p->pages * p->vis;
+  ai_mp_clamp(p);
+  (void) WPE_FMT_SHOWN(p->title, "Servers on this machine (%d)", rows);
+  p->state = AI_MP_LISTED;
+ } else {
+  ai_find_nothing(f, p->why, sizeof p->why);
+  p->state = AI_MP_FAILED;
+ }
+ ai_mp_paint(p);                       /* nothing is drawn when the box is not open yet */
+}
+
+/**
+ * ai_find_listed - One server answered its list, or did not.
+ * @n, @names, @why, @maker: the answer; @ud: its slot.
+ */
+static void ai_find_listed(int n, char **names, const char *why, const char *maker, void *ud)
+{
+ ai_find_slot *s = ud;
+ ai_find *f = s->owner;
+ (void)why;
+ s->listing = NULL;
+ if (n > 0 && names[0]) {
+  s->model = strdup(names[0]);
+  s->maker = maker;
+  s->more = n - 1;
+ }
+ if (--f->pending == 0)
+  ai_find_finish(f);
+}
+
+/**
+ * ai_find_free - Give up the asks still out and let go of the look.
+ * @f: the look, or NULL.
+ */
+static void ai_find_free(ai_find *f)
+{
+ int i;
+ if (!f) return;
+ for (i = 0; i < AI_FIND_SLOTS_MAX; i++) {
+  wpe_ai_list_models_cancel(f->slot[i].listing);
+  free(f->slot[i].model);
+ }
+ free(f);
+}
+
+/**
+ * ai_find_ask - Ask one address of this machine for its models.
+ * @f: the look; @s: the slot for it; @host, @port: where.
+ */
+static void ai_find_ask(ai_find *f, ai_find_slot *s, const char *host, int port)
+{
+ char why[AI_LISTING_LINE_MAX] = "";
+ s->owner = f;
+ WPE_FMT_SHOWN(s->url, "http://%s:%d/v1", host, port);
+ s->listing = wpe_ai_list_models_start(WPE_AI_OPENAI, s->url, ai_find_listed, s, why, sizeof why);
+ if (s->listing) f->pending++;                /* NULL: nothing listens there, refused at once */
+}
+
+/**
+ * ai_find_start - Ask the usual ports of this machine, all together.
+ * @p: the picker, which then waits in its loop.  Return: 0, or -1 with the reason in the picker's why.
+ */
+static int ai_find_start(ai_model_picker *p)
+{
+ ai_find *f = calloc(1, sizeof *f);
+ int i;
+ if (!f) return -1;
+ f->p = p;
+ f->ports = ai_find_ports(f->port);
+ p->find = f;
+ for (i = 0; i < f->ports * AI_FIND_ADDRS; i++)
+  ai_find_ask(f, &f->slot[i], ai_find_hosts[i % AI_FIND_ADDRS], f->port[i / AI_FIND_ADDRS]);
+ p->state = AI_MP_LISTING;
+ if (f->pending == 0)
+  ai_find_finish(f);                          /* every port refused: say so now */
+ return 0;
+}
+
 /**
  * ai_mp_start - Fill the picker at once, or start the listing it waits for.
- * @p: the picker; @why, @whysz: the reason when no picker can open.
+ * @p: the picker; @find: look for servers on this machine instead of listing the settings' one;
+ * @why, @whysz: the reason when no picker can open.
  * Return: 0 when the picker can open, -1 with the reason.
  */
-static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
+static int ai_mp_start(ai_model_picker *p, int find, char *why, size_t whysz)
 {
  char *names[WPE_AI_MODELS_MAX];
- int n = wpe_ai_list_models_now(e_ai_backend, names, WPE_AI_MODELS_MAX), i;
+ int n, i;
+ if (find) {
+  if (ai_find_start(p) < 0) { (void)wpe_fmt_shown(why, whysz, "out of memory"); return -1; }
+  return 0;
+ }
+ n = wpe_ai_list_models_now(e_ai_backend, names, WPE_AI_MODELS_MAX);
  if (n != WPE_AI_LIST_ONLINE) {
   if (n <= 0) { snprintf(why, whysz, "no models found"); return -1; }
   ai_mp_take_names(p, names, n);
@@ -19259,7 +19489,7 @@ static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
   return 0;
  }
  why[0] = '\0';
- p->listing = wpe_ai_list_models_start(e_ai_backend, ai_mp_listed, p, why, whysz);
+ p->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_mp_listed, p, why, whysz);
  if (!p->listing) return -1;
  p->state = AI_MP_LISTING;
  return 0;
@@ -19278,6 +19508,10 @@ static void ai_mp_free(ai_model_picker *p)
  free(p->names);
  p->names = NULL;
  p->n = 0;
+ ai_find_free(p->find);
+ p->find = NULL;
+ free(p->pick);
+ p->pick = NULL;
 }
 
 /**
@@ -19296,14 +19530,32 @@ static void ai_mp_apply(FENSTER *f, const char *name, int announce)
  wpe_ai_trace("model set %s", name);
 }
 
-static int e_ai_pick_model_apply(FENSTER *f, int announce)
+/**
+ * ai_find_apply - The user chose a server the look found: its address and its model are the session's.
+ * @f: the window; @p: the picker; @announce: echo it into the pane.
+ */
+static void ai_find_apply(FENSTER *f, ai_model_picker *p, int announce)
+{
+ const ai_find_slot *s = &p->find->slot[p->pick[p->sel]];
+ free(e_ai_endpoint);
+ e_ai_endpoint = strdup(s->url);
+ wpe_ai_trace("server found %s model %s", s->url, s->model);
+ ai_mp_apply(f, s->model, announce);
+}
+
+/**
+ * e_ai_pick_model_apply - Show the Model picker and take what is chosen in it.
+ * @f: the window; @announce: echo the choice into the pane; @find: the rows are the servers found on this
+ * machine.  Return: 1 when a found server was chosen, so the Endpoint field has a new address.
+ */
+static int e_ai_pick_model_apply(FENSTER *f, int announce, int find)
 {
  ai_model_picker p;
  char why[AI_LISTING_LINE_MAX];
- int how;
+ int how, chose_server = 0;
  memset(&p, 0, sizeof p);
  p.f = f;
- if (ai_mp_start(&p, why, sizeof why) < 0) {
+ if (ai_mp_start(&p, find, why, sizeof why) < 0) {
   ai_listing_report(f, why[0] ? why : "no models found");
   ai_mp_free(&p);
   return 0;
@@ -19314,14 +19566,18 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
   return 0;
  }
  how = ai_mp_run(&p);
- if (how == AI_MP_CHOSEN)
+ if (how == AI_MP_CHOSEN && p.find) {
+  ai_find_apply(f, &p, announce);
+  chose_server = 1;
+ } else if (how == AI_MP_CHOSEN) {
   ai_mp_apply(f, p.names[p.sel], announce);
+ }
  if (p.state == AI_MP_FAILED)
   ai_listing_say(f, p.why);
  ai_mp_free(&p);
  if (how == AI_MP_CANCELLED)
-  ai_listing_report(f, "listing cancelled");
- return 0;
+  ai_listing_report(f, find ? "the look for a server was cancelled" : "listing cancelled");
+ return chose_server;
 }
 
 /* The Model button's caption (fixed width so an in-place refresh always
@@ -19542,13 +19798,26 @@ static int ai_opt_ollama_address(void)
  return 1;
 }
 
+/**
+ * ai_opt_endpoint_blank - Is the dialog's Endpoint field empty (blanks aside)?
+ * @o: the open dialog, or NULL.  Return: 1 when it is.
+ */
+static int ai_opt_endpoint_blank(W_OPTSTR *o)
+{
+ char *typed;
+ if (!o || o->wn <= AI_OPT_ENDPOINT_WSTR) return 0;
+ typed = ai_opt_typed(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
+ free(typed);
+ return typed == NULL;
+}
+
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
    covers and restores it on close, so it floats OVER the settings dialog and
    leaves it in place -- no blink to the editor, no re-centre.  Rewrite the Model
    caption in the live dialog and return 0 so the option engine keeps it open. */
 static int e_ai_opt_pick_model(FENSTER *f)
 {
- int i;
+ int i, find;
 
  /* List the models of the backend SELECTED in the radio right now, not the one
     a previous Ok applied: the radio changes e_ai_backend only on Ok, so without
@@ -19566,10 +19835,14 @@ static int e_ai_opt_pick_model(FENSTER *f)
  /* List from the URL, CA file and key the user just typed, not the ones a
     previous Ok saved -- so Alt-M works before Ok, also against an authenticated
     endpoint (Groq, a Lumo bridge, ...) or a self-signed HTTPS bridge. */
- ai_opt_commit_connection_fields(g_ai_opt_dlg);
+ find = e_ai_backend == WPE_AI_OPENAI && ai_opt_endpoint_blank(g_ai_opt_dlg);
+ if (!find)           /* a look for servers sets nothing: not even the default address of an empty field */
+  ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
- e_ai_pick_model_apply(f, 0);                    /* announce=0: do not raise the pane */
+ if (e_ai_pick_model_apply(f, 0, find) &&        /* announce=0: do not raise the pane */
+     g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
+  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);   /* the chosen server's */
  ai_opt_mlabel();
  if (g_ai_opt_dlg)
   for (i = 0; i < g_ai_opt_dlg->bn; i++)

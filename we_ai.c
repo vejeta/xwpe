@@ -3631,6 +3631,11 @@ int wpe_ai_list_models_now(int backend, char **names, int max)
 /* Room for the reason a listing gave no names. */
 #define AI_LISTING_WHY_MAX 400
 
+/* The path a server found on this machine is asked for its models at: the OpenAI shape's. */
+#define AI_PROBE_PATH "/v1/models"
+/* And the most that is read of its answer: what holds a port may be no model server, and send without end. */
+#define AI_PROBE_BYTES_MAX (1024 * 1024)
+
 struct wpe_ai_listing {
  wpe_http_get   *get;
  int             backend;
@@ -3761,6 +3766,8 @@ static void ai_listing_trace(const char *path, int rc, int status, int nh,
               body ? body : "(null)");
 }
 
+static const char *ai_list_maker(const char *body);
+
 /**
  * ai_listing_got - The listing's GET ended: hand the names to the owner.
  * @got: how it ended; @ud: the listing.
@@ -3778,31 +3785,49 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
                   got->how == WPE_HTTP_GOT_DONE ? got->body : NULL);
  l->get = NULL;
- l->done(n, names, why, l->ud);
+ l->done(n, names, why, n > 0 && l->backend == WPE_AI_OPENAI ? ai_list_maker(got->body) : "", l->ud);
  for (i = 0; i < n; i++)
   free(names[i]);
  free(names);
  ai_listing_free(l);
 }
 
-wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
+/**
+ * ai_listing_path - The path a list of models is asked at (free it).
+ * @backend: whose list; @probe: 1 for a server found on this machine, which is asked at its own path and
+ * not at the one behind the settings' endpoint.  Return: the path, or NULL out of memory.
+ */
+static char *ai_listing_path(int backend, int probe)
+{
+ if (probe) return ai_strdup(AI_PROBE_PATH);
+ return ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
+}
+
+wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz)
 {
  struct wpe_ai_listing *l = calloc(1, sizeof *l);
  char *hdrs[AI_LIST_HEADERS_MAX + 1];
- int i;
- if (!l) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
- if (ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
+ int i, probe = endpoint != NULL, deadline = probe ? WPE_AI_FIND_DEADLINE_MS : WPE_AI_LIST_DEADLINE_MS;
+ size_t most = probe ? AI_PROBE_BYTES_MAX : 0;      /* 0: the settings' server may answer as much as it has */
+ if (!l) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); return NULL; }
+ if (!probe && ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
  l->backend = backend;
  l->done = done;
  l->ud = ud;
- l->path = ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
+ l->path = ai_listing_path(backend, probe);
  if (!l->path) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); free(l); return NULL; }
- l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
+ /* The key belongs to the server the settings name: one that was only found listening is sent none. */
+ if (probe) {
+  hdrs[0] = ai_strdup("Content-Type: application/json");
+  l->nh = hdrs[0] ? 1 : 0;
+ } else {
+  l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
+ }
  hdrs[l->nh] = NULL;
  if (errbuf && errsz) errbuf[0] = '\0';
- l->get = wpe_http_get_start(e_ai_endpoint, l->path, (const char *const *)hdrs,
-                             WPE_AI_LIST_DEADLINE_MS, 0, ai_listing_got, l,
+ l->get = wpe_http_get_start(probe ? endpoint : e_ai_endpoint, l->path, (const char *const *)hdrs,
+                             deadline, most, ai_listing_got, l,
                              errbuf, errsz);
  for (i = 0; i < l->nh; i++) free(hdrs[i]);
  if (!l->get) {
@@ -4015,6 +4040,37 @@ static int ai_profile_list_is_llamacpp(struct json_object *o)
    return 1;
  }
  return 0;
+}
+
+/**
+ * ai_list_maker - What a list of models of the OpenAI shape says the server is.
+ * @body: the answer's text.  Return: "llama.cpp", "vLLM", "LM Studio", "Ollama", or "" when it says nothing.
+ */
+static const char *ai_list_maker(const char *body)
+{
+ struct json_object *o = json_tokener_parse(body ? body : ""), *data, *entry, *owner, *val;
+ const char *maker = "";
+ if (!o) return maker;
+ if (ai_profile_list_is_llamacpp(o)) {
+  json_object_put(o);
+  return "llama.cpp";
+ }
+ if (json_object_object_get_ex(o, "data", &data) && json_object_get_type(data) == json_type_array &&
+     json_object_array_length(data) > 0) {
+  entry = json_object_array_get_idx(data, 0);
+  if (json_object_get_type(entry) == json_type_object) {
+   if (json_object_object_get_ex(entry, AI_OPENAI_VLLM_WINDOW, &val)) maker = "vLLM";
+   else if (json_object_object_get_ex(entry, AI_OPENAI_LMSTUDIO_WINDOW, &val)) maker = "LM Studio";
+   else if (json_object_object_get_ex(entry, "owned_by", &owner) &&
+            json_object_get_type(owner) == json_type_string) {
+    const char *by = json_object_get_string(owner);
+    if (!strcmp(by, "vllm")) maker = "vLLM";
+    else if (!strcmp(by, "library") || !strcmp(by, "ollama")) maker = "Ollama";
+   }
+  }
+ }
+ json_object_put(o);
+ return maker;
 }
 
 /**

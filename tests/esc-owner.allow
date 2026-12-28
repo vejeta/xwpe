@@ -84,6 +84,7 @@ K4|loop|ai_approval_box_ask|we_ai_ui.c|AI_APPROVAL_BOX_HINT|1|the paging approva
 K4|loop|ai_approval_box_ask|we_ai_ui.c|AI_APPROVAL_BOX_FREE_HINT|1|the paging approval box while y is closed: Esc is deny
 K4|loop|ai_diff_confirm_write|we_ai_ui.c|AI_WRITE_BOX_HINT|1|the write confirmation box: Esc is deny
 K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_line|2|the model list's own wait: Esc closes the list
+K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_FIND_WAIT_LINE|1|the model list's wait while it looks for servers: Esc gives the look up
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_EARLY_LINE|1|the model list before it has anything to show
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_HINT|1|the model list's key hints
 K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL|1|the assistant's prompt box: Esc is its Cancel

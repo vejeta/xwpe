@@ -162,6 +162,8 @@ const char *wpe_ai_tool_form_name(int form);
 #define WPE_AI_STALL_RETRIES_RUN  3
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
+/* The look for a server on this machine: each one it asks has this long. */
+#define WPE_AI_FIND_DEADLINE_MS   1000
 /* The reachability check before a request: a TCP connect only, no TLS. */
 #define WPE_AI_REACH_DEADLINE_MS  3000
 /* A web page fetched for the agent: connect, handshake and the whole page. */
@@ -615,9 +617,14 @@ int  wpe_ai_list_models_now(int backend, char **names, int max);
  * host:port within 5 s").  start returns NULL with the reason in errbuf when
  * the listing could not begin (a refused local connect); done is then never
  * called.  cancel gives it up and done is not called. */
-typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, void *ud);
+typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, const char *maker, void *ud);
 typedef struct wpe_ai_listing wpe_ai_listing;
-wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
+/* @endpoint NULL asks the server the settings name, with the user's key, for up to WPE_AI_LIST_DEADLINE_MS.
+ * A given @endpoint (a base URL such as http://127.0.0.1:8080/v1,of the OpenAI shape) is asked for its
+ * models without the user's key and for up to WPE_AI_FIND_DEADLINE_MS: a server found on this machine is
+ * never sent a key that belongs to another.  @maker, in done, names what the server's list says it is
+ * ("llama.cpp", "vLLM", "LM Studio", "Ollama") and is "" when it says nothing. */
+wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz);
 void            wpe_ai_list_models_cancel(wpe_ai_listing *l);
 
