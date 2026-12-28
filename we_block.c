@@ -3462,14 +3462,17 @@ static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd)
 {
  FIND last = *fd;
  int going_back = (fd->sw & E_FIND_BACKWARDS) != 0;
+ int line, off;
+ POINT at;
 
  last.sw ^= E_FIND_BACKWARDS;      /* the direction the hit was found in */
  if (!e_find_goes_on(b, &last))
   return;
- if (going_back && b->b.x >= fd->sn)
-  e_buffer_cursor_set(b, b->b.y, b->b.x - fd->sn);
- else if (!going_back)
-  e_buffer_cursor_set(b, b->b.y, b->b.x + fd->sn);
+ line = e_buffer_line_place(b, &b->b, &off);
+ if (going_back && off < fd->sn)
+  return;
+ e_buffer_line_point(b, line, going_back ? off - fd->sn : off + fd->sn, &at);
+ e_buffer_cursor_set(b, at.y, at.x);
 }
 
 /**
@@ -3498,68 +3501,141 @@ int e_rep_search_previous(FENSTER *f)
  return(found);
 }
 
-/**
- * e_find_match_below - Does the row under @j, which goes on with its line,
- * start with a match that has letters in it?
- */
-static int e_find_match_below(BUFFER *b, const FIND *fd, int j)
+/** e_find_line_first - The first row of the line that row @y is in. */
+static int e_find_line_first(BUFFER *b, int y)
 {
- int len = wpe_row_len(b, j + 1);
- WpeRowHit hit;
+ while (!(e_find_row_kind(b, y) & WPE_ROW_STARTS_LINE))
+  y--;
+ return(y);
+}
 
- return(wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j + 1, NULL), len, e_find_row_kind(b, j + 1),
-                        0, len, 0, &hit) == 1 && hit.so == 0);
+/** e_find_line_last - The last row of the line that row @y is in. */
+static int e_find_line_last(BUFFER *b, int y)
+{
+ while (!(e_find_row_kind(b, y) & WPE_ROW_ENDS_LINE))
+  y++;
+ return(y);
 }
 
 /**
- * e_find_in_row - Look for the Find text on row @j of @b, inside the scope.
- * @jend, @iend: where the scope ends (e_find_scope_end).
- * @hit: receives the columns of the occurrence.
- *
- * The first row is looked at from the cursor, the others whole; the last
- * row of the scope only up to its end.  The owner of the row search decides
- * what a hit is; this only says which part of which row.
- * Return: 1 a hit, 0 none on the row, -1 the Find text is no expression.
+ * e_find_line_off - How many bytes of the line that starts at row @first stand
+ * in front of column @x of row @y; -1 when row @y is not one of @first to
+ * @last.
  */
-static int e_find_in_row(BUFFER *b, const FIND *fd, int j, int jend, int iend, WpeRowHit *hit)
+static int e_find_line_off(BUFFER *b, int first, int last, int y, int x)
+{
+ int i;
+
+ if (y < first || y > last)
+  return(-1);
+ for (i = first; i < y; i++)
+  x += wpe_row_len(b, i);
+ return(x);
+}
+
+/**
+ * e_find_line_text - The @len bytes of the line on rows @first to @last as one
+ * run, with the byte behind them readable.
+ * @made: receives the copy the caller frees, NULL when the one row serves.
+ * Return: the bytes, or NULL without memory.
+ */
+static const unsigned char *e_find_line_text(BUFFER *b, int first, int last, int len,
+                                             unsigned char **made)
+{
+ int y, n, off = 0;
+
+ *made = NULL;
+ if (first == last)
+  return((const unsigned char *)wpe_row_bytes(b, first, NULL));
+ if ((*made = malloc((size_t)len + 1)) == NULL)
+  return(NULL);
+ for (y = first; y <= last; y++, off += n)
+ {
+  n = wpe_row_len(b, y);
+  (void)wpe_row_copy(b, y, 0, *made + off, n);
+ }
+ (*made)[len] = wpe_row_ends_line(b, last) ? WPE_WR : '\0';
+ return(*made);
+}
+
+/* An occurrence: where it starts, where it ends (behind its last byte, on that byte's row) and its bytes. */
+typedef struct {
+ POINT at;
+ POINT end;
+ int n;
+} EFindHit;
+
+/** e_find_places - Name the @n bytes that start @off bytes into the line that starts at row @line. */
+static void e_find_places(BUFFER *b, int line, int off, int n, EFindHit *hit)
+{
+ e_buffer_line_point(b, line, off, &hit->at);
+ hit->end = hit->at;
+ hit->n = n;
+ if (n <= 0)
+  return;
+ e_buffer_line_point(b, line, off + n - 1, &hit->end);
+ hit->end.x++;
+}
+
+/**
+ * e_find_in_line - Look for the Find text on the line of rows @first to @last,
+ * inside the scope.
+ * @jend, @iend: where the scope ends (e_find_scope_end).
+ * @found: receives the occurrence.
+ *
+ * The line is searched as one run of bytes, however many rows show it, so a
+ * match the wrap cuts is found whole and ^, $ and a word edge are the line's.
+ * The cursor's line is looked at from the cursor, the others whole.
+ * Return: 1 a hit, 0 none on the line, -1 the search refused it.
+ */
+static int e_find_in_line(BUFFER *b, const FIND *fd, int first, int last, int jend, int iend,
+                          EFindHit *found)
 {
  int backward = (fd->sw & E_FIND_BACKWARDS) != 0;
- int len = wpe_row_len(b, j);
- int from, to, found;
+ int len = e_find_line_off(b, first, last, last, wpe_row_len(b, last));
+ int cur = e_find_line_off(b, first, last, b->b.y, b->b.x);
+ int end = e_find_line_off(b, first, last, jend, iend);
  unsigned how = backward ? WPE_ROWFIND_BACKWARD : 0;
+ unsigned char *made;
+ const unsigned char *text;
+ WpeRowHit hit;
+ int from, to, rc;
 
- if (j == b->b.y && e_find_goes_on(b, fd))
+ if (cur >= 0 && e_find_goes_on(b, fd))
   how |= WPE_ROWFIND_AFTER_HIT;
  if (!backward)
  {
-  from = (j == b->b.y) ? b->b.x : 0;
-  to = (j == jend) ? iend : len;
+  from = (cur >= 0) ? cur : 0;
+  to = (end >= 0) ? end : len;
  }
  else
  {
-  from = (j == jend) ? iend : 0;
-  to = (j == b->b.y) ? b->b.x : len;
+  from = (end >= 0) ? end : 0;
+  to = (cur >= 0) ? cur : len;
  }
- found = wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j, NULL), len, e_find_row_kind(b, j),
-                         from, to, how, hit);
- /* nothing matched at the end of a row is the start of the row below, where the letters that follow have their say */
- if (found == 1 && !backward && hit->so == len && j < jend && !wpe_row_ends_line(b, j) &&
-     e_find_match_below(b, fd, j))
-  return(0);
- return(found);
+ if ((text = e_find_line_text(b, first, last, len, &made)) == NULL)
+ {
+  wpe_buffer_say_nomem(b, "the search");
+  return(-1);
+ }
+ rc = wpe_rowfind_row(fd, text, len, WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, from, to, how, &hit);
+ free(made);
+ if (rc > 0)
+  e_find_places(b, first, hit.so, hit.eo - hit.so, found);
+ return(rc);
 }
 
 /**
- * e_find_take_hit - Make @hit on row @j the found text and put the cursor
- * behind it (in front of it searching back).
+ * e_find_take_hit - Make @hit the found text and put the cursor behind it (in
+ * front of it searching back).
  *
  * The length of the occurrence is what the owner found, for Replace to take
  * out; the place the cursor was put at is where the next search goes on from.
  */
-static void e_find_take_hit(BUFFER *b, FIND *fd, int j, const WpeRowHit *hit)
+static void e_find_take_hit(BUFFER *b, FIND *fd, const EFindHit *hit)
 {
- fd->sn = hit->eo - hit->so;
- e_buffer_find_set(b, j, hit->so, hit->eo);
+ fd->sn = hit->n;
+ e_buffer_find_set(b, hit->at.y, hit->at.x, hit->end.y, hit->end.x);
  if (fd->sw & E_FIND_BACKWARDS)
   e_buffer_cursor_from(b, E_BUFFER_MARK_FIND_A);
  else
@@ -3581,21 +3657,27 @@ static void e_find_take_hit(BUFFER *b, FIND *fd, int j, const WpeRowHit *hit)
 int e_find_next(BUFFER *b, SCHIRM *s, FIND *fd)
 {
  int backward = (fd->sw & E_FIND_BACKWARDS) != 0;
- int step = backward ? -1 : 1;
- int j, jend, iend, rc;
- WpeRowHit hit;
+ int first, last, jend, iend, rc;
+ EFindHit hit;
 
  e_find_scope_end(b, s, fd, &jend, &iend);
- for (j = b->b.y; backward ? j >= jend : j <= jend; j += step)
+ first = e_find_line_first(b, b->b.y);
+ for (;;)
  {
-  rc = e_find_in_row(b, fd, j, jend, iend, &hit);
+  last = e_find_line_last(b, first);
+  if (backward ? last < jend : first > jend)
+   break;
+  rc = e_find_in_line(b, fd, first, last, jend, iend, &hit);
   if (rc < 0)
    break;
   if (rc > 0)
   {
-   e_find_take_hit(b, fd, j, &hit);
+   e_find_take_hit(b, fd, &hit);
    return(1);
   }
+  if (backward ? first == 0 : last >= b->mxlines - 1)
+   break;
+  first = backward ? e_find_line_first(b, first - 1) : last + 1;
  }
  wpe_rowfind_forget_resume();
  return(0);
@@ -3849,7 +3931,11 @@ static void e_replace_show_hit(FENSTER *f, int y)
  */
 static void e_rep_search_past_hit(BUFFER *b, SCHIRM *s, FIND *fd)
 {
- e_buffer_find_set(b, s->fa.y, s->fa.x, s->fa.x + fd->sn);
+ EFindHit hit;
+ int off, line = e_buffer_line_place(b, &s->fa, &off);
+
+ e_find_places(b, line, off, fd->sn, &hit);
+ e_buffer_find_set(b, hit.at.y, hit.at.x, hit.end.y, hit.end.x);
  if (fd->sw & E_FIND_BACKWARDS)
   e_buffer_cursor_from(b, E_BUFFER_MARK_FIND_A);
  else
@@ -3886,7 +3972,7 @@ static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
  p.fd = fd;
  p.x = x;
  p.y = y;
- return(e_edit_action_run(b, y, y, E_BUFFER_FAULT_CHANGE_ALL, "the replacement",
+ return(e_edit_action_run(b, y, e_find_line_last(b, y), E_BUFFER_FAULT_CHANGE_ALL, "the replacement",
                           e_replace_hit_pieces, &p));
 }
 
@@ -3929,7 +4015,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
  while (e_rep_search(f) && ((ret == AltA) || (!r->found)))
  {
   r->found++;
-  e_replace_show_hit(f, b->b.y);
+  e_replace_show_hit(f, s->fa.y);
   c = 'Y';
   if (fd->sw & E_FIND_PROMPT)
    c = e_message_series("String found:\nReplace this occurrence ?", f);
@@ -3941,7 +4027,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
    break;
   if (ret != AltA && (fd->sw & E_FIND_PROMPT))
    e_buffer_key_begin(b);     /* the answer is the key, given at this occurrence: Ctrl-U comes back to it */
-  found_y = b->b.y;
+  found_y = s->fa.y;          /* where it starts: a hit can end on a later row */
   hit_x = s->fa.x;
   made = e_replace_hit(b, fd, hit_x, found_y);
   if (made == E_BUFFER_NOMEM)
@@ -3977,13 +4063,13 @@ static void e_change_all_rows(BUFFER *b, SCHIRM *s, FIND *fd, int *y0, int *y1)
  if (fd->sw & E_FIND_BACKWARDS)
  {
   *y0 = 0;
-  *y1 = b->b.y;
+  *y1 = e_find_line_last(b, b->b.y);        /* the first occurrence may end below the cursor's row */
   return;
  }
- *y0 = b->b.y;
+ *y0 = e_find_line_first(b, s->fa.y);       /* and start above it */
  *y1 = b->mxlines - 1;
  if ((fd->sw & E_FIND_SELECTED) && s->mark_end.y >= *y0 && s->mark_end.y < *y1)
-  *y1 = s->mark_end.y;
+  *y1 = e_find_line_last(b, s->mark_end.y);
 }
 
 /**
@@ -4575,7 +4661,7 @@ static void e_change_all_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    continue;
   }
   p->found++;
-  y = b->b.y;
+  y = s->fa.y;
   hit_x = s->fa.x;
   p->last_y = y + top;
   if (e_replace_occurrence(b, s, hit_x, y, fd->sn, (unsigned char *)fd->replace, fd->rn))
@@ -4627,7 +4713,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
  p.found = 0;
  p.replaced = 0;
  p.refusal[0] = '\0';
- p.last_y = b->b.y;
+ p.last_y = s->fa.y;
  e_work_begin(&work, E_CHANGE_ALL_WHAT, 0);
  e_buffer_step_begin(b);
  made = e_edit_action_run(b, y0, y1, E_BUFFER_FAULT_CHANGE_ALL, E_CHANGE_ALL_WHAT,
@@ -4736,7 +4822,7 @@ int e_replace(FENSTER *f)
  e_add_pswstr(0, 33, 7, 0, AltF, 0, "Forward from Cursor", o);
  e_add_pswstr(0, 33, 8, 0, AltB, fd->sw & 4 ? 1 : 0, "Back from Cursor   ", o);
  e_add_pswstr(0, 33, 9, 0, AltG, fd->sw & 2 ? 1 : 0, "Global Replace     ", o);
- if (s->mark_end.y)
+ if (e_buffer_has_block(s))
   e_add_pswstr(0, 33, 10, 0, AltS, fd->sw & 10 ? 1 : 0, "Selected Text      ", o);
  e_add_bttstr(10, 12, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(41, 12, -1, WPE_ESC, "Cancel", NULL, o);

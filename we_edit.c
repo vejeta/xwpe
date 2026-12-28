@@ -8270,6 +8270,27 @@ int e_add_undo(int sw, BUFFER *b, int x, int y, int n)
 }
 
 /**
+ * e_replace_swap_across - e_replace_swap for an occurrence the wrap cuts: the
+ * new text goes in first, then the old bytes behind it go, row by row.
+ */
+static int e_replace_swap_across(BUFFER *b, SCHIRM *s, int x, int y, int sn,
+                                 unsigned char *text, int rn)
+{
+ POINT at;
+ int off, line;
+
+ at.y = y;
+ at.x = x;
+ line = e_buffer_line_place(b, &at, &off);
+ if (rn > 0 && e_ins_nchar(b, s, text, x, y, rn) == E_CHAR_REFUSED)
+  return(0);
+ e_line_take_out(b, s, line, off + rn, sn);
+ at = e_line_spot(b, line, off + rn);       /* behind the new text, where the search goes on */
+ e_buffer_cursor_set(b, at.y, at.x);
+ return(1);
+}
+
+/**
  * e_replace_swap - Take @sn characters out at (@x, @y) and put the @rn bytes
  * of @text in their place, inside the bracket of the replacement.
  * @b, @s: the buffer and its screen.
@@ -8282,6 +8303,8 @@ int e_add_undo(int sw, BUFFER *b, int x, int y, int n)
 static int e_replace_swap(BUFFER *b, SCHIRM *s, int x, int y, int sn,
                           unsigned char *text, int rn)
 {
+ if (x + sn > wpe_row_len(b, y) && wpe_row_is_continuation(b, y + 1))
+  return(e_replace_swap_across(b, s, x, y, sn, text, rn));
  if (e_del_nchar(b, s, x, y, sn) == E_CHAR_REFUSED)
   return(0);
  return(e_ins_nchar(b, s, text, x, y, rn) != E_CHAR_REFUSED);

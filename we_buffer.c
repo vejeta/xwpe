@@ -717,6 +717,9 @@ int e_buffer_change_fits(const BUFFER *b, int y, int x, int n, const char *what)
   ok = b->mxlines > 0;
   to.y = y;
   to.x = x + n;
+  /* the bytes taken out can run on to the rows the line goes on in */
+  while (ok && to.y < b->mxlines - 1 && b->bf[to.y].s[b->bf[to.y].len] != WPE_WR && to.x > b->bf[to.y].len)
+   to.x -= b->bf[to.y++].len;
   if (ok)
    ok = e_buffer_pos_fits(b, &to) ||
         (to.x == b->bf[y].len + 1 && b->bf[y].s[b->bf[y].len] == WPE_WR);
@@ -1190,7 +1193,15 @@ void e_buffer_block_open(BUFFER *b)
   e_window_screen(b->f)->block_open = 1;
 }
 
-/** e_buffer_block_is_open - Did Ctrl-K B start the block and nothing ended it? */
+/** e_buffer_has_block - Is any text marked as the block, wherever it stands? */
+int e_buffer_has_block(const SCHIRM *s)
+{
+ if (s->mark_begin.y < 0 || s->mark_end.y < s->mark_begin.y)
+  return(0);
+ return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
+}
+
+/** e_buffer_block_is_open -Did Ctrl-K B start the block and nothing ended it? */
 int e_buffer_block_is_open(BUFFER *b)
 {
  return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_open);
@@ -1502,14 +1513,27 @@ void e_buffer_block_between(BUFFER *b, int from_a, int from_b)
 }
 
 /**
- * e_buffer_find_set - Mark the find hit on row @y from column @xa to @xe.
+ * e_buffer_find_covers - Is column @x of row @y part of the found text, which
+ * can start on one row and end on a later one?  No row is, once the hit's
+ * row holds no row number.
+ */
+int e_buffer_find_covers(const SCHIRM *s, int y, int x)
+{
+ if (s->fa.y < 0 || y < s->fa.y || y > s->fe.y)
+  return(0);
+ return((y > s->fa.y || x >= s->fa.x) && (y < s->fe.y || x < s->fe.x));
+}
+
+/**
+ * e_buffer_find_set - Mark the find hit from column @xa of row @y to column
+ * @xe of row @y_end.
  *
  * The one place a position is brought outward: the hit starts at the start
  * of the place its first byte falls in and ends after the place its last
  * byte falls in, so a hit is shown whole and a search that goes on from its
  * end always moves on.
  */
-void e_buffer_find_set(BUFFER *b, int y, int xa, int xe)
+void e_buffer_find_set(BUFFER *b, int y, int xa, int y_end, int xe)
 {
  POINT *fa = buffer_mark_at(b, E_BUFFER_MARK_FIND_A);
  POINT *fe = buffer_mark_at(b, E_BUFFER_MARK_FIND_E);
@@ -1519,7 +1543,7 @@ void e_buffer_find_set(BUFFER *b, int y, int xa, int xe)
  if (fa == NULL || fe == NULL)
   return;
  e_buffer_pos_set(b, fa, y, xa);
- e_buffer_pos_set(b, fe, y, xe);
+ e_buffer_pos_set(b, fe, y_end, xe);
  if (b->mxlines == 0)
   return;
  l = &b->bf[fe->y];
