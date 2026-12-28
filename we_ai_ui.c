@@ -19830,12 +19830,75 @@ static void ai_opt_mlabel(void)
                     (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
 }
 
+/* The keys typed for providers left while the dialog is open: their files are written at Ok. */
+typedef struct ai_opt_held_key {
+ struct ai_opt_held_key *next;
+ char *provider, *key;          /* provider "" is the generic key file */
+} ai_opt_held_key;
+
+static ai_opt_held_key *g_ai_opt_keys;
+/* The name "Save current as..." last wrote to the settings file in this dialog, NULL for none. */
+static char *g_ai_opt_saved_as;
+
+/** ai_opt_key_slot - The held key of @provider, or NULL. */
+static ai_opt_held_key *ai_opt_key_slot(const char *provider)
+{
+ ai_opt_held_key *k;
+ for (k = g_ai_opt_keys; k; k = k->next)
+  if (strcmp(k->provider, provider ? provider : "") == 0)
+   return k;
+ return NULL;
+}
+
+/** ai_opt_key_held - The key typed for @provider and not yet written, or NULL. */
+static const char *ai_opt_key_held(const char *provider)
+{
+ const ai_opt_held_key *k = ai_opt_key_slot(provider);
+ return k ? k->key : NULL;
+}
+
+/** ai_opt_key_hold - Keep @key as typed for @provider until the dialog ends. */
+static void ai_opt_key_hold(const char *provider, const char *key)
+{
+ ai_opt_held_key *k = ai_opt_key_slot(provider);
+ if (!key || !*key) return;
+ if (!k) {
+  k = calloc(1, sizeof *k);
+  if (!k || !(k->provider = strdup(provider ? provider : ""))) { free(k); return; }
+  k->next = g_ai_opt_keys;
+  g_ai_opt_keys = k;
+ }
+ free(k->key);
+ k->key = strdup(key);
+}
+
+/** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
+static void ai_opt_keys_drop(void)
+{
+ while (g_ai_opt_keys) {
+  ai_opt_held_key *k = g_ai_opt_keys;
+  g_ai_opt_keys = k->next;
+  free(k->provider);
+  free(k->key);
+  free(k);
+ }
+ free(g_ai_opt_saved_as);
+ g_ai_opt_saved_as = NULL;
+}
+
+static int ai_opt_save_committed(FENSTER *f);
+
 /* The Provider button's caption: the active profile name, or a hint to pick one. */
 static char g_ai_opt_plabel[AI_OPT_LABEL_ROOM];
 static void ai_opt_plabel(void)
 {
- ai_opt_fit_caption(g_ai_opt_plabel,
-                    (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
+ char saved[WPE_AI_PROVIDER_NAME_MAX + sizeof " (saved)"];
+ const char *name = (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)";
+ if (g_ai_opt_saved_as && strcmp(g_ai_opt_saved_as, name) == 0) {
+  (void) wpe_fmt_shown(saved, sizeof saved, "%s (saved)", name);
+  name = saved;
+ }
+ ai_opt_fit_caption(g_ai_opt_plabel, name);
 }
 
 /**
@@ -20055,7 +20118,8 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
-  char *k = wpe_ai_read_openai_key_file(e_ai_provider);
+  const char *held = ai_opt_key_held(e_ai_provider);
+  char *k = held ? strdup(held) : wpe_ai_read_openai_key_file(e_ai_provider);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
   free(k);
  }
@@ -20093,16 +20157,22 @@ static void ai_opt_save_key(const char *provider, const char *key)
  * @p: the picked profile
  * @key_typed: the key field carried a key for the profile being left
  *
- * A key typed for the current profile is written to that profile's key file
- * BEFORE the field reloads with the picked profile's own key, so switching
- * never silently drops a key entered but not yet confirmed with Ok.  The
- * backend becomes OpenAI-compatible and the profile's endpoint, model, CA file
- * and name are applied, so its model list and its key file are the ones used.
+ * A key typed for the current profile is held for it before the field reloads
+ * with the picked profile's own key, so switching never drops a key entered and
+ * Ok writes it to its file; Cancel writes nothing.  The session's typed key is
+ * then the picked profile's own, or none: the other one's is never sent to its
+ * server.  The backend becomes OpenAI-compatible and the profile's endpoint,
+ * model, CA file and name are applied, so its model list and its key file are
+ * the ones used.
  */
 static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_typed)
 {
+ const char *held;
  if (key_typed)
-  ai_opt_save_key(e_ai_provider, e_ai_key);
+  ai_opt_key_hold(e_ai_provider, e_ai_key);
+ held = ai_opt_key_held(p->name);
+ free(e_ai_key);
+ e_ai_key = held ? strdup(held) : NULL;
  e_ai_backend = WPE_AI_OPENAI;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
  ai_opt_leave_address(p->endpoint);
@@ -20144,7 +20214,8 @@ static void ai_opt_refuse_provider_name(FENSTER *f)
  * ai_opt_save_provider_as - Store the Connection fields as a new named profile.
  *
  * Asks for a name and saves the endpoint, model and CA file the dialog shows
- * under it, making it the active profile; the session key (typed in the field
+ * under it, in the settings file at once, making it the active profile of the
+ * dialog; the session key (typed in the field
  * or set by Alt-M) goes to that name's own key file, so the profile is
  * complete on the next launch and the key field keeps showing it.  A name
  * that cannot be stored is refused with a message and nothing changes.
@@ -20164,8 +20235,14 @@ static void ai_opt_save_provider_as(FENSTER *f)
  }
  wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
  free(e_ai_provider); e_ai_provider = strdup(name);
- if (e_ai_key && *e_ai_key)
+ if (e_ai_key && *e_ai_key) {
+  ai_opt_key_hold(name, e_ai_key);
   ai_opt_save_key(name, e_ai_key);
+ }
+ if (ai_opt_save_committed(f) == 0) {
+  free(g_ai_opt_saved_as);
+  g_ai_opt_saved_as = strdup(name);
+ }
 }
 
 /* Provider button (Alt-V): pick a saved OpenAI-compatible provider profile, or
@@ -20305,8 +20382,8 @@ static void ai_adv_add_limit(W_OPTSTR *o)
  * ai_adv_apply_limit - Keep the command limit the field says.
  * @f: the window; @o: the dialog.
  *
- * What the user gets: a number of seconds from 1 to a day is used at once and saved; anything else is said
- * in a box and the limit stays as it was, so a slip never changes how long a command may run.
+ * What the user gets: a number of seconds from 1 to a day is the session's at once and is saved by the
+ * settings dialog's Ok; anything else is said in a box and the limit stays as it was, so a slip never changes how long a command may run.
  */
 static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
 {
@@ -20319,10 +20396,7 @@ static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
   e_error("The command limit is whole seconds, 1 to 86400; it stays as it was", 0, f->fb);
   return;
  }
- if (secs == e_ai_tool_timeout)
-  return;
  e_ai_tool_timeout = secs;
- wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 static int e_ai_opt_advanced(FENSTER *f)
@@ -20369,8 +20443,7 @@ static int e_ai_opt_advanced(FENSTER *f)
  ai_adv_apply_host_folders(o);
 #endif
  ai_adv_apply_limit(f, o);
- e_save_opt(f);
- freeostr(o);
+ freeostr(o);                 /* saved by the settings dialog's Ok; its Cancel takes these back */
  return -1;
 }
 
@@ -20378,11 +20451,13 @@ static int e_ai_opt_advanced(FENSTER *f)
  * applied, they tell which keys the USER changed: only those replace an
  * XWPE_AI_* override in xwperc (wpe_ai_cfg_user_changed); the others keep the
  * file's own value, so a one-session override never becomes configuration.
- * And Cancel puts them back: the Model and Provider buttons set them while the
- * dialog is open. */
+ * And Cancel puts them back: the Model, Provider and Advanced buttons set
+ * them while the dialog is open, and nothing is saved before its Ok. */
 struct ai_opt_opened {
- int   backend, policy, agent_engine;
+ int   backend, policy, agent_engine, tool_timeout;
  char *endpoint, *model, *cafile, *provider, *key;
+ char *model_fallback, *edit_hook, *host_command;         /* the Advanced box's */
+ char *egress_hosts, *host_read, *host_write;
 };
 
 /** ai_opt_kept - A copy of a session string, NULL staying NULL. */
@@ -20391,11 +20466,92 @@ static char *ai_opt_kept(const char *s)
  return s ? strdup(s) : NULL;
 }
 
+/* What the dialog that is open now opened with, NULL when none is. */
+static struct ai_opt_opened *g_ai_opt_opened;
+
+/** ai_opt_swap - Exchange two session strings. */
+static void ai_opt_swap(char **a, char **b)
+{
+ char *t = *a;
+ *a = *b;
+ *b = t;
+}
+
+/** ai_opt_swap_int - Exchange two session numbers. */
+static void ai_opt_swap_int(int *a, int *b)
+{
+ int t = *a;
+ *a = *b;
+ *b = t;
+}
+
+/** ai_opt_swap_set - ai_opt_swap for a value another owner keeps: read by @get, stored by @set. */
+static void ai_opt_swap_set(const char *(*get)(void), void (*set)(const char *), char **kept)
+{
+ char *now = ai_opt_kept(get());
+ set(*kept);
+ free(*kept);
+ *kept = now;
+}
+
+/**
+ * ai_opt_swap_pending - Exchange what the dialog and its boxes have set in the session with what @was keeps:
+ * once to take the session back to how the dialog opened, again to return to what is being chosen.
+ */
+static void ai_opt_swap_pending(struct ai_opt_opened *was)
+{
+ ai_opt_swap_int(&e_ai_backend, &was->backend);
+ ai_opt_swap_int(&e_ai_tool_timeout, &was->tool_timeout);
+ ai_opt_swap(&e_ai_endpoint, &was->endpoint);
+ ai_opt_swap(&e_ai_model, &was->model);
+ ai_opt_swap(&e_ai_cafile, &was->cafile);
+ ai_opt_swap(&e_ai_provider, &was->provider);
+ ai_opt_swap(&e_ai_key, &was->key);
+ ai_opt_swap(&e_ai_model_fallback, &was->model_fallback);
+ ai_opt_swap(&e_ai_edit_hook, &was->edit_hook);
+ ai_opt_swap(&e_ai_host_command, &was->host_command);
+ ai_opt_swap_set(wpe_contain_egress_hosts_file, wpe_contain_egress_hosts_set, &was->egress_hosts);
+ ai_opt_swap_set(wpe_contain_host_read_file, wpe_contain_host_read_set, &was->host_read);
+ ai_opt_swap_set(wpe_contain_host_write_file, wpe_contain_host_write_set, &was->host_write);
+}
+
+/**
+ * ai_opt_save_committed - Save the settings file without what the open AI dialog has not confirmed.
+ * @f: the window.  Return: as e_save_opt.
+ *
+ * What the user gets: "Save current as..." writes the new profile, and everything still being chosen in the
+ * dialog and its Advanced box waits for the dialog's Ok.
+ */
+static int ai_opt_save_committed(FENSTER *f)
+{
+ int rc;
+ if (!g_ai_opt_opened) return e_save_opt(f);
+ ai_opt_swap_pending(g_ai_opt_opened);
+ rc = e_save_opt(f);
+ ai_opt_swap_pending(g_ai_opt_opened);
+ return rc;
+}
+
+/**
+ * ai_opt_write_keys - Ok: write the keys typed in the dialog, each to its provider's file.
+ * @o: the dialog.  e_ai_key holds the active one meanwhile.
+ */
+static void ai_opt_write_keys(W_OPTSTR *o)
+{
+ const ai_opt_held_key *k;
+ if (ai_opt_commit_connection_fields(o))
+  ai_opt_key_hold(e_ai_provider, e_ai_key);
+ for (k = g_ai_opt_keys; k; k = k->next)
+  ai_opt_save_key(k->provider, k->key);
+}
+
 /**
  * ai_opt_opened_take - Remember the values shown when the dialog opens.
  */
 static void ai_opt_opened_take(struct ai_opt_opened *was)
 {
+ ai_opt_keys_drop();
+ g_ai_opt_opened = was;
  was->backend      = e_ai_backend;
  was->policy       = e_ai_policy;
  was->agent_engine = e_ai_agent_engine;
@@ -20404,27 +20560,13 @@ static void ai_opt_opened_take(struct ai_opt_opened *was)
  was->cafile       = ai_opt_kept(e_ai_cafile);
  was->provider     = ai_opt_kept(e_ai_provider);
  was->key          = ai_opt_kept(e_ai_key);
-}
-
-/** ai_opt_give_back - The session string @now is what was kept in @was again; @was holds nothing more. */
-static void ai_opt_give_back(char **now, char **was)
-{
- free(*now);
- *now = *was;
- *was = NULL;
-}
-
-/**
- * ai_opt_opened_restore - Cancel: the session is as it was when the dialog opened.
- */
-static void ai_opt_opened_restore(struct ai_opt_opened *was)
-{
- e_ai_backend = was->backend;
- ai_opt_give_back(&e_ai_endpoint, &was->endpoint);
- ai_opt_give_back(&e_ai_model, &was->model);
- ai_opt_give_back(&e_ai_cafile, &was->cafile);
- ai_opt_give_back(&e_ai_provider, &was->provider);
- ai_opt_give_back(&e_ai_key, &was->key);
+ was->tool_timeout = e_ai_tool_timeout;
+ was->model_fallback = ai_opt_kept(e_ai_model_fallback);
+ was->edit_hook    = ai_opt_kept(e_ai_edit_hook);
+ was->host_command = ai_opt_kept(e_ai_host_command);
+ was->egress_hosts = ai_opt_kept(wpe_contain_egress_hosts_file());
+ was->host_read    = ai_opt_kept(wpe_contain_host_read_file());
+ was->host_write   = ai_opt_kept(wpe_contain_host_write_file());
 }
 
 /**
@@ -20437,6 +20579,14 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
  free(was->cafile);
  free(was->provider);
  free(was->key);
+ free(was->model_fallback);
+ free(was->edit_hook);
+ free(was->host_command);
+ free(was->egress_hosts);
+ free(was->host_read);
+ free(was->host_write);
+ ai_opt_keys_drop();
+ g_ai_opt_opened = NULL;
 }
 
 /**
@@ -20444,7 +20594,7 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
  */
 static void ai_opt_opened_cancel(struct ai_opt_opened *was)
 {
- ai_opt_opened_restore(was);
+ ai_opt_swap_pending(was);
  ai_opt_opened_drop(was);
 }
 
@@ -20479,6 +20629,8 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_MODEL);
  if (ai_str_changed(was->cafile, e_ai_cafile))
   wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
+ if (was->tool_timeout != e_ai_tool_timeout)
+  wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 /* The box that gives commands names on the open network: beside the web box, one row below it. */
@@ -20886,10 +21038,7 @@ int e_ai_options(FENSTER *f)
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
  new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
- if (ai_opt_commit_connection_fields(o))
-  /* Persist a newly typed key to the active provider's file (or the generic
-     one), so it survives the session; e_ai_key holds it meanwhile. */
-  ai_opt_save_key(e_ai_provider, e_ai_key);
+ ai_opt_write_keys(o);
 #ifdef WPE_AI_AGENT_HOST
  agent_follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, &opened);
 #endif

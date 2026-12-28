@@ -890,7 +890,11 @@ its text at the field's own column, and above the field when the rows below it
 cannot hold the list; a long list is cut to the room beside the field and
 scrolls. The waiting box, the list and the reason box of one
 picker sit in that one place, so the box does not move when the server answers,
-and a resized terminal puts it back at the field. Host names are looked up
+and a resized terminal puts it back at the field. What you pick or type in
+Options > AI, in **Advanced** too, is written when you press the dialog's Ok;
+Cancel leaves the settings and the key files as they were. One thing saves at
+once: **Save current as...** in the provider list writes the profile and its
+key, and the button says `(saved)`. Host names are looked up
 before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.

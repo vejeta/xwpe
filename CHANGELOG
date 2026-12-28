@@ -42,6 +42,15 @@ Bugs fixed in 1.6.x:
 * Cancel in Options > AI now takes back everything in the session: the
   Endpoint, model, provider and key that Alt-M or Alt-V had already set stayed
   in use, although the dialog was cancelled.
+* In Options > AI, Ok in Advanced wrote the whole settings file, so Cancel
+  could not take back the Endpoint, model and provider picked before it (a
+  provider's key could then go to another server after a restart); and picking
+  a provider wrote a typed API key to its file at once.  Everything waits for
+  the dialog's Ok now, Advanced included.  "Save current as..." writes the
+  profile when you choose it (it was lost if you then cancelled) and the
+  Provider button says "(saved)".
+* A key typed for one provider is no longer sent to the server of the provider
+  picked next.
 * A model name made of blanks only is no longer offered.
 * On a small screen the Model list's waiting line and key row stay inside
   their box, and the address keeps its port.
