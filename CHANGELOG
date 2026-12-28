@@ -110,6 +110,32 @@ Bugs fixed in 1.6.x:
   and top edges outside the screen and end the editor, and dragging a lower
   corner of the File Manager or a list could put its lower edge over the
   status row and off the screen.  A dragged window stays on the screen now.
+* Go under dlv: a Pause during F7, F8 or Finish of a program with several
+  goroutines could mark another goroutine's line and say only "Paused".  The
+  mark stays with the goroutine you were stepping when it has a line of yours,
+  and otherwise the row says that another goroutine is shown.
+* Rust under lldb-dap, a program with several threads: a breakpoint another
+  thread came to while you stepped, or at the moment of a Pause, was passed by
+  and never shown.  It is shown.
+* Go under dlv: a Pause that met Go's interrupt on its way in or out could
+  still mark the line before the one your program was on.  After a Pause during
+  F7, F8 or Finish, which stops where it is, the row now says that the program
+  may be past the line marked.
+* Rust under lldb-dap: going on from a signal that then ended the program said
+  "code 15".  The line names the signal as well, since lldb does not say whether
+  the program died of it or caught it and exited.
+* Rust under lldb-dap: a program ended by kill -9 was said to have "exited with
+  code 9".  Where lldb cannot tell a signal from an exit code, Messages says both.
+  The same for SIGSTKFLT, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGIO, SIGPWR and SIGSYS.
+* Go under dlv: after Run or Continue, Pause could mark the line before the one
+  your program was on, when Go was preempting it, and F8 from there could run it
+  to its end.  And a
+  Pause during F7 or F8 that met Go's runtime let the program run on, past the
+  line you stood on.  It runs on only after Run or Continue now.
+* Rust under lldb-dap, a program with several threads: the first Pause could say
+  that no line of your own is on the stack while one of your threads ran your
+  loop, and a step in the thread Pause had found could mark nothing and show the
+  old stack.  Both mark your line.
 * On a system without the C library's debug symbols (gdb installed without the
   packages it recommends), F8 off the end of a comparator that qsort called
   marked the line of the qsort call and then stood still at every further F8.

@@ -1661,6 +1661,7 @@ static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
 static void e_d_dap_take_output(void);          /* what waits in the adapter's terminal */
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
+static void e_d_dap_exit_line(char *msg, size_t n, long code);
 static int  e_d_p_frames(ECNT *cn, int is, int sw); /* the call stack (below) */
 static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
@@ -1999,6 +2000,13 @@ static long e_d_pdb_exit_status_of(const char *word);
 #define E_D_EXIT_SIGNAL_FMT "Program terminated with signal %s"
 #define E_D_EXIT_SIGNAL_NUM_FMT "Program terminated with signal %d"
 #define E_D_EXIT_LINE_MAX   96
+/* lldb-dap tells a signal's end and an exit with that number alike. */
+#define E_D_DAP_EXIT_OR_SIGNAL_FMT \
+ "Program exited: code %ld or signal %ld (lldb does not say which)"
+#define E_D_DAP_EXIT_OR_NAMED_FMT \
+ "Program exited: code %ld or signal %s (lldb does not say which)"
+/* How lldb-dap begins the description of a stop a signal made. */
+#define E_D_DAP_DESC_SIGNAL_LEAD "signal "
 /* jdb's words for its end ("The application exited", which has no "exited"
    the shorter word of every other backend would match), for a stop (its
    prompt alone is not one: jdb echoes the prompt before the program's
@@ -2110,7 +2118,7 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
  long code;
 
  if (e_d_exit_code_of(line, &code))
-  snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, code);
+  e_d_dap_exit_line(msg, sizeof msg, code);
  else
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
  e_d_say_after_output(msg, f, 0);
@@ -2950,6 +2958,12 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSED_OTHER_THREAD_LINE \
  " Paused: shows another thread than the one stopped, the one that runs your code"
 #define E_D_THREADS_MAX 16         /* threads looked through for the user's code */
+#define E_D_PAUSED_IN_PREEMPTION_LINE \
+ " Paused in Go's own interrupt: the program may be past the line marked"
+static int g_dap_pause_preempted;  /* Pause met Go's preemption: the line marked is not exact */
+#define E_D_PAUSED_OTHER_GOROUTINE_LINE \
+ " Paused: shows another goroutine than the one you stepped"
+static int g_dap_pause_other_goroutine; /* shown after a step: not the goroutine stepped */
 static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 static int g_dap_pause_other_thread; /* the stack shown is another thread's than the paused one */
 static int g_pdb_post_mortem;        /* pdb's stop shown is an uncaught exception's */
@@ -3079,10 +3093,14 @@ static void e_d_pause_report(ECNT *cn)
   return;
  if (pause == E_D_PAUSE_ASKED && e_d_step_open)
   pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
- if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
+ if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_goroutine && !g_dap_pause_no_user)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_GOROUTINE_LINE);
+ else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
  else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
+ else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_preempted)
+  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_IN_PREEMPTION_LINE);
  else if (pause == E_D_PAUSE_TAKEN)
   e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
  else
@@ -5619,6 +5637,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_session_serial++;
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
+ g_dap_pause_preempted = 0;
+ g_dap_pause_other_goroutine = 0;
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_leave_steps = 0;
@@ -11522,6 +11542,48 @@ static int e_d_dap_exit_code(long *code)
  return(1);
 }
 
+static const char *e_d_jdb_signal_name(int sig);
+
+/**
+ * e_d_dap_last_signal - The signal the last stop was for, when the code
+ * reported is its number: under lldb-dap a program that ends on that signal
+ * and one that catches it and calls exit with its number look alike.
+ * @code: the code reported.
+ * Return: the signal's name, or NULL.
+ */
+static const char *e_d_dap_last_signal(long code)
+{
+ const char *said, *name;
+ size_t lead = strlen(E_D_DAP_DESC_SIGNAL_LEAD), len;
+
+ if (e_deb_type != DEB_DAP || !g_dap || !e_dap_runs_out_to_address(g_dap) ||
+     !(name = e_d_jdb_signal_name((int)code)))
+  return(NULL);
+ said = e_dap_went_on_from(g_dap);
+ len = strlen(name);
+ if (strncmp(said, E_D_DAP_DESC_SIGNAL_LEAD, lead) || strncmp(said + lead, name, len) ||
+     (said[lead + len] != '\0' && said[lead + len] != ':'))
+  return(NULL);
+ return(name);
+}
+
+/**
+ * e_d_dap_exit_line - The line for a program's end with a code: it claims an
+ * exit with that code only where the adapter can tell it from a signal.
+ * @msg, @n: the line and its size; @code: the code reported.
+ */
+static void e_d_dap_exit_line(char *msg, size_t n, long code)
+{
+ const char *sig = e_d_dap_last_signal(code);
+
+ if (sig)
+  (void)wpe_fmt_shown(msg, n, E_D_DAP_EXIT_OR_NAMED_FMT, code, sig);
+ else if (e_deb_type == DEB_DAP && g_dap && e_dap_exit_code_may_be_signal(g_dap))
+  (void)wpe_fmt_shown(msg, n, E_D_DAP_EXIT_OR_SIGNAL_FMT, code, code);
+ else
+  (void)wpe_fmt_shown(msg, n, E_D_EXIT_CODE_FMT, code);
+}
+
 /**
  * e_d_dap_end_session - The program ran to its end under a debug adapter.
  * @f: the window on top.
@@ -13841,6 +13903,7 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
+ int stepped;              /* the thread the command went to */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -13850,6 +13913,11 @@ static struct {
 #define E_D_DAP_PAUSES_AGAIN_MAX 20
 #define E_D_DAP_PAUSES_AGAIN_MS  1000
 #define E_D_DAP_DLV_TOOL         "dlv"
+/* What lies above his function when Go's preemption met it. */
+#define E_D_DAP_GO_SIGNAL_FUNC   "runtime.sighandler"
+#define E_D_DAP_GO_PREEMPT_FUNC  "runtime.asyncPreempt"
+#define E_D_DAP_GO_TRAMP_FUNC    "runtime.sigtramp"   /* on the way into the handler */
+#define E_D_DAP_GO_RETURN_FUNC   "runtime.sigreturn"  /* and out of it */
 
 static int e_d_dap_go(const char *verb);   /* (with the stops of a step) */
 
@@ -14152,6 +14220,7 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
  g_dap_first = 0;
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
+ g_dap_run.stepped = e_dap_thread(g_dap);
  g_dap_run.runtime_steps = 0;
  g_dap_run.pauses_again = 0;
  ret = e_d_run_hand_over(f, e_d_dap_run_ops(), 0);
@@ -14173,6 +14242,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
   return(e_d_dap_end_session(f));
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
+ g_dap_run.stepped = e_dap_thread(g_dap);
  g_dap_run.runtime_steps = 0;
  g_dap_run.pauses_again = 0;
  if (e_d_dap_go(verb) != 0)
@@ -18272,7 +18342,18 @@ static const char *e_d_jdb_signal_name(int sig)
   { SIGHUP, "SIGHUP" }, { SIGINT, "SIGINT" }, { SIGQUIT, "SIGQUIT" },
   { SIGILL, "SIGILL" }, { SIGABRT, "SIGABRT" }, { SIGFPE, "SIGFPE" },
   { SIGKILL, "SIGKILL" }, { SIGBUS, "SIGBUS" }, { SIGSEGV, "SIGSEGV" },
-  { SIGPIPE, "SIGPIPE" }, { SIGALRM, "SIGALRM" }, { SIGTERM, "SIGTERM" }
+  { SIGPIPE, "SIGPIPE" }, { SIGALRM, "SIGALRM" }, { SIGTERM, "SIGTERM" },
+  { SIGUSR1, "SIGUSR1" }, { SIGUSR2, "SIGUSR2" }, { SIGXCPU, "SIGXCPU" },
+  { SIGXFSZ, "SIGXFSZ" }, { SIGVTALRM, "SIGVTALRM" }, { SIGSYS, "SIGSYS" },
+#ifdef SIGSTKFLT
+  { SIGSTKFLT, "SIGSTKFLT" },
+#endif
+#ifdef SIGPWR
+  { SIGPWR, "SIGPWR" },
+#endif
+#ifdef SIGIO
+  { SIGIO, "SIGIO" },
+#endif
  };
  size_t i;
 
@@ -25116,6 +25197,7 @@ typedef struct
  int orig_thread;            /* the thread Pause stopped */
  int thread_found;           /* one of them runs his code and is shown */
  int thread_restore;         /* none does: the paused thread's stack is asked again */
+ int not_stepped;            /* the goroutine shown is not the one stepped */
  const char *leave_verb;     /* the stop is left: the request that goes on from it, or NULL */
 } E_D_DAP_CTX;
 
@@ -25329,6 +25411,45 @@ static int e_d_dap_pause_pick(int by_pause)
  return(0);
 }
 
+/* step: a Pause during F7, F8 or Finish of a Go program stops whichever
+   goroutine dlv picks; the one he was stepping is looked at first */
+
+/**
+ * e_d_dc_pause_of_a_go_step - Is this the stop of a Pause that met a step of
+ * a Go program?
+ * @st: the context.
+ * Return: 1 when it is.
+ */
+static int e_d_dc_pause_of_a_go_step(const E_D_DAP_CTX *st)
+{
+ return(st->pause && g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE &&
+        !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+        g_dap_run.stepped != 0);
+}
+
+static int e_d_dc_stepped_cmd(char *cmd, size_t n, void *ctx)
+{
+ if (!e_d_dc_pause_of_a_go_step(ctx) || e_dap_thread(g_dap) == g_dap_run.stepped)
+  return(0);
+ return(e_dap_stage_stack_trace_of(g_dap, g_dap_run.stepped, E_D_FRAMES_MAX, cmd, n));
+}
+
+static int e_d_dc_stepped_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ (void)how;
+ e_d_dap_take_frames(ans);
+ if (!e_d_dap_stack_has_users_frame())
+ {
+  st->not_stepped = 1;
+  return(E_D_STEP_NEXT);
+ }
+ e_dap_select_thread(g_dap, g_dap_run.stepped);
+ g_dap_stop_file[0] = '\0';        /* the mark is chosen from this goroutine's frames */
+ return(E_D_STEP_NEXT);
+}
+
 /* step: the stack of the stop (Stack window, Finish function, Pause) */
 
 static int e_d_dc_frames_cmd(char *cmd, size_t n, void *ctx)
@@ -25440,6 +25561,7 @@ static void e_d_dc_thread_adopt(E_D_DAP_CTX *st, int id)
  e_dap_select_thread(g_dap, id);
  e_d_dap_pause_pick(1);
  g_dap_pause_other_thread = 1;      /* the status row says it is not the paused one */
+ st->not_stepped = e_d_dc_pause_of_a_go_step(st) && id != g_dap_run.stepped;
  st->thread_found = 1;
 }
 
@@ -25577,6 +25699,7 @@ static int e_d_dc_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
 static const E_D_STEP e_d_dap_stop_steps[] =
 {
+ { e_d_dc_stepped_cmd, e_d_dc_stepped_answered },
  { e_d_dc_frames_cmd, e_d_dc_frames_answered },
  { e_d_dc_threads_cmd, e_d_dc_threads_answered },
  { e_d_dc_thread_cmd, e_d_dc_thread_answered },
@@ -25638,6 +25761,30 @@ static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on 
 static int e_d_dap_leave_pauses;                    /* and the Pause is asked again */
 
 /**
+ * e_d_dap_pause_met_preemption - Is Go's preemption handler above his line?
+ *
+ * Go interrupts a goroutine that computes with a signal; the handler's frames
+ * then lie above his function, or the call it put there.  dlv reads the line
+ * of his frame as if it had made a call, which gives the line before the one
+ * he is on, and a step from the handler can run the program to its end.
+ * Return: 1 when such a frame is above the first frame of his.
+ */
+static int e_d_dap_pause_met_preemption(void)
+{
+ static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC,
+                                     E_D_DAP_GO_TRAMP_FUNC, E_D_DAP_GO_RETURN_FUNC };
+ int own = e_d_dap_first_his_frame();
+ int i;
+ size_t k;
+
+ for (i = 0; i < own; i++)
+  for (k = 0; k < sizeof made / sizeof made[0]; k++)
+   if (!strncmp(e_d_frames[i].func, made[k], strlen(made[k])))
+    return(1);
+ return(0);
+}
+
+/**
  * e_d_dap_pause_goes_on - Did Pause catch a Go program inside its runtime for
  * a moment, so that it is to go on and be paused again?
  * @st: the stop, its stacks read.
@@ -25645,16 +25792,22 @@ static int e_d_dap_leave_pauses;                    /* and the Pause is asked ag
  * Go interrupts a goroutine with signals of its own and moves it through its
  * scheduler.  A stop there is told by dlv with a stack that leaves out his
  * function, although the program is in it: he would read that no line is his.
- * dlv's step out does not leave that place.  A program that waits in a call
- * has his line on some stack and is never let go on.
+ * dlv's step out does not leave that place.  Nor is his line to be trusted
+ * while the preemption handler lies above it.  A program that waits in a call
+ * has his line on some stack and is never let go on.  Nor is one he was
+ * stepping: a short program would run to its end from the line he stood on.
  * Return: 1 when it is; not more often or longer than E_D_DAP_PAUSES_AGAIN_*.
  */
 static int e_d_dap_pause_goes_on(const E_D_DAP_CTX *st)
 {
  long now = e_d_ga_now_ms(NULL);
 
- if (!st->pause || !g_dap_pause_no_user || e_d_nframes == 0 ||
+ if (!st->pause || e_d_nframes == 0 ||
      strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL))
+  return(0);
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE)
+  return(0);                        /* he stepped: letting it run would leave the step far behind */
+ if (!g_dap_pause_no_user && !e_d_dap_pause_met_preemption())
   return(0);
  if (g_dap_run.pauses_again == 0)
   g_dap_run.pauses_until = now + E_D_DAP_PAUSES_AGAIN_MS;
@@ -25711,6 +25864,9 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dap_stop_tail(cn, 0);
   return;
  }
+ g_dap_pause_other_goroutine = st->pause && st->not_stepped;
+ g_dap_pause_preempted = st->pause && !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+                         e_d_dap_pause_met_preemption();
  e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);
  if (e_d_dap_leave_pauses)
   st->leave_verb = E_D_DAP_VERB_ON;
