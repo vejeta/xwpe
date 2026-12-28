@@ -514,6 +514,18 @@ int wpe_box_depth(void)
  return layout_open;
 }
 
+/** wpe_box_next_shown - See we_layout.h. */
+int wpe_box_next_shown(int *slot, WpeBoxRect *at)
+{
+ for (; *slot < WPE_LAYOUT_STACK_MAX; (*slot)++)
+  if (layout_stack[*slot] != NULL && layout_stack[*slot]->open == WPE_BOX_OPEN)
+  {
+   *at = layout_stack[(*slot)++]->at;
+   return 1;
+  }
+ return 0;
+}
+
 /**
  * wpe_box_move - The user dragged or keyed a box to another place.
  * @box: an open box.

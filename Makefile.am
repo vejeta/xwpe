@@ -4279,6 +4279,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
+  tests/wayland/test_scrollbar_under_box.py \
   tests/wayland/test_window_zoom_redraw.py \
   tests/wayland/test_window_title_cluster.py \
   tests/wayland/test_window_title_fit.py \
@@ -4460,6 +4461,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_window_life.py \
   tests/x11/test_window_no_file.py \
   tests/x11/test_scrollbar_pixels.py \
+  tests/x11/test_scrollbar_under_box.py \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_window_title_cluster.py \
   tests/x11/test_window_title_fit.py \

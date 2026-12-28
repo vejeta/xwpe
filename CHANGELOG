@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* X11 and Wayland: with a dialog open, the scroll bars of the window behind
+  it could turn into the character-cell bars until the dialog closed.
 * On a screen under 12 rows the File Manager drew its lists over the status
   row.  It stays inside its frame now.  A row of key words that ended at the
   frame could paint over it.
