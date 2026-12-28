@@ -7,14 +7,17 @@ shows: the mark on the innermost line that is his own, and the Stack window for
 the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
+import select
 import shutil
+import signal
+import subprocess
 import sys
 
 import pytest
 
 import gui_owner
 import program_gate
-from host_tools import gdb_program, require
+from host_tools import STUBS_DIR, gdb_program, require, stand_in_head
 from wpe_driver import WpeSession, active_window_title, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
@@ -1210,16 +1213,13 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
 # "answered" is the step that was over first: its stop is read with the interrupt out, and gdb takes that at its prompt.
 GDB_THAT_QUITS = r'''#!%(python)s -I
 import os, re, select, signal, subprocess, sys
+sys.path.insert(0, "%(stubs)s")
+from stand_in_signals import StandInSignals
 RESUMES = re.compile(rb"^\d*(-exec-(next|step|continue)|n|s|c)\b")
-read_end, write_end = os.pipe()
 came = os.open("%(armed)s.came", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # one letter an interrupt
-
-# The interpreter's own handler fills the pipe, not the function below: that one runs only between two steps of this
-# script, so an interrupt that came just before a read of the pipe was never seen by it, and the read never ended.
-os.set_blocking(write_end, False)
-signal.set_wakeup_fd(write_end)
+signals = StandInSignals({signal.SIGINT: None})                      # taken one by one below, at the moment of the row
 signal.signal(signal.SIGINT, lambda *_: os.write(came, b"i"))
-gdb = subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+gdb= subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
 
 def answer():
     said = os.read(gdb.stdout.fileno(), 65536)
@@ -1234,17 +1234,16 @@ def stands(said):
     return b"(gdb)" in said
 
 def interrupt():
-    os.read(read_end, 1)
-    gdb.send_signal(signal.SIGINT)
+    gdb.send_signal(signals.next())
 
 while True:
     # The next interrupt is the armed command's and is read behind it.  A loaded machine shows both at once: taken
     # here, the interrupt was waited for once more and gdb's answer never read.
     armed = os.path.exists("%(armed)s")
-    ready = select.select([0, gdb.stdout] + [read_end] * (not armed), [], [])[0]
-    if read_end in ready and os.path.exists("%(armed)s"):
+    ready = select.select([0, gdb.stdout] + [signals] * (not armed), [], [])[0]
+    if signals in ready and os.path.exists("%(armed)s"):
         continue
-    if read_end in ready:
+    if signals in ready:
         interrupt()
     if gdb.stdout in ready:
         answer()
@@ -1256,7 +1255,7 @@ while True:
         sys.exit(gdb.wait())
     if os.path.exists("%(armed)s") and RESUMES.match(command):
         os.unlink("%(armed)s")
-        os.read(read_end, 1)
+        signals.next()
         if "%(when)s" != "answered":
             gdb.send_signal(signal.SIGINT)
         else:
@@ -1268,7 +1267,7 @@ while True:
             gdb.send_signal(signal.SIGINT)
         if "%(when)s" in ("question-first", "interrupt-first"):
             question = os.read(0, 65536)
-            os.read(read_end, 1)
+            signals.next()
             if "%(when)s" == "interrupt-first":
                 gdb.send_signal(signal.SIGINT)
             else:
@@ -1297,9 +1296,45 @@ def _gdb_that_quits(tmp_path, interface, when):
     bindir.mkdir()
     stand_in = bindir / gdb_program()
     stand_in.write_text(GDB_THAT_QUITS % {
-        "python": sys.executable, "gdb": shutil.which(gdb_program()), "armed": armed, "when": when})
+        "python": sys.executable, "gdb": shutil.which(gdb_program()), "armed": armed, "when": when,
+        "stubs": STUBS_DIR})
     stand_in.chmod(0o755)
     return {"XWPE_GDB_INTERFACE": interface, "PATH": "%s:%s" % (bindir, os.environ["PATH"])}, armed
+
+
+# A signal that comes just before a read that waits: the interpreter has noted it, and the read does not end for it.
+# That moment is made to last here: a thread takes the signal, and the main one, which would run a handler, has it
+# blocked and waits for input that never comes.
+STAND_IN_THAT_WAITS = r'''
+import os, signal, threading
+from stand_in_signals import StandInSignals
+signals = StandInSignals({signal.SIGINT: lambda: os.write(1, b"passed on\n")})
+threading.Thread(target=threading.Event().wait, daemon=True).start()
+if sys.argv[1] == "serve":
+    signals.serve()
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+os.write(1, b"waits\n")
+if sys.argv[1] == "serve":
+    os.read(0, 1)
+else:
+    signals.wait([0])
+'''
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("how", ["serve", "wait"])
+def test_an_interrupt_reaches_a_stand_in_that_already_waits_for_input(tmp_path, how):
+    script = tmp_path / "stand_in.py"
+    script.write_text(stand_in_head() + STAND_IN_THAT_WAITS)
+    with subprocess.Popen([sys.executable, str(script), how], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as waits:
+        try:
+            assert waits.stdout.readline() == b"waits\n"
+            for which in ("first", "second", "third"):         # the first may come before it waits
+                waits.send_signal(signal.SIGINT)
+                assert select.select([waits.stdout], [], [], PAUSE_STOP_S)[0], "the %s waits for input" % which
+                assert waits.stdout.readline() == b"passed on\n"
+        finally:
+            waits.kill()
 
 
 C_LINES_THAT_END_IN_QUIT = ("int main(void)\n{\n  int n = 0;\n  n++; // Quit\n  n++; // Quit\n  n++; // Quit\n"
@@ -1652,12 +1687,13 @@ def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step
 # A stand-in gdb that answers in German unless the language of its messages is C: it runs the real gdb
 # behind pipes and, when LC_ALL (which wins), else LC_MESSAGES, else LANG names another language,
 # says "exited normally" and "exited with code" in other words, as a translated gdb does.
-TRANSLATING_GDB_SOURCE = r'''#!/usr/bin/env python3
+TRANSLATING_GDB_SOURCE = r'''
 import os
-import select
 import signal
 import subprocess
 import sys
+
+from stand_in_signals import StandInSignals
 
 REAL = os.environ["XWPE_REAL_GDB"]
 TABLE = ((b"exited normally", b"wurde normal beendet"), (b"exited with code", b"beendet mit Code"))
@@ -1681,11 +1717,11 @@ def translated(data):
 
 
 gdb = subprocess.Popen([REAL] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-signal.signal(signal.SIGINT, lambda sig, frame: os.kill(gdb.pid, signal.SIGINT))
+signals = StandInSignals({signal.SIGINT: lambda: gdb.send_signal(signal.SIGINT)})
 out_fd = gdb.stdout.fileno()
 stdin_open = True
 while True:
-    ready = select.select([out_fd] + ([0] if stdin_open else []), [], [])[0]
+    ready = signals.wait([out_fd] + ([0] if stdin_open else []))
     if 0 in ready:
         data = os.read(0, 65536)
         if data:
@@ -1715,7 +1751,7 @@ def test_gdb_speaks_c_and_his_program_keeps_his_language(tmp_path, interface):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stand_in = bindir / gdb_program()
-    stand_in.write_text(TRANSLATING_GDB_SOURCE)
+    stand_in.write_text(stand_in_head() + TRANSLATING_GDB_SOURCE)
     stand_in.chmod(0o755)
     env = {"XWPE_GDB_INTERFACE": interface, "XWPE_REAL_GDB": shutil.which(gdb_program()),
            "LC_ALL": "de_DE.UTF-8", "LC_MESSAGES": "fr_FR.UTF-8", "LC_CTYPE": None,

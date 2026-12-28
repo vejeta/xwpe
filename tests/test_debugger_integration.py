@@ -31,7 +31,7 @@ import program_gate
 import procinfo
 import test_gui_owner as owner_rows
 import wpe_driver
-from host_tools import require, require_absent
+from host_tools import require, require_absent, stand_in_head
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until, wait_trace,
                         stop_waits_behind_notice, ui_trace_tail,
@@ -12939,11 +12939,12 @@ def _frozen_rounds(tmp_path):
 GDB_STAND_IN_SOURCE = r'''
 import os
 import re
-import select
 import signal
 import subprocess
 import sys
 import time
+
+from stand_in_signals import StandInSignals
 
 REAL = os.environ["XWPE_REAL_GDB"]
 MODE = os.environ["XWPE_STAND_IN_MODE"]
@@ -12957,30 +12958,19 @@ SEPARATE_S = 0.2           # the extra prompt comes in a read of its own
 # with this text.
 HOLD = os.environ.get("XWPE_STAND_IN_HOLD", "")
 
-wake_r, wake_w = os.pipe()
-
 
 def note(text):
     with open(LOG, "a") as fh:
         fh.write(text + "\n")
 
 
-def on_interrupt(signum, frame):
-    os.write(wake_w, b"i")
+def end():
+    gdb.kill()
+    sys.exit(0)
 
 
-def on_end(signum, frame):
-    os.write(wake_w, b"t")
-
-
-def on_late_quit(signum, frame):
-    os.write(wake_w, b"u")
-
-
-signal.signal(signal.SIGINT, on_interrupt)
-signal.signal(signal.SIGTERM, on_end)
-signal.signal(signal.SIGHUP, on_end)
-signal.signal(signal.SIGUSR1, on_late_quit)
+signals = StandInSignals({signal.SIGINT: lambda: took_sigint(), signal.SIGTERM: end, signal.SIGHUP: end,
+                          signal.SIGUSR1: lambda: quit_on_signal()})
 gdb = subprocess.Popen([REAL] + sys.argv[1:], stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 g_in, g_out, g_err = (gdb.stdin.fileno(), gdb.stdout.fileno(),
@@ -13099,21 +13089,9 @@ def from_gdb(data):
 
 
 pending = b""
-fds = [0, g_out, g_err, wake_r]
+fds = [0, g_out, g_err]
 while True:
-    try:
-        ready = select.select(fds, [], [])[0]
-    except InterruptedError:
-        continue
-    if wake_r in ready:
-        for c in os.read(wake_r, 64):
-            if c == ord("i"):
-                took_sigint()
-            elif c == ord("u"):
-                quit_on_signal()
-            else:
-                gdb.kill()
-                sys.exit(0)
+    ready = signals.wait(fds)
     if 0 in ready:
         data = os.read(0, 65536)
         if not data:
@@ -13169,7 +13147,7 @@ def _gdb_stand_in(tmp_path, mode):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     stub = bindir / "gdb"
-    stub.write_text("#!%s\n%s" % (sys.executable, GDB_STAND_IN_SOURCE))
+    stub.write_text(stand_in_head() + GDB_STAND_IN_SOURCE)
     stub.chmod(0o755)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
             "XWPE_REAL_GDB": shutil.which("gdb"),

@@ -18,6 +18,9 @@ import sys
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from stand_in_signals import StandInSignals          # noqa: E402
+
 HEADER_END = b"\r\n\r\n"
 READ_MAX = 65536
 OF_THE_PROGRAM = ("process", "stopped", "continued", "thread", "exited", "terminated", "output")
@@ -95,7 +98,7 @@ def to_editor(bodies):
 def main():
     gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE)
-    signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
+    StandInSignals({signal.SIGINT: lambda: gdb.send_signal(signal.SIGINT)}).serve()
     threading.Thread(target=to_gdb, args=(gdb,), daemon=True).start()
     to_editor(frames(gdb.stdout.fileno()))
     sys.exit(gdb.wait())

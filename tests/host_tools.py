@@ -965,6 +965,14 @@ def gdb_program():
     return "gdb"
 
 
+STUBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
+
+
+def stand_in_head():
+    """The first lines of a stand-in a row writes itself: they find what the stand-ins share (tests/stubs)."""
+    return "#!%s\nimport sys\nsys.path.insert(0, %r)\n" % (sys.executable, STUBS_DIR)
+
+
 def _gdb_takes(command):
     """`yes` when the gdb the editor starts takes one command, else why not."""
     gdb = shutil.which(gdb_program())
