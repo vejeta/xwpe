@@ -5319,17 +5319,27 @@ void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
  write_folder_spent = spent;
 }
 
-/**
- * write_folder_is_silent - Did @folder, a window's, give no answer in time?
- *
- * What the user gets: a Save on a mount that died is refused with a sentence
- * and the window keeps its text, where the editor would sleep in the kernel and
- * lose every window when its terminal closed.
- */
-static int write_folder_is_silent(const char *folder)
+int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder, int ms),
+                            char *silent, size_t n)
 {
- return(write_folder_answers != NULL && folder != NULL && folder[0] != '\0' &&
-        !(*write_folder_answers)(folder, WPE_FAR_ANSWER_MS));
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (answers == NULL || f->dirct == NULL || f->dirct[0] == '\0')
+  return(0);
+ if (!(*answers)(f->dirct, WPE_FAR_ANSWER_MS))
+ {
+  if (wpe_path_copy(silent, n, f->dirct) != 0)
+   silent[0] = '\0';
+  return(1);
+ }
+ /* The folder answers, so the name in it can be looked at; where a link leads may still be silent. */
+ if (wpe_path_join(path, sizeof path, f->dirct, f->datnam) != 0 || lstat(path, &st) != 0 ||
+     !S_ISLNK(st.st_mode) || (*answers)(path, WPE_FAR_ANSWER_MS))
+  return(0);
+ if (wpe_path_copy(silent, n, path) != 0)
+  silent[0] = '\0';
+ return(1);
 }
 
 /**
@@ -5350,6 +5360,7 @@ static int write_folder_is_silent(const char *folder)
 static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
 {
  char *path;
+ char silent[WPE_PATH_SIZE];
 
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_WRITTEN;           /* nothing to write is written */
@@ -5367,12 +5378,12 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   o->status = WPE_WRITE_DECLINED;
   return(-1);
  }
- if (write_folder_is_silent(f->dirct))
+ if (wpe_write_window_silent(f, write_folder_answers, silent, sizeof silent))
  {
   o->status = WPE_WRITE_FAILED;
   o->err = ETIMEDOUT;
   o->no_answer = 1;
-  o->asked_no_more = (write_folder_spent != NULL && (*write_folder_spent)(f->dirct));
+  o->asked_no_more = (write_folder_spent != NULL && (*write_folder_spent)(silent));
   write_set_path(o, f->datnam);
   return(-1);
  }

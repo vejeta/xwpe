@@ -432,6 +432,17 @@ int wpe_write_cut_save_sentence(char *out, size_t n, const char *file, const cha
    the sentence has to send the user elsewhere.  NULL: nobody is asked. */
 void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
                             int (*spent)(const char *folder));
+/**
+ * wpe_write_window_silent - Is the window's file where nobody answers: its
+ * folder, or, for a name that is a link, what the link leads to?
+ * @f: a window; @answers: who asks (wpe_far_answers, or the Save's hook; NULL:
+ * nobody is asked); @silent: receives the @n byte path that gave no answer.
+ *
+ * What the user gets: a Save and the autosave on a dead mount say so, where the
+ * editor would sleep in the kernel and lose every window.
+ */
+int wpe_write_window_silent(const struct FNST *f,int (*answers)(const char *folder, int ms),
+                            char *silent, size_t n);
 /* The rescue copies that could not stand beside their files.  The end makes
    this editor's folder for them in the state folder (wpe_write_rescue_dir),
    and leaves a note so the next start names it.  Take: one note of a gone

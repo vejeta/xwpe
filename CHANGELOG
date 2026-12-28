@@ -98,6 +98,9 @@ Bugs fixed in 1.6.x:
   where.
 * Saving into a mount that had stopped answering froze the editor.  It now
   says that the folder is not answering, and the window keeps your text.
+  The same for a file that is a link into such a mount, and for the
+  autosave, which froze the editor as you typed: it says on the bottom row
+  that its copy was not written.
 * With such a folder, the terminal closing could still lose text: two folders
   of one dead mount used up the whole wait, and a second signal inside it
   ended the editor before anything was written.  All folders are now asked at

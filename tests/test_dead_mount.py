@@ -389,6 +389,49 @@ def test_closing_an_autosaved_window_of_a_dead_mount_leaves_an_editor_that_answe
         assert _ended_with(w) == 0, _screen(w)
 
 
+def _autosave_at_two_changes(home):
+    conf = home / ".config" / "xwpe"
+    conf.mkdir(parents=True)
+    (conf / "xwperc").write_text("[General]\nAutosave : 2\nMaxChanges : 2\n")
+
+
+@dead_mount
+def test_save_of_a_link_into_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    """The window's folder is local; its file is a link to one on the mount."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
+    with _session(tmp_path, "local.txt", ("link.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        flag.touch()
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F2)
+        assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
+        w.key(ESC)
+        _hang_up(w)
+    assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
+    assert _read(tmp_path / "link.txt.ESV").startswith("ONE")
+
+
+@dead_mount
+@pytest.mark.parametrize("name", ["mnt/a.txt", "link.txt"])
+def test_typing_past_the_autosave_count_on_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch, name):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    _autosave_at_two_changes(tmp_path)
+    os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
+    with _session(tmp_path, "local.txt", (name,)) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        flag.touch()
+        for mark in "456":
+            w.key(mark, delay=0.6)
+        assert wait_screen(w, "Autosave:", END_DEADLINE_S), _screen(w)
+        w.key(ALT_WINDOW % 2, delay=0.5)
+        w.key("SIX")
+        assert wait_screen(w, "SIX", END_DEADLINE_S), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+    assert "SIX" in _read(tmp_path / "local.txt.ESV")
+
+
 # @scenario SC-editor-end-161
 @dead_mount
 def test_saves_to_a_dead_folder_leave_a_few_asking_children_that_hold_one_descriptor(tmp_path, monkeypatch):
