@@ -83,8 +83,12 @@ def test_the_same_grid_fault_with_the_guard_refuses_the_first_take(
         xserver, gui_owner, tmp_path, request):
     owned = _start(xserver, gui_owner, tmp_path, request,
                    {FAULT: FIRST_TAKE_FAULT})
+    wait_for(lambda: TAKEN_GRID.search(_trace(tmp_path)),
+             "the first grid to be taken", TRACE_S,
+             state_fn=lambda: _trace(tmp_path))
+    assert TAKEN_GRID.search(_trace(tmp_path)).group(0) == FALLBACK_GRID, \
+        "the first take was not refused:\n" + _trace(tmp_path)
     wait_for(lambda: KEPT_NOTICE in _trace(tmp_path),
              "the refused start to be said", TRACE_S,
              state_fn=lambda: _trace(tmp_path))
-    assert FALLBACK_GRID in _trace(tmp_path), _trace(tmp_path)
     assert owned.running()
