@@ -21,6 +21,8 @@ Cannot reproduce:
 
 Bugs fixed in 1.6.x:
 * Starting a debug session with sdb or xdb could end the editor.
+* On FreeBSD, Pause close behind a step in a C program could bring a box about
+  signal SIGTRAP and leave the bar where it was.  You are paused on your line.
 * A crash could leave the editor frozen instead of ending it: after damage to
   its own memory it waited for ever with the window on screen, and the crash
   file held only the signal.  The same crash now writes its trace and ends at

@@ -2614,6 +2614,18 @@ static int e_d_gdb_loses_interrupts(void)
 }
 
 /**
+ * e_d_gdb_traps_a_call - Does a function of the program that gdb calls where an interrupt cut a step short meet a
+ * SIGTRAP here?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-traps-a-call:1.
+ */
+static int e_d_gdb_traps_a_call(void)
+{
+ return(!WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_TRAPS_A_CALL) != 0);
+}
+
+/**
  * e_d_interrupt_gdb - Pause the program gdb runs.
  *
  * The user presses Pause, or sets a breakpoint while the program runs, and
@@ -26636,11 +26648,14 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  * NetBSD's (15.1) does at the stop of any signal.  It takes the interrupt of a Pause for a second thread of the
  * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
  * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
- * delivered once more after a call, so its box comes twice and the step stays where it was.
+ * delivered once more after a call, so its box comes twice and the step stays where it was.  FreeBSD's does where a
+ * Pause cut a step short: the call meets a SIGTRAP, and he gets a box about a signal his program never had.
  */
 static int e_d_gdb_must_not_call(void)
 {
- return(e_d_gdb_loses_interrupts() && (e_d_run.by_interrupt || e_d_stop_signalled));
+ if (e_d_gdb_loses_interrupts())
+  return(e_d_run.by_interrupt || e_d_stop_signalled);
+ return(e_d_gdb_traps_a_call() && e_d_run.by_interrupt && !e_d_run.cont);
 }
 
 /**

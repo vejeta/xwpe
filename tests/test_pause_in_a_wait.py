@@ -1095,6 +1095,76 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
                           what="the second Pause's stop"), _text(w)
 
 
+# FreeBSD's gdb (15.1): a Pause cuts a step short, and the first function of the program called at that stop meets the
+# rest of the step, a SIGTRAP inside the function.  This one ends at such a call, and writes down every other.
+GDB_THAT_TRAPS_A_CALL = r'''#!%(python)s -I
+import os, re, select, signal, subprocess, sys
+STEPS = re.compile(rb"^\d*(-exec-(next|step|finish)|n|s|finish)\b", re.M)
+RUNS_ON = re.compile(rb"^\d*(-exec-continue|c)\b", re.M)
+read_end, write_end = os.pipe()
+signal.signal(signal.SIGINT, lambda *_: os.write(write_end, b"i"))
+gdb = subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+calls = os.open("%(calls)s", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # one letter a call
+in_a_step = cut_short = False
+while True:
+    ready = select.select([0, gdb.stdout, read_end], [], [])[0]
+    if read_end in ready:
+        os.read(read_end, 1)
+        cut_short = in_a_step
+        gdb.send_signal(signal.SIGINT)
+    if gdb.stdout in ready:
+        said = os.read(gdb.stdout.fileno(), 65536)
+        if not said:
+            sys.exit(gdb.wait())
+        os.write(1, said)
+    if 0 in ready:
+        command = os.read(0, 65536)
+        if not command:
+            gdb.stdin.close()
+            sys.exit(gdb.wait())
+        if b"fflush" in command:
+            if cut_short:
+                gdb.kill()
+                sys.exit(1)
+            os.write(calls, b"c")
+        if STEPS.search(command) or RUNS_ON.search(command):
+            in_a_step, cut_short = bool(STEPS.search(command)), False
+        gdb.stdin.write(command)
+'''
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, interface):
+    """F8 on a read that waits, then Pause: he is paused there with the session alive, on FreeBSD too, where a call at
+    that stop brought a box about SIGTRAP.  At the stop of a Pause in a Run his program's functions are called again,
+    so what it has written without a line end is shown."""
+    require("gcc", "gdb")
+    calls, bindir, ws = tmp_path / "calls", tmp_path / "bin", tmp_path / "ws"
+    bindir.mkdir()
+    ws.mkdir()
+    stand_in = bindir / gdb_program()
+    stand_in.write_text(GDB_THAT_TRAPS_A_CALL % {
+        "python": sys.executable, "gdb": shutil.which(gdb_program()), "calls": calls})
+    stand_in.chmod(0o755)
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-traps-a-call:1",
+           "PATH": "%s:%s" % (bindir, os.environ["PATH"])}
+
+    def paused_on_the_read():
+        return w.mark_line() == WAITS_READ_LINE and "Paused" in w.display()[-1]
+    with WpeSession(str(ws), C_WAITS_IN_A_FUNCTION, filename="p.c", wait=2.0, env_extra=env) as w:
+        _to_the_read_in_his_function(w)
+        w.key(F8, delay=1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, paused_on_the_read, PAUSE_STOP_S, what="Paused in the step"), _text(w)
+        w._drain(1.0)
+        before = calls.read_text()
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: paused_on_the_read() and len(calls.read_text()) > len(before), PAUSE_STOP_S,
+                          what="Paused in the run, with his output fetched"), _text(w)
+
+
 # The first press is enough, whatever gdb does at that moment.  gdb takes an interrupt for itself in two ways, and
 # says "Quit" for both: it has not read the command yet (the program is about to run, with no interrupt left), or it
 # was reading it (the command is gone and nothing runs).  The stand-in makes each of them happen: it holds one command
