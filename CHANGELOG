@@ -71,6 +71,30 @@ Bugs fixed in 1.6.x:
 * pdb: after you saved the file during a debug session, the next breakpoint you
   set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
   the file was edited goes to Messages and is no longer read as a refusal.
+* A file you changed in another program while the assistant was at work, between
+  its commands or after its turn, was listed as the assistant's work, and r put
+  the old text back over yours, at once or at the next start.  A file the
+  system shows was changed while none of its commands or tools ran, and that
+  its write tools did not leave, is listed as by it or by you: r leaves it and
+  f asks.  A turn of a hosted engine that reports no tool counts as at work as
+  a whole.  This needs ext4 or tmpfs on Linux; elsewhere nothing is dated.  What
+  you save while a command runs still counts as the assistant's.
+* A file a hosted engine wrote as it was going, after its turn, was not in the
+  list the next start reads when you quit, or when the editor was killed with
+  the review of a turn that had changed files unanswered.  It is named there
+  now, as by it or by you, and r leaves it.  A quit waits for the engine to be
+  gone, three seconds at most, and a key typed meanwhile no longer ends the
+  wait.
+* Esc in a slow post-commit hook, after a formatter in pre-commit had run git
+  add, left the file staged at the text from before the formatter and nothing
+  said so.  The index is put in step, as when the hooks end by themselves.
+* After the editor was killed in a commit's hooks, the new files stayed marked
+  in your index (git add -N) until you opened the review, and for good when you
+  dropped the run with /runs.  They are unmarked at the next start, and before
+  /runs drops the run.
+* A project that set your author.name or author.email to nothing made a commit
+  carry your user.name or user.email, and nothing said so.  It is shown as
+  (from this project) now, before you answer.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

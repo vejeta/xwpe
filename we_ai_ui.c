@@ -5455,6 +5455,12 @@ static void ai_runs_command(FENSTER *f)
   free(question);
   if (answer != 'Y' && answer != 'N') { waiting += listed - i; break; }   /* the question was refused: the list stops */
   if (answer != 'N') { ai_runs_keep(run[i].leaf); kept++; continue; }
+  if (wpe_ai_changeset_run_unmark(f, run[i].path) != 0) {
+   if (WPE_FMT_SHOWN(line, "[AI] not removed, its new files are still marked in your index (git add -N) and git did "
+                           "not take that back now; type /runs again: %s", run[i].path) == WPE_FMT_OK)
+    ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+   continue;
+  }
   if (wpe_ckf_drop_asked(run[i].leaf, &in_use) == 0) dropped++;
   else if (in_use && WPE_FMT_SHOWN(line, "[AI] not removed, its editor is running now: %s", run[i].path) == WPE_FMT_OK)
    ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
@@ -29079,6 +29085,7 @@ static void host_end_deferred_clear(void);
 static int           g_host_farewell_timer = WPE_TIMER_NONE;
 static int           g_host_farewell_looks;    /* the looks at it still to make */
 static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
+static time_t        g_host_farewell_told;     /* when its input was ended */
 static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it, or NULL */
 
 static void host_works_over(void);
@@ -29115,7 +29122,7 @@ static void host_farewell_look(void *data)
  wpe_timer_del(g_host_farewell_timer);
  g_host_farewell_timer = WPE_TIMER_NONE;
  if (g_host_farewell_serial == wpe_ai_checkpoint_serial()) {
-  wpe_ai_changeset_look_again();
+  wpe_ai_changeset_look_again(g_host_farewell_told);
   host_session_over();
   g_ai_review_unlooked = 1;
  }
@@ -29161,6 +29168,7 @@ static void host_farewell_begin(void)
 {
  wpe_timer_del(g_host_farewell_timer);
  g_host_farewell_serial = wpe_ai_checkpoint_serial();
+ g_host_farewell_told = time(NULL);   /* before anything it may still write */
  g_host_farewell_looks = HOST_FAREWELL_MAX_MS / HOST_FAREWELL_LOOK_MS + 1;
  g_host_farewell_timer = wpe_timer_add(HOST_FAREWELL_LOOK_MS, 1, host_farewell_look, NULL);
  if (g_host_farewell_timer >= 0)
@@ -29201,6 +29209,7 @@ static void e_ai_host_end(const char *why)
  }
  if (g_host_turn)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_OVER);
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
  if (at_rest)
@@ -29685,6 +29694,7 @@ static void host_ev_text(const char *text, void *ud)
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  ai_taint_use_host();
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_REPORTS);
  host_work_begins(tool, g_host_cur_id);
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
@@ -29739,6 +29749,7 @@ static void host_turn_finish(void)
  host_live_end();
  g_host_interrupting = 0;
  g_host_turn = 0;
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_OVER);
  wpe_ai_changeset_stale();
 }
 
@@ -29756,6 +29767,7 @@ static void host_turn_look(void *data)
  (void)data;
  if (!g_host || g_host_turn || !WpeEditor || !wpe_ai_changeset_unseen() || !host_checkpoint_is_its_own())
   return;
+ wpe_paint_test_hold("turn-look");  /* a test changes a file between the turn's end and this look */
  wpe_ai_checkpoint_run_rests();
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
  if (g_host && !g_host_turn)
@@ -29852,6 +29864,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();
@@ -32605,6 +32618,16 @@ static void ai_endwork_prepare(void)
 
 static void ai_end_runs(void);
 
+/**
+ * ai_leave_wait - The leaving editor waits, @ms at the most, until @gone says what it told to end has ended.
+ *
+ * A key he types meanwhile stays queued and ends nothing: what is waited for decides what the next start reads.
+ */
+static void ai_leave_wait(int (*gone)(void), int ms, const char *what)
+{
+ (void)wpe_fd_wait_serving(gone, what, -1, NULL, ms);
+}
+
 /* The longest he waits for what the assistant's commands left running: the owner asks, and kills after its grace. */
 #define AI_LEAVE_PROGRAMS_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
 
@@ -32628,7 +32651,7 @@ static void ai_endwork_leave(void)
  ai_end_runs();
  if (wpe_child_rest_of_commands() > 0) {       /* first its programs end, then the look: what they wrote last is in the review */
   wpe_child_rest_end_all(SIGTERM);
-  (void)wpe_fd_wait_for(ai_programs_gone, AI_LEAVE_PROGRAMS_MS, "the assistant's programs to end");
+  ai_leave_wait(ai_programs_gone, AI_LEAVE_PROGRAMS_MS, "the assistant's programs to end");
   wpe_ai_changeset_stale();
  }
  ai_leave_save();
@@ -32688,6 +32711,36 @@ static void ai_end_runs(void)
 #endif
 }
 
+#ifdef WPE_AI_AGENT_HOST
+/** ai_engine_gone - Has the engine that was told to end ended? */
+static int ai_engine_gone(void)
+{
+ return wpe_child_ending() == 0;
+}
+#endif
+
+/**
+ * ai_endwork_last_words - Before the editor's last look: wait for an engine that was told to end while at rest.
+ *
+ * What the user gets: a file the engine writes as it goes is in the list the next start reads, and r leaves it.
+ * An engine that only saves and goes is not noticed; one that stays is killed, so this lasts three seconds at most.
+ */
+static void ai_endwork_last_words(void)
+{
+#ifdef WPE_AI_AGENT_HOST
+ if (g_host_farewell_timer == WPE_TIMER_NONE)
+  return;
+ wpe_timer_del(g_host_farewell_timer);       /* its look would open a review in an editor that is leaving */
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ ai_leave_wait(ai_engine_gone, HOST_FAREWELL_MAX_MS, "the engine's last writes");
+ if (g_host_farewell_serial != wpe_ai_checkpoint_serial())
+  return;
+ wpe_ai_checkpoint_engine(0);                /* as host_session_over, without the review */
+ wpe_ai_checkpoint_run_over();
+ wpe_ai_changeset_look_again(g_host_farewell_told);
+#endif
+}
+
 /**
  * ai_endwork_keep - The editor ends: the review he has not answered stays on disk.
  *
@@ -32701,6 +32754,7 @@ static void ai_endwork_keep(void)
  if (!wpe_endwork_asking() || !wpe_ai_changeset_unseen() || !WpeEditor)
   return;
  ai_end_runs();
+ ai_endwork_last_words();
  if (g_ai_leave_without)
   return;
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 1);

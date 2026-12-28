@@ -27420,6 +27420,64 @@ static int e_d_gs_source_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* step: a stop in a file gdb names relatively and that is not in the
+   program's folder.  gdb still knows the folder it was compiled in; a source
+   of the user's from there is named by its whole path, so its absence is
+   said.  Never the program's folder instead: a library's relative name would
+   pass for the user's. */
+
+#define E_D_GDB_SOURCE_INFO "info source"
+#define E_D_GDB_SOURCE_NAME "Current source file is "
+#define E_D_GDB_SOURCE_DIR  "Compilation directory is "
+
+static int e_d_gs_source_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ char named[WPE_PATH_SIZE];
+
+ if (st->line <= 0 || !e_d_program_folder[0] ||
+     e_d_named_source(st->file, named, sizeof named)[0] == DIRC ||
+     wpe_path_copy(cmd, n, E_D_GDB_SOURCE_INFO))
+  return(E_D_STEP_CMD_NONE);
+ return(E_D_STEP_CMD_SEND);
+}
+
+/**
+ * e_d_gs_row_after - The rest of the row of @text that begins @lead, in @out.
+ * Return: 1 when there is such a row and it fits.
+ */
+static int e_d_gs_row_after(const char *text, const char *lead, char *out,
+                            size_t n)
+{
+ const char *at = text ? strstr(text, lead) : NULL;
+ size_t len;
+
+ if (!at)
+  return(0);
+ at += strlen(lead);
+ len = strcspn(at, "\r\n");
+ if (len >= n)
+  return(0);
+ memcpy(out, at, len);
+ out[len] = '\0';
+ return(1);
+}
+
+static int e_d_gs_source_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ char name[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
+
+ (void)how;
+ if (e_d_gs_row_after(ans->text, E_D_GDB_SOURCE_NAME, name, sizeof name) &&
+     !strcmp(name, st->file) &&
+     e_d_gs_row_after(ans->text, E_D_GDB_SOURCE_DIR, dir, sizeof dir) &&
+     !wpe_path_join(full, sizeof full, dir, name) &&
+     e_d_source_is_users(full) && strlen(full) < sizeof st->file)
+  memcpy(st->file, full, strlen(full) + 1);
+ return(E_D_STEP_NEXT);
+}
+
 /* step: the Stack window's rows, when it is open */
 
 static int e_d_gs_stack_cmd(char *cmd, size_t n, void *ctx)
