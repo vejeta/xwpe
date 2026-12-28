@@ -897,13 +897,12 @@ static int e_error_notice_click(WpeBox *box)
 {
  extern struct mouse e_mouse;
  WpeTypedKey k;
- int i = e_error_click_answer(box);
 
- if (i != 0)
-  return(i);
  if (e_mouse.x >= box->at.bx_left && e_mouse.x <= box->at.bx_right &&
      e_mouse.y >= box->at.bx_top && e_mouse.y <= box->at.bx_bottom)
-  return(0);
+  return(e_error_click_answer(box));
+ /* The button is still the text's: its drag, its release and the second press
+    of a double click are read there. */
  memset(&k, 0, sizeof k);
  k.key = -1;
  k.mouse_x = e_mouse.x;
