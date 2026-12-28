@@ -605,6 +605,8 @@ void          wpe_ai_web_fetch_cancel(wpe_ai_fetch *f);
 #define WPE_AI_LIST_ONLINE (-2)
 /* A listing's count when no HTTP answer came: nothing listens, or what does is silent or speaks something else. */
 #define WPE_AI_LIST_SILENT (-3)
+/* Does a listing's reason say the server asked for a key (HTTP 401 or 403)? */
+int wpe_ai_listing_wants_key(const char *why);
 
 /* The names a backend offers without asking a server (mock: one; the Claude
  * backends: their aliases), into names[0..max) as malloc'd strings.  Returns

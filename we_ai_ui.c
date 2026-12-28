@@ -19314,6 +19314,16 @@ static int ai_mp_open(ai_model_picker *p)
 #define AI_FIND_ROW_MAX   (AI_FIND_URL_MAX + 160)
 #define AI_FIND_PORT_LIMIT 65535
 #define AI_FIND_PORTS_TEXT 64    /* room for the ports named in a sentence */
+#define AI_FIND_REASON_CELLS 100 /* of a server's own words about why it lists nothing */
+
+/* What an answer without a model says about the server, the one the user most likely means last: a web
+   page on a port is less likely his model server than one that asks for a key. */
+typedef enum ai_find_reply {
+ AI_FIND_NO_REPLY,              /* nothing answered there                                  */
+ AI_FIND_REFUSED,               /* it answered something that is no list                   */
+ AI_FIND_NO_MODEL,              /* its list is empty                                       */
+ AI_FIND_WANTS_KEY              /* it asks for a key                                       */
+} ai_find_reply;
 #define AI_FIND_SEAM_ENV  "XWPE_AI_FIND_PORTS"     /* a test seam: the ports, comma separated */
 static const int ai_find_default_ports[AI_FIND_PORTS_MAX] = { 8080, 1234, 8000, 11434 };
 /* The loopback by number: a name such as localhost is whatever the resolver says it is.  IPv4 first: when
@@ -19327,6 +19337,8 @@ typedef struct ai_find_slot {
  const char     *maker;          /* what its list says it is, "" when nothing */
  char           *model;          /* the first model it lists, NULL when it answered none */
  int             more;           /* and how many others */
+ ai_find_reply   reply;          /* and, when it gave none, what it said instead */
+ char            reason[WPE_FIT_SIZE(AI_FIND_REASON_CELLS)];
 } ai_find_slot;
 
 typedef struct ai_find {
@@ -19386,13 +19398,53 @@ static int ai_find_port_answer(const ai_find *f, int port)
 }
 
 /**
- * ai_find_nothing - Say that no server was found, where it was looked for and what to start.
+ * ai_find_answered - The server that answered without a model and is most likely the user's, or NULL.
+ * @f: the look.  Among equals, the first in the order the ports are named.
+ */
+static const ai_find_slot *ai_find_answered(const ai_find *f)
+{
+ const ai_find_slot *best = NULL;
+ int i;
+ for (i = 0; i < AI_FIND_SLOTS_MAX; i++)
+  if (f->slot[i].reply > (best ? best->reply : AI_FIND_NO_REPLY))
+   best = &f->slot[i];
+ return best;
+}
+
+/**
+ * ai_find_say_no_model - Say which server answered, why it gave no model and what to do about it.
+ * @s: the server; @why, @size: receives the sentence.
+ */
+static void ai_find_say_no_model(const ai_find_slot *s, char *why, size_t size)
+{
+ if (s->reply == AI_FIND_NO_MODEL)
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: it lists none.  Load or download one there (with Ollama: "
+          "ollama pull <model>), then press Alt-M.", s->url);
+ else if (s->reply == AI_FIND_WANTS_KEY)
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: %s.  It wants a key: put this address in Endpoint (Alt-U) "
+          "and the key in API key (Alt-K), then press Alt-M.", s->url, s->reason);
+ else
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: %s.  If your model server is elsewhere, type its address in "
+          "Endpoint.", s->url, s->reason);
+}
+
+/**
+ * ai_find_nothing - Say why the look has no row: who answered without a model, or that no server did,
+ * where it was looked for and what to start.
  * @f: the look; @why, @size: receives the sentence.
  */
 static void ai_find_nothing(const ai_find *f, char *why, size_t size)
 {
+ const ai_find_slot *answered = ai_find_answered(f);
  char at[AI_FIND_PORTS_TEXT] = "";
  int i;
+ if (answered) {
+  ai_find_say_no_model(answered, why, size);
+  return;
+ }
  for (i = 0; i < f->ports; i++) {
   const char *between = i == 0 ? "" : i == f->ports - 1 ? " or " : ", ";
   size_t used = strlen(at);
@@ -19438,6 +19490,18 @@ static void ai_find_finish(ai_find *f)
 }
 
 /**
+ * ai_find_note_no_model - Keep what a server said that answered without a model.
+ * @s: its slot; @n: the listing's count, not above 0; @why: its reason.
+ */
+static void ai_find_note_no_model(ai_find_slot *s, int n, const char *why)
+{
+ if (n == WPE_AI_LIST_SILENT) return;
+ s->reply = n == 0 ? AI_FIND_NO_MODEL
+          : wpe_ai_listing_wants_key(why) ? AI_FIND_WANTS_KEY : AI_FIND_REFUSED;
+ wpe_fit_start(s->reason, sizeof s->reason, why, AI_FIND_REASON_CELLS);
+}
+
+/**
  * ai_find_listed - One server answered its list, or did not.
  * @n, @names, @why, @maker: the answer; @ud: its slot.
  */
@@ -19445,12 +19509,13 @@ static void ai_find_listed(int n, char **names, const char *why, const char *mak
 {
  ai_find_slot *s = ud;
  ai_find *f = s->owner;
- (void)why;
  s->listing = NULL;
  if (n > 0 && names[0]) {
   s->model = strdup(names[0]);
   s->maker = maker;
   s->more = n - 1;
+ } else {
+  ai_find_note_no_model(s, n, why);
  }
  if (--f->pending == 0)
   ai_find_finish(f);

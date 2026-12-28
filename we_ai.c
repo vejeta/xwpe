@@ -3567,16 +3567,16 @@ static int ai_json_error_reason(const char *body, char *out, size_t sz)
 }
 
 /*
- * ai_endpoint_hostport - "host:port" of the configured endpoint.
- * @out: destination; @sz: its size.
+ * ai_endpoint_hostport - "host:port" of an endpoint.
+ * @url: the endpoint asked, or NULL; @out: destination; @sz: its size.
  */
-static void ai_endpoint_hostport(char *out, size_t sz)
+static void ai_endpoint_hostport(const char *url, char *out, size_t sz)
 {
  char host[256];
  int port = 0, https = 0;
- if (wpe_http_parse_url(e_ai_endpoint ? e_ai_endpoint : "", host, sizeof host,
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host,
                         &port, &https, NULL, 0) != 0) {
-  snprintf(out, sz, "%s", e_ai_endpoint ? e_ai_endpoint : "?");
+  snprintf(out, sz, "%s", url ? url : "?");
   return;
  }
  wpe_http_hostport(out, sz, host, port);
@@ -3585,18 +3585,18 @@ static void ai_endpoint_hostport(char *out, size_t sz)
 /*
  * ai_listing_http_error - Say why the server refused the model listing.
  * @status: the HTTP status; @body: the reply; @phrase: the status line's words;
- * @errbuf, @errsz: destination.
+ * @asked: the endpoint that was asked; @errbuf, @errsz: destination.
  *
  * A refused listing read "no models found", which sent the user looking for
  * models instead of fixing the key: the line now reads "HTTP 401 from
  * host:port: <the server's reason>".
  */
 static void ai_listing_http_error(int status, const char *body, const char *phrase,
-                                  char *errbuf, size_t errsz)
+                                  const char *asked, char *errbuf, size_t errsz)
 {
  char where[300], reason[300];
  if (!errbuf || !errsz) return;
- ai_endpoint_hostport(where, sizeof where);
+ ai_endpoint_hostport(asked, where, sizeof where);
  if (!ai_json_error_reason(body, reason, sizeof reason)) {
   if (phrase && *phrase)
    snprintf(reason, sizeof reason, "%s", phrase);
@@ -3604,6 +3604,17 @@ static void ai_listing_http_error(int status, const char *body, const char *phra
    snprintf(reason, sizeof reason, "no reason given");
  }
  (void) wpe_fmt_shown(errbuf, errsz, "HTTP %d from %s: %s", status, where, reason);
+}
+
+int wpe_ai_listing_wants_key(const char *why)
+{
+ /* The head ai_listing_http_error writes for the two statuses that ask for a key. */
+ static const char *const heads[] = { "HTTP 401 ", "HTTP 403 " };
+ size_t i;
+ for (i = 0; why && i < sizeof heads / sizeof heads[0]; i++)
+  if (strncmp(why, heads[i], strlen(heads[i])) == 0)
+   return 1;
+ return 0;
 }
 
 int wpe_ai_list_models_now(int backend, char **names, int max)
@@ -3646,6 +3657,7 @@ struct wpe_ai_listing {
  wpe_http_get   *get;
  int             backend;
  char           *path;
+ char           *asked;       /* the endpoint it was started at: the reason names it */
  int             nh;
  wpe_ai_models_fn done;
  void           *ud;
@@ -3655,6 +3667,7 @@ struct wpe_ai_listing {
 static void ai_listing_free(struct wpe_ai_listing *l)
 {
  free(l->path);
+ free(l->asked);
  free(l);
 }
 
@@ -3666,7 +3679,8 @@ static void ai_listing_free(struct wpe_ai_listing *l)
  *
  * What the user gets: a name with a line break or another control byte is
  * never offered, so it can never be picked and saved as a line of the option
- * file that then reads as other settings.  The reason is in the trace.
+ * file that then reads as other settings, and neither is a name of blanks
+ * only, which would show as nothing.  The reason is in the trace.
  */
 static char *ai_listed_name_copy(const char *name, size_t len)
 {
@@ -3752,7 +3766,7 @@ static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got 
   return -1;
  }
  if (got->status >= AI_HTTP_STATUS_ERROR_MIN) {
-  ai_listing_http_error(got->status, got->body, got->phrase, why, whysz);
+  ai_listing_http_error(got->status, got->body, got->phrase, l->asked, why, whysz);
   return -1;
  }
  return ai_listing_names(l->backend, got->body, names, why, whysz);
@@ -3824,7 +3838,12 @@ wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_
  l->done = done;
  l->ud = ud;
  l->path = ai_listing_path(backend, probe);
- if (!l->path) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); free(l); return NULL; }
+ l->asked = ai_strdup(probe ? endpoint : e_ai_endpoint ? e_ai_endpoint : "");
+ if (!l->path || !l->asked) {
+  if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
+  ai_listing_free(l);
+  return NULL;
+ }
  /* The key belongs to the server the settings name: one that was only found listening is sent none. */
  if (probe) {
   hdrs[0] = ai_strdup("Content-Type: application/json");
