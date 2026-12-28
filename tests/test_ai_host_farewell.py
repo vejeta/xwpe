@@ -16,7 +16,7 @@ import pytest
 import gui_owner
 from build_config import requires
 from test_ai_review_kept import QUIET
-from wpe_driver import ALT, WpeSession, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, WpeSession, wait_box_keys, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai-agent-host")
 
@@ -56,11 +56,15 @@ def _session(tmp_path, kind):
     ws.mkdir()
     side.mkdir()
     (ws / "engine.py").write_text(ENGINE % {"kind": kind, "side": str(side)})
-    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(tmp_path / "home"),
-           "XWPE_AI_HOST_CMD": "python3 %s" % (ws / "engine.py"), "XWPE_AI_HOST_WRITE": str(side),
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
     (tmp_path / "home").mkdir()
-    return WpeSession(str(ws), "x\n", env_extra=env, filename="t.c"), side
+    return WpeSession(str(ws), "x\n", env_extra=_env(tmp_path), filename="t.c"), side
+
+
+def _env(tmp_path):
+    ws, side = tmp_path / "ws", tmp_path / "side"
+    return {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(tmp_path / "home"),
+            "XWPE_AI_HOST_CMD": "python3 %s" % (ws / "engine.py"), "XWPE_AI_HOST_WRITE": str(side),
+            "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
 
 
 def _start(s, trace, side, at_rest):
@@ -202,6 +206,54 @@ def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypa
         s.key("r", delay=0.8)
         assert wait_trace(s, trace, gui_owner.REVERT_ALL_DONE, 30), trace.read_text()[-1500:]
     assert early.read_text() == "his own words\n"
+
+
+def _writes_late(monkeypatch, turn_writes):
+    """An engine that writes late.txt a second after the end of its input, and early.txt in its turn when
+    @turn_writes.  The second is the engine's own slowness, inside the grace it is given; no row waits for it."""
+    source = ENGINE.replace("while KIND ==",
+                            "import time\ntime.sleep(1)\nopen('late.txt', 'w').write('late')\nwhile KIND ==")
+    if turn_writes:
+        source = source.replace('if KIND != "busy":', 'open("early.txt", "w").write("early")\nif KIND != "busy":')
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+
+
+def _next_start_names_the_late_file(tmp_path, env):
+    """A new editor in the same folder: the review that waits there, opened by his key, names late.txt."""
+    trace = tmp_path / "ai2.trace"
+    with WpeSession(str(tmp_path / "ws"), "x\n", env_extra=dict(env, XWPE_AI_TRACE=str(trace)), filename="t.c") as s:
+        assert wait_screen(s, "for your review", tmo=30), "\n".join(s.display())
+        s.open_question_by_key()
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
+        assert wait_screen(s, "late.txt", tmo=20), "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-53h
+@pytest.mark.parametrize("turn_writes", [True, False], ids=["after-a-change", "after-a-turn-that-changed-nothing"])
+def test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start(tmp_path, monkeypatch, turn_writes):
+    """Alt-X ends the engine at rest; it writes a file of the project before it goes."""
+    _writes_late(monkeypatch, turn_writes)
+    session, side = _session(tmp_path, "polite")
+    with session as s:
+        _start(s, tmp_path / "ai.trace", side, True)
+        s.key(QUIT, delay=1.0)
+        assert s.ended_within(30) is not None, "\n".join(s.display())
+    assert (tmp_path / "ws" / "late.txt").exists()
+    _next_start_names_the_late_file(tmp_path, _env(tmp_path))
+
+
+# @scenario SC-ai-agent-53h
+def test_an_editor_killed_after_the_engines_last_write_still_names_it(tmp_path, monkeypatch):
+    """Esc ended the session and the review shows the late file; the editor is killed before he answers."""
+    _writes_late(monkeypatch, True)
+    session, side = _session(tmp_path, "polite")
+    trace = tmp_path / "ai.trace"
+    with session as s:
+        _start(s, trace, side, True)
+        assert "late.txt" in _end_and_open_the_review(s, trace, side)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    _next_start_names_the_late_file(tmp_path, _env(tmp_path))
 
 
 # @scenario SC-ai-agent-53e

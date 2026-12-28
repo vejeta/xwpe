@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Esc in a slow post-commit hook, after a formatter in pre-commit had run git
+  add, left the file staged at the text from before the formatter and nothing
+  said so.  The index is put in step, as when the hooks end by themselves.
 * After the editor was killed in a commit's hooks, the new files stayed marked
   in your index (git add -N) until you opened the review, and for good when you
   dropped the run with /runs.  They are unmarked at the next start, and before

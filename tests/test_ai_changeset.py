@@ -1494,8 +1494,27 @@ def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_
     assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
 
 
+# @scenario SC-ai-agent-63
+def test_an_esc_in_a_slow_post_commit_takes_back_what_the_formatter_staged(tmp_path):
+    """The formatter of the pre-commit staged its work and the user stops the slow post-commit: the line ends
+    before its last look at the index, and the settle still knows what git itself had left there."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+
+    def formatter(p, g):
+        hook = p / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho '/* fmt */' >> t.c\ngit add t.c\n")
+        hook.chmod(0o755)
+        (p / "other.c").write_text("int o;\n")
+        g("add", "other.c")
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nexec tail -f /dev/null\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             setup=formatter, esc_on=started, hook_name="post-commit")
+    assert r["end"], _hooks_lines(r["trace"])
+    assert r["log"].splitlines()[0] != "seed", r["log"]
+    assert r["status"] == "A  other.c\n", "the index is not as the user had it:\n" + r["status"]
+
+
 # `set -m` puts the background job in a process group of its own: the stop ends the hook's group and not it.
-GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
+GRANDCHILD_HOOK ="touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
 
 
 # @scenario SC-ai-agent-63

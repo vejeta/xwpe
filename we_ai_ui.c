@@ -32148,6 +32148,33 @@ static void ai_end_runs(void)
 #endif
 }
 
+#ifdef WPE_AI_AGENT_HOST
+/** ai_engine_gone - Has the engine that was told to end ended? */
+static int ai_engine_gone(void)
+{
+ return wpe_child_ending() == 0;
+}
+#endif
+
+/**
+ * ai_endwork_last_words - Before the editor's last look: wait for an engine that was told to end while at rest.
+ *
+ * What the user gets: a file the engine writes as it goes is in the list the next start reads, and r leaves it.
+ * An engine that only saves and goes is not noticed; one that stays is killed, so this lasts three seconds at most.
+ */
+static void ai_endwork_last_words(void)
+{
+#ifdef WPE_AI_AGENT_HOST
+ if (g_host_farewell_timer == WPE_TIMER_NONE)
+  return;
+ wpe_timer_del(g_host_farewell_timer);       /* its look would open a review in an editor that is leaving */
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ (void)wpe_fd_wait_for(ai_engine_gone, HOST_FAREWELL_MAX_MS, "the engine's last writes");
+ if (g_host_farewell_serial == wpe_ai_checkpoint_serial())
+  wpe_ai_changeset_look_again();
+#endif
+}
+
 /**
  * ai_endwork_keep - The editor ends: the review he has not answered stays on disk.
  *
@@ -32161,6 +32188,7 @@ static void ai_endwork_keep(void)
  if (!wpe_endwork_asking() || !wpe_ai_changeset_unseen() || !WpeEditor)
   return;
  ai_end_runs();
+ ai_endwork_last_words();
  if (g_ai_leave_without)
   return;
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 1);

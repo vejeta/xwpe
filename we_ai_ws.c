@@ -11247,6 +11247,15 @@ static char *ws_hook_report_note(int own, int *offer)
 #define WS_ADDED_LEAF "added"          /* the same names in the checkpoint's folder, for as long as the run is not settled */
 #define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
 
+/* What `commit --only` itself leaves in the index for the listed files, written to `after` before the commit
+   starts: a stop in a slow post-commit ends the line before its own look, and a formatter's staging would stay.
+   It is asked of a copy of the index, as git would add them; when that fails, `after` says nothing. */
+#define WS_HOOKCMT_FORESEE \
+ "( X=\"$" WS_ROOM_OUT_VAR "/foreseen\"; I=$(" WS_GIT_WORD " rev-parse --git-path index) && cp \"$I\" \"$X\" && " \
+ "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " add -f --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) " --pathspec-file-nul && " \
+ "GIT_INDEX_FILE=\"$X\" xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
+ " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\" ) >/dev/null 2>&1; "       /* the room takes the copy with it */
+
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
  "( cd \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\" && find . -type f -exec sh -c " \
@@ -11261,9 +11270,10 @@ static char *ws_hook_report_note(int own, int *offer)
  /* the names are in the checkpoint's folder before git knows them, for ws_added_settle; a copy that fails stops no commit */ \
  "[ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || { cat \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" > %s; } 2>/dev/null; " \
  "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
- WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && " \
+ WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && { " \
+ WS_HOOKCMT_FORESEE \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
- " --pathspec-file-nul 2>&1; R=$?; " \
+ " --pathspec-file-nul 2>&1; }; R=$?; " \
  /* what the index holds of the listed files when the line ends: the settle takes back only entries still so */ \
  "if [ $R -eq 0 ]; then xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
  " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\"; fi; exit $R"
@@ -18210,6 +18220,33 @@ static int ws_round_git_silent(void)
 }
 
 /**
+ * ws_kept_add_since - Put what a later look found beside the list, as changed since.
+ * @c/@n: the rows of the look.  Return: how many files were added.
+ *
+ * What the user gets: a file that was written when the run was over, an engine's last words or his own, is named at
+ * the next start too, and r leaves it: the entry holds no text the run is known to have left.
+ */
+static int ws_kept_add_since(const ws_change *c, int n)
+{
+ int i, added = 0;
+
+ for (i = 0; i < n; i++) {
+  WpeKeptFile k;
+
+  if (wpe_kept_find(&ck_kept, c[i].path)) continue;
+  if (!ck_kept.root) {
+   if (wpe_kept_begin(&ck_kept, ck_rdir) != 0) break;
+   ws_kept_stopped(&ck_kept);
+  }
+  ws_kept_entry(&c[i], &k);
+  if (k.what == WPE_KEPT_REMOVED) k.what = WPE_KEPT_CHANGED;      /* "gone" would read as the run's own doing */
+  k.after[0] = '\0';
+  if (wpe_kept_add(&ck_kept, &k) == 0) added++;
+ }
+ return added;
+}
+
+/**
  * ws_look - Look at what the run changed, without a box and without reading a key.
  * @f: any window of the editor; @keep: whether to keep the review on disk for the next start too, and how
  * (WS_LOOK_*).
@@ -18240,6 +18277,10 @@ static int ws_look(FENSTER *f, int keep)
  if (ws_look_silent || unseen > 0) ws_open_rests = 0;      /* a look that did not see all says nothing for the next editor */
  if (keep != WS_LOOK_ONLY && ck_look_again) {
   ck_look_again = 0;               /* the list says how the turn left the files: what was written after it is judged by it */
+  if (ws_kept_add_since(c, n) > 0) {
+   ws_kept_say_open();
+   ws_kept_write(f, keep);
+  }
   ws_kept_tells_all();             /* and the run is over now */
  } else if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
      !(ws_round_git_silent() && ck_kept.n > 0)) {        /* what git did say before is more than its silence */
