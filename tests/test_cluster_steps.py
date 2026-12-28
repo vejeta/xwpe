@@ -254,10 +254,10 @@ def test_typing_before_an_accent_alone_writes_the_letters_in_order(tmp_path, sty
 # @scenario SC-cluster-steps-18
 @pytest.mark.parametrize("style", STYLES)
 def test_the_cursor_stands_behind_the_place_a_paste_made(tmp_path, style):
-    """The paste goes in as typed, letter by letter, so the accent joins the
-    first letter and each next one is written behind it, in order."""
+    """The paste goes in whole, as it was copied: the accent that stood alone
+    joins its last letter, and the X is written behind that place."""
     row = first_row(tmp_path, ACUTE + "end", (HOME, pasted("hello"), "X"), style)
-    assert row == nfd("h" + ACUTE + "elloXend"), row
+    assert row == nfd("hello" + ACUTE + "Xend"), row
 
 
 # @scenario SC-cluster-steps-18
