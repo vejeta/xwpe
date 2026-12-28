@@ -85,6 +85,22 @@ def test_a_block_that_was_marked_to_the_end_of_a_row_leaves_the_cursor_on_that_r
         assert x == len(w.lines[y][1]) and w.lines[y] == ("S", PARAGRAPH[:x].encode()), (w.cursor, w.lines)
 
 
+@pytest.mark.parametrize("keys", ["help_end", "help_end undo redo"], ids=["pressed", "redone"])
+def test_the_help_page_mark_goes_in_at_the_start_of_the_line_and_not_of_the_row(tmp_path, keys):
+    """Ctrl-O E from a row that a line goes on in puts the end-of-page mark in front of the whole line."""
+    seen = []
+    for columns in (8, 250):
+        folder = tmp_path / str(columns)
+        folder.mkdir()
+        with EditSession(str(folder), "aaaa bbbb cccc\nend\n", filename="t.txt",
+                         xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+            w = _press(s, "right", 7)
+            for name in keys.split():
+                w = _press(s, name, 1)
+            seen.append((b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines), _bytes_before(w, w.cursor)))
+    assert seen[0] == seen[1]
+
+
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 def test_each_press_of_right_and_left_goes_over_one_character(tmp_path, columns):
     chars = len(LINE)

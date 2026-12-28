@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-O E with the cursor in the second or a later row of a line that wraps
+  cut the line there to put the end-of-page mark in.  The mark goes in front
+  of the whole line.
 * Behind the question and the report of Search > Replace, a long line that
   is shown in several rows could have a row that ended early.  Its rows are
   filled before the box opens.

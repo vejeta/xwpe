@@ -4661,7 +4661,8 @@ int e_ctrl_k(FENSTER *f)
 static int e_help_page_end_insert(BUFFER *b)
 {
  STRING line;
- int r;
+ int r, off;
+ int y = e_cursor_line(b, &off);       /* the mark is a line of its own: never a row in the middle of one */
 
  if (e_buffer_line_new(b, &line) != E_BUFFER_OK)
  {
@@ -4673,7 +4674,7 @@ static int e_help_page_end_insert(BUFFER *b)
  line.s[E_HELP_PAGE_END_BYTES] = '\0';
  line.len = 1;
  line.nrc = E_HELP_PAGE_END_BYTES;
- r = e_buffer_splice(b, b->b.y, 0, &line, 1, NULL, 0, E_BUFFER_STEP_NEW);
+ r = e_buffer_splice(b, y, 0, &line, 1, NULL, 0, E_BUFFER_STEP_NEW);
  if (r != E_BUFFER_OK)
  {
   free(line.s);
@@ -4681,7 +4682,7 @@ static int e_help_page_end_insert(BUFFER *b)
    wpe_buffer_say_nomem(b, "a new line");
   return(r);
  }
- e_buffer_record_cursor_after(b, b->b.y, line.len);
+ e_buffer_record_cursor_after(b, y, line.len);
  return(E_BUFFER_OK);
 }
 
