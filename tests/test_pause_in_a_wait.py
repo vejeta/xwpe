@@ -98,7 +98,7 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
 
 
 # The shell gets the SIGINT; gdb never hears of it.  A call of a function of his at a signal's stop, the second one,
-# ends it, as a Pause's ends NetBSD's gdb:the second call must come behind the calls forbidden and allowed again.
+# ends it, as a Pause's ends NetBSD's gdb: the second call must come behind the calls forbidden and allowed again.
 GDB_THAT_LOSES_INTERRUPTS = r"""#!/bin/sh
 trap '' INT
 calls=0
@@ -110,8 +110,11 @@ while IFS= read -r line; do
     *fflush*) calls=$((calls + 1)); [ $calls -eq 2 ] && [ "$told" != off-on ] && exit 1 ;;
   esac
   printf '%%s\n' "$line"
-done | '%s' "$@"
+done | '%s' "$@"%s
 """
+# After such a stop NetBSD's gdb gives no reason for the end of a finish.  Read by lines, so for MI alone, whose
+# prompt ends its line.
+NO_REASON_FOR_A_FINISH = " | sed -u 's/reason=\"function-finished\",//'"
 
 
 def _netbsds_gdb(tmp_path, interface):
@@ -119,7 +122,8 @@ def _netbsds_gdb(tmp_path, interface):
     held = tmp_path / "bin"
     held.mkdir()
     stand_in = held / gdb_program()
-    stand_in.write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
+    after = NO_REASON_FOR_A_FINISH if interface == "mi" else ""
+    stand_in.write_text(GDB_THAT_LOSES_INTERRUPTS % (shutil.which(gdb_program()), after))
     stand_in.chmod(0o755)
     return {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-loses-interrupts:1",
             "PATH": "%s:%s" % (held, os.environ["PATH"])}
@@ -1327,6 +1331,34 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
         assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
                           what="the program runs"), _text(w)
         w._drain(1.5)                                # it is in sleep(10)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
+                          what="the mark on the sleep"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_START_S,   # the sleep goes on first
+                          what="the next line, which is the first printf"), _text(w)
+
+
+# Two statements on the line he paused on: the finish ends where the second one starts.  gcc 12 (NetBSD 11.1) also
+# writes a line twice whose call has its result stored.
+C_SLEEP_THEN_MORE = C_SLEEPS.replace(");\n  printf(\"one", "); puts(\"zero\");\n  printf(\"one", 1)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("gdb", ["this-gdb", "as-netbsds"])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_after_pause_does_not_stop_on_the_line_he_is_on(tmp_path, interface, gdb):
+    """One F8 runs the rest of the line he paused on, however many statements it has."""
+    require("gcc", "gdb")
+    env = _netbsds_gdb(tmp_path, interface) if gdb == "as-netbsds" else {"XWPE_GDB_INTERFACE": interface}
+    with WpeSession(str(tmp_path), C_SLEEP_THEN_MORE, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(1.5)                                # it is in sleep
         w.key(CTRL_G, "i", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
                           what="the mark on the sleep"), _text(w)

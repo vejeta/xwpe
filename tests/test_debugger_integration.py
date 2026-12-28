@@ -2361,7 +2361,8 @@ FLOOD_GDBINIT = (
     "break p.c:%d\n"
     "commands\n"
     "silent\n"
-    "print big\n"
+    "print big[0]@500000\n"              # halves: NetBSD's gdb cannot read 4 MB in one piece
+    "print big[500000]@500000\n"
     "continue\n"
     "end\n" % FLOOD_COMMANDS_LINE
 )
@@ -2506,7 +2507,7 @@ def test_text_pasted_before_the_program_reads_reaches_it_whole(tmp_path):
     go = tmp_path / "go"
     with WpeSession(str(tmp_path), late_reader_c_program(str(go)),
                     filename="p.c", wait=1.5) as w:
-        _move_down(w, LATE_READER_RETURN_LINE - 1)
+        _go_to_line(w, LATE_READER_RETURN_LINE)      # by number: a long folder name wraps a line above it
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.2)
         assert _wait_for(w, lambda: _messages_hold(w, "READY"), START_TIMEOUT_S), \

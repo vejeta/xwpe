@@ -1959,7 +1959,9 @@ static E_D_RUN e_d_run;
 #define E_D_GDB_STEP         "s\n"
 #define E_D_GDB_ADDRESS_LEAD "0x"   /* a frame gdb prints in mid-line */
 static int e_d_pause_below = E_D_NO_FRAME;
+static int e_d_pause_line;         /* the marked line, which that finish returns into */
 static const char *e_d_pause_follow = NULL;
+static int e_d_gdb_source_row(const char *row);   /* (below) */
 static int e_d_run_resume(void);   /* keep the run going (below) */
 static void e_d_run_new_command(void);         /* (below) */
 static int e_d_run_interrupt(int why);         /* (below) */
@@ -2159,7 +2161,8 @@ static int e_d_line_says_program_exited(const char *line)
  * is in the middle of a line (gdb prints the address then), the step
  * command waiting in e_d_pause_follow goes out and the run goes on from
  * here, so the user gets one stop, on the next line of the code.  A finish
- * that returns to the start of a line is already that stop.  When an
+ * that returns to the start of another line is already that stop; the start
+ * of a second statement on the line he paused on is not.  When an
  * interrupt may still be answered with a prompt, that prompt is taken back
  * first (e_d_ga_go_on), so it is never read as the step's stop.
  * Return: 1 when the step goes out and the run goes on.
@@ -2180,7 +2183,8 @@ static int e_d_gdb_follow_up_after_finish(void)
       e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
-               sizeof E_D_GDB_ADDRESS_LEAD - 1))
+               sizeof E_D_GDB_ADDRESS_LEAD - 1) ||
+      (e_d_pause_line > 0 && e_d_gdb_source_row(e_d_sp[i]) == e_d_pause_line))
    mid_line = 1;
  }
  if (!mid_line)
@@ -26340,6 +26344,7 @@ static int e_d_gs_frame_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  (void)ans;
  e_d_nstack = st->pause_frame;
  e_d_pause_below = st->pause_frame - 1;
+ e_d_pause_line = st->line;
  return(E_D_STEP_NEXT);
 }
 
@@ -34408,6 +34413,9 @@ static void e_d_gm_say_start_words(const char *text)
  * e_d_gm_take_stop - A *stopped record: the session learns where and why,
  * the editor's interrupt in flight told it first, so its own SIGINT is
  * known by the record's reason and not by gdb's words.
+ *
+ * NetBSD's gdb (15.1) gives no reason for the end of a finish out of a Pause, and one for every other stop: a stop
+ * without a reason ends a finish.  Only a step that waits for one asks.
  */
 static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
@@ -34418,7 +34426,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
- e_d_gm.finished = reason && !strcmp(reason, E_D_GDBMI_FINISHED);
+ e_d_gm.finished = !reason || !strcmp(reason, E_D_GDBMI_FINISHED);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
@@ -34653,7 +34661,8 @@ static void e_d_gm_say_signal(void)
 
 static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */
 
-/* step: gdb says where the line the finish returned into starts */
+/* step: gdb says where the line the finish returned into starts: "Line 6 of \"p.c\" starts at address ..." */
+#define E_D_GDB_LINE_LEAD "Line "
 
 static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 {
@@ -34667,8 +34676,11 @@ static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gm_line_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  const char *at = strstr(ans->text, "starts at address ");
+ const char *line = strstr(ans->text, E_D_GDB_LINE_LEAD);
 
  (void)how; (void)ctx;
+ if (line && atoi(line + strlen(E_D_GDB_LINE_LEAD)) == e_d_pause_line)
+  return(E_D_STEP_NEXT);           /* a second statement on the line he paused on: the step goes on */
  if (at)
   e_d_gm_at_line_start = strtoul(at + strlen("starts at address "), NULL, 16) ==
                          strtoul(e_d_gm_addr, NULL, 16);

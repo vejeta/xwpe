@@ -3582,7 +3582,9 @@ Changes
   After the step has ended a Pause says, as for any stopped program, that
   there is nothing to pause.  The same holds after a Pause in a library and an
   F8 under MI, while the editor asks gdb whether the finish ended on a line
-  start: the Pause stops there and the step does not run.  Under gdb's line interface F8 off the end of a
+  start: the Pause stops there and the step does not run.  The F8 after such a
+  Pause leaves your line in one press when the line holds a second statement,
+  and on NetBSD, where it stayed on the line.  Under gdb's line interface F8 off the end of a
   callback of a sort of any size leaves the library in one press (one finish
   from the frame below yours), not one finish per library frame.
 
