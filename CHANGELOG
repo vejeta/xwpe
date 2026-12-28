@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When the disk filled while r wrote a file back, a, then or at the next start,
+  could throw away the only whole copy of your old text.  The review now stays,
+  names the file as maybe half written, and r writes it once there is room.
+  f offers it too: y keeps it as it is.  c leaves it out of the commit.  The
+  same holds for such a file whose folder has become a link, and y on a file
+  the editor was writing when it was killed is no longer written over.
 * c in the review committed files the review listed as changed since or by it
   or by you, with your text in them.  They are left out of the commit now, and
   the pane names each one.

@@ -1175,7 +1175,17 @@ stays where it is and counts as kept.  When the editor is killed between the two
 @kbd{r} at the next start puts the old text back, and @kbd{a} brings your file back
 from the wastebasket (or the old text, when your file is no longer there), so the name
 is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
-killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.  When @code{Options > File Manager} says that
+killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.
+
+When @kbd{r} cannot write an old text to its end, because the disk is full or for another
+reason, the file may be half written.  The review and its old texts stay, now and at
+every later start, and the pane names the file.  @kbd{r} writes it again once there is
+room.  @kbd{a} keeps the other files and leaves this one in the review, and @kbd{c}
+does not commit it.  To give up the old text, answer @kbd{f}, then @kbd{y}: the file
+stays as it is.  What you write into the file yourself is yours, and @kbd{r} does not
+write over it.
+
+When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
 When your home is on another disk than the project, a file over 64 MB, and what goes over
 256 MB in one review, stays where it is, and the pane names it.  @kbd{Esc} ends such a copy:
