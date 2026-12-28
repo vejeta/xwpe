@@ -348,7 +348,7 @@ def test_a_git_folder_replaced_by_a_file_is_set_aside_only_when_the_old_one_is_g
         run.start(s)
         sh(act, run.ws)
         run.end_engine(s)
-        assert wait_until(s, lambda: "agent watch" in run.trace(), SEEN_S, what="the look"), run.trace()[-900:]
+        assert wait_until(s, lambda: "agent watch" in run.trace(), WAIT_S, what="the look"), run.trace()[-900:]
     assert (run.ws / ".git").is_file() == (replacement == "moved"), run.said()
     assert ("set aside" in run.said()) == (replacement == "deleted"), run.said()
 
