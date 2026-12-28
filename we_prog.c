@@ -5886,56 +5886,156 @@ static void e_err_list_free(void)
 }
 
 /* What GNU make prints around the rows of a make it ran in another folder:
-   "make[1]: Entering directory '/path'".  Older ones open the quote with `. */
-#define E_MAKE_PREFIX "make"
+   "make[1]: Entering directory '/path'", in the user's language: "make[1]: se
+   entra en el directorio '/path'", "make[1]: Verzeichnis ... wird betreten".
+   The words that enter and leave differ, the folder is the same. */
+#define E_MAKE_NAME "make"
+#define E_GMAKE_NAME "gmake"
 #define E_MAKE_ENTERS ": Entering directory "
-#define E_MAKE_LEAVES ": Leaving directory "
 #define E_MAKE_DEPTH_MAX 32
 
-/**
- * e_err_make_folder - The folder a row of make names.
- * @row: a Messages row; @says: E_MAKE_ENTERS or E_MAKE_LEAVES.
- * Return: a new path the caller frees, or NULL when the row says no such thing.
- */
-static char *e_err_make_folder(const char *row, const char *says)
-{
- const char *from, *to;
- char *folder;
+/* The marks the languages' catalogues close the folder's name with. */
+static const char *const e_make_closing[] = {
+ "'", "\"",
+ "\xc2\xbb",                                  /* angle quote                 */
+ "\xe2\x80\x9c", "\xe2\x80\x9d",              /* double quotes               */
+ "\xe3\x80\x8d",                              /* corner bracket              */
+};
 
- if (strncmp(row, E_MAKE_PREFIX, strlen(E_MAKE_PREFIX)) ||
-     !(from = strstr(row, says)))
+/** e_err_make_said - What follows "make[N]:" at the start of @row, or NULL. */
+static const char *e_err_make_said(const char *row)
+{
+ if (!strncmp(row, E_MAKE_NAME, strlen(E_MAKE_NAME)))
+  row += strlen(E_MAKE_NAME);
+ else if (!strncmp(row, E_GMAKE_NAME, strlen(E_GMAKE_NAME)))
+  row += strlen(E_GMAKE_NAME);
+ else
   return(NULL);
- from += strlen(says);
- if (*from != '\'' && *from != '`')
-  return(NULL);
- from++;
- to = strrchr(from, '\'');
- if (!to || to == from || !(folder = MALLOC((size_t)(to - from) + 1)))
-  return(NULL);
- memcpy(folder, from, (size_t)(to - from));
- folder[to - from] = '\0';
- return(folder);
+ if (*row == '[')
+  row += strspn(row + 1, "0123456789") + 1;
+ if (*row == ']')
+  row++;
+ row += strspn(row, " \xc2\xa0");             /* French: a space, then ':'   */
+ return(*row == ':' ? row + 1 : NULL);
+}
+
+/** e_err_blank_before - The bytes of the space that ends @from up to @n, or 0. */
+static size_t e_err_blank_before(const char *from, size_t n)
+{
+ if (n > 0 && from[n - 1] == ' ')
+  return(1);
+ if (n > 1 && !strncmp(from + n - 2, "\xc2\xa0", 2))
+  return(2);
+ if (n > 2 && !strncmp(from + n - 3, "\xe2\x80\xaf", 3))
+  return(3);
+ return(0);
 }
 
 /**
- * e_err_leave_folder - Take out of @stack the folder make says it leaves.
- * @left: that folder, or NULL when the line could not be read.
+ * e_err_make_folder - The folder a row of make names.
+ * @row: a Messages row.
  *
- * Under make -j the lines of two makes cross, so it need not be the last one
- * entered.  One that is not found takes the last.
- * Return: the new depth.
+ * From its first slash to the last closing quote, when that is a folder.
+ * Return: a new path the caller frees, or NULL when the row names none.
  */
-static int e_err_leave_folder(char **stack, int depth, const char *left)
+static char *e_err_make_folder(const char *row)
+{
+ const char *said = e_err_make_said(row), *from, *at, *to;
+ char *folder;
+ struct stat there;
+ size_t i, n;
+
+ if (!said || !(from = strchr(said, DIRC)) || !(folder = MALLOC(strlen(from) + 1)))
+  return(NULL);
+ for (i = 0; i < sizeof e_make_closing / sizeof *e_make_closing; i++)
+ {
+  for (to = NULL, at = from; (at = strstr(at, e_make_closing[i])) != NULL; at++)
+   to = at;
+  if (!to)
+   continue;
+  for (n = (size_t)(to - from); e_err_blank_before(from, n); )
+   n -= e_err_blank_before(from, n);
+  memcpy(folder, from, n);
+  folder[n] = '\0';
+  if (!stat(folder, &there) && S_ISDIR(there.st_mode))
+   return(folder);
+ }
+ FREE(folder);
+ return(NULL);
+}
+
+/* A folder make is in, and the line it said so with. */
+typedef struct
+{
+ char *folder, *said;
+} E_MakeIn;
+
+/** e_err_open_at - The last of @in that @folder, in other words, leaves; or -1. */
+static int e_err_open_at(const E_MakeIn *in, int depth, const char *folder,
+  const char *said)
 {
  int i = depth - 1;
 
- while (left && i >= 0 && strcmp(stack[i], left))
+ while (i >= 0 && (strcmp(in[i].folder, folder) || !strcmp(in[i].said, said)))
   i--;
- if (i < 0)
-  i = depth - 1;
- FREE(stack[i]);
- memmove(stack + i, stack + i + 1, sizeof *stack * (size_t)(depth - i - 1));
- return(depth - 1);
+ return(i);
+}
+
+/**
+ * e_err_left_later - Does a row after @row leave @folder?
+ *
+ * A line that only names a folder ("'/x' is up to date.") has no such answer.
+ */
+static int e_err_left_later(BUFFER *b, int row, const char *folder, const char *said)
+{
+ int found = 0;
+
+ while (!found && ++row < b->mxlines)
+ {
+  const char *text = (const char *)wpe_row_text(b, row, 0);
+  char *named = e_err_make_folder(text);
+
+  if (!named)
+   continue;
+  found = !strcmp(named, folder) && strcmp(text, said);
+  FREE(named);
+ }
+ return(found);
+}
+
+/**
+ * e_err_follow_make - Take the folder row @row names into or out of @in.
+ *
+ * Under make -j the lines of two makes cross, so the one left need not be the
+ * last one entered.
+ * Return: the new depth.
+ */
+static int e_err_follow_make(BUFFER *b, int row, E_MakeIn *in, int depth)
+{
+ /* A copy: the row's text is only good until another row is read. */
+ char *text = WpeStrdup((const char *)wpe_row_text(b, row, 0));
+ char *folder = text ? e_err_make_folder(text) : NULL;
+ int i;
+
+ if (folder && (i = e_err_open_at(in, depth, folder, text)) >= 0)
+ {
+  FREE(in[i].folder);
+  FREE(in[i].said);
+  memmove(in + i, in + i + 1, sizeof *in * (size_t)(depth - i - 1));
+  depth--;
+ }
+ else if (folder && depth < E_MAKE_DEPTH_MAX &&
+          (strstr(text, E_MAKE_ENTERS) || e_err_left_later(b, row, folder, text)))
+ {
+  in[depth].folder = folder;
+  in[depth].said = text;
+  return(depth + 1);
+ }
+ if (folder)
+  FREE(folder);
+ if (text)
+  FREE(text);
+ return(depth);
 }
 
 /**
@@ -5949,33 +6049,23 @@ static int e_err_leave_folder(char **stack, int depth, const char *left)
  */
 static void e_err_note_folders(BUFFER *b)
 {
- char here[WPE_PATH_SIZE], *stack[E_MAKE_DEPTH_MAX];
+ char here[WPE_PATH_SIZE];
+ E_MakeIn in[E_MAKE_DEPTH_MAX];
  int row, k = 0, depth = 0;
 
  if (!getcwd(here, sizeof here))
   return;
  for (row = 0; row < b->mxlines && k < err_num; row++)
  {
-  const char *text = (const char *)wpe_row_text(b, row, 0);
-  char *entered = e_err_make_folder(text, E_MAKE_ENTERS);
-
-  if (entered && depth < E_MAKE_DEPTH_MAX)
-   stack[depth++] = entered;
-  else if (entered)
-   FREE(entered);
-  else if (depth && strstr(text, E_MAKE_LEAVES))
-  {
-   char *left = e_err_make_folder(text, E_MAKE_LEAVES);
-
-   depth = e_err_leave_folder(stack, depth, left);
-   if (left)
-    FREE(left);
-  }
+  depth = e_err_follow_make(b, row, in, depth);
   for (; k < err_num && err_li[k].row <= row; k++)
-   err_li[k].dir = WpeStrdup(depth ? stack[depth - 1] : here);
+   err_li[k].dir = WpeStrdup(depth ? in[depth - 1].folder : here);
  }
- while (depth)
-  FREE(stack[--depth]);
+ while (depth--)
+ {
+  FREE(in[depth].folder);
+  FREE(in[depth].said);
+ }
 }
 
 int e_make_error_list(FENSTER *f)

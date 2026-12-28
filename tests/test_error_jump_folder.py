@@ -13,6 +13,7 @@ went is read from disk: a letter is typed where the cursor landed and saved.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_error_jump_folder.py
 """
 import os
+import subprocess
 
 import pytest
 
@@ -102,6 +103,70 @@ def test_the_folder_make_says_it_leaves_is_the_one_left(tmp_path):
         _mark(w)
         screen = screen_text(w)
     assert _typed_at(tmp_path, TWIN) == [3] and _typed_at(tmp_path, ONLY) == [], screen
+
+
+def _speaks(locale):
+    """The environment in which make prints @locale's words; else the row is skipped."""
+    env = {"LANG": locale, "LC_ALL": locale, "LANGUAGE": locale.split(".")[0]}
+    said = subprocess.run(["make", "-C", "/", "-n", "-f", "/dev/null"], capture_output=True,
+                          env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")
+    if not said or "directory '/'" in said:
+        pytest.skip("make does not speak %s here" % locale)
+    return env
+
+
+def _jump_between_two(ws, env=None):
+    """Build in ws with b.c and sub/b.c open; mark where the editor jumped."""
+    with WpeSession(str(ws), "int t;\n", filename=MAIN, args=(TOP, SUB), cols=200, rows=30,
+                    env_extra=env or {}) as w:
+        _build(w)
+        _mark(w)
+        return screen_text(w)
+
+
+# @scenario SC-compile-43
+@pytest.mark.parametrize("locale", ["es_ES.utf8", "de_DE.utf8", "fr_FR.utf8", "ja_JP.utf8",
+                                    "ru_RU.utf8", "zh_CN.utf8"])
+def test_a_make_that_speaks_the_users_language_is_followed(tmp_path, locale):
+    """The real make, in the user's language: of two files of one name, the
+    error of the make of sub/ goes to the one in sub/."""
+    env = _speaks(locale)
+    _tree(tmp_path, [BOOM % (TOP, 3)], sub_make=True)
+    screen = _jump_between_two(tmp_path, env)
+    assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
+# The lines around a make of sub/ as other catalogues of GNU make print them.
+STYLES = {
+    "guillemets": ("make[1]: se entra en \u00ab\u00a0{ws}/sub\u00a0\u00bb",
+                   "make[1]: se sale de \u00ab\u00a0{ws}/sub\u00a0\u00bb"),
+    "bulgarian": ("gmake[1]: \u0432\u043b\u0438\u0437\u0430\u043d\u0435 \u201e{ws}/sub\u201c",
+                  "gmake[1]: \u0438\u0437\u043b\u0438\u0437\u0430\u043d\u0435 \u201e{ws}/sub\u201c"),
+    "chinese": ("make[1]: \u9032\u5165\u300c{ws}/sub\u300d", "make[1]: \u96e2\u958b\u300c{ws}/sub\u300d"),
+    "swedish": ("make[1]: G\u00e5r till \u201d{ws}/sub\u201d", "make[1]: L\u00e4mnar \u201d{ws}/sub\u201d"),
+}
+
+
+# @scenario SC-compile-43
+@pytest.mark.parametrize("style", sorted(STYLES))
+def test_every_languages_quotes_are_read(tmp_path, style):
+    enters, leaves = STYLES[style]
+    _tree(tmp_path, [])
+    (tmp_path / "said").write_text("".join(line.format(ws=tmp_path) + "\n" for line in
+                                           (enters, BOOM % (TOP, 3), leaves)), encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat said\n\t@false\n")
+    screen = _jump_between_two(tmp_path)
+    assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
+# @scenario SC-compile-43
+def test_a_line_of_makes_that_is_never_answered_moves_nothing(tmp_path):
+    """"make[1]: '/x/sub' is up to date." names a folder but enters none."""
+    _tree(tmp_path, [])
+    (tmp_path / "said").write_text("make[1]: '%s/sub' is up to date.\n%s\n" % (tmp_path, BOOM % (TOP, 3)))
+    (tmp_path / "Makefile").write_text("all:\n\t@cat said\n\t@false\n")
+    screen = _jump_between_two(tmp_path)
+    assert _marked(tmp_path) == [(TOP, 3)], screen
 
 
 def _printed(ws, lines, files=(ONLY,)):
