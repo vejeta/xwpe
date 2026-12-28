@@ -18515,6 +18515,7 @@ typedef struct {
  int stopped;                   /* a stop line was handed on: */
  char file[E_D_STOP_PATH_MAX];  /* the file it names */
  int line;                      /* and the line */
+ char exit_line[E_D_LINE_MAX];  /* the start of an "Exit status: " line handed on */
 } E_D_PDB_SPILL;
 
 /**
@@ -18530,8 +18531,13 @@ static void e_d_pdb_spill(void *ctx, char *text, int mid_line)
 {
  E_D_PDB_SPILL *sp = ctx;
  const char *stop = e_d_pdb_find_stop(text);
+ const char *end = strstr(text, E_D_PDB_EXIT_STATUS);
 
  (void)mid_line;
+ /* sys.exit of a long text: the line's start names the end and the code,
+    and leaves the buffer before the answer is whole. */
+ if (end && !sp->exit_line[0])
+  snprintf(sp->exit_line, sizeof sp->exit_line, "%s", end);
  if (strstr(text, E_D_PDB_RETURN))
   sp->returned = 1;
  if (stop &&
@@ -18807,15 +18813,25 @@ static long e_d_pdb_exit_status_of(const char *word)
  return(E_D_PDB_EXIT_TEXT_CODE);
 }
 
+/* Said under the start of a text too long to show whole. */
+#define E_D_PDB_LINE_CUT "(the line above is cut: it is too long to show whole)"
+
 /**
  * e_d_pdb_say_exit_text - sys.exit("text"): the text is Messages' line, as
  * Python writes it on stderr, before the end line says the code.
  * @end: pdb's "Exit status: ..." line; @f: the window on top.
+ *
+ * A text too long for one line is shown from its start, with a line under it
+ * that says it is cut, so he never takes a part of it for the whole.
  */
 static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
 {
+ static char cut_line[] = E_D_PDB_LINE_CUT;
  const char *p = strstr(end, E_D_PDB_EXIT_STATUS);
- char line[E_D_LINE_MAX], *nl;
+ char line[E_D_LINE_MAX];
+ const char *nl;
+ size_t len;
+ int cut;
 
  if (!p)
   return;
@@ -18823,12 +18839,17 @@ static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
  if (*p == '-' || (*p >= '0' && *p <= '9') || !strncmp(p, "None", 4) ||
      !strncmp(p, "True", 4) || !strncmp(p, "False", 5))
   return;
- if (wpe_path_copy(line, sizeof line, p))
-  return;
- if ((nl = strchr(line, '\n')) != NULL)
-  *nl = '\0';
+ nl = strchr(p, '\n');
+ len = nl ? (size_t)(nl - p) : strlen(p);
+ cut = !nl || len >= sizeof line;  /* a line with no end was cut on its way */
+ if (len >= sizeof line)
+  len = sizeof line - 1;
+ memcpy(line, p, len);
+ line[len] = '\0';
  if (line[0])
   e_d_p_message(line, f, 0);
+ if (cut)
+  e_d_p_message(cut_line, f, 0);
 }
 
 /**
@@ -18845,6 +18866,8 @@ static int e_d_pdb_say_end(FENSTER *f, const char *text)
 {
  const char *end = strstr(text, E_D_PDB_EXIT_STATUS);
 
+ if (!end && e_d_pdb_run.spill.exit_line[0])
+  end = e_d_pdb_run.spill.exit_line;
  if (!end)
   end = strstr(text, E_D_PDB_FINISHED);
  if (!end)

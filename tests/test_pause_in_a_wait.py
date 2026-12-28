@@ -413,6 +413,23 @@ PLAIN_FIRST_LINE = (
     "    print(''.join(traceback.format_exception_only(type(e), e)).splitlines()[0])\n")
 
 
+LONG_EXIT_TEXTS = (6000, 20000)     # longer than a line the editor holds, and than pdb's answer
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("length", LONG_EXIT_TEXTS)
+def test_sys_exit_with_a_very_long_text_keeps_the_code_and_says_it_is_cut(tmp_path, length):
+    """A text too long to show whole still ends the session with code 1: Messages holds its
+    start and a line that says it is cut."""
+    require("python3")
+    seed = "import sys\nsys.exit('q' * %d)\n" % length
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_START_S,
+                          what="the end of the program with its code"), _text(w)
+        assert "qqqqqqqq" in _text(w) and "the line above is cut" in _text(w), _text(w)
+
+
 def _plain_python_says(tmp_path, script):
     """The status of the script under plain python3, and the first line of the exception it dies
     of ('' when it exits by sys.exit)."""

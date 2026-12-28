@@ -3611,6 +3611,10 @@ Changes
   file you have open, or a line of it with a breakpoint of yours, is shown at
   its stop like any file of yours.
 
+* Under pdb, sys.exit with a very long text ends the session with code 1 and
+  Messages shows the start of the text, saying it is cut.  The text was lost,
+  and past about 8 KB the line said "Program exited with code 0".
+
 * Under pdb the editor asks Python once where its libraries are, so a library
   in a folder of an unusual name, as under lib64, is not taken for a file of
   yours.
