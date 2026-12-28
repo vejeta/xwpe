@@ -3963,7 +3963,10 @@ def _redo(st):
     else:
         _marks_on_inserted(st, step.before.rows, step.after.rows,
                            (step.after.mb, step.after.me), _acted_at(step))
+    said = (st.y, st.x)
     _view_from_line_record(st, step.redo_pieces, step)
+    if step.action.name == "help_end":
+        st.y, st.x = said       # its record names where Ctrl-R puts the cursor, over the view it kept
     if step.trims and st.mb == st.me:
         if step.action.name in ROWS_RECORD_STEPS or step.keeps_block:
             st.mb, st.me = step.after.mb, step.after.me     # its records hold the block it left

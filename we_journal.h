@@ -92,6 +92,8 @@ int  wpe_journal_program_alive(long pid, const char *word);
 /* Is @boot (a record's boot word) the id of another boot of this machine?  1 only for two real ids that
    differ: an editor of another boot is gone for sure, whatever its pid is now. */
 int  wpe_journal_owner_other_boot(const char *boot);
+/* This boot's name, the word the owner line carries ("-" where the system has none). */
+void wpe_journal_boot(char *out, size_t n);
 /* Register the replay of @kind (a second call for a kind replaces it).  0, or -1 when the table is full. */
 int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
 /* Look at every record of @folder once: a record of a running editor is left, of any other

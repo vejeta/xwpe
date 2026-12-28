@@ -20,7 +20,7 @@ import pytest
 from host_tools import needs
 
 from conftest import launch_client
-from gui_owner import OwnerTimeout, run_tool, wait_for, x11_build_flags
+from gui_owner import OwnerTimeout, RealDelay, run_tool, wait_for, x11_build_flags
 
 pytestmark = needs("gcc")
 
@@ -130,11 +130,6 @@ def _reader_waits(path):
                     "a reader of the release pipe", RELEASE_WAIT_S)
 
 
-def _release(path):
-    """Let the reader of the named pipe go on."""
-    _let_go(_reader_waits(path))
-
-
 def _let_go(fd):
     """Send the byte that frees the reader of an open release pipe."""
     try:
@@ -163,13 +158,17 @@ def _start_owner(gui_owner, tmp_path, request, release):
 
 def test_paste_from_a_late_owner_arrives(xwpe, gui_owner, tmp_path, request):
     """An owner that answers after a moment, inside the bound, is waited
-    for: the text lands in the buffer."""
+    for: the text lands in the buffer.  The bound is the editor's and lasts
+    the same on every machine, so the answer is late by real seconds, counted
+    from the moment the owner was asked."""
     release = str(tmp_path / "release.fifo")
     os.mkfifo(release)
     _start_owner(gui_owner, tmp_path, request, release)
     xwpe.key("ctrl+v", delay=0)
-    _hold(LATE_ANSWER_AFTER_S, "the paste to be waiting on the owner")
-    _release(release)
+    asked = _reader_waits(release)
+    late = RealDelay(LATE_ANSWER_AFTER_S)
+    wait_for(late.passed, "the owner to be late", RELEASE_WAIT_S)
+    _let_go(asked)
     _hold(1.0, "the paste to take the answer")
     xwpe.save()
     assert xwpe.proc.poll() is None, "xwpe died on a paste from a late owner"

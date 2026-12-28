@@ -362,19 +362,25 @@ def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
         assert _sees(w, "got one two"), _text(w)
 
 
+HIS_KEY_GAP_S = 0.04            # between two letters of a fast typist
+
+
 # @scenario SC-debug-176
 @pytest.mark.parametrize("after_ms", [0, 100, 200], ids=["at-once", "100-ms", "200-ms"])
 def test_letters_typed_after_a_continue_all_go_where_they_began(tmp_path, after_ms):
     """He was in a dialogue, a stop took him to his file, he continues and types there: the way back to Messages is
     given up by his first letter, read or still waiting, so his text never splits between file and program.  Letters
-    that begin after he was taken back are all the program's."""
+    that begin after he was taken back are all the program's.  The editor's moment before it takes him back is the same on
+    every machine, so his pause is in real time."""
     filename, source, line, tools = DIALOGUES["pdb"]
     require(*tools)
     with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
         _stopped_after_the_first_question(w, "pdb")
-        w.key(CTRL_G, "r", delay=after_ms / 1000.0)
+        w.key(CTRL_G, "r", delay=0)
+        w._read_for(after_ms / 1000.0, 0)             # as it is: the scale of the waits does not stretch it
         for letter in "abcdefgh":
-            w.key(letter, delay=0.04)
+            w.key(letter, delay=0)
+            w._read_for(HIS_KEY_GAP_S, 0)
         w._drain(1.0)
         in_file = "abcdefgh" in "\n".join(w.display()[1:line + 3])
         in_messages = "abcdefgh" in _messages(w)

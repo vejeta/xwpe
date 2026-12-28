@@ -321,7 +321,7 @@ void e_pr_c_line(int y, FENSTER *f)
    break;
   }
  if (fsw)
-  hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
+  hollow = e_d_brk_drawn_hollow(f, y + 1);
  for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN + s->c.x - 1; i++, j++)
  {
   frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));

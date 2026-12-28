@@ -188,6 +188,16 @@ KEPT = "top\n%sx\n%s\nend\n" % (DEEP, DEEP)
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns,text,keys", [
+    (8, " " * 24 + "b\n       ifa\n", ["file_end", "tab"]),
+    (12, " " * 16 + "if (a)\n" + " " * 20 + "\n        \t", ["file_end", "tab", "right", "backspace"]),
+], ids=["tab-behind-text-of-a-wrapped-line", "backspace-keeps-a-tab-of-one-column"])
+def test_the_window_width_does_not_decide_which_bytes_go_in(tmp_path, columns, text, keys):
+    narrow, _block = _after(tmp_path / "narrow", columns, text, keys, "Tab : 3\n")
+    assert narrow == _after(tmp_path / "wide", 250, text, keys, "Tab : 3\n")[0]
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("columns", [8, 9, 120])
 def test_redo_of_an_enter_marks_what_it_brought_back_at_any_width(tmp_path, columns):
     """The new line's indent is wider than the narrow windows: it goes in over several rows."""

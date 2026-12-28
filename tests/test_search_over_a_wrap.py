@@ -77,6 +77,14 @@ def test_a_search_does_what_it_does_in_a_wide_window(tmp_path, text, keys):
     assert narrow == wide
 
 
+# An empty match at the wrap, searching back and asking: once per place, and the search ends.
+@pytest.mark.parametrize("text,what", [("aa cccc dd\n", "x*"), ("ddd dd\n", "d*")], ids=["x", "d"])
+def test_asking_backward_ends_and_changes_each_place_once(tmp_path, text, what):
+    keys = [ctrl("k"), "v"] + keymap.REPLACE_PRELUDE + list(what) + [ALT_N, "Z", ALT_B, ALT_R, ALT_A]
+    narrow, wide = _both(tmp_path, text, keys + ["y"] * 20 + [ENTER])
+    assert narrow == wide
+
+
 @pytest.mark.parametrize("width", [NARROW, WIDE], ids=["wrapped", "one_row"])
 def test_selected_text_is_offered_for_a_block_inside_the_first_line(tmp_path, width):
     # Ctrl-K B, Find "two" (the cursor ends behind it), Ctrl-K K: the block is "one two".

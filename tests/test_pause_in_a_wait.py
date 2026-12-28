@@ -25,6 +25,13 @@ PAUSE_STOP_S = 15          # the stop after Pause
 RUN_TO_THE_WAIT_S = 4.0    # the program reaches the call it waits in by then
 PLAIN_PYTHON_S = 30        # a script of a few lines, run by python3 alone
 
+
+def _asleep_s(seconds):
+    """How long a program of a row sleeps so that his Pause finds it asleep: the drains of the row before the Pause
+    are stretched by the wait scale, and a sleep that is not was over before them on a slow runner."""
+    return int(gui_owner.scaled(seconds))
+
+
 GO_SLEEP = (
     "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
     "func main() {\n\tfmt.Println(\"R\" + \"DY\")\n\ttime.Sleep(time.Hour)\n}\n"
@@ -43,10 +50,9 @@ C_READ = (
     "  printf(\"R%s\\n\", \"DY\");\n  fflush(stdout);\n  read(0, &c, 1);\n  return 0;\n}\n"
 )
 PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
-            % 8)
+            % _asleep_s(8))
 PY_SLEEP_LINE = 3
 PYTHON_ASKED = "Pause asked: Python stops when it reaches its next line"
-PYTHON_SLEEP_S = 8        # the sleep of PY_SLEEP
 RUST_SLEEP = (
     "fn main() {\n    println!(\"R{}\", \"DY\");\n"
     "    std::thread::sleep(std::time::Duration::from_secs(3600));\n}\n"
@@ -95,7 +101,9 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
     """Python's pdb stops a script when its handler runs, which in time.sleep is
     a moment after the key: the status row says at once that Python stops when
     it reaches its next line, never a KeyboardInterrupt into the script, and the
-    stop marks the line of the sleep and says Paused."""
+    stop marks where pdb says the script is.  The handler runs when the sleep has
+    ended: Python 3.14 says the line of the sleep then, Python 3.12 the one after
+    it, and that line has not run."""
     require("python3")
     with WpeSession(str(tmp_path), PY_SLEEP, filename="p.py", wait=2.0) as w:
         w.key(CTRL_G, "r", delay=1.0)                     # the session opens
@@ -105,8 +113,9 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
         w.key(CTRL_G, "i", delay=0.5)
         assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] or w.mark_line() is not None,
                           PAUSE_STOP_S, what="the words that say Python stops at its next line"), _text(w)
-        assert wait_until(w, lambda: w.mark_line() == PY_SLEEP_LINE, PAUSE_STOP_S,
-                          what="the mark on the line of the sleep"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the stop"), _text(w)
+        assert w.mark_line() in (PY_SLEEP_LINE, PY_SLEEP_LINE + 1), _text(w)
+        assert not [row for row in w.display() if row.strip("x\u2502 ") == "after"], _text(w)     # Messages: it has not run
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
@@ -154,7 +163,7 @@ STEP_SCRIPT = (
     "def note(x):\n"                                   # 2
     "    open('saw', 'a').write(x + '\\n')\n"          # 3
     "def f():\n"                                       # 4
-    "    time.sleep(5)\n"                              # 5 the wait
+    "    time.sleep(" + str(_asleep_s(5)) + ")\n"      # 5 the wait
     "    note('after')\n"                              # 6
     "%s"                                               # call of f, 7..
     "note('end')\n"
@@ -1202,8 +1211,8 @@ def test_pause_during_a_short_step_says_paused_and_owes_no_stop(tmp_path, interf
 
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
-C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"
-            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n")
+C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d);\n"
+            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n" % _asleep_s(10))
 C_RAISES = ("#include <signal.h>\n#include <stdio.h>\n\nstatic void h(int s)\n{\n  (void)s;\n}\n\n"
             "int main(void)\n{\n  signal(SIGUSR1, h);\n  raise(SIGUSR1);\n  printf(\"one\\n\");\n"
             "  printf(\"two\\n\");\n  return 0;\n}\n")
@@ -1232,7 +1241,7 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
 
 # The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.
 C_SLEEP_MID = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n"
-               "  volatile unsigned left = sleep(10);\n"
+               "  volatile unsigned left = sleep(" + str(_asleep_s(10)) + ");\n"
                "  printf(\"one %u\\n\", left);\n  printf(\"two\\n\");\n  return 0;\n}\n")
 C_SLEEP_MID = program_gate.sleeping_program(C_SLEEP_MID, "the sleep is what the Pause interrupts")
 
@@ -1833,6 +1842,123 @@ def test_pause_that_caught_a_thread_with_no_line_of_his_shows_the_thread_that_ru
                           what="the words that another thread is shown"), _text(w)
 
 
+# Pause that catches his goroutine inside Go's runtime, where dlv leaves his frame out of the stack.
+GO_COMPUTES = ("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tn := 0\n"
+               "\tfor i := 0; i >= 0; i++ {\n\t\tn += i % 7\n\t}\n\tfmt.Println(\"after\", n)\n}\n")
+GO_COMPUTES_LINES = (7, 8, 9)
+# It computes until the file `open` is there, and then comes to a stop of its own.
+GO_THEN = ("package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tn := 0\n\tfor {\n\t\tn++\n"
+           "\t\tif n%%100000 == 0 {\n\t\t\tif _, err := os.Stat(\"open\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t}\n"
+           "\t%s\n\tfmt.Println(\"last\")\n}\n")
+GO_THEN_LINE = 18
+OWN_STOPS = [("breakpoint", "fmt.Println(\"opened\")", GO_THEN_LINE, None),
+             ("panic", "panic(\"boom\")", GO_THEN_LINE, "boom"),
+             ("end", "fmt.Println(\"opened\")", None, PY_EXIT_WORDS % 0)]
+RUNTIME_PAUSE_STUB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs", "dlv-pause-runtime")
+NO_LINE_OF_HIS_WORDS = "no line of your own is on the stack"
+PAUSES_AGAIN_MAX = 20        # E_D_DAP_PAUSES_AGAIN_MAX
+GO_SLEEP_LINE = 10
+
+
+def _go_session(tmp_path, source, pauses, **more):
+    """The editor on a Go program whose first @pauses Pauses are caught in the runtime, and what it asked dlv."""
+    require("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    asked = tmp_path / "asked"
+    env = {"XWPE_STUB_RUNTIME_PAUSES": str(pauses), "XWPE_STUB_ASKED": str(asked),
+           "PATH": RUNTIME_PAUSE_STUB_DIR + ":" + os.environ.get("PATH", "")}
+    env.update(more)
+    w = WpeSession(str(tmp_path), source, filename="main.go", wait=2.0, env_extra=env)
+    return w, lambda what: asked.read_text().split().count(what)
+
+
+def _go_runs(w):
+    """Past the stop at the start: the program runs."""
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the program runs"), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("pauses,marked", [(2, True), (1000, False)], ids=["for-a-moment", "for-ever"])
+def test_pause_that_caught_go_in_its_runtime_goes_on_to_his_line(tmp_path, pauses, marked):
+    """The real dlv, whose stack at the first Pauses has no frame of his: the
+    program runs on and is paused again, he presses once, and the mark is on his
+    loop.  When no stop ever has a line of his the words that say so come."""
+    session, asked = _go_session(tmp_path, GO_COMPUTES, pauses)
+    with session as w:
+        _go_runs(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() is not None or NO_LINE_OF_HIS_WORDS in _text(w), PAUSE_STOP_S,
+                          what="the stop of the Pause"), _text(w)
+        assert (w.mark_line() in GO_COMPUTES_LINES) == marked, _text(w)
+        assert (NO_LINE_OF_HIS_WORDS in _text(w)) != marked, _text(w)
+        assert asked("pause") <= 1 + PAUSES_AGAIN_MAX
+        if marked:
+            line = w.mark_line()
+            assert asked("pause") >= 1 + pauses        # more when Go's runtime was met for real too
+            w.key(F8, delay=0.5)                       # the stop is his: a step goes on from it
+            assert wait_until(w, lambda: w.mark_line() not in (None, line), PAUSE_STOP_S, what="the step"), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,then,line,words", [pytest.param(*s, id=s[0]) for s in OWN_STOPS])
+def test_a_stop_of_the_program_before_the_second_pause_is_shown_as_itself(tmp_path, name, then, line, words):
+    """Let go on from Go's runtime, the program comes to his breakpoint, panics
+    or ends before it is paused again: that is what he sees, and it is not run past."""
+    session, asked = _go_session(tmp_path, GO_THEN % then, 1, XWPE_STUB_THEN=str(tmp_path / "open"))
+    with session as w:
+        if name == "breakpoint":
+            _go_to_line(w, line)
+            w.key(CTRL_G, "b", delay=0.5)
+        _go_runs(w) if name != "breakpoint" else w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1] and asked("continue"), PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        went_on = asked("continue") + 1                # from the runtime, and never again
+        w.key(CTRL_G, "i", delay=0.5)
+        if line:
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S, what="its own stop"), _text(w)
+            assert "Pause" not in w.display()[-1], _text(w)
+        if words:
+            assert wait_until(w, lambda: words in _text(w), PAUSE_STOP_S, what="its own words"), _text(w)
+        assert asked("continue") == went_on, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("pauses", [0, 3], ids=["his-line", "the-runtime"])
+@pytest.mark.parametrize("key,verb", [("\x1b[19~", "next"), (CTRL_G + "q", "disconnect")], ids=["f8", "quit"])
+def test_a_key_typed_behind_pause_does_the_same_when_go_was_in_its_runtime(tmp_path, pauses, key, verb):
+    """F8 or Quit in one write with Pause: what he gets is the same whether the
+    Pause met his line at once or only after the runtime."""
+    session, asked = _go_session(tmp_path, GO_COMPUTES, pauses)
+    with session as w:
+        _go_runs(w)
+        w.key(CTRL_G + "i" + key, delay=0.5)
+        if verb == "disconnect":
+            assert wait_until(w, lambda: asked(verb) == 1 and "Pause" not in w.display()[-1]
+                              and not w.running("dlv"), PAUSE_STOP_S, what="the end of the session"), _text(w)
+            assert w.mark_line() is None, _text(w)
+            return
+        assert wait_until(w, lambda: w.mark_line() in GO_COMPUTES_LINES, PAUSE_STOP_S, what="the mark"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        assert w.mark_line() in GO_COMPUTES_LINES and asked(verb) <= 1, _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_in_a_wait_of_his_is_not_run_on(tmp_path):
+    """The program sleeps in a call of his: his line is on the stack, so one
+    Pause is one stop and the program is not let go on."""
+    session, asked = _go_session(tmp_path, GO_SLEEP, 0)
+    with session as w:
+        _go_runs(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        ran = asked("continue")
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == GO_SLEEP_LINE, PAUSE_STOP_S, what="the line of the sleep"), _text(w)
+        assert (asked("continue"), asked("pause")) == (ran, 1), _text(w)
+
+
 # A session of each language, ended, and a start of each other: the file on top starts, its
 # line is marked, and Pause says its own words.  The first file lives in a folder of its own,
 # so a Go package never holds the C file and the other way round.
@@ -1895,3 +2021,65 @@ def test_a_session_of_one_language_then_a_start_of_another(tmp_path, first, seco
         assert wait_until(w, lambda: "Paused" in _text(w) or PYTHON_ASKED in _text(w),
                           PAUSE_STOP_S, what="Pause's own words"), _text(w)
         assert NO_LINE_WORDS not in _text(w), _text(w)
+
+
+# A loop that never ends, entered by a call: pdb runs it to the end of the call for Step Over,
+# Finish and Go to cursor, so only Pause brings the user back.  Both headers are two lines.
+PY_SPIN = "%sdef f():\n    n = 0\n    while True:\n        n += 1\nf()\nprint('never')\n"
+SPIN_HEADERS = {
+    "plain": "import sys\nimport os\n",
+    "own-handler": "import signal\nsignal.signal(2, lambda *a: open('handled', 'w'))\n",
+}
+SPIN_CALL_LINE = 7
+SPIN_LOOP_LINES = (5, 6)
+SPIN_AFTER_LINE = 8
+SPINNING_S = 1.5          # the command is well inside the loop by then
+
+
+def _step_to(w, key, lines):
+    """Press @key until the mark is on one of @lines."""
+    for _ in range(12):
+        if w.mark_line() in lines:
+            return
+        was = w.mark_line()
+        w.key(key, delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() != was, PAUSE_STOP_S, what="a step"), _text(w)
+    assert w.mark_line() in lines, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("command", ["over", "finish", "to-cursor"])
+@pytest.mark.parametrize("header", sorted(SPIN_HEADERS))
+def test_pause_brings_back_a_python_loop_that_a_step_runs_through(tmp_path, header, command):
+    """Step Over, Finish or Go to cursor into an endless loop, then Pause: pdb
+    stops on a line of the loop, the script gets no KeyboardInterrupt, its own
+    Ctrl-C handler is not run, and it can be stepped on from there."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_SPIN % SPIN_HEADERS[header], filename="p.py",
+                    wait=1.5) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        _step_to(w, F8, (SPIN_CALL_LINE,))
+        if command == "over":
+            w.key(F8, delay=0.3)
+        elif command == "finish":
+            _step_to(w, F7, SPIN_LOOP_LINES)
+            w.key(CTRL_G, "f", delay=0.3)
+        else:
+            w.key("\033s", delay=0.5)           # Search > Go to Line
+            w.key("g", delay=0.6)
+            w.key(str(SPIN_AFTER_LINE))
+            w.key("\r", delay=0.6)
+            w.key(CTRL_G, "u", delay=0.3)
+        w._drain(SPINNING_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1]
+                          and w.mark_line() in SPIN_LOOP_LINES,
+                          PAUSE_STOP_S, what="the stop inside the loop"), _text(w)
+        was = w.mark_line()
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in SPIN_LOOP_LINES and w.mark_line() != was,
+                          PAUSE_STOP_S, what="the next step in the loop"), _text(w)
+        assert "KeyboardInterrupt" not in _text(w), _text(w)
+        assert not (tmp_path / "handled").exists()

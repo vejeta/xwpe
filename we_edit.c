@@ -5276,25 +5276,15 @@ static int e_line_indent_col(const BUFFER *b, int y, int k)
 }
 
 /**
- * e_cursor_indent_col - May Tab indent the cursor's line from where the cursor is?
- * @col: receives the column the cursor stands at in the line.
- *
- * On a line's first row always.  On a row further down only right behind the blanks
- * the line begins with, where the window wrapped it.
- * Return: 0 when the row is the middle of the line, where Tab is a character.
+ * e_cursor_indent_col - The column the cursor stands at in its line, however
+ * many rows show it, so that Tab indents the same in any window.
  */
-static int e_cursor_indent_col(BUFFER *b, int *col)
+static int e_cursor_indent_col(BUFFER *b)
 {
  POINT at = b->b;
  int in_line, first = e_buffer_line_place(b, &at, &in_line);
 
- if (first == at.y)
- {
-  *col = e_buffer_col_of(b, at.y, at.x);
-  return(1);
- }
- *col = e_line_indent_col(b, first, in_line);
- return(in_line <= e_line_indent(b, first));
+ return(e_buffer_col_in_line(b, first, in_line));
 }
 
 /**
@@ -5450,8 +5440,7 @@ static int e_line_blank_from(const BUFFER *b, int y, int off, int *len)
 static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
- int line, x, cursor_col;
- int do_auto_indent = 0;
+ int line, x, cursor_col, do_auto_indent;
  int indent, off, len, blank_from;
 
  p->erase = 0;
@@ -5492,11 +5481,12 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
   p->over_rows = p->erase_n > 0 && wpe_row_is_continuation(b, line + 1);
  }
 
- if (!do_auto_indent || !e_cursor_indent_col(b, &cursor_col))
+ if (!do_auto_indent)
   return;                       /* insert TAB char */
 
  /* the columns, not the bytes, are compared: a tab in the indent covers
     several columns and one byte */
+ cursor_col = e_cursor_indent_col(b);
  x = e_tab_a_ind_above_col(b, line);
 
  if (cursor_col < x)
@@ -5693,6 +5683,8 @@ typedef struct {
  int blanks_kept;  /* then: the blanks the line is to begin with, */
  int bytes_gone;   /* in the place of this many of its first bytes, */
  int cursor_at;    /* and the byte of the line the cursor ends on */
+ int take_at;      /* when that indent has no tab to turn into blanks: the
+                      byte of the line @bytes_gone bytes go from, else -1 */
  int reindent;     /* 1: the indent's tabs become blanks first */
  int del0;         /* the bytes deleted at column 0 for that */
  int blanks;       /* the blanks put back there */
@@ -5761,6 +5753,11 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  p->blanks_kept = above < 0 ? col : above;
  p->bytes_gone = off + 1;
  p->cursor_at = above < 0 ? 0 : above;
+ p->take_at = -1;
+ if (col != off)
+  return;                       /* a tab covers several columns: blanks take the indent's place */
+ p->take_at = p->cursor_at;     /* a column a byte: the bytes go and the others stay, as on one row */
+ p->bytes_gone = above < 0 ? 1 : off - above + 1;
 }
 
 /**
@@ -5776,6 +5773,13 @@ static void e_del_a_ind_line_pieces(BUFFER *b, SCHIRM *s, EDelAIndPlan *p)
  ELineReader r = {line, 0};
  POINT at;
 
+ if (p->take_at >= 0)
+ {
+  e_line_take_out(b, s, line, p->take_at, p->bytes_gone);
+  e_record_cursor_in_line(b, line, p->cursor_at);
+  p->taken = p->bytes_gone;
+  return;
+ }
  while (lead < p->blanks_kept && lead < p->bytes_gone && e_line_byte(b, &r, lead, NULL) == ' ')
   lead++;
  if (p->blanks_kept > lead)
