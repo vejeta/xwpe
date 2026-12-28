@@ -295,6 +295,7 @@ int e_click_drop(int c)
    return 0;                     /* a notice is no key: the double click goes on */
   s_popup_click_known = 0;       /* a key ends the double click */
   s_reader_slept = 1;            /* and no press after it waits behind a click */
+  e_mouse.b = 0;                 /* a key is no press: a menu it opens follows no button */
   return 0;
  }
  e_click_note_taken(&e_mouse.when);
