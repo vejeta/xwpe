@@ -285,6 +285,14 @@ A breakpoint belongs to the file you set it in, also once its window is
 closed: two files of the same name in two folders each keep their own.  A
 project names a file in one of its subfolders by @file{folder/name}.
 
+@cindex breakpoints, in a header
+@cindex header files, breakpoints
+A header takes breakpoints like a source (@file{.h}, @file{.hh},
+@file{.hpp}, @file{.hxx}, @file{.H}, @file{.inc}, @file{.ipp},
+@file{.tpp}): the program stops in an inline function or a C++ template
+there, the header's window comes to the front, and @kbd{Ctrl-G U} (Go to
+cursor) runs to a line of it.
+
 @cindex breakpoints, moved by an edit
 A breakpoint moves with its line when you add or delete lines above it
 (@key{Return}, @kbd{Ctrl-Y}, a paste, a block copy, move or delete, Undo,

@@ -1653,6 +1653,7 @@ static void e_d_start_deliver_held(void *data); /* all of the start's holds */
 static void e_d_start_deliver_later(void);      /* (below) */
 static int  e_d_start_may_ask(void);            /* (below) */
 static int  e_d_dap_source_ext(const char *datnam);
+static int  e_d_may_hold_breakpoint(char *datnam);
 static int  e_d_dap_start(FENSTER *f);
 static int  e_d_dap_run(FENSTER *f);
 static int  e_d_dap_step(FENSTER *f, int sw);
@@ -5413,7 +5414,7 @@ static void e_d_switch_to_source(ECNT *cn)
  int i;
 
  for (i = cn->mxedt; i > 0; i--)
-  if (e_check_c_file(cn->f[i]->datnam) || e_d_dap_source_ext(cn->f[i]->datnam))
+  if (e_d_may_hold_breakpoint(cn->f[i]->datnam))
   {
    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
    break;
@@ -8795,7 +8796,7 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 {
  int i;
 
- if (!e_check_c_file(f->datnam) && !e_d_dap_source_ext(f->datnam))
+ if (!e_d_may_hold_breakpoint(f->datnam))
   return(e_error(e_p_msg[ERR_NO_CFILE], 0, f->fb));
  if (!e_d_file_sendable(f))
   return(0);
@@ -11219,16 +11220,57 @@ static const e_d_dap_lang *e_d_dap_lang_of_name(const char *name)
  return(NULL);
 }
 
-/* True if `datnam` ends in a DAP-debugged language's extension.  The debugger
-   gates (e_make_breakpoint, e_d_quit) otherwise admit only files e_check_c_file
-   recognises -- the C/compiler-table check -- which does not know a build-server
-   language like Scala (.scala is built by Bloop, not an xwpe compiler entry).
-   This lets such files carry breakpoints and restore focus on quit. */
+/* True if `datnam` ends in a DAP-debugged language's extension: a build-server
+   language like Scala (.scala is built by Bloop, not an xwpe compiler entry)
+   is one e_check_c_file does not know. */
 static int e_d_dap_source_ext(const char *datnam)
 {
  if (!datnam)
   return(0);
  return(e_d_dap_lang_of_name(datnam) != NULL);
+}
+
+/* The endings of the headers of the C family.  Their code is compiled as part
+   of the source that includes them, so no compiler entry names them. */
+static const char *const e_d_header_endings[] = {
+ ".h", ".hh", ".hpp", ".hxx", ".H", ".inc", ".ipp", ".tpp"
+};
+#define E_D_HEADER_ENDINGS \
+ ((int)(sizeof e_d_header_endings / sizeof e_d_header_endings[0]))
+
+/**
+ * e_d_header_ext - Is @datnam a header of the C family?
+ * @datnam: a file name.
+ * Return: 1 for one.
+ */
+static int e_d_header_ext(const char *datnam)
+{
+ const char *ext = wpe_progname_extension(datnam);
+ int i;
+
+ for (i = 0; i < E_D_HEADER_ENDINGS; i++)
+  if (!strcmp(ext, e_d_header_endings[i]))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_may_hold_breakpoint - May the program stop in file @datnam?
+ * @datnam: a file name.
+ *
+ * What the user gets: a breakpoint in a source that has a compiler or a debug
+ * adapter, and in a header, where inline functions and templates live; and the
+ * end of a session leaves him in such a file.  Not the question of what to
+ * compile: a header is never built by itself.
+ * Return: 1 when it may.
+ */
+static int e_d_may_hold_breakpoint(char *datnam)
+{
+ if (!datnam)
+  return(0);
+ if (e_d_header_ext(datnam) || e_d_dap_source_ext(datnam))
+  return(1);
+ return(e_check_c_file(datnam) != 0);
 }
 
 /* Pick the adapter for a language.  Order of preference: an explicit

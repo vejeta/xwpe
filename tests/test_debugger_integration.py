@@ -18174,3 +18174,217 @@ def test_a_project_keeps_the_folder_of_a_breakpoint(tmp_path):
         _open_source_in_folder(w, "../b", "util.c")
         assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
                          STEP_TIMEOUT_S), _screen(w)
+
+
+# A static inline function in a header, called twice: a stop in it, and a second call
+# that must not stop once the breakpoint is off.
+HEADER_TEXT = ("static inline int twice(int v)\n"
+               "{\n"
+               "    int r = v * 2;\n"
+               "    return r;\n"
+               "}\n")
+HEADER_BREAK_LINE = 3               # int r = v * 2;
+HEADER_BREAK_TEXT = "int r = v * 2"
+HEADER_NEXT_TEXT = "return r;"
+HEADER_MAIN = ("#include <stdio.h>\n"
+               "#include \"%s\"\n"
+               "int main(void)\n"
+               "{\n"
+               "    int a = twice(3);\n"
+               "    int b = twice(4);\n"
+               "    printf(\"%%d\\n\", a + b);\n"
+               "    return 0;\n"
+               "}\n")
+HEADER_MAIN_LINE = 5                # int a = twice(3);
+HEADER_PRJ = PRJ_TEXT + "CMPFLAGS=\t-g\n"
+HEADER_PLACES = ["", "sub"]
+HEADER_PLACE_IDS = ["beside", "subfolder"]
+NOT_A_C_FILE = "Not a C - File"
+
+
+def _header_session(tmp_path, folder, name="twice.h", text=HEADER_TEXT,
+                    program=HEADER_MAIN, source="p.c"):
+    """The editor on a program that includes the header @folder/@name."""
+    _need("gcc", "gdb")
+    (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / folder / name).write_text(text)
+    path = folder + "/" + name if folder else name
+    return WpeSession(str(tmp_path), program % path, filename=source, wait=1.5)
+
+
+def _open_header(w, folder, name="twice.h"):
+    if folder:
+        _open_source_in_folder(w, folder, name)
+    else:
+        _open_source_file(w, name)
+
+
+def _await_stop_in(w, text, timeout=START_TIMEOUT_S):
+    assert _wait_for(w, lambda: _stopped_in_text(w, text), timeout), \
+        "the program should stop on %r (mark on %r):\n%s" \
+        % (text, _marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_stops_at_a_breakpoint_set_in_a_header(tmp_path, folder):
+    """A breakpoint set in a header before the start, the header's window then
+    closed: the program stops on it and the header comes to the front."""
+    with _header_session(tmp_path, folder) as w:
+        _open_header(w, folder)
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert len(w.breakpoint_lines()) == 1, _screen(w)
+        assert NOT_A_C_FILE not in _screen(w), _screen(w)
+        _close_to_the_script(w, "int main")
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, HEADER_BREAK_TEXT)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_takes_a_header_breakpoint_on_and_off_while_stopped(tmp_path, folder):
+    """Stopped in p.c, a breakpoint set in the header stops there; taken off at
+    that stop, the second call runs past it to the program's end."""
+    with _header_session(tmp_path, folder) as w:
+        _toggle_breakpoint_at(w, HEADER_MAIN_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, "twice(3)")
+        _open_header(w, folder)
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, HEADER_BREAK_TEXT, STEP_TIMEOUT_S)
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert _wait_for(w, lambda: w.breakpoint_lines() == [], STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is None, START_TIMEOUT_S), \
+            "Continue should run on, with no stop (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("when", ["before", "stopped"])
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_runs_to_the_cursor_in_a_header(tmp_path, folder, when):
+    """Go to cursor on a header's line, as the first command or at a stop in
+    p.c, stops on that line of the header."""
+    with _header_session(tmp_path, folder) as w:
+        if when == "stopped":
+            _toggle_breakpoint_at(w, HEADER_MAIN_LINE)
+            w.key(CTRL_G, "r", delay=1.0)
+            _await_stop_in(w, "twice(3)")
+        _open_header(w, folder)
+        _go_to_line(w, HEADER_BREAK_LINE)
+        w.key(CTRL_G, "u", delay=1.0)
+        _await_stop_in(w, HEADER_BREAK_TEXT)
+
+
+# A function template can only live in a header.
+TEMPLATE_TEXT = ("template <typename T>\n"
+                 "T thrice(T v)\n"
+                 "{\n"
+                 "    T r = v * 3;\n"
+                 "    return r;\n"
+                 "}\n")
+TEMPLATE_BREAK_LINE = 4             # T r = v * 3;
+TEMPLATE_MAIN = ("#include <cstdio>\n"
+                 "#include \"%s\"\n"
+                 "int main()\n"
+                 "{\n"
+                 "    printf(\"%%d\\n\", thrice(5));\n"
+                 "    return 0;\n"
+                 "}\n")
+
+
+# @scenario SC-debug-05
+def test_gdb_stops_at_a_breakpoint_set_in_a_cpp_template(tmp_path):
+    """A breakpoint in a template of a .hpp stops where it is instantiated."""
+    require("g++")
+    with _header_session(tmp_path, "sub", "thrice.hpp", TEMPLATE_TEXT,
+                         TEMPLATE_MAIN, "p.cpp") as w:
+        _open_header(w, "sub", "thrice.hpp")
+        _toggle_breakpoint_at(w, TEMPLATE_BREAK_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, "T r = v * 3")
+
+
+# @scenario SC-debug-05
+def test_gdb_quit_from_a_stop_in_a_header_stays_in_the_header(tmp_path):
+    """Debug > Quit at a stop in a header leaves the user in the header, not in
+    the source that was under it."""
+    with _header_session(tmp_path, "") as w:
+        _open_header(w, "")
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        _await_stop_in(w, HEADER_BREAK_TEXT)
+        w.menu(ALT.DEBUG, "q", delay=0.5)
+        assert _wait_for(w, lambda: "End of Debugging" in _screen(w)
+                         and _mark_line(w) is None, STEP_TIMEOUT_S), _screen(w)
+        assert HEADER_BREAK_TEXT in _screen(w) and "int main" not in _screen(w), \
+            _screen(w)
+
+
+# @scenario SC-debug-09
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_keeps_a_header_breakpoint_in_the_project(tmp_path, folder):
+    """A header's breakpoint is written to the project file, is back in the
+    margin after a restart, and stops the program."""
+    _need("gcc", "gdb")
+    path = folder + "/twice.h" if folder else "twice.h"
+    (tmp_path / "p.c").write_text(HEADER_MAIN % path)
+    (tmp_path / "p.prj").write_text(HEADER_PRJ)
+    (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / folder / "twice.h").write_text(HEADER_TEXT)
+    with WpeSession(str(tmp_path), HEADER_PRJ, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_header(w, folder)
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        w.key("\033x", delay=1.0)    # Alt-X: the quit asks about the unwritten project list
+        assert _wait_for(w, lambda: "project list has unsaved" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key("s", delay=0.4)
+        w.ended_within(STEP_TIMEOUT_S, "the quit to end the editor")
+    saved = (tmp_path / "p.prj").read_text()
+    assert "BREAKPOINTS=\t%s:%d" % (path, HEADER_BREAK_LINE) in saved, saved
+    with WpeSession(str(tmp_path), saved, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_header(w, folder)
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
+        _close_to_the_script(w, "int main")
+        w.key(CTRL_G, "r", delay=1.0)
+        _run_the_projects_program(w)
+        _await_stop_in(w, HEADER_BREAK_TEXT)
+
+
+def _run_the_projects_program(w):
+    """A project's program is asked about before its build and, once built,
+    again: Alt-R (Run it) to each.  The second box, which opens on its own,
+    says in its row how it is answered."""
+    assert _wait_for(w, lambda: "Command from p.prj" in _screen(w),
+                     START_TIMEOUT_S), _screen(w)
+    w.key("\033r", delay=1.0)
+    assert _wait_for(w, lambda: "Alt-R runs it" in _screen(w), START_TIMEOUT_S), _screen(w)
+    w.key("\033r", delay=1.0)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("ending", [".h", ".hh", ".hpp", ".hxx", ".H", ".inc",
+                                    ".ipp", ".tpp"])
+def test_every_header_of_the_c_family_takes_a_breakpoint(tmp_path, ending):
+    """Each ending a C or C++ header goes by is marked in the margin."""
+    with WpeSession(str(tmp_path), HEADER_TEXT, filename="twice" + ending,
+                    wait=1.5) as w:
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_a_text_file_takes_no_breakpoint(tmp_path):
+    """A file that is neither source nor header is still refused."""
+    with WpeSession(str(tmp_path), HEADER_TEXT, filename="notes.txt",
+                    wait=1.5) as w:
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert _wait_for(w, lambda: NOT_A_C_FILE in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        assert w.breakpoint_lines(drain=0.5) == [], _screen(w)

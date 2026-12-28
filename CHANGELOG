@@ -3557,6 +3557,11 @@ Changes
   in two folders showed each other's marks and stopped at each other's lines.
   A project now writes a file in one of its subfolders as folder/name.
 
+* A breakpoint can be set in a C or C++ header (.h, .hh, .hpp, .hxx, .H, .inc,
+  .ipp, .tpp), to stop in an inline function or a template; Toggle Breakpoint
+  said "Not a C - File". Quitting the debugger at such a stop leaves you in the
+  header.
+
 * In a project, a stop could be missed and the program run on to its end after
   you had opened a file in a subfolder with the File Manager: the debugger
   names the project's files from the project's folder, and the editor looked
