@@ -18,6 +18,8 @@ import pytest
 
 from host_tools import make_speaks, needs
 from test_compile_and_messages import ALT_K, ALT_T, BUILD_WAIT, FIND_TIMEOUT, screen_text
+from test_project_save_ahead import PROJECT
+from test_startplan import Folder
 from wpe_driver import WpeSession, wait_screen
 
 pytestmark = needs("make")
@@ -412,3 +414,63 @@ def test_after_the_build_the_name_is_still_read_from_the_builds_folder(tmp_path)
         screen = screen_text(w)
     assert (tmp_path / SUB).read_text() == _body("other"), "the other folder's file was written:\n" + screen
     assert _marked(ws) == [(SUB, 3)], screen
+
+
+# What gcc is given: its second line is the wrong one, and it prints it under
+# the message with the tab as spaces.
+WRONG = "int f(void)\n{\treturn nothing_of_this_name; }\n"
+RIGHT = "int g(void)\n{ return 0; }\n"
+OTHERS = "other files of the project"
+
+
+def _project(ws, top, listed="b.c sub/b.c"):
+    """A project of b.c and sub/b.c, whose Makefile compiles sub/b.c without
+    saying in which folder."""
+    folder = Folder(ws)
+    (folder.ws / "sub").mkdir()
+    (folder.ws / "b.c").write_text(top)
+    (folder.ws / "sub" / "b.c").write_text(WRONG)
+    (folder.ws / "Makefile").write_text("all:\n\t@$(MAKE) --no-print-directory -C sub\n")
+    (folder.ws / "sub" / "Makefile").write_text("all:\n\t@gcc -c b.c\n")
+    (folder.ws / "demo.prj").write_text(PROJECT.replace("a.c b.c", listed))
+    folder.own_config("[Programming]\nProject : %s\n" % (folder.ws / "demo.prj"))
+    return folder
+
+
+def _make_and_type(folder):
+    with folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as w:
+        _build(w, shown="error:")
+        screen = screen_text(w)
+        _mark(w)
+    return screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_of_two_project_files_of_a_name_the_one_with_the_quoted_line_is_taken(tmp_path):
+    folder = _project(tmp_path, RIGHT)
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [2] and _typed_at(folder.ws, "b.c") == [], screen
+    assert OTHERS not in screen, screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_two_project_files_with_the_quoted_line_are_told_of(tmp_path):
+    """Nothing tells them apart: the one of the build's folder, as before, and
+    the status row says there is another."""
+    folder = _project(tmp_path, WRONG)
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "b.c") == [2] and _typed_at(folder.ws, "sub/b.c") == [], screen
+    assert OTHERS in screen, screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
+def test_a_name_given_from_the_build_folder_is_taken_as_it_is(tmp_path):
+    """ninja and cmake name files from the folder they build in: the compiler
+    run that way names the one, and the line under the message agrees."""
+    folder = _project(tmp_path, RIGHT)
+    (folder.ws / "Makefile").write_text("all:\n\t@gcc -c sub/b.c -o b.o\n")
+    screen = _make_and_type(folder)
+    assert _typed_at(folder.ws, "sub/b.c") == [2] and _typed_at(folder.ws, "b.c") == [], screen
