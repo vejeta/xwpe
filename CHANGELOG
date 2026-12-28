@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A crash could leave the editor frozen instead of ending it: after damage to
+  its own memory it waited for ever with the window on screen, and the crash
+  file held only the signal.  The same crash now writes its trace and ends at
+  once, and no crash can take more than a few seconds to end.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

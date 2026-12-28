@@ -23,6 +23,9 @@
 #define SEAM_HOME_PROJECT_VAR "XWPE_TEST_HOME_IS_A_PROJECT"
 #define SEAM_GUARD_ON "1"
 #define SEAM_CRASH_ON "1"
+/* The values of XWPE_TEST_CRASH, by WpeTestCrash. */
+static const char *const seam_crash_names[] = { NULL, SEAM_CRASH_ON, "heap", "stack", "nested", "hang" };
+#define SEAM_CRASH_KINDS ((int)(sizeof seam_crash_names / sizeof seam_crash_names[0]))
 
 #define SEAM_NOTE_MAX 12
 #define SEAM_NOTE_SIZE 160
@@ -48,7 +51,7 @@ static const char seam_known_names[] = WPE_TEST_FAULTS(SEAM_LIST_ROW);
 static int seam_guard_on;
 static int seam_fault_count;                       /* how many faults are armed */
 static WpeTestFaultSpec seam_faults[WPE_TEST_FAULT_COUNT];   /* by id; count 0 = not armed */
-static int seam_crash_wanted;
+static WpeTestCrash seam_crash;
 static int seam_home_project;                      /* the row's folder is its home and its project: count it as a project */
 static char seam_notes[SEAM_NOTE_MAX][SEAM_NOTE_SIZE];
 static int seam_note_count;
@@ -61,7 +64,7 @@ static void seam_reset(void)
  seam_guard_on = 0;
  seam_fault_count = 0;
  memset(seam_faults, 0, sizeof seam_faults);
- seam_crash_wanted = 0;
+ seam_crash = WPE_TEST_CRASH_NONE;
  seam_note_count = 0;
 }
 
@@ -191,14 +194,30 @@ WpeTestFaultParse wpe_test_fault_parse(const char *text, WpeTestFaultSpec *out)
 }
 
 /**
+ * seam_crash_named - The crash a value of XWPE_TEST_CRASH asks for.
+ * @text: the value.
+ * Return: the crash, or WPE_TEST_CRASH_NONE when no crash has this name.
+ */
+static WpeTestCrash seam_crash_named(const char *text)
+{
+ int kind;
+
+ for (kind = WPE_TEST_CRASH_NONE + 1; kind < SEAM_CRASH_KINDS; kind++)
+  if (strcmp(text, seam_crash_names[kind]) == 0)
+   return (WpeTestCrash)kind;
+ return WPE_TEST_CRASH_NONE;
+}
+
+/**
  * wpe_test_crash_parse - Read one XWPE_TEST_CRASH value.
  * @text: the value.
  *
- * Return: OK for "1", BAD_CRASH for anything else, the empty string included.
+ * Return: OK for a crash of the table, BAD_CRASH for anything else, the empty
+ * string included.
  */
 WpeTestFaultParse wpe_test_crash_parse(const char *text)
 {
- if (strcmp(text, SEAM_CRASH_ON) == 0)
+ if (seam_crash_named(text) != WPE_TEST_CRASH_NONE)
   return WPE_TEST_PARSE_OK;
  return WPE_TEST_PARSE_BAD_CRASH;
 }
@@ -267,7 +286,7 @@ static void seam_reason_text(char *buf, size_t size, const char *text, WpeTestFa
                 WPE_TEST_FAULT_COUNT_MIN, WPE_TEST_FAULT_COUNT_MAX);
   break;
  case WPE_TEST_PARSE_BAD_CRASH:
-  wpe_fmt_shown(buf, size, "the only value is %s", SEAM_CRASH_ON);
+  wpe_fmt_shown(buf, size, "the values are 1, heap, stack, nested and hang");
   break;
  case WPE_TEST_PARSE_DUPLICATE:
   wpe_fmt_shown(buf, size, "this fault is named twice in one value");
@@ -362,7 +381,7 @@ static void seam_note_armed(void)
  }
  if (seam_fault_count == 0)
   seam_add_note("test seams on: no fault");
- if (seam_crash_wanted)
+ if (seam_crash != WPE_TEST_CRASH_NONE)
   seam_add_note("test seams on: crash wanted");
 }
 
@@ -446,7 +465,7 @@ static int seam_arm(const char *program, const char *fault, const char *crash)
   reason = wpe_test_crash_parse(crash);
   if (reason != WPE_TEST_PARSE_OK)
    return seam_refuse(program, SEAM_CRASH_VAR, crash, reason);
-  seam_crash_wanted = 1;
+  seam_crash = seam_crash_named(crash);
  }
  seam_note_armed();
  return 0;
@@ -552,10 +571,16 @@ int wpe_test_fault_entry(WpeTestFault id)
  return seam_faults[id].entry;
 }
 
-/** wpe_test_crash_wanted - 1 when the test asked the editor to crash itself. */
+/** wpe_test_crash - The crash the test asked the editor for, or WPE_TEST_CRASH_NONE. */
+WpeTestCrash wpe_test_crash(void)
+{
+ return seam_guard_on ? seam_crash : WPE_TEST_CRASH_NONE;
+}
+
+/** wpe_test_crash_wanted - 1 when the test asked the editor to crash itself at its first wait for a key. */
 int wpe_test_crash_wanted(void)
 {
- return seam_guard_on && seam_crash_wanted;
+ return wpe_test_crash() == WPE_TEST_CRASH_RAISE;
 }
 
 /** wpe_test_home_is_a_project - 1 when the harness says that the home of this run counts as a project folder. */

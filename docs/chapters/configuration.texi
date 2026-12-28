@@ -1186,6 +1186,12 @@ and with no home folder known the file is written as
 ordinary session; it is removed only with the window reopened from it by
 @command{wpe -r}, as described below.
 
+A crash never leaves a frozen window.  The editor writes its crash file, gives
+the terminal back and ends by the signal of the crash; when the damage is such
+that this cannot finish (a heap that holds its own lock, a second crash, a
+disk or a terminal that does not answer), it ends a few seconds later with as
+much of the file as it could write.
+
 However the editor ends (the quit command, an error, a signal or a
 crash), the terminal it ran in is handed back as the shell had it: the
 alternate screen is left, the mouse reports, bracketed paste, the focus

@@ -33,7 +33,9 @@
 #include <string.h>
 
 /* The helper's own command line: xwpe-contain --stage2 -- PROGRAM ARGS... */
+#ifndef WPE_CONTAIN_HELPER_NAME       /* a sanitizer build names its own (tests/run-tests.sh) */
 #define WPE_CONTAIN_HELPER_NAME   "xwpe-contain"
+#endif
 #define WPE_CONTAIN_HELPER_STAGE2 "--stage2"
 #define WPE_CONTAIN_HELPER_SEP    "--"
 

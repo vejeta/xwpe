@@ -639,7 +639,7 @@ def frame_dump_path(workdir):
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
                   detached_from_terminal=False, terminal_fd=None,
-                  state_dump=False, state_pipe_bytes=None):
+                  state_dump=False, state_pipe_bytes=None, expect_crash=None):
     """Start the native-Wayland xwpe with `args` on this run's compositor,
     in `workdir`, which is also its HOME, and return the owner's record.
 
@@ -661,7 +661,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
             request=request, dump=frame_dump_path(workdir),
             detached_from_terminal=detached_from_terminal,
             stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
-            state_dump=state_dump, state_pipe_bytes=state_pipe_bytes)
+            state_dump=state_dump, state_pipe_bytes=state_pipe_bytes,
+            expect_crash=expect_crash)
 
 
 @contextlib.contextmanager
@@ -866,11 +867,14 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # is over.
     request.addfinalizer(lambda: _wait_dump_stopped(dump))
     door = _door_of(gui_owner, xserver)
+    # XWPE_TEST_EXPECT_CRASH: as in the X11 suite's fixture.
+    expect_crash = param.pop("XWPE_TEST_EXPECT_CRASH", None)
     try:
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
                               terminal_fd=pty_slave, state_dump=state_dump,
-                              state_pipe_bytes=state_pipe_bytes)
+                              state_pipe_bytes=state_pipe_bytes,
+                              expect_crash=expect_crash)
     finally:
         if pty_slave is not None:
             os.close(pty_slave)
