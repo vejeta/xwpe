@@ -68,7 +68,7 @@ import gdb
 state = [0]
 class Bp(gdb.Breakpoint):
     def stop(self):
-        if state[0] < 40:
+        if state[0] < 600:          # more than all the reads of every build: each build meets a new name
             open(%(dir)r + "/n%%d.c" %% state[0], "w").write("int n;\\n")
             state[0] += 1
         return False
