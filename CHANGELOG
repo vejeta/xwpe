@@ -63,6 +63,9 @@ Bugs fixed in 1.6.x:
 * With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
   into your hooks folder without asking when its name has a space: the editor
   asked git in words that this git does not know.
+* After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
+  indent Enter puts in a narrow window, the block could start and end one
+  character late.  It marks what came back.
 * Find, Find again, Replace and Change All did not find text that a wrapped line
   shows in two rows, and ^, $ and \b held where a row ended or started.  They
   search the line, however many rows show it, and the whole hit is highlighted.

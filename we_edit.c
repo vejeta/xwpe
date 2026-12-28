@@ -7631,16 +7631,26 @@ static int e_ins_refused_here(BUFFER *b, int xa, int ya, int n)
 }
 
 /**
- * e_ins_long_nchar - Put in a run longer than a row, which is a line record
- * of its own and so needs no bracket.
+ * e_ins_long_nchar - Put in a run longer than a row.  The bracket of the
+ * change records where it went in and how much, so Ctrl-R marks what it
+ * brings back.
  * Return: as e_ins_nchar.
  */
 static int e_ins_long_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
                             int ya, int n)
 {
- if (e_ins_refused_here(b, xa, ya, n))
+ int behind;
+
+ if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
- return(e_ins_long_run(b, sch, s, xa, ya, n));
+ if (e_ins_refused_here(b, xa, ya, n))
+ {
+  e_buffer_change_end(b);
+  return(E_CHAR_REFUSED);
+ }
+ behind = e_ins_long_run(b, sch, s, xa, ya, n);
+ e_char_change_close(b, n);
+ return(behind);
 }
 
 /**
