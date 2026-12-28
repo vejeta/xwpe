@@ -60,7 +60,8 @@ ALT_K = "\033k"                  # Execute Make
 ALT_Q = "\033q"
 CTRL_G = "\x07"
 F6 = "\033[17~"
-ESC_REPORT = "\033[27u"          # Esc as a terminal with a key protocol sends it
+INPUT_ELSEWHERE = "Runs: its input in Messages"    # the bar, from the file
+TYPING_TO_PROGRAM = "You type to the program"      # the bar, in Messages
 
 
 def _trace_path(tmp_path):
@@ -739,11 +740,17 @@ def test_G12_esc_not_program_text(tmp_path):
             "the editor never handed the keys to the program:\n" + ui_trace_tail(trace)
         # The program is now blocked in read() waiting for stdin
         # Type "hel", Esc, "lo" and Enter: the line-buffered pty delivers the
-        # line to the one read(), so a passed-on Esc would be in it.  Esc goes
-        # as the terminal's own report of it: a bare byte followed by a letter
-        # reads as Alt-letter when a busy editor finds both waiting.
+        # line to the one read(), so a passed-on Esc would be in it.  The
+        # editor's Esc goes back to the file, and Ctrl-G p returns to the
+        # program's input; each step is waited for, so that no letter is read
+        # together with the Esc as Alt-letter.
         w.key("h", "e", "l", delay=0.15)
-        w.key(ESC_REPORT, delay=0.3)
+        w.key(ESC, delay=0.2)
+        assert wait_screen(w, INPUT_ELSEWHERE, tmo=15), \
+            "the editor did not take the Esc:\n" + "\n".join(w.display())
+        w.key(CTRL_G, "p", delay=0.2)
+        assert wait_screen(w, TYPING_TO_PROGRAM, tmo=15), \
+            "no way back to the program's input:\n" + "\n".join(w.display())
         w.key("l", "o", delay=0.15)
         w.key("\r", delay=0.4)
         # The program should have received "hello\n" but NOT the ESC byte (0x1b)
@@ -757,7 +764,8 @@ def test_G12_esc_not_program_text(tmp_path):
 
         assert wait_until(w, _stdin_log_has_hello, tmo=5,
                           what="the program to receive 'hello'"), \
-            "program should have received 'hello'"
+            "program should have received 'hello', got %r" % (
+                stdin_log.read_bytes() if stdin_log.exists() else None)
         # The editor should still be responsive (Esc did not cancel anything here)
         w.key("Q", delay=0.3)
         w.save()
