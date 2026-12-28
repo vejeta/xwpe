@@ -1,0 +1,19 @@
+#!/bin/sh
+# gdb on a machine without the C library's debug symbols (gdb installed without
+# the packages it recommends): the frames of the library have no file and no
+# line, "?? () from libc.so.6".  The real gdb, told to look for separate debug
+# files in a folder that is not there and to download none.
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
+real=${XWPE_STUB_REAL_GDB:-}
+IFS=:
+for dir in $PATH; do
+ if [ -z "$real" ] && [ "$dir" != "$here" ] && [ -x "$dir/gdb" ]; then
+  real=$dir/gdb
+ fi
+done
+unset IFS
+if [ -z "$real" ]; then
+ echo "gdb-no-library-symbols: no real gdb on PATH" >&2
+ exit 127
+fi
+exec "$real" -iex "set debuginfod enabled off" -iex "set debug-file-directory /nonexistent-debug-files" "$@"

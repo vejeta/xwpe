@@ -1389,6 +1389,8 @@ test_procid_LDADD = $(UTIL_LIBS)
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
+# The BSD job's runner of test files, each with its own deadline and verdict.
+TESTS += tests/check-rows-side-by-side.sh
 TESTS += test_child_state tests/check-child-state.sh
 TESTS += tests/check-seen-rows.sh
 
@@ -2629,6 +2631,7 @@ EXTRA_DIST = \
   contrib/setup.sh \
   contrib/bsd-test/README.md \
   contrib/bsd-test/ci-run.sh \
+  contrib/bsd-test/rows-side-by-side.sh \
   contrib/bsd-test/sgr_mouse_probe.c \
   contrib/bsd-test/freebsd/Vagrantfile \
   contrib/bsd-test/freebsd/provision.sh \
@@ -2671,6 +2674,7 @@ EXTRA_DIST = \
   tests/seen_reuse.py \
   tests/seen_premise.py \
   tests/check-with-deadline.sh \
+  tests/check-rows-side-by-side.sh \
   tests/test_watchdog.h \
   tests/test_scala_daemon.h \
   tests/test_tool_say.h \
@@ -3177,6 +3181,7 @@ EXTRA_DIST = \
   tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \
   tests/program_gate.py \
+  tests/rows_part.py \
   tests/test-waits.allow \
   tests/one-shot-reads.allow \
   tests/row-skips.allow \
@@ -3219,9 +3224,12 @@ EXTRA_DIST = \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
   tests/stubs/dlv-pause-runtime/dlv \
+  tests/stubs/dap-late-launch/gdb \
   tests/stubs/gdb-dap-no-program/gdb \
+  tests/stubs/gdb-dap-pause-between-lines/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
+  tests/stubs/gdb-no-library-symbols/gdb \
   tests/stubs/full-pipe/lldb-dap \
   tests/stubs/jdb/jdb \
   tests/stubs/legacy/legacy-debugger \
@@ -4018,6 +4026,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_his_pace.py \
   tests/test_host_git.py \
   tests/test_host_tools.py \
+  tests/test_rows_part.py \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \

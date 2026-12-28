@@ -11,6 +11,8 @@
   {"id": "SC-child-wait-14", "requirement": "An end request raised while the adapter never answers gives the start up at once, not at the start's budget, and says the end was requested", "layer": "c-unit", "test": "test_dap", "status": "new"},
   {"id": "SC-child-wait-15", "requirement": "Where the first process waits for nobody, a stopped command whose members have all ended is gone: its record closes and the sandbox's watch hears it", "layer": "c-unit", "test": "test_child", "status": "new"},
   {"id": "SC-child-wait-07", "requirement": "The test watchdog names what did not finish within its time, scales as a float, and keeps earlier output", "layer": "c-unit", "test": "test_watchdog", "status": "new"},
-  {"id": "SC-child-wait-08", "requirement": "with-deadline.sh ends a hung command after SECS with TERM then KILL, prints TIMEOUT and exits 124, under dash too", "layer": "c-unit", "test": "tests/check-with-deadline.sh", "status": "new"}
+  {"id": "SC-child-wait-08", "requirement": "with-deadline.sh ends a hung command after SECS with TERM then KILL, prints TIMEOUT and exits 124, under dash too", "layer": "c-unit", "test": "tests/check-with-deadline.sh", "status": "new"},
+  {"id": "SC-child-wait-16", "requirement": "the BSD job runs its test files side by side, each with its own deadline, and the verdict names each: one that hangs hides no other", "layer": "c-unit", "test": "tests/check-rows-side-by-side.sh", "status": "new"},
+  {"id": "SC-child-wait-17", "requirement": "the parts of a long test file are all its rows, each once", "layer": "ncurses", "test": "tests/test_rows_part.py", "status": "new"}
  ]
 }

@@ -380,6 +380,8 @@ const char *wpe_startplan_debugger_of(const WpeStartPlan *p);
 const char *wpe_startplan_program_path(const WpeStartPlan *p);
 int wpe_startplan_row_is_apart(const char *key, const char *program_tool);
 const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
+/* How gdb is started as a debug adapter, its own switches among the words. */
+extern char *const wpe_startplan_gdb_dap_argv[];
 int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool);
 const char *wpe_startplan_last_refusal(void);
 const char *wpe_startplan_last_refusal_file(void);

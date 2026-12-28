@@ -284,6 +284,16 @@ def test_a_word_that_fills_its_row_is_found_with_and_without_the_space_after_it(
 
 
 # @scenario SC-test-paths-04
+def test_a_phrase_behind_a_path_that_fills_its_row_is_said():
+    """The path ends in the pane's last cell, so the blank before the bracket is not on the screen."""
+    path = "/" + "Q" * (WIDTH - 2)
+    rows = [row.ljust(WIDTH) for row in ("not shown to the command:", path, "(PATH link mytool). List it.")]
+    pane = "\n".join(drv.pane_logical_lines(rows))
+    assert drv.pane_says(pane, path + " (PATH link mytool)"), pane
+    assert not drv.pane_says(pane, path + " (PATH link other)"), pane
+
+
+# @scenario SC-test-paths-04
 def test_a_needle_lying_only_on_the_first_row_is_read_further_back():
     """The needle is whole on the first row's line, but that row may be the
     middle of a longer line: page back once more."""

@@ -33,7 +33,7 @@ from test_startplan_pdb_jdb_apart import (DOWN, JAVA_INI_LINE, JdbFolder, _break
                                           _clean_env, _jdb_canary, _run_on, _start_jdb,
                                           _stopped, _traced_sends)
 
-needs_gdb = needs("gcc|cc", "gdb")
+needs_gdb = needs("gcc|cc", "gdb", "fact:gdb-safe-path")      # every row here starts it
 needs_pdb = needs("python3")
 needs_jdb = needs("javac", "jdb")
 

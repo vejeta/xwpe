@@ -813,4 +813,18 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_OLD_HINT NULL
 #endif
 
+/**
+ * WPE_PLATFORM_GDB_PASSES_INTERRUPT - Does gdb hand a SIGINT it gets while its program runs to that
+ * program, so that the program stops?
+ *
+ * NetBSD's gdb (15.1) sends it to its own process group instead, itself among it, and does nothing
+ * but answer its own signal from then on (kill(0, SIGINT) without end, seen with ktrace).  There
+ * the program is sent the signal and gdb reports the stop as anywhere else.
+ */
+#if defined(__NetBSD__)
+# define WPE_PLATFORM_GDB_PASSES_INTERRUPT 0
+#else
+# define WPE_PLATFORM_GDB_PASSES_INTERRUPT 1
+#endif
+
 #endif /* WE_PLATFORM_H */

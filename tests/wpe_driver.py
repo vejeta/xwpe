@@ -1749,6 +1749,16 @@ def pane_logical_lines(rows, phrases=()):
     return lines
 
 
+def pane_says(pane, words):
+    """Whether the text of the pane says @words, blanks aside.
+
+    For a phrase beside a path: the length of the path moves the wrap, and a
+    row that a path fills to its last cell is joined to the next one without
+    the blank that stood there (the pane shows no difference between a word
+    cut in two and a blank at the edge)."""
+    return "".join(words.split()) in "".join(pane.split())
+
+
 def box_text(disp, name):
     """The text of the box titled ``name``: the rows inside its frame, each
     with its blanks squeezed, joined by single spaces.  A phrase the box

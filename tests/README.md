@@ -120,7 +120,13 @@ builds and runs a program with the address and undefined-behaviour checkers; `lo
 system's cc writes a program named by 252 bytes; `stub-host`; `file-holders`: /proc or
 lsof can say which processes hold a file open; `read-count`: /proc/<pid>/io
 counts the read calls of a process; `make-names-its-line`: make
-writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not).  The
+writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not;
+`gdb-kill-is-the-end`: gdb reports a SIGKILL at once as the program's end, which
+FreeBSD's reports first as a stop; `gdb-safe-path`: gdb is 7.5 or later, which
+OpenBSD's own 6.3 is not; `gdb-python`: gdb runs Python scripts, which NetBSD's
+own does not; `gdb-gets-the-interrupt`: Pause sends the interrupt to gdb, where on
+NetBSD the program is sent it; `qsort-nests`: two finishes or more lead out of a
+large sort's comparator, where NetBSD's library needs one).  The
 skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
 switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
 `python3 tests/host_tools.py --facts` prints every fact of the machine.  A row
@@ -145,6 +151,11 @@ multiplies them itself: the owner does, so a mock reply delayed by
 `5000 * WAIT_SCALE` ms is not waited for a flat 10 s. `tests/check-test-waits.sh`
 fails on a file that reads the variable, runs a wait loop of its own, or hands
 the owner a time it already stretched.
+
+**Run one part of a long file** with `XWPE_TEST_ROWS_PART=K/N`: every Nth row
+from the Kth on. The N parts together are the whole file, each row once. The BSD
+job runs its longest file so, side by side with the others
+(`contrib/bsd-test/rows-side-by-side.sh`).
 
 **Switch a tool off on purpose** with `XWPE_TEST_TOOLS_OFF`, a blank-separated
 list of names.  That is how a job keeps a slow or flaky server out, and how you

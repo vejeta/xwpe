@@ -11,6 +11,8 @@ Nothing here is timed: the program waits for what the row types in Messages.
 
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_finish_out_of_a_library.py
 """
+import re
+
 import pytest
 
 from host_tools import require
@@ -196,3 +198,151 @@ def test_finish_in_a_function_a_library_calls_goes_to_his_own_caller(tmp_path, a
         assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark on his caller"), \
             "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
         assert OUTERMOST not in _text(w), _text(w)
+
+
+# A function that calls itself: every call goes on at the same instruction, and the deepest gets there first.  The second
+# one runs below 80 more calls, so the stack is longer than the editor reads.
+RUST_SUM = ("fn sum(n: u64) -> u64 {\n    if n == 0 {\n        return 0;\n    }\n    let r = sum(n - 1);\n    r + n\n}\n")
+RUST_DEEP = RUST_SUM + "fn main() {\n    let s = sum(150);\n    println!(\"after {}\", s);\n}\n"
+RUST_BELOW = RUST_SUM + ("fn wrap(k: u64) -> u64 {\n    if k == 0 {\n        return sum(6);\n    }\n    let r = wrap(k - 1);\n    r + 1\n}\n"
+                         "fn main() {\n    let s = wrap(80);\n    println!(\"after {}\", s);\n}\n")
+SUM_CALLS_ITSELF = 5
+RECURSIONS = {"150-calls": (RUST_DEEP, 150), "below-80-calls": (RUST_BELOW, 6)}
+RUST_ADAPTERS = pytest.mark.parametrize("adapter", ["gdb-dap", "lldb-dap"])
+# middle() is stopped before it calls inner(), which has a breakpoint of its own.
+RUST_CUT = ("fn inner(n: i32) -> i32 {\n    let m = n + 1;\n    m\n}\n\nfn middle(n: i32) -> i32 {\n    let k = n * 2;\n"
+            "    let m = inner(k);\n    m * 2\n}\n\nfn main() {\n    let r = middle(1);\n    println!(\"after {}\", r);\n}\n")
+CUT_INNER, CUT_MIDDLE = 2, 7
+# The thread he finishes turn() in waits there until main() has returned from it three times, to the same instruction.
+RUST_THREADS = ("use std::sync::atomic::{AtomicBool, Ordering::SeqCst};\nstatic READY: AtomicBool = AtomicBool::new(false);\n"
+                "static DONE: AtomicBool = AtomicBool::new(false);\nfn turn(id: u32) -> u32 {\n    if id == 1 {\n"
+                "        READY.store(true, SeqCst);\n        while !DONE.load(SeqCst) { std::thread::yield_now(); }\n    }\n    id\n}\n"
+                "fn work(id: u32) -> u32 {\n    let r = turn(id);\n    r + 1\n}\nfn main() {\n    let h = std::thread::spawn(|| work(1));\n"
+                "    while !READY.load(SeqCst) { std::thread::yield_now(); }\n    for _ in 0..3 { work(0); }\n"
+                "    DONE.store(true, SeqCst);\n    println!(\"after {}\", h.join().unwrap());\n}\n")
+THREAD_STOP, THREAD_CALLERS = 6, (12, 13)
+
+
+# Functions the compiler puts into their caller: nothing returns from them, and Finish leaves them all the same.  Each
+# has the line of the breakpoint and the lines of the mark after each Finish that follows its second stop.
+RUST_H = "#[inline(never)]\nfn h(n: i64) -> i64 {\n    let k = n * 2;\n    k + 1\n}\n"
+RUST_THREE = "    let p = f(1);\n    let q = f(p);\n    let r = f(q);\n    println!(\"after {}\", r);\n}\n"
+INLINED = {
+    "in-one-another": (RUST_H + "#[inline(always)]\nfn g(n: i64) -> i64 {\n    let b = h(n);\n    b + 1\n}\n#[inline(always)]\n"
+                       "fn f(n: i64) -> i64 {\n    let c = g(n);\n    c * 3\n}\nfn main() {\n" + RUST_THREE, (8, 13, 18)),
+    "as-its-last-call": (RUST_H + "#[inline(always)]\nfn f(n: i64) -> i64 {\n    h(n + 1)\n}\nfn main() {\n" + RUST_THREE, (12,)),
+    "in-a-recursion": ("#[inline(never)]\nfn d(n: i64) -> i64 {\n    if n == 0 { return 1; }\n    let r = g(n - 1);\n    r + 1\n}\n"
+                       "#[inline(always)]\nfn g(n: i64) -> i64 {\n    let b = d(n);\n    b + 1\n}\n"
+                       "fn main() {\n    let p = d(5);\n    println!(\"after {}\", p);\n}\n", (9, 4, 13)),
+    "in-the-library": (RUST_H + "fn main() {\n    let v: Vec<i64> = vec![1, 2, 3];\n    let w: Vec<i64> = v.iter().map(|x| {\n"
+                       "        let y = h(*x);\n        y + 1\n    }).collect();\n    println!(\"after {:?}\", w);\n}\n", (9, 11))}
+INLINED_STOP = 3
+# A Finish that passes some ten thousand deeper calls, so it lasts a while.
+RUST_FIB = ("fn fib(n: u32) -> u64 {\n    if n < 2 { return 1; }\n    let a = fib(n - 1);\n    let b = fib(n - 2);\n    a + b\n}\n"
+            "fn main() {\n    let s = fib(24);\n    println!(\"after {}\", s);\n}\n")
+FIB_CALLS = 3
+
+
+def _watched(w, name):
+    """The number the Watches window shows for @name, at the start of a row of its own."""
+    found = (re.match(re.escape(name) + r": (\d+)\s", row[1:]) for row in w.display())
+    return next((m.group(1) for m in found if m), None)
+
+
+def _breakpoint_off_and_watch(w, name, value):
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "w", delay=0.8)
+    w.key(name + "\r", delay=0.5)
+    assert wait_until(w, lambda: _watched(w, name) == value, STOP_S, what="the watch"), _text(w)
+
+
+# @scenario SC-debug-181
+@RUST_ADAPTERS
+@pytest.mark.parametrize("which", list(RECURSIONS))
+def test_finish_in_a_recursion_returns_to_the_call_that_made_it(tmp_path, adapter, which):
+    source, first = RECURSIONS[which]
+    session, _, _ = _session(tmp_path, adapter, {"rs": (source, SUM_CALLS_ITSELF, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, SUM_CALLS_ITSELF)
+        w.key(CTRL_G, "r", delay=1.0)                 # once more: the second call
+        assert wait_until(w, lambda: w.mark_line() == SUM_CALLS_ITSELF, STOP_S, what="the second call"), _text(w)
+        _breakpoint_off_and_watch(w, "n", str(first - 1))
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: _watched(w, "n") == str(first) and w.mark_line() is not None, STOP_S,
+                          what="the mark in the first call"), _text(w)
+        assert w.mark_line() in (SUM_CALLS_ITSELF, SUM_CALLS_ITSELF + 1), _text(w)
+        assert "not yours" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-181
+@RUST_ADAPTERS
+@pytest.mark.parametrize("which", list(INLINED))
+def test_finish_leaves_functions_that_are_put_into_their_caller(tmp_path, adapter, which):
+    source, marks = INLINED[which]
+    session, _, _ = _session(tmp_path, adapter, {"rs": (source, INLINED_STOP, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, INLINED_STOP)
+        w.key(CTRL_G, "r", delay=1.0)                 # once more: the program has returned into them before
+        assert wait_until(w, lambda: w.mark_line() == INLINED_STOP, STOP_S, what="the second stop"), _text(w)
+        w.key(CTRL_G, "b", delay=0.4)
+        for line in marks:
+            w.key(CTRL_G, "f", delay=0.5)
+            assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="the mark on line %d" % line), \
+                "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+def test_pause_stops_a_finish_that_passes_many_deeper_calls(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_FIB, FIB_CALLS, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, FIB_CALLS)
+        w.key(CTRL_G, "r", delay=1.0)
+        _breakpoint_off_and_watch(w, "n", "23")
+        w.key(CTRL_G, "f", delay=1.5)
+        assert _runs(w), "the Finish was over before he paused:\n%s" % _text(w)
+        w.key(CTRL_G, "i", delay=0.2)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() is not None, STOP_S, what="Paused"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)                 # and he is stopped once only
+        assert wait_until(w, lambda: "Program exited" in _text(w), STOP_S, what="the program's end"), _text(w)
+
+
+# @scenario SC-debug-181
+def test_pause_typed_with_finish_stops_where_he_stood(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_NESTED, NESTED["rs"][1], ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, NESTED["rs"][1])
+        w.key(CTRL_G + "f" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], STOP_S, what="Paused"), _text(w)
+        assert w.mark_line() == NESTED["rs"][1], _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "Program exited" in _text(w), STOP_S, what="the program's end"), _text(w)
+
+
+# @scenario SC-debug-181
+def test_after_a_finish_cut_short_by_a_breakpoint_run_goes_to_the_end(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_CUT, CUT_INNER, ())})
+    with session as w:
+        for _ in range(CUT_INNER - 1):
+            w.key(DOWN, delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        for _ in range(CUT_MIDDLE - CUT_INNER):
+            w.key(DOWN, delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == CUT_MIDDLE, START_S, what="the stop in middle()"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == CUT_INNER, STOP_S, what="the breakpoint on the way"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "after 6" in _text(w), STOP_S, what="the program's end"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+def test_finish_in_a_thread_does_not_stop_where_another_thread_returns(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_THREADS, THREAD_STOP, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, THREAD_STOP)
+        _breakpoint_off_and_watch(w, "id", "1")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in THREAD_CALLERS, STOP_S, what="the mark in work()"), _text(w)
+        assert wait_until(w, lambda: _watched(w, "id") == "1", STOP_S, what="his own thread"), _text(w)

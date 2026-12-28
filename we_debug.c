@@ -50,6 +50,7 @@
 /* jdb protocol tracing now routes through the unified WPE_TRACE facility
    (build with ./configure --enable-trace); records are line-tagged "[jdb]".
    The jdb_trace() spelling is kept so existing call sites are unchanged. */
+#include "we_testseam.h"
 #include "we_trace.h"
 #define jdb_trace(...) WPE_TRACE("jdb", __VA_ARGS__)
 
@@ -1926,6 +1927,9 @@ typedef struct
  int int_owed;              /* interrupts sent whose stop has not been seen
                                yet; kept across runs, since gdb and a68g
                                may hand one back at the next resume */
+ int by_interrupt;          /* the stop shown was made by an interrupt of ours */
+ int calls_off;             /* gdb was told to call no function of the program
+                               (e_d_gs_calls_cmd) */
  int int_refused;           /* the program handles SIGINT itself: changes
                                wait for its next stop for this session */
  int int_quiet;             /* the debugger had written nothing unread when
@@ -1955,7 +1959,9 @@ static E_D_RUN e_d_run;
 #define E_D_GDB_STEP         "s\n"
 #define E_D_GDB_ADDRESS_LEAD "0x"   /* a frame gdb prints in mid-line */
 static int e_d_pause_below = E_D_NO_FRAME;
+static int e_d_pause_line;         /* the marked line, which that finish returns into */
 static const char *e_d_pause_follow = NULL;
+static int e_d_gdb_source_row(const char *row);   /* (below) */
 static int e_d_run_resume(void);   /* keep the run going (below) */
 static void e_d_run_new_command(void);         /* (below) */
 static int e_d_run_interrupt(int why);         /* (below) */
@@ -2155,7 +2161,8 @@ static int e_d_line_says_program_exited(const char *line)
  * is in the middle of a line (gdb prints the address then), the step
  * command waiting in e_d_pause_follow goes out and the run goes on from
  * here, so the user gets one stop, on the next line of the code.  A finish
- * that returns to the start of a line is already that stop.  When an
+ * that returns to the start of another line is already that stop; the start
+ * of a second statement on the line he paused on is not.  When an
  * interrupt may still be answered with a prompt, that prompt is taken back
  * first (e_d_ga_go_on), so it is never read as the step's stop.
  * Return: 1 when the step goes out and the run goes on.
@@ -2176,7 +2183,8 @@ static int e_d_gdb_follow_up_after_finish(void)
       e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
-               sizeof E_D_GDB_ADDRESS_LEAD - 1))
+               sizeof E_D_GDB_ADDRESS_LEAD - 1) ||
+      (e_d_pause_line > 0 && e_d_gdb_source_row(e_d_sp[i]) == e_d_pause_line))
    mid_line = 1;
  }
  if (!mid_line)
@@ -2370,11 +2378,13 @@ static int e_d_runs_prompt(void)
  */
 static const char *e_d_runs_line(const char *line)
 {
- const char *prompt = e_d_prompt_text();
- size_t len = strlen(prompt);
+ const char *prompt;
+ size_t len;
 
  if (e_deb_type != DEB_GDB)
-  return(line);
+  return(line);                  /* sdb and xdb have no prompt text to measure */
+ prompt = e_d_prompt_text();
+ len = strlen(prompt);
  while (!strncmp(line, prompt, len))
  {
   (void)e_d_runs_prompt();
@@ -2591,6 +2601,39 @@ static int e_d_pdb_interrupt(void)
  return(e_d_signal_debugger(e_d_run.cont ? SIGINT : SIGURG));
 }
 
+/**
+ * e_d_gdb_loses_interrupts - Must the program be sent the interrupt, since
+ * gdb here does not hand on the one it gets?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-loses-interrupts:1.
+ */
+static int e_d_gdb_loses_interrupts(void)
+{
+ return(!WPE_PLATFORM_GDB_PASSES_INTERRUPT ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_LOSES_INTERRUPTS) != 0);
+}
+
+/**
+ * e_d_interrupt_gdb - Pause the program gdb runs.
+ *
+ * The user presses Pause, or sets a breakpoint while the program runs, and
+ * gdb stops the program.  gdb gets the signal, as from Ctrl-C in a shell,
+ * except where it would lose it: there the program gets it, which gdb
+ * started as the first process of the terminal it was given, so the
+ * terminal's foreground group has its number.
+ * Return: 0 when the signal was sent, -1 when there is nobody to send it to
+ * (the program is not running yet, or has no terminal of its own).
+ */
+static int e_d_interrupt_gdb(void)
+{
+ if (!e_d_gdb_loses_interrupts())
+  return(e_d_interrupt_debugger());
+ if (e_d_pty_master < 0)
+  return(-1);
+ return(wpe_child_signal_named(&e_d_dbg.child, tcgetpgrp(e_d_pty_master),
+                               SIGINT));
+}
+
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
 static int e_d_gdb_settle_later(ECNT *cn, int owed, int why);  /* (below) */
 static void e_d_gdb_stopped(FENSTER *f);                   /* (below) */
@@ -2609,7 +2652,7 @@ static const E_D_RUN_OPS e_d_gdb_run_ops =
  e_d_line_output_fd,
  e_d_gdb_feed,
  e_d_gdb_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,
@@ -2758,6 +2801,8 @@ static void e_d_run_forget(void)
  e_d_run_new_command();
  e_d_run.int_owed = 0;
  e_d_run.int_refused = 0;
+ e_d_run.by_interrupt = 0;
+ e_d_run.calls_off = 0;
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;
 }
@@ -3432,6 +3477,7 @@ static int e_d_run_interrupt_handled(ECNT *cn)
  if (e_d_run_stop_is_stale())
   return(e_d_run_sync_and_go_on(cn));
  intr = e_d_run_stop_was_interrupt();
+ e_d_run.by_interrupt = intr;
  if (intr && e_d_run.interrupt_for == E_D_INT_SYNC)
   return(e_d_run_sync_and_go_on(cn));
  if (intr && e_d_run.interrupt_for == E_D_INT_NONE)
@@ -3762,6 +3808,34 @@ static void e_d_run_on_answer(int fd, void *data)
   e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
   e_d_run_on_gone();           /* ends the debugger now; e_d_quit draws later */
+}
+
+/* How often what an ended debugger wrote last is read: a process it left
+   behind may write on, and the editor does not follow that one. */
+#define E_D_RUN_REST_READS_MAX 64
+
+/**
+ * e_d_run_read_rest - The debugger has ended while the program ran: read
+ * what it wrote before that and nobody has read yet.
+ *
+ * a68g prints the program's last lines and is gone at once.  On a busy
+ * machine its end is known before those lines are read, and the user still
+ * reads them, and that the program exited.  Once the debugger has said the
+ * program's end, nothing more of it is read: a run that then goes on waits
+ * for the program's process alone (e_d_run_wait_for_process).
+ */
+static void e_d_run_read_rest(void)
+{
+ int reads, fd;
+
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
+      !e_d_dbg.end_expected; reads++)
+ {
+  fd = e_d_run.ops->answer_fd();
+  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+   return;
+  e_d_run_on_answer(fd, NULL);
+ }
 }
 
 /**
@@ -5017,6 +5091,14 @@ int e_d_quit_basic(FENSTER *f)
    ends. */
 static int e_d_output_closed = 0;
 
+/* The error of his that pdb ended with, in the words of its stop ("Uncaught
+   SyntaxError: ..."), or "".  Taken anew as each session ends, and kept
+   after it: the line may be said once the system has reported pdb's end. */
+static char e_d_died_error[E_D_DIED_LINE_MAX] = "";
+#define E_D_PDB_ERROR_STATUS 1       /* what pdb exits with after it */
+
+static void e_d_pdb_take_ending_error(char *out, size_t n);   /* (with pdb's stops) */
+
 /**
  * e_d_note_output_closed - Record that the debugger's output ended.
  *
@@ -5136,11 +5218,17 @@ static int e_d_exit_status_number(int status)
  * e_d_died_line_of - The line for a debugger @label that ended unasked.
  * @out, @n: receives it; @status_known: whether @status holds its wait
  * status.
+ *
+ * pdb up to Python 3.12 ends itself when a file of his does not parse: he
+ * reads his error then, with its file and line, and not that pdb failed.
  */
 static void e_d_died_line_of(char *out, size_t n, const char *label,
                              int status_known, int status)
 {
- if (status_known)
+ if (e_d_died_error[0] && status_known && WIFEXITED(status) &&
+     WEXITSTATUS(status) == E_D_PDB_ERROR_STATUS)
+  (void)wpe_fmt_shown(out, n, "%s", e_d_died_error);
+ else if (status_known)
   snprintf(out, n, E_D_DIED_FMT, label, e_d_exit_status_number(status));
  else
   snprintf(out, n, E_D_DIED_NO_STATUS, label);
@@ -5164,6 +5252,7 @@ static int e_d_died_line(char *out, size_t n)
   return(e_d_dap_died_line(out, n));
  if (!e_d_debugger_died_unasked())
   return(E_D_END_NORMAL);
+ e_d_pdb_take_ending_error(e_d_died_error, sizeof e_d_died_error);
  snprintf(e_d_dbg.label, sizeof e_d_dbg.label, "%s", e_d_start_label());
  if (e_d_debugger_status(&status))
  {
@@ -7508,6 +7597,7 @@ static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
@@ -7746,7 +7836,9 @@ static char e_d_place_why[E_D_BRK_MSG_MAX];
 static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
                         char *place, size_t n)
 {
- if (syntax != E_D_SYNTAX_PDB && syntax != E_D_SYNTAX_JDB)
+ if (syntax == E_D_SYNTAX_PDB)
+  file = e_d_brk_pdb_name(file);
+ else if (syntax != E_D_SYNTAX_PDB_CLEAR && syntax != E_D_SYNTAX_JDB)
   file = e_d_brk_name(syntax, file);
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
@@ -7803,6 +7895,49 @@ static E_D_BRK_GONE *e_d_brk_gone;
 static int e_d_brk_ngone;
 
 /**
+ * e_d_path_below_program - The path of @file from the folder of the program
+ * that is debugged.
+ * Return: a part of @file, or NULL when it lies elsewhere.
+ */
+static const char *e_d_path_below_program(const char *file)
+{
+ char main_path[WPE_PATH_SIZE];
+ const char *folder_end;
+ size_t len;
+
+ if (!e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path))
+  return(NULL);
+ folder_end = strrchr(main_path, DIRC);
+ if (!folder_end)
+  return(NULL);
+ len = folder_end - main_path + 1;
+ if (strncmp(file, main_path, len))
+  return(NULL);
+ return(file + len);
+}
+
+/**
+ * e_d_brk_pdb_name - What pdb's "b" is told the file @file is called: its
+ * whole path, but with a comma in it the path from the script's folder.
+ *
+ * pdb reads a comma as the end of the place, and there is no way to quote it.
+ * It looks a path that is not whole up from the script's folder, so a script
+ * in a folder with a comma in its name stops on its breakpoints too.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_pdb_name(const char *file)
+{
+ const char *below;
+
+ if (!strchr(file, ','))
+  return(file);
+ below = e_d_path_below_program(file);
+ if (!below)
+  return(file);
+ return(below);
+}
+
+/**
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
  * called, so the breakpoint is set, and cleared, in the one the user marked:
  * its name alone, as a program's debug data has it; its whole path when the
@@ -7815,9 +7950,7 @@ static int e_d_brk_ngone;
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
 {
  const char *name = e_ds_file_last_name(file);
- char main_path[WPE_PATH_SIZE];
- const char *folder_end;
- size_t len;
+ const char *below;
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
@@ -7828,13 +7961,11 @@ static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
   if (strcmp(e_d_brk_gone[i].file, file) &&
       !strcmp(e_ds_file_last_name(e_d_brk_gone[i].file), name))
    return(file);
- if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
-     e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) &&
-     (folder_end = strrchr(main_path, DIRC)) != NULL)
+ if (syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI)
  {
-  len = folder_end - main_path + 1;
-  if (!strncmp(file, main_path, len))
-   return(file + len);
+  below = e_d_path_below_program(file);
+  if (below)
+   return(below);
  }
  return(name);
 }
@@ -11183,7 +11314,6 @@ typedef struct {
 #define E_D_DAP_CRATE_NAME_MAX (WPE_NAME_MAX + 8)   /* a file's stem and "::main" */
 
 static char *const DAP_ARGV_GO[]        = { "dlv", "dap", NULL };
-static char *const DAP_ARGV_RUST_GDB[]  = { "gdb", "--interpreter=dap", NULL };
 static char *const DAP_ARGV_RUST_LLDB[] = { "lldb-dap", NULL };
 static char *const DAP_ARGV_SCALA[]     = { "scala-cli", NULL };
 
@@ -11192,7 +11322,7 @@ static const e_d_dap_lang DAP_LANGS[] = {
  /* Rust: gdb and lldb-dap both work over stdio.  Default to gdb (everywhere on
     Linux); fall back to lldb-dap when gdb is absent -- the macOS case, where
     lldb is native.  e_d_dap_choose_argv also honours XWPE_DAP_ADAPTER. */
- { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0, E_D_DAP_RUST_PANIC },
+ { ".rs", wpe_startplan_gdb_dap_argv, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0, E_D_DAP_RUST_PANIC },
  /* Scala/JVM: no standalone DAP server exists; scala-cli (bundling Bloop) hosts
     scala-debug-adapter and hands back a tcp:// DAP endpoint over BSP.  xwpe runs
     the BSP bootstrap (we_bsp.c), then connects the DAP engine to the endpoint.
@@ -12718,10 +12848,9 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  if (!s)
   e_d_pty_close();
  if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
- {
   e_dap_set_lldb(s);
+ if (e_d_dap_takes_terminal(adapter[0]))
   e_dap_set_program_terminal(s, e_d_pty_slave_name);
- }
  if (lang->panic_func)
   e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
@@ -13712,8 +13841,6 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
- int out_depth;            /* a way out to an instruction: how many frames
-                              the stack holds there; 0 without one       */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -14074,12 +14201,19 @@ static int e_d_dap_run(FENSTER *f)
  return(e_d_dap_resume_run(f, "continue", E_D_DAP_ON_STOP_CONTINUE));
 }
 
+static int e_d_dap_stands_below_his_code(void);   /* (below) */
+static int e_d_dap_stands_on_no_line(void);       /* (below) */
+
 /**
  * e_d_dap_step - F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
  * @f: the source window.
  *
  * The first step of a session shows the stop it starts at without
  * advancing, like the text backends; later steps run under the controller.
+ * After a Pause in a library call both keys come back to his code: there is
+ * nothing of his to step into there.  A library without debug symbols has no
+ * line to step over either, and gdb's adapter then drops the request without
+ * a word, so the call is stepped out of.
  * Return: 0, or the end of the session.
  */
 static int e_d_dap_step(FENSTER *f, int sw)
@@ -14088,7 +14222,9 @@ static int e_d_dap_step(FENSTER *f, int sw)
   return(-1);
  if (g_dap_first)
   return(e_d_dap_take_first_run(f, E_D_DAP_ON_STOP_SHOW));
- if (sw)
+ if (e_d_dap_stands_on_no_line())
+  return(e_d_dap_resume_run(f, "stepOut", E_D_DAP_ON_STOP_OVER));
+ if (sw || e_d_dap_stands_below_his_code())
   return(e_d_dap_resume_run(f, "next", E_D_DAP_ON_STOP_OVER));
  return(e_d_dap_resume_run(f, "stepIn", E_D_DAP_ON_STOP_INTO));
 }
@@ -15454,6 +15590,7 @@ static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
   e_d_debugger_say_died_when_shown();
   return;
  }
+ e_d_run_read_rest();
  if (!e_d_dbg.live || e_d_dbg.end_expected)
   return;
  if (!e_d_dbg.asked_end)
@@ -16507,9 +16644,8 @@ static E_D_DEBUGGER_PROGRAM e_d_debugger_programs[] = {
  { DEB_DBX,  "dbx",     "-i" },
  { DEB_XDB,  "xdb",     "-L" },
  { DEB_JDB,  "jdb",     NULL },
- { DEB_PDB,  "python3", NULL },
  { DEB_A68G, "a68g",    "--monitor" },
-};
+};                                     /* pdb and gdb are found on the machine (e_d_select_debugger) */
 #define E_D_DEBUGGER_PROGRAMS \
  ((int)(sizeof e_d_debugger_programs / sizeof e_d_debugger_programs[0]))
 #define E_D_GDB_PROGRAM "gdb"
@@ -16562,6 +16698,12 @@ static void e_d_select_debugger(int type)
    e_deb_swtch = e_d_debugger_programs[i].swtch;
    return;
   }
+ if (type == DEB_PDB)
+ {
+  e_debugger = (char *)e_default_python();
+  e_deb_swtch = NULL;
+  return;
+ }
  e_debugger = e_d_gdb_program();
  e_deb_swtch = e_d_gdbmi_wanted();
 }
@@ -18100,8 +18242,12 @@ static int e_d_jdb_feed(FENSTER *f)
             n, e_d_jdb_reply.len, e_d_jdb_reply.buf);
   e_d_jdb_note_live_answers(e_d_jdb_reply.buf);
   e_d_jdb_note_deferred_sets(e_d_jdb_reply.buf);
-  if (e_ds_jdb_says_end(e_d_jdb_reply.buf) ||
-      e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
+  if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
+  {
+   e_d_dbg.end_expected = 1;    /* the stop says the end, behind a box too */
+   fed = E_D_FEED_STOPPED;
+  }
+  else if (e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
    fed = E_D_FEED_STOPPED;
   else if (e_d_jdb_says_suspended(e_d_jdb_reply.buf))
    fed = e_d_jdb_pause_stop();
@@ -19039,6 +19185,71 @@ static void e_d_gp_keep_words(char *text)
  }
 }
 
+/* How the last row begins of what Python prints for a file that does not
+   parse, and the row before it that names the file and the line. */
+static const char *const e_d_pdb_parse_errors[] =
+{ "SyntaxError: ", "IndentationError: ", "TabError: " };
+#define E_D_PDB_FILE_ROW "  File \""
+
+/**
+ * e_d_pdb_row_is_parse_error - Does this row name one of the errors of a
+ * file that does not parse?
+ */
+static int e_d_pdb_row_is_parse_error(const char *row)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof e_d_pdb_parse_errors / sizeof e_d_pdb_parse_errors[0]; i++)
+  if (!strncmp(row, e_d_pdb_parse_errors[i], strlen(e_d_pdb_parse_errors[i])))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_pdb_take_ending_error - The error that made pdb end by itself, from
+ * the last rows it printed on the program's terminal.
+ * @out, @n: receives the words of its stop, with the file and line, or "".
+ *
+ * Up to Python 3.12 pdb prints a SyntaxError of his and exits; a later one
+ * stops at it.  He reads the same line in both.  Only the very last rows
+ * count: a SyntaxError he printed and went on from is not why pdb ended.
+ */
+static void e_d_pdb_take_ending_error(char *out, size_t n)
+{
+ char tail[E_D_LINE_MAX * 2];
+ char *row, *next, *file_row = NULL, *last = NULL;
+ int from, i;
+ size_t len = 0;
+
+ out[0] = '\0';
+ if (e_deb_type != DEB_PDB)
+  return;
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ if (!e_d_prog_output || e_d_prog_output_len <= 0)
+  return;
+ from = e_d_prog_output_len - (int)(sizeof tail - 1);
+ for (i = (from > 0) ? from : 0;
+      i < e_d_prog_output_len && len < sizeof tail - 1; i++)
+  if (e_d_prog_output[i] != '\r' && e_d_prog_output[i] != '\0')
+   tail[len++] = e_d_prog_output[i];
+ while (len > 0 && tail[len - 1] == '\n')
+  len--;
+ tail[len] = '\0';
+ for (row = tail; row; row = next)
+ {
+  next = strchr(row, '\n');
+  if (next)
+   next++;
+  if (!strncmp(row, E_D_PDB_FILE_ROW, strlen(E_D_PDB_FILE_ROW)))
+   file_row = row;
+  last = row;
+ }
+ if (!file_row || !e_d_pdb_row_is_parse_error(last))
+  return;
+ e_d_gp_keep_words(file_row);
+ (void)wpe_fmt_shown(out, n, "%s", g_pdb_uncaught_words);
+}
+
 static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  char text[E_D_LINE_MAX * 2];
@@ -19667,6 +19878,16 @@ static void e_d_a68g_keep_running_after_interrupt(E_D_A68G_RUN *r)
 }
 
 /**
+ * e_d_a68g_said_finished - Did a68g say that the program ran to its end?
+ * @r: the run.
+ * Return: 1 when it did, in a line shown before or in the answer kept.
+ */
+static int e_d_a68g_said_finished(const E_D_A68G_RUN *r)
+{
+ return(r->spill.finished || strstr(r->reply.buf, E_D_A68G_FINISHED) != NULL);
+}
+
+/**
  * e_d_a68g_feed - Read what a68g or the program has written so far.
  * @f: the window the run was started from.
  *
@@ -19695,6 +19916,8 @@ static int e_d_a68g_feed(FENSTER *f)
   if (n == 0)
   {  /* a68g exited: its last text is the program's end */
    r->ended = 1;
+   if (e_d_a68g_said_finished(r))
+    e_d_dbg.end_expected = 1;   /* the stop says the end, behind a box too */
    fed = E_D_FEED_STOPPED;
   }
   else if (e_d_a68g_asks_to_terminate(r))
@@ -19719,8 +19942,7 @@ static void e_d_a68g_say_end(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
 
- if (r->ended && !r->spill.finished &&
-     !strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended && !e_d_a68g_said_finished(r))
   e_d_note_output_closed();   /* a68g died: the end says so */
  e_d_switch_out(0);
  e_d_say_program_exited(r->reply.buf, f);
@@ -19783,8 +20005,7 @@ static void e_d_a68g_stopped(FENSTER *f)
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
- if (r->ended || r->spill.finished ||
-     strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended || e_d_a68g_said_finished(r))
  {
   e_d_a68g_say_end(f);
   return;
@@ -19937,8 +20158,6 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
- char at[E_DAP_ADDRESS_MAX];      /* the instruction the adapter says it goes
-                                     on at, "" when it says none            */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -19978,7 +20197,6 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
- fr->at[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -20412,7 +20630,6 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
   if (k < 0)
    continue;
   e_d_frames[k].dap_id = got[i].id;
-  (void)WPE_FMT_SHOWN(e_d_frames[k].at, "%s", got[i].at);
  }
 }
 
@@ -21416,7 +21633,7 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
  if (e_deb_type == DEB_PDB && set)
   told = e_d_place_verb("b %s\n", E_D_SYNTAX_PDB, path, line, out, size);
  else if (e_deb_type == DEB_PDB)
-  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB, path, line, out, size);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
   e_d_brk_jdb_class(file, cls, sizeof(cls));
@@ -22143,12 +22360,16 @@ static void e_d_dap_add_start_cursor(void)
  * @f: the source window; @line: the cursor's 1-based line.
  *
  * The user keeps the editor while the debugger sets it, as for any other
- * resume.
+ * resume.  A breakpoint of his own on the line stops there anyway, but not
+ * one the debugger refused.
  * Return: what the Continue returned.
  */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 {
- if (!e_d_user_brk_on(e_d_goto_path(), line))
+ int i = e_d_brk_index_of(e_d_goto_path(), line);
+
+ if (!e_d_user_brk_on(e_d_goto_path(), line) ||
+     (i >= 0 && e_d_brk_state[i] == E_D_BRK_REFUSED))
  {
   e_d_cursor_brk_aim(line);
   if (!e_d_cursor_brk_told())
@@ -22952,6 +23173,8 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SETTLE_ECHO "echo " E_D_GDB_SETTLE_MARK "\\n"
 #define E_D_GDB_FRAME_SELECT_FMT "frame %d"
 #define E_D_GDB_FLUSH       "call (void)fflush(0)"
+#define E_D_GDB_CALLS_OFF   "set may-call-functions off"
+#define E_D_GDB_CALLS_ON    "set may-call-functions on"
 #define E_D_GDB_WHERE       "where"
 #define E_D_GDB_BT          "bt"
 #define E_D_GDB_BREAK_FMT   "b %s"          /* the place is e_d_cmd_place's */
@@ -23558,19 +23781,34 @@ static void e_d_ga_waiting_clear(void)
  wpe_paint_show(e_d_ga_waiting_hints_back, NULL, E_D_WAIT_HINTS_WHAT);
 }
 
+/* The last line e_d_ga_notice put on the status row, as it stands there. */
+static char e_d_ga_said_line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+
+/**
+ * e_d_ga_notice_over - A sentence of e_d_ga_notice is no longer true: the row
+ * names the keys again, unless a newer line stands there.
+ * @msg: the sentence; @io: unused.
+ */
+static void e_d_ga_notice_over(const char *msg, void *io)
+{
+ (void)io;
+ if (e_d_ga_said_line[0] && !strncmp(e_d_ga_said_line + 1, msg, strlen(msg)))
+  e_status_take_back(e_d_ga_said_line);
+}
+
 /**
  * e_d_ga_notice - Say why an answer was given up on, until the next key.
  * @msg: the sentence; @io: unused.
  */
 static void e_d_ga_notice(const char *msg, void *io)
 {
- char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+ char *line = e_d_ga_said_line;
 
  (void)io;
  wpe_ui_trace("debugger said %s", msg);     /* the whole sentence: the row crops it */
  e_d_wait_line_forget(&e_d_ga.kept);
- snprintf(line, sizeof line, " %s", msg);
- e_d_keys_append_unsaid(line, sizeof line);
+ (void)WPE_FMT_SHOWN(e_d_ga_said_line, " %s", msg);
+ e_d_keys_append_unsaid(e_d_ga_said_line, sizeof e_d_ga_said_line);
  if (e_status_keep_until_free(line))
   return;                  /* drawn when the screen is the editor's */
  e_status_say_until_key(e_d_ga_window(), line);
@@ -24225,6 +24463,8 @@ static int e_d_ga_chain_ended(void)
 #define E_D_DR_NO_FD      (-1)
 #define E_D_DR_FALLBACK_CMD "stackTrace"   /* named while a step is between
                                               two requests */
+#define E_D_DR_MARK_QUIET_MS E_DAP_DISCONNECT_MS  /* gdb silent this long:
+                                                its line is not coming */
 
 static struct
 {
@@ -24235,6 +24475,7 @@ static struct
  int forgetting;             /* the session ends: no step paints anything */
  int watched;                /* the fd loop reads the adapter for its answers */
  int fd;                     /* the descriptor it reads */
+ int mark_timer;             /* ends the wait for gdb's line, or 0 */
 } e_d_dr;
 
 /**
@@ -24329,6 +24570,7 @@ static void e_d_dr_begin(void)
  e_d_dr.io.arm_timer = e_d_dr_arm_timer;
  e_d_dr.io.waiting = e_d_dr_waiting;
  e_d_dr.io.notice = e_d_ga_notice;
+ e_d_dr.io.notice_over = e_d_ga_notice_over;
  e_d_dr.io.name = g_dap_adapter_name;
  e_d_dr.via.request = e_dap_req_request;
  e_d_dr.via.notice = e_d_ga_notice;
@@ -24351,8 +24593,57 @@ static void e_d_dr_begin(void)
 static void e_d_dr_on_answer(int fd, void *data);
 
 /**
- * e_d_dr_watch - Have the fd loop read the adapter while it owes answers
- * and the program is stopped.
+ * e_d_dr_mark_disarm - Stop the wait for gdb's line, if one runs.
+ */
+static void e_d_dr_mark_disarm(void)
+{
+ if (e_d_dr.mark_timer > 0)
+  wpe_timer_del(e_d_dr.mark_timer);
+ e_d_dr.mark_timer = 0;
+}
+
+/**
+ * e_d_dr_on_mark_quiet - gdb wrote nothing for E_D_DR_MARK_QUIET_MS while
+ * its line was waited for: stop reading for it.  It still shows, with what
+ * the next command reads, should it come.
+ * @data: unused.
+ */
+static void e_d_dr_on_mark_quiet(void *data)
+{
+ (void)data;
+ e_d_dr.mark_timer = 0;
+ if (!g_dap)
+  return;
+ e_dap_mark_give_up(g_dap);
+ e_d_dr_after_engine();
+}
+
+/**
+ * e_d_dr_mark_wait - Bound the wait for gdb's line, from its last word.
+ */
+static void e_d_dr_mark_wait(void)
+{
+ if (e_d_dr.mark_timer || !e_dap_mark_awaited(g_dap))
+  return;
+ e_d_dr.mark_timer = wpe_timer_add(E_D_DR_MARK_QUIET_MS, 0,
+                                   e_d_dr_on_mark_quiet, NULL);
+ if (e_d_dr.mark_timer < 0)
+  e_d_dr.mark_timer = 0;
+}
+
+/**
+ * e_d_dr_wants_adapter - At a stop, is there something to read from the
+ * adapter: an answer it owes, or the line a program with no terminal left
+ * unfinished?
+ */
+static int e_d_dr_wants_adapter(void)
+{
+ return(e_dap_answers_owed(g_dap) || e_dap_mark_awaited(g_dap));
+}
+
+/**
+ * e_d_dr_watch - Have the fd loop read the adapter while it has something to
+ * say (e_d_dr_wants_adapter) and the program is stopped.
  *
  * While the program runs the run's own reader takes them.  A loop with no
  * room leaves them unread, and the deadline ends the wait with its line.
@@ -24361,9 +24652,10 @@ static void e_d_dr_watch(void)
 {
  int fd;
 
- if (!g_dap || e_d_dr.watched || e_d_run_going())
+ if (!g_dap || e_d_run_going() || !e_d_dr_wants_adapter())
   return;
- if (!e_dap_answers_owed(g_dap))
+ e_d_dr_mark_wait();
+ if (e_d_dr.watched)
   return;
  fd = e_dap_fd(g_dap);
  if (fd < 0)
@@ -24382,6 +24674,7 @@ static void e_d_dr_watch(void)
  */
 static void e_d_dr_unwatch(void)
 {
+ e_d_dr_mark_disarm();
  if (!e_d_dr.watched)
   return;
  e_d_dr.watched = 0;
@@ -24396,6 +24689,7 @@ static void e_d_dr_unwatch(void)
  */
 static void e_d_dr_run_begins(void)
 {
+ e_d_dr_mark_disarm();
  e_d_dr.watched = 0;
  e_d_dr.fd = E_D_DR_NO_FD;
 }
@@ -24418,7 +24712,7 @@ static void e_d_dr_show_breakpoint_answers(void)
 
 /**
  * e_d_dr_after_engine - The adapter's engine has done what it could with
- * what came: draw what changed, and stop reading when nothing is owed.
+ * what came: draw what changed, and stop reading when it has no more to say.
  */
 static void e_d_dr_after_engine(void)
 {
@@ -24430,7 +24724,10 @@ static void e_d_dr_after_engine(void)
  e_d_dr_show_breakpoint_answers();
  if (e_dap_answers_owed(g_dap))
   return;
- e_d_dr_unwatch();
+ if (e_d_dr_wants_adapter())
+  e_d_dr_watch();                /* only gdb's line: no key waits for it */
+ else
+  e_d_dr_unwatch();
  /* The adapter owes nothing more: the keys kept behind its answer, and the
     breakpoints owed to it, go on (a resume sends no breakpoints itself). */
  e_d_act_schedule();
@@ -24454,6 +24751,7 @@ static void e_d_dr_on_answer(int fd, void *data)
  }
  if (e_dap_read_now(g_dap))
  {
+  e_d_dr_mark_disarm();          /* the adapter spoke: the wait starts over */
   e_d_dr_after_engine();
   return;
  }
@@ -24649,10 +24947,9 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | next stop
  *
  * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  Two rows are for it, before (b): the
- * stop is in a deeper call of the same function, and it is left as in (c);
- * and the instruction is in his file but has no line, and one step OVER goes
- * on to the line behind the call.
+ * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
+ * instruction is in his file but has no line, and one step OVER goes on to the
+ * line behind the call.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -24664,6 +24961,7 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_AFTER_STEP_GO_ON    2
 #define E_D_AFTER_STEP_OVER     3
 #define E_D_DAP_REASON_STEP     "step"
+#define E_D_DAP_REASON_NOT_SAID "stopped"
 /* The bound of a step out of a library is a word, not an end: where he stands and the key
    that goes on (the line interface of gdb and the adapters say the same). */
 #define E_D_STANDS_IN_LIBRARY_LINE \
@@ -24720,24 +25018,19 @@ static int e_d_dap_out_target(void)
  *
  * A step out is the adapter's own, but under lldb-dap, whose step out runs
  * past a caller that goes on at an instruction without a line.  There the
- * program runs to that instruction of his function.  A frame that shares its
- * instruction with the innermost one is a function the compiler put into it:
- * nothing returns there, and lldb's own step out leaves it well.
+ * program runs to that instruction of his function (e_dap_run_out_to).
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 static int e_d_dap_go(const char *verb)
 {
  int to;
 
- g_dap_run.out_depth = 0;
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
- if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
+ if (to < 0)
   return(e_dap_resume(g_dap, verb));
- if (e_d_nframes < E_D_FRAMES_MAX)
-  g_dap_run.out_depth = e_d_nframes - to;
- return(e_dap_run_out_to(g_dap, e_d_frames[to].at));
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[0].dap_id));
 }
 
 /**
@@ -24751,6 +25044,21 @@ static int e_d_dap_stands_before_a_line(void)
 }
 
 /**
+ * e_d_dap_stop_ends_step - Is the stop the end of the step that was asked, and
+ * not a breakpoint, a panic or a signal on the way?
+ *
+ * gdb's adapter gives no reason of its own for a step out of a function
+ * without debug symbols and says the general word; no other stop of a running
+ * program has it.
+ * Return: 1 when it is.
+ */
+static int e_d_dap_stop_ends_step(void)
+{
+ return(!strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP) ||
+        !strcmp(g_dap_stop_reason, E_D_DAP_REASON_NOT_SAID));
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
  * Return: E_D_AFTER_STEP_SHOW, _OUT, _GO_ON or _OVER.
@@ -24759,12 +25067,10 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
+ if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || !e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
- if (g_dap_run.out_depth > 0 && e_d_nframes > g_dap_run.out_depth)
-  return(e_d_dap_step_out_again());               /* a deeper call got there first */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
   return(E_D_AFTER_STEP_OVER);
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
@@ -24926,6 +25232,30 @@ static int e_d_dap_stack_has_users_frame(void)
   if (e_d_dap_frame_is_users(&e_d_frames[i]))
    return(1);
  return(0);
+}
+
+/**
+ * e_d_dap_stands_below_his_code - Is the program inside a call his code made,
+ * in code that is not his?
+ * Return: 1 when it is, as after a Pause in a sleep; 0 at an instruction
+ * without a line in a function of his own.
+ */
+static int e_d_dap_stands_below_his_code(void)
+{
+ return(e_d_nframes > 0 && !e_d_dap_stands_before_a_line() &&
+        !e_d_dap_frame_is_users(&e_d_frames[0]) && e_d_dap_stack_has_users_frame());
+}
+
+/**
+ * e_d_dap_stands_on_no_line - Does the adapter name no line for the place the
+ * program stands at (a library without debug symbols, a program built without
+ * -g)?
+ * Return: 1 when a step by lines has nothing to go by, whether or not a frame
+ * of his is below; 0 in a function of his, where the next line is a step away.
+ */
+static int e_d_dap_stands_on_no_line(void)
+{
+ return(e_d_nframes > 0 && !e_d_dap_stands_before_a_line() && e_d_frames[0].line <= 0);
 }
 
 /**
@@ -26497,6 +26827,37 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/**
+ * e_d_gdb_must_not_call - Would gdb go wrong here if it called a function of the program at this stop?
+ *
+ * NetBSD's (15.1) does at the stop of any signal.  It takes the interrupt of a Pause for a second thread of the
+ * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
+ * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
+ * delivered once more after a call, so its box comes twice and the step stays where it was.
+ */
+static int e_d_gdb_must_not_call(void)
+{
+ return(e_d_gdb_loses_interrupts() && (e_d_run.by_interrupt || e_d_stop_signalled));
+}
+
+/**
+ * e_d_gs_calls_cmd - step: gdb is told to call no function of the program at such a stop, and at the next stop of any
+ * other kind that it may again.
+ *
+ * A watch such as f(x) then says that it cannot be read here, and the session goes on.
+ */
+static int e_d_gs_calls_cmd(char *cmd, size_t n, void *ctx)
+{
+ int off = e_d_gdb_must_not_call();
+ const char *say = off ? E_D_GDB_CALLS_OFF : E_D_GDB_CALLS_ON;
+
+ (void)ctx;
+ if (off == e_d_run.calls_off)
+  return(0);
+ e_d_run.calls_off = off;
+ return(wpe_fmt_whole(cmd, n, "%s", say) == WPE_FMT_OK);
+}
+
 /* step: the program's buffered output, which a pty holds until a line end.
    gdb lets the program run for it, so it is left for the next stop while an
    interrupt (a second press of Pause) may still wait in the program: it would
@@ -26505,7 +26866,7 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static int e_d_gs_flush_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
- if (e_d_pty_master < 0 || e_d_run.int_owed > 0)
+ if (e_d_pty_master < 0 || e_d_run.int_owed > 0 || e_d_run.calls_off)
   return(0);
  snprintf(cmd, n, "%s", E_D_GDB_FLUSH);
  return(1);
@@ -26556,9 +26917,28 @@ static int e_d_gs_where_row(E_D_GA_CTX *st, char *row)
 }
 
 /**
+ * e_d_gs_where_is_below_his - Did a step end in a library that has no debug
+ * symbols, below the line `where` named?
+ * @st: the context, `where` read.
+ *
+ * gdb names no line for such a frame, and the first line of the listing is the
+ * one his call stands on.  The program has not come back to it: a mark there
+ * would stand still at every further F8.  At the program's start none of his
+ * code was reached yet, and the line stays.
+ * Return: 1 when the stop is the library's.
+ */
+static int e_d_gs_where_is_below_his(const E_D_GA_CTX *st)
+{
+ return(e_deb_type == DEB_GDB && st->line >= 0 && e_d_where_frame > 0 &&
+        e_d_reached_his_code && !e_d_stop_marks_user_frame());
+}
+
+/**
  * e_d_gs_where_answered - Find the frame to mark in `where`'s rows: the
  * innermost one with a line, or after Pause the innermost one whose source
  * is here, whose frame is then selected so the watches read its locals.
+ * A step that ended in a library without symbols has no line: it goes on out
+ * of it (e_d_gs_mark).
  */
 static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
@@ -26577,6 +26957,8 @@ static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  }
  if (st->no_stack)
   return(E_D_STEP_STOP);
+ if (e_d_gs_where_is_below_his(st))
+  st->line = -1;
  if (st->line >= 0 && e_d_stop_marks_user_frame() && e_d_where_frame > 0)
   st->pause_frame = e_d_where_frame;
  return(E_D_STEP_NEXT);
@@ -26606,6 +26988,7 @@ static int e_d_gs_frame_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  (void)ans;
  e_d_nstack = st->pause_frame;
  e_d_pause_below = st->pause_frame - 1;
+ e_d_pause_line = st->line;
  return(E_D_STEP_NEXT);
 }
 
@@ -27236,6 +27619,7 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
  { e_d_gs_settle_cmd, e_d_gs_settle_answered },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -27263,6 +27647,7 @@ static const E_D_STEP e_d_ga_brk_steps[] =
 {
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },   /* pdb set it in a wrong file */
  { NULL, NULL }
 };
 
@@ -28859,6 +29244,9 @@ static int e_d_gg_record_source(const char *rec, size_t len, char *file,
 #define E_D_GDB_LIBS_CMD     "info sharedlibrary"
 #define E_D_GDB_LIBS_MAX     128
 #define E_D_GDB_HEX_BASE     16
+/* A frame gdb has no function for: in a record, and in a row. */
+#define E_D_GDBMI_UNNAMED    "func=\"??\""
+#define E_D_GDB_ROW_UNNAMED  " in ?? ("
 
 typedef struct
 {
@@ -28922,6 +29310,22 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
 }
 
 /**
+ * e_d_gg_record_unnamed - Does gdb know no function for this frame?
+ * @rec, @len: its record or row.
+ */
+static int e_d_gg_record_unnamed(const char *rec, size_t len)
+{
+ char own[E_D_GDB_FRAME_REC_MAX];
+
+ if (len >= sizeof own)
+  len = sizeof own - 1;
+ memcpy(own, rec, len);
+ own[len] = '\0';
+ return(strstr(own, E_D_GDBMI_UNNAMED) != NULL ||
+        strstr(own, E_D_GDB_ROW_UNNAMED) != NULL);
+}
+
+/**
  * e_d_gg_frame_is_users - Is the frame of @rec the user's own?
  * @cn: the editor; @rec, @len: its record or row; @libs, @nlibs: the ranges
  * of the shared libraries, or @nlibs -1 when they are not known.
@@ -28929,7 +29333,10 @@ static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
  * It is when its source can be read (the file, or an open window of that
  * name), or, once the libraries are known, when its code lies in the
  * program itself and not in one of them: a source moved after the build or
- * compiled under another name is still the user's.
+ * compiled under another name is still the user's.  A frame gdb knows no
+ * function for ("?? ()") is nobody's.  On FreeBSD a thread's stack ends with one
+ * at address 0, and on NetBSD with several, at whatever numbers lie on the
+ * stack: a Finish that aimed at one never came back.
  * Return: 1 when it is.
  */
 static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
@@ -28947,7 +29354,7 @@ static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
   if (e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown))
    return(1);
  }
- if (nlibs < 0)
+ if (nlibs < 0 || e_d_gg_record_unnamed(rec, len))
   return(0);
  if (!e_d_gg_record_addr(rec, len, &addr))
   return(1);
@@ -29521,6 +29928,10 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_GP_UP_FMT        "up %d"
 #define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
+#define E_D_GP_CLEAR_NUMBER_FMT "clear %d"   /* one of them */
+#define E_D_GP_SET_WORD      "Breakpoint "   /* "Breakpoint 2 at /a/b.py:7" */
+#define E_D_GP_SET_AT        " at "
+#define E_D_GP_ELSEWHERE_FMT "pdb takes %s for it"
 /* pdb names a breakpoint by its place: any number stands for one it set. */
 #define E_D_GP_ID_SET        1
 
@@ -29554,7 +29965,9 @@ static int e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
 /**
  * e_d_pdb_brk_remove_cmd - pdb's "clear path:line" for a breakpoint the
  * list no longer has.  pdb clears a line by its place, so a breakpoint whose
- * answer was given up on is cleared the same way as any other.
+ * answer was given up on is cleared the same way as any other.  One pdb set in
+ * another file than it was asked for goes by its number, so a breakpoint of
+ * the user's on that line stays.
  * @g: the removal; @cmd, @n: the command.
  * Return: 1, or 0 when pdb cannot be told the path.
  */
@@ -29562,9 +29975,11 @@ static int e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  char path[WPE_PATH_SIZE];
 
+ if (g->id < 0)                  /* set in the wrong file (below) */
+  return(wpe_fmt_whole(cmd, n, E_D_GP_CLEAR_NUMBER_FMT, -g->id) == WPE_FMT_OK);
  e_d_gp_place_of(g->file, path, sizeof path);
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, path, g->line, cmd,
-                       n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR, path, g->line,
+                       cmd, n));
 }
 
 /**
@@ -29621,6 +30036,110 @@ static void e_d_place_brk_verdict(int i, int id, const E_D_ANSWER *ans)
  (void)id;
  e_d_place_brk_judge(ans, &v);
  e_d_nrbrpts[i] = i + 1;          /* told: its answer decides its state */
+ e_d_brk_take_answer(i, &v);
+}
+
+/**
+ * e_d_pdb_set_at - Read where pdb says it set a breakpoint.
+ * @text: its answer; @set_in: receives the file (WPE_PATH_SIZE); @line: the
+ * line.
+ * Return: the number pdb gave it, or 0 when no row of the answer says so.
+ */
+static int e_d_pdb_set_at(const char *text, char set_in[WPE_PATH_SIZE], int *line)
+{
+ const char *row = text;
+ char *at, *colon;
+ long number;
+ size_t len;
+
+ while (row && strncmp(row, E_D_GP_SET_WORD, sizeof(E_D_GP_SET_WORD) - 1))
+ {
+  row = strchr(row, '\n');
+  if (row)
+   row++;
+ }
+ if (!row)
+  return(0);
+ number = strtol(row + sizeof(E_D_GP_SET_WORD) - 1, &at, 10);
+ if (number <= 0 || number > INT_MAX ||
+     strncmp(at, E_D_GP_SET_AT, sizeof(E_D_GP_SET_AT) - 1))
+  return(0);
+ at += sizeof(E_D_GP_SET_AT) - 1;
+ len = strcspn(at, "\n");
+ if (wpe_fmt_whole(set_in, WPE_PATH_SIZE, "%.*s", (int)len, at) != WPE_FMT_OK)
+  return(0);
+ colon = strrchr(set_in, ':');
+ if (!colon)
+  return(0);
+ *line = atoi(colon + 1);
+ *colon = '\0';
+ return((int)number);
+}
+
+/**
+ * e_d_pdb_set_elsewhere - Did pdb set the breakpoint in another file than
+ * the one it was asked for?  A file told by its path from the script's folder
+ * (e_d_brk_pdb_name) is looked up through sys.path, and a script that puts a
+ * folder in front of it can have a file of that name there.
+ *
+ * One set elsewhere is kept as a removal, by its number, so the program never
+ * stops on a line the user did not mark.
+ * @ans: pdb's answer; @file: the file asked for; @words: receives which file
+ * pdb took, room for E_D_BRK_MSG_MAX.
+ * Return: 1 when it did.
+ */
+static int e_d_pdb_set_elsewhere(const E_D_ANSWER *ans, const char *file,
+                                 char words[E_D_BRK_MSG_MAX])
+{
+ char path[WPE_PATH_SIZE];
+ const char *name;
+ int line, number;
+
+ number = e_d_pdb_set_at(ans->text, path, &line);
+ if (!number ||
+     e_d_brk_same_file(e_d_ga.cn ? e_d_ga.cn : WpeEditor, file, path))
+  return(0);
+ e_d_gb_gone_keep(path, line, -number);
+ name = e_d_path_below_program(path);     /* short, so the row shows it whole */
+ if (!name)
+  name = path;
+ (void)wpe_fmt_shown(words, E_D_BRK_MSG_MAX, E_D_GP_ELSEWHERE_FMT, name);
+ return(1);
+}
+
+/* What the answer just read says of a breakpoint set in the wrong file, ""
+   for one set where it was asked: judged once, for the two hooks below. */
+static char e_d_pdb_elsewhere[E_D_BRK_MSG_MAX];
+
+/**
+ * e_d_pdb_brk_set_id - Did pdb take the breakpoint its answer is for?
+ * Return: E_D_GP_ID_SET when it did, 0 when it refused it or set it in
+ * another file.
+ */
+static int e_d_pdb_brk_set_id(const E_D_ANSWER *ans)
+{
+ e_d_pdb_elsewhere[0] = '\0';
+ if (e_d_pdb_set_elsewhere(ans, e_d_gb_late.file, e_d_pdb_elsewhere))
+  return(0);
+ return(e_d_place_brk_set_id(ans));
+}
+
+/**
+ * e_d_pdb_brk_verdict - Keep with list entry @i what pdb answered; one it set
+ * in another file stays hollow, with the name of that file.
+ */
+static void e_d_pdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
+{
+ E_D_BRK_ANSWER v;
+
+ if (!e_d_pdb_elsewhere[0])
+ {
+  e_d_place_brk_verdict(i, id, ans);
+  return;
+ }
+ v.state = E_D_BRK_REFUSED;
+ (void)WPE_FMT_SHOWN(v.msg, "%s", e_d_pdb_elsewhere);
+ e_d_nrbrpts[i] = i + 1;
  e_d_brk_take_answer(i, &v);
 }
 
@@ -29723,8 +30242,8 @@ static int e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
  if (set)
   return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
                         e_d_cursor_brk.line, cmd, n));
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
-                       e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR,
+                       e_d_cursor_brk.path, e_d_cursor_brk.line, cmd, n));
 }
 
 /* step: Go to cursor's own breakpoint goes at the first stop after it.
@@ -29755,6 +30274,7 @@ static const E_D_STEP e_d_pdb_stop_steps[] =
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
  { e_d_gb_add_cmd,          e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,       e_d_gb_remove_answered },   /* set in a wrong file */
  { e_d_gp_cursor_clear_cmd, e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -30247,6 +30767,7 @@ static const E_D_STEP e_d_pdb_sync_steps[] =
  { e_d_gp_where_cmd,       e_d_gp_sync_where_answered },
  { e_d_gp_sync_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,         e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,      e_d_gb_remove_answered },
  { e_d_ga_cursor_set_cmd,  e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -30460,6 +30981,7 @@ static const E_D_STEP e_d_pdb_set_up_steps[] =
  { e_d_cl_cmd,        e_d_cl_answered, e_d_cl_failed },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gu_add_answered, e_d_gu_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { NULL, NULL }
 };
 
@@ -30532,6 +31054,25 @@ static int e_d_gp_finish_frames_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/**
+ * e_d_gp_cursor_set_answered - pdb answered Go to cursor's own breakpoint.
+ * One it set in another file would let the program run past the cursor: the
+ * program stays where it is, and the status row says which file pdb took.
+ */
+static int e_d_gp_cursor_set_answered(E_D_REQ_END how, E_D_ANSWER *ans,
+                                      void *ctx)
+{
+ char words[E_D_BRK_MSG_MAX];
+
+ (void)how;
+ (void)ctx;
+ if (!e_d_pdb_set_elsewhere(ans, e_d_cursor_brk.file, words))
+  return(E_D_STEP_NEXT);
+ e_d_cursor_brk.set = 0;
+ e_d_ga_notice(words, NULL);
+ return(E_D_STEP_STOP);
+}
+
 /* What a resume asks pdb first: the interrupts' prompts, the breakpoint
    changes it has not been told of, Go to cursor's own breakpoint, and for
    Finish the frames. */
@@ -30540,7 +31081,8 @@ static const E_D_STEP e_d_pdb_go_steps[] =
  { e_d_gs_settle_cmd,        e_d_gs_settle_answered },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
  { e_d_gb_add_cmd,           e_d_gb_add_answered, e_d_gb_add_failed },
- { e_d_ga_cursor_set_cmd,    e_d_gs_ignore_answer },
+ { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
+ { e_d_ga_cursor_set_cmd,    e_d_gp_cursor_set_answered },
  { e_d_gp_finish_frames_cmd, e_d_gp_frames_answered },
  { NULL, NULL }
 };
@@ -33766,6 +34308,7 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_REASON      "reason"
 #define E_D_GDBMI_MEANING     "signal-meaning"
 #define E_D_GDBMI_FRAME_ADDR  "frame.addr"
+#define E_D_GDBMI_BREAK_NUMBER "bkptno"
 #define E_D_GDBMI_ADDR_MAX    40
 /* Where the stop is (its frame's address), and whether that is the first
    address of its source line: a finish that returns to the start of a line
@@ -34641,6 +35184,7 @@ static int e_d_gm_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdbmi_stop_steps[] =
 {
  { e_d_gm_settle_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_frames_cmd, e_d_gm_frames_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
@@ -34741,6 +35285,10 @@ static void e_d_gm_say_start_words(const char *text)
  * e_d_gm_take_stop - A *stopped record: the session learns where and why,
  * the editor's interrupt in flight told it first, so its own SIGINT is
  * known by the record's reason and not by gdb's words.
+ *
+ * gdb gives some ends of a finish no reason (NetBSD's 15.1 after a Pause, any gdb that has no symbols of the C
+ * library), and every other stop one: a stop without a reason ends a finish.  A finish that ends on a breakpoint of
+ * his comes with both reasons and the breakpoint's number: that stop is his, and no step may follow it.
  */
 static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
@@ -34751,7 +35299,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
- e_d_gm.finished = reason && !strcmp(reason, E_D_GDBMI_FINISHED);
+ e_d_gm.finished = (!reason || !strcmp(reason, E_D_GDBMI_FINISHED)) && !e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
@@ -34986,7 +35534,8 @@ static void e_d_gm_say_signal(void)
 
 static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */
 
-/* step: gdb says where the line the finish returned into starts */
+/* step: gdb says where the line the finish returned into starts: "Line 6 of \"p.c\" starts at address ..." */
+#define E_D_GDB_LINE_LEAD "Line "
 
 static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 {
@@ -35000,8 +35549,11 @@ static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gm_line_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  const char *at = strstr(ans->text, "starts at address ");
+ const char *line = strstr(ans->text, E_D_GDB_LINE_LEAD);
 
  (void)how; (void)ctx;
+ if (line && atoi(line + strlen(E_D_GDB_LINE_LEAD)) == e_d_pause_line)
+  return(E_D_STEP_NEXT);           /* a second statement on the line he paused on: the step goes on */
  if (at)
   e_d_gm_at_line_start = strtoul(at + strlen("starts at address "), NULL, 16) ==
                          strtoul(e_d_gm_addr, NULL, 16);
@@ -35137,7 +35689,7 @@ static const E_D_RUN_OPS e_d_gdbmi_ops =
  e_d_line_output_fd,
  e_d_gdbmi_feed,
  e_d_gdbmi_stopped,
- e_d_interrupt_debugger,
+ e_d_interrupt_gdb,
  NULL,
  NULL,
  e_d_gdb_run_to_line,
@@ -35448,8 +36000,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  E_D_SYNTAX_PDB,
  e_d_pdb_brk_add_cmd,
  e_d_pdb_brk_remove_cmd,
- e_d_place_brk_set_id,
- e_d_place_brk_verdict,
+ e_d_pdb_brk_set_id,
+ e_d_pdb_brk_verdict,
  e_d_ga_remove_each_line,
  e_d_ga_frames_show_stack,
  e_d_gp_pause_instead,

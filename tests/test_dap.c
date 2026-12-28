@@ -812,22 +812,35 @@ static e_dap_session *ready_session(const e_dap_host *host, int *conn,
  return s;
 }
 
-/* The engine's next request, if it sent one within @ms.  Returns its seq,
-   or -1 (a CHECK failure) when it sent none: never a blocked test. */
-static int request_within(int fd, e_dap_reader *rd, int ms,
-                          const char *command)
+/* Did the engine send anything within @ms?  Never a blocked test. */
+static int sent_within(int fd, const e_dap_reader *rd, int ms)
 {
  struct pollfd p;
 
  p.fd = fd;
  p.events = POLLIN;
  p.revents = 0;
- if (rd->len == 0 && poll(&p, 1, ms) <= 0)
- {
-  printf("FAIL: the engine sent no %s request\n", command);
-  failures++;
+ return rd->len != 0 || poll(&p, 1, ms) > 0;
+}
+
+/* Did the engine send a request within @ms?  It is a CHECK failure when it
+   sent none. */
+static int request_came(int fd, const e_dap_reader *rd, int ms, const char *command)
+{
+ if (sent_within(fd, rd, ms))
+  return 1;
+ printf("FAIL: the engine sent no %s request\n", command);
+ failures++;
+ return 0;
+}
+
+/* The engine's next request, if it sent one within @ms.  Returns its seq,
+   or -1 (a CHECK failure) when it sent none. */
+static int request_within(int fd, e_dap_reader *rd, int ms,
+                          const char *command)
+{
+ if (!request_came(fd, rd, ms, command))
   return -1;
- }
  return expect_request(fd, rd, command);
 }
 
@@ -1097,6 +1110,487 @@ static void test_program_output_starts_at_the_process_event(void)
  output_event(conn, s, "console", "chatter\\n");
  CHECK(strstr(r.out, "chatter") == NULL, "an adapter's word under its own "
                                          "category was taken for output");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A program with a terminal of its own writes there: what such an adapter
+ * says under "stdout" is its own and stays out, and what it says under
+ * "stderr" still reaches the user. */
+static void test_a_program_with_a_terminal_keeps_the_adapters_stdout_out(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_program_terminal(s, "/dev/pts/none");
+ process_event(conn, s, "{\"name\":\"p\",\"isLocalProcess\":false}");
+ output_event(conn, s, "stdout", "own word\\n");
+ CHECK(strstr(r.out, "own word") == NULL, "an adapter's own word was shown "
+                                          "as the program's");
+ output_event(conn, s, "stderr", "warning\\n");
+ CHECK(strstr(r.out, "warning") != NULL, "what the adapter said under stderr "
+                                         "was dropped");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* gdb's session, its program ended with no terminal: the engine asks gdb to
+   end the program's last line. Return: the question's seq. */
+static int end_of_a_gdb_program(int conn, e_dap_reader *rd, e_dap_session *s)
+{
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ process_event(conn, s, "{\"name\":\"p\",\"isLocalProcess\":false}");
+ put_msg(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING,
+       "the end was told before the last line was asked for");
+ return expect_request(conn, rd, "evaluate");
+}
+
+/* The mark gdb writes brings the last text with it: the host gets the text
+ * without the mark, and only then is the adapter disconnected.
+ * @scenario SC-debug-05 */
+static void test_the_last_line_comes_before_the_disconnect(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ seq = end_of_a_gdb_program(conn, &rd, s);
+ answer_plain(buf, sizeof buf, seq, "evaluate", 1);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the answer ended the run");
+ put_msg(conn, "{\"seq\":6,\"type\":\"event\",\"event\":\"output\","
+               "\"body\":{\"category\":\"stdout\","
+               "\"output\":\"tail\\u001e\\u001f\\n\"}}");
+ adapter_answers_the_end(conn, &rd, s, &r);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
+ CHECK(!strcmp(r.out, "tail"), "the last text, and it alone, must be shown");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A gdb that cannot run the question (no Python in it) holds nothing up. */
+static void test_a_refused_last_line_question_ends_the_program(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ seq = end_of_a_gdb_program(conn, &rd, s);
+ answer_plain(buf, sizeof buf, seq, "evaluate", 0);
+ put_msg(conn, buf);
+ adapter_answers_the_end(conn, &rd, s, &r);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A gdb session with no terminal for its program, stopped at line 6; the
+   engine has asked gdb to end the program's line.  Return: the session, the
+   question's seq in *@asked. */
+static e_dap_session *gdb_stopped_session(const e_dap_host *host, int *conn,
+                                          int *lfd, e_dap_reader *rd, int *asked)
+{
+ e_dap_session *s = ready_session(host, conn, lfd, rd);
+
+ if (!s)
+  return NULL;
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ CHECK(stop_at(*conn, rd, s, 6, "breakpoint", 1) == E_DAP_RUN_STOPPED,
+       "the stop was not told before the line was asked for");
+ *asked = request_within(*conn, rd, PUMP_WAIT_MS, "evaluate");
+ return s;
+}
+
+/* A gdb that never answers the question at a stop holds nothing: the stop is
+ * told, no key waits for it, the program is stepped, and it is not asked
+ * again while the question is out.
+ * @scenario SC-debug-05 */
+static void test_an_unanswered_line_question_holds_no_key(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ CHECK(r.stops == 1, "the stop was not shown at once");
+ CHECK(!e_dap_answers_owed(s) && !e_dap_requests_pending(s),
+       "the question holds the keys");
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 9, "step", 1) == E_DAP_RUN_STOPPED,
+       "the step did not end");
+ resume(conn, &rd, s, "next");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A program with a terminal of its own is never asked about. */
+static void test_a_program_with_a_terminal_is_never_asked_for_its_line(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ e_dap_set_program_terminal(s, "/dev/pts/none");
+ CHECK(stop_at(conn, &rd, s, 6, "breakpoint", 1) == E_DAP_RUN_STOPPED,
+       "the stop was not reached");
+ resume(conn, &rd, s, "next");     /* the next request is the step */
+ end_session(s, conn, lfd, &rd);
+}
+
+/* One "stdout" event of gdb's, and what the host is given of it. */
+static void gdb_writes(int conn, e_dap_session *s, struct seen *r,
+                       const char *json_text)
+{
+ char buf[ADAPTER_BUF];
+
+ r->out[0] = '\0';
+ snprintf(buf, sizeof buf,
+          "{\"seq\":9,\"type\":\"event\",\"event\":\"output\",\"body\":"
+          "{\"category\":\"stdout\",\"output\":\"%s\"}}", json_text);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+}
+
+/* A breakpoint list of one, at @line of p.c, sent and answered with @id. */
+static void mark_set(int conn, e_dap_reader *rd, e_dap_session *s, int line,
+                     int id, int verified)
+{
+ char buf[ADAPTER_BUF];
+ int lines[1];
+ int seq;
+
+ lines[0] = line;
+ CHECK(e_dap_set_file_breakpoints_async(s, "/xwpe-test-none/p.c", lines, 1) == 0,
+       "setBreakpoints refused");
+ seq = expect_request(conn, rd, "setBreakpoints");
+ snprintf(buf, sizeof buf,
+          "{\"seq\":8,\"type\":\"response\",\"request_seq\":%d,"
+          "\"command\":\"setBreakpoints\",\"success\":true,\"body\":"
+          "{\"breakpoints\":[{\"id\":%d,\"verified\":%s,\"line\":%d,"
+          "\"instructionReference\":\"0x1189\"}]}}",
+          seq, id, verified ? "true" : "false", line);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+}
+
+/* Is what the program wrote, @text as JSON has it, given to the host whole? */
+static int gdb_passes_on(int conn, e_dap_session *s, struct seen *r,
+                         const char *json_text, const char *text)
+{
+ gdb_writes(conn, s, r, json_text);
+ return !strcmp(r->out, text);
+}
+
+#define MARK_AT_8  "Breakpoint 2 at 0x1189: file p.c, line 8."
+
+/* A line of the program that has gdb's shape is its own while no answer has
+ * given a number whose word is still to come, and when the number, the file
+ * or the line is not the answer's.
+ * @scenario SC-debug-05 */
+static void test_a_programs_line_shaped_as_gdbs_word_is_shown(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "a whole line was swallowed with no request due");
+ CHECK(gdb_passes_on(conn, s, &r, "see " MARK_AT_8 "\\n", "see " MARK_AT_8 "\n"),
+       "a line was cut with no request due");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 7 at 0x10: file p.c, line 8.\\n",
+                     "Breakpoint 7 at 0x10: file p.c, line 8.\n"),
+       "another number was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: file x.c, line 8.\\n",
+                     "Breakpoint 2 at 0x10: file x.c, line 8.\n"),
+       "another file was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: file p.c, line 9.\\n",
+                     "Breakpoint 2 at 0x10: file p.c, line 9.\n"),
+       "another line was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: mine\\n",
+                     "Breakpoint 2 at 0x10: mine\n"),
+       "a line with no place was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0xaaa5: file p.c, line 8.\\n",
+                     "Breakpoint 2 at 0xaaa5: file p.c, line 8.\n"),
+       "another address was taken for gdb's");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* With no terminal the program's unfinished line and gdb's word for a mark it
+ * set share one pipe and come as one line: the program's text is shown, gdb's
+ * word is not, once for each number an answer gave.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_glued_to_an_unfinished_line_is_cut_off(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word for a mark it set is glued on");
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "the same number was taken twice");
+ mark_set(conn, &rd, s, 9, 3, 0);
+ CHECK(gdb_passes_on(conn, s, &r, "name? "
+                     "Breakpoint 3 (-source /xwpe-test-none/p.c -line 9) pending.\\n",
+                     "name? "), "gdb's word for a pending mark is glued on");
+ CHECK(gdb_passes_on(conn, s, &r, "age? \\u26a0\\ufe0f No compiled code for "
+                     "line 9 in file p.c.\\n", "age? "),
+       "gdb's word for a line with no code is glued on");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* The same word for a mark set while the program runs on.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_for_a_mark_set_while_it_runs_is_not_shown(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ resume(conn, &rd, s, "continue");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word came through while the program runs");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A number whose word never came is dropped once the line asked for after its
+ * answer is back: gdb wrote before that, or not at all.  A NUL byte in what
+ * the program wrote neither cuts it short nor hides that line's mark.
+ * @scenario SC-debug-05 */
+static void test_a_word_that_never_came_is_not_waited_for_for_ever(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ char buf[ADAPTER_BUF];
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ answer_plain(buf, sizeof buf, asked, "evaluate", 1);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ CHECK(gdb_passes_on(conn, s, &r, "x\\u0000name? \\u001e\\u001f\\n", "xname? "),
+       "a NUL byte cut the program's text and its mark");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 9, "step", 1) == E_DAP_RUN_STOPPED,
+       "the step did not end");
+ (void)expect_request(conn, &rd, "evaluate");
+ gdb_writes(conn, s, &r, "\\u001e\\u001f\\n");
+ CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
+       "a number stayed due past the line asked for after it");
+ end_session(s, conn, lfd, &rd);
+}
+
+#define LONG_LINE_BYTES  1000000
+#define LONG_LINE_CPU_S  3           /* a pass per byte of it takes over ten */
+#define LONG_LINE_PUMPS  100000
+
+static size_t long_line_given;
+
+static void count_output(const char *text, void *ud)
+{
+ (void)ud;
+ long_line_given += strlen(text);
+}
+
+/* One output event of LONG_LINE_BYTES, written by a child so that the engine
+   can read it while it is written. */
+static pid_t write_long_line(int conn)
+{
+ static const char head[] = "{\"seq\":9,\"type\":\"event\",\"event\":\"output\","
+                            "\"body\":{\"category\":\"stdout\",\"output\":\"";
+ static const char tail[] = "\\n\"}}";
+ size_t body = strlen(head) + LONG_LINE_BYTES + strlen(tail);
+ size_t at, sent = 0;
+ char *msg = malloc(body + 64);
+ ssize_t n;
+ pid_t pid;
+
+ if (!msg)
+  return -1;
+ at = (size_t)sprintf(msg, "Content-Length: %zu\r\n\r\n%s", body, head);
+ memset(msg + at, 'x', LONG_LINE_BYTES);
+ strcpy(msg + at + LONG_LINE_BYTES, tail);
+ at += LONG_LINE_BYTES + strlen(tail);
+ pid = fork();
+ if (pid == 0)
+ {
+  while (sent < at && (n = write(conn, msg + sent, at - sent)) > 0)
+   sent += (size_t)n;
+  _exit(sent == at ? 0 : 1);
+ }
+ free(msg);
+ return pid;
+}
+
+/* A long line of the program costs no more than its length while a word of
+ * gdb's is due.
+ * @scenario SC-debug-05 */
+static void test_a_long_line_is_searched_once(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ clock_t before;
+ pid_t writer;
+ int conn = -1, lfd = -1, asked = -1, i;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ host.on_output = count_output;
+ long_line_given = 0;
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ mark_set(conn, &rd, s, 8, 2, 1);
+ before = clock();
+ writer = write_long_line(conn);
+ CHECK(writer > 0, "the long line was not written");
+ for (i = 0; writer > 0 && !long_line_given && i < LONG_LINE_PUMPS; i++)
+  pump_when_readable(s);
+ CHECK(long_line_given == LONG_LINE_BYTES + 1, "the long line did not come whole");
+ CHECK(clock() - before < (clock_t)LONG_LINE_CPU_S * CLOCKS_PER_SEC,
+       "a long line cost far more than its length");
+ end_session(s, conn, lfd, &rd);
+ if (writer > 0 && late_writers_n < LATE_WRITERS_MAX)
+  late_writers[late_writers_n++] = writer;
+ wait_for_late_writers();
+}
+
+/* gdb writes that word while the stop is still being located.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_before_the_stop_is_located_is_not_shown(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ e_dap_forward_output(s);       /* the program has run since its start */
+ stopped_event(buf, sizeof buf, "step", 1);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ (void)expect_request(conn, &rd, "stackTrace");
+ mark_set(conn, &rd, s, 8, 2, 1);
+ CHECK(gdb_passes_on(conn, s, &r, "start" MARK_AT_8 "\\n", "start"),
+       "gdb's word came through before the place did");
+ end_session(s, conn, lfd, &rd);
+}
+
+#define NOTHING_SENT_MS 200     /* a look for a request that must not come */
+
+/* A mark still out from a stop is not taken for the end's: the disconnect
+ * waits for the mark asked at the end.
+ * @scenario SC-debug-05 */
+static void test_the_end_waits_for_its_own_line_mark(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, at_stop = -1, at_end;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &at_stop);
+ if (!s)
+  return;
+ resume(conn, &rd, s, "continue");
+ put_msg(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the end was told at once");
+ at_end = request_within(conn, &rd, PUMP_WAIT_MS, "evaluate");
+ answer_plain(buf, sizeof buf, at_stop, "evaluate", 1);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the answer ended the run");
+ put_msg(conn, "{\"seq\":6,\"type\":\"event\",\"event\":\"output\","
+               "\"body\":{\"category\":\"stdout\","
+               "\"output\":\"name? \\u001e\\u001f\\n\"}}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the first mark ended the run");
+ CHECK(!sent_within(conn, &rd, NOTHING_SENT_MS),
+       "disconnected before the end's own mark");
+ answer_plain(buf, sizeof buf, at_end, "evaluate", 1);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the answer ended the run");
+ put_msg(conn, "{\"seq\":7,\"type\":\"event\",\"event\":\"output\","
+               "\"body\":{\"category\":\"stdout\","
+               "\"output\":\"bye\\u001e\\u001f\\n\"}}");
+ adapter_answers_the_end(conn, &rd, s, &r);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
+ CHECK(!strcmp(r.out, "name? bye"), "both texts, without their marks");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -1467,6 +1961,150 @@ static void test_pause_stop_whatever_its_reason(void)
  CHECK(stop_at(conn, &rd, s, 12, "pause", 3) == E_DAP_RUN_STOPPED,
        "a stop called pause that nobody asked for was not told");
  CHECK(!strcmp(r.reason, "breakpoint"), "a pause nobody asked for told as his");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* What the way out's evaluate requests are answered with. */
+#define OUT_SP     "0x00007fffffffd0a0"
+#define OUT_PC     "0x000055555555d0a0"
+#define OUT_CALLER 72
+#define OUT_HERE   71
+#define OUT_WHEN   "$sp >= " OUT_SP
+/* A function put into its caller has both.  With $sp alone a function that
+   keeps nothing on the stack looks like one on arm64; with $pc alone one that
+   calls itself does, as soon as a deeper call has returned into it. */
+#define OUT_SHARED "$sp == " OUT_SP " && $pc == " OUT_PC
+
+#define OUT_ASK_WAIT_MS 2000
+
+/* The engine's next request on a way out, or NULL (a CHECK failure) when it
+   sends none. */
+static struct json_object *take_out_request(int fd, e_dap_reader *rd,
+                                            const char *command)
+{
+ if (!request_came(fd, rd, OUT_ASK_WAIT_MS, command))
+  return NULL;
+ return take_request(fd, rd, command);
+}
+
+/* The engine's next request is an evaluate of @what in frame @frame: answer
+   it with @result. */
+static void answer_evaluate(int conn, e_dap_reader *rd, e_dap_session *s,
+                            int frame, const char *what, const char *result)
+{
+ char body[ADAPTER_BUF / 4], buf[ADAPTER_BUF / 2];
+ struct json_object *m = take_out_request(conn, rd, "evaluate"), *a = NULL;
+ const char *said;
+
+ if (!m)
+  return;
+ json_object_object_get_ex(m, "arguments", &a);
+ said = str_field(a, "expression");
+ CHECK(said && !strcmp(said, what), what);
+ CHECK(arg_int(m, "frameId") == frame, "asked in another frame");
+ snprintf(body, sizeof body, "{\"result\":\"%s\",\"variablesReference\":0}", result);
+ answer_body(buf, sizeof buf, req_seq(m), "evaluate", body);
+ json_object_put(m);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the way out is not going");
+}
+
+/* The engine's next request sets one instruction breakpoint at OUT_PC, under
+   @when, or for every call that gets there when @when is NULL.  Returns its
+   seq. */
+static int expect_out_break(int conn, e_dap_reader *rd, const char *when)
+{
+ struct json_object *m = take_out_request(conn, rd, "setInstructionBreakpoints");
+ struct json_object *a = NULL, *list = NULL, *bp = NULL;
+ const char *at = NULL, *cond = NULL;
+ int seq = m ? req_seq(m) : -1;
+
+ if (m && json_object_object_get_ex(m, "arguments", &a) &&
+     json_object_object_get_ex(a, "breakpoints", &list))
+  bp = json_object_array_get_idx(list, 0);
+ if (bp)
+ {
+  at = str_field(bp, "instructionReference");
+  cond = str_field(bp, "condition");
+ }
+ CHECK(at && !strcmp(at, OUT_PC), "not the caller's instruction");
+ if (when)
+  CHECK(cond && !strcmp(cond, when), "the breakpoint would stop in a deeper call");
+ else
+  CHECK(bp && !cond, "a deeper call would not stop for the Pause");
+ if (m)
+  json_object_put(m);
+ return seq;
+}
+
+/* A way out under lldb-dap, up to the answer whether the function is a part
+   of its caller. */
+static e_dap_session *way_out_session(const e_dap_host *host, int *conn, int *lfd,
+                                      e_dap_reader *rd, const char *shared)
+{
+ e_dap_session *s = stopped_session(host, conn, lfd, rd);
+
+ if (!s)
+  return NULL;
+ e_dap_set_lldb(s);
+ CHECK(e_dap_run_out_to(s, OUT_CALLER, OUT_HERE) == 0, "a way out at a stop refused");
+ answer_evaluate(*conn, rd, s, OUT_CALLER, "$sp", OUT_SP);
+ answer_evaluate(*conn, rd, s, OUT_CALLER, "$pc", OUT_PC);
+ answer_evaluate(*conn, rd, s, OUT_HERE, OUT_SHARED, shared);
+ return s;
+}
+
+/* A Pause while lldb passes deeper calls by itself: the breakpoint loses its
+   condition before the pause goes out, so the next such call stops.  A pause
+   the adapter refuses gives the condition back: the way out ends where it was
+   to end.
+   @scenario SC-debug-181 */
+static void test_pause_on_a_way_out_stops_at_the_next_call(void)
+{
+ char buf[ADAPTER_BUF / 2];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = way_out_session(&host, &conn, &lfd, &rd, "false");
+ if (!s)
+  return;
+ seq = expect_out_break(conn, &rd, OUT_WHEN);
+ answer_body(buf, sizeof buf, seq, "setInstructionBreakpoints",
+             "{\"breakpoints\":[{\"id\":4,\"verified\":true}]}");
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the way out is not going");
+ request_within(conn, &rd, OUT_ASK_WAIT_MS, "continue");
+ CHECK(e_dap_pause(s) == 0, "pause refused on a way out");
+ expect_out_break(conn, &rd, NULL);
+ seq = request_within(conn, &rd, OUT_ASK_WAIT_MS, "pause");
+ answer_plain(buf, sizeof buf, seq, "pause", 0);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a refused pause is no stop");
+ expect_out_break(conn, &rd, OUT_WHEN);
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A function put into its caller is left by the adapter's own step.
+   @scenario SC-debug-181 */
+static void test_a_function_in_its_caller_is_left_by_the_adapters_step(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = way_out_session(&host, &conn, &lfd, &rd, "true");
+ if (!s)
+  return;
+ request_within(conn, &rd, OUT_ASK_WAIT_MS, "stepOut");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -3974,6 +4612,18 @@ int main(int argc, char **argv)
  RUN(test_pump_going_stopped_ended);
  RUN(test_only_a_launched_local_program_is_named);
  RUN(test_program_output_starts_at_the_process_event);
+ RUN(test_a_program_with_a_terminal_keeps_the_adapters_stdout_out);
+ RUN(test_the_last_line_comes_before_the_disconnect);
+ RUN(test_a_refused_last_line_question_ends_the_program);
+ RUN(test_an_unanswered_line_question_holds_no_key);
+ RUN(test_a_program_with_a_terminal_is_never_asked_for_its_line);
+ RUN(test_the_end_waits_for_its_own_line_mark);
+ RUN(test_a_programs_line_shaped_as_gdbs_word_is_shown);
+ RUN(test_gdbs_word_glued_to_an_unfinished_line_is_cut_off);
+ RUN(test_gdbs_word_for_a_mark_set_while_it_runs_is_not_shown);
+ RUN(test_a_word_that_never_came_is_not_waited_for_for_ever);
+ RUN(test_a_long_line_is_searched_once);
+ RUN(test_gdbs_word_before_the_stop_is_located_is_not_shown);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_a_breakpoint_not_taken_with_no_words_says_so);
  RUN(test_frame_path_longer_than_1023_is_kept_whole);
@@ -3981,6 +4631,8 @@ int main(int argc, char **argv)
  RUN(test_late_breakpoints_during_the_stops_location);
  RUN(test_stop_before_the_resume_answer_is_the_stop);
  RUN(test_pause_stop_whatever_its_reason);
+ RUN(test_pause_on_a_way_out_stops_at_the_next_call);
+ RUN(test_a_function_in_its_caller_is_left_by_the_adapters_step);
  RUN(test_stop_read_with_the_starts_last_answer);
  RUN(test_answer_read_with_an_evaluate_answer);
  RUN(test_refused_continue_is_a_stop_where_it_was);

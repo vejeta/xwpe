@@ -22,6 +22,7 @@ import build_config
 import gui_owner
 import host_tools
 import program_gate
+import rows_part
 # A live file is not imported unless the run opened the gate (live_gate.py):
 # pytest finds the hook of a conftest by its name.
 from live_gate import pytest_pycollect_makemodule  # noqa: F401
@@ -202,6 +203,17 @@ def pytest_configure(config):
         "markers",
         "wpe_row_budget(seconds): the row clock gives the row at least this many seconds at wait scale 1 "
         "(times the scale), whatever the record says: for a row whose steps are many git reads of a busy machine")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep the part of the rows this run is asked for (tests/rows_part.py)."""
+    try:
+        kept, left = rows_part.kept_and_left(items, os.environ.get(rows_part.VARIABLE))
+    except ValueError as why:
+        raise pytest.UsageError(str(why))
+    if left:
+        config.hook.pytest_deselected(items=left)
+        items[:] = kept
 
 
 NEEDS_DUMP_VARIABLE = "XWPE_NEEDS_DUMP"

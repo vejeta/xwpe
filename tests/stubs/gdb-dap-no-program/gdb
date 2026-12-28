@@ -2,11 +2,14 @@
 """A gdb over its debug adapter protocol that is asked to run a program that is not there.
 
 It stands in front of the real gdb: every request the editor sends goes to
-gdb and what gdb writes goes to the editor, byte for byte, except the
-`launch` request, whose "program" is changed to a file that does not exist.
-The real gdb (18.1) answers configurationDone with success and only then
-refuses the launch, which is the late refusal the editor must not take for a
-program that runs.
+gdb and every message of gdb goes to the editor, with two exceptions.  The
+"program" of the `launch` request is changed to a file that does not exist.
+And the answer to it is this file's: gdb 18.1 answers configurationDone with
+success and only then refuses the launch, which is the late refusal the editor
+must not take for a program that runs; gdb 17.1 did not send that refusal, so
+it is written here, behind the answer to configurationDone, whatever the gdb.
+With XWPE_STUB_LAUNCH_UNANSWERED set it is not written either, and the editor
+hears nothing of the program, as with that 17.1.
 
 Nothing here waits on a clock.  SIGINT is passed to gdb.
 """
@@ -22,6 +25,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MISSING = "/nonexistent-folder/the-program"
 HEADER_END = b"\r\n\r\n"
 READ_MAX = 65536
+REFUSAL_SEQ = 1000000          # past every number gdb gives a message of so short a session
+UNANSWERED = bool(os.environ.get("XWPE_STUB_LAUNCH_UNANSWERED"))
+launch_seq = []               # the number of the editor's launch request, once it was sent
 
 
 def real_gdb():
@@ -38,7 +44,7 @@ def real_gdb():
 
 
 def frames(fd):
-    """The messages the editor writes, each whole with its header."""
+    """The bodies of the messages that come on @fd, each whole."""
     buf = b""
     while True:
         chunk = os.read(fd, READ_MAX)
@@ -65,16 +71,38 @@ def without_program(body):
         return body
     if message.get("command") == "launch":
         (message.get("arguments") or {})["program"] = MISSING
+        launch_seq.append(message.get("seq"))
         return json.dumps(message).encode()
     return body
 
 
+def framed(body):
+    """@body with the header of the protocol."""
+    return b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+
 def to_gdb(gdb):
     for body in frames(0):
-        body = without_program(body)
-        gdb.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        gdb.stdin.write(framed(without_program(body)))
         gdb.stdin.flush()
     gdb.stdin.close()
+
+
+def refusal():
+    """The launch refused, in gdb 18.1's words."""
+    return json.dumps({"request_seq": launch_seq[0], "type": "response", "command": "launch", "success": False,
+                       "message": MISSING + ": No such file or directory.", "seq": REFUSAL_SEQ}).encode()
+
+
+def to_editor(body):
+    """Hand one message of gdb on; the refusal follows the answer to configurationDone, gdb's own is dropped."""
+    message = json.loads(body)
+    answers = message.get("command") if message.get("type") == "response" else None
+    if answers == "launch":
+        return
+    os.write(1, framed(body))
+    if answers == "configurationDone" and launch_seq and not UNANSWERED:
+        os.write(1, framed(refusal()))
 
 
 def main():
@@ -82,11 +110,8 @@ def main():
                            stdout=subprocess.PIPE)
     signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
     threading.Thread(target=to_gdb, args=(gdb,), daemon=True).start()
-    while True:
-        chunk = os.read(gdb.stdout.fileno(), READ_MAX)
-        if not chunk:
-            break
-        os.write(1, chunk)
+    for body in frames(gdb.stdout.fileno()):
+        to_editor(body)
     sys.exit(gdb.wait())
 
 

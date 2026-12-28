@@ -257,13 +257,11 @@ char *e_dap_evaluate(e_dap_session *s, const char *expr);
 
 /* One frame of the stopped thread's call stack, as stackTrace reports it. */
 #define E_DAP_FRAME_NAME_MAX 128
-#define E_DAP_ADDRESS_MAX    32       /* "0x" and the digits of an address */
 typedef struct {
  int  id;                           /* the adapter's frameId, for evaluate  */
  int  line;                         /* 1-based, 0 when the frame has none   */
  char name[E_DAP_FRAME_NAME_MAX];   /* the function                         */
  char path[WPE_PATH_SIZE];          /* its source file, "" when it has none */
- char at[E_DAP_ADDRESS_MAX];        /* the instruction it goes on at, "" when not said */
 } e_dap_frame;
 
 /* Every frame of the stopped thread, innermost first, in one stackTrace
@@ -333,10 +331,13 @@ int  e_dap_resume(e_dap_session *s, const char *verb);
 void e_dap_set_lldb(e_dap_session *s);
 /* Does a way out go to the caller's instruction instead of by stepOut? */
 int  e_dap_runs_out_to_address(const e_dap_session *s);
-/* At a stop: run the stopped thread out to the instruction @at of a caller of
- * its own (e_dap_frame.at).  The stop there is told as a step's end; any other
- * stop on the way is told as itself.  Returns 0, or -1 as e_dap_resume does. */
-int  e_dap_run_out_to(e_dap_session *s, const char *at);
+/* At a stop: run the stopped thread out to a caller of its own, the frame
+ * @frame, and not to a deeper call of the same function.  @here is the
+ * innermost frame (both e_dap_frame.id): when the compiler put it into @frame
+ * the adapter's step out leaves it.  The stop there is told as a step's end;
+ * any other stop on the way is told as itself.  Returns 0, or -1 as
+ * e_dap_resume does. */
+int  e_dap_run_out_to(e_dap_session *s, int frame, int here);
 /* While running: ask the adapter to pause.  The next stop is reported with
  * the reason "pause", whatever reason the adapter gives (lldb-dap says
  * "exception"/SIGSTOP).  Returns 0, or -1 when the program is not running. */
@@ -429,6 +430,11 @@ void e_dap_requests_cancel(e_dap_session *s, E_D_REQ_END why);
  * those, or a breakpoint list sent with e_dap_set_file_breakpoints_async)? */
 int  e_dap_requests_pending(const e_dap_session *s);
 int  e_dap_answers_owed(const e_dap_session *s);
+/* A program with no terminal: is the mark gdb was asked to write after its
+ * unfinished line still to be read?  It owes no answer and holds no key, so a
+ * caller that stops reading for it says so, until the next question. */
+int  e_dap_mark_awaited(const e_dap_session *s);
+void e_dap_mark_give_up(e_dap_session *s);
 /* The command of the oldest request out, and the seconds it has waited,
  * for a refusal that names it; NULL when none is out. */
 const char *e_dap_request_waited(const e_dap_session *s, long *secs);
