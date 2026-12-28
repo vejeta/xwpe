@@ -25,6 +25,13 @@ PAUSE_STOP_S = 15          # the stop after Pause
 RUN_TO_THE_WAIT_S = 4.0    # the program reaches the call it waits in by then
 PLAIN_PYTHON_S = 30        # a script of a few lines, run by python3 alone
 
+
+def _asleep_s(seconds):
+    """How long a program of a row sleeps so that his Pause finds it asleep: the drains of the row before the Pause
+    are stretched by the wait scale, and a sleep that is not was over before them on a slow runner."""
+    return int(gui_owner.scaled(seconds))
+
+
 GO_SLEEP = (
     "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
     "func main() {\n\tfmt.Println(\"R\" + \"DY\")\n\ttime.Sleep(time.Hour)\n}\n"
@@ -43,10 +50,9 @@ C_READ = (
     "  printf(\"R%s\\n\", \"DY\");\n  fflush(stdout);\n  read(0, &c, 1);\n  return 0;\n}\n"
 )
 PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
-            % 8)
+            % _asleep_s(8))
 PY_SLEEP_LINE = 3
 PYTHON_ASKED = "Pause asked: Python stops when it reaches its next line"
-PYTHON_SLEEP_S = 8        # the sleep of PY_SLEEP
 RUST_SLEEP = (
     "fn main() {\n    println!(\"R{}\", \"DY\");\n"
     "    std::thread::sleep(std::time::Duration::from_secs(3600));\n}\n"
@@ -154,7 +160,7 @@ STEP_SCRIPT = (
     "def note(x):\n"                                   # 2
     "    open('saw', 'a').write(x + '\\n')\n"          # 3
     "def f():\n"                                       # 4
-    "    time.sleep(5)\n"                              # 5 the wait
+    "    time.sleep(" + str(_asleep_s(5)) + ")\n"      # 5 the wait
     "    note('after')\n"                              # 6
     "%s"                                               # call of f, 7..
     "note('end')\n"
@@ -1202,8 +1208,8 @@ def test_pause_during_a_short_step_says_paused_and_owes_no_stop(tmp_path, interf
 
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
-C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"
-            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n")
+C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d);\n"
+            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n" % _asleep_s(10))
 C_RAISES = ("#include <signal.h>\n#include <stdio.h>\n\nstatic void h(int s)\n{\n  (void)s;\n}\n\n"
             "int main(void)\n{\n  signal(SIGUSR1, h);\n  raise(SIGUSR1);\n  printf(\"one\\n\");\n"
             "  printf(\"two\\n\");\n  return 0;\n}\n")
@@ -1232,7 +1238,7 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
 
 # The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.
 C_SLEEP_MID = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n"
-               "  volatile unsigned left = sleep(10);\n"
+               "  volatile unsigned left = sleep(" + str(_asleep_s(10)) + ");\n"
                "  printf(\"one %u\\n\", left);\n  printf(\"two\\n\");\n  return 0;\n}\n")
 C_SLEEP_MID = program_gate.sleeping_program(C_SLEEP_MID, "the sleep is what the Pause interrupts")
 
