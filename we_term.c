@@ -2754,8 +2754,7 @@ static unsigned char s_t_block[E_T_BLOCK_MAX];
 static int s_t_block_at, s_t_block_len;
 
 /* Whether the fd loop watches the keyboard's descriptor.  One registration
-   for the main key read, a held button's wait and a mouse report cut in two,
-   so all sleep on it. */
+   for the main key read and for a held button's wait, so both sleep on it. */
 static int s_t_stdin_registered = 0;
 
 /** e_t_block_left - How many bytes read from the terminal are still to take. */
@@ -2796,25 +2795,43 @@ static void e_t_block_fill(void)
 #define E_T_REPORT_ALT      8
 #define E_T_REPORT_CTRL     16
 #define E_T_REPORT_WHEEL    64
-/* How long a report cut in two may take to come whole. */
-#define E_T_REPORT_WAIT_MS 1000
+/* How long the bytes of a report cut in two are held for the rest. */
+#define E_T_REPORT_HELD_MS 1000
 static mmask_t e_t_sgr_bstate(int b, int final);
 
-/**
- * e_t_block_wait - Wait, for a bounded time, until the block holds @need bytes.
- * Return: 1 when it does.
- */
-static int e_t_block_wait(int need)
-{
- long end = (long)wpe_clock_ms() + E_T_REPORT_WAIT_MS, left;
+/* The bytes at the head of the block that wait for the rest of a mouse key or
+   its report: how many, until when, and whether the key itself is whole.
+   Nothing waits for them: the next read the keyboard wakes finds them. */
+static int s_t_held_len, s_t_held_report;
+static long s_t_held_until;
 
- e_t_block_fill();
- while (e_t_block_left() < need && (left = end - (long)wpe_clock_ms()) > 0)
- {
-  e_fd_hold_wait(s_t_stdin_registered, (int)left);
-  e_t_block_fill();
- }
- return(e_t_block_left() >= need);
+/**
+ * e_t_block_hold - Leave what the block holds there for the bytes still to come.
+ * @report: 1 when the mouse key is whole and its report is not.
+ * Return: E_T_NO_BYTE, what a read with no key gives.
+ */
+static int e_t_block_hold(int report)
+{
+ if (s_t_held_len == 0)
+  s_t_held_until = (long)wpe_clock_ms() + E_T_REPORT_HELD_MS;
+ s_t_held_len = e_t_block_left();
+ s_t_held_report = report;
+ return(E_T_NO_BYTE);
+}
+
+/** e_t_block_held_too_long - Has the time of the held bytes run out? */
+static int e_t_block_held_too_long(void)
+{
+ return(s_t_held_len > 0 && (long)wpe_clock_ms() >= s_t_held_until);
+}
+
+/** e_t_block_drop_stale - Throw away a report whose rest never came. */
+static void e_t_block_drop_stale(void)
+{
+ if (!e_t_block_held_too_long() || !s_t_held_report)
+  return;
+ s_t_block_at += s_t_held_len;
+ s_t_held_len = 0;
 }
 
 /** e_t_begins_mouse_report - Are the @n bytes of @name the start of the mouse key? */
@@ -2843,29 +2860,30 @@ static mmask_t e_t_report_bstate(int b)
 }
 
 /**
- * e_t_block_mouse - The mouse key was taken off the block: read the report
- * behind it and hand it to curses, as curses does with one it reads itself.
+ * e_t_block_mouse - The block begins with the @n bytes of the mouse key: read
+ * the report behind them and hand it to curses, as curses does with one it
+ * reads itself.
  *
  * What the user gets: a click that comes with the end of a paste is a click,
- * and none of its bytes are text.
- * Return: E_T_BLOCK_EMPTY, or E_T_NO_BYTE for a report that never came whole.
+ * and none of its bytes are text; a report cut in two holds nothing up.
+ * Return: E_T_BLOCK_EMPTY, or E_T_NO_BYTE while the report is not whole.
  */
-static int e_t_block_mouse(void)
+static int e_t_block_mouse(int n)
 {
  const unsigned char *report;
  MEVENT ev;
 
- if (!e_t_block_wait(E_T_REPORT_BYTES))
- {
-  s_t_block_at = s_t_block_len;
-  return(E_T_NO_BYTE);
- }
- report = s_t_block + s_t_block_at;
+ if (e_t_block_left() < n + E_T_REPORT_BYTES)
+  e_t_block_fill();
+ if (e_t_block_left() < n + E_T_REPORT_BYTES)
+  return(e_t_block_hold(1));
+ report = s_t_block + s_t_block_at + n;
  memset(&ev, 0, sizeof ev);
  ev.bstate = e_t_report_bstate(report[0] - E_T_REPORT_BUTTON);
  ev.x = report[1] - E_T_REPORT_CELL;
  ev.y = report[2] - E_T_REPORT_CELL;
- s_t_block_at += E_T_REPORT_BYTES;
+ s_t_block_at += n + E_T_REPORT_BYTES;
+ s_t_held_len = 0;
  ungetmouse(&ev);
  return(E_T_BLOCK_EMPTY);
 }
@@ -2877,13 +2895,19 @@ static int e_t_block_mouse(void)
  * Inside a paste every byte is text.  Behind the end mark the block holds
  * what the user typed: the bytes of a key the terminal description names
  * come out as that key, as curses hands them over, when they are all there.
- * Return: the byte, or the curses key code.
+ * Return: the byte, or the curses key code; E_T_BLOCK_EMPTY when curses is to
+ * be read; E_T_NO_BYTE while the rest of a mouse report is still to come.
  */
 static int e_t_block_take(void)
 {
  char name[E_T_KEY_STRING_MAX + 1];
  int n = 0, key = -1;       /* -1: the bytes so far only begin a key */
 
+#if MOUSE
+ e_t_block_drop_stale();
+ if (e_t_block_left() == 0)
+  return(E_T_BLOCK_EMPTY);
+#endif
  if (s_t_decoder_paste ||s_t_block[s_t_block_at] == '\0')
   return(s_t_block[s_t_block_at++]);
  while (key < 0 && n < E_T_KEY_STRING_MAX)
@@ -2891,8 +2915,9 @@ static int e_t_block_take(void)
   if (n == e_t_block_left())
    e_t_block_fill();
 #if MOUSE
-  if (n == e_t_block_left() && e_t_begins_mouse_report(name, n))
-   (void)e_t_block_wait(n + 1);
+  if (n == e_t_block_left() && e_t_begins_mouse_report(name, n) &&
+      !e_t_block_held_too_long())
+   return(e_t_block_hold(0));
 #endif
   if (n == e_t_block_left())
    break;
@@ -2900,13 +2925,14 @@ static int e_t_block_take(void)
   name[++n] = '\0';
   key = key_defined(name);
  }
+#if MOUSE
+ if (key == KEY_MOUSE)
+  return(e_t_block_mouse(n));
+ s_t_held_len = 0;
+#endif
  if (key <= 0)
   return(s_t_block[s_t_block_at++]);
  s_t_block_at += n;
-#if MOUSE
- if (key == KEY_MOUSE)
-  return(e_t_block_mouse());
-#endif
  return(key);
 }
 
@@ -2969,6 +2995,11 @@ static int e_t_next_byte(int mode)
  c = E_T_BLOCK_EMPTY;
  if (e_t_block_left() > 0)
   c = e_t_block_take();
+ if (c == E_T_NO_BYTE && mode == E_T_READ_BLOCK)
+ {
+  s_t_block_at = s_t_block_len;   /* a report never finished: read on */
+  c = E_T_BLOCK_EMPTY;
+ }
  if (c == E_T_BLOCK_EMPTY)
  {
   timeout(wait);
@@ -5212,6 +5243,8 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  e_mouse.x = mev->x;
  e_mouse.y = mev->y;
  e_mouse.k = e_t_mouse_modifiers(mev);
+ if (e_mouse.k)
+  wpe_ui_trace("mouse report with modifiers %d", e_mouse.k);
  e_mouse.b = g_mouse_buttons;
  if (is_click)
   s_t_pending_click_release = 1;

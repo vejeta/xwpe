@@ -5,6 +5,7 @@ a time.  What the user typed behind the end mark can then arrive in the same
 block as the paste's last bytes, and is still keys: in order and none lost.
 """
 import os
+import re
 import signal
 
 import pytest
@@ -155,6 +156,72 @@ def test_a_question_typed_behind_a_paste_opens_over_the_pasted_text(tmp_path):
         s.key(PASTE_BEG + _rows(5) + PASTE_END + ESC + "x", delay=1.0)
         assert wait_screen(s, "Cancel", 60), _screen(s)
         assert "row 0004" in _screen(s), _screen(s)
+        s.key("n", delay=0)
+        s.ended_within(20, "the answer to the save question")
+
+
+# What is typed behind a paste into a new window: the other window is chosen,
+# then nothing, the File menu or the save question.
+CHOOSE_ANOTHER = {"nothing": "", "the File menu": ESC + "f", "the save question": ESC + "x"}
+
+
+@pytest.mark.parametrize("opened", sorted(CHOOSE_ANOTHER))
+def test_a_paste_is_not_painted_over_the_window_chosen_behind_it(tmp_path, opened):
+    """Paste into a new window, Alt-1 and more, all in one write: the first
+    window shows its own text, not what was pasted into the other."""
+    with WpeSession(str(tmp_path), "alpha\nbeta\n", filename="t.txt") as s:
+        s.key(ESC + "f", delay=0.6)
+        s.key("n", delay=0.8)
+        behind = ESC + "1" + CHOOSE_ANOTHER[opened]
+        s.key(PASTE_BEG + "abc\ndef\n" + PASTE_END + behind, delay=1.0)
+        shown = s.display()
+        # the File menu covers all but the first two letters of each line
+        starts = [row[1:3] for row in shown[2:4]]
+        assert starts == ["al", "be"], "\n".join(shown)
+
+
+# The modifier bits of an old report's button byte, and what the editor's
+# trace says it holds for them.
+HELD_KEYS = {"Shift": (4, 3), "Alt": (8, 8), "Ctrl": (16, 4)}
+
+
+@pytest.mark.parametrize("held", sorted(HELD_KEYS))
+def test_a_click_behind_the_end_mark_keeps_the_keys_held_with_it(tmp_path, held):
+    """Shift, Alt or Ctrl held for a click that comes with the end of a paste
+    are held for the click the editor sees, as for one that comes alone."""
+    bit, seen = HELD_KEYS[held]
+    click = ESC + "[M" + chr(32 + bit) + "+%" + ESC + "[M" + chr(35 + bit) + "+%"
+    trace = tmp_path / "trace"
+    env = {"TERM": "tmux-256color", "XWPE_UI_TRACE": str(trace)}
+    with WpeSession(str(tmp_path), "", filename="t.txt", env_extra=env) as s:
+        s.key(PASTE_BEG + _rows(600) + PASTE_END + click + "Q", delay=1.0)
+        assert wait_until(s, lambda: "Q" in _screen(s), 60, "the typed letter")
+    said = set(re.findall(r"mouse report with modifiers (\d+)", trace.read_text()))
+    assert said == {str(seen)}, said
+
+
+def test_a_report_whose_rest_never_comes_keeps_no_later_key(tmp_path):
+    """Half a mouse report behind a paste and nothing more: it is dropped, and
+    a letter typed a while later is typed."""
+    text = _rows(600)
+    with WpeSession(str(tmp_path), "", filename="t.txt",
+                    env_extra={"TERM": "tmux-256color"}) as s:
+        s.key(PASTE_BEG + text + PASTE_END + CLICK[:4], delay=0.3)
+        s._read_for(1.5, 1.5)   # longer than the editor holds a half report
+        s.key("Q", delay=1.0)
+        s.save()
+        disk = s.text()
+    assert disk.rstrip("\n") == text + "Q", repr(disk[-60:])
+
+
+def test_a_question_opens_while_half_a_mouse_report_waits(tmp_path):
+    """Paste, Alt-X and the first bytes of a report in one write: the save
+    question opens and takes its answer."""
+    with WpeSession(str(tmp_path), "", filename="t.txt",
+                    env_extra={"TERM": "tmux-256color"}) as s:
+        s.key(PASTE_BEG + _rows(600) + PASTE_END + ESC + "x" + CLICK[:3], delay=0.3)
+        assert wait_screen(s, "Cancel", 60), _screen(s)
+        s._read_for(1.5, 1.5)
         s.key("n", delay=0)
         s.ended_within(20, "the answer to the save question")
 

@@ -2526,16 +2526,24 @@ static ECNT *e_paste_owed_cn = NULL;
  * left once.
  *
  * The window is drawn at its new place, with its cursor, rule and status row,
- * as after one key.  Nothing is painted when the window was closed meanwhile.
+ * as after one key.  When another window was chosen meanwhile the desk is
+ * drawn again from that one, so nothing is painted over it.  Nothing is
+ * painted when the window was closed.
  */
 static void e_paste_paint_owed(void *unused)
 {
- FENSTER *f = e_paste_window_of(e_paste_owed_cn, e_paste_owed_buffer);
+ ECNT *cn = e_paste_owed_cn;
+ FENSTER *f = e_paste_window_of(cn, e_paste_owed_buffer);
 
  (void)unused;
  e_paste_owed_buffer = NULL;
  if (f == NULL)
   return;
+ if (f != cn->f[cn->mxedt])
+ {
+  e_repaint_desk(cn->f[cn->mxedt]);
+  return;
+ }
  e_cursor(f, 1);
  e_schirm(f, 1);
  e_key_row_paint(f);

@@ -30,6 +30,8 @@ Bugs fixed in 1.6.x:
   made just as a large paste ended was typed into the text.  It is a click.
   A save question asked right behind a paste now opens over the pasted text,
   and on the Linux console a key typed behind a paste ends a held mouse button.
+* In a terminal, choosing another window right behind a paste (Alt-1) could
+  show the pasted text over that window until it was drawn again.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and
