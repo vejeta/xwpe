@@ -12,6 +12,7 @@ one after it (so a row can tell that an engine ended at its record never went on
 """
 import json
 import os
+import socket
 
 import procinfo
 import pytest
@@ -38,7 +39,7 @@ def _record(**fields):
 class Engine:
     """The stand-in `claude`: where it keeps its words, its pid and its two gates."""
 
-    def __init__(self, tmp_path, init, lead_gate=False, reply=None):
+    def __init__(self, tmp_path, init, lead_gate=False, reply=None, later=None):
         self.dir = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -49,17 +50,21 @@ class Engine:
         self.did_more = tmp_path / "did-more"
         os.mkfifo(self.lead)
         os.mkfifo(self.more)
-        lines = [json.dumps(init),
-                 json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
-                 json.dumps({"type": "result", "subtype": "success", "is_error": False,
-                             "result": REPLY if reply is None else reply})]
+        first = REPLY if reply is None else reply
+
+        def records(text):
+            return "\n".join([
+                json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1}}}),
+                json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text})])
         wait_lead = "read _ < %s\n" % self.lead if lead_gate else ""
         self.starts = tmp_path / "starts.txt"
-        script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\necho start >> %s\ncat > /dev/null\n%s"
+        self.prompts = tmp_path / "prompts.txt"     # what the editor handed each start, one after the other
+        script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\necho start >> %s\ncat >> %s\n%s"
                   "cat <<'EOF_FIRST'\n%s\nEOF_FIRST\nread _ < %s\ntouch %s\n"
-                  "cat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\n"
-                  % (self.argv, self.pid, self.starts, wait_lead, lines[0], self.more, self.did_more,
-                     "\n".join(lines[1:])))
+                  "if [ \"$(grep -c . %s)\" -gt 1 ]; then\ncat <<'EOF_LATER'\n%s\nEOF_LATER\n"
+                  "else\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\nfi\n"
+                  % (self.argv, self.pid, self.starts, self.prompts, wait_lead, json.dumps(init), self.more,
+                     self.did_more, self.starts, records(first if later is None else later), records(first)))
         stub = self.bin / "claude"
         stub.write_text(script)
         stub.chmod(0o755)
@@ -275,6 +280,111 @@ def test_a_queued_request_waits_for_the_review_of_the_stopped_task(tmp_path):
         s.key("\r", delay=1.0)
         assert wait_until(s, lambda: _starts(eng) == 3 and eng.still_there(), 30, what="the queued request"), \
             "it did not start:\n" + "\n".join(s.display())
+
+
+ENDED_COMMAND = "the command was ended because web access was switched off"
+ENDED_PAGE = "the page was not read because web access was switched off"
+
+
+def _running(marker):
+    """Does a program whose command line names @marker still run?"""
+    return any(procinfo.run_state(pid) not in (procinfo.GONE, procinfo.ZOMBIE)
+               and marker in (procinfo.command_line(pid) or "")
+               for pid in procinfo.process_table())
+
+
+def _start_the_queued_request_after_the_review(s, tmp_path, eng):
+    """The task that ran leaves a review: the queued request waits for the answer to it, then starts."""
+    starts = _starts(eng)
+    on_screen = lambda: "a = keep all" in "\n".join(s.display())
+    assert wait_until(s, lambda: on_screen() or "review question waits for the user" in _trace(tmp_path), 30,
+                      what="the review"), "\n".join(s.display())
+    if not on_screen():
+        s.open_question_by_key()
+    s.key("a", delay=1.0)
+    assert wait_until(s, lambda: _starts(eng) == starts + 1 and eng.still_there(), 30, what="the queued request"), \
+        "it did not start:\n" + "\n".join(s.display())
+
+
+def _web_engine(tmp_path, reply):
+    """A stand-in that asks for @reply first and says it is done afterwards, the web on; (engine, xwperc)."""
+    eng = Engine(tmp_path, _record(tools=["Read"]), reply=reply, later="done")
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\nAIWeb : on\n")
+    return eng, cfg / "xwperc"
+
+
+def _web_session(tmp_path, eng):
+    return WpeSession(str(tmp_path), SEED, rows=TALL,
+                      env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="auto"))
+
+
+# @scenario SC-ai-sandbox-webswitch-16
+def test_the_web_turned_off_ends_the_command_that_holds_it(tmp_path):
+    held, behind = tmp_path / "held-open", tmp_path / "held-behind"
+    held.write_text("")
+    behind.write_text("")
+    eng, xwperc = _web_engine(tmp_path, "TOOL run_command tail -f %s & exec tail -f %s" % (behind, held))
+    with _web_session(tmp_path, eng) as s:
+        _start_task(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        _queue_a_task(s)
+        assert eng.open_gate(s, eng.more), "the first step never waited"
+        assert wait_until(s, lambda: _running(str(held)) and _running(str(behind)), 30, what="the command"), \
+            "\n".join(s.display())
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, lambda: not _running(str(held)) and not _running(str(behind)), 20,
+                          what="the command's group to end"), "it kept the network:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: _starts(eng) == 2 and eng.still_there(), 30, what="the task to go on"), \
+            "\n".join(s.display())
+        assert ENDED_COMMAND in eng.prompts.read_text(), "the model was not told:\n" + eng.prompts.read_text()
+        screen = "\n".join(pane_text_with_history(s, [ENDED_COMMAND]))
+        assert eng.open_gate(s, eng.more), "the second step never waited"
+        _start_the_queued_request_after_the_review(s, tmp_path, eng)
+        argv = eng.argv.read_text()
+    assert ENDED_COMMAND in screen, "the pane does not say so:\n" + screen
+    assert "WebSearch" in argv.split("--disallowedTools")[-1], "the queued request had the web: " + argv
+
+
+@pytest.mark.parametrize("kind,start", [("task", _start_task), ("chat", _start_chat)])
+# @scenario SC-ai-sandbox-webswitch-17
+def test_the_web_turned_off_gives_up_the_page_being_fetched(tmp_path, kind, start):
+    server = socket.socket()                     # it takes the connection and never answers
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    server.settimeout(0)
+    eng, xwperc = _web_engine(tmp_path, "TOOL web_fetch http://127.0.0.1:%d/page" % server.getsockname()[1])
+    taken = []
+
+    def connected():
+        try:
+            taken.append(server.accept()[0])
+        except BlockingIOError:
+            return False
+        return True
+
+    def closed():
+        try:
+            while taken[0].recv(4096, socket.MSG_DONTWAIT):
+                pass
+        except BlockingIOError:
+            return False
+        return True
+
+    with server, _web_session(tmp_path, eng) as s:
+        start(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        assert eng.open_gate(s, eng.more), "the first step never waited"
+        assert wait_until(s, connected, 30, what="the fetch"), "\n".join(s.display())
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, closed, 20, what="the fetch to be given up"), "\n".join(s.display())
+        assert wait_until(s, lambda: _starts(eng) == 2 and eng.still_there(), 30, what="%s to go on" % kind), \
+            "\n".join(s.display())
+        assert ENDED_PAGE in eng.prompts.read_text(), "the model was not told:\n" + eng.prompts.read_text()
+        screen = "\n".join(pane_text_with_history(s, [ENDED_PAGE]))
+        taken[0].close()
+    assert ENDED_PAGE in screen, "the pane does not say so:\n" + screen
 
 
 # @scenario SC-ai-sandbox-webswitch-13

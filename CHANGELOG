@@ -116,6 +116,12 @@ Bugs fixed in 1.6.x:
   on without the web.  Switching it on says that it takes effect with the
   next session.  A request you had queued behind the stopped one is kept and
   starts without the web.
+* Switching the web off while a command of the assistant ran with the open
+  network left it running, up to its time limit, and a page being fetched still
+  reached the model.  Both are now ended at once, the pane says so, and the work
+  goes on without the web.
+* A hosted engine that ended by itself in its first turn took the talk with it,
+  though it had named its session.  /resume now goes on with it.
 * With a file open from a network mount that had stopped answering, nothing
   changed in it, closing its window or quitting froze the editor for good.
   Both work now.

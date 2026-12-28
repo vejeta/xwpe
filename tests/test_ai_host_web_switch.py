@@ -47,6 +47,8 @@ while True:
     tools = ["Read", "WebSearch", "WebFetch"]
     if "--disallowedTools" in sys.argv and mode != "lists":
         tools = ["Read"]
+    if mode == "gone":
+        sys.exit(3)                                     # it ends by itself before it has named its session
     if mode == "mute":
         signal.pause()                                  # it says nothing at all, and hears no interrupt
     emit({"type": "system", "subtype": "init", "session_id": %r, "tools": tools})

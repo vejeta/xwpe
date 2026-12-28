@@ -699,27 +699,56 @@ def _cut_off_the_first_turn(s, stand):
         "\n".join(s.display())
 
 
+def _task_typed(s, goal):
+    s._drain(0.5)
+    s.key(ALT.AI)
+    s.key("g")
+    s._drain(0.5)
+    s.key(goal)
+    s.key("\r", delay=0.8)
+
+
+def _sessions_ended(s, stand, count):
+    assert wait_until(s, lambda: stand.traced().count("host end notice=") >= count, WAIT_S,
+                      what="the session to end"), "\n".join(s.display())
+
+
 # @scenario SC-ai-agent-51
-def test_a_first_turn_the_engine_left_by_itself_keeps_no_talk_to_resume(tmp_path):
-    """Only a turn the user stopped keeps the word of a talk with no answer yet: nothing was stopped here."""
+def test_a_first_turn_the_engine_left_by_itself_keeps_the_word_it_had_given(tmp_path):
+    """The engine named its session and then ended: /resume has it, also with no answer yet."""
     stand = Stand(tmp_path, web=False, mode="dies")
     with stand.editor() as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key("goal one")
-        s.key("\r", delay=0.8)
-        assert wait_until(s, lambda: "host end notice=" in stand.traced(), WAIT_S, what="the session to end"), \
-            "\n".join(s.display())
+        _task_typed(s, "goal one")
+        _sessions_ended(s, stand, 1)
         stand.mode("")
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key("/resume")
-        s.key("\r", delay=0.8)
+        _task_typed(s, "/resume")
+        assert wait_until(s, lambda: "host result" in stand.traced(), WAIT_S, what="the resumed turn"), \
+            "nothing to resume:\n" + "\n".join(s.display())
+    assert "--resume " + STAND_WORD in stand.noted("argv.txt").splitlines()[-1], stand.noted("argv.txt")
+
+
+# @scenario SC-ai-agent-51
+def test_a_first_turn_the_engine_left_before_naming_its_session_leaves_nothing_to_resume(tmp_path):
+    stand = Stand(tmp_path, web=False, mode="gone")
+    with stand.editor() as s:
+        _task_typed(s, "goal one")
+        _sessions_ended(s, stand, 1)
+        stand.mode("")
+        _task_typed(s, "/resume")
         pane = "\n".join(pane_text_with_history(s, ["no talk with this engine is kept for this folder"]))
     assert "no talk with this engine is kept for this folder" in pane, pane
+
+
+# @scenario SC-ai-agent-51
+def test_a_resumed_turn_the_engine_left_by_itself_says_the_talk_is_kept_as_it_was(tmp_path):
+    stand = Stand(tmp_path, web=False, mode="dies")
+    with stand.editor() as s:
+        _task_typed(s, "goal one")
+        _sessions_ended(s, stand, 1)
+        _task_typed(s, "/resume")
+        _sessions_ended(s, stand, 2)
+        pane = "\n".join(pane_text_with_history(s, ["the talk is kept as it was"]))
+    assert "the talk is kept as it was" in pane, pane
 
 
 # @scenario SC-ai-agent-51
