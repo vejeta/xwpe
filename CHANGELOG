@@ -28,6 +28,9 @@ Bugs fixed in 1.6.x:
   window's event reader) now ends the editor like any other: the terminal is
   given back and the crash file is written, also when that thread used up its
   stack.
+* A crash while the terminal's output was stopped (Ctrl-s, a stalled
+  connection) left the shell without echo and line editing.  The line settings
+  are now restored first.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

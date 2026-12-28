@@ -1191,7 +1191,10 @@ the terminal back and ends by the signal of the crash; when the damage is such
 that this cannot finish (a heap that holds its own lock, a second crash, a
 disk or a terminal that does not answer), it ends a few seconds later with as
 much of the file as it could write.  That holds for a crash in any of the
-editor's threads.
+editor's threads.  A terminal whose output is stopped (@key{Ctrl-s}, a
+connection that stalls) still gets its line settings back, so the shell that
+follows reads lines and echoes them; what only the screen can be told is lost
+with the output.
 
 However the editor ends (the quit command, an error, a signal or a
 crash), the terminal it ran in is handed back as the shell had it: the
