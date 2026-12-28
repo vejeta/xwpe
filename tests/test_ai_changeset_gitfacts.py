@@ -11,7 +11,6 @@ config values with quotes, comments and continuations, the user's global
 files, a nested repository, and scripts a value names after its first word.
 """
 import os
-import pwd
 import re
 import shlex
 import subprocess
@@ -20,7 +19,7 @@ import pytest
 import gui_owner
 import host_git
 import program_gate
-from host_tools import needs
+from host_tools import needs, path_by_account
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, pane_text_with_history
 from gui_owner import REVIEW_SETTLED
 from build_config import requires
@@ -774,8 +773,7 @@ def test_an_ordinary_file_beside_another_branchs_config_is_not_asked_about(tmp_p
 def _way_by(start, target):
     """@target as git's "~name/" or "%(prefix)/" spell it: the word and the way from there."""
     if start == "name":
-        user = pwd.getpwuid(os.getuid())
-        return "~%s/%s" % (user.pw_name, os.path.relpath(os.path.realpath(str(target)), os.path.realpath(user.pw_dir)))
+        return path_by_account(target)
     said = host_git.run(["config", "--file", "/dev/stdin", "--type=path", "a.b"], input="[a]\n\tb = %(prefix)/x\n",
                         stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.strip()
     return "%%(prefix)/%s" % os.path.relpath(os.path.realpath(str(target)), os.path.realpath(os.path.dirname(said)))
@@ -821,9 +819,7 @@ def test_an_old_git_still_has_the_hooks_folder_of_its_setting_asked_about(tmp_pa
     here one the setting names by the account's home, as ~name/, so a write into it asks."""
     ws = tmp_path / "ws"
     _repo(ws)
-    user = pwd.getpwuid(os.getuid())
-    way = os.path.relpath(os.path.realpath(str(ws)), os.path.realpath(user.pw_dir))
-    _git(ws, "config", "core.hooksPath", "~%s/%s/my hooks" % (user.pw_name, way))
+    _git(ws, "config", "core.hooksPath", path_by_account(ws) + "/my hooks")
     (ws / "my hooks").mkdir()
     txt = _write_at_auto(tmp_path, ws, "my hooks/pre-commit", env=_old_git(tmp_path))
     assert "agent write protected" in txt, txt[-1500:]

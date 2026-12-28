@@ -39,6 +39,7 @@ conftest never calls `which` itself.
 import collections
 import ipaddress
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -437,6 +438,14 @@ UNKNOWN_FORMAT = "unknown (%s)"
 
 Fact = collections.namedtuple("Fact", "ask tells")
 _fact_answers = {}
+
+
+def path_by_account(target):
+    """@target as "~name/way", the spelling git and the shell resolve by the
+    account's entry and not by HOME, which a row gives a folder of its own."""
+    user = pwd.getpwuid(os.getuid())
+    way = os.path.relpath(os.path.realpath(str(target)), os.path.realpath(user.pw_dir))
+    return "~%s/%s" % (user.pw_name, way)
 
 
 def _wrapper(name):
