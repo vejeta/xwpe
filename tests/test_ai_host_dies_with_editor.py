@@ -25,6 +25,9 @@ GONE_WITHIN_S = 5            # after the kill, before scaling
 POLL_S = 0.1
 FOUND_WITHIN_S = 30
 JOB_LIVES_S = 60             # the row ends it long before
+# A command whose job moves to a group of its own before it runs, which is what `timeout` does with its own.
+OWN_GROUP_AS_TIMEOUT_DOES = ("python3 -c 'import os; os.setpgid(0, 0); "
+                             "os.execlp(\"python3\", \"python3\", \"%s\")'; true")
 
 pytestmark = [requires("enable-ai-agent-host"),
               pytest.mark.skipif(not procinfo.parent_death_signal(), reason="no parent-death signal on this system")]
@@ -101,8 +104,6 @@ def _start_job(folder, force, deaf, command="python3 %s; true"):
            "XWPE_AI_TRACE": str(folder / "a.trace")}
     if force:
         env["XWPE_AI_CONTAIN_FORCE"] = force
-    if command.startswith("timeout "):
-        env["XWPE_TEST_TOOLS"] = "timeout"
     return WpeSession(str(folder), SEED, env_extra=env, filename="t.c"), str(job.name)
 
 
@@ -137,11 +138,11 @@ def test_job_of_a_command_ends_with_a_killed_editor(tmp_path, force, deaf):
 
 # @scenario SC-ai-host-dies-with-editor
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux ends a group the command made for itself")
-@pytest.mark.parametrize("command", ["timeout 900 python3 %s; true", "bash -c 'set -m; python3 %s & wait'"],
-                         ids=["timeout", "job-control"])
+@pytest.mark.parametrize("command", [OWN_GROUP_AS_TIMEOUT_DOES, "bash -c 'set -m; python3 %s & wait'"],
+                         ids=["takes-a-group", "job-control"])
 def test_job_in_a_group_of_its_own_ends_with_a_killed_editor(tmp_path, command):
-    """`timeout` and a shell with job control give their job a group of its own: it ends with the editor too.  With no
-    sandbox, which would end it by itself."""
+    """A program that takes a group of its own (as `timeout` does) and a shell with job control, which gives its job
+    one: the job ends with the editor too.  With no sandbox, which would end it by itself."""
     session, name = _start_job(tmp_path, "none", False, command)
     seen = []
     try:

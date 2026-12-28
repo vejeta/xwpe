@@ -1397,7 +1397,10 @@ static void begin_with_no_earlier_record(void)
  * drops the oldest of them and says so on the status row; before that nothing
  * is dropped.  What was dropped is no longer the editor's to signal. */
 #define REST_RECORDS   (2 * WPE_CHILD_MAX)   /* the owner's open records: twice its slots */
-#define LEFT_BEHIND    "sleep 30 & echo $!; exit 0"
+/* Longer than the row takes on any machine: a leftover that ends by itself
+ * makes room, and the row then sees a table that was never full.  The row
+ * kills them all when it is done. */
+#define LEFT_BEHIND    "sleep 600 & echo $!; exit 0"
 #define EVICTED_SAYS   "no longer followed"
 static void test_a_full_table_drops_the_oldest_leftover_and_says_so(void)
 {
