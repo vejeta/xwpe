@@ -85,6 +85,7 @@ static void e_blk_end_at_line_front(WpeBlockOp *op);
 #define E_BLK_AT_START 0
 #define E_BLK_AT_END   1
 static POINT e_blk_point_on_rows(BUFFER *b, int y, int x, int which);
+static POINT e_blk_onto_byte(BUFFER *b, POINT p);
 
 static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd);
 static void e_clip_note_last_line(BUFFER *b0, int is);
@@ -2010,6 +2011,7 @@ static void e_blk_mark_moved(WpeBlockOp *op)
 static void e_blk_settle(WpeBlockOp *op)
 {
  int first[E_BUFFER_TXN_SPLICES], last[E_BUFFER_TXN_SPLICES], n = 0, i, k, y;
+ POINT at;
 
  for (i = 0; i < op->ndone; i++)
  {
@@ -2026,6 +2028,13 @@ static void e_blk_settle(WpeBlockOp *op)
  }
  for (i = 0; i < n; i++)
   (void) e_wrap_settle(op->bz, first[i], last[i]);
+ /* A block marked up to the start of a row takes the cursor behind it to the
+    start of a row, also where the rows filled here end on it. */
+ if (op->k.kex == 0)
+ {
+  at = e_blk_onto_byte(op->bz, op->bz->b);
+  e_buffer_cursor_set(op->bz, at.y, at.x);
+ }
 }
 
 /**

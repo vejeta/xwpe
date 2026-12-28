@@ -37,6 +37,54 @@ def _press(s, name, times):
     return w
 
 
+PARAGRAPH = "a ab ab abc abcdef ab abcd a abcdef a a abc abcde abc"
+MARKED = 29         # its first three rows in 12 columns
+MARK = "file_start block_begin down down down home block_end".split()
+INTO = "XYZQ-rst uvw"
+COPIED = len(PARAGRAPH + "\n\nX") + MARKED
+MOVED = len(PARAGRAPH + "\n\nX")          # what left the paragraph stands behind the X now
+# name, the key that takes the block, the keys that put it behind the X, the bytes in front of the cursor then
+LANDINGS = [
+    ("copy", [], "block_copy", COPIED),
+    ("copy-redone", [], "block_copy undo redo", COPIED),
+    ("move", [], "block_move", MOVED),
+    ("move-redone", [], "block_move undo redo", MOVED),
+    ("paste", ["edit_copy"], "edit_paste", COPIED),
+    ("paste-redone", ["edit_copy"], "edit_paste undo redo", COPIED),
+]
+
+
+@pytest.mark.parametrize("take,put,behind", [row[1:] for row in LANDINGS], ids=[row[0] for row in LANDINGS])
+def test_a_block_that_ends_at_a_wrap_leaves_the_cursor_on_the_row_below(tmp_path, take, put, behind):
+    """Whole wrapped rows, put inside another line, can end where a row of that line ends: the cursor stands at the
+    start of the row below, and not behind the last character of the row above."""
+    text = PARAGRAPH + "\n\n" + INTO + "\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 12\n") as s:
+        for name in MARK + take:
+            w = _press(s, name, 1)
+        down = [data.startswith(b"XYZ") for _end, data in w.lines].index(True) - w.cursor[0]
+        for name in ["down"] * down + ["home", "right"] + put.split():
+            w = _press(s, name, 1)
+        y, x = w.cursor
+        assert x == 0 and w.lines[y - 1][0] == "S", (w.cursor, w.lines)
+        assert _bytes_before(w, w.cursor) == behind
+
+
+@pytest.mark.parametrize("put", ["block_copy", "block_copy undo redo"], ids=["copy", "copy-redone"])
+def test_a_block_that_was_marked_to_the_end_of_a_row_leaves_the_cursor_on_that_row(tmp_path, put):
+    """Marked with End, the block ends on its row, and so does its copy: the cursor stands behind the copied letters,
+    where End left it in the text they came from."""
+    with EditSession(str(tmp_path), PARAGRAPH + "\n\n" + INTO + "\n", filename="t.txt",
+                     xwperc="[General]\nMaxColumn : 12\n") as s:
+        for name in "file_start block_begin end block_end".split():
+            w = _press(s, name, 1)
+        down = [data.startswith(b"XYZ") for _end, data in w.lines].index(True) - w.cursor[0]
+        for name in ["down"] * down + ["home"] + put.split():
+            w = _press(s, name, 1)
+        y, x = w.cursor
+        assert x == len(w.lines[y][1]) and w.lines[y] == ("S", PARAGRAPH[:x].encode()), (w.cursor, w.lines)
+
+
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 def test_each_press_of_right_and_left_goes_over_one_character(tmp_path, columns):
     chars = len(LINE)
