@@ -16,8 +16,9 @@ import socket
 import subprocess
 import sys
 
-# What a row declares to get a room: the facts of a host with namespaces of its own, and the way into them.
-ROOM_NEEDS = ("fact:stub-host", "nsenter")
+# What a row declares to get a room: a host that gives namespaces of its own (nsenter, the way into them,
+# ships with the unshare that makes them).
+ROOM_NEEDS = ("fact:stub-host",)
 ROOM_START_S = 20.0
 ROOM_END_S = 10.0
 ROOM_BACKLOG = 16
@@ -79,18 +80,20 @@ def main(argv):
     """Hand out a listening socket for each "PORT HOST" read from the descriptor @argv[0]."""
     control = socket.socket(fileno=int(argv[0]))
     control.send(UP)
-    while True:
-        asked = control.recv(ASK_BYTES)
-        if not asked:
-            return
-        port, host = asked.decode().split(" ", 1)
-        try:
-            made = _listening(host, int(port))
-        except OSError as exc:
-            control.send(str(exc).encode())
-            continue
-        with made:
-            socket.send_fds(control, [b"ok"], [made.fileno()])
+    for asked in iter(lambda: control.recv(ASK_BYTES), b""):
+        _hand_out(control, asked)
+
+
+def _hand_out(control, asked):
+    """Answer one "PORT HOST": the listening socket on @control, or why there is none."""
+    port, host = asked.decode().split(" ", 1)
+    try:
+        made = _listening(host, int(port))
+    except OSError as exc:
+        control.send(str(exc).encode())
+        return
+    with made:
+        socket.send_fds(control, [b"ok"], [made.fileno()])
 
 
 if __name__ == "__main__":
