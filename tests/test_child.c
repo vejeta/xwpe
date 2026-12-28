@@ -3528,6 +3528,78 @@ static void test_an_end_asked_reaches_a_stopped_group(void)
 	close_all_ends(&r);
 }
 
+#define JOB_IN_THE_GROUP "sleep 30 >/dev/null 2>&1 & echo $!; read go; exit 0"
+
+static int nothing_ending(void)
+{
+	return wpe_child_ending() == 0;
+}
+
+/* No signal tells the editor that the last member of a group whose leader went
+ * first has ended, so its end looks again meanwhile: a job that ends at the
+ * polite signal does not cost the user the whole grace. */
+static void test_the_editors_end_goes_when_a_left_job_has_ended(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t job;
+	long t0;
+
+	begin_with_no_earlier_record();
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, JOB_IN_THE_GROUP);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	release_leader(&r);
+	wpe_child_rest_end_all(SIGTERM);
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	t0 = now_ms();
+	chk("the wait ends", wpe_fd_wait_for(nothing_ending, WPE_CHILD_END_GRACE_MS + SLACK_MS, "the job"),
+	    WPE_WAIT_DONE);
+	chk_true("well before the grace is over", now_ms() - t0 < WPE_CHILD_END_GRACE_MS / 2);
+	until_gone(job);
+	kill_known(job);
+	close_all_ends(&r);
+}
+
+#define TIMERS_HELD     64      /* more than the loop has room for */
+#define HELD_FOR_MS     60000
+
+static void on_held_timer(void *data)
+{
+	(void)data;
+}
+
+/* A loop with no room for the ladder's timer cannot look again later, so the
+ * group is killed at once and not asked about over and over until the grace. */
+static void test_an_end_with_no_room_for_its_timer_kills_at_once(void)
+{
+	static Run r;
+	pid_t leader, member;
+	int held[TIMERS_HELD], n = 0;
+	long t0;
+
+	begin_with_no_earlier_record();
+	trace_begin();
+	start_left_behind(&r, &leader, &member);
+	while (n < TIMERS_HELD && (held[n] = wpe_timer_add(HELD_FOR_MS, 0, on_held_timer, NULL)) > WPE_TIMER_NONE)
+		n++;
+	chk_true("the loop's timers are all taken", n < TIMERS_HELD);
+	t0 = now_ms();
+	wpe_child_rest_end(leader, SIGTERM);
+	chk_true("it returns at once", now_ms() - t0 < WPE_CHILD_END_GRACE_MS / 2);
+	chk_true("the group was killed", traced_rest(leader, "killed"));
+	while (n > 0)
+		wpe_timer_del(held[--n]);
+	until_gone(member);
+	chk("nothing is left", wpe_child_rest_gone(leader), 1);
+	close_ends(&r);
+	trace_end();
+}
+
 /* Signals that come closer together than one read of a keeper waits, for two
  * seconds and no longer. */
 #define SIGNAL_EVERY_US    20000
@@ -3947,6 +4019,9 @@ int main(int argc, char **argv)
 	   installs the owner's reaper (wpe_child_reap_install refuses where a
 	   handler exists), and every row after it relies on that one. */
 	run_row(test_a_reaper_for_the_loop_wakes_it_when_a_child_ends);
+	/* Early: no other row's timers or children wake the loop for it yet. */
+	run_row(test_the_editors_end_goes_when_a_left_job_has_ended);
+	run_row(test_an_end_with_no_room_for_its_timer_kills_at_once);
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
 	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);

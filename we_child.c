@@ -172,9 +172,8 @@ typedef struct {
                                         lost or never made.  Read only when @kept */
  long keep_pid;                      /* the keeper's number, 0 until it was read: never signalled, only
                                         left out of a look at the group */
- long due_ms;                    /* the next step, or WPE_CHILD_REST_NO_DUE; for a
-                                        named process, when it is next looked at */
- long kill_ms;                       /* a named process: when its grace is over */
+ long due_ms;                    /* the next step or look, or WPE_CHILD_REST_NO_DUE */
+ long kill_ms;                       /* while the record is ending: when its grace is over */
  long serial;                        /* the order records were opened in */
  long runs;                          /* the member that ran at the last look, 0 for none */
  char what[WPE_CHILD_WHAT_MAX];      /* the start's name, for the trace and the status row */
@@ -2392,14 +2391,27 @@ static WpeChildRest *wpe_child_rest_open_named(int pid, const char *what)
 }
 
 /**
+ * wpe_child_rest_look_again - Set when an ending record is next looked at:
+ * shortly, and no later than the end of its grace.
+ * @r: a record whose grace runs.
+ */
+static void wpe_child_rest_look_again(WpeChildRest *r)
+{
+ r->due_ms = wpe_child_now_ms() + WPE_CHILD_REST_POLL_MS;
+ if (r->due_ms > r->kill_ms)
+  r->due_ms = r->kill_ms;
+}
+
+/**
  * wpe_child_rest_note_ask - A polite signal is out: the grace runs.
  * @r: an open record.
- * @due_ms: when the grace is over.
+ * @kill_ms: when the grace is over.
  */
-static void wpe_child_rest_note_ask(WpeChildRest *r, long due_ms)
+static void wpe_child_rest_note_ask(WpeChildRest *r, long kill_ms)
 {
  r->state = WPE_CHILD_REST_ENDING;
- r->due_ms = due_ms;
+ r->kill_ms = kill_ms;
+ wpe_child_rest_look_again(r);
  wpe_child_rest_trace(r, "ending");
 }
 
@@ -2446,57 +2458,44 @@ static void wpe_child_rest_kill_now(WpeChildRest *r)
 }
 
 /**
- * wpe_child_rest_named_step - Look at a process a child named, whose end the
- * editor follows: gone, it needs nothing more; past its grace, SIGKILL; else
- * it is looked at again shortly.
- * @r: its record.
- *
- * Looking every WPE_CHILD_NAMED_POLL_MS rather than once at the grace lets
- * the editor's own end go the moment the program has ended.
- */
-static void wpe_child_rest_named_step(WpeChildRest *r)
-{
- long now = wpe_child_now_ms();
-
- if (wpe_child_rest_look_one(r))
-  return;
- if (r->state == WPE_CHILD_REST_KILLED)
-  return;
- if (now >= r->kill_ms)
- {
-  wpe_child_rest_kill_now(r);
-  return;
- }
- r->due_ms = now + WPE_CHILD_NAMED_POLL_MS;
- if (r->due_ms > r->kill_ms)
-  r->due_ms = r->kill_ms;
-}
-
-/**
  * wpe_child_rest_step - Take the step of a record whose time has come.
  * @r: an open record whose leader is gone (or a named process).
  *
- * The grace of a group whose leader went first is over: the members that
- * ignored the polite signal get SIGKILL.  When the kill grace is over, a
- * group with nobody left is closed, and one that still has someone is kept,
- * with no timer, until the editor's own end.
+ * Nothing tells the editor that a process it did not start, or the last member
+ * of a group whose leader went first, has ended.  So while the grace runs the
+ * record is looked at every WPE_CHILD_REST_POLL_MS, and the editor's own end goes
+ * the moment nothing is left.  When the grace is over, what ignored the polite
+ * signal gets SIGKILL.  When the kill grace is over, a record with nobody left
+ * is closed; a group that still has someone is kept, with no timer, until the
+ * editor's own end.
  */
 static void wpe_child_rest_step(WpeChildRest *r)
 {
- if (r->kind == WPE_CHILD_REST_NAMED)
- {
-  wpe_child_rest_named_step(r);
-  return;
- }
  if (wpe_child_rest_look_one(r))
   return;
  if (r->state == WPE_CHILD_REST_ENDING)
  {
-  wpe_child_rest_kill_now(r);
+  if (wpe_child_now_ms() >= r->kill_ms)
+   wpe_child_rest_kill_now(r);
+  else
+   wpe_child_rest_look_again(r);
   return;
  }
+ if (r->kind == WPE_CHILD_REST_NAMED)
+  return;
  wpe_child_rest_trace(r, "kept");
  r->due_ms = WPE_CHILD_REST_NO_DUE;
+}
+
+/**
+ * wpe_child_rest_hurry - There is no timer to wait with: every grace the
+ * record still waits out is over.
+ * @r: a record with a step waiting; @now: the time.
+ */
+static void wpe_child_rest_hurry(WpeChildRest *r, long now)
+{
+ r->kill_ms = now;
+ r->due_ms = now;
 }
 
 /**
@@ -2640,7 +2639,7 @@ static void wpe_child_rest_leader_gone(WpeChildRest *r, int stage, long due_ms)
  if (wpe_child_rest_look_one(r))
   return;
  wpe_child_rest_settle(r, stage, due_ms);
- if (r->state == WPE_CHILD_REST_ENDING && r->due_ms <= wpe_child_now_ms())
+ if (r->state == WPE_CHILD_REST_ENDING && r->kill_ms <= wpe_child_now_ms())
   wpe_child_rest_kill_now(r);
  wpe_child_ladder_rearm();
 }
@@ -5231,8 +5230,11 @@ static void wpe_child_ladder_run(int force)
  }
  for (i = 0; i < WPE_CHILD_REST_MAX; i++)
  {
-  if (wpe_child_rest_timed(&wpe_child_rests[i]) &&
-      (force || wpe_child_rests[i].due_ms <= now))
+  if (!wpe_child_rest_timed(&wpe_child_rests[i]))
+   continue;
+  if (force)
+   wpe_child_rest_hurry(&wpe_child_rests[i], now);
+  if (wpe_child_rests[i].due_ms <= now)
    wpe_child_rest_step(&wpe_child_rests[i]);
  }
 }
@@ -5807,8 +5809,7 @@ void wpe_child_end_named(int pid, int polite_sig)
   return;
  }
  now = wpe_child_now_ms();
- r->kill_ms = now + WPE_CHILD_END_GRACE_MS;
- wpe_child_rest_note_ask(r, now + WPE_CHILD_NAMED_POLL_MS);
+ wpe_child_rest_note_ask(r, now + WPE_CHILD_END_GRACE_MS);
  wpe_child_ladder_rearm();
 }
 
