@@ -2853,7 +2853,7 @@ def _backspace(st, rows):
         st.x = nx
         if autoindent and all(_isspace(c) for c in data[:x]) and y > 0 and not rows.goes_on(y):
             _backspace_reindent(st, rows, x)
-        else:
+        elif not (autoindent and _isspace(data[nx]) and _backspace_line(st, rows)):
             rows.del_nchar(nx, y, x - nx)
             if y >= rows.nlines:        # the last row went whole: the text ends at the row above
                 st.y = rows.nlines - 1
@@ -2883,6 +2883,68 @@ def _indent_through_cursor(st, rows):
     if not all(_isspace(c) for c in data[:st.x]):
         return False
     return st.x >= len(data) or _isspace(data[st.x])
+
+
+def _line_spot(rows, first, off):
+    """e_line_spot: the place @off bytes into the line that starts at row @first; where a row ends and the line goes on,
+    the start of the row below."""
+    y = first
+    while off >= rows.str_len(y) and rows.goes_on(y + 1):
+        off -= rows.str_len(y)
+        y += 1
+    return y, off
+
+
+def _backspace_line(st, rows):
+    """Backspace with auto-indent inside an indent that runs on below the line's first row (e_del_a_ind_plan's in_line,
+    e_del_a_ind_line_pieces): the whole line goes back to the indent of the last line above, however it wraps.  The
+    cursor stands on the byte to take.  Returns False when this is not such a place."""
+    if not rows.goes_on(st.y):
+        return False
+    first = rows.line_first(st.y)
+    off = sum(rows.str_len(k) for k in range(first, st.y)) + st.x
+    text = rows.line_content(first)
+    indent = 0
+    while indent < len(text) and _isspace(text[indent]):
+        indent += 1
+    if first == 0 or off >= indent:
+        return False
+    st.fired.extend(["backspace_autoindent", "backspace_indent_one_step"])
+    tabn = st.options.tabn
+    col = 0
+    for c in text[:off + 1]:
+        col = _tab_col(col, c, tabn)
+    col -= 1
+    above = None
+    for jj in range(first - 1, -1, -1):
+        if rows.goes_on(jj):
+            continue
+        t = rows.line_content(jj)
+        i = k = 0
+        while k < len(t) and _isspace(t[k]):
+            i = _tab_col(i, t[k], tabn)
+            k += 1
+        if k < len(t) and t[k] != HASH and i <= col:
+            above = i
+            break
+    kept = col if above is None else above
+    gone = off + 1
+    lead = 0
+    while lead < kept and lead < gone and text[lead] == SPACE:
+        lead += 1
+    if kept > lead:
+        y, x = _line_spot(rows, first, lead)
+        rows.ins_nchar(b" " * (kept - lead), x, y)
+    left = gone - lead
+    while left > 0:
+        y, x = _line_spot(rows, first, kept)
+        take = min(rows.str_len(y) - x, left)
+        if take <= 0:
+            break
+        rows.del_nchar(x, y, take)
+        left -= take
+    st.y, st.x = _line_spot(rows, first, 0 if above is None else above)
+    return True
 
 
 def _backspace_reindent(st, rows, x0):
