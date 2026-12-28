@@ -1177,19 +1177,19 @@ static int wpe_x_dump_ppm(const char *path)
  * e_x_clear_inside_window - No frame line is left inside a window's text.
  * @f: the window.
  *
- * Only cells of the screen are cleared: on a very small screen a window can be
- * larger than the screen, and a list dragged there by its top corner can start
- * above it.  No window starts left of the screen.
+ * Only cells of the screen are cleared, on all four sides: on a very small
+ * screen a window can be larger than the screen.
  */
 static void e_x_clear_inside_window(const FENSTER *f)
 {
  int top = f->a.y + 1 > 0 ? f->a.y + 1 : 0;
+ int left = f->a.x + 1 > 0 ? f->a.x + 1 : 0;
  int right = f->e.x < MAXSCOL ? f->e.x : MAXSCOL;
  int bottom = f->e.y < MAXSLNS ? f->e.y : MAXSLNS;
  int i, j;
 
  for (i = top; i < bottom; i++)
-  for (j = f->a.x + 1; j < right; j++)
+  for (j = left; j < right; j++)
    extbyte[i * MAXSCOL + j] = 0;
 }
 #endif

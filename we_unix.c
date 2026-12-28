@@ -717,13 +717,11 @@ void e_refresh_area(int x, int y, int width, int height)
 {
  int i,j;
 
- if (width + x > MAXSCOL)
-  width = MAXSCOL - x;
- if (height + y > MAXSLNS)
-  height = MAXSLNS - y;
+ /* The area of a window larger than a small screen reaches outside it. */
  for (j = 0; j < height; j++)
   for (i = 0; i < width; i++)
-   memset(&altschirm[(y+j) * MAXSCOL + (x+i)], 0, sizeof(SCREENCELL));
+   if (SCHIRM_INBOUNDS(x+i, y+j))
+    memset(&altschirm[(y+j) * MAXSCOL + (x+i)], 0, sizeof(SCREENCELL));
 }
 
 /**

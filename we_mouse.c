@@ -1200,25 +1200,73 @@ static int e_eck_window_moved(const EWinDrag *d)
 }
 
 /**
+ * e_eck_limit - Where a drag to (x, y) may put the edges it moves.
+ * @d: the drag; @x, @y: the pointer's cell, changed to the edges' place.
+ *
+ * A moved window stays on the desk and a corner never lets the window shrink
+ * below its minimum.  On a screen smaller than the window or its minimum the
+ * left and the top edge still stay on the desk, so the user keeps the title
+ * and can drag the window again.
+ */
+static void e_eck_limit(const EWinDrag *d, int *x, int *y)
+{
+ const FENSTER *f = d->f;
+
+ if (d->sw == 0)
+ {
+  *x -= d->xa;
+  if (*x + NUM_COLS_ON_SCREEN > MAXSCOL-1)
+   *x = MAXSCOL - f->e.x + f->a.x - 1;
+  if (f->e.y + *y - f->a.y > MAXSLNS-2)
+   *y = MAXSLNS - f->e.y + f->a.y - 2;
+ }
+ else if (d->sw == 1)
+ {
+  if (*x > f->e.x - d->xmin)
+   *x = f->e.x - d->xmin;
+  if (*y > f->e.y - d->ymin)
+   *y = f->e.y - d->ymin;
+ }
+ else if (d->sw == 2)
+ {
+  if (*x < f->a.x + d->xmin)
+   *x = f->a.x + d->xmin;
+  if (*y > f->e.y - d->ymin)
+   *y = f->e.y - d->ymin;
+ }
+ else if (d->sw == 3)
+ {
+  if (*x < f->a.x + d->xmin)
+   *x = f->a.x + d->xmin;
+  if (*y < f->a.y + d->ymin)
+   *y = f->a.y + d->ymin;
+ }
+ else if (d->sw == 4)
+ {
+  if (*x > f->e.x - d->xmin)
+   *x = f->e.x - d->xmin;
+  if (*y < f->a.y + d->ymin)
+   *y = f->a.y + d->ymin;
+ }
+ if (*x < 0)
+  *x = 0;
+ if (*y < 1)
+  *y = 1;
+}
+
+/**
  * e_eck_place - Put the window's edges where a drag to (x, y) takes them.
  * @d: the drag; @x, @y: the pointer's cell, already inside the desk.
  *
- * A moved window keeps its size and stays on the desk; a corner moves the
- * two edges it joins and never lets the window shrink below its minimum.
+ * A moved window keeps its size; a corner moves the two edges it joins.
  */
 static void e_eck_place(EWinDrag *d, int x, int y)
 {
  FENSTER *f = d->f;
 
+ e_eck_limit(d, &x, &y);
  if (d->sw == 0)
  {
-  x -= d->xa;
-  if (x < 0)
-   x = 0;
-  else if (x + NUM_COLS_ON_SCREEN > MAXSCOL-1)
-   x = MAXSCOL - f->e.x + f->a.x - 1;
-  if (f->e.y + y - f->a.y > MAXSLNS-2)
-   y = MAXSLNS - f->e.y + f->a.y - 2;
   f->e.x = NUM_COLS_ON_SCREEN + x;
   f->a.x = x;
   f->e.y = f->e.y + y - f->a.y;
@@ -1226,37 +1274,21 @@ static void e_eck_place(EWinDrag *d, int x, int y)
  }
  else if (d->sw == 1)
  {
-  if (x > f->e.x - d->xmin)
-   x = f->e.x - d->xmin;
-  if (y > f->e.y - d->ymin)
-   y = f->e.y - d->ymin;
   f->a.x = x;
   f->a.y = y;
  }
  else if (d->sw == 2)
  {
-  if (x < f->a.x + d->xmin)
-   x = f->a.x + d->xmin;
-  if (y > f->e.y - d->ymin)
-   y = f->e.y - d->ymin;
   f->e.x = x;
   f->a.y = y;
  }
  else if (d->sw == 3)
  {
-  if (x < f->a.x + d->xmin)
-   x = f->a.x + d->xmin;
-  if (y < f->a.y + d->ymin)
-   y = f->a.y + d->ymin;
   f->e.x = x;
   f->e.y = y;
  }
  else if (d->sw == 4)
  {
-  if (x > f->e.x - d->xmin)
-   x = f->e.x - d->xmin;
-  if (y < f->a.y + d->ymin)
-   y = f->a.y + d->ymin;
   f->a.x = x;
   f->e.y = y;
  }

@@ -3087,6 +3087,7 @@ EXTRA_DIST = \
   tests/x11/test_socket_reader.py \
   tests/x11/test_small_grid_windows.py \
   tests/wayland/test_small_grid_windows.py \
+  tests/test_small_screen_drag.py \
   tests/wayland/test_grid.py \
   tests/wayland/test_surface_bound.py \
   tests/wayland/test_question_own_key.py \

@@ -27,6 +27,7 @@ WINDOWS = ["\033w", "l"]
 CELL_W, CELL_H = 8, 17      # the cell the harness pins
 DOWN = "\033[B"
 TOP_LEFT = "\x01"           # the screen dump's code for a frame's top left corner
+TITLE_GRIP = 5              # a cell of the top edge, clear of the corner and the close box
 
 
 def _list_corner(screen):
@@ -84,14 +85,33 @@ def test_a_cursor_left_below_a_shrunk_screen_is_not_read(xwpe, tmp_path, cols, h
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_a_list_dragged_by_its_top_corner_on_a_low_screen_is_painted(xwpe, tmp_path):
-    """A list is never made lower than nine rows by the drag, so on a screen of six its top goes above the
-    screen.  The paint cleared the frame lines there, before the start of the screen's plane."""
+    """A list is never made lower than nine rows by the drag, which on a screen of six would put its top above
+    the screen.  The editor used to end there."""
     ses = GuiEditSession(xwpe, "t.c")
     trace = str(tmp_path / TRACE)
     ses.send(WINDOWS, timeout=20)
     _resize_to(xwpe, 80, 112, trace)
     col, row = _list_corner(ses.send([DOWN], timeout=20).screen)
-    x, y = col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2
-    xwpe.drag(x, y, x + 3 * CELL_W, y)
+    _drag_cells(xwpe, (col, row), 3)
     ses.send([DOWN], timeout=20)
     assert xwpe.proc.poll() is None, "the editor ended"
+
+
+def _drag_cells(xwpe, cell, cols):
+    """Press on @cell, drag @cols cells to the side, release."""
+    x, y = cell[0] * CELL_W + CELL_W // 2, cell[1] * CELL_H + CELL_H // 2
+    xwpe.drag(x, y, x + cols * CELL_W, y)
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+@pytest.mark.parametrize("height", [112, 164])
+def test_a_list_wider_than_the_screen_dragged_by_its_title_stays_on_it(xwpe, tmp_path, height):
+    """The list is wider and higher than a screen of 30 columns.  Dragged left by its title, its left and top
+    edges stay on the screen, where the user can reach its corner and close box again."""
+    ses = GuiEditSession(xwpe, "t.c")
+    _resize_to(xwpe, 30, height, str(tmp_path / TRACE))
+    ses.send(WINDOWS, timeout=20)
+    col, row = _list_corner(ses.send([DOWN], timeout=20).screen)
+    _drag_cells(xwpe, (col + TITLE_GRIP, row), -4)
+    screen = ses.send([DOWN], timeout=20).screen
+    assert screen.get(1, "").startswith(TOP_LEFT), "the list's top left corner left the screen: %r" % (screen,)
