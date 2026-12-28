@@ -208,7 +208,8 @@ Bugs fixed in 1.6.x:
 * After a rename, a format, an accepted Edit or a file put back, the cursor
   could stand some characters away from where it was, as it kept its column and
   not its place in the text.  It stays at its character, also after a rename
-  in thousands of lines.
+  in thousands of lines, or when such a change also adds and removes lines.
+  On a line the change leaves alone it stays where it is.
 * On a line longer than Max. Columns, some commands took the row the cursor was
   on for the line.  Ctrl-K I put blanks into the middle of the line, Ctrl-K U
   and Shift-Tab took some out of it, Ctrl-Y (Ctrl-Shift-K in the Modern keys)

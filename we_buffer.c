@@ -8005,14 +8005,14 @@ static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const B
   to->y += n - b->mxlines;
   return(1);
  }
- if (buffer_caret_in_pair(b, lines, n, &p, to))
-  return(1);
  hk = buffer_hunk_at(d, b->b.y - head, &offset);
  if (hk == NULL)
  {
-  to->y = b->b.y + offset;
+  to->y = b->b.y + offset;      /* the row is kept: no diff of words between equal rows may move it */
   return(1);
  }
+ if (buffer_caret_in_pair(b, lines, n, &p, to))
+  return(1);
  p.old_at = head + hk->old_at;
  p.n_old = hk->n_del;
  p.new_at = head + hk->new_at;

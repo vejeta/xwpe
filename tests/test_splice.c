@@ -901,6 +901,7 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
   {"in a line that went", "one\ntw|o " FILLER "\nthree\n", "one\n|three\n"},
   {"at the end of a text with no last break", FILLER "alpha|", FILLER "b|"},
   {"in a line with nothing changed", FILLER "\nab|c\nlast\n", FILLER "\nab|c\nLAST " FILLER "\n"},
+  {"on a line kept between two that were put in", "| k;\n", "a\n| k;\na\n"},
   {"behind letters of three bytes", FILLER "\xe6\xbc\xa2\xe5\xad\x97 alpha| \xe6\xbc\xa2\n", FILLER "\xe6\xbc\xa2\xe5\xad\x97 b| \xe6\xbc\xa2\n"},
  };
  static const int widths[] = {24, 60, 400};
