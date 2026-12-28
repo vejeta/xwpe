@@ -1997,6 +1997,10 @@ static long e_d_pdb_exit_status_of(const char *word);
 /* lldb-dap tells a signal's end and an exit with that number alike. */
 #define E_D_DAP_EXIT_OR_SIGNAL_FMT \
  "Program exited: code %ld or signal %ld (lldb does not say which)"
+#define E_D_DAP_EXIT_OR_NAMED_FMT \
+ "Program exited: code %ld or signal %s (lldb does not say which)"
+/* How lldb-dap begins the description of a stop a signal made. */
+#define E_D_DAP_DESC_SIGNAL_LEAD "signal "
 /* jdb's words for its end ("The application exited", which has no "exited"
    the shorter word of every other backend would match), for a stop (its
    prompt alone is not one: jdb echoes the prompt before the program's
@@ -11340,6 +11344,31 @@ static int e_d_dap_exit_code(long *code)
  return(1);
 }
 
+static const char *e_d_jdb_signal_name(int sig);
+
+/**
+ * e_d_dap_last_signal - The signal the last stop was for, when the code
+ * reported is its number: under lldb-dap a program that ends on that signal
+ * and one that catches it and calls exit with its number look alike.
+ * @code: the code reported.
+ * Return: the signal's name, or NULL.
+ */
+static const char *e_d_dap_last_signal(long code)
+{
+ const char *said, *name;
+ size_t lead = strlen(E_D_DAP_DESC_SIGNAL_LEAD), len;
+
+ if (e_deb_type != DEB_DAP || !g_dap || !e_dap_runs_out_to_address(g_dap) ||
+     !(name = e_d_jdb_signal_name((int)code)))
+  return(NULL);
+ said = e_dap_went_on_from(g_dap);
+ len = strlen(name);
+ if (strncmp(said, E_D_DAP_DESC_SIGNAL_LEAD, lead) || strncmp(said + lead, name, len) ||
+     (said[lead + len] != '\0' && said[lead + len] != ':'))
+  return(NULL);
+ return(name);
+}
+
 /**
  * e_d_dap_exit_line - The line for a program's end with a code: it claims an
  * exit with that code only where the adapter can tell it from a signal.
@@ -11347,7 +11376,11 @@ static int e_d_dap_exit_code(long *code)
  */
 static void e_d_dap_exit_line(char *msg, size_t n, long code)
 {
- if (e_deb_type == DEB_DAP && g_dap && e_dap_exit_code_may_be_signal(g_dap))
+ const char *sig = e_d_dap_last_signal(code);
+
+ if (sig)
+  (void)wpe_fmt_shown(msg, n, E_D_DAP_EXIT_OR_NAMED_FMT, code, sig);
+ else if (e_deb_type == DEB_DAP && g_dap && e_dap_exit_code_may_be_signal(g_dap))
   (void)wpe_fmt_shown(msg, n, E_D_DAP_EXIT_OR_SIGNAL_FMT, code, code);
  else
   (void)wpe_fmt_shown(msg, n, E_D_EXIT_CODE_FMT, code);
@@ -18097,7 +18130,8 @@ static const char *e_d_jdb_signal_name(int sig)
   { SIGHUP, "SIGHUP" }, { SIGINT, "SIGINT" }, { SIGQUIT, "SIGQUIT" },
   { SIGILL, "SIGILL" }, { SIGABRT, "SIGABRT" }, { SIGFPE, "SIGFPE" },
   { SIGKILL, "SIGKILL" }, { SIGBUS, "SIGBUS" }, { SIGSEGV, "SIGSEGV" },
-  { SIGPIPE, "SIGPIPE" }, { SIGALRM, "SIGALRM" }, { SIGTERM, "SIGTERM" }
+  { SIGPIPE, "SIGPIPE" }, { SIGALRM, "SIGALRM" }, { SIGTERM, "SIGTERM" },
+  { SIGUSR1, "SIGUSR1" }, { SIGUSR2, "SIGUSR2" }
  };
  size_t i;
 

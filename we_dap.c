@@ -247,6 +247,7 @@ struct e_dap_session {
  int           was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
  int           n_was_at_brk;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
+ char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
  char          out_at[E_DAP_ADDRESS_MAX]; /* where a way out ends, "" for none */
@@ -4275,7 +4276,13 @@ static void dap_run_going(e_dap_session *s)
 {
  s->run = DAP_RUN_GOING;
  s->stop_reported = 0;
+ memcpy(s->went_on_from, s->stop_desc, sizeof s->went_on_from);
  s->stop_desc[0] = s->stop_text[0] = '\0';
+}
+
+const char *e_dap_went_on_from(const e_dap_session *s)
+{
+ return s ? s->went_on_from : "";
 }
 
 /**

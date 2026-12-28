@@ -285,6 +285,11 @@ int e_dap_exit_code(const e_dap_session *s, int *code);
    else, for the signals it does not stop at. */
 int e_dap_exit_code_may_be_signal(const e_dap_session *s);
 
+/* The description of the stop the program was last resumed from ("signal
+   SIGTERM" under lldb-dap), "" when the adapter gave none: a program that
+   ends on the signal it stopped for reports only the signal's number. */
+const char *e_dap_went_on_from(const e_dap_session *s);
+
 /* An adapter whose `exited` event says code 0 for a program a signal ended
  * (gdb's): when the code is 0, @expr is asked of the adapter before the end
  * is told, and its answer "$N = S" with S > 0 makes the code 128 + S, as in
