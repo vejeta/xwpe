@@ -235,9 +235,11 @@ build.  It finds those headers by scanning the source for @code{#include
 through the headers too), and looks for each where the compiler does:
 beside the file, then in the folders of @option{-iquote}, @option{-I},
 @option{-isystem} and @option{-idirafter} on the compile line.  A header
-named by @option{-include} counts too.  In a folder given by its full path
-that you cannot write to, such as an installed package's, headers are not
-looked at.
+named by @option{-include} counts too, as does one named by a macro of your
+own files or of @option{-D}, and the folders of @env{CPATH},
+@env{C_INCLUDE_PATH} and @env{CPLUS_INCLUDE_PATH} are searched.  A header of
+an installed package counts when your own files include it from one of these
+folders; the headers it includes itself are not looked at.
 
 Crucially, it ignores @code{#include}s that are not actually in effect:
 those inside a @code{//} or @code{/* @dots{} */} comment, and those

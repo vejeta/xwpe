@@ -354,7 +354,9 @@ Bugs fixed in 1.6.x:
   -I, -iquote or -isystem, or named by -include, and after one of a header
   included below a comment closed at the start of its line.  Such a header is
   now looked at like one beside the source, and its unsaved text is saved.
-  The headers of installed packages are not looked at.
+  So is one of CPATH, one named by a macro (#include CONFIG_H), one behind
+  #include_next, and one below a comment that begins behind code.  A header of
+  an installed package that you include from a folder of -I counts too.
 * A project could not hold a name with a blank: "my file.c" was two files, and
   a project "my app.prj" built "my".  The blank is written "\ " in the project
   file, by the project window too; EXENAME and LIBNAME need no "\".

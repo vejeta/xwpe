@@ -34,6 +34,7 @@ static int tests_passed = 0;
 #define MET_ROOM 1024
 #define TEXT_ROOM 8192
 #define LONG_BLANKS 300        /* more than a short line buffer holds */
+#define LONG_LINE 10001        /* pairs of characters, more than any line buffer holds */
 
 static char met[MET_ROOM];     /* the headers of the last look, a blank between two */
 static int met_stop_after;     /* the save refuses the header after so many, or 0 */
@@ -118,6 +119,9 @@ static void setup_fixtures(void)
  write_file("inc/both.h", "int i;\n");
  write_file("sys/both.h", "int s;\n");
  write_file("sub/real.h", "int sub;\n");
+ write_file("self.h", "#include \"self.h\"\n");
+ write_file("inc/next.h", "#include_next <next.h>\n");
+ write_file("sys/next.h", "int n;\n");
 }
 
 typedef struct {
@@ -157,6 +161,32 @@ static const LookRow rows[] = {
    "int main(void) { return 0; }\n", "" },
  { "a header that is not there is met under its name",
    "#include \"none.h\"\n", "none.h" },
+ { "#elifdef and #elifndef end what #if 0 hides",
+   "#if 0\n#elifdef X\n#include \"real.h\"\n#endif\n#if 0\n#elifndef X\n#include \"fake.h\"\n#endif\n", "real.h fake.h" },
+ { "a comment that begins behind code hides its lines",
+   "int x; /* old:\n#if 0\n#include \"fake.h\"\n*/\n#include \"real.h\"\n", "real.h" },
+ { "a slash and a star in a text begin no comment",
+   "char *s = \"/*\"; int c = '\"';\n#include \"real.h\"\n", "real.h" },
+ { "nor in a text of several lines",
+   "const char *s = u8R\"x(\n/* )\" )y\"\n)x\";\n#include \"real.h\"\n", "real.h" },
+ { "nor in a header's name",
+   "#include <sys/*.h>\n#include \"real.h\"\n", "real.h" },
+ { "an include line may go on in the next",
+   "#include \\\n\"real.h\"\n#inc\\\r\nlude \"fake.h\"\r\n", "real.h fake.h" },
+ { "a line comment may too",
+   "// text \\\n#include \"fake.h\"\n#include \"real.h\"\n", "real.h" },
+ { "a mark before the first line hides nothing",
+   "\xEF\xBB\xBF#include \"real.h\"\n", "real.h" },
+ { "a last line with no end is read",
+   "int x;\n#include \"real.h\"", "real.h" },
+ { "#import and #embed read a file",
+   "#import \"real.h\"\nchar b[] = {\n#embed \"fake.h\"\n};\n", "real.h fake.h" },
+ { "a header named by a macro is met",
+   "#define OTHER \"fake.h\"\n#define H NAMED\n#include H\n#define NAMED \"real.h\"\n", "real.h" },
+ { "macros that name each other end",
+   "#define A B\n#define B A\n#include A\n#include \"real.h\"\n", "real.h" },
+ { "a header that includes itself is read once",
+   "#include \"self.h\"\n#include \"real.h\"\n", "self.h real.h self.h" },
 };
 
 static void test_rows(void)
@@ -190,6 +220,9 @@ static void test_folders_of_the_compile(void)
  static char *const order[] = { "gcc", "-isystem", "sys", "-Iinc" };
  static char *const quote[] = { "gcc", "-Iinc", "-iquote", "sys" };
  static char *const before[] = { "gcc", "-include", "inc/beside.h" };
+ static char *const attached[] = { "gcc", "-includeinc/beside.h" };
+ static char *const both[] = { "gcc", "-Iinc", "-Isys" };
+ static char *const defined[] = { "gcc", "-DCONF=\"real.h\"" };
 
  write_file("t.c", "#include \"i.h\"\n");
  (void)look("t.c", WORDS(none));
@@ -212,6 +245,60 @@ static void test_folders_of_the_compile(void)
  write_file("t.c", "int x;\n");
  (void)look("t.c", WORDS(before));
  check("a header of -include is met", !strcmp(met, "inc/beside.h"));
+ (void)look("t.c", WORDS(attached));
+ check("so is one written right behind it", !strcmp(met, "inc/beside.h"));
+ write_file("t.c", "#include <next.h>\n");
+ (void)look("t.c", WORDS(both));
+ check("#include_next leads to the next folder's", strstr(met, "sys/next.h") != NULL);
+ write_file("t.c", "#include CONF\n");
+ (void)look("t.c", WORDS(defined));
+ check("a header named by -D is met", !strcmp(met, "real.h"));
+}
+
+/** test_folders_of_the_environment - The compiler reads these as folders too. */
+static void test_folders_of_the_environment(void)
+{
+ static char *const system[] = { "gcc", "-isystem", "sys" };
+ static char *const user[] = { "gcc", "-Isys" };
+
+ write_file("t.c", "#include <both.h>\n");
+ setenv("CPATH", "none:inc", 1);
+ (void)look("t.c", WORDS(system));
+ check("CPATH is searched before -isystem", !strcmp(met, "inc/both.h"));
+ (void)look("t.c", WORDS(user));
+ check("and behind -I", !strcmp(met, "sys/both.h"));
+ write_file("t.c", "#include <real.h>\n");
+ setenv("CPATH", "none:", 1);
+ (void)look("t.c", NULL, 0);
+ check("an empty name in it is the working folder", !strcmp(met, "./real.h"));
+ unsetenv("CPATH");
+ setenv("C_INCLUDE_PATH", "sub", 1);
+ (void)look("t.c", NULL, 0);
+ check("C_INCLUDE_PATH is searched", !strcmp(met, "sub/real.h"));
+ unsetenv("C_INCLUDE_PATH");
+}
+
+/** test_odd_bytes - A NUL byte and a line of any length hide nothing below them. */
+static void test_odd_bytes(void)
+{
+ static const char nul[] = "/* a\0 */\n#include \"real.h\"\n";
+ FILE *f = fopen("t.c", "w");
+ int i;
+
+ if (!f)
+  exit(1);
+ fwrite(nul, 1, sizeof nul - 1, f);
+ fclose(f);
+ (void)look("t.c", NULL, 0);
+ check("a NUL byte in a comment hides nothing", !strcmp(met, "real.h"));
+ if ((f = fopen("t.c", "w")) == NULL)
+  exit(1);
+ for (i = 0; i < LONG_LINE; i++)
+  fputs(i ? "* " : "/*", f);
+ fputs("*/\n#include \"real.h\"\n", f);
+ fclose(f);
+ (void)look("t.c", NULL, 0);
+ check("nor does a comment line of any length", !strcmp(met, "real.h"));
 }
 
 static void test_states(void)
@@ -260,6 +347,8 @@ int main(void)
  test_rows();
  test_a_long_line();
  test_folders_of_the_compile();
+ test_folders_of_the_environment();
+ test_odd_bytes();
  test_states();
  test_a_refused_save_ends_the_look();
  test_a_header_that_cannot_be_read();
