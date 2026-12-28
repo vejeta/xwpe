@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -247,6 +248,50 @@ def test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start(tm
 
 
 # @scenario SC-ai-agent-53i
+def test_what_he_wrote_before_the_engine_was_told_to_end_is_not_among_its_last_writes(tmp_path, monkeypatch):
+    """He writes a file of his after the turn and only then leaves: the next start names the engine's late file,
+    not his."""
+    _writes_late(monkeypatch, True)
+    session, side = _session(tmp_path, "polite")
+    trace, mine = tmp_path / "ai.trace", tmp_path / "ws" / "mine.txt"
+    with session as s:
+        _start(s, trace, side, True)
+        assert wait_until(s, lambda: "changeset kept files=" in trace.read_text(), 60), trace.read_text()[-1500:]
+        mine.write_text("mine\n")
+        # file times are compared by their second: the quit comes in a later one
+        assert wait_until(s, lambda: int(time.time()) > int(mine.stat().st_ctime), 5, what="the next second")
+        s.key(QUIT, delay=1.0)
+        assert s.ended_within(30) is not None, "\n".join(s.display())
+    trace2 = tmp_path / "ai2.trace"
+    with WpeSession(str(tmp_path / "ws"), "x\n", env_extra=dict(_env(tmp_path), XWPE_AI_TRACE=str(trace2)),
+                    filename="t.c") as s:
+        assert wait_screen(s, "for your review", tmo=30), "\n".join(s.display())
+        s.open_question_by_key()
+        wait_box_keys(s, trace2, gui_owner.REVIEW_SETTLED)
+        assert wait_screen(s, "late.txt", tmo=20), "\n".join(s.display())
+        assert "mine.txt" not in "\n".join(s.display()), "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-53i
+def test_a_key_typed_while_the_editor_waits_for_the_engine_ends_nothing(tmp_path, monkeypatch):
+    """Alt-X, and another key while the engine still ends: the file it writes then is named all the same."""
+    source = ENGINE.replace("while KIND ==", "open(os.path.join(SIDE, 'go')).read()\n"
+                            "open('late.txt', 'w').write('late')\nwhile KIND ==")
+    source = source.replace('if KIND != "busy":', 'open("early.txt", "w").write("early")\nif KIND != "busy":')
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+    session, side = _session(tmp_path, "polite")
+    os.mkfifo(side / "go")
+    with session as s:
+        _start(s, tmp_path / "ai.trace", side, True)
+        s.key(QUIT, delay=0.4)
+        s.key("z", delay=0.2)
+        assert wait_until(s, lambda: _release(side / "go"), 5, what="the engine at its last file")
+        assert s.ended_within(30) is not None, "\n".join(s.display())
+    assert (tmp_path / "ws" / "late.txt").exists(), "the engine was gone before it wrote"
+    _next_start_names_the_late_file(tmp_path, _env(tmp_path))
+
+
+# @scenario SC-ai-agent-53i
 def test_an_editor_killed_after_the_engines_last_write_still_names_it(tmp_path, monkeypatch):
     """Esc ended the session and the review shows the late file; the editor is killed before he answers."""
     _writes_late(monkeypatch, True)
@@ -278,25 +323,25 @@ def _emit_write(name, text):
 # @scenario SC-ai-agent-53j
 @pytest.mark.parametrize("how", ["quit", "signal"])
 def test_his_edit_before_the_look_after_the_turn_is_not_taken_back(tmp_path, monkeypatch, how):
-    """A turn in a git project; he changes his.txt in another program before the turn ends.  Nobody can show
-    that the engine left that text: r at the next start takes back the engine's own file and leaves his."""
-    turn = _emit_write("made.txt", "made\n") + "open(os.path.join(SIDE, 'go')).read()\n"
+    """A turn in a git project ends, and he changes his.txt in another program before the look after the turn is
+    made.  That text is not the engine's: r at the next start takes back the engine's own file and leaves his."""
     monkeypatch.setattr(sys.modules[__name__], "ENGINE", ENGINE.replace(
-        'if KIND != "busy":', turn + 'if KIND != "busy":'))
-    session, side = _session(tmp_path, "polite", XWPE_AI_POLICY="auto")
-    ws, trace = tmp_path / "ws", tmp_path / "ai.trace"
+        'if KIND != "busy":', _emit_write("made.txt", "made\n") + 'if KIND != "busy":'))
+    hold = tmp_path / "hold"
+    os.mkfifo(hold)
+    session, side = _session(tmp_path, "polite", XWPE_AI_POLICY="auto", XWPE_UI_HOLD="turn-look=%s" % hold)
+    ws, trace, ui = tmp_path / "ws", tmp_path / "ai.trace", tmp_path / "ui.trace"
     his = ws / "his.txt"
     his.write_text("old words\n")
     for words in (["init", "-q"], ["add", "his.txt"], ["commit", "-q", "-m", "seed"]):
         host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *words], cwd=ws, check=True,
                      stdout=subprocess.DEVNULL)
-    os.mkfifo(side / "go")
     env = dict(_env(tmp_path), XWPE_AI_POLICY="auto")
     with session as s:
         _start(s, trace, side, False)
-        assert wait_until(s, lambda: (ws / "made.txt").exists(), 30), trace.read_text()[-1500:]
+        assert wait_trace(s, ui, "hold turn-look", 30), trace.read_text()[-1500:]
         his.write_text("his own words\n")
-        assert wait_until(s, lambda: _release(side / "go"), 20, what="the engine before its result")
+        hold.write_bytes(b"\n")                  # the held look goes on
         assert wait_until(s, lambda: "changeset kept files=" in trace.read_text(), 60), trace.read_text()[-1500:]
         if how == "quit":
             s.key(QUIT, delay=1.0)

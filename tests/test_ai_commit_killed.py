@@ -201,12 +201,20 @@ def test_when_git_cannot_take_the_marks_back_the_names_are_kept(tmp_path):
 
 
 # @scenario SC-ai-commit-killed-08
-def test_the_run_of_a_project_that_is_no_repository_any_more_is_dropped(tmp_path):
+@pytest.mark.parametrize("gone", ["repository", "folder", "end-of-the-list"])
+def test_the_run_of_a_project_that_is_no_repository_any_more_is_dropped(tmp_path, gone):
+    """Nothing is left to mend, or nothing says what: the drop goes on."""
     ws = Killed(tmp_path, hook_ends=1)
     with ws.start():
         ws.dies_in_the_hook()
     ws.hook_goes_on()
-    shutil.rmtree(ws.dir / ".git")
+    if gone == "repository":
+        shutil.rmtree(ws.dir / ".git")
+    elif gone == "folder":
+        shutil.rmtree(ws.dir)
+    else:
+        names = ws.left()[0] / "added"
+        names.write_bytes(names.read_bytes()[:-1])
     with answers_runs_with_drop(ws, tmp_path / "elsewhere") as s:
         assert wait_screen(s, "1 dropped", 30), shown(s)
         assert not ws.left(), "the run is still there"
