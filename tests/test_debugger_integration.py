@@ -8422,7 +8422,7 @@ SILENT_LAUNCH = "gdb has said nothing of your program in %s s: Debug > Quit ends
 def _short_answer(env):
     """@env with a short time for the debugger's answers; (the environment, the seconds in the sentence)."""
     seconds = gui_owner.product_duration("XWPE_DEBUG_ANSWER_TIMEOUT", LAUNCH_WORD_S)
-    return dict(env, XWPE_DEBUG_ANSWER_TIMEOUT=seconds), seconds
+    return dict(env, **gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT", LAUNCH_WORD_S)), seconds
 
 
 # @scenario SC-debug-17
