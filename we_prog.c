@@ -3778,9 +3778,7 @@ int e_build_saved(FENSTER *w)
 static int e_build_same_file(const FENSTER *w, const char *named)
 {
  char *path = e_mkfilename(w->dirct, w->datnam);
- struct stat listed, open_as;
- int same = !stat(named, &listed) && !stat(path, &open_as) &&
-            listed.st_dev == open_as.st_dev && listed.st_ino == open_as.st_ino;
+ int same = wpe_seen_names_same_now(named, path);
 
  FREE(path);
  return(same);
@@ -3802,7 +3800,6 @@ static int e_build_window_holds(const FENSTER *w, const char *named)
 {
  char folder[WPE_PATH_SIZE] = ".";
  const char *slash = strrchr(named, DIRC);
- struct stat listed, open_in;
 
  /* Only a window of a file of the user's: Messages has a name too. */
  if (!w->dirct || !w->datnam || !e_window_title_is(w, w->datnam))
@@ -3821,8 +3818,7 @@ static int e_build_window_holds(const FENSTER *w, const char *named)
   memcpy(folder, named, len);
   folder[len] = '\0';
  }
- return(!stat(folder, &listed) && !stat(w->dirct, &open_in) &&
-        listed.st_dev == open_in.st_dev && listed.st_ino == open_in.st_ino);
+ return(wpe_seen_names_same_now(folder, w->dirct));
 }
 
 /**
@@ -5961,7 +5957,7 @@ static char *e_err_make_folder(const char *row)
 {
  const char *said = e_err_make_said(row), *from, *at, *to;
  char *folder;
- struct stat there;
+ WpeSeen there;
  size_t i, n;
 
  if (!said || !(from = strchr(said, DIRC)) || !(folder = MALLOC(strlen(from) + 1)))
@@ -5976,7 +5972,7 @@ static char *e_err_make_folder(const char *row)
    n -= e_err_blank_before(from, n);
   memcpy(folder, from, n);
   folder[n] = '\0';
-  if (!stat(folder, &there) && S_ISDIR(there.st_mode))
+  if (!wpe_seen_look_name(folder, 1, &there) && S_ISDIR(wpe_seen_kind(&there)))
   {
    wpe_ui_trace("make folder %s", folder);
    return(folder);
@@ -6031,20 +6027,26 @@ static int e_err_make_rows(BUFFER *b, E_MakeRow *rows)
 
  for (row = 0; row < b->mxlines; row++)
  {
-  const char *text = (const char *)wpe_row_text(b, row, 0);
-  char *folder = e_err_make_folder(text);
+  int len = wpe_row_len(b, row);
+  char *text = MALLOC(len + 1);
+  char *folder;
 
-  if (!folder)
-   continue;
-  if (e_err_make_opens_with_folder(text) || !(rows[n].said = WpeStrdup(text)))
+  if (text)
+   text[wpe_row_copy(b, row, 0, text, len)] = '\0';
+  folder = text ? e_err_make_folder(text) : NULL;
+  if (folder && !e_err_make_opens_with_folder(text))
   {
-   FREE(folder);
+   rows[n].row = row;
+   rows[n].folder = folder;
+   rows[n].said = text;
+   rows[n].speaker = strcspn(text, ":");
+   n++;
    continue;
   }
-  rows[n].row = row;
-  rows[n].folder = folder;
-  rows[n].speaker = strcspn(text, ":");
-  n++;
+  if (folder)
+   FREE(folder);
+  if (text)
+   FREE(text);
  }
  return(n);
 }
@@ -6565,14 +6567,13 @@ static char *e_chk_beside(const char *file, char *named)
 {
  const char *slash = strrchr(file, DIRC);
  char *dir, *path;
- struct stat there;
 
  if (!slash || named[0] == DIRC || !(dir = WpeStrdup(file)))
   return(NULL);
  dir[slash - file + 1] = '\0';
  path = e_mkfilename(dir, named);
  FREE(dir);
- if (path && stat(path, &there))
+ if (path && !e_p_file_exists(path))
  {
   FREE(path);
   return(NULL);
