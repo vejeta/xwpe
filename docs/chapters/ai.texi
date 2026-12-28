@@ -3056,7 +3056,9 @@ is counted and named, also when you take the revert back and revert again.
 @kbd{r} takes the folders that the run made away too, empty ones as well.  One that
 still holds something stays as it is and is named: a file or a folder of yours, or a
 file that git ignores.  After a kill in the middle of a run, an empty new folder can
-be yours, so it stays.
+be yours, so it stays.  Nobody can tell whose an empty folder is, one you made while
+the run worked too: @kbd{r} takes it, the assistant pane says its name, and the way
+back brings it again.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

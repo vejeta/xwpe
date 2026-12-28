@@ -19,7 +19,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from wpe_driver import pane_text_with_history, wait_screen, wait_until
+from wpe_driver import pane_text_with_history,wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300),
               pytest.mark.skipif(os.getuid() == 0, reason="root enters and writes every folder")]
@@ -288,6 +288,34 @@ def test_the_way_back_makes_the_empty_folders_again(tmp_path):
                 reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
                 s.open_question_by_key()
                 ws.opens(count=reviews + 1)
+
+
+# @scenario SC-ai-revert-tree-11
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_an_empty_folder_he_made_while_the_run_worked_is_named_when_r_takes_it(tmp_path, git):
+    """Nobody can tell whose an empty folder is: r takes it and says its name, and the way back brings it again."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command echo run > b.txt; read x < go@@TURN@@DONE ok")
+    (ws.dir / "b.txt").write_text("before\n")
+    if git:
+        ws.commit("b.txt")
+    os.mkfifo(ws.dir / "go")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: (ws.dir / "b.txt").read_text() == "run\n", 60, what="the run"), shown(s)
+        (ws.dir / "his").mkdir()
+        (ws.dir / "go").write_text("\n")
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="r"), shown(s)
+        assert not (ws.dir / "his").exists(), shown(s)
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        s.open_question_by_key()
+        ws.opens(count=reviews + 1)
+        ws.answer("r")
+        assert wait_until(s, lambda: (ws.dir / "his").is_dir(), 60, what="the way back"), shown(s)
+        said = pane_text_with_history(s, ["Took away the empty folder his."])     # it pages the pane, so it is last
+        assert "Took away the empty folder his." in said, said
 
 
 # @scenario SC-ai-revert-tree-08

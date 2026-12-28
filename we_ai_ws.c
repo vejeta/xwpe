@@ -9557,6 +9557,8 @@ static void ws_made_folders_go(const char *path)
 
 /* ---- the folders of the run that no file took along ----------------------- */
 
+#define WS_REMAINS_NAMED 8              /* so many are named in the pane, the others are counted */
+
 /** The run's folders that are still there, by name, and which of them hold something that is not the run's folder. */
 typedef struct { WpeKeptFolder *folder; char *held; int n; } WsLeftFolders;
 
@@ -9630,18 +9632,41 @@ static void ws_left_folders_find(WsLeftFolders *l)
  (void)ws_walk_tree(ck_dir, ws_left_folder_hold, ws_left_folder_met, l);
 }
 
-/** ws_left_folder_goes - Take one away, and note it for the way back. */
-static void ws_left_folder_goes(int rootfd, const char *path)
+/** ws_left_folder_goes - Take one away, and note it for the way back.  Return: 1 when it went, else 0. */
+static int ws_left_folder_goes(int rootfd, const char *path)
 {
  char made[1][WPE_PATH_SIZE];
  WpeSeen look;
  mode_t bits;
 
  if (!ws_bits_folder_now(path, &bits, &look) || wpe_path_copy(made[0], sizeof made[0], ws_workspace_rel(path)) != 0 ||
-     wpe_write_folders_remove(rootfd, made, 1) != 1) return;
+     wpe_write_folders_remove(rootfd, made, 1) != 1) return 0;
  (void)wpe_ways_set(&ws_back_made, path, bits, bits);
  if (ws_back.n > 0) (void)wpe_kept_add_folder(&ws_back, path, 0);
  wpe_ai_trace("changeset revert took away the folder %s", path);
+ return 1;
+}
+
+/**
+ * ws_left_folders_named - Say in the pane which empty folders r took away that no file of the run took along.
+ * @went: the outermost ones, by their place in @l; @n: how many.
+ *
+ * Nobody can tell whose an empty folder is: one he made while the run worked goes too, and he reads its name here.
+ */
+static void ws_left_folders_named(FENSTER *f, const WsLeftFolders *l, const int *went, int n)
+{
+ char *line;
+ int i;
+
+ for (i = 0; i < n && i < WS_REMAINS_NAMED; i++) {
+  line = wpe_fmt_dup("Took away the empty folder %s.", ws_path_under_root(l->folder[went[i]].path, ck_dir));
+  if (line) wpe_ai_pane_note(f, line);
+  free(line);
+ }
+ if (n <= WS_REMAINS_NAMED) return;
+ line = wpe_fmt_dup("Took away %d more empty folders.", n - WS_REMAINS_NAMED);
+ if (line) wpe_ai_pane_note(f, line);
+ free(line);
 }
 
 /** ws_left_folders_come - In a way back: make again the empty folders the revert took away. */
@@ -9670,6 +9695,7 @@ static void ws_left_folders_come(FENSTER *f, int rootfd)
 static void ws_left_folders_go(FENSTER *f)
 {
  int rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC), i;
+ int went[WS_REMAINS_NAMED], gone = 0;
  WpeSeen look;
  WsLeftFolders l;
  mode_t bits;
@@ -9681,7 +9707,14 @@ static void ws_left_folders_go(FENSTER *f)
   return;
  }
  ws_left_folders_find(&l);
- for (i = l.n - 1; i >= 0; i--) if (!l.held[ws_left_folder_top(&l, i)]) ws_left_folder_goes(rootfd, l.folder[i].path);
+ for (i = l.n - 1; i >= 0; i--) {
+  int top = ws_left_folder_top(&l, i);
+
+  if (l.held[top] || !ws_left_folder_goes(rootfd, l.folder[i].path) || top != i) continue;
+  if (gone < WS_REMAINS_NAMED) went[gone] = i;
+  gone++;
+ }
+ ws_left_folders_named(f, &l, went, gone);
  for (i = 0; i < l.n; i++)
   if (ws_left_folder_top(&l, i) == i && ws_bits_folder_now(l.folder[i].path, &bits, &look)) ws_folder_stays(l.folder[i].path);
  free(l.folder);
@@ -9765,7 +9798,6 @@ typedef struct { char *path; int made, said; } WsRemains;
 static WsRemains *ws_remains;
 static int     ws_remains_n;
 static int     ws_remains_unseen;       /* places nobody could look into */
-#define WS_REMAINS_NAMED 8              /* so many are named in the pane, the others are counted */
 
 /** ws_remains_forget - Another checkpoint takes the place. */
 static void ws_remains_forget(void)
