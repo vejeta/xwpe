@@ -21,6 +21,7 @@ from test_project_objects import (ASKS, BUILD_WAIT, ENDED, F9, INCLUDES, KINDS, 
 pytestmark = needs("gcc")
 
 ALT_P = "\033p"
+ALT_W = "\033w"
 LONG_AGO = 1000000000           # a date before anything a row builds
 
 
@@ -97,18 +98,28 @@ def test_a_file_added_in_the_project_window_is_one_file(tmp_path, name):
 
 
 # @scenario SC-compile-50
-@pytest.mark.parametrize("answer", ["r", "u"], ids=["run-it", "use-mine"])
-def test_the_options_are_the_files_when_the_project_is_written_after_a_build(tmp_path, answer):
+@pytest.mark.parametrize("answer, edited", [("r", False), ("u", False), ("r", True)],
+                         ids=["run-it", "use-mine", "edited-under-the-window"])
+def test_the_options_are_the_files_when_the_project_is_written_after_a_build(tmp_path, answer, edited):
     """Add Item after F9 wrote the words of the last command as CMPFLAGS: with
-    no "\\", twice over, and after "Use mine" the user's own."""
+    no "\\", twice over, and after "Use mine" the user's own.  Options edited
+    in the file while the project window is open are the ones F9 used."""
     flags, libraries = "-DTWO=\\\"ab\\\" -Imy\\ inc", "-L. -Lmy\\ inc"
     source = ('#ifdef TWO\n#include "h.h"\nint main(void) { return sizeof TWO + H; }\n'
               '#else\nint main(void) { return 7; }\n#endif\n')
     p = Project(tmp_path, {"m.c": source, "my inc/h.h": "#define H 1\n", "0.c": "int e;\n"},
                 "m.c", "CMPFLAGS=\t%s\nLDFLAGS=\t%s\n" % (flags, libraries))
+    project = p.ws / "demo.prj"
+    as_built = project.read_text()
+    if edited:
+        project.write_text(as_built.replace(flags, "-g").replace(libraries, "-lm"))
     with p.folder.session(filename="m.c", seed=source, env={"LC_ALL": "C.UTF-8"}) as s:
-        _add_item_box(s, ALT_P, "a")
-        s.key("\033", delay=0.8)        # the project window stays open under F9
+        if edited:                      # the window is open and holds nothing unsaved
+            s.key(ALT_W, "p", delay=0.8)
+            project.write_text(as_built)
+        else:
+            _add_item_box(s, ALT_P, "a")
+            s.key("\033", delay=0.8)    # the project window stays open under F9
         s.key(F9, delay=0.6)
         _wait_for(s, re.compile(ASKS), BUILD_WAIT)
         s.key(answer, delay=0.6)
