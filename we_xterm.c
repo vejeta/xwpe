@@ -18,6 +18,7 @@
 #include "we_layout.h"
 #include "we_rundir.h"
 #include "we_startplan.h"
+#include "we_testseam.h"   /* the test's frame-slow */
 #include <X11/Xatom.h>
 #include <poll.h>
 
@@ -1195,17 +1196,66 @@ static void e_x_clear_inside_window(const FENSTER *f)
 }
 #endif
 
-/** e_x_probe_latest_press - Note the time of a queued button press; every
-    event stays queued. */
+/* The presses made before a frame: the server's time of the frame, 0 when it
+   gave none, and of the last press up to then. */
+typedef struct
+{
+ Time frame;
+ Time latest;
+} EXPressesBefore;
+
+/** e_x_probe_latest_press - Note the time of a queued button press made before
+    the frame; every event stays queued. */
 static Bool e_x_probe_latest_press(Display *dpy, XEvent *ev, XPointer arg)
 {
- Time *latest = (Time *)arg;
+ EXPressesBefore *before = (EXPressesBefore *)arg;
 
  (void)dpy;
- if (ev->type == ButtonPress && ev->xbutton.button >= Button1 &&
-     ev->xbutton.button <= Button3)
-  *latest = ev->xbutton.time;
+ if (ev->type != ButtonPress || ev->xbutton.button < Button1 ||
+     ev->xbutton.button > Button3)
+  return False;
+ if (before->frame == 0 ||
+     (int32_t)(uint32_t)(ev->xbutton.time - before->frame) <= 0)
+  before->latest = ev->xbutton.time;
  return False;
+}
+
+/* The window's property whose change tells the time of a frame. */
+static Atom e_x_frame_atom;
+
+/** e_x_is_frame_mark - Is this the server's answer to e_x_mark_frame? */
+static Bool e_x_is_frame_mark(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)arg;
+ return ev->type == PropertyNotify && ev->xproperty.window == WpeXInfo.window &&
+        ev->xproperty.atom == e_x_frame_atom;
+}
+
+/**
+ * e_x_mark_frame - Ask the server for the time at which it has drawn the frame.
+ *
+ * The property holds nothing; the server says when it wrote it, in its order
+ * behind the frame's drawing.
+ */
+static void e_x_mark_frame(void)
+{
+ if (e_x_frame_atom == None)
+  e_x_frame_atom = XInternAtom(WpeXInfo.display, "_XWPE_FRAME", False);
+ XChangeProperty(WpeXInfo.display, WpeXInfo.window, e_x_frame_atom, XA_STRING, 8,
+                 PropModeReplace, (unsigned char *)"", 0);
+}
+
+/**
+ * e_x_frame_slow_test - Test seam frame-slow: time passes between the frame's
+ * send and the look at what was pressed, as on a slow line to the display.
+ */
+static void e_x_frame_slow_test(void)
+{
+ long ms = wpe_test_fault_count(WPE_TEST_FAULT_FRAME_SLOW);
+
+ if (ms > 0)
+  poll(NULL, 0, (int)ms);
 }
 
 /**
@@ -1213,24 +1263,32 @@ static Bool e_x_probe_latest_press(Display *dpy, XEvent *ev, XPointer arg)
  * owner, when it asks, which presses were made before it could be seen.
  *
  * What the user gets: a click made on a list that was still there never acts
- * on what the list covered.  After XSync the server has drawn what was sent,
- * and every press made before that is in the queue.
+ * on what the list covered, and one made on the new screen acts, also when the
+ * line to the display is slow.  After XSync every press made before the frame
+ * was drawn is in the queue, and the frame's own time tells it from a later one.
  */
 static void e_x_send_frame(void)
 {
  XEvent ev;
- Time latest = 0;
+ EXPressesBefore before = { 0, 0 };
+ int asked;
 
  if (!e_x_conn_usable("the frame's send"))
   return;
+ asked = e_click_screen_ask();
+ if (asked)
+  e_x_mark_frame();
  XFlush(WpeXInfo.display);
- if (!e_click_screen_ask() || !e_x_conn_step_usable())
+ if (!asked || !e_x_conn_step_usable())
   return;
+ e_x_frame_slow_test();
  XSync(WpeXInfo.display, False);
  if (!e_x_conn_step_usable())
   return;
- XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_latest_press, (XPointer)&latest);
- e_click_screen_shows(latest != 0, (uint32_t)latest);
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_is_frame_mark, NULL))
+  before.frame = ev.xproperty.time;
+ XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_latest_press, (XPointer)&before);
+ e_click_screen_shows(before.latest != 0, (uint32_t)before.latest);
 }
 
 /**
