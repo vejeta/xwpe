@@ -2361,8 +2361,7 @@ FLOOD_GDBINIT = (
     "break p.c:%d\n"
     "commands\n"
     "silent\n"
-    "print big[0]@500000\n"              # halves: NetBSD's gdb cannot read 4 MB in one piece
-    "print big[500000]@500000\n"
+    "print big[0]@990000\n"              # not its end: NetBSD's gdb refuses a read that reaches it
     "continue\n"
     "end\n" % FLOOD_COMMANDS_LINE
 )

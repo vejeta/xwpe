@@ -968,7 +968,10 @@ def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path):
         w.key(F8)
         assert hold.held(w, 2), "the library stop was not held"
         hold.release()
-        assert hold.held(w, 3), "the stop between two finishes was not held"
+        between = hold.held(w, 3)
+        if not between and w.mark_line() in AFTER_BIG_SORT:
+            pytest.skip("one finish leaves this C library's qsort (NetBSD): no stop lies between two")
+        assert between, "the stop between two finishes was not held:\n" + _text(w)
         _pause_kept_then_shown(w, hold, lambda line: line in AFTER_BIG_SORT)
 
 
