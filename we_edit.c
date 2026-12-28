@@ -5440,8 +5440,7 @@ static int e_line_blank_from(const BUFFER *b, int y, int off, int *len)
 static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
- int line, x, cursor_col;
- int do_auto_indent = 0;
+ int line, x, cursor_col, do_auto_indent;
  int indent, off, len, blank_from;
 
  p->erase = 0;
