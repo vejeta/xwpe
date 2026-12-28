@@ -8349,10 +8349,10 @@ def test_a68g_that_is_killed_says_that_and_no_other_end(tmp_path):
         os.kill(pid, signal.SIGSTOP)                 # held: it cannot end by itself
         w.key(CTRL_G, "r", delay=0.5)
         os.kill(pid, signal.SIGKILL)
-        assert _wait_for(w, lambda: "ended unexpectedly" in " ".join(_messages_lines(w)),
-                         GOTO_TIMEOUT_S), _wait_failed(w, "Messages should say a68g died")
+        assert _wait_for(w, lambda: "ended unexpectedly" in " ".join(_messages_lines(w))
+                         and "Program exited" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say a68g died, and no other end")
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
-        assert "Program exited" not in _screen(w), _screen(w)
 
 
 # @scenario SC-debug-13

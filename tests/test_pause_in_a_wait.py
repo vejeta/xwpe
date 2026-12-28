@@ -187,14 +187,26 @@ def test_pause_still_works_after_the_script_stopped_itself_under_pdb(tmp_path, s
                           PAUSE_STOP_S, what="the Pause's stop in the loop"), _text(w)
 
 
-# A python3 whose pdb is made slow or unwilling at one place, so what happens there can be seen.
-def _python_that(tmp_path, patch):
+# A python3 whose pdb waits at one place (@patch's %s) until the row opens its gate, so a key can be
+# pressed exactly there.
+def _python_held(tmp_path, patch):
+    gate = program_gate.ProgramGate(tmp_path)
     (tmp_path / "patch").mkdir()
-    (tmp_path / "patch" / "sitecustomize.py").write_text("import pdb, time\n" + patch)
-    return {"PYTHONPATH": str(tmp_path / "patch")}
+    (tmp_path / "patch" / "sitecustomize.py").write_text(
+        "import os, pdb, time\n" + patch % gate.line("py", fixed_pass=1).lstrip())
+    return {"PYTHONPATH": str(tmp_path / "patch")}, gate
 
 
-PDB_IS_SLOW_TO_GO_ON = "pdb.Pdb.postloop = lambda self: time.sleep(0.3)\n"
+def _pdb_waits_there(w, gate):
+    assert wait_until(w, lambda: gate.has_arrived(1), PAUSE_STOP_S,
+                      what="pdb at the gate"), _text(w)
+
+
+HELD_BEFORE_IT_GOES_ON = ("real = pdb.Pdb.postloop\n"
+                          "def held(self):\n"
+                          "    %s\n"
+                          "    real(self)\n"
+                          "pdb.Pdb.postloop = held\n")
 PY_COUNTS_LINES = range(1, 4)      # line 1 when the signal stops it before it has moved
 
 
@@ -202,22 +214,24 @@ PY_COUNTS_LINES = range(1, 4)      # line 1 when the signal stops it before it h
 # @scenario SC-debug-172
 def test_pause_while_pdb_is_between_the_command_and_the_script_stops_it(tmp_path):
     require("python3")
-    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
-                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_TO_GO_ON)) as w:
+    env, gate = _python_held(tmp_path, HELD_BEFORE_IT_GOES_ON)
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0, env_extra=env) as w:
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
-        w.key(CTRL_G + "r" + CTRL_G + "i", delay=1.5)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        _pdb_waits_there(w, gate)
+        w._drain(RUN_TO_THE_WAIT_S)                 # the Pause is taken while pdb waits
+        gate.open(1)
         assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
-PDB_IS_SLOW_OUT_OF_ITS_LOOP = (
-    "loop = pdb.Pdb.cmdloop\n"
-    "def slow(self, *a):\n"
-    "    loop(self, *a)\n"
-    "    time.sleep(0.3)\n"
-    "pdb.Pdb.cmdloop = slow\n")
+HELD_OUT_OF_ITS_LOOP = ("real = pdb.Pdb.cmdloop\n"
+                        "def held(self, *a):\n"
+                        "    real(self, *a)\n"
+                        "    %s\n"
+                        "pdb.Pdb.cmdloop = held\n")
 
 
 # A Pause that lands after pdb has said it goes on is never answered at its prompt: the script is not
@@ -226,13 +240,17 @@ PDB_IS_SLOW_OUT_OF_ITS_LOOP = (
 # @scenario SC-debug-172
 def test_pause_as_pdb_leaves_its_loop_never_shows_a_running_script_as_stopped(tmp_path):
     require("python3")
-    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
-                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_OUT_OF_ITS_LOOP)) as w:
+    env, gate = _python_held(tmp_path, HELD_OUT_OF_ITS_LOOP)
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0, env_extra=env) as w:
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
-        w.key(CTRL_G + "r" + CTRL_G + "i", delay=3.0)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        _pdb_waits_there(w, gate)
+        w._drain(RUN_TO_THE_WAIT_S)                 # the signal reaches pdb there
         assert "did not stop" not in w.display()[-1], _text(w)
+        gate.open(1)
+        w._drain(RUN_TO_THE_WAIT_S)
         if "Paused" not in w.display()[-1]:
             w.key(CTRL_G, "i", delay=1.0)
         assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
@@ -244,13 +262,12 @@ SERVES = "def serve(f):\n    f()\n    while True:\n        pass\n\n\ndef spin():
 CALLS_A_SERVER = ("import sys\nsys.path.insert(0, 'site-packages')\nimport helper\n\n"
                   "def mine():\n    a = 1\n\nhelper.serve(mine)\n")
 SERVE_CALL_LINE = 8
-PDB_IS_SLOW_WHERE = (
-    "where = pdb.Pdb.do_where\n"
-    "def slow(self, arg):\n"
-    "    open('where.asked', 'w').close()\n"
-    "    time.sleep(2)\n"
-    "    return where(self, arg)\n"
-    "pdb.Pdb.do_w = pdb.Pdb.do_bt = pdb.Pdb.do_where = slow\n")
+HELD_AS_IT_SAYS_WHERE = ("real = pdb.Pdb.do_where\n"
+                         "def held(self, arg):\n"
+                         "    if os.path.exists('armed'):\n"
+                         "        %s\n"
+                         "    return real(self, arg)\n"
+                         "pdb.Pdb.do_w = pdb.Pdb.do_bt = pdb.Pdb.do_where = held\n")
 
 
 def _server(tmp_path):
@@ -282,15 +299,15 @@ def test_pause_after_a_step_off_a_callback_of_an_endless_library_loop_marks_his_
 def test_pause_while_pdb_is_asked_the_way_out_of_a_library_is_kept(tmp_path):
     require("python3")
     _server(tmp_path)
-    with WpeSession(str(tmp_path), CALLS_A_SERVER, filename="p.py", wait=2.0,
-                    env_extra=_python_that(tmp_path, PDB_IS_SLOW_WHERE)) as w:
+    env, gate = _python_held(tmp_path, HELD_AS_IT_SAYS_WHERE)
+    with WpeSession(str(tmp_path), CALLS_A_SERVER, filename="p.py", wait=2.0, env_extra=env) as w:
         _stop_on_line(w, CALLBACK_LINE)
         w.key(F8, delay=4.0)                       # the "--Return--" of mine, its own "where" done
-        (tmp_path / "where.asked").unlink(missing_ok=True)
+        (tmp_path / "armed").write_text("")
         w.key(F8, delay=0.2)
-        assert wait_until(w, lambda: (tmp_path / "where.asked").exists(), PAUSE_STOP_S,
-                          what="pdb asked where it stands"), _text(w)
+        _pdb_waits_there(w, gate)
         w.key(CTRL_G, "i", delay=0.5)
+        gate.open(1)
         assert _paused_on(w, SERVE_CALL_LINE), _text(w)
 
 
