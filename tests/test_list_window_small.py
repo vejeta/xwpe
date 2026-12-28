@@ -60,6 +60,54 @@ def test_the_window_list_is_whole_and_its_buttons_answer(tmp_path, cols, rows):
         _close_with_the_mouse(s, " Windows ")
 
 
+def _frame_top(s, title):
+    """(left corner, right corner) columns of the frame whose top row has @title."""
+    x, y = _where(s, title)
+    row = s.display()[y]
+    return row.rfind("l", 0, x), row.find("k", x), row
+
+
+@pytest.mark.parametrize("cols,rows,entry", [(30, 6, "Windows"), (30, 7, "entry.c"), (30, 8, "entry.c"),
+                                             (80, 7, "entry.c")])
+def test_the_window_list_of_a_very_low_screen_shows_an_entry(tmp_path, cols, rows, entry):
+    """At 6 rows the window has one row of entries: the list's own, which is the first."""
+    with WpeSession(str(tmp_path), SEED, filename="entry.c", cols=cols, rows=rows) as s:
+        _list_all(s)
+        _, y = _where(s, " Windows ")
+        inside = s.display()[y + 1:rows - 1]
+        assert any(entry in row for row in inside), "no entry in the list:\n" + _screen(s)
+
+
+@pytest.mark.parametrize("cols,rows", [(30, 10), (30, 24), (34, 15)])
+def test_a_screen_narrower_than_the_window_list_holds_its_whole_frame(tmp_path, cols, rows):
+    with WpeSession(str(tmp_path), SEED, cols=cols, rows=rows) as s:
+        _list_all(s)
+        left, right, row = _frame_top(s, " Windows ")
+        assert (left, right) == (0, cols - 1), "the frame is cut: %r\n%s" % (row, _screen(s))
+
+
+def test_a_screen_made_large_grows_the_window_list(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:
+        _list_all(s)
+        left, right, _ = _frame_top(s, " Windows ")
+        opening = right - left
+        s.resize(160, 48)
+        assert wait_until(s, lambda: _frame_top(s, " Windows ")[1] - _frame_top(s, " Windows ")[0] > opening + 10,
+                          WAIT, what="the list grown with the screen"), _screen(s)
+
+
+def test_a_button_with_no_row_is_not_drawn_above_the_window(tmp_path):
+    """At 7 rows the Project window has no row for its uppermost button, Options."""
+    (tmp_path / "demo.prj").write_text("CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tmain.c\n")
+    (tmp_path / "main.c").write_text(SEED)
+    with WpeSession(str(tmp_path), SEED, filename="main.c", cols=40, rows=7) as s:
+        _open_project(s)
+        s.key(ALT.WINDOW, delay=0.4)
+        s.key("p", delay=0.9)
+        assert _where(s, "q Project:"), _screen(s)
+        assert "Options" not in s.display()[0], "a button stands on the menu bar:\n" + _screen(s)
+
+
 @pytest.mark.parametrize("cols,rows", [(40, 15), (30, 10), (80, 8)])
 def test_a_screen_made_small_keeps_the_window_list_whole(tmp_path, cols, rows):
     with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:

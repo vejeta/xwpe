@@ -166,7 +166,30 @@ void e_fm_centered_geometry(FENSTER *f)
 #define LIST_Y        3
 #define LIST_W       35
 #define LIST_H       18
-#define LIST_LEAST_H  4     /* one row of names between the frame's rows */
+#define LIST_SHORT_H  6     /* a lower window starts its list under the frame, with no label above it */
+#define LIST_HEAD_ROWS 3    /* else the list starts this far down, under the blank row and the label */
+
+/** e_list_first_row - The screen row a list window's first entry stands on. */
+static int e_list_first_row(const FENSTER *f)
+{
+  if(f->e.y - f->a.y < LIST_SHORT_H)
+    return(f->a.y + 1);
+  return(f->a.y + LIST_HEAD_ROWS);
+}
+
+/** e_list_label - The word above a list, where the window has a row for one. */
+static void e_list_label(FENSTER *f, int x, WpeListKind kind)
+{
+  char *words = NULL;
+
+  if(kind == WPE_LISTKIND_FUNCTIONS)
+    words = "Functions:";
+  else if(kind == WPE_LISTKIND_FOUND)
+    words = "Directories:";
+  if(words == NULL || e_list_first_row(f) != f->a.y + LIST_HEAD_ROWS)
+    return;
+  e_pr_str(x, f->a.y + 2, words, f->fb->nt.fb, 0, 1, f->fb->nsnt.fb, f->fb->nt.fb);
+}
 
 /**
  * e_list_window_geometry - A list window's size and place for the screen as it is now.
@@ -182,10 +205,8 @@ void e_list_window_geometry(FENSTER *f)
   int h = LIST_H < MAXSLNS - 3 ? LIST_H : MAXSLNS - 3;
   int ax, ay;
 
-  if(h < LIST_LEAST_H)  h = LIST_LEAST_H;
   ax = LIST_X < MAXSCOL - 1 - w ? LIST_X : MAXSCOL - 1 - w;
-  ay = LIST_Y < MAXSLNS - 2 - h ? LIST_Y : MAXSLNS - 2 - h;
-  if(ay < 1)  ay = 1;
+  ay = LIST_Y < MAXSLNS - 2 - h ? LIST_Y : MAXSLNS - 2 - h;    /* h leaves row 1 at least */
   f->a = e_set_pnt(ax, ay);
   f->e = e_set_pnt(ax + w, ay + h);
 }
@@ -5100,7 +5121,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   fw->mye = f->e.y;
   fw->xa = f->a.x + 3;
   fw->xe = f->e.x - 13;
-  fw->ya = f->a.y + 3;
+  fw->ya = e_list_first_row(f);
   fw->ye = f->e.y - 1;
   fw->f = f;
   fw->ia = fw->nf = fw->nxfo = fw->nyfo = 0;
@@ -5158,18 +5179,13 @@ int e_data_schirm(FENSTER * f)
   fw->mya = f->a.y;
   fw->mye = f->e.y;
   fw->xa = f->a.x + 3;
-  fw->ya = f->a.y + 3;
+  fw->ya = e_list_first_row(f);
   fw->ye = f->e.y - 1;
 #ifdef PROG
   if(kind == WPE_LISTKIND_PROJECT_FILES)
     fw->df = e_p_df[0];
 #endif
-  if(kind == WPE_LISTKIND_FUNCTIONS)
-    e_pr_str(fw->xa, f->a.y + 2, "Functions:", f->fb->nt.fb, 0, 1,
-             f->fb->nsnt.fb, f->fb->nt.fb);
-  else if(kind == WPE_LISTKIND_FOUND)
-    e_pr_str(fw->xa, f->a.y + 2, "Directories:", f->fb->nt.fb, 0, 1,
-             f->fb->nsnt.fb, f->fb->nt.fb);
+  e_list_label(f, fw->xa, kind);
   e_mouse_bar(fw->xe, fw->ya, fw->ye - fw->ya, 0, fw->f->fb->em.fb);
   e_mouse_bar(fw->xa, fw->ye, fw->xe - fw->xa, 1, fw->f->fb->em.fb);
   e_pr_file_window(fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);

@@ -3268,6 +3268,9 @@ EXTRA_DIST = \
   tests/test_start_question_boxes.py \
   tests/test_start_question_net.py \
   tests/test_start_question_words.py \
+  tests/test_start_question_mends.py \
+  tests/x11/test_start_question_mends.py \
+  tests/wayland/test_start_question_mends.py \
   tests/test_start_question_low.py \
   tests/x11/test_start_question_low.py \
   tests/wayland/test_start_question_low.py \

@@ -146,23 +146,46 @@ void e_window_placed_by_user(FENSTER *f)
  * over it, where it opens on a screen of that size.  Only while the user
  * has not placed it: a File Manager the user moved or sized keeps its share
  * of the screen like any window.  A zoomed one stays zoomed, filling the
- * screen.  A list window (Windows, Project, Grep) has a place and size of its
- * own too, and is put inside the screen by them.
+ * screen.
  * Return: 1 when the window is placed by its kind's rule.
  */
 static int e_window_placed_by_its_kind(const FENSTER *fw)
 {
- return((fw->dtmd == DTMD_FILEMANAGER || fw->dtmd == DTMD_DATA)
-        && !fw->zoom && !fw->placed_by_user);
+ return(fw->dtmd == DTMD_FILEMANAGER && !fw->zoom && !fw->placed_by_user);
 }
 
-/** e_window_take_its_place - Put a window where its kind opens on the screen as it is. */
-static void e_window_take_its_place(FENSTER *fw)
+/**
+ * e_list_window_keep_whole - Put a scaled list window at its opening place when its share is too small.
+ * @fw: a window just scaled to the screen.
+ *
+ * What the user gets: a list (Windows, Project, Grep) grows with the screen as every window does, and on a
+ * small one stands where it opens there, with its title, names and buttons on the screen.  A window that is
+ * no list, zoomed, or placed by the user is left as it is.
+ */
+static void e_list_window_keep_whole(FENSTER *fw)
 {
- if (fw->dtmd == DTMD_DATA)
-  e_list_window_geometry(fw);
- else
-  e_fm_centered_geometry(fw);
+ POINT a = fw->a, e = fw->e;
+
+ if (fw->dtmd != DTMD_DATA || fw->zoom || fw->placed_by_user)
+  return;
+ e_list_window_geometry(fw);
+ if (e.x - a.x >= fw->e.x - fw->a.x && e.y - a.y >= fw->e.y - fw->a.y)
+ {
+  fw->a = a;
+  fw->e = e;
+ }
+}
+
+/** e_window_settle - What is left to do for a window scaled to a new screen: a list stays whole, a zoomed
+    window keeps the corners it now has. */
+static void e_window_settle(FENSTER *fw)
+{
+ e_list_window_keep_whole(fw);
+ if (fw->zoom)
+ {
+  fw->sa = fw->a;
+  fw->se = fw->e;
+ }
 }
 
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
@@ -188,7 +211,7 @@ void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
 
   if (e_window_placed_by_its_kind(fw))
   {
-   e_window_take_its_place(fw);
+   e_fm_centered_geometry(fw);
    continue;
   }
   fw->a.x = at_left   ? 0          : fw->a.x * MAXSCOL / old_scol;
@@ -221,12 +244,7 @@ void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
   if (fw->e.x >= MAXSCOL) fw->e.x = MAXSCOL - 1;
   if (fw->a.y < 1) fw->a.y = 1;
   if (fw->a.x < 0) fw->a.x = 0;
-
-  if (fw->zoom)
-  {
-   fw->sa = fw->a;
-   fw->se = fw->e;
-  }
+  e_window_settle(fw);
  }
  /* Separate stacked top-anchored text editors that ended up overlapping
     only because the minimum-height expansion grew them past their
@@ -2141,20 +2159,42 @@ static int e_startcmd_rows_push(e_startcmd_rows *r, char *row, int x)
 }
 
 /**
+ * e_startcmd_unit - The bytes of the next letter of a shown text that stay together on a row.
+ * @p/@len: the rest of the text in its printable form, @len bytes.
+ *
+ * The printable form writes what cannot be drawn as an escape (\n, \x1b, \u0301, \\): an escape is one unit,
+ * so a row never ends inside one, where its backslash would read as a doubled one with the wrap mark.
+ */
+static int e_startcmd_unit(const char *p, int len)
+{
+ EUtf8Cluster c;
+ int escape = 2;
+
+ if (p[0] != '\\' || len < 2)
+  return(e_utf8_cluster_at((const unsigned char *)p, len, &c));
+ if (p[1] == 'x')
+  escape = 4;
+ else if (p[1] == 'u')
+  escape = 6;
+ else if (p[1] == 'U')
+  escape = 10;
+ return(escape < len ? escape : len);
+}
+
+/**
  * e_startcmd_row_bytes - How many bytes of a shown text one row takes.
  * @p/@len: the text in its printable form, @len bytes; @cells: the row's room.
  *
  * Counted in the cells the letters are drawn in, so a letter two cells wide
- * is never drawn past the frame; at least one letter is always taken.
+ * is never drawn past the frame; at least one letter or escape is always taken.
  */
 static int e_startcmd_row_bytes(const char *p, int len, int cells)
 {
- EUtf8Cluster c;
  int take = 0, used = 0, letter;
 
  while (take < len)
  {
-  letter = e_utf8_cluster_at((const unsigned char *)p + take, len - take, &c);
+  letter = e_startcmd_unit(p + take, len - take);
   used += wpe_fit_span_cells(p + take, letter);
   if (used > cells && take > 0)
    break;
@@ -2464,6 +2504,7 @@ typedef struct {
  int gap;        /* 1 when the blank rows between the parts are kept, 0 on a short screen */
  int body;         /* the rows between the question and Folder:                             */
  int page, pages;  /* which page, from 0; one page is the whole box, with no page row        */
+ int width;        /* the box's width the rows of @parts were last laid out for, 0 before   */
  E_StartcmdHeight height_class;   /* how much of the box this screen has rows for           */
  int offer_run;    /* Run it is on this page: everything was read, and nothing withholds it   */
  int run_ok;       /* Run it may be offered at all: something to run, and nothing withholds it */
@@ -2525,6 +2566,22 @@ static void e_startcmd_page_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, 
 }
 
 /**
+ * e_startcmd_add_page_words - Put the page's number before the buttons.
+ * @o/@y: the box and the row; @line: the words; @room: the cells they have from the text's margin.
+ *
+ * In a narrow box "10/12" is wider than that room; it starts next to the frame then, so the number stays.
+ */
+static void e_startcmd_add_page_words(W_OPTSTR *o, int y, char *line, int room)
+{
+ int len = (int)strlen(line);
+
+ if (len <= room)
+  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ else if (len <= room + E_STARTCMD_MARGIN - 1)
+  e_add_txtstr(1, y, line, o);
+}
+
+/**
  * e_startcmd_add_page_row - The row that says which page this is, with the buttons that turn it.
  *
  * What the user gets: the buttons are whole on every screen; where the words
@@ -2543,8 +2600,7 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
  WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
  if ((int)strlen(line) > room)
   WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_SHORT_FMT, s->page + 1, s->pages);
- if ((int)strlen(line) <= room)
-  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ e_startcmd_add_page_words(o, y, line, room);
  if (s->page > 0)
   e_add_bttstr(back_x, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
  if (s->page + 1 < s->pages)
@@ -2603,10 +2659,17 @@ static void e_startcmd_fill_low(W_OPTSTR *o, const e_startcmd_view *v, const e_s
   e_startcmd_add_page_row(o, 1, s);
 }
 
-/** e_startcmd_fill_tiny - No row to read on: say why Run it is not there, and give the other answers. */
+/**
+ * e_startcmd_fill_tiny - No row to read on: say why Run it is not there, and give the other answers.
+ *
+ * What the user gets: a reason that no taller window would lift (the screen's width, a plan too long to read)
+ * is the one said; else the rows the text needs.
+ */
 static void e_startcmd_fill_tiny(W_OPTSTR *o, const e_startcmd_view *v, int text_w)
 {
- e_startcmd_add_line(o, 1, E_STARTCMD_TINY, text_w, NULL);
+ const char *why = v->reason && *v->reason ? v->reason : E_STARTCMD_TINY;
+
+ e_startcmd_add_line(o, 1, why, text_w, NULL);
  o->guard_row = 1;
  e_startcmd_add_buttons(o, E_STARTCMD_TINY_ROWS - 2, 0, v->offer_mine);
 }
@@ -2662,6 +2725,26 @@ static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e
 }
 
 /**
+ * e_startcmd_reading_row - The row of text the user is reading, for the layout about to be chosen.
+ * @s: the sheet as he last saw it; its parts are cut for the width now.
+ *
+ * What the user gets: after a new size he is never past a row he has not seen.  A wider box cuts the text
+ * into fewer rows, so it is read from the start again; a low screen had the question in its pages, which a
+ * taller one does not, so those rows are not counted.
+ * Return: the row, counted over the pages; 0 when the box was not paged or is wider now.
+ */
+static int e_startcmd_reading_row(e_startcmd_sheet *s)
+{
+ int width = e_startcmd_box_width(), wider = width > s->width;
+ int row = s->pages > 1 ? s->page * s->body : 0;
+
+ s->width = width;
+ if (s->height_class == E_STARTCMD_LOW)
+  row -= s->parts->head.n;
+ return(wider || row < 0 ? 0 : row);
+}
+
+/**
  * e_startcmd_choose_layout - Choose how the question is drawn on the screen as it is.
  * @s: the sheet; its parts are cut for the width now; receives the gap, the body, the pages, the page and
  * whether Run it is on it.
@@ -2674,7 +2757,7 @@ static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e
 static void e_startcmd_choose_layout(e_startcmd_sheet *s)
 {
  int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS;
- int first_row = s->pages > 1 ? s->page * s->body : 0;      /* where he is reading, counted in rows of text */
+ int first_row = e_startcmd_reading_row(s);                 /* where he is reading, counted in rows of text */
  int rows;
 
  s->pages = 1;
