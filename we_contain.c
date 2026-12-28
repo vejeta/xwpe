@@ -4648,7 +4648,9 @@ static const struct {
  { ".asdf/installs/rust", "credentials.toml" }, { ".asdf/installs/rust", "credentials" },
  { ".asdf/installs/nodejs", "etc/npmrc" },
  { ".local/share/mise/installs/node", "etc/npmrc" }, { ".local/share/mise/installs/nodejs", "etc/npmrc" },
- { ".nodenv/versions", "etc/npmrc" }
+ { ".nodenv/versions", "etc/npmrc" }, { ".volta/tools/image/node", "etc/npmrc" },
+ { ".nvm/versions/node", "etc/npmrc" }, { ".local/share/pnpm/nodejs", "etc/npmrc" },
+ { ".pyenv/versions", "pip.conf" }
 };
 #define CONTAIN_INSTALL_SECRETS (sizeof contain_install_secrets / sizeof contain_install_secrets[0])
 
@@ -5837,6 +5839,54 @@ static int contain_path_folders_make(WpeContainView *v, const char *path_env)
  return rc;
 }
 
+#define CONTAIN_MISE_SETTINGS  "mise/config.toml"
+#define CONTAIN_MISE_WHAT      "mise settings"
+#define CONTAIN_MISE_VERSIONS  "[tools]"
+
+/** contain_mise_line_fits - Is @line, leading blanks skipped, one a file of versions alone may hold? */
+static int contain_mise_line_fits(const char *line, int *in_tools)
+{
+ size_t n = strlen(CONTAIN_MISE_VERSIONS);
+
+ if (!*line || *line == '#' || *line == '\n' || *line == '\r')
+  return 1;
+ if (*line != '[')
+  return *in_tools;
+ *in_tools = strncmp(line, CONTAIN_MISE_VERSIONS, n) == 0;
+ return *in_tools;
+}
+
+/**
+ * contain_mise_versions_only - Does the file at @path name the versions to use and nothing else?
+ *
+ * The file may also set variables and tokens, so it is shown only when its one table is [tools].
+ */
+static int contain_mise_versions_only(const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG(CONTAIN_MISE_WHAT);
+ WpeReadOutcome o;
+ size_t len = 0;
+ char *text = wpe_read_text(path, &ask, &len, &o);
+ const char *line;
+ int in_tools = 0, fits = text && strlen(text) == len;
+
+ for (line = text; fits && line && *line; line = strchr(line, '\n'), line = line ? line + 1 : NULL)
+  fits = contain_mise_line_fits(line + strspn(line, " \t"), &in_tools);
+ free(text);
+ return fits;
+}
+
+/** contain_mise_show - Show mise the versions the user chose for every folder, when the file holds only them. */
+static int contain_mise_show(WpeContainView *v)
+{
+ char cfg[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (!contain_config_home(cfg, sizeof cfg) || wpe_path_join(path, sizeof path, cfg, CONTAIN_MISE_SETTINGS) != 0 ||
+     !contain_mise_versions_only(path))
+  return 0;
+ return contain_view_show_file(v, path);
+}
+
 /** contain_toolchains_make - Show the toolchains under the home and the PATH's folders, read-only. */
 static int contain_toolchains_make(WpeContainView *v, const char *path_env)
 {
@@ -5849,6 +5899,8 @@ static int contain_toolchains_make(WpeContainView *v, const char *path_env)
  for (i = 0; v->home[0] && contain_toolchain_files[i] && rc == 0; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0)
    rc = contain_view_show_file(v, dir);
+ if (rc == 0 && v->home[0])
+  rc = contain_mise_show(v);
  if (rc == 0)
   rc = contain_path_folders_make(v, path_env);
  return rc;
@@ -5873,16 +5925,16 @@ static int contain_user_reads_make(WpeContainView *v)
 /** contain_git_way_down - Bind over themselves the folders from the writable
  * place down to an entry's parent: a folder that is a mount point cannot be
  * renamed away (EBUSY), so a copy of the entry cannot be planted beside it.
- * @v: the view; @path: the entry (a .git folder or file, a bare folder). */
-static int contain_git_way_down(WpeContainView *v, const char *path)
+ * @v: the view; @places: the writable places; @path: the entry (a .git folder or file, a bare folder). */
+static int contain_git_way_down(WpeContainView *v, const WpeContainList *places, const char *path)
 {
  char dir[WPE_PATH_SIZE], *slash;
  size_t i, best = 0, n = 0;
 
- for (i = 0; i < v->roots.n; i++)
-  if (contain_inside(path, v->roots.v[i]) && strlen(v->roots.v[i]) > n) {
+ for (i = 0; i < places->n; i++)
+  if (contain_inside(path, places->v[i]) && strlen(places->v[i]) > n) {
    best = i + 1;
-   n = strlen(v->roots.v[i]);
+   n = strlen(places->v[i]);
   }
  if (!best)
   return 0;
@@ -5971,25 +6023,81 @@ static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
 }
 
 /**
+ * contain_git_may_show - May the folder @dir the entry @e leads to be shown?  One inside the workspace,
+ * yes; one outside it only when that repository itself says the entry's folder is a checkout of it, so a
+ * .git file or a commondir that came with a project opens no other repository of the user.  With @held,
+ * the writable places of a command that is only kept from planting, a folder outside them is left as it is.
+ */
+static int contain_git_may_show(const WpeContainView *v, const WpeGitEntry *e, const char *dir,
+                                const WpeContainList *held)
+{
+ if (held)
+  return contain_under_any(held, dir);       /* only what the command can already write */
+ return contain_under_any(&v->roots, dir) || wpe_git_claims(e->top, e->gitdir, e->common);
+}
+
+/**
  * contain_git_entry - Show one entry of the scan: its way down and its folders.
  *
  * What a config names (an include, a hooks folder, a filter) is not bound or
  * held here: a file of the workspace that git runs is the review's business,
  * marked from git's own answer, and the git folder itself is held by name.
+ *
+ * @held: NULL, or the places the user's own hosted command may write: then only an entry in them is
+ * shown again, its code-running names read-only, so its commits and stashes work and it plants nothing.
  */
-static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writable)
+static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writable, const WpeContainList *held)
 {
  if (e->kind == WPE_GIT_LINK)
   return 0;       /* a link cannot be a bind destination: it is checked after a command */
- if (!e->outside && contain_git_way_down(v, e->path))
+ if (held && !contain_under_any(held, e->path))
+  return 0;
+ if (!e->outside && contain_git_way_down(v, held ? held : &v->roots, e->path))
   return -1;
  if (e->kind == WPE_GIT_FILE && contain_list_add_existing(&v->ro, e->path))
   return -1;
- if (contain_git_form(v, e->gitdir, writable))
+ if (contain_git_may_show(v, e, e->gitdir, held) && contain_git_form(v, e->gitdir, writable))
   return -1;
- if (strcmp(e->common, e->gitdir) != 0 && contain_git_form(v, e->common, writable))
+ if (strcmp(e->common, e->gitdir) != 0 && contain_git_may_show(v, e, e->common, held) &&
+     contain_git_form(v, e->common, writable))
   return -1;
  return 0;
+}
+
+/** contain_git_hold_places - contain_git_entry for every repository the writable places hold. */
+static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places)
+{
+ size_t i, k;
+ int rc = 0;
+
+ for (i = 0; i < places->n && rc == 0; i++) {
+  WpeGitScan s;
+
+  if (wpe_git_scan(places->v[i], &s) != 0)
+   return -1;
+  for (k = 0; k < s.n && rc == 0; k++)
+   rc = contain_git_entry(v, &s.v[k], 1, places);
+  wpe_git_scan_free(&s);
+ }
+ return rc;
+}
+
+/** contain_git_hold_writable - Hold the repositories of the workspace and of the folders in AIHostWrite. */
+static int contain_git_hold_writable(WpeContainView *v)
+{
+ WpeContainList places;
+ size_t i;
+ int rc = 0;
+
+ memset(&places, 0, sizeof places);
+ for (i = 0; i < v->roots.n && rc == 0; i++)
+  rc = wpe_contain_list_add(&places, v->roots.v[i]);
+ for (i = 0; i < v->rw.n && rc == 0; i++)
+  rc = wpe_contain_list_add(&places, v->rw.v[i]);
+ if (rc == 0)
+  rc = contain_git_hold_places(v, &places);
+ wpe_contain_list_free(&places);
+ return rc ? -1 : 0;
 }
 
 /** contain_git_user_config - The user's own git settings, read-only (the identity a commit needs). */
@@ -6060,7 +6168,7 @@ static int contain_git_protect_make(WpeContainView *v, const WpeContainProfile *
   if (wpe_git_scan(v->roots.v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], p->with_git);
+   rc = contain_git_entry(v, &s.v[k], p->with_git, NULL);
   wpe_git_scan_free(&s);
  }
  return rc;
@@ -8834,7 +8942,7 @@ static int contain_view_show_toolchains(WpeContainView *v)
  for (i = 0; v->home[0] && contain_toolchain_files[i]; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0 && contain_view_show_file(v, dir))
    return -1;
- return 0;
+ return v->home[0] ? contain_mise_show(v) : 0;
 }
 
 #define CONTAIN_TRACE_GIT_NOT_SHOWN "contain repository not shown: "
@@ -8939,7 +9047,8 @@ static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const 
  e.outside = 1;
  contain_path_set(e.gitdir, sizeof e.gitdir, gitdir);
  contain_path_set(e.common, sizeof e.common, common);
- return contain_git_entry(v, &e, 0) ? -1 : 0;
+ contain_path_set(e.top, sizeof e.top, top);
+ return contain_git_entry(v, &e, 0, NULL) ? -1 : 0;
 }
 
 /** contain_git_note_show - Make the git note for the command's PATH @path and show it, read-only. */
@@ -9096,6 +9205,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
      contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_host_grants_make(v) ||
+     contain_git_hold_writable(v) ||
      contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
@@ -14902,6 +15012,7 @@ typedef struct ContainRun {
  int detached;              /* let go: nobody is called back, the watch is the run's own to finish */
  int64_t let_go_ms;         /* when it was let go (wpe_clock_ms), for the span a start waits for it */
  int timer;                 /* the loop's timer that looks again at a let-go run whose session is not gone yet */
+ int own_end;               /* the user's hosted command: its owner ends it, with the time to save, not the editor's end */
 } ContainRun;
 
 #define CONTAIN_EXIT_WAIT_MS   3000    /* the editor is leaving: how long a command's end is waited for */
@@ -16030,7 +16141,7 @@ void wpe_contain_end_sessions(void)
 
  contain_ending = 1;
  for (i = 0; i < CONTAIN_RUNS_MAX; i++)
-  if (contain_runs[i] && contain_runs[i]->armed)
+  if (contain_runs[i] && contain_runs[i]->armed && !contain_runs[i]->own_end)
    wpe_child_rest_end((int)contain_runs[i]->pgid, SIGKILL);
 }
 
@@ -16365,17 +16476,25 @@ static int contain_has_writable_view(const WpeContainProfile *p)
         wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
 }
 
+/** contain_is_hosted_command - Is this the user's own hosted command (AIHostCommand) in its sandbox? */
+static int contain_is_hosted_command(const WpeContainProfile *p)
+{
+ return p && p->view == WPE_CONTAIN_VIEW_HOST && p->engine == WPE_CONTAIN_ENGINE_COMMAND &&
+        wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
+}
+
 /**
  * contain_run_is_watched - Is what this profile's command leaves looked at when it ends?
  * @p: the profile.
  *
- * The assistant's own commands are, and so is the user's commit from the
- * review, the one editor git whose git folder is writable: anything it leaves
- * that git would run later is set aside and said.
+ * The assistant's own commands are, and so are the user's own hosted command
+ * and the user's commit from the review, the one editor git whose git folder is
+ * writable: anything they leave that git would run later is set aside and said.
  */
 static int contain_run_is_watched(const WpeContainProfile *p)
 {
- return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT;
+ return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT ||
+        p->engine == WPE_CONTAIN_ENGINE_COMMAND;      /* the user's own hosted command */
 }
 
 /** Why contain_run_make refused a start. */
@@ -16439,7 +16558,8 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
                                    const char *home, const char *held)
 {
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
- run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
+ run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT ||
+                                 p->engine == WPE_CONTAIN_ENGINE_COMMAND, home, held);
  return contain_look_refusal(contain_look_end());
 }
 
@@ -16464,28 +16584,29 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
  ContainRun *run;
  char held[WPE_PATH_SIZE], here[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
  const char *start = contain_workspace_of(spec, here, sizeof here);
- int slot, views = contain_has_writable_view(p);
+ int slot, views = contain_has_writable_view(p), watched = views || contain_is_hosted_command(p);
 
- if ((!views && !given_room) || !start || contain_run_slot() < 0)
+ if ((!watched && !given_room) || !start || contain_run_slot() < 0)
   return NULL;
  run = calloc(1, sizeof *run);
  if (!run)
   return NULL;
  run->timer = WPE_TIMER_NONE;
+ run->own_end = contain_is_hosted_command(p);
  if (!contain_state[0] || wpe_path_join(held, sizeof held, contain_state, CONTAIN_HELD_SUB) != 0)
   held[0] = '\0';
  if (wpe_user_home(home, sizeof home) != 0)
   home[0] = '\0';
  if (wpe_path_copy(run->workspace, sizeof run->workspace, start) != 0)
   run->workspace[0] = '\0';          /* a name that does not fit is left out of the notes */
- if (views && contain_run_is_watched(p))
+ if (watched && contain_run_is_watched(p))
   *refused = contain_run_look_before(run, p, start, home, held);
  if (*refused != CONTAIN_REFUSED_NONE) {
   contain_look_say_refusal(*refused);      /* the journal is not written: contain_run_drop leaves nothing */
   contain_run_drop(run);
   return NULL;
  }
- if (views && contain_run_is_watched(p) && contain_state[0] && contain_journal_write(run) != 0) {
+ if (watched && contain_run_is_watched(p) && contain_state[0] && contain_journal_write(run) != 0) {
   contain_notes_add(CONTAIN_JOURNAL_REFUSAL, NULL);
   contain_run_drop(run);
   *refused = CONTAIN_REFUSED_RECORD;

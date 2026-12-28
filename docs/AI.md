@@ -2227,7 +2227,15 @@ project that leads out counts as outside) and judges where a path really lands:
   passwords and `~/.netrc` are hidden as they are when the command starts. If
   your home is in `AIHostRead` and one of them is written or replaced after
   that, the command can read it: start the session again.
-  A folder below a checkout's top gets no repository. Anything else it needs from your home, a script or a data
+  A folder below a checkout's top gets no repository. In a repository it may
+  write (your workspace's own, or one inside an `AIHostWrite` folder) it can
+  commit, add and stash, but hooks, `config` and `info` stay read-only, so it
+  leaves nothing there for your next `git` to run; what it adds to your
+  workspace's repository that `git` would run is set aside and said in the pane
+  when the session ends. A login kept inside an install of Volta, nvm, pnpm or
+  pyenv stays hidden. `~/.config/mise/config.toml` is shown read-only when its
+  only table is `[tools]`; with anything else in it, it stays hidden. Anything
+  else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >

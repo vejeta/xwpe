@@ -24812,6 +24812,19 @@ static char *ai_result_end_with(char *result, char *note)
  return joined;
 }
 
+/** ai_say_notes_in - Put the lines of the watch in the pane of @f (NULL: the trace alone). */
+static void ai_say_notes_in(FENSTER *f, const char *notes)
+{
+ char *line, *save = NULL, *copy = strdup(notes);
+
+ for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+  if (f)
+   ai_pane(f, line, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent watch: %s", line);
+ }
+ free(copy);
+}
+
 /**
  * ai_say_watch_notes - Put the lines the watch set aside in the task's pane and the trace.
  * @op: the task the lines belong to; @notes: the lines, one per row (not changed).
@@ -24821,14 +24834,7 @@ static char *ai_result_end_with(char *result, char *note)
  */
 static void ai_say_watch_notes(ai_async_op *op, const char *notes)
 {
- char *line, *save = NULL, *copy = strdup(notes);
-
- for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
-  if (op && e_window_is_open(op->cn, op->f))
-   ai_pane(op->f, line, AI_ROLE_ERROR, 1);
-  wpe_ai_trace("agent watch: %s", line);
- }
- free(copy);
+ ai_say_notes_in(op && e_window_is_open(op->cn, op->f) ? op->f : NULL, notes);
 }
 
 /**
@@ -28581,6 +28587,7 @@ static int e_ai_plan(FENSTER *f)
 static wpe_host *g_host;                /* the live session, or NULL */
 static ECNT     *g_host_cn;             /* container, for liveness checks */
 static FENSTER  *g_host_win;            /* pane's anchor window */
+static ECNT     *g_host_over_cn;        /* the desktop of the last session, for what is said after its end */
 static char     *g_host_root;           /* the folder the engine was started in, malloc'd */
 static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
@@ -28984,6 +28991,20 @@ static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it,
 static void host_works_over(void);
 
 /**
+ * host_say_what_was_set_aside - Say in the pane what the watch moved out of the workspace's git folder
+ * once the session's engine was gone, so a hook or a setting it left is never a silent thing.
+ */
+static void host_say_what_was_set_aside(void)
+{
+ char *notes = wpe_contain_notes_take();    /* the run's look was made when the engine's end was reported */
+
+ if (!notes)
+  return;
+ ai_say_notes_in(g_host_over_cn ? ai_pane_existing(g_host_over_cn) : NULL, notes);
+ free(notes);
+}
+
+/**
  * host_session_over - The engine is gone and writes no more: what its session changed is shown.
  *
  * What the user gets: whatever ended it, he sees the review, and a review left from before it comes back after it.
@@ -28992,6 +29013,7 @@ static void host_works_over(void);
  */
 static void host_session_over(void)
 {
+ host_say_what_was_set_aside();
  host_works_over();
  wpe_ai_checkpoint_engine(0);
  wpe_ai_checkpoint_run_over();
@@ -29101,6 +29123,7 @@ static void e_ai_host_end(const char *why)
  }
  if (g_host_turn)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
+ g_host_over_cn = g_host_cn;
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
  if (at_rest)

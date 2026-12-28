@@ -5479,7 +5479,9 @@ static void test_logins_kept_inside_a_toolchain_or_beside_another_configuration_
 {
 	static const char *const secrets[] = { "home/.asdf/installs/rust/1.80/credentials.toml",
 		"home/.asdf/installs/nodejs/20/etc/npmrc", "home/.local/share/mise/installs/node/20/etc/npmrc",
-		"home/.nodenv/versions/20/etc/npmrc", "home/.config/git/credentials" };
+		"home/.nodenv/versions/20/etc/npmrc", "home/.volta/tools/image/node/20/etc/npmrc",
+		"home/.nvm/versions/node/v20/etc/npmrc", "home/.local/share/pnpm/nodejs/20/etc/npmrc",
+		"home/.pyenv/versions/3.12/pip.conf", "home/.config/git/credentials" };
 	WpeContainView v;
 	char root[PATH_MAX], p[PATH_MAX], dir[PATH_MAX], home[PATH_MAX], other[PATH_MAX], *slash;
 	size_t i;
@@ -5509,6 +5511,93 @@ static void test_logins_kept_inside_a_toolchain_or_beside_another_configuration_
 	hv_path(p, sizeof p, root, "home/.config/git");
 	chk("~/.config/git holds a credential", wpe_contain_holds_credentials(p), 1);
 	unsetenv("XDG_CONFIG_HOME");
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-mise-versions */
+static void test_the_version_managers_settings_are_shown_only_when_they_name_versions(void)
+{
+	static const struct {
+		const char *what, *text;
+		int shown;
+	} files[] = {
+		{ "versions only", "# mine\n[tools]\nnode = \"22\"\n\npython = \"3.12\"\n", 1 },
+		{ "an environment beside them", "[tools]\nnode = \"22\"\n[env]\nTOKEN = \"x\"\n", 0 },
+		{ "a setting before them", "env.TOKEN = \"x\"\n[tools]\nnode = \"22\"\n", 0 },
+		{ "a table of its own", "[settings]\ngithub_token = \"x\"\n", 0 },
+	};
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "home/.config/mise");
+	hv_path(p, sizeof p, root, "home/.config/mise/config.toml");
+	for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+		mk_file(p, files[i].text);
+		hv_made(&v, &wpe_contain_host_command, root, "ws");
+		chk(files[i].what, list_has(&v.ro, p), files[i].shown);
+		wpe_contain_view_free(&v);
+		hv_made(&v, &wpe_contain_tool, root, "ws");
+		chk(files[i].what, list_has(&v.ro, p), files[i].shown);
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
+
+/** tool_sees - How a command of the editor's own agent in @root/ws gets @root/@git: 0 not at all. */
+static int tool_sees(const char *root, const WpeContainProfile *profile, const char *git)
+{
+	WpeContainView v;
+	char p[PATH_MAX];
+	size_t i, n;
+	int seen = 0;
+
+	if (hv_made(&v, profile, root, "ws") != 0)
+		return -1;
+	hv_path(p, sizeof p, root, git);
+	n = strlen(p);
+	for (i = 0; i < v.rw.n; i++)
+		seen |= strncmp(v.rw.v[i], p, n) == 0 && (v.rw.v[i][n] == '\0' || v.rw.v[i][n] == '/');
+	for (i = 0; i < v.ro.n; i++)
+		seen |= strncmp(v.ro.v[i], p, n) == 0 && (v.ro.v[i][n] == '\0' || v.ro.v[i][n] == '/');
+	wpe_contain_view_free(&v);
+	return seen;
+}
+
+/* @scenario SC-ai-contain-git-entry-claimed */
+static void test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it(void)
+{
+	const WpeContainProfile *const profiles[] = { &wpe_contain_tool, &wpe_contain_tool_git };
+	char root[PATH_MAX], p[PATH_MAX], text[PATH_MAX * 2];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_git_folder(root, "ws/.git", "");
+	hv_git_folder(root, "home/other/.git", "");
+	hv_dirs(root, "ws/planted");
+	hv_pointer(root, "ws/planted", "home/other/.git");
+	hv_git_folder(root, "home/second/.git", "");
+	hv_git_folder(root, "ws/nested/.git", "");
+	hv_path(p, sizeof p, root, "ws/nested/.git/commondir");
+	snprintf(text, sizeof text, "%s/home/second/.git\n", root);
+	mk_file(p, text);
+	/* a checkout of its own at home/wt2: the folder names that one back, not the planted entry */
+	hv_worktree(root, "home/third", "home/wt2", "home/wt2");
+	hv_dirs(root, "ws/borrowed");
+	hv_pointer(root, "ws/borrowed", "home/third/.git/worktrees/w");
+	for (i = 0; i < sizeof profiles / sizeof profiles[0]; i++) {
+		chk("a planted .git file opens nothing", tool_sees(root, profiles[i], "home/other/.git"), 0);
+		chk("nor a planted commondir", tool_sees(root, profiles[i], "home/second/.git"), 0);
+		chk("nor another checkout's worktree folder", tool_sees(root, profiles[i], "home/third/.git"), 0);
+		chk("the workspace's own repository is shown", tool_sees(root, profiles[i], "ws/.git"), 1);
+	}
+	hv_worktree(root, "home/fourth", "ws/linked", "ws/linked");
+	chk("a worktree that is named back is shown", tool_sees(root, &wpe_contain_tool_git, "home/fourth/.git"), 1);
 	hv_restore(root);
 }
 
@@ -12599,6 +12688,8 @@ int main(int argc, char **argv)
 	test_only_the_workspaces_own_repository_is_shown_and_read_only();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
+	test_the_version_managers_settings_are_shown_only_when_they_name_versions();
+	test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

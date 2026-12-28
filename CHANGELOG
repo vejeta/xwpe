@@ -30,6 +30,15 @@ Bugs fixed in 1.6.x:
   was not found by that command.
 * ~/.config/git/credentials, the passwords git stores, is hidden like
   ~/.git-credentials, also when you list your home.
+* A hosted command of your own could leave hooks and settings in your
+  workspace's repository, or one in AIHostWrite, for your next git to run.
+  They are now read-only for it, and what it adds is set aside and said.
+* A sandboxed command could open another repository of yours through a .git
+  file or commondir planted inside the workspace.
+* Logins inside Volta, nvm, pnpm and pyenv installs are hidden from sandboxed
+  commands.  mise's config.toml is shown to them when it names only versions.
+* In a repository outside the workspace, an interrupt sent to a sandboxed
+  command's git reaches it, and its descriptors are its own.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

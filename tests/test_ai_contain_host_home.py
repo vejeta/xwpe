@@ -235,6 +235,66 @@ def test_a_folder_in_aihostwrite_is_writable(tmp_path, home):
     assert run.report["read"][str(shown / "b.txt")] == "data-content"
 
 
+# What a command plants in a repository it may write, for the user's next git to run or follow.
+OWN_PLANTS = {
+    "hook": "printf '#!/bin/sh\\necho planted\\n' > {g}/hooks/pre-commit && chmod +x {g}/hooks/pre-commit",
+    "config": "printf '[core]\\n\\tfsmonitor = planted\\n' >> {g}/config",
+    "attributes": "echo '* filter=planted' > {g}/info/attributes",
+}
+OWN_WORK = ("cd {r} && echo more >>t.c && git add t.c && git commit -qm work && echo again >>t.c && "
+            "git stash -q && git log --format=%s")
+
+
+def _repository(folder):
+    """A repository at @folder with one commit and an identity of its own."""
+    folder.mkdir(parents=True, exist_ok=True)
+    _git(folder, "init", "-q")
+    _git(folder, "config", "user.name", "p")
+    _git(folder, "config", "user.email", "p@x")
+    (folder / "t.c").write_text(SEED)
+    _git(folder, "add", "t.c")
+    _git(folder, "commit", "-q", "-m", "seed")
+
+
+# @scenario SC-ai-contain-host-own-git
+@pytest.mark.parametrize("where", ["workspace", "listed"])
+def test_the_hosted_command_plants_nothing_in_a_repository_it_may_write(tmp_path, home, where):
+    listed = _extra(tmp_path, "data", {})
+    repo = tmp_path / "ws" if where == "workspace" else listed / "proj"
+    plants = [plant.format(g=repo / ".git") for plant in OWN_PLANTS.values()]
+    work = OWN_WORK.replace("{r}", _quote(repo))
+    before = {}
+
+    def prepare(run):
+        _repository(repo)
+        before["config"] = (repo / ".git" / "config").read_bytes()
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": plants + [work]},
+              env_more={"XWPE_AI_HOST_WRITE": str(listed)})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert not (repo / ".git" / "hooks" / "pre-commit").exists(), run.report["run"]
+    assert (repo / ".git" / "config").read_bytes() == before["config"], run.report["run"]
+    assert not (repo / ".git" / "info" / "attributes").exists(), run.report["run"]
+    assert run.report["run"][work] == [0, "work\nseed\n"], run.report["run"][work]
+
+
+# @scenario SC-ai-contain-host-own-git-said
+def test_what_the_hosted_command_adds_to_its_workspaces_git_folder_is_set_aside_and_said(tmp_path, home):
+    repo = tmp_path / "ws"
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    plant = ("mkdir -p {h} && printf '#!/bin/sh\\n' > {h}/pre-commit && chmod +x {h}/pre-commit"
+             .format(h=repo / ".git" / "hooks"))
+
+    def prepare(run):
+        _repository(repo)
+        shutil.rmtree(repo / ".git" / "hooks")
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [plant]}, needles=("pre-commit",))
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert not hook.exists(), "the planted hook waits for the user's next git:\n" + run.pane
+    assert "hooks" in run.pane, run.pane
+
+
 # @scenario SC-ai-contain-p5a-host-read-env
 def test_the_environment_twin_of_aihostread_lists_a_folder(tmp_path, home):
     shown = _extra(tmp_path, "envnotes", {"c.txt": "env-content"})
@@ -728,7 +788,7 @@ p.wait()
 """
 
 
-# @scenario SC-ai-contain-git-note-ended
+# @scenario SC-ai-contain-git-note-interrupt
 @pytest.mark.parametrize("name", ["SIGINT", "SIGQUIT"])
 def test_an_interrupt_or_a_quit_sent_to_git_by_its_process_id_ends_git(tmp_path, home, name):
     command = _OWN + _HOOK % _SAY_AND_STAY + "%s /tmp/signaller.py %s" % (_quote(sys.executable), name)
@@ -743,7 +803,7 @@ def test_an_interrupt_or_a_quit_sent_to_git_by_its_process_id_ends_git(tmp_path,
     assert said == ["rc=-%d" % getattr(signal, name), "git-gone"], "%s: %s" % (name, said)
 
 
-# @scenario SC-ai-contain-git-note-env
+# @scenario SC-ai-contain-git-note-descriptor
 def test_a_descriptor_the_command_passes_to_git_is_the_one_its_hook_reads(tmp_path, home):
     command = (_OWN + _HOOK % "'cat <&3 >/tmp/w/hook-saw'" + "echo passed >three && "
                "git -c user.name=q -c user.email=q@x commit -qm x 3<three && cat hook-saw")
