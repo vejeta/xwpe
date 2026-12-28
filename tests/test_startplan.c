@@ -4150,10 +4150,34 @@ static void case_adapter_terminal(void)
  wpe_startplan_free(without);
 }
 
+/* The words that set gdb up for the editor are not in the command the box
+   shows, and run all the same; a word of the user's or the folder's that reads
+   the same is shown. */
+static void case_adapter_settings(void)
+{
+ WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "gdb");
+ int i, shown = 0, ran = 0;
+
+ expect_int("the adapter's words go in", wpe_startplan_adapter_words(p, wpe_startplan_gdb_dap_argv), 0);
+ while (wpe_startplan_gdb_dap_argv[ran])
+  ran++;
+ expect_int("every word runs", p->nword, ran);
+ for (i = 0; i < p->nword; i++)
+  shown += wpe_startplan_word_is_shown(p, i);
+ expect_int("only the program and its mode are shown", shown, 2);
+ expect_int("the mode is shown", wpe_startplan_word_is_shown(p, 1), 1);
+ wpe_startplan_word(p, p->word[2].text, WPE_WORD_OPTION, WPE_FROM_USER, NULL);
+ wpe_startplan_word(p, p->word[5].text, WPE_WORD_OPTION, WPE_FROM_FOLDER, "./xwperc");
+ expect_int("the user's own switch is shown", wpe_startplan_word_is_shown(p, p->nword - 2), 1);
+ expect_int("the folder's command is shown", wpe_startplan_word_is_shown(p, p->nword - 1), 1);
+ wpe_startplan_free(p);
+}
+
 int main(void)
 {
  test_watchdog_arm("test_startplan", MAIN_GUARD_S);
  setup();
+ case_adapter_settings();
  case_adapter_own();
  case_adapter_terminal();
  case_pdb_env();

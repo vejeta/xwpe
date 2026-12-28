@@ -10079,22 +10079,6 @@ static WpeStartPlan *e_d_plan_own_debugger(FENSTER *f, int own)
 }
 
 /**
- * e_d_plan_word_shown - Does the box name this word of the command line?
- * @p: the plan; @i: the word's index.
- *
- * The program of a debugger that starts apart is named on a line of its own
- * ("Debugs:"), so it is left out of the command, whether the debugger takes
- * it as a word (pdb) or the editor loads it (gdb).
- * Return: 1 when the word is part of the command shown.
- */
-static int e_d_plan_word_shown(const WpeStartPlan *p, int i)
-{
- if (wpe_startplan_word_is_guard(p, i) || wpe_startplan_word_is_once(p, i))
-  return(0);
- return(!(wpe_startplan_is_apart(p) && p->word[i].role == WPE_WORD_OPERAND));
-}
-
-/**
  * e_d_plan_shown - The debugger's command line as the box shows it.
  * @p: the plan.
  * Return: the words joined by blanks, malloc'd, or NULL out of memory.
@@ -10112,7 +10096,7 @@ static char *e_d_plan_shown(const WpeStartPlan *p)
  text[0] = '\0';
  for (i = 0; i < p->nword; i++)
  {
-  if (!e_d_plan_word_shown(p, i))
+  if (!wpe_startplan_word_is_shown(p, i))
    continue;
   if (text[0])
    strcat(text, " ");
@@ -12762,15 +12746,12 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
 {
  const char *tool = e_d_dap_tool(argv[0]);
  WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, tool);
- int i;
 
  if (!p)
   return(NULL);
  if (cwd)
   wpe_startplan_contain(p, E_D_DAP_ROW_KEY, e_d_dap_row_program(argv[0]), cwd, NULL);
- wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, WPE_FROM_USER, NULL);
- for (i = 1; argv[i]; i++)
-  wpe_startplan_word(p, argv[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ wpe_startplan_adapter_words(p, argv);
  if (program && program[0])
   wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
                      NULL);
