@@ -1966,7 +1966,71 @@ static int dap_is_refused_mark_word(const char *txt)
                 strlen(DAP_PENDING_WORD)) == 0;
 }
 
-#define DAP_START_WORDS_MAX 8192   /* the most of the start's stderr that is kept */
+/* The signs gdb puts before a warning and an error, each with its blank. */
+static const char *const dap_gdb_signs[] =
+{ "\xe2\x9a\xa0\xef\xb8\x8f ", "\xe2\x9d\x8c\xef\xb8\x8f " };
+#define DAP_GDB_SIGNS (sizeof dap_gdb_signs / sizeof dap_gdb_signs[0])
+
+/**
+ * dap_before_sign - Where the word at @word begins, its sign counted.
+ * @txt: the line; @word: a word within it.
+ * Return: the sign's first byte when one stands before @word, else @word.
+ */
+static const char *dap_before_sign(const char *txt, const char *word)
+{
+ size_t i, n;
+
+ for (i = 0; i < DAP_GDB_SIGNS; i++)
+ {
+  n = strlen(dap_gdb_signs[i]);
+  if ((size_t)(word - txt) >= n && !memcmp(word - n, dap_gdb_signs[i], n))
+   return word - n;
+ }
+ return word;
+}
+
+/**
+ * dap_names_the_place - Does gdb's line for a mark go on to say where it put
+ * it: ": file F, line N." or "(N locations)"?
+ * @word: a text that dap_is_mark_word() took.
+ */
+static int dap_names_the_place(const char *word)
+{
+ if (strstr(word, " locations)\n"))
+  return 1;
+ return strstr(word, ": file ") && strstr(word, ", line ");
+}
+
+/**
+ * dap_glued_mark_word - gdb's word for a mark, written after a line the
+ * program had not finished: the two share one pipe when the program has no
+ * terminal.
+ * @txt: the text of an output event.
+ *
+ * Here gdb's word is inside the line, where the program's own words may
+ * speak of breakpoints too, so only gdb's whole form counts: the mark with
+ * its place, the pending one, or a warning with its sign.
+ * Return: where gdb's word begins, its sign counted; NULL when there is none.
+ */
+static const char *dap_glued_mark_word(const char *txt)
+{
+ const char *p, *at;
+
+ for (p = txt + 1; *txt && *p; p++)
+ {
+  at = dap_before_sign(txt, p);
+  if (dap_is_mark_word(p) && dap_names_the_place(p))
+   return at;
+  if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)) == 0 &&
+      dap_is_refused_mark_word(p))
+   return at;
+  if (at != p && dap_is_refused_mark_word(p))
+   return at;
+ }
+ return NULL;
+}
+
+#define DAP_START_WORDS_MAX 8192  /* the most of the start's stderr that is kept */
 
 /**
  * dap_keep_start_words - Keep what the adapter says on stderr before the
@@ -2047,6 +2111,35 @@ static void dap_tail_answered(e_dap_session *s, struct json_object *m)
 }
 
 /**
+ * dap_program_is_still - Is the program stopped, its place known or asked?
+ * @s: the session.
+ */
+static int dap_program_is_still(const e_dap_session *s)
+{
+ return s->run == DAP_RUN_STOPPED || s->run == DAP_RUN_LOCATING;
+}
+
+/**
+ * dap_forward_before_gdbs_word - A line with gdb's word glued after the
+ * program's unfinished text: the host is given the program's text alone.
+ * @s: the session; @txt: the line.
+ * Return: 1 when @txt held gdb's word, 0 when it is left to be forwarded.
+ */
+static int dap_forward_before_gdbs_word(e_dap_session *s, const char *txt)
+{
+ const char *word = dap_glued_mark_word(txt);
+ char *left;
+
+ if (!word)
+  return 0;
+ left = strndup(txt, (size_t)(word - txt));
+ if (left && *left)
+  s->host.on_output(left, s->host.ud);
+ free(left);
+ return 1;
+}
+
+/**
  * dap_output_event - One "output" event: the program's words to the host.
  * @s: the session; @body: the event's body.
  *
@@ -2062,8 +2155,9 @@ static void dap_tail_answered(e_dap_session *s, struct json_object *m)
  * event that says the debuggee runs.  So does its one line for a mark it
  * sets at a stop ("Breakpoint 2 at 0x...: file p.rs, line 8.", said just
  * after the answer to the setBreakpoints that caused it): it is told by its
- * shape while the program is stopped, and the program's own words, late or
- * not, still go on.  An adapter with a pty for the program
+ * shape while the program is stopped, also where it follows a line the
+ * program had not finished, and the program's own words, late or not, still
+ * go on.  An adapter with a pty for the program
  * (dlv) sends the program's own words there instead, not here.
  */
 static void dap_output_event(e_dap_session *s, struct json_object *body)
@@ -2084,9 +2178,14 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
   return;
  if (s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0)
   return;     /* the program writes to its terminal: these are the adapter's words */
- if (s->run == DAP_RUN_STOPPED &&
-     (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt)))
-  return;      /* gdb's word for the mark it set, or could not set, at this stop */
+ if (dap_program_is_still(s))
+ {
+  if (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt))
+   return;     /* gdb's word for the mark it set, or could not set, here */
+  if (s->exit_query && !s->program_tty && strcmp(cat, DAP_OUT_STDOUT) == 0 &&
+      dap_forward_before_gdbs_word(s, txt))
+   return;
+ }
  s->host.on_output(txt, s->host.ud);
 }
 

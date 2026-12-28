@@ -1271,6 +1271,77 @@ static void test_a_program_with_a_terminal_is_never_asked_for_its_line(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* One "stdout" event of gdb's, and what the host is given of it. */
+static void gdb_writes(int conn, e_dap_session *s, struct seen *r,
+                       const char *json_text)
+{
+ char buf[ADAPTER_BUF];
+
+ r->out[0] = '\0';
+ snprintf(buf, sizeof buf,
+          "{\"seq\":9,\"type\":\"event\",\"event\":\"output\",\"body\":"
+          "{\"category\":\"stdout\",\"output\":\"%s\"}}", json_text);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+}
+
+/* With no terminal the program's unfinished line and gdb's word for a mark it
+ * set share one pipe and come as one line: the program's text is shown, gdb's
+ * word is not.  A line of the program that only speaks of a breakpoint stays.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_glued_to_an_unfinished_line_is_cut_off(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, asked = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ gdb_writes(conn, s, &r, "start" "Breakpoint 2 at 0x1189: file p.c, line 8.\\n");
+ CHECK(!strcmp(r.out, "start"), "gdb's word for a mark it set is glued on");
+ gdb_writes(conn, s, &r, "name? " "\\u274c\\ufe0f Breakpoint 3 (p.c:9) pending.\\n");
+ CHECK(!strcmp(r.out, "name? "), "gdb's word for a pending mark is glued on");
+ gdb_writes(conn, s, &r,
+            "age? \\u26a0\\ufe0f No compiled code for line 40 in file p.c.\\n");
+ CHECK(!strcmp(r.out, "age? "), "gdb's word for a line with no code is glued on");
+ gdb_writes(conn, s, &r, "see Breakpoint 1 at 0x12 in the manual\\n");
+ CHECK(!strcmp(r.out, "see Breakpoint 1 at 0x12 in the manual\n"),
+       "a line of the program was cut");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* gdb writes that word while the stop is still being located.
+ * @scenario SC-debug-05 */
+static void test_gdbs_word_before_the_stop_is_located_is_not_shown(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_exit_query(s, "p $_exitsignal");
+ e_dap_forward_output(s);       /* the program has run since its start */
+ stopped_event(buf, sizeof buf, "step", 1);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ (void)expect_request(conn, &rd, "stackTrace");
+ gdb_writes(conn, s, &r, "start" "Breakpoint 2 at 0x1189: file p.c, line 8.\\n");
+ CHECK(!strcmp(r.out, "start"), "gdb's word came through before the place did");
+ end_session(s, conn, lfd, &rd);
+}
+
 #define NOTHING_SENT_MS 200     /* a look for a request that must not come */
 
 /* A mark still out from a stop is not taken for the end's: the disconnect
@@ -4339,6 +4410,8 @@ int main(int argc, char **argv)
  RUN(test_an_unanswered_line_question_holds_no_key);
  RUN(test_a_program_with_a_terminal_is_never_asked_for_its_line);
  RUN(test_the_end_waits_for_its_own_line_mark);
+ RUN(test_gdbs_word_glued_to_an_unfinished_line_is_cut_off);
+ RUN(test_gdbs_word_before_the_stop_is_located_is_not_shown);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_a_breakpoint_not_taken_with_no_words_says_so);
  RUN(test_frame_path_longer_than_1023_is_kept_whole);
