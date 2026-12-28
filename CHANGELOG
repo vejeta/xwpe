@@ -76,8 +76,9 @@ Bugs fixed in 1.6.x:
 * Behind the question and the report of Search > Replace, a long line that
   is shown in several rows could have a row that ended early.  Its rows are
   filled before the box opens.
-* Find in Selected Text with no block marked did not say why nothing was found.
-  It says that nothing is marked, as Replace does.
+* Find in Selected Text with no block marked could search the whole text, or
+  find nothing without saying why.  It says that nothing is marked, as Replace
+  does, and so do Ctrl-L and Shift-F3 when they repeat such a search.
 * Replace offers Selected Text always, as Find does.  It was missing for a
   block that ends on the first line and with no block, so Alt-S did nothing and
   Change All went on to the end of the text.  With nothing marked it now says

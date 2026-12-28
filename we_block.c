@@ -3308,18 +3308,18 @@ static void e_find_say_not_found(FENSTER *f)
 
 static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd);
 
-/*   find again   */
-int e_rep_search(FENSTER *f)
+/**
+ * e_search_on - Go to the next hit of the search in the text window @f and
+ * show it, or say that there is none.
+ * Return: 1 when a hit was found.
+ */
+static int e_search_on(FENSTER *f)
 {
- SCHIRM *s;
- BUFFER *b;
+ SCHIRM *s = e_window_screen(f);
+ BUFFER *b = e_window_text(f);
  FIND *fd = &(f->ed->fd);
- int i, row;
+ int row;
 
- f = e_blk_text_window(f, wpe_action_name(WPE_ACT_SEARCH_AGAIN));
- if (f == NULL)
-  return(0);
- b = e_window_text(f);  s = e_window_screen(f);
  e_find_step_off_turned_hit(b, fd);
  if (e_find_next(b, s, fd))
  {
@@ -3341,6 +3341,21 @@ int e_rep_search(FENSTER *f)
 #define E_FIND_BACKWARDS 4
 /* fd->sw: the scope is the block (Selected Text). */
 #define E_FIND_SELECTED 8
+
+/**
+ * e_rep_search - Search again: repeat the last search from the cursor.
+ *
+ * A search in Selected Text with no block marked any more says so and leaves
+ * the cursor, and never looks through the rest of the text instead.
+ * Return: 1 when a hit was found.
+ */
+int e_rep_search(FENSTER *f)
+{
+ f = e_blk_text_window(f, wpe_action_name(WPE_ACT_SEARCH_AGAIN));
+ if (f == NULL || ((f->ed->fd.sw & E_FIND_SELECTED) && e_blk_refuse_unmarked(f)))
+  return(0);
+ return(e_search_on(f));
+}
 
 /**
  * e_find_scope_end - Where the scope of a search ends: the last row to look
@@ -4028,7 +4043,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
  int c, found_y, hit_x, made;
 
  e_buffer_step_begin(b);
- while (e_rep_search(f) && ((ret == AltA) || (!r->found)))
+ while (e_search_on(f) && ((ret == AltA) || (!r->found)))   /* a replacement may have emptied the block */
  {
   r->found++;
   e_replace_show_hit(f, s->fa.y);
