@@ -36,6 +36,7 @@ Bugs fixed in 1.6.x:
   unexpectedly", and its last output was lost.  Messages shows it all.
 * Python scripts in a folder with a comma in its name stop on their breakpoints.
   pdb reads the comma as the end of the place, and xwpe refused to set them.
+  When pdb finds another file of that name first, xwpe says which one.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

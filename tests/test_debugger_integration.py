@@ -18126,6 +18126,30 @@ def test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name(tmp_path)
 
 
 # @scenario SC-debug-05
+def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
+    """In a folder with a comma in its name the script puts lib/ in front of
+    its own folder, so pdb takes lib/util.py for the util.py he marked.  He is
+    told, Go to cursor leaves the program stopped, and Run goes to the end."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "u", delay=0.8)
+        assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
 def test_a_breakpoint_marks_only_the_file_of_the_folder_it_was_set_in(tmp_path):
     """Two files named util.py in two folders: the mark set in b/util.py does
     not show in a/util.py, and a toggle in a/util.py leaves b's in place."""

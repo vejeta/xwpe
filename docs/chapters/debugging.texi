@@ -397,12 +397,16 @@ quotes.  A name that no form keeps whole is not sent: the breakpoint stays
 hollow and the status row says, as @samp{Breakpoint at line 8 not set: gdb
 cannot be told a file name with a quote and a blank, colon or comma:
 a,"b.c}.  That holds for gdb (a quote together with a blank, a colon or a
-comma, or a blank at the end), pdb (a comma in the path, two semicolons in
-a row, a blank at its start or end), dbx (a quote or a semicolon), jdb (a
+comma, or a blank at the end), pdb (a comma in the file's own name or in a
+folder that is not above the script, two semicolons in a row, a blank at its
+start or end), dbx (a quote or a semicolon), jdb (a
 class name with a blank or another byte a class name never holds), and xdb
 and sdb (a blank or other byte that ends a name).  Go to cursor says the same
 and leaves the program where it is stopped; the first run says it and goes
 on to run.  A line break in a name is never sent to any of them.
+When a folder above a Python script has a comma in its name, pdb looks the
+file up through @code{sys.path}.  If it finds another file of that name first,
+the breakpoint is not set and the status row names that file.
 
 @cindex breakpoints, in a project
 With a project open, the breakpoints are saved in the project file
