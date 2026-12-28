@@ -109,6 +109,22 @@ def test_a_click_on_the_named_key_goes_to_the_other_list(tmp_path, rows):
         _shows(s, TREE, FILES)
 
 
+@pytest.mark.parametrize("way", ["key", "click"])
+def test_a_list_with_no_files_is_still_shown_when_asked_for(tmp_path, way):
+    """Open Project in a folder with no project file: from the tree back to the empty list of files."""
+    _folder(tmp_path)
+    with WpeSession(str(tmp_path), SEED, cols=30, rows=24) as s:
+        s.menu(ALT.PROJECT, "p", delay=1.0)
+        s.key(ALT_T, delay=0.8)
+        _shows(s, TREE, FILES)
+        if way == "key":
+            s.key(ALT_F, delay=0.8)
+        else:
+            y, row = next((n, r) for n, r in enumerate(s.display()) if "Alt-F:Files" in r)
+            _click(s, row.index("Alt-F:Files"), y)
+        _shows(s, FILES, TREE)
+
+
 def test_a_name_typed_stays_over_the_change_of_layout(tmp_path):
     _folder(tmp_path)
     with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:

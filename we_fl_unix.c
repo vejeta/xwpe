@@ -1894,7 +1894,7 @@ int WpeHandleFileManager(ECNT * cn)
         if(b->df->anz < 1)
         {
           c = cold;
-          if(c == AltF)          /* the list is empty and was where the keys came from: the name field is next */
+          if(c == AltF || b->one_list)   /* an empty list takes no keys: its field does, and shows it */
             c = AltN;
           break;
         }
