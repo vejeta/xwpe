@@ -1171,7 +1171,11 @@ one folder for each review, named after the project (@file{proj-reverted}, then
 with its own tools does not go there, nor does one that was linked in and stands where it
 came from.  A file of yours that the run moved over a tracked one goes there too before
 the old text comes back, and the pane names it; when the wastebasket cannot have it, it
-stays where it is and counts as kept.  When @code{Options > File Manager} says that
+stays where it is and counts as kept.  When the editor is killed between the two,
+@kbd{r} at the next start puts the old text back, and @kbd{a} brings your file back
+from the wastebasket (or the old text, when your file is no longer there), so the name
+is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
+killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.  When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
 When your home is on another disk than the project, a file over 64 MB, and what goes over
 256 MB in one review, stays where it is, and the pane names it.  @kbd{Esc} ends such a copy:
@@ -1236,9 +1240,10 @@ The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
 last one stays yours, also a file you put there with an older time (@code{cp -p}, a
-moved backup), and so does a file you saved in the editor.  The same doubt covers
-what a command itself moved, copied or unpacked with its old time: it is left for
-you to judge.  What you save
+moved backup) or with the time of a file a command wrote (@code{touch -r}), and so
+does a file you saved in the editor.  The same doubt covers what a command itself
+moved, copied or unpacked with its old time, and a file that one command wrote and
+a later one only set the permissions of: it is left for you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
 the clock was set meanwhile, for a file on another disk than the project's, or
@@ -3095,7 +3100,12 @@ is counted and named, also when you take the revert back and revert again.
 @kbd{r} takes the folders that the run made away too, empty ones as well.  One that
 still holds something stays as it is and is named: a file or a folder of yours, or a
 file that git ignores.  After a kill in the middle of a run, an empty new folder can
-be yours, so it stays.
+be yours, so it stays.  Nobody can tell whose an empty folder is, one you made while
+the run worked too: @kbd{r} takes it, the assistant pane says its name, and the way
+back brings it again.  A folder you keep closed, or more than 20,000 names in the
+project, leaves no full list of the folders you had.  Then @kbd{r} takes those the
+system can date as made during the run, and where it cannot it does not say that
+all changes are reverted.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

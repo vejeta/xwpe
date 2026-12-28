@@ -1586,6 +1586,19 @@ static int fileop_heap_enter(WpeFileOpHeap *h, const char *wb, int wbfd, const c
  return(ENAMETOOLONG);
 }
 
+/** wpe_fileop_heap_forget_gone - See we_fileop.h. */
+void wpe_fileop_heap_forget_gone(WpeFileOpHeap *h)
+{
+ struct stat held, there;
+
+ if (h->fd < 0)
+  return;
+ if (fstat(h->fd, &held) == 0 && lstat(h->path, &there) == 0 && held.st_dev == there.st_dev && held.st_ino == there.st_ino)
+  return;
+ close(h->fd);
+ wpe_fileop_heap_none(h);
+}
+
 int wpe_fileop_heap_make(WpeFileOpHeap *h, const char *project, WpeFileOpOutcome *o)
 {
  char wb[WPE_PATH_SIZE], name[WPE_NAME_SIZE];
