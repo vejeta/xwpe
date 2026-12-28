@@ -168,6 +168,11 @@ we_far.o poll 2 keep the wait for the children's bytes, never past its time limi
 we_far.o waitpid 1 keep wpe_far_end's look, without waiting, whether the silent child still runs, with SIGCHLD held
 we_far.o kill 1 keep the signal to that child, the default of wpe_far_end's sender
 we_far.o write 1 keep the child's one byte on its own pipe
+# The child that writes the crash file (we_unix.c).  It runs no program and is
+# made from the crash handler with _Fork, so the owner of children, whose start
+# locks and allocates, cannot make it; the editor is dying when it is waited for.
+we_unix.o setsid 1 keep the crash file's child leaves the terminal's group, so a terminal that closes does not end it
+we_unix.o waitpid 1 keep the crash handler's wait for that child, bounded by the crash's deadline
 
 # the owner of writing the user's text (we_write.c) copies and writes files
 # through descriptors; nothing it writes is a child's input.

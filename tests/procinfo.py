@@ -112,6 +112,12 @@ def has_procfs():
             and os.path.exists(os.path.join(PROC_ROOT, "self", "stat")))
 
 
+def seen_by(pid, path):
+    """The name under which the absolute @path as process @pid sees it is opened from here: a mount of a
+    namespace of its own is visible no other way.  Linux only."""
+    return os.path.join(PROC_ROOT, str(pid), "root") + path
+
+
 def _proc_stat_fields(pid):
     """The fields of /proc/<pid>/stat after the command name, starting with
     the run state, or None once the process is gone.  The name is skipped

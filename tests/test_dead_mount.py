@@ -22,7 +22,7 @@ import wpe_driver  # noqa: E402
 from crash_rows import CRASH_KEY, CRASHES, TRACE_LINES  # noqa: E402
 from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
-from procinfo import command_line, descendants, descriptor_targets  # noqa: E402
+from procinfo import command_line, descendants, descriptor_targets, seen_by  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
@@ -58,7 +58,6 @@ ASSISTANT_DEADLINE_S = 30          # a run's checkpoint and review, each asking 
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
 ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
-SLOW_ANSWER_S = 0.7                # one request of a slow folder: a crash file takes several
 CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
 
@@ -499,9 +498,14 @@ def _askers(w):
 
 def _mount_anew(w, flag):
     """The mount is taken away and mounted anew; what was asked of the old one stays unanswered."""
-    server, = [pid for pid in descendants(w.proc.pid) if "/dev/fuse" in (descriptor_targets(pid) or [])]
-    os.kill(server, signal.SIGUSR1)
+    os.kill(_server(w), signal.SIGUSR1)
     assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder mounted anew")
+
+
+def _server(w):
+    """The process that serves the mount."""
+    server, = [pid for pid in descendants(w.proc.pid) if "/dev/fuse" in (descriptor_targets(pid) or [])]
+    return server
 
 
 def _saves(w):
@@ -887,7 +891,7 @@ def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
     assert "r.txt.ESV: from %s/\n" % folder in _read(new[0] / RESCUE_LIST)
     with _session(tmp_path, "local.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
-        assert wait_screen(w, "/" + new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps
+        assert wait_screen(w, new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps, also before the name
 
 
 # @scenario SC-editor-end-178
@@ -916,7 +920,7 @@ def test_a_text_is_kept_however_many_rescue_folders_there_are(tmp_path, taken):
     assert "%s/r.txt.ESV saved!" % new in said.replace("\r\n", ""), said[-600:]
     with _session(tmp_path, "local.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
-        assert wait_screen(w, "/" + new.name, END_DEADLINE_S), _screen(w)
+        assert wait_screen(w, new.name, END_DEADLINE_S), _screen(w)        # the path wraps, also before the name
 
 
 # @scenario SC-editor-end-174
@@ -971,20 +975,21 @@ def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_p
 # @scenario SC-platform-crash-end-07
 @dead_mount
 def test_a_crash_file_is_whole_after_a_slow_state_folder(tmp_path, monkeypatch):
-    """The state folder answers each request late: the editor ends before the file is done, and the file is
-    finished all the same."""
+    """The state folder answers only after the editor has ended: the file is written whole all the same."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "mnt"), "DEADFS_OUTLIVES": "1",
                                               "XWPE_TEST_CRASH": "thread"},
                   expect_crash=signal.SIGSEGV) as w:
         _type_into(w, "ONE")
-        inside = os.open("/proc/%d/root%s" % (w.proc.pid, tmp_path / "mnt"), os.O_RDONLY)
-        crash = "/proc/self/fd/%d/xwpe/crash-%d.txt" % (inside, w.proc.pid)
-        flag.write_text(str(SLOW_ANSWER_S))
+        server = _server(w)
+        inside = os.open(seen_by(w.proc.pid, str(tmp_path / "mnt")), os.O_RDONLY)
+        crash = "xwpe/crash-%d.txt" % w.proc.pid
+        flag.write_text("hold")
         w.key(CRASH_KEY, delay=0)
-        code = w.ended_within(END_DEADLINE_S, "the editor to crash")
         try:
-            lines = gui_owner.wait_for(lambda: _whole_crash_file(crash), "the whole crash file",
+            code = w.ended_within(END_DEADLINE_S, "the editor to crash")
+            os.kill(server, signal.SIGUSR2)         # the folder answers now, with the editor gone
+            lines = gui_owner.wait_for(lambda: _whole_crash_file(crash, inside), "the whole crash file",
                                        CRASH_FILE_DEADLINE_S)
         finally:
             os.close(inside)        # inside the session: its end ends what the editor left running
@@ -992,10 +997,10 @@ def test_a_crash_file_is_whole_after_a_slow_state_folder(tmp_path, monkeypatch):
     assert lines[0] == "CRASH: signal %d" % signal.SIGSEGV and len(lines) >= TRACE_LINES + 2, lines
 
 
-def _whole_crash_file(path):
-    """The lines of the crash file at @path once its last line is there, else None."""
+def _whole_crash_file(name, folder):
+    """The lines of the crash file @name of the open folder @folder once its last line is there, else None."""
     try:
-        with open(path) as fh:
+        with os.fdopen(os.open(name, os.O_RDONLY, dir_fd=folder)) as fh:
             lines = fh.read().splitlines()
     except OSError:
         return None

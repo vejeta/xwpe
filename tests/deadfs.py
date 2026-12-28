@@ -7,10 +7,11 @@ as on a dead network mount.  The command replaces this process.  The server ends
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
 behind.  On SIGUSR1 to the server the mount is taken away (lazily), the folder is mounted
 anew at the same place and FLAGFILE is removed; what was asked of the old mount stays
-unanswered.  A number in FLAGFILE makes the folder slow instead of dead: each request is
-answered that many seconds late.  With DEADFS_OUTLIVES set the server stays after the
-command has ended, up to SECONDS, for a child the command left writing."""
-import ctypes, errno, os, signal, stat, struct, sys, time
+unanswered.  With "hold" in FLAGFILE the folder is slow instead of dead: requests are kept,
+and on SIGUSR2 FLAGFILE is removed and they are answered.  With DEADFS_OUTLIVES set the
+server stays after the command has ended, up to SECONDS, for a child the command left
+writing."""
+import ctypes, errno, os, signal, stat, struct, sys
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -52,6 +53,17 @@ class Anew(Exception):
 
 def ask_anew(signum, frame):
     raise Anew
+
+
+class Release(Exception):
+    """The requests kept are to be answered (SIGUSR2)."""
+
+
+def ask_release(signum, frame):
+    raise Release
+
+
+held = []                               # requests of a slow folder, not answered yet
 
 
 def mounted():
@@ -173,6 +185,7 @@ def serve():
         os.dup2(quiet, std)             # the command's terminal is not held open
     signal.alarm(secs)
     signal.signal(signal.SIGUSR1, ask_anew)
+    signal.signal(signal.SIGUSR2, ask_release)
     global fd
     old = []                            # held open: a request of a mount taken away stays unanswered
     while True:
@@ -183,6 +196,10 @@ def serve():
             old.append(fd)
             fd = mounted()
             os.unlink(flag)
+        except Release:
+            os.unlink(flag)
+            while held:
+                reply(held.pop(0))
 
 
 def answer_one():
@@ -193,15 +210,20 @@ def answer_one():
         if e.errno in (errno.ENOENT, errno.EINTR):
             return
         os._exit(0)
-    ln, op, uniq, ino = struct.unpack_from("<IIQQ", req)
+    op = struct.unpack_from("<I", req, 4)[0]
     if op in (2, 42, 36):                              # FORGET, BATCH_FORGET, INTERRUPT
         return
     if op != 26 and os.path.exists(flag):
         with open(flag) as fh:
-            late = fh.read().strip()
-        if not late:
-            return                                     # dead: nobody answers
-        time.sleep(float(late))
+            if fh.read() == "hold":
+                held.append(req)                       # slow: answered when released
+        return                                         # dead: nobody answers
+    reply(req)
+
+
+def reply(req):
+    """Answer the request @req."""
+    ln, op, uniq, ino = struct.unpack_from("<IIQQ", req)
     r = answer(op, ino, req[40:])
     err, data = (r, b"") if isinstance(r, int) else (0, r)
     try:

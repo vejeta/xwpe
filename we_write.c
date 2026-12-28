@@ -4136,7 +4136,7 @@ static int write_rescue_claim_unnumbered(const WpeOwnDir *top)
 {
  char leaf[WRITE_CUT_LEAF_MAX], path[WPE_PATH_SIZE];
 
- if (wpe_fmt_whole(leaf, sizeof leaf, "%ld.XXXXXX", (long)getpid()) != WPE_FMT_OK ||
+ if (WPE_FMT_WHOLE(leaf, "%ld.XXXXXX", (long)getpid()) != WPE_FMT_OK ||
      wpe_path_join(path, sizeof path, top->path, leaf) != 0 || mkdtemp(path) == NULL)
   return(-1);
  return(WPE_FMT_WHOLE(write_rescue_leaf, "%s", strrchr(path, '/') + 1) == WPE_FMT_OK ? 0 : -1);
