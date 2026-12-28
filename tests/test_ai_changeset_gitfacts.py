@@ -228,6 +228,28 @@ def test_a_file_no_git_value_names_stays_unmarked(tmp_path):
     assert row and "[git" not in row, "an unrelated file is marked:\n" + "\n".join(rows)
 
 
+# More entries than the record's walk looks at (WS_WALK_ENTRIES_MAX, 20000).
+STORE_ENTRIES = 21000
+
+
+# @scenario SC-ai-contain-r5-facts-store
+def test_a_nested_repositorys_own_store_does_not_use_up_the_records_walk(tmp_path):
+    """A repository inside the workspace with a large object store: the
+    record of what the run changed is still whole, because the walk does not
+    enter a git folder."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _repo(ws / "sub")
+    store = ws / "sub" / ".git" / "store"
+    store.mkdir()
+    for n in range(STORE_ENTRIES):
+        (store / str(n)).touch()
+    rows, txt, _pane = _review_all(tmp_path, ws, [NOTES])
+    looks = re.findall(r"runhash (then|now) [^\n]*whole=(\d)", txt)
+    assert {when for when, _ in looks} == {"then", "now"}, "the record was not taken:\n" + txt[-2000:]
+    assert all(whole == "1" for _, whole in looks), "the walk did not read the record whole: %s" % looks
+
+
 # ---- files git ignores that a tool of yours runs: the hash record ------------------
 
 IGNORED_WORDS = "ignored by git"
