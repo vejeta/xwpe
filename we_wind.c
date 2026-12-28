@@ -146,12 +146,23 @@ void e_window_placed_by_user(FENSTER *f)
  * over it, where it opens on a screen of that size.  Only while the user
  * has not placed it: a File Manager the user moved or sized keeps its share
  * of the screen like any window.  A zoomed one stays zoomed, filling the
- * screen.
+ * screen.  A list window (Windows, Project, Grep) has a place and size of its
+ * own too, and is put inside the screen by them.
  * Return: 1 when the window is placed by its kind's rule.
  */
 static int e_window_placed_by_its_kind(const FENSTER *fw)
 {
- return(fw->dtmd == DTMD_FILEMANAGER && !fw->zoom && !fw->placed_by_user);
+ return((fw->dtmd == DTMD_FILEMANAGER || fw->dtmd == DTMD_DATA)
+        && !fw->zoom && !fw->placed_by_user);
+}
+
+/** e_window_take_its_place - Put a window where its kind opens on the screen as it is. */
+static void e_window_take_its_place(FENSTER *fw)
+{
+ if (fw->dtmd == DTMD_DATA)
+  e_list_window_geometry(fw);
+ else
+  e_fm_centered_geometry(fw);
 }
 
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
@@ -177,7 +188,7 @@ void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
 
   if (e_window_placed_by_its_kind(fw))
   {
-   e_fm_centered_geometry(fw);
+   e_window_take_its_place(fw);
    continue;
   }
   fw->a.x = at_left   ? 0          : fw->a.x * MAXSCOL / old_scol;

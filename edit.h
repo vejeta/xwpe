@@ -934,6 +934,17 @@ int e_pr_str_scan(int x, int y, char *str, int col, int b2, int n2, int col2,
 /*   we_fl_unix.c   */
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct);
 void e_fm_centered_geometry(FENSTER *f);
+void e_list_window_geometry(FENSTER *f);
+/* The buttons of a list window, counted from its lower edge up. */
+typedef enum {
+  E_LIST_BUTTON_SAVE = 1,
+  E_LIST_BUTTON_SHOW = 2,        /* Show and Delete share a place: no window has both */
+  E_LIST_BUTTON_DELETE = 2,
+  E_LIST_BUTTON_EDIT = 3,
+  E_LIST_BUTTON_ADD = 4,
+  E_LIST_BUTTON_OPTIONS = 5
+} E_ListButton;
+int e_list_button_row(const FENSTER *f, E_ListButton button);
 int WpeDrawFileManager(FENSTER *f);
 int WpeManagerFirst(FENSTER *f);
 int WpeManager(FENSTER *f);

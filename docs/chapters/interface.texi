@@ -320,7 +320,10 @@ jump is the same regardless of how many other windows are open.
 Close the current window (@kbd{Ctrl-W}; the close box in the upper-right
 corner does the same).
 @item L -- List All
-Display a list of all open windows.
+Display a list of all open windows.  On a small screen this list, like the
+project window, is cut to the screen.  Where the rows are few its buttons stand
+close together, and a window too low for all of them draws the lower ones; the
+keys of the others still work.
 @item M -- Messages
 Display the compiler message window.
 @item P -- Project

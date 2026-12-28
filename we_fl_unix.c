@@ -158,6 +158,75 @@ void e_fm_centered_geometry(FENSTER *f)
   f->e = e_set_pnt(ax + w, ay + h);
 }
 
+/*
+ * Where a list window (Function-Index, Grep, Find, Project, Windows) opens and
+ * how big it is, in columns and rows of its corners' distance.
+ */
+#define LIST_X       22
+#define LIST_Y        3
+#define LIST_W       35
+#define LIST_H       18
+#define LIST_LEAST_H  4     /* one row of names between the frame's rows */
+
+/**
+ * e_list_window_geometry - A list window's size and place for the screen as it is now.
+ * @f: the list window.
+ *
+ * What the user gets: the window stands where it always did, and on a screen
+ * too small for that it is moved and cut to the screen, so its title, its
+ * names and its buttons are in view.
+ */
+void e_list_window_geometry(FENSTER *f)
+{
+  int w = LIST_W < MAXSCOL - 1 ? LIST_W : MAXSCOL - 1;
+  int h = LIST_H < MAXSLNS - 3 ? LIST_H : MAXSLNS - 3;
+  int ax, ay;
+
+  if(h < LIST_LEAST_H)  h = LIST_LEAST_H;
+  ax = LIST_X < MAXSCOL - 1 - w ? LIST_X : MAXSCOL - 1 - w;
+  ay = LIST_Y < MAXSLNS - 2 - h ? LIST_Y : MAXSLNS - 2 - h;
+  if(ay < 1)  ay = 1;
+  f->a = e_set_pnt(ax, ay);
+  f->e = e_set_pnt(ax + w, ay + h);
+}
+
+/** e_list_top_button - The uppermost button a window of this kind has. */
+static E_ListButton e_list_top_button(WpeListKind kind)
+{
+  if(kind == WPE_LISTKIND_PROJECT_FILES)
+    return(E_LIST_BUTTON_OPTIONS);
+  if(wpe_listsel_is_sealed_kind(kind))
+    return(E_LIST_BUTTON_ADD);
+  return(E_LIST_BUTTON_SHOW);
+}
+
+/**
+ * e_list_button_row - The row a button of a list window stands on.
+ * @f: the list window; @button: which one.
+ *
+ * What the user gets: the buttons stand a row apart where the window has the
+ * rows, and close together in a low one, so they can be seen and clicked.
+ * The drawing and the mouse both ask here.
+ * Return: the screen row, or -1 when the window has no row for it.
+ */
+int e_list_button_row(const FENSTER *f, E_ListButton button)
+{
+  int apart = f->e.y - 2 * (int)e_list_top_button(e_window_list_kind(f)) > f->a.y;
+  int row = f->e.y - (apart ? 2 : 1) * (int)button;
+
+  return(row > f->a.y ? row : -1);
+}
+
+/** e_list_draw_button - Draw one button of a list window, where it has a row. */
+static void e_list_draw_button(FENSTER *f, E_ListButton button, char *words, int hot)
+{
+  int row = e_list_button_row(f, button);
+
+  if(row >= 0)
+    e_pr_str((f->e.x - 9), row, words, f->fb->nz.fb, hot, -1,
+             f->fb->ns.fb, f->fb->nt.fb);
+}
+
 /* The frame title of the next Save As dialog, set by WpeSaveAsManagerTitled
    and taken (then cleared) by WpeCreateFileManager; NULL: "File-Manager". */
 static char *WpeSaveAsTitleNext = NULL;
@@ -4789,8 +4858,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   fw->names = NULL;
   f->fb = cn->fb;
   cn->f[cn->mxedt] = f;
-  f->a = e_set_pnt(22, 3);
-  f->e = e_set_pnt(f->a.x + 35, f->a.y + 18);
+  e_list_window_geometry(f);
   f->winnum = cn->curedt;
   f->dtmd = DTMD_DATA;
   f->ins = 0;      /* the insert mode of text, which a list has none of: the kind is held below */
@@ -4908,26 +4976,18 @@ int e_data_schirm(FENSTER * f)
   if(NUM_COLS_ON_SCREEN > 25)
   {
     if(wpe_listsel_is_result_kind(kind))
-      e_pr_str((f->e.x - 9), f->e.y - 4, "Show", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
+      e_list_draw_button(f, E_LIST_BUTTON_SHOW, "Show", 0);
     else if(wpe_listsel_is_sealed_kind(kind))
     {
-      e_pr_str((f->e.x - 9), f->e.y - 8, "Add", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      e_pr_str((f->e.x - 9), f->e.y - 6, "Edit", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      e_pr_str((f->e.x - 9), f->e.y - 4, "Delete", f->fb->nz.fb, 0, -1,
-               f->fb->ns.fb, f->fb->nt.fb);
-      if(kind == WPE_LISTKIND_PROJECT_FILES && f->a.y < f->e.y - 10)
-      {
-        e_pr_str((f->e.x - 9), f->e.y - 10, "Options", f->fb->nz.fb,
-                 0, -1, f->fb->ns.fb, f->fb->nt.fb);
-      }
+      e_list_draw_button(f, E_LIST_BUTTON_ADD, "Add", 0);
+      e_list_draw_button(f, E_LIST_BUTTON_EDIT, "Edit", 0);
+      e_list_draw_button(f, E_LIST_BUTTON_DELETE, "Delete", 0);
+      if(kind == WPE_LISTKIND_PROJECT_FILES)
+        e_list_draw_button(f, E_LIST_BUTTON_OPTIONS, "Options", 0);
     }
     /* Project window auto-saves the .prj on close, so the exit button is
        labelled Save (Esc does the same -- consistent, no surprise). */
-    e_pr_str((f->e.x - 9), f->e.y - 2, "Save", f->fb->nz.fb, -1, -1,
-             f->fb->ns.fb, f->fb->nt.fb);
+    e_list_draw_button(f, E_LIST_BUTTON_SAVE, "Save", -1);
   }
 
   if(NUM_COLS_ON_SCREEN > 25)

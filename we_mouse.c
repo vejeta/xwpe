@@ -1918,6 +1918,14 @@ int e_opt_bs_mouse()
    return(e_mouse_color_entry_code(sw));
 }
 
+/** e_on_list_button - Is the pointer on this button of the list window @f? */
+static int e_on_list_button(const FENSTER *f, E_ListButton button)
+{
+   extern struct mouse e_mouse;
+   return(e_mouse.y == e_list_button_row(f, button)
+	  && e_mouse.x >= f->e.x-9 && e_mouse.x <= f->e.x-3);
+}
+
 int e_data_ein_mouse(f)
      FENSTER *f;
 {
@@ -1954,18 +1962,14 @@ int e_data_ein_mouse(f)
 				&& e_mouse.x < f->e.x) e_eck_mouse(f, 0);
    else if(e_mouse.y >= fw->ya && e_mouse.y <= fw->ye &&
 	e_mouse.x >= fw->xa && e_mouse.x <= fw->xe)  c = AltF;
-   else if(e_mouse.y == f->e.y-2 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = WPE_ESC;
-   else if(wpe_listsel_is_result_kind(kind) && e_mouse.y == f->e.y-4
-	    && e_mouse.x >= f->e.x-9 && e_mouse.x <= f->e.x-3) c = AltS;
-   else if(past_results && e_mouse.y == f->e.y-8 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltA;
-   else if(past_results && e_mouse.y == f->e.y-6 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltE;
-   else if(past_results && e_mouse.y == f->e.y-4 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltD;
-   else if(kind == WPE_LISTKIND_PROJECT_FILES && e_mouse.y == f->e.y-10 && e_mouse.x >= f->e.x-9
-			&& e_mouse.x <= f->e.x-3) c = AltO;
+   else if(e_on_list_button(f, E_LIST_BUTTON_SAVE)) c = WPE_ESC;
+   else if(wpe_listsel_is_result_kind(kind)
+	    && e_on_list_button(f, E_LIST_BUTTON_SHOW)) c = AltS;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_ADD)) c = AltA;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_EDIT)) c = AltE;
+   else if(past_results && e_on_list_button(f, E_LIST_BUTTON_DELETE)) c = AltD;
+   else if(kind == WPE_LISTKIND_PROJECT_FILES
+	    && e_on_list_button(f, E_LIST_BUTTON_OPTIONS)) c = AltO;
    else c = AltF;
    if (!e_hold_until_release("a click on a list window"))
     return(0);
