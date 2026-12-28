@@ -11298,6 +11298,7 @@ static char *ws_hook_report_note(int own, int *offer)
 #define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
 
 #define WS_HOOKCMT_AFTER_LEAF "after"  /* in the line's `out/`: the index entries of the listed files at its end, NUL separated */
+#define WS_HOOKCMT_OBJ_LEAF "note-obj" /* in the line's `out/`: the objects of the entries noted before the hooks run */
 
 #define WS_HOOKCMT_FMT \
  "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
@@ -11316,10 +11317,14 @@ static char *ws_hook_report_note(int own, int *offer)
  WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && { " \
  /* what `commit --only` itself will leave for the listed files, noted before its hooks run */ \
  /* (a stop in a slow post-commit ends the line before the look below; a link stays as git leaves it) */ \
- "xargs -0 -n 1 sh -c 'p=${1#\":(top,literal)\"}; [ -f \"$p\" ] && [ ! -h \"$p\" ] || exit 0; " \
- "m=100644; [ ! -x \"$p\" ] || m=100755; " \
- "h=$(" WS_GIT_WORD " hash-object --path=\"$p\" -- \"$p\") && printf \"%%s %%s 0\\t%%s\\0\" $m \"$h\" \"$p\"' sh < " \
- WS_STAGE_FILE(WS_STAGE_LIST_TOP) " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\" 2>/dev/null; " \
+ /* in an index and an object folder of the line's own: git's own rules for line ends, filters, links and modes */ \
+ "{ N=\"$" WS_ROOM_OUT_VAR "/note-index\"; I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) && " \
+ "A=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path objects) && { [ ! -e \"$I\" ] || cp \"$I\" \"$N\"; } && " \
+ "( export GIT_INDEX_FILE=\"$N\" GIT_OBJECT_DIRECTORY=\"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_OBJ_LEAF "\" " \
+ "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\"; " WS_GIT_WORD " -c core.splitIndex=false -c core.fsmonitor=false " \
+ "update-index --add --remove --replace -z --stdin < " WS_STAGE_FILE(WS_STAGE_LIST_LEAF) " && " \
+ "xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) " ) " \
+ "> \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\"; } 2>/dev/null; " \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
  " --pathspec-file-nul 2>&1; }; R=$?; " \
  /* what the index holds of the listed files when the line ends: the settle takes back only entries still so */ \
@@ -11490,7 +11495,10 @@ typedef struct {
 
 static void ws_hookcmt_use(WsHookCommit *a)
 {
+ static const char *const folders[] = { WS_HOOKCMT_OBJ_LEAF, NULL };
+
  memset(&a->use, 0, sizeof a->use);
+ a->use.out_folders = folders;
  memset(a->answers, 0, sizeof a->answers);
  a->answers[0].leaf = WS_HOOKCMT_NEW_LEAF;
  a->answers[0].ask = &a->ask;
