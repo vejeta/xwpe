@@ -143,6 +143,25 @@ def test_v33b_unlisted_clean_file_is_applied_by_its_own_y(tmp_path):
     assert (ws / "t.c").read_text() == FORMATTED_T
 
 
+# guards: what c leaves out of the commit is left alone by the apply too (mutation: the listed row counts)
+LEFT_OUT_HOOK = "#!/bin/sh\nprintf 'int  x ;\\n' > t.c\nprintf 'int  w9 ;\\n' > w.c\ngit add t.c\n"
+
+
+def test_v33b_a_file_the_commit_leaves_out_is_not_applied(tmp_path):
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": LEFT_OUT_HOOK})
+    (ws / "w.c").write_text("int w_users_work;\n")          # untracked before the run: c leaves it out
+    command = "printf 'int x;\\n' > t.c && printf 'int w_run;\\n' > w.c && echo ok"
+
+    def apply_all(s, trace):
+        s.key(KEY_APPLY, delay=1.0)
+        _end_of_commit(s, trace)
+
+    trace = _hook_session(tmp_path, ws, command, apply_all, cols=160, rows=40)
+    assert (ws / "t.c").read_text() == FORMATTED_T, "the hooks' change of the committed file:\n" + trace[-900:]
+    assert (ws / "w.c").read_text() == "int w_run;\n", "a file left out of the commit was written:\n" + trace[-900:]
+
+
 # ---- type-ahead (the paint owner) -----------------------------------------------------------------
 # guards: a key typed while the hooks run, before the box opens, answers nothing.  A guard only: the first-settle
 # mutation leaves it green, because a key typed during the run does not reach the box at all.

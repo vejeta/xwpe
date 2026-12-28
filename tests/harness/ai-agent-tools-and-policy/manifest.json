@@ -1325,6 +1325,12 @@
   {"id": "SC-ai-agent-53g", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_a_file_an_engine_writes_in_its_last_moment_is_in_the_review", "status": "new"},
   {"id": "SC-ai-agent-53g", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_what_he_wrote_between_the_turn_and_the_end_stays_his", "status": "new"},
   {"id": "SC-ai-agent-53h", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_a_new_task_waits_for_the_engine_that_still_ends", "status": "new"},
+  {"id": "SC-ai-agent-53i", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start", "status": "new"},
+  {"id": "SC-ai-agent-53i", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_an_editor_killed_after_the_engines_last_write_still_names_it", "status": "new"},
+  {"id": "SC-ai-agent-53i", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_a_key_typed_while_the_editor_waits_for_the_engine_ends_nothing", "status": "new"},
+  {"id": "SC-ai-agent-53i", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_what_he_wrote_before_the_engine_was_told_to_end_is_not_among_its_last_writes", "status": "new"},
+  {"id": "SC-ai-agent-53j", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_his_edit_before_the_look_after_the_turn_is_not_taken_back", "status": "new"},
+  {"id": "SC-ai-agent-53k", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_his_edit_while_a_turn_goes_on_is_not_taken_back", "status": "new"},
   {"id": "SC-ai-agent-53f", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_farewell.py::test_an_engine_in_a_turn_is_ended_at_once", "status": "new"},
   {
    "id": "SC-ai-agent-53b",

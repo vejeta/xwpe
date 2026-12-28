@@ -137,6 +137,43 @@ def test_the_way_back_takes_them_out_and_r_puts_them_in_one_folder_again(tmp_pat
         assert sorted(_in_basket(ws)) == ["ws-reverted/large.bin", "ws-reverted/n.txt"], shown(s)
 
 
+# @scenario SC-ai-revert-basket-28
+def test_r_after_he_emptied_the_wastebasket_takes_the_file_again(tmp_path):
+    """r, the wastebasket emptied, the way back, and r once more: the file goes into a folder made anew."""
+    ws = _ws(tmp_path, "echo new > n.txt")
+    with ws.start() as s:
+        _review(ws)
+        _r(ws, 1)
+        shutil.rmtree(_basket(ws) / "ws-reverted")
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "n.txt").read_text() == "new\n", shown(s)
+        _again(ws)
+        screen = _r(ws, 3)
+        assert not (ws.dir / "n.txt").exists(), screen
+        assert _in_basket(ws) == {"ws-reverted/n.txt": "new\n"}, screen
+
+
+# @scenario SC-ai-revert-basket-30
+def test_a_second_r_after_he_emptied_the_wastebasket_keeps_his_text_again(tmp_path):
+    """r puts the old text back and his file, moved there by the run, into the wastebasket; the way back brings it;
+    he empties the wastebasket; r once more: his text is in the wastebasket again."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket
+    with ws.start() as s:
+        _review(ws)
+        _r(ws, 1)
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "d" / "a.txt").read_text() == HIS, shown(s)
+        shutil.rmtree(_basket(ws), ignore_errors=True)
+        _again(ws)
+        screen = _r(ws, 3)
+        assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+        assert HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+
+
 # @scenario SC-ai-revert-basket-04
 def test_two_reviews_are_not_mixed_and_his_own_name_stays(tmp_path):
     ws = _ws(tmp_path, "echo new > n.txt")
@@ -403,6 +440,363 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         assert "for good" not in _line_of_the_revert(ws.s), screen
 
 
+# @scenario SC-ai-revert-basket-29
+def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_path):
+    """No git: the run writes a file, so that the editor holds its old text, and then moves his loose file over it.
+    r puts the old text back and his file goes into the wastebasket, so nothing he wrote is written over."""
+    ws = _ws(tmp_path, "mv loose.txt d/a.txt", git=False)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file d/a.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "a.txt").write_text("the old one\n")
+    (ws.dir / "loose.txt").write_text(HIS)
+    told = reports_birth_time(tmp_path)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+        assert not told or HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+
+
+def _killed_at(ws, hold, tmp_path):
+    """r, and the editor is killed where it stands at @hold."""
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "%s=%s" % (hold, fifo)
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold " + hold in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+
+
+def _next_start(ws, key):
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        if key == "r":
+            return _r(ws)
+        ws.answer(key)
+        assert wait_until(s, lambda: "changeset keep all" in ws.trace(), 40, what="the answer"), shown(s)
+        s._drain(1.0)
+        return shown(s)
+
+
+def _a_tracked_one(tmp_path, command="echo run > 0.txt"):
+    ws = _ws(tmp_path, command)
+    (ws.dir / "0.txt").write_text("one\ntwo\n")
+    ws.commit("0.txt")
+    return ws
+
+
+# @scenario SC-ai-revert-basket-24
+@pytest.mark.parametrize("key", ["r", "a"])
+@pytest.mark.parametrize("left", ["empty", "beginning", "his-own-text", "a-link", "a-folder", "no-record"])
+def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left):
+    """Killed with a tracked file emptied or half written: r, and a too, finish it.  A text that is no beginning of
+    the old one, a link and a folder are the user's and stay.  A checkpoint without the record of the file in hand,
+    as an earlier version left it, is read as before: the empty file is not written."""
+    ws = _a_tracked_one(tmp_path)
+    _killed_at(ws, "in-hand", tmp_path)
+    there = ws.dir / "0.txt"
+    there.write_text({"beginning": "one\n", "his-own-text": "mine\n"}.get(left, ""))
+    if left in ("a-link", "a-folder"):
+        there.unlink()
+        there.symlink_to("nowhere") if left == "a-link" else there.mkdir()
+    elif left == "no-record":
+        records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+        assert len(records) == 1, records
+        records[0].unlink()
+    screen = _next_start(ws, key)
+    if left == "a-link":
+        assert there.is_symlink() and os.readlink(there) == "nowhere", screen
+    elif left == "a-folder":
+        assert there.is_dir(), screen
+    else:
+        want = {"his-own-text": "mine\n", "no-record": ""}.get(left, "one\ntwo\n")
+        assert there.read_text() == want, screen
+    if left == "no-record":               # nothing says whose the empty file is: neither answer gives the old text up
+        _f_takes_the_old_text(ws)
+
+
+# @scenario SC-ai-revert-basket-49
+@pytest.mark.parametrize("left", ["untouched", "empty", "beginning", "whole"])
+@pytest.mark.parametrize("way", ["back", "again"])
+@GIT
+def test_a_kill_in_the_way_back_or_the_revert_after_it_costs_none_of_his_texts(tmp_path, git, way, left):
+    """Killed while the first of two files is written, whichever way: the next start has a review, and r there puts
+    both of his texts back.  They were committed nowhere."""
+    run, names = "the run's first\nthe run's second\n", ("0.txt", "1.txt")
+    ws = _ws(tmp_path, "true", git)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (n, run) for n in names) + "DONE ok"
+    for n in names:
+        (ws.dir / n).write_text("committed\n")
+    if git:
+        ws.commit(*names)
+    his = {n: "his only text of %s\nand more\n" % n for n in names}
+    for n in names:
+        (ws.dir / n).write_text(his[n])
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    hold = "in-hand-" + way
+    ws.env["XWPE_AI_MOCK_HOLD"] = "%s=%s" % (hold, fifo)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        _again(ws)
+        if way == "again":
+            _r(ws, 2)
+            _again(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold " + hold in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    writes = run if way == "back" else his["0.txt"]
+    if left != "untouched":
+        (ws.dir / "0.txt").write_text({"empty": "", "beginning": writes[:9], "whole": writes}[left])
+    if (way, left) != ("back", "untouched"):      # nothing was written then: there is nothing to put back
+        _next_start(ws, "r")
+    assert {n: (ws.dir / n).read_text() for n in names} == his
+
+
+def _f_takes_the_old_text(ws, name="0.txt", old="one\ntwo\n"):
+    """A start at which the review is offered still, and f, then n, puts the old text back."""
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("f")
+        assert wait_screen(s, name + " ?  y = keep", 20), shown(s)
+        s._drain(1.6)                     # past the quiet second of the question
+        s.key("n", delay=0.8)
+        assert wait_until(s, lambda: (ws.dir / name).read_text() == old, 20, what="the old text"), shown(s)
+
+
+# @scenario SC-ai-revert-basket-36
+@pytest.mark.parametrize("what", ["changed", "removed"])
+@pytest.mark.parametrize("key", ["r", "a"])
+@pytest.mark.parametrize("note", ["empty", "wrong", "none"])
+def test_no_answer_gives_up_the_old_text_of_a_file_that_may_be_half(tmp_path, note, key, what):
+    """Killed with a file half written and no record of it: r and a leave it, name it, and keep its old text."""
+    ws = _a_tracked_one(tmp_path, "echo run > 0.txt" if what == "changed" else "mv 0.txt gone.txt")
+    _killed_at(ws, "in-hand", tmp_path)
+    (ws.dir / "0.txt").write_text("one\ntw")
+    record = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    if note == "none":
+        record.unlink()
+    else:
+        record.write_text({"empty": "", "wrong": "another.txt"}[note])
+    screen = _next_start(ws, key)
+    assert (ws.dir / "0.txt").read_text() == "one\ntw" and ALL not in screen, screen
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("a")
+        assert wait_until(s, lambda: "changeset review left" in ws.trace().split("changeset kept")[-1], 40, what="left"), shown(s)
+        assert "may be half written" in " ".join("\n".join(pane_text_with_history(s, ["may be half written"])).split()), shown(s)
+    _f_takes_the_old_text(ws)
+
+
+# @scenario SC-ai-revert-basket-37
+@pytest.mark.parametrize("end", ["same-start", "quit", "kill"])
+def test_a_revert_that_fails_keeps_its_old_text(tmp_path, end):
+    """The disk refuses one of two old texts: the review is not over, over a quit too, and r puts it back then."""
+    ws = _ws(tmp_path, "echo run > 0.txt; echo run > 1.txt")
+    for name in ("0.txt", "1.txt"):
+        (ws.dir / name).write_text("committed\n")
+    ws.commit("0.txt", "1.txt")
+    for name in ("0.txt", "1.txt"):
+        (ws.dir / name).write_text("the text of %s\n" % name)
+    ws.env["XWPE_TEST_FAULT"] = "revert-write-fail:1"
+
+    def texts():
+        return [(ws.dir / n).read_text() for n in ("0.txt", "1.txt")]
+
+    old = ["the text of 0.txt\n", "the text of 1.txt\n"]
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert texts() == ["run\n", old[1]] and ALL not in screen, screen
+        if end == "same-start":
+            _again(ws)
+            screen = _r(ws, 2)
+            assert texts() == old, screen
+            return
+        if end == "quit":
+            in_his_file(s)
+            s.key(ALT_X, delay=1.0)
+        else:
+            s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_TEST_FAULT"]
+    screen = _next_start(ws, "r")
+    assert texts() == old, screen
+
+
+# @scenario SC-ai-revert-basket-38
+@pytest.mark.parametrize("command", ["mv his moved", "rmdir his"])
+@GIT
+def test_a_folder_of_his_that_the_run_took_is_there_again_after_r_at_the_next_start(tmp_path, command, git):
+    """An empty folder of his, moved or removed by the run: r after a restart makes it again, as r at once does."""
+    ws = _ws(tmp_path, command + "; echo new > n.txt", git)
+    (ws.dir / "his").mkdir()
+    with ws.start() as s:
+        _review(ws)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert (ws.dir / "his").is_dir() and not (ws.dir / "moved").exists() and ALL in screen, screen
+
+
+# @scenario SC-ai-revert-basket-39
+def test_what_he_saves_while_r_reads_the_copy_in_the_wastebasket_stays(tmp_path):
+    """A killed r had copied his file there and not taken it away.  He saves it while the next r compares the two."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    _killed_at(ws, "his-in-basket", tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text(HIS)
+    fifo = tmp_path / "compared"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "basket-compared=%s" % fifo
+    saved = "saved while r looked\n"
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold basket-compared" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        there.write_text(saved)
+        with open(fifo, "w") as go:
+            go.write("g")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        s._drain(0.5)
+        screen = shown(s)
+    assert there.read_text() == saved and ALL not in screen, screen
+
+
+# @scenario SC-ai-revert-basket-31
+@pytest.mark.parametrize("when", ["at-once", "after-r"])
+@pytest.mark.parametrize("note", ["empty", "wrong", "none"])
+def test_with_a_torn_note_the_old_text_of_a_half_written_file_is_still_offered(tmp_path, note, when):
+    """Killed with a file emptied, and the record of the file in hand says nothing or names another: r leaves it and
+    names it, as it may be his doing, and f offers the old text, at the first start too."""
+    ws = _a_tracked_one(tmp_path)
+    _killed_at(ws, "in-hand", tmp_path)
+    (ws.dir / "0.txt").write_text("")
+    records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    assert len(records) == 1, records
+    if note == "none":
+        records[0].unlink()
+    else:
+        records[0].write_text({"empty": "", "wrong": "another.txt"}[note])
+    if when == "after-r":
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r(ws)
+            assert (ws.dir / "0.txt").read_text() == "" and ALL not in screen, screen
+            s.kill_editor(signal.SIGKILL)         # with the review still waiting
+            assert s.ended_within(30) is not None
+    _f_takes_the_old_text(ws)
+
+
+# @scenario SC-ai-revert-basket-32
+def test_a_note_that_cannot_be_written_takes_the_old_one_away(tmp_path):
+    """The record of the file in hand cannot be written: the old one, which would name another file, does not stay."""
+    ws = _a_tracked_one(tmp_path)
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "in-hand=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        folder = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/"))
+        (folder / "hand").write_text("another.txt")
+        (folder / "hand.tmp").mkdir()         # the new record cannot be made
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold in-hand" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        assert not (folder / "hand").exists(), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+
+
+# @scenario SC-ai-revert-basket-27
+def test_a_link_the_run_put_over_a_file_is_still_taken_back_at_the_next_start(tmp_path):
+    """The editor ends with the review waiting and r not begun: the old text of a file the run replaced by a link is
+    in the checkpoint, and r at the next start puts it back."""
+    ws = _a_tracked_one(tmp_path, "ln -sfn nowhere 0.txt")
+    with ws.start() as s:
+        _review(ws)
+        assert (ws.dir / "0.txt").is_symlink(), shown(s)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
+
+
+# @scenario SC-ai-revert-basket-33
+def test_without_git_a_link_over_a_file_whose_text_is_held_is_taken_back_at_the_next_start(tmp_path):
+    """The same without git, for a file the run wrote first, so that the editor holds its old text."""
+    ws = _ws(tmp_path, "ln -sfn nowhere 0.txt", git=False)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file 0.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
+    (ws.dir / "0.txt").write_text("one\ntwo\n")
+    with ws.start() as s:
+        _review(ws)
+        assert (ws.dir / "0.txt").is_symlink(), shown(s)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    screen = _next_start(ws, "r")
+    assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
+
+
+# @scenario SC-ai-revert-basket-34
+def test_the_record_says_no_file_is_half_written_once_r_has_written_one(tmp_path):
+    """Left at the name of the file r has finished, the record would have a later r write over what he cut off it."""
+    ws = _a_tracked_one(tmp_path)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        assert (ws.dir / "0.txt").read_text() == "one\ntwo\n", shown(s)
+        records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+        assert [r.read_text() for r in records] == ["/"], records
+
+
+# @scenario SC-ai-revert-basket-25
+@SECOND_DISK
+@pytest.mark.parametrize("key", ["r", "a"])
+def test_a_file_r_had_finished_and_he_then_cut_short_stays(tmp_path, other_disk, key):
+    """r had put d/a.txt back and was killed at another file, which the record names.  What he then cuts off d/a.txt
+    is his doing.  The state is made from a kill at d/a.txt: its old text back, the record at the next file."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket and there is no kill to make
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one\nand its end\n")
+    _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    _killed_at(ws, "his-in-basket", tmp_path)
+    records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    assert len(records) == 1 and records[0].read_text() == "d/a.txt", records
+    records[0].write_text("another.txt")
+    there.write_text("the old one\n")
+    screen = _next_start(ws, key)
+    assert there.read_text() == "the old one\n", screen
+
+
+# @scenario SC-ai-revert-basket-26
+@SECOND_DISK
+def test_a_kill_after_the_copy_to_the_basket_goes_on(tmp_path, other_disk):
+    """The wastebasket is on another disk and the editor ended between the copy and the removal: the basket holds the
+    bytes already, so r takes the step as done and puts the old text back."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    _killed_at(ws, "his-in-basket", tmp_path)
+    (ws.dir / "d" / "a.txt").write_text(HIS)
+    screen = _next_start(ws, "r")
+    assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+    assert open(os.path.join(basket, "ws-reverted", "d", "a.txt")).read() == HIS, _held(basket)
+
+
 @pytest.fixture
 def other_disk():
     """A home, and so a wastebasket, on another file system than the project: a file goes in by a copy."""
@@ -435,6 +829,18 @@ def _esc_in_the_copy(ws, count):
     ws.s._drain(0.5)
     assert "changeset revert wait stopped by key" in ws.trace(), ws.trace()[-1500:]
     return shown(ws.s)
+
+
+# @scenario SC-ai-revert-basket-35
+def test_r_on_many_files_shows_that_it_works_and_esc_stops_it(tmp_path):
+    """No command runs for these files, so nothing but r itself can put up the box and read his Esc."""
+    ws = _ws(tmp_path, "for i in 1 2 3 4 5 6 7 8; do echo run > n$i.txt; done", git=False)
+    ws.env["XWPE_TEST_FAULT"] = "revert-slow:700"
+    with ws.start() as s:
+        _review(ws)
+        screen = _esc_in_the_copy(ws, 1)
+        assert 0 < len(list(ws.dir.glob("n*.txt"))) < 8, sorted(ws.dir.iterdir())
+        assert ALL not in screen and "not reverted" in screen, screen
 
 
 # @scenario SC-ai-revert-basket-22
@@ -478,6 +884,51 @@ def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, othe
         want = "mine, after it\n" if then == "his-own-new-text" else "the old one, not committed\n"
         assert there.read_text() == want, screen
         assert then == "basket-emptied" or open(kept).read() == HIS, _held(basket)
+
+
+# @scenario SC-ai-revert-basket-23
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
+def test_keep_after_a_kill_between_the_basket_and_the_old_text_leaves_no_hole(tmp_path, other_disk, then):
+    """The same kill, and at the next start he answers a.  What the run left there was his own file, moved over the
+    tracked one: it comes back from the wastebasket, and where it cannot, the old text does.  The old text was
+    committed nowhere, and the name must not stay empty or half written while the checkpoint goes."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    told = reports_birth_time(tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one, not committed\n")
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    kept = os.path.join(basket, "ws-reverted", "d", "a.txt")
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("r")
+        if not told:          # no file is known for his where the system does not tell when a file was made
+            assert wait_until(s, there.exists, 40, what="the old text") and _held(basket) == [], shown(s)
+            return
+        assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    if then == "half-written":
+        there.write_text("the old o")
+    elif then == "his-own-new-text":
+        there.write_text("mine, after it\n")
+    elif then == "basket-emptied":
+        shutil.rmtree(os.path.join(basket, "ws-reverted"))
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("a")
+        assert wait_until(s, lambda: "changeset keep all" in ws.trace(), 40, what="the answer"), shown(s)
+        want = {"name-free": HIS, "his-own-new-text": "mine, after it\n"}.get(then, "the old one, not committed\n")
+        assert wait_until(s, lambda: there.exists() and there.read_text() == want, 40, what="the file"), shown(s)
+        if then in ("half-written", "his-own-new-text"):
+            assert open(kept).read() == HIS, _held(basket)
+        said = {"name-free": "your file is back", "his-own-new-text": None}.get(then, "the old text is back")
+        assert said is None or wait_screen(s, said, 20), shown(s)
 
 
 # @scenario SC-ai-revert-basket-14
