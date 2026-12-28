@@ -34,6 +34,27 @@ Bugs fixed in 1.6.x:
   said only that "the sandbox view lists" your folder. The line now names the
   folder that shows the place, the folder that keeps it from being hidden, and
   which one to change.
+* In a line that wraps, Tab and Backspace could write other bytes than in a
+  wide window: a TAB where Tab indents with blanks, or blanks in place of a tab
+  Backspace keeps.  The width of the window no longer decides.
+* After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
+  indent Enter puts in a narrow window, the block could start and end one
+  character late.  It marks what came back.
+* Find, Find again, Replace and Change All did not find text that a wrapped line
+  shows in two rows, and ^, $ and \b held where a row ended or started.  They
+  search the line, however many rows show it, and the whole hit is highlighted.
+* Change All of a regular expression that can match nothing, such as b*, could
+  put the new text in once too often where a line wraps.  It does what it does
+  in a wide window.
+* After a block copied or moved into a line that wraps, Ctrl-K Z could put the
+  cursor at the end of the row above the place the block ends.  It goes where
+  the copy left the cursor, at the start of the row below.
+* Ctrl-O E with the cursor in the second or a later row of a line that wraps
+  cut the line there to put the end-of-page mark in.  The mark goes in front
+  of the whole line.
+* Behind the question and the report of Search > Replace, a long line that
+  is shown in several rows could have a row that ended early.  Its rows are
+  filled before the box opens.
 * Replace offers Selected Text always, as Find does.  It was missing for a
   block that ends on the first line and with no block, so Alt-S did nothing and
   Change All went on to the end of the text.  With nothing marked it now says
@@ -287,7 +308,9 @@ Bugs fixed in 1.6.x:
   its problems come by themselves.
 * After a rename, a format, an accepted Edit or a file put back, the cursor
   could stand some characters away from where it was, as it kept its column and
-  not its place in the text.  It stays at its character.
+  not its place in the text.  It stays at its character, also after a rename
+  in thousands of lines, or when such a change also adds and removes lines.
+  On a line the change leaves alone it stays where it is.
 * On a line longer than Max. Columns, some commands took the row the cursor was
   on for the line.  Ctrl-K I put blanks into the middle of the line, Ctrl-K U
   and Shift-Tab took some out of it, Ctrl-Y (Ctrl-Shift-K in the Modern keys)
@@ -328,6 +351,25 @@ Bugs fixed in 1.6.x:
 * Ctrl-R of a letter typed over another left the cursor in front of it, so the
   next letter went over the one just redone.  The cursor stands behind it, as
   when it was typed.
+* Ctrl-R of Ctrl-O E left the cursor in front of the end-of-page mark.  It
+  stands behind it, as after the key.
+* With an indent wider than the window, Backspace took one blank or tab where a
+  wider window goes back to the indent above, and Enter could put the cursor
+  some characters off.  Both act on the whole indent, however it wraps.
+* On a last line of blanks with no line break, Ctrl-R of Tab left the cursor at
+  the start of the line.  It stands behind the indent, as after the key.
+* A block marked up to the start of a row, and copied, moved or pasted into a
+  line, could leave the cursor behind the last character of a wrapped row.  It
+  stands at the start of the next one.
+* Tab with an indent as wide as the window drew the cursor behind the blanks of
+  the first row, not in front of the text on the row below.
+* Tab on a line that wraps took only the blanks of the row the cursor stood on,
+  and could indent too far.  It takes the line's, as in a wide window, and
+  Ctrl-R puts the cursor where Tab left it.
+* Ctrl-R of Enter, with a new indent wider than the window, left the cursor in
+  front of the indent.  It stands behind it, as after the key.
+* With Trim Auto-indent on, an indent wider than the window stayed behind when
+  you left its line without typing on it.  It is taken off like any other.
 * The text one Ctrl-U or Ctrl-R had marked stayed marked when the next one
   brought no text, and then for good, so a Ctrl-K Y much later deleted it.  Each
   shows only its own text now.  So it was with such a text when it was cut or

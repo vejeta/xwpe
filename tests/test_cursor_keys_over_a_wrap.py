@@ -37,6 +37,72 @@ def _press(s, name, times):
     return w
 
 
+PARAGRAPH = "a ab ab abc abcdef ab abcd a abcdef a a abc abcde abc"
+MARKED = 29         # its first three rows in 12 columns
+MARK = "file_start block_begin down down down home block_end".split()
+INTO = "XYZQ-rst uvw"
+COPIED = len(PARAGRAPH + "\n\nX") + MARKED
+MOVED = len(PARAGRAPH + "\n\nX")          # what left the paragraph stands behind the X now
+# name, the key that takes the block, the keys that put it behind the X, the bytes in front of the cursor then
+LANDINGS = [
+    ("copy", [], "block_copy", COPIED),
+    ("copy-redone", [], "block_copy undo redo", COPIED),
+    ("move", [], "block_move", MOVED),
+    ("move-redone", [], "block_move undo redo", MOVED),
+    ("copy-then-its-end", [], "block_copy file_start block_goto_end", COPIED),
+    ("move-then-its-end", [], "block_move file_start block_goto_end", MOVED),
+    ("paste", ["edit_copy"], "edit_paste", COPIED),
+    ("paste-redone", ["edit_copy"], "edit_paste undo redo", COPIED),
+]
+
+
+@pytest.mark.parametrize("take,put,behind", [row[1:] for row in LANDINGS], ids=[row[0] for row in LANDINGS])
+def test_a_block_that_ends_at_a_wrap_leaves_the_cursor_on_the_row_below(tmp_path, take, put, behind):
+    """Whole wrapped rows, put inside another line, can end where a row of that line ends: the cursor stands at the
+    start of the row below, and not behind the last character of the row above."""
+    text = PARAGRAPH + "\n\n" + INTO + "\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 12\n") as s:
+        for name in MARK + take:
+            w = _press(s, name, 1)
+        down = [data.startswith(b"XYZ") for _end, data in w.lines].index(True) - w.cursor[0]
+        for name in ["down"] * down + ["home", "right"] + put.split():
+            w = _press(s, name, 1)
+        y, x = w.cursor
+        assert x == 0 and w.lines[y - 1][0] == "S", (w.cursor, w.lines)
+        assert _bytes_before(w, w.cursor) == behind
+
+
+@pytest.mark.parametrize("put", ["block_copy", "block_copy undo redo"], ids=["copy", "copy-redone"])
+def test_a_block_that_was_marked_to_the_end_of_a_row_leaves_the_cursor_on_that_row(tmp_path, put):
+    """Marked with End, the block ends on its row, and so does its copy: the cursor stands behind the copied letters,
+    where End left it in the text they came from."""
+    with EditSession(str(tmp_path), PARAGRAPH + "\n\n" + INTO + "\n", filename="t.txt",
+                     xwperc="[General]\nMaxColumn : 12\n") as s:
+        for name in "file_start block_begin end block_end".split():
+            w = _press(s, name, 1)
+        down = [data.startswith(b"XYZ") for _end, data in w.lines].index(True) - w.cursor[0]
+        for name in ["down"] * down + ["home"] + put.split():
+            w = _press(s, name, 1)
+        y, x = w.cursor
+        assert x == len(w.lines[y][1]) and w.lines[y] == ("S", PARAGRAPH[:x].encode()), (w.cursor, w.lines)
+
+
+@pytest.mark.parametrize("keys", ["help_end", "help_end undo redo"], ids=["pressed", "redone"])
+def test_the_help_page_mark_goes_in_at_the_start_of_the_line_and_not_of_the_row(tmp_path, keys):
+    """Ctrl-O E from a row that a line goes on in puts the end-of-page mark in front of the whole line."""
+    seen = []
+    for columns in (8, 250):
+        folder = tmp_path / str(columns)
+        folder.mkdir()
+        with EditSession(str(folder), "aaaa bbbb cccc\nend\n", filename="t.txt",
+                         xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+            w = _press(s, "right", 7)
+            for name in keys.split():
+                w = _press(s, name, 1)
+            seen.append((b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines), _bytes_before(w, w.cursor)))
+    assert seen[0] == seen[1]
+
+
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 def test_each_press_of_right_and_left_goes_over_one_character(tmp_path, columns):
     chars = len(LINE)

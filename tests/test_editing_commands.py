@@ -514,6 +514,42 @@ def test_ctrl_o_e_is_one_undo_and_one_redo(tmp_path):
         assert s.alive(), "wpe died"
 
 
+def test_redo_of_ctrl_o_e_leaves_the_cursor_behind_the_mark(tmp_path):
+    """Ctrl-R brings the end-of-page mark back with the cursor where Ctrl-O E
+    had left it, so the next letter goes to the same place: behind the mark."""
+    with WpeSession(str(tmp_path), HELP_SEED, filename="t.txt") as s:
+        s.key(CTRL_O, "e", delay=0.5)
+        s.key("X", delay=0.5)
+        typed = s.saved_text(F2)
+        assert typed == HFE + "X\n" + HELP_SEED, "behind the mark: %r" % typed
+        s.key(CTRL_U, delay=0.6)
+        s.key(CTRL_U, delay=0.6)
+        s.key(CTRL_R, delay=0.6)
+        s.key("Y", delay=0.5)
+        saved = s.saved_text(F2)
+        assert saved == HFE + "Y\n" + HELP_SEED, "after one Ctrl-R: %r" % saved
+
+
+# Ctrl-T on the last word takes the line break with it: a last line of blanks
+# with no break, which Tab indents by putting the new blanks in first.
+NO_BREAK_SEED = "top {\n   zz\n"
+TO_A_LAST_LINE_OF_BLANKS = (DOWN, RIGHT, RIGHT, RIGHT, CTRL_T, HOME)
+
+
+@pytest.mark.parametrize("key", ["\t"], ids=["tab"])
+def test_redo_on_a_last_line_with_no_break_puts_the_cursor_where_the_key_left_it(tmp_path, key):
+    """A letter typed after Ctrl-U and Ctrl-R goes where one typed right
+    after the key goes."""
+    typed = []
+    for name, replay in (("key", ()), ("redo", (CTRL_U, CTRL_R))):
+        (tmp_path / name).mkdir()
+        with WpeSession(str(tmp_path / name), NO_BREAK_SEED, filename="t.c") as s:
+            _keys(s, TO_A_LAST_LINE_OF_BLANKS + (key,) + replay + ("X",))
+            typed.append(s.saved_text(F2))
+    assert typed[1] == typed[0]
+    assert typed[0].splitlines()[-1] == "   X"
+
+
 CTRL_Z = "\x1a"          # delete to the end of the row
 # A last line with no line break, one word long: Ctrl-T on it deletes the
 # whole row.

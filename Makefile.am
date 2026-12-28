@@ -3270,6 +3270,7 @@ EXTRA_DIST = \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
+  tests/test_search_over_a_wrap.py \
   tests/test_message_box_net.py \
   tests/test_question_own_key.py \
   tests/test_start_question.py \
@@ -3941,6 +3942,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_keytable.py \
   tests/test_edit_model_lines.py \
   tests/test_edit_model_wrap_keys.py \
+  tests/test_wrap_row_start.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \

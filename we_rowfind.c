@@ -192,6 +192,11 @@ typedef struct {
  size_t to_engine_size;
  int *to_row;                       /* engine column -> row column, or ROWFIND_NO_COLUMN */
  size_t to_row_size;
+ const unsigned char *of_row;       /* the row of the last call, while its engine text holds */
+ int of_len;
+#ifdef WPE_ROWFIND_TEST_HOOKS
+ unsigned long reads;               /* the calls that read their row from end to end */
+#endif
 } EngineText;
 
 /* The work of the call in progress. */
@@ -1820,6 +1825,7 @@ static int text_is_current(const EngineText *t, const unsigned char *row, int le
 static void text_forget(EngineText *t)
 {
  t->valid = 0;
+ t->of_row = NULL;
 }
 
 /** text_release - Free the engine text's buffers. */
@@ -1830,6 +1836,27 @@ static void text_release(EngineText *t)
  free(t->to_engine);
  free(t->to_row);
  memset(t, 0, sizeof(*t));
+}
+
+/**
+ * text_take - Have the saved engine text be the one of @row, reading the row
+ * only when the caller does not say that it is the last call's, unchanged.
+ * Return: as text_rebuild.
+ */
+static int text_take(const RowfindCache *c, EngineText *t, const unsigned char *row, int len,
+                     unsigned how)
+{
+ if ((how & WPE_ROWFIND_SAME_TEXT) && t->of_row == row && t->of_len == len)
+  return(1);
+ t->of_row = NULL;
+#ifdef WPE_ROWFIND_TEST_HOOKS
+ t->reads++;
+#endif
+ if (!text_is_current(t, row, len) && !text_rebuild(c, t, row, len))
+  return(0);
+ t->of_row = row;
+ t->of_len = len;
+ return(1);
 }
 
 /**
@@ -1850,7 +1877,7 @@ static int row_for_engine(const RowfindCache *c, const unsigned char *row, int l
  x->to_engine = NULL;
  x->to_row = NULL;
  x->utf_checked = &g_text.utf_checked;
- if (!text_is_current(&g_text, row, len) && !text_rebuild(c, &g_text, row, len))
+ if (!text_take(c, &g_text, row, len, x->how))
   return(0);
  if (g_text.eng_is_row)
   return(1);
@@ -2427,7 +2454,9 @@ static void meter_start(int eng_len)
 
 /**
  * engine_give_back - After a call on a big engine text, give back the match
- * data and the JIT stack, which keep the frames of the largest call.
+ * data and the JIT stack, which keep the frames of the largest call.  A call
+ * on the same text as the last is one hit of a pass with more to come, and
+ * allocating both again for every hit cost ten times the search.
  */
 static void engine_give_back(RowfindCache *c, int eng_len)
 {
@@ -2488,7 +2517,8 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
   found = search_backward(&g_cache, &x, from, to, hit);
  else
   found = walk(&g_cache, &x, from, from, to, 0, hit);
- engine_give_back(&g_cache, x.eng_len);
+ if (!(how & WPE_ROWFIND_SAME_TEXT))
+  engine_give_back(&g_cache, x.eng_len);
  return(found);
 }
 
@@ -2586,6 +2616,11 @@ void wpe_rowfind_forget_resume(void)
 
 #ifdef WPE_ROWFIND_TEST_HOOKS
 /* ---- what the tests read ---- */
+
+unsigned long wpe_rowfind_test_reads(void)
+{
+ return(g_text.reads);
+}
 
 unsigned long long wpe_rowfind_test_cost(void)
 {
