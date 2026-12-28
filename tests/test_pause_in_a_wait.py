@@ -1613,6 +1613,35 @@ def test_f8_off_his_function_a_library_called_ends_on_his_line_under_pdb(tmp_pat
                           what="the mark back on his own call"), _text(w)
 
 
+# A python3 that, asked where its libraries are (it is asked isolated, -I), names one folder of its
+# own; everything else is the python3 of the machine.
+PYTHON_WITH_ITS_OWN_FOLDERS = ('#!/bin/sh\n[ "$1" = -I ] && { printf \'%%s\\n\' \'%s\'; exit 0; }\n'
+                               'exec %s "$@"\n')
+
+
+# A library is known by the folders the interpreter names, not only by their usual names.
+# @scenario SC-debug-172
+def test_f8_goes_through_a_library_the_interpreter_names_under_pdb(tmp_path):
+    require("python3")
+    work, library, tools = tmp_path / "work", tmp_path / "interpreter-lib", tmp_path / "tools"
+    for folder in (work, library, tools):
+        folder.mkdir()
+    (library / "helper.py").write_text(LIBRARY_HELPER)
+    (tools / "python3").write_text(PYTHON_WITH_ITS_OWN_FOLDERS % (library, shutil.which("python3")))
+    (tools / "python3").chmod(0o755)
+    seed = CALLS_A_LIBRARY.replace("'site-packages'", "'%s'" % library)
+    with WpeSession(str(work), seed, filename="p.py", wait=2.0,
+                    env_extra={"PATH": "%s:%s" % (tools, os.environ["PATH"])}) as w:
+        _stop_on_line(w, CALLBACK_LINE)
+        for _ in range(STEPS_OUT_OF_THE_CALLBACK):
+            if w.mark_line() in (CALL_LINE, CALL_LINE + 1):
+                break
+            w.key(F8, delay=1.5)
+            assert "p.py" in _active_title(w), _text(w)   # no window of the library's came up
+        assert wait_until(w, lambda: w.mark_line() in (CALL_LINE, CALL_LINE + 1), PAUSE_STOP_S,
+                          what="the mark back on his own call"), _text(w)
+
+
 # A library file he opened himself is stepped through as any file of his, and so is a breakpoint he
 # set in it after he closed it again.
 # @scenario SC-debug-172

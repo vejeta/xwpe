@@ -18635,11 +18635,86 @@ static void e_d_pdb_answer_reset(void)
  e_d_pdb_run.returned = 0;
 }
 
+/* The interpreter whose folders are asked for: the one that runs pdb. */
+#define E_D_PDB_FOLDERS_ASKED_OF "python3"
+#define E_D_PDB_FOLDERS_ASKER    "python folders"
+/* Isolated, and with the working folder taken off its path before the first
+   import, so no sysconfig.py or site.py of his folder is ever run. */
+#define E_D_PDB_FOLDERS_ISOLATED "-I"
+#define E_D_PDB_FOLDERS_QUESTION \
+ "import sys;sys.path[:]=[p for p in sys.path if p];import site,sysconfig;" \
+ "print(*[sysconfig.get_path(k) for k in" \
+ "('stdlib','platstdlib','purelib','platlib')]," \
+ "site.getusersitepackages(),sep=chr(10))"
+#define E_D_PDB_FOLDERS_MAX      4096
+
+/* The answer: one folder a line, "" until it has come. */
+static char e_d_pdb_folders[E_D_PDB_FOLDERS_MAX];
+
+/**
+ * e_d_pdb_folders_answered - The interpreter has said where its libraries
+ * are: keep the answer.
+ * @data: unused; @status: its wait status; @out, @len: what it printed.
+ */
+static void e_d_pdb_folders_answered(void *data, int status,
+                                     const char *out, size_t len)
+{
+ (void)data;
+ if (status != 0 || len >= sizeof e_d_pdb_folders)
+  return;
+ memcpy(e_d_pdb_folders, out, len);
+ e_d_pdb_folders[len] = '\0';
+}
+
+/**
+ * e_d_pdb_folders_ask - Ask the interpreter, once, where its libraries are.
+ *
+ * What the user gets: a library kept in a folder of an unusual name, as under
+ * lib64, is known for a library too.  Nothing waits for the answer; until it
+ * comes, and when none comes, the folders' usual names decide.
+ */
+static void e_d_pdb_folders_ask(void)
+{
+ static char python[] = E_D_PDB_FOLDERS_ASKED_OF;
+ static char isolated[] = E_D_PDB_FOLDERS_ISOLATED;
+ static char command[] = "-c";
+ static char question[] = E_D_PDB_FOLDERS_QUESTION;
+ static char *argv[] = { python, isolated, command, question, NULL };
+ static int asked;
+
+ if (asked)
+  return;
+ asked = wpe_startplan_capture_async(WPE_START_PROBE, E_D_PDB_FOLDERS_ASKER,
+                                     argv, sizeof e_d_pdb_folders - 1,
+                                     e_d_pdb_folders_answered, NULL) == 0;
+}
+
+/**
+ * e_d_pdb_below_interpreter_folder - Is @file below a folder the interpreter
+ * named as one of its libraries'?
+ */
+static int e_d_pdb_below_interpreter_folder(const char *file)
+{
+ const char *folder = e_d_pdb_folders, *end;
+ size_t n;
+
+ while ((end = strchr(folder, '\n')) != NULL)
+ {
+  n = (size_t)(end - folder);
+  if (n > 1 && folder[0] == DIRC && !strncmp(file, folder, n) &&
+      file[n] == DIRC)
+   return(1);
+  folder = end + 1;
+ }
+ return(0);
+}
+
 /**
  * e_d_pdb_begin - Forget everything of the run before when a run starts.
  */
 static void e_d_pdb_begin(void)
 {
+ e_d_pdb_folders_ask();
  e_d_pdb_answer_reset();
  e_d_pdb_run.finish_up = 0;
  e_d_pdb_run.internal_steps = 0;
@@ -29829,13 +29904,9 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  *
  * Told by the folders' usual names (e_d_pdb_library_parts), which hold for
  * the system's library, a distribution's dist-packages, a virtual
- * environment's and a --user install's site-packages.  Asking the
- * interpreter for its folders (sysconfig, site) was tried: the start gate
- * refuses a probe that has no start plan, so it never ran, and the question
- * would need a plan of the editor's own, `-I` and a working folder of "/"
- * so that a sysconfig.py of the user's is never run.  Until that class
- * exists the names stand, and a library kept in a folder of other name is
- * taken for his.
+ * environment's and a --user install's site-packages, and for a file outside
+ * his own folder also by the folders the interpreter itself names
+ * (e_d_pdb_folders_ask), whatever they are called.
  */
 static int e_d_pdb_file_is_library(const char *file)
 {
@@ -29846,7 +29917,9 @@ static int e_d_pdb_file_is_library(const char *file)
  for (i = from; i < E_D_PDB_LIBRARY_PARTS_N; i++)
   if (strstr(file, e_d_pdb_library_parts[i]))
    return(1);
- return(0);
+ if (from == E_D_PDB_LIBRARY_PARTS_OWN)
+  return(0);
+ return(e_d_pdb_below_interpreter_folder(file));
 }
 
 /**

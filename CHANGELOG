@@ -3611,6 +3611,10 @@ Changes
   file you have open, or a line of it with a breakpoint of yours, is shown at
   its stop like any file of yours.
 
+* Under pdb the editor asks Python once where its libraries are, so a library
+  in a folder of an unusual name, as under lib64, is not taken for a file of
+  yours.
+
 * Under pdb, a Pause while the script is in a call that does not return says
   that Python stops at its next line, and now also that ^F2 Quit ends the
   session.
