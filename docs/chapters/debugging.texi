@@ -207,7 +207,12 @@ says that no line of your own is on the stack.  A breakpoint, a panic or the
 program's end met on the way is shown as itself.  The same is done when Go was
 preempting your function, where dlv names the line before the one the program
 is on.  A Pause during F7, F8 or Finish never lets the program go on: the step
-stops where it was met.
+stops where it was met, and where Go was preempting your function there the
+row says @samp{Paused in Go's own interrupt: the program may be past the line
+marked}.
+
+Under lldb-dap, a thread that comes to one of your breakpoints while you step
+another one is shown there, on the breakpoint's line.
 A signal that stops the program on its own (@code{abort()} ends in the C
 library) is named in a box, and under gdb the bar goes to the same place as
 after Pause: the innermost frame of your code, the line that called into the
@@ -722,6 +727,11 @@ a program that a signal ended, one lldb does not stop at (@code{SIGKILL},
 @code{SIGALRM}, @code{SIGPROF} and the realtime signals), with the signal's
 number as the code and nothing else, so for those numbers Messages says
 @samp{Program exited: code 9 or signal 9 (lldb does not say which)}.
+A signal lldb does stop at is shown when it arrives; when you go on and the
+program ends with that signal's number, the line names it, as in
+@samp{Program exited: code 15 or signal SIGTERM (lldb does not say which)}:
+the signal may have ended the program, or the program caught it and exited
+with 15.
 Under jdb the
 editor reads the code from the Java VM it started: a failure code is
 named as under gdb, a VM killed by a signal gives @samp{Program

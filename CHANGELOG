@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Rust under lldb-dap, a program with several threads: a breakpoint another
+  thread came to while you stepped was passed by and never shown.  It is shown.
+* Go under dlv: a Pause that met Go's interrupt on its way in or out could
+  still mark the line before the one your program was on.  After a Pause during
+  F7, F8 or Finish, which stops where it is, the row now says that the program
+  may be past the line marked.
+* Rust under lldb-dap: going on from a signal that then ended the program said
+  "code 15".  The line names the signal as well, since lldb does not say whether
+  the program died of it or caught it and exited.
 * Rust under lldb-dap: a program ended by kill -9 was said to have "exited with
   code 9".  Where lldb cannot tell a signal from an exit code, Messages says both.
 * Go under dlv: after Run or Continue, Pause could mark the line before the one
