@@ -1628,7 +1628,8 @@ project that leads out counts as outside) and judges where a path really lands:
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
-    `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`,
+    `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`,
+    `~/.npmrc`, `~/.pypirc`,
     `~/.password-store`, `~/.local/share/keyrings`, `~/.claude*`, `~/.qwen`,
     `~/.codex`, `~/.azure`, `~/.vault-token`, `~/.terraform.d`, the shell and
     tool histories (`~/.bash_history`, `~/.zsh_history`, `~/.python_history`,
@@ -2206,8 +2207,23 @@ project that leads out counts as outside) and judges where a path really lands:
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
-  `~/.pyenv`, `~/go`, `~/.local/lib` and Maven's `~/.m2/repository`), are shown read-only, so its
-  tools still run. Anything else it needs from your home, a script or a data
+  `~/.pyenv`, `~/go`, `~/.local/lib`, `~/.asdf`, `~/.volta`, `~/.bun`,
+  `~/.nodenv`, `~/.local/share/mise`, `~/.local/share/pnpm`, the file
+  `~/.tool-versions` and Maven's `~/.m2/repository`), are shown read-only, so its
+  tools still run. When your workspace is the top folder of a linked worktree or
+  a submodule whose repository lies elsewhere in your home, that repository is
+  shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
+  and `add`, `commit`, `stash` and every other change fail. When a command that
+  changes the repository fails there, a line says so, and you commit in your own
+  terminal; an alias of yours gets git's own words only. The repository has to
+  name your checkout itself, and a home kept as a repository is not opened this
+  way. Know one limit: a bare repository that keeps your home's files under
+  another name (`~/.dotfiles`) cannot be told from any other, so a linked
+  worktree of it shows that history, read-only. Another: the stored git
+  passwords and `~/.netrc` are hidden as they are when the command starts. If
+  your home is in `AIHostRead` and one of them is written or replaced after
+  that, the command can read it: start the session again.
+  A folder below a checkout's top gets no repository. Anything else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >

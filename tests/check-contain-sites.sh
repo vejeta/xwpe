@@ -537,14 +537,15 @@ scan_view_order() {
 }
 # Rule 59: the masks are made by one step.  contain_masks_make is called by contain_view_cover only
 # (the unit tests' seam apart), and the lists of masks are appended to by contain_mask_add,
-# contain_cover_add and wpe_contain_view_host_runtime only.
+# contain_cover_add and wpe_contain_view_host_runtime only, and by contain_private_add, which gives
+# a command an empty folder of its own (a tmpfs it may write) where a host view would show a real one.
 scan_masks_make_callers() {
   scan_outside 'contain_masks_make[[:space:]]*[(]' 'contain_(view_cover|masks_make)[(]|wpe_contain_test_masks_make[(]' |
     grep -vE ':[0-9]+:static .*;[[:space:]]*$'
 }
 scan_mask_writers() {
   scan_outside '(contain_list_push|wpe_contain_list_add)[[:space:]]*[(][[:space:]]*&[A-Za-z_][A-Za-z0-9_]*(->|[.])mask_(dirs|files)[[:space:]]*,|(->|[.])mask_(dirs|files)[.](n|v|cap)[[:space:]]*([+][+]|--|[+]=|=[^=])' \
-    'contain_(mask_add|cover_add)[(]|wpe_contain_view_host_runtime[(]'
+    'contain_(mask_add|cover_add|private_add)[(]|wpe_contain_view_host_runtime[(]'
 }
 # Rule 61: the mount table has one reader (contain_mounts_read) and a mount's number one (contain_mount_id_of);
 # the other paths of a hidden place are found nowhere else.

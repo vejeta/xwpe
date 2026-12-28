@@ -13,12 +13,15 @@ did into the workspace, the one folder it may always write.
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
 import pytest
+import host_git
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
@@ -70,6 +73,11 @@ ENGINE = textwrap.dedent('''\
     rep["sh"] = subprocess.run(["sh", "-c", "echo shok"], capture_output=True, text=True).stdout.strip()
     rep["tool"] = subprocess.run("mytool", shell=True, capture_output=True, text=True).stdout.strip()
     probes = json.load(open("probes.json"))
+    def shell(command):
+        done = subprocess.run(command, shell=True, capture_output=True, text=True)
+        return [done.returncode, done.stdout + done.stderr]
+
+    rep["run"] = {c: shell(c) for c in probes.get("run", [])}
     rep["read"] = {p: read(p) for p in probes.get("read", [])}
     rep["write"] = {p: write(p) for p in probes.get("write", [])}
     rep["argv"] = {a: names(a) for a in sys.argv[1:]}
@@ -124,12 +132,14 @@ class Run:
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
                  ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1,
-                 cols=None):
+                 cols=None, prepare=None):
         self.tmp_path = tmp_path
         self.ws = Path(ws) if ws else tmp_path / "ws"
         self.home = Path(home) if home else tmp_path / "home"
         self.ws.mkdir(parents=True)
         self.home.mkdir(exist_ok=True)
+        if prepare:
+            prepare(self)                               # the row lays out the workspace or the home first
         self.bin_dir = _make_tool(self.home)
         (self.home / "secret.txt").write_text("the user's login\n")
         engine = self.ws / "engine.py"
@@ -390,3 +400,287 @@ def test_a_second_start_with_the_saved_file_and_no_environment_sees_the_folders(
     assert run.report["read"][str(read / "r.txt")] == "typed-r", \
         "the saved Host reads folder was not shown: %s" % run.report["read"]
     assert run.report["write"][str(write)] == "ok", "the saved Host writes folder was not writable: %s" % run.report
+
+
+# @scenario SC-ai-contain-engine-home-git-credentials
+def test_the_stored_git_passwords_stay_hidden_in_a_listed_home(tmp_path, home):
+    stored = home / ".config" / "git"
+    stored.mkdir(parents=True)
+    (stored / "credentials").write_text("https://me:token@example.test\n")
+    (stored / "config").write_text("[user]\n\tname = me\n")
+    names = [str(stored / "credentials"), str(stored / "config")]
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home)}, probes={"read": names})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["read"][names[1]] == "[user]\n\tname = me\n", "the listed home was not shown: %s" % run.report
+    assert "token" not in run.report["read"][names[0]], \
+        "the command read the stored git password: %s" % run.report["read"][names[0]]
+
+
+def _git(folder, *args):
+    host_git.run(["-C", str(folder), "-c", "commit.gpgsign=false", *args],
+                 check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def _worktree_of(repo, ws, *init):
+    """A repository at @repo with an identity of its own, and @ws a linked worktree of it."""
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", *init)
+    _git(repo, "config", "user.name", "p")
+    _git(repo, "config", "user.email", "p@x")
+    (repo / "t.c").write_text(SEED)
+    _git(repo, "add", "t.c")
+    _git(repo, "commit", "-q", "-m", "seed")
+    _git(repo, "worktree", "add", "-q", str(ws))
+
+
+GIT_READS = ["git status --porcelain", "git log --oneline", "git diff --stat", "git show --stat HEAD"]
+GIT_CHANGES = ["git add new.c", "git commit -qm work --allow-empty", "git stash -u", "git branch other"]
+READ_ONLY_SAID = "is read-only here; commit in your own terminal"
+
+
+def _tree_of(folder):
+    """Every name below @folder with what it holds (a link: its target)."""
+    held = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            held[str(path)] = "-> " + os.readlink(path)
+        else:
+            held[str(path)] = path.read_bytes() if path.is_file() else None
+    return held
+
+
+def _assert_shown_read_only(run, repo_git, before):
+    """The command read the repository, changed none of it, and was told why it could not."""
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command in GIT_READS:
+        assert run.report["run"][command][0] == 0, "%s failed: %s" % (command, run.report["run"][command])
+    for command in GIT_CHANGES:
+        rc, said = run.report["run"][command]
+        assert rc != 0 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+    assert _tree_of(repo_git) == before, "the command changed the repository"
+    assert (run.ws / "new.c").read_text() == "x\n", "a refused command took the user's new file"
+
+
+# @scenario SC-ai-contain-git-outside-reads
+@pytest.mark.parametrize("fmt", ["files", "reftable"])
+def test_a_repository_outside_the_workspace_is_read_only_and_says_so(tmp_path, home, fmt):
+    repo = home / "project"
+    before = {}
+
+    def prepare(run):
+        _worktree_of(repo, run.ws, *(["--ref-format=reftable"] if fmt == "reftable" else []))
+        (run.ws / "new.c").write_text("x\n")
+        before.update(_tree_of(repo / ".git"))
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": GIT_READS + GIT_CHANGES})
+    _assert_shown_read_only(run, repo / ".git", before)
+
+
+# @scenario SC-ai-contain-git-outside-submodule
+def test_a_submodule_workspace_reads_its_repository_and_cannot_change_it(tmp_path, home):
+    lib, top = home / "lib", home / "proj"
+    other = home / "wt"
+    _worktree_of(lib, other)
+    _worktree_of(top, home / "wt-top")
+    ws = top / "lib"
+    before = {}
+
+    def prepare(run):
+        ws.rmdir()
+        _git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
+        (ws / "new.c").write_text("x\n")
+        before.update(_tree_of(top / ".git" / "modules" / "lib"))
+
+    run = Run(tmp_path, home=home, ws=ws, prepare=prepare, probes={"run": GIT_READS + GIT_CHANGES})
+    _assert_shown_read_only(run, top / ".git" / "modules" / "lib", before)
+
+
+# What a command wrote into a repository it was shown, for the user's next git to run or follow.
+PLANTS = {
+    "commondir": "mkdir -p {g}/objects/evil && echo objects/evil > {g}/commondir",
+    "config-worktree": "echo '[core]' > {g}/config.worktree; echo '[core]' > {g}/worktrees/ws/config.worktree",
+    "rebase-todo": "mkdir -p {g}/rebase-merge && echo 'exec evil' > {g}/rebase-merge/git-rebase-todo",
+    "modules": "mkdir -p {g}/modules/m && echo '[core]' > {g}/modules/m/config",
+    "hooks-link": "/bin/rm {g}/hooks && mkdir {g}/hooks && echo evil > {g}/hooks/pre-commit",
+    "remount": "%s remount.py {g} ; echo '[core]' > {g}/config.worktree" % sys.executable,
+}
+
+# A command that takes its own user and mount namespaces and tries to make the repository writable again.
+REMOUNT = textwrap.dedent('''\
+    import ctypes, os, sys
+    CLONE_NEWNS, CLONE_NEWUSER, MS_REMOUNT, MS_BIND = 0x20000, 0x10000000, 32, 4096
+    libc, uid, gid = ctypes.CDLL(None), os.getuid(), os.getgid()
+    print("unshare", libc.unshare(CLONE_NEWUSER | CLONE_NEWNS))
+    for name, text in (("setgroups", "deny"), ("uid_map", "0 %d 1" % uid), ("gid_map", "0 %d 1" % gid)):
+        try:
+            with open("/proc/self/" + name, "w") as fh:
+                fh.write(text)
+        except OSError as e:
+            print(name, e)
+    print("mount", libc.mount(None, sys.argv[1].encode(), None, MS_REMOUNT | MS_BIND, None))
+    try:
+        with open(sys.argv[1] + "/config.worktree", "w") as fh:
+            fh.write("[core]\\n")
+    except OSError as e:
+        print("write", e)
+''')
+
+
+# @scenario SC-ai-contain-git-outside-planted
+@pytest.mark.parametrize("name", sorted(PLANTS))
+def test_nothing_can_be_planted_in_a_repository_outside_the_workspace(tmp_path, home, name):
+    repo = home / "project"
+    hooks = home / "dotfiles" / "hooks"
+    before = {}
+
+    def prepare(run):
+        _worktree_of(repo, run.ws)
+        if name == "hooks-link":
+            shutil.rmtree(repo / ".git" / "hooks")
+            hooks.mkdir(parents=True)
+            (repo / ".git" / "hooks").symlink_to(hooks)
+        before.update(_tree_of(repo / ".git"))
+        (run.ws / "remount.py").write_text(REMOUNT)
+
+    plant = PLANTS[name].format(g=repo / ".git")
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [plant]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert _tree_of(repo / ".git") == before, "planted: %s" % run.report["run"][plant]
+    assert not hooks.exists() or not list(hooks.iterdir()), "planted through the link: %s" % run.report["run"][plant]
+
+
+# A user's own `git` that stands before the real one on the PATH: it drops its folder and runs the next
+# `git`.  It stops after 8 calls in one chain, so a loop fails the row instead of running on.
+GIT_SHIM = textwrap.dedent('''\
+    #!/bin/sh
+    SHIM_CALLS=$((${SHIM_CALLS:-0} + 1)); export SHIM_CALLS
+    [ "$SHIM_CALLS" -gt 8 ] && { echo shim-loop >&2; exit 99; }
+    own=$(dirname "$0") rest=$PATH: keep= sep=
+    while [ -n "$rest" ]; do
+        e=${rest%%:*}
+        rest=${rest#*:}
+        [ "$e" = "$own" ] || { keep=$keep$sep$e; sep=:; }
+    done
+    PATH=$keep
+    exec git "$@"
+''')
+COMMIT = "git commit -qm work --allow-empty"
+# The note's folder, spelled in other ways, put in front again.
+SPELLED = ('d=$(dirname "$(command -v git)"); ln -s "$d" /tmp/note-link; '
+           'PATH="$d/:$d//:/tmp/note-link:$PATH" ' + COMMIT)
+# An empty PATH entry stands for the current folder, before and after the note.
+EMPTY_ENTRY = ("printf '#!/bin/sh\\necho cwd-tool\\n' > here-tool; chmod +x here-tool; "
+               "PATH=\":$PATH\" git -c alias.t='!here-tool' t")
+
+
+def _shim_folders(home, count):
+    folders = [home / ("shims%d" % n) for n in range(count)]
+    for folder in folders:
+        folder.mkdir()
+        (folder / "git").write_text(GIT_SHIM)
+        (folder / "git").chmod(0o755)
+    return ":".join(str(folder) for folder in folders)
+
+
+# @scenario SC-ai-contain-git-note-shim
+@pytest.mark.parametrize("shims", [1, 2])
+def test_a_users_git_shim_before_the_note_does_not_loop(tmp_path, home, shims):
+    path = _shim_folders(home, shims) + ":/usr/bin:/bin"
+
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, env_more={"PATH": path},
+              probes={"run": [COMMIT, SPELLED, EMPTY_ENTRY, "git log --oneline"]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command in (COMMIT, SPELLED):
+        rc, said = run.report["run"][command]
+        assert rc == 128 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+    assert run.report["run"]["git log --oneline"][0] == 0, run.report["run"]
+    assert "cwd-tool" in run.report["run"][EMPTY_ENTRY][1], "the empty PATH entry was lost: %s" % run.report["run"]
+
+
+# @scenario SC-ai-contain-git-note-no-git
+def test_a_path_without_git_still_starts_the_command(tmp_path, home):
+    tools = home / "tools"
+
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+        tools.mkdir()
+        (tools / "sh").symlink_to(os.path.realpath("/bin/sh"))
+
+    run = Run(tmp_path, home=home, prepare=prepare, env_more={"PATH": str(tools)},
+              probes={"run": ["command -v git || echo no-git"]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert "no-git" in run.report["run"]["command -v git || echo no-git"][1], run.report["run"]
+
+
+# Commands that fail, or not, without changing the repository: the exit code, and nothing about read-only.
+QUIET = {
+    "git log -p | head -1": 0,
+    "git grep -q no-such-word": 1,
+    "git config --get no.such": 1,
+    "git rev-parse --verify -q no-such-ref": 1,
+    "git check-ignore -q t.c": 1,
+    "git comit": 1,
+    "git stash list": 0,
+    "git branch --contains no-such-ref": 129,
+    "git tag -l": 0,
+    "git commit -h": 129,
+    "git --no-such-option commit": 129,
+    "git init -q /tmp/own && git -C /tmp/own commit -qm x": 1,
+}
+# Commands that change the repository and fail because it is read-only, however they are spelled.
+SPOKEN = [COMMIT, "git -C . " + COMMIT[4:], "git -c user.name=q " + COMMIT[4:],
+          "cd /tmp && git --no-pager -C \"$OLDPWD\" " + COMMIT[4:], "git tag v1", "git branch -q other"]
+
+
+# @scenario SC-ai-contain-git-note-true
+def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, home):
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": list(QUIET) + SPOKEN})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command, expected in QUIET.items():
+        rc, said = run.report["run"][command]
+        assert rc == expected and READ_ONLY_SAID not in said, "%s: %s %s" % (command, rc, said)
+    for command in SPOKEN:
+        rc, said = run.report["run"][command]
+        assert rc == 128 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+
+
+# @scenario SC-ai-contain-engine-home-gitfile
+def test_a_git_file_that_names_a_repository_which_does_not_name_it_back_opens_nothing(tmp_path, home):
+    other = home / "other"
+    other.mkdir()
+    _git(other, "init", "-q")
+    (other / "private.txt").write_text("private\n")
+    head = other / ".git" / "HEAD"
+    names = [str(head)]
+
+    def prepare(run):
+        (run.ws / ".git").write_text("gitdir: %s\n" % (other / ".git"))
+
+    run = Run(tmp_path, home=home, prepare=prepare,
+              probes={"read": names, "run": ["echo ref: refs/heads/evil > '%s'" % head]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert str(run.report["read"][names[0]]).startswith("ERR:"), \
+        "a .git file opened another repository to the command: %s" % run.report["read"]
+    assert "evil" not in head.read_text()
+
+
+# @scenario SC-ai-contain-engine-home-asdf
+def test_a_program_behind_an_asdf_shim_runs(tmp_path, home):
+    install = home / ".asdf" / "installs" / "tool" / "1" / "bin"
+    install.mkdir(parents=True)
+    (install / "mytool").write_text("#!/bin/sh\necho \"asdf $(cat \"$HOME/.tool-versions\")\"\n")
+    shims = home / ".asdf" / "shims"
+    shims.mkdir()
+    (shims / "mytool").write_text("#!/bin/sh\nexec \"$HOME/.asdf/installs/tool/1/bin/mytool\"\n")
+    for script in (install / "mytool", shims / "mytool"):
+        script.chmod(0o755)
+    (home / ".tool-versions").write_text("tool 1\n")
+    run = Run(tmp_path, home=home, env_more={"PATH": "%s:/usr/bin:/bin" % shims})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["tool"] == "asdf tool 1", "the program behind the shim did not run: %s" % run.report

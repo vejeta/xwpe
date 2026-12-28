@@ -642,6 +642,7 @@ typedef struct WpeContainView {
  WpeContainHold *hold;           /* a view with overlays and a helper: the watch of the way to each lower folder, made
                                     before the pin; the plan takes it over, and the start looks at it once the
                                     helper is ready (we_contain_hold.h) */
+ char git_note[WPE_PATH_SIZE];   /* the program before git on the PATH that says why a change failed, "" for none */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */

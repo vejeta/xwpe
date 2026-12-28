@@ -1715,6 +1715,7 @@ The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
 holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},
 @file{~/.kube}, @file{~/.docker}, @file{~/.netrc}, @file{~/.git-credentials},
+@file{~/.config/git/credentials},
 @file{~/.npmrc}, @file{~/.pypirc}, @file{~/.password-store},
 @file{~/.local/share/keyrings}, @file{~/.claude*}, @file{~/.qwen},
 @file{~/.codex}, @file{~/.azure}, @file{~/.vault-token}, @file{~/.terraform.d},
@@ -2312,9 +2313,25 @@ switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
-@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib}
-and Maven's @file{~/.m2/repository}), are shown read-only,
-so its tools still run.  Anything else it needs from your home, a script or a
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib},
+@file{~/.asdf}, @file{~/.volta}, @file{~/.bun}, @file{~/.nodenv},
+@file{~/.local/share/mise}, @file{~/.local/share/pnpm}, the file
+@file{~/.tool-versions} and Maven's @file{~/.m2/repository}), are shown
+read-only, so its tools still run.  When your workspace is the top folder of a
+linked worktree or a submodule whose repository lies elsewhere in your home,
+that repository is shown too, all of it read-only: @command{git status},
+@command{log}, @command{diff} and @command{show} work, and @command{add},
+@command{commit}, @command{stash} and every other change fail.  When a command
+that changes the repository fails there, a line says so, and you commit in your
+own terminal; an alias of yours gets git's own words only.  The repository has
+to name your checkout itself, and a home kept as a repository is not opened this
+way.  Know one limit: a bare repository that keeps your home's files under
+another name (@file{~/.dotfiles}) cannot be told from any other, so a linked
+worktree of it shows that history, read-only.  Another: the stored git passwords
+and @file{~/.netrc} are hidden as they are when the command starts.  If your
+home is in @code{AIHostRead} and one of them is written or replaced after that,
+the command can read it: start the session again.  A
+folder below a checkout's top gets no repository.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is

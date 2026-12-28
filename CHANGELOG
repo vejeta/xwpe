@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Your own assistant command (AIHostCommand) did not find git in a linked
+  worktree or submodule whose repository lies elsewhere in your home.  It can
+  read it now (status, log, diff, show).  The repository is read-only to it:
+  commit in your own terminal.
+* Logins kept inside an asdf, mise or nodenv install (Rust's credentials.toml,
+  Node's etc/npmrc) are hidden from a sandboxed command.
+* A tool behind an asdf, mise, Volta, Bun, nodenv or pnpm folder in your home
+  was not found by that command.
+* ~/.config/git/credentials, the passwords git stores, is hidden like
+  ~/.git-credentials, also when you list your home.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
