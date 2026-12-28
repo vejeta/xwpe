@@ -96,6 +96,24 @@ def test_a_screen_made_large_grows_the_window_list(tmp_path):
                           WAIT, what="the list grown with the screen"), _screen(s)
 
 
+def test_a_list_the_user_made_narrow_stays_so_over_a_resize(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=80, rows=24) as s:
+        _list_all(s)
+        left, right, _ = _frame_top(s, " Windows ")
+        opening = right - left
+        s.key("\033\033OQ", delay=0.5)               # Alt-F2: Size/Move
+        for _ in range(10):
+            s.key("\033[1;5D", delay=0.15)           # Ctrl-Left: narrower
+        s.key("\r", delay=0.8)
+        narrow = _frame_top(s, " Windows ")
+        assert narrow[1] - narrow[0] < opening, _screen(s)
+        s.resize(82, 24)
+        assert wait_until(s, lambda: len(s.display()[0]) == 82, WAIT, what="the new size"), _screen(s)
+        s.key("", delay=0.8)
+        left, right, _ = _frame_top(s, " Windows ")
+        assert right - left < opening, "the list is back at its opening size:\n" + _screen(s)
+
+
 def test_a_button_with_no_row_is_not_drawn_above_the_window(tmp_path):
     """At 7 rows the Project window has no row for its uppermost button, Options."""
     (tmp_path / "demo.prj").write_text("CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tmain.c\n")

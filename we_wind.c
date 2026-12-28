@@ -160,13 +160,13 @@ static int e_window_placed_by_its_kind(const FENSTER *fw)
  *
  * What the user gets: a list (Windows, Project, Grep) grows with the screen as every window does, and on a
  * small one stands where it opens there, with its title, names and buttons on the screen.  A window that is
- * no list, zoomed, or placed by the user is left as it is.
+ * no list, or placed by the user, is left as it is; a zoomed one fills the screen and so keeps its corners.
  */
 static void e_list_window_keep_whole(FENSTER *fw)
 {
  POINT a = fw->a, e = fw->e;
 
- if (fw->dtmd != DTMD_DATA || fw->zoom || fw->placed_by_user)
+ if (fw->dtmd != DTMD_DATA || fw->placed_by_user)
   return;
  e_list_window_geometry(fw);
  if (e.x - a.x >= fw->e.x - fw->a.x && e.y - a.y >= fw->e.y - fw->a.y)

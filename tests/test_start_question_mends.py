@@ -50,6 +50,14 @@ def test_no_row_is_skipped_when_the_size_changes_in_the_middle_of_the_pages(tmp_
         assert not missing, "never on the screen before Run it: %s\n%s" % (missing, seen[-1])
 
 
+def test_a_text_that_fits_its_row_is_not_cut_at_its_last_blank(tmp_path):
+    folder = Folder(tmp_path, "[Programming]\nArguments : one two three\n")
+    with _session(folder, 80, 24) as s:
+        _ask(folder, s)
+        assert any("one two three" in row for row in s.display()), "the last word is on a row of its own:\n" + _screen(s)
+        s.key(ESC, delay=0.6)
+
+
 @pytest.mark.parametrize("cols,rows", [(40, 8), (80, 8)])
 def test_a_key_too_soon_on_a_low_screen_is_said_above_the_buttons(tmp_path, cols, rows):
     folder = Folder(tmp_path, MANY)

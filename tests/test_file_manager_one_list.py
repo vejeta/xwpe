@@ -109,6 +109,21 @@ def test_a_click_on_the_named_key_goes_to_the_other_list(tmp_path, rows):
         _shows(s, TREE, FILES)
 
 
+@pytest.mark.parametrize("key", [None, ALT_T])
+def test_the_list_that_is_away_leaves_no_mark(tmp_path, key):
+    """The two columns left of the shown list's rows are the frame and a blank."""
+    _folder(tmp_path)
+    with WpeSession(str(tmp_path), SEED, cols=30, rows=24) as s:
+        _open_manager(s)
+        if key:
+            s.key(key, delay=0.8)
+        shown = s.display()
+        top = next(n for n, row in enumerate(shown) if FILES in row or TREE in row)
+        keys = next(n for n, row in enumerate(shown) if "Esc:Cancel" in row)
+        for row in shown[top + 1:keys - 3]:
+            assert row.startswith("xx  "), "a mark beside the list: %r\n%s" % (row, _screen(s))
+
+
 @pytest.mark.parametrize("way", ["key", "click"])
 def test_a_list_with_no_files_is_still_shown_when_asked_for(tmp_path, way):
     """Open Project in a folder with no project file: from the tree back to the empty list of files."""

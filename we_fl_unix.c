@@ -223,7 +223,7 @@ static void e_list_label(FENSTER *f, int x, WpeListKind kind)
     words = "Functions:";
   else if(kind == WPE_LISTKIND_FOUND)
     words = "Directories:";
-  if(words == NULL || e_list_first_row(f) != f->a.y + LIST_HEAD_ROWS)
+  if(words == NULL)
     return;
   e_pr_str(x, f->a.y + 2, words, f->fb->nt.fb, 0, 1, f->fb->nsnt.fb, f->fb->nt.fb);
 }
@@ -627,7 +627,7 @@ static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
 #define FM_HINT_LEFT   4        /* the column of the first hint, from the window's left edge */
 #define FM_HINT_GAP    3        /* the blanks between two hints */
 #define FM_HINT_GAP_TIGHT 2     /* one blank less where the words would not keep off the frame */
-#define FM_HINT_PAD    1        /* the blank e_pr_str puts after a word, kept off the frame */
+#define FM_HINT_PAD    1      /* the blank e_pr_str puts after a word, kept off the frame */
 #define FM_HINTS_MAX   6
 #define FM_HINT_ROWS_SHORT 17   /* a screen of this many rows or fewer has no row for the hints: they stand on the frame */
 
