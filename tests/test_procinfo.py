@@ -489,6 +489,31 @@ def test_a_command_column_cut_short_is_read_on_in_the_command_line(tmp_path, mon
     assert prog.runs(facts), prog.verdict(facts)
 
 
+@pytest.mark.parametrize("system", ["freebsd15", "netbsd11"])
+def test_a_bsds_kernel_says_the_words_the_executable_and_the_folder(tmp_path, monkeypatch, system):
+    """ps gives a bare name there and there is no lsof: the kernel names the interpreter, the script's word by the
+    folder the child stands in, and a word that holds a blank stays one word."""
+    shell = _write_binary(tmp_path / "bin" / "sh")
+    script = tmp_path / "work" / "tool"
+    script.parent.mkdir()
+    script.write_text("#!%s\n" % shell)
+    script.chmod(0o755)
+    pid = _fake_table(monkeypatch, "sh ./tool one word", "sh")
+    monkeypatch.setattr(procinfo.sys, "platform", system)
+    folder = str(script.parent)
+    said = {procinfo._kernel_question(pid, "argv"): b"sh\0./tool\0one word\0",
+            procinfo._kernel_question(pid, "exe"): os.fsencode(str(shell)) + b"\0",
+            procinfo._kernel_question(pid, "cwd"): os.fsencode(folder) + b"\0"}
+    monkeypatch.setattr(procinfo, "_sysctl", said.get)
+    if system == "freebsd15":                     # which asks pwdx for the folder
+        monkeypatch.setattr(procinfo, "_tool_output",
+                            lambda argv: "%d:  %s\n" % (pid, folder) if argv == ["pwdx", str(pid)] else None)
+    facts = procinfo.child_facts(pid)
+    assert facts.argv == ["sh", "./tool", "one word"]
+    assert (facts.exe, facts.cwd) == (os.path.realpath(shell), str(script.parent))
+    assert procinfo.program("tool", path=str(script.parent)).runs(facts)
+
+
 def test_the_command_column_is_resolved_to_its_real_path(tmp_path, monkeypatch):
     """macOS prints the executable as the command column; a Homebrew link
     in it points into the Cellar the PATH's own lookup also ends in."""
