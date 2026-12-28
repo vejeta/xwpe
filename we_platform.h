@@ -787,4 +787,14 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_OLD_HINT NULL
 #endif
 
+/*
+ * WPE_PLATFORM_VFORK_DEPRECATED - 1 where the system marks vfork as deprecated
+ * (macOS): the owner of children then forks to start a command's keeper.
+ */
+#if defined(__APPLE__)
+# define WPE_PLATFORM_VFORK_DEPRECATED 1
+#else
+# define WPE_PLATFORM_VFORK_DEPRECATED 0
+#endif
+
 #endif /* WE_PLATFORM_H */

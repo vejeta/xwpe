@@ -3787,16 +3787,19 @@ static WPE_CHILD_NORETURN void wpe_child_stop_saying(const WpeChildSpec *spec,
 }
 
 
-/** wpe_child_dup_null - In the child: /dev/null on @fd, opened @flags. */
-static void wpe_child_dup_null(int fd, int flags)
+/** wpe_child_dup_null - In the child: /dev/null on @fd, opened @flags; 0, or
+ * -1 when @fd does not have it. */
+static int wpe_child_dup_null(int fd, int flags)
 {
  int nul = open("/dev/null", flags);
+ int put;
 
  if (nul < 0)
-  return;
- dup2(nul, fd);
+  return -1;
+ put = dup2(nul, fd);
  if (nul > STDERR_FILENO)
   close(nul);
+ return put < 0 ? -1 : 0;
 }
 
 /** The mode of a file a child writes its output into: the user's alone. */
@@ -4166,8 +4169,8 @@ static void wpe_child_close_span(int lo, int hi, int ceiling)
 /* ---- the keeper of the child's group (xwpe-keep.c) ------------------------- */
 
 /* The keeper is made between the leader's fork and its exec without copying
-   the editor's memory once more.  macOS marks vfork as deprecated. */
-#if defined(__APPLE__)
+   the editor's memory once more. */
+#if WPE_PLATFORM_VFORK_DEPRECATED
 # define vfork fork
 #endif
 
@@ -4192,7 +4195,6 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
                                 SIGALRM };
  struct sigaction ignore;
  unsigned int i;
- int null;
 
  ignore.sa_flags = 0;
  ignore.sa_handler = SIG_IGN;
@@ -4204,9 +4206,9 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  else if (dup2(sock, WPE_KEEP_FD) < 0)
   _exit(1);
  /* The command's output would never end with a copy of it held here. */
- null = open("/dev/null", O_RDWR);
- if (null < 0 || dup2(null, STDIN_FILENO) < 0 ||
-     dup2(null, STDOUT_FILENO) < 0 || dup2(null, STDERR_FILENO) < 0)
+ if (wpe_child_dup_null(WPE_CHILD_FD_IN, O_RDONLY) != 0 ||
+     wpe_child_dup_null(STDOUT_FILENO, O_WRONLY) != 0 ||
+     wpe_child_dup_null(STDERR_FILENO, O_WRONLY) != 0)
   _exit(1);
  wpe_child_close_span(WPE_KEEP_FD + 1, WPE_CHILD_FD_TO_END, ceiling);
  if (chdir("/") != 0)
