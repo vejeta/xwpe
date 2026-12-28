@@ -27,6 +27,7 @@
 #include "we_child.h"    /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_fmt.h"
 #include "we_endwork.h"
+#include "we_seen.h"     /* is a header met again the file already read */
 
 #ifdef PROG
 
@@ -6174,7 +6175,7 @@ typedef struct
 {
  char **names;
  int n, room;
- struct stat *read;
+ WpeSeen *read;
  int read_n, read_room;
 } E_HeaderScan;
 
@@ -6204,18 +6205,18 @@ static void e_chk_queue(E_HeaderScan *scan, const char *name)
  */
 static int e_chk_read_before(E_HeaderScan *scan, const char *name)
 {
- struct stat file;
+ WpeSeen file;
  int i;
 
- if (stat(name, &file))
+ if (wpe_seen_look_name(name, 1, &file))
   return(0);                        /* not there: nothing in it to follow */
  for (i = 0; i < scan->read_n; i++)
-  if (scan->read[i].st_dev == file.st_dev && scan->read[i].st_ino == file.st_ino)
-   return(1);
+  if (wpe_seen_judge(&scan->read[i], &file) != WPE_SEEN_OTHER)
+   return(1);                       /* one touched meanwhile counts too: the look must end */
  if (scan->read_n == scan->read_room)
  {
   int room = scan->read_room ? 2 * scan->read_room : 16;
-  struct stat *grown = REALLOC(scan->read, sizeof *grown * room);
+  WpeSeen *grown = REALLOC(scan->read, sizeof *grown * room);
 
   if (!grown)
    return(1);                       /* no room to remember it: stop here */

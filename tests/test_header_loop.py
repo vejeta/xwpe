@@ -12,6 +12,7 @@ import os
 import pytest
 
 from host_tools import needs
+from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen, wait_until
 
 pytestmark = needs("gcc")
@@ -161,6 +162,7 @@ def test_a_newer_header_anywhere_in_the_loop_is_compiled_again(tmp_path, shape, 
 # @scenario SC-compile-45
 def test_a_header_that_cannot_be_read_counts_as_newer(tmp_path):
     """The build is tried, so the compiler says what is wrong with it."""
+    file_mode_is_obeyed(str(tmp_path), 0o000, os.O_RDONLY)
     _pair(tmp_path)
     with _session(tmp_path, ["h1.h"]) as s:
         _f9(s, DONE)
