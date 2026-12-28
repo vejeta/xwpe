@@ -520,8 +520,9 @@ any session, and `/resume` goes on with the same talk without the web, when the
 engine had answered in it. "At once" means it is told to stop then; one that does
 not is stopped by force two seconds later. The same holds for a reply or a task
 that the `claude` command-line program is still working on with the web: it is
-stopped, the pane says why, and you can ask again. When you switch the web on,
-in Options or at the
+stopped, the pane says why, and you can ask again. A request you had queued
+behind it is kept and starts without the web, after your answer to the review
+when the stopped task left one. When you switch the web on, in Options or at the
 first-use notice, the pane says that it takes effect with the next session. A
 command of your own gets nothing from the switch and goes on. When `Esc` in a
 turn ends the session, because the engine did not end the turn, `/resume` goes

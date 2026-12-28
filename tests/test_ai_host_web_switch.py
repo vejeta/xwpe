@@ -52,6 +52,8 @@ while True:
     emit({"type": "system", "subtype": "init", "session_id": %r, "tools": tools})
     if mode == "deaf":
         signal.pause()                                  # it gave its session word and hears no interrupt
+    if mode == "dies":
+        sys.exit(3)                                     # it gave its session word and ends by itself, mid-turn
     if mode == "half":
         say("HALF-AN-ANSWER")
         signal.pause()
@@ -272,6 +274,18 @@ def test_a_command_of_the_users_own_goes_on_when_the_web_is_switched_off(tmp_pat
         _turn_done(s, stand, "goal two", count=2)
     assert len(stand.noted("pid.txt").split()) == 1, "his command was started again"
     assert "web access was switched off" not in stand.traced(), stand.traced()
+
+
+# @scenario SC-ai-sandbox-webswitch-7
+def test_a_command_of_the_users_own_is_told_of_its_web_tools_by_the_switch_as_it_is_now(tmp_path):
+    """His command was given neither the web nor a refusal, so the note goes by the switch at each start record."""
+    stand = Stand(tmp_path, web=True, own=True)
+    with stand.editor() as s:
+        _turn_done(s, stand, "goal one")
+        assert "of its own" not in stand.traced(), "noted with the web on:\n" + stand.traced()
+        _turn_the_web(s, stand, "off")
+        _turn_done(s, stand, "goal two", count=2)
+    assert "WebSearch of its own" in stand.traced(), "the switch off was not said:\n" + stand.traced()
 
 
 # @scenario SC-ai-sandbox-webswitch-8
