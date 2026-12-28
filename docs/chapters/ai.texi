@@ -1208,11 +1208,13 @@ keys, except @kbd{c}: @kbd{r} puts the old texts back from the editor's own
 copies, with or without git.  A file that you or another program changed after
 the run ended is listed as @samp{changed since}, and @kbd{r} leaves it alone.
 The same review is there after the editor was killed, once it had begun to wait
-for you, and after each turn of a hosted session.  @kbd{r} puts back only what is
-known to be the assistant's: a text its write tools left, and what changed while
-one of its commands or tools ran (on ext4 and tmpfs on Linux; what you save in
-another program while a command runs counts too).  Every other changed file is
-listed as @samp{by it or by you}: @kbd{r} leaves it and @kbd{f} asks.  A file whose old text could
+for you, and after each turn of a hosted session.  In the session @kbd{r} leaves
+a file that was changed while none of the assistant's commands or tools ran and
+that its write tools did not leave: it is listed as @samp{by it or by you}, and
+@kbd{f} asks.  A turn of a hosted engine that reports no tool counts as at work
+as a whole, and so does what you save in another program while a command runs.
+The times are read on ext4 and tmpfs on Linux; on other file systems nothing is
+dated.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
 listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
 texts of a run that changed hundreds of files are copied while you work on: a

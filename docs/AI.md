@@ -1377,11 +1377,12 @@ when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
 file you changed since is listed as `changed since` and left alone.
 
-`r` puts back only what is known to be the assistant's, in the session and at
-the next start alike: a text its write tools left, and what changed while one
-of its commands or tools ran (Linux ext4 or tmpfs). Any other changed file is
-listed as `by it or by you`: `r` leaves it and `f` asks you. What you save in
-another program while a command runs counts as the assistant's. An editor that
+In the session `r` leaves a file that was changed while none of the assistant's
+commands or tools ran and that its write tools did not leave: it is listed as
+`by it or by you`, and `f` asks you. A turn of a hosted engine that reports no
+tool counts as at work as a whole. What you save in another program while a
+command runs counts as the assistant's. The times are read on Linux ext4 and
+tmpfs; on other file systems nothing is dated. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and

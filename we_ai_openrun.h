@@ -145,7 +145,7 @@ int wpe_openrun_work_note(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunCl
 
 /**
  * wpe_openrun_dates_count - May a change be dated against this run's times of work?
- * @o: the run; @top: the workspace; @now: the clock now, with this boot.
+ * @o: the run; @top: the workspace, or the one file that is asked about; @now: the clock now, with this boot.
  * Return: 1 in the boot of those lines, with the clock as it was, on a file system whose change times are this
  * machine's; else 0.
  */
@@ -160,6 +160,26 @@ int wpe_openrun_dates_count(const WpeOpenRun *o, const char *top, const WpeOpenR
  * Return: 1 when the dates show it, else 0.
  */
 int wpe_openrun_dated(const WpeOpenRun *o, const char *top, const char *path);
+
+/**
+ * wpe_openrun_way_is_folders - Is each name between @top and @path a folder itself, no link and no file?
+ *
+ * What the user gets: a file whose folder a command moved aside, with a link put at its name, is not judged by what
+ * the link leads to.  Return: 1 when so, also for a name that is not below @top, else 0.
+ */
+int wpe_openrun_way_is_folders(const char *top, const char *path);
+
+/**
+ * wpe_openrun_changed_outside - Do the times of work show that the object of @s was last changed outside them all?
+ * @o: a run whose dates count; @s: the look at the file.
+ *
+ * What the user gets: in the editor that saw the run, r takes back all the assistant did, also what a command moved
+ * or copied with an old time, and leaves what has a change time of no command.  Only the object is asked, not the
+ * folders above it, and without a look nothing is shown.  This is the other verdict on the same times: a next editor
+ * saw nothing of the run and asks wpe_openrun_dated.
+ * Return: 1 when the change time lies in no time of work, else 0.
+ */
+int wpe_openrun_changed_outside(const WpeOpenRun *o, const WpeSeen *s);
 
 /** Did the user say yes to this very text at @path? */
 int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha);

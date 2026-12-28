@@ -544,24 +544,6 @@ static int openrun_on_disk(const WpeSeen *s, unsigned long long disk)
 }
 
 /**
- * openrun_cut_at_stand_in - Cut a name to the first thing on its way that stands where a folder was.
- *
- * What the user gets: a command that moved a folder aside and put a link or a file at its name is dated by what it
- * put there, not by what that leads to.
- */
-static void openrun_cut_at_stand_in(char *name, size_t top)
-{
- char *slash = name + top;
- WpeSeen s;
-
- while (*slash && (slash = strchr(slash + 1, '/')) != NULL) {
-  *slash = '\0';
-  if (wpe_seen_look_name(name, 0, &s) != 0 || !S_ISDIR(s.seen_kind)) return;
-  *slash = '/';
- }
-}
-
-/**
  * openrun_dated_name - The walk of wpe_openrun_dated on a name it may cut.
  *
  * The first thing that is there is what was changed: the file itself, or for a file that is gone the nearest
@@ -596,10 +578,40 @@ int wpe_openrun_dated(const WpeOpenRun *o, const char *top, const char *path)
  if (!o->spans || !wpe_line_path_below(path, top) || strcmp(path, top) == 0) return 0;
  if (wpe_seen_look_name(top, 0, &s) != 0 || !wpe_seen_object_key(&s, &disk, &ino)) return 0;
  name = strdup(path);
- if (name) openrun_cut_at_stand_in(name, strlen(top));
  got = name && openrun_dated_name(o, name, strlen(top), disk);
  free(name);
  return got;
+}
+
+/** wpe_openrun_way_is_folders - Is each name between the two a folder itself? (we_ai_openrun.h) */
+int wpe_openrun_way_is_folders(const char *top, const char *path)
+{
+ size_t len = strlen(top);
+ char *name, *slash;
+ WpeSeen s;
+ int got = 1;
+
+ if (!wpe_line_path_below(path, top) || strlen(path) <= len) return 1;
+ name = strdup(path);
+ if (!name) return 0;
+ for (slash = name + len; got && (slash = strchr(slash + 1, '/')) != NULL; *slash = '/') {
+  *slash = '\0';
+  got = wpe_seen_look_name(name, 0, &s) == 0 && S_ISDIR(s.seen_kind);
+ }
+ free(name);
+ return got;
+}
+
+/** wpe_openrun_changed_outside - Do the times of work show that it was not the run? (we_ai_openrun.h) */
+int wpe_openrun_changed_outside(const WpeOpenRun *o, const WpeSeen *s)
+{
+ unsigned long long dev, ino;
+ int i;
+
+ if (!o->spans || !wpe_seen_object_key(s, &dev, &ino)) return 0;
+ for (i = 0; i < o->spans; i++)
+  if (wpe_seen_changed_within(s, &o->span[i].from, &o->span[i].to)) return 0;
+ return 1;
 }
 
 /** wpe_openrun_same_folder - Is the workspace still that folder? (we_ai_openrun.h) */

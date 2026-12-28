@@ -29125,6 +29125,7 @@ static void e_ai_host_end(const char *why)
  }
  if (g_host_turn)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_OVER);
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
  if (at_rest)
@@ -29604,6 +29605,7 @@ static void host_ev_text(const char *text, void *ud)
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  ai_taint_use_host();
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_REPORTS);
  host_work_begins(tool, g_host_cur_id);
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
@@ -29658,6 +29660,7 @@ static void host_turn_finish(void)
  host_live_end();
  g_host_interrupting = 0;
  g_host_turn = 0;
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_OVER);
  wpe_ai_changeset_stale();
 }
 
@@ -29772,6 +29775,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
+ wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();

@@ -2640,6 +2640,14 @@ static int ws_work_n;                /* the commands and tools of the run at wor
 static WpeOpenRun ws_live;           /* the times this editor's own run was at work, as its file's lines say them */
 static void ws_work_say(WpeOpenRunWork work);
 static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work);
+static void ws_live_begin(void);
+
+/** The hosted engine's turn: from when its changes may be its own, and whether it told of any tool. */
+static struct {
+ WpeOpenRunClock from;
+ int             has_from, running, reported;
+} ws_turn;
+static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work);
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -2810,7 +2818,7 @@ static void ws_open_begin(FENSTER *f)
  int base = 0;
 
  ws_open_stands = ws_open_run_over = ws_open_rest_said = 0;
- wpe_openrun_free(&ws_live);
+ ws_live_begin();
  if (ws_image_store_ready(f) != 0 || ws_open_path(WPE_OPENRUN_LEAF, path, sizeof path) != 0) return;
  if (ck_mode == WS_CK_GIT) base = ws_open_base_write();
  if (ck_mode == WS_CK_GIT && ws_open_steer_write() != 0) wpe_ai_trace("open run: what steers git is not whole");
@@ -2920,6 +2928,45 @@ static void ws_work_say(WpeOpenRunWork work)
  ws_work_lines++;
  ws_open_add(wpe_openrun_line_work(work, &c), WS_OPEN_LATER);
  wpe_ai_trace("open run work %c", (char)work);
+}
+
+/**
+ * ws_live_begin - The times of this run start anew, with the moment of its checkpoint as the first.
+ *
+ * What the user gets: also in a run that started no command, a file he changes after the checkpoint is dated outside
+ * the run.  The moment is not said in the open run's file: a next editor asks only what a command or tool did.
+ */
+static void ws_live_begin(void)
+{
+ wpe_openrun_free(&ws_live);
+ ws_work_clock(&ws_turn.from, WPE_OPENRUN_BEGINS);
+ ws_turn.has_from = 1;
+ (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_BEGINS, &ws_turn.from);
+ (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_ENDS, &ws_turn.from);
+}
+
+/** ws_turn_over - The turn ended: one that told of no tool is a time of work from its beginning to here. */
+static void ws_turn_over(void)
+{
+ WpeOpenRunClock c;
+
+ if (!ws_turn.running) return;
+ ws_turn.running = ws_turn.has_from = 0;
+ if (ws_turn.reported) return;
+ ws_work_clock(&c, WPE_OPENRUN_ENDS);
+ (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_BEGINS, &ws_turn.from);
+ (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_ENDS, &c);
+}
+
+/** wpe_ai_checkpoint_turn - See we_ai.h. */
+void wpe_ai_checkpoint_turn(WpeAiTurn says)
+{
+ if (says == WPE_AI_TURN_REPORTS) ws_turn.reported = 1;
+ if (says == WPE_AI_TURN_OVER) ws_turn_over();
+ if (says != WPE_AI_TURN_BEGINS) return;
+ if (!ws_turn.has_from) ws_work_clock(&ws_turn.from, WPE_OPENRUN_BEGINS);
+ ws_turn.has_from = ws_turn.running = 1;
+ ws_turn.reported = 0;
 }
 
 /** ws_work_still - The timer: a command or tool is still at work. */
@@ -9065,24 +9112,26 @@ static void ws_folder_mark(const char *path, char *hex)
 }
 
 /**
- * ws_nobody_saw_it_written - May the change of this name be the user's?
- * @path: the file; @now: what is there.
+ * ws_changed_outside_the_run - Is there a sign that somebody else changed this file?
+ * @path: the file; @now: the look the review took of it, before r touched anything.
  *
- * What the user gets: r writes over nothing that may be his.  A change is the run's when the assistant's write tool
- * left that very text, or when it was made while a command or a tool of the run was at work (we_ai_openrun.h).
- * Every other one, and every one that cannot be dated on this system, is named "by it or by you".
- * Return: 1 when nothing shows that it is the run's.
+ * What the user gets: r takes back what the assistant did and does not write over what he did meanwhile.  The sign is
+ * a change time outside every time the run was at work (we_ai_openrun.h), of a text the assistant's write tool did
+ * not leave.  An engine's turn that told of no tool is one time of work as a whole.  A file that is gone, or that
+ * cannot be dated on this system, shows no sign and is judged by the record alone.
  */
-static int ws_nobody_saw_it_written(const char *path, const WsIdent *now)
+static int ws_changed_outside_the_run(const char *path, const WsIdent *now)
 {
  char real[WPE_PATH_SIZE];
  WpeOpenRunClock clock;
 
- if (ws_open_real_name(path, real, sizeof real) != 0) return 1;
+ if (ws_open_real_name(path, real, sizeof real) != 0 && wpe_path_copy(real, sizeof real, path) != 0) return 0;
  if (now->what == WS_ID_FILE && wpe_ckrec_is_wrote(ck_rec, real, now->sha)) return 0;
+ if (!wpe_openrun_way_is_folders(ck_rdir, real)) return 0;     /* what stands at this name is gone */
  ws_work_clock(&clock, WPE_OPENRUN_WORKS);
  if (ws_live.at_work) (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_WORKS, &clock);
- return !wpe_openrun_dates_count(&ws_live, ck_rdir, &clock) || !wpe_openrun_dated(&ws_live, ck_rdir, real);
+ if (ws_turn.running && !ws_turn.reported && wpe_seen_changed_within(&now->seen, &ws_turn.from.at, &clock.at)) return 0;
+ return wpe_openrun_dates_count(&ws_live, path, &clock) && wpe_openrun_changed_outside(&ws_live, &now->seen);
 }
 
 /**
@@ -9097,7 +9146,7 @@ static int ws_kept_asks(const char *path, const char *after, const WsIdent *now)
  const WpeKeptFile *was = wpe_kept_find(&ck_kept, path);
 
  if (was && strcmp(was->after, after) == 0) return was->asks;
- return ws_nobody_saw_it_written(path, now);
+ return ws_changed_outside_the_run(path, now);
 }
 
 /** ws_name_leads_elsewhere - Does the name the review lists show another object than the name in the held
@@ -9132,7 +9181,7 @@ static int ws_row_is_left_to_him(const char *path, WpeCkVerdictKind kind, int *g
  ws_ident_take(path, &now, &size);
  *gone = now.what == WS_ID_GONE;
  k = wpe_kept_find(&ck_kept, path);
- return k ? k->asks : ws_nobody_saw_it_written(path, &now);
+ return k ? k->asks : ws_changed_outside_the_run(path, &now);
 }
 
 /** ws_kept_entry - What the kept list says of one row's file. */

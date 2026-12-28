@@ -22,11 +22,12 @@ Cannot reproduce:
 Bugs fixed in 1.6.x:
 * A file you changed in another program while the assistant was at work, between
   its commands or after its turn, was listed as the assistant's work, and r put
-  the old text back over yours, at once or at the next start.  r puts back only
-  what the assistant's write tools left and what was changed while one of its
-  commands or tools ran (on ext4 and tmpfs on Linux; elsewhere only what the
-  write tools left).  Every other file is listed as by it or by you: r leaves it
-  and f asks.
+  the old text back over yours, at once or at the next start.  A file the
+  system shows was changed while none of its commands or tools ran, and that
+  its write tools did not leave, is listed as by it or by you: r leaves it and
+  f asks.  A turn of a hosted engine that reports no tool counts as at work as
+  a whole.  This needs ext4 or tmpfs on Linux; elsewhere nothing is dated.  What
+  you save while a command runs still counts as the assistant's.
 * A file a hosted engine wrote as it was going, after its turn, was not in the
   list the next start reads when you quit, or when the editor was killed with
   the review of a turn that had changed files unanswered.  It is named there
