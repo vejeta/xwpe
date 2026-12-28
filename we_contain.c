@@ -4740,7 +4740,7 @@ static int contain_link_way(WpeContainView *v, const char *name)
     *slash = '\0';
    continue;
   }
-  if (wpe_fmt_whole(next, sizeof next, "%s/%.*s", at, (int) n, p) != WPE_FMT_OK || lstat(next, &st) != 0)
+  if (WPE_FMT_WHOLE(next, "%s/%.*s", at, (int) n, p) != WPE_FMT_OK || lstat(next, &st) != 0)
    return 0;
   if (!S_ISLNK(st.st_mode)) {
    contain_path_set(at, sizeof at, next);

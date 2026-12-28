@@ -14560,9 +14560,8 @@ static char *ws_git_path_of(const char *key, const char *word)
  WsGitReply unread = ck_hash_unread;
  size_t n;
 
- if (wpe_fmt_whole(set, sizeof set, "%s=%s", key, word) != WPE_FMT_OK ||
-     ws_quote_whole(quoted, sizeof quoted, set) != 0 ||
-     wpe_fmt_whole(args, sizeof args, "-c %s config --type=path --get %s", quoted, key) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(set, "%s=%s", key, word) != WPE_FMT_OK || ws_quote_whole(quoted, sizeof quoted, set) != 0 ||
+     WPE_FMT_WHOLE(args, "-c %s config --type=path --get %s", quoted, key) != WPE_FMT_OK)
   return NULL;
  out = ws_git_answer("", args, 1, &n);
  if (!out) {
@@ -14580,7 +14579,7 @@ static int ws_git_home_learn(const char *name)
 {
  char word[WPE_PATH_SIZE], *home;
 
- if (wpe_fmt_whole(word, sizeof word, "~%s/", name) != WPE_FMT_OK) return -1;
+ if (WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
  home = ws_git_path_of("xwpe.home", word);
  if (!home) return -1;
  wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
