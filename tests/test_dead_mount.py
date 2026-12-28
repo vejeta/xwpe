@@ -791,3 +791,60 @@ def test_the_assistant_leaves_a_dead_mount_of_the_project_out_and_says_so(tmp_pa
         assert wait_screen(w, "TWO", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
         _hang_up(w, END_DEADLINE_S)
     assert "TWO" in _read(tmp_path / "local.txt.ESV")
+
+
+def _left_by_an_earlier_editor(state, number):
+    """The folder of rescue copies an editor with the process number @number left, with its list."""
+    old = state / "rescue" / str(number)
+    for folder in (state.parent, state, state / "rescue", old):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (old / "r.txt.ESV").write_text("theirs\n")
+    (old / RESCUE_LIST).write_text("r.txt.ESV: from /elsewhere/\n")
+    return old
+
+
+# @scenario SC-editor-end-173
+@refusing_folder
+def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
+    """Two editors of one process number and one home (two containers): each list names its own copies,
+    and the next start names the folder of the second."""
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    (folder / "r.txt").write_text("ro text\n")
+    (tmp_path / "local.txt").write_text("local text\n")
+    try:
+        with _session(tmp_path, "local.txt", ("ro/r.txt",)) as w:
+            _type_into(w, "ONE")
+            old = _left_by_an_earlier_editor(tmp_path / ".local" / "state" / "xwpe", w.proc.pid)
+            folder.chmod(0o555)
+            _hang_up(w)
+    finally:
+        folder.chmod(0o755)
+    assert _read(old / RESCUE_LIST) == "r.txt.ESV: from /elsewhere/\n"
+    assert _read(old / "r.txt.ESV") == "theirs\n"
+    new = [p for p in old.parent.iterdir() if p != old]
+    assert len(new) == 1, new
+    assert _read(new[0] / "r.txt.ESV").startswith("ONE")
+    assert "r.txt.ESV: from %s/\n" % folder in _read(new[0] / RESCUE_LIST)
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
+        assert wait_screen(w, "/" + new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps
+
+
+# @scenario SC-editor-end-174
+def test_a_note_left_under_this_editors_own_number_is_said(tmp_path, monkeypatch):
+    """An ended editor had the number this one got: its note is still said at this start."""
+    state = tmp_path / "state" / "xwpe"
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "r.txt.ESV").write_text("theirs\n")
+    (tmp_path / "starter").mkdir()
+    starter = tmp_path / "starter" / "wpe"
+    starter.write_text("#!/bin/sh\numask 077\nmkdir -p %s\nprintf '%%s\\0' %s > %s/$$\nexec %s \"$@\"\n"
+                       % (shlex.quote(str(state / "rescue-notes")), shlex.quote(str(kept)),
+                          shlex.quote(str(state / "rescue-notes")),
+                          shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
+    starter.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(starter))
+    with _session(tmp_path, "local.txt", env={"XDG_STATE_HOME": str(tmp_path / "state")}) as w:
+        assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)

@@ -563,7 +563,8 @@ typedef struct {
    caller can ask whether it answers before the first call on it.  Return 0, or
    -1 with no home folder. */
 int wpe_write_state_path(char *out, size_t n);
-/* This editor's folder for rescue copies (see wpe_write_rescue_note), made. */
+/* This editor's folder for rescue copies (see wpe_write_rescue_note), made anew:
+   never one that stood before.  -1 with d->path empty when it cannot be. */
 int wpe_write_rescue_dir(WpeOwnDir *d);
 
 /* Resolve and judge the folder of @kind, below it @sub (NULL, one component

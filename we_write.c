@@ -4052,9 +4052,11 @@ static char *write_note_take(const char *sub, size_t *len)
  while (bytes == NULL && (de = readdir(dir)) != NULL)
  {
   pid = strtol(de->d_name, &end, 10);
-  if (end == de->d_name || *end != '\0' || pid <= 0 || pid == (long)getpid())
+  if (end == de->d_name || (*end != '\0' && *end != '.') || pid <= 0)
    continue;
-  if (wpe_child_process_exists(pid))
+  /* This editor has written no note when it takes them, so one under its own
+     number was left by an ended editor that had the number before. */
+  if (pid != (long)getpid() && wpe_child_process_exists(pid))
    continue;                                  /* its editor runs: it has not ended */
   if (wpe_path_join(path, sizeof path, d.path, de->d_name) != 0)
    continue;
@@ -4099,20 +4101,70 @@ int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n
 #define WRITE_RESCUE_NOTE_SUB "rescue-notes"
 #define WRITE_RESCUE_SUB_MAX  48
 
+/** How many folders of one process number are tried. */
+#define WRITE_RESCUE_FOLDERS_MAX 100
+
+/* The name of the folder this editor made for its copies and of its note: the
+   process number, or "number.N" when an editor that had the number before (or
+   has it in another container) left one.  "" until a folder is made. */
+static char write_rescue_leaf[WRITE_CUT_LEAF_MAX];
+
 /** write_rescue_sub - This editor's folder for its rescue copies, below the state folder. */
 static int write_rescue_sub(char *sub, size_t n)
 {
- return(wpe_fmt_whole(sub, n, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) == WPE_FMT_OK ? 0 : -1);
+ if (write_rescue_leaf[0] == '\0')
+  return(-1);
+ return(wpe_fmt_whole(sub, n, "%s/%s", WRITE_RESCUE_SUB, write_rescue_leaf) == WPE_FMT_OK ? 0 : -1);
+}
+
+/** write_rescue_leaf_nr - The @k-th name a folder of this process number may have. */
+static int write_rescue_leaf_nr(char *leaf, size_t n, int k)
+{
+ int fit = (k == 1 ? wpe_fmt_whole(leaf, n, "%ld", (long)getpid())
+                   : wpe_fmt_whole(leaf, n, "%ld.%d", (long)getpid(), k));
+
+ return(fit == WPE_FMT_OK ? 0 : -1);
+}
+
+/**
+ * write_rescue_claim - Make a folder for the copies that no editor had before.
+ * @top: the folder of all rescue copies, judged.
+ * Return: 0 with write_rescue_leaf set, else -1.
+ *
+ * What the user gets: the list of where the copies came from is always the list
+ * of the copies beside it, also when two editors had the same process number.
+ */
+static int write_rescue_claim(const WpeOwnDir *top)
+{
+ char leaf[WRITE_CUT_LEAF_MAX], path[WPE_PATH_SIZE];
+ int k;
+
+ for (k = 1; k <= WRITE_RESCUE_FOLDERS_MAX; k++)
+ {
+  if (write_rescue_leaf_nr(leaf, sizeof leaf, k) != 0 ||
+      wpe_path_join(path, sizeof path, top->path, leaf) != 0)
+   return(-1);
+  if (mkdir(path, S_IRWXU) == 0)
+   return(wpe_path_copy(write_rescue_leaf, sizeof write_rescue_leaf, leaf) == 0 ? 0 : -1);
+  if (errno != EEXIST)
+   return(-1);
+ }
+ return(-1);
 }
 
 int wpe_write_rescue_dir(WpeOwnDir *d)
 {
  char sub[WRITE_RESCUE_SUB_MAX];
+ WpeOwnDir top, made;
  WpeWriteOutcome o;
 
- if (write_rescue_sub(sub, sizeof sub) != 0)
+ d->path[0] = '\0';
+ if (wpe_own_dir(WPE_OWN_STATE, WRITE_RESCUE_SUB, WPE_OWN_MAKE, &top, &o) != 0 ||
+     write_rescue_claim(&top) != 0 || write_rescue_sub(sub, sizeof sub) != 0 ||
+     wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_LOOK, &made, &o) != 0)
   return(-1);
- return(wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_MAKE, d, &o) != 0 ? -1 : 0);
+ *d = made;
+ return(0);
 }
 
 void wpe_write_rescue_private(const char *path)
@@ -4136,12 +4188,12 @@ void wpe_write_rescue_list(const char *text, size_t len)
 
 void wpe_write_rescue_note(const char *folder)
 {
- char leaf[WRITE_CUT_LEAF_MAX];
  WpeWriteOutcome o;
 
- if (write_cut_leaf(leaf, sizeof leaf) != 0)
+ if (write_rescue_leaf[0] == '\0')
   return;
- if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_RESCUE_NOTE_SUB, leaf, folder, strlen(folder) + 1, &o) != 0)
+ if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_RESCUE_NOTE_SUB, write_rescue_leaf, folder,
+                         strlen(folder) + 1, &o) != 0)
   return;                             /* the end's own report still names each copy */
 }
 
