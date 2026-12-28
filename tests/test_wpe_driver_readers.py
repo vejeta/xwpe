@@ -266,6 +266,23 @@ def test_a_wrapped_path_crossing_a_page_edge_is_joined_once():
     assert path in joined[0] and joined[0].count("Q") == 100
 
 
+# @scenario SC-test-paths-03
+def test_a_word_that_fills_its_row_is_found_with_and_without_the_space_after_it():
+    """A row filled by one word looks the same whether the wrapper cut the word
+    there or the word ends there and its space hangs past the margin: the
+    phrase the reader is asked for says which it was, and only where it fits."""
+    width = 24
+    word = "/very/long/folder/abcdef"
+    assert len(word) == width
+    rows = [word.ljust(width + 1), "(PATH link tool)".ljust(width + 1)]
+    named = word + " (PATH link tool)"
+    assert drv.pane_logical_lines(rows, [named]) == [named]
+    assert drv.pane_logical_lines(rows) == [word + "(PATH link tool)"]
+    cut = ["/very/long/folder/abcdef".ljust(width + 1), "/in.txt".ljust(width + 1)]
+    assert drv.pane_logical_lines(cut, ["abcdef/in.txt"]) == [word + "/in.txt"]
+    assert not drv.needs_older_rows(["".ljust(width + 1)] + rows, [named])
+
+
 # @scenario SC-test-paths-04
 def test_a_needle_lying_only_on_the_first_row_is_read_further_back():
     """The needle is whole on the first row's line, but that row may be the
