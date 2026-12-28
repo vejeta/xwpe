@@ -28,6 +28,7 @@ from test_ai_changeset_overlay_page import PATH_TOO_DEEP_PANE, PATH_TOO_DEEP_TRA
 from test_ai_contain_d185_commit import FAKE_GPG, RUN_EDIT, _end_of_commit, _out, _press_c, _run_c, _session
 from test_ai_contain_git_escapes import _repo
 from test_ai_contain_round13 import _head
+from wpe_driver import pane_logical_lines, pane_says, read_pane
 
 pytestmark = [
     requires("enable-ai"),
@@ -310,7 +311,7 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
         pytest.skip("no bubblewrap version to say which of the two outcomes this system gives")
     ws = _commit_repo(tmp_path, _deep_workspace_bytes())
     before = _head(ws, tmp_path)
-    screen, ui = _run_c_whole_screen(tmp_path, ws)
+    screen, pane, ui = _run_c_whole_screen(tmp_path, ws)
     if version >= BWRAP_LONG_OPTIONS_VERSION:     # bubblewrap 0.12 and later mount the long options
         assert _head(ws, tmp_path) != before, (screen[-600:], ui[-400:])
         return
@@ -318,13 +319,12 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
     # read-only form, and the assistant's pane says why and what to do
     # (Messages only points there: "not committed (the pane says why)").
     assert _head(ws, tmp_path) == before, ui[-400:]
-    for words in PATH_TOO_DEEP_PANE:      # the pane wraps the sentence; each line of it is whole on one row
-        assert words in screen, screen[-1200:]
+    assert pane_says(pane, " ".join(PATH_TOO_DEEP_PANE)), screen[-1200:]
     assert PATH_TOO_DEEP_TRACE in ui, "no note in the trace:\n" + ui[-800:]
 
 
 def _run_c_whole_screen(tmp_path, ws):
-    """Press c after the run and return (the whole screen once the commit ended, the editor's trace).
+    """Press c after the run and return (the whole screen once the commit ended, the pane's lines, the editor's trace).
 
     The reason a commit was not made is said in the assistant's pane, beside
     Messages, so the row reads every window on the screen, not Messages alone.
@@ -336,9 +336,10 @@ def _run_c_whole_screen(tmp_path, ws):
         _press_c(s)
         _end_of_commit(s, trace)
         seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+        seen["pane"] = "\n".join(pane_logical_lines(read_pane(s)))
 
     _session(tmp_path, ws, RUN_EDIT, press_c, more={"XWPE_UI_TRACE": str(ui_path)})
-    return seen.get("screen", ""), _trace_text(ui_path)
+    return seen.get("screen", ""), seen.get("pane", ""), _trace_text(ui_path)
 
 
 # @scenario SC-ai-agent-99

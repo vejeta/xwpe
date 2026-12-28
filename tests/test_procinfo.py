@@ -478,6 +478,17 @@ def test_an_exe_found_by_lsof_is_resolved_to_its_real_path(tmp_path, monkeypatch
     assert procinfo.program("gdb", path=str(link.parent)).runs(facts)
 
 
+def test_a_command_column_cut_short_is_read_on_in_the_command_line(tmp_path, monkeypatch):
+    """NetBSD cuts the column at 80 characters: a program in a deep folder is
+    still the program."""
+    app = _write_binary(tmp_path / ("deep" * 25) / "p.e")
+    pid = _fake_table(monkeypatch, "%s one two" % app, str(app)[:80])
+    prog = procinfo.program(str(app))
+    facts = procinfo.child_facts(pid)
+    assert facts.exe == os.path.realpath(app)
+    assert prog.runs(facts), prog.verdict(facts)
+
+
 def test_the_command_column_is_resolved_to_its_real_path(tmp_path, monkeypatch):
     """macOS prints the executable as the command column; a Homebrew link
     in it points into the Cellar the PATH's own lookup also ends in."""

@@ -198,6 +198,17 @@ def run(words, home=None, extra=None, **how):
     return subprocess.run(argv(words), **how)
 
 
+def name_its_user(folder):
+    """Give the repository at @folder a user of its own, for a row whose editor commits in it.
+
+    The editor's git gets no identity from the row's command line.  Where the account has a full name and the
+    host a name with a dot, git makes one up and the commit works; elsewhere (a CI runner) it says "Author
+    identity unknown", no hook runs and nothing is committed."""
+    for setting in IDENTITY[1::2]:
+        name, _, value = setting.partition("=")
+        run(["config", name, value], cwd=folder, check=True)
+
+
 def real_path():
     """Where the machine's git is, or None: for a stand-in that hands the
     editor's words to the real git, and for a probe that asks whether git is

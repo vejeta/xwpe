@@ -134,6 +134,9 @@ const E_D_OTHER_PROMPT *e_d_req_other_prompt_at(const E_D_ANSWER *ans,
    engine that asks a debugger says it in these words. */
 #define E_D_REQ_CANCEL_FMT   "%s did not answer `%s`: Debug > Quit ends the session"
 #define E_D_REQ_TIMEOUT_FMT  "%s did not answer `%s` within %d s: Debug > Quit ends the session"
+/* A debug adapter that was asked to run the program and has said nothing of it
+   since.  Nothing is given up: a program that only starts late goes on. */
+#define E_D_LAUNCH_SILENT_FMT "%s has said nothing of your program in %d s: Debug > Quit ends it"
 
 /* What the status row says when a command could not be given to the debugger
    at all, and how every such sentence ends.  The sentence of a request's end
@@ -187,11 +190,12 @@ typedef enum
 #define E_D_SEND_TOO_LONG (-5)  /* the command does not fit E_D_REQ_CMD_MAX */
 #define E_D_SEND_STRANDED (-6)  /* the debugger is at another prompt and nobody speaks it */
 
-/* The three timers the engine asks the loop for. */
+/* The timers an engine asks the loop for. */
 #define E_D_TIMER_QUIET     0   /* shows the waiting line */
 #define E_D_TIMER_DEADLINE  1   /* gives the request up */
 #define E_D_TIMER_SECOND    2   /* counts the waiting line's seconds */
-#define E_D_TIMERS          3
+#define E_D_TIMER_LAUNCH    3   /* a debug adapter owes the program's start */
+#define E_D_TIMERS          4
 #define E_D_TIMER_OFF       (-1)
 
 /* What a chain's step says after an answer. */

@@ -14,6 +14,7 @@ import pytest
 
 import gui_owner
 import host_git
+import test_ai_changeset as review_rows
 import test_ai_contain_git_escapes as escapes
 from host_tools import needs
 
@@ -302,6 +303,20 @@ def test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the
     assert shown.stdout.strip() == "t|t@t|t|t@t", shown.stdout
     guessed = host_git.run(["-C", str(folder), "var", "GIT_COMMITTER_IDENT"], env=env, capture_output=True, text=True)
     assert guessed.returncode != 0, "git guessed an identity here, so this row cannot stand for the runner"
+
+
+# @scenario SC-harness-owner-111
+def test_the_repository_of_the_review_rows_names_the_user_of_the_editors_commit(tmp_path):
+    """The commit of a review is made by the editor's git, which no row gives an identity on the command line: the
+    repository has one, so it commits also where git makes none up (user.useConfigOnly stands for the runner)."""
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    review_rows._git_repo(folder)
+    (folder / "t.c").write_text("int changed;\n")
+    env = gui_owner.tool_env(home=str(tmp_path), extra_env={"GIT_CONFIG_NOSYSTEM": "1"})
+    as_the_editor = ["-c", "user.useConfigOnly=true", "commit", "-q", "-a", "-m", "his words"]
+    done = host_git.run(as_the_editor, cwd=folder, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 # @scenario SC-harness-owner-115

@@ -121,6 +121,9 @@ int e_ini_prog(ECNT *cn);
    c++, found once per session. */
 const char *e_default_c_compiler(void);
 const char *e_default_cxx_compiler(void);
+/* The Python on this machine: python3, else the newest python3.N, found once
+   per session. */
+const char *e_default_python(void);
 int e_copy_prog(struct e_s_prog *out, struct e_s_prog *in);
 /* Free every field e_copy_prog fills and zero @p, so a copy that was never
    filled (all zero) is freed as safely as a full one. */

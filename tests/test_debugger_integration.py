@@ -2361,7 +2361,7 @@ FLOOD_GDBINIT = (
     "break p.c:%d\n"
     "commands\n"
     "silent\n"
-    "print big\n"
+    "print big[0]@990000\n"              # not its end: NetBSD's gdb refuses a read that reaches it
     "continue\n"
     "end\n" % FLOOD_COMMANDS_LINE
 )
@@ -2506,7 +2506,7 @@ def test_text_pasted_before_the_program_reads_reaches_it_whole(tmp_path):
     go = tmp_path / "go"
     with WpeSession(str(tmp_path), late_reader_c_program(str(go)),
                     filename="p.c", wait=1.5) as w:
-        _move_down(w, LATE_READER_RETURN_LINE - 1)
+        _go_to_line(w, LATE_READER_RETURN_LINE)      # by number: a long folder name wraps a line above it
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.2)
         assert _wait_for(w, lambda: _messages_hold(w, "READY"), START_TIMEOUT_S), \
@@ -3837,6 +3837,10 @@ while True:
     if request is None:
         break
     command = request["command"]
+    if command == "evaluate" and "os.write(1" in request["arguments"]["expression"]:
+        answer(request)      # as gdb does: the mark it was asked to write comes back
+        event("output", {"category": "stdout", "output": "\x1e\x1f\n"})
+        continue
     if command == "disconnect":
         if MODE == "hang":
             continue
@@ -3868,7 +3872,11 @@ if MODE == "stay":
 END_NOT_ANSWERED = "did not answer"
 
 
-def _fake_gdb_session(tmp_path, mode):
+def _fake_gdb_session(tmp_path, mode, pty=False):
+    """A session under the stand-in gdb.  It carries the program's words in its
+    messages, as gdb does only when there is no pty to be had, so none is
+    given; with @pty the program has its terminal, as a user's does, and the
+    stand-in's words are the adapter's own."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     _write_script(bindir / "gdb", FAKE_GDB_DAP % {
@@ -3876,6 +3884,8 @@ def _fake_gdb_session(tmp_path, mode):
     _write_script(bindir / "rustc", FAKE_RUSTC)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
            "XWPE_DAP_ADAPTER": "gdb"}
+    if not pty:
+        env["XWPE_TEST_FAULT"] = "openpty:9"
     return WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
                       wait=1.5, env_extra=env)
 
@@ -3888,21 +3898,24 @@ def _run_to_the_program_end(w):
 
 
 # @scenario SC-debug-05
-@pytest.mark.parametrize("mode", ["leave", "stay"])
+@pytest.mark.parametrize("mode,pty", [("leave", False), ("stay", False), ("stay", True)],
+                         ids=["leave", "stay", "stay-with-pty"])
 def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
-        tmp_path, mode):
+        tmp_path, mode, pty):
     """The program prints, exits and the adapter is done (it left after a
     burst of output, or it stays): Messages ends with the exit once, and no
-    line says the adapter did not answer `disconnect`."""
-    with _fake_gdb_session(tmp_path, mode) as w:
+    line says the adapter did not answer `disconnect`.  With a terminal for the
+    program, what the adapter says under "stdout" is not shown as its words."""
+    with _fake_gdb_session(tmp_path, mode, pty) as w:
         _run_to_the_program_end(w)
         assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
                          STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
-        assert not _wait_for(w, lambda: END_NOT_ANSWERED in _screen(w),
+        unwanted = [END_NOT_ANSWERED] + (["FIRSTWORD"] if pty else [])
+        assert not _wait_for(w, lambda: any(t in _screen(w) for t in unwanted),
                              DAP_QUIET_S + 3), \
-            "a normal end must not say the adapter did not answer:\n%s" \
-            % _screen(w)
+            "a normal end says neither that the adapter did not answer nor, " \
+            "with a terminal, the adapter's own words:\n%s" % _screen(w)
         if mode == "leave":
             screen = _screen(w)
             assert "LASTWORD" in screen, \
@@ -4753,6 +4766,9 @@ def test_a_breakpoint_set_while_a_threaded_program_runs_is_no_signal(tmp_path):
     own stop, not a signal of the program: no box, and the program then
     stops on the breakpoint."""
     _need("gcc", "gdb")
+    folder = tmp_path / ".config" / "xwpe"
+    folder.mkdir(parents=True)
+    (folder / "xwperc").write_text("[Language/C]\nLibraries : -lpthread\n")    # a library of its own on NetBSD
     with WpeSession(str(tmp_path), THREAD_GATE_PROG, filename="p.c",
                     wait=1.5) as w:
         _go_to_line(w, THREAD_GATE_FIRST)
@@ -4856,12 +4872,75 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
 THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
 
 
+# FreeBSD's gdb ends a thread's stack with a row at address 0, and NetBSD's
+# with rows at whatever numbers lie on the stack: they lie in no library.
+# The stand-in passes everything on and writes those rows for whatever the
+# system's own gdb lists above the thread library's frame.
+THREAD_STACK_ENDS = {"address-zero": "0x0000000000000000",
+                     "stray-numbers": "0x0000000000400000 0x000000000e80afff 0x0000000000000000"}
+THREAD_STACK_END_GDB = r'''
+import os, re, select, signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+ends = list(enumerate(os.environ["XWPE_STACK_END"].split(), 2))
+end_rows = "".join("#%d  %s in ?? ()\n" % e for e in ends).encode()
+end_records = ",".join('frame={level="%d",addr="%s",func="??"}' % e for e in ends).encode() + b"]"
+gdb = subprocess.Popen([os.environ["XWPE_REAL_GDB"]] + sys.argv[1:],
+                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+out = gdb.stdout.fileno()
+rows = re.compile(rb'^#2  .*\n(?:#\d+  .*\n)*', re.M)
+records = re.compile(rb'frame=\{level="2",.*\](?=\r?\n)')
+
+
+def ended(text):
+    return records.sub(end_records, rows.sub(end_rows, text))
+
+
+held = b""
+fds = [0, out]
+while out in fds:
+    for fd in select.select(fds, [], [])[0]:
+        data = os.read(fd, 65536)
+        if fd == 0 and data:
+            os.write(gdb.stdin.fileno(), data)
+        elif fd == 0:
+            gdb.stdin.close()
+            fds.remove(0)
+        elif not data:
+            fds.remove(out)
+        else:
+            held += data
+            if held.endswith((b"(gdb) ", b"(gdb) \n")) or b"#" not in held:
+                os.write(1, ended(held))
+                held = b""
+os.write(1, held)
+'''
+
+
+def _gdb_whose_thread_stacks_end(tmp_path, env, stack_end):
+    """@env with the stand-in above as gdb, in the folder it puts first."""
+    env["XWPE_STACK_END"] = THREAD_STACK_ENDS[stack_end]
+    stub = tmp_path / "bin" / "gdb"
+    stub.write_text("#!%s\n%s" % (sys.executable, THREAD_STACK_END_GDB))
+    stub.chmod(0o755)
+    env["XWPE_REAL_GDB"] = shutil.which("gdb")
+    return env
+
+
 # @scenario SC-debug-34
-def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
+@pytest.mark.parametrize("stack_end", ["the-systems-own", *THREAD_STACK_ENDS])
+def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path,
+                                                                   stack_end):
+    """However the system's gdb writes the end of a thread's stack.  Taken
+    for the user's code, a row with no function sent Finish out of the
+    thread's function and on to an address gdb cannot run to, and the session
+    hung."""
     _need("gcc", "gdb")
     text = THREAD_PROG % THREAD_BODY_STATEMENT
+    env = _compiler_with_threads(tmp_path)
+    if stack_end in THREAD_STACK_ENDS:
+        env = _gdb_whose_thread_stacks_end(tmp_path, env, stack_end)
     with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5,
-                    env_extra=_compiler_with_threads(tmp_path)) as w:
+                    env_extra=env) as w:
         _go_to_line(w, THREAD_SIGNAL_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -8306,6 +8385,30 @@ def test_a68g_end_is_one_line(tmp_path):
                             START_TIMEOUT_S)
 
 
+# @scenario SC-debug-13
+def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
+    """The editor is held while a68g prints the program's last line and exits,
+    so it learns of both at once, as on a busy machine: Messages shows the
+    line and that the program exited, not that a68g died."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 3, START_TIMEOUT_S)
+        _go_to_line(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        pid, = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            os.kill(w.proc.pid, signal.SIGSTOP)
+            os.kill(pid, signal.SIGCONT)
+            assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
+        finally:
+            os.kill(w.proc.pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: {"Program exited.", "End of Debugging"} <= set(_messages_lines(w))
+                         and "+81" in _screen(w) and "unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line, say the program exited, and no more")
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")
@@ -8409,6 +8512,51 @@ def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_p
             "the session should be over:\n%s" % _screen(w)
         assert _wait_for(w, lambda: "Pause" not in _bottom_bar(w), STEP_TIMEOUT_S), \
             "the bar still names Pause for a program that never ran:\n%s" % _screen(w)
+
+
+# gdb takes the start and then says nothing of the program: no answer to the launch, no process, no stop (gdb
+# 17.1 did so for a program that is not there).  The bar shows a program that runs, and Pause has nobody to ask.
+LAUNCH_WORD_S = 3
+RUST_WAITS_FOR_HIM = ("fn main() {\n    let mut line = String::new();\n    std::io::stdin().read_line(&mut line).unwrap();\n"
+                      "    println!(\"{}\", line.len());\n}\n")
+SILENT_LAUNCH = "gdb has said nothing of your program in %s s: Debug > Quit ends it"
+
+
+def _short_answer(env):
+    """@env with a short time for the debugger's answers; (the environment, the seconds in the sentence)."""
+    seconds = gui_owner.product_duration("XWPE_DEBUG_ANSWER_TIMEOUT", LAUNCH_WORD_S)
+    return dict(env, **gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT", LAUNCH_WORD_S)), seconds
+
+
+# @scenario SC-debug-17
+def test_a_gdb_that_says_nothing_of_the_program_is_named_with_the_way_out(tmp_path):
+    _need("rustc", "gdb")
+    env, seconds = _short_answer({"XWPE_DAP_ADAPTER": "gdb", "XWPE_STUB_LAUNCH_UNANSWERED": "1",
+                                  "PATH": NO_PROGRAM_GDB_DIR + ":" + os.environ.get("PATH", "")})
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: SILENT_LAUNCH % seconds in _bottom_bar(w), RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_F2_KEY, delay=1.0)
+        assert _wait_for(w, lambda: "Quit Debugger ?" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key("y", delay=1.0)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the key the sentence names should end the session:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-17
+@pytest.mark.parametrize("adapter,tool", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_a_program_that_runs_long_is_not_taken_for_a_silent_launch(tmp_path, adapter, tool):
+    """The adapter named the program it started: however long it runs with no stop, nobody is told to leave."""
+    _need("rustc", tool)
+    trace = tmp_path / "ui.trace"
+    env, _seconds = _short_answer({"XWPE_DAP_ADAPTER": adapter, "XWPE_UI_TRACE": str(trace)})
+    with WpeSession(str(tmp_path), RUST_WAITS_FOR_HIM, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), STEP_TIMEOUT_S), _screen(w)
+        w._drain(2 * LAUNCH_WORD_S)
+        assert "said nothing of your program" not in trace.read_text(), ui_trace_tail(trace)
 
 
 # @scenario SC-debug-01
@@ -9681,6 +9829,66 @@ def test_jdb_end_line_waits_for_a_java_wrapper_and_gives_its_status(tmp_path):
             % procinfo.descendants(w.proc.pid)
 
 
+# Programs held at a gate, so the end comes when the row wants it: while the
+# editor is held, or while a box is open and what a stop shows is kept.
+JDB_GATED_EXIT3_PROG = ("public class P {\n    public static void main(String[] a) throws Exception {\n        int x = 1;\n"
+                        + program_gate.MARKER + "\n        System.exit(3);\n    }\n}\n")
+C_GATED_EXIT3_PROG = ("#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    int x = 1;\n"
+                      + program_gate.MARKER + "\n    return x + 2;\n}\n")
+C_GATED_LINE = 5
+END_MOMENTS = pytest.mark.parametrize("moment", ["editor-held", "box-open"])
+
+
+def _exits_with_3_said_once(w, gate, program, moment):
+    """The program, process @program, stands at its stop.  It ends with code 3
+    at @moment: Messages says so once, and nothing else about the end."""
+    w.key(CTRL_G, "r", delay=0.8)
+    assert gate.arrived(w, 1), "the program should run to its gate:\n%s" % _screen(w)
+    if moment == "box-open":
+        w.menu(ALT.SEARCH, "f", delay=0.5)
+        assert _wait_for(w, lambda: "Text to Find:" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+    else:
+        os.kill(w.proc.pid, signal.SIGSTOP)
+    try:
+        gate.open(1)
+        assert _wait_for(w, lambda: procinfo.all_ended(program), STEP_TIMEOUT_S), "the program should end"
+    finally:
+        os.kill(w.proc.pid, signal.SIGCONT)
+    if moment == "box-open":
+        w._drain(JDB_NO_END_YET_S)
+        w.key(ESC, delay=0.8)
+    assert _wait_for(w, lambda: "End of Debugging" in _messages_lines(w), STEP_TIMEOUT_S), _screen(w)
+    w._drain(JDB_NO_END_YET_S)               # a second end line would show by now
+    ends = [line for line in _messages_lines(w) if "exited" in line or "unexpectedly" in line]
+    assert ends == [JDB_EXIT3_END], _screen(w)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_jdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """jdb goes with the program, and the editor learns of both at once."""
+    _need("jdb", "javac")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(JDB_GATED_EXIT3_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
+        _start_jdb_session_on(w, JDB_EXIT3_LINE)
+        _exits_with_3_said_once(w, gate, procinfo.descendants(w.proc.pid), moment)
+
+
+# @scenario SC-debug-13
+@END_MOMENTS
+def test_gdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+    """gdb stays when the program ends: the same words, over both interfaces."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(C_GATED_EXIT3_PROG, "c", fixed_pass=1),
+                    filename="p.c", wait=1.5) as w:
+        _stop_in_the_function(w, C_GATED_LINE, START_TIMEOUT_S)
+        program = set(procinfo.descendants(w.proc.pid)) - set(_children(w, "gdb"))
+        assert program, "gdb should have started the program"
+        _exits_with_3_said_once(w, gate, program, moment)
+
+
 # The program would write a file on the line after its stop.
 JDB_AFTER_QUIT_FILE = "ran-after-quit"
 JDB_AFTER_QUIT_PROG = (
@@ -10734,6 +10942,7 @@ KILLED_C_PROG = (
     "  return 0;\n"
     "}\n"
 )
+KILLED_LINE = 5             # kill(getpid(), 9);
 SIGNAL_WORD = "SIGKILL"
 
 
@@ -10741,7 +10950,8 @@ SIGNAL_WORD = "SIGKILL"
 def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
     """A program a signal killed ends the session with a box that names the
     signal, as jdb's line does; "Program terminated" alone left the user to
-    guess why."""
+    guess why.  Where gdb reports the kill as a stop first, he reads it
+    there, on its line, and again at the end."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), KILLED_C_PROG, filename="p.c",
                     wait=1.5) as w:
@@ -10752,7 +10962,17 @@ def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
         assert _wait_for(w, lambda: SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
             "the box should name the signal that killed the program:\n%s" \
             % _screen(w)
+        stop_first = "received signal " + SIGNAL_WORD in _screen(w)
         w.key("\r", delay=0.5)
+        if stop_first:
+            assert _wait_for(w, lambda: _mark_line(w) == KILLED_LINE,
+                             STEP_TIMEOUT_S), \
+                "the kill is a stop here, on its line:\n%s" % _screen(w)
+            w.key(CTRL_G, "r", delay=0.5)
+            assert _wait_for(w, lambda: "terminated" in _screen(w)
+                             and SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
+                "the box should say what ended the program:\n%s" % _screen(w)
+            w.key("\r", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "the session should end with the program:\n%s" % _screen(w)
 
@@ -12174,7 +12394,7 @@ GDB_LOG_INIT = (
     "set logging overwrite on\n"
     "set logging enabled on\n"
 )
-GDB_SIGINT_REPORT = "Program received signal SIGINT"
+GDB_SIGINT_REPORT = "received signal SIGINT"    # "Program ...", or "Thread 2 ..." where gdb counts threads
 GDB_TWO_TOGGLE_LINES = (9, 10)    # sleep(1); and n++; of GDB_LIVE_PROG
 
 
@@ -12829,7 +13049,7 @@ def test_an_interrupt_answered_at_gdbs_prompt_is_taken_back(tmp_path, mode):
     is the user's and nothing runs on; every later answer belongs to its
     own command (F8, Continue, the watch); and a SIGINT the program raises
     itself later is shown, not taken for that interrupt."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, mode)) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -12849,7 +13069,7 @@ def test_an_interrupt_gdb_reports_at_the_next_resume_is_not_shown(tmp_path,
     at the next F8 or Continue, before the program moved.  The user asked
     for the step or the Continue, not for that stop: the command is sent
     again and the program stops where it would have."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, "late")) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -14654,11 +14874,16 @@ GDB_FIFO_OPEN_WAIT_S = 5
 QUIT_BEFORE_THE_SETTLE = "quit written before echo"
 
 
-def _fifo_let_open_return(w, path):
-    """Open the FIFO's writing end, so the program's open() returns."""
+def _fifo_let_open_return(w, path, returned=lambda: False):
+    """Open the FIFO's writing end, so the program's open() returns.
+
+    @returned says that it has returned already: on FreeBSD an open() ends
+    with EINTR once gdb has stopped the program in it and lets it go on."""
     fds = []
 
     def opened():
+        if returned():
+            return True
         try:
             fds.append(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
         except OSError:
@@ -14666,6 +14891,8 @@ def _fifo_let_open_return(w, path):
         return True
     assert _wait_for(w, opened, GDB_FIFO_OPEN_WAIT_S), \
         "the program should be in open() on %s:\n%s" % (path, _screen(w))
+    if not fds:
+        return
     try:
         os.write(fds[0], b"x")
     except BrokenPipeError:
@@ -14700,7 +14927,8 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
         w.key(F8, delay=0.5)
         assert _wait_for(w, lambda: "CMD finish" in _stand_in_log(tmp_path),
                          STEP_TIMEOUT_S), _stand_in_log(tmp_path)
-        _fifo_let_open_return(w, fifo)
+        _fifo_let_open_return(w, fifo, returned=lambda: "held at its prompt"
+                              in _stand_in_log(tmp_path))
         assert _wait_for(w, lambda: "held at its prompt" in
                          _stand_in_log(tmp_path), STEP_TIMEOUT_S), \
             _stand_in_log(tmp_path)
@@ -16847,8 +17075,8 @@ def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
     _need("gcc", "gdb")
     first, second, expected = SPLIT_OUTPUT_CASES[case]
     gate = program_gate.ProgramGate(tmp_path)
-    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first) \
-                            .replace("@@SECOND@@", second)
+    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first.replace("%", "%%")) \
+                            .replace("@@SECOND@@", second.replace("%", "%%"))
     prog = gate.fill_with(prog, gate.line("c", fixed_pass=1))
     with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _go_to_line(w, SPLIT_OUTPUT_BREAK)
@@ -18019,3 +18247,220 @@ def test_a_second_file_with_no_breakpoint_left_sends_none_under_dlv(tmp_path):
         assert _wait_for(w, lambda: _mark_line(w) is None, START_TIMEOUT_S), \
             "Continue should run on, with no stop (mark on %r):\n%s" \
             % (_marked_text(w), _screen(w))
+
+
+# A script that imports modules from folders of its own.  "a/util.py" and "b/util.py" are
+# named alike: a breakpoint belongs to the file it was set in.
+PY_FOLDERS_MAIN = ("from a import util as first\n"
+                   "from b import util as second\n"
+                   "first.work()\n"
+                   "second.work()\n"
+                   "print('done')\n")
+PY_FOLDERS_MODULE = ("def work():\n"
+                     "    mine = %r\n"
+                     "    return mine\n")
+PY_FOLDERS_BREAK = 3
+
+
+def _python_folders_session(tmp_path):
+    require("python3")
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.py").write_text(PY_FOLDERS_MODULE % ("in " + folder))
+    return WpeSession(str(tmp_path), PY_FOLDERS_MAIN, filename="p.py", wait=1.5)
+
+
+def _close_to_the_script(w, script_text="first.work()"):
+    """Close the module's window and the File Manager it was opened from."""
+    w.key(CTRL_W, delay=1.0)
+    if "File-Manager" in _screen(w):
+        w.key(ESC, delay=1.0)
+    assert _wait_for(w, lambda: "File-Manager" not in _screen(w)
+                     and script_text in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("command", ["run", "step"])
+def test_pdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_path, command):
+    """A breakpoint in b/util.py, its window closed before the session starts:
+    Run, or F8 over the call, stops on it, in b/util.py and not in the module
+    of the same name in a/, which is run first."""
+    with _python_folders_session(tmp_path) as w:
+        _open_source_in_folder(w, "b", "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w)
+        if command == "run":
+            w.key(CTRL_G, "r", delay=1.0)
+        else:
+            w.key(F8, delay=1.0)
+            for line in (1, 2, 3):
+                assert _wait_for(w, lambda: _mark_line(w) == line, START_TIMEOUT_S), _screen(w)
+                w.key(F8, delay=0.5)
+            assert _wait_for(w, lambda: _mark_line(w) == 4, STEP_TIMEOUT_S), _screen(w)
+            w.key(F8, delay=0.5)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"),
+                         START_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: "mine = 'in b'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name(tmp_path):
+    """pdb reads a comma as the end of a place.  In "one, two" the script's own
+    breakpoint and a module's both stop, and one taken off in the session does
+    not stop again."""
+    folder = tmp_path / "one, two"
+    folder.mkdir()
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    source = "import util\nfor i in range(3):\n    x = util.work()\nprint('after', x)\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "util.work()")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "util.work()"), START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in util" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
+    """In a folder with a comma in its name the script puts lib/ in front of
+    its own folder, so pdb takes lib/util.py for the util.py he marked.  He is
+    told, Go to cursor leaves the program stopped, and Run goes to the end."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "u", delay=0.8)
+        assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("his_own", [False, True], ids=["none-of-his", "one-of-his"])
+def test_what_pdb_set_in_the_wrong_file_is_cleared_alone(tmp_path, his_own):
+    """pdb set the breakpoint of util.py in lib/util.py.  The program does not
+    stop there for it, and does for a breakpoint he set there himself."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        if his_own:
+            _open_source_in_folder(w, "lib", "util.py")
+            _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+            _close_to_the_script(w, "import util")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        if his_own:
+            _open_source_in_folder(w, "..", "util.py")     # the File Manager is still in lib/
+        else:
+            _open_source_file(w, "util.py")
+        assert _wait_for(w, lambda: "'in util'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        if his_own:
+            assert _wait_for(w, lambda: _stopped_in_text(w, "return mine") and "'in lib'" in _screen(w),
+                             STEP_TIMEOUT_S), _screen(w)
+        else:
+            assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_marks_only_the_file_of_the_folder_it_was_set_in(tmp_path):
+    """Two files named util.py in two folders: the mark set in b/util.py does
+    not show in a/util.py, and a toggle in a/util.py leaves b's in place."""
+    with _python_folders_session(tmp_path) as w:
+        _open_source_in_folder(w, "b", "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert len(w.breakpoint_lines()) == 1, _screen(w)
+        _close_to_the_script(w)
+        _open_source_in_folder(w, "../a", "util.py")     # the File Manager is still in b/
+        assert _wait_for(w, lambda: "mine = 'in a'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        assert w.breakpoint_lines(drain=0.5) == [], _screen(w)
+
+
+# Two files named alike in two folders, both compiled into one program: the debugger's
+# name for one of them must not name the other.
+C_FOLDERS_MAIN = ("#include <stdio.h>\n"
+                  "#include \"a/util.c\"\n"
+                  "#include \"b/util.c\"\n"
+                  "int main(void)\n"
+                  "{\n"
+                  "    int sum = first() + second();\n"
+                  "    printf(\"%d\\n\", sum);\n"
+                  "    return 0;\n"
+                  "}\n")
+C_FOLDERS_HEADER = ("static int %s(void)\n"
+                    "{\n"
+                    "    return %d;\n"
+                    "}\n")
+
+
+# @scenario SC-debug-05
+def test_gdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_path):
+    """A breakpoint in b/util.c, its window closed before the session starts:
+    the program stops there, and not at the same line of a/util.c, which runs
+    first."""
+    _need("gcc", "gdb")
+    for folder, function, value in (("a", "first", 1), ("b", "second", 2)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.c").write_text(C_FOLDERS_HEADER % (function, value))
+    with WpeSession(str(tmp_path), C_FOLDERS_MAIN, filename="p.c", wait=1.5) as w:
+        _open_source_in_folder(w, "b", "util.c")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "int main")
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return 2"),
+                         START_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-09
+def test_a_project_keeps_the_folder_of_a_breakpoint(tmp_path):
+    """The project file names a breakpoint in a subfolder by its path from the
+    project's folder, and after a restart it is in that file and no other."""
+    _need("gcc")
+    (tmp_path / "p.c").write_text(C_PROG)
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "util.c").write_text(C_PROG)
+    with WpeSession(str(tmp_path), PRJ_TEXT, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_source_in_folder(w, "b", "util.c")
+        _toggle_breakpoint_at(w, C_BREAK_LINE)
+        w.key("\033x", delay=1.0)    # Alt-X: the quit asks about the unwritten project list
+        assert _wait_for(w, lambda: "project list has unsaved" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key("s", delay=0.4)
+        w.ended_within(STEP_TIMEOUT_S, "the quit to end the editor")
+    saved = (tmp_path / "p.prj").read_text()
+    assert "BREAKPOINTS=\tb/util.c:%d" % C_BREAK_LINE in saved, saved
+    with WpeSession(str(tmp_path), saved, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_source_in_folder(w, "a", "util.c")
+        assert w.breakpoint_lines(drain=0.5) == [], _screen(w)
+        w.key(CTRL_W, delay=1.0)
+        _open_source_in_folder(w, "../b", "util.c")
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
