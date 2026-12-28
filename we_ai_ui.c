@@ -19923,7 +19923,7 @@ static void ai_opt_plabel(void)
  char saved[WPE_AI_PROVIDER_NAME_MAX + sizeof " (saved)"];
  const char *name = (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)";
  if (g_ai_opt_saved_as && strcmp(g_ai_opt_saved_as, name) == 0) {
-  (void) wpe_fmt_shown(saved, sizeof saved, "%s (saved)", name);
+  (void) WPE_FMT_SHOWN(saved, "%s (saved)", name);
   name = saved;
  }
  ai_opt_fit_caption(g_ai_opt_plabel, name);

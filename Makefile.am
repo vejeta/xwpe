@@ -3801,6 +3801,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_options_contracts.py \
   tests/test_ai_options_persist.py \
   tests/test_ai_options.py \
+  tests/test_ai_options_cancel.py \
   tests/test_ai_options_render.py \
   tests/test_options_probe.py \
   tests/test_ai_options_web.py \
@@ -4161,6 +4162,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_contain_taint.py \
   tests/wayland/test_ai_find_servers.py \
   tests/wayland/test_ai_options.py \
+  tests/wayland/test_ai_options_cancel.py \
   tests/wayland/test_options_probe.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_pane_pair_paint.py \
@@ -4320,6 +4322,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_contain_taint.py \
   tests/x11/test_ai_find_servers.py \
   tests/x11/test_ai_options.py \
+  tests/x11/test_ai_options_cancel.py \
   tests/x11/test_options_probe.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_pane_pair_paint.py \
