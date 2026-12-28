@@ -583,6 +583,16 @@ static WpeAiTaint *g_taint_task, *g_taint_host;
    started with, whatever the web switch says afterwards, so its Bash asks until the session ends. */
 static int g_host_net_open;
 
+#ifdef WPE_AI_AGENT_HOST
+/* What the web switch has to do with the engine that runs, noted as its session starts. */
+typedef enum {
+ HOST_WEB_NOT_ITS,          /* a command of the user's own: it got no tool and no network from the switch */
+ HOST_WEB_STARTED_WITHOUT,  /* the built-in engine, started with the web tools refused */
+ HOST_WEB_STARTED_WITH      /* the built-in engine, started with the web tools and the open network */
+} HostWeb;
+static HostWeb g_host_web;
+#endif
+
 /* The conversation the chat pane holds: opened for the window the chat was asked from.  A chat opened in another
    folder's window while a run goes on holds its own, never the run's. */
 static WpeConv *g_chat_conv;
@@ -20189,8 +20199,9 @@ static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
  * Ticking the box turns the web on and answers the switch for good.  Clearing it turns the web off only when it was
  * on: a user who opens the dialog and presses Ok without touching an unanswered box has not refused the web, so the
  * first-use notice still gets its one chance to ask.  Off is off: a yes given with it on opens nothing any more.
+ * Return: 1 when the web was on before, else 0.
  */
-static void ai_opt_web_apply(int ticked)
+static int ai_opt_web_apply(int ticked)
 {
  int was_on = wpe_ai_web_state() == WPE_AI_WEB_ON;
 
@@ -20202,6 +20213,7 @@ static void ai_opt_web_apply(int ticked)
   e_ai_web = WPE_AI_WEB_OFF;
   wpe_ai_taint_net_yes_end();
  }
+ return was_on;
 }
 
 /* What the bar says when the agent followed the user's pick of the Claude CLI. */
@@ -20253,6 +20265,26 @@ static void ai_opt_engine_say(void)
  free(line);
 }
 
+#ifdef WPE_AI_AGENT_HOST
+static void host_web_switched(int was_on);   /* with the hosted engine, below */
+#endif
+
+/**
+ * ai_opt_after_close - What Ok of Options > AI brings once the dialog is gone.
+ * @agent_follows: 1 when the agent followed the pick of the backend; @web_was_on: the web switch before Ok.
+ *
+ * What the user gets: the bar says which agent runs now, and a running hosted engine is held to the web switch.
+ */
+static void ai_opt_after_close(int agent_follows, int web_was_on)
+{
+ if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
+#ifdef WPE_AI_AGENT_HOST
+ host_web_switched(web_was_on);
+#else
+ (void) web_was_on;
+#endif
+}
+
 int e_ai_options(FENSTER *f)
 {
  static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
@@ -20260,7 +20292,7 @@ int e_ai_options(FENSTER *f)
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
- int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened, agent_follows = 0;
+ int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened, agent_follows = 0, web_was_on;
 
  /* The dialog shows the CURRENT model on a button; the (unbounded) model list
     lives in a scrollable picker floated over the dialog by the Model button, so
@@ -20381,7 +20413,7 @@ int e_ai_options(FENSTER *f)
   if (was_on != (o->sstr[0]->num != 0))
    e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
  }
- ai_opt_web_apply(o->sstr[1]->num);
+ web_was_on = ai_opt_web_apply(o->sstr[1]->num);
  ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
@@ -20412,7 +20444,7 @@ int e_ai_options(FENSTER *f)
  e_save_opt(f);              /* Ok persists the working mode -- no separate save */
  g_ai_opt_dlg = NULL;
  freeostr(o);
- if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
+ ai_opt_after_close(agent_follows, web_was_on);
  return 0;
 }
 
@@ -28650,6 +28682,15 @@ static void host_answer_add(const char *text)
  g_host_answer = grown;
 }
 
+/** host_talk_keep_word - The talk goes on: keep the engine's session word, and the program it is with. */
+static void host_talk_keep_word(void)
+{
+ wpe_conv_set_declined(g_host_talk, 0);
+ if (g_host && *wpe_host_session_id(g_host))
+  wpe_conv_set_engine_session(g_host_talk, wpe_host_session_id(g_host));
+ wpe_conv_set_program(g_host_talk, g_host_program);
+}
+
 /**
  * host_talk_end_turn - The turn is over: keep its answer, the engine's session word and the talk.
  * @f: the pane's window.
@@ -28659,10 +28700,7 @@ static void host_talk_end_turn(FENSTER *f)
 {
  host_talk_take_turn();
  g_host_result_seen = 1;
- wpe_conv_set_declined(g_host_talk, 0);          /* a turn that ended is a conversation that goes on */
- if (g_host && *wpe_host_session_id(g_host))
-  wpe_conv_set_engine_session(g_host_talk, wpe_host_session_id(g_host));
- wpe_conv_set_program(g_host_talk, g_host_program);
+ host_talk_keep_word();                          /* a turn that ended is a conversation that goes on */
  ai_taint_use_host();
  wpe_conv_set_read(g_host_talk, wpe_ai_taint_source());   /* what the session read goes with the talk */
  host_talk_keep(f);
@@ -28955,6 +28993,12 @@ static void host_farewell_begin(void)
  host_session_over();                 /* no timer: what is there now is shown */
 }
 
+/** host_holds_switched_off_web - Does the running engine still have a web the user has switched off? */
+static int host_holds_switched_off_web(void)
+{
+ return g_host_web == HOST_WEB_STARTED_WITH && ai_web_is_off();
+}
+
 static void e_ai_host_end(const char *why)
 {
  int at_rest = g_host && !g_host_turn;
@@ -28968,7 +29012,8 @@ static void e_ai_host_end(const char *why)
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  host_note_unheard_end();
- if (g_host) { wpe_host_free(g_host, at_rest); g_host = NULL; }
+ /* An engine that holds a web the user switched off is not left the time to save and quit. */
+ if (g_host) { wpe_host_free(g_host, at_rest && !host_holds_switched_off_web()); g_host = NULL; }
  host_talk_end_session(g_host_win);    /* what a cut-off turn had said is kept, the talk let go */
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
  g_taint_host = NULL;
@@ -28999,6 +29044,48 @@ static void host_end_session_notice(void)
  char l[120];
  snprintf(l, sizeof l, "[agent] %.80s session ended", host_engine_name());
  e_ai_host_end(l);
+}
+
+#define HOST_WEB_ENDED \
+ "[agent] web access was switched off, so the session was ended, since a running engine cannot be held from the web"
+#define HOST_WEB_ENDED_RESUME HOST_WEB_ENDED "; " HOST_RESUME_WORD " goes on with the same talk without the web"
+#define HOST_WEB_LATER_LINE "[agent] web access was switched on: it takes effect with the next session"
+
+/**
+ * host_end_for_the_web - End the session of an engine that holds a web the user switched off.
+ *
+ * What the user gets: the engine is ended at once, in the middle of a turn too, with the review and the rest of any
+ * end.  What it had answered stays in the talk, and /resume is offered when there is a talk it can go on with.
+ */
+static void host_end_for_the_web(void)
+{
+ int answered = g_host_answer && *g_host_answer;
+ int resumes;
+
+ if (g_host_talk && answered)
+  host_talk_keep_word();               /* a turn cut off this way is one he can go on with */
+ g_host_resumed = 0;                   /* he ended it: it did not fail to go on */
+ resumes = g_host_talk && *wpe_conv_engine_session(g_host_talk) && (answered || wpe_conv_count(g_host_talk) > 0);
+ e_ai_host_end(resumes ? HOST_WEB_ENDED_RESUME : HOST_WEB_ENDED);
+}
+
+/**
+ * host_web_switched - The user took the Web access box of Options > AI while a hosted engine may be running.
+ * @was_on: 1 when the web was on before.
+ *
+ * A running engine keeps what it was started with: one that holds the web is ended when the web is switched off, one
+ * that was started without it is said to get it with the next session.  A command of the user's own got nothing from
+ * the switch and goes on.
+ */
+static void host_web_switched(int was_on)
+{
+ if (!g_host || was_on == !ai_web_is_off())
+  return;
+ if (host_holds_switched_off_web())
+  host_end_for_the_web();
+ else if (g_host_web == HOST_WEB_STARTED_WITHOUT && !ai_web_is_off() &&
+          e_window_is_open(g_host_cn, g_host_win))
+  ai_pane(g_host_win, HOST_WEB_LATER_LINE, AI_ROLE_MACHINERY, 1);
 }
 
 /* How long the end of an engine that said nothing is waited for, at most, once its stream closed. */
@@ -31395,6 +31482,8 @@ static int host_session_opens(FENSTER *f, const char *resume)
  g_host_fd = wpe_host_fd(g_host);
  wpe_ai_checkpoint_engine(wpe_host_pid(g_host));
  g_host_net_open = wpe_contain_net_open(wpe_host_profile_now());
+ g_host_web = wpe_host_command() ? HOST_WEB_NOT_ITS
+              : ai_web_is_off() ? HOST_WEB_STARTED_WITHOUT : HOST_WEB_STARTED_WITH;
  if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {
   e_ai_host_end(HOST_UNWATCHED_LINE);
   return 0;

@@ -1458,7 +1458,14 @@ hook or a plug-in of its own settings that is still there is told in one line an
 the session goes on, and so is a built-in engine that works in another folder
 than the one it was started in; a plug-in that ships inside the engine is not
 told, and a field the editor does not know is ignored.  What the pane was already
-told is not written again while later events say the same.  When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
+told is not written again while later events say the same.  A hosted engine keeps
+the tools and the network it was started with.  So when you switch the web off, a
+running built-in engine that was started with it is ended at once, in the middle
+of a turn too, its changes are reviewed as after any session, and @kbd{/resume}
+goes on with the same talk without the web, when the engine had answered in it.
+When you switch the web on, the pane says that it takes effect with the next
+session.  A command of your own gets nothing from the switch and goes on.
+When @file{.xwpe-ai.md},@file{AGENTS.md}, @file{CLAUDE.md}
 or @file{QWEN.md} of the folder differ from what they held at the last session
 there, the pane names the changed files once before the first run: it is a
 line and not a question, and the first session in a folder says nothing.  The
