@@ -134,7 +134,13 @@ BASELINE_TOOLS = (
     # what the graphical editor asks for its font and display, with the
     # row's private HOME: gsettings reads the font name, fc-* the fonts
     "gsettings", "fc-match", "fc-list", "xrdb", "xrandr", "xset", "xdpyinfo",
+    # what git's own shell scripts (git submodule) read their messages with
+    "gettext", "envsubst", "gettext.sh",
 )
+# Of those, what a script reads into itself (`. gettext.sh`) and never starts: a
+# link.  A stub or a wrapper in its place would end the script that reads it,
+# without a word, because its exit is that script's.
+SOURCED_TOOLS = ("gettext.sh",)
 # Names by pattern: the compiler driver runs its target's binutils and its
 # own versions by name from PATH (x86_64-linux-gnu-as, gcc-14, python3.13).
 BASELINE_PATTERNS = ("*-linux-gnu-*", "gcc-[0-9]*", "g++-[0-9]*", "cpp-[0-9]*",
@@ -392,7 +398,7 @@ class ToolFarm:
         files.extend(self.machine.also.get(name, ()))
         if level >= len(files) or not files[level]:
             return
-        if _is_script(files[level]):
+        if name not in SOURCED_TOOLS and _is_script(files[level]):
             _write_wrapper(os.path.join(folder, name), files[level:])
         else:
             os.symlink(files[level], os.path.join(folder, name))
