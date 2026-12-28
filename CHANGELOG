@@ -701,7 +701,7 @@ Bugs fixed in 1.6.x:
   killed while it writes leaves no file empty or half written for good: the next start's
   r or a finishes that one, and no other, so what you cut off another file since stays
   cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
-  the run had replaced by a link gets its text back.
+  the run had replaced by a link gets its old text back where the checkpoint holds it.
   Rows: tests/test_ai_revert_basket.py.
 * While r went through many files its box could be up and Esc do nothing: a file written in
   between took the key.  Esc stops the revert, and the files not reached are shown again.
