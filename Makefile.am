@@ -3273,6 +3273,9 @@ EXTRA_DIST = \
   tests/test_list_window_small.py \
   tests/x11/test_list_window_small.py \
   tests/wayland/test_list_window_small.py \
+  tests/test_file_manager_one_list.py \
+  tests/x11/test_file_manager_one_list.py \
+  tests/wayland/test_file_manager_one_list.py \
 tests/stubs/slowbuild/gcc \
   tests/test_commands_narrow_and_wide.py \
   tests/test_compile.py \

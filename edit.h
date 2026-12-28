@@ -549,9 +549,15 @@ typedef struct FLBFF {
  char sw;
  char prj_sel;       /* project-picker mode: FM_PRJ_* (0 when not a picker) */
  int xfa, xfd, xda, xdd;
+ char one_list;      /* too narrow for two lists: only @side's is drawn */
+ char side;          /* FM_SIDE_*: which of the two the keys were last in */
  WpeFieldMemory name_mem;   /* the name entry and the folder entry remember an edit */
  WpeFieldMemory dir_mem;    /* a resize interrupted */
 } FLBFFR;
+
+/* FLBFFR.side values: the files with their Name field, or the tree with its Directory field. */
+#define FM_SIDE_FILES 0
+#define FM_SIDE_TREE  1
 
 /* FLBFFR.prj_sel values: how the File Manager treats the chosen name. */
 #define FM_PRJ_NONE 0   /* ordinary File Manager (not a project picker) */

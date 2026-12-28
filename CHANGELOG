@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On a screen under 40 columns the File Manager's two lists showed a few
+  letters of each name.  It shows one list at a time now, whole, names the
+  key that goes to the other, and shows both again when the screen is made
+  wider.
 * On a screen of 8 or 9 rows, the question about a command a folder sets showed
   no button.  Its answers stay on the screen now and the text is read in pages.
   On 6 or 7 rows it says that Run it needs 8 rows.
