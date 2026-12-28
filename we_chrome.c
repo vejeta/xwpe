@@ -129,17 +129,17 @@ static void chrome_hscroll_track(FENSTER *f, int *track_left_px, int *track_w_px
 
 /* What a window's bars show: how many rows and columns its text has, and the first of each in view. */
 typedef struct {
- const FENSTER *f;
+ int known;                  /* 0: nothing painted yet under this window number */
  int rows, top, columns, left;
 } ChromeScroll;
 
-/* The places last painted with no box on the screen, by z-level. */
+/* The places last painted with no box on the screen, by the window's number. */
 static ChromeScroll chrome_shown[MAXEDT + 1];
 
 /** chrome_scroll_now - Where the text of @f stands at this moment. */
 static ChromeScroll chrome_scroll_now(const FENSTER *f)
 {
- ChromeScroll at = { f, 0, 0, 0, 0 };
+ ChromeScroll at = { 1, 0, 0, 0, 0 };
 
  if (e_window_text(f))
  {
@@ -152,25 +152,22 @@ static ChromeScroll chrome_scroll_now(const FENSTER *f)
 }
 
 /**
- * chrome_scroll_shown - What the bars of the window @f at z-level @w are to show.
+ * chrome_scroll_shown - What the bars of the window @f are to show.
  *
  * What the user gets: a program's output that waits behind an open box moves
  * nothing under it.  The text on the screen stays as it was until the box
  * closes, and the thumbs beside it stay with that text.
  */
-static ChromeScroll chrome_scroll_shown(const FENSTER *f, int w)
+static ChromeScroll chrome_scroll_shown(const FENSTER *f)
 {
- int i;
+ ChromeScroll *shown;
 
- if (wpe_paint_modal_depth() == 0)
- {
-  chrome_shown[w] = chrome_scroll_now(f);
-  return chrome_shown[w];
- }
- for (i = 0; i <= MAXEDT; i++)
-  if (chrome_shown[i].f == f)
-   return chrome_shown[i];
- return chrome_scroll_now(f);     /* a window that came with the box up */
+ if (f->winnum < 0 || f->winnum > MAXEDT)
+  return chrome_scroll_now(f);
+ shown = &chrome_shown[f->winnum];
+ if (wpe_paint_modal_depth() == 0 || !shown->known)
+  *shown = chrome_scroll_now(f);
+ return *shown;
 }
 
 static void chrome_vscrollbar(FENSTER *f, const ChromeScroll *at, int ci_bg, int ci_fg)
@@ -408,7 +405,7 @@ static void chrome_paint_window_scrollbars(ECNT *ed, FENSTER *f, int w,
 {
  int track = is_active ? CHROME_BAR_TRACK_ACTIVE : CHROME_BAR_TRACK_INACTIVE;
  int thumb = is_active ? CHROME_BAR_THUMB_ACTIVE : CHROME_BAR_THUMB_INACTIVE;
- ChromeScroll at = chrome_scroll_shown(f, w);
+ ChromeScroll at = chrome_scroll_shown(f);
 
  if (chrome_col_content_visible(ed, f, f->e.x - 1, w))
   chrome_vscrollbar(f, &at, track, thumb);
