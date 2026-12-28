@@ -5133,7 +5133,7 @@ def _observe_canaries_ok(found):
 
 KEEPS_THE_SECOND = ("KEEP_ANSWER_SILENCE", "XWPE_KEEP_ANSWER_SILENCE")
 THE_SECOND_S = 1.0
-STRETCHED_KEYS = ("burst", "key")
+STRETCHED_KEYS = ("burst", "key", "resize")      # each takes the time after it as delay=
 
 
 def _says_it_keeps_the_second(tree):
@@ -5225,6 +5225,9 @@ HIS_PACE_CANARIES = {
                     'GAP_S = 0.5\n'
                     'def test_a(s):\n'
                     '    s._drain(GAP_S)\n', RULE_HIS_PACE),
+    "wv_resize.py": ('ENV = {"XWPE_KEEP_ANSWER_SILENCE": "1"}\n'
+                     'def test_a(s):\n'
+                     '    s.resize(80, 24, delay=0.1)\n', RULE_HIS_PACE),
     "wv_imported.py": ('from wv_clean_door import ENV\n'
                        'def test_a(s):\n'
                        '    s.burst("yy", delay=0.1)\n', RULE_HIS_PACE),
