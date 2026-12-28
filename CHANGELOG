@@ -3606,6 +3606,10 @@ Changes
   "Program exited.".  At times it was reported as "a68g ended unexpectedly
   (exit status 0)", for one when a menu was open as the program ended.
 
+* Under pdb, a Pause while the script is in a call that does not return says
+  that Python stops at its next line, and now also that ^F2 Quit ends the
+  session.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

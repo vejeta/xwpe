@@ -113,6 +113,25 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+# A script in a call that does not return: os.read of a pipe nobody writes to.
+PY_BLOCKED = "import os\nr, w = os.pipe()\nprint('R' + 'DY', flush=True)\nos.read(r, 1)\n"
+
+
+# @scenario SC-debug-172
+def test_pause_in_a_python_call_that_does_not_return_names_the_way_out(tmp_path):
+    """Python stops a script at its next line, and a call that never returns
+    has none: the row that says so also names ^F2 Quit, which ends it."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_BLOCKED, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S,
+                          what="the script's own words before its read"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] and "^F2 Quit" in w.display()[-1],
+                          PAUSE_STOP_S, what="the words that name the way out"), _text(w)
+
+
 # A script of his that lies in a folder named like the interpreter's library (lib/python3) is his: the
 # Pause marks its line, as for a script anywhere else.
 # @scenario SC-debug-172

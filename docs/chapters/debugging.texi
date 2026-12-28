@@ -181,7 +181,9 @@ only your frames and one Continue runs the program on.  If pdb is still
 in its own code after 100 of these, the status row says so.  Python takes the
 interrupt only when a call such as @code{time.sleep(8)} has ended, and the bar
 goes where pdb says the script is then: the line of the call, or, under
-Python 3.12, the line after it, which has not run yet.  a68g
+Python 3.12, the line after it, which has not run yet.  A call that
+never returns, such as a read nobody answers, has no next line: the
+status row then names @samp{^F2 Quit}, which ends the session.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
 bar goes to that line.  A program that handles SIGINT itself is not
 stopped by it: the status row says so at its next stop.

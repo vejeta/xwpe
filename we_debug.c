@@ -2897,7 +2897,7 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSING_LINE \
  " Pausing the program"
 #define E_D_PAUSING_PYTHON_LINE \
- " Pause asked: Python stops when it reaches its next line"
+ " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -14574,15 +14574,21 @@ static void e_d_pause_takes_over_sync(void)
  *
  * What the user gets: under pdb the program is in Python's own process, and
  * pdb only stops it at its next line, so a program that sleeps or waits is
- * not stopped at once; the row says so, and the program goes on unharmed
- * (no KeyboardInterrupt is sent into it).  Another press says the same.
+ * not stopped at once; the row says so, names ^F2 Quit for a wait that does
+ * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
+ * into it).  Another press says the same.
  */
 static void e_d_say_pausing(FENSTER *f)
 {
- if (e_deb_type == DEB_PDB)
-  e_status_say(f, E_D_PAUSING_PYTHON_LINE);
- else
+ static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
+
+ if (e_deb_type != DEB_PDB)
+ {
   e_status_say(f, E_D_PAUSING_LINE);
+  return;
+ }
+ e_row_keys(E_D_PAUSING_PYTHON_LINE, quit, E_ROW_KEYS_N(quit));
+ e_status_say(f, E_D_PAUSING_PYTHON_LINE);
 }
 
 /**
