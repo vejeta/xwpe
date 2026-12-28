@@ -6573,7 +6573,8 @@ int e_check_header_refused(void)
  * A name with a folder is the window of that very file.  A name alone is any
  * window of that name: the compiler may find it beside the source that
  * includes it, which this scan does not follow.
- * Return: 1 when it saved one, else 0.
+ * Return: 1 when it saved one, -1 when it was not saved (the user said No, or
+ * the write failed), else 0.
  */
 static int e_chk_save_if_open(const char *file, ECNT *cn)
 {
@@ -6588,7 +6589,7 @@ static int e_chk_save_if_open(const char *file, ECNT *cn)
    if (e_build_saved(cn->f[i]))
     return(1);
    g_chk_header_refused = 1;
-   break;
+   return(-1);
   }
  }
  return(0);
@@ -6841,6 +6842,10 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
      look ends. */
   int saved = i ? e_chk_save_if_open(scan.names[i], cn) : 0;
 
+  /* The user's No counts for the whole look: nothing is built after it, so
+     the next include line of that file asks nothing. */
+  if (saved < 0)
+   break;
   if (!e_chk_read_before(&scan, scan.names[i]) || saved)
    sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
  }
