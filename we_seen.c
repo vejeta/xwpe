@@ -13,6 +13,10 @@
 #include "we_platform.h"
 #include "we_testseam.h"
 
+#if WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_F_TYPE
+#include <sys/vfs.h>
+#endif
+
 /* Whether this system has statx with a birth time, and which member of a
    struct stat carries one, are facts of we_platform.h. */
 #define WPE_SEEN_USE_STATX WPE_PLATFORM_STATX_BTIME
@@ -576,6 +580,55 @@ static int seen_time_later(const struct timespec *a, const struct timespec *b)
 int wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark)
 {
  return(wpe_seen_known(s) && wpe_seen_known(mark) && !seen_time_later(&s->seen_ctime, &mark->seen_ctime));
+}
+
+/* The file systems of Linux on which a rename was seen to move the change time of what was renamed, and not that of
+   the files in a renamed folder: f_type of statfs. */
+#define SEEN_FS_EXT   0xEF53UL
+#define SEEN_FS_TMPFS 0x01021994UL
+
+/**
+ * wpe_seen_disk_stamps_here - May a change time of a file there be compared with a moment of this machine?  (we_seen.h)
+ *
+ * What the user gets: a network folder has its server's clock, and a system where nobody has tried what a rename does
+ * to the change time gets no answer from a date.
+ */
+int wpe_seen_disk_stamps_here(const char *path)
+{
+#if WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_F_TYPE
+ struct statfs fs;
+
+ if (statfs(path, &fs) != 0) return(0);
+ return((unsigned long)fs.f_type == SEEN_FS_EXT || (unsigned long)fs.f_type == SEEN_FS_TMPFS);
+#else
+ (void)path;
+ return(0);
+#endif
+}
+
+/** wpe_seen_changed_no_later - Was an object last changed by a moment?  (we_seen.h) */
+int wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m)
+{
+ if (!wpe_seen_known(s)) return(0);
+ if (s->seen_ctime.tv_nsec == 0) return(s->seen_ctime.tv_sec < m->moment_at.tv_sec);
+ return(!seen_time_later(&s->seen_ctime, &m->moment_at));
+}
+
+/** wpe_seen_changed_within - Was an object last changed between two moments?  (we_seen.h) */
+int wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to)
+{
+ if (!wpe_seen_changed_no_later(s, to)) return(0);
+ if (s->seen_ctime.tv_nsec == 0) return(s->seen_ctime.tv_sec > from->moment_at.tv_sec);
+ return(!seen_time_later(&from->moment_at, &s->seen_ctime));
+}
+
+/** wpe_seen_text_within - Is the text stamped between two moments?  (we_seen.h) */
+int wpe_seen_text_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to)
+{
+ if (!wpe_seen_known(s)) return(0);
+ if (s->seen_mtime.tv_nsec == 0)
+  return(s->seen_mtime.tv_sec > from->moment_at.tv_sec && s->seen_mtime.tv_sec < to->moment_at.tv_sec);
+ return(!seen_time_later(&from->moment_at, &s->seen_mtime) && !seen_time_later(&s->seen_mtime, &to->moment_at));
 }
 
 /**

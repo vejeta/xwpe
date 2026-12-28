@@ -150,6 +150,19 @@ int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
 /* 1 when the system tells when the object of @s was made, so that a 0 of wpe_seen_made_before means "later". */
 int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
+/* ---- a change dated against the time in which something was at work ----
+   Only where this machine's own clock stamps the files, and only with the change time, which no program sets. */
+/* 1 when the file system at @path is one of this machine whose change times are known to move with a rename too. */
+int  wpe_seen_disk_stamps_here(const char *path);
+/* 1 when the object of @s was last changed no earlier than @from and no later than @to.  Times in whole seconds are
+   a doubt in the second of either end.  0 when the look is missing. */
+int  wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
+/* 1 when the text of @s is stamped no earlier than @from and no later than @to, with whole seconds as above.  A
+   program may set that time, so it proves nothing about who changed the file; one outside every time of work is used
+   to doubt. */
+int  wpe_seen_text_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);
+/* 1 when the object of @s was last changed no later than @m. */
+int  wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_untouched(const WpeSeen *then, const WpeSeen *now);

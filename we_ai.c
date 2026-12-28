@@ -394,7 +394,25 @@ struct wpe_ai_capture {
  void  *ud;
  void (*gone)(void *ud);   /* asked for: called once, when a cancelled run's output reaches end of file */
  void  *gone_ud;
+ int    of_the_run;        /* a tool's command or the hook after an edit: it may change the files of the run */
+ int    counted;           /* and the watcher was told that it began */
 };
+
+/** Who is told that a command of the run begins (1) and is over (0). */
+static void (*ai_capture_runs_watch)(int begins);
+
+void wpe_ai_capture_watch_runs(void (*watch)(int begins))
+{
+ ai_capture_runs_watch = watch;
+}
+
+/** ai_capture_count - Tell the watcher that the command of the run begins, before it is started. */
+static void ai_capture_count(struct wpe_ai_capture *c)
+{
+ if (!c->of_the_run || !ai_capture_runs_watch) return;
+ c->counted = 1;
+ ai_capture_runs_watch(1);
+}
 
 /** What watches a cancelled run's output until the last holder of it is gone. */
 struct ai_gone_watch {
@@ -940,6 +958,7 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
  */
 static void ai_capture_free(struct wpe_ai_capture *c)
 {
+ if (c->counted && ai_capture_runs_watch) ai_capture_runs_watch(0);
  free(c->out);
  free(c->all);
  free(c->ring);
@@ -1355,6 +1374,7 @@ static wpe_ai_capture *ai_capture_start_with(struct wpe_ai_capture *c, const cha
 {
  ai_last_start_errno = 0;             /* a start that fails before the spawn says nothing of an older one */
  if (!c) return NULL;
+ ai_capture_count(c);
  if (ai_capture_spawn(c, cmd, profile) != 0) {
   ai_capture_free(c);
   return NULL;
@@ -1374,7 +1394,10 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
                                         wpe_ai_captured_fn done, void *ud,
                                         const WpeContainProfile *profile)
 {
- return ai_capture_start_with(ai_capture_new_keeping(timeout_s), cmd, done, ud, profile);
+ struct wpe_ai_capture *c = ai_capture_new_keeping(timeout_s);
+
+ if (c) c->of_the_run = 1;            /* a tool's command and an edit hook: both may change the files of the run */
+ return ai_capture_start_with(c, cmd, done, ud, profile);
 }
 
 size_t wpe_ai_capture_dropped(void)
