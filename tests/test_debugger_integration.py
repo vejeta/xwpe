@@ -10612,7 +10612,8 @@ def test_pause_under_pdb_with_a_breakpoint_shows_the_scripts_line_not_pdbs(
     only the script's frames: no sigint_handler, no row of another file."""
     _need("python3")
     ticks = str(tmp_path / "ticks")
-    with WpeSession(str(tmp_path), PY_PAUSE_PROG % ticks, filename="p.py",
+    # By its name alone: a long path would wrap the script's line, and the mark is counted in rows of the window.
+    with WpeSession(str(tmp_path), PY_PAUSE_PROG % os.path.basename(ticks), filename="p.py",
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_TICK_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
@@ -10692,7 +10693,8 @@ def test_pause_under_pdb_in_a_library_frame_marks_the_scripts_own_line(tmp_path)
     ("Can't find file <frozen codecs>")."""
     _need("python3")
     blocked = str(tmp_path / "blocked")
-    with WpeSession(str(tmp_path), PY_FROZEN_PROG % blocked, filename="p.py",
+    # By its name alone: a long path would wrap the script's line, and the mark is counted in rows of the window.
+    with WpeSession(str(tmp_path), PY_FROZEN_PROG % os.path.basename(blocked), filename="p.py",
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_FROZEN_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
@@ -12793,7 +12795,8 @@ assert GDB_FROZEN_PROG != GDB_RACE_PROG, "the pass was not made longer"
 
 
 GDB_RACE_FROZEN_POLL_S = 0.002    # how often the row looks for the run
-GDB_RACE_TRACED_STOP = "t"        # run state of a program gdb has stopped
+# The run state of a program gdb has stopped: Linux has a letter of its own for it, ps on a BSD says T.
+GDB_RACE_TRACED_STOP = "t" if procinfo.has_procfs() else "T"
 
 
 def _gdb_program_pid(w, tmp_path):
@@ -15084,7 +15087,7 @@ def test_gdb_continue_after_an_owed_interrupt_does_not_stop_falsely(tmp_path):
     breakpoint, and the extra prompt is never taken for a stop.  (Read as
     the stop, it was hidden only because the stop's own `where` put the mark
     right again, so the order of the commands is what this row checks.)"""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5,
                     env_extra=_gdb_stand_in(tmp_path, "quit-on-signal")) as w:
@@ -15159,12 +15162,13 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
     the next line of the user's code.  (Sent first, the step had that
     prompt read as its stop, and only the stop's own `where` put the mark
     right again.)"""
-    _need("gcc", "gdb")
-    fifo = str(tmp_path / GDB_FIFO_NAME)
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
+    fifo =str(tmp_path / GDB_FIFO_NAME)
     os.mkfifo(fifo)
     env = _gdb_stand_in(tmp_path, "quit-before-next")
     env["XWPE_STAND_IN_HOLD"] = "finish"
-    with WpeSession(str(tmp_path), GDB_FIFO_PROG % fifo, filename="p.c",
+    # by its bare name, since the program runs in that folder: a long line would fold and shift the marked row
+    with WpeSession(str(tmp_path), GDB_FIFO_PROG % GDB_FIFO_NAME, filename="p.c",
                     wait=1.5, env_extra=env) as w:
         _stop_on_a_breakpoint_at(w, GDB_FIFO_OPEN_LINE, START_TIMEOUT_S)
         w.key(CTRL_G, "r", delay=0.5)
