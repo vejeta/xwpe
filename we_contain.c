@@ -8895,7 +8895,13 @@ static int contain_git_is_own(const WpeContainView *v, const char *root, const c
  return !contain_git_of_the_home(v, common) && wpe_git_claims(top, gitdir, common);
 }
 
-/** contain_git_place_open - Is @common a place a view may show at all? */
+/**
+ * contain_git_place_open - Is @common a place a view may show at all?
+ *
+ * The first test refuses a place that reaches a folder through a second mount.  Without it a
+ * repository would still have to hold no credential, lie outside the runtime folder and name the
+ * checkout back, and it would still be shown read-only.
+ */
 static int contain_git_place_open(WpeContainView *v, const char *common)
 {
  return !contain_place_why_not(v, common, 1) && !contain_credential_inside(v, common) &&
@@ -11838,16 +11844,60 @@ static void contain_dns_own_drop(void)
  contain_dns_own[0] = '\0';
 }
 
-/* What the command's git says where the repository is shown read-only: the real git runs, and only a
-   command that failed there is told why. */
+/* What the command's git says where the repository is shown read-only.  The real git runs and its exit
+   code is kept.
+
+   First the program takes its own folder off the PATH, however an entry spells it, and leaves every
+   other entry as it was (an empty one stays the current folder).  The git it runs may be the user's
+   own shim, which drops its folder and runs the next git: with this folder still there, that is this
+   program again, without end.  A hook or an alias that runs git gets the real one, which is fine.
+
+   The sentence is printed only when it is true: git was asked for a command that changes the
+   repository, it failed, and that repository cannot be written.  A command whose name cannot be told
+   (an alias, an option not listed here) gets git's own words alone. */
 #define CONTAIN_GIT_NOTE_FMT \
  "#!/bin/sh\n" \
+ "keep= sep= rest=$PATH:\n" \
+ "while [ -n \"$rest\" ]; do\n" \
+ " e=${rest%%%%:*}\n" \
+ " rest=${rest#*:}\n" \
+ " [ \"${e:-.}\" -ef '%s' ] || { keep=$keep$sep$e; sep=:; }\n" \
+ "done\n" \
+ "PATH=$keep\n" \
  "'%s' \"$@\" && exit 0\n" \
  "rc=$?\n" \
- "d=$('%s' rev-parse --git-common-dir 2>/dev/null) && [ -d \"$d\" ] && [ ! -w \"$d\" ] &&\n" \
+ "name= sub= skip= n=0\n" \
+ "for a do\n" \
+ " [ -n \"$name\" ] && { sub=$a; break; }\n" \
+ " n=$((n+1))\n" \
+ " [ -n \"$skip\" ] && { skip=; continue; }\n" \
+ " case $a in\n" \
+ "  -C|-c|--git-dir|--work-tree|--namespace|--config-env) skip=1 ;;\n" \
+ "  --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
+ "  --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
+ "  -*) break ;;\n" \
+ "  *) name=$a ;;\n" \
+ " esac\n" \
+ "done\n" \
+ "case $name in\n" \
+ " add|am|checkout|cherry-pick|commit|fetch|gc|merge|mv|pull|rebase|reset|restore|revert|rm|switch) ;;\n" \
+ " update-index|update-ref) ;;\n" \
+ " stash) case $sub in list|show) exit $rc ;; esac ;;\n" \
+ " branch|tag) case $sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) exit $rc ;; esac ;;\n" \
+ " *) exit $rc ;;\n" \
+ "esac\n" \
+ "[ $rc -eq 129 ] && exit $rc\n" /* a usage error: nothing was tried */ \
+ "i=1 total=$#\n" \
+ "for a do\n" /* keep the options before the name, which say which repository it was */ \
+ " [ $i -lt $n ] && set -- \"$@\" \"$a\"\n" \
+ " i=$((i+1))\n" \
+ "done\n" \
+ "shift $total\n" \
+ "d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&\n" \
+ " [ -d \"$d\" ] && [ ! -w \"$d\" ] &&\n" \
  " echo 'xwpe: this repository is outside the workspace and is read-only here; commit in your own terminal.' >&2\n" \
  "exit $rc\n"
-#define CONTAIN_GIT_NOTE_MOST (2 * WPE_PATH_SIZE + 512)
+#define CONTAIN_GIT_NOTE_MOST (3 * WPE_PATH_SIZE + 2048)
 
 /** contain_git_note_write - Make @file, a program that runs @git and says why a change did not happen.  Return: 0 made. */
 static int contain_git_note_write(const char *file, const char *folder, const char *git)
@@ -11855,7 +11905,8 @@ static int contain_git_note_write(const char *file, const char *folder, const ch
  char text[CONTAIN_GIT_NOTE_MOST];
  WpeFileOpOutcome mode;
 
- if (strchr(git, '\'') || WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, git, git) != WPE_FMT_OK)
+ if (strchr(git, '\'') || strchr(folder, '\'') ||
+     WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, git, git) != WPE_FMT_OK)
   return -1;
  if (contain_dns_file_holds(file, text))
   return 0;
