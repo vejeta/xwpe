@@ -12,6 +12,7 @@ tests/test_ai_agent_tool_contracts.py _run_openai the needles are the caller's p
 tests/test_ai_chat_web.py _chat the needles are the caller's list, each row passes the phrases it asserts
 tests/test_ai_reply_end.py _agent the needles are the caller's list, each row passes the phrases it asserts
 tests/test_ai_reply_end.py _chat the needles are the caller's list, each row passes the phrases it asserts
+tests/test_ai_host_init.py _turns the needles are the caller's list, each row passes the phrases it asserts
 tests/test_ai_pane_reflow.py test_reply_written_at_full_width_is_whole_after_messages_opens the needles are LONG_WORDS, the words the row counts in the rows it reads
 tests/test_ai_pane_reflow.py test_resize_rewraps_the_reply_and_the_row_count_follows_the_width the needles are RESIZE_WORDS, the words the row counts in the rows it reads
 tests/test_ai_changeset_record.py _pane the needles are the caller's list, each row passes the phrases it asserts

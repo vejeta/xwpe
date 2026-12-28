@@ -503,10 +503,16 @@ The built-in `claude`, in the chat and as a hosted engine, is started without th
 MCP servers, commands and skills of your own settings (`--strict-mcp-config`,
 `--disable-slash-commands`), since what they do is not asked in the editor. A
 hosted engine's first event is then checked against what the editor asked for: a
-tool the editor refused or a looser permission mode ends the engine at once, with
-a line that names it. An MCP server, a hook or a plug-in of its own settings that
-is still there is told in one line and the session goes on; a plug-in that ships
-inside the engine is not told, and a field the editor does not know is ignored.
+tool the editor refused or a looser permission mode ends the built-in engine at
+once, with a line that names it. The editor asks a command of your own for
+nothing, so there the same two are told and the session goes on (`your command's
+engine has WebSearch of its own`, `your command's engine works in the mode
+acceptEdits`). An MCP server, a hook or a plug-in of its own settings that is
+still there is told in one line and the session goes on, and so is a built-in
+engine that works in another folder than the one it was started in; a plug-in
+that ships inside the engine is not told, and a field the editor does not know is
+ignored. What the pane was already told is not written again while later events
+say the same.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session
