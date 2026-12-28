@@ -25,6 +25,7 @@ Bugs fixed in 1.6.x:
   It shows what the program prints.
 * Debugging Rust under gdb on a system with no pty to give the program, a
   last text with no line end was never shown.  It stands above the exit line.
+  A prompt written before a breakpoint is in Messages at that stop.
 * Pause in a Go program that computes, on a busy machine, said now and then that
   no line of your own is on the stack, and marked none.  It marks your line.
 * The manual says where Pause stops a Python script that sleeps: on the line of

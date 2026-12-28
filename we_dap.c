@@ -65,13 +65,14 @@
 #define DAP_REQ_CALL        7   /* e_dap_request: its callback is told     */
 #define DAP_REQ_EXITQUERY   8   /* evaluate after a code 0: died of a signal? */
 #define DAP_REQ_OUT_SET     9   /* the way out's breakpoint: then it runs     */
-#define DAP_REQ_TAIL       10   /* evaluate: end the program's last line      */
+#define DAP_REQ_TAIL       10   /* evaluate: end the program's unfinished line */
 
 /* gdb's adapter reads a program without a terminal from a pipe of its own, a
-   line at a time, and keeps a last text with no line end for good: the pipe
-   never closes while gdb lives.  At the program's end gdb is asked to write
-   this mark and a line end into that pipe (it is gdb's file 1): the text comes
-   out with them, and all the program printed has come when the mark does. */
+   line at a time, and keeps a text with no line end to itself: a prompt while
+   the program is stopped, and at the end for good, as the pipe never closes
+   while gdb lives.  At each stop and at the end gdb is asked to write this
+   mark and a line end into that pipe (it is gdb's file 1): the text comes out
+   with them, and all the program printed before has come when the mark does. */
 #define DAP_TAIL_MARK "\x1e\x1f"
 #define DAP_TAIL_ASK  "python import os; os.write(1, b'\\x1e\\x1f\\n')"
 
@@ -221,8 +222,8 @@ struct e_dap_session {
  int           exit_known;    /* the `exited` event named a code      */
  char         *exit_query;   /* gdb: what tells a signal's end from a code 0 */
  int           exit_query_sent;
- int           tail_asked;    /* gdb was asked to end the program's last line */
- int           tail_waits;    /* and DAP_TAIL_MARK has not come back yet     */
+ int           end_line_asked; /* gdb was asked for the line the program ended on */
+ int           marks_due;     /* DAP_TAIL_MARKs asked for and not come back  */
  int           exit_code;     /* that code                           */
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
@@ -1070,6 +1071,46 @@ static void dap_breakpoint_event(e_dap_session *s, struct json_object *body)
 static void dap_out_end(e_dap_session *s);
 
 /**
+ * dap_ask_line_end - Ask gdb to end the line its program left unfinished,
+ * when gdb itself carries the program's output (no terminal: DAP_TAIL_ASK).
+ * @s: the session; gdb is the adapter that names an exit query.
+ *
+ * Nobody waits for the answer here: no key is held by it, and the text comes
+ * when the mark does (dap_line_end_came).
+ * Return: 1 when the question went out.
+ */
+static int dap_ask_line_end(e_dap_session *s)
+{
+ struct json_object *args;
+
+ if (!s->exit_query || s->program_tty)
+  return 0;
+ args = json_object_new_object();
+ json_object_object_add(args, "expression", json_object_new_string(DAP_TAIL_ASK));
+ json_object_object_add(args, "context", json_object_new_string("repl"));
+ if (dap_send_owned(s, "evaluate", args, DAP_REQ_TAIL) == DAP_NO_SEQ)
+  return 0;
+ s->marks_due++;
+ return 1;
+}
+
+/**
+ * dap_line_question_open - Does gdb still owe an answer to dap_ask_line_end?
+ * @s: the session.
+ * Return: 1 while one is unanswered, so a gdb that answers nothing is not
+ * asked at every stop.
+ */
+static int dap_line_question_open(const e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < DAP_PENDING_MAX; i++)
+  if (s->pending[i].kind == DAP_REQ_TAIL)
+   return 1;
+ return 0;
+}
+
+/**
  * dap_tell_stopped - The stop is located: tell the host and end the run.
  * @s: the session; @file, @line: the top frame's source (NULL, 0 when it
  * has none, e.g. Go's pre-main entry stop).
@@ -1084,6 +1125,9 @@ static void dap_tell_stopped(e_dap_session *s, const char *file, int line)
  s->run = DAP_RUN_STOPPED;
  s->stop_reported = 1;
  s->forward_output = 1;
+ /* Asked before the host can resume; not again while gdb owes an answer. */
+ if (!dap_line_question_open(s))
+  (void)dap_ask_line_end(s);
  if (s->host.on_stopped)
   s->host.on_stopped(file, line, s->stop_reason, s->host.ud);
 }
@@ -1764,39 +1808,45 @@ static void dap_keep_start_words(e_dap_session *s, const char *txt)
 static void dap_end_go_on(e_dap_session *s);
 
 /**
- * dap_last_line_came - The mark gdb was asked to write is back: what stands
- * before it is the text the program ended on, and nothing of the program's
- * is still to come.
- * @s: the session; @txt: the output event's text, holding DAP_TAIL_MARK.
- *
- * What the user gets: a last text with no line end, above the end line.  The
- * mark and the line end written with it are not shown.
+ * dap_mark_settled - One mark less is due: it came, or gdb refused to write
+ * it.  The end that waits for its own goes on once none is due.
+ * @s: the session.
  */
-static void dap_last_line_came(e_dap_session *s, const char *txt)
+static void dap_mark_settled(e_dap_session *s)
 {
- char *last = strndup(txt, (size_t)(strstr(txt, DAP_TAIL_MARK) - txt));
-
- s->tail_waits = 0;
- if (last && *last && s->host.on_output)
-  s->host.on_output(last, s->host.ud);
- free(last);
- if (s->end_pending)
+ s->marks_due--;
+ if (!s->marks_due && s->end_line_asked && s->end_pending)
   dap_end_go_on(s);
 }
 
 /**
- * dap_tail_answered - gdb answered the question of the program's last line.
+ * dap_line_end_came - The mark gdb was asked to write is back: what stands
+ * before it is a text the program left with no line end.
+ * @s: the session; @txt: the output event's text, holding DAP_TAIL_MARK.
+ *
+ * What the user gets: a prompt at the stop, a last text above the end line.
+ * The mark and the line end written with it are not shown.
+ */
+static void dap_line_end_came(e_dap_session *s, const char *txt)
+{
+ char *left = strndup(txt, (size_t)(strstr(txt, DAP_TAIL_MARK) - txt));
+
+ if (left && *left && s->forward_output && s->host.on_output)
+  s->host.on_output(left, s->host.ud);
+ free(left);
+ dap_mark_settled(s);
+}
+
+/**
+ * dap_tail_answered - gdb answered the question of an unfinished line.
  * @s: the session; @m: the answer.
  *
- * A refusal (a gdb without Python) ends the wait; else the mark is on its way.
+ * A refusal (a gdb without Python) means no mark; else it is on its way.
  */
 static void dap_tail_answered(e_dap_session *s, struct json_object *m)
 {
- if (!s->tail_waits || !dap_response_refused(m))
-  return;
- s->tail_waits = 0;
- if (s->end_pending)
-  dap_end_go_on(s);
+ if (s->marks_due && dap_response_refused(m))
+  dap_mark_settled(s);
 }
 
 /**
@@ -1824,9 +1874,9 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
  const char *txt = obj_str(body, "output");
  const char *cat = obj_str(body, "category");
 
- if (s->tail_waits && txt && strstr(txt, DAP_TAIL_MARK))
+ if (s->marks_due && txt && strstr(txt, DAP_TAIL_MARK))
  {
-  dap_last_line_came(s, txt);
+  dap_line_end_came(s, txt);
   return;
  }
  if (!s->forward_output && txt && cat && strcmp(cat, DAP_OUT_STDERR) == 0)
@@ -1900,27 +1950,16 @@ static int dap_end_waits_for_output(const e_dap_session *s)
 }
 
 /**
- * dap_ask_last_line - Ask gdb for the text the program ended on, when gdb
- * itself carries the program's output (no terminal: DAP_TAIL_ASK).
+ * dap_ask_last_line - Ask for the text the program ended on, and hold the end
+ * until its mark is back or the deadline passes.
  * @s: the session, its program ended.
- *
- * The end is held until the mark comes back (dap_last_line_came); gdb is the
- * adapter that names an exit query.
  * Return: 1 when the question went out.
  */
 static int dap_ask_last_line(e_dap_session *s)
 {
- struct json_object *args;
-
- if (!s->exit_query || s->program_tty || s->tail_asked || !dap_end_waits_for_output(s))
+ if (s->end_line_asked || !dap_end_waits_for_output(s) || !dap_ask_line_end(s))
   return 0;
- s->tail_asked = 1;
- args = json_object_new_object();
- json_object_object_add(args, "expression", json_object_new_string(DAP_TAIL_ASK));
- json_object_object_add(args, "context", json_object_new_string("repl"));
- if (dap_send_owned(s, "evaluate", args, DAP_REQ_TAIL) == DAP_NO_SEQ)
-  return 0;
- s->tail_waits = 1;
+ s->end_line_asked = 1;
  dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
  return 1;
 }

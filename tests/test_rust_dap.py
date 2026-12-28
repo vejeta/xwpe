@@ -181,3 +181,48 @@ def test_a_rust_program_with_no_terminal_keeps_its_last_text(tmp_path, adapter, 
         expect_until(w, lambda: END_LINE in _text(w), END_S, "the program's end line")
         assert _rows_above_the_end_line(w, len(shown)) == shown, \
             "the program's last text is not above its end line:\n%s" % _text(w)
+
+
+def _messages(w):
+    """The text from Messages' frame down, "" while it is not on the screen."""
+    text = _text(w)
+    at = text.find(" Messages ")
+    return text[at:] if at >= 0 else ""
+
+
+# A prompt with no line end, and a stop after it.  Rust keeps such a text to
+# itself until it is told to write it (eprint! writes at once).
+PROMPT_PROG = (
+    "fn main() {\n"
+    "    let n = 1;\n"
+    "    eprint!(\"name? \");\n"
+    "    let m = n + 1;\n"                                        # line 4
+    "    eprint!(\"age? \");\n"
+    "    let k = m + 1;\n"                                        # line 6
+    "    println!(\"{}\", k);\n"
+    "}\n"
+)
+PROMPT_STOP_LINE = 4
+F8 = "\x1b[19~"
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("adapter", [
+    "gdb", pytest.param("lldb", marks=needs("lldb-dap"))])
+def test_a_prompt_with_no_line_end_shows_at_the_stop(tmp_path, adapter):
+    """With no pty to be had, what the program asked before it stopped is in
+    Messages at that stop, and at the stop after a step the next text goes on
+    in the same row."""
+    env = dict(NO_PTY, XWPE_DAP_ADAPTER=adapter)
+    with WpeSession(str(tmp_path), PROMPT_PROG, filename="main.rs", wait=2.0, env_extra=env) as w:
+        for _ in range(PROMPT_STOP_LINE - 1):
+            w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: w.mark_line() == PROMPT_STOP_LINE, END_S, "the stop at the breakpoint")
+        expect_until(w, lambda: "name?" in _messages(w), END_S, "the prompt, at the stop")
+        w.key(F8, delay=0.5)
+        expect_until(w, lambda: w.mark_line() == PROMPT_STOP_LINE + 1, END_S, "the first step")
+        w.key(F8, delay=0.5)
+        expect_until(w, lambda: w.mark_line() == PROMPT_STOP_LINE + 2, END_S, "the second step")
+        expect_until(w, lambda: "name? age?" in _messages(w), END_S, "the next prompt in the same row")
