@@ -223,6 +223,26 @@ RUST_THREADS = ("use std::sync::atomic::{AtomicBool, Ordering::SeqCst};\nstatic 
 THREAD_STOP, THREAD_CALLERS = 6, (12, 13)
 
 
+# Functions the compiler puts into their caller: nothing returns from them, and Finish leaves them all the same.  Each
+# has the line of the breakpoint and the lines of the mark after each Finish that follows its second stop.
+RUST_H = "#[inline(never)]\nfn h(n: i64) -> i64 {\n    let k = n * 2;\n    k + 1\n}\n"
+RUST_THREE = "    let p = f(1);\n    let q = f(p);\n    let r = f(q);\n    println!(\"after {}\", r);\n}\n"
+INLINED = {
+    "in-one-another": (RUST_H + "#[inline(always)]\nfn g(n: i64) -> i64 {\n    let b = h(n);\n    b + 1\n}\n#[inline(always)]\n"
+                       "fn f(n: i64) -> i64 {\n    let c = g(n);\n    c * 3\n}\nfn main() {\n" + RUST_THREE, (8, 13, 18)),
+    "as-its-last-call": (RUST_H + "#[inline(always)]\nfn f(n: i64) -> i64 {\n    h(n + 1)\n}\nfn main() {\n" + RUST_THREE, (12,)),
+    "in-a-recursion": ("#[inline(never)]\nfn d(n: i64) -> i64 {\n    if n == 0 { return 1; }\n    let r = g(n - 1);\n    r + 1\n}\n"
+                       "#[inline(always)]\nfn g(n: i64) -> i64 {\n    let b = d(n);\n    b + 1\n}\n"
+                       "fn main() {\n    let p = d(5);\n    println!(\"after {}\", p);\n}\n", (9, 4, 13)),
+    "in-the-library": (RUST_H + "fn main() {\n    let v: Vec<i64> = vec![1, 2, 3];\n    let w: Vec<i64> = v.iter().map(|x| {\n"
+                       "        let y = h(*x);\n        y + 1\n    }).collect();\n    println!(\"after {:?}\", w);\n}\n", (9, 11))}
+INLINED_STOP = 3
+# A Finish that passes some ten thousand deeper calls, so it lasts a while.
+RUST_FIB = ("fn fib(n: u32) -> u64 {\n    if n < 2 { return 1; }\n    let a = fib(n - 1);\n    let b = fib(n - 2);\n    a + b\n}\n"
+            "fn main() {\n    let s = fib(24);\n    println!(\"after {}\", s);\n}\n")
+FIB_CALLS = 3
+
+
 def _watched(w, name):
     """The number the Watches window shows for @name, at the start of a row of its own."""
     found = (re.match(re.escape(name) + r": (\d+)\s", row[1:]) for row in w.display())
@@ -252,6 +272,50 @@ def test_finish_in_a_recursion_returns_to_the_call_that_made_it(tmp_path, adapte
                           what="the mark in the first call"), _text(w)
         assert w.mark_line() in (SUM_CALLS_ITSELF, SUM_CALLS_ITSELF + 1), _text(w)
         assert "not yours" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-181
+@RUST_ADAPTERS
+@pytest.mark.parametrize("which", list(INLINED))
+def test_finish_leaves_functions_that_are_put_into_their_caller(tmp_path, adapter, which):
+    source, marks = INLINED[which]
+    session, _, _ = _session(tmp_path, adapter, {"rs": (source, INLINED_STOP, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, INLINED_STOP)
+        w.key(CTRL_G, "r", delay=1.0)                 # once more: the program has returned into them before
+        assert wait_until(w, lambda: w.mark_line() == INLINED_STOP, STOP_S, what="the second stop"), _text(w)
+        w.key(CTRL_G, "b", delay=0.4)
+        for line in marks:
+            w.key(CTRL_G, "f", delay=0.5)
+            assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="the mark on line %d" % line), \
+                "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+def test_pause_stops_a_finish_that_passes_many_deeper_calls(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_FIB, FIB_CALLS, ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, FIB_CALLS)
+        w.key(CTRL_G, "r", delay=1.0)
+        _breakpoint_off_and_watch(w, "n", "23")
+        w.key(CTRL_G, "f", delay=1.5)
+        assert _runs(w), "the Finish was over before he paused:\n%s" % _text(w)
+        w.key(CTRL_G, "i", delay=0.2)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() is not None, STOP_S, what="Paused"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)                 # and he is stopped once only
+        assert wait_until(w, lambda: "Program exited" in _text(w), STOP_S, what="the program's end"), _text(w)
+
+
+# @scenario SC-debug-181
+def test_pause_typed_with_finish_stops_where_he_stood(tmp_path):
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_NESTED, NESTED["rs"][1], ())})
+    with session as w:
+        _stopped_at_his_breakpoint(w, NESTED["rs"][1])
+        w.key(CTRL_G + "f" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], STOP_S, what="Paused"), _text(w)
+        assert w.mark_line() == NESTED["rs"][1], _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "Program exited" in _text(w), STOP_S, what="the program's end"), _text(w)
 
 
 # @scenario SC-debug-181

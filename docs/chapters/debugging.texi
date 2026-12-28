@@ -1233,7 +1233,8 @@ its library.  So xwpe has it stop at that instruction instead, and F8 after a
 Pause in the library and Finish function end on your line there too.  In a
 function that calls itself, Finish ends in the call that made this one.  lldb
 looks at each deeper call that returns on the way, some hundreds in a second,
-so thousands of them take a while; Pause works meanwhile.  Quit asks the adapter to end the program and waits for its answer
+so thousands of them take a while.  Pause stops at the next of them, and Finish
+then starts from there.  Quit asks the adapter to end the program and waits for its answer
 and its exit, up to a few seconds for an adapter that does not answer
 (@command{lldb-dap} takes about a second), so no program is left
 running.  An adapter that names its program (gdb does, Bloop does not)

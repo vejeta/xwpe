@@ -19956,8 +19956,6 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
- char at[E_DAP_ADDRESS_MAX];      /* the instruction the adapter says it goes
-                                     on at, "" when it says none            */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -19997,7 +19995,6 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
- fr->at[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -20431,7 +20428,6 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
   if (k < 0)
    continue;
   e_d_frames[k].dap_id = got[i].id;
-  (void)WPE_FMT_SHOWN(e_d_frames[k].at, "%s", got[i].at);
  }
 }
 
@@ -24693,9 +24689,7 @@ static int e_d_dap_out_target(void)
  *
  * A step out is the adapter's own, but under lldb-dap, whose step out runs
  * past a caller that goes on at an instruction without a line.  There the
- * program runs to that instruction of his function.  A frame that shares its
- * instruction with the innermost one is a function the compiler put into it:
- * nothing returns there, and lldb's own step out leaves it well.
+ * program runs to that instruction of his function (e_dap_run_out_to).
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 static int e_d_dap_go(const char *verb)
@@ -24705,9 +24699,9 @@ static int e_d_dap_go(const char *verb)
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
- if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
+ if (to < 0)
   return(e_dap_resume(g_dap, verb));
- return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[to].at));
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[0].dap_id));
 }
 
 /**
