@@ -224,6 +224,7 @@ struct e_dap_session {
  int           exit_query_sent;
  int           end_line_asked; /* gdb was asked for the line the program ended on */
  int           marks_due;     /* DAP_TAIL_MARKs asked for and not come back  */
+ int           mark_given_up; /* the caller stopped reading for one          */
  int           exit_code;     /* that code                           */
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
@@ -1091,7 +1092,19 @@ static int dap_ask_line_end(e_dap_session *s)
  if (dap_send_owned(s, "evaluate", args, DAP_REQ_TAIL) == DAP_NO_SEQ)
   return 0;
  s->marks_due++;
+ s->mark_given_up = 0;
  return 1;
+}
+
+int e_dap_mark_awaited(const e_dap_session *s)
+{
+ return s && s->marks_due && !s->mark_given_up;
+}
+
+void e_dap_mark_give_up(e_dap_session *s)
+{
+ if (s)
+  s->mark_given_up = 1;
 }
 
 /**
