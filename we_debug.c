@@ -24362,6 +24362,8 @@ static int e_d_ga_chain_ended(void)
 #define E_D_DR_NO_FD      (-1)
 #define E_D_DR_FALLBACK_CMD "stackTrace"   /* named while a step is between
                                               two requests */
+#define E_D_DR_MARK_QUIET_MS E_DAP_DISCONNECT_MS  /* gdb silent this long:
+                                                its line is not coming */
 
 static struct
 {
@@ -24372,6 +24374,7 @@ static struct
  int forgetting;             /* the session ends: no step paints anything */
  int watched;                /* the fd loop reads the adapter for its answers */
  int fd;                     /* the descriptor it reads */
+ int mark_timer;             /* ends the wait for gdb's line, or 0 */
 } e_d_dr;
 
 /**
@@ -24489,8 +24492,57 @@ static void e_d_dr_begin(void)
 static void e_d_dr_on_answer(int fd, void *data);
 
 /**
- * e_d_dr_watch - Have the fd loop read the adapter while it owes answers
- * and the program is stopped.
+ * e_d_dr_mark_disarm - Stop the wait for gdb's line, if one runs.
+ */
+static void e_d_dr_mark_disarm(void)
+{
+ if (e_d_dr.mark_timer > 0)
+  wpe_timer_del(e_d_dr.mark_timer);
+ e_d_dr.mark_timer = 0;
+}
+
+/**
+ * e_d_dr_on_mark_quiet - gdb wrote nothing for E_D_DR_MARK_QUIET_MS while
+ * its line was waited for: stop reading for it.  It still shows, with what
+ * the next command reads, should it come.
+ * @data: unused.
+ */
+static void e_d_dr_on_mark_quiet(void *data)
+{
+ (void)data;
+ e_d_dr.mark_timer = 0;
+ if (!g_dap)
+  return;
+ e_dap_mark_give_up(g_dap);
+ e_d_dr_after_engine();
+}
+
+/**
+ * e_d_dr_mark_wait - Bound the wait for gdb's line, from its last word.
+ */
+static void e_d_dr_mark_wait(void)
+{
+ if (e_d_dr.mark_timer || !e_dap_mark_awaited(g_dap))
+  return;
+ e_d_dr.mark_timer = wpe_timer_add(E_D_DR_MARK_QUIET_MS, 0,
+                                   e_d_dr_on_mark_quiet, NULL);
+ if (e_d_dr.mark_timer < 0)
+  e_d_dr.mark_timer = 0;
+}
+
+/**
+ * e_d_dr_wants_adapter - At a stop, is there something to read from the
+ * adapter: an answer it owes, or the line a program with no terminal left
+ * unfinished?
+ */
+static int e_d_dr_wants_adapter(void)
+{
+ return(e_dap_answers_owed(g_dap) || e_dap_mark_awaited(g_dap));
+}
+
+/**
+ * e_d_dr_watch - Have the fd loop read the adapter while it has something to
+ * say (e_d_dr_wants_adapter) and the program is stopped.
  *
  * While the program runs the run's own reader takes them.  A loop with no
  * room leaves them unread, and the deadline ends the wait with its line.
@@ -24499,9 +24551,10 @@ static void e_d_dr_watch(void)
 {
  int fd;
 
- if (!g_dap || e_d_dr.watched || e_d_run_going())
+ if (!g_dap || e_d_run_going() || !e_d_dr_wants_adapter())
   return;
- if (!e_dap_answers_owed(g_dap))
+ e_d_dr_mark_wait();
+ if (e_d_dr.watched)
   return;
  fd = e_dap_fd(g_dap);
  if (fd < 0)
@@ -24520,6 +24573,7 @@ static void e_d_dr_watch(void)
  */
 static void e_d_dr_unwatch(void)
 {
+ e_d_dr_mark_disarm();
  if (!e_d_dr.watched)
   return;
  e_d_dr.watched = 0;
@@ -24534,6 +24588,7 @@ static void e_d_dr_unwatch(void)
  */
 static void e_d_dr_run_begins(void)
 {
+ e_d_dr_mark_disarm();
  e_d_dr.watched = 0;
  e_d_dr.fd = E_D_DR_NO_FD;
 }
@@ -24556,7 +24611,7 @@ static void e_d_dr_show_breakpoint_answers(void)
 
 /**
  * e_d_dr_after_engine - The adapter's engine has done what it could with
- * what came: draw what changed, and stop reading when nothing is owed.
+ * what came: draw what changed, and stop reading when it has no more to say.
  */
 static void e_d_dr_after_engine(void)
 {
@@ -24568,7 +24623,10 @@ static void e_d_dr_after_engine(void)
  e_d_dr_show_breakpoint_answers();
  if (e_dap_answers_owed(g_dap))
   return;
- e_d_dr_unwatch();
+ if (e_d_dr_wants_adapter())
+  e_d_dr_watch();                /* only gdb's line: no key waits for it */
+ else
+  e_d_dr_unwatch();
  /* The adapter owes nothing more: the keys kept behind its answer, and the
     breakpoints owed to it, go on (a resume sends no breakpoints itself). */
  e_d_act_schedule();
@@ -24592,6 +24650,7 @@ static void e_d_dr_on_answer(int fd, void *data)
  }
  if (e_dap_read_now(g_dap))
  {
+  e_d_dr_mark_disarm();          /* the adapter spoke: the wait starts over */
   e_d_dr_after_engine();
   return;
  }

@@ -430,6 +430,11 @@ void e_dap_requests_cancel(e_dap_session *s, E_D_REQ_END why);
  * those, or a breakpoint list sent with e_dap_set_file_breakpoints_async)? */
 int  e_dap_requests_pending(const e_dap_session *s);
 int  e_dap_answers_owed(const e_dap_session *s);
+/* A program with no terminal: is the mark gdb was asked to write after its
+ * unfinished line still to be read?  It owes no answer and holds no key, so a
+ * caller that stops reading for it says so, until the next question. */
+int  e_dap_mark_awaited(const e_dap_session *s);
+void e_dap_mark_give_up(e_dap_session *s);
 /* The command of the oldest request out, and the seconds it has waited,
  * for a refusal that names it; NULL when none is out. */
 const char *e_dap_request_waited(const e_dap_session *s, long *secs);

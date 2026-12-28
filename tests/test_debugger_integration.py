@@ -3805,7 +3805,7 @@ def test_go_to_cursor_as_the_first_command_gives_dlv_its_breakpoint_once(tmp_pat
 # answer and exits (gdb's output thread after the writer's answer), "stay"
 # answers and goes on, "hang" never answers.
 FAKE_GDB_DAP = r'''#!%(python)s -I
-import json, os, signal, sys
+import json, os, signal, sys, threading, time
 MODE = %(mode)r
 out = sys.stdout.buffer
 inp = sys.stdin.buffer
@@ -3822,15 +3822,33 @@ def read_message():
 
 def send(obj):
     data = json.dumps(obj).encode()
-    out.write(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
-    out.flush()
+    with sending:
+        out.write(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
+        out.flush()
 
 def event(name, body=None):
     send(dict(seq=0, type="event", event=name, body=body or {}))
 
-def answer(request):
+def answer(request, body=None):
     send(dict(seq=0, type="response", request_seq=request["seq"],
-              command=request["command"], success=True, body={}))
+              command=request["command"], success=True, body=body or {}))
+
+sending = threading.Lock()
+# The modes that stop at a line and then leave the mark "late", write it
+# "never", or are "gone" before it.
+STOPPING = MODE in ("late", "never", "gone")
+stop_line = 2
+source = None
+
+def late_mark():
+    for i in range(5):       # longer in all than any one wait for a word
+        time.sleep(0.6)
+        event("output", {"category": "stdout", "output": "slow %%d\n" %% i})
+    event("output", {"category": "stdout", "output": "name? \x1e\x1f\n"})
+
+def gone():
+    time.sleep(1.2)          # after the stop is told, before gdb is given up
+    os._exit(0)
 
 while True:
     request = read_message()
@@ -3839,7 +3857,24 @@ while True:
     command = request["command"]
     if command == "evaluate" and "os.write(1" in request["arguments"]["expression"]:
         answer(request)      # as gdb does: the mark it was asked to write comes back
-        event("output", {"category": "stdout", "output": "\x1e\x1f\n"})
+        if MODE == "late":
+            threading.Thread(target=late_mark, daemon=True).start()
+        elif MODE == "gone":
+            threading.Thread(target=gone, daemon=True).start()
+        elif MODE != "never":
+            event("output", {"category": "stdout", "output": "\x1e\x1f\n"})
+        continue
+    if STOPPING and command == "setBreakpoints":
+        source = request["arguments"]["source"]["path"]
+    if STOPPING and command == "stackTrace":
+        answer(request, {"stackFrames": [{"id": 1, "name": "main", "column": 1,
+                                          "line": stop_line,
+                                          "source": {"path": source}}]})
+        continue
+    if STOPPING and command in ("configurationDone", "next"):
+        answer(request)
+        stop_line += command == "next"
+        event("stopped", {"reason": "breakpoint", "threadId": 1})
         continue
     if command == "disconnect":
         if MODE == "hang":
@@ -3869,7 +3904,11 @@ if MODE == "stay":
     while True:          # answered, and stays, with or without its input
         signal.pause()
 '''
+FAKE_GDB_DAP = program_gate.sleeping_program(
+    FAKE_GDB_DAP, "a gdb that passes its lines on late is what the rows prove")
 END_NOT_ANSWERED = "did not answer"
+MARK_REST_LOOKS = 5          # turns of a wait, two seconds or more
+MARK_REST_CPU_S = 0.5        # over them: a busy loop takes more, idle none
 
 
 def _fake_gdb_session(tmp_path, mode, pty=False):
@@ -3888,6 +3927,81 @@ def _fake_gdb_session(tmp_path, mode, pty=False):
         env["XWPE_TEST_FAULT"] = "openpty:9"
     return WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
                       wait=1.5, env_extra=env)
+
+
+def _stop_under_the_stand_in(w):
+    _go_to_line(w, 2)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) == 2, START_TIMEOUT_S), \
+        "the run should stop at line 2:\n%s" % _screen(w)
+
+
+def _step_to_line_3(w):
+    w.key(F8, delay=0.3)
+    assert _wait_for(w, lambda: _mark_line(w) == 3, STEP_TIMEOUT_S), \
+        "the step should be taken:\n%s" % _screen(w)
+
+
+def _assert_at_rest(w):
+    used = []
+
+    def calm():
+        used.append(procinfo.cpu_seconds(w.proc.pid))
+        return len(used) > MARK_REST_LOOKS \
+            and used[-1] - used[-1 - MARK_REST_LOOKS] < MARK_REST_CPU_S
+
+    assert _wait_for(w, calm, STEP_TIMEOUT_S), \
+        "the editor should come to rest at the stop, CPU so far %s" % used[-8:]
+
+
+def _a_late_mark_shows_its_text(folder):
+    """gdb is slow to pass its lines on: the prompt written before the stop
+    is in Messages with no key pressed."""
+    with _fake_gdb_session(folder, "late") as w:
+        _stop_under_the_stand_in(w)
+        assert _wait_for(w, lambda: "name?" in _screen(w), STEP_TIMEOUT_S), \
+            "the prompt should be shown at this stop:\n%s" % _screen(w)
+        _assert_at_rest(w)
+
+
+def _a_mark_that_never_comes_holds_nothing(folder):
+    """gdb answers and writes no mark: F8 is taken while the line is due, and
+    the editor rests and quits."""
+    with _fake_gdb_session(folder, "never") as w:
+        _stop_under_the_stand_in(w)
+        _step_to_line_3(w)
+        _assert_at_rest(w)
+        w.key(CTRL_G, "q", delay=0.5)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "Ctrl-G Q should end the session:\n%s" % _screen(w)
+
+
+def _an_adapter_gone_while_a_mark_is_due_is_told(folder):
+    """gdb leaves while its line is waited for: the editor ends the session
+    with no key pressed, takes the mark off the source and does not spin."""
+    with _fake_gdb_session(folder, "gone") as w:
+        _go_to_line(w, 2)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)    # gdb may have left before a look
+        assert _wait_for(w, lambda: not _children(w, "gdb")
+                         and _mark_line(w) is None, START_TIMEOUT_S), \
+            "the session of the adapter that left should be over:\n%s" \
+            % _screen(w)
+        _assert_at_rest(w)
+
+
+# @scenario SC-debug-05
+def test_the_line_gdb_owes_at_a_stop_late_never_or_lost(tmp_path):
+    """A program with no terminal, stopped while gdb still owes the line it
+    left unfinished: the line may come late, never, or gdb may leave first."""
+    stories = {"late": _a_late_mark_shows_its_text,
+               "never": _a_mark_that_never_comes_holds_nothing,
+               "gone": _an_adapter_gone_while_a_mark_is_due_is_told}
+    for name, story in stories.items():
+        folder = tmp_path / name
+        folder.mkdir()
+        story(folder)
 
 
 def _run_to_the_program_end(w):
@@ -18001,7 +18115,14 @@ def test_a68g_line_read_in_pieces_is_one_line_in_messages(tmp_path):
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) == A68_LONG_LINE_STOP,
                          A68_LONG_RUN_S), _screen(w)
-        rows = [r for r in _messages_whole(w) if r and set(r) == {"x"}]
+        rows = []
+
+        def the_end_has_come():
+            rows[:] = [r for r in _messages_whole(w) if r and set(r) == {"x"}]
+            return len("".join(rows)) >= A68_LONG_LINE_LENGTH
+
+        # One look can come before the line's last pieces are in Messages.
+        _wait_for(w, the_end_has_come, STEP_TIMEOUT_S)
         width = len(rows[0]) if rows else 0
         assert width and "".join(rows) == "x" * A68_LONG_LINE_LENGTH, \
             "Messages should hold all %d characters, held %d" \
