@@ -6415,7 +6415,8 @@ static int e_err_file_among(char **seen, int n, const char *path)
  * @quoted: the line the compiler quoted, or NULL; @have: whether the project's
  * file holds it.
  *
- * Yes when the build folder has no such file, or has one without the quoted
+ * No when the compiler quoted a line the project's file does not hold.  Else
+ * yes when the build folder has no such file, or has one without the quoted
  * line while the project's holds it.
  */
 static int e_err_only_one_is_meant(int k, const char *quoted, int have)
@@ -6425,8 +6426,9 @@ static int e_err_only_one_is_meant(int k, const char *quoted, int have)
 
  if (!usual)
   return(0);
- meant = !e_p_file_exists(usual) ||
-         (quoted && have && !e_err_line_is(usual, err_li[k].line, quoted));
+ meant = (!quoted || have) &&
+         (!e_p_file_exists(usual) ||
+          (quoted && !e_err_line_is(usual, err_li[k].line, quoted)));
  FREE(usual);
  return(meant);
 }
