@@ -3231,6 +3231,7 @@ EXTRA_DIST = \
   tests/test_keys_session.py \
   tests/test_keys_delivery.py \
   tests/stubs/a68g/a68g \
+  tests/stubs/stand_in_signals.py \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
   tests/stubs/dlv-pause-runtime/dlv \

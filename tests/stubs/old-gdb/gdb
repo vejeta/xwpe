@@ -16,18 +16,16 @@ import signal
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from stand_in_signals import StandInSignals          # noqa: E402
+
 REAL = os.environ.get("XWPE_STUB_REAL_GDB") or "/usr/bin/gdb"
 BANNER = os.environ.get("XWPE_STUB_GDB_BANNER", "GNU gdb 7.5")
 BANNER_LEAD = b'~"GNU gdb '
 
 gdb = subprocess.Popen([REAL] + sys.argv[1:], stdout=subprocess.PIPE)
 
-
-def pass_sigint(signum, frame):
-    gdb.send_signal(signal.SIGINT)
-
-
-signal.signal(signal.SIGINT, pass_sigint)
+StandInSignals({signal.SIGINT: lambda: gdb.send_signal(signal.SIGINT)}).serve()
 
 
 def rewrite(line):
@@ -48,10 +46,7 @@ def may_become_banner(tail):
 out = os.fdopen(1, "wb", buffering=0)
 held = b""
 while True:
-    try:
-        data = os.read(gdb.stdout.fileno(), 65536)
-    except InterruptedError:
-        continue
+    data = os.read(gdb.stdout.fileno(), 65536)
     if not data:
         break
     held += data

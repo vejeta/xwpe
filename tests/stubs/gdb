@@ -41,7 +41,6 @@ them reaches gdb as the editor sent it.  Logged as "FULL <bytes>" and
 "RELEASE by the test"; the "CMD" lines follow.
 """
 import os
-import select
 import shutil
 import signal
 import subprocess
@@ -62,6 +61,9 @@ OWN_INPUT = "/proc/self/fd/0"
 GDB_PROMPT = b"(gdb) "
 READ_MAX = 65536
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from stand_in_signals import StandInSignals          # noqa: E402
+
 
 
 def note(text):
@@ -94,10 +96,11 @@ def make_release_pipe():
 
 class Lines:
     """The editor's commands, a line at a time, read without a buffer that
-    select() cannot see."""
+    select() cannot see.  The signals that come meanwhile are acted on."""
 
-    def __init__(self, fd):
+    def __init__(self, fd, signals):
         self.fd = fd
+        self.signals = signals
         self.buf = b""
         self.fill_left = 0
 
@@ -114,6 +117,7 @@ class Lines:
 
     def readline(self):
         while b"\n" not in self.buf:
+            self.signals.wait([self.fd])
             chunk = os.read(self.fd, 4096)
             if not chunk:
                 rest, self.buf = self.buf, b""
@@ -136,7 +140,7 @@ def wait_for_go(child, held, release_fd, lines):
         if lines.held():
             ready = [stdin_fd]
         else:
-            ready, _, _ = select.select([stdin_fd, release_fd], [], [])
+            ready = lines.signals.wait([stdin_fd, release_fd])
         if release_fd in ready:
             os.read(release_fd, 4096)
             note("RELEASE by the test")
@@ -177,7 +181,7 @@ class Hold(Exception):
         self.filled = filled
 
 
-def on_fill_signal(signum, frame):
+def on_fill_signal():
     raise Hold(fill_own_input())
 
 
@@ -185,7 +189,7 @@ def hold_until_release(filled, release_fd, lines):
     """Read nothing until the test lets the stub read again; then drop the
     @filled NULs as they come."""
     note("FULL %d" % filled)
-    select.select([release_fd], [], [])
+    lines.signals.wait([release_fd])
     os.read(release_fd, 4096)
     note("RELEASE by the test")
     lines.fill_left = filled
@@ -260,14 +264,14 @@ def start_gdb():
 
 def main():
     child, busy = start_gdb()
-    signal.signal(signal.SIGINT,
-                  lambda signum, frame: child.send_signal(signal.SIGINT))
-    signal.signal(signal.SIGTERM,
-                  lambda signum, frame: child.kill() or sys.exit(0))
-    release_fd = make_release_pipe()
-    lines = Lines(sys.stdin.fileno())
+    actions = {signal.SIGINT: lambda: child.send_signal(signal.SIGINT),
+               signal.SIGTERM: lambda: child.kill() or os._exit(0)}
     if FILL:
-        signal.signal(signal.SIGUSR1, on_fill_signal)
+        actions[signal.SIGUSR1] = on_fill_signal
+    signals = StandInSignals(actions)
+    release_fd = make_release_pipe()
+    lines = Lines(sys.stdin.fileno(), signals)
+    if FILL:
         note_pid()
     seen = 0
     pending = None
@@ -290,6 +294,7 @@ def main():
         if busy and text.startswith(BUSY):
             busy.stop(line)
         pass_on(child, line)
+    signals.serve()
     child.stdin.close()
     child.wait()
     if busy:
