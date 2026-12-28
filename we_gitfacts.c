@@ -472,68 +472,77 @@ static int gf_prefix_known;
 /* How many "~name" homes are asked for in a session: each is a start of git, and a config can hold any number. */
 #define GF_HOMES_MAX 32
 
-/* The home git gave for each "~name", "" for a name it has none for.  A name that is not here has not been asked. */
-static struct { char *name, *home; } gf_homes[GF_HOMES_MAX];
+/* What git said of each "~name": the home it gave ("" for a name it has none for), the one it gave before when
+   that changed in this task (else NULL), and whether it is to be asked anew, a new task having begun.  A name that is
+   not here has not been asked. */
+typedef struct { char *name, *home, *was; int ask; } GfHome;
+static GfHome gf_homes[GF_HOMES_MAX];
 static size_t gf_nhomes;
 
-/** gf_home_found - The home kept for the @n characters of @name, or NULL when git has not said. */
-static const char *gf_home_found(const char *name, size_t n)
+/** gf_home_found - What is kept for the @n characters of @name, or NULL when git has not said. */
+static GfHome *gf_home_found(const char *name, size_t n)
 {
  size_t i;
 
  for (i = 0; i < gf_nhomes; i++)
   if (strncmp(gf_homes[i].name, name, n) == 0 && !gf_homes[i].name[n])
-   return gf_homes[i].home;
+   return &gf_homes[i];
  return NULL;
 }
 
-/** wpe_gitfacts_next_homeless - See we_gitfacts.h. */
-int wpe_gitfacts_next_homeless(size_t *at, char *name, size_t sz)
+/** wpe_gitfacts_next_home_to_ask - See we_gitfacts.h. */
+int wpe_gitfacts_next_home_to_ask(size_t *at, char *name, size_t sz)
 {
- for (; *at < gf_nhomes; (*at)++)
-  if (!gf_homes[*at].home[0] && wpe_path_copy(name, sz, gf_homes[*at].name) == 0) {
-   (*at)++;
+ while (*at < gf_nhomes) {
+  const GfHome *h = &gf_homes[(*at)++];
+
+  if ((h->ask || !h->home[0]) && wpe_path_copy(name, sz, h->name) == 0)
    return 1;
-  }
+ }
  return 0;
 }
 
-static void gf_homeless_answers_stale(void);
+static void gf_named_answers_stale(void);
 
-/** gf_home_back - git has a home now for a name it had none for: keep it, and ask again for what lacked it. */
-static void gf_home_back(const char *name, const char *home)
+/**
+ * gf_home_new_answer - git has answered for a name asked before.  Another home takes the place of the one kept,
+ * which stays guarded for this task, and what hung on the name is to be asked again.  "It has none" displaces
+ * nothing: a user database that is away does not take a folder's protection with it.
+ */
+static void gf_home_new_answer(GfHome *h, const char *home)
 {
- size_t i;
- char *h;
+ char *copy;
 
- for (i = 0; i < gf_nhomes; i++)
-  if (strcmp(gf_homes[i].name, name) == 0 && !gf_homes[i].home[0] && home[0] && (h = strdup(home)) != NULL) {
-   free(gf_homes[i].home);
-   gf_homes[i].home = h;
-   gf_homeless_answers_stale();
-  }
+ h->ask = 0;
+ if (!home[0] || strcmp(home, h->home) == 0 || (copy = strdup(home)) == NULL)
+  return;
+ free(h->was);
+ h->was = h->home[0] ? h->home : NULL;
+ if (!h->was)
+  free(h->home);
+ h->home = copy;
+ gf_named_answers_stale();
 }
 
 /** wpe_gitfacts_home_set - See we_gitfacts.h. */
 void wpe_gitfacts_home_set(const char *name, const char *home)
 {
- char *n, *h;
+ GfHome *kept = gf_home_found(name, strlen(name)), added = { NULL, NULL, NULL, 0 };
 
- if (gf_home_found(name, strlen(name))) {
-  gf_home_back(name, home);
+ if (kept) {
+  gf_home_new_answer(kept, home);
   return;
  }
  if (gf_nhomes >= GF_HOMES_MAX)
   return;
- n = strdup(name);
- h = strdup(home);
- if (!n || !h) {
-  free(n);
-  free(h);
+ added.name = strdup(name);
+ added.home = strdup(home);
+ if (!added.name || !added.home) {
+  free(added.name);
+  free(added.home);
   return;
  }
- gf_homes[gf_nhomes].name = n;
- gf_homes[gf_nhomes++].home = h;
+ gf_homes[gf_nhomes++] = added;
 }
 
 /**
@@ -542,12 +551,16 @@ void wpe_gitfacts_home_set(const char *name, const char *home)
  */
 static int gf_home_unknown(const char *value, char *name, size_t sz)
 {
+ const GfHome *kept;
  size_t n;
 
- if (value[0] != '~' || gf_nhomes >= GF_HOMES_MAX)
+ if (value[0] != '~')
   return 0;
  n = strcspn(value + 1, "/");
- if (n == 0 || n >= sz || gf_home_found(value + 1, n))
+ if (n == 0 || n >= sz)
+  return 0;
+ kept = gf_home_found(value + 1, n);
+ if (kept ? !kept->ask : gf_nhomes >= GF_HOMES_MAX)
   return 0;
  memcpy(name, value + 1, n);
  name[n] = '\0';
@@ -614,38 +627,51 @@ int wpe_gitfacts_needs_prefix(const char *listing, size_t len)
  * Never looked up here: a name service can take seconds, and the editor must not wait where Esc does not reach.
  * @name/@n: the name, without the "~".  Return: 0, or -1 when there is none (git then stops too).
  */
-static int gf_home_of(const char *name, size_t n, char *out, size_t sz)
+static int gf_home_of(const char *name, size_t n, int former, char *out, size_t sz)
 {
+ const GfHome *kept;
  const char *home;
 
  if (n == 0)
   return wpe_user_home(out, sz);
- home = gf_home_found(name, n);
+ kept = gf_home_found(name, n);
+ home = !kept ? NULL : former ? kept->was : kept->home;
  return home && home[0] ? wpe_path_copy(out, sz, home) : -1;
 }
 
+/** gf_has_former - Is @word a "~name" path whose home changed in this task, so that it stands for two places? */
+static int gf_has_former(const char *word)
+{
+ size_t n = word[0] == '~' ? strcspn(word + 1, "/") : 0;
+ const GfHome *kept = n ? gf_home_found(word + 1, n) : NULL;
+
+ return kept && kept->was;
+}
+
 /**
- * gf_home_note - Note on @f what the path @word lacks when it is a "~name" one: git has not said the home, and @f
- * is not complete, or git had none, and @f holds only until the name is asked about again.
+ * gf_home_note - Note on @f what it hangs on when the path @word is a "~name" one: git has not said the home, and
+ * @f is not complete, or it has, and @f holds only until git says another.
  */
 static void gf_home_note(WpeGitFacts *f, const char *word)
 {
  size_t n = word[0] == '~' ? strcspn(word + 1, "/") : 0;
- const char *home = n ? gf_home_found(word + 1, n) : NULL;
 
- if (n && !home)
+ if (!n)
+  return;
+ if (!gf_home_found(word + 1, n))
   f->failed = 1;
- else if (home && !home[0])
-  f->homeless = 1;
+ else
+  f->named = 1;
 }
 
 /**
  * gf_expand - A path of a config as git takes it: "~/" and "~name/" are homes, "%(prefix)/" is where git is
  * installed.
- * @f: marked incomplete when git has not said where that is; @out/@sz: receive the path.
+ * @f: marked incomplete when git has not said where that is; @former: 1 for the home "~name" stood for before
+ * it changed; @out/@sz: receive the path.
  * Return: 0, or -1 when it cannot be told.
  */
-static int gf_expand(WpeGitFacts *f, const char *word, char *out, size_t sz)
+static int gf_expand(WpeGitFacts *f, const char *word, int former, char *out, size_t sz)
 {
  char home[WPE_PATH_SIZE];
  size_t n;
@@ -661,7 +687,7 @@ static int gf_expand(WpeGitFacts *f, const char *word, char *out, size_t sz)
  if (word[0] != '~')
   return wpe_path_copy(out, sz, word);
  n = strcspn(word + 1, "/");
- if (gf_home_of(word + 1, n, home, sizeof home) != 0)
+ if (gf_home_of(word + 1, n, former, home, sizeof home) != 0)
   return -1;
  return word[1 + n] ? wpe_path_join(out, sz, home, word + 2 + n) : wpe_path_copy(out, sz, home);
 }
@@ -697,6 +723,9 @@ static int gf_add_name(WpeGitFacts *f, char ***list, size_t *n, const char *path
  return v[*n] ? ((*n)++, 0) : -1;
 }
 
+static int gf_take_included_file(WpeGitFacts *f, const char *key, const char *value, int former, const char *dir,
+                                 const char *origin_dir);
+
 /**
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
@@ -708,13 +737,25 @@ static int gf_add_name(WpeGitFacts *f, char ***list, size_t *n, const char *path
 static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, const char *dir,
                            const char *origin_dir)
 {
- char path[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
- const char *base = origin_dir[0] ? origin_dir : dir;
+ int former;
 
  if (!value[0])
   return 0;
  gf_home_note(f, value);
- if (gf_expand(f, value, path, sizeof path) != 0)
+ for (former = 0; former <= gf_has_former(value); former++)
+  if (gf_take_included_file(f, key, value, former, dir, origin_dir) != 0)
+   return -1;
+ return 0;
+}
+
+/** gf_take_included_file - One of the places an include's path stands for; @former as gf_expand, else as gf_take_include. */
+static int gf_take_included_file(WpeGitFacts *f, const char *key, const char *value, int former, const char *dir,
+                                 const char *origin_dir)
+{
+ char path[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
+ const char *base = origin_dir[0] ? origin_dir : dir;
+
+ if (gf_expand(f, value, former, path, sizeof path) != 0)
   return 0;
  if (gf_add_relative(f, base, path, 0, 0) != 0)
   return -1;
@@ -733,13 +774,19 @@ static int gf_take_include(WpeGitFacts *f, const char *key, const char *value, c
 static int gf_take_hooks_path(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
 {
  char path[WPE_PATH_SIZE];
+ int former;
 
- gf_home_note(f, value);
- if (!value[0] || gf_expand(f, value, path, sizeof path) != 0)
+ if (!value[0])
   return 0;
- if (gf_add_relative(f, dir, path, 1, 1) != 0)
-  return -1;
- return origin_dir[0] && path[0] != '/' ? gf_add_relative(f, origin_dir, path, 1, 1) : 0;
+ gf_home_note(f, value);
+ for (former = 0; former <= gf_has_former(value); former++) {
+  if (gf_expand(f, value, former, path, sizeof path) != 0)
+   continue;
+  if (gf_add_relative(f, dir, path, 1, 1) != 0 ||
+      (origin_dir[0] && path[0] != '/' && gf_add_relative(f, origin_dir, path, 1, 1) != 0))
+   return -1;
+ }
+ return 0;
 }
 
 /**
@@ -767,7 +814,7 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
   if (first && w[0] == '!')
    w++;                         /* an alias that runs a shell command */
   first = 0;
-  if (!w[0] || w[0] == '-' || w[0] == '$' || w[0] == '%' || gf_expand(f, w, whole, sizeof whole) != 0)
+  if (!w[0] || w[0] == '-' || w[0] == '$' || w[0] == '%' || gf_expand(f, w, 0, whole, sizeof whole) != 0)
    continue;
   w = whole;
   if (gf_add_relative(f, dir, w, 0, 1) != 0 ||
@@ -1242,30 +1289,25 @@ const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const
  return kept;
 }
 
-/** wpe_gitfacts_homes_retry - See we_gitfacts.h. */
-void wpe_gitfacts_homes_retry(void)
+/** wpe_gitfacts_homes_new_task - See we_gitfacts.h. */
+void wpe_gitfacts_homes_new_task(void)
 {
- size_t i, kept = 0;
+ size_t i;
 
  for (i = 0; i < gf_nhomes; i++) {
-  if (gf_homes[i].home[0]) {
-   gf_homes[kept++] = gf_homes[i];
-   continue;
-  }
-  free(gf_homes[i].name);
-  free(gf_homes[i].home);
+  free(gf_homes[i].was);
+  gf_homes[i].was = NULL;
+  gf_homes[i].ask = 1;
  }
- gf_nhomes = kept;
- gf_homeless_answers_stale();
 }
 
-/** gf_homeless_answers_stale - The kept answers that lacked a home are to be asked again. */
-static void gf_homeless_answers_stale(void)
+/** gf_named_answers_stale - The kept answers that hung on a "~name" are to be asked again. */
+static void gf_named_answers_stale(void)
 {
  size_t i;
 
  for (i = 0; i < GF_CACHE_MAX; i++)
-  if (gf_cache[i].dir && gf_cache[i].facts.homeless)
+  if (gf_cache[i].dir && gf_cache[i].facts.named)
    gf_cache[i].stale = 1;
 }
 

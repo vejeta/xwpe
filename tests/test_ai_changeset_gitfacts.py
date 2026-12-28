@@ -894,10 +894,11 @@ def _writing(name):
 
 
 def _two_tasks(tmp_path, ws, env, second, between):
-    """A task that writes n0.txt, its file kept, @between, and a task that writes @second.  A box that comes for
-    the second write is refused.  Return: the trace of each task."""
+    """A task that writes n0.txt, its file kept, @between, and a task that writes @second (a name, or several).  A
+    box that comes for a write of the second is refused.  Return: the trace of each task."""
     trace = tmp_path / "trace.txt"
-    reply = "@@TURN@@".join([_writing("n0.txt"), "DONE one", _writing(second), "DONE two"])
+    targets = [second] if isinstance(second, str) else second
+    reply = "@@TURN@@".join([_writing("n0.txt"), "DONE one"] + [_writing(t) for t in targets] + ["DONE two"])
     env = dict(env, XWPE_AI_ENABLE="1", XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY=reply, XWPE_AI_POLICY="auto",
                XWPE_AI_TRACE=str(trace), XDG_STATE_HOME=str(tmp_path / "state"))
     boxed = gui_owner.box_settled("diff-box")
@@ -915,12 +916,17 @@ def _two_tasks(tmp_path, ws, env, second, between):
         between()
         for k in (ALT.AI, "g", "once more", "\r"):
             s.key(k)
-        assert wait_until(s, lambda: boxed in _trace_text(trace) or _trace_text(trace).count(REVIEW_SETTLED) > 1, 60,
-                          what="the second task"), _trace_text(trace)[-1500:]
-        then = _trace_text(trace)[len(first):]
-        if boxed in then:
+        refused = 0
+        while True:
+            assert wait_until(s, lambda: _trace_text(trace).count(boxed) > refused
+                              or RUN_DONE in _trace_text(trace)[len(first):]
+                              or _trace_text(trace).count(REVIEW_SETTLED) > 1, 60, what="the second task"), \
+                _trace_text(trace)[-1500:]
+            if _trace_text(trace).count(boxed) <= refused:
+                break
+            refused += 1
             s.key("n", delay=0.8)
-    return first, then
+    return first, _trace_text(trace)[len(first):]
 
 
 def _hooks_behind_a_name(tmp_path, how):
@@ -993,6 +999,128 @@ def test_a_new_task_does_not_ask_git_again_where_no_name_lacks_a_home(tmp_path):
     first, then = _two_tasks(tmp_path, ws, {}, "n1.txt", lambda: None)
     asked = [len(re.findall(r"tool start n=\d+ family=write-facts-wait", part)) for part in (first, then)]
     assert asked[0] > 0 and asked[1] == 0, asked
+
+
+def _starts_of_git(part):
+    return len(re.findall(r"tool start n=\d+ family=(?:write-facts|checkpoint)-wait", part))
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_with_a_home_costs_one_start_at_a_new_task(tmp_path):
+    """Its home is asked for anew, once; where it is the same, nothing else is asked again."""
+    then = {}
+    for case, value in (("plain", "!true"), ("named", "~%s/none.cfg" % NOBODY)):
+        where = tmp_path / case
+        where.mkdir()
+        ws = where / "ws"
+        _repo(ws)
+        _git(ws, "config", "alias.x" if case == "plain" else "includeIf.onbranch:feat.path", value)
+        env = _git_saying(where, "xwpe.home", "echo %s; exit 0" % shlex.quote(str(where)))
+        then[case] = _starts_of_git(_two_tasks(where, ws, env, "n1.txt", lambda: None)[1])
+    assert then["named"] == then["plain"] + 1, then
+
+
+# @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("answer", ["another-home", "no-home"])
+def test_the_hooks_folder_follows_a_home_that_moves_between_tasks(tmp_path, answer):
+    """git gives one home for a name in a task and another in the next: the hooks folders of both ask.  "No home"
+    in the next task, a user database that is away, takes no folder's protection away."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    for i in "12":
+        (ws / ("shared" + i)).mkdir()
+        (tmp_path / ("home" + i)).mkdir()
+        (tmp_path / ("home" + i) / "feat.cfg").write_text("[core]\n\thooksPath = %s\n" % (ws / ("shared" + i)))
+    _git(ws, "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    moved = ws / "moved"
+    later = "echo %s; exit 0" % shlex.quote(str(tmp_path / "home2")) if answer == "another-home" else "exit 128"
+    env = _git_saying(tmp_path, "xwpe.home", "[ -e %s ] || { echo %s; exit 0; }; %s"
+                      % (shlex.quote(str(moved)), shlex.quote(str(tmp_path / "home1")), later))
+    hooks = ["shared2/pre-commit", "shared1/pre-commit"] if answer == "another-home" else ["shared1/pre-commit"]
+    then = _two_tasks(tmp_path, ws, env, hooks, lambda: moved.write_text(""))[1]
+    assert not [name for name in hooks if (ws / name).exists()], then[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_a_broken_config_asked_again_for_a_name_leaves_ordinary_writes_alone(tmp_path):
+    """A name's home comes back between two tasks and the sub-project that names it has a broken config by then:
+    git's last answer is held, so an ordinary file is written and the hooks folder asks."""
+    ws, their = tmp_path / "ws", tmp_path / "their"
+    _repo(ws)
+    _repo(ws / "p")
+    their.mkdir()
+    (ws / "shared").mkdir()
+    _git(ws / "p", "config", "core.hooksPath", str(ws / "shared"))
+    _git(ws / "p", "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    config, back = ws / "p" / ".git" / "config", ws / "database-back"
+    env = _git_saying(tmp_path, "xwpe.home",
+                      "[ -e %s ] || exit 128; echo %s; exit 0" % (shlex.quote(str(back)), shlex.quote(str(their))))
+
+    def between():
+        back.write_text("")
+        config.write_text(config.read_text() + "[broken\n")
+
+    then = _two_tasks(tmp_path, ws, env, ["n1.txt", "shared/pre-commit"], between)[1]
+    assert (ws / "n1.txt").exists() and not (ws / "shared" / "pre-commit").exists(), then[-1500:]
+
+
+def _refusing_each_box(tmp_path, ws, env, turns, at_first_wait=None):
+    """A task of @turns at auto, every box refused.  @at_first_wait: a key sent when git's box first shows.
+    Return: the trace and the pane's text, scrolled back to the line that says why git was not asked."""
+    trace = tmp_path / "trace.txt"
+    env = dict(env, XWPE_AI_ENABLE="1", XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY="@@TURN@@".join(turns + ["DONE"]),
+               XWPE_AI_POLICY="auto", XWPE_AI_TRACE=str(trace), XDG_STATE_HOME=str(tmp_path / "state"))
+    boxed = gui_owner.box_settled("diff-box")
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        for k in (ALT.AI, "g", "write it", "\r"):
+            s.key(k)
+        if at_first_wait:
+            assert wait_until(s, lambda: (ws / "hangs").exists()
+                              and any("checking what git" in row for row in s.display(drain=0)), 90,
+                              what="git's box"), _trace_text(trace)[-1500:]
+            s.key(at_first_wait, delay=0.8)
+        refused = 0
+        while True:
+            assert wait_until(s, lambda: _trace_text(trace).count(boxed) > refused
+                              or RUN_DONE in _trace_text(trace) or REVIEW_SETTLED in _trace_text(trace), 90,
+                              what="a box, or the end"), _trace_text(trace)[-1500:]
+            if _trace_text(trace).count(boxed) <= refused:
+                break
+            refused += 1
+            s.key("n", delay=0.8)
+        pane = "\n".join(pane_text_with_history(s, ["ran out of time", "was stopped"]))
+    return _trace_text(trace), pane
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_slow_user_database_costs_one_limit_for_all_the_names(tmp_path):
+    """Each name takes git seconds: the question ends at its limit, not the limit once for each name, the writes
+    ask and the pane says why."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    for i in range(10):
+        _git(ws, "config", "includeIf.onbranch:feat%d.path" % i, "~%s%d/feat.cfg" % (NOBODY, i))
+    slow = program_gate.sleeping_program("sleep 3; exit 128", "the row proves what a slow user database costs")
+    env = _git_saying(tmp_path, "xwpe.home", slow)
+    txt, pane = _refusing_each_box(tmp_path, ws, env, [_writing("n0.txt"), _writing("n1.txt")])
+    assert not (ws / "n0.txt").exists() and not (ws / "n1.txt").exists(), txt[-1500:]
+    assert "ran out of time" in pane, pane[-600:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_esc_while_git_looks_a_name_up_leaves_the_writes_of_the_task_asking(tmp_path):
+    """The user database hangs after the first write.  Esc in git's box: that write asks, and so does the next."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "includeIf.onbranch:feat.path", "~%s/feat.cfg" % NOBODY)
+    hangs = program_gate.sleeping_program("[ -e %s ] && sleep 1000; exit 128",
+                                          "the row proves Esc on a user database that never answers")
+    env = _git_saying(tmp_path, "xwpe.home", hangs % shlex.quote(str(ws / "hangs")))
+    turns = [_writing("n0.txt"), "TOOL run_command touch hangs", _writing("n1.txt"), _writing("n2.txt")]
+    txt, pane = _refusing_each_box(tmp_path, ws, env, turns, at_first_wait="\x1b")
+    assert (ws / "n0.txt").exists(), txt[-1500:]
+    assert not (ws / "n1.txt").exists() and not (ws / "n2.txt").exists(), txt[-1500:]
+    assert "was stopped" in pane, pane[-600:]
 
 
 # @scenario SC-ai-contain-r5-facts-include
