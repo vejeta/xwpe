@@ -118,6 +118,9 @@ int    e_buffer_line_new(BUFFER *b, STRING *out);
 
 int    e_buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
                        const int *brk, int nbrk, WpeBufferStep step);
+int    e_buffer_splice_text(BUFFER *b, int y, int n_del, const unsigned char *text, int len,
+                            int *brk_at, int nbrk, WpeBufferStep step);
+int    e_buffer_row_change_fits(const unsigned char *row, int len, int x, int n);
 int    e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step);
 int    e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step);
 int    e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step);

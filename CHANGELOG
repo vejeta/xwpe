@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Search > Replace with Change All in a very long line (a minified file) took
+  a time that grew with the square of the line, minutes at 1 MB.  Each line is
+  now rewritten once, and the line is left in the rows the file reader makes
+  of it.  Ctrl-U gives the block back as it was, and Ctrl-R leaves the cursor
+  and the block where Change All had left them.
 * A hosted command of your own (AIHostCommand) was ended at its first event
   when it listed a web tool while the web switch was off, or when you had
   started it in a mode such as acceptEdits.  It now runs as you wrote it, and

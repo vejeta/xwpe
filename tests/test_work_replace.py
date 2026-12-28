@@ -31,13 +31,13 @@ NO_UNDO = "No more Undo"
 
 
 @contextlib.contextmanager
-def held_change_all(tmp_path):
+def held_change_all(tmp_path, seed=SEED):
     """A session whose Change All is held at its first and last look."""
     fifo = str(tmp_path.parent / (tmp_path.name + ".work"))
     trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
     os.mkfifo(fifo)
     env = {"XWPE_UI_TRACE": trace, "XWPE_UI_HOLD": "work %s=%s" % (WHAT, fifo)}
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+    with WpeSession(str(tmp_path), seed, env_extra=env) as s:
         yield s, fifo, trace
 
 
@@ -68,6 +68,22 @@ def test_esc_stops_change_all_and_nothing_is_replaced(tmp_path):
         shown = "\n".join(s.display())
         assert SAID in shown, shown
         assert s.saved_text(lands=False) == SEED, "the text is as it was"
+        s.key(CTRL_U)
+        assert NO_UNDO in "\n".join(s.display()), "Ctrl-U has nothing new to take back"
+
+
+def test_esc_stops_change_all_inside_one_long_line(tmp_path):
+    """A line of many rows is rewritten once, and a stop still leaves it as it was."""
+    line = "foo and " * HITS + "\n"
+    with held_change_all(tmp_path, line) as (s, fifo, trace):
+        start_change_all(s, trace)
+        s.key(ESC)
+        let_go(s, fifo, trace)
+        s.key("")                                   # the Esc ages past the decoder's deadline
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, END_STOPPED), gui_owner.trace_text(trace)
+        assert SAID in "\n".join(s.display())
+        assert s.saved_text(lands=False).replace("\n", "") == line.strip("\n"), "the line is as it was"
         s.key(CTRL_U)
         assert NO_UNDO in "\n".join(s.display()), "Ctrl-U has nothing new to take back"
 
