@@ -6327,7 +6327,71 @@ static char *e_chk_include_path(const char *file, char *named, char *beside, siz
  return(beside);
 }
 
-int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
+/* One look at a source and its headers: the names still to read, in the order
+   the includes were met, and the files already read.  A list and not a call
+   per include: headers include each other, and a long chain of them would use
+   up the open files and the stack. */
+typedef struct
+{
+ char **names;
+ int n, room;
+ struct stat *read;
+ int read_n, read_room;
+} E_HeaderScan;
+
+/** e_chk_queue - Read @name later. */
+static void e_chk_queue(E_HeaderScan *scan, const char *name)
+{
+ if (scan->n == scan->room)
+ {
+  int room = scan->room ? 2 * scan->room : 16;
+  char **names = REALLOC(scan->names, sizeof *names * room);
+
+  if (!names)
+   return;
+  scan->names = names;
+  scan->room = room;
+ }
+ if ((scan->names[scan->n] = WpeStrdup(name)) != NULL)
+  scan->n++;
+}
+
+/**
+ * e_chk_read_before - Was the file under @name read in this look already?
+ *
+ * The file and not the name: a link or another spelling is the same file.  A
+ * file met for the first time is noted.
+ * Return: 1 when it was, else 0.
+ */
+static int e_chk_read_before(E_HeaderScan *scan, const char *name)
+{
+ struct stat file;
+ int i;
+
+ if (stat(name, &file))
+  return(0);                        /* not there: nothing in it to follow */
+ for (i = 0; i < scan->read_n; i++)
+  if (scan->read[i].st_dev == file.st_dev && scan->read[i].st_ino == file.st_ino)
+   return(1);
+ if (scan->read_n == scan->read_room)
+ {
+  int room = scan->read_room ? 2 * scan->read_room : 16;
+  struct stat *grown = REALLOC(scan->read, sizeof *grown * room);
+
+  if (!grown)
+   return(1);                       /* no room to remember it: stop here */
+  scan->read = grown;
+  scan->read_room = room;
+ }
+ scan->read[scan->read_n++] = file;
+ return(0);
+}
+
+/**
+ * e_chk_scan_file - Queue the headers @file includes.
+ * Return: @sw, one more when @file is newer than @otime or cannot be read.
+ */
+static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, int sw)
 {
  FILE *fp;
  char *p, str[120], str2[120];
@@ -6335,8 +6399,6 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
  WpeReadAsk ask = WPE_READ_ASK_SCAN("header");
  WpeReadOutcome o;
 
- /* The file asked about was saved by the build that asks; what it includes
-    is saved here, before it is read. */
  if ((fp = wpe_read_stream_open(file, &ask, &o)) == NULL)
   return(e_chk_refused_header(&o, sw));
  if (otime < o.mtime)
@@ -6351,13 +6413,37 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
       && e_chk_extract_include(p, str2, sizeof(str2)))
   {
    char beside[WPE_PATH_SIZE];
-   char *header = e_chk_include_path(file, str2, beside, sizeof beside);
 
-   e_chk_save_if_open(header, cn);
-   sw = e_check_header(header, otime, cn, sw);
+   e_chk_queue(scan, e_chk_include_path(file, str2, beside, sizeof beside));
   }
  }
  fclose(fp);
+ return(sw);
+}
+
+int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
+{
+ E_HeaderScan scan;
+ int i;
+
+ memset(&scan, 0, sizeof scan);
+ e_chk_queue(&scan, file);
+ for (i = 0; i < scan.n; i++)
+ {
+  /* The file asked about was saved by the build that asks; what it includes
+     is saved here, before it is read: a save may put a new file under the
+     name. */
+  if (i)
+   e_chk_save_if_open(scan.names[i], cn);
+  if (!e_chk_read_before(&scan, scan.names[i]))
+   sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
+ }
+ for (i = 0; i < scan.n; i++)
+  FREE(scan.names[i]);
+ if (scan.names)
+  FREE(scan.names);
+ if (scan.read)
+  FREE(scan.read);
  return(sw);
 }
 #endif

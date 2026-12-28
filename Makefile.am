@@ -4053,6 +4053,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
   tests/test_procinfo.py \
+  tests/test_header_loop.py \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \

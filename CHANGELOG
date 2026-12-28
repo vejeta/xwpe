@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* F9 crashed the editor when two headers of a source included each other, as
+  guarded headers may.  Each file is now read once, and a long chain of
+  headers no longer runs out of open files.
+* A hosted command of your own (AIHostCommand) was ended at its first event
+  when it listed a web tool while the web switch was off, or when you had
+  started it in a mode such as acceptEdits.  It now runs as you wrote it, and
+  the pane tells you where it is wider than the editor's own switches.
 * In a project, when a file with unsaved changes had been replaced on disk, or
   had lost NUL bytes when it was opened, F9 asked about it only once the files
   before it had compiled.  The question opened while you were typing and took
