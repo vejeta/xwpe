@@ -7,10 +7,7 @@ shows: the mark on the innermost line that is his own, and the Stack window for
 the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
-import select
 import shutil
-import signal
-import subprocess
 import sys
 
 import pytest
@@ -1304,20 +1301,30 @@ def _gdb_that_quits(tmp_path, interface, when):
 
 # A signal that comes just before a read that waits: the interpreter has noted it, and the read does not end for it.
 # That moment is made to last here: a thread takes the signal, and the main one, which would run a handler, has it
-# blocked and waits for input that never comes.
+# blocked and waits for input that never comes.  Each interrupt goes out when the one before was passed on; the first
+# few may still find a step of the script between them.
 STAND_IN_THAT_WAITS = r'''
 import os, signal, threading
 from stand_in_signals import StandInSignals
-signals = StandInSignals({signal.SIGINT: lambda: os.write(1, b"passed on\n")})
-threading.Thread(target=threading.Event().wait, daemon=True).start()
+passed_on = threading.Semaphore(0)
+signals = StandInSignals({signal.SIGINT: passed_on.release})
+
+def interrupts():
+    for _ in range(200):
+        os.kill(os.getpid(), signal.SIGINT)
+        passed_on.acquire()
+    os.write(1, b"all passed on")
+    os._exit(0)
+
+threading.Thread(target=interrupts, daemon=True).start()
 if sys.argv[1] == "serve":
     signals.serve()
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-os.write(1, b"waits\n")
+silent, _ = os.pipe()
 if sys.argv[1] == "serve":
-    os.read(0, 1)
+    os.read(silent, 1)
 else:
-    signals.wait([0])
+    signals.wait([silent])
 '''
 
 
@@ -1326,15 +1333,8 @@ else:
 def test_an_interrupt_reaches_a_stand_in_that_already_waits_for_input(tmp_path, how):
     script = tmp_path / "stand_in.py"
     script.write_text(stand_in_head() + STAND_IN_THAT_WAITS)
-    with subprocess.Popen([sys.executable, str(script), how], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as waits:
-        try:
-            assert waits.stdout.readline() == b"waits\n"
-            for which in ("first", "second", "third"):         # the first may come before it waits
-                waits.send_signal(signal.SIGINT)
-                assert select.select([waits.stdout], [], [], PAUSE_STOP_S)[0], "the %s waits for input" % which
-                assert waits.stdout.readline() == b"passed on\n"
-        finally:
-            waits.kill()
+    done = gui_owner.run_tool([sys.executable, str(script), how], PAUSE_STOP_S)      # one that is kept never ends
+    assert "all passed on" in str(done.stdout), done
 
 
 C_LINES_THAT_END_IN_QUIT = ("int main(void)\n{\n  int n = 0;\n  n++; // Quit\n  n++; // Quit\n  n++; // Quit\n"
