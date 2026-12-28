@@ -638,6 +638,30 @@ def test_a_hooks_folder_of_another_branch_named_by_the_users_own_config_asks(tmp
 
 
 # @scenario SC-ai-contain-r5-facts-include
+@pytest.mark.parametrize("links", [{".config": "dot"}, {".config/git": "../dot/git"},
+                                   {".config": "dot", "dot/git": "../other"}],
+                         ids=["the-config-folder", "the-git-folder", "both"])
+def test_a_hooks_folder_named_through_a_linked_folder_of_the_users_config_asks(tmp_path, links):
+    """~/.config, or git's folder in it, is a link into a folder of dotfiles.  git's own config there takes a file
+    for the branch feat, which names the hooks folder: a write there asks."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "shared").mkdir()
+    for name, to in links.items():
+        link = home / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        (link.parent / to).mkdir(parents=True, exist_ok=True)
+        link.symlink_to(to)
+    git = home / ".config" / "git"
+    git.mkdir(parents=True, exist_ok=True)
+    (git / "config").write_text('[includeIf "onbranch:feat"]\n\tpath = feat\n')
+    (git / "feat").write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    txt = _write_at_auto(tmp_path, ws, "shared/pre-commit", env={"HOME": str(home), "XDG_CONFIG_HOME": ""})
+    assert "agent write protected" in txt, txt[-1500:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
 @pytest.mark.parametrize("key,how", [("includeIf.onbranch:feat.path", "full"), ("include.path", "full"),
                                      ("include.path", "relative"), ("include.path", "included-again"),
                                      ("include.path", "linked"), ("include.path", "up-again")],

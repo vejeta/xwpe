@@ -58,6 +58,7 @@ static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p);
 static int contain_view_verify(WpeContainView *v, const WpeContainProfile *p);
 static int contain_lane_masks(WpeContainView *v);
 static int contain_name_lay_link(WpeContainView *v, const char *spot, const char *target);
+static int contain_link_lay(WpeContainView *v, const char *name, const char *real);
 static void contain_host_refuse(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_view_hides(const WpeContainView *v, const char *spot);
 static int contain_check_once(const WpeContainView *v);
@@ -4679,13 +4680,24 @@ static int contain_bound_any(const WpeContainView *v, const char *path)
  */
 static int contain_link_name(WpeContainView *v, const char *name)
 {
- char real[WPE_PATH_SIZE], parent[WPE_PATH_SIZE], *slash;
+ char real[WPE_PATH_SIZE];
  struct stat st;
 
  if (!name || name[0] != '/' || lstat(name, &st) != 0 || !S_ISLNK(st.st_mode) || !realpath(name, real))
   return 0;
  if (!contain_bound_any(v, real) && strcmp(real, v->home) != 0)
   return 0;
+ return contain_link_lay(v, name, real);
+}
+
+/**
+ * contain_link_lay - Lay the link @name -> @real, unless the folder @name is in is shown and holds it already.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_link_lay(WpeContainView *v, const char *name, const char *real)
+{
+ char parent[WPE_PATH_SIZE], *slash;
+
  contain_path_set(parent, sizeof parent, name);
  slash = strrchr(parent, '/');
  if (!slash || slash == parent)
@@ -4694,6 +4706,52 @@ static int contain_link_name(WpeContainView *v, const char *name)
  if (contain_bound_any(v, parent))
   return 0;
  return contain_name_lay_link(v, name, real) < 0 ? -1 : 0;
+}
+
+/**
+ * contain_link_way - Make a shown file open by its name, whichever part of the name below the home is a link.
+ * @v: the view, every place bound; @name: the file as git names it.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: git reads his settings in the sandbox when a folder of them is a link, ~/.config kept with
+ * his dotfiles.  Each link on the way gets a link of its own, at the place the way has reached by then.
+ */
+static int contain_link_way(WpeContainView *v, const char *name)
+{
+ char at[WPE_PATH_SIZE], next[WPE_PATH_SIZE], end[WPE_PATH_SIZE], *slash;
+ const char *home = v->home_name[0] && contain_inside(name, v->home_name) ? v->home_name : v->home;
+ const char *p;
+ struct stat st;
+ size_t n;
+
+ if (!home[0] || !contain_inside(name, home))
+  return contain_link_name(v, name);
+ if (!realpath(name, end) || !contain_bound_any(v, end))
+  return 0;
+ contain_path_set(at, sizeof at, v->home);
+ for (p = name + strlen(home); *p; p += n) {
+  p += strspn(p, "/");
+  n = strcspn(p, "/");
+  if (n == 0 || (n == 1 && p[0] == '.'))
+   continue;
+  if (n == 2 && p[0] == '.' && p[1] == '.') {
+   slash = strrchr(at, '/');
+   if (slash && slash != at)
+    *slash = '\0';
+   continue;
+  }
+  if (wpe_fmt_whole(next, sizeof next, "%s/%.*s", at, (int) n, p) != WPE_FMT_OK || lstat(next, &st) != 0)
+   return 0;
+  if (!S_ISLNK(st.st_mode)) {
+   contain_path_set(at, sizeof at, next);
+   continue;
+  }
+  if (!realpath(next, at))
+   return 0;
+  if (contain_link_lay(v, next, at) != 0)
+   return -1;
+ }
+ return 0;
 }
 
 /** contain_links_make - The names the editor knows its workspace by, as links after the masks. */
@@ -6354,7 +6412,7 @@ static int contain_facts_files_make(WpeContainView *v, const WpeContainProfile *
   return 0;
  for (i = 0; i < contain_facts_files.n; i++)
   if (contain_list_add_existing(&v->ro, contain_facts_files.v[i]) ||
-      contain_link_name(v, contain_facts_files.v[i]))     /* git opens its own files by the name, a link or not */
+      contain_link_way(v, contain_facts_files.v[i]))      /* git opens its own files by the name, a link or not */
    return -1;
  return contain_list_add_existing(&v->ro, contain_facts_also) ? -1 : 0;
 }
