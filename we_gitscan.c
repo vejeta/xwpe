@@ -782,7 +782,17 @@ static const char *const gs_plain_keys[] = {
  "remote.mirror", "remote.prune", "remote.promisor", "remote.partialclonefilter", "submodule.url",
  "submodule.active", "submodule.branch", "submodule.update", "submodule.ignore", "push.*", "pull.*",
  "init.*", "fetch.*", "status.*", "log.*", "advice.*", "rerere.*", "index.*", "pack.*", "transfer.*",
- "gc.auto", "merge.ff", "merge.conflictstyle", "commit.gpgsign", "lfs.url", "lfs.repositoryformatversion", NULL
+ "gc.auto", "merge.ff", "merge.conflictstyle", "commit.gpgsign", "lfs.url", "lfs.repositoryformatversion",
+ /* and what git gui, gh, git-lfs and a user's day write */
+ "remote.gh-resolved", "remote.pushdefault", "remote.skipfetchall", "remote.followremotehead", "submodule.recurse",
+ "submodule.fetchjobs", "rebase.autosquash", "rebase.autostash", "rebase.updaterefs", "rebase.stat", "gui.geometry",
+ "gui.wmstate", "gui.encoding", "gui.fontui", "gui.fontdiff", "lfs.locksverify", "lfs.access", "diff.algorithm",
+ "diff.renames", "diff.renamelimit", "diff.colormoved", "diff.context", "diff.submodule", "diff.noprefix",
+ "diff.mnemonicprefix", "tag.gpgsign", "tag.sort", "http.postbuffer", "http.version", "http.lowspeedlimit",
+ "http.lowspeedtime", "maintenance.auto", "maintenance.strategy", "commit.verbose", "commit.cleanup", "commit.status",
+ "merge.renames", "merge.renamelimit", "merge.stat", "merge.log", "merge.autostash", "gc.autodetach", "gc.autopacklimit",
+ "gc.pruneexpire", "gc.worktreepruneexpire", "gc.reflogexpire", "gc.reflogexpireunreachable", "core.longpaths",
+ "core.trustctime", "core.checkstat", "core.preloadindex", "core.fscache", "core.hidedotfiles", NULL
 };
 
 /** gs_value_is_plain - Is the value of a plain key one that still names no program? */
