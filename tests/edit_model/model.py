@@ -1590,7 +1590,8 @@ def apply(state, action):
         # left them where they were, and they go with their text now.  Either
         # way the markers that stood on text the key took out are kept with
         # its step, for Undo.
-        carried = st.pt != state.pt
+        # Tab's own deletion and insertion can leave a marker where it began, which is carried all the same
+        carried = st.pt != state.pt or "tab_autoindent" in st.fired
         saved_pt = st.pt
         st.pt = list(state.pt)
         # a line command takes the markers with their lines; every other change pushes only the markers behind it
