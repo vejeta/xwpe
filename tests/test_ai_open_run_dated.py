@@ -211,6 +211,8 @@ ENGINE = textwrap.dedent('''\
     @BEFORE@
     put = {"command": "change the files"}
     emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": put}]}})
+    if not @ASK@:
+        open("act").read()
     if @ASK@:
         emit({"type": "control_request", "request_id": "r1", "request": {
             "subtype": "can_use_tool", "tool_name": "Bash", "input": put, "tool_use_id": "t1"}})
@@ -230,9 +232,24 @@ def _hosted(tmp_path, git, ask, before="pass", act='open("a.txt", "w").write("ru
         (ws.dir / name).write_text(_his(name))
     engine = ENGINE.replace("@ASK@", str(ask)).replace("@BEFORE@", before).replace("@ACT@", act)
     (ws.dir / "engine.py").write_text(engine)
+    os.mkfifo(ws.dir / "act")
     if git:
         ws.commit("engine.py", *NAMES)
     return ws
+
+
+def _let_it_act(s, ws, calls=1):
+    """The engine's command changes its files only once the editor has dated its beginning, @calls of them so far: on a
+    busy machine the editor reads of the call later, and what was written before that is rightly in doubt."""
+    probe = ws.top / "tick"
+
+    def begun():
+        said = _lines(ws, "b")
+        probe.write_text("")
+        return len(said) >= calls and probe.stat().st_ctime_ns > max(said)
+
+    assert wait_until(s, begun, 90, what="the beginning of the command"), ws.trace()[-1500:] + shown(s)
+    (ws.dir / "act").write_text("go on\n")
 
 
 # @scenario SC-ai-open-run-26
@@ -244,6 +261,7 @@ def test_what_the_shell_of_a_hosted_engine_changed_is_dated_too(tmp_path, git):
     ws = _hosted(tmp_path, git, False)
     with ws.start() as s:
         ws.ask()
+        _let_it_act(s, ws)
         assert wait_until(s, lambda: (ws.dir / "began").exists() and _lines(ws, "e"), 90, what="the result"), \
             ws.trace()[-1500:] + shown(s)
         (ws.dir / "b.txt").write_text("his after the result\n")
@@ -292,6 +310,7 @@ def test_what_he_saved_before_the_first_command_touched_it_is_his(tmp_path, git,
             os.utime(ws.dir / "a.txt", (10 ** 9, 10 ** 9))
         _a_tick_after(s, ws.dir / "a.txt")
         think.write_text("go on\n")
+        _let_it_act(s, ws)
         assert wait_until(s, lambda: (ws.dir / "began").exists() and _lines(ws, "e"), 90, what="the result"), \
             ws.trace()[-1500:] + shown(s)
         _kill(s)
@@ -304,6 +323,7 @@ FIRST_WRITE = "; ".join((
     'first = {"command": "write c.txt"}',
     'emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t0", "name": "Bash", '
     '"input": first}]}})',
+    'open("act").read()',
     'open("c.txt", "w").write("run\\n")',
     'emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", '
     '"is_error": False, "content": "done"}]}})',
@@ -324,6 +344,7 @@ def test_what_he_gave_the_time_of_an_earlier_command_is_his(tmp_path, git):
     os.mkfifo(think)
     with ws.start() as s:
         ws.ask()
+        _let_it_act(s, ws)
         assert wait_until(s, lambda: touched.exists() and _lines(ws, "e"), 90, what="the first command"), \
             ws.trace()[-1500:] + shown(s)
         (ws.dir / "a.txt").write_text("his between\n")
@@ -331,6 +352,7 @@ def test_what_he_gave_the_time_of_an_earlier_command_is_his(tmp_path, git):
         os.utime(ws.dir / "a.txt", ns=(first.st_atime_ns, first.st_mtime_ns))
         _a_tick_after(s, ws.dir / "a.txt")
         think.write_text("go on\n")
+        _let_it_act(s, ws, calls=2)
         assert wait_until(s, lambda: (ws.dir / "began").exists() and len(_lines(ws, "e")) > 1, 90,
                           what="the second result"), ws.trace()[-1500:] + shown(s)
         _kill(s)
