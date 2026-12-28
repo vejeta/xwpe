@@ -1187,7 +1187,10 @@ write over it.
 
 The same holds when such a write fails while you take a revert back, or revert again
 after that.  The way back is then a review you owe, with your own text of the file in it,
-and @kbd{r} writes that text once there is room.
+and @kbd{r} writes that text once there is room.  Your texts are kept on disk before the
+first of them is written over, so an editor that is killed in the middle leaves you the
+same review at the next start.  When there is no room to keep them, nothing is brought
+back and Messages says so.
 
 When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.

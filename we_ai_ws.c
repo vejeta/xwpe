@@ -8633,6 +8633,12 @@ static int  ws_hand_lost;                /* of an earlier start, and its record 
 static int  ws_hand_torn;                /* a file may be half written that no record can name: none is written again */
 static int  ws_revert_bad;               /* the files the last r was asked to put back and could not */
 
+/* A way back, and the revert after it, write one text over another.  Before the first byte both are on disk: the list of
+   his texts is the kept one, as of a review that waits, and the assistant's are in a second list beside it. */
+#define WS_OTHER_LEAF "other-way"
+static WpeKeptList ws_stands;            /* what stood there when the way back began, for the list that takes the place */
+static WpeKeptList ws_other;             /* the assistant's texts of the way back that was taken last */
+
 /** ws_hand_record - The record: the file in hand, then each half written one.  Malloc'd, NULL out of memory. */
 static char *ws_hand_record(const char *rel)
 {
@@ -8687,6 +8693,7 @@ static void ws_hand_say(const char *rel)
 }
 
 static int ws_kept_may_be_half(const WpeKeptFile *k);
+static void ws_other_read(void);
 
 /** ws_hand_settle - The review of an earlier start is opened: which file was that editor's revert writing? */
 static void ws_hand_settle(void)
@@ -8697,6 +8704,7 @@ static void ws_hand_settle(void)
  size_t len;
 
  if (ck_mode != WS_CK_KEPT || ck_back_way) return;
+ ws_other_read();
  ws_hand_lost = 1;
  if (ws_open_path(WS_HAND_LEAF, at, sizeof at) == 0 && wpe_journal_read(at, &text, &len, &why) == 0) {
   ws_hand_known = 1;
@@ -9025,8 +9033,8 @@ static int ws_kept_was_in_hand(const WpeKeptFile *k)
  return k->his_over && ws_heap_was_cut;
 }
 
-/** ws_kept_is_begun - Does the name stand as a revert that was cut off leaves it: free, empty, or the beginning of the old text? */
-static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t size)
+/** ws_copy_begins_so - Is this file, @size bytes, the beginning of @k's stored text? */
+static int ws_copy_begins_so(const WpeKeptFile *k, const WsIdent *now, size_t size)
 {
  char snap[WPE_PATH_SIZE], *old;
  WpeReadOutcome ro;
@@ -9034,16 +9042,26 @@ static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t siz
  size_t len;
  int same;
 
- if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
- if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
- if (k->after[0] && strcmp(now->sha, k->after) == 0) return 0;      /* whole, as the run left it: a short text of its own */
- old = ws_read_before_image(snap, &len, &ro);
- if (!old) return 0;
+ if (ws_snapshot_path(snap, sizeof snap, k->image) != 0 || !(old = ws_read_before_image(snap, &len, &ro))) return 0;
  memset(&begins, 0, sizeof begins);
  if (size < len) ws_text_of_bytes(&begins, old, size);
  same = begins.known && strcmp(begins.hex, now->sha) == 0;
  free(old);
  return same;
+}
+
+/**
+ * ws_kept_is_begun - Does the name stand as a revert that was cut off leaves it: free, empty, or the beginning of the
+ * text it wrote?  In a way back that was cut off this is the text of the other side.
+ */
+static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t size)
+{
+ const WpeKeptFile *other = wpe_kept_find(&ws_other, k->path);
+
+ if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
+ if (now->what != WS_ID_FILE) return 0;
+ if (k->after[0] && strcmp(now->sha, k->after) == 0) return 0;      /* whole, as the run left it: a short text of its own */
+ return ws_copy_begins_so(k, now, size) || (other && ws_copy_begins_so(other, now, size));
 }
 
 /**
@@ -9891,6 +9909,8 @@ static void ws_back_forget(void)
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
  ws_half_forget();
+ wpe_kept_free(&ws_stands);
+ wpe_kept_free(&ws_other);
  ws_heap_was_cut = ws_hand_known = ws_hand_lost = ws_hand_torn = 0;
  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
  ck_back_way = 0;
@@ -9941,6 +9961,21 @@ static void ws_back_bits_after(WpeKeptFile *k)
  if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for the bits of %s", k->path);
 }
 
+/** ws_stands_has - Was this text stored when the way back began?  Then @k takes that copy, and the disk holds it once. */
+static int ws_stands_has(WpeKeptFile *k, const char *text, size_t len)
+{
+ const WpeKeptFile *had = wpe_kept_find(&ws_stands, k->path);
+ WpeCkText digest;
+
+ if (!had || had->image == WPE_KEPT_NO_IMAGE) return 0;
+ ws_text_of_bytes(&digest, text, len);
+ if (!digest.known || strcmp(digest.hex, had->copy) != 0) return 0;
+ k->image = had->image;
+ WPE_FMT_SHOWN(k->copy, "%s", had->copy);
+ k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
+ return 1;
+}
+
 /** ws_back_after - The file is back: note how to undo that. */
 static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
 {
@@ -9958,7 +9993,7 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
  k->gone = now.what == WS_ID_GONE;
  k->in_basket = k->gone && ws_heap_took;
- if (text) ws_kept_store_copy(f, k, text, len);
+ if (text && !ws_stands_has(k, text, len)) ws_kept_store_copy(f, k, text, len);
  if (k->in_basket) k->what = WPE_KEPT_REMOVED;      /* one too large to copy comes back too */
  else if (text) {
   if (k->image == WPE_KEPT_NO_IMAGE) return;
@@ -9982,6 +10017,14 @@ static void ws_back_source_hold(const WpeKeptFile *from)
  if (wpe_kept_add(&ws_back, &held) != 0) wpe_ai_trace("changeset way back: no memory for %s", held.path);
 }
 
+/** ws_back_other_side - His text is back over a half written one: the way back brings the assistant's whole one, when it is held. */
+static void ws_back_other_side(const char *path)
+{
+ const WpeKeptFile *other = wpe_kept_find(&ws_other, path);
+
+ if (other && other->image != WPE_KEPT_NO_IMAGE) ws_back_source_hold(other);
+}
+
 /**
  * ws_back_hold_cut - A write of the way back, or of the revert after it, failed half way: hold his text.
  * @from: the entry the write took its text from; @way/@text/@len: what stood there before it.
@@ -9997,8 +10040,110 @@ static void ws_back_hold_cut(FENSTER *f, const WpeKeptFile *from, WpeKeptFile *w
  ws_back_cut = 1;
 }
 
+/** ws_other_read - A review of an earlier start: the assistant's texts of the way back that editor was taking, when it was. */
+static void ws_other_read(void)
+{
+ char at[WPE_PATH_SIZE], *text = NULL;
+ const char *why;
+ size_t len;
+
+ if (ws_other.n > 0 || ws_open_path(WS_OTHER_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
+ (void)wpe_kept_read(&ws_other, text);
+ free(text);
+}
+
 /**
- * ws_ways_give -Give the folders in the list the bits they are owed, the inner ones first.
+ * ws_stands_add - Store what stands at one file of the way back, as the entry that undoes it.
+ * Return: 0, or -1 when there is a text and it could not be stored.
+ */
+static int ws_stands_add(FENSTER *f, const WpeKeptFile *k)
+{
+ WpeKeptFile m = *k;
+ WpeReadOutcome ro;
+ WpeSeen look;
+ WsIdent now;
+ mode_t bits;
+ size_t len;
+ char *text;
+
+ if (k->what == WPE_KEPT_BITS) {
+  if (!ws_bits_object_now(k->path, &bits, &look) || (long)bits != k->left) return 0;
+  m.mode = k->left;
+  m.left = k->mode;
+  return wpe_kept_add(&ws_stands, &m);
+ }
+ if (ws_kept_judge(k, &now) != WS_KEPT_AS_LEFT) return 0;      /* it is back already, or he changed it since: it is not written */
+ m.asks = m.link = m.in_basket = m.pending = m.lost = 0;
+ m.his_over = k->his_back;
+ m.image = WPE_KEPT_NO_IMAGE;
+ m.mode = m.left = WPE_KEPT_NO_MODE;
+ m.gone = k->what == WPE_KEPT_MADE;
+ WPE_FMT_SHOWN(m.after, "%s", m.gone ? "" : k->copy);
+ WPE_FMT_SHOWN(m.copy, "%s", "");
+ if (now.what == WS_ID_GONE) {
+  m.what = WPE_KEPT_MADE;
+  return m.after[0] ? wpe_kept_add(&ws_stands, &m) : 0;
+ }
+ if (now.what != WS_ID_FILE || !(text = ws_read_before_image(k->path, &len, &ro))) return 0;
+ m.mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
+ ws_kept_store_copy(f, &m, text, len);
+ free(text);
+ return m.lost ? -1 : wpe_kept_add(&ws_stands, &m);
+}
+
+/** ws_list_store - Write a list into the checkpoint's folder.  Return: 0, or -1. */
+static int ws_list_store(const char *leaf, const WpeKeptList *l)
+{
+ char *text = wpe_kept_text(l);
+ WpeWriteOutcome wo;
+ int rc = text ? ws_write_state_file(ck_leaf, leaf, text, &wo) : -1;
+
+ free(text);
+ return rc;
+}
+
+/** ws_stands_drop - The way back is over, or was not begun: no review waits because of it. */
+static void ws_stands_drop(void)
+{
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_KEPT_LEAF);
+ ws_ck_settle();
+}
+
+/**
+ * ws_stands_store - He takes the way back, or the revert after it: put on disk what it is about to write over.
+ * @f: any window of the editor.
+ *
+ * What the user gets: an editor that is killed or a disk that fills in the middle costs none of his texts.  The next
+ * start finds a review that waits, with his texts to put back.  Where there is no room to keep them, nothing of his is
+ * written over and one line says so.
+ * Return: 0 when the way may be taken, -1 when not (said).
+ */
+static int ws_stands_store(FENSTER *f)
+{
+ int brings_back = ck_back_way == WS_BACK_REVERTED, i, bad = 0;
+
+ wpe_kept_free(&ws_stands);
+ if (wpe_kept_begin(&ws_stands, ck_rdir) != 0) return -1;
+ for (i = 0; i < ck_kept.n && (!bad || !brings_back); i++) bad |= ws_stands_add(f, &ck_kept.file[i]) != 0;
+ if (!bad || !brings_back) {
+  ws_hand_say(WS_HAND_NONE);
+  bad |= ws_list_store(WS_OTHER_LEAF, brings_back ? &ck_kept : &ws_stands) != 0;
+  bad |= ws_list_store(WPE_KEPT_LEAF, brings_back ? &ws_stands : &ck_kept) != 0;
+  ws_ck_set_state(0);
+  wpe_kept_free(&ws_other);
+  ws_other_read();
+ }
+ if (!bad || !brings_back) return 0;      /* his texts are what is written then: they are in the folder */
+ ws_stands_drop();
+ wpe_kept_free(&ws_stands);
+ wpe_ai_message("[AI] nothing brought back:", f);
+ wpe_ai_message("   no room to keep your texts", f);
+ wpe_ai_trace("changeset way back refused: his texts were not stored");
+ return -1;
+}
+
+/**
+ * ws_ways_give - Give the folders in the list the bits they are owed, the inner ones first.
  * @f: any window of the editor, or NULL to say nothing; @bad/@nb/@cap: the names of those that did not get them, or NULL.
  *
  * A folder that has other bits than the revert gave it was changed by somebody else meanwhile: it is left.
@@ -10380,6 +10525,14 @@ static int ws_text_is_the_runs_own(const char *path)
  return now.what == WS_ID_FILE && wpe_ckrec_is_wrote(ck_rec, path, now.sha);
 }
 
+/** ws_hand_test_hold - A test stops the editor right before the first file is written: in r, the way back, or the revert after it. */
+static void ws_hand_test_hold(void)
+{
+ if (ck_back_way == WS_BACK_REVERTED) wpe_ai_mock_hold("in-hand-back");
+ else if (ck_back_way) wpe_ai_mock_hold("in-hand-again");
+ else wpe_ai_mock_hold("in-hand");
+}
+
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
 static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
@@ -10400,7 +10553,7 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
   ws_ident_take(path, &was, &size);
   owed = ws_is_owed(path);
   ws_hand_say(ws_workspace_rel(path));
-  wpe_ai_mock_hold("in-hand");
+  ws_hand_test_hold();
  }
  rc = ws_revert_path(f, path, kind);
  if (writes) {
@@ -10418,7 +10571,8 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  way.his_back = ws_heap_his > his_files;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
  if (rc == 0 && kind == WPE_CK_CREATED) ws_made_folders_go(path);
- if (rc == 0) ws_back_after(f, &way, text, len);
+ if (rc == 0 && owed) ws_back_other_side(path);      /* what stood there was half a text: no way leads back to it */
+ else if (rc == 0) ws_back_after(f, &way, text, len);
  if (rc == 0) ws_rest_refresh(path);
  free(text);
  return rc;
@@ -10622,7 +10776,8 @@ static int ws_back_begin(FENSTER *f)
  if (!fresh) return 0;
  if (ck_back_way != WS_BACK_REVERTED) ws_remains_look();      /* the last moment the checkpoint can tell */
  for (i = 0; i < ws_remains_n; i++) ws_remains[i].said = 0;    /* the next revert names them for itself */
- ws_kept_forget();
+ if (ws_back_cut) wpe_kept_free(&ck_kept);      /* the list on disk has his texts, and may be the last that could be written */
+ else ws_kept_forget();
  ws_answered_forget();
  ws_hash_forget();
  ws_store_drop();
@@ -19648,9 +19803,10 @@ static void ws_back_review(FENSTER *f)
   brings_back = ck_back_way == WS_BACK_REVERTED;
   ws_half_forget();      /* what an earlier answer settled is no half file of this way back */
   ws_back_cut = 0;
+  if (ws_stands_store(f) != 0) break;
   (void)ws_revert_all(f, c, n, 0, &not_done);
   ws_hook_touched_turn(c, n, brings_back);
-  (void)ws_back_begin(f);
+  if (!ws_back_begin(f)) ws_stands_drop();
   (void)ws_review_unsettled(f);      /* names a file the write left half written */
   break;
  }
