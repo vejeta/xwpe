@@ -146,8 +146,7 @@ def _mode(ws, mode):
 
 TASK_BOX = "Prompt ("                             # the title of the box a task is typed in
 REVIEW_OWED = "Alt-A O answers it"
-TAKEN = ("cannot go on with a talk", "no talk with this engine", "starts nothing",    # a refused /resume
-         "turn complete")                        # the end of a turn whose answer took the "you:" line out of view
+REFUSED_RESUME = ("cannot go on with a talk", "no talk with this engine", "starts nothing")
 
 
 def _review_is_owed(s):
@@ -169,17 +168,18 @@ def _box_holds(s, goal):
     return TASK_BOX in shown and goal in shown.split(TASK_BOX, 1)[1]
 
 
-def _type_goal(s, goal):
+def _type_goal(s, goal, *answers):
     """Type @goal as the task.  The last session's notes are a change owed a look: when the editor asks for that
-    first, keep all and send the task, which comes back in its box.  Every step waits for what the user sees."""
-    marks = ("you: " + goal,) + TAKEN
-    before = [_shown(s).count(m) for m in marks]
+    first, keep all and send the task, which comes back in its box.  Every step waits for what the user sees.
+    @answers are words of the turn itself, for an answer so long that it takes the "you:" line out of view."""
+    marks = ("you: " + goal,) + REFUSED_RESUME + answers
     s._drain(0.5)
     s.key(ALT.AI)
     s.key("g")
     assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
     s.key(goal)
     assert wait_until(s, lambda: _box_holds(s, goal), WAIT_S, what="the task in its box"), "\n".join(s.display())
+    before = [_shown(s).count(m) for m in marks]
     s.key("\r", delay=0.1)
 
     def taken():
@@ -197,7 +197,7 @@ def _type_goal(s, goal):
 
 def _session(s, goal, answer):
     """Start the hosted engine on @goal and wait for its answer in the pane."""
-    _type_goal(s, goal)
+    _type_goal(s, goal, answer)
     assert wait_screen(s, answer, tmo=WAIT_S), "no answer %s:\n%s" % (answer, "\n".join(s.display()))
 
 
@@ -331,12 +331,7 @@ def test_the_next_start_of_the_same_engine_says_a_talk_is_kept(tmp_path):
     ws = _first_run(tmp_path)
     (ws / "argv.txt").unlink()
     with _editor(ws, env_extra=_env(ws, "one")) as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key(SECOND)
-        s.key("\r", delay=0.8)
+        _type_goal(s, SECOND)
         assert wait_screen(s, "/resume", tmo=WAIT_S), "the start does not say a talk is kept:\n" + "\n".join(s.display())
 
 
@@ -368,12 +363,7 @@ def test_an_answer_longer_than_the_record_holds_is_kept_cut_with_a_mark_and_the_
     (ws / "argv.txt").unlink()
     _mode(ws, "")                      # a short answer this time: the long one would scroll the offer off the pane
     with _editor(ws, env_extra=_env(ws, "one")) as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key(SECOND)
-        s.key("\r", delay=0.8)
+        _type_goal(s, SECOND)
         assert wait_screen(s, "/resume", tmo=WAIT_S), "the record was not read back after a long answer"
 
 

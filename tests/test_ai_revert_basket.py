@@ -68,7 +68,9 @@ def _line_of_the_revert(s):
     top = next(r for r in rows if " Messages " in r)
     half = len(top) // 2
     assert top.index(" Messages ") < half < top.index(" AI "), "Messages and the pane do not share the row:\n" + "\n".join(rows)
-    return " ".join("\n".join(r[1:half - 1] for r in rows[rows.index(top):]).split()).partition("reverted;")[2]
+    said = " ".join("\n".join(r[1:half - 1] for r in rows[rows.index(top):]).split())
+    assert "reverted" in said, "Messages does not show the line of the revert:\n" + "\n".join(rows)
+    return said.partition("reverted")[2]
 
 
 def _review(ws):
