@@ -18681,15 +18681,15 @@ static void ai_listing_wait_line(char *line, size_t size, int cells)
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
-  snprintf(line, size, " listing models ... (Esc cancels) ");
+  (void) wpe_fmt_shown(line, size, " listing models ... (Esc cancels) ");
   return;
  }
  wpe_http_hostport(at, sizeof at, host, port);
  wpe_fit_end(peer, sizeof peer, at, AI_LISTING_PEER_COLS);
- snprintf(line, size, " listing models from %s ... (Esc cancels) ", peer);
+ (void) wpe_fmt_shown(line, size, " listing models from %s ... (Esc cancels) ", peer);
  if (wpe_fit_cells(line) <= cells) return;
  wpe_fit_end(peer, sizeof peer, at, cells - (int)strlen("  (Esc cancels) "));
- snprintf(line, size, " %s (Esc cancels) ", peer);
+ (void) wpe_fmt_shown(line, size, " %s (Esc cancels) ", peer);
 }
 
 /**
@@ -20440,6 +20440,15 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
 }
 
 /**
+ * ai_opt_opened_cancel - Cancel: put the session back and release what was kept.
+ */
+static void ai_opt_opened_cancel(struct ai_opt_opened *was)
+{
+ ai_opt_opened_restore(was);
+ ai_opt_opened_drop(was);
+}
+
+/**
  * ai_str_changed - True when a session string no longer reads as it did.
  */
 static int ai_str_changed(const char *was, const char *now)
@@ -20857,8 +20866,7 @@ int e_ai_options(FENSTER *f)
  ret = e_opt_kst(o);
  ai_opt_probe_dialog_ends();
  if (ret == WPE_ESC) {
-  ai_opt_opened_restore(&opened);
-  ai_opt_opened_drop(&opened);
+  ai_opt_opened_cancel(&opened);
   g_ai_opt_dlg = NULL;
   freeostr(o);
   return 0;

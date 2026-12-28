@@ -103,7 +103,8 @@ def _refuse(control, port):
                   (family, "add", "pref", "100", "lookup", "local"),
                   (family, "del", "pref", "0")]
     for family, *rule in rules:
-        done = subprocess.run([shutil.which("ip"), family, "rule"] + rule, capture_output=True)
+        done = subprocess.run([shutil.which("ip"), family, "rule"] + rule, capture_output=True,
+                              timeout=ROOM_END_S)
         if done.returncode:
             control.send(done.stderr[:ASK_BYTES] or b"ip rule failed")
             return

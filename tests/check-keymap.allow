@@ -47,6 +47,7 @@ we_ai_ui.c:ai_off_key:WPE_RESIZE 1 dialog field editing
 we_ai_ui.c:ai_opt_web_apply:STR 1 not yet generated from the table, K-d1
 we_ai_ui.c:ai_opt_engine_apply:STR 1 not yet generated from the table, K-d1
 we_ai_ui.c:ai_consent_say:STR 2 not yet generated from the table, K-d1
+we_ai_ui.c:ai_find_say_no_model:STR 3 dialog field editing
 we_ai_ui.c:ai_diff_review_hunk:WPE_ESC 2 dialog field editing
 we_ai_ui.c:ai_adv_add_limit:AltS 1 dialog field editing
 we_ai_ui.c:ai_adv_add_limit:STR 1 dialog field editing
