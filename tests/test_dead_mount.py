@@ -620,6 +620,29 @@ def test_save_works_again_when_the_same_mount_answers_again(tmp_path, monkeypatc
 ASKED_AT_ONCE = {"XWPE_TEST_FAULT": "far-again:1"}
 
 
+# @scenario SC-editor-end-177
+@dead_mount
+def test_autosave_writes_again_once_the_folder_has_answered(tmp_path, monkeypatch):
+    """One Save reaches the folder mounted anew: the autosave that follows does not wait for the children the
+    old mount never answers."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _autosave_at_two_changes(tmp_path)
+    with _session(tmp_path, "mnt/a.txt", env=ASKED_AT_ONCE) as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        w.key("ONE")
+        flag.touch()
+        for _ in range(CHILDREN_A_FOLDER):
+            _refused_save(w)
+        _mount_anew(w, flag)
+        _saves(w)
+        copies = []
+        for mark in "defghi":
+            w.key(mark, delay=0.6)
+            copies.append("Autosave:" in _screen(w))
+        _hang_up(w)
+    assert not any(copies), copies
+
+
 # @scenario SC-editor-end-171
 @dead_mount
 def test_a_folder_asked_to_the_end_is_refused_with_what_to_do_instead(tmp_path, monkeypatch):

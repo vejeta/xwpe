@@ -244,6 +244,22 @@ static int far_hear(const far_ask_t *a)
  return(got == 1);
 }
 
+/**
+ * far_stuck_drop - @path answered: the children that still wait there asked a
+ * mount that is gone.
+ *
+ * What the user gets: after one Save reached a folder that came back, the
+ * autosave and the walks reach it too.
+ */
+static void far_stuck_drop(const char *path)
+{
+ int i;
+
+ for (i = 0; i < FAR_STUCK_MAX; i++)
+  if (far_stuck[i].path != NULL && strcmp(far_stuck[i].path, path) == 0)
+   far_forget(&far_stuck[i]);
+}
+
 /** far_collect - Wait at most @ms in all for the children of @a; each that
  * ends is forgotten and, when it said its byte, marked in @answered.  The wait
  * is given up when an end of the editor is asked for, or when @heard, called as
@@ -279,6 +295,8 @@ static void far_collect(far_ask_t *a, int n, int ms, char *answered,
    if (w[i].revents != 0)
    {
     answered[i] = (char)far_hear(&a[i]);
+    if (answered[i])
+     far_stuck_drop(a[i].path);
     far_forget(&a[i]);
    }
   if (heard != NULL && !(*heard)(data))
