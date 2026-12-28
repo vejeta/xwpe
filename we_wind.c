@@ -879,7 +879,9 @@ static int e_error_notice_click(WpeBox *box)
  k.mouse_x = e_mouse.x;
  k.mouse_y = e_mouse.y;
  k.mouse_k = e_mouse.k;
+ k.mouse_b = e_mouse.b;
  k.click_when = e_mouse.when;
+ e_click_box_aside();
  wpe_paint_notice_give_back(&k);
  return(WPE_NOTICE_ASIDE);
 }

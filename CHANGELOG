@@ -24,7 +24,8 @@ Bugs fixed in 1.6.x:
   list or a box was still on the screen could act on what lay under it (change
   a setting, press Ok), and a double click in Messages did not jump.  A double
   click is now told by when you pressed the button, and a click you made
-  before the screen had changed is not taken for the new one.
+  before the screen had changed is not taken for the new one.  A click off a
+  box that had opened by itself is no longer lost.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

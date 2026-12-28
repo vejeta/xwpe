@@ -51,6 +51,11 @@ static void same_run(const char *what, EClickWhen first, EClickWhen second,
  expect(what, e_click_same_run(&first, &second), want);
 }
 
+static void made_by(const char *what, EClickWhen when, uint32_t ms, int want)
+{
+ expect(what, e_click_made_by(&when, ms), want);
+}
+
 int main(void)
 {
  same_run("together", served(1000), served(1100), 1);
@@ -67,6 +72,12 @@ int main(void)
           read_at(9000, 3, 2), 0);
  same_run("a server time takes no notice of waiting", served(1000),
           served(9000), 0);
+ made_by("made before the screen changed", served(1000), 5000, 1);
+ made_by("the last press it held", served(5000), 5000, 1);
+ made_by("made after", served(5001), 5000, 0);
+ made_by("before, across the wrap", served(0xffffff00UL), 0x40, 1);
+ made_by("after, across the wrap", served(0x40UL), 0xffffff00UL, 0);
+ made_by("no server time says nothing", read_at(10, 1, 0), 5000, 0);
  if (failures)
   return 1;
  printf("test_click_time: all passed\n");

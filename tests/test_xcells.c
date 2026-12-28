@@ -319,6 +319,11 @@ int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 	(void)sw; (void)parent; (void)f; (void)md;
 	return 0;
 }
+int e_click_screen_ask(void) { return 0; }   /* no click is in hand here */
+void e_click_screen_shows(int queued, uint32_t latest_ms)
+{
+	(void)queued; (void)latest_ms;
+}
 void e_free_view(PIC **pp) { (void)pp; }
 void e_ini_desk(ECNT *cn) { (void)cn; }
 int e_message(int sw, char *str, FENSTER *f)

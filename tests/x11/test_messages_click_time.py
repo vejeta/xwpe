@@ -8,6 +8,8 @@ reads them.  The Wayland twin (tests/wayland/test_messages_click_time.py) runs
 this module under its own fixture, tests/test_compile_and_messages.py has the
 terminal.
 """
+import os
+
 import pytest
 
 import gui_owner as owner_api
@@ -30,6 +32,32 @@ SOURCE = ("#include <stdio.h>\n\nint main(void)\n{\n    int a = 1 / 0;\n"
 ENV = {"XWPE_TEST_SOURCE": SOURCE}
 # every key the editor reads costs it longer than a double click's time
 SLOW_ENV = dict(ENV, XWPE_TEST_FAULT="key-slow:700")
+
+
+def _notice_env(tmp_path):
+    """A box nobody asked for, said when the row writes to the fifo."""
+    fifo = str(tmp_path / "says.fifo")
+    os.mkfifo(fifo)
+    return {"XWPE_UI_TRACE": str(tmp_path / "ui.trace"),
+            "XWPE_UI_HOLD": "callback-says-quiet=%s" % fifo,
+            "XWPE_TEST_FAULT": "callback-says:1@1"}
+
+
+NOTICE_ENV = dict(ENV, XWPE_TEST_ENV_FOR=_notice_env)
+
+
+def _say_the_notice(xwpe):
+    """The box, on the screen: the editor's trace says it placed it."""
+    folder = os.path.dirname(xwpe.srcfile)
+    fd = os.open(os.path.join(folder, "says.fifo"), os.O_RDWR)
+    os.write(fd, b"x")
+
+    def placed():
+        with open(os.path.join(folder, "ui.trace")) as fh:
+            return "layout placed an error box" in fh.read()
+
+    owner_api.wait_for(placed, "the notice box to be placed", WAIT_S)
+    os.close(fd)
 
 
 def _built(xwpe):
@@ -94,3 +122,18 @@ def test_two_clicks_made_apart_do_not_jump_however_late_they_are_read(xwpe):
                        WAIT_S, state_fn=xwpe.saved_text)
     assert _marked_line(xwpe) == 1, \
         "two separate clicks jumped like a double click:\n" + xwpe.saved_text()
+
+
+# @scenario SC-compile-06
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [NOTICE_ENV], indirect=True)
+def test_a_double_click_that_starts_by_closing_a_notice_box_still_jumps(xwpe):
+    """The first click of the two closes a box nobody asked for and is given
+    back with its own time, so it and the second are one double click."""
+    _built(xwpe)
+    _say_the_notice(xwpe)
+    _click_twice_on_the_warning(xwpe)
+    _type_a_mark_and_save(xwpe)
+    owner_api.wait_for(lambda: _marked_line(xwpe) == WARNED_LINE,
+                       "the mark typed after the double click to be on line 6",
+                       WAIT_S, state_fn=xwpe.saved_text)

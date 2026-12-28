@@ -3022,6 +3022,7 @@ EXTRA_DIST = \
   tests/x11/test_display_row.py \
   tests/x11/test_messages_click_time.py \
   tests/wayland/test_messages_click_time.py \
+  tests/x11/test_sent_click_time.py \
   tests/test_child_fds.py \
   tests/x11/test_child_fds.py \
   tests/wayland/test_child_fds.py \

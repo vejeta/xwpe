@@ -885,7 +885,8 @@ Esc abandons it with `listing cancelled`. The model list and the provider list
 take the mouse as the menus do: a click on a row chooses it, the wheel moves
 the selection three rows, and a click off the list closes it. The second click
 of a double click that closed a list is dropped, so it never lands on the
-setting under the list. Both show every
+setting under the list; so is a click there that you made while the list was
+still on the screen. Both show every
 entry there is (a server's whole reply, every saved provider); they used to
 stop at 32. A list that a field of Options > AI
 opens drops down from that field, as a history list does: the model list under

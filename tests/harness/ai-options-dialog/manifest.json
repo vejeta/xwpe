@@ -272,14 +272,21 @@
    "id": "SC-ai-options-19",
    "requirement": "Model picker",
    "layer": "x11",
-   "test": "tests/x11/test_ai_picker_mouse.py::test_two_clicks_made_apart_both_act_however_late_they_are_read",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_a_click_made_while_the_list_was_still_shown_leaves_what_it_covers",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_sent_click_time.py::test_a_sent_click_a_pause_after_one_that_closed_a_list_acts",
    "status": "new"
   },
   {
    "id": "SC-ai-options-19",
    "requirement": "Model picker",
    "layer": "wayland",
-   "test": "tests/wayland/test_ai_picker_mouse.py::test_two_clicks_made_apart_both_act_however_late_they_are_read",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_a_click_made_while_the_list_was_still_shown_leaves_what_it_covers",
    "status": "new"
   },
   {

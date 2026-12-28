@@ -14,7 +14,7 @@ import threading
 import pytest
 import gui_owner as owner_api
 from build_config import requires_gui
-from conftest import changed_pixels
+from conftest import _real_sleep, changed_pixels
 from gui_owner import wait_for
 
 UI_TRACE = "ui.trace"            # relative: the editor's folder is the row's own
@@ -282,12 +282,14 @@ def test_a_third_click_is_timed_from_the_press_of_the_second(xwpe):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 @pytest.mark.parametrize("over", ["containment", "ok"])
-def test_two_clicks_made_apart_both_act_however_late_they_are_read(xwpe, over):
+def test_a_click_made_while_the_list_was_still_shown_leaves_what_it_covers(xwpe, over):
     """The editor is held while the user clicks a row of the list and, well
-    after a double click's time, clicks again on the same cell: it reads the
-    two together, and the second is still a click of its own."""
+    after a double click's time, clicks again on the same cell of the list
+    still shown: that press was aimed at the list and changes nothing under
+    it.  A click made after the list has gone acts."""
     blank = xwpe.screenshot()
-    kept, shown, _, _, px, py = _list_over_a_setting(xwpe, over)
+    kept, shown, before_list, bottom, px, py = _list_over_a_setting(xwpe, over)
+    dleft, dtop = _dialog_place(xwpe)[:2]
 
     def acted():
         now = xwpe.screenshot().crop(kept)
@@ -299,7 +301,14 @@ def test_two_clicks_made_apart_both_act_however_late_they_are_read(xwpe, over):
         _multi_click(xwpe, px, py, 2, delay_ms=PAUSE_BETWEEN_CLICKS_MS)
     wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
              "a model to be chosen by the first click", WAIT_S)
-    wait_for(acted, "the second click to act on the %s row" % over, WAIT_S)
+    wait_for(lambda: changed_pixels(before_list.crop(bottom), xwpe.screenshot().crop(bottom)) == 0,
+             "the list to leave the screen", WAIT_S)
+    _wait_for_the_clicks(xwpe, dleft, dtop)
+    assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
+        "a press made on the list changed what lay under it (%s)" % over
+    _real_sleep(PAUSE_BETWEEN_CLICKS_MS / 1000.0)   # no click of a run with the two before
+    _multi_click(xwpe, px, py, 1)
+    wait_for(acted, "a click made after the list had gone to act on the %s row" % over, WAIT_S)
 
 
 def _list_over_a_setting(xwpe, over):

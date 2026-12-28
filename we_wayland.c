@@ -2391,6 +2391,34 @@ static void e_w_repaint_frame(void)
   e_w_render_one(cur_x, cur_y, 1);
 }
 
+/**
+ * e_w_click_screen_shows - Tell the click owner which presses were made before
+ * the screen as it is now could be seen.
+ *
+ * What the user gets: a click made on a list that was still there never acts
+ * on what the list covered.  After a round trip the compositor has the frame,
+ * and every press made before that is in the queue.
+ */
+static void e_w_click_screen_shows(void)
+{
+ int i;
+ int queued = 0;
+ uint32_t latest = 0;
+
+ wl_conn_roundtrip();
+ for (i = 0; i < g_ptr_fifo_count; i++)
+ {
+  const WlPtrEvent *ev = &g_ptr_fifo[wl_ptr_fifo_slot(i)];
+
+  if (ev->code < 0 && ev->time != 0)
+  {
+   queued = 1;
+   latest = ev->time;
+  }
+ }
+ e_click_screen_shows(queued, latest);
+}
+
 static int e_w_refresh(void)
 {
  if (!schirm || !WpeWl.pixels)
@@ -2410,6 +2438,8 @@ static int e_w_refresh(void)
   if (wpe_wl_dump_ppm(tmp) == 0)
    rename(tmp, g_wl_dump_path);
  }
+ if (e_click_screen_ask())
+  e_w_click_screen_shows();
  return 0;
 }
 

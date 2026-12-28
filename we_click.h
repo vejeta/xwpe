@@ -21,6 +21,10 @@
   pressed (X11, Wayland) that time decides.  A terminal and the console say
   nothing, so there the time of the read decides, and a press that was already
   waiting when the click before had been handled belongs to its run too.
+
+  And a click is aimed at what the screen showed when it was pressed: a press
+  made before a popup had gone from the screen never acts on what the popup
+  covered, however long after the click that closed it.
 \*-------------------------------------------------------------------------*/
 
 #include <stdint.h>
@@ -61,6 +65,15 @@ static inline void e_click_stamp(EClickWhen *when, unsigned long server_ms)
 }
 
 /**
+ * e_click_made_by - Was a press made no later than the server's time @ms?
+ * @when: the press; @ms: a time of the same server clock, which wraps.
+ */
+static inline int e_click_made_by(const EClickWhen *when, uint32_t ms)
+{
+ return when->server && (int32_t)(when->ms - ms) <= 0;
+}
+
+/**
  * e_click_same_run - Were two presses made as one double click?
  * @first, @second: when they were made, in that order.
  *
@@ -86,6 +99,22 @@ int e_click_drop(int c);
 void e_click_reader_waits(void);
 
 /** A reader of a display that gives no click times found nothing typed and
-    goes to sleep: what comes after was not waiting. */
+    goes to sleep: what comes after was not waiting.  A display that never
+    says so has no press waiting by this rule. */
 void e_click_reader_sleeps(void);
+
+/** A display with click times just showed the screen: does the owner want to
+    know which presses it already holds?  Return: 1 once, when the click in
+    hand has just taken a popup off the screen. */
+int e_click_screen_ask(void);
+
+/** The answer: @queued is set when presses are waiting, the latest of them
+    made at the server's time @latest_ms.  They were pressed before the user
+    could see the screen as it is now. */
+void e_click_screen_shows(int queued, uint32_t latest_ms);
+
+/** The click in hand closed a box nobody asked for and goes on to what is
+    beside it: it closed no popup, and its double click is a double click
+    there. */
+void e_click_box_aside(void);
 #endif

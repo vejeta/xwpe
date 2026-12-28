@@ -1167,6 +1167,44 @@ static int wpe_x_dump_ppm(const char *path)
 }
 #endif /* NO_XWINDOWS */
 
+/** e_x_probe_latest_press - Note the time of a queued button press; every
+    event stays queued. */
+static Bool e_x_probe_latest_press(Display *dpy, XEvent *ev, XPointer arg)
+{
+ Time *latest = (Time *)arg;
+
+ (void)dpy;
+ if (ev->type == ButtonPress && ev->xbutton.button >= Button1 &&
+     ev->xbutton.button <= Button3)
+  *latest = ev->xbutton.time;
+ return False;
+}
+
+/**
+ * e_x_send_frame - Send what a refresh drew to the server, and tell the click
+ * owner, when it asks, which presses were made before it could be seen.
+ *
+ * What the user gets: a click made on a list that was still there never acts
+ * on what the list covered.  After XSync the server has drawn what was sent,
+ * and every press made before that is in the queue.
+ */
+static void e_x_send_frame(void)
+{
+ XEvent ev;
+ Time latest = 0;
+
+ if (!e_x_conn_usable("the frame's send"))
+  return;
+ XFlush(WpeXInfo.display);
+ if (!e_click_screen_ask() || !e_x_conn_step_usable())
+  return;
+ XSync(WpeXInfo.display, False);
+ if (!e_x_conn_step_usable())
+  return;
+ XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_latest_press, (XPointer)&latest);
+ e_click_screen_shows(latest != 0, (uint32_t)latest);
+}
+
 /**
  * e_x_refresh - Paint what changed and put it on the window.
  *
@@ -1289,8 +1327,7 @@ int e_x_refresh()
     fk_show_cursor();
    if (e_x_conn_step_usable() && WpeRender.flush_all)
     WpeRender.flush_all();
-   if (e_x_conn_step_usable())
-    XFlush(WpeXInfo.display);
+   e_x_send_frame();
 #ifndef NO_XWINDOWS
    {
     /* Mirror each painted frame to XWPE_X_DUMP (a PPM), like the Wayland dump,

@@ -810,6 +810,53 @@ def test_a_double_click_on_messages_a_slow_editor_takes_late_still_jumps(tmp_pat
 
 
 # @scenario SC-compile-06
+def test_a_key_between_two_clicks_a_slow_editor_takes_late_keeps_them_two(tmp_path):
+    """Click, a cursor key, click, all typed while the editor was busy: the key
+    ends the run, so the two clicks do not jump like a double click."""
+    need("gcc")
+    with WpeSession(str(tmp_path), TWO_WARNINGS_C, filename="t.c",
+                    cols=wide_for(tmp_path, "t.c"), rows=TALL,
+                    env_extra={"XWPE_TEST_FAULT": "key-slow:700"}) as w:
+        built_with_warnings(w)
+        y = screen_row_with(w, "6:15: warning")
+        click = "".join(sgr_click(CLICK_COL, y))
+        w.key(click + "\x1b[C" + click, delay=DOUBLE_CLICK_GAP)
+        w.key(F6, delay=DOUBLE_CLICK_GAP)      # read after all three: out of Messages
+        assert wait_until(w, lambda: active_title(w) == "t.c", tmo=FIND_TIMEOUT), \
+            screen_text(w)
+        line, _ = active_position(w)
+    assert line == 1, "two clicks with a key between them jumped to line %d" % line
+
+
+# @scenario SC-compile-06
+def test_a_click_off_a_notice_box_is_acted_on_where_it_was_made(tmp_path):
+    """A box nobody asked for is up: a click off it, on a Messages row, closes
+    it and is given back, not taken for the double click of itself: it puts
+    the Messages cursor on the row, so Enter jumps."""
+    need("gcc")
+    fifo = str(tmp_path / "says.fifo")
+    os.mkfifo(fifo)
+    env = {"XWPE_UI_TRACE": str(tmp_path / "ui.trace"),
+           "XWPE_UI_HOLD": "callback-says-quiet=%s" % fifo,
+           "XWPE_TEST_FAULT": "callback-says:1@1"}
+    with WpeSession(str(tmp_path), TWO_WARNINGS_C, filename="t.c",
+                    cols=wide_for(tmp_path, "t.c"), rows=TALL,
+                    env_extra=env) as w:
+        built_with_warnings(w)
+        y = screen_row_with(w, "6:15: warning")
+        fd = os.open(fifo, os.O_RDWR)
+        os.write(fd, b"x")
+        assert wait_screen(w, "said by a callback"), screen_text(w)
+        os.close(fd)
+        w.key("".join(sgr_click(CLICK_COL, y)), delay=DOUBLE_CLICK_GAP)
+        w.key("\r", delay=DOUBLE_CLICK_GAP)
+        assert wait_until(w, lambda: active_title(w) == "t.c", tmo=FIND_TIMEOUT), \
+            "Enter did not leave Messages:\n" + screen_text(w)
+        line, _ = active_position(w)
+    assert line == 6, "the click off the box was lost: Enter went to line %d" % line
+
+
+# @scenario SC-compile-06
 def test_one_click_on_a_messages_row_only_moves_its_cursor(tmp_path):
     """In Messages, one click on the row of the warning at 6:15 stays in
     Messages, and so does a second click on it well after the first; Enter
