@@ -11,7 +11,8 @@
 #include "we_render.h"
 #include "edit.h"
 #include "we_thumb.h"            /* the thumb's geometry, shared with the drag and the terminal */
-#include "we_paint.h"            /* wpe_paint_chrome_suppressed, wpe_paint_modal_depth */
+#include "we_paint.h"            /* wpe_paint_chrome_suppressed */
+#include "we_layout.h"           /* wpe_box_next_shown: the cells a box covers */
 
 /* The canvas of the paint in progress; the helpers below read it, so each
    keeps the short signature it had when it lived beside the X11 surface. */
@@ -266,9 +267,29 @@ static void chrome_window_pixel_rect(FENSTER *f, cairo_rectangle_int_t *r)
  r->height = fh * (f->e.y - f->a.y + 1);
 }
 
+/* chrome_subtract_boxes - Take the cells the boxes on the screen cover out of
+   @vis: a dialog, a menu or a list is no window, and the bars are painted
+   after the cells. */
+static void chrome_subtract_boxes(cairo_region_t *vis)
+{
+ int fw = WpeRender.font_width, fh = WpeRender.font_height, slot = 0;
+ WpeBoxRect at;
+
+ while (wpe_box_next_shown(&slot, &at))
+ {
+  cairo_rectangle_int_t r;
+
+  r.x = fw * at.bx_left;
+  r.y = fh * at.bx_top;
+  r.width = fw * (at.bx_right - at.bx_left + 1);
+  r.height = fh * (at.bx_bottom - at.bx_top + 1);
+  cairo_region_subtract_rectangle(vis, &r);
+ }
+}
+
 /* chrome_visible_region - The on-screen region of the window at z-level w that
-   is NOT hidden by any window stacked above it: its own rectangle MINUS the
-   union of every higher window (f[w+1..mxedt]).  cairo_region_t does exact
+   is NOT hidden by any window stacked above it or by a box: its own rectangle
+   MINUS the union of every higher window (f[w+1..mxedt]).  cairo_region_t does exact
    integer-rectangle set algebra, so this stays correct even when the covering
    windows overlap EACH OTHER (a cascade) -- where an even-odd path clip would
    miscount the triple-overlap band and let a covered scrollbar bleed through.
@@ -287,6 +308,7 @@ static cairo_region_t *chrome_visible_region(ECNT *ed, int w)
   chrome_window_pixel_rect(ed->f[w2], &gr);
   cairo_region_subtract_rectangle(vis, &gr);
  }
+ chrome_subtract_boxes(vis);
  return vis;
 }
 
@@ -342,8 +364,7 @@ void wpe_chrome_paint(const WpeChromeCanvas *canvas)
 {
  int w;
 
- if (!canvas || !canvas->cr || !WpeEditor || wpe_paint_chrome_suppressed() ||
-     wpe_paint_modal_depth() > 0)
+ if (!canvas || !canvas->cr || !WpeEditor || wpe_paint_chrome_suppressed())
   return;
  cv = canvas;
 

@@ -255,13 +255,20 @@ in another order than it runs.  The build server and the install lines
 have no command of yours to run instead: @samp{Use mine} runs nothing.
 
 Nothing the folder sets is ever shortened in the box: a line wider than it goes
-on in the next row, after a @samp{\} at the row's end.  What does not fit the
+on in the next row, after a @samp{\} at the row's end.  The row is cut after a
+blank where it has one, so a word is split only when it is longer than a row.  What does not fit the
 screen is read in pages.  The box says @samp{Page 1 of 3}; @key{PgDn} or
 @samp{Next} goes on, @key{PgUp} or @samp{Back} goes back, and @samp{Run it} is on
 the last page only, so you have been shown all that would run when it is
 offered.  When @samp{Run it} is not offered at all (a file that could not be
 read, a screen under 30 columns or 6 rows), the sentence that says why is on
 the first page.
+
+On a screen of 8 or 9 rows the question and the folder are read in the pages
+too, so that the buttons stay on the screen.  A screen of 6 or 7 rows has no
+row to read on: the box says @samp{Run it needs 8 rows} and offers
+@samp{Use mine} and @samp{Cancel}.  Make the window taller and @samp{Run it}
+comes with the text.
 
 Run, Install and a debugger that need a build first ask before the build
 starts, at your key: @samp{Cancel} builds nothing, and nothing is asked when

@@ -589,6 +589,8 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
 #endif
  int i = fw->ia, len;
 
+ if (fw->xe < fw->xa)          /* a list that is away: a narrow File Manager shows one */
+  return(0);
  if (fw->df != NULL)
  {
   for (; i < fw->df->anz && i-fw->ia < fw->ye-fw->ya; i++)

@@ -154,6 +154,40 @@ static int e_window_placed_by_its_kind(const FENSTER *fw)
  return(fw->dtmd == DTMD_FILEMANAGER && !fw->zoom && !fw->placed_by_user);
 }
 
+/**
+ * e_list_window_keep_whole - Put a scaled list window at its opening place when its share is too small.
+ * @fw: a window just scaled to the screen.
+ *
+ * What the user gets: a list (Windows, Project, Grep) grows with the screen as every window does, and on a
+ * small one stands where it opens there, with its title, names and buttons on the screen.  A window that is
+ * no list, or placed by the user, is left as it is; a zoomed one fills the screen and so keeps its corners.
+ */
+static void e_list_window_keep_whole(FENSTER *fw)
+{
+ POINT a = fw->a, e = fw->e;
+
+ if (fw->dtmd != DTMD_DATA || fw->placed_by_user)
+  return;
+ e_list_window_geometry(fw);
+ if (e.x - a.x >= fw->e.x - fw->a.x && e.y - a.y >= fw->e.y - fw->a.y)
+ {
+  fw->a = a;
+  fw->e = e;
+ }
+}
+
+/** e_window_settle - What is left to do for a window scaled to a new screen: a list stays whole, a zoomed
+    window keeps the corners it now has. */
+static void e_window_settle(FENSTER *fw)
+{
+ e_list_window_keep_whole(fw);
+ if (fw->zoom)
+ {
+  fw->sa = fw->a;
+  fw->se = fw->e;
+ }
+}
+
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
 {
  int i;
@@ -210,12 +244,7 @@ void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
   if (fw->e.x >= MAXSCOL) fw->e.x = MAXSCOL - 1;
   if (fw->a.y < 1) fw->a.y = 1;
   if (fw->a.x < 0) fw->a.x = 0;
-
-  if (fw->zoom)
-  {
-   fw->sa = fw->a;
-   fw->se = fw->e;
-  }
+  e_window_settle(fw);
  }
  /* Separate stacked top-anchored text editors that ended up overlapping
     only because the minimum-height expansion grew them past their
@@ -2082,7 +2111,11 @@ int e_message_default_no(char *str, FENSTER *f)
                                         after the command and one after the plan's lines */
 #define E_STARTCMD_PAGE_ROWS    1    /* the row that says which page is shown, with its buttons */
 #define E_STARTCMD_SCREEN_ROWS  2    /* the menu bar and the status row    */
-#define E_STARTCMD_LINE_MAX     1024 /* a sentence of the box             */
+#define E_STARTCMD_LOW_CHROME_ROWS  4   /* a low screen: frame twice, the row of a key too soon, the
+                                           buttons; the question and the folder are read in the pages */
+#define E_STARTCMD_TINY_ROWS        4   /* a screen with no row to read on: frame, one sentence, buttons */
+#define E_STARTCMD_TINY         "Run it needs 8 rows"
+#define E_STARTCMD_LINE_MAX    1024 /* a sentence of the box             */
 #define E_STARTCMD_STATUS_MAX   512  /* a status line about the answer    */
 
 /* What the status row says after each answer. */
@@ -2148,20 +2181,42 @@ static int e_startcmd_rows_push(e_startcmd_rows *r, char *row, int x)
 }
 
 /**
+ * e_startcmd_unit - The bytes of the next letter of a shown text that stay together on a row.
+ * @p/@len: the rest of the text in its printable form, @len bytes.
+ *
+ * The printable form writes what cannot be drawn as an escape (\n, \x1b, \u0301, \\): an escape is one unit,
+ * so a row never ends inside one, where its backslash would read as a doubled one with the wrap mark.
+ */
+static int e_startcmd_unit(const char *p, int len)
+{
+ EUtf8Cluster c;
+ int escape = 2;
+
+ if (p[0] != '\\' || len < 2)
+  return(e_utf8_cluster_at((const unsigned char *)p, len, &c));
+ if (p[1] == 'x')
+  escape = 4;
+ else if (p[1] == 'u')
+  escape = 6;
+ else if (p[1] == 'U')
+  escape = 10;
+ return(escape < len ? escape : len);
+}
+
+/**
  * e_startcmd_row_bytes - How many bytes of a shown text one row takes.
  * @p/@len: the text in its printable form, @len bytes; @cells: the row's room.
  *
  * Counted in the cells the letters are drawn in, so a letter two cells wide
- * is never drawn past the frame; at least one letter is always taken.
+ * is never drawn past the frame; at least one letter or escape is always taken.
  */
 static int e_startcmd_row_bytes(const char *p, int len, int cells)
 {
- EUtf8Cluster c;
  int take = 0, used = 0, letter;
 
  while (take < len)
  {
-  letter = e_utf8_cluster_at((const unsigned char *)p + take, len - take, &c);
+  letter = e_startcmd_unit(p + take, len - take);
   used += wpe_fit_span_cells(p + take, letter);
   if (used > cells && take > 0)
    break;
@@ -2171,13 +2226,45 @@ static int e_startcmd_row_bytes(const char *p, int len, int cells)
 }
 
 /**
+ * e_startcmd_word_end - Where a row that cannot hold the rest of a text ends.
+ * @p: the text from the row's start; @take: the bytes the row has room for.
+ *
+ * What the user gets: a word is not split where it can start the next row.  The
+ * blank stays on the row it ends, before the wrap mark.
+ * Return: the bytes up to and with the last blank among @take, else @take (a
+ * word longer than a row is cut where the row is full).
+ */
+static int e_startcmd_word_end(const char *p, int take)
+{
+ int end = take;
+
+ while (end > 0 && p[end - 1] != ' ')
+  end--;
+ return(end > 0 ? end : take);
+}
+
+/**
+ * e_startcmd_row_length - The bytes of a shown text that its next row holds.
+ * @p/@len: the text still to show; @cells: the row's room.
+ */
+static int e_startcmd_row_length(const char *p, int len, int cells)
+{
+ int take = e_startcmd_row_bytes(p, len, cells);
+
+ if (take == len)
+  return(take);
+ return(e_startcmd_word_end(p, take));
+}
+
+/**
  * e_startcmd_rows_add - Append a text to the rows, cut into rows of the box's width.
  * @r: the rows; @text: the text, as it is; @x: the column its rows start in;
  * @width: the cells from the box's margin to its other margin.
  *
- * The text is shown in its printable form and never shortened.  The cut is by
- * letters, not words, so every byte of a command is on screen in the order it
- * runs, a long option and a run of blanks included.  A row the text goes on
+ * The text is shown in its printable form and never shortened.  A row is cut
+ * after a blank where it has one, else between letters, and nothing is left out,
+ * so every byte of a command is on screen in the order it runs, a long option
+ * and a run of blanks included.  A row the text goes on
  * after ends with E_STARTCMD_WRAP_MARK, so a blank right at the cut is seen
  * before the mark and not lost at the row's end (the printable form doubles
  * every backslash of the text, so a single one is never part of it).
@@ -2192,7 +2279,7 @@ static int e_startcmd_rows_add(e_startcmd_rows *r, const char *text, int x, int 
 
  while (rc == 0 && left > 0)
  {
-  take = e_startcmd_row_bytes(p, left, room);
+  take = e_startcmd_row_length(p, left, room);
   mark = take < left ? E_STARTCMD_WRAP_MARK : "";
   rc = e_startcmd_rows_push(r, wpe_fmt_dup("%.*s%s", take, p, mark), x);
   p += take;
@@ -2322,6 +2409,8 @@ typedef struct {
  e_startcmd_rows lines;       /* the plan's                                        */
  e_startcmd_rows reason;      /* why Run it is missing                             */
  e_startcmd_rows own;         /* what "Use mine" starts, or that there is none     */
+ e_startcmd_rows head;        /* the question, read in the pages of a low screen   */
+ e_startcmd_rows folder;      /* the folder, likewise                              */
 } e_startcmd_parts;
 
 /** e_startcmd_parts_free - Free the rows of the parts. */
@@ -2331,6 +2420,21 @@ static void e_startcmd_parts_free(e_startcmd_parts *p)
  e_startcmd_rows_free(&p->lines);
  e_startcmd_rows_free(&p->reason);
  e_startcmd_rows_free(&p->own);
+ e_startcmd_rows_free(&p->head);
+ e_startcmd_rows_free(&p->folder);
+}
+
+/**
+ * e_startcmd_folder_add - The folder the answer is kept for, in one row, cut as the tall box cuts it.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_startcmd_folder_add(e_startcmd_rows *r, const char *folder, int width)
+{
+ char line[E_STARTCMD_LINE_MAX], row[E_STARTCMD_LINE_MAX];
+
+ WPE_FMT_SHOWN(line, E_STARTCMD_FOLDER_FMT, folder);
+ e_startcmd_fit(line, width, row, sizeof row, folder);
+ return(e_startcmd_rows_push(r, wpe_fmt_dup("%s", row), E_STARTCMD_MARGIN));
 }
 
 /** e_startcmd_own_add - The user's own setting, as the box names it.  Return: 0, or -1 out of memory. */
@@ -2366,6 +2470,10 @@ static int e_startcmd_parts_make(e_startcmd_parts *p, const e_startcmd_view *v, 
   rc = e_startcmd_rows_add(&p->reason, v->reason, E_STARTCMD_MARGIN, width);
  if (rc == 0)
   rc = e_startcmd_own_add(&p->own, v->own, width);
+ if (rc == 0)
+  rc = e_startcmd_rows_add(&p->head, v->head, E_STARTCMD_MARGIN, width);
+ if (rc == 0)
+  rc = e_startcmd_folder_add(&p->folder, v->folder, width);
  return(rc);
 }
 
@@ -2404,6 +2512,13 @@ static void e_startcmd_title(char *title, size_t n, const char *source, int xa, 
  (void)wpe_fit_line(title, n, room, parts, E_STARTCMD_TITLE_PARTS);
 }
 
+/* How tall the screen is for this box. */
+typedef enum {
+ E_STARTCMD_TALL,      /* the question and the folder stand above and below what is read   */
+ E_STARTCMD_LOW,       /* they are read in the pages, so the buttons stay on the screen    */
+ E_STARTCMD_TINY_BOX   /* no row to read on: one sentence, his own setting and Cancel      */
+} E_StartcmdHeight;
+
 /* One drawing of the question's box: everything it says, or one page of it. */
 typedef struct {
  e_startcmd_parts *parts;
@@ -2411,6 +2526,8 @@ typedef struct {
  int gap;        /* 1 when the blank rows between the parts are kept, 0 on a short screen */
  int body;         /* the rows between the question and Folder:                             */
  int page, pages;  /* which page, from 0; one page is the whole box, with no page row        */
+ int width;        /* the box's width the rows of @parts were last laid out for, 0 before   */
+ E_StartcmdHeight height_class;   /* how much of the box this screen has rows for           */
  int offer_run;    /* Run it is on this page: everything was read, and nothing withholds it   */
  int run_ok;       /* Run it may be offered at all: something to run, and nothing withholds it */
  int letters_off;  /* it opened by itself: no plain letter answers it, on any page           */
@@ -2450,19 +2567,40 @@ static void e_startcmd_body_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, 
  * The sentence that says why Run it is missing comes first, so a user who
  * does not read on has seen it.
  */
-static void e_startcmd_page_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, int from, int rows)
+static void e_startcmd_page_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, E_StartcmdHeight tall,
+                                 int from, int rows)
 {
- const e_startcmd_rows *part[] = { &p->reason, &p->command, &p->lines, &p->own };
+ int low = tall == E_STARTCMD_LOW;
+ const e_startcmd_rows *part[] = { &p->reason, low ? &p->head : NULL, &p->command, &p->lines, &p->own,
+                                   low ? &p->folder : NULL };
  int i, to = from + rows, first;
 
  for (i = 0; i < (int)(sizeof part / sizeof part[0]); i++)
  {
+  if (!part[i])
+   continue;
   first = from > 0 ? from : 0;
   if (to > first)
    e_startcmd_rows_draw(o, y + first - from, part[i], first, to);
   from -= part[i]->n;
   to -= part[i]->n;
  }
+}
+
+/**
+ * e_startcmd_add_page_words - Put the page's number before the buttons.
+ * @o/@y: the box and the row; @line: the words; @room: the cells they have from the text's margin.
+ *
+ * In a narrow box "10/12" is wider than that room; it starts next to the frame then, so the number stays.
+ */
+static void e_startcmd_add_page_words(W_OPTSTR *o, int y, char *line, int room)
+{
+ int len = (int)strlen(line);
+
+ if (len <= room)
+  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ else if (len <= room + E_STARTCMD_MARGIN - 2)   /* the blank before them is off the frame */
+  e_add_txtstr(2, y, line, o);
 }
 
 /**
@@ -2484,8 +2622,7 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
  WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
  if ((int)strlen(line) > room)
   WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_SHORT_FMT, s->page + 1, s->pages);
- if ((int)strlen(line) <= room)
-  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ e_startcmd_add_page_words(o, y, line, room);
  if (s->page > 0)
   e_add_bttstr(back_x, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
  if (s->page + 1 < s->pages)
@@ -2516,34 +2653,59 @@ static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
  return(ret);
 }
 
+/** e_startcmd_box_height - The rows the box takes, frame included, on a screen of the sheet's kind. */
+static int e_startcmd_box_height(const e_startcmd_sheet *s)
+{
+ int page_row = s->pages > 1 ? E_STARTCMD_PAGE_ROWS : 0;
+
+ if (s->height_class == E_STARTCMD_TINY_BOX)
+  return(E_STARTCMD_TINY_ROWS);
+ if (s->height_class == E_STARTCMD_LOW)
+  return(E_STARTCMD_LOW_CHROME_ROWS + page_row + s->body);
+ return(E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * s->gap + page_row + s->body);
+}
+
 /**
- * e_startcmd_sheet_fill - Put the box, or one page of it, in a dialog: frame, title, words and buttons.
- * @o: the dialog; @v: the view; @s: the drawing; @title/@title_size: the storage the dialog keeps the title in.
+ * e_startcmd_fill_low - The words and buttons of a low screen: the page, the row of a key too soon, the answers.
  *
- * Run at the opening and by e_startcmd_rebuild when the screen changes size.
+ * What the user gets: every answer stays on the screen; the question and the folder are read in the pages.
  */
-static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e_startcmd_sheet *s,
-                                  char *title, size_t title_size)
+static void e_startcmd_fill_low(W_OPTSTR *o, const e_startcmd_view *v, const e_startcmd_sheet *s)
+{
+ int top = s->pages > 1 ? 1 + E_STARTCMD_PAGE_ROWS : 1;
+
+ e_startcmd_page_draw(o, top, s->parts, s->height_class, s->page * s->body, s->body);
+ o->guard_row = top + s->body;
+ e_startcmd_add_buttons(o, o->guard_row + 1, s->offer_run, v->offer_mine);
+ if (s->pages > 1)
+  e_startcmd_add_page_row(o, 1, s);
+}
+
+/**
+ * e_startcmd_fill_tiny - No row to read on: say why Run it is not there, and give the other answers.
+ *
+ * What the user gets: a reason that no taller window would lift (the screen's width, a plan too long to read)
+ * is the one said; else the rows the text needs.
+ */
+static void e_startcmd_fill_tiny(W_OPTSTR *o, const e_startcmd_view *v, int text_w)
+{
+ const char *why = v->reason && *v->reason ? v->reason : E_STARTCMD_TINY;
+
+ e_startcmd_add_line(o, 1, why, text_w, NULL);
+ o->guard_row = 1;
+ e_startcmd_add_buttons(o, E_STARTCMD_TINY_ROWS - 2, 0, v->offer_mine);
+}
+
+/** e_startcmd_fill_tall - The question, the text in one box or a page of it, the folder and the answers. */
+static void e_startcmd_fill_tall(W_OPTSTR *o, const e_startcmd_view *v, const e_startcmd_sheet *s, int text_w)
 {
  char line[E_STARTCMD_LINE_MAX];
- int width = e_startcmd_box_width(), text_w = width - 2 * E_STARTCMD_MARGIN, y;
- int paged = s->pages > 1, height = E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * s->gap + s->body;
+ int paged = s->pages > 1, y;
 
- if (paged)
-  height += E_STARTCMD_PAGE_ROWS;
- o->xa = (MAXSCOL - width) / 2;
- o->xe = o->xa + width;
- o->ya = (MAXSLNS - height) / 2;
- if (o->ya < 1)
-  o->ya = 1;
- o->ye = o->ya + height - 1;
- o->bgsw = 0;
- e_startcmd_title(title, title_size, v->source, o->xa, o->xe);
- o->name = title;
  e_startcmd_add_line(o, 1 + s->gap, v->head, text_w, NULL);
  y = 2 + 2 * s->gap;
  if (paged)
-  e_startcmd_page_draw(o, y + E_STARTCMD_PAGE_ROWS, s->parts, s->page * s->body, s->body);
+  e_startcmd_page_draw(o, y + E_STARTCMD_PAGE_ROWS, s->parts, s->height_class, s->page * s->body, s->body);
  else
   e_startcmd_body_draw(o, y, s->parts, s->gap);
  y = o->ye - o->ya - 3 - 2 * s->gap;      /* Folder:, the guard's row, the buttons and the frame end the box */
@@ -2553,6 +2715,55 @@ static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e
  e_startcmd_add_buttons(o, y + 2 + 2 * s->gap, s->offer_run, v->offer_mine);
  if (paged)
   e_startcmd_add_page_row(o, 2, s);
+}
+
+/**
+ * e_startcmd_sheet_fill - Put the box, or one page of it, in a dialog: frame, title, words and buttons.
+ * @o: the dialog; @v: the view; @s: the drawing; @title/@title_size: the storage the dialog keeps the title in.
+ *
+ * Run at the opening and by e_startcmd_rebuild when the screen changes size.
+ */
+static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e_startcmd_sheet *s,
+                                  char *title, size_t title_size)
+{
+ int width = e_startcmd_box_width(), text_w = width - 2 * E_STARTCMD_MARGIN;
+ int height = e_startcmd_box_height(s);
+
+ o->xa = (MAXSCOL - width) / 2;
+ o->xe = o->xa + width;
+ o->ya = (MAXSLNS - height) / 2;
+ if (o->ya < 1)
+  o->ya = 1;
+ o->ye = o->ya + height - 1;
+ o->bgsw = 0;
+ e_startcmd_title(title, title_size, v->source, o->xa, o->xe);
+ o->name = title;
+ if (s->height_class == E_STARTCMD_TINY_BOX)
+  e_startcmd_fill_tiny(o, v, text_w);
+ else if (s->height_class == E_STARTCMD_LOW)
+  e_startcmd_fill_low(o, v, s);
+ else
+  e_startcmd_fill_tall(o, v, s, text_w);
+}
+
+/**
+ * e_startcmd_reading_row - The row of text the user is reading, for the layout about to be chosen.
+ * @s: the sheet as he last saw it; its parts are cut for the width now.
+ *
+ * What the user gets: after a new size he is never past a row he has not seen.  A wider box cuts the text
+ * into fewer rows, so it is read from the start again; a low screen had the question in its pages, which a
+ * taller one does not, so those rows are not counted.
+ * Return: the row, counted over the pages; 0 when the box was not paged or is wider now.
+ */
+static int e_startcmd_reading_row(e_startcmd_sheet *s)
+{
+ int width = e_startcmd_box_width(), wider = width > s->width;
+ int row = s->pages > 1 ? s->page * s->body : 0;
+
+ s->width = width;
+ if (s->height_class == E_STARTCMD_LOW)
+  row -= s->parts->head.n;
+ return(wider || row < 0 ? 0 : row);
 }
 
 /**
@@ -2568,11 +2779,12 @@ static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e
 static void e_startcmd_choose_layout(e_startcmd_sheet *s)
 {
  int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS;
- int first_row = s->pages > 1 ? s->page * s->body : 0;      /* where he is reading, counted in rows of text */
+ int first_row = e_startcmd_reading_row(s);                 /* where he is reading, counted in rows of text */
  int rows;
 
  s->pages = 1;
  s->page = 0;
+ s->height_class = E_STARTCMD_TALL;
  for (s->gap = 1; s->gap >= 0; s->gap--)     /* the blank rows go first */
  {
   s->body = e_startcmd_body_rows(s->parts, s->gap);
@@ -2586,7 +2798,17 @@ static void e_startcmd_choose_layout(e_startcmd_sheet *s)
  rows = e_startcmd_body_rows(s->parts, 0);
  s->body = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS - E_STARTCMD_PAGE_ROWS;
  if (s->body < 1)
-  s->body = 1;                 /* the frame does not fit either: the dialog takes Esc alone */
+ {
+  s->height_class = E_STARTCMD_LOW;
+  s->body = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_LOW_CHROME_ROWS - E_STARTCMD_PAGE_ROWS;
+  rows += s->parts->head.n + s->parts->folder.n;
+ }
+ if (s->body < 1)
+ {
+  s->height_class = E_STARTCMD_TINY_BOX;
+  s->offer_run = 0;
+  return;
+ }
  s->pages = (rows + s->body - 1) / s->body;
  s->page = first_row / s->body;
  if (s->page >= s->pages)

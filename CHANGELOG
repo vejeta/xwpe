@@ -160,6 +160,29 @@ Bugs fixed in 1.6.x:
 * With a git older than 2.31 (Debian 11, Ubuntu 20.04) the assistant could write
   into your hooks folder without asking when its name has a space: the editor
   asked git in words that this git does not know.
+* X11 and Wayland: with a dialog open, the scroll bars of the window behind
+  it could turn into the character-cell bars until the dialog closed.
+* On a screen under 12 rows the File Manager drew its lists over the status
+  row.  It stays inside its frame now.  A row of key words that ended at the
+  frame could paint over it.
+* The question about a folder's command, read in pages: a window made wider or
+  taller could skip rows, and Run it then stood after text never shown.  A
+  narrow box kept no page number from page 10 on, a row could end inside an
+  escape such as \u0301, and the smallest box blamed the rows when the width
+  held Run it back.
+* The list of windows showed no entry on a screen of 6 or 7 rows.
+* The question about a command a folder sets cut its rows in the middle of
+  words.  A row ends after a blank now, where it has one.
+* On a screen under 40 columns the File Manager's two lists showed a few
+  letters of each name.  It shows one list at a time now, whole, names the
+  key that goes to the other, and shows both again when the screen is made
+  wider.
+* On a screen of 8 or 9 rows, the question about a command a folder sets showed
+  no button.  Its answers stay on the screen now and the text is read in pages.
+  On 6 or 7 rows it says that Run it needs 8 rows.
+* On a small screen the list of windows and the Project window stood half past
+  the screen, title and buttons with it.  They are moved and cut to the screen
+  now, and their buttons stand close together where the rows are few.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

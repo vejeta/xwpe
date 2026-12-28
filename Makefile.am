@@ -3280,6 +3280,22 @@ EXTRA_DIST = \
   tests/test_start_question.py \
   tests/test_start_question_boxes.py \
   tests/test_start_question_net.py \
+  tests/test_start_question_words.py \
+  tests/test_start_question_mends.py \
+  tests/x11/test_start_question_mends.py \
+  tests/wayland/test_start_question_mends.py \
+  tests/test_start_question_low.py \
+  tests/x11/test_start_question_low.py \
+  tests/wayland/test_start_question_low.py \
+  tests/test_list_window_small.py \
+  tests/x11/test_list_window_small.py \
+  tests/wayland/test_list_window_small.py \
+  tests/test_file_manager_low.py \
+  tests/x11/test_file_manager_low.py \
+  tests/wayland/test_file_manager_low.py \
+  tests/test_file_manager_one_list.py \
+  tests/x11/test_file_manager_one_list.py \
+  tests/wayland/test_file_manager_one_list.py \
 tests/stubs/slowbuild/gcc \
   tests/test_commands_narrow_and_wide.py \
   tests/test_compile.py \
@@ -4293,6 +4309,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
+  tests/wayland/test_scrollbar_under_box.py \
   tests/wayland/test_window_zoom_redraw.py \
   tests/wayland/test_window_title_cluster.py \
   tests/wayland/test_window_title_fit.py \
@@ -4474,6 +4491,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_window_life.py \
   tests/x11/test_window_no_file.py \
   tests/x11/test_scrollbar_pixels.py \
+  tests/x11/test_scrollbar_under_box.py \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_window_title_cluster.py \
   tests/x11/test_window_title_fit.py \

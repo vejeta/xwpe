@@ -18,6 +18,7 @@ CANCEL = "Esc:Cancel"
 CHDIR = "Alt-C:ChDir"
 WIDE = 50                 # the columns from which Cancel, ChDir and the action all fit
 CANCEL_FROM = 40          # the columns from which Cancel fits beside the longest action
+TWO_LISTS_FROM = 40       # under it one list shows at a time (tests/test_file_manager_one_list.py)
 
 WINDOWS = [
     ("file-manager", ALT.FILE, "m", None, "MKdir"),
@@ -87,9 +88,10 @@ def test_the_key_row_shows_what_fits_whole_and_keeps_cancel_and_the_action(tmp_p
     cols, rows = size
     with WpeSession(str(tmp_path), SEED, filename="t.c", cols=cols, rows=rows, wait=1.5) as s:
         s.menu(menu, letter)
-        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        two = cols >= TWO_LISTS_FROM
+        assert wait_screen(s, "Directory:" if two else "Name:", tmo=10), _screen(s)
         shown = _screen(s)
-        assert "DirTree:" in shown and "Files:" in shown, "a label of the lists is cut:\n" + shown
+        assert "Files:" in shown and ("DirTree:" in shown) == two, "a label of the lists is cut:\n" + shown
         if cols >= CANCEL_FROM:
             assert CANCEL in shown, "no Cancel in the key row:\n" + shown
         if action is not None:
@@ -114,7 +116,7 @@ def test_a_window_too_low_for_its_key_row_is_named_by_the_bottom_bar_and_by_f1(t
     cols, rows = TOO_LOW
     with WpeSession(str(tmp_path), SEED, filename="t.c", cols=cols, rows=rows, wait=1.5) as s:
         s.menu(ALT.FILE, "a")
-        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        assert wait_screen(s, "Name:", tmo=10), _screen(s)       # 30 columns: the files' side alone
         assert CANCEL not in _screen(s), "the window has a key row after all:\n" + _screen(s)
         bar = s.display()[-1]
         assert "F1 Help" in bar and "Save" in bar and "Quit" in bar, repr(bar)
