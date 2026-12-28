@@ -59,12 +59,14 @@ class Engine:
         wait_lead = "read _ < %s\n" % self.lead if lead_gate else ""
         self.starts = tmp_path / "starts.txt"
         self.prompts = tmp_path / "prompts.txt"     # what the editor handed each start, one after the other
+        texts = [first] + (later if isinstance(later, list) else [first if later is None else later])
+        cases = "".join("%s) cat <<'EOF_%d'\n%s\nEOF_%d\n;;\n"
+                        % ("*" if n == len(texts) else n, n, records(text), n) for n, text in enumerate(texts, 1))
         script = ("#!/bin/sh\necho \"$*\" > %s\necho $$ > %s\necho start >> %s\ncat >> %s\n%s"
                   "cat <<'EOF_FIRST'\n%s\nEOF_FIRST\nread _ < %s\ntouch %s\n"
-                  "if [ \"$(grep -c . %s)\" -gt 1 ]; then\ncat <<'EOF_LATER'\n%s\nEOF_LATER\n"
-                  "else\ncat <<'EOF_RECORDS'\n%s\nEOF_RECORDS\nfi\n"
+                  "case $(grep -c . %s) in\n%sesac\n"
                   % (self.argv, self.pid, self.starts, self.prompts, wait_lead, json.dumps(init), self.more,
-                     self.did_more, self.starts, records(first if later is None else later), records(first)))
+                     self.did_more, self.starts, cases))
         stub = self.bin / "claude"
         stub.write_text(script)
         stub.chmod(0o755)
@@ -306,18 +308,18 @@ def _start_the_queued_request_after_the_review(s, tmp_path, eng):
         "it did not start:\n" + "\n".join(s.display())
 
 
-def _web_engine(tmp_path, reply):
-    """A stand-in that asks for @reply first and says it is done afterwards, the web on; (engine, xwperc)."""
-    eng = Engine(tmp_path, _record(tools=["Read"]), reply=reply, later="done")
+def _web_engine(tmp_path, reply, later="done"):
+    """A stand-in that asks for @reply first and says @later afterwards, the web on; (engine, xwperc)."""
+    eng = Engine(tmp_path, _record(tools=["Read"]), reply=reply, later=later)
     cfg = tmp_path / ".config" / "xwpe"
     cfg.mkdir(parents=True, exist_ok=True)
     (cfg / "xwperc").write_text("[Programming]\nAIWeb : on\n")
     return eng, cfg / "xwperc"
 
 
-def _web_session(tmp_path, eng):
+def _web_session(tmp_path, eng, **env):
     return WpeSession(str(tmp_path), SEED, rows=TALL,
-                      env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="auto"))
+                      env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="auto", **env))
 
 
 # @scenario SC-ai-sandbox-webswitch-16
@@ -339,12 +341,62 @@ def test_the_web_turned_off_ends_the_command_that_holds_it(tmp_path):
         assert wait_until(s, lambda: _starts(eng) == 2 and eng.still_there(), 30, what="the task to go on"), \
             "\n".join(s.display())
         assert ENDED_COMMAND in eng.prompts.read_text(), "the model was not told:\n" + eng.prompts.read_text()
-        screen = "\n".join(pane_text_with_history(s, [ENDED_COMMAND]))
+        screen = "\n".join(pane_text_with_history(s, [ENDED_COMMAND, "run_command failed"]))
         assert eng.open_gate(s, eng.more), "the second step never waited"
         _start_the_queued_request_after_the_review(s, tmp_path, eng)
         argv = eng.argv.read_text()
     assert ENDED_COMMAND in screen, "the pane does not say so:\n" + screen
+    assert "run_command failed" not in screen, "it was also told as a failure:\n" + screen
     assert "WebSearch" in argv.split("--disallowedTools")[-1], "the queued request had the web: " + argv
+
+
+# @scenario SC-ai-sandbox-webswitch-18
+def test_a_command_whose_network_is_closed_runs_on_when_the_web_is_turned_off(tmp_path):
+    """After a read the command runs with no network: the switch has nothing of it to take back."""
+    gate, done = tmp_path / "command.gate", tmp_path / "command-done"
+    os.mkfifo(gate)
+    eng, xwperc = _web_engine(tmp_path, "TOOL read_file t.c",
+                              later=["TOOL run_command read x < %s; touch %s" % (gate, done), "done"])
+    with _web_session(tmp_path, eng) as s:
+        _start_task(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        assert eng.open_gate(s, eng.more), "the first step never waited"
+        assert wait_until(s, lambda: _starts(eng) == 2 and eng.still_there(), 30, what="the step after the read")
+        assert eng.open_gate(s, eng.more), "the second step never waited"
+        assert wait_until(s, lambda: _running(str(gate)), 30, what="the command"), "\n".join(s.display())
+        _turn_the_web(s, xwperc, "off")
+        assert eng.open_gate(s, gate), "the command was ended"
+        assert wait_until(s, lambda: _starts(eng) == 3 and eng.still_there(), 30, what="the task to go on"), \
+            "\n".join(s.display())
+        prompts = eng.prompts.read_text()
+    assert done.exists() and ENDED_COMMAND not in prompts, "the command was ended:\n" + prompts
+
+
+UNSANDBOXED = ("this system cannot close a command's network, and a program that detached itself runs on")
+
+
+# @scenario SC-ai-sandbox-webswitch-19
+def test_without_a_sandbox_the_pane_does_not_say_that_everything_was_ended(tmp_path):
+    held, began = tmp_path / "held-detached", tmp_path / "began"
+    held.write_text("")
+    # The detached program ends by itself (an alarm), so the row leaves nothing running.
+    detach = "import os, signal; os.setsid(); signal.alarm(120); signal.pause()"
+    eng, xwperc = _web_engine(tmp_path, "TOOL run_command python3 -c '%s' %s & touch %s; wait" % (detach, held, began))
+    with _web_session(tmp_path, eng, XWPE_AI_CONTAIN_FORCE="none") as s:
+        _start_task(s)
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        assert eng.open_gate(s, eng.more), "the first step never waited"
+        assert wait_until(s, lambda: began.exists() and _running(str(held)), 30, what="the command"), \
+            "\n".join(s.display())
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, lambda: _starts(eng) == 2 and eng.still_there(), 30, what="the task to go on"), \
+            "\n".join(s.display())
+        assert _running(str(held)), "the row's premise: the detached program runs on"
+        prompts = eng.prompts.read_text()
+        screen = "\n".join(pane_text_with_history(s, [UNSANDBOXED, "goes on without the web"]))
+    assert UNSANDBOXED in prompts, "the model was not told the truth:\n" + prompts
+    assert UNSANDBOXED in screen, "the pane does not say so:\n" + screen
+    assert "goes on without the web" not in screen, screen
 
 
 @pytest.mark.parametrize("kind,start", [("task", _start_task), ("chat", _start_chat)])

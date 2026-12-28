@@ -133,7 +133,9 @@ Bugs fixed in 1.6.x:
 * Switching the web off while a command of the assistant ran with the open
   network left it running, up to its time limit, and a page being fetched still
   reached the model.  Both are now ended at once, the pane says so, and the work
-  goes on without the web.
+  goes on without the web.  Without a sandbox the pane says that a program that
+  detached itself runs on; a hosted command of your own is said to keep its
+  network.
 * A hosted engine that ended by itself in its first turn took the talk with it,
   though it had named its session.  /resume now goes on with it.
 * With a file open from a network mount that had stopped answering, nothing
