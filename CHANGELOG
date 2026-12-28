@@ -112,6 +112,10 @@ Bugs fixed in 1.6.x:
   through a link.  Press it again after ten seconds; a folder that stays
   silent through many tries is given up, and the box says to use Save As into
   a folder of this machine.
+* A mount that had stopped answering inside the project froze the assistant
+  and the editor with it, at the checkpoint or when a command ended.  Such a
+  folder is now asked first and left out, and the review names it.  A git
+  project still waits for git itself, which you can stop.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says
   which folder each came from.

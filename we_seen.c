@@ -521,6 +521,18 @@ int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
  return(wpe_seen_look_at(dirfd, leaf, follow, s));
 }
 
+int wpe_seen_is_mount_point(int dirfd, const char *leaf)
+{
+#if WPE_SEEN_USE_STATX
+ WpeSeen s;
+
+ return(seen_statx_mount(dirfd, leaf, AT_SYMLINK_NOFOLLOW, &s));
+#else
+ (void)dirfd; (void)leaf;
+ return(0);
+#endif
+}
+
 /**
  * wpe_seen_look_name - Record what a path names.
  * @follow: 1 to look at what a final link leads to, 0 at the name itself.

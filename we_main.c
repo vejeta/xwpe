@@ -510,6 +510,7 @@ static void e_write_hooks_set(void)
  wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
  wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
  wpe_write_set_far_hook(wpe_far_answers_asked, wpe_far_asks_no_more);   /* a Save asks a folder first */
+ wpe_read_set_far_hook(wpe_far_answers);        /* and a walk asks a mount point before it enters */
 }
 
 #ifdef WPE_AI

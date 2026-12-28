@@ -19,7 +19,7 @@ pytest.importorskip("pyte")
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
-from procinfo import descendants, descriptor_targets  # noqa: E402
+from procinfo import command_line, descendants, descriptor_targets  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
@@ -51,6 +51,7 @@ KILL_AT_S = 0.5                    # inside the wait for a folder, time enough f
 SECOND_SIGNAL_WHILE_COPYING_S = 3.5  # after the question's wait and one copy's, with copies left
 NAMED_AT_START = "could not write beside your files"
 END_DEADLINE_S = 10                # the editor has closed or ended this long after the key
+ASSISTANT_DEADLINE_S = 30          # a run's checkpoint and review, each asking the folder that is silent
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
 ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
@@ -731,3 +732,55 @@ def test_a_second_signal_ends_a_hung_copy_and_names_the_copies_written(tmp_path)
         said = bytes(w.raw).decode("utf-8", "replace")
     assert "other.txt.ESV saved!" in said, said[-600:]
     assert _read(tmp_path / "other.txt.ESV").startswith("ONE")
+
+
+def _assistant_in_the_project(tmp_path, command, contain):
+    """The assistant's settings for a mock run of one command in the folder the editor started in; @contain "none"
+    runs it bare, "" in the sandbox the system gives."""
+    return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
+            "XWPE_AI_CONTAIN_FORCE": contain, "XWPE_AI_TRACE": str(tmp_path / "trace"),
+            "XWPE_AI_MOCK_REPLY": "TOOL run_command %s\n@@END@@TURN@@DONE ok" % command}
+
+
+def _ask_the_assistant(w):
+    w.key(ALT.AI)
+    w.key("g", delay=0.5)
+    w.key("work")
+    w.key("\r", delay=0.3)
+
+
+def _trace(tmp_path):
+    return _read(tmp_path / "trace") if (tmp_path / "trace").exists() else ""
+
+
+def _running(w, script):
+    return any(script in (command_line(pid) or "") for pid in descendants(w.proc.pid))
+
+
+@dead_mount
+@pytest.mark.parametrize("dies", ["before the run", "while a command runs"])
+@pytest.mark.parametrize("contain", ["none", ""], ids=["bare", "sandbox"])
+def test_the_assistant_leaves_a_dead_mount_of_the_project_out_and_says_so(tmp_path, monkeypatch, dies, contain):
+    """The dead folder is inside the project the assistant walks, before and after the command."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "job.py").write_text("import time\ntime.sleep(4)\n")
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", contain)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _type_into(w, "ONE")
+        if dies == "before the run":
+            flag.touch()
+        _ask_the_assistant(w)
+        if dies != "before the run":
+            assert wait_until(w, lambda: _running(w, "job.py"), END_DEADLINE_S, what="the command"), _screen(w)
+            flag.touch()
+        note = str(tmp_path / "mnt")
+        assert wait_until(w, lambda: any(" note " in line and line.endswith(note) for line in
+                                         _trace(tmp_path).splitlines()), ASSISTANT_DEADLINE_S,
+                          what="the review to name the folder"), _screen(w) + _trace(tmp_path)[-3000:]
+        w._read_for(SECOND_SIGNAL_AT_S + 0.5, 0)     # a review's question takes no key in its first second
+        w.key(ESC, delay=1.0)                         # "later", when the run left a change to ask about
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+    assert "TWO" in _read(tmp_path / "local.txt.ESV")
