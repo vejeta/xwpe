@@ -19159,7 +19159,8 @@ static int ai_mp_look_instead(ai_model_picker *p)
 static void ai_mp_say_silent(const ai_model_picker *p, const char *why, char *out, size_t n)
 {
  if (p->look == AI_LOOK_OFFERED)
-  (void) wpe_fmt_shown(out, n, "Nothing answered at the Endpoint: %s.  An empty Endpoint makes Alt-M look "
+  /* The listing's reason first: it names the address, and stands on the box's first row. */
+  (void) wpe_fmt_shown(out, n, "%s.  Nothing answered at the Endpoint; an empty Endpoint makes Alt-M look "
                        "for servers on this computer.", why);
  else
   (void) wpe_fmt_shown(out, n, "%s", why);
