@@ -11342,9 +11342,9 @@ static int e_d_dap_exit_code(long *code)
 static void e_d_dap_exit_line(char *msg, size_t n, long code)
 {
  if (e_deb_type == DEB_DAP && g_dap && e_dap_exit_code_may_be_signal(g_dap))
-  snprintf(msg, n, E_D_DAP_EXIT_OR_SIGNAL_FMT, code, code);
+  (void)wpe_fmt_shown(msg, n, E_D_DAP_EXIT_OR_SIGNAL_FMT, code, code);
  else
-  snprintf(msg, n, E_D_EXIT_CODE_FMT, code);
+  (void)wpe_fmt_shown(msg, n, E_D_EXIT_CODE_FMT, code);
 }
 
 /**
