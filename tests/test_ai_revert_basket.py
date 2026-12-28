@@ -520,6 +520,47 @@ def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left)
         _f_takes_the_old_text(ws)
 
 
+# @scenario SC-ai-revert-basket-49
+@pytest.mark.parametrize("left", ["untouched", "empty", "beginning", "whole"])
+@pytest.mark.parametrize("way", ["back", "again"])
+@GIT
+def test_a_kill_in_the_way_back_or_the_revert_after_it_costs_none_of_his_texts(tmp_path, git, way, left):
+    """Killed while the first of two files is written, whichever way: the next start has a review, and r there puts
+    both of his texts back.  They were committed nowhere."""
+    run, names = "the run's first\nthe run's second\n", ("0.txt", "1.txt")
+    ws = _ws(tmp_path, "true", git)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (n, run) for n in names) + "DONE ok"
+    for n in names:
+        (ws.dir / n).write_text("committed\n")
+    if git:
+        ws.commit(*names)
+    his = {n: "his only text of %s\nand more\n" % n for n in names}
+    for n in names:
+        (ws.dir / n).write_text(his[n])
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    hold = "in-hand-" + way
+    ws.env["XWPE_AI_MOCK_HOLD"] = "%s=%s" % (hold, fifo)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        _again(ws)
+        if way == "again":
+            _r(ws, 2)
+            _again(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold " + hold in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    writes = run if way == "back" else his["0.txt"]
+    if left != "untouched":
+        (ws.dir / "0.txt").write_text({"empty": "", "beginning": writes[:9], "whole": writes}[left])
+    if (way, left) != ("back", "untouched"):      # nothing was written then: there is nothing to put back
+        _next_start(ws, "r")
+    assert {n: (ws.dir / n).read_text() for n in names} == his
+
+
 def _f_takes_the_old_text(ws, name="0.txt", old="one\ntwo\n"):
     """A start at which the review is offered still, and f, then n, puts the old text back."""
     with ws.start() as s:

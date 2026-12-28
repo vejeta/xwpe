@@ -103,6 +103,12 @@ def parent_death_signal():
     return sys.platform.startswith(("linux", "freebsd"))
 
 
+def path_as_seen_by(pid, path):
+    """A name of @path in the mounts of the process @pid, that this process
+    can open.  Linux only: a row that has mounts of its own is there."""
+    return "%s/%d/root%s" % (PROC_ROOT, pid, path)
+
+
 def has_procfs():
     """True where /proc describes processes the Linux way, i.e. on Linux;
     elsewhere the answers come from ps(1).  NetBSD mounts a /proc with a

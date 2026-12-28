@@ -204,6 +204,9 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #                       left in his index: the paths it added to git for the commit (never a record of the review)
 #   ws_back            the way back from a revert, while the files are put back: a list of we_ai_kept.c's own kind
 #                       that becomes ck_kept when the review is over; it decides nothing about the revert itself
+#   ws_stands           what stood at the files of the way back when he took it, and
+#   ws_other            the assistant's texts of it: both lists of we_ai_kept.c's own kind, for an editor that is killed
+#   ws_half             the files a revert could not write to their end, with what it left there: his old texts are owed
 #   ws_answered         the files he said yes to in a review he left for later: his answer, not a record of the run
 #   ck_aside           the folders of the reviews put aside for another task: where each is on disk, and no path of a
 #                       run; the list in the folder is read by the one reader of a kept review
@@ -239,7 +242,7 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #   ws_new_closed       the folders the run made and closed, as the walk of this look met them: each has a row and a note
 #   ws_shown            the files the review named, while r is at work: r takes no other one away; it says nothing of what became of a path
 #   ws_heap             the review's folder in the wastebasket (we_fileop.h owns it): a descriptor, a name and counts
-FILE_SCOPE_ALLOWED="ws_heap ws_shown ws_new_closed ws_ways ws_back_made ws_stays ws_remains ws_rest ws_opened ck_bits ck_objects ck_folders_then ws_new_folders ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_live ws_turn ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
+FILE_SCOPE_ALLOWED="ws_heap ws_shown ws_new_closed ws_ways ws_back_made ws_stays ws_remains ws_rest ws_opened ck_bits ck_objects ck_folders_then ws_new_folders ck_bits_rows ck_bits_names ws_back ws_stands ws_other ws_half ws_answered ck_aside ws_cut ws_live ws_turn ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

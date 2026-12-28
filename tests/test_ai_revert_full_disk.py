@@ -12,12 +12,13 @@ import pathlib
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
 
 import pytest
 
+import gui_owner
 import host_git
+import procinfo
 import wpe_driver
 from build_config import requires
 from host_tools import mount_program, needs
@@ -25,7 +26,7 @@ from test_ai_contain_d185_commit import COMMIT_ENDS
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_revert_basket import GIT, _again, _killed_at, _r, _review, _ws
 from test_ai_review_kept import ALT_X
-from wpe_driver import ALT, pane_text_with_history, wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_screen, wait_until
 
 F3 = "\033OR"                                 # File -> File-Manager
 
@@ -46,12 +47,14 @@ class SmallDisk:
         mount = shlex.quote(mount_program())
         script = ('%s -t tmpfs -o size=%s tmpfs "$2" && mkdir "$2/ws" && cp -a "$1/." "$2/ws/" && '
                   '%s --bind "$2/ws" "$1" && echo ready && read line' % (mount, DISK, mount))
-        self.holder = subprocess.Popen([unshare, "-Urm", "--propagation", "private", "sh", "-c", script, "sh",
-                                        str(ws.dir), str(disk)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.owned = gui_owner.current().launch(
+            [unshare, "-Urm", "--propagation", "private", "sh", "-c", script, "sh", str(ws.dir), str(disk)],
+            gui_owner.tool_env(), str(tmp_path), str(tmp_path), "tool", "the small disk", stdio=gui_owner.PIPES)
+        self.holder = self.owned.proc
         assert self.holder.stdout.readline() == b"ready\n", "the small disk was not mounted"
         self.host = ws.dir                                                       # the folder as the editor sees it
-        self.dir = pathlib.Path("/proc/%d/root%s" % (self.holder.pid, ws.dir))   # and as the row does
-        self.filler = pathlib.Path("/proc/%d/root%s" % (self.holder.pid, disk)) / "filler"
+        self.dir = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, ws.dir))      # and as the row does
+        self.filler = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, disk)) / "filler"
         folder = tmp_path / "editor"
         folder.mkdir()
         editor = folder / "wpe"
@@ -78,6 +81,7 @@ class SmallDisk:
     def end(self):
         self.holder.stdin.close()
         self.holder.wait(timeout=30)
+        self.owned.end()
 
 
 RUNS = {"file": "echo run > big.txt", "link": "ln -sfn /nonexistent big.txt",
@@ -89,7 +93,8 @@ def disk_of(tmp_path, monkeypatch):
     """Make the workspace of a row whose run writes over a big file, on its small disk."""
     made = []
 
-    def make(command, git, name="big.txt"):
+    def make(command, git, name="big.txt", state_beside=False):
+        """@state_beside: the editor keeps its own files on that disk too."""
         ws = _ws(tmp_path, command, git)
         (ws.dir / name).parent.mkdir(exist_ok=True)
         (ws.dir / name).write_text("committed\n")
@@ -99,6 +104,9 @@ def disk_of(tmp_path, monkeypatch):
         disk = SmallDisk(ws, tmp_path, monkeypatch)
         made.append(disk)
         ws.dir = disk.dir
+        if state_beside:
+            (disk.filler.parent / "state").mkdir()
+            ws.env["XDG_STATE_HOME"] = str(tmp_path / "disk" / "state")
         return ws, disk
 
     yield make
@@ -263,20 +271,69 @@ def test_a_full_disk_on_the_revert_after_the_way_back_keeps_his_text(disk_of, en
         _r_puts_it_back(ws, s)
 
 
-def _saves_it_unchanged(ws, s):
-    """Open big.txt, type a letter and take it away, save: the bytes are those r left."""
+# @scenario SC-ai-revert-basket-50
+def test_with_no_room_to_keep_his_text_the_way_back_writes_nothing(disk_of):
+    """The editor's folder lies on the same disk, as in an ordinary home.  The disk is full when he takes the way back:
+    his text cannot be kept, so it is not written over, one line says why, and with room the way back is there."""
+    ws, disk = disk_of(RUNS["longer"], True, state_beside=True)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        assert (ws.dir / "big.txt").read_text() == OLD_BIG, shown(s)
+        _again(ws)
+        disk.fill()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset way back refused" in ws.trace(), 40, what="the refusal"), shown(s)
+        s._drain(0.5)
+        assert (ws.dir / "big.txt").read_text() == OLD_BIG, shown(s)
+        assert "no room to keep your texts" in shown(s), shown(s)
+        disk.free()
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "big.txt").read_text().endswith("\n40000\n"), shown(s)
+
+
+# @scenario SC-ai-revert-basket-51
+@pytest.mark.parametrize("end", ["same-start", "quit"])
+def test_after_a_cut_way_back_the_assistants_whole_text_is_offered_again(disk_of, end):
+    """The way back was cut by a full disk and r put his text back.  The next way back brings the assistant's whole
+    text, never the half one that stood there."""
+    ws, disk = disk_of(RUNS["longer"], True)
+
+    def his_text_and_the_way_back(s, reverts):
+        _r_puts_it_back(ws, s)
+        assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= reverts, 30, what="r"), shown(s)
+        _again(ws)
+        _r(ws, reverts + 1)
+        assert (ws.dir / "big.txt").read_text().endswith("\n40000\n"), shown(s)
+
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        _again(ws)
+        disk.fill()
+        _r(ws, 2)
+        disk.free()
+        if end == "same-start":
+            _again(ws)
+            his_text_and_the_way_back(s, 3)
+            return
+        _end(s, end)
+    with ws.start() as s:
+        _at_the_next_start(ws, s)
+        his_text_and_the_way_back(s, 1)
+
+
+def _saves_it_unchanged(ws, s, ends_the_line=""):
+    """Open big.txt, type a letter and take it away, save: the bytes are those r left, and @ends_the_line."""
     cut = (ws.dir / "big.txt").read_text()
-    before = (ws.dir / "big.txt").stat()
     s.key(F3, delay=1.2)
     s.key("big.txt", delay=0.6)
     s.key("\r", delay=1.5)
     s.key("x", delay=0.3)
     s.key("\x7f", delay=0.3)
-    s.key(ALT.FILE, "s", delay=0.5)
-    assert wait_until(s, lambda: (ws.dir / "big.txt").stat().st_mtime_ns != before.st_mtime_ns, 20,
-                      what="the save"), shown(s)
-    s._drain(0.5)
-    assert (ws.dir / "big.txt").read_text() == cut, "the save changed the text:\n" + shown(s)
+    saved = s.saved_text(path=str(ws.dir / "big.txt"))
+    assert saved == cut + ends_the_line, "the save changed the text:\n" + shown(s)
 
 
 # @scenario SC-ai-revert-basket-48
