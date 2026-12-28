@@ -478,7 +478,8 @@ def test_save_works_again_when_the_folder_answers_again(tmp_path, monkeypatch):
             w.key(F2, delay=2.5)
             assert wait_screen(w, NO_ANSWER, END_DEADLINE_S), _screen(w)
             w.key(ESC)
-        (tmp_path / "dead.anew").touch()
+        server, = [pid for pid in descendants(w.proc.pid) if "/dev/fuse" in (descriptor_targets(pid) or [])]
+        os.kill(server, signal.SIGUSR1)
         assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder mounted anew")
         w.key(F2, delay=3)
         assert NO_ANSWER not in _screen(w), _screen(w)

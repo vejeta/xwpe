@@ -5,9 +5,10 @@ The folder holds a.txt, b.txt, d1/x, d2/x and many/f0..f99, and takes new files 
 FLAGFILE exists no request is answered: a stat, open or read on it sleeps in the kernel,
 as on a dead network mount.  The command replaces this process.  The server ends with it,
 or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
-behind.  When FLAGFILE.anew appears the mount is taken away (lazily) and the folder mounted
-anew at the same place, answering again; what was asked of the old mount stays unanswered."""
-import ctypes, errno, os, select, signal, stat, struct, sys
+behind.  On SIGUSR1 to the server the mount is taken away (lazily), the folder is mounted
+anew at the same place and FLAGFILE is removed; what was asked of the old mount stays
+unanswered."""
+import ctypes, errno, os, signal, stat, struct, sys
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -41,7 +42,14 @@ next_ino = 200
 
 libc = ctypes.CDLL(None, use_errno=True)
 MNT_DETACH = 2
-ANEW_LOOK_S = 0.1
+
+
+class Anew(Exception):
+    """The folder is to be mounted anew (SIGUSR1)."""
+
+
+def ask_anew(signum, frame):
+    raise Anew
 
 
 def mounted():
@@ -159,35 +167,38 @@ def serve():
     for std in (0, 1, 2):
         os.dup2(quiet, std)             # the command's terminal is not held open
     signal.alarm(secs)
+    signal.signal(signal.SIGUSR1, ask_anew)
     global fd
     old = []                            # held open: a request of a mount taken away stays unanswered
     while True:
-        if os.path.exists(flag + ".anew"):
+        try:
+            answer_one()
+        except Anew:
             libc.umount2(mnt.encode(), MNT_DETACH)
             old.append(fd)
             fd = mounted()
-            for name in (flag, flag + ".anew"):
-                if os.path.exists(name):
-                    os.unlink(name)
-        if not select.select([fd], [], [], ANEW_LOOK_S)[0]:
-            continue
-        try:
-            req = os.read(fd, 1 << 18)
-        except OSError as e:
-            if e.errno in (errno.ENOENT, errno.EINTR):
-                continue
-            os._exit(0)
-        ln, op, uniq, ino = struct.unpack_from("<IIQQ", req)
-        if op in (2, 42, 36):                          # FORGET, BATCH_FORGET, INTERRUPT
-            continue
-        if op != 26 and os.path.exists(flag):
-            continue                                   # dead: nobody answers
-        r = answer(op, ino, req[40:])
-        err, data = (r, b"") if isinstance(r, int) else (0, r)
-        try:
-            os.write(fd, struct.pack("<IiQ", 16 + len(data), err, uniq) + data)
-        except OSError:
-            pass
+            os.unlink(flag)
+
+
+def answer_one():
+    """The next request of the kernel, answered unless the folder is dead."""
+    try:
+        req = os.read(fd, 1 << 18)
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.EINTR):
+            return
+        os._exit(0)
+    ln, op, uniq, ino = struct.unpack_from("<IIQQ", req)
+    if op in (2, 42, 36):                              # FORGET, BATCH_FORGET, INTERRUPT
+        return
+    if op != 26 and os.path.exists(flag):
+        return                                         # dead: nobody answers
+    r = answer(op, ino, req[40:])
+    err, data = (r, b"") if isinstance(r, int) else (0, r)
+    try:
+        os.write(fd, struct.pack("<IiQ", 16 + len(data), err, uniq) + data)
+    except OSError:
+        pass
 
 
 if os.fork() == 0:
