@@ -24574,13 +24574,15 @@ static int e_d_dap_stands_below_his_code(void)
 }
 
 /**
- * e_d_dap_stands_on_no_line - Is it so, and names the adapter no line for the
- * place (a library without debug symbols)?
- * Return: 1 when a step by lines has nothing to go by.
+ * e_d_dap_stands_on_no_line - Does the adapter name no line for the place the
+ * program stands at (a library without debug symbols, a program built without
+ * -g)?
+ * Return: 1 when a step by lines has nothing to go by, whether or not a frame
+ * of his is below.
  */
 static int e_d_dap_stands_on_no_line(void)
 {
- return(e_d_dap_stands_below_his_code() && e_d_frames[0].line <= 0);
+ return(e_d_nframes > 0 && e_d_frames[0].line <= 0);
 }
 
 /**
@@ -34291,6 +34293,9 @@ static void e_d_gm_say_start_words(const char *text)
  * e_d_gm_take_stop - A *stopped record: the session learns where and why,
  * the editor's interrupt in flight told it first, so its own SIGINT is
  * known by the record's reason and not by gdb's words.
+ *
+ * gdb gives no reason for the end of a finish out of a function without debug
+ * symbols; every other stop of a running program has one.
  */
 static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
 {
@@ -34301,7 +34306,7 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_ds_take_mi_record(&e_d_session, r);
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
- e_d_gm.finished = reason && !strcmp(reason, E_D_GDBMI_FINISHED);
+ e_d_gm.finished = !reason || !strcmp(reason, E_D_GDBMI_FINISHED);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm_addr[0] = '\0';
  if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))

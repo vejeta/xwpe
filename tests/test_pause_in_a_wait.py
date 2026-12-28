@@ -610,6 +610,41 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
                           what="the step's own stop in the worker's code"), _text(w)
 
 
+# Built without debug information, the program has no line anywhere: neither the library it sleeps in nor his
+# own functions below it name one.  With a second thread the C library waits in a function it exports no name of,
+# and there gdb refuses a step by lines ("Cannot find bounds of current function").
+NO_LINE_OF_HIS = "Paused: no line of your own is on the stack"
+RUST_OPTIONS_WITHOUT_LINES ="[Language/Rust]\nCompilerOptions : -C debuginfo=0\n"
+RUST_SLEEPS_ON = ("fn turns() {\n    loop {\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }\n}\n\n"
+                  "fn main() {\n    std::thread::spawn(turns);\n    turns();\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("step", [F8, F7], ids=["over", "into"])
+def test_a_step_from_a_pause_with_no_line_on_the_whole_stack_leaves_a_run_he_can_pause(tmp_path, step):
+    """There is no line of his to stop on, so the program runs on; it does run, and the next Pause stops it."""
+    require("rustc", "gdb")
+    config = tmp_path / ".xwpe"
+    config.mkdir()
+    (config / "xwperc").write_text(RUST_OPTIONS_WITHOUT_LINES)
+    with WpeSession(str(tmp_path), RUST_SLEEPS_ON, filename="main.rs", wait=2.0,
+                    env_extra=_under_symbols(NO_SYMBOLS, {"XWPE_DAP_ADAPTER": "gdb"})) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "F8 Step" in w.display()[-1], PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        for _ in range(2):                         # the second Pause is the one that hung
+            w._drain(RUN_TO_THE_WAIT_S)
+            w.key(CTRL_G, "i", delay=1.0)
+            assert wait_until(w, lambda: NO_LINE_OF_HIS in w.display()[-1], PAUSE_STOP_S,
+                              what="the Pause's stop"), _text(w)
+            w.key(step, delay=1.0)
+            assert wait_until(w, lambda: "^Brk Pause" in w.display()[-1], PAUSE_STOP_S,
+                              what="the program runs on"), _text(w)
+
+
 # F8 off the end of his comparator, called by the library's sort, leaves the library and stands in
 # his code again; it never runs the program on.
 SORT_RUST = ("fn main() {\n    let mut v = vec![3, 1, 2];\n    v.sort_by(|a, b| {\n"
@@ -699,6 +734,29 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
                               what="his next line"), _text(w)
             seen.append(w.mark_line())
         assert 12 in seen, "the line after the sort was passed without a stop: %r" % seen
+
+
+# A function of his that runs before main asks the library, and a breakpoint of his .gdbinit stops there: the
+# session's first stop is in the library, below a line of his, and nothing of his was shown before.
+C_BEFORE_MAIN = ("#include <stdlib.h>\n#include <stdio.h>\n\n__attribute__((constructor)) static void early(void)\n{\n"
+                 "  volatile char *home = getenv(\"HOME\");\n  (void)home;\n}\n\nint main(void)\n{\n"
+                 "  puts(\"in main\");\n  return 0;\n}\n")
+STOP_IN_THE_LIBRARY = "set breakpoint pending on\nbreak getenv\n"
+C_EARLY_CALL_LINE = 6
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_first_stop_in_the_library_marks_the_line_of_his_that_called_it(tmp_path, interface):
+    """None of his code was reached yet, so there is nothing to step out to: the stop is shown on his call."""
+    require("gcc", "gdb")
+    (tmp_path / ".gdbinit").write_text(STOP_IN_THE_LIBRARY)
+    with WpeSession(str(tmp_path), C_BEFORE_MAIN, filename="p.c", wait=2.0,
+                    env_extra=_under_symbols(NO_SYMBOLS, {"XWPE_GDB_INTERFACE": interface})) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        assert w.mark_line() == C_EARLY_CALL_LINE, _text(w)
 
 
 # A sort so long that the leave out of the library reaches its bound under gdb's line interface:
@@ -1314,7 +1372,30 @@ HELD_INFO_LINE_SOURCE = program_gate.sleeping_program(
 
 
 # @scenario SC-debug-172
-def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step(tmp_path):
+@pytest.mark.parametrize("symbols", SYMBOLS)
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_after_pause_in_a_call_in_the_middle_of_a_line_goes_on_to_the_next(tmp_path, interface, symbols):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLEEP_MID, filename="p.c", wait=2.0,
+                    env_extra=_under_symbols(symbols, {"XWPE_GDB_INTERFACE": interface})) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(1.5)                                # it is in sleep(10)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
+                          what="the mark on the sleep"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_START_S,   # the sleep goes on first
+                          what="the line after the sleep, with one F8"), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("symbols", SYMBOLS)
+def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step(tmp_path, symbols):
     """Pause, then F8: the finish runs out of the library and ends in the middle of his line, and
     the editor asks gdb whether it stands at a line start before the step goes out.  A Pause
     pressed while gdb has not answered is the stop's: it stands on that line under "Paused" and
@@ -1326,7 +1407,9 @@ def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step
     stand_in.write_text(HELD_INFO_LINE_SOURCE)
     stand_in.chmod(0o755)
     held, go = tmp_path / "held", tmp_path / "go"
-    env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": shutil.which("gdb"),
+    behind = shutil.which("gdb", path=_under_symbols(symbols, os.environ).get("PATH"))
+    env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": behind,
+           "XWPE_STUB_REAL_GDB": shutil.which("gdb"),       # the first gdb on PATH is this row's own
            "XWPE_HOLD_MARK": str(held), "XWPE_HOLD_GO": str(go),
            "PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_SLEEP_MID, filename="p.c", wait=2.0, env_extra=env) as w:
