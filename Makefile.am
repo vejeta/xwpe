@@ -4058,6 +4058,9 @@ tests/stubs/slowbuild/gcc \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_save_ahead.py \
+  tests/x11/test_project_save_ahead.py \
+  tests/wayland/test_project_save_ahead.py \
   tests/test_question_not_drawn.py \
   tests/test_dialog_not_drawn.py \
   tests/test_question_typeahead.py \
