@@ -7,9 +7,10 @@ Pause (default 2) hold no frame of package main.  The real dlv does so when the
 interrupt meets the goroutine in the runtime's signal handler or its scheduler,
 which on a busy machine is one Pause in ten.
 
-With XWPE_STUB_PREEMPTED set, those stacks keep every frame and get the frames
-of the signal handler above them: the interrupt met Go preempting the
-goroutine, where the line of his frame below is not to be trusted.
+With XWPE_STUB_PREEMPTED set to function names (comma separated), those stacks
+keep every frame and get frames of those names above them: the interrupt met Go
+preempting the goroutine, where the line of his frame below is not to be
+trusted.
 
 XWPE_STUB_THEN names a file it makes at the first such stop, for a program that
 goes on to a stop of its own then; a later Pause is answered and not passed on,
@@ -34,7 +35,7 @@ RUNTIME_PAUSES = int(os.environ.get("XWPE_STUB_RUNTIME_PAUSES", "2"))
 THEN = os.environ.get("XWPE_STUB_THEN", "")
 ASKED = os.environ.get("XWPE_STUB_ASKED", "")
 PREEMPTED = os.environ.get("XWPE_STUB_PREEMPTED", "")
-HANDLER = ("runtime.isAsyncSafePoint", "runtime.doSigPreempt", "runtime.sighandler")
+HANDLER = tuple(name for name in PREEMPTED.split(",") if name)
 RUNS = ("continue", "next", "stepIn", "stepOut", "pause", "disconnect")
 SENDING = threading.Lock()
 

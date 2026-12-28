@@ -13681,6 +13681,8 @@ static struct {
 /* What lies above his function when Go's preemption met it. */
 #define E_D_DAP_GO_SIGNAL_FUNC   "runtime.sighandler"
 #define E_D_DAP_GO_PREEMPT_FUNC  "runtime.asyncPreempt"
+#define E_D_DAP_GO_TRAMP_FUNC    "runtime.sigtramp"   /* on the way into the handler */
+#define E_D_DAP_GO_RETURN_FUNC   "runtime.sigreturn"  /* and out of it */
 
 static int e_d_dap_go(const char *verb);   /* (with the stops of a step) */
 
@@ -25236,7 +25238,8 @@ static int e_d_dap_leave_pauses;                    /* and the Pause is asked ag
  */
 static int e_d_dap_pause_met_preemption(void)
 {
- static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC };
+ static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC,
+                                     E_D_DAP_GO_TRAMP_FUNC, E_D_DAP_GO_RETURN_FUNC };
  int own = e_d_dap_first_his_frame();
  int i;
  size_t k;

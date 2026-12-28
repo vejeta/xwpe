@@ -2024,13 +2024,23 @@ def test_pause_that_caught_go_in_its_runtime_goes_on_to_his_line(tmp_path, pause
             assert wait_until(w, lambda: w.mark_line() not in (None, line), PAUSE_STOP_S, what="the step"), _text(w)
 
 
+# The functions Go's interrupt puts above the goroutine's own frames, on the way in, in the handler
+# and on the way out, and the one that preempts it.
+GO_INTERRUPTS = [("runtime.isAsyncSafePoint,runtime.doSigPreempt,runtime.sighandler", "sighandler"),
+                 ("runtime.asyncPreempt", "asyncPreempt"),
+                 ("runtime.sigtramp", "sigtramp"),
+                 ("runtime.sigreturn", "sigreturn")]
+PREEMPTED_WORDS = "Paused in Go's own interrupt: the program may be past the line marked"
+
+
 # @scenario SC-debug-172
-def test_pause_that_caught_go_being_preempted_goes_on_to_a_stop_of_its_own(tmp_path):
+@pytest.mark.parametrize("handler", [pytest.param(h[0], id=h[1]) for h in GO_INTERRUPTS])
+def test_pause_that_caught_go_being_preempted_goes_on_to_a_stop_of_its_own(tmp_path, handler):
     """The stop has the signal handler's frames above his function: dlv gives his
     frame the line before the one he is on, and F8 from the handler can run the
     program to its end.  It is not shown: the program runs on, is paused again,
     and the mark is on his loop, where F8 steps."""
-    session, asked = _go_session(tmp_path, GO_COMPUTES, 2, XWPE_STUB_PREEMPTED="1")
+    session, asked = _go_session(tmp_path, GO_COMPUTES, 2, XWPE_STUB_PREEMPTED=handler)
     with session as w:
         _go_runs(w)
         w.key(CTRL_G, "i", delay=0.3)
