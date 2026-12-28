@@ -361,6 +361,9 @@ static int ended_output_row(const char *dir, const char *bin)
  s = e_dap_open_stdio(argv, bin, NULL, dir, &host);
  if (!s)
   return fail("e_dap_open_stdio for the ended row");
+ /* As the editor names gdb: the engine then asks for what gdb still holds
+    before it lets gdb leave. */
+ e_dap_set_exit_query(s, "p $_exitsignal");
  if (e_dap_run(s) != 0)
  { rc = fail("the ended row did not run to the program's end"); goto close; }
  if (!o.ended)
