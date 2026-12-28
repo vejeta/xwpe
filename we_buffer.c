@@ -8038,6 +8038,21 @@ static void buffer_caret_land(BUFFER *b, const POINT *to, int recorded)
 }
 
 /**
+ * e_buffer_splice_cursor_after - Put the cursor where the key that just spliced rows in leaves it.
+ *
+ * For a splice that was a step of its own (E_BUFFER_STEP_NEW) and succeeded.  Ctrl-R then brings the cursor
+ * where the key left it, not in front of what it put back.
+ */
+void e_buffer_splice_cursor_after(BUFFER *b, int y, int x)
+{
+ POINT to;
+
+ to.y = y;
+ to.x = x;
+ buffer_caret_land(b, &to, 1);
+}
+
+/**
  * e_buffer_replace_rows - Make the buffer hold these rows, changing only
  * what differs.
  * @lines, @n: the rows, which the buffer owns from here on (taken on every

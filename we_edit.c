@@ -4678,7 +4678,7 @@ static int e_help_page_end_insert(BUFFER *b)
    wpe_buffer_say_nomem(b, "a new line");
   return(r);
  }
- e_buffer_cursor_set(b, b->b.y, line.len);
+ e_buffer_splice_cursor_after(b, b->b.y, line.len);
  return(E_BUFFER_OK);
 }
 
