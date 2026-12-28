@@ -96,7 +96,8 @@ Bugs fixed in 1.6.x:
   that reads like one of gdb's.
 * On a system with no pty to give a Rust program under gdb, one byte that is
   not UTF-8 ended all its later output and could leave it blocked.  The byte
-  is shown as a replacement mark and the output goes on.
+  is shown as a replacement mark and the output goes on.  This needs a gdb
+  that reads that output the way gdb 18 does; another is left as it was.
 * Debugging Rust under gdb on a system with no pty to give the program, a
   last text with no line end was never shown.  It stands above the exit line.
   A prompt written before a breakpoint is in Messages at that stop.

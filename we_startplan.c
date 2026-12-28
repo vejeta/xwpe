@@ -4536,6 +4536,25 @@ int wpe_startplan_is_gdb_pin(const char *line)
 #define STARTPLAN_MI_CONSOLE        "-interpreter-exec console "
 #define STARTPLAN_IEX               "-iex"
 #define STARTPLAN_IX                "-ix"
+
+/* With no terminal gdb reads what the program writes itself, as strict text:
+   one byte that is not UTF-8 ends its reader for good, and the program blocks
+   on a full pipe.  This gives the reader a stream that replaces such a byte,
+   and an empty line so that a read already waiting moves to it.  A gdb built
+   another way is left as it is. */
+#define STARTPLAN_GDB_READ_ANY_BYTE \
+ "python import io, os, gdb.dap as d; s = d.server; " \
+ "hasattr(s, '_child_stream') and (setattr(d, 'wpe_strict', s._child_stream), " \
+ "setattr(s, '_child_stream', io.TextIOWrapper(d.wpe_strict.buffer, " \
+ "encoding=d.wpe_strict.encoding, errors='replace')), os.write(1, b'\\n'))"
+/* gdb's words about the child processes it lets go, and about threads that
+   come and go, are not the program's. */
+#define STARTPLAN_GDB_QUIET_CHILDREN "set print inferior-events off"
+#define STARTPLAN_GDB_QUIET_THREADS  "set print thread-events off"
+char *const wpe_startplan_gdb_dap_argv[] =
+{ "gdb", "--interpreter=dap", STARTPLAN_IEX, STARTPLAN_GDB_READ_ANY_BYTE,
+  STARTPLAN_IEX, STARTPLAN_GDB_QUIET_CHILDREN,
+  STARTPLAN_IEX, STARTPLAN_GDB_QUIET_THREADS, NULL };
 #define STARTPLAN_GDBINIT           ".gdbinit"
 #define STARTPLAN_LLDBINIT          ".lldbinit"
 #define STARTPLAN_PDBRC_COMMENT     '#'

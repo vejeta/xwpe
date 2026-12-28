@@ -1300,7 +1300,8 @@ static void mark_set(int conn, e_dap_reader *rd, e_dap_session *s, int line,
  snprintf(buf, sizeof buf,
           "{\"seq\":8,\"type\":\"response\",\"request_seq\":%d,"
           "\"command\":\"setBreakpoints\",\"success\":true,\"body\":"
-          "{\"breakpoints\":[{\"id\":%d,\"verified\":%s,\"line\":%d}]}}",
+          "{\"breakpoints\":[{\"id\":%d,\"verified\":%s,\"line\":%d,"
+          "\"instructionReference\":\"0x1189\"}]}}",
           seq, id, verified ? "true" : "false", line);
  put_msg(conn, buf);
  pump_when_readable(s);
@@ -1350,6 +1351,9 @@ static void test_a_programs_line_shaped_as_gdbs_word_is_shown(void)
  CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0x10: mine\\n",
                      "Breakpoint 2 at 0x10: mine\n"),
        "a line with no place was taken for gdb's");
+ CHECK(gdb_passes_on(conn, s, &r, "Breakpoint 2 at 0xaaa5: file p.c, line 8.\\n",
+                     "Breakpoint 2 at 0xaaa5: file p.c, line 8.\n"),
+       "another address was taken for gdb's");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -1439,6 +1443,82 @@ static void test_a_word_that_never_came_is_not_waited_for_for_ever(void)
  CHECK(gdb_passes_on(conn, s, &r, MARK_AT_8 "\\n", MARK_AT_8 "\n"),
        "a number stayed due past the line asked for after it");
  end_session(s, conn, lfd, &rd);
+}
+
+#define LONG_LINE_BYTES  1000000
+#define LONG_LINE_CPU_S  3           /* a pass per byte of it takes over ten */
+#define LONG_LINE_PUMPS  100000
+
+static size_t long_line_given;
+
+static void count_output(const char *text, void *ud)
+{
+ (void)ud;
+ long_line_given += strlen(text);
+}
+
+/* One output event of LONG_LINE_BYTES, written by a child so that the engine
+   can read it while it is written. */
+static pid_t write_long_line(int conn)
+{
+ static const char head[] = "{\"seq\":9,\"type\":\"event\",\"event\":\"output\","
+                            "\"body\":{\"category\":\"stdout\",\"output\":\"";
+ static const char tail[] = "\\n\"}}";
+ size_t body = strlen(head) + LONG_LINE_BYTES + strlen(tail);
+ size_t at, sent = 0;
+ char *msg = malloc(body + 64);
+ ssize_t n;
+ pid_t pid;
+
+ if (!msg)
+  return -1;
+ at = (size_t)sprintf(msg, "Content-Length: %zu\r\n\r\n%s", body, head);
+ memset(msg + at, 'x', LONG_LINE_BYTES);
+ strcpy(msg + at + LONG_LINE_BYTES, tail);
+ at += LONG_LINE_BYTES + strlen(tail);
+ pid = fork();
+ if (pid == 0)
+ {
+  while (sent < at && (n = write(conn, msg + sent, at - sent)) > 0)
+   sent += (size_t)n;
+  _exit(sent == at ? 0 : 1);
+ }
+ free(msg);
+ return pid;
+}
+
+/* A long line of the program costs no more than its length while a word of
+ * gdb's is due.
+ * @scenario SC-debug-05 */
+static void test_a_long_line_is_searched_once(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ clock_t before;
+ pid_t writer;
+ int conn = -1, lfd = -1, asked = -1, i, status = 0;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ host.on_output = count_output;
+ long_line_given = 0;
+ s = gdb_stopped_session(&host, &conn, &lfd, &rd, &asked);
+ if (!s)
+  return;
+ mark_set(conn, &rd, s, 8, 2, 1);
+ before = clock();
+ writer = write_long_line(conn);
+ CHECK(writer > 0, "the long line was not written");
+ for (i = 0; writer > 0 && !long_line_given && i < LONG_LINE_PUMPS; i++)
+  pump_when_readable(s);
+ CHECK(long_line_given == LONG_LINE_BYTES + 1, "the long line did not come whole");
+ CHECK(clock() - before < (clock_t)LONG_LINE_CPU_S * CLOCKS_PER_SEC,
+       "a long line cost far more than its length");
+ end_session(s, conn, lfd, &rd);
+ if (writer > 0)
+  waitpid(writer, &status, 0);
 }
 
 /* gdb writes that word while the stop is still being located.
@@ -4541,6 +4621,7 @@ int main(int argc, char **argv)
  RUN(test_gdbs_word_glued_to_an_unfinished_line_is_cut_off);
  RUN(test_gdbs_word_for_a_mark_set_while_it_runs_is_not_shown);
  RUN(test_a_word_that_never_came_is_not_waited_for_for_ever);
+ RUN(test_a_long_line_is_searched_once);
  RUN(test_gdbs_word_before_the_stop_is_located_is_not_shown);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_a_breakpoint_not_taken_with_no_words_says_so);

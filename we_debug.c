@@ -11314,23 +11314,6 @@ typedef struct {
 #define E_D_DAP_CRATE_NAME_MAX (WPE_NAME_MAX + 8)   /* a file's stem and "::main" */
 
 static char *const DAP_ARGV_GO[]        = { "dlv", "dap", NULL };
-/* With no terminal gdb reads what the program writes itself, as strict text:
-   one byte that is not UTF-8 ends its reader for good, and the program blocks
-   on a full pipe.  This gives the reader a stream that replaces such a byte,
-   and an empty line so that a read already waiting moves to it.  A gdb built
-   another way is left as it is. */
-#define E_D_GDB_READ_ANY_BYTE \
- "python import io, os, gdb.dap as d; s = d.server; " \
- "hasattr(s, '_child_stream') and (setattr(d, 'wpe_strict', s._child_stream), " \
- "setattr(s, '_child_stream', io.TextIOWrapper(d.wpe_strict.buffer, " \
- "encoding=d.wpe_strict.encoding, errors='replace')), os.write(1, b'\\n'))"
-/* gdb's words about the child processes it lets go, and about threads that
-   come and go, are not the program's. */
-#define E_D_GDB_QUIET_CHILDREN "set print inferior-events off"
-#define E_D_GDB_QUIET_THREADS  "set print thread-events off"
-static char *const DAP_ARGV_RUST_GDB[]  =
-{ "gdb", "--interpreter=dap", "-iex", E_D_GDB_READ_ANY_BYTE,
-  "-iex", E_D_GDB_QUIET_CHILDREN, "-iex", E_D_GDB_QUIET_THREADS, NULL };
 static char *const DAP_ARGV_RUST_LLDB[] = { "lldb-dap", NULL };
 static char *const DAP_ARGV_SCALA[]     = { "scala-cli", NULL };
 
@@ -11339,7 +11322,7 @@ static const e_d_dap_lang DAP_LANGS[] = {
  /* Rust: gdb and lldb-dap both work over stdio.  Default to gdb (everywhere on
     Linux); fall back to lldb-dap when gdb is absent -- the macOS case, where
     lldb is native.  e_d_dap_choose_argv also honours XWPE_DAP_ADAPTER. */
- { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0, E_D_DAP_RUST_PANIC },
+ { ".rs", wpe_startplan_gdb_dap_argv, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0, E_D_DAP_RUST_PANIC },
  /* Scala/JVM: no standalone DAP server exists; scala-cli (bundling Bloop) hosts
     scala-debug-adapter and hands back a tcp:// DAP endpoint over BSP.  xwpe runs
     the BSP bootstrap (we_bsp.c), then connects the DAP engine to the endpoint.

@@ -136,6 +136,7 @@ typedef struct {
  int   id;
  int   line;                  /* 0 when the answer named no place           */
  char *file;                  /* NULL likewise                              */
+ unsigned long long addr;     /* 0 likewise                                 */
  int   mark_due;              /* "Breakpoint N ..." not read yet            */
  int   nocode_due;            /* nor a warning that the line has no code    */
 } dap_gdb_word;
@@ -970,7 +971,8 @@ static void dap_tell_breakpoints(e_dap_session *s, const char *file,
  s->host.on_breakpoints(file, lines, verified, msg, n, s->host.ud);
 }
 
-static void dap_word_expect(e_dap_session *s, int id, const char *file,
+static void dap_word_expect(e_dap_session *s, int id,
+                            struct json_object *bp, const char *file,
                             int line, int verified);
 
 /**
@@ -990,7 +992,7 @@ static void dap_bp_entry_read(e_dap_session *s, const char *file, int line,
  *verified = obj_bool(bp, "verified");
  *msg = dap_bp_message(bp, *verified);
  dap_bp_ids_remember(s, obj_int(bp, "id", DAP_NO_ID), file, line);
- dap_word_expect(s, obj_int(bp, "id", DAP_NO_ID), file,
+ dap_word_expect(s, obj_int(bp, "id", DAP_NO_ID), bp, file,
                  obj_int(bp, "line", line), *verified);
 }
 
@@ -1440,7 +1442,8 @@ static void dap_out_answered(e_dap_session *s, struct json_object *m)
  if (list && json_object_is_type(list, json_type_array) &&
      json_object_array_length(list) > 0)   /* gdb says this one too */
   dap_word_expect(s, obj_int(json_object_array_get_idx(list, 0), "id",
-                             DAP_NO_ID), NULL, 0, 1);
+                             DAP_NO_ID),
+                  json_object_array_get_idx(list, 0), NULL, 0, 1);
  if (!dap_out_may_go_on(s))
   return;
  if (!dap_response_refused(m) && list && json_object_is_type(list, json_type_array) &&
@@ -1946,6 +1949,7 @@ static int dap_output_is_programs(const char *cat)
 #define DAP_PENDING_FILE    "(-source "
 #define DAP_PENDING_LINE    " -line "
 #define DAP_NO_CODE_WORD    "No compiled code for line "
+#define DAP_GDB_WORD_MAX    8192  /* a path of 4096 and the words around it */
 
 /* The signs gdb puts before a warning and an error, each with its blank. */
 static const char *const dap_gdb_signs[] =
@@ -1987,12 +1991,14 @@ static dap_gdb_word *dap_word_of(const e_dap_session *s, int id)
 /**
  * dap_word_expect - An answer gave a breakpoint a number not met before:
  * gdb writes its own word for it once.
- * @s: the session; @id: the number; @file, @line: the mark's place, NULL
- * and 0 where the answer has none; @verified: 0 when gdb could not place it.
+ * @s: the session; @id: the number; @bp: the answer's entry, for the address
+ * it names; @file, @line: the mark's place, NULL and 0 where it has none; @verified: 0 when gdb could not place it.
  */
-static void dap_word_expect(e_dap_session *s, int id, const char *file,
+static void dap_word_expect(e_dap_session *s, int id,
+                            struct json_object *bp, const char *file,
                             int line, int verified)
 {
+ const char *at = obj_str(bp, "instructionReference");
  dap_gdb_word *grown, *w;
 
  if (!s->exit_query || id == DAP_NO_ID || dap_word_of(s, id))
@@ -2009,6 +2015,7 @@ static void dap_word_expect(e_dap_session *s, int id, const char *file,
  w->id = id;
  w->line = line;
  w->file = file ? strdup(file) : NULL;
+ w->addr = at ? strtoull(at, NULL, 16) : 0;
  w->mark_due = 1;
  w->nocode_due = !verified;
 }
@@ -2104,6 +2111,8 @@ static int dap_is_set_word(const dap_gdb_word *w, const char *rest)
  if (strncmp(rest, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)))
   return 0;
  p = rest + strlen(DAP_MARK_WORD_AT);
+ if (w->addr && strtoull(p, NULL, 16) != w->addr)
+  return 0;
  while (isxdigit((unsigned char)*p))
   p++;
  if (!strncmp(p, DAP_MARK_WORD_FILE, strlen(DAP_MARK_WORD_FILE)))
@@ -2132,18 +2141,15 @@ static int dap_take_no_code(e_dap_session *s, const char *p)
 }
 
 /**
- * dap_take_word_at - Does a word gdb still has to write begin at @p and run
- * to the line's end?  Each is taken once.
+ * dap_take_word_at - Does a word gdb still has to write begin at @p, in a
+ * line that ends where the text does?  Each is taken once.
  */
 static int dap_take_word_at(e_dap_session *s, const char *p)
 {
- const char *newline = strchr(p, '\n');
  dap_gdb_word *w;
  char *rest;
  long id;
 
- if (!newline || newline[1])
-  return 0;
  if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)))
   return dap_take_no_code(s, p);
  id = strtol(p + strlen(DAP_MARK_WORD), &rest, 10);
@@ -2166,11 +2172,17 @@ static int dap_take_word_at(e_dap_session *s, const char *p)
  */
 static const char *dap_gdbs_word(e_dap_session *s, const char *txt)
 {
- const char *p;
+ size_t n = strlen(txt);
+ const char *end = txt + n, *first, *p;
 
- if (s->program_tty || !s->words_n)
+ if (s->program_tty || !s->words_n || !n || end[-1] != '\n')
   return NULL;
- for (p = txt; *p; p++)
+ /* The word ends the text, on its last line, and is no longer than a path
+    and its few words: nothing further back is looked at. */
+ first = n > DAP_GDB_WORD_MAX ? end - DAP_GDB_WORD_MAX : txt;
+ for (p = end - 1; p > first && p[-1] != '\n'; p--)
+  ;
+ for (; *p; p++)
   if (dap_take_word_at(s, p))
    return dap_before_sign(txt, p);
  return NULL;
