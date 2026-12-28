@@ -20,10 +20,6 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
-* The review skipped an ordinary folder that had the name of a repository folder
-  elsewhere in your workspace, so it did not see the files a command changed
-  there. It also could not read a workspace whole that holds a large nested
-  repository when the editor was started outside it.
 * A command refused because it would show a place your credentials are kept in
   said only that "the sandbox view lists" your folder. The line now names the
   folder that shows the place, the folder that keeps it from being hidden, and
