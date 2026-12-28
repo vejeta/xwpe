@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""A dlv whose Pause catches the program inside Go's own runtime.
+
+It stands between the editor and the real dlv: every message goes on as it is,
+except that the stacks asked at the first XWPE_STUB_RUNTIME_PAUSES stops of a
+Pause (default 2) hold no frame of package main.  The real dlv does so when the
+interrupt meets the goroutine in the runtime's signal handler or its scheduler,
+which on a busy machine is one Pause in ten.
+
+XWPE_STUB_THEN names a file it makes at the first such stop, for a program that
+goes on to a stop of its own then; a later Pause is answered and not passed on,
+so that stop comes first.  XWPE_STUB_ASKED names a file that gets a line for
+every request of the editor that runs, steps, pauses or ends the program.
+
+Nothing here waits on a clock.  When either side hangs up, both are ended.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HEADER_END = b"\r\n\r\n"
+READ_MAX = 65536
+CLIENT = "--client-addr"
+RUNTIME_PAUSES = int(os.environ.get("XWPE_STUB_RUNTIME_PAUSES", "2"))
+THEN = os.environ.get("XWPE_STUB_THEN", "")
+ASKED = os.environ.get("XWPE_STUB_ASKED", "")
+RUNS = ("continue", "next", "stepIn", "stepOut", "pause", "disconnect")
+SENDING = threading.Lock()
+
+
+def real_dlv():
+    """The dlv this one stands in front of: the next one on PATH."""
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("dlv", path=os.pathsep.join(dirs))
+    if not found:
+        sys.exit("dlv-pause-runtime: no real dlv on PATH")
+    return found
+
+
+def messages(sock):
+    """The messages of a connection, each whole."""
+    buf = b""
+    while True:
+        while HEADER_END in buf:
+            head, rest = buf.split(HEADER_END, 1)
+            length = next(int(line.split(b":")[1]) for line in head.split(b"\r\n")
+                          if line.lower().startswith(b"content-length"))
+            if len(rest) < length:
+                break
+            yield rest[:length]
+            buf = rest[length:]
+        chunk = sock.recv(READ_MAX)
+        if not chunk:
+            return
+        buf += chunk
+
+
+def send(sock, message):
+    body = json.dumps(message).encode()
+    with SENDING:
+        sock.sendall(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+
+
+def to_dlv(editor, dlv, state):
+    for body in messages(editor):
+        message = json.loads(body)
+        if message.get("command") in RUNS and ASKED:
+            with open(ASKED, "a") as fh:
+                fh.write(message["command"] + "\n")
+        if message.get("command") == "pause" and THEN and state["pauses"]:
+            send(editor, {"seq": 0, "type": "response", "command": "pause", "success": True,
+                          "request_seq": message["seq"]})
+            continue                                # the program is to reach its own stop first
+        send(dlv, message)
+    dlv.shutdown(socket.SHUT_WR)
+
+
+def without_his_frames(message, state):
+    """The message, a stack without package main while such a Pause's stop lasts."""
+    if message.get("event") == "stopped":
+        state["pauses"] += (message.get("body") or {}).get("reason") == "pause"
+        state["inside"] = (message.get("body") or {}).get("reason") == "pause" and state["pauses"] <= RUNTIME_PAUSES
+        if state["inside"] and THEN:
+            open(THEN, "w").close()
+    if state["inside"] and message.get("command") == "stackTrace" and message.get("body"):
+        kept = [f for f in message["body"]["stackFrames"] if not f["name"].startswith("main.")]
+        message["body"]["stackFrames"] = kept
+        message["body"]["totalFrames"] = len(kept)
+    return message
+
+
+def main():
+    args = sys.argv[1:]
+    at = next((i for i, a in enumerate(args) if a.startswith(CLIENT)), None)
+    if at is None:
+        os.execv(real_dlv(), [real_dlv()] + args)
+    split = args[at] == CLIENT
+    host, port = (args[at + 1] if split else args[at].split("=", 1)[1]).rsplit(":", 1)
+    listener = socket.create_server(("127.0.0.1", 0))
+    mine = "127.0.0.1:%d" % listener.getsockname()[1]
+    args[at:at + (2 if split else 1)] = [CLIENT, mine]
+    child = subprocess.Popen([real_dlv()] + args)
+    dlv = listener.accept()[0]
+    editor = socket.create_connection((host, int(port)))
+    state = {"pauses": 0, "inside": False}
+    threading.Thread(target=to_dlv, args=(editor, dlv, state), daemon=True).start()
+    for body in messages(dlv):
+        send(editor, without_his_frames(json.loads(body), state))
+    editor.close()
+    sys.exit(child.wait())
+
+
+main()

@@ -52,6 +52,19 @@ RUST_NESTED = ("fn inner(n: i32) -> i32 {\n    let m = n + 1;\n    m\n}\n\nfn mi
                "    m * 2\n}\n\nfn main() {\n    let r = middle(1);\n    println!(\"after {}\", r);\n}\n")
 NESTED = {"go": (GO_NESTED, 6, (16, 17)), "rs": (RUST_NESTED, 2, (12, 13))}
 MIDDLE_IS_BELOW = 5
+# up() calls the library on a line of its own, and he steps into that call.  What the call gives back goes to the caller's
+# caller, so the instruction it returns to has no line of its own in rustc's table; the mark stands on the call or behind.
+GO_CALLS = ("package main\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc up(s string) string {\n\tt := strings.ToUpper(s)\n\treturn t\n}\n\n"
+            "func main() {\n\tu := up(\"abc\")\n\tfmt.Println(\"after\", u)\n}\n")
+RUST_CALLS = ("fn up(s: &str) -> String {\n    let t = s.to_uppercase();\n    t\n}\nfn main() {\n    let u = up(\"abc\");\n"
+              "    println!(\"after {}\", u);\n}\n")
+CALLS = {"go": (GO_CALLS, 9, (9, 10)), "rs": (RUST_CALLS, 2, (2, 3, 4))}
+# The library's own read, a function of the library that is in the program without its lines.
+RUST_READS = ("use std::io::BufRead;\nfn waits() -> usize {\n    let mut s = String::new();\n"
+              "    std::io::stdin().lock().read_line(&mut s).unwrap();\n    s.len()\n}\nfn main() {\n    let n = waits();\n"
+              "    println!(\"after {}\", n);\n}\n")
+READS = {"rs": (RUST_READS, 4, (8, 9))}
+F7 = "\x1b[18~"
 EACH = pytest.mark.parametrize("adapter", list(ADAPTERS))
 
 
@@ -141,6 +154,34 @@ def test_finish_returns_from_the_frame_chosen_in_the_stack_window(tmp_path, adap
         assert wait_until(w, lambda: w.mark_line() == line + MIDDLE_IS_BELOW, STOP_S, what="the mark in middle()"), _text(w)
         w.key(CTRL_G, "f", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark in main"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+@EACH
+def test_finish_in_a_library_he_stepped_into_goes_back_to_his_line(tmp_path, adapter):
+    session, line, callers = _session(tmp_path, adapter, CALLS)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        w.key(F7, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() != line and not _runs(w), STOP_S, what="the library"), _text(w)
+        w.key("\r", delay=0.5)                         # the box for a file of the library that is not on this machine
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark in his function"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+@pytest.mark.parametrize("adapter", ["gdb-dap", "lldb-dap"])
+def test_finish_out_of_the_librarys_read_returns_from_his_function(tmp_path, adapter):
+    session, line, callers = _session(tmp_path, adapter, READS)
+    with session as w:
+        _paused_where_it_waits(w, line)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: _runs(w), STOP_S, what="the program to run on"), _text(w)
+        w.key(CTRL_G, "p", delay=0.5)
+        w.key("four\r", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark on the caller"), \
             "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
 
 
