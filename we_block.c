@@ -4565,8 +4565,12 @@ static int e_line_run(ELinePass *p, EReplacePlan *plan)
  *
  * The cursor is left behind the last occurrence, as if each had been
  * replaced by itself.
- * Return: 1 when the line was taken care of, 0 when it is a line of one row
- * that stays one, for the caller to replace in place.
+ *
+ * Only a plain text is done this way: it reads the line as it stood.  What a
+ * regular expression or Whole Words finds next can turn on what the last
+ * replacement put there, so those search the text as it is by then.
+ * Return: 1 when the line was taken care of, 0 when it is for the caller to
+ * replace one occurrence at a time.
  */
 static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePlan *plan,
                              int *go_on)
@@ -4574,7 +4578,9 @@ static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePl
  ELinePass p;
  int y = b->b.y, first = e_find_line_first(b, y);
 
- if (first == e_find_line_last(b, y) &&wpe_row_len(b, y) - fd->sn + fd->rn <= b->mx.x)
+ if (fd->sw & (FIND_REGULAR | FIND_WHOLE_WORDS))
+  return(0);
+ if (first == e_find_line_last(b, y) && wpe_row_len(b, y) - fd->sn + fd->rn <= b->mx.x)
   return(0);
  memset(&p, 0, sizeof p);
  p.b = b;
@@ -4587,7 +4593,8 @@ static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePl
   wpe_buffer_say_nomem(b, E_CHANGE_ALL_WHAT);
  else
  {
-  *go_on = e_line_run(&p, plan);  if (!e_change_all_starved(b) && e_line_put(&p) != E_BUFFER_OK)
+  *go_on = e_line_run(&p, plan);
+  if (!e_change_all_starved(b) && e_line_put(&p) != E_BUFFER_OK)
    wpe_buffer_say_nomem(b, E_CHANGE_ALL_WHAT);
  }
  *go_on = *go_on && !e_change_all_starved(b);

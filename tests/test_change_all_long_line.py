@@ -92,8 +92,9 @@ def test_a_long_line_is_changed_once(tmp_path, name):
         changed_lines = sum(1 for old, now in zip(text.split("\n"), want.split("\n")) if old != now)
         # an occurrence that still fits a line of one row is changed where it stands
         bound = changed_lines + (name in FROM_ONE_ROW)
-        assert len(win.recs_ud) <= bound, \
-            "one record a changed line, not one an occurrence: %d" % len(win.recs_ud)
+        if not {REGEX, WHOLE_WORDS} & set(options):     # a plain text: the line is rewritten once
+            assert len(win.recs_ud) <= bound, \
+                "one record a changed line, not one an occurrence: %d" % len(win.recs_ud)
         assert win.lines == rows_of_the_file(tmp_path, win.disk()), "the rows the reader makes"
         after = (win.lines, win.cursor)
         assert s.send([UNDO], replay="undo").win.lines == before, "one Ctrl-U gives the rows back"
@@ -135,6 +136,53 @@ def test_the_block_is_whole_after_redo_and_undo(tmp_path):
         assert places(s.send([UNDO], replay="undo").win) == stood
         assert places(s.send([REDO], replay="redo").win) == left
         assert places(s.send([UNDO], replay="undo").win) == stood
+
+
+QUESTION = "Replace this occurrence"
+ASKS_AT_MOST = 40
+
+# name: (line, find, replacement, options, the line it becomes)
+BY_THE_TEXT_AS_IT_IS = {
+    "back, the longest match": ("abc ddddddddd ac", "a.*c", "x", [REGEX, BACKWARD], "x ddddddddd x"),
+    "back, a run of blanks": ("ab  cc ddddd ddd", " +", "-", [REGEX, BACKWARD], "ab--cc-ddddd-ddd"),
+    "back, a run of letters": ("xaaay ddddd ddd", "a+", "b", [REGEX, BACKWARD], "xbbby ddddd ddd"),
+    "where a word begins": ("ddddd abab dddd", r"\bab", "", [REGEX, GLOBAL], "ddddd  dddd"),
+    "whole words next to each other": ("ddddd a     a dddd", " ", "x", [WHOLE_WORDS, GLOBAL], None),
+}
+
+
+def change_all_asking(s, find, new, options):
+    """Fill the Replace dialog, say yes to every question and close the report."""
+    s.send(["\033s"])
+    s.send(["r"])
+    for key in list(find) + [NEW_TEXT] + list(new) + options:
+        s.send([key])
+    s.send([CHANGE_ALL])
+    for _ in range(ASKS_AT_MOST):
+        if not any(QUESTION in row for row in s.last.screen.values()):
+            break
+        s.send(["y"])
+    return s.send([ENTER]).win
+
+
+def changed(tmp_path, name, width, asking):
+    line, find, new, options, _want = BY_THE_TEXT_AS_IT_IS[name]
+    where = tmp_path / ("%d%s" % (width, "asking" if asking else ""))
+    where.mkdir()
+    with EditSession(str(where), line + "\n", xwperc="[General]\nMaxColumn : %d\n" % width) as s:
+        run = change_all_asking if asking else change_all
+        return run(s, find, new, options).disk().decode()
+
+
+@pytest.mark.parametrize("asking", [False, True], ids=["at once", "asking"])
+@pytest.mark.parametrize("name", sorted(BY_THE_TEXT_AS_IT_IS))
+def test_the_width_of_the_window_never_decides_the_result(tmp_path, name, asking):
+    want = BY_THE_TEXT_AS_IT_IS[name][4]
+    wide = changed(tmp_path, name, 60, asking)
+    narrow = changed(tmp_path, name, 8, asking)
+    assert narrow == wide, "8 columns: %r, wide: %r" % (narrow, wide)
+    if want is not None:
+        assert wide == want + "\n", repr(wide)
 
 
 def test_the_selected_text_ends_the_change_inside_a_line(tmp_path):
