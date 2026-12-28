@@ -15977,21 +15977,28 @@ static char *ws_git_path_of(const char *key, const char *word)
  return out;
 }
 
-/* The names of one question to git share one limit: what they have taken of it, and whether it ran out. */
+/* The names of one question to git share one limit: what they have taken of it, whether it ran out, and whether
+   git gave no answer about one. */
 static long ws_homes_spent_ms;
-static int ws_homes_late;
+static int ws_homes_late, ws_homes_unanswered;
+
+/* A question given up because git failed, its wait whole: beside the wait's outcomes, which are not negative. */
+#define WS_GIVEN_UP_UNANSWERED (-1)
 
 /** ws_homes_round_begin - A new question to git begins: its names have the whole limit. */
 static void ws_homes_round_begin(void)
 {
  ws_homes_spent_ms = 0;
- ws_homes_late = 0;
+ ws_homes_late = ws_homes_unanswered = 0;
 }
 
-/** ws_homes_round_how - How a question ended, @how by its wait: late, too, when its names used up the limit. */
+/** ws_homes_round_how - How a question ended, @how by its wait: late, too, when its names used up the limit, and
+ *  unanswered when git said nothing about one. */
 static int ws_homes_round_how(int how)
 {
- return how == WPE_AI_WAIT_WHOLE && ws_homes_late ? WPE_AI_WAIT_LATE : how;
+ if (how != WPE_AI_WAIT_WHOLE) return how;
+ if (ws_homes_late) return WPE_AI_WAIT_LATE;
+ return ws_homes_unanswered ? WS_GIVEN_UP_UNANSWERED : how;
 }
 
 /**
@@ -16005,11 +16012,14 @@ static int ws_git_home_learn(const char *name)
  long began;
 
  if (ws_homes_spent_ms >= WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND) ws_homes_late = 1;
- if (ws_homes_late || WPE_FMT_WHOLE(word, "~%s/", name) != WPE_FMT_OK) return -1;
+ if (ws_homes_late) return -1;
  began = ws_now_ms();
- home = ws_git_path_of("xwpe.home", word);
+ home = WPE_FMT_WHOLE(word, "~%s/", name) == WPE_FMT_OK ? ws_git_path_of("xwpe.home", word) : NULL;
  ws_homes_spent_ms += ws_now_ms() - began;
- if (!home) return -1;
+ if (!home) {
+  ws_homes_unanswered = 1;
+  return -1;
+ }
  wpe_gitfacts_home_set(name, home[0] == '/' ? home : "");
  free(home);
  return 0;
@@ -16597,9 +16607,6 @@ static const WpeGitFacts *ws_facts_keep(WpeGitFacts *facts, WpeGitFacts *own, co
 static char ws_facts_given_up[WPE_PATH_SIZE];
 static int ws_facts_give_up_how;              /* how that question ended, until the pane said so; WPE_AI_WAIT_WHOLE once said */
 
-/* A question given up because git failed, its wait whole: beside the wait's outcomes, which are not negative. */
-#define WS_GIVEN_UP_UNANSWERED (-1)
-
 /* What the pane says once when a write's question to git was given up; %s is the workspace. */
 #define WS_FACTS_UNANSWERED_FMT "[agent] git gave no answer about what it reads and runs in %s: every write there asks you until this task ends."
 #define WS_FACTS_STOPPED_FMT "[agent] the question to git about what it reads and runs in %s was stopped: every write there asks you until this task ends."
@@ -16722,16 +16729,15 @@ static void ws_homes_ask_again(const char *root)
  char rroot[WPE_PATH_RESOLVED_MAX], name[WPE_PATH_SIZE];
  WpeAiWaitScope scope;
  size_t at = 0;
- int how, unanswered;
+ int how;
 
  if (!wpe_gitfacts_next_home_to_ask(&at, name, sizeof name) ||
      wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED || ws_facts_is_given_up(rroot))
   return;
  ws_homes_round_begin();
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
- while ((unanswered = ws_git_home_learn(name)) == 0 && wpe_gitfacts_next_home_to_ask(&at, name, sizeof name)) {}
+ while (ws_git_home_learn(name) == 0 && wpe_gitfacts_next_home_to_ask(&at, name, sizeof name)) {}
  how = ws_homes_round_how(wpe_ai_wait_scope_leave(&scope));
- if (how == WPE_AI_WAIT_WHOLE && unanswered) how = WS_GIVEN_UP_UNANSWERED;
  if (how != WPE_AI_WAIT_WHOLE) ws_facts_give_up(rroot, how);
 }
 
@@ -17638,6 +17644,8 @@ static void ws_hash_record_then(void)
  wpe_runhash_init(&ck_hash_then);
  ck_hash_unread = WS_GIT_YES;
  ws_facts_collect(&facts);
+ if (ws_homes_round_how(WPE_AI_WAIT_WHOLE) != WPE_AI_WAIT_WHOLE)
+  ck_hash_unread = WS_GIT_UNANSWERED;         /* a name's home was not had: no file was unreadable */
  x.h = &ck_hash_then;
  x.facts = &facts;
  ws_record_root_bits();                      /* the folders' bits come with the walk that looks for steering files */

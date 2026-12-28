@@ -1123,7 +1123,8 @@ def _tasks(tmp_path, ws, env, tasks, between=None):
                     s.key(k, delay=0.8)
                 assert wait_until(s, lambda: _trace_text(trace).count("changeset keep all") > kept, 30,
                                   what="the review's answer"), _trace_text(trace)[-1500:]
-        pane = "\n".join(pane_text_with_history(s, ["ran out of time", "git gave no answer"]))
+        pane = "\n".join(pane_text_with_history(s, ["ran out of time", "git gave no answer",
+                                                    "git did not answer, so what the run did"]))
     return _trace_text(trace), pane
 
 
@@ -1162,6 +1163,27 @@ def test_a_name_git_gives_no_answer_about_leaves_the_writes_asking(tmp_path, fai
                        {1: lambda: answer.write_text(failure + "\n")})
     assert (ws / "n0.txt").exists() and not (ws / "shared2" / "pre-commit").exists(), txt[-1500:]
     assert "git gave no answer" in pane, pane[-600:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_a_name_git_never_answered_about_is_said_once(tmp_path):
+    """git fails about the name from the first question: the writes ask, and the pane says why, once."""
+    ws, env, _ = _homes_from_a_file(tmp_path, "fails")
+    _taking_a_file_of(ws)
+    txt, pane = _tasks(tmp_path, ws, env, [[_writing("n0.txt"), _writing("n1.txt")]])
+    assert not (ws / "n0.txt").exists() and not (ws / "n1.txt").exists(), txt[-1500:]
+    assert pane.count("git gave no answer") == 1, pane[-900:]
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_names_too_slow_for_the_checkpoint_are_not_told_as_an_unreadable_file(tmp_path):
+    """The names take longer than the limit while the checkpoint is taken: the review says git did not answer."""
+    ws, env, _ = _homes_from_a_file(tmp_path, "slow")
+    for i in range(6):
+        _taking_a_file_of(ws, "%s%d" % (NOBODY, i))
+    txt, pane = _tasks(tmp_path, ws, env, [["TOOL run_command echo x > n0.txt"], []])
+    assert "git did not answer, so what the run did" in pane, pane[-900:] + txt[-900:]
+    assert "a folder or a file could not be read" not in pane, pane[-900:]
 
 
 # @scenario SC-ai-contain-r5-facts-include
