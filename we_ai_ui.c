@@ -7759,14 +7759,16 @@ extern int g_bracketed_paste;           /* we_term.c: set while a paste streams 
  * @f: the window whose screen the bar belongs to.
  *
  * The one place the assistant says it, for the input row and the composer
- * alike, in the words every text field uses; the next key restores the key
- * hints.
+ * alike, in the words every text field uses; the next key the user types
+ * restores the key hints.  The words are kept as well as drawn, so they are
+ * still there when a silent paste's note that covered them goes.
  */
 static void ai_say_input_limit(FENSTER *f)
 {
  char msg[AI_LIMIT_WORDS_MAX];
  e_input_limit_words(msg, sizeof msg, AI_PROMPT_MAX);
  wpe_ai_flash(f, msg);
+ e_status_hold(msg);
 }
 
 /**

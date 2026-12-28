@@ -50,6 +50,9 @@ Bugs fixed in 1.6.x:
   two.  The text, its rows, the view and the one Undo step are as before.
   A paste still coming after a second says in the bottom row how much of it
   has arrived.
+* A paste longer than its input now says "Input at its limit" when it is
+  over, also after a long or a stalled paste, and your next key takes the
+  words away.
 * In a terminal that sends the old mouse reports (tmux, screen, rxvt), a click
   made just as a large paste ended was typed into the text.  It is a click.
   A save question asked right behind a paste now opens over the pasted text,

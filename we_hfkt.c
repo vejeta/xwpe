@@ -439,13 +439,20 @@ static int e_status_news_was_read(void)
  * @f: the window on top.
  *
  * The kept status line has been read once the user acts, so the bottom row
- * names the keys again, as it does after any other status line.
+ * names the keys again, as it does after any other status line.  A byte of
+ * a terminal paste is not that act: what a paste was answered with ("Input
+ * at its limit") is still there when the paste is over, and goes with the
+ * first key the user types.
  */
 void e_status_key_pressed(FENSTER *f)
 {
- int ended = e_status_stand_look() || e_status_news_was_read();
- int dropped = e_status_drop_held() || ended;
+ extern int g_bracketed_paste;      /* the key in hand is a byte of a paste */
+ int ended, dropped;
 
+ if (g_bracketed_paste)
+  return;
+ ended = e_status_stand_look() || e_status_news_was_read();
+ dropped = e_status_drop_held() || ended;
  if (e_status_stood_line && !e_status_stood_hidden)
  {
   e_status_hold(e_status_stood_line);   /* a standing line outlives the keys */

@@ -350,7 +350,9 @@ int e_input_limit_words(char *buf, size_t n, int limit)
  *
  * A character typed or pasted past a field's room is dropped; without a word
  * the field just stops growing and the user wonders whether the keyboard or
- * the paste failed.
+ * the paste failed.  The words stay until the next key the user types, also
+ * when a paste's note covers them meanwhile; while they stand they are not
+ * said again, so a paste of thousands of bytes repaints the row once.
  */
 void e_input_limit_say(int limit)
 {
@@ -359,7 +361,10 @@ void e_input_limit_say(int limit)
  if (!WpeEditor || WpeEditor->mxedt < 0)
   return;
  e_input_limit_words(words, sizeof words, limit);
+ if (e_status_held_is(words))
+  return;
  e_status_say(WpeEditor->f[WpeEditor->mxedt], words);
+ e_status_hold(words);
 }
 
 /**
@@ -378,11 +383,6 @@ static int e_field_is_pasted_break(int c)
  * Return: 1 when the bytes went in, 0 when the field is full; then the user
  * is told on the status row instead of the character vanishing.
  */
-/* Whether the field being edited has already said it is full: a paste of
-   thousands of bytes into a full field would otherwise say and repaint it once
-   per byte.  Cleared when a character goes in and when a field starts. */
-static int e_field_limit_said = 0;
-
 static int e_field_insert(unsigned char *tmp, int *l, int *jc,
                           const unsigned char *u8, int u8len, int max)
 {
@@ -390,12 +390,9 @@ static int e_field_insert(unsigned char *tmp, int *l, int *jc,
 
  if (*l + u8len > max)
  {
-  if (!e_field_limit_said)
-   e_input_limit_say(max);
-  e_field_limit_said = 1;
+  e_input_limit_say(max);
   return(0);
  }
- e_field_limit_said = 0;
  for (i = *l; i >= *jc; i--) tmp[i+u8len] = tmp[i];
  for (i = 0; i < u8len; i++) tmp[*jc+i] = u8[i];
  *l += u8len;
@@ -795,7 +792,6 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
  int vcur, left_mark, right_mark;
  WpeFieldMemory taken = { 0, 0, 0, 0 };
 
- e_field_limit_said = 0;
  if (wpe_field_take(s, (char *)tmp, (size_t)max + 1))
  {
   /* A text longer than the field is not edited in a cut copy: the field is
