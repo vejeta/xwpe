@@ -5825,21 +5825,19 @@ int wpe_startplan_word_is_shown(const WpeStartPlan *p, int index)
  return !(w->role == WPE_WORD_OPERAND && wpe_startplan_is_apart(p));
 }
 
-/* Where the editor's settings of gdb begin in wpe_startplan_gdb_dap_argv. */
-#define STARTPLAN_GDB_DAP_SETTINGS_AT 2
-
 /**
  * wpe_startplan_adapter_words - Put a debug adapter's command line into its plan.
- * @p: the plan; @argv: the adapter's program and the editor's words for it.
+ * @p: the plan; @argv: the adapter's program and the editor's fixed words
+ * for it, nothing of the folder or the user among them.
  *
  * The program is the one the user's system names; the words are the editor's.
- * Those that only set gdb up for the editor are marked, so the box does not
- * show them as if somebody had asked for them.
+ * A switch that only hands gdb a setting of the editor's, and the setting, are
+ * marked, so the box does not show them as if somebody had asked for them.
  * Return: 0, or -1 as wpe_startplan_word.
  */
 int wpe_startplan_adapter_words(WpeStartPlan *p, char *const argv[])
 {
- int i;
+ int i, value = 0, is_switch;
 
  if (wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, WPE_FROM_USER, NULL) < 0)
   return -1;
@@ -5847,8 +5845,9 @@ int wpe_startplan_adapter_words(WpeStartPlan *p, char *const argv[])
  {
   if (wpe_startplan_word(p, argv[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
    return -1;
-  p->word[p->nword - 1].setting = argv == wpe_startplan_gdb_dap_argv &&
-                                  i >= STARTPLAN_GDB_DAP_SETTINGS_AT;
+  is_switch = !value && strcmp(argv[i], STARTPLAN_IEX) == 0;
+  p->word[p->nword - 1].setting = value || is_switch;
+  value = is_switch;
  }
  return 0;
 }
