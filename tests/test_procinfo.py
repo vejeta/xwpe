@@ -41,8 +41,11 @@ user     other       %(other)d    9 /dev     12 crw--w----   rw    pts/3
 
 
 def _sleeper(*pass_fds):
-    """A child that sleeps, holding @pass_fds open at the same numbers."""
-    return subprocess.Popen(["sleep", str(SLEEP_S)], pass_fds=pass_fds)
+    """A child that sleeps, holding @pass_fds open at the same numbers.  The process table may still show the Python
+    that started it for a moment, so it is handed over once its own words are there."""
+    child = subprocess.Popen(["sleep", str(SLEEP_S)], pass_fds=pass_fds)
+    _until(lambda: procinfo.command_line(child.pid) or "", lambda said: said.startswith("sleep"))
+    return child
 
 
 def _end(child):
