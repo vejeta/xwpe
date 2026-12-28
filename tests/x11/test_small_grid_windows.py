@@ -59,7 +59,7 @@ def test_a_window_larger_than_the_screen_is_painted(xwpe, tmp_path, cols, height
     ses = GuiEditSession(xwpe, "t.c")
     trace = str(tmp_path / TRACE)
     if xwpe.door.wayland:
-        # A compositor's output that shrinks stops taking the harness's keys: the window is opened first.
+        # The window is opened first here, so that one of the backends shrinks the screen under an open one.
         ses.send(keys, timeout=20)
         height = max(height, COMPOSITOR_LEAST_HEIGHT)
         _resize_to(xwpe, cols, height, trace)
