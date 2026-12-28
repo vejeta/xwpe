@@ -420,6 +420,23 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         assert "for good" not in _line_of_the_revert(ws.s), screen
 
 
+# @scenario SC-ai-revert-basket-29
+def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_path):
+    """No git: the run writes a file, so that the editor holds its old text, and then moves his loose file over it.
+    r puts the old text back and his file goes into the wastebasket, so nothing he wrote is written over."""
+    ws = _ws(tmp_path, "mv loose.txt d/a.txt", git=False)
+    ws.env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file d/a.txt\nrun\n@@END@@TURN@@" + ws.env["XWPE_AI_MOCK_REPLY"]
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "a.txt").write_text("the old one\n")
+    (ws.dir / "loose.txt").write_text(HIS)
+    told = reports_birth_time(tmp_path)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+        assert not told or HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+
+
 def _killed_at(ws, hold, tmp_path):
     """r, and the editor is killed where it stands at @hold."""
     fifo = tmp_path / "stop"

@@ -9835,8 +9835,7 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
 
  ws_ways_to(path);
  ws_back_before(path, kind, &way, &text, &len);
- way.own_text = ws_text_is_the_runs_own(path);
- ws_heap_took = ws_heap_stopped = 0;
+ way.own_text = ws_text_is_the_runs_own(path); ws_heap_took = ws_heap_stopped = 0;
  if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS) {      /* an old text is written there */
   ws_hand_say(ws_workspace_rel(path));
   wpe_ai_mock_hold("in-hand");
@@ -10249,18 +10248,22 @@ static int ws_revert_never_shown(FENSTER *f, const char *path)
 /**
  * ws_is_his_in_its_place - Is the file at a tracked name one of his that the run put there?
  *
- * It is older than the run, and the checkpoint saw no such object, or holds no text of it: a file git ignores, or one
- * from outside.  A file the run wrote into is older too, but the checkpoint saw it at its name.  Where the system tells
- * no birth time, or the checkpoint could not look at every file, the answer is no.
+ * It is older than the run, so the run did not write it anew, and it is not the file the checkpoint saw at this name.
+ * With git it must be one git does not have either: a file git ignores, or one from outside.  Without git the editor
+ * writes only where it holds the old text, and any other object there is somebody's.  Where the system tells no birth
+ * time, or with git the checkpoint could not look at every file, the answer is no.
  */
 static int ws_is_his_in_its_place(const char *path)
 {
  WpeSeen look, then;
  WpeCkWhy why;
 
- if (ck_mode != WS_CK_GIT || ck_objects_n == 0 || wpe_seen_look_name(path, 0, &look) != 0) return 0;
- if (!wpe_ckrec_is_older_than_run(ck_rec, &look) || ws_object_was_tracked(&look)) return 0;
- return wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) != WPE_CK_THEN_HELD;
+ if (wpe_seen_look_name(path, 0, &look) != 0 || !wpe_ckrec_is_older_than_run(ck_rec, &look)) return 0;
+ if (ck_mode == WS_CK_GIT) {
+  if (ck_objects_n == 0 || ws_object_was_tracked(&look)) return 0;
+ } else if (ck_mode != WS_CK_SNAPSHOT) return 0;
+ if (wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) != WPE_CK_THEN_HELD) return ck_mode == WS_CK_GIT;
+ return wpe_seen_judge(&then, &look) == WPE_SEEN_OTHER;
 }
 
 /**
