@@ -6662,6 +6662,8 @@ static void buffer_record_from_shell(Undo *rec, int off)
  buffer_record_mark_from_shell(&rec->blk_left[0], off);
  buffer_record_mark_from_shell(&rec->blk_left[1], off);
  buffer_record_mark_from_shell(&rec->caret_left, off);
+ if (rec->flags & E_UNDO_REDO_CURSOR)
+  buffer_record_mark_from_shell(&rec->redo_at, off);
  if (rec->change == 0)
   return;
  buffer_record_mark_from_shell(&rec->start_back, off);
@@ -7996,6 +7998,51 @@ static int buffer_caret_in_pair(const BUFFER *b, const STRING *lines, int n, con
  return(ok);
 }
 
+/** buffer_lines_ended - How many lines end in the @n rows of @rows. */
+static int buffer_lines_ended(const STRING *rows, int n)
+{
+ int y, ended = 0;
+
+ for (y = 0; y < n; y++)
+  ended += buffer_rows_end_line(rows, y) != 0;
+ return(ended);
+}
+
+/** buffer_line_rows - Where line @line of the @n rows of @rows begins and how many rows it has. */
+static void buffer_line_rows(const STRING *rows, int n, int line, int *at, int *count)
+{
+ int y;
+
+ for (y = 0; y < n && line > 0; y++)
+  line -= buffer_rows_end_line(rows, y) != 0;
+ *at = y;
+ while (y < n - 1 && !buffer_rows_end_line(rows, y))
+  y++;
+ *count = y < n ? y - *at + 1 : 0;
+}
+
+/**
+ * buffer_caret_line_pair - Pair the caret's line with the line of the same turn in the text that takes its place.
+ * @p: whole lines on both sides.  Return: 1 with @line set, or 0 when the two have different numbers of lines.
+ *
+ * What the user gets: after a rename in more lines than can be read together, the caret is still behind the
+ * name it was behind, because a rename puts a line where each line was.
+ */
+static int buffer_caret_line_pair(const BUFFER *b, const STRING *lines, const BufferRowsPair *p, BufferRowsPair *line)
+{
+ const STRING *old = b->bf + p->old_at, *new = lines + p->new_at;
+ int turn;
+
+ if (buffer_lines_ended(old, p->n_old) != buffer_lines_ended(new, p->n_new))
+  return(0);
+ turn = buffer_lines_ended(old, b->b.y - p->old_at);
+ buffer_line_rows(old, p->n_old, turn, &line->old_at, &line->n_old);
+ buffer_line_rows(new, p->n_new, turn, &line->new_at, &line->n_new);
+ line->old_at += p->old_at;
+ line->new_at += p->new_at;
+ return(1);
+}
+
 /**
  * buffer_caret_aim - Where the caret stands in the text that is about to take the place of the buffer's.
  * @lines, @n: the new rows; @d, @head, @tail: the swap's hunks and the rows alike at both ends; @to: receives the place.
@@ -8003,13 +8050,13 @@ static int buffer_caret_in_pair(const BUFFER *b, const STRING *lines, int n, con
  * What the user gets: a rename, a format or a file read again leaves him at the character he was at,
  * whatever Max. Columns is and however the lines around it wrap.  All that changed is read together, so
  * the answer does not depend on where rows end; a change too large for that is read in the caret's own
- * hunk.
+ * hunk, line by line where the hunk puts a line where each line was.
  * Return: 1, or 0 when the caret is left to the row arithmetic.
  */
 static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const BufferDiff *d, int head, int tail,
                             POINT *to)
 {
- BufferRowsPair p = {head, b->mxlines - head - tail, head, n - head - tail};
+ BufferRowsPair p = {head, b->mxlines - head - tail, head, n - head - tail}, line;
  const BufferHunk *hk;
  int offset;
 
@@ -8024,19 +8071,23 @@ static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const B
   to->y += n - b->mxlines;
   return(1);
  }
- if (buffer_caret_in_pair(b, lines, n, &p, to))
-  return(1);
  hk = buffer_hunk_at(d, b->b.y - head, &offset);
  if (hk == NULL)
  {
-  to->y = b->b.y + offset;
+  to->y = b->b.y + offset;      /* the row is kept: no diff of words between equal rows may move it */
   return(1);
  }
+ if (buffer_caret_in_pair(b, lines, n, &p, to))
+  return(1);
  p.old_at = head + hk->old_at;
  p.n_old = hk->n_del;
  p.new_at = head + hk->new_at;
  p.n_new = hk->n_ins;
  buffer_pair_whole_lines(&p, b->bf, b->mxlines, lines, n);
+ /* In its own hunk, not in all that changed: a line in above it and one out below keep the number of lines
+    and shift every line between them. */
+ if (buffer_caret_line_pair(b, lines, &p, &line) && buffer_caret_in_pair(b, lines, n, &line, to))
+  return(1);
  return(buffer_caret_in_pair(b, lines, n, &p, to));
 }
 
@@ -8050,8 +8101,29 @@ static void buffer_caret_land(BUFFER *b, const POINT *to, int recorded)
  e_buffer_cursor_set(b, to->y, to->x);
  if (!recorded || b->ud == NULL || b->ud->type != E_UNDO_LINES)
   return;
+ if (b->ud->change != 0)         /* the record of a letter typed or deleted */
+ {
+  b->ud->start_fwd = b->b;
+  return;
+ }
  b->ud->caret_left = b->b;
  b->ud->flags |= E_UNDO_CARET_LEFT;
+}
+
+/**
+ * e_buffer_record_cursor_after - Put the cursor where the key leaves it, its last change already made.
+ *
+ * For a key that moves the cursor behind the change that made the newest record.  Ctrl-R then brings the
+ * cursor where the key left it, not where that change ended.
+ */
+void e_buffer_record_cursor_after(BUFFER *b, int y, int x)
+{
+ e_buffer_cursor_set(b, y, x);
+ if (b->ud == NULL || b->ud->type != E_UNDO_LINES)
+  return;
+ /* the cursor alone: what Redo marks still begins where the change did */
+ b->ud->redo_at = b->b;
+ b->ud->flags |= E_UNDO_REDO_CURSOR;
 }
 
 /**
@@ -8909,7 +8981,7 @@ static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
     noted, so each keeps the rule of its own kind. */
  if (p->change == 'a' && rec->change != 'a')
   return(0);
- if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW))
+ if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW | E_UNDO_REDO_CURSOR))
   return(0);
  if (p->nmk > 0 || rec->nmk > 0)      /* the markers a record notes are counted from its own span */
   return(0);
@@ -11045,6 +11117,21 @@ static void buffer_replay_view_pass(BUFFER *b, int replaying, const POINT *at)
  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
 }
 
+/* As buffer_replay_view_pass for a step that only names the cursor of its Redo. */
+static void buffer_replay_redo_cursor_pass(BUFFER *b, int replaying, const POINT *at)
+{
+ Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
+ int n = b->step_pushed;
+
+ for (; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->flags |= E_UNDO_REDO_CURSOR;
+  rec->redo_at = *at;
+ }
+ if (replaying == E_BUFFER_REPLAY_REDO)
+  e_buffer_cursor_set(b, at->y, at->x);
+}
+
 /* Before a replay: which markers (bit n for marker n) still stand where the
    step with view @v left them on this side.  One the user has set since is
    the user's, and the replay does not take it back. */
@@ -11290,6 +11377,8 @@ static void buffer_replay_places(BUFFER *b, int replaying, const Undo *says)
   buffer_replay_cursor_pass(b, replaying, &says->undo_at, &says->redo_at);
  buffer_replay_key_pass(b, replaying, (says->flags & E_UNDO_KEY_AT) != 0, &says->key_at);
  buffer_replay_block_kind(b, replaying, b->replay_marked && !own_view, says->flags & E_UNDO_BLOCK_KINDS);
+ if (says->flags & E_UNDO_REDO_CURSOR)
+  buffer_replay_redo_cursor_pass(b, replaying, &says->redo_at);
 }
 
 /* A replay begins: the mark an earlier one left on the text it brought ends, so

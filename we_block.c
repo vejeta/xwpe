@@ -85,6 +85,7 @@ static void e_blk_end_at_line_front(WpeBlockOp *op);
 #define E_BLK_AT_START 0
 #define E_BLK_AT_END   1
 static POINT e_blk_point_on_rows(BUFFER *b, int y, int x, int which);
+static POINT e_blk_onto_byte(BUFFER *b, POINT p);
 
 static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd);
 static void e_clip_note_last_line(BUFFER *b0, int is);
@@ -2010,6 +2011,7 @@ static void e_blk_mark_moved(WpeBlockOp *op)
 static void e_blk_settle(WpeBlockOp *op)
 {
  int first[E_BUFFER_TXN_SPLICES], last[E_BUFFER_TXN_SPLICES], n = 0, i, k, y;
+ POINT at;
 
  for (i = 0; i < op->ndone; i++)
  {
@@ -2026,6 +2028,20 @@ static void e_blk_settle(WpeBlockOp *op)
  }
  for (i = 0; i < n; i++)
   (void) e_wrap_settle(op->bz, first[i], last[i]);
+ /* A block marked up to the start of a row takes its new end, and the cursor
+    behind it, to the start of a row, also where the rows filled here end on it. */
+ if (op->k.kex == 0)
+ {
+  SCHIRM *s = op->bz->f != NULL ? e_window_screen(op->bz->f) : NULL;
+
+  if (s != NULL && s->mark_end.y >= 0)
+  {
+   at = e_blk_onto_byte(op->bz, s->mark_end);
+   e_buffer_mark_set(op->bz, E_BUFFER_MARK_END, at.y, at.x);
+  }
+  at = e_blk_onto_byte(op->bz, op->bz->b);
+  e_buffer_cursor_set(op->bz, at.y, at.x);
+ }
 }
 
 /**
@@ -3483,6 +3499,19 @@ int e_rep_search_previous(FENSTER *f)
 }
 
 /**
+ * e_find_match_below - Does the row under @j, which goes on with its line,
+ * start with a match that has letters in it?
+ */
+static int e_find_match_below(BUFFER *b, const FIND *fd, int j)
+{
+ int len = wpe_row_len(b, j + 1);
+ WpeRowHit hit;
+
+ return(wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j + 1, NULL), len, e_find_row_kind(b, j + 1),
+                        0, len, 0, &hit) == 1 && hit.so == 0);
+}
+
+/**
  * e_find_in_row - Look for the Find text on row @j of @b, inside the scope.
  * @jend, @iend: where the scope ends (e_find_scope_end).
  * @hit: receives the columns of the occurrence.
@@ -3496,7 +3525,7 @@ static int e_find_in_row(BUFFER *b, const FIND *fd, int j, int jend, int iend, W
 {
  int backward = (fd->sw & E_FIND_BACKWARDS) != 0;
  int len = wpe_row_len(b, j);
- int from, to;
+ int from, to, found;
  unsigned how = backward ? WPE_ROWFIND_BACKWARD : 0;
 
  if (j == b->b.y && e_find_goes_on(b, fd))
@@ -3511,8 +3540,13 @@ static int e_find_in_row(BUFFER *b, const FIND *fd, int j, int jend, int iend, W
   from = (j == jend) ? iend : 0;
   to = (j == b->b.y) ? b->b.x : len;
  }
- return(wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j, NULL), len, e_find_row_kind(b, j),
-                        from, to, how, hit));
+ found = wpe_rowfind_row(fd, (unsigned char *)wpe_row_bytes(b, j, NULL), len, e_find_row_kind(b, j),
+                         from, to, how, hit);
+ /* nothing matched at the end of a row is the start of the row below, where the letters that follow have their say */
+ if (found == 1 && !backward && hit->so == len && j < jend && !wpe_row_ends_line(b, j) &&
+     e_find_match_below(b, fd, j))
+  return(0);
+ return(found);
 }
 
 /**
@@ -3857,6 +3891,23 @@ static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
 }
 
 /**
+ * e_replace_fill_rows - Fill the rows of the lines Replace has changed so far,
+ * before the next question or the report stands over the text.
+ *
+ * What the user gets: no row behind those boxes ends early.  A search that
+ * goes on from the replacement still does when the cursor's row moved.
+ */
+static void e_replace_fill_rows(FENSTER *f, const FIND *fd)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (!e_buffer_key_settle(b))
+  return;
+ e_find_note_resume(b, fd->sw & E_FIND_BACKWARDS);
+ e_schirm(f, 1);
+}
+
+/**
  * e_replace_each - Replace on the user's text one occurrence at a time:
  * Replace's OK button and Change All with Prompt on Replace.
  * @ret: the button (AltA for Change All); @r: what was done, for the box.
@@ -3903,6 +3954,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
   {
    r->replaced++;
    e_rep_search_on_after(b, s, fd->sw & E_FIND_BACKWARDS, found_y, hit_x);
+   e_replace_fill_rows(f, fd);
   }
   else
    e_rep_search_past_hit(b, s, fd);
@@ -4611,6 +4663,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
  r->replaced = p.replaced;
  WPE_FMT_SHOWN(r->refusal, "%s", p.refusal);
  e_replace_show_hit(f, p.last_y);
+ e_replace_fill_rows(f, fd);
 }
 
 /**
