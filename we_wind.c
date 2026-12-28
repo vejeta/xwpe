@@ -6916,30 +6916,6 @@ int e_list_all_win(FENSTER *f)
 }
 
 #ifdef NEWSTYLE
-int e_get_pic_xrect(int xa, int ya, int xe, int ye, PIC *pic)
-{
- int i = xa, j, ebbg;
-
- ebbg = (xe - xa + 1) * 2 * (ye - ya + 1);
- for (j = ya; j <= ye; ++j)
-  for (i = xa; i <= xe; ++i)
-   /* TODO: pic->p removed in panel migration; extbyte handling needs rework */
-   (void)ebbg; /* suppress unused warning */
- return(i);
-}
-
-int e_put_pic_xrect(PIC *pic)
-{
- int i = 0, j;
- int ebbg = (pic->e.x - pic->a.x + 1) * 2 * (pic->e.y - pic->a.y + 1);
-
- for (j = pic->a.y; j <= pic->e.y; ++j)
-  for (i = pic->a.x; i <= pic->e.x; ++i)
-   extbyte[j*MAXSCOL+i] =
-     0; /* TODO: pic->p removed in panel migration */
- return(i);
-}
-
 /* The window-frame extension plane (extbyte) is exactly MAXSCOL*MAXSLNS bytes.
    A bottom-bar label or a window frame can legitimately be asked to draw one
    column or row past the grid after a resize (e.g. e_pr_uul's last visible

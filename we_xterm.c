@@ -1167,6 +1167,27 @@ static int wpe_x_dump_ppm(const char *path)
 }
 #endif /* NO_XWINDOWS */
 
+#ifdef NEWSTYLE
+/**
+ * e_x_clear_inside_window - No frame line is left inside a window's text.
+ * @f: the window.
+ *
+ * Only cells of the screen are cleared: on a very small screen a window can be
+ * larger than the screen.
+ */
+static void e_x_clear_inside_window(const FENSTER *f)
+{
+ int left = f->a.x + 1 > 0 ? f->a.x + 1 : 0;
+ int right = f->e.x < MAXSCOL ? f->e.x : MAXSCOL;
+ int bottom = f->e.y < MAXSLNS ? f->e.y : MAXSLNS;
+ int i, j;
+
+ for (i = f->a.y + 1 > 0 ? f->a.y + 1 : 0; i < bottom; i++)
+  for (j = left; j < right; j++)
+   extbyte[i * MAXSCOL + j] = 0;
+}
+#endif
+
 /**
  * e_x_refresh - Paint what changed and put it on the window.
  *
@@ -1185,14 +1206,8 @@ int e_x_refresh()
     return(0);
 #ifdef NEWSTYLE
    /* Clear extbyte for window interiors (shadow fix) */
-   { int _w;
-     for (_w = 1; _w <= WpeEditor->mxedt; _w++)
-     { FENSTER *_fw = WpeEditor->f[_w];
-       for (i = _fw->a.y + 1; i < _fw->e.y; i++)
-        for (j = _fw->a.x + 1; j < _fw->e.x; j++)
-         extbyte[i * MAXSCOL + j] = 0;
-     }
-   }
+   for (i = 1; i <= WpeEditor->mxedt; i++)
+    e_x_clear_inside_window(WpeEditor->f[i]);
 #endif
    fk_cursor(0);
 
