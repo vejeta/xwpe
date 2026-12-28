@@ -1590,7 +1590,8 @@ def apply(state, action):
         # left them where they were, and they go with their text now.  Either
         # way the markers that stood on text the key took out are kept with
         # its step, for Undo.
-        carried = st.pt != state.pt
+        # Tab's own deletion and insertion can leave a marker where it began, which is carried all the same
+        carried = st.pt != state.pt or "tab_autoindent" in st.fired
         saved_pt = st.pt
         st.pt = list(state.pt)
         # a line command takes the markers with their lines; every other change pushes only the markers behind it
@@ -2865,6 +2866,8 @@ def _backspace(st, rows):
     if autoindent and _indent_through_cursor(st, rows):
         _backspace_reindent(st, rows, st.x)
         return False
+    if autoindent and rows.goes_on(st.y) and rows.hard(st.y) and _backspace_line(st, rows):
+        return False
     rows.del_nchar(st.x, st.y, rows._char_bytes_at(st.x, st.y))
     return False
 
@@ -2887,7 +2890,10 @@ def _indent_through_cursor(st, rows):
 
 def _line_spot(rows, first, off):
     """e_line_spot: the place @off bytes into the line that starts at row @first; where a row ends and the line goes on,
-    the start of the row below."""
+    the start of the row below; the end of the text when the line's row is gone, as a last row without a break goes with
+    its last byte."""
+    if first >= rows.nlines:
+        return rows.nlines - 1, rows.str_len(rows.nlines - 1)
     y = first
     while off >= rows.str_len(y) and rows.goes_on(y + 1):
         off -= rows.str_len(y)
@@ -2908,7 +2914,8 @@ def _backspace_line(st, rows, tabs=False):
     indent = 0
     while indent < len(text) and _isspace(text[indent]):
         indent += 1
-    if first == 0 or off >= indent:
+    on_break = indent == len(text) and off == indent and st.x == rows.str_len(st.y) and rows.hard(st.y)
+    if first == 0 or (off >= indent and not on_break):
         return False
     st.fired.extend(["backspace_autoindent", "backspace_indent_one_step"])
     tabn = st.options.tabn
@@ -2939,7 +2946,7 @@ def _backspace_line(st, rows, tabs=False):
     left = gone - lead
     while left > 0:
         y, x = _line_spot(rows, first, kept)
-        take = min(rows.str_len(y) - x, left)
+        take = min(rows.str_len(y) + rows.hard(y) - x, left)
         if take <= 0:
             break
         rows.del_nchar(x, y, take)

@@ -48,6 +48,9 @@ Bugs fixed in 1.6.x:
 * In a line that wraps, Tab and Backspace could write other bytes than in a
   wide window: a TAB where Tab indents with blanks, or blanks in place of a tab
   Backspace keeps.  The width of the window no longer decides.
+* With auto-indent, Backspace below a line of blanks that wraps only joined the
+  two lines, so the blanks went in front of your text.  It takes the line of
+  blanks away, as in a wide window.
 * After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
   indent Enter puts in a narrow window, the block could start and end one
   character late.  It marks what came back.
@@ -66,6 +69,8 @@ Bugs fixed in 1.6.x:
 * Behind the question and the report of Search > Replace, a long line that
   is shown in several rows could have a row that ended early.  Its rows are
   filled before the box opens.
+* Find in Selected Text with no block marked did not say why nothing was found.
+  It says that nothing is marked, as Replace does.
 * Replace offers Selected Text always, as Find does.  It was missing for a
   block that ends on the first line and with no block, so Alt-S did nothing and
   Change All went on to the end of the text.  With nothing marked it now says

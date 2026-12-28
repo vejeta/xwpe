@@ -5573,6 +5573,8 @@ static void e_line_take_out(BUFFER *b, SCHIRM *s, int line, int off, int n)
  {
   at = e_line_spot(b, line, off);
   take = wpe_row_len(b, at.y) - at.x;
+  if (wpe_row_ends_line(b, at.y))
+   take++;                       /* the line break counts when @n reaches it */
   if (take > n)
    take = n;
   if (take <= 0 || e_del_nchar(b, s, at.x, at.y, take) == E_CHAR_REFUSED)
@@ -5715,6 +5717,22 @@ typedef struct {
 } EDelAIndPlan;
 
 /**
+ * e_cursor_in_indent - Is the cursor of @b, @off bytes into the line that
+ * starts at row @line, inside that line's indent?
+ *
+ * The line break of a line of blanks counts, so Backspace below such a line
+ * does the same however many rows show it.
+ */
+static int e_cursor_in_indent(BUFFER *b, int line, int off)
+{
+ int k = e_line_indent(b, line);
+
+ if (off != k)
+  return(off < k);
+ return(e_line_first(b, line, k) == E_LINE_BYTE_NONE && e_char_is_blank_at(b, b->b.x, b->b.y));
+}
+
+/**
  * e_del_a_ind_plan - Read what Backspace with auto-indent will do on the
  * cursor's row of @b: the rows above give the indent the line goes back to.
  *
@@ -5766,7 +5784,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  if (!wpe_row_is_continuation(b, y) && !p->reindent)
   return;
  line = e_cursor_line(b, &off);
- if (line == 0 || off >= e_line_indent(b, line))
+ if (line == 0 || !e_cursor_in_indent(b, line, off))
   return;
  col = e_line_indent_col(b, line, off + 1) - 1;
  above = e_indent_above(b, line, col);
@@ -6295,14 +6313,6 @@ static int e_key_leaves(ECNT *e, BUFFER *b, EAutoIndentStep *step)
  return(indent || sign);
 }
 
-/** e_block_holds_text - Is a block marked on @s that is not empty? */
-static int e_block_holds_text(const SCHIRM *s)
-{
- if (s == NULL || s->mark_begin.y < 0 || s->mark_end.y < s->mark_begin.y)
-  return(0);
- return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
-}
-
 /**
  * e_auto_indent_take_off - The key left the line auto-indent indented: the
  * indent goes, if nothing was typed on it.
@@ -6337,7 +6347,7 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  if (wpe_row_has(b, cursor_y))
   e_buffer_cursor_set(b, cursor_y, cursor_x);
  e_buffer_cursor_view_grow(b);
- if (e_buffer_step_pieces(b) > 1 && e_block_holds_text(s))
+ if (e_buffer_step_pieces(b) > 1 && s != NULL && !e_block_marks_nothing(b, s))
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));
  return(1);
 }

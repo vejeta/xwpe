@@ -44,6 +44,12 @@ def test_selected_text_with_nothing_marked_changes_nothing_and_says_so(tmp_path,
     assert "Nothing is marked" in shown
 
 
+def test_find_in_selected_text_with_nothing_marked_says_so(tmp_path):
+    keys = [keymap.alt("s"), "f", "c", "c", ALT_S, ENTER]
+    assert "Nothing is marked" in _after(tmp_path / "said", keys)[1]
+    assert _after(tmp_path / "moved", keys + ["Z"])[0] == ("Z" + TEXT).encode()   # the cursor stayed where it was
+
+
 def test_the_next_replace_opens_with_the_scope_the_last_one_had(tmp_path):
     # The blanks left are all outside the block, so a second Change All in it finds none.
     again = keymap.REPLACE_PRELUDE + [" ", ALT_N, "+", ALT_P, ALT_A, ENTER]

@@ -100,7 +100,7 @@ static void e_blk_mark_copied(WpeBlockOp *op);
  * e_blk_of - The block a window has marked.
  * @s: the window's screen; @k: receives the block.
  */
-static void e_blk_of(SCHIRM *s, WpeBlock *k)
+static void e_blk_of(const SCHIRM *s, WpeBlock *k)
 {
  k->kax = s->mark_begin.x;
  k->kay = s->mark_begin.y;
@@ -169,15 +169,24 @@ static FENSTER *e_blk_text_window(FENSTER *f, const char *action)
 }
 
 /**
- * e_blk_marks_empty - Does the window mark no block?
- * Return: 1 when its block holds no character.
+ * e_block_marks_nothing - Is there no block on @s, over the text @b?
+ *
+ * The one answer for the block commands, the line commands and the key loop,
+ * so they never differ on whether the user has something marked.
+ * Return: 1 when no block is marked or it holds no character.
  */
-static int e_blk_marks_empty(FENSTER *f)
+int e_block_marks_nothing(BUFFER *b, const SCHIRM *s)
 {
  WpeBlock k;
 
- e_blk_of(e_window_screen(f), &k);
- return(e_blk_is_empty(e_window_text(f), &k));
+ e_blk_of(s, &k);
+ return(k.kay < 0 || e_blk_is_empty(b, &k));
+}
+
+/** e_blk_marks_empty - e_block_marks_nothing for the window @f. */
+static int e_blk_marks_empty(FENSTER *f)
+{
+ return(e_block_marks_nothing(e_window_text(f), e_window_screen(f)));
 }
 
 /**
@@ -3818,12 +3827,18 @@ int e_find(FENSTER *f)
     (o->pstr[2]->num << 1) + (o->sstr[0]->num << 7) + (o->sstr[1]->num << 6) +
     (o->sstr[2]->num << 5);
   wpe_rowfind_forget_resume();
-  if ((fd->sw & 2) != 0)
-   e_find_to_scope_start(b, fd);
  }
  freeostr(o);
- if (ret != WPE_ESC)
-  e_rep_search(f);
+ if (ret == WPE_ESC)
+  return(0);
+ if ((fd->sw & E_FIND_SELECTED) && e_blk_marks_empty(f))
+ {
+  e_blk_say_nothing_marked(f);
+  return(0);
+ }
+ if ((fd->sw & 2) != 0)
+  e_find_to_scope_start(b, fd);
+ e_rep_search(f);
  return(0);
 }
 
