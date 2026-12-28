@@ -4623,7 +4623,7 @@ static int contain_config_default(const char *home, char *out, size_t n)
 {
  char cfg[WPE_PATH_SIZE];
 
- return home[0] && wpe_path_join(out, n, home, ".config") == 0 &&
+ return home[0] && wpe_config_base_below(home, out, n) == 0 &&
         (!contain_config_home(cfg, sizeof cfg) || strcmp(cfg, out) != 0);
 }
 
@@ -8851,9 +8851,13 @@ static void contain_git_not_shown(const char *common)
 /** contain_same_folder - Do the two names lead to one folder? */
 static int contain_same_folder(const char *a, const char *b)
 {
- struct stat sa, sb;
+ WpeSeen sa, sb;
+ unsigned long long dev_a, ino_a, dev_b, ino_b;
 
- return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+ if (wpe_seen_look_name(a, 1, &sa) != 0 || wpe_seen_look_name(b, 1, &sb) != 0)
+  return 0;
+ return wpe_seen_object_key(&sa, &dev_a, &ino_a) && wpe_seen_object_key(&sb, &dev_b, &ino_b) &&
+        dev_a == dev_b && ino_a == ino_b;
 }
 
 /**
@@ -11844,75 +11848,92 @@ static void contain_dns_own_drop(void)
  contain_dns_own[0] = '\0';
 }
 
-/* What the command's git says where the repository is shown read-only.  The real git runs and its exit
-   code is kept.
+/* What the command's git says where the repository is shown read-only.  Git's exit code is kept.
 
    First the program takes its own folder off the PATH, however an entry spells it, and leaves every
    other entry as it was (an empty one stays the current folder).  The git it runs may be the user's
    own shim, which drops its folder and runs the next git: with this folder still there, that is this
    program again, without end.  A hook or an alias that runs git gets the real one, which is fine.
+   Every variable of the program has a name of its own, so a variable the user exported reaches
+   aliases and hooks unchanged.
 
-   The sentence is printed only when it is true: git was asked for a command that changes the
-   repository, it failed, and that repository cannot be written.  A command whose name cannot be told
-   (an alias, an option not listed here) gets git's own words alone. */
+   The sentence is printed only when it is true: git was asked for one of the commands below, which
+   change the repository, it failed, and that repository cannot be written.  Everything else (another
+   command, an alias, an option not listed here) cannot get the sentence, so git takes the program's
+   place: whoever ends it by its process id ends git itself.  For the commands below the program has
+   to stay, so it hands a signal it gets to git, waits for it and ends the same way. */
 #define CONTAIN_GIT_NOTE_FMT \
  "#!/bin/sh\n" \
- "keep= sep= rest=$PATH:\n" \
- "while [ -n \"$rest\" ]; do\n" \
- " e=${rest%%%%:*}\n" \
- " rest=${rest#*:}\n" \
- " [ \"${e:-.}\" -ef '%s' ] || { keep=$keep$sep$e; sep=:; }\n" \
+ "xwpe_keep= xwpe_sep= xwpe_rest=$PATH:\n" \
+ "while [ -n \"$xwpe_rest\" ]; do\n" \
+ " xwpe_e=${xwpe_rest%%%%:*}\n" \
+ " xwpe_rest=${xwpe_rest#*:}\n" \
+ " [ \"${xwpe_e:-.}\" -ef '%s' ] || { xwpe_keep=$xwpe_keep$xwpe_sep$xwpe_e; xwpe_sep=:; }\n" \
  "done\n" \
- "PATH=$keep\n" \
- "'%s' \"$@\" && exit 0\n" \
- "rc=$?\n" \
- "name= sub= skip= n=0\n" \
- "for a do\n" \
- " [ -n \"$name\" ] && { sub=$a; break; }\n" \
- " n=$((n+1))\n" \
- " [ -n \"$skip\" ] && { skip=; continue; }\n" \
- " case $a in\n" \
- "  -C|-c|--git-dir|--work-tree|--namespace|--config-env) skip=1 ;;\n" \
+ "PATH=$xwpe_keep\n" \
+ "xwpe_name= xwpe_sub= xwpe_skip= xwpe_n=0\n" \
+ "for xwpe_a do\n" \
+ " [ -n \"$xwpe_name\" ] && { xwpe_sub=$xwpe_a; break; }\n" \
+ " xwpe_n=$((xwpe_n+1))\n" \
+ " [ -n \"$xwpe_skip\" ] && { xwpe_skip=; continue; }\n" \
+ " case $xwpe_a in\n" \
+ "  -C|-c|--git-dir|--work-tree|--namespace|--config-env) xwpe_skip=1 ;;\n" \
  "  --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
  "  --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
  "  -*) break ;;\n" \
- "  *) name=$a ;;\n" \
+ "  *) xwpe_name=$xwpe_a ;;\n" \
  " esac\n" \
  "done\n" \
- "case $name in\n" \
+ "xwpe_say=1\n" \
+ "case $xwpe_name in\n" \
  " add|am|checkout|cherry-pick|commit|fetch|gc|merge|mv|pull|rebase|reset|restore|revert|rm|switch) ;;\n" \
  " update-index|update-ref) ;;\n" \
- " stash) case $sub in list|show) exit $rc ;; esac ;;\n" \
- " branch|tag) case $sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) exit $rc ;; esac ;;\n" \
- " *) exit $rc ;;\n" \
+ " stash) case $xwpe_sub in list|show) xwpe_say= ;; esac ;;\n" \
+ " branch|tag) case $xwpe_sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) xwpe_say= ;; esac ;;\n" \
+ " *) xwpe_say= ;;\n" \
  "esac\n" \
- "[ $rc -eq 129 ] && exit $rc\n" /* a usage error: nothing was tried */ \
- "i=1 total=$#\n" \
- "for a do\n" /* keep the options before the name, which say which repository it was */ \
- " [ $i -lt $n ] && set -- \"$@\" \"$a\"\n" \
- " i=$((i+1))\n" \
+ "[ -n \"$xwpe_say\" ] || exec '%s' \"$@\"\n" \
+ "{ command exec 3<&0; } 2>/dev/null || exec 3</dev/null\n" /* a background job's input is kept */ \
+ "( trap - INT QUIT; exec '%s' \"$@\" <&3 3<&- ) &\n" \
+ "xwpe_pid=$! xwpe_got=\n" \
+ "for xwpe_s in HUP INT QUIT TERM; do\n" \
+ " trap \"xwpe_got=$xwpe_s; kill -s $xwpe_s $xwpe_pid 2>/dev/null\" $xwpe_s\n" \
  "done\n" \
- "shift $total\n" \
- "d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&\n" \
- " [ -d \"$d\" ] && [ ! -w \"$d\" ] &&\n" \
+ "while :; do\n" \
+ " wait $xwpe_pid; xwpe_rc=$?\n" \
+ " kill -0 $xwpe_pid 2>/dev/null || break\n" \
+ "done\n" \
+ "[ -n \"$xwpe_got\" ] && [ $xwpe_rc -gt 128 ] && { trap - $xwpe_got; kill -s $xwpe_got $$; }\n" \
+ "[ $xwpe_rc -eq 0 ] && exit 0\n" \
+ "[ $xwpe_rc -ge 129 ] && exit $xwpe_rc\n" /* a usage error or a signal: nothing was tried or finished */ \
+ "xwpe_i=1 xwpe_total=$#\n" \
+ "for xwpe_a do\n" /* keep the options before the name, which say which repository it was */ \
+ " [ $xwpe_i -lt $xwpe_n ] && set -- \"$@\" \"$xwpe_a\"\n" \
+ " xwpe_i=$((xwpe_i+1))\n" \
+ "done\n" \
+ "shift $xwpe_total\n" \
+ "xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&\n" \
+ " [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ] &&\n" \
  " echo 'xwpe: this repository is outside the workspace and is read-only here; commit in your own terminal.' >&2\n" \
- "exit $rc\n"
-#define CONTAIN_GIT_NOTE_MOST (3 * WPE_PATH_SIZE + 2048)
+ "exit $xwpe_rc\n"
+#define CONTAIN_GIT_NOTE_MOST (4 * WPE_PATH_SIZE + 3072)
 
 /** contain_git_note_write - Make @file, a program that runs @git and says why a change did not happen.  Return: 0 made. */
 static int contain_git_note_write(const char *file, const char *folder, const char *git)
 {
  char text[CONTAIN_GIT_NOTE_MOST];
  WpeFileOpOutcome mode;
+ WpeSeen made;
 
  if (strchr(git, '\'') || strchr(folder, '\'') ||
-     WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, git, git) != WPE_FMT_OK)
+     WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, git, git, git) != WPE_FMT_OK)
   return -1;
  if (contain_dns_file_holds(file, text))
   return 0;
- if (wpe_write_record_folder(folder) != 0 || wpe_journal_write_whole(file, text, strlen(text)) != 0)
+ if (wpe_write_record_folder(folder) != 0 || wpe_journal_write_whole(file, text, strlen(text)) != 0 ||
+     wpe_seen_look_name(file, 1, &made) != 0)
   return -1;
- return wpe_fileop_chmod(file, S_IRWXU, &mode) == 0 ? 0 : -1;
+ return wpe_fileop_chmod_shown(file, &made, NULL, S_IRWXU, &mode) == 0 ? 0 : -1;
 }
 
 /**

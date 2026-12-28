@@ -624,30 +624,99 @@ QUIET = {
     "git check-ignore -q t.c": 1,
     "git comit": 1,
     "git stash list": 0,
+    "git stash list no-such-ref": 1,
+    "git stash show 9": 128,
+    "git -c branch.sort=nonsense branch": 128,
     "git branch --contains no-such-ref": 129,
     "git tag -l": 0,
+    "git tag -l --format='%(nonsense)'": 128,
     "git commit -h": 129,
     "git --no-such-option commit": 129,
     "git init -q /tmp/own && git -C /tmp/own commit -qm x": 1,
 }
 # Commands that change the repository and fail because it is read-only, however they are spelled.
-SPOKEN = [COMMIT, "git -C . " + COMMIT[4:], "git -c user.name=q " + COMMIT[4:],
-          "cd /tmp && git --no-pager -C \"$OLDPWD\" " + COMMIT[4:], "git tag v1", "git branch -q other"]
+SPOKEN = {COMMIT: 128, "git -C . " + COMMIT[4:]: 128, "git -c user.name=q " + COMMIT[4:]: 128,
+          "cd /tmp && git --no-pager -C \"$OLDPWD\" " + COMMIT[4:]: 128,
+          "git tag v1": 128, "git branch -q other": 128,
+          "git branch -d no-such": 1, "git tag -d no-such": 1}
 
 
 # @scenario SC-ai-contain-git-note-true
 def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, home):
+    listed = home / "listed"
+    # a plain repository the command may only read: git names its folder relative to it, not to here
+    elsewhere = "git -C %s -c user.name=q -c user.email=q@x %s" % (_quote(listed), COMMIT[4:])
+
     def prepare(run):
         _worktree_of(home / "project", run.ws)
+        (home / "project" / "t.c").write_text(SEED + "/* kept */\n")
+        _git(home / "project", "stash")       # with no stash at all, listing one never fails
+        listed.mkdir()
+        _git(listed, "init", "-q")
 
-    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": list(QUIET) + SPOKEN})
+    run = Run(tmp_path, home=home, prepare=prepare, env_more={"XWPE_AI_HOST_READ": str(listed)},
+              probes={"run": list(QUIET) + list(SPOKEN) + [elsewhere]})
     assert run.report, "the hosted command never ran:\n" + run.pane
     for command, expected in QUIET.items():
         rc, said = run.report["run"][command]
         assert rc == expected and READ_ONLY_SAID not in said, "%s: %s %s" % (command, rc, said)
-    for command in SPOKEN:
+    for command, expected in list(SPOKEN.items()) + [(elsewhere, 128)]:
         rc, said = run.report["run"][command]
-        assert rc == 128 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+        assert rc == expected and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+
+
+# A repository of the command's own, whose pre-commit hook writes the pid of the git that runs it and waits.
+_OWN = "git init -q /tmp/w && cd /tmp/w && touch f && git add f && "
+_HOOK = ("printf '#!/bin/sh\\necho $PPID >/tmp/w/pid\\necho \"$rest$keep$sep$e$name$sub$n$i$a$d$rc$skip$total\" "
+         ">/tmp/w/hook-saw\\n%s\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && ")
+_WAIT_FOR_GIT = "i=0; while [ ! -s /tmp/w/pid ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; "
+# End the `git` the command started, by its process id, and see whether the git that was at work went with it.
+_END = ("kill -%s $started; wait $started; echo rc=$?; i=0; "
+        "while kill -0 $(cat /tmp/w/pid) 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; "
+        "kill -0 $(cat /tmp/w/pid) 2>/dev/null && echo git-lives || echo git-gone")
+ENDED = {
+    "commit, TERM": (_OWN + _HOOK % "exec sleep 20 >/dev/null 2>&1"
+                     + "{ git -c user.name=q -c user.email=q@x commit -qm x >/dev/null 2>&1 & started=$!; "
+                     + _WAIT_FOR_GIT + _END % "TERM" + "; }"),
+    "commit, HUP": (_OWN + _HOOK % "exec sleep 20 >/dev/null 2>&1"
+                    + "{ git -c user.name=q -c user.email=q@x commit -qm x >/dev/null 2>&1 & started=$!; "
+                    + _WAIT_FOR_GIT + _END % "HUP" + "; }"),
+    "an alias, TERM": ("mkdir -p /tmp/w && git -c alias.w='!echo $PPID >/tmp/w/pid; exec sleep 20 >/dev/null 2>&1' w "
+                       ">/dev/null 2>&1 & started=$!; " + _WAIT_FOR_GIT
+                       + "[ $(cat /tmp/w/pid) = $started ] && echo git-is-that-process; " + _END % "TERM"),
+}
+EXPORTED = "rest=1 keep=2 sep=3 e=4 name=5 sub=6 n=7 i=8 a=9 d=10 rc=11 skip=12 total=13 "
+SEEN = "12345678910111213"
+
+
+# @scenario SC-ai-contain-git-note-ended
+@pytest.mark.parametrize("name", sorted(ENDED))
+def test_ending_git_by_its_process_id_ends_git(tmp_path, home, name):
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [ENDED[name]]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    said = run.report["run"][ENDED[name]][1].split()
+    assert "git-gone" in said, "%s: the git at work went on: %s" % (name, said)
+    assert "rc=%d" % (129 if "HUP" in name else 143) in said, "%s: %s" % (name, said)
+    if "alias" in name:
+        assert "git-is-that-process" in said, "%s: %s" % (name, said)
+
+
+# @scenario SC-ai-contain-git-note-env
+def test_the_users_variables_reach_aliases_and_hooks_unchanged(tmp_path, home):
+    alias = EXPORTED + "git -c alias.v='!echo \"$rest$keep$sep$e$name$sub$n$i$a$d$rc$skip$total\"' v"
+    hook = (_OWN + _HOOK % ":" + EXPORTED + "git -c user.name=q -c user.email=q@x commit -qm x && "
+            "cat /tmp/w/hook-saw")
+
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [alias, hook]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command in (alias, hook):
+        assert run.report["run"][command][1].split() == [SEEN], "%s: %s" % (command, run.report["run"][command])
 
 
 # @scenario SC-ai-contain-engine-home-gitfile
