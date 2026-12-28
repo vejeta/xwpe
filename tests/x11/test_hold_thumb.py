@@ -1,7 +1,8 @@
 """A window's scrollbar thumb dragged with the button held (X11).
 
 The thumb drag follows the pointer through the one owner of held buttons
-(we_hold.c, e_hold_follow): the editor sleeps between the pointer's moves, so
+(we_hold.c, e_hold_follow_retracking, the form that takes the track again
+after a new size): the editor sleeps between the pointer's moves, so
 a request to end it is served with the thumb held, the editor uses no CPU
 while the pointer rests, and a key typed ends the drag where it stands.  Native
 Wayland runs the same rows (tests/wayland/test_hold_thumb.py); the terminal's
@@ -117,8 +118,9 @@ def test_a_thumb_taken_by_its_lower_half_moves_with_the_pointer_and_does_not_jum
         owner_api.wait_for(lambda: _trace_text(xwpe).count(MODAL_LEFT) > ended,
                            "the key to end the drag", TRACE_WAIT_S)
     tops = [int(t) for t in VIEW_TOP.findall(_trace_text(xwpe))]
-    top = tops[-1] if tops else 0       # no trace line: the view did not move
-    assert 0 <= top <= MAX_TOP_FOR_TWO_PIXELS, \
+    assert tops, "the view did not follow the pointer"
+    top = tops[-1]
+    assert 0 < top <= MAX_TOP_FOR_TWO_PIXELS, \
         "two pixels of travel put the top of the view at line %d, with the cursor on line %d" \
         % (top, CURSOR_LINE)
 

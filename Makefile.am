@@ -2661,6 +2661,7 @@ EXTRA_DIST = \
   tests/maintainability.py \
   tests/maintainability.allow \
   tests/frames_compare.py \
+  tests/pixel_bars.py \
   tests/with-deadline.sh \
   tests/bsd-known-failures.sh \
   tests/check-bsd-known-failures.sh \

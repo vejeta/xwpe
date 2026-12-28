@@ -1865,6 +1865,32 @@ def test_a_window_scrolled_right_shows_no_end_sign_for_a_row_that_ends_left_of_i
     assert bad == [], bad
 
 
+# @scenario SC-edit-model-16
+def test_a_control_character_cut_by_the_editors_window_edge_shows_blank(tmp_path):
+    """A window scrolled right so that its left edge falls inside a ^M: the one cell the character still has is
+    blank, the editor never draws half of a character (wpe_row_edge).  A ^M whole on either side of the edge shows
+    as it is, or not at all.  Keys: End on a row long enough to scroll the window."""
+    from edit_model import render
+    from edit_model.oracle import DOWN
+    edge = SCROLLED_TO_COLUMN
+    # The ^M takes the two columns before, at and after the edge in turn.
+    rows = ["x" * (edge - 1) + "\rcd", "x" * edge + "\rd", "x" * (edge - 2) + "\rcde", "y" * SCROLLING_ROW]
+    with EditSession(str(tmp_path), "".join(row + "\n" for row in rows), filename="t.txt") as s:
+        s.send([DOWN, DOWN, DOWN])
+        w = s.send([END]).win
+        assert w.view[1] == edge, "the window is not scrolled to column %d: %r" % (edge, w.view)
+        shown = render.render_window(w.lines, w.view, 8)
+        bad = render.screen_disagreements(w.lines, w.view, 8, s.display())
+    assert list(shown.values())[:3] == [" cd", "^Md", "cde"], shown
+    assert bad == [], bad
+
+
+# A row whose end an 80-column terminal shows by scrolling the window, and the
+# column its left edge then stands at.
+SCROLLING_ROW = 79
+SCROLLED_TO_COLUMN = 40
+
+
 # @scenario SC-edit-model-26
 def test_a_block_moved_to_its_own_start_at_a_wrap_leaves_the_cursor(tmp_path):
     """Max. Columns 20.  The end of a wrapped row is the start of the next, so a block that begins there is where
