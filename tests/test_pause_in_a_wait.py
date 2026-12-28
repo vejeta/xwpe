@@ -15,7 +15,7 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import require
-from wpe_driver import WpeSession, wait_trace, wait_until
+from wpe_driver import WpeSession, active_window_title, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
@@ -1629,21 +1629,25 @@ def test_a_file_entered_with_f7_is_stepped_through_wherever_it_lies(tmp_path, la
     filename, text, tools, env, module = _outside_case(tmp_path, lang)
     require(*tools)
     with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        def in_the_module():
+            """The window in front is the module's: its title says so.  The first line of main.rs holds the path too."""
+            return module in active_window_title(w.display(drain=0)).text
+
         w.key(F8 if lang == "python" else CTRL_G + "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the stop at the start"), _text(w)
         for _ in range(4):                          # to the call and into the module
-            if module in w.display()[2]:             # the entered file's window is the one on top
+            if in_the_module():
                 break
             w.key(F7, delay=1.0)
-        assert wait_until(w, lambda: module in w.display()[2], PAUSE_STOP_S,
+        assert wait_until(w, in_the_module, PAUSE_STOP_S,
                           what="the module he entered"), _text(w)
         for _ in range(2):
             line = w.mark_line()
             w.key(F8, delay=1.0)
             assert wait_until(w, lambda: w.mark_line() is not None and w.mark_line() != line,
                               PAUSE_STOP_S, what="a step inside the module"), _text(w)
-            assert module in w.display()[2], "F8 left the file he entered:\n%s" % _text(w)
+            assert in_the_module(), "F8 left the file he entered:\n%s" % _text(w)
 
 
 # A stop that a panic made is never taken for entering a file: F7 on a line that panics stays on his
