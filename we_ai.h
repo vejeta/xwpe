@@ -724,6 +724,13 @@ char *wpe_ai_stream_error_message(wpe_ai_stream *st);
  * (e.g. the claude CLI is not logged in); callers that write files or run tools
  * must refuse to act on it. */
 int   wpe_ai_stream_had_error(wpe_ai_stream *st);
+/**
+ * wpe_ai_stream_holds_web - Was the program that answers this request started with the web?
+ *
+ * What the user gets: a reply that could still search or fetch is stopped when he switches the web off; one that
+ * could not goes on.  Return: 1 for a CLI started with its web tools, else 0.
+ */
+int   wpe_ai_stream_holds_web(const wpe_ai_stream *st);
 void  wpe_ai_stream_free(wpe_ai_stream *st);
 
 /* ----- line diff (we_ai_diff.c) ----------------------------------------- */

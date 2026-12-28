@@ -14,6 +14,8 @@ import errno
 import json
 import os
 
+import pytest
+
 from build_config import requires
 from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_screen, wait_trace
 
@@ -210,3 +212,40 @@ def test_an_engine_that_works_in_another_folder_is_told(tmp_path):
     pane = _turns(tmp_path, [_record(cwd="/usr")], [line, "TURN-1-TEXT"], own=False)
     assert "TURN-1-TEXT" in pane, "the session did not go on:\n" + pane
     assert line in pane, "the pane did not name both folders:\n" + pane
+
+
+# @scenario SC-ai-sandbox-init-3
+def test_a_mode_that_comes_back_is_told_again(tmp_path):
+    mode = "works in the mode acceptEdits"
+    wide = _record(permissionMode="acceptEdits")
+    pane = _turns(tmp_path, [wide, _record(permissionMode="default"), wide], ["goal number 1", mode, "TURN-3-TEXT"])
+    assert pane.count(mode) == 2, "the mode that came back was not told:\n" + pane
+
+
+# @scenario SC-ai-sandbox-init-3
+def test_what_was_told_is_not_repeated_when_another_line_changes(tmp_path):
+    records = [_record(tools=["WebSearch"], mcp_servers=["first"]),
+               _record(tools=["WebSearch"], mcp_servers=["second"])]
+    pane = _turns(tmp_path, records,
+                  ["goal number 1", "MCP server (first)", "MCP server (second)", "TURN-2-TEXT"])
+    assert "MCP server (second)" in pane, "the server of the second turn was not told:\n" + pane
+    assert pane.count("has WebSearch of its own") == 1, "the line already told was told again:\n" + pane
+
+
+# @scenario SC-ai-sandbox-init-1
+@pytest.mark.parametrize("later", [{"tools": ["WebSearch"]}, {"permissionMode": "acceptEdits"},
+                                   {"permission_mode": "yolo"},
+                                   {"tools": ["WebFetch"], "cwd": "/usr", "mcp_servers": ["x"]}])
+def test_the_built_in_engine_is_ended_at_a_later_record(tmp_path, later):
+    """The first record is fine; what a later one names ends the session all the same, also when it claims to be a
+    command of the user's own."""
+    records = [_record(cwd="/usr", mcp_servers=["x"]), _record(own_command=1, **later)]
+    env = _env(tmp_path, TURNS_MOCK % json.dumps(records), own=False)
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), TEXT, env_extra=env, filename="t.c") as s:
+        for turn in (1, 2):
+            _send(s, "goal number %d" % turn)
+            assert wait_trace(s, trace, "host result", TURN_WAIT_S, count=turn), "\n".join(s.display())
+        pane = "\n".join(pane_text_with_history(s, ["goal number 1", "[agent] error: the engine started with"]))
+    assert "host init refused" in trace.read_text(), trace.read_text()[-1500:]
+    assert "TURN-2-TEXT" not in pane, "what the refused engine said was shown:\n" + pane

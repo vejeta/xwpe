@@ -513,6 +513,19 @@ engine that works in another folder than the one it was started in; a plug-in
 that ships inside the engine is not told, and a field the editor does not know is
 ignored. What the pane was already told is not written again while later events
 say the same.
+A hosted engine keeps the tools and the network it was started with. So when
+you switch the web off, a running built-in engine that was started with it is
+ended at once, in the middle of a turn too, its changes are reviewed as after
+any session, and `/resume` goes on with the same talk without the web, when the
+engine had answered in it. "At once" means it is told to stop then; one that does
+not is stopped by force two seconds later. The same holds for a reply or a task
+that the `claude` command-line program is still working on with the web: it is
+stopped, the pane says why, and you can ask again. When you switch the web on,
+in Options or at the
+first-use notice, the pane says that it takes effect with the next session. A
+command of your own gets nothing from the switch and goes on. When `Esc` in a
+turn ends the session, because the engine did not end the turn, `/resume` goes
+on with that talk if the engine had given its session word.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session

@@ -3908,6 +3908,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
   tests/test_ai_host_init.py \
+  tests/test_ai_host_web_switch.py \
   tests/test_ai_provenance.py \
   tests/test_markers_undo.py \
   tests/tool_result.py \
