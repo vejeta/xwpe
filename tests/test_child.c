@@ -3499,6 +3499,46 @@ static void test_a_stopped_group_never_holds_the_editor(void)
 	close_all_ends(&r);
 }
 
+/* The editor ends in order while a command's job is stopped: what the editor
+ * asks of the group reaches it, though nobody else lets the group go on. */
+static void test_an_end_asked_reaches_a_stopped_group(void)
+{
+	static Run r;
+	pid_t leader, job;
+
+	begin_with_no_earlier_record();
+	chk("start", start_ai(&r, KEPT_DEAF_JOB), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	release_leader(&r);
+	chk("a look reads the keeper", wpe_child_group_gone(leader), 0);
+	chk("the group is stopped", kill(-leader, SIGSTOP), 0);
+	wpe_child_rest_end(leader, SIGTERM);
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	until_gone(job);
+	chk_true("the stopped job was ended", child_pid_reaped(job));
+	kill_known(job);
+	close_all_ends(&r);
+}
+
+/* A child that leads a group in the editor's own session gets no keeper: what
+ * the keeper ends beside its group is its session's, which would be his. */
+static void test_a_group_in_the_editors_session_has_no_keeper(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, "read go");
+	spec.group = WPE_CHILD_OWN_GROUP;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	chk("no keeper beside it", keeper_in_group(r.c.pid) > 0, 0);
+	release_leader(&r);
+	close_all_ends(&r);
+}
+
 /* The keeper is all the editor has to reach a group whose shell is gone.
  * Killed (by the command, by the system), nothing is sent to a number that
  * may be another program's: the job is left running and the trace says it. */
@@ -3895,6 +3935,8 @@ int main(int argc, char **argv)
 	run_row(test_a_child_the_owner_no_longer_follows_is_not_signalled);
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
 	run_row(test_a_stopped_group_never_holds_the_editor);
+	run_row(test_an_end_asked_reaches_a_stopped_group);
+	run_row(test_a_group_in_the_editors_session_has_no_keeper);
 	run_row(test_a_lost_keeper_signals_nothing);
 	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
 	run_row(test_a_command_of_the_users_has_no_keeper);

@@ -1589,6 +1589,11 @@ static int wpe_child_leader_is_ours(int id)
  * wpe_child_keeper_tell - Send one byte to the record's keeper: a signal for
  * the group, a question, or that the group is let go.  Never waits.
  * Async-signal-safe.
+ *
+ * A keeper stopped together with its group does nothing: for an order or a
+ * let go it is told to go on, so that an editor that ends in order reaches a
+ * job that was stopped.  Its socket took the byte, so it lives and the number
+ * is still its own.  A question only looks, and wakes nobody.
  * Return: 1 when it was sent, 0 when the record has no keeper to tell.
  */
 static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
@@ -1598,7 +1603,11 @@ static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
 
  if (!r->kept || fd < 0)
   return(0);
- return(send(fd, &order, 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1);
+ if (send(fd, &order, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
+  return(0);
+ if (byte != WPE_KEEP_ASK && r->keep_pid > 0)
+  kill((pid_t)r->keep_pid, SIGCONT);
+ return(1);
 }
 
 /**
@@ -4650,13 +4659,15 @@ static int wpe_child_spec_leads_group(const WpeChildSpec *spec)
 /**
  * wpe_child_wants_keeper - Is this a start whose group is to have a keeper?
  *
- * A command of the assistant's that leads a group which ends with it or with
- * the editor, and a helper to run as keeper.  What the user started himself
+ * A command of the assistant's in a session of its own, whose group ends with
+ * it or with the editor, and a helper to run as keeper.  What the user started himself
  * is left as it is.
  */
 static int wpe_child_wants_keeper(const WpeChildSpec *spec)
 {
- if (spec->origin != WPE_CHILD_ORIGIN_AI || !wpe_child_spec_leads_group(spec))
+ /* A session of its own: beside the group, the keeper ends the rest of
+    its session, which in another child is the editor's and the user's. */
+ if (spec->origin != WPE_CHILD_ORIGIN_AI || spec->group != WPE_CHILD_OWN_SESSION)
   return(0);
  if (spec->rest != WPE_CHILD_REST_WITH_LEADER &&
      spec->rest != WPE_CHILD_REST_WITH_EDITOR)
