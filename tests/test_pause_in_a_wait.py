@@ -664,6 +664,109 @@ def test_a_line_of_his_with_pdbs_end_words_does_not_end_the_session(tmp_path):
                               what="the step to line %d" % line), _text(w)
 
 
+# A script's exit functions: they run when the script is over, and what they print is above the line
+# that says the program ended.
+PY_ATEXIT = {
+    "one_line": ("import atexit\natexit.register(print, 'AT' + 'EXIT-ONE')\n", ["ATEXIT-ONE"]),
+    "many_lines": ("import atexit\ndef out():\n    for i in range(5000):\n        print('AT%04d' % i)\n"
+                   "atexit.register(out)\n", ["AT4999"]),
+    "raises": ("import atexit\natexit.register(print, 'AT' + 'EXIT-ONE')\n"
+               "atexit.register(lambda: 1 / 0)\n", ["ZeroDivisionError", "ATEXIT-ONE"]),
+    "after_sys_exit": ("import atexit, sys\natexit.register(print, 'AT' + 'EXIT-ONE')\nsys.exit()\n",
+                       ["ATEXIT-ONE"]),
+}
+
+
+def _shown_before_the_end(w, texts):
+    screen = _text(w)
+    end = screen.find(PY_EXIT_WORDS % 0)
+    return end >= 0 and all(0 <= screen.find(text) < end for text in texts)
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(PY_ATEXIT))
+def test_what_an_exit_function_prints_is_shown_before_the_end_under_pdb(tmp_path, name):
+    require("python3")
+    seed, texts = PY_ATEXIT[name]
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: _shown_before_the_end(w, texts), PAUSE_STOP_S,
+                          what="the exit function's words, then the end"), _text(w)
+
+
+PY_HELD_AT_EXIT = ("import atexit, os, threading, time\n"
+                   "def last():\n%s\n    print('AT' + 'EXIT-LATE')\n"
+                   "atexit.register(last)\n") % program_gate.MARKER
+PY_HELD_THREAD = ("import atexit, os, threading, time\n"
+                  "def work():\n%s\n    print('THREAD-' + 'LATE')\n"
+                  "atexit.register(print, 'AT' + 'EXIT-LATE')\n"
+                  "threading.Thread(target=work).start()\n") % program_gate.MARKER
+
+
+# The end is said only once the script's threads and exit functions are done.
+# @scenario SC-debug-45
+@pytest.mark.parametrize("program,texts", [(PY_HELD_AT_EXIT, ["ATEXIT-LATE"]),
+                                           (PY_HELD_THREAD, ["THREAD-LATE", "ATEXIT-LATE"])],
+                         ids=["exit_function", "thread"])
+def test_the_end_under_pdb_waits_for_what_runs_after_the_script(tmp_path, program, texts):
+    require("python3")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(program, "py", fixed_pass=1), filename="p.py",
+                    wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: gate.has_arrived(1), PAUSE_STOP_S,
+                          what="the script's last work, held"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        assert PY_EXIT_WORDS % 0 not in _text(w), _text(w)
+        gate.open(1)
+        assert wait_until(w, lambda: _shown_before_the_end(w, texts), PAUSE_STOP_S,
+                          what="the last words, then the end"), _text(w)
+
+
+# An exit function that leaves by os._exit takes pdb with it: the words before are shown and the
+# session is over.
+# @scenario SC-debug-45
+def test_an_exit_function_that_calls_os_exit_ends_the_session(tmp_path):
+    require("python3")
+    seed = ("import atexit, os\natexit.register(os._exit, 3)\n"
+            "atexit.register(print, 'AT' + 'EXIT-ONE')\n")
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: "ATEXIT-ONE" in _text(w) and "ended unexpectedly" in _text(w),
+                          PAUSE_STOP_S, what="the words and the end of pdb"), _text(w)
+
+
+# A breakpoint in an exit function is not reached, as the manual says.
+# @scenario SC-debug-45
+def test_a_breakpoint_in_an_exit_function_is_not_reached_under_pdb(tmp_path):
+    require("python3")
+    seed = "import atexit\ndef last():\n    print('AT' + 'EXIT-ONE')\natexit.register(last)\n"
+    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+        w.key(DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: _shown_before_the_end(w, ["ATEXIT-ONE"]), PAUSE_START_S,
+                          what="the run past the exit function to its end"), _text(w)
+
+
+# An exit function that never ends does not hold Debug > Quit, and pdb goes.
+# @scenario SC-debug-45
+def test_quit_ends_an_exit_function_that_never_ends_under_pdb(tmp_path):
+    require("python3")
+    gate = program_gate.ProgramGate(tmp_path)
+    seed = ("import atexit, os, time\ndef last():\n    open('pid', 'w').write(str(os.getpid()))\n"
+            "%s\natexit.register(last)\n") % program_gate.MARKER
+    with WpeSession(str(tmp_path), gate.fill(seed, "py", fixed_pass=1), filename="p.py",
+                    wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: gate.has_arrived(1), PAUSE_STOP_S,
+                          what="the exit function, held"), _text(w)
+        pid = (tmp_path / "pid").read_text()
+        w.key(CTRL_G, "q", delay=1.0)
+        assert wait_until(w, lambda: not os.path.exists("/proc/" + pid), PAUSE_STOP_S,
+                          what="pdb and its script gone"), _text(w)
+
+
 def _plain_python_says(tmp_path, script):
     """The status of the script under plain python3, and the first line of the exception it dies
     of ('' when it exits by sys.exit)."""

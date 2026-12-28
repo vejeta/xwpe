@@ -30661,7 +30661,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - Cmd reads its prompt from the object's own streams once use_rawinput is
      0; it is also what makes a second hand-over do nothing.
    - pdb.py says "The program finished" and the like with print(): the module
-     gets one that writes to pdb's stream.
+     gets one that writes to pdb's stream.  The session ends at that line, so
+     the script's threads and exit functions run before it (ends), as before
+     the status in a terminal: otherwise they ran when the editor ended pdb,
+     and what they printed was never shown.  Nothing traces them then.
    - breakpoint() makes a new Pdb before Python 3.13: the class gets the same
      streams as defaults.
    - libedit, loaded by pdb while 0 was a pipe, loses the question of input()
@@ -30688,17 +30691,22 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "m=sys.modules[type(d).__module__]\\n" \
  "i,o=sys.__stdin__,sys.__stdout__\\n" \
  "def tty(): return os.fdopen(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
- "def say(*a,**k): print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
+ "def ends():\\n" \
+ " t=sys.modules.get('threading')\\n" \
+ " if t: t._shutdown()\\n" \
+ " __import__('atexit')._run_exitfuncs()\\n" \
+ " try: sys.stdout.flush()\\n" \
+ " except Exception: pass\\n" \
+ "def say(*a,**k):\\n" \
+ " if a and str(a[0]).startswith('The program '): ends()\\n" \
+ " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
  "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
  "def over(*a,**k):\\n" \
  " e=sys.exc_info()[1]\\n" \
  " c=e.code or 0 if isinstance(e,SystemExit) else e is not None\\n" \
  " if not isinstance(c,int): c=sys.stderr.write(str(c)+chr(10))>0\\n" \
- " t=sys.modules.get('threading')\\n" \
- " if t: t._shutdown()\\n" \
- " __import__('atexit')._run_exitfuncs()\\n" \
- " sys.stdout.flush()\\n" \
+ " ends()\\n" \
  " os._exit(c&255)\\n" \
  "def child():\\n" \
  " s=__import__('signal')\\n" \

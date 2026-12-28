@@ -1523,7 +1523,10 @@ waiting.
 @item
 @strong{The end of the program}: a script that runs off its end says
 @samp{Program exited with code 0}; one that
-calls @code{sys.exit(3)} says code 3.
+calls @code{sys.exit(3)} says code 3.  The functions the script registered
+with @code{atexit} run to their end first, and what they print comes before
+that line; a breakpoint in one is not reached, and after an uncaught
+exception what they print is not shown.
 @end itemize
 
 Requires @command{python3} (Debian/Ubuntu).
