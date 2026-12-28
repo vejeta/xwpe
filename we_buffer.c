@@ -842,6 +842,28 @@ int e_buffer_col_of(const BUFFER *b, int y, int x)
 }
 
 /**
+ * e_buffer_col_in_line - The column the first @off bytes of the line that
+ * starts at row @y reach, counted as e_buffer_col_of counts a row but as if
+ * the line stood on one, so a tab stop does not move with the window.
+ */
+int e_buffer_col_in_line(const BUFFER *b, int y, int off)
+{
+ WpeRowUnit u;
+ int i, at = 0, cells = 0, tabn = buffer_tab_width(b);
+ int help = (b->f != NULL && b->f->dtmd == DTMD_HELP);
+
+ for (; off > 0 && wpe_row_has(b, y); y++)
+ {
+  for (i = 0; i < off && i < wpe_row_len(b, y); i += u.bytes, at += cells)
+   cells = buffer_unit_cells(b, y, i, at, tabn, help, &u);
+  off -= wpe_row_len(b, y);
+  if (wpe_row_ends_line(b, y))
+   break;
+ }
+ return(at);
+}
+
+/**
  * e_buffer_pos_from_offset - Put @p @off bytes into the line that starts at
  * row @y, its soft rows followed.
  *

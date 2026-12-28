@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a line that wraps, Tab and Backspace could write other bytes than in a
+  wide window: a TAB where Tab indents with blanks, or blanks in place of a tab
+  Backspace keeps.  The width of the window no longer decides.
 * After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
   indent Enter puts in a narrow window, the block could start and end one
   character late.  It marks what came back.
