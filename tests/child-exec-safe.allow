@@ -72,7 +72,7 @@ execvp|EXEC|takes no lock and allocates nothing: measured on glibc 2.43 (getenv,
 # --- the environment of an assistant child ---
 execv|EXEC|the keeper's exec, of the editor's own helper by its full path: no search, one execve|
 getpid|SAFE|in the list
-vfork|SYSCALL|the two forks that put a keeper in the child's group (fork on macOS): the memory is the child's until the exec or _exit that follows at once
+vfork|SYSCALL|the fork that starts the keeper's helper in the child's group (fork on macOS): the memory is the child's until the exec that follows at once
 waitpid|SAFE|in the list
 environ|RUNTIME|the C library's variable: an assistant child's environment, built in the parent, is stored there before the exec
 

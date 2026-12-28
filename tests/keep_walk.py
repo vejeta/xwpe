@@ -11,6 +11,7 @@ Arguments: the path of xwpe-contain, the name of the walk.  Exit code 0 when the
 import os
 import signal
 import socket
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,6 +49,16 @@ def is_gone(pid):
 
 def gone_within(pid):
     return gui_owner.holds_within(lambda: is_gone(pid), "process %d to be gone" % pid, BOUND_S, poll=0.02)
+
+
+def is_reaped(pid):
+    reap()
+    return procinfo.run_state(pid) == procinfo.GONE
+
+
+def left_the_table(pid):
+    """An orphan that ended holds its group's number until it is reaped, here by the walk."""
+    return gui_owner.holds_within(lambda: is_reaped(pid), "process %d to be reaped" % pid, BOUND_S, poll=0.02)
 
 
 def stays(pid):
@@ -100,24 +111,22 @@ class Group:
             os.waitpid(self.leader, 0)
 
     def _keeper(self, keeper_end):
-        """In the leader: start the keeper as a member of the group that the command does not see as its child."""
-        mid = os.fork()
-        if mid == 0:
-            if os.fork() == 0:
-                for sig in DEAF:
-                    signal.signal(sig, signal.SIG_IGN)
-                os.dup2(keeper_end.fileno(), KEEP_FD)
-                null = os.open(os.devnull, os.O_RDWR)
-                for fd in (0, 1, 2):
-                    os.dup2(null, fd)
-                os.closerange(KEEP_FD + 1, 256)
-                os.write(KEEP_FD, b"%10d" % os.getpid())
-                os.execv(HELPER, [HELPER, "--keep", str(os.getpgrp())])
-            os._exit(0)
-        os.waitpid(mid, 0)
+        """In the leader: start the helper as the editor's child does, and wait for its end; the keeper it forked is
+        a member of the group that the command does not see as its child."""
+        started = os.fork()
+        if started == 0:
+            for sig in DEAF:
+                signal.signal(sig, signal.SIG_IGN)
+            os.dup2(keeper_end.fileno(), KEEP_FD)
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            os.closerange(KEEP_FD + 1, 256)
+            os.execv(HELPER, [HELPER, "--keep", str(os.getpgrp())])
+        os.waitpid(started, 0)
 
     def _keeper_pid(self):
-        return int(self.editor.recv(10, socket.MSG_WAITALL))
+        return struct.unpack("i", self.editor.recv(4, socket.MSG_WAITALL))[0]
 
     def send(self, byte):
         """One byte to the keeper; a keeper that has ended is no error."""
@@ -174,7 +183,7 @@ def walk_number():
         if number_taken_by(g.group, run_on) is not None:
             fail("the number of a group with a keeper was given out")
     g.send(LET_GO)
-    if not gone_within(g.keeper):
+    if not left_the_table(g.keeper):
         fail("the keeper did not end when the group was let go")
     if number_taken_by(g.group, run_on) is None:
         fail("control: the number is not given out after the let go either, so the walk proves nothing")
@@ -187,7 +196,7 @@ def _end_of_group(way):
         g.send(LET_GO)
     elif g.ask() != ALONE:
         fail("a keeper alone in its group did not say so")
-    if not gone_within(g.keeper):
+    if not left_the_table(g.keeper):
         fail("the keeper did not end (%s)" % way)
     return g
 
@@ -285,7 +294,7 @@ def walk_orders():
         fail("a keeper left alone did not say so")
     g = Group("member")
     g.send(LET_GO)
-    if not gone_within(g.keeper):
+    if not left_the_table(g.keeper):
         fail("the keeper did not end when the group was let go")
     g.editor.close()
     if not stays(g.member):

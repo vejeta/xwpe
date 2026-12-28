@@ -447,8 +447,9 @@ static inline const char *wpe_contain_ipc_word(int abi)
 
 /* The keeper's mode (xwpe-keep.c): xwpe-contain --keep <group>, a member of
    the group of an assistant's command.  The editor holds one end of a socket
-   pair and the keeper the other, on WPE_KEEP_FD.  The keeper's starter writes
-   the keeper's pid on it (a pid_t) before the program is executed.
+   pair and the keeper the other, on WPE_KEEP_FD.  The program that was
+   started forks the keeper, writes the keeper's pid on it (a pid_t) and ends
+   with status 0, so its starter has no child left when it goes on.
      editor -> keeper, one byte each:
        a signal's number: send it to the group;
        WPE_KEEP_ASK: is anybody left but you?  With members it answers

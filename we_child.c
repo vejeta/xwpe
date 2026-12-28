@@ -4175,7 +4175,7 @@ static void wpe_child_close_span(int lo, int hi, int ceiling)
 
 /**
  * wpe_child_keeper_exec - In the keeper to be: hold no signal and no file of
- * the command's, say the process number and become the helper.
+ * the command's, and become the helper.
  * @path: the helper; @argv: its command line; @sock: the keeper's end of the
  * socket; @ceiling: the highest descriptor there may be.
  *
@@ -4192,7 +4192,6 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
                                 SIGALRM };
  struct sigaction ignore;
  unsigned int i;
- pid_t self;
  int null;
 
  ignore.sa_flags = 0;
@@ -4212,10 +4211,6 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  wpe_child_close_span(WPE_KEEP_FD + 1, WPE_CHILD_FD_TO_END, ceiling);
  if (chdir("/") != 0)
   _exit(1);
- /* Before the exec, so the number is there before the command can run. */
- self = getpid();
- if (write(WPE_KEEP_FD, &self, sizeof self) != (ssize_t)sizeof self)
-  _exit(1);
  execv(path, argv);
  _exit(1);
 }
@@ -4226,8 +4221,9 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  * @path: the helper, or NULL; @sock: the keeper's end of the socket, or
  * none; @ceiling: the highest descriptor there may be.
  *
- * Forked twice, and the one between is waited for, so the command finds no
- * child that it did not start.  A child that could not leave the editor's
+ * The helper forks once more, writes the number of the keeper and ends, and
+ * is waited for, so the command finds no child that it did not start and the
+ * number is there before it runs.  A child that could not leave the editor's
  * group gets no keeper: what the keeper signals is the group it is in.
  */
 static WPE_CHILD_NOINLINE void
@@ -4237,7 +4233,7 @@ wpe_child_put_keeper(const char *path, int sock, int ceiling)
  char *at = number + sizeof number - 1;
  char *argv[4];
  long group = (long)getpgrp();
- pid_t between;
+ pid_t started;
 
  if (path == NULL || sock == WPE_CHILD_NO_FD || group != (long)getpid())
   return;
@@ -4249,14 +4245,10 @@ wpe_child_put_keeper(const char *path, int sock, int ceiling)
  argv[1] = (char *)WPE_CONTAIN_HELPER_KEEP;
  argv[2] = at;
  argv[3] = NULL;
- between = vfork();
- if (between == 0)
- {
-  if (vfork() == 0)
-   wpe_child_keeper_exec(path, argv, sock, ceiling);
-  _exit(0);
- }
- while (between > 0 && waitpid(between, NULL, 0) < 0 && errno == EINTR)
+ started = vfork();
+ if (started == 0)
+  wpe_child_keeper_exec(path, argv, sock, ceiling);
+ while (started > 0 && waitpid(started, NULL, 0) < 0 && errno == EINTR)
   ;
 }
 

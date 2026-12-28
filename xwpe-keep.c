@@ -152,12 +152,21 @@ int wpe_keep_main(int argc, char **argv)
 {
  long group;
  char *end = NULL;
+ pid_t keeper;
 
  if (argc != 3)
   return 2;
  group = strtol(argv[2], &end, 10);
  if (group <= 1 || !end || *end || getpgrp() != (pid_t)group)
   return 2;
+ /* The keeper is a child of the process that was started, which ends at
+    once: its starter waits for it and so is left with no child.  Its number
+    is written before that end, so it is there before the starter goes on. */
+ keeper = fork();
+ if (keeper < 0)
+  return 2;
+ if (keeper > 0)
+  return write(WPE_KEEP_FD, &keeper, sizeof keeper) == (ssize_t)sizeof keeper ? 0 : 2;
  keep_serve((pid_t)group);
  return 0;
 }
