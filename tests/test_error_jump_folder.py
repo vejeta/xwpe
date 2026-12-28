@@ -80,6 +80,18 @@ LEAVES = "make[1]: Leaving directory '{ws}/%s'"
 
 
 # @scenario SC-compile-42
+def test_a_window_of_the_editors_own_is_not_taken_for_a_file_of_its_name(tmp_path):
+    """A row names a file called Messages: it is opened, the editor's Messages
+    window is not taken for it."""
+    _printed(tmp_path, ["Messages:3:1: error: boom"], files=("Messages",))
+    with _session(tmp_path) as w:
+        _build(w)
+        _mark(w)
+        screen = screen_text(w)
+    assert _typed_at(tmp_path, "Messages") == [3], screen
+
+
+# @scenario SC-compile-42
 def test_the_folder_make_says_it_leaves_is_the_one_left(tmp_path):
     """make -j crosses the lines of two makes: the one still at work is the
     row's folder, not the one that has just left."""

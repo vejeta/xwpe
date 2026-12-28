@@ -3805,7 +3805,8 @@ static int e_build_window_holds(const FENSTER *w, const char *named)
  const char *slash = strrchr(named, DIRC);
  struct stat listed, open_in;
 
- if (!w->dirct || !w->datnam)
+ /* Only a window of a file of the user's: Messages has a name too. */
+ if (!w->dirct || !w->datnam || !e_window_title_is(w, w->datnam))
   return(0);
  if (e_build_same_file(w, named))
   return(1);
