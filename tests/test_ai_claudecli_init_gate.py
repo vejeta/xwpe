@@ -147,12 +147,76 @@ def _ask_turning_the_web(tmp_path, tools, web_at_start):
         return "\n".join(s.display())
 
 
-# @scenario SC-ai-contain-p4b-env
-def test_the_web_turned_off_while_the_engine_runs_does_not_throw_away_the_answer_it_asked_for(tmp_path):
-    """The request was made with the web on: its engine may list the web tools, whatever the switch says when
-    the record comes or the reply ends."""
-    screen = _ask_turning_the_web(tmp_path, ["Read", "WebSearch"], web_at_start=True)
-    assert REPLY in screen, "the good answer was thrown away because the switch changed:\n" + screen
+def _turn_the_web(s, xwperc, want):
+    """Turn the web switch in Options > AI and wait until @want ("on" or "off") is saved."""
+    s.key(ALT.OPTIONS)
+    s.key("i", delay=1.0)
+    assert wait_screen(s, "AI settings"), "\n".join(s.display(drain=0))
+    s.key(TOGGLE_WEB, delay=0.5)
+    s.key(DIALOG_OK, delay=1.2)
+    assert wait_until(s, lambda: "AIWeb : %s" % want in xwperc.read_text(), 10, what="the switch saved"), \
+        xwperc.read_text()
+
+
+def _engine_waiting(tmp_path, web_at_start):
+    """A stand-in that waits after its start record, the switch @web_at_start saved; (engine, xwperc)."""
+    eng = Engine(tmp_path, _record(tools=["Read"]))
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\nAIWeb : %s\n" % ("on" if web_at_start else "off"))
+    return eng, cfg / "xwperc"
+
+
+def _stopped_for_the_web(tmp_path, kind, start):
+    """@start a request with the web on, switch it off while the engine works; the screen afterwards."""
+    eng, xwperc = _engine_waiting(tmp_path, web_at_start=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin")) as s:
+        start(s)
+        assert wait_until(s, eng.pid.exists, 15, what="the stand-in claude to be started")
+        assert wait_until(s, eng.still_there, 15, what="the stand-in to run")
+        _turn_the_web(s, xwperc, "off")
+        assert wait_until(s, lambda: "%s stopped, web switched off" % kind in _trace(tmp_path), 10,
+                          what="the request to be stopped"), "it went on:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: not eng.still_there(), 10, what="the engine to be gone"), "it still runs"
+        screen = "\n".join(s.display())
+    assert not eng.did_more.exists(), "the engine went on"
+    return screen
+
+
+def _start_task(s):
+    s.key(ALT.AI)
+    s.key("g")
+    s.key(ASKED)
+    s.key("\r", delay=1.0)
+
+
+# @scenario SC-ai-sandbox-webswitch-11
+def test_the_web_turned_off_stops_a_chat_reply_that_holds_it(tmp_path):
+    screen = _stopped_for_the_web(tmp_path, "chat", _start_chat)
+    assert "web access was switched off, so the reply was stopped" in screen, screen
+    assert REPLY not in screen, screen
+    assert "init refused" not in _trace(tmp_path), "it was refused, not stopped:\n" + _trace(tmp_path)
+
+
+# @scenario SC-ai-sandbox-webswitch-12
+def test_the_web_turned_off_stops_a_task_that_holds_it(tmp_path):
+    screen = _stopped_for_the_web(tmp_path, "task", _start_task)
+    assert "web access was switched off, so the task was stopped" in screen, screen
+
+
+# @scenario SC-ai-sandbox-webswitch-13
+def test_a_reply_started_without_the_web_goes_on_when_the_switch_is_turned(tmp_path):
+    eng, xwperc = _engine_waiting(tmp_path, web_at_start=False)
+    with WpeSession(str(tmp_path), SEED, env_extra=eng.env()) as s:
+        _start_chat(s)
+        assert wait_until(s, eng.pid.exists, 15, what="the stand-in claude to be started")
+        _turn_the_web(s, xwperc, "on")
+        _turn_the_web(s, xwperc, "off")
+        done = lambda: "chat done" in _trace(tmp_path)
+        assert eng.open_gate(s, eng.more, until=done), "the engine was ended"
+        assert wait_until(s, done, 30, what="the end of the turn")
+        screen = "\n".join(s.display())
+    assert eng.did_more.exists() and REPLY in screen, "the reply was stopped:\n" + screen
 
 
 # @scenario SC-ai-contain-p4b-env

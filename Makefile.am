@@ -85,6 +85,7 @@ we_SOURCES = \
   we_winkind.c \
   we_lineend.c \
   we_write.c \
+  we_far.c \
   we_runhash.c \
   we_fileop.c \
   we_fl_fkt.c \
@@ -407,6 +408,7 @@ noinst_HEADERS = \
   we_closed.h \
   we_lineend.h \
   we_write.h \
+  we_far.h \
   we_fileop.h \
   we_rowfind.h \
   we_rowfind_dialect.h \
@@ -1031,6 +1033,13 @@ test_childsig_SOURCES = tests/test_childsig.c we_testseam.c we_child.c we_procid
 test_childsig_CFLAGS = $(TEST_CFLAGS)
 test_childsig_LDADD = $(UTIL_LIBS)
 
+# The child that asks a folder whether it answers: when it is given up, its
+# signal goes only while the number is still its own.
+check_PROGRAMS += test_far
+test_far_SOURCES = tests/test_far.c we_far.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_far_CFLAGS = $(TEST_CFLAGS)
+test_far_LDADD = $(UTIL_LIBS)
+
 # Which descriptors a program the editor starts holds: the owner's close step
 # (we_child.c) leaves it 0, 1 and 2 and what its spec names, whatever the
 # editor inherited from what started it.  Built twice, as test_rowfind is:
@@ -1341,6 +1350,7 @@ TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbo
 # and fails when code outside the loop and the displays waits or reads on
 # its own.  Offenders still to go are in tests/one-owner.allow.
 TESTS += tests/check-one-owner.sh
+TESTS += test_far
 
 # The waiting words and the probe have one owner (we_ai_live.c) and one
 # reader of the stream's phase: tests/check-ai-liveness.sh keeps the server
@@ -2811,6 +2821,7 @@ EXTRA_DIST = \
   tests/test_ai_commit_killed.py \
   tests/test_ai_question_no_window.py \
   tests/test_ai_open_run_after.py \
+  tests/test_ai_open_run_dated.py \
   tests/test_askkey.c \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
@@ -3097,6 +3108,7 @@ EXTRA_DIST = \
   tests/check-child-exec.sh \
   tests/check-unused-functions.sh \
   tests/child-exec-safe.allow \
+  tests/far-child-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \
@@ -3321,6 +3333,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_typed_keymap_check.py \
   tests/host_stub_perm.py \
   tests/host_tools.py \
+  tests/deadfs.py \
   tests/procinfo.py \
   tests/test_keep.py \
   tests/keep_walk.py \
@@ -3904,6 +3917,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_console_layer.py \
   tests/test_crash_file.py \
   tests/test_cursor_keys_over_a_wrap.py \
+  tests/test_dead_mount.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
@@ -3912,6 +3926,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
   tests/test_ai_host_init.py \
+  tests/test_ai_host_web_switch.py \
   tests/test_ai_provenance.py \
   tests/test_markers_undo.py \
   tests/tool_result.py \
@@ -4059,6 +4074,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
   tests/test_procinfo.py \
+  tests/test_header_loop.py \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \

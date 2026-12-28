@@ -430,8 +430,10 @@ def test_a_recovered_copy_a_program_changed_is_not_written_over(tmp_path):
 
 # @scenario SC-editor-end-57
 def test_when_no_copy_can_be_given_up_the_end_says_so(tmp_path):
-    """Every name taken by something that is not a copy of ours (a link): the
-    editor still ends, says the copy could not be made and why."""
+    """Every name taken by something that is not a copy of ours (a link), and no
+    state folder to keep it in instead (.local is a file): the editor still
+    ends, says the copy could not be made and why."""
+    (tmp_path / ".local").write_text("")
     (tmp_path / "a.c").write_text("int a;\n")
     (tmp_path / "target").write_text("not ours to touch\n")
     for name in ["a.c.ESV"] + ["a.c.ESV.%d" % number for number in range(2, 37)]:

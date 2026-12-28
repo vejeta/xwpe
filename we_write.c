@@ -31,6 +31,7 @@
 #include "we_ai_ownnames.h"
 #include "we_buffer.h"
 #include "we_child.h"
+#include "we_far.h"
 #include "we_fmt.h"
 #include "we_lineend.h"
 #include "we_path.h"
@@ -4015,6 +4016,47 @@ static void write_end_watch_done(WriteEndWatch *w, const WpeWriteOutcome *o)
 }
 
 /**
+ * write_note_take - Take one note that an editor which is gone left in @sub.
+ * @sub: the notes' folder below the state folder; @len: receives the note's size.
+ * Return: the note's bytes, which the caller frees, the note removed; NULL when
+ * there is none.  A note of an editor that still runs is left alone.
+ */
+static char *write_note_take(const char *sub, size_t *len)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("the notes an ended editor left");
+ WpeReadAsk one = WPE_READ_ASK_FOLDER_BOUNDED("a note an ended editor left", WRITE_CUT_NOTE_MAX);
+ WpeReadOutcome ro;
+ WpeWriteOutcome wo;
+ WpeOwnDir d;
+ struct dirent *de;
+ DIR *dir;
+ char path[WPE_PATH_SIZE], *bytes = NULL;
+ long pid;
+ char *end;
+
+ if (wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_LOOK, &d, &wo) != 0)
+  return(NULL);
+ dir = wpe_read_folder(d.path, &ask, &ro);
+ if (dir == NULL)
+  return(NULL);
+ while (bytes == NULL && (de = readdir(dir)) != NULL)
+ {
+  pid = strtol(de->d_name, &end, 10);
+  if (end == de->d_name || *end != '\0' || pid <= 0 || pid == (long)getpid())
+   continue;
+  if (wpe_child_process_exists(pid))
+   continue;                                  /* its editor runs: it has not ended */
+  if (wpe_path_join(path, sizeof path, d.path, de->d_name) != 0)
+   continue;
+  bytes = wpe_read_text(path, &one, len, &ro);
+  wpe_write_own_remove(WPE_OWN_STATE, sub, de->d_name);
+ }
+ closedir(dir);
+ wpe_write_own_remove_dir(WPE_OWN_STATE, sub);
+ return(bytes);
+}
+
+/**
  * wpe_write_cut_save_take - Take one note of a Save that the end cut.
  * @file, @file_n: receive the file that Save was writing; @copy, @copy_n: its rescue copy
  * ("" when none could be written).
@@ -4026,46 +4068,111 @@ static void write_end_watch_done(WriteEndWatch *w, const WpeWriteOutcome *o)
  */
 int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n)
 {
- WpeReadAsk ask = WPE_READ_ASK_FOLDER("the notes of a Save the end cut");
- WpeReadAsk one = WPE_READ_ASK_FOLDER_BOUNDED("a note of a Save the end cut", WRITE_CUT_NOTE_MAX);
- WpeReadOutcome ro;
- WpeWriteOutcome wo;
- WpeOwnDir d;
- struct dirent *de;
- DIR *dir;
- char path[WPE_PATH_SIZE], *bytes;
  size_t len, a;
- long pid;
- char *end;
+ char *bytes;
  int found = 0;
 
- if (wpe_own_dir(WPE_OWN_STATE, WRITE_CUT_SUB, WPE_OWN_LOOK, &d, &wo) != 0)
-  return(0);
- dir = wpe_read_folder(d.path, &ask, &ro);
- if (dir == NULL)
-  return(0);
- while (!found && (de = readdir(dir)) != NULL)
+ while (!found && (bytes = write_note_take(WRITE_CUT_SUB, &len)) != NULL)
  {
-  pid = strtol(de->d_name, &end, 10);
-  if (end == de->d_name || *end != '\0' || pid <= 0 || pid == (long)getpid())
-   continue;
-  if (wpe_child_process_exists(pid))
-   continue;                                  /* its editor runs: that Save is not cut */
-  if (wpe_path_join(path, sizeof path, d.path, de->d_name) != 0)
-   continue;
-  bytes = wpe_read_text(path, &one, &len, &ro);
-  wpe_write_own_remove(WPE_OWN_STATE, WRITE_CUT_SUB, de->d_name);
-  if (bytes == NULL)
-   continue;
   a = strnlen(bytes, len) + 1;
-  if (a < len && wpe_fmt_whole(file, file_n, "%s", bytes) == WPE_FMT_OK &&
-      wpe_fmt_whole(copy, copy_n, "%s", bytes + a) == WPE_FMT_OK)
-   found = 1;
+  found = (a < len && wpe_fmt_whole(file, file_n, "%s", bytes) == WPE_FMT_OK &&
+           wpe_fmt_whole(copy, copy_n, "%s", bytes + a) == WPE_FMT_OK);
   free(bytes);
  }
- closedir(dir);
- wpe_write_own_remove_dir(WPE_OWN_STATE, WRITE_CUT_SUB);
  return(found);
+}
+
+/* --- the rescue copies that could not stand beside their files -------------- */
+
+/** The folders below the state folder for those copies, one an editor, and for the notes of them. */
+#define WRITE_RESCUE_SUB      "rescue"
+#define WRITE_RESCUE_NOTE_SUB "rescue-notes"
+#define WRITE_RESCUE_SUB_MAX  48
+
+/** write_rescue_sub - This editor's folder for its rescue copies, below the state folder. */
+static int write_rescue_sub(char *sub, size_t n)
+{
+ return(wpe_fmt_whole(sub, n, "%s/%ld", WRITE_RESCUE_SUB, (long)getpid()) == WPE_FMT_OK ? 0 : -1);
+}
+
+int wpe_write_rescue_dir(WpeOwnDir *d)
+{
+ char sub[WRITE_RESCUE_SUB_MAX];
+ WpeWriteOutcome o;
+
+ if (write_rescue_sub(sub, sizeof sub) != 0)
+  return(-1);
+ return(wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_MAKE, d, &o) != 0 ? -1 : 0);
+}
+
+void wpe_write_rescue_private(const char *path)
+{
+ WpeModeKept kept;
+
+ memset(&kept, 0, sizeof kept);
+ (void)wpe_write_set_perm(path, NULL, S_IRUSR | S_IWUSR, &kept);   /* refused: the folder is this user's alone */
+}
+
+void wpe_write_rescue_list(const char *text, size_t len)
+{
+ char sub[WRITE_RESCUE_SUB_MAX];
+ WpeWriteOutcome o;
+
+ if (write_rescue_sub(sub, sizeof sub) != 0)
+  return;
+ if (wpe_write_own_bytes(WPE_OWN_STATE, sub, WPE_RESCUE_LIST, text, len, &o) != 0)
+  return;                             /* the copies are there without their list */
+}
+
+void wpe_write_rescue_note(const char *folder)
+{
+ char leaf[WRITE_CUT_LEAF_MAX];
+ WpeWriteOutcome o;
+
+ if (write_cut_leaf(leaf, sizeof leaf) != 0)
+  return;
+ if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_RESCUE_NOTE_SUB, leaf, folder, strlen(folder) + 1, &o) != 0)
+  return;                             /* the end's own report still names each copy */
+}
+
+/** write_folder_holds_a_file - Is there anything in @folder? */
+static int write_folder_holds_a_file(const char *folder)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("the rescue copies of an ended editor");
+ WpeReadOutcome ro;
+ struct dirent *de;
+ DIR *dir = wpe_read_folder(folder, &ask, &ro);
+ int holds = 0;
+
+ if (dir == NULL)
+  return(0);
+ while (!holds && (de = readdir(dir)) != NULL)
+  holds = (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0);
+ closedir(dir);
+ return(holds);
+}
+
+int wpe_write_rescue_take(char *folder, size_t n)
+{
+ size_t len;
+ char *bytes;
+ int found = 0;
+
+ while (!found && (bytes = write_note_take(WRITE_RESCUE_NOTE_SUB, &len)) != NULL)
+ {
+  found = (strnlen(bytes, len) < len && wpe_fmt_whole(folder, n, "%s", bytes) == WPE_FMT_OK &&
+           write_folder_holds_a_file(folder));
+  free(bytes);
+ }
+ return(found);
+}
+
+int wpe_write_rescue_sentence(char *out, size_t n, const char *folder)
+{
+ (void)wpe_fmt_shown(out, n, "An editor that ended could not write beside your files.\n"
+                     "Your unsaved text is in: %s\nStart there with -r to open it.\n"
+                     "%s there says where each copy came from.", folder, WPE_RESCUE_LIST);
+ return(0);
 }
 
 /**
@@ -5191,6 +5298,27 @@ void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutc
  write_user_saved_hook = fn;
 }
 
+/** What tells whether a folder answers (wpe_write_set_far_hook). */
+static int (*write_folder_answers)(const char *folder, int ms);
+
+void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms))
+{
+ write_folder_answers = answers;
+}
+
+/**
+ * write_folder_is_silent - Did @folder, a window's, give no answer in time?
+ *
+ * What the user gets: a Save on a mount that died is refused with a sentence
+ * and the window keeps its text, where the editor would sleep in the kernel and
+ * lose every window when its terminal closed.
+ */
+static int write_folder_is_silent(const char *folder)
+{
+ return(write_folder_answers != NULL && folder != NULL && folder[0] != '\0' &&
+        !(*write_folder_answers)(folder, WPE_FAR_ANSWER_MS));
+}
+
 /**
  * write_window_file - Write the whole window to the file its name says.
  * @f: the window; @plain_save: a Save onto the window's own name, which asks
@@ -5224,6 +5352,14 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
  if (!write_nul_confirmed(f, e_window_text(f)))
  {
   o->status = WPE_WRITE_DECLINED;
+  return(-1);
+ }
+ if (write_folder_is_silent(f->dirct))
+ {
+  o->status = WPE_WRITE_FAILED;
+  o->err = ETIMEDOUT;
+  o->no_answer = 1;
+  write_set_path(o, f->datnam);
   return(-1);
  }
  path = e_mkfilename(f->dirct, f->datnam);
@@ -5364,6 +5500,11 @@ static int write_own_base(WpeOwnKind kind, char *buf, size_t n)
   return(wpe_legacy_dir(buf, n));
  }
  return(-1);
+}
+
+int wpe_write_state_path(char *out, size_t n)
+{
+ return(write_own_base(WPE_OWN_STATE, out, n));
 }
 
 /**
@@ -7834,7 +7975,11 @@ int wpe_write_sentence(char *out, size_t n, const WpeWriteOutcome *o, WpeWriteTh
   write_other_file_sentence(out, n, o, then);
   return((int)strlen(out));
  }
- write_failed_head(head, sizeof head, o);
+ if (o->no_answer)
+  (void)WPE_FMT_SHOWN(head, "Cannot write %s: its folder is not answering.  Nothing was written.",
+                      write_base_name(o->path));
+ else
+  write_failed_head(head, sizeof head, o);
  if (write_other_file_is_not_a_save(then))
   snprintf(out, n, "%s", head);
  else

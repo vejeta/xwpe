@@ -23,6 +23,7 @@
 #include "we_testdump.h"
 #include "we_testseam.h"
 #include "we_write.h"
+#include "we_far.h"
 #include "we_rundir.h"      /* the editor's temporary folder of this run */
 
 #ifdef UNIX
@@ -467,12 +468,15 @@ static void e_run_folder_say_trouble(ECNT *cn)
 #define E_CUT_SAVE_WORDS 256
 
 /**
- * e_cut_saves_say - Tell the user of each Save the end of an earlier editor cut.
+ * e_cut_saves_say - Tell the user of each Save the end of an earlier editor cut,
+ * and of the rescue copies it could not put beside their files.
  * @cn: the editor.
  *
  * What the user gets: after a kill, a closed terminal or a lost display in the
  * middle of a long Save, the next start says which file may be short and where
- * the text is, instead of the user finding a cut file later.
+ * the text is, instead of the user finding a cut file later.  A copy that went
+ * to the state folder is named too: its terminal may have been gone when the
+ * end said so.
  */
 static void e_cut_saves_say(ECNT *cn)
 {
@@ -483,6 +487,19 @@ static void e_cut_saves_say(ECNT *cn)
   (void)wpe_write_cut_save_sentence(text, sizeof text, file, copy);
   (void)e_message(0, text, cn->f[cn->mxedt]);
  }
+ while (wpe_write_rescue_take(file, sizeof file))
+ {
+  (void)wpe_write_rescue_sentence(text, sizeof text, file);
+  (void)e_message(0, text, cn->f[cn->mxedt]);
+ }
+}
+
+/** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */
+static void e_write_hooks_set(void)
+{
+ wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
+ wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
+ wpe_write_set_far_hook(wpe_far_answers);      /* a Save asks a folder before it writes there */
 }
 
 #ifdef WPE_AI
@@ -645,8 +662,7 @@ int main(int argc, char **argv)
 #ifdef DEBUGGER
  wpe_binding_set_session_probe(e_d_session_runs);   /* F10 steps while a session is open */
 #endif
- wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
- wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
+ e_write_hooks_set();
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI

@@ -21,6 +21,7 @@
 #include "we_startplan.h"
 #include "we_fit.h"
 #include "we_endwork.h"
+#include "we_far.h"
 #include "we_shown.h"
 #include <stdarg.h>
 #include <wchar.h>
@@ -56,7 +57,7 @@ static int g_rahmen_hdr_frb = -1;
 /* A window's title is its path and the mark after it. */
 #define TITLE_PARTS               2
 
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number);
 
 static int e_scale_y(int val, int old_slns, int new_slns)
@@ -4403,7 +4404,7 @@ int e_size_move(FENSTER *f)
 }
 
 /*       Standard Box                                  */
-PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
+PIC *e_std_kst(int xa, int ya, int xe, int ye, const char *name, int sw, int fr,
   int ft, int fes)
 {
  PIC *pic = e_open_view(xa, ya, xe, ye, ft, 1);
@@ -4609,12 +4610,17 @@ static int e_close_save_failed(FENSTER *f)
  * e_close_remove_one - Remove one of a closing window's copies.
  * @f: the window; @suffix: ".ASV" or ".ESV"; @own: the copy this window
  * made or read in this session.
+ *
+ * What the user gets: a window that made no copy asks nothing of its folder, so
+ * an unchanged file of a mount that stopped answering still closes.
  */
 static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIdentity *own)
 {
  char *path;
  int n;
 
+ if (!wpe_seen_known(own))
+  return;
  /* The copy may have the first free name (NAME.ASV.2); removal is by identity,
     so only the very file this window wrote or read goes. */
  for (n = 1; n <= E_COPY_NAMES_MAX; n++)
@@ -4641,6 +4647,12 @@ static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIden
 static void e_close_remove_copies(FENSTER *f)
 {
  if (f->dirct == NULL || f->datnam == NULL)
+  return;
+ /* A window that autosaved has a copy to take away, but not from a folder that stopped answering:
+    the copy stays there and the window closes. */
+ if (!wpe_seen_known(&f->copies.asv) && !wpe_seen_known(&f->copies.esv))
+  return;
+ if (!wpe_far_answers(f->dirct, WPE_FAR_ANSWER_MS))
   return;
  e_close_remove_one(f, ".ASV", &f->copies.asv);
  e_close_remove_one(f, ".ESV", &f->copies.esv);
@@ -6426,7 +6438,7 @@ static void e_frame_title_draw(int xa, int ya, int xe, const char *name, int col
  WpeFree(shown);
 }
 
-void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
+void e_std_rahmen(int xa, int ya, int xe, int ye, const char *name, int sw, int frb,
   int fes)
 {
  e_frame_draw(xa, ya, xe, ye, name, sw, frb, fes, 0);
@@ -6438,7 +6450,7 @@ void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
  * @has_number: whether the caller draws the window number in the top row,
  * which takes room from the title.
  */
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number)
 {
  int i, hfrb;

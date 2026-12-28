@@ -7,8 +7,14 @@
    editor makes the review from it.
 
    Whose change is a file?  Between the end and the next start the user may have worked in his files.  A file is
-   the run's when its text is the one the run is known to have left there, by its digest; no date says it.
-   Every other changed file is the user's until he says otherwise.
+   the run's when its text is the one the run is known to have left there, by its digest.  Where no digest is
+   known, it is the run's when its change time (which no program can set) lies in a time in which a command or a
+   tool of the run was at work: from the beginning to the last line written of that time, and not before it, not
+   between two and not after.  The folders between it and the workspace's top must not have changed after the last
+   of those lines; the top is not asked.  A file that is gone is dated by the folder that holds what is left of its
+   name.  No date counts after another boot, when the clock was set meanwhile, on another disk than the
+   workspace's, or on a file system whose times are not this machine's.  A save of the user's in the editor counts
+   before any date.  Every other changed file is the user's until he says otherwise.
 
    The text: a first line with the version, the head, the record's lines, a line that ends them, and then one
    line for each thing learned later, of which the last one about a file counts.  A last line that is cut (the
@@ -35,6 +41,28 @@ typedef struct {
  char  kept[WPE_LINE_HEX];      /* the text he said yes to in the review, "" for none */
 } WpeOpenRunFile;
 
+/** A time in which a command or a tool of the run was at work: its first line and the last one written. */
+typedef struct {
+ WpeSeenMoment from, to;
+} WpeOpenRunSpan;
+
+/** The most bytes of the name of a boot, with its NUL. */
+#define WPE_OPENRUN_BOOT_MAX 64
+
+/** The clock as one line about the run's work holds it. */
+typedef struct {
+ WpeSeenMoment at;                          /* as the files are stamped */
+ long long     off_ms;                      /* that clock less the time since the boot: it moves when the clock is set */
+ char          boot[WPE_OPENRUN_BOOT_MAX];  /* which boot, "" when nobody can tell */
+} WpeOpenRunClock;
+
+/** What a line about the run's work says. */
+typedef enum {
+ WPE_OPENRUN_BEGINS = 'b',      /* a command or tool begins, with none at work before it */
+ WPE_OPENRUN_WORKS  = 'a',      /* one is still at work */
+ WPE_OPENRUN_ENDS   = 'e'       /* the last one is over */
+} WpeOpenRunWork;
+
 /** An open run. */
 typedef struct {
  char           *root;          /* the workspace, its real name */
@@ -50,6 +78,12 @@ typedef struct {
  int             n, cap;
  int            *slot;          /* the files by their names: a file's number plus 1, 0 for a free place */
  size_t          slots;
+ WpeOpenRunSpan *span;          /* the times of work, in their order */
+ int             spans, span_cap;
+ int             at_work;       /* the last one has no end line yet */
+ int             undated;       /* the lines tell of two boots, of none, or of a clock that was set: no date counts */
+ long long       off_ms;        /* the clock and the boot of the first of those lines */
+ char            boot[WPE_OPENRUN_BOOT_MAX];
 } WpeOpenRun;
 
 /** What reading the file gave. */
@@ -94,6 +128,34 @@ WpeOpenRunRead wpe_openrun_read(WpeOpenRun *o, const char *text, const char *roo
 
 /** Is the text with this digest the one the run left at @path, and no save of the user's came after it? */
 int wpe_openrun_is_the_runs(const WpeOpenRun *o, const char *path, const char *sha);
+
+/** Did the user save this file in the editor while the run worked, with nothing of the run's known since? */
+int wpe_openrun_he_saved(const WpeOpenRun *o, const char *path);
+
+/** The clock now, for a line that says @work; the caller names the boot in @c->boot.  A beginning is read as the
+    files are stamped, which may lag; an end by the fine clock, which no stamp made before it is ahead of. */
+void wpe_openrun_clock(WpeOpenRunClock *c, WpeOpenRunWork work);
+
+/** The line that says @work at the clock @c.  Malloc'd, NULL out of memory. */
+char *wpe_openrun_line_work(WpeOpenRunWork work, const WpeOpenRunClock *c);
+
+/**
+ * wpe_openrun_dates_count - May a change be dated against this run's times of work?
+ * @o: the run; @top: the workspace; @now: the clock now, with this boot.
+ * Return: 1 in the boot of those lines, with the clock as it was, on a file system whose change times are this
+ * machine's; else 0.
+ */
+int wpe_openrun_dates_count(const WpeOpenRun *o, const char *top, const WpeOpenRunClock *now);
+
+/**
+ * wpe_openrun_dated - Was what is at @path, or is gone from there, changed while the run was at work?
+ * @o: a run whose dates count; @top: the workspace's real name; @path: a name below it.
+ *
+ * What the user gets: r gives back what a command changed also when the editor was killed before anyone looked,
+ * and leaves what he changed before a command, between two or after the last.
+ * Return: 1 when the dates show it, else 0.
+ */
+int wpe_openrun_dated(const WpeOpenRun *o, const char *top, const char *path);
 
 /** Did the user say yes to this very text at @path? */
 int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha);

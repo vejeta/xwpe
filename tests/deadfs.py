@@ -1,0 +1,174 @@
+"""A small FUSE folder that stops answering when told to.  Run inside `unshare -Urm`.
+
+usage: deadfs.py MOUNTPOINT FLAGFILE SECONDS -- command...
+The folder holds a.txt, b.txt, d1/x, d2/x and many/f0..f99, and takes new files and writes.  While
+FLAGFILE exists no request is answered: a stat, open or read on it sleeps in the kernel,
+as on a dead network mount.  The command replaces this process.  The server ends with it,
+or after SECONDS, and either end frees every caller, so a red row cannot leave a sleeper
+behind."""
+import ctypes, errno, os, signal, stat, struct, sys
+
+FUSE_DEVICE = "/dev/fuse"
+PR_SET_PDEATHSIG = 1
+ROOT, MANY = 1, 4
+FATTR_MODE, FATTR_SIZE = 1, 8
+NAME_MAX = 255
+
+mnt, flag, secs = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cmd = sys.argv[5:]
+
+
+class Node:
+    """A file (data) or a folder (kids)."""
+
+    def __init__(self, parent, name, mode, data=b""):
+        self.parent, self.name, self.mode, self.data = parent, name, mode, bytearray(data)
+        self.mtime = 1
+
+
+NODES = {ROOT: Node(0, b"", stat.S_IFDIR | 0o755),
+         2: Node(ROOT, b"a.txt", stat.S_IFREG | 0o644, b"alpha one\n" * 200),
+         3: Node(ROOT, b"b.txt", stat.S_IFREG | 0o644, b"bravo two\n" * 200),
+         MANY: Node(ROOT, b"many", stat.S_IFDIR | 0o755),
+         5: Node(ROOT, b"d1", stat.S_IFDIR | 0o755),
+         6: Node(ROOT, b"d2", stat.S_IFDIR | 0o755),
+         7: Node(5, b"x", stat.S_IFREG | 0o644, b"delta one\n"),
+         8: Node(6, b"x", stat.S_IFREG | 0o644, b"delta two\n")}
+for i in range(100):
+    NODES[10 + i] = Node(MANY, b"f%d" % i, stat.S_IFREG | 0o644, b"x\n")
+next_ino = 200
+
+libc = ctypes.CDLL(None, use_errno=True)
+fd = os.open(FUSE_DEVICE, os.O_RDWR)
+opts = "fd=%d,rootmode=40000,user_id=0,group_id=0" % fd
+if libc.mount(b"deadfs", mnt.encode(), b"fuse.deadfs", 0, opts.encode()) != 0:
+    sys.exit("mount: " + os.strerror(ctypes.get_errno()))
+
+
+def attr(ino):
+    node = NODES[ino]
+    size = 0 if stat.S_ISDIR(node.mode) else len(node.data)
+    return struct.pack("<QQQQQQIIIIIIIIII", ino, size, (size + 511) // 512, node.mtime, node.mtime,
+                       node.mtime, 0, 0, 0, node.mode, 1, 0, 0, 0, 4096, 0)
+
+
+def look(parent, name):
+    for ino, node in NODES.items():
+        if node.parent == parent and node.name == name:
+            return ino
+    return 0
+
+
+def entry(ino):
+    return struct.pack("<QQQQII", ino, 0, 0, 0, 0, 0) + attr(ino)
+
+
+def make(parent, name, mode):
+    global next_ino
+    next_ino += 1
+    NODES[next_ino] = Node(parent, name, mode)
+    return next_ino
+
+
+def readdir(ino, off, size):
+    names = [(ino, b".", 4), (ROOT, b"..", 4)]
+    names += [(k, n.name, 4 if stat.S_ISDIR(n.mode) else 8) for k, n in NODES.items() if n.parent == ino]
+    buf = b""
+    for i, (n, name, kind) in enumerate(names):
+        if i < off:
+            continue
+        e = struct.pack("<QQII", n, i + 1, len(name), kind) + name
+        e += b"\0" * (-len(e) % 8)
+        if len(buf) + len(e) > size:
+            break
+        buf += e
+    return buf
+
+
+def answer(op, ino, body):
+    if op == 26:                                       # INIT
+        major, minor, ra, fl = struct.unpack_from("<IIII", body)
+        return struct.pack("<IIIIHHIIHHI", 7, 31, ra, 0, 12, 9, 65536, 1, 16, 0, 0) + b"\0" * 24
+    if op == 1:                                        # LOOKUP
+        got = look(ino, body.split(b"\0")[0])
+        return entry(got) if got else -errno.ENOENT
+    if op == 3:                                        # GETATTR
+        return struct.pack("<QII", 0, 0, 0) + attr(ino)
+    if op == 4:                                        # SETATTR
+        valid, _, _, size = struct.unpack_from("<IIQQ", body)
+        node = NODES[ino]
+        if valid & FATTR_SIZE:
+            del node.data[size:]
+            node.data.extend(bytes(size - len(node.data)))
+            node.mtime += 1
+        if valid & FATTR_MODE:
+            node.mode = struct.unpack_from("<I", body, 68)[0]
+        return struct.pack("<QII", 0, 0, 0) + attr(ino)
+    if op == 9:                                        # MKDIR
+        mode = struct.unpack_from("<I", body)[0]
+        return entry(make(ino, body[8:].split(b"\0")[0], stat.S_IFDIR | (mode & 0o7777)))
+    if op == 10:                                       # UNLINK
+        got = look(ino, body.split(b"\0")[0])
+        if not got:
+            return -errno.ENOENT
+        NODES[got].parent = 0
+        return b""
+    if op in (14, 27):                                 # OPEN, OPENDIR
+        return struct.pack("<QII", 0, 0, 0)
+    if op == 15:                                       # READ
+        fh, off, size = struct.unpack_from("<QQI", body)
+        return bytes(NODES[ino].data[off:off + size])
+    if op == 16:                                       # WRITE
+        fh, off, size = struct.unpack_from("<QQI", body)
+        node = NODES[ino]
+        node.data.extend(bytes(max(0, off - len(node.data))))
+        node.data[off:off + size] = body[40:40 + size]
+        node.mtime += 1
+        return struct.pack("<II", size, 0)
+    if op == 17:                                       # STATFS
+        return struct.pack("<QQQQQIIII", 1 << 20, 1 << 19, 1 << 19, 1 << 20, 1 << 19,
+                           4096, NAME_MAX, 4096, 0) + b"\0" * 24
+    if op == 28:                                       # READDIR
+        fh, off, size = struct.unpack_from("<QQI", body)
+        return readdir(ino, off, size)
+    if op in (18, 20, 25, 29, 30):                     # RELEASE, FSYNC, FLUSH, RELEASEDIR, FSYNCDIR
+        return b""
+    if op == 35:                                       # CREATE
+        mode = struct.unpack_from("<I", body, 4)[0]
+        name = body[16:].split(b"\0")[0]
+        got = look(ino, name) or make(ino, name, stat.S_IFREG | (mode & 0o7777))
+        return entry(got) + struct.pack("<QII", 0, 0, 0)
+    return -errno.ENOSYS
+
+
+def serve():
+    """Answer the kernel until the command ends or the time is up."""
+    libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+    quiet = os.open(os.devnull, os.O_RDWR)
+    for std in (0, 1, 2):
+        os.dup2(quiet, std)             # the command's terminal is not held open
+    signal.alarm(secs)
+    while True:
+        try:
+            req = os.read(fd, 1 << 18)
+        except OSError as e:
+            if e.errno in (errno.ENOENT, errno.EINTR):
+                continue
+            os._exit(0)
+        ln, op, uniq, ino = struct.unpack_from("<IIQQ", req)
+        if op in (2, 42, 36):                          # FORGET, BATCH_FORGET, INTERRUPT
+            continue
+        if op != 26 and os.path.exists(flag):
+            continue                                   # dead: nobody answers
+        r = answer(op, ino, req[40:])
+        err, data = (r, b"") if isinstance(r, int) else (0, r)
+        try:
+            os.write(fd, struct.pack("<IiQ", 16 + len(data), err, uniq) + data)
+        except OSError:
+            pass
+
+
+if os.fork() == 0:
+    serve()
+os.close(fd)                            # the folder is mounted: a request waits for the server in the kernel
+os.execvp(cmd[0], cmd)

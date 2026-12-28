@@ -64,6 +64,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fmt.h"
 #include "we_fit.h"
 #include "we_crash_say.h"
+#include "we_far.h"
 #include "we_paint.h"
 #include "we_shown.h"
 #include "we_testseam.h"
@@ -1190,6 +1191,7 @@ static int wpe_end_can_wait(void)
    ends, so a logout is two signals within a few milliseconds. */
 #define WPE_END_SECOND_MS 1000L
 static volatile long wpe_end_first_ms;   /* when the first end request came, by the monotonic clock */
+static volatile long wpe_end_kept_ms;    /* until then the end's copies are being written; 0: they are not */
 
 /** wpe_end_clock_ms - The monotonic clock in milliseconds; async-signal-safe. */
 static long wpe_end_clock_ms(void)
@@ -1208,16 +1210,29 @@ static long wpe_end_clock_ms(void)
  * as for one.  A second signal that comes less than a second after the first, when the loop has
  * been left to serve it, changes nothing; the end's deadline bounds the whole.  One that comes
  * later is a user asking again because nothing happened, and ends the editor at once, even in the
- * middle of a save that hangs.  Not in a child forked from the editor, which must end by its signal.
+ * middle of a save that hangs.  While the end writes its copies it waits for them, at most as
+ * long as wpe_end_keep says.  Not in a child forked from the editor, which must end by its signal.
  * Return: 1 when the signal is to be ignored.
  */
 static int wpe_end_second_is_soon(void)
 {
+ long now;
+
  if (wpe_main_pid != 0 && getpid() != wpe_main_pid)
   return(0);
  if (wpe_end_signal == WPE_END_NONE)
   return(0);
- return(wpe_end_clock_ms() - wpe_end_first_ms < WPE_END_SECOND_MS);
+ now = wpe_end_clock_ms();
+ return(now - wpe_end_first_ms < WPE_END_SECOND_MS || now < wpe_end_kept_ms);
+}
+
+/**
+ * wpe_end_keep - Say that the end's copies are being written (@ms: for at most
+ * that long), or that they are done (0).
+ */
+static void wpe_end_keep(long ms)
+{
+ wpe_end_kept_ms = (ms > 0 ? wpe_end_clock_ms() + ms : 0);
 }
 
 void WpeSignalTerm(int sig)
@@ -1528,23 +1543,169 @@ static void e_err_save_note(const char *shown, int saved, const char *copy)
  e_esv_results++;
 }
 
+/* The longest list of where the copies came from, and the longest stem a copy in
+   the state folder keeps of its file's name: NAME.ESV.NN still fits a name. */
+#define E_ESV_LIST_MAX 8192
+#define E_ESV_STEM_MAX (WPE_PLATFORM_NAME_MAX - 8)
+
+/* The folders the end asks about, and where it keeps the copies that cannot
+   stand beside their files. */
+static struct {
+ const char *folder[MAXEDT + 2];   /* each folder once: the windows', then the state folder */
+ char answered[MAXEDT + 2];
+ int folders;
+ int state_answers;          /* the state folder was asked, and answered */
+ WpeOwnDir dir;              /* the folder for those copies ("" until one is needed) */
+ int used;                   /* a copy was written there */
+ char list[E_ESV_LIST_MAX];  /* one line a copy there: its name and its file's folder */
+ size_t listed;
+} e_esv_far;
+
+/** e_err_save_folder_nr - The place of @folder among those to ask, added when it is new. */
+static int e_err_save_folder_nr(const char *folder)
+{
+ int i;
+
+ for (i = 0; i < e_esv_far.folders; i++)
+  if (strcmp(e_esv_far.folder[i], folder) == 0)
+   return(i);
+ e_esv_far.folder[e_esv_far.folders] = folder;
+ return(e_esv_far.folders++);
+}
+
+/** e_err_save_list - Add the copy @copy of a file of @folder to the list. */
+static void e_err_save_list(const char *copy, const char *folder)
+{
+ size_t left = sizeof e_esv_far.list - e_esv_far.listed;
+
+ if (wpe_fmt_whole(e_esv_far.list + e_esv_far.listed, left, "%s: from %s\n", copy, folder) != WPE_FMT_OK)
+ {
+  e_esv_far.list[e_esv_far.listed] = '\0';
+  return;
+ }
+ e_esv_far.listed += strlen(e_esv_far.list + e_esv_far.listed);
+}
+
+/** e_err_save_stem - How many bytes of @name a copy in the state folder keeps, cut between characters. */
+static int e_err_save_stem(const char *name)
+{
+ size_t n = strlen(name);
+
+ if (n <= E_ESV_STEM_MAX)
+  return((int)n);
+ return(e_utf8_cluster_floor((const unsigned char *)name, (int)n, E_ESV_STEM_MAX));
+}
+
+/**
+ * e_err_save_in_state - Write a window's rescue copy in this editor's folder
+ * below the state folder, because its own folder is silent or refused it.
+ * @f: the window; @shown: receives the copy's name when it was written; @n: its
+ * size.
+ * Return: 0 when written, -1 when not.
+ */
+static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
+{
+ char name[WPE_NAME_SIZE], path[WPE_PATH_SIZE];
+ WpeWriteOutcome o;
+ int fit, k;
+
+ if (!e_esv_far.state_answers || (e_esv_far.dir.path[0] == '\0' && wpe_write_rescue_dir(&e_esv_far.dir) != 0))
+  return(-1);
+ for (k = 1; k <= E_COPY_NAMES_MAX; k++)
+ {
+  int stem = e_err_save_stem(f->datnam);
+
+  fit = (k == 1 ? WPE_FMT_WHOLE(name, "%.*s%s", stem, f->datnam, E_ESV_SUFFIX)
+                : WPE_FMT_WHOLE(name, "%.*s%s.%d", stem, f->datnam, E_ESV_SUFFIX, k));
+  if (fit != WPE_FMT_OK || wpe_path_join(path, sizeof path, e_esv_far.dir.path, name) != 0)
+   return(-1);
+  if (wpe_write_copy_new(f, path, &o) == 0)
+  {
+   wpe_write_rescue_private(o.path);
+   e_err_save_remember(f, &o);
+   e_err_save_list(name, f->dirct);
+   e_esv_far.used = 1;
+   (void)wpe_fmt_shown(shown, n, "%s", o.path);
+   return(0);
+  }
+  if (!o.planted)
+   return(-1);
+ }
+ return(-1);
+}
+
 /**
  * e_err_save_one - Keep the work of one window and note it for the report.
- * @f: a text window with unsaved changes.
+ * @f: a text window with unsaved changes; @answers: whether its folder did.
+ *
+ * Beside its file when the folder answers and takes the copy, else in the state
+ * folder: the text is not lost to a dead mount or a folder that refuses.  A
+ * copy that goes nowhere is reported with the reason its own folder gave.
  */
-static void e_err_save_one(FENSTER *f)
+static void e_err_save_one(FENSTER *f, int answers)
 {
  char shown[WPE_PATH_SIZE];
- int saved;
+ int saved = 0;
 
- f->copies.rescue_path[0] = '\0';
- saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ (void)WPE_FMT_SHOWN(shown, "%s", f->datnam);
+ if (answers)
+  saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ if (!saved)
+  saved = (e_err_save_in_state(f, shown, sizeof shown) == 0);
  e_err_save_note(shown, saved, f->copies.rescue_path);
+}
+
+/**
+ * e_err_save_those - Keep the windows whose folders answered, or those whose
+ * folders did not (@answers).
+ * @cn: the desktop; @wanted: the windows that need a copy.
+ */
+static void e_err_save_those(ECNT *cn, const char *wanted, int answers)
+{
+ int i;
+
+ for (i = 0; i <= cn->mxedt; i++)
+  if (wanted[i] && !e_esv_far.answered[e_err_save_folder_nr(cn->f[i]->dirct)] == !answers)
+   e_err_save_one(cn->f[i], answers);
+}
+
+/** e_err_save_say_where - Leave the list of the copies in the state folder and the note for the next start. */
+static void e_err_save_say_where(void)
+{
+ if (!e_esv_far.used)
+  return;
+ wpe_write_rescue_list(e_esv_far.list, e_esv_far.listed);
+ wpe_write_rescue_note(e_esv_far.dir.path);
+}
+
+/**
+ * e_err_save_ask - Ask every folder the copies could go to, all at once: the
+ * windows' and the state folder.  One wait, however many of them are dead.
+ * @cn: the desktop; @wanted: which windows need a copy.
+ */
+static void e_err_save_ask(ECNT *cn, const char *wanted)
+{
+ static char state[WPE_PATH_SIZE];
+ int i, at = -1;
+
+ for (i = 0; i <= cn->mxedt; i++)
+  if (wanted[i])
+  {
+   cn->f[i]->copies.rescue_path[0] = '\0';
+   (void)e_err_save_folder_nr(cn->f[i]->dirct);
+  }
+ if (e_esv_far.folders == 0)
+  return;
+ if (wpe_write_state_path(state, sizeof state) == 0)
+  at = e_err_save_folder_nr(state);
+ wpe_far_answers_each(e_esv_far.folder, e_esv_far.folders, WPE_FAR_ANSWER_MS, e_esv_far.answered);
+ e_esv_far.state_answers = (at >= 0 && e_esv_far.answered[at]);
 }
 
 void e_err_save()
 {
  ECNT *cn = WpeEditor;
+ char wanted[MAXEDT + 1];
  int i;
 
  /* Once per run: the error exit and a signal can both reach it. */
@@ -1553,11 +1714,13 @@ void e_err_save()
  e_esv_started = 1;
  e_esv_running = 1;
  for (i = 0; i <= cn->mxedt; i++)
- {
-  if (!e_err_save_wanted(cn->f[i]))
-   continue;
-  e_err_save_one(cn->f[i]);
- }
+  wanted[i] = (char)e_err_save_wanted(cn->f[i]);
+ wpe_end_keep(WPE_FAR_END_MS);      /* a second signal waits for these copies */
+ e_err_save_ask(cn, wanted);
+ e_err_save_those(cn, wanted, 1);   /* the folders that answered first */
+ e_err_save_those(cn, wanted, 0);
+ e_err_save_say_where();
+ wpe_end_keep(0);
  e_esv_running = 0;
 }
 

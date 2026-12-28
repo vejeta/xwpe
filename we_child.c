@@ -4175,6 +4175,11 @@ static void wpe_child_close_span(int lo, int hi, int ceiling)
   close(fd);
 }
 
+void wpe_child_close_from(int lo)
+{
+ wpe_child_close_span(lo, WPE_CHILD_FD_TO_END, WPE_CHILD_FD_CEILING);
+}
+
 /* ---- the keeper of the child's group (xwpe-keep.c) ------------------------- */
 
 /* The keeper is made between the leader's fork and its exec without copying
