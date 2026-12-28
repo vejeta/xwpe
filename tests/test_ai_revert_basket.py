@@ -597,6 +597,18 @@ def test_without_git_a_link_over_a_file_whose_text_is_held_is_taken_back_at_the_
     assert not (ws.dir / "0.txt").is_symlink() and (ws.dir / "0.txt").read_text() == "one\ntwo\n", screen
 
 
+# @scenario SC-ai-revert-basket-34
+def test_the_record_says_no_file_is_half_written_once_r_has_written_one(tmp_path):
+    """Left at the name of the file r has finished, the record would have a later r write over what he cut off it."""
+    ws = _a_tracked_one(tmp_path)
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        assert (ws.dir / "0.txt").read_text() == "one\ntwo\n", shown(s)
+        records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+        assert [r.read_text() for r in records] == ["/"], records
+
+
 # @scenario SC-ai-revert-basket-25
 @SECOND_DISK
 @pytest.mark.parametrize("key", ["r", "a"])
