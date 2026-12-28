@@ -681,11 +681,13 @@ def test_a_script_that_gives_its_stdout_away_does_not_take_pdb_with_it(tmp_path,
 
 # @scenario SC-debug-175
 def test_a_program_the_script_starts_does_not_read_the_editors_commands(tmp_path):
-    source = "import subprocess\nr = subprocess.run(['head', '-n1'], capture_output=True)\nprint('child', r.stdout)\n"
+    source = ("import subprocess\nprint('runs', 'now', flush=True)\n"
+              "r = subprocess.run(['head', '-n1'], capture_output=True)\nprint('child', r.stdout)\n")
     with _script(tmp_path, source) as w:
         w.key(CTRL_G, "r", delay=1.0)
+        assert _sees(w, "runs now", START_S), _text(w)     # typed while pdb starts, the line is no answer to the program
         w.key("ann\r", delay=0.3)
-        assert _sees(w, "child b'ann", START_S), _text(w)
+        assert _sees(w, "child b'ann", SHOW_S), _text(w)
         assert _sees(w, "Program exited"), _text(w)
 
 

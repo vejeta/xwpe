@@ -20,6 +20,21 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* pdb: a watched value that starts with "The program " no longer runs the
+  script's exit functions; after an uncaught exception they now run to their
+  end; sys.exit() with a text starting with a tab or a return says code 1.
+* pdb on Python 3.13: after a Pause, every other F8 or F7 could stay on the
+  same line.
+* pdb: after a script stopped itself with a Pdb subclass of its own that
+  overrides postloop or postcmd, Pause did nothing.
+* pdb: sys.exit('') and sys.exit of a text that starts with a new line were
+  told as code 0.  They say 1, as Python does.
+* pdb: what a Python script's atexit functions print was never shown.  They run
+  when the script is over, after its threads, and their output comes before the
+  line that says the program exited.  A breakpoint in one is not reached.
+* pdb: after you saved the file during a debug session, the next breakpoint you
+  set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
+  the file was edited goes to Messages and is no longer read as a refusal.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.
@@ -30,6 +45,17 @@ Bugs fixed in 1.6.x:
 * Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
   past your function, often to the end of the program, and so did F8 after a
   Pause in a call such as read_line.  They stop on your line, as with gdb.
+* Rust under lldb-dap: when a breakpoint stopped the program before Finish
+  function was done, the next Run stopped once more where the function returned.
+  It goes on to the next breakpoint or the end.
+* Rust under lldb-dap: Pause during a Finish function that passes many deeper
+  calls could go unheard.  It stops at the next of them.
+* Algol 68: on a busy machine the end of the program could read "a68g ended
+  unexpectedly", and its last output was lost.  Messages shows it all.
+* Python scripts in a folder with a comma in its name stop on their breakpoints.
+  pdb reads the comma as the end of the place, and xwpe refused to set them.
+  When pdb finds another file of that name first, xwpe says which one.
+* Starting a debug session with sdb or xdb could end the editor.
 * A command refused because it would show a place your credentials are kept in
   said only that "the sandbox view lists" your folder. The line now names the
   folder that shows the place, the folder that keeps it from being hidden, and
@@ -3709,6 +3735,49 @@ Changes
   Pressed before the command has gone out, Pause leaves you where you stand,
   and says "Paused".  Another press sends another interrupt.  Rows:
   tests/test_pause_in_a_wait.py.
+
+* Under pdb, F8 after the last line of a script ends the program as Python
+  ends it, and marks no line of Python's own library in your window.  A script
+  of yours in a folder named like the interpreter's (lib/python3) is yours: a
+  Pause marks its line.
+
+* An Algol 68 program that runs to its end under a68g is always reported as
+  "Program exited.".  At times it was reported as "a68g ended unexpectedly
+  (exit status 0)", for one when a menu was open as the program ended.  An
+  a68g that is killed, or goes without finishing, is now said once, as that:
+  Messages no longer also says "Program exited.".
+
+* Under pdb, F8 off the end of a function of yours that a library called runs
+  through the library to your own line and opens none of its files.  A library
+  file you have open, or a line of it with a breakpoint of yours, is shown at
+  its stop like any file of yours.  F7 on a call into a library file you do not
+  have open no longer opens it: it goes on to your next line.
+
+* Under pdb, sys.exit with a text that begins with a number, None, True or
+  False, such as "404 not found", shows the text.  A line of your script that
+  holds pdb's own words, such as print('Exit status: ', rc), no longer ends the
+  session when you step onto it.
+
+* Under pdb, sys.exit with a very long text ends the session with code 1 and
+  Messages shows the start of the text, saying it is cut.  The text was lost,
+  and past about 8 KB the line said "Program exited with code 0".
+
+* Under pdb the editor asks Python once where its libraries are, so a library
+  in a folder of an unusual name, as under lib64, is not taken for a file of
+  yours.  A Python installed below the folder you work in is known as well, so
+  a Pause in one of its calls marks your line.
+
+* Under pdb, F8 or F7 off the end of a function of yours that a library's
+  endless loop called can be paused again.  The script ran on and Pause did
+  nothing.
+
+* Under pdb, a Pause while the script is in a call that does not return says
+  that Python stops at its next line, and now also that ^F2 Quit ends the
+  session.
+
+* Under pdb, a Pause pressed right after Run or a step stops the script.  When
+  pdb had not yet read the Run, the editor showed it as stopped while it ran
+  on, and no line was marked.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.

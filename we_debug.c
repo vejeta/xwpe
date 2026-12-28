@@ -1967,13 +1967,13 @@ extern char *e_d_msg[];                        /* the debugger's words */
 #define E_D_GDB_EXIT_CODE   "exited with code "
 #define E_D_GDB_EXIT_BASE   8
 /* What pdb prints when the script calls sys.exit(N). */
-#define E_D_PDB_EXIT_STATUS "Exit status: "
+#define E_D_PDB_EXIT_STATUS "The program exited via sys.exit(). Exit status: "
 /* The status Python gives when sys.exit() is given a text, not a number. */
 #define E_D_PDB_EXIT_TEXT_CODE 1
 static long e_d_pdb_exit_status_of(const char *word);
 /* What pdb prints when the script runs off its end: a normal end, code 0,
    as gdb's "exited normally" is. */
-#define E_D_PDB_FINISHED    "The program finished"
+#define E_D_PDB_FINISHED    "The program finished and will be restarted"
 /* What pdb prints when it stops at the end of a function ("return"). */
 #define E_D_PDB_RETURN      "--Return--"
 /* What pdb prints when SIGINT interrupts the running script. */
@@ -2370,11 +2370,13 @@ static int e_d_runs_prompt(void)
  */
 static const char *e_d_runs_line(const char *line)
 {
- const char *prompt = e_d_prompt_text();
- size_t len = strlen(prompt);
+ const char *prompt;
+ size_t len;
 
  if (e_deb_type != DEB_GDB)
-  return(line);
+  return(line);                  /* sdb and xdb have no prompt text to measure */
+ prompt = e_d_prompt_text();
+ len = strlen(prompt);
  while (!strncmp(line, prompt, len))
  {
   (void)e_d_runs_prompt();
@@ -2574,6 +2576,8 @@ static int e_d_interrupt_debugger(void)
  return(e_d_signal_debugger(SIGINT));
 }
 
+static int e_d_pdb_signal_when_taken(int sig);             /* (below) */
+
 /**
  * e_d_pdb_interrupt - Pause or a breakpoint change under pdb.
  *
@@ -2584,11 +2588,15 @@ static int e_d_interrupt_debugger(void)
  * (E_D_PDB_HAND_FMT) and which does nothing to a process that has none.
  * The user gets the script stopped on its next line, whatever key set it
  * going, and his Ctrl-C handler is left alone.
- * Return: 0 when the signal was sent, -1 when there is no debugger.
+ * A signal that met pdb before it had read that command would be answered at
+ * its prompt and the script would run on unstopped, so it is held until pdb
+ * says it is going on (e_d_pdb_command_taken).
+ * Return: 0 when the signal was sent or is held, -1 when there is no
+ * debugger.
  */
 static int e_d_pdb_interrupt(void)
 {
- return(e_d_signal_debugger(e_d_run.cont ? SIGINT : SIGURG));
+ return(e_d_pdb_signal_when_taken(e_d_run.cont ? SIGINT : SIGURG));
 }
 
 static int e_d_gdb_interrupt_stop(int taken);              /* (below) */
@@ -2897,7 +2905,7 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSING_LINE \
  " Pausing the program"
 #define E_D_PAUSING_PYTHON_LINE \
- " Pause asked: Python stops when it reaches its next line"
+ " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -3762,6 +3770,31 @@ static void e_d_run_on_answer(int fd, void *data)
   e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
   e_d_run_on_gone();           /* ends the debugger now; e_d_quit draws later */
+}
+
+/* How often what an ended debugger wrote last is read: a process it left
+   behind may write on, and the editor does not follow that one. */
+#define E_D_RUN_REST_READS_MAX 64
+
+/**
+ * e_d_run_read_rest - The debugger has ended while the program ran: read
+ * what it wrote before that and nobody has read yet.
+ *
+ * a68g prints the program's last lines and is gone at once.  On a busy
+ * machine its end is known before those lines are read, and the user still
+ * reads them, and that the program exited.
+ */
+static void e_d_run_read_rest(void)
+{
+ int reads, fd;
+
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going(); reads++)
+ {
+  fd = e_d_run.ops->answer_fd();
+  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+   return;
+  e_d_run_on_answer(fd, NULL);
+ }
 }
 
 /**
@@ -7508,6 +7541,7 @@ static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
@@ -7746,7 +7780,9 @@ static char e_d_place_why[E_D_BRK_MSG_MAX];
 static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
                         char *place, size_t n)
 {
- if (syntax != E_D_SYNTAX_PDB && syntax != E_D_SYNTAX_JDB)
+ if (syntax == E_D_SYNTAX_PDB)
+  file = e_d_brk_pdb_name(file);
+ else if (syntax != E_D_SYNTAX_PDB_CLEAR && syntax != E_D_SYNTAX_JDB)
   file = e_d_brk_name(syntax, file);
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
@@ -7803,6 +7839,49 @@ static E_D_BRK_GONE *e_d_brk_gone;
 static int e_d_brk_ngone;
 
 /**
+ * e_d_path_below_program - The path of @file from the folder of the program
+ * that is debugged.
+ * Return: a part of @file, or NULL when it lies elsewhere.
+ */
+static const char *e_d_path_below_program(const char *file)
+{
+ char main_path[WPE_PATH_SIZE];
+ const char *folder_end;
+ size_t len;
+
+ if (!e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path))
+  return(NULL);
+ folder_end = strrchr(main_path, DIRC);
+ if (!folder_end)
+  return(NULL);
+ len = folder_end - main_path + 1;
+ if (strncmp(file, main_path, len))
+  return(NULL);
+ return(file + len);
+}
+
+/**
+ * e_d_brk_pdb_name - What pdb's "b" is told the file @file is called: its
+ * whole path, but with a comma in it the path from the script's folder.
+ *
+ * pdb reads a comma as the end of the place, and there is no way to quote it.
+ * It looks a path that is not whole up from the script's folder, so a script
+ * in a folder with a comma in its name stops on its breakpoints too.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_pdb_name(const char *file)
+{
+ const char *below;
+
+ if (!strchr(file, ','))
+  return(file);
+ below = e_d_path_below_program(file);
+ if (!below)
+  return(file);
+ return(below);
+}
+
+/**
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
  * called, so the breakpoint is set, and cleared, in the one the user marked:
  * its name alone, as a program's debug data has it; its whole path when the
@@ -7815,9 +7894,7 @@ static int e_d_brk_ngone;
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
 {
  const char *name = e_ds_file_last_name(file);
- char main_path[WPE_PATH_SIZE];
- const char *folder_end;
- size_t len;
+ const char *below;
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
@@ -7828,13 +7905,11 @@ static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
   if (strcmp(e_d_brk_gone[i].file, file) &&
       !strcmp(e_ds_file_last_name(e_d_brk_gone[i].file), name))
    return(file);
- if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
-     e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) &&
-     (folder_end = strrchr(main_path, DIRC)) != NULL)
+ if (syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI)
  {
-  len = folder_end - main_path + 1;
-  if (!strncmp(file, main_path, len))
-   return(file + len);
+  below = e_d_path_below_program(file);
+  if (below)
+   return(below);
  }
  return(name);
 }
@@ -13712,8 +13787,6 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
- int out_depth;            /* a way out to an instruction: how many frames
-                              the stack holds there; 0 without one       */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -14636,15 +14709,21 @@ static void e_d_pause_takes_over_sync(void)
  *
  * What the user gets: under pdb the program is in Python's own process, and
  * pdb only stops it at its next line, so a program that sleeps or waits is
- * not stopped at once; the row says so, and the program goes on unharmed
- * (no KeyboardInterrupt is sent into it).  Another press says the same.
+ * not stopped at once; the row says so, names ^F2 Quit for a wait that does
+ * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
+ * into it).  Another press says the same.
  */
 static void e_d_say_pausing(FENSTER *f)
 {
- if (e_deb_type == DEB_PDB)
-  e_status_say(f, E_D_PAUSING_PYTHON_LINE);
- else
+ static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
+
+ if (e_deb_type != DEB_PDB)
+ {
   e_status_say(f, E_D_PAUSING_LINE);
+  return;
+ }
+ e_row_keys(E_D_PAUSING_PYTHON_LINE, quit, E_ROW_KEYS_N(quit));
+ e_status_say(f, E_D_PAUSING_PYTHON_LINE);
 }
 
 /**
@@ -15454,6 +15533,7 @@ static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
   e_d_debugger_say_died_when_shown();
   return;
  }
+ e_d_run_read_rest();
  if (!e_d_dbg.live || e_d_dbg.end_expected)
   return;
  if (!e_d_dbg.asked_end)
@@ -18542,7 +18622,27 @@ typedef struct {
  int stopped;                   /* a stop line was handed on: */
  char file[E_D_STOP_PATH_MAX];  /* the file it names */
  int line;                      /* and the line */
+ char exit_line[E_D_LINE_MAX];  /* the start of an "Exit status: " line handed on */
 } E_D_PDB_SPILL;
+
+/**
+ * e_d_pdb_own_line - Where @text holds @words at the start of a line.
+ * @mid_line: @text starts inside a line.
+ *
+ * pdb writes its end lines so, while a line of the user's that it lists
+ * stands after "-> " and a text of his sys.exit after pdb's own words.
+ * Return: the words' place, or NULL.
+ */
+static const char *e_d_pdb_own_line(const char *text, int mid_line,
+                                    const char *words)
+{
+ const char *p;
+
+ for (p = strstr(text, words); p; p = strstr(p + 1, words))
+  if (p == text ? !mid_line : p[-1] == '\n')
+   return(p);
+ return(NULL);
+}
 
 /**
  * e_d_pdb_spill - Note a "--Return--" or a stop line in the oldest part of a
@@ -18557,8 +18657,12 @@ static void e_d_pdb_spill(void *ctx, char *text, int mid_line)
 {
  E_D_PDB_SPILL *sp = ctx;
  const char *stop = e_d_pdb_find_stop(text);
+ const char *end = e_d_pdb_own_line(text, mid_line, E_D_PDB_EXIT_STATUS);
 
- (void)mid_line;
+ /* sys.exit of a long text: the line's start names the end and the code,
+    and leaves the buffer before the answer is whole. */
+ if (end && !sp->exit_line[0])
+  (void)WPE_FMT_SHOWN(sp->exit_line, "%s", end);   /* its start is enough */
  if (strstr(text, E_D_PDB_RETURN))
   sp->returned = 1;
  if (stop &&
@@ -18621,6 +18725,9 @@ static int e_d_pdb_answer_place(const char *kept, E_D_PDB_SPILL *sp,
 
 /* The prompt pdb ends every answer with: the program stopped. */
 #define E_D_PDB_PROMPT "(Pdb) "
+/* The line pdb writes when it has read a command that sets the script going
+   (E_D_PDB_HAND_FMT). */
+#define E_D_PDB_GOES_ON "(pdb goes on)\n"
 /* How many times a stop in Python's own code is stepped past, looking for
    the script's own lines, before the run is left where it is. */
 #define E_D_PDB_INTERNAL_STEPS_MAX 100
@@ -18645,9 +18752,24 @@ typedef struct {
  int pause_seen;                /* Pause: the script's line is known: */
  char pause_file[E_D_STOP_PATH_MAX];   /* its file */
  int pause_line;                       /* and line */
+ int command_unread;            /* pdb has not said it took the run's command */
+ int held_signal;               /* the interrupt that waits for it, or 0 */
 } E_D_PDB_RUN;
 
 static E_D_PDB_RUN e_d_pdb_run;
+
+/**
+ * e_d_pdb_signal_when_taken - Send pdb @sig, or keep it for the moment pdb
+ * says it has read the run's command.
+ * Return: 0 when it was sent or is kept, -1 when there is no debugger.
+ */
+static int e_d_pdb_signal_when_taken(int sig)
+{
+ if (!e_d_pdb_run.command_unread)
+  return(e_d_signal_debugger(sig));
+ e_d_pdb_run.held_signal = sig;
+ return(0);
+}
 
 /**
  * e_d_pdb_answer_reset - Start reading a new answer from pdb.
@@ -18660,6 +18782,113 @@ static void e_d_pdb_answer_reset(void)
  memset(&e_d_pdb_run.spill, 0, sizeof e_d_pdb_run.spill);
  e_d_step_reply_init(&e_d_pdb_run.reply);
  e_d_pdb_run.returned = 0;
+ e_d_pdb_run.command_unread = 1;
+ e_d_pdb_run.held_signal = 0;
+}
+
+/**
+ * e_d_pdb_command_taken - pdb has read the command that sets the script
+ * going: an interrupt the user asked for meanwhile goes out now, and stops
+ * the script.
+ */
+static void e_d_pdb_command_taken(void)
+{
+ int sig = e_d_pdb_run.held_signal;
+
+ e_d_pdb_run.command_unread = 0;
+ e_d_pdb_run.held_signal = 0;
+ if (sig)
+  e_d_signal_debugger(sig);
+}
+
+/**
+ * e_d_pdb_take_goes_on - Take pdb's own line that it is going on
+ * (E_D_PDB_GOES_ON) out of its answer.
+ */
+static void e_d_pdb_take_goes_on(E_D_STEP_REPLY *r)
+{
+ char *mark = strstr(r->buf, E_D_PDB_GOES_ON);
+ int len = (int)strlen(E_D_PDB_GOES_ON);
+
+ if (!mark)
+  return;
+ memmove(mark, mark + len, (size_t)(r->buf + r->len - (mark + len)) + 1);
+ r->len -= len;
+ e_d_pdb_command_taken();
+}
+
+/* The interpreter whose folders are asked for: the one that runs pdb. */
+#define E_D_PDB_FOLDERS_ASKED_OF "python3"
+#define E_D_PDB_FOLDERS_ASKER    "python folders"
+/* Isolated, and with the working folder taken off its path before the first
+   import, so no sysconfig.py or site.py of his folder is ever run. */
+#define E_D_PDB_FOLDERS_ISOLATED "-I"
+#define E_D_PDB_FOLDERS_QUESTION \
+ "import sys;sys.path[:]=[p for p in sys.path if p];import site,sysconfig;" \
+ "print(*[sysconfig.get_path(k) for k in" \
+ "('stdlib','platstdlib','purelib','platlib')]," \
+ "site.getusersitepackages(),sep=chr(10))"
+#define E_D_PDB_FOLDERS_MAX      4096
+
+/* The answer: one folder a line, "" until it has come. */
+static char e_d_pdb_folders[E_D_PDB_FOLDERS_MAX];
+
+/**
+ * e_d_pdb_folders_answered - The interpreter has said where its libraries
+ * are: keep the answer.
+ * @data: unused; @status: its wait status; @out, @len: what it printed.
+ */
+static void e_d_pdb_folders_answered(void *data, int status,
+                                     const char *out, size_t len)
+{
+ (void)data;
+ if (status != 0 || len >= sizeof e_d_pdb_folders)
+  return;
+ memcpy(e_d_pdb_folders, out, len);
+ e_d_pdb_folders[len] = '\0';
+}
+
+/**
+ * e_d_pdb_folders_ask - Ask the interpreter, once, where its libraries are.
+ *
+ * What the user gets: a library kept in a folder of an unusual name, as under
+ * lib64, is known for a library too.  Nothing waits for the answer; until it
+ * comes, and when none comes, the folders' usual names decide.
+ */
+static void e_d_pdb_folders_ask(void)
+{
+ static char python[] = E_D_PDB_FOLDERS_ASKED_OF;
+ static char isolated[] = E_D_PDB_FOLDERS_ISOLATED;
+ static char command[] = "-c";
+ static char question[] = E_D_PDB_FOLDERS_QUESTION;
+ static char *argv[] = { python, isolated, command, question, NULL };
+ static int asked;
+
+ if (asked)
+  return;
+ asked = wpe_startplan_capture_async(WPE_START_PROBE, E_D_PDB_FOLDERS_ASKER,
+                                     argv, sizeof e_d_pdb_folders - 1,
+                                     e_d_pdb_folders_answered, NULL) == 0;
+}
+
+/**
+ * e_d_pdb_below_interpreter_folder - Is @file below a folder the interpreter
+ * named as one of its libraries'?
+ */
+static int e_d_pdb_below_interpreter_folder(const char *file)
+{
+ const char *folder = e_d_pdb_folders, *end;
+ size_t n;
+
+ while ((end = strchr(folder, '\n')) != NULL)
+ {
+  n = (size_t)(end - folder);
+  if (n > 1 && folder[0] == DIRC && !strncmp(file, folder, n) &&
+      file[n] == DIRC)
+   return(1);
+  folder = end + 1;
+ }
+ return(0);
 }
 
 /**
@@ -18667,6 +18896,7 @@ static void e_d_pdb_answer_reset(void)
  */
 static void e_d_pdb_begin(void)
 {
+ e_d_pdb_folders_ask();
  e_d_pdb_answer_reset();
  e_d_pdb_run.finish_up = 0;
  e_d_pdb_run.internal_steps = 0;
@@ -18710,8 +18940,12 @@ static int e_d_pdb_feed(FENSTER *f)
    e_d_note_output_closed();
    fed = E_D_FEED_GONE;
   }
-  else if (strstr(r->reply.buf, E_D_PDB_PROMPT))
-   fed = E_D_FEED_STOPPED;
+  else
+  {
+   e_d_pdb_take_goes_on(&r->reply);
+   if (strstr(r->reply.buf, E_D_PDB_PROMPT))
+    fed = E_D_FEED_STOPPED;
+  }
  }
  fcntl(wfildes[0], F_SETFL, flags);
  return(fed);
@@ -18734,53 +18968,89 @@ static void e_d_pdb_send_on(const char *cmd)
 }
 
 /**
- * e_d_pdb_exit_status_of - The process status of what pdb printed after
- * "Exit status: ", by Python's own rule for sys.exit(x): None is 0, an int
- * is itself (True is 1), anything else (a text, a tuple) is 1.
- * @word: the rest of pdb's line.
- * Return: the status.  pdb prints str(x), so the text '3' reads as the
+ * e_d_pdb_line_is - Is the rest of this line exactly @word?
+ */
+static int e_d_pdb_line_is(const char *rest, const char *word)
+{
+ size_t n = strlen(word);
+
+ if (strncmp(rest, word, n))
+  return(0);
+ return(rest[n] == '\n' || rest[n] == '\r' || rest[n] == '\0');
+}
+
+/**
+ * e_d_pdb_exit_code_word - Is what pdb printed after "Exit status: " a
+ * status, and no text of the user's?
+ * @word: the rest of pdb's line; @code: receives the process status, by
+ * Python's own rule for sys.exit(x): None is 0, an int is itself (True is 1).
+ * Return: 1 for a status.  pdb prints str(x), so the text '3' reads as the
  * number 3: the one case Python tells apart and this cannot.
+ */
+static int e_d_pdb_exit_code_word(const char *word, long *code)
+{
+ char *end;
+
+ *code = 0;
+ if (*word == ' ')       /* a text of his: the hand-over marks one with a blank */
+  return(0);
+ *code = strtol(word, &end, 10);
+ if (end != word && e_d_pdb_line_is(end, ""))
+  return(1);
+ *code = e_d_pdb_line_is(word, "True");
+ return(*code || e_d_pdb_line_is(word, "") || e_d_pdb_line_is(word, "None") ||
+        e_d_pdb_line_is(word, "False"));
+}
+
+/**
+ * e_d_pdb_exit_status_of - The process status of what pdb printed after
+ * "Exit status: ": anything that is no status (a text, a tuple) is 1.
+ * @word: the rest of pdb's line.
  */
 static long e_d_pdb_exit_status_of(const char *word)
 {
- char *end;
- long code = strtol(word, &end, 10);
+ long code;
 
- if (*word == '\n' || *word == '\r' || *word == '\0')
-  return(0);                   /* pdb prints str(SystemExit(None)), which is empty */
- if (end != word && (*end == '\n' || *end == '\r' || *end == '\0'))
-  return(code);
- if (!strncmp(word, "None", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
-  return(0);
- if (!strncmp(word, "True", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
-  return(1);
- if (!strncmp(word, "False", 5) && (word[5] == '\n' || word[5] == '\r' || word[5] == '\0'))
-  return(0);
- return(E_D_PDB_EXIT_TEXT_CODE);
+ return(e_d_pdb_exit_code_word(word, &code) ? code : E_D_PDB_EXIT_TEXT_CODE);
 }
+
+/* Said under the start of a text too long to show whole. */
+#define E_D_PDB_LINE_CUT "(the line above is cut: it is too long to show whole)"
 
 /**
  * e_d_pdb_say_exit_text - sys.exit("text"): the text is Messages' line, as
  * Python writes it on stderr, before the end line says the code.
  * @end: pdb's "Exit status: ..." line; @f: the window on top.
+ *
+ * A text too long for one line is shown from its start, with a line under it
+ * that says it is cut, so he never takes a part of it for the whole.
  */
 static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
 {
+ static char cut_line[] = E_D_PDB_LINE_CUT;
  const char *p = strstr(end, E_D_PDB_EXIT_STATUS);
- char line[E_D_LINE_MAX], *nl;
+ char line[E_D_LINE_MAX];
+ const char *nl;
+ size_t len;
+ long code;
+ int cut;
 
  if (!p)
   return;
  p += strlen(E_D_PDB_EXIT_STATUS);
- if (*p == '-' || (*p >= '0' && *p <= '9') || !strncmp(p, "None", 4) ||
-     !strncmp(p, "True", 4) || !strncmp(p, "False", 5))
+ if (e_d_pdb_exit_code_word(p, &code))
   return;
- if (wpe_path_copy(line, sizeof line, p))
-  return;
- if ((nl = strchr(line, '\n')) != NULL)
-  *nl = '\0';
+ nl = strchr(p, '\n');
+ len = nl ? (size_t)(nl - p) : strlen(p);
+ cut = !nl || len >= sizeof line;  /* a line with no end was cut on its way */
+ if (len >= sizeof line)
+  len = sizeof line - 1;
+ memcpy(line, p, len);
+ line[len] = '\0';
  if (line[0])
   e_d_p_message(line, f, 0);
+ if (cut)
+  e_d_p_message(cut_line, f, 0);
 }
 
 /**
@@ -18795,10 +19065,13 @@ static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
  */
 static int e_d_pdb_say_end(FENSTER *f, const char *text)
 {
- const char *end = strstr(text, E_D_PDB_EXIT_STATUS);
+ int mid_line = e_d_pdb_run.reply.mid_line;
+ const char *end = e_d_pdb_run.spill.exit_line;  /* handed on: it came first */
 
+ if (!end[0])
+  end = e_d_pdb_own_line(text, mid_line, E_D_PDB_EXIT_STATUS);
  if (!end)
-  end = strstr(text, E_D_PDB_FINISHED);
+  end = e_d_pdb_own_line(text, mid_line, E_D_PDB_FINISHED);
  if (!end)
   return(0);
  e_d_switch_out(0);
@@ -18864,6 +19137,29 @@ static void e_d_pdb_note_return(E_D_PDB_RUN *r)
 #define E_D_PDB_PAUSE_LOST     3   /* bound reached: nothing marked, said */
 #define E_D_PDB_PAUSE_NO_USER  4   /* no frame of the stack is his: nothing marked, said */
 
+static int e_d_pdb_file_is_library(const char *file);   /* (below) */
+static int e_d_gp_leave_library(ECNT *cn);               /* (below) */
+
+/**
+ * e_d_pdb_library_stop_is_wanted - Did the user ask to stand in this file of
+ * a library?
+ * @cn: the editor; @file, @line: where pdb stopped.
+ *
+ * What he gets: a library file he has open in a window, or one he set a
+ * breakpoint on this line of, is shown at its stop as any file of his, so
+ * F7 and F8 walk through it.
+ * Return: 1 when the stop is to be shown.
+ */
+static int e_d_pdb_library_stop_is_wanted(ECNT *cn, const char *file, int line)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_d_brk_window_shows(cn->f[i], file))
+   return(1);
+ return(e_d_brk_index_of(file, line) >= 0);
+}
+
 /**
  * e_d_pdb_stop_shown - The rest of a stop of pdb's that is no Pause in its
  * own code: step past Python's own code, follow Finish with "up", or show
@@ -18892,6 +19188,10 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  }
  r->finish_up = 0;
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
+ if (file[0] && e_d_pdb_file_is_library(file) &&
+     !e_d_pdb_library_stop_is_wanted(f->ed, file, line) &&
+     e_d_gp_leave_library(f->ed))
+  return;
  e_d_switch_out(0);
  e_d_gp_stop_ask(f->ed, file, line);
 }
@@ -18902,7 +19202,6 @@ static void e_d_pdb_stop_shown(FENSTER *f)
 #define E_D_PDB_UNCAUGHT       "Uncaught exception. Entering post mortem debugging"
 #define E_D_PDB_UNCAUGHT_FMT   "Uncaught %s"
 #define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
-#define E_D_PDB_CRASH_STATUS   "Exit status: 1"   /* what Python's own exit is for an exception */
 static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
 #define E_D_PDB_MORE_LINES_MAX 5                 /* lines of the text besides its first */
 static char g_pdb_uncaught_more[E_D_PDB_MORE_LINES_MAX][E_D_LINE_MAX];
@@ -19089,26 +19388,6 @@ static void e_d_pdb_say_uncaught(FENSTER *f)
  for (i = 0; i < g_pdb_uncaught_n_more; i++)
   e_d_p_message(g_pdb_uncaught_more[i], f, 0);
  e_status_say_until_key(f, g_pdb_uncaught_words);
-}
-
-/**
- * e_d_pdb_post_mortem_ends - A resume is asked at an uncaught exception's
- * stop: pdb would run the script again, so the session ends instead, with
- * the code the crashed script gives.
- * Return: 1 when the session was ended.
- */
-static int e_d_pdb_post_mortem_ends(void)
-{
- FENSTER *f;
-
- if (e_deb_type != DEB_PDB || !g_pdb_post_mortem)
-  return(0);
- g_pdb_post_mortem = 0;
- f = e_d_ga_window();
- e_d_switch_out(0);
- e_d_say_program_exited(E_D_PDB_CRASH_STATUS, f);
- e_d_quit(f);
- return(1);
 }
 
 /**
@@ -19667,6 +19946,16 @@ static void e_d_a68g_keep_running_after_interrupt(E_D_A68G_RUN *r)
 }
 
 /**
+ * e_d_a68g_said_finished - Did a68g say that the program ran to its end?
+ * @r: the run.
+ * Return: 1 when it did, in a line shown before or in the answer kept.
+ */
+static int e_d_a68g_said_finished(const E_D_A68G_RUN *r)
+{
+ return(r->spill.finished || strstr(r->reply.buf, E_D_A68G_FINISHED) != NULL);
+}
+
+/**
  * e_d_a68g_feed - Read what a68g or the program has written so far.
  * @f: the window the run was started from.
  *
@@ -19695,6 +19984,8 @@ static int e_d_a68g_feed(FENSTER *f)
   if (n == 0)
   {  /* a68g exited: its last text is the program's end */
    r->ended = 1;
+   if (e_d_a68g_said_finished(r))
+    e_d_dbg.end_expected = 1;   /* the stop says the end, behind a box too */
    fed = E_D_FEED_STOPPED;
   }
   else if (e_d_a68g_asks_to_terminate(r))
@@ -19712,18 +20003,20 @@ static int e_d_a68g_feed(FENSTER *f)
  * e_d_a68g_say_end - The program ended: say how, and close the session.
  * @f: the window on top.
  *
- * The user reads one line in Messages that the program exited, and the
- * program's last output is in Messages and the User Screen already.
+ * The user reads one line in Messages: that the program exited, or, when
+ * a68g went without saying so, how a68g ended (e_d_quit).  The program's
+ * last output is in Messages and the User Screen already.
  */
 static void e_d_a68g_say_end(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
+ int died = r->ended && !e_d_a68g_said_finished(r);
 
- if (r->ended && !r->spill.finished &&
-     !strstr(r->reply.buf, E_D_A68G_FINISHED))
-  e_d_note_output_closed();   /* a68g died: the end says so */
  e_d_switch_out(0);
- e_d_say_program_exited(r->reply.buf, f);
+ if (died)
+  e_d_note_output_closed();
+ else
+  e_d_say_program_exited(r->reply.buf, f);
  e_d_quit(f);
 }
 
@@ -19783,8 +20076,7 @@ static void e_d_a68g_stopped(FENSTER *f)
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
- if (r->ended || r->spill.finished ||
-     strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended || e_d_a68g_said_finished(r))
  {
   e_d_a68g_say_end(f);
   return;
@@ -19937,8 +20229,6 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
- char at[E_DAP_ADDRESS_MAX];      /* the instruction the adapter says it goes
-                                     on at, "" when it says none            */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -19978,7 +20268,6 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
- fr->at[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -20412,7 +20701,6 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
   if (k < 0)
    continue;
   e_d_frames[k].dap_id = got[i].id;
-  (void)WPE_FMT_SHOWN(e_d_frames[k].at, "%s", got[i].at);
  }
 }
 
@@ -21416,7 +21704,7 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
  if (e_deb_type == DEB_PDB && set)
   told = e_d_place_verb("b %s\n", E_D_SYNTAX_PDB, path, line, out, size);
  else if (e_deb_type == DEB_PDB)
-  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB, path, line, out, size);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
   e_d_brk_jdb_class(file, cls, sizeof(cls));
@@ -22143,12 +22431,16 @@ static void e_d_dap_add_start_cursor(void)
  * @f: the source window; @line: the cursor's 1-based line.
  *
  * The user keeps the editor while the debugger sets it, as for any other
- * resume.
+ * resume.  A breakpoint of his own on the line stops there anyway, but not
+ * one the debugger refused.
  * Return: what the Continue returned.
  */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 {
- if (!e_d_user_brk_on(e_d_goto_path(), line))
+ int i = e_d_brk_index_of(e_d_goto_path(), line);
+
+ if (!e_d_user_brk_on(e_d_goto_path(), line) ||
+     (i >= 0 && e_d_brk_state[i] == E_D_BRK_REFUSED))
  {
   e_d_cursor_brk_aim(line);
   if (!e_d_cursor_brk_told())
@@ -23039,8 +23331,8 @@ struct e_d_ga_backend
     lines are no answer's, what they say, what came when nothing was
     asked, whether it is still writing an event with nothing asked (its
     output is then read on), and a sequence of answers over, after which
-    an event kept meanwhile is shown.  NULL for gdb and pdb, which report
-    none. */
+    an event kept meanwhile is shown.  pdb has the first two, for its
+    warning that a source was saved; NULL for gdb. */
  int  (*line_is_async)(const char *line, void *io);
  void (*deliver_async)(const char *line, void *io);
  void (*unsolicited)(const char *bytes, size_t n);
@@ -24649,10 +24941,9 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | next stop
  *
  * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  Two rows are for it, before (b): the
- * stop is in a deeper call of the same function, and it is left as in (c);
- * and the instruction is in his file but has no line, and one step OVER goes
- * on to the line behind the call.
+ * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
+ * instruction is in his file but has no line, and one step OVER goes on to the
+ * line behind the call.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -24720,24 +25011,19 @@ static int e_d_dap_out_target(void)
  *
  * A step out is the adapter's own, but under lldb-dap, whose step out runs
  * past a caller that goes on at an instruction without a line.  There the
- * program runs to that instruction of his function.  A frame that shares its
- * instruction with the innermost one is a function the compiler put into it:
- * nothing returns there, and lldb's own step out leaves it well.
+ * program runs to that instruction of his function (e_dap_run_out_to).
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 static int e_d_dap_go(const char *verb)
 {
  int to;
 
- g_dap_run.out_depth = 0;
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
- if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
+ if (to < 0)
   return(e_dap_resume(g_dap, verb));
- if (e_d_nframes < E_D_FRAMES_MAX)
-  g_dap_run.out_depth = e_d_nframes - to;
- return(e_dap_run_out_to(g_dap, e_d_frames[to].at));
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[0].dap_id));
 }
 
 /**
@@ -24763,8 +25049,6 @@ static int e_d_dap_after_step(void)
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
- if (g_dap_run.out_depth > 0 && e_d_nframes > g_dap_run.out_depth)
-  return(e_d_dap_step_out_again());               /* a deeper call got there first */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
   return(E_D_AFTER_STEP_OVER);
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
@@ -27263,6 +27547,7 @@ static const E_D_STEP e_d_ga_brk_steps[] =
 {
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },   /* pdb set it in a wrong file */
  { NULL, NULL }
 };
 
@@ -29368,6 +29653,25 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
 }
 
 /**
+ * e_d_pdb_post_mortem_goes_on - A resume is asked at an uncaught
+ * exception's stop: whatever key it was, Continue goes out, so the script's
+ * threads and exit functions run as under python3.  The module pdb got at
+ * its first prompt then says the end with the code of a crash (ends_crash in
+ * E_D_PDB_HAND_FMT), before pdb can run the script again.
+ * @go: the resume asked for.
+ */
+static void e_d_pdb_post_mortem_goes_on(E_D_GA_GO *go)
+{
+ if (e_deb_type != DEB_PDB || !g_pdb_post_mortem)
+  return;
+ g_pdb_post_mortem = 0;
+ e_d_cursor_brk.wanted = 0;        /* a line to go to: nothing runs to it */
+ e_d_gg_reset(go, go->cn);
+ go->how = E_D_GO_CONTINUE;
+ snprintf(go->cmd, sizeof go->cmd, "c\n");
+}
+
+/**
  * e_d_gg_launch - Send the resume at once, or first ask gdb what it owes.
  * @go: the context.
  *
@@ -29380,8 +29684,7 @@ static int e_d_gg_launch(E_D_GA_GO *go)
 {
  int kind = E_D_GA_RESUME;
 
- if (e_d_pdb_post_mortem_ends())
-  return(0);
+ e_d_pdb_post_mortem_goes_on(go);
  if (!e_d_gg_asks_first(go))
   return(e_d_gg_hand_over(go));
  if (go->how == E_D_GO_ON)
@@ -29521,6 +29824,10 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_GP_UP_FMT        "up %d"
 #define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
+#define E_D_GP_CLEAR_NUMBER_FMT "clear %d"   /* one of them */
+#define E_D_GP_SET_WORD      "Breakpoint "   /* "Breakpoint 2 at /a/b.py:7" */
+#define E_D_GP_SET_AT        " at "
+#define E_D_GP_ELSEWHERE_FMT "pdb takes %s for it"
 /* pdb names a breakpoint by its place: any number stands for one it set. */
 #define E_D_GP_ID_SET        1
 
@@ -29554,7 +29861,9 @@ static int e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
 /**
  * e_d_pdb_brk_remove_cmd - pdb's "clear path:line" for a breakpoint the
  * list no longer has.  pdb clears a line by its place, so a breakpoint whose
- * answer was given up on is cleared the same way as any other.
+ * answer was given up on is cleared the same way as any other.  One pdb set in
+ * another file than it was asked for goes by its number, so a breakpoint of
+ * the user's on that line stays.
  * @g: the removal; @cmd, @n: the command.
  * Return: 1, or 0 when pdb cannot be told the path.
  */
@@ -29562,9 +29871,11 @@ static int e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  char path[WPE_PATH_SIZE];
 
+ if (g->id < 0)                  /* set in the wrong file (below) */
+  return(wpe_fmt_whole(cmd, n, E_D_GP_CLEAR_NUMBER_FMT, -g->id) == WPE_FMT_OK);
  e_d_gp_place_of(g->file, path, sizeof path);
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, path, g->line, cmd,
-                       n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR, path, g->line,
+                       cmd, n));
 }
 
 /**
@@ -29621,6 +29932,110 @@ static void e_d_place_brk_verdict(int i, int id, const E_D_ANSWER *ans)
  (void)id;
  e_d_place_brk_judge(ans, &v);
  e_d_nrbrpts[i] = i + 1;          /* told: its answer decides its state */
+ e_d_brk_take_answer(i, &v);
+}
+
+/**
+ * e_d_pdb_set_at - Read where pdb says it set a breakpoint.
+ * @text: its answer; @set_in: receives the file (WPE_PATH_SIZE); @line: the
+ * line.
+ * Return: the number pdb gave it, or 0 when no row of the answer says so.
+ */
+static int e_d_pdb_set_at(const char *text, char set_in[WPE_PATH_SIZE], int *line)
+{
+ const char *row = text;
+ char *at, *colon;
+ long number;
+ size_t len;
+
+ while (row && strncmp(row, E_D_GP_SET_WORD, sizeof(E_D_GP_SET_WORD) - 1))
+ {
+  row = strchr(row, '\n');
+  if (row)
+   row++;
+ }
+ if (!row)
+  return(0);
+ number = strtol(row + sizeof(E_D_GP_SET_WORD) - 1, &at, 10);
+ if (number <= 0 || number > INT_MAX ||
+     strncmp(at, E_D_GP_SET_AT, sizeof(E_D_GP_SET_AT) - 1))
+  return(0);
+ at += sizeof(E_D_GP_SET_AT) - 1;
+ len = strcspn(at, "\n");
+ if (wpe_fmt_whole(set_in, WPE_PATH_SIZE, "%.*s", (int)len, at) != WPE_FMT_OK)
+  return(0);
+ colon = strrchr(set_in, ':');
+ if (!colon)
+  return(0);
+ *line = atoi(colon + 1);
+ *colon = '\0';
+ return((int)number);
+}
+
+/**
+ * e_d_pdb_set_elsewhere - Did pdb set the breakpoint in another file than
+ * the one it was asked for?  A file told by its path from the script's folder
+ * (e_d_brk_pdb_name) is looked up through sys.path, and a script that puts a
+ * folder in front of it can have a file of that name there.
+ *
+ * One set elsewhere is kept as a removal, by its number, so the program never
+ * stops on a line the user did not mark.
+ * @ans: pdb's answer; @file: the file asked for; @words: receives which file
+ * pdb took, room for E_D_BRK_MSG_MAX.
+ * Return: 1 when it did.
+ */
+static int e_d_pdb_set_elsewhere(const E_D_ANSWER *ans, const char *file,
+                                 char words[E_D_BRK_MSG_MAX])
+{
+ char path[WPE_PATH_SIZE];
+ const char *name;
+ int line, number;
+
+ number = e_d_pdb_set_at(ans->text, path, &line);
+ if (!number ||
+     e_d_brk_same_file(e_d_ga.cn ? e_d_ga.cn : WpeEditor, file, path))
+  return(0);
+ e_d_gb_gone_keep(path, line, -number);
+ name = e_d_path_below_program(path);     /* short, so the row shows it whole */
+ if (!name)
+  name = path;
+ (void)wpe_fmt_shown(words, E_D_BRK_MSG_MAX, E_D_GP_ELSEWHERE_FMT, name);
+ return(1);
+}
+
+/* What the answer just read says of a breakpoint set in the wrong file, ""
+   for one set where it was asked: judged once, for the two hooks below. */
+static char e_d_pdb_elsewhere[E_D_BRK_MSG_MAX];
+
+/**
+ * e_d_pdb_brk_set_id - Did pdb take the breakpoint its answer is for?
+ * Return: E_D_GP_ID_SET when it did, 0 when it refused it or set it in
+ * another file.
+ */
+static int e_d_pdb_brk_set_id(const E_D_ANSWER *ans)
+{
+ e_d_pdb_elsewhere[0] = '\0';
+ if (e_d_pdb_set_elsewhere(ans, e_d_gb_late.file, e_d_pdb_elsewhere))
+  return(0);
+ return(e_d_place_brk_set_id(ans));
+}
+
+/**
+ * e_d_pdb_brk_verdict - Keep with list entry @i what pdb answered; one it set
+ * in another file stays hollow, with the name of that file.
+ */
+static void e_d_pdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
+{
+ E_D_BRK_ANSWER v;
+
+ if (!e_d_pdb_elsewhere[0])
+ {
+  e_d_place_brk_verdict(i, id, ans);
+  return;
+ }
+ v.state = E_D_BRK_REFUSED;
+ (void)WPE_FMT_SHOWN(v.msg, "%s", e_d_pdb_elsewhere);
+ e_d_nrbrpts[i] = i + 1;
  e_d_brk_take_answer(i, &v);
 }
 
@@ -29723,8 +30138,8 @@ static int e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
  if (set)
   return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
                         e_d_cursor_brk.line, cmd, n));
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
-                       e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR,
+                       e_d_cursor_brk.path, e_d_cursor_brk.line, cmd, n));
 }
 
 /* step: Go to cursor's own breakpoint goes at the first stop after it.
@@ -29755,6 +30170,7 @@ static const E_D_STEP e_d_pdb_stop_steps[] =
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
  { e_d_gb_add_cmd,          e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,       e_d_gb_remove_answered },   /* set in a wrong file */
  { e_d_gp_cursor_clear_cmd, e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -29909,6 +30325,7 @@ static int e_d_gp_pause_leave_or_lose(E_D_GA_CTX *st, int handler)
    first character of a name that is no file (<frozen codecs>, <string>). */
 #define E_D_PDB_NOT_A_FILE_LEAD '<'
 #define E_D_PDB_LIBRARY_PARTS_N 3
+#define E_D_PDB_LIBRARY_PARTS_OWN 1   /* the first is the interpreter's own folder: not one of his */
 static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
 {
  "/lib/python", "/site-packages/", "/dist-packages/"
@@ -29922,22 +30339,21 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  *
  * Told by the folders' usual names (e_d_pdb_library_parts), which hold for
  * the system's library, a distribution's dist-packages, a virtual
- * environment's and a --user install's site-packages.  Asking the
- * interpreter for its folders (sysconfig, site) was tried: the start gate
- * refuses a probe that has no start plan, so it never ran, and the question
- * would need a plan of the editor's own, `-I` and a working folder of "/"
- * so that a sysconfig.py of the user's is never run.  Until that class
- * exists the names stand, and a library kept in a folder of other name is
- * taken for his.
+ * environment's and a --user install's site-packages, and by the folders the
+ * interpreter itself names (e_d_pdb_folders_ask), whatever they are called.
+ * An interpreter installed below the folder he works in is named so too; a
+ * lib/python folder of his own that is none of those stays his.
  */
 static int e_d_pdb_file_is_library(const char *file)
 {
- int i;
+ int i, from = 0;
 
- for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
+ if (e_d_source_is_users(file))
+  from = E_D_PDB_LIBRARY_PARTS_OWN;       /* his own folder: only the packages' folders are not his */
+ for (i = from; i < E_D_PDB_LIBRARY_PARTS_N; i++)
   if (strstr(file, e_d_pdb_library_parts[i]))
    return(1);
- return(0);
+ return(e_d_pdb_below_interpreter_folder(file));
 }
 
 /**
@@ -30090,6 +30506,74 @@ static const E_D_STEP e_d_pdb_pause_steps[] =
  { e_d_gp_up_cmd,     e_d_gp_up_answered },
  { NULL, NULL }
 };
+
+/* step: a step ended in a library's file: out of it when a frame of his is below, else the
+   script has ended and the program is let run to its exit */
+#define E_D_PDB_CONTINUE "c\n"
+static const char *e_d_gp_leave_cmd = E_D_PDB_CONTINUE;
+
+static int e_d_gp_leave_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ e_d_pdb_take_frames(ans->text);
+ if (e_d_gp_first_users_frame(1) >= 0)
+  e_d_gp_leave_cmd = E_D_PDB_FINISH;
+ else
+  e_d_gp_leave_cmd = E_D_PDB_CONTINUE;
+ return(E_D_STEP_NEXT);
+}
+
+static const E_D_STEP e_d_pdb_leave_steps[] =
+{
+ { e_d_gp_where_cmd, e_d_gp_leave_where_answered },
+ { NULL, NULL }
+};
+
+/**
+ * e_d_gp_leave_finished - The stack of a stop in a library's file is read:
+ * send the command that leaves it.
+ * @end: how the chain ended; @ctx: the context.
+ */
+static void e_d_gp_leave_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ e_d_gs_free(st);
+ if (!e_d_ga_chain_ended())
+  return;
+ if (!end->ok)
+ {
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
+  return;
+ }
+ e_d_run.stop_on_loop = 0;           /* the run goes on: an interrupt reaches it */
+ e_d_pdb_send_on(e_d_gp_leave_cmd);
+ e_d_gg_send_kept_pause(e_d_run_window(e_d_run.cn));
+}
+
+/**
+ * e_d_gp_leave_library - A step of his ended in a file of the interpreter's
+ * library (F8 after the script's last line, a callback of a library): the
+ * user has no source there, and a line of it shown would be a wrong one.
+ * @cn: the editor.
+ * Return: 1 when pdb is asked and told to leave it, 0 when the bound of
+ * those steps is reached and the stop stays as it is.
+ *
+ * With a frame of his below, "return" runs out of the library call; with
+ * none the script has ended, and the program runs to its exit.
+ */
+static int e_d_gp_leave_library(ECNT *cn)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
+ if (++e_d_pdb_run.internal_steps > E_D_PDB_INTERNAL_STEPS_MAX)
+  return(0);
+ e_d_gs_reset(st, cn);
+ e_d_run.stop_on_loop = 1;
+ e_d_ga_chain_start(cn, e_d_pdb_leave_steps, st, e_d_gp_leave_finished, E_D_GA_STOP);
+ return(1);
+}
 
 /**
  * e_d_gp_pause_shown - pdb's stack after a Pause is read: send "return" to
@@ -30247,6 +30731,7 @@ static const E_D_STEP e_d_pdb_sync_steps[] =
  { e_d_gp_where_cmd,       e_d_gp_sync_where_answered },
  { e_d_gp_sync_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,         e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,      e_d_gb_remove_answered },
  { e_d_ga_cursor_set_cmd,  e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -30335,9 +30820,28 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - Cmd reads its prompt from the object's own streams once use_rawinput is
      0; it is also what makes a second hand-over do nothing.
    - pdb.py says "The program finished" and the like with print(): the module
-     gets one that writes to pdb's stream.
+     gets one that writes to pdb's stream.  The session ends at that line, so
+     the script's threads and exit functions run before it (ends), as before
+     the status in a terminal: otherwise they ran when the editor ended pdb,
+     and what they printed was never shown.  Nothing traces them then.  Only
+     pdb's own end does that: a print made by main(), outside an exception
+     or for sys.exit().  The text of a print says nothing, as the answer to
+     "p x" goes the same way.
+   - after an uncaught exception that end is the return of the post-mortem
+     prompt (ends_crash): threads and exit functions, then the status of a
+     crash, then the prompt again, so the script is not run a second time.
+   - sys.exit('') and a text that starts with a new line leave pdb's status
+     line empty, as sys.exit() does: say puts a blank in front of such a
+     text, which marks it as his (e_d_pdb_exit_code_word).
    - breakpoint() makes a new Pdb before Python 3.13: the class gets the same
      streams as defaults.
+   - after each command and each stop the editor adds its own steps (own),
+     to the object and not the class: a Pdb subclass of the script's that
+     overrides postcmd or postloop keeps them, and Pause stays alive.
+   - an interrupt that reaches pdb inside its own line tracer turns opcode
+     tracing on in every frame, and Python 3.13's bdb then loses the means to
+     turn it off: every other "n" stopped on its own line again.  At each
+     resume that wants lines, own turns it off in the frames pdb lists.
    - libedit, loaded by pdb while 0 was a pipe, loses the question of input()
      and answers it with nothing: there sys.stdin stands on another descriptor
      of the terminal, which input() reads without it.  pdb puts sys.stdin back
@@ -30362,17 +30866,34 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "m=sys.modules[type(d).__module__]\\n" \
  "i,o=sys.__stdin__,sys.__stdout__\\n" \
  "def tty(): return os.fdopen(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
- "def say(*a,**k): print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
- "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
+ "def ends():\\n" \
+ " t=sys.modules.get('threading')\\n" \
+ " if t: t._shutdown()\\n" \
+ " __import__('atexit')._run_exitfuncs()\\n" \
+ " try: sys.stdout.flush()\\n" \
+ " except Exception: pass\\n" \
+ "def say(*a,**k):\\n" \
+ " if a and isinstance(a[0],SystemExit):\\n" \
+ "  c=a[0].code\\n" \
+ "  if isinstance(c,str) and (not c or c[:1].isspace()): a=(' '+c.lstrip(chr(10)),)\\n" \
+ " elif sys._getframe(1).f_code is m.main.__code__ and isinstance(sys.exc_info()[1],(SystemExit,type(None))): ends()\\n" \
+ " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
+ "def ends_crash(inter):\\n" \
+ " def crash(frame,tb):\\n" \
+ "  inter(frame,tb)\\n" \
+ "  if frame is None and not d._user_requested_quit:\\n" \
+ "   ends()\\n" \
+ "   say('" E_D_PDB_EXIT_STATUS "1')\\n" \
+ "   inter(frame,tb)\\n" \
+ " d.interaction=crash\\n" \
+ "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):\\n" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
+ " own(self)\\n" \
  "def over(*a,**k):\\n" \
  " e=sys.exc_info()[1]\\n" \
  " c=e.code or 0 if isinstance(e,SystemExit) else e is not None\\n" \
  " if not isinstance(c,int): c=sys.stderr.write(str(c)+chr(10))>0\\n" \
- " t=sys.modules.get('threading')\\n" \
- " if t: t._shutdown()\\n" \
- " __import__('atexit')._run_exitfuncs()\\n" \
- " sys.stdout.flush()\\n" \
+ " ends()\\n" \
  " os._exit(c&255)\\n" \
  "def child():\\n" \
  " s=__import__('signal')\\n" \
@@ -30381,10 +30902,22 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
- "def after(stop,line):\\n" \
- " del d.postcmd\\n" \
- " sys.stdin=tty()\\n" \
- " return stop\\n" \
+ "ed=[]\\n" \
+ "def own(p):\\n" \
+ " c,l=p.postcmd,p.postloop\\n" \
+ " def after(stop,line):\\n" \
+ "  stop=c(stop,line)\\n" \
+ "  if stop: p.allow_kbdint,p.goes=False,1\\n" \
+ "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
+ "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
+ "  if ed: ed.clear(); sys.stdin=tty()\\n" \
+ "  return stop\\n" \
+ " def last():\\n" \
+ "  l()\\n" \
+ "  if p.__dict__.pop('goes',0):\\n" \
+ "   d.stdout.flush()\\n" \
+ "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
+ " p.postcmd,p.postloop=after,last\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
@@ -30395,11 +30928,13 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " s.signal(s.SIGURG,d.sigint_handler)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
+ " ends_crash(d.interaction)\\n" \
  " if hasattr(os,'register_at_fork'): os.register_at_fork(after_in_child=child)\\n" \
  " old=m.Pdb.__init__\\n" \
  " m.Pdb.__init__=init\\n" \
  " r=sys.modules.get('readline')\\n" \
- " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): d.postcmd=after\\n" \
+ " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): ed.append(1)\\n" \
+ " own(d)\\n" \
  "\",{})"
 #define E_D_PDB_HAND_TRACE "pdb is asked to give the script the terminal"
 #define E_D_PDB_HAND_REFUSED_FMT "Debugger stopped: pdb did not give the script a terminal: %s"
@@ -30460,6 +30995,7 @@ static const E_D_STEP e_d_pdb_set_up_steps[] =
  { e_d_cl_cmd,        e_d_cl_answered, e_d_cl_failed },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gu_add_answered, e_d_gu_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { NULL, NULL }
 };
 
@@ -30532,6 +31068,25 @@ static int e_d_gp_finish_frames_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/**
+ * e_d_gp_cursor_set_answered - pdb answered Go to cursor's own breakpoint.
+ * One it set in another file would let the program run past the cursor: the
+ * program stays where it is, and the status row says which file pdb took.
+ */
+static int e_d_gp_cursor_set_answered(E_D_REQ_END how, E_D_ANSWER *ans,
+                                      void *ctx)
+{
+ char words[E_D_BRK_MSG_MAX];
+
+ (void)how;
+ (void)ctx;
+ if (!e_d_pdb_set_elsewhere(ans, e_d_cursor_brk.file, words))
+  return(E_D_STEP_NEXT);
+ e_d_cursor_brk.set = 0;
+ e_d_ga_notice(words, NULL);
+ return(E_D_STEP_STOP);
+}
+
 /* What a resume asks pdb first: the interrupts' prompts, the breakpoint
    changes it has not been told of, Go to cursor's own breakpoint, and for
    Finish the frames. */
@@ -30540,7 +31095,8 @@ static const E_D_STEP e_d_pdb_go_steps[] =
  { e_d_gs_settle_cmd,        e_d_gs_settle_answered },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
  { e_d_gb_add_cmd,           e_d_gb_add_answered, e_d_gb_add_failed },
- { e_d_ga_cursor_set_cmd,    e_d_gs_ignore_answer },
+ { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
+ { e_d_ga_cursor_set_cmd,    e_d_gp_cursor_set_answered },
  { e_d_gp_finish_frames_cmd, e_d_gp_frames_answered },
  { NULL, NULL }
 };
@@ -35166,6 +35722,7 @@ static const E_D_RUN_OPS *e_d_gdbmi_run_ops(void)
    style lines of the start did not empty it (a symbol, then this word). */
 #define E_D_GDB_WARNING_MARK  "warning: "
 #define E_D_PDB_REFUSED_MARK  "*** "
+#define E_D_PDB_EDITED_WARNING "*** WARNING: file '"
 #define E_D_JDB_NO_OPEN_MARK  "Could not open:"
 #define E_D_JDB_UNKNOWN_MARK  "Unrecognized command:"
 #define E_D_ASCII_LIMIT       0x80
@@ -35292,6 +35849,35 @@ static int e_d_line_with_mark(const char *text, const char *mark, int keep_mark,
 static int e_d_pdb_refused_words(const E_D_ANSWER *ans, char *words, size_t n)
 {
  return(e_d_line_with_mark(ans->text, E_D_PDB_REFUSED_MARK, 0, words, n));
+}
+
+/**
+ * e_d_pdb_line_is_async - Is the line pdb's warning that a source was saved
+ * since it last looked?
+ * @line: the line, without its end; @io: unused.
+ *
+ * pdb writes it in front of whatever it is asked next (Python 3.13: any
+ * command), with the stars of a refusal.  Taken for part of the answer, a
+ * breakpoint pdb did set stays hollow and a watch shows the warning.
+ */
+static int e_d_pdb_line_is_async(const char *line, void *io)
+{
+ (void)io;
+ return(!strncmp(line, E_D_PDB_EDITED_WARNING, strlen(E_D_PDB_EDITED_WARNING)));
+}
+
+/**
+ * e_d_pdb_deliver_async - Pass the warning on in Messages: the program still
+ * runs the code from before the save.
+ * @line: the line; @io: unused.
+ */
+static void e_d_pdb_deliver_async(const char *line, void *io)
+{
+ char said[E_D_GA_LINE_MAX];
+
+ (void)io;
+ (void)WPE_FMT_SHOWN(said, "%s", line);
+ e_d_p_message(said, e_d_ga_window(), 0);
 }
 
 /**
@@ -35448,8 +36034,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  E_D_SYNTAX_PDB,
  e_d_pdb_brk_add_cmd,
  e_d_pdb_brk_remove_cmd,
- e_d_place_brk_set_id,
- e_d_place_brk_verdict,
+ e_d_pdb_brk_set_id,
+ e_d_pdb_brk_verdict,
  e_d_ga_remove_each_line,
  e_d_ga_frames_show_stack,
  e_d_gp_pause_instead,
@@ -35457,8 +36043,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  e_d_ga_ends_in_prompt,
  NULL,
  e_d_pdb_cursor_brk_cmd,
- NULL,
- NULL,
+ e_d_pdb_line_is_async,
+ e_d_pdb_deliver_async,
  NULL,
  NULL,
  NULL,
