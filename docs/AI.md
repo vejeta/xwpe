@@ -704,7 +704,13 @@ llama-server -m model.gguf -c 65536 --port 8080
 
 In Options > AI choose **OpenAI-compatible**, set the Endpoint to
 `http://localhost:8080/v1` and pick the model. A server on this machine needs no
-key, and none is sent. The editor reads the model's window from the server's
+key. Or empty the Endpoint field and press **Alt-M**: the editor asks ports 8080
+(llama.cpp), 1234 (LM Studio), 8000 (vLLM) and 11434 (Ollama) at `127.0.0.1` and
+`::1` only, all together, each for at most a second, and lists what answers as
+rows such as `llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)`. Choosing a
+row sets the Endpoint and the model. Nothing is asked before you press the key,
+nothing is set before you choose, Esc ends the look, and your key is not sent
+with these questions. The editor reads the model's window from the server's
 list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
 `loaded_context_length`, else llama-server's `/props`), so the gauge beside the
 spinner, the folding of a long task and the refusal of one that cannot fit

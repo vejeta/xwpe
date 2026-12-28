@@ -271,8 +271,14 @@ that Ollama endpoint.
 
 For llama.cpp, start its server with @command{llama-server -m model.gguf -c 65536
 --port 8080}, set the endpoint to @code{http://localhost:8080/v1} and pick the
-model.  A server on this machine needs no key, and none is sent.  The editor
-reads the model's window from the server's list of models (@code{meta.n_ctx},
+model.  A server on this machine needs no key.  Or empty the Endpoint field and
+press @key{Alt-M}: the editor asks ports 8080 (llama.cpp), 1234 (LM Studio),
+8000 (vLLM) and 11434 (Ollama) at @code{127.0.0.1} and @code{::1} only, all
+together, each for at most a second, and lists what answers as rows such as
+@samp{llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)}.  A row chosen
+sets the endpoint and the model.  Nothing is asked before the key, nothing is
+set before the choice, @key{Esc} ends the look, and your key is not sent with
+these questions.  The editor reads the model's window from the server's list of models (@code{meta.n_ctx},
 for vLLM @code{max_model_len}, for LM Studio @code{loaded_context_length}, else
 llama-server's @code{/props}), so the gauge, the folding of a long task and the
 refusal of one that cannot fit work with no @code{AIContextTokens}; the reasoning
