@@ -1173,6 +1173,7 @@ def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, i
 # Two waits on one line: F8 out of the first one goes on with a step of its own, and that step waits in the second.
 C_TWO_WAITS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d); sleep(3600);\n"
                "  return 0;\n}\n" % _asleep_s(6))
+C_TWO_WAITS = program_gate.sleeping_program(C_TWO_WAITS, "the sleeps are what the two Pauses interrupt")
 TWO_WAITS_LINE = 6
 
 

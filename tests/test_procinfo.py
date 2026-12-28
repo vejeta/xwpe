@@ -101,17 +101,14 @@ def test_open_descriptors_without_a_procfs_answers_as_the_procfs_does(monkeypatc
     if not procinfo.has_procfs():
         pytest.skip("needs /proc to compare with")
     reader, writer = os.pipe()
-    child = subprocess.Popen(["cat"], pass_fds=(writer,), stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    child = _sleeper(writer)
     try:
-        child.stdin.write(b"x")
-        child.stdout.read(1)               # it runs: its loader has closed the libraries it opened
-        by_procfs = procinfo.open_descriptors(child.pid)
+        # a child just started still holds the library its loader reads
+        by_procfs = _until(lambda: procinfo.open_descriptors(child.pid), lambda held: held == [0, 1, 2, writer])
         monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
         by_lsof = procinfo.open_descriptors(child.pid)
     finally:
         _end(child)
-        child.stdin.close()
-        child.stdout.close()
         os.close(reader)
         os.close(writer)
     assert by_lsof is not None and by_lsof == by_procfs, (by_lsof, by_procfs)
