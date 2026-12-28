@@ -11923,7 +11923,7 @@ static int contain_git_note_write(const char *file, const char *folder, const ch
 {
  char text[CONTAIN_GIT_NOTE_MOST];
  WpeFileOpOutcome mode;
- WpeSeen made;
+ WpeSeen shown;               /* the program as just written: the change of mode is for that file only */
 
  if (strchr(git, '\'') || strchr(folder, '\'') ||
      WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, git, git, git) != WPE_FMT_OK)
@@ -11931,9 +11931,9 @@ static int contain_git_note_write(const char *file, const char *folder, const ch
  if (contain_dns_file_holds(file, text))
   return 0;
  if (wpe_write_record_folder(folder) != 0 || wpe_journal_write_whole(file, text, strlen(text)) != 0 ||
-     wpe_seen_look_name(file, 1, &made) != 0)
+     wpe_seen_look_name(file, 1, &shown) != 0)
   return -1;
- return wpe_fileop_chmod_shown(file, &made, NULL, S_IRWXU, &mode) == 0 ? 0 : -1;
+ return wpe_fileop_chmod_shown(file, &shown, NULL, S_IRWXU, &mode) == 0 ? 0 : -1;
 }
 
 /**

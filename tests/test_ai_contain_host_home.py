@@ -665,25 +665,27 @@ def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, 
         assert rc == expected and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
 
 
-# A repository of the command's own, whose pre-commit hook writes the pid of the git that runs it and waits.
-_OWN = "git init -q /tmp/w && cd /tmp/w && touch f && git add f && "
-_HOOK = ("printf '#!/bin/sh\\necho $PPID >/tmp/w/pid\\necho \"$rest$keep$sep$e$name$sub$n$i$a$d$rc$skip$total\" "
-         ">/tmp/w/hook-saw\\n%s\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && ")
-_WAIT_FOR_GIT = "i=0; while [ ! -s /tmp/w/pid ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; "
-# End the `git` the command started, by its process id, and see whether the git that was at work went with it.
-_END = ("kill -%s $started; wait $started; echo rc=$?; i=0; "
-        "while kill -0 $(cat /tmp/w/pid) 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; "
-        "kill -0 $(cat /tmp/w/pid) 2>/dev/null && echo git-lives || echo git-gone")
+# A repository of the command's own.  `pid` and `hold` are pipes: reading `pid` waits until the git at work
+# has said which process it is, and reading `hold` then keeps that git at work.
+_OWN = ("git init -q /tmp/w && cd /tmp/w && %s -c 'import os; os.mkfifo(\"pid\"); os.mkfifo(\"hold\")' && "
+        "touch f && git add f && " % _quote(sys.executable))
+# The shell lines of a pre-commit hook follow as arguments of printf.
+_HOOK = ("printf '%%s\\n' '#!/bin/sh' %s > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && ")
+_SAY_AND_STAY = "'echo $PPID >/tmp/w/pid' 'exec cat /tmp/w/hold >/dev/null 2>&1'"
+_AT_WORK = "read gitpid </tmp/w/pid; "
+# End the `git` the command started, by its process id, and see whether the git that was at work went with
+# it.  The last words let go of whatever still waits on `hold`.
+_END = ("kill -%s $started; wait $started; echo rc=$?; "
+        "kill -0 $gitpid 2>/dev/null && echo git-lives || echo git-gone; exec 9<>/tmp/w/hold; exec 9>&-")
+_COMMIT_AT_WORK = (_OWN + _HOOK % _SAY_AND_STAY
+                   + "{ git -c user.name=q -c user.email=q@x commit -qm x >/dev/null 2>&1 & started=$!; "
+                   + _AT_WORK)
 ENDED = {
-    "commit, TERM": (_OWN + _HOOK % "exec sleep 20 >/dev/null 2>&1"
-                     + "{ git -c user.name=q -c user.email=q@x commit -qm x >/dev/null 2>&1 & started=$!; "
-                     + _WAIT_FOR_GIT + _END % "TERM" + "; }"),
-    "commit, HUP": (_OWN + _HOOK % "exec sleep 20 >/dev/null 2>&1"
-                    + "{ git -c user.name=q -c user.email=q@x commit -qm x >/dev/null 2>&1 & started=$!; "
-                    + _WAIT_FOR_GIT + _END % "HUP" + "; }"),
-    "an alias, TERM": ("mkdir -p /tmp/w && git -c alias.w='!echo $PPID >/tmp/w/pid; exec sleep 20 >/dev/null 2>&1' w "
-                       ">/dev/null 2>&1 & started=$!; " + _WAIT_FOR_GIT
-                       + "[ $(cat /tmp/w/pid) = $started ] && echo git-is-that-process; " + _END % "TERM"),
+    "commit, TERM": _COMMIT_AT_WORK + _END % "TERM" + "; }",
+    "commit, HUP": _COMMIT_AT_WORK + _END % "HUP" + "; }",
+    "an alias, TERM": (_OWN + "{ git -c alias.w='!echo $PPID >/tmp/w/pid; exec cat /tmp/w/hold >/dev/null 2>&1' w "
+                       ">/dev/null 2>&1 & started=$!; " + _AT_WORK
+                       + "[ $gitpid = $started ] && echo git-is-that-process; " + _END % "TERM" + "; }"),
 }
 EXPORTED = "rest=1 keep=2 sep=3 e=4 name=5 sub=6 n=7 i=8 a=9 d=10 rc=11 skip=12 total=13 "
 SEEN = "12345678910111213"
@@ -707,8 +709,8 @@ def test_ending_git_by_its_process_id_ends_git(tmp_path, home, name):
 # @scenario SC-ai-contain-git-note-env
 def test_the_users_variables_reach_aliases_and_hooks_unchanged(tmp_path, home):
     alias = EXPORTED + "git -c alias.v='!echo \"$rest$keep$sep$e$name$sub$n$i$a$d$rc$skip$total\"' v"
-    hook = (_OWN + _HOOK % ":" + EXPORTED + "git -c user.name=q -c user.email=q@x commit -qm x && "
-            "cat /tmp/w/hook-saw")
+    hook = (_OWN + _HOOK % "'echo \"$rest$keep$sep$e$name$sub$n$i$a$d$rc$skip$total\" >/tmp/w/hook-saw'"
+            + EXPORTED + "git -c user.name=q -c user.email=q@x commit -qm x && cat /tmp/w/hook-saw")
 
     def prepare(run):
         _worktree_of(home / "project", run.ws)
