@@ -12454,7 +12454,8 @@ assert GDB_FROZEN_PROG != GDB_RACE_PROG, "the pass was not made longer"
 
 
 GDB_RACE_FROZEN_POLL_S = 0.002    # how often the row looks for the run
-GDB_RACE_TRACED_STOP = "t"        # run state of a program gdb has stopped
+# The run state of a program gdb has stopped: Linux has a letter of its own for it, ps on a BSD says T.
+GDB_RACE_TRACED_STOP = "t" if procinfo.has_procfs() else "T"
 
 
 def _gdb_program_pid(w, tmp_path):
@@ -14847,7 +14848,8 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
     os.mkfifo(fifo)
     env = _gdb_stand_in(tmp_path, "quit-before-next")
     env["XWPE_STAND_IN_HOLD"] = "finish"
-    with WpeSession(str(tmp_path), GDB_FIFO_PROG % fifo, filename="p.c",
+    # by its bare name, since the program runs in that folder: a long line would fold and shift the marked row
+    with WpeSession(str(tmp_path), GDB_FIFO_PROG % GDB_FIFO_NAME, filename="p.c",
                     wait=1.5, env_extra=env) as w:
         _stop_on_a_breakpoint_at(w, GDB_FIFO_OPEN_LINE, START_TIMEOUT_S)
         w.key(CTRL_G, "r", delay=0.5)
