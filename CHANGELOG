@@ -3602,6 +3602,10 @@ Changes
   of yours in a folder named like the interpreter's (lib/python3) is yours: a
   Pause marks its line.
 
+* An Algol 68 program that runs to its end under a68g is always reported as
+  "Program exited.".  At times it was reported as "a68g ended unexpectedly
+  (exit status 0)", for one when a menu was open as the program ended.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

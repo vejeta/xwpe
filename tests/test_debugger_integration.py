@@ -8306,6 +8306,39 @@ def test_a68g_end_is_one_line(tmp_path):
                             START_TIMEOUT_S)
 
 
+# A program that takes a moment to end, so it can be held while the menu opens.
+A68_SHORT_LOOP = (
+    "INT s := 0;\n"
+    "TO 100000 DO s +:= 1 OD;\n"
+    "print ((s, newline))\n"
+)
+
+
+# @scenario SC-debug-13
+def test_a68g_that_ends_behind_an_open_menu_is_an_end_and_no_death(tmp_path):
+    """He opens a menu while his program runs, and it ends behind the menu:
+    Messages says the program exited, never that a68g ended unexpectedly.
+    a68g is gone before the editor shows its last words."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 1, START_TIMEOUT_S)
+        (pid,) = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)                 # held: it cannot end yet
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            w.key("\x1b[21~", delay=0.8)             # F10: the menu bar
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: not _children(w, "a68g"), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "a68g should end behind the menu")
+        w.key(ESC, delay=0.8)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w),
+                         GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say the program exited")
+        assert "ended unexpectedly" not in _screen(w), _screen(w)
+        assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")
