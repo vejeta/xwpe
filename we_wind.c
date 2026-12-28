@@ -2577,8 +2577,8 @@ static void e_startcmd_add_page_words(W_OPTSTR *o, int y, char *line, int room)
 
  if (len <= room)
   e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
- else if (len <= room + E_STARTCMD_MARGIN - 1)
-  e_add_txtstr(1, y, line, o);
+ else if (len <= room + E_STARTCMD_MARGIN - 2)   /* the blank before them is off the frame */
+  e_add_txtstr(2, y, line, o);
 }
 
 /**

@@ -69,14 +69,17 @@ def test_the_box_with_no_row_to_read_on_gives_the_reason_the_width_makes(tmp_pat
         s.key(ESC, delay=0.6)
 
 
-def test_a_narrow_box_says_the_number_of_a_page_past_the_ninth(tmp_path):
+@pytest.mark.parametrize("rows", [8, 9])
+def test_a_narrow_box_says_the_number_of_a_page_past_the_ninth(tmp_path, rows):
     folder = Folder(tmp_path, MANY)
-    with _session(folder, 30, 8) as s:
+    with _session(folder, 30, rows) as s:
         _ask(folder, s)
-        for page in range(2, 13):
+        for page in range(2, 13 if rows == 8 else 11):
             s.key(PAGE_DOWN, delay=0.4)
-            assert re.search(r"(\b%d/\d+|Page %d of)" % (page, page), _screen(s)), "page %d unnumbered:\n%s" % (
-                page, _screen(s))
+            number = r"(\b%d/\d+|Page %d of)" % (page, page)
+            row = next((r for r in s.display() if re.search(number, r)), None)
+            assert row, "page %d unnumbered:\n%s" % (page, _screen(s))
+            assert BOX_ROW.match(row), "the number wipes the box's frame:\n" + _screen(s)
         s.key(ESC, delay=0.6)
 
 
