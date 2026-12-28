@@ -388,7 +388,11 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         screen = _r(ws)
         told = reports_birth_time(tmp_path)
         assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
-        assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
+        said = "\n".join(row[:MESSAGES_WIDTH] for row in screen.split("\n"))     # the AI pane names the folder too
+        assert not told or ("reverted; 2 kept" in said and ALL not in said and "for good" not in said.split("reverted;")[1]), screen
+
+
+MESSAGES_WIDTH = 40         # the columns of the Messages window, left of the AI pane
 
 
 def _killed_at(ws, hold, tmp_path):
