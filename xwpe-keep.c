@@ -1,0 +1,250 @@
+/* xwpe-keep.c -- the small process that stays beside an assistant's command:
+ * `xwpe-contain --keep <group>`.
+ *
+ * A command the assistant starts leads a process group of its own.  The
+ * keeper is a member of that group from before the command runs, so the
+ * group's number stays the group's while the keeper lives, and the keeper
+ * signals the group from inside it, with kill(0): no number that the system
+ * could have given to a program of the user's meanwhile.
+ *
+ * It talks to the editor over one socket (WPE_KEEP_FD) and does what the
+ * bytes say (we_contain_proto.h).  When the editor's end closes, the editor
+ * is gone, however it went: the group is asked to end and, after
+ * WPE_KEEP_GRACE_MS, killed.  A keeper that is alone in its group ends, so
+ * none stays behind a command that is over.
+ *
+ * Some programs of a command take a group of their own (`timeout`, a shell
+ * with job control).  They are still in the command's session, and when the
+ * editor is gone they end too, where the system can signal a process without
+ * the risk of reaching another one that was given its number (Linux).  A
+ * program that makes a session of its own is not reached.
+ *
+ * Its starter has made it deaf to the signals a group is sent, has given it
+ * /dev/null as its input and output and has closed every other descriptor
+ * (we_child.c).
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "we_contain_proto.h"
+#define WPE_PLATFORM_WANTS_PINNED_SIGNAL
+#include "we_platform.h"
+
+#define KEEP_ORDERS_AT_ONCE 16     /* the most orders one read takes */
+
+/**
+ * keep_alone - Is the keeper the only member of its group?
+ *
+ * It steps out into a group of its own, asks whether anybody is left, and
+ * steps in again.  A group can be joined only inside one's own session, so the
+ * step in never lands in a group of the user's; when it is refused, the group
+ * has emptied meanwhile.
+ * Return: 1 when nobody else is there, 0 when somebody is or it cannot be told.
+ */
+static int keep_alone(pid_t group)
+{
+ if (setpgid(0, 0) != 0)
+  return 0;
+ if (kill(-group, 0) != 0 && errno == ESRCH)
+  return 1;
+ return setpgid(0, group) != 0;
+}
+
+/**
+ * keep_signal - Send @sig to every member of the keeper's group, itself
+ * included, and to nobody else: only while the keeper is in that group.
+ */
+static void keep_signal(pid_t group, int sig)
+{
+ if (getpgrp() == group)
+  kill(0, sig);
+}
+
+#if WPE_PLATFORM_PINNED_SIGNAL
+/**
+ * keep_stray - Signal @pid with @sig when it is a program of the keeper's
+ * session that is not in @group.  The process is held before it is asked
+ * about, so the one signalled is the one that was found in the session.
+ * Return: 1 when there is such a program.
+ */
+static int keep_stray(pid_t group, pid_t pid, int sig)
+{
+ int found = 0;
+ int held;
+
+ if (pid <= 1 || pid == getpid() || getsid(pid) != group)
+  return 0;
+ held = wpe_platform_pin(pid);
+ if (held < 0)
+  return 0;
+ if (getsid(pid) == group && getpgid(pid) != group)
+  found = wpe_platform_pin_signal(held, sig) == 0;
+ close(held);
+ return found;
+}
+#endif
+
+/**
+ * keep_strays - Signal every program of the command's session that has a
+ * group of its own; @sig 0 only asks.  Never in a session the command does
+ * not lead, which would be the user's.
+ * Return: how many there are, 0 also where they cannot be told.
+ */
+static int keep_strays(pid_t group, int sig)
+{
+ int n = 0;
+#if WPE_PLATFORM_PINNED_SIGNAL
+ DIR *table = getsid(0) == group ? opendir("/proc") : NULL;
+ struct dirent *row;
+
+ if (!table)
+  return 0;
+ while ((row = readdir(table)) != NULL)
+  n += keep_stray(group, (pid_t)strtol(row->d_name, NULL, 10), sig);
+ closedir(table);
+#else
+ (void)group;
+ (void)sig;
+#endif
+ return n;
+}
+
+/**
+ * keep_done - Is nothing of the command left beside the keeper?
+ */
+static int keep_done(pid_t group)
+{
+ return keep_alone(group) && !keep_strays(group, 0);
+}
+
+/** keep_nap - One step of the time a command has to end after its editor has gone. */
+static void keep_nap(void)
+{
+ struct timespec step = { 0, WPE_KEEP_GRACE_STEP_MS * 1000000L };
+
+ while (nanosleep(&step, &step) != 0 && errno == EINTR)
+  ;
+}
+
+/**
+ * keep_editor_gone - The editor has gone and the command has not: ask it to
+ * end, give it the grace, then kill it.  Returns as soon as nothing of the
+ * command is left beside the keeper; the kill of the group ends the keeper.
+ */
+static void keep_editor_gone(pid_t group)
+{
+ int i;
+
+ if (keep_done(group))
+  return;
+ keep_strays(group, SIGTERM);
+ keep_signal(group, SIGTERM);
+ for (i = 0; i < WPE_KEEP_GRACE_MS / WPE_KEEP_GRACE_STEP_MS; i++)
+ {
+  keep_nap();
+  if (keep_done(group))
+   return;
+ }
+ keep_strays(group, SIGKILL);
+ keep_signal(group, SIGKILL);
+}
+
+/**
+ * keep_answer - Answer the editor's question: see we_contain_proto.h.  A
+ * write that fails means the editor's end is closed, which the next read
+ * says.
+ */
+static void keep_answer(char answer)
+{
+ if (write(WPE_KEEP_FD, &answer, 1) != 1)
+  return;
+}
+
+/**
+ * keep_ask - Say whether anything of the command is left.  What took a group
+ * of its own counts, and is looked for after the keeper has seen whether its
+ * group is empty, so a job that leaves the group meanwhile is not missed.
+ * Return: 0 when nothing is left and the keeper is to end.
+ */
+static int keep_ask(pid_t group)
+{
+ const int left = !keep_done(group);
+
+ keep_answer(left ? WPE_KEEP_MEMBERS : WPE_KEEP_ALONE);
+ return left;
+}
+
+/**
+ * keep_order - Do what one byte of the editor's says.
+ * Return: 0 when the keeper is to end: the group was let go, or is empty.
+ */
+static int keep_order(pid_t group, unsigned char byte)
+{
+ if (byte == WPE_KEEP_LET_GO)
+  return 0;
+ if (byte == WPE_KEEP_ASK)
+  return keep_ask(group);
+ if (byte < NSIG)
+ {
+  keep_strays(group, byte);        /* first: a KILL of the group ends the keeper */
+  keep_signal(group, byte);
+ }
+ return 1;
+}
+
+/**
+ * keep_serve - Do what the editor's bytes say until the group is let go, is
+ * empty, or the editor is gone.
+ *
+ * A closed end is told by the end of file, or, when the editor closed it with
+ * an answer still unread, by a reset.
+ */
+static void keep_serve(pid_t group)
+{
+ unsigned char orders[KEEP_ORDERS_AT_ONCE];
+ ssize_t n, i;
+
+ for (;;)
+ {
+  n = read(WPE_KEEP_FD, orders, sizeof orders);
+  if (n < 0 && errno == EINTR)
+   continue;
+  if (n == 0 || (n < 0 && errno == ECONNRESET))
+   break;
+  if (n < 0)
+   return;
+  for (i = 0; i < n; i++)
+   if (!keep_order(group, orders[i]))
+    return;
+ }
+ keep_editor_gone(group);
+}
+
+/** wpe_keep_main - See we_contain_proto.h. */
+int wpe_keep_main(int argc, char **argv)
+{
+ long group;
+ char *end = NULL;
+ pid_t keeper;
+
+ if (argc != 3)
+  return 2;
+ group = strtol(argv[2], &end, 10);
+ if (group <= 1 || !end || *end || getpgrp() != (pid_t)group)
+  return 2;
+ /* The keeper is a child of the process that was started, which ends at
+    once: its starter waits for it and so is left with no child.  Its number
+    is written before that end, so it is there before the starter goes on. */
+ keeper = fork();
+ if (keeper < 0)
+  return 2;
+ if (keeper > 0)
+  return write(WPE_KEEP_FD, &keeper, sizeof keeper) == (ssize_t)sizeof keeper ? 0 : 2;
+ keep_serve((pid_t)group);
+ return 0;
+}

@@ -23,9 +23,9 @@ we_block.c e_replace 70
 we_block.c e_show_clipboard 81
 we_buffer.c buffer_splice_commit 92
 we_buffer.c buffer_txn_view_from 73
-we_child.c wpe_child_start 92
+we_child.c wpe_child_start 90
 we_contain.c contain_note_words 64
-we_contain.c wpe_contain_start 74
+we_contain.c wpe_contain_start 73
 we_debug.c e_d_dap_start 101
 we_debug.c e_d_quit_state 66
 we_debug.c e_d_stack_put_row 68
@@ -52,11 +52,11 @@ we_fl_fkt.c e_i_fopen 84
 we_fl_fkt.c e_read_help 79
 we_fl_fkt.c e_read_info 76
 we_fl_unix.c WpeAssemblePath 68
-we_fl_unix.c WpeCreateFileManager 245
+we_fl_unix.c WpeCreateFileManager 241
 we_fl_unix.c WpeCreateWorkingDirTree 94
 we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
-we_fl_unix.c WpeHandleFileManager 955
+we_fl_unix.c WpeHandleFileManager 950
 we_fl_unix.c WpeSearchFiles 122
 we_fl_unix.c e_data_eingabe 132
 we_fl_unix.c e_data_first 140
@@ -66,7 +66,7 @@ we_lsp.c lsp_answer_request 76
 we_lsp.c lsp_client_caps 105
 we_main.c FARBE_Init 61
 we_main.c e_ini_farbe 67
-we_main.c main 210
+we_main.c main 209
 we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 180
 we_mouse.c WpeMngMouseInFileManager 74

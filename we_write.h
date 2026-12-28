@@ -197,7 +197,9 @@ typedef struct {
                                     is not back: the restore's errno, or ENOENT when
                                     no .bak was made (bak_path is then "") */
  int read_only;                  /* the window is read-only: nothing was tried */
- int not_a_file;                 /* the window has no file behind it (the assistant's
+ int no_answer;                  /* the folder did not answer in time: nothing was tried */
+ int asked_no_more;              /* ... and no further child is sent to ask it */
+ int not_a_file;                /* the window has no file behind it (the assistant's
                                     composer, its pane, a report): nothing was tried,
                                     the sentence points to Save As */
  int kept;                       /* a copy went elsewhere: kept_path */
@@ -424,6 +426,25 @@ void wpe_write_set_end_hooks(int (*asked)(void), void (*keep)(void));
 int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n);
 /* The sentence a start tells for such a note. */
 int wpe_write_cut_save_sentence(char *out, size_t n, const char *file, const char *copy);
+/* What tells whether a folder answers (wpe_far_answers_asked): a Save asks it
+   before its first call on the folder, so a dead mount gets a sentence instead
+   of an editor asleep in the kernel.  @spent (wpe_far_asks_no_more) tells when
+   the sentence has to send the user elsewhere.  NULL: nobody is asked. */
+void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
+                            int (*spent)(const char *folder));
+/* The rescue copies that could not stand beside their files.  The end makes
+   this editor's folder for them in the state folder (wpe_write_rescue_dir),
+   and leaves a note so the next start names it.  Take: one note of a gone
+   editor whose folder still holds a copy, removed as it is taken; return 1, or
+   0 for none. */
+void wpe_write_rescue_note(const char *folder);
+int wpe_write_rescue_take(char *folder, size_t n);
+int wpe_write_rescue_sentence(char *out, size_t n, const char *folder);
+/* The list in that folder of each copy and the folder of its file; and the copy
+   at @path made readable by this user alone. */
+#define WPE_RESCUE_LIST "where-from.txt"
+void wpe_write_rescue_list(const char *text, size_t len);
+void wpe_write_rescue_private(const char *path);
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the
    one this window wrote or read this session), and only while it is still a
@@ -526,6 +547,13 @@ typedef enum {
 typedef struct {
  char path[WPE_PATH_SIZE];
 } WpeOwnDir;
+
+/* Where the state folder is, by name alone: nothing on disk is looked at, so a
+   caller can ask whether it answers before the first call on it.  Return 0, or
+   -1 with no home folder. */
+int wpe_write_state_path(char *out, size_t n);
+/* This editor's folder for rescue copies (see wpe_write_rescue_note), made. */
+int wpe_write_rescue_dir(WpeOwnDir *d);
 
 /* Resolve and judge the folder of @kind, below it @sub (NULL, one component
    or two joined by '/'; no "." or ".."), as above.  Return 0 with d->path,

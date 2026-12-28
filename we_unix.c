@@ -65,6 +65,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fit.h"
 #include "we_crash_say.h"
 #include "we_thread.h"
+#include "we_far.h"
 #include "we_paint.h"
 #include "we_shown.h"
 #include "we_testseam.h"
@@ -1237,6 +1238,8 @@ void WpeSignalChild(int sig)
  errno = saved_errno;
 }
 
+static void e_err_save_report_from_handler(void);
+
 /**
  * wpe_end_now - In a signal handler: end the editor at once, keeping nothing.
  * @sig: the SIGTERM or SIGHUP that asked for the end.
@@ -1255,6 +1258,7 @@ static void wpe_end_now(int sig)
 {
  wpe_end_children_from_handler();
  (*WpeDisplayReleaseFromHandler)();
+ e_err_save_report_from_handler();     /* the copies already written are still named */
  wpe_run_folder_end_from_handler();
  signal(sig, SIG_DFL);
  raise(sig);
@@ -1293,23 +1297,28 @@ static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
 static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 
 /**
- * wpe_write_text_from_handler - Write a string to standard error, in a
- * signal handler.
+ * wpe_write_to_from_handler - Write a whole string to @fd, in a signal handler.
  * @text: the string; nothing is written for an empty one.
  */
-static void wpe_write_text_from_handler(const char *text)
+static void wpe_write_to_from_handler(int fd, const char *text)
 {
  size_t left = strlen(text);
  ssize_t put;
 
  while (left > 0)
  {
-  put = write(STDERR_FILENO, text, left);
+  put = write(fd, text, left);
   if (put <= 0)
    return;
   text += put;
   left -= (size_t)put;
  }
+}
+
+/** wpe_write_text_from_handler - The same to standard error. */
+static void wpe_write_text_from_handler(const char *text)
+{
+ wpe_write_to_from_handler(STDERR_FILENO, text);
 }
 
 /**
@@ -1508,6 +1517,9 @@ static int wpe_end_can_wait(void)
    ends, so a logout is two signals within a few milliseconds. */
 #define WPE_END_SECOND_MS 1000L
 static volatile long wpe_end_first_ms;   /* when the first end request came, by the monotonic clock */
+static volatile long wpe_end_kept_ms;    /* until then the end's copies are being written; 0: they are not */
+/* A copy that takes longer than this has stopped, and a second signal ends the editor. */
+#define WPE_END_COPY_MS 1000L
 
 /** wpe_end_clock_ms - The monotonic clock in milliseconds; async-signal-safe. */
 static long wpe_end_clock_ms(void)
@@ -1526,16 +1538,31 @@ static long wpe_end_clock_ms(void)
  * as for one.  A second signal that comes less than a second after the first, when the loop has
  * been left to serve it, changes nothing; the end's deadline bounds the whole.  One that comes
  * later is a user asking again because nothing happened, and ends the editor at once, even in the
- * middle of a save that hangs.  Not in a child forked from the editor, which must end by its signal.
+ * middle of a save that hangs.  One rule for an end at work: while it says by when its next step
+ * is due (wpe_end_keep), a signal is the same request: while it asks the folders, while copy
+ * follows copy, and while what comes after the save runs.  Not in a child forked from the editor,
+ * which must end by its signal.
  * Return: 1 when the signal is to be ignored.
  */
 static int wpe_end_second_is_soon(void)
 {
+ long now;
+
  if (wpe_main_pid != 0 && getpid() != wpe_main_pid)
   return(0);
  if (wpe_end_signal == WPE_END_NONE)
   return(0);
- return(wpe_end_clock_ms() - wpe_end_first_ms < WPE_END_SECOND_MS);
+ now = wpe_end_clock_ms();
+ return(now - wpe_end_first_ms < WPE_END_SECOND_MS || now < wpe_end_kept_ms);
+}
+
+/**
+ * wpe_end_keep - Say that the end is at work and its next step is due within
+ * @ms, or that nothing is to be waited for (0).
+ */
+static void wpe_end_keep(long ms)
+{
+ wpe_end_kept_ms = (ms > 0 ? wpe_end_clock_ms() + ms : 0);
 }
 
 void WpeSignalTerm(int sig)
@@ -1654,6 +1681,7 @@ static struct {
 } e_esv_result[MAXEDT + 1];
 static int e_esv_results = 0;
 static int e_esv_started = 0;
+static int e_esv_reported = 0;      /* the lines naming the copies were printed */
 extern int g_bracketed_paste;       /* we_term.c: a terminal paste is streaming, as the decoder sees it */
 static int e_end_cut_paste = 0;     /* the end came while a paste was still arriving */
 static int e_esv_running = 0;
@@ -1846,18 +1874,243 @@ static void e_err_save_note(const char *shown, int saved, const char *copy)
  e_esv_results++;
 }
 
-/**
- * e_err_save_one - Keep the work of one window and note it for the report.
- * @f: a text window with unsaved changes.
- */
-static void e_err_save_one(FENSTER *f)
-{
- char shown[WPE_PATH_SIZE];
- int saved;
+/* The longest list of where the copies came from, and the longest stem a copy in
+   the state folder keeps of its file's name: NAME.ESV.NN still fits a name. */
+#define E_ESV_LIST_MAX 8192
+#define E_ESV_STEM_MAX (WPE_PLATFORM_NAME_MAX - 8)
 
- f->copies.rescue_path[0] = '\0';
- saved = (e_err_save_window(f, shown, sizeof shown) == 0);
- e_err_save_note(shown, saved, f->copies.rescue_path);
+/* How far the end has got with a window: nothing to keep, waiting for its
+   folder, waiting for the state folder, or done. */
+enum { E_ESV_NONE, E_ESV_PENDING, E_ESV_NEEDS_STATE, E_ESV_DONE };
+
+/* The folders the end asks about, and where it keeps the copies that cannot
+   stand beside their files. */
+static struct {
+ const char *folder[MAXEDT + 2];   /* each folder once: the windows', then the state folder */
+ char answered[MAXEDT + 2];
+ int folders;
+ char state[WPE_PATH_SIZE];
+ int state_at;               /* its place in folder, -1 when it has none */
+ int state_answers;          /* the state folder was asked, and answered */
+ long asked_until;           /* when the wait for the folders is over, 0 once it is */
+ char window[MAXEDT + 1];    /* E_ESV_..., each window */
+ char shown[MAXEDT + 1][WPE_PATH_SIZE];   /* the file the report names for it */
+ WpeOwnDir dir;              /* the folder for those copies ("" until one is needed) */
+ int used;                   /* a copy was written there */
+ char list[E_ESV_LIST_MAX];  /* one line a copy there: its name and its file's folder */
+ size_t listed;
+} e_esv_far;
+
+/** e_err_save_folder_nr - The place of @folder among those to ask, added when it is new. */
+static int e_err_save_folder_nr(const char *folder)
+{
+ int i;
+
+ for (i = 0; i < e_esv_far.folders; i++)
+  if (strcmp(e_esv_far.folder[i], folder) == 0)
+   return(i);
+ e_esv_far.folder[e_esv_far.folders] = folder;
+ return(e_esv_far.folders++);
+}
+
+/** e_err_save_list - Add the copy @copy of a file of @folder to the list. */
+static void e_err_save_list(const char *copy, const char *folder)
+{
+ size_t left = sizeof e_esv_far.list - e_esv_far.listed;
+
+ if (wpe_fmt_whole(e_esv_far.list + e_esv_far.listed, left, "%s: from %s\n", copy, folder) != WPE_FMT_OK)
+ {
+  e_esv_far.list[e_esv_far.listed] = '\0';
+  return;
+ }
+ e_esv_far.listed += strlen(e_esv_far.list + e_esv_far.listed);
+}
+
+/** e_err_save_stem - How many bytes of @name a copy in the state folder keeps, cut between characters. */
+static int e_err_save_stem(const char *name)
+{
+ size_t n = strlen(name);
+
+ if (n <= E_ESV_STEM_MAX)
+  return((int)n);
+ return(e_utf8_cluster_floor((const unsigned char *)name, (int)n, E_ESV_STEM_MAX));
+}
+
+/**
+ * e_err_save_in_state - Write a window's rescue copy in this editor's folder
+ * below the state folder, because its own folder is silent or refused it.
+ * @f: the window; @shown: receives the copy's name when it was written; @n: its
+ * size.
+ * Return: 0 when written, -1 when not.
+ */
+static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
+{
+ char name[WPE_NAME_SIZE], path[WPE_PATH_SIZE];
+ WpeWriteOutcome o;
+ int fit, k;
+
+ if (!e_esv_far.state_answers || (e_esv_far.dir.path[0] == '\0' && wpe_write_rescue_dir(&e_esv_far.dir) != 0))
+  return(-1);
+ for (k = 1; k <= E_COPY_NAMES_MAX; k++)
+ {
+  int stem = e_err_save_stem(f->datnam);
+
+  fit = (k == 1 ? WPE_FMT_WHOLE(name, "%.*s%s", stem, f->datnam, E_ESV_SUFFIX)
+                : WPE_FMT_WHOLE(name, "%.*s%s.%d", stem, f->datnam, E_ESV_SUFFIX, k));
+  if (fit != WPE_FMT_OK || wpe_path_join(path, sizeof path, e_esv_far.dir.path, name) != 0)
+   return(-1);
+  if (wpe_write_copy_new(f, path, &o) == 0)
+  {
+   wpe_write_rescue_private(o.path);
+   e_err_save_remember(f, &o);
+   e_err_save_list(name, f->dirct);
+   e_esv_far.used = 1;
+   (void)wpe_fmt_shown(shown, n, "%s", o.path);
+   return(0);
+  }
+  if (!o.planted)
+   return(-1);
+ }
+ return(-1);
+}
+
+/** e_err_save_keep - A second signal waits: for what is left of the question, and for the next copy. */
+static void e_err_save_keep(void)
+{
+ long left = e_esv_far.asked_until - wpe_end_clock_ms();
+
+ wpe_end_keep((left > 0 ? left : 0) + WPE_END_COPY_MS);
+}
+
+/** e_err_save_finished - Note for the report what became of window @i. */
+static void e_err_save_finished(const FENSTER *f, int i, int saved)
+{
+ e_err_save_note(e_esv_far.shown[i], saved, f->copies.rescue_path);
+ e_esv_far.window[i] = E_ESV_DONE;
+ wpe_end_keep(WPE_END_COPY_MS);     /* copies go on being written */
+}
+
+/** e_err_save_beside - Window @i's copy beside its file, its folder having answered. */
+static void e_err_save_beside(FENSTER *f, int i)
+{
+ if (e_err_save_window(f, e_esv_far.shown[i], sizeof e_esv_far.shown[i]) == 0)
+  e_err_save_finished(f, i, 1);
+ else
+  e_esv_far.window[i] = E_ESV_NEEDS_STATE;
+}
+
+/**
+ * e_err_save_to_state - Window @i's copy in the state folder, for a folder that
+ * is silent or refused it.  One that goes nowhere is reported with the reason
+ * its own folder gave.
+ */
+static void e_err_save_to_state(FENSTER *f, int i)
+{
+ int rc = e_err_save_in_state(f, e_esv_far.shown[i], sizeof e_esv_far.shown[i]);
+
+ e_err_save_finished(f, i, rc == 0);
+}
+
+/** e_err_save_copy_unheard - Does the window's copy go over one in a state folder not heard from? */
+static int e_err_save_copy_unheard(const FENSTER *f)
+{
+ size_t n = strlen(e_esv_far.state);
+
+ return(!e_esv_far.state_answers && n > 0 && f->copies.esv.known &&
+        strncmp(f->copies.esv_path, e_esv_far.state, n) == 0);
+}
+
+/** e_err_save_answered - Has the folder of window @f said it is there? */
+static int e_err_save_answered(const FENSTER *f)
+{
+ return(e_esv_far.answered[e_err_save_folder_nr(f->dirct)]);
+}
+
+/**
+ * e_err_save_heard - Write every copy that waits for nothing more, as the
+ * folders answer: a window of a folder that lives is kept at once, whatever
+ * stands before it, and the state folder is waited for only when a copy goes
+ * there.  Return: 1 while a window still waits.
+ */
+static int e_err_save_heard(void *data)
+{
+ ECNT *cn = data;
+ int i, waiting = 0;
+
+ e_esv_far.state_answers = (e_esv_far.state_at >= 0 && e_esv_far.answered[e_esv_far.state_at]);
+ wpe_end_keep(WPE_END_COPY_MS);     /* a copy that hangs is not the question */
+ for (i = 0; i <= cn->mxedt; i++)
+  if (e_esv_far.window[i] == E_ESV_PENDING && e_err_save_answered(cn->f[i]) &&
+      !e_err_save_copy_unheard(cn->f[i]))
+   e_err_save_beside(cn->f[i], i);
+ for (i = 0; i <= cn->mxedt; i++)
+ {
+  if (e_esv_far.window[i] == E_ESV_NEEDS_STATE && e_esv_far.state_answers)
+   e_err_save_to_state(cn->f[i], i);
+  waiting |= (e_esv_far.window[i] == E_ESV_PENDING || e_esv_far.window[i] == E_ESV_NEEDS_STATE);
+ }
+ e_err_save_keep();                 /* back to waiting for the folders */
+ return(waiting);
+}
+
+/**
+ * e_err_save_the_rest - The waiting is over: what has no copy yet gets one in
+ * the state folder, or is reported as not saved.
+ */
+static void e_err_save_the_rest(ECNT *cn)
+{
+ int i;
+
+ for (i = 0; i <= cn->mxedt; i++)
+  if (e_esv_far.window[i] == E_ESV_PENDING && e_err_save_answered(cn->f[i]))
+  {
+   cn->f[i]->copies.esv.known = 0;       /* the copy it came from cannot be reached */
+   e_err_save_beside(cn->f[i], i);
+  }
+ for (i = 0; i <= cn->mxedt; i++)
+  if (e_esv_far.window[i] == E_ESV_PENDING || e_esv_far.window[i] == E_ESV_NEEDS_STATE)
+   e_err_save_to_state(cn->f[i], i);
+}
+
+/** e_err_save_say_where - Leave the list of the copies in the state folder and the note for the next start. */
+static void e_err_save_say_where(void)
+{
+ if (!e_esv_far.used)
+  return;
+ wpe_write_rescue_list(e_esv_far.list, e_esv_far.listed);
+ wpe_write_rescue_note(e_esv_far.dir.path);
+}
+
+/**
+ * e_err_save_ask - Ask every folder the copies could go to, all at once: the
+ * windows' and the state folder.  One wait, however many of them are dead, and
+ * each copy is written as soon as the folders it needs have answered.
+ * @cn: the desktop.
+ */
+static void e_err_save_ask(ECNT *cn)
+{
+ int i;
+
+ e_esv_far.state_at = -1;
+ for (i = 0; i <= cn->mxedt; i++)
+  if (e_esv_far.window[i] == E_ESV_PENDING)
+  {
+   cn->f[i]->copies.rescue_path[0] = '\0';
+   (void)WPE_FMT_SHOWN(e_esv_far.shown[i], "%s", cn->f[i]->datnam);
+   (void)e_err_save_folder_nr(cn->f[i]->dirct);
+  }
+ if (e_esv_far.folders == 0)
+  return;
+ if (wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0)
+  e_esv_far.state_at = e_err_save_folder_nr(e_esv_far.state);
+ else
+  e_esv_far.state[0] = '\0';
+ e_esv_far.asked_until = wpe_end_clock_ms() + WPE_FAR_ANSWER_MS;
+ e_err_save_keep();                 /* a second signal waits for the question */
+ wpe_far_answers_as_heard(e_esv_far.folder, e_esv_far.folders, WPE_FAR_ANSWER_MS,
+                          e_esv_far.answered, e_err_save_heard, cn);
+ e_esv_far.asked_until = 0;
+ e_err_save_keep();                 /* and then for copies that go on being written */
 }
 
 void e_err_save()
@@ -1871,11 +2124,11 @@ void e_err_save()
  e_esv_started = 1;
  e_esv_running = 1;
  for (i = 0; i <= cn->mxedt; i++)
- {
-  if (!e_err_save_wanted(cn->f[i]))
-   continue;
-  e_err_save_one(cn->f[i]);
- }
+  e_esv_far.window[i] = (e_err_save_wanted(cn->f[i]) ? E_ESV_PENDING : E_ESV_NONE);
+ e_err_save_ask(cn);
+ e_err_save_the_rest(cn);
+ e_err_save_say_where();
+ wpe_end_keep(0);
  e_esv_running = 0;
 }
 
@@ -1903,6 +2156,26 @@ static void e_err_save_report(void)
    fputs(" saved!\n", stdout);
   else
    fputs(" could not be saved!\n", stdout);
+ }
+ e_esv_reported = 1;
+}
+
+/**
+ * e_err_save_report_from_handler - The same lines when a second signal ends the
+ * editor after copies were written, unless they were printed already.  Only
+ * async-signal-safe calls; the names were made safe to show when noted.
+ */
+static void e_err_save_report_from_handler(void)
+{
+ int i;
+
+ if (e_esv_reported || (wpe_main_pid != 0 && getpid() != wpe_main_pid))
+  return;
+ for (i = 0; i < e_esv_results; i++)
+ {
+  wpe_write_to_from_handler(STDOUT_FILENO, "File ");      /* where the usual end names them */
+  wpe_write_to_from_handler(STDOUT_FILENO, e_esv_result[i].name);
+  wpe_write_to_from_handler(STDOUT_FILENO, e_esv_result[i].saved ? " saved!\n" : " could not be saved!\n");
  }
 }
 
@@ -2008,6 +2281,11 @@ static void e_exit_teardown(void)
 
 static void e_notices_print_kept(void);
 
+/* How long the end that follows the save takes at most: the bounded time its children get to go,
+   then the removal of the run's folder.  A signal that asks again meanwhile is the same request;
+   after it, one ends an end that hangs at once. */
+#define E_EXIT_END_KEPT_MS 8000L
+
 /**
  * e_exit_session - The one way the editor ends.
  * @keep_work: write the windows with unsaved changes to .ESV files first.
@@ -2023,6 +2301,7 @@ static void e_exit_session(int keep_work)
  wpe_end_deadline_cancel();  /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
+ wpe_end_keep(E_EXIT_END_KEPT_MS);  /* asked again from here on, the end is left to finish */
 #ifdef WPE_AI
  (void)wpe_conv_flush_pending();   /* a save that found the record held: one last try, with no wait */
 #endif

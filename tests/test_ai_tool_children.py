@@ -476,6 +476,8 @@ def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
                 pid, pgid = _host_engine(s.proc.pid)
             os.kill(s.proc.pid, signal.SIGTERM)        # the editor, by its own PID
             gone = pid is not None and _gone_within(s, pgid, GONE_LIMIT_S)
+            if gone:
+                s.proc.wait(timeout=GONE_LIMIT_S)      # its own end, which clears its folder, is under way
     finally:
         if pgid:
             _end_group(pgid)

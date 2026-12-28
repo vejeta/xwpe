@@ -235,6 +235,10 @@ typedef struct {
                                     what it writes belongs to this start alone;
                                     NULL says nothing */
  void *about_to_start_ud;        /* its argument */
+ const char *keeper;             /* an assistant start: the helper that stays in its
+                                    group and ends it when the editor is killed
+                                    (xwpe-contain --keep, xwpe-keep.c), set by
+                                    wpe_contain_start; NULL for none */
 } WpeChildSpec;
 
 /* Who asked for a child.  0 is "not said", so a site that forgot the field
@@ -435,6 +439,10 @@ void WpeChildWakeOpen(void);
 int  wpe_child_sigchld_install(void (*handler)(int));
 void WpeChildSignalBlock(sigset_t *saved);
 void WpeChildSignalRestore(const sigset_t *saved);
+/** wpe_child_close_from - In a forked child that runs no program: close every
+ * descriptor from @lo up, so it holds no terminal and no display while it
+ * waits.  Makes only calls such a child may make. */
+void wpe_child_close_from(int lo);
 int  WpeChildEnded(int pid, int *status);
 
 /* The cells "cannot enter <folder>: <reason>" takes besides the folder: its
