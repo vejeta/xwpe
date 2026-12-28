@@ -28,22 +28,34 @@ import wpe_driver
 # What a stand-in does first, so that dying of a signal leaves no core file.
 NO_CORE = ("import resource\n"
            "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n")
+# How a stand-in dies of SIGSEGV.  A Linux with a crash collector
+# (systemd-coredump) hands it a crash with a core limit of 0 too, and the
+# dying process waits until it is read: seconds on a machine with many
+# crashes, in which the row finds the stand-in still running.  A process that
+# is not dumpable is never handed over.  Set only here, at the last moment:
+# the owner reads the /proc entries of a running process.
+CRASH = """import ctypes, os, signal, sys
+PR_SET_DUMPABLE = 4
+def crash(*_):
+    if sys.platform.startswith("linux"):
+        ctypes.CDLL(None).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
+    os.kill(os.getpid(), signal.SIGSEGV)
+"""
 # A stand-in editor for WpeSession: it ends of SIGSEGV when the owner asks it
 # to end (the crash is at the end of the row) or at once when it is given
 # --now (the crash is before the row ends it), and ends quietly with
 # --clean.
-EDITOR_STAND_IN = ("#!%s\n" % sys.executable + NO_CORE + """import os, signal, sys
+EDITOR_STAND_IN = ("#!%s\n" % sys.executable + NO_CORE + CRASH + """
 if "--now" in sys.argv:
-    os.kill(os.getpid(), signal.SIGSEGV)
+    crash()
 if "--clean" in sys.argv:
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 else:
-    signal.signal(signal.SIGTERM,
-                  lambda *_: os.kill(os.getpid(), signal.SIGSEGV))
+    signal.signal(signal.SIGTERM, crash)
 while True:
     signal.pause()
 """)
-SEGV_AT_ONCE = "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n"
+SEGV_AT_ONCE = CRASH + "crash()\n"
 STANDIN_STARTS_S = 10.0
 SETTLE_S = 0.2
 
