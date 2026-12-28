@@ -3262,6 +3262,7 @@ EXTRA_DIST = \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
+  tests/test_search_over_a_wrap.py \
   tests/test_message_box_net.py \
   tests/test_question_own_key.py \
   tests/test_start_question.py \

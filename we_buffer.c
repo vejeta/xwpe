@@ -1177,14 +1177,6 @@ void e_buffer_block_open(BUFFER *b)
   e_window_screen(b->f)->block_open = 1;
 }
 
-/** e_buffer_has_block - Is any text marked as the block, wherever it stands? */
-int e_buffer_has_block(const SCHIRM *s)
-{
- if (s->mark_begin.y < 0 || s->mark_end.y < s->mark_begin.y)
-  return(0);
- return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
-}
-
 /** e_buffer_block_is_open -Did Ctrl-K B start the block and nothing ended it? */
 int e_buffer_block_is_open(BUFFER *b)
 {

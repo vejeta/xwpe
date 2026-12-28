@@ -3468,7 +3468,8 @@ static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd)
  last.sw ^= E_FIND_BACKWARDS;      /* the direction the hit was found in */
  if (!e_find_goes_on(b, &last))
   return;
- line = e_buffer_line_place(b, &b->b, &off);
+ at = b->b;
+ line = e_buffer_line_place(b, &at, &off);
  if (going_back && off < fd->sn)
   return;
  e_buffer_line_point(b, line, going_back ? off - fd->sn : off + fd->sn, &at);
@@ -3534,28 +3535,35 @@ static int e_find_line_off(BUFFER *b, int first, int last, int y, int x)
 }
 
 /**
- * e_find_line_text - The @len bytes of the line on rows @first to @last as one
- * run, with the byte behind them readable.
- * @made: receives the copy the caller frees, NULL when the one row serves.
- * Return: the bytes, or NULL without memory.
+ * e_find_line_search - Ask the row search about the line on rows @first to
+ * @last, @len bytes, as one run with the byte behind it readable.  A line on
+ * one row is searched where it stands, a longer one in a copy.
+ * @from, @to, @how, @hit: as for wpe_rowfind_row, in bytes of the line.
+ * Return: as wpe_rowfind_row, and -1 without memory, which is said.
  */
-static const unsigned char *e_find_line_text(BUFFER *b, int first, int last, int len,
-                                             unsigned char **made)
+static int e_find_line_search(BUFFER *b, const FIND *fd, int first, int last, int len,
+                              int from, int to, unsigned how, WpeRowHit *hit)
 {
- int y, n, off = 0;
+ const int kind = WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE;
+ unsigned char *text;
+ int y, n, rc, off = 0;
 
- *made = NULL;
  if (first == last)
-  return((const unsigned char *)wpe_row_bytes(b, first, NULL));
- if ((*made = malloc((size_t)len + 1)) == NULL)
-  return(NULL);
+  return(wpe_rowfind_row(fd, wpe_row_bytes(b, first, NULL), len, kind, from, to, how, hit));
+ if ((text = malloc((size_t)len + 1)) == NULL)
+ {
+  wpe_buffer_say_nomem(b, "the search");
+  return(-1);
+ }
  for (y = first; y <= last; y++, off += n)
  {
   n = wpe_row_len(b, y);
-  (void)wpe_row_copy(b, y, 0, *made + off, n);
+  (void)wpe_row_copy(b, y, 0, text + off, n);
  }
- (*made)[len] = wpe_row_ends_line(b, last) ? WPE_WR : '\0';
- return(*made);
+ text[len] = wpe_row_ends_line(b, last) ? WPE_WR : '\0';
+ rc = wpe_rowfind_row(fd, text, len, kind, from, to, how, hit);
+ free(text);
+ return(rc);
 }
 
 /* An occurrence: where it starts, where it ends (behind its last byte, on that byte's row) and its bytes. */
@@ -3596,8 +3604,6 @@ static int e_find_in_line(BUFFER *b, const FIND *fd, int first, int last, int je
  int cur = e_find_line_off(b, first, last, b->b.y, b->b.x);
  int end = e_find_line_off(b, first, last, jend, iend);
  unsigned how = backward ? WPE_ROWFIND_BACKWARD : 0;
- unsigned char *made;
- const unsigned char *text;
  WpeRowHit hit;
  int from, to, rc;
 
@@ -3613,13 +3619,7 @@ static int e_find_in_line(BUFFER *b, const FIND *fd, int first, int last, int je
   from = (end >= 0) ? end : 0;
   to = (cur >= 0) ? cur : len;
  }
- if ((text = e_find_line_text(b, first, last, len, &made)) == NULL)
- {
-  wpe_buffer_say_nomem(b, "the search");
-  return(-1);
- }
- rc = wpe_rowfind_row(fd, text, len, WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, from, to, how, &hit);
- free(made);
+ rc = e_find_line_search(b, fd, first, last, len, from, to, how, &hit);
  if (rc > 0)
   e_find_places(b, first, hit.so, hit.eo - hit.so, found);
  return(rc);
@@ -3933,7 +3933,8 @@ static void e_replace_show_hit(FENSTER *f, int y)
 static void e_rep_search_past_hit(BUFFER *b, SCHIRM *s, FIND *fd)
 {
  EFindHit hit;
- int off, line = e_buffer_line_place(b, &s->fa, &off);
+ POINT at = s->fa;
+ int off, line = e_buffer_line_place(b, &at, &off);
 
  e_find_places(b, line, off, fd->sn, &hit);
  e_buffer_find_set(b, hit.at.y, hit.at.x, hit.end.y, hit.end.x);
@@ -4250,7 +4251,7 @@ int e_replace(FENSTER *f)
  e_add_pswstr(0, 33, 7, 0, AltF, 0, "Forward from Cursor", o);
  e_add_pswstr(0, 33, 8, 0, AltB, fd->sw & 4 ? 1 : 0, "Back from Cursor   ", o);
  e_add_pswstr(0, 33, 9, 0, AltG, fd->sw & 2 ? 1 : 0, "Global Replace     ", o);
- if (e_buffer_has_block(s))
+ if (!e_blk_marks_empty(f))       /* a block of the first line is a block too */
   e_add_pswstr(0, 33, 10, 0, AltS, fd->sw & 10 ? 1 : 0, "Selected Text      ", o);
  e_add_bttstr(10, 12, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(41, 12, -1, WPE_ESC, "Cancel", NULL, o);
