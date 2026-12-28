@@ -82,6 +82,14 @@ starts with @samp{-} or @samp{@@} is passed as @file{./-name} or
 @file{./@@name}, so the compiler, @command{ar} and @command{ranlib}
 never read it as an option or as a file of more options.
 
+@cindex blanks in file names
+A blank inside a word is written with a @samp{\} before it, as in a
+Makefile: @code{FILES = main.c my\ file.c} is two files, and
+@code{CMPFLAGS = -Imy\ headers} is one option.  Quotes, a @samp{\} and a
+@samp{$} of a name are written the same way.  The project window shows
+and takes plain names and writes the @samp{\} itself.  @code{EXENAME} and
+@code{LIBNAME} name one file each and need none.
+
 @cindex object files of a project
 Each file of @code{FILES} becomes an object named after it, @file{b.c}
 into @file{b.o}.  Where two files would give one object (@file{b.c} and
@@ -100,8 +108,9 @@ files it was made from, under those names, and the compiler is asked the
 same, so a file swapped for another of its name, an older file put in its
 place, and a changed @code{CMPFLAGS} are compiled.  The library of @code{LIBNAME}
 holds the objects of this project's files and no other: when the list
-changes, or a build that was making it stopped, it is made anew from them,
-and the program is linked again.
+changes, a build that was making it stopped, or a second editor built the
+same project at the same moment, it is made anew from them, and the program
+is linked again.
 
 @subsection Example project file
 

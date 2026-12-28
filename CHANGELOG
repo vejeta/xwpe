@@ -217,6 +217,19 @@ Bugs fixed in 1.6.x:
   archive) and said "nothing to build".  A header now counts as changed like a
   source does.  After the clock was set back, an edited file now reaches the
   program too.
+* F9 said "nothing to build" after a change of a header found in a folder of
+  -I, -iquote or -isystem, or named by -include, and after one of a header
+  included below a comment closed at the start of its line.  Such a header is
+  now looked at like one beside the source, and its unsaved text is saved.
+  The headers of installed packages are not looked at.
+* A project could not hold a name with a blank: "my file.c" was two files, and
+  a project "my app.prj" built "my".  The blank is written "\ " in the project
+  file, by the project window too; EXENAME and LIBNAME need no "\".
+* Add Item after F9 wrote other options into the project file: CMPFLAGS and
+  LDFLAGS lost the "\" of their words, stood there twice, or became your own
+  after "Use mine".  They stay as the file has them.
+* When two editors built one project with a LIBNAME at the same moment, the
+  library could lack an object for good.  The next F9 makes it anew.
 * A breakpoint set in sub/b.c stopped in b.c, in a project that has both.
   xwpe now remembers what it built in built-records; the file the earlier
   releases use is left as it is.

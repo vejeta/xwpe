@@ -6934,21 +6934,6 @@ int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
 }
 #endif
 
-char *e_cat_string(char *p, char *str)
-{
- if(str == NULL) return(p = NULL);
- if(p == NULL)
- {
-  if((p = MALLOC(strlen(str)+2)) == NULL) return(NULL);
-  p[0] = '\0';
- }
- else if ((p = REALLOC(p, strlen(p) + strlen(str)+2)) == NULL)
-  return(NULL);
- strcat(p, " ");
- strcat(p, str);
- return(p);
-}
-
 int e_make_arg(char ***arg, char *str)
 {
  int i, j;
@@ -10125,7 +10110,7 @@ char *e_expand_var(char *string, FENSTER *f)
 
  for (i = 0; string[i]; i++)
  {
-  if (string[i] == '\'')
+  if (string[i] == '\'' && (!i || string[i-1] != '\\'))
   {
    kl = kl ? 0 : 1;
    for (j = i; (string[j] = string[j+1]) != '\0'; j++);
@@ -10788,6 +10773,48 @@ static int e_install_run(FENSTER *f, int ask_only)
  return(ret);
 }
 
+/* What a word of the project file holds only behind a "\"; "$" is judged apart. */
+#define E_PRJ_WORD_ESCAPED " \\'\""
+
+/**
+ * e_prj_word_text - A word as the project file holds it, for e_p_get_args to
+ * give back as it is.
+ * @word: a file name or an option.
+ *
+ * What the user gets: a file called "my file.c" stays one file, its blank
+ * written "\ " as make does.  A $(NAME) stays a variable.
+ * Return: a new text, or NULL when memory ran out.
+ */
+static char *e_prj_word_text(const char *word)
+{
+ char *text = MALLOC(2 * strlen(word) + 1), *out = text;
+
+ if (!text)
+  return(NULL);
+ for (; *word; word++)
+ {
+  if (strchr(E_PRJ_WORD_ESCAPED, *word) ||
+      (*word == '$' && word[1] != '(' && word[1] != '{'))
+   *out++ = '\\';
+  *out++ = *word;
+ }
+ *out = '\0';
+ return(text);
+}
+
+/** e_prj_word_end - Where the word at @i of @string ends: "\ " is in the word. */
+static int e_prj_word_end(const char *string, int i)
+{
+ while (string[i] && !isspace((unsigned char)string[i]))
+  i += string[i] == '\\' && string[i + 1] ? 2 : 1;
+ return(i);
+}
+
+/**
+ * e_p_get_args - The words of a project variable.
+ * @string: its value; a blank in a word is written "\ ".
+ * Return: the words, freed by the caller, or NULL when memory ran out.
+ */
 struct dirfile *e_p_get_args(char *string)
 {
  struct dirfile *df = MALLOC(sizeof(struct dirfile));
@@ -10806,8 +10833,7 @@ struct dirfile *e_p_get_args(char *string)
  {
   for (; isspace(string[i]); i++)
    ;
-  for (j = i; string[j] && !isspace(string[j]); j++)
-   ;
+  j = e_prj_word_end(string, i);
   if (j == i)
    break;
   df->anz++;
@@ -10831,14 +10857,51 @@ struct dirfile *e_p_get_args(char *string)
  return(df);
 }
 
+/**
+ * e_prj_get_name - The one file a project variable names: the whole value.
+ * @string: the value of EXENAME or LIBNAME.
+ *
+ * What the user gets: a project "my app.prj" builds "my app", with or without
+ * a "\" before the blank.  A comment behind the name is no part of it.
+ * Return: as e_p_get_args, with one word or none.
+ */
+static struct dirfile *e_prj_get_name(const char *string)
+{
+ char *whole, *text = NULL;
+ struct dirfile *df = NULL;
+ size_t len;
+
+ if (!(whole = WpeStrdup(string)))
+  return(NULL);
+ if (whole[0] == '#')
+  whole[0] = '\0';
+ for (len = 1; whole[0] && whole[len]; len++)
+  if (whole[len] == '#' && isspace((unsigned char)whole[len - 1]))
+   whole[len] = '\0';
+ len = strlen(whole);
+ while (len > 0 && isspace((unsigned char)whole[len - 1]))
+  whole[--len] = '\0';
+ e_interpr_var(whole);
+ if ((text = e_prj_word_text(whole)) != NULL)
+ {
+  df = e_p_get_args(text);
+  FREE(text);
+ }
+ FREE(whole);
+ return(df);
+}
+
 struct dirfile *e_p_get_var(char *string)
 {
  int i;
 
  for (i = 0; i < p_v_n; i++)
  {
-  if(!strcmp(p_v[i]->var, string))
-   return(e_p_get_args(p_v[i]->string));
+  if (strcmp(p_v[i]->var, string))
+   continue;
+  if (!strcmp(string, "EXENAME") || !strcmp(string, "LIBNAME"))
+   return(e_prj_get_name(p_v[i]->string));
+  return(e_p_get_args(p_v[i]->string));
  }
  return(NULL);
 }
@@ -11446,6 +11509,26 @@ static int e_prj_program_path(char *out, size_t sz, struct dirfile *df, const ch
 }
 
 /**
+ * e_prj_keep_setting - Keep a variable of the project file just read as the
+ * project's setting.
+ * @setting: the setting; @name: its variable; a file without it changes nothing.
+ *
+ * What the user gets: the next save of the project (Add Item) writes the
+ * options as the file has them, not the words of the last command, which lost
+ * their quotes, stood there twice, or were his own after "Use mine".
+ */
+static void e_prj_keep_setting(char **setting, char *name)
+{
+ char *value = e_find_var(name), *kept = value ? WpeStrdup(value) : NULL;
+
+ if (!kept)
+  return;
+ if (*setting)
+  FREE(*setting);
+ *setting = kept;
+}
+
+/**
  * e_prj_setup - Read the project and prepare its compile command.
  * @f: the window the key was pressed in.
  * Return: 0, or the result of a project that cannot be built (said in a box).
@@ -11462,11 +11545,6 @@ static int e_prj_setup(FENSTER *f)
  e_p_l_comp = 0;
  if (e_new_message(f)) return(WPE_ESC);
  f = cn->f[cn->mxedt];
- if (e_s_prog.comp_str)
- {
-  FREE(e_s_prog.comp_str);
-  e_s_prog.comp_str = NULL;
- }
  e_s_prog.comp_sw &= ~1;
  e_argc = 1;
  argc = 1;
@@ -11479,6 +11557,8 @@ static int e_prj_setup(FENSTER *f)
   e_prj_say_not_opened(f, e_prog.project, &why);
  if (ret != 0)
   return(-1);
+ e_prj_keep_setting(&e_s_prog.comp_str, E_PRJ_VAR_CMPFLAGS);
+ e_prj_keep_setting(&e_s_prog.libraries, E_PRJ_VAR_LDFLAGS);
  if (e_prj_approve(f) || e_build_ask_first(e_p_source_window(f->ed)))
   return(WPE_ESC);
  e_build_record_begin(f);
@@ -11507,8 +11587,6 @@ static int e_prj_setup(FENSTER *f)
   arg = REALLOC(arg, (argc+2)*sizeof(char *));
   arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
   strcpy(arg[argc-j], df->name[k]);
-  if (e_argc > 1)
-   e_s_prog.comp_str = e_cat_string(e_s_prog.comp_str, e_arg[e_argc-j]);
  }
  freedf(df);
  arg[1] = MALLOC(3);
@@ -11527,8 +11605,6 @@ static int e_prj_setup(FENSTER *f)
    arg = REALLOC(arg, (argc+2)*sizeof(char *));
    arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
    strcpy(arg[argc-j], df->name[k]);
-   if (e_argc > 1)
-    e_s_prog.comp_str = e_cat_string(e_s_prog.comp_str, e_arg[e_argc-j]);
   }
   freedf(df);
  }
@@ -12304,14 +12380,11 @@ static int e_prj_finish(void)
  df = e_prj_var(E_PRJ_VAR_LDFLAGS);
  if (df)
  {
-  FREE(e_s_prog.libraries);
-  e_s_prog.libraries = NULL;
   for (k = 0; k < df->anz; k++, e_argc++)
   {
    e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
    e_arg[e_argc] = MALLOC(strlen(df->name[k]) + 1);
    strcpy(e_arg[e_argc], df->name[k]);
-   e_s_prog.libraries = e_cat_string(e_s_prog.libraries, e_arg[e_argc]);
   }
   freedf(df);
  }
@@ -13003,6 +13076,21 @@ static void e_prj_put_install(FILE *fp)
 }
 
 /**
+ * e_prj_put_file - Print one name of the FILES list, a blank behind it.
+ * @fp: the file; @name: an entry of the project window, one file whatever
+ * blanks it holds.
+ */
+static void e_prj_put_file(FILE *fp, const char *name)
+{
+ char *text = e_prj_word_text(name);
+
+ if (wpe_optline_put_value(&e_prj_w, fp, "FILES", NULL, text ? text : name, E_PRJ_TAB_NO) == 0)
+  fputc(' ', fp);
+ if (text)
+  FREE(text);
+}
+
+/**
  * e_prj_print_list - Print the open project's list and settings into its stream.
  * @fp: the stream of the project's file, open for the write.
  */
@@ -13036,8 +13124,7 @@ static void e_prj_print_list(FILE *fp)
    fprintf(fp, " \\\n\t");
    len = 1;
   }
-  if (wpe_optline_put_value(&e_prj_w, fp, "FILES", NULL, wpe_listsel_entry(e_p_df[0], i, 1), E_PRJ_TAB_NO) == 0)
-   fputc(' ', fp);
+  e_prj_put_file(fp, wpe_listsel_entry(e_p_df[0], i, 1));
  }
  fputc('\n', fp);
  e_prj_put_marks(fp);

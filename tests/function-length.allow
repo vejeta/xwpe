@@ -89,7 +89,7 @@ we_prog.c e_make_prj_opt_read 157
 we_prog.c e_p_make_link 70
 we_prog.c e_p_scan_messages 78
 we_prog.c e_prj_parse_vars 79
-we_prog.c e_prj_setup 159
+we_prog.c e_prj_setup 152
 we_prog.c e_prog_switch 72
 we_prog.c e_run_c_options 70
 we_prog.c e_run_options 81

@@ -115,7 +115,6 @@ int e_prj_ob_file(FENSTER *f);
 int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
                    unsigned long long *states);
 int e_check_header_refused(void);
-char *e_cat_string(char *p, char *str);
 int e_make_arg(char ***arg, char *str);
 int e_ini_prog(ECNT *cn);
 /* The default compilers of C and C++ on this machine: gcc else cc, g++ else

@@ -1,0 +1,218 @@
+"""Projects whose files are named, or found, in an ordinary but not plain way.
+
+A name with a blank, a header in a folder of -I, a FILES line longer than one
+read of the project file: each is built, changed, built again and asked what it
+returns, as in test_project_objects.py.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_project_names.py
+"""
+import os
+import re
+
+import pytest
+
+import gui_owner
+from host_tools import needs
+from test_project_hold import (KEY_ADD, THIS_PROJECT, _add_member, _open_project, _session,
+                               _wait_member_written)
+from test_project_objects import (ASKS, BUILD_WAIT, ENDED, F9, INCLUDES, KINDS, LIB, UP_TO_DATE,
+                                  Project, _main, _one, _wait_for)
+
+pytestmark = needs("gcc")
+
+ALT_P = "\033p"
+LONG_AGO = 1000000000           # a date before anything a row builds
+
+
+def _returns(program):
+    return gui_owner.run_tool([str(program)], 10).returncode
+
+
+def _add_item_box(s, *keys):
+    for key in keys:
+        s.key(key, delay=0.6)
+    _wait_for(s, re.compile("Add Files to Project"), BUILD_WAIT)
+
+
+def _nothing_to_build(p):
+    before = p.made()
+    screen = p.f9()
+    assert UP_TO_DATE in screen and p.made() == before, screen
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("second", ["my\\ c.c", "my\\ d/b.c"])
+def test_a_source_with_a_blank_in_its_name_is_built(tmp_path, kind, second):
+    p = Project(tmp_path, {"a.c": _main("one", "two"), "my b.c": _one("one", 1),
+                           "my c.c": _one("two", 2), "my d/b.c": _one("two", 2)},
+                "a.c my\\ b.c " + second, KINDS[kind])
+    assert p.returns() == 12
+    _nothing_to_build(p)
+    p.write("my b.c", _one("one", 3))
+    assert p.returns() == 32
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("word", ["my demo", "my\\ demo", "my demo   # what F9 makes"])
+def test_a_program_with_a_blank_in_its_name_is_made(tmp_path, word):
+    """As EXENAME of a project "my demo.prj", which the editor writes itself."""
+    p = Project(tmp_path, {"a.c": "int main(void) { return 4; }\n"}, "a.c")
+    project = p.ws / "demo.prj"
+    project.write_text(project.read_text().replace("EXENAME=\tdemo", "EXENAME=\t" + word))
+    screen = p.f9()
+    assert (p.ws / "my demo").exists(), "%s\n%s" % (sorted(os.listdir(str(p.ws))), screen)
+    assert _returns(p.ws / "my demo") == 4
+    _nothing_to_build(p)
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("word", ["my lib.a", "my\\ lib.a"])
+def test_a_library_with_a_blank_in_its_name_is_made(tmp_path, word):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 4)}, "a.c b.c",
+                "LIBNAME=\t%s\n" % word)
+    assert p.returns() == 4
+    assert (p.ws / "my lib.a").exists(), sorted(os.listdir(str(p.ws)))
+    _nothing_to_build(p)
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("name", ["my b.c", "it's.c", "a$b.c", "a\"b.c"])
+def test_a_file_added_in_the_project_window_is_one_file(tmp_path, name):
+    """Add Item writes the name so that F9 reads the same one."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "ws").mkdir()
+    ws = tmp_path / "ws"
+    (ws / name).write_text(_one("one", 4))
+    (ws / "p.prj").write_text(THIS_PROJECT)
+    with _session(ws) as s:
+        _open_project(s)
+        _add_member(s)
+        _wait_member_written(s, ws / "p.prj", name[-3:])
+    line = [l for l in (ws / "p.prj").read_text().splitlines() if l.startswith("FILES=")][0]
+    (ws / "p.prj").unlink()
+    p = Project(tmp_path, {"m.c": _main("one"), name: _one("one", 4)},
+                line.split("=", 1)[1].strip())
+    assert p.returns() == 4, line
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("answer", ["r", "u"], ids=["run-it", "use-mine"])
+def test_the_options_are_the_files_when_the_project_is_written_after_a_build(tmp_path, answer):
+    """Add Item after F9 wrote the words of the last command as CMPFLAGS: with
+    no "\\", twice over, and after "Use mine" the user's own."""
+    flags, libraries = "-DTWO=\\\"ab\\\" -Imy\\ inc", "-L. -Lmy\\ inc"
+    source = ('#ifdef TWO\n#include "h.h"\nint main(void) { return sizeof TWO + H; }\n'
+              '#else\nint main(void) { return 7; }\n#endif\n')
+    p = Project(tmp_path, {"m.c": source, "my inc/h.h": "#define H 1\n", "0.c": "int e;\n"},
+                "m.c", "CMPFLAGS=\t%s\nLDFLAGS=\t%s\n" % (flags, libraries))
+    with p.folder.session(filename="m.c", seed=source, env={"LC_ALL": "C.UTF-8"}) as s:
+        _add_item_box(s, ALT_P, "a")
+        s.key("\033", delay=0.8)        # the project window stays open under F9
+        s.key(F9, delay=0.6)
+        _wait_for(s, re.compile(ASKS), BUILD_WAIT)
+        s.key(answer, delay=0.6)
+        _wait_for(s, ENDED, BUILD_WAIT)
+        _add_item_box(s, KEY_ADD)
+        s.key("\r", "\r", delay=0.6)
+        _wait_member_written(s, p.ws / "demo.prj", "0.c")
+    assert _returns(p.ws / "demo") == {"r": 4, "u": 7}[answer]
+    written = (p.ws / "demo.prj").read_text()
+    assert "\t%s\n" % flags in written and "\t%s\n" % libraries in written, written
+
+
+WHERE = {"-Iinc": '"h.h"', "-I inc": "<h.h>", "-iquote inc": '"h.h"', "-isystem inc": "<h.h>",
+         "-include inc/h.h": None, "-Imy\\ inc": '"h.h"'}
+
+
+# @scenario SC-compile-51
+@pytest.mark.parametrize("flag", sorted(WHERE))
+def test_a_changed_header_of_a_folder_the_compile_searches_is_compiled(tmp_path, flag):
+    source = INCLUDES.replace('"h.h"', WHERE[flag]) if WHERE[flag] else INCLUDES.split("\n", 1)[1]
+    header = "my inc/h.h" if "my" in flag else "inc/h.h"
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": source, header: "#define H 1\n"},
+                "a.c b.c", "CMPFLAGS=\t%s\n" % flag)
+    assert p.returns() == 1
+    p.write(header, "#define H 3\n")
+    assert p.returns() == 3
+    _nothing_to_build(p)
+
+
+# @scenario SC-compile-51
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_a_header_that_got_another_name_is_an_error_until_the_source_says_so(tmp_path, kind):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": INCLUDES, "h.h": "#define H 1\n"},
+                "a.c b.c", KINDS[kind])
+    assert p.returns() == 1
+    os.rename(str(p.ws / "h.h"), str(p.ws / "k.h"))
+    screen = p.f9()
+    assert UP_TO_DATE not in screen and "0 errors" not in screen, screen
+    p.write("b.c", INCLUDES.replace("h.h", "k.h"))
+    assert p.returns() == 1
+    _nothing_to_build(p)
+
+
+# @scenario SC-compile-51
+def test_a_header_dated_back_is_compiled_once(tmp_path):
+    """One build, as any change of the file, and not one at every F9."""
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": INCLUDES, "h.h": "#define H 1\n"}, "a.c b.c")
+    assert p.returns() == 1
+    os.utime(str(p.ws / "h.h"), (LONG_AGO, LONG_AGO))
+    screen = p.f9()
+    assert UP_TO_DATE not in screen, screen
+    _nothing_to_build(p)
+
+
+# @scenario SC-compile-47
+@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("then", ["a.c sub/b.c", "a.c sub/b.c c.c"])
+def test_a_file_that_gives_way_to_one_of_its_name_is_not_in_the_program(tmp_path, kind, then):
+    """b.o of b.c is still on the disk when sub/b.c takes its place."""
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1), "sub/b.c": _one("one", 2),
+                           "c.c": "int c;\n"}, "a.c b.c", KINDS[kind])
+    assert p.returns() == 1
+    p.list(then)
+    assert p.returns() == 2
+    _nothing_to_build(p)
+    p.list("a.c b.c")
+    assert p.returns() == 1
+
+
+# A compiler beside which another editor takes b.o out of the library, once.
+CC_WITH_ANOTHER_EDITOR = ("#!/bin/sh\ncase \"$*\" in *\"-c c.c\"*) [ -s other ] && : > other && "
+                          "ar d libx.a b.o;; esac\nexec gcc \"$@\"\n")
+
+
+# @scenario SC-compile-47
+def test_a_library_another_editor_wrote_meanwhile_is_made_anew(tmp_path):
+    """The build it happened in cannot be right; the next F9 is."""
+    p = Project(tmp_path, {"a.c": _main("one", "two"), "b.c": _one("one", 1), "c.c": _one("two", 2),
+                           "cc": CC_WITH_ANOTHER_EDITOR}, "a.c b.c c.c", LIB)
+    (p.ws / "cc").chmod(0o755)
+    project = p.ws / "demo.prj"
+    project.write_text(project.read_text().replace("CMP=\tgcc", "CMP=\t./cc"))
+    assert p.returns() == 12
+    p.write("b.c", _one("one", 3))
+    p.write("c.c", _one("two", 4))
+    p.write("other", "waits for the compile of c.c\n")
+    screen = p.f9()
+    assert (p.ws / "other").read_text() == "" and "undefined reference" in screen, screen
+    assert p.returns() == 34
+    _nothing_to_build(p)
+
+
+DEEP = "/".join(["d" * 60] * 5)     # a folder whose name alone is over one read
+
+
+# @scenario SC-compile-46
+@pytest.mark.parametrize("folder", [DEEP, "$(DEEP)"], ids=["written-out", "a-variable"])
+def test_files_longer_than_one_read_of_the_project_are_built(tmp_path, folder):
+    names = ["f%d.c" % n for n in range(4)]
+    files = {"%s/%s" % (DEEP, name): _one(name[:2], n) for n, name in enumerate(names)}
+    files["a.c"] = _main("f3")
+    p = Project(tmp_path, files, "a.c " + " ".join("%s/%s" % (folder, name) for name in names),
+                LIB + "DEEP=\t%s\n" % DEEP)
+    assert p.returns() == 3
+    _nothing_to_build(p)
+    p.write("%s/f3.c" % DEEP, _one("f3", 6))
+    assert p.returns() == 6
