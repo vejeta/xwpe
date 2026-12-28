@@ -172,7 +172,8 @@ A Python script stops on its next line, also in a loop that a Step Over,
 Finish or Go to cursor would never come back from.  It gets no
 @code{KeyboardInterrupt}: pdb itself is sent SIGINT after a Run, and
 during a step or Finish a signal of its own (SIGURG), so your script's
-Ctrl-C handler is not run then.
+Ctrl-C handler is not run then.  A script that handles SIGURG itself gets
+that signal when you press Pause during @kbd{F8} or Finish function.
 pdb stops inside its own signal handler, so the bar goes to the frame
 below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
@@ -404,12 +405,16 @@ quotes.  A name that no form keeps whole is not sent: the breakpoint stays
 hollow and the status row says, as @samp{Breakpoint at line 8 not set: gdb
 cannot be told a file name with a quote and a blank, colon or comma:
 a,"b.c}.  That holds for gdb (a quote together with a blank, a colon or a
-comma, or a blank at the end), pdb (a comma in the path, two semicolons in
-a row, a blank at its start or end), dbx (a quote or a semicolon), jdb (a
+comma, or a blank at the end), pdb (a comma in the file's own name or in a
+folder that is not above the script, two semicolons in a row, a blank at its
+start or end), dbx (a quote or a semicolon), jdb (a
 class name with a blank or another byte a class name never holds), and xdb
 and sdb (a blank or other byte that ends a name).  Go to cursor says the same
 and leaves the program where it is stopped; the first run says it and goes
 on to run.  A line break in a name is never sent to any of them.
+When a folder above a Python script has a comma in its name, pdb looks the
+file up through @code{sys.path}.  If it finds another file of that name first,
+the breakpoint is not set and the status row names that file.
 
 @cindex breakpoints, in a project
 With a project open, the breakpoints are saved in the project file
@@ -1237,7 +1242,11 @@ Show stack (@kbd{Ctrl-G K}, the @code{stackTrace} request), Finish function
 gdb.  The step out of @command{lldb-dap} (lldb 21) runs past a caller that goes
 on at an instruction without a line, as Rust makes them behind many calls into
 its library.  So xwpe has it stop at that instruction instead, and F8 after a
-Pause in the library and Finish function end on your line there too.  Quit asks the adapter to end the program and waits for its answer
+Pause in the library and Finish function end on your line there too.  In a
+function that calls itself, Finish ends in the call that made this one.  lldb
+looks at each deeper call that returns on the way, some hundreds in a second,
+so thousands of them take a while.  Pause stops at the next of them, and Finish
+then starts from there.  Quit asks the adapter to end the program and waits for its answer
 and its exit, up to a few seconds for an adapter that does not answer
 (@command{lldb-dap} takes about a second), so no program is left
 running.  An adapter that names its program (gdb does, Bloop does not)

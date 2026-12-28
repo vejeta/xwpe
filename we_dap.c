@@ -65,6 +65,12 @@
 #define DAP_REQ_CALL        7   /* e_dap_request: its callback is told     */
 #define DAP_REQ_EXITQUERY   8   /* evaluate after a code 0: died of a signal? */
 #define DAP_REQ_OUT_SET     9   /* the way out's breakpoint: then it runs     */
+#define DAP_REQ_OUT_STACK   10  /* before it: the caller's stack pointer      */
+#define DAP_REQ_OUT_PLACE   11  /* then: where the caller goes on             */
+#define DAP_REQ_OUT_SHARED  12  /* then: does the program stand there already? */
+
+/* Room for "0x" and the digits of an address. */
+#define E_DAP_ADDRESS_MAX 32
 
 /* A DAP command name, as a request's owner keeps it for the waiting line. */
 #define DAP_CMD_MAX      48
@@ -242,6 +248,9 @@ struct e_dap_session {
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
  char          out_at[E_DAP_ADDRESS_MAX]; /* where a way out ends, "" for none */
+ char          out_sp[E_DAP_ADDRESS_MAX]; /* and the caller's stack pointer  */
+ int           out_frame;     /* the caller's frame, while it is asked      */
+ int           out_here;      /* the innermost frame, in the same stack     */
  int           out_thread;    /* the thread that runs out                   */
  int           out_looks;     /* another thread met it: is ours there too?  */
  dap_pending   pending[DAP_PENDING_MAX];
@@ -1105,14 +1114,35 @@ static void dap_locate(e_dap_session *s)
  * breakpoint or its end.  rustc writes such instructions behind a call whose
  * result is handed on, and a function of its library may have no lines at
  * all.  So under lldb-dap the way out is a breakpoint on the instruction the
- * caller goes on at, for one run: lldb stops there whatever the line. */
+ * caller goes on at, for one run: lldb stops there whatever the line.
+ *
+ * A function that calls itself has many calls that go on at that instruction,
+ * and the deepest gets there first.  What tells them apart is the stack
+ * pointer: the caller's own has its value, or a higher one, only when all it
+ * called has returned.  So the breakpoint holds only from there on.
+ *
+ * A function the compiler put into its caller has no call to return from.  It
+ * shares the caller's stack pointer and its place, and lldb's own step out
+ * leaves it.  Both are needed to tell: a function that keeps nothing on the
+ * stack has its caller's pointer on arm64, and one that calls itself may
+ * stand where its caller goes on.
+ *
+ * The caller's frame is asked for both ($sp, $pc) before the program runs.
+ * The address in lldb-dap's stackTrace is no use here: for a caller with an
+ * inlined call in it, it names the start of that call. */
+#define DAP_OUT_STACK        "$sp"     /* lldb's names for them on every machine */
+#define DAP_OUT_PLACE        "$pc"
+#define DAP_OUT_WHEN_FMT     DAP_OUT_STACK " >= %s"
+#define DAP_OUT_SHARED_FMT   DAP_OUT_STACK " == %s && " DAP_OUT_PLACE " == %s"
+#define DAP_OUT_ASK_MAX      (2 * E_DAP_ADDRESS_MAX + 32)
 
 /**
  * dap_out_break - What sets the way out's breakpoint, or takes it off.
- * @at: the address, "" for none.
+ * @at: the address, "" for none; @when: the condition it holds under, "" for
+ * every call that gets there.
  * Return: the arguments of setInstructionBreakpoints.
  */
-static struct json_object *dap_out_break(const char *at)
+static struct json_object *dap_out_break(const char *at, const char *when)
 {
  struct json_object *args = json_object_new_object();
  struct json_object *list = json_object_new_array();
@@ -1122,6 +1152,8 @@ static struct json_object *dap_out_break(const char *at)
  {
   bp = json_object_new_object();
   json_object_object_add(bp, "instructionReference", json_object_new_string(at));
+  if (when[0])
+   json_object_object_add(bp, "condition", json_object_new_string(when));
   json_object_array_add(list, bp);
  }
  json_object_object_add(args, "breakpoints", list);
@@ -1139,7 +1171,7 @@ static void dap_out_end(e_dap_session *s)
   return;
  s->out_at[0] = '\0';
  s->out_looks = 0;
- (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(""));
+ (void)dap_send(s, "setInstructionBreakpoints", dap_out_break("", ""));
 }
 
 /**
@@ -1156,11 +1188,152 @@ static int dap_send_resume(e_dap_session *s, const char *verb)
 }
 
 /**
+ * dap_out_may_go_on - Is the way out still to be begun?  A Pause asked while
+ * it was made ready is the stop: the program has not run yet.
+ * @s: the session.
+ * Return: 1 when it is, 0 when the answer just read begins nothing.
+ */
+static int dap_out_may_go_on(e_dap_session *s)
+{
+ if (s->run != DAP_RUN_GOING)
+  return 0;
+ if (!s->pause_pending)
+  return 1;
+ s->pause_pending = 0;
+ (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
+ dap_locate(s);
+ return 0;
+}
+
+/**
+ * dap_out_ask - Ask lldb for one of its registers, or about two of them, as
+ * they are in a frame.
+ * @s: the session; @frame: the frame's id; @what: the expression; @kind: who
+ * takes the answer (DAP_REQ_OUT_*).
+ * Return: 1 when sent, else 0.
+ */
+static int dap_out_ask(e_dap_session *s, int frame, const char *what, int kind)
+{
+ struct json_object *args = json_object_new_object();
+
+ json_object_object_add(args, "expression", json_object_new_string(what));
+ json_object_object_add(args, "frameId", json_object_new_int(frame));
+ json_object_object_add(args, "context", json_object_new_string("watch"));
+ return dap_send_owned(s, "evaluate", args, kind) != DAP_NO_SEQ;
+}
+
+/**
+ * dap_out_register - Take a register's value out of its answer.
+ * @m: the answer; @value: receives it.
+ * Return: 1, or 0 when the answer is no address (@value is then empty).
+ */
+static int dap_out_register(struct json_object *m, char value[E_DAP_ADDRESS_MAX])
+{
+ const char *said = obj_str(obj_obj(m, "body"), "result");
+
+ value[0] = '\0';
+ if (dap_response_refused(m) || !said || strncmp(said, "0x", 2) || !said[2] ||
+     said[2 + strspn(said + 2, "0123456789abcdefABCDEF")])
+  return 0;
+ return wpe_fmt_whole(value, E_DAP_ADDRESS_MAX, "%s", said) == WPE_FMT_OK;
+}
+
+/**
+ * dap_out_by_adapter - Leave by the adapter's own step out: nothing returns
+ * to the caller here, or lldb did not say where the caller stands.
+ * @s: the session.
+ */
+static void dap_out_by_adapter(e_dap_session *s)
+{
+ s->out_at[0] = '\0';
+ if (dap_send_resume(s, "stepOut") == DAP_NO_SEQ)
+  dap_locate(s);
+}
+
+/**
+ * dap_out_stack_answered - The caller's stack pointer was answered: ask for
+ * the place it goes on at.
+ * @s: the session; @m: the response.
+ */
+static void dap_out_stack_answered(e_dap_session *s, struct json_object *m)
+{
+ if (!dap_out_may_go_on(s))
+  return;
+ if (!dap_out_register(m, s->out_sp) ||
+     !dap_out_ask(s, s->out_frame, DAP_OUT_PLACE, DAP_REQ_OUT_PLACE))
+  dap_out_by_adapter(s);
+}
+
+/**
+ * dap_out_place_answered - The place the caller goes on at was answered: ask
+ * whether the program stands in a function put into that caller.
+ * @s: the session; @m: the response.
+ */
+static void dap_out_place_answered(e_dap_session *s, struct json_object *m)
+{
+ char ask[DAP_OUT_ASK_MAX];
+
+ if (!dap_out_may_go_on(s))
+  return;
+ if (!dap_out_register(m, s->out_at) ||
+     WPE_FMT_WHOLE(ask, DAP_OUT_SHARED_FMT, s->out_sp, s->out_at) != WPE_FMT_OK ||
+     !dap_out_ask(s, s->out_here, ask, DAP_REQ_OUT_SHARED))
+  dap_out_by_adapter(s);
+}
+
+/**
+ * dap_out_shared_answered - It is known whether a call is to return: set the
+ * breakpoint where the caller goes on, for that one call.
+ * @s: the session; @m: the response.
+ */
+static void dap_out_shared_answered(e_dap_session *s, struct json_object *m)
+{
+ const char *said = obj_str(obj_obj(m, "body"), "result");
+ char when[DAP_OUT_ASK_MAX];
+
+ if (!dap_out_may_go_on(s))
+  return;
+ if (dap_response_refused(m) || !said || strcmp(said, "false") ||
+     WPE_FMT_WHOLE(when, DAP_OUT_WHEN_FMT, s->out_sp) != WPE_FMT_OK ||
+     dap_send_owned(s, "setInstructionBreakpoints", dap_out_break(s->out_at, when), DAP_REQ_OUT_SET) == DAP_NO_SEQ)
+  dap_out_by_adapter(s);
+}
+
+/**
+ * dap_out_pause - He pauses while the program runs out: stop at the next
+ * call that gets to the caller's instruction, the deeper ones too.
+ * @s: the session.
+ *
+ * lldb looks at every such call by itself and goes on, and a pause that comes
+ * between two of them is lost.  Without its condition the breakpoint stops
+ * at the next one, and that stop is the Pause.
+ */
+static void dap_out_pause(e_dap_session *s)
+{
+ if (s->out_at[0])
+  (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(s->out_at, ""));
+}
+
+/**
+ * dap_pause_refused - The adapter does not pause: the program runs on, and a
+ * way out goes to its end again.
+ * @s: the session.
+ */
+static void dap_pause_refused(e_dap_session *s)
+{
+ char when[DAP_OUT_ASK_MAX];
+
+ s->pause_pending = 0;
+ if (s->run == DAP_RUN_GOING && s->out_at[0] &&
+     WPE_FMT_WHOLE(when, DAP_OUT_WHEN_FMT, s->out_sp) == WPE_FMT_OK)
+  (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(s->out_at, when));
+}
+
+/**
  * dap_out_answered - The way out's breakpoint was answered: run to it.
  * @s: the session; @m: the response.
  *
- * Where the adapter could not set it, its own step out is the way.  A Pause
- * asked meanwhile is the stop: the program has not run yet.
+ * Where the adapter could not set it, its own step out is the way.
  */
 static void dap_out_answered(e_dap_session *s, struct json_object *m)
 {
@@ -1168,15 +1341,8 @@ static void dap_out_answered(e_dap_session *s, struct json_object *m)
  struct json_object *verified = NULL;
  const char *verb = "stepOut";
 
- if (s->run != DAP_RUN_GOING)
+ if (!dap_out_may_go_on(s))
   return;
- if (s->pause_pending)
- {
-  s->pause_pending = 0;
-  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
-  dap_locate(s);
-  return;
- }
  if (!dap_response_refused(m) && list && json_object_is_type(list, json_type_array) &&
      json_object_array_length(list) > 0 &&
      json_object_object_get_ex(json_object_array_get_idx(list, 0), "verified", &verified) &&
@@ -1258,7 +1424,7 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
  {
   s->out_looks = 0;
   at = obj_str(fr0, "instructionPointerReference");
-  if (!at || strcmp(at, s->out_at))
+  if (!at || strtoull(at, NULL, 0) != strtoull(s->out_at, NULL, 0))
   {
    s->run = DAP_RUN_GOING;             /* the thread that runs out is still on its way */
    if (dap_send_resume(s, "continue") != DAP_NO_SEQ)
@@ -1528,12 +1694,21 @@ static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
    if (dap_response_refused(m))
     dap_resume_refused(s);
    break;
+  case DAP_REQ_OUT_STACK:
+   dap_out_stack_answered(s, m);
+   break;
+  case DAP_REQ_OUT_PLACE:
+   dap_out_place_answered(s, m);
+   break;
+  case DAP_REQ_OUT_SHARED:
+   dap_out_shared_answered(s, m);
+   break;
   case DAP_REQ_OUT_SET:
    dap_out_answered(s, m);
    break;
   case DAP_REQ_PAUSE:
    if (dap_response_refused(m))
-    s->pause_pending = 0;
+    dap_pause_refused(s);
    break;
   case DAP_REQ_DISCONNECT:
    dap_disconnect_answered(s);
@@ -2847,10 +3022,7 @@ static void dap_frame_from_json(struct json_object *fr, e_dap_frame *out)
 {
  const char *name = obj_str(fr, "name");
  const char *path = dap_frame_file(fr);
- const char *at = obj_str(fr, "instructionPointerReference");
 
- if (!at || WPE_FMT_WHOLE(out->at, "%s", at) != WPE_FMT_OK)
-  out->at[0] = '\0';
  out->id = obj_int(fr, "id", 0);
  out->line = path ? obj_int(fr, "line", 0) : 0;
  snprintf(out->name, sizeof(out->name), "%s", name ? name : "??");
@@ -4182,22 +4354,21 @@ int e_dap_resume(e_dap_session *s, const char *verb)
 
 /**
  * e_dap_run_out_to - Run the stopped thread out to a caller's instruction.
- * @s: the session; @at: where that caller goes on (e_dap_frame.at).
+ * @s: the session; @frame: that caller's frameId; @here: the innermost frame's.
  *
- * The program runs once the adapter has set the breakpoint there
- * (dap_out_answered); for the host it runs from now on.
+ * The program runs once lldb has told where the caller stands and the
+ * breakpoint there is set (dap_out_stack_answered and what follows it); for
+ * the host it runs from now on.
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
-int e_dap_run_out_to(e_dap_session *s, const char *at)
+int e_dap_run_out_to(e_dap_session *s, int frame, int here)
 {
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
- if (WPE_FMT_WHOLE(s->out_at, "%s", at) != WPE_FMT_OK ||
-     dap_send_owned(s, "setInstructionBreakpoints", dap_out_break(at), DAP_REQ_OUT_SET) == DAP_NO_SEQ)
- {
-  s->out_at[0] = '\0';
+ if (!dap_out_ask(s, frame, DAP_OUT_STACK, DAP_REQ_OUT_STACK))
   return -1;
- }
+ s->out_frame = frame;
+ s->out_here = here;
  s->out_thread = s->thread_id;
  dap_run_going(s);
  return 0;
@@ -4312,6 +4483,7 @@ int e_dap_pause(e_dap_session *s)
 
  if (!s || s->ended || s->eof || s->run != DAP_RUN_GOING)
   return -1;
+ dap_out_pause(s);
  args = json_object_new_object();
  json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
  if (dap_send_owned(s, "pause", args, DAP_REQ_PAUSE) == DAP_NO_SEQ)

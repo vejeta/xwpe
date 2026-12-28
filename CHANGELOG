@@ -27,6 +27,17 @@ Bugs fixed in 1.6.x:
 * Rust under lldb-dap: Finish function in the library, after F7 or a Pause, ran
   past your function, often to the end of the program, and so did F8 after a
   Pause in a call such as read_line.  They stop on your line, as with gdb.
+* Rust under lldb-dap: when a breakpoint stopped the program before Finish
+  function was done, the next Run stopped once more where the function returned.
+  It goes on to the next breakpoint or the end.
+* Rust under lldb-dap: Pause during a Finish function that passes many deeper
+  calls could go unheard.  It stops at the next of them.
+* Algol 68: on a busy machine the end of the program could read "a68g ended
+  unexpectedly", and its last output was lost.  Messages shows it all.
+* Python scripts in a folder with a comma in its name stop on their breakpoints.
+  pdb reads the comma as the end of the place, and xwpe refused to set them.
+  When pdb finds another file of that name first, xwpe says which one.
+* Starting a debug session with sdb or xdb could end the editor.
 * A key that a line on the bottom row names ("The assistant asks: Alt-A O to
   answer") can be clicked, as the entries of the bar can; the click did nothing.
   A line that names two keys has a place for each.  A double click counts once,

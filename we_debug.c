@@ -2370,11 +2370,13 @@ static int e_d_runs_prompt(void)
  */
 static const char *e_d_runs_line(const char *line)
 {
- const char *prompt = e_d_prompt_text();
- size_t len = strlen(prompt);
+ const char *prompt;
+ size_t len;
 
  if (e_deb_type != DEB_GDB)
-  return(line);
+  return(line);                  /* sdb and xdb have no prompt text to measure */
+ prompt = e_d_prompt_text();
+ len = strlen(prompt);
  while (!strncmp(line, prompt, len))
  {
   (void)e_d_runs_prompt();
@@ -3768,6 +3770,31 @@ static void e_d_run_on_answer(int fd, void *data)
   e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
   e_d_run_on_gone();           /* ends the debugger now; e_d_quit draws later */
+}
+
+/* How often what an ended debugger wrote last is read: a process it left
+   behind may write on, and the editor does not follow that one. */
+#define E_D_RUN_REST_READS_MAX 64
+
+/**
+ * e_d_run_read_rest - The debugger has ended while the program ran: read
+ * what it wrote before that and nobody has read yet.
+ *
+ * a68g prints the program's last lines and is gone at once.  On a busy
+ * machine its end is known before those lines are read, and the user still
+ * reads them, and that the program exited.
+ */
+static void e_d_run_read_rest(void)
+{
+ int reads, fd;
+
+ for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going(); reads++)
+ {
+  fd = e_d_run.ops->answer_fd();
+  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+   return;
+  e_d_run_on_answer(fd, NULL);
+ }
 }
 
 /**
@@ -7514,6 +7541,7 @@ static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static int e_d_brk_arm(ECNT *cn, int i);
 static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id);
@@ -7751,7 +7779,9 @@ static char e_d_place_why[E_D_BRK_MSG_MAX];
 static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
                         char *place, size_t n)
 {
- if (syntax != E_D_SYNTAX_PDB && syntax != E_D_SYNTAX_JDB)
+ if (syntax == E_D_SYNTAX_PDB)
+  file = e_d_brk_pdb_name(file);
+ else if (syntax != E_D_SYNTAX_PDB_CLEAR && syntax != E_D_SYNTAX_JDB)
   file = e_d_brk_name(syntax, file);
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
@@ -7808,6 +7838,49 @@ static E_D_BRK_GONE *e_d_brk_gone;
 static int e_d_brk_ngone;
 
 /**
+ * e_d_path_below_program - The path of @file from the folder of the program
+ * that is debugged.
+ * Return: a part of @file, or NULL when it lies elsewhere.
+ */
+static const char *e_d_path_below_program(const char *file)
+{
+ char main_path[WPE_PATH_SIZE];
+ const char *folder_end;
+ size_t len;
+
+ if (!e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path))
+  return(NULL);
+ folder_end = strrchr(main_path, DIRC);
+ if (!folder_end)
+  return(NULL);
+ len = folder_end - main_path + 1;
+ if (strncmp(file, main_path, len))
+  return(NULL);
+ return(file + len);
+}
+
+/**
+ * e_d_brk_pdb_name - What pdb's "b" is told the file @file is called: its
+ * whole path, but with a comma in it the path from the script's folder.
+ *
+ * pdb reads a comma as the end of the place, and there is no way to quote it.
+ * It looks a path that is not whole up from the script's folder, so a script
+ * in a folder with a comma in its name stops on its breakpoints too.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_pdb_name(const char *file)
+{
+ const char *below;
+
+ if (!strchr(file, ','))
+  return(file);
+ below = e_d_path_below_program(file);
+ if (!below)
+  return(file);
+ return(below);
+}
+
+/**
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
  * called, so the breakpoint is set, and cleared, in the one the user marked:
  * its name alone, as a program's debug data has it; its whole path when the
@@ -7820,9 +7893,7 @@ static int e_d_brk_ngone;
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
 {
  const char *name = e_ds_file_last_name(file);
- char main_path[WPE_PATH_SIZE];
- const char *folder_end;
- size_t len;
+ const char *below;
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
@@ -7833,13 +7904,11 @@ static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
   if (strcmp(e_d_brk_gone[i].file, file) &&
       !strcmp(e_ds_file_last_name(e_d_brk_gone[i].file), name))
    return(file);
- if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
-     e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) &&
-     (folder_end = strrchr(main_path, DIRC)) != NULL)
+ if (syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI)
  {
-  len = folder_end - main_path + 1;
-  if (!strncmp(file, main_path, len))
-   return(file + len);
+  below = e_d_path_below_program(file);
+  if (below)
+   return(below);
  }
  return(name);
 }
@@ -13656,8 +13725,6 @@ static struct {
  int finish_depth;         /* Finish: how many frames the stack holds, his
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
- int out_depth;            /* a way out to an instruction: how many frames
-                              the stack holds there; 0 without one       */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -15378,29 +15445,6 @@ static void e_d_debugger_say_died_when_shown(void)
  wpe_paint_show(e_d_debugger_say_died_replay, NULL, "how the debugger ended");
 }
 
-/* How many reads of a gone debugger's last words are made before its end is
-   taken as it stands: a process it started may hold the pipe and write on. */
-#define E_D_LAST_WORDS_READS_MAX 64
-
-/**
- * e_d_debugger_read_last_words - Read what a debugger that has ended wrote
- * and the run has not read yet.
- *
- * A debugger that ends with its program, as a68g does, can be reported gone
- * before its last lines are read.  What the user gets: the program's last
- * output, and its end said as an end and not as the debugger's death.
- */
-static void e_d_debugger_read_last_words(void)
-{
- int reads;
-
- if (!e_d_dbg.live || e_d_dbg.asked_end)
-  return;
- for (reads = 0; reads < E_D_LAST_WORDS_READS_MAX && e_d_run_going() &&
-      !e_d_run.stop_held && e_d_run_answer_waiting(); reads++)
-  e_d_run_on_answer(e_d_run.ops->answer_fd(), NULL);
-}
-
 /**
  * e_d_on_debugger_ended - The owner of the editor's children reported that
  * the session's debugger ended (or did not end even after SIGKILL).
@@ -15427,7 +15471,7 @@ static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
   e_d_debugger_say_died_when_shown();
   return;
  }
- e_d_debugger_read_last_words();
+ e_d_run_read_rest();
  if (!e_d_dbg.live || e_d_dbg.end_expected)
   return;
  if (!e_d_dbg.asked_end)
@@ -19865,6 +19909,7 @@ static void e_d_a68g_keep_running_after_interrupt(E_D_A68G_RUN *r)
 /**
  * e_d_a68g_said_finished - Did a68g say that the program ran to its end?
  * @r: the run.
+ * Return: 1 when it did, in a line shown before or in the answer kept.
  */
 static int e_d_a68g_said_finished(const E_D_A68G_RUN *r)
 {
@@ -19900,9 +19945,9 @@ static int e_d_a68g_feed(FENSTER *f)
   if (n == 0)
   {  /* a68g exited: its last text is the program's end */
    r->ended = 1;
-   fed = E_D_FEED_STOPPED;
    if (e_d_a68g_said_finished(r))
-    e_d_dbg.end_expected = 1;    /* its report, whenever it comes, is no death */
+    e_d_dbg.end_expected = 1;   /* the stop says the end, behind a box too */
+   fed = E_D_FEED_STOPPED;
   }
   else if (e_d_a68g_asks_to_terminate(r))
    e_d_a68g_keep_running_after_interrupt(r);
@@ -19992,8 +20037,7 @@ static void e_d_a68g_stopped(FENSTER *f)
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
- if (r->ended || r->spill.finished ||
-     strstr(r->reply.buf, E_D_A68G_FINISHED))
+ if (r->ended || e_d_a68g_said_finished(r))
  {
   e_d_a68g_say_end(f);
   return;
@@ -20146,8 +20190,6 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
- char at[E_DAP_ADDRESS_MAX];      /* the instruction the adapter says it goes
-                                     on at, "" when it says none            */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -20187,7 +20229,6 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
- fr->at[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -20621,7 +20662,6 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
   if (k < 0)
    continue;
   e_d_frames[k].dap_id = got[i].id;
-  (void)WPE_FMT_SHOWN(e_d_frames[k].at, "%s", got[i].at);
  }
 }
 
@@ -21625,7 +21665,7 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
  if (e_deb_type == DEB_PDB && set)
   told = e_d_place_verb("b %s\n", E_D_SYNTAX_PDB, path, line, out, size);
  else if (e_deb_type == DEB_PDB)
-  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB, path, line, out, size);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
   e_d_brk_jdb_class(file, cls, sizeof(cls));
@@ -22352,12 +22392,16 @@ static void e_d_dap_add_start_cursor(void)
  * @f: the source window; @line: the cursor's 1-based line.
  *
  * The user keeps the editor while the debugger sets it, as for any other
- * resume.
+ * resume.  A breakpoint of his own on the line stops there anyway, but not
+ * one the debugger refused.
  * Return: what the Continue returned.
  */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 {
- if (!e_d_user_brk_on(e_d_goto_path(), line))
+ int i = e_d_brk_index_of(e_d_goto_path(), line);
+
+ if (!e_d_user_brk_on(e_d_goto_path(), line) ||
+     (i >= 0 && e_d_brk_state[i] == E_D_BRK_REFUSED))
  {
   e_d_cursor_brk_aim(line);
   if (!e_d_cursor_brk_told())
@@ -24813,10 +24857,9 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | next stop
  *
  * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  Two rows are for it, before (b): the
- * stop is in a deeper call of the same function, and it is left as in (c);
- * and the instruction is in his file but has no line, and one step OVER goes
- * on to the line behind the call.
+ * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
+ * instruction is in his file but has no line, and one step OVER goes on to the
+ * line behind the call.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -24884,24 +24927,19 @@ static int e_d_dap_out_target(void)
  *
  * A step out is the adapter's own, but under lldb-dap, whose step out runs
  * past a caller that goes on at an instruction without a line.  There the
- * program runs to that instruction of his function.  A frame that shares its
- * instruction with the innermost one is a function the compiler put into it:
- * nothing returns there, and lldb's own step out leaves it well.
+ * program runs to that instruction of his function (e_dap_run_out_to).
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 static int e_d_dap_go(const char *verb)
 {
  int to;
 
- g_dap_run.out_depth = 0;
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
- if (to < 0 || !e_d_frames[to].at[0] || !strcmp(e_d_frames[to].at, e_d_frames[0].at))
+ if (to < 0)
   return(e_dap_resume(g_dap, verb));
- if (e_d_nframes < E_D_FRAMES_MAX)
-  g_dap_run.out_depth = e_d_nframes - to;
- return(e_dap_run_out_to(g_dap, e_d_frames[to].at));
+ return(e_dap_run_out_to(g_dap, e_d_frames[to].dap_id, e_d_frames[0].dap_id));
 }
 
 /**
@@ -24927,8 +24965,6 @@ static int e_d_dap_after_step(void)
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
- if (g_dap_run.out_depth > 0 && e_d_nframes > g_dap_run.out_depth)
-  return(e_d_dap_step_out_again());               /* a deeper call got there first */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
   return(E_D_AFTER_STEP_OVER);
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
@@ -27368,6 +27404,7 @@ static const E_D_STEP e_d_ga_brk_steps[] =
 {
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },   /* pdb set it in a wrong file */
  { NULL, NULL }
 };
 
@@ -29626,6 +29663,10 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_GP_UP_FMT        "up %d"
 #define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
+#define E_D_GP_CLEAR_NUMBER_FMT "clear %d"   /* one of them */
+#define E_D_GP_SET_WORD      "Breakpoint "   /* "Breakpoint 2 at /a/b.py:7" */
+#define E_D_GP_SET_AT        " at "
+#define E_D_GP_ELSEWHERE_FMT "pdb takes %s for it"
 /* pdb names a breakpoint by its place: any number stands for one it set. */
 #define E_D_GP_ID_SET        1
 
@@ -29659,7 +29700,9 @@ static int e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
 /**
  * e_d_pdb_brk_remove_cmd - pdb's "clear path:line" for a breakpoint the
  * list no longer has.  pdb clears a line by its place, so a breakpoint whose
- * answer was given up on is cleared the same way as any other.
+ * answer was given up on is cleared the same way as any other.  One pdb set in
+ * another file than it was asked for goes by its number, so a breakpoint of
+ * the user's on that line stays.
  * @g: the removal; @cmd, @n: the command.
  * Return: 1, or 0 when pdb cannot be told the path.
  */
@@ -29667,9 +29710,11 @@ static int e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  char path[WPE_PATH_SIZE];
 
+ if (g->id < 0)                  /* set in the wrong file (below) */
+  return(wpe_fmt_whole(cmd, n, E_D_GP_CLEAR_NUMBER_FMT, -g->id) == WPE_FMT_OK);
  e_d_gp_place_of(g->file, path, sizeof path);
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, path, g->line, cmd,
-                       n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR, path, g->line,
+                       cmd, n));
 }
 
 /**
@@ -29726,6 +29771,110 @@ static void e_d_place_brk_verdict(int i, int id, const E_D_ANSWER *ans)
  (void)id;
  e_d_place_brk_judge(ans, &v);
  e_d_nrbrpts[i] = i + 1;          /* told: its answer decides its state */
+ e_d_brk_take_answer(i, &v);
+}
+
+/**
+ * e_d_pdb_set_at - Read where pdb says it set a breakpoint.
+ * @text: its answer; @set_in: receives the file (WPE_PATH_SIZE); @line: the
+ * line.
+ * Return: the number pdb gave it, or 0 when no row of the answer says so.
+ */
+static int e_d_pdb_set_at(const char *text, char set_in[WPE_PATH_SIZE], int *line)
+{
+ const char *row = text;
+ char *at, *colon;
+ long number;
+ size_t len;
+
+ while (row && strncmp(row, E_D_GP_SET_WORD, sizeof(E_D_GP_SET_WORD) - 1))
+ {
+  row = strchr(row, '\n');
+  if (row)
+   row++;
+ }
+ if (!row)
+  return(0);
+ number = strtol(row + sizeof(E_D_GP_SET_WORD) - 1, &at, 10);
+ if (number <= 0 || number > INT_MAX ||
+     strncmp(at, E_D_GP_SET_AT, sizeof(E_D_GP_SET_AT) - 1))
+  return(0);
+ at += sizeof(E_D_GP_SET_AT) - 1;
+ len = strcspn(at, "\n");
+ if (wpe_fmt_whole(set_in, WPE_PATH_SIZE, "%.*s", (int)len, at) != WPE_FMT_OK)
+  return(0);
+ colon = strrchr(set_in, ':');
+ if (!colon)
+  return(0);
+ *line = atoi(colon + 1);
+ *colon = '\0';
+ return((int)number);
+}
+
+/**
+ * e_d_pdb_set_elsewhere - Did pdb set the breakpoint in another file than
+ * the one it was asked for?  A file told by its path from the script's folder
+ * (e_d_brk_pdb_name) is looked up through sys.path, and a script that puts a
+ * folder in front of it can have a file of that name there.
+ *
+ * One set elsewhere is kept as a removal, by its number, so the program never
+ * stops on a line the user did not mark.
+ * @ans: pdb's answer; @file: the file asked for; @words: receives which file
+ * pdb took, room for E_D_BRK_MSG_MAX.
+ * Return: 1 when it did.
+ */
+static int e_d_pdb_set_elsewhere(const E_D_ANSWER *ans, const char *file,
+                                 char words[E_D_BRK_MSG_MAX])
+{
+ char path[WPE_PATH_SIZE];
+ const char *name;
+ int line, number;
+
+ number = e_d_pdb_set_at(ans->text, path, &line);
+ if (!number ||
+     e_d_brk_same_file(e_d_ga.cn ? e_d_ga.cn : WpeEditor, file, path))
+  return(0);
+ e_d_gb_gone_keep(path, line, -number);
+ name = e_d_path_below_program(path);     /* short, so the row shows it whole */
+ if (!name)
+  name = path;
+ (void)wpe_fmt_shown(words, E_D_BRK_MSG_MAX, E_D_GP_ELSEWHERE_FMT, name);
+ return(1);
+}
+
+/* What the answer just read says of a breakpoint set in the wrong file, ""
+   for one set where it was asked: judged once, for the two hooks below. */
+static char e_d_pdb_elsewhere[E_D_BRK_MSG_MAX];
+
+/**
+ * e_d_pdb_brk_set_id - Did pdb take the breakpoint its answer is for?
+ * Return: E_D_GP_ID_SET when it did, 0 when it refused it or set it in
+ * another file.
+ */
+static int e_d_pdb_brk_set_id(const E_D_ANSWER *ans)
+{
+ e_d_pdb_elsewhere[0] = '\0';
+ if (e_d_pdb_set_elsewhere(ans, e_d_gb_late.file, e_d_pdb_elsewhere))
+  return(0);
+ return(e_d_place_brk_set_id(ans));
+}
+
+/**
+ * e_d_pdb_brk_verdict - Keep with list entry @i what pdb answered; one it set
+ * in another file stays hollow, with the name of that file.
+ */
+static void e_d_pdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
+{
+ E_D_BRK_ANSWER v;
+
+ if (!e_d_pdb_elsewhere[0])
+ {
+  e_d_place_brk_verdict(i, id, ans);
+  return;
+ }
+ v.state = E_D_BRK_REFUSED;
+ (void)WPE_FMT_SHOWN(v.msg, "%s", e_d_pdb_elsewhere);
+ e_d_nrbrpts[i] = i + 1;
  e_d_brk_take_answer(i, &v);
 }
 
@@ -29828,8 +29977,8 @@ static int e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
  if (set)
   return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
                         e_d_cursor_brk.line, cmd, n));
- return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
-                       e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB_CLEAR,
+                       e_d_cursor_brk.path, e_d_cursor_brk.line, cmd, n));
 }
 
 /* step: Go to cursor's own breakpoint goes at the first stop after it.
@@ -29860,6 +30009,7 @@ static const E_D_STEP e_d_pdb_stop_steps[] =
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
  { e_d_gb_add_cmd,          e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,       e_d_gb_remove_answered },   /* set in a wrong file */
  { e_d_gp_cursor_clear_cmd, e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -30421,6 +30571,7 @@ static const E_D_STEP e_d_pdb_sync_steps[] =
  { e_d_gp_where_cmd,       e_d_gp_sync_where_answered },
  { e_d_gp_sync_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,         e_d_gb_add_answered, e_d_gb_add_failed },
+ { e_d_gb_remove_cmd,      e_d_gb_remove_answered },
  { e_d_ga_cursor_set_cmd,  e_d_gs_ignore_answer },
  { NULL, NULL }
 };
@@ -30642,6 +30793,7 @@ static const E_D_STEP e_d_pdb_set_up_steps[] =
  { e_d_cl_cmd,        e_d_cl_answered, e_d_cl_failed },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gu_add_answered, e_d_gu_add_failed },
+ { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { NULL, NULL }
 };
 
@@ -30714,6 +30866,25 @@ static int e_d_gp_finish_frames_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/**
+ * e_d_gp_cursor_set_answered - pdb answered Go to cursor's own breakpoint.
+ * One it set in another file would let the program run past the cursor: the
+ * program stays where it is, and the status row says which file pdb took.
+ */
+static int e_d_gp_cursor_set_answered(E_D_REQ_END how, E_D_ANSWER *ans,
+                                      void *ctx)
+{
+ char words[E_D_BRK_MSG_MAX];
+
+ (void)how;
+ (void)ctx;
+ if (!e_d_pdb_set_elsewhere(ans, e_d_cursor_brk.file, words))
+  return(E_D_STEP_NEXT);
+ e_d_cursor_brk.set = 0;
+ e_d_ga_notice(words, NULL);
+ return(E_D_STEP_STOP);
+}
+
 /* What a resume asks pdb first: the interrupts' prompts, the breakpoint
    changes it has not been told of, Go to cursor's own breakpoint, and for
    Finish the frames. */
@@ -30722,7 +30893,8 @@ static const E_D_STEP e_d_pdb_go_steps[] =
  { e_d_gs_settle_cmd,        e_d_gs_settle_answered },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
  { e_d_gb_add_cmd,           e_d_gb_add_answered, e_d_gb_add_failed },
- { e_d_ga_cursor_set_cmd,    e_d_gs_ignore_answer },
+ { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
+ { e_d_ga_cursor_set_cmd,    e_d_gp_cursor_set_answered },
  { e_d_gp_finish_frames_cmd, e_d_gp_frames_answered },
  { NULL, NULL }
 };
@@ -35604,8 +35776,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  E_D_SYNTAX_PDB,
  e_d_pdb_brk_add_cmd,
  e_d_pdb_brk_remove_cmd,
- e_d_place_brk_set_id,
- e_d_place_brk_verdict,
+ e_d_pdb_brk_set_id,
+ e_d_pdb_brk_verdict,
  e_d_ga_remove_each_line,
  e_d_ga_frames_show_stack,
  e_d_gp_pause_instead,

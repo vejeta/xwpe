@@ -248,14 +248,14 @@ def test_go_to_cursor_in_a_name_gdb_cannot_be_told_leaves_the_program_stopped(
         w.key(ALT_X, delay=0.5)
 
 
-def _py_session(tmp_path, folder, extra=None):
-    """A Python source in @folder, which is made; @extra is more
+def _py_session(tmp_path, folder, extra=None, name="p.py"):
+    """A Python source @name in @folder, which is made; @extra is more
     environment (the stand-in that logs what is sent)."""
     (tmp_path / folder).mkdir()
     env = _trace_env(tmp_path)
     if extra:
         env["PATH"] = extra["PATH"]
-    return WpeSession(str(tmp_path), PY_PROG, filename=folder + "/p.py",
+    return WpeSession(str(tmp_path), PY_PROG, filename=folder + "/" + name,
                       wait=1.5, env_extra=env)
 
 
@@ -278,21 +278,35 @@ def test_pdb_stops_on_the_line_of_a_file_in_a_folder_with_a_blank(tmp_path):
         w.key(ALT_X, delay=0.5)
 
 
-def test_pdb_is_told_when_the_folder_holds_a_comma(tmp_path):
-    """pdb reads a comma in the path as the start of a condition and no form
-    of "b" can express it: the editor refuses the place and says so."""
+def test_pdb_stops_in_a_folder_with_a_comma_and_is_not_sent_the_folder(tmp_path):
+    """pdb reads a comma in the path as the start of a condition, so it is
+    given the path from the script's folder, which has none."""
     _need("python3")
     sent = _tee_debugger(tmp_path, "python3")
     with _py_session(tmp_path, "a,b", sent) as w:
         _py_break_and_run(w)
-        assert _wait_for(w, lambda: _refusal_said(tmp_path, "a,b/p.py"),
+        assert _wait_for(w, lambda: w.mark_line() == PY_BREAK_LINE,
+                         START_TIMEOUT_S), \
+            "pdb should stop on line %d:\n%s" % (PY_BREAK_LINE, _screen(w))
+        assert "b p.py:%d" % PY_BREAK_LINE in _sent_lines(sent), \
+            "\n".join(_sent_lines(sent))
+
+
+def test_pdb_is_told_when_the_files_own_name_holds_a_comma(tmp_path):
+    """No form of "b" can express a comma in the file's own name: the editor
+    refuses the place and says so."""
+    _need("python3")
+    sent = _tee_debugger(tmp_path, "python3")
+    with _py_session(tmp_path, "sub", sent, name="a,b.py") as w:
+        _py_break_and_run(w)
+        assert _wait_for(w, lambda: _refusal_said(tmp_path, "a,b.py"),
                          REFUSAL_SAID_S), \
-            "the editor should say pdb cannot be told the folder:\n%s" \
+            "the editor should say pdb cannot be told the file:\n%s" \
             % _screen(w)
         assert w.mark_line() != PY_BREAK_LINE
         assert _sent_lines(sent), "the stand-in saw nothing: the row is blind"
         assert not _place_command_sent(sent, "a,b"), \
-            "no breakpoint command may name the refused folder:\n%s" \
+            "no breakpoint command may name the refused file:\n%s" \
             % "\n".join(_sent_lines(sent))
 
 

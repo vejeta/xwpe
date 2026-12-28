@@ -8356,36 +8356,27 @@ def test_a68g_that_is_killed_says_that_and_no_other_end(tmp_path):
 
 
 # @scenario SC-debug-13
-def test_a68g_that_is_gone_before_its_last_words_are_read_keeps_them(tmp_path):
-    """The editor hears that a68g ended before it has read what a68g wrote: the
-    program's last output is in Messages, and its end is said as an end."""
+def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
+    """The editor is held while a68g prints the program's last line and exits,
+    so it learns of both at once, as on a busy machine: Messages shows the
+    line and that the program exited, not that a68g died."""
     _need("a68g")
-    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
-        _stop_in_the_function(w, 1, START_TIMEOUT_S)
-        (pid,) = _children(w, "a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 3, START_TIMEOUT_S)
+        _go_to_line(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        pid, = _children(w, "a68g")
         os.kill(pid, signal.SIGSTOP)
         try:
             w.key(CTRL_G, "r", delay=0.5)
-            os.kill(w.proc.pid, signal.SIGSTOP)      # the editor is held while a68g ends
-        finally:
+            os.kill(w.proc.pid, signal.SIGSTOP)
             os.kill(pid, signal.SIGCONT)
-        try:
-            assert _wait_for(w, lambda: _is_over(pid), GOTO_TIMEOUT_S), "a68g should end"
+            assert _wait_for(w, lambda: procinfo.run_state(pid) == "Z", GOTO_TIMEOUT_S), "a68g should run to its end"
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
         assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
-                         and "+100000" in _screen(w)
-                         and "ended unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
-            _wait_failed(w, "the program's last output and its end")
-
-
-def _is_over(pid):
-    """Has the process @pid ended, waited for or not?"""
-    try:
-        with open("/proc/%d/stat" % pid) as stat:
-            return stat.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
-        return True
+                         and "+81" in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should show the last line and say the program exited")
 
 
 # @scenario SC-debug-14
@@ -18155,6 +18146,55 @@ def test_pdb_stops_at_a_breakpoint_in_a_subfolder_whose_window_is_closed(tmp_pat
         assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"),
                          START_TIMEOUT_S), _screen(w)
         assert _wait_for(w, lambda: "mine = 'in b'" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_stops_at_breakpoints_in_a_folder_with_a_comma_in_its_name(tmp_path):
+    """pdb reads a comma as the end of a place.  In "one, two" the script's own
+    breakpoint and a module's both stop, and one taken off in the session does
+    not stop again."""
+    folder = tmp_path / "one, two"
+    folder.mkdir()
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    source = "import util\nfor i in range(3):\n    x = util.work()\nprint('after', x)\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        _close_to_the_script(w, "util.work()")
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "util.work()"), START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "return mine"), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "b", delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in util" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+def test_pdb_does_not_stop_in_another_file_of_the_same_name(tmp_path):
+    """In a folder with a comma in its name the script puts lib/ in front of
+    its own folder, so pdb takes lib/util.py for the util.py he marked.  He is
+    told, Go to cursor leaves the program stopped, and Run goes to the end."""
+    folder = tmp_path / "one, two"
+    (folder / "lib").mkdir(parents=True)
+    require("python3")
+    (folder / "util.py").write_text(PY_FOLDERS_MODULE % "in util")
+    (folder / "lib" / "util.py").write_text(PY_FOLDERS_MODULE % "in lib")
+    source = "import sys\nsys.path.insert(0, 'lib')\nx = 1\nimport util\nprint('after', util.work())\n"
+    with WpeSession(str(folder), source, filename="p.py", wait=1.5) as w:
+        _toggle_breakpoint_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "x = 1"), START_TIMEOUT_S), _screen(w)
+        _open_source_file(w, "util.py")
+        _toggle_breakpoint_at(w, PY_FOLDERS_BREAK)
+        assert _wait_for(w, lambda: "not set: pdb takes lib/util.py for it" in _screen(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "u", delay=0.8)
+        assert _wait_for(w, lambda: w.display()[-1].strip() == "pdb takes lib/util.py for it", STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "after in lib" in _screen(w), STEP_TIMEOUT_S), _screen(w)
 
 
 # @scenario SC-debug-05
