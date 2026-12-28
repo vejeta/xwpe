@@ -8319,6 +8319,34 @@ static int           ws_heap_took;      /* the file r is at went in */
 static int           ws_heap_was_cut;   /* the review is of an earlier start, and that editor ended in the middle of its r */
 static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
 #define WS_HEAP_LEAF "basket"            /* the folder's name, in the checkpoint's folder, for an editor that is killed */
+#define WS_HAND_LEAF "hand"              /* the file r is writing now, by its name below the workspace; the same folder */
+#define WS_HAND_NONE "/"                 /* the record says: no file is half written */
+static char ws_hand_cut[WPE_PATH_SIZE];  /* the file the killed editor's r was writing, "" when none */
+static int  ws_hand_known;               /* that editor kept the record; one of an earlier version did not */
+
+/** ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole. */
+static void ws_hand_say(const char *rel)
+{
+ char at[WPE_PATH_SIZE];
+
+ if (rel && ws_open_path(WS_HAND_LEAF, at, sizeof at) == 0 && wpe_journal_write_unflushed(at, rel, strlen(rel)) != 0)
+  wpe_ai_trace("revert in hand: not written down %s", rel);
+}
+
+/** ws_hand_settle - The review of an earlier start is opened: which file was that editor's revert writing? */
+static void ws_hand_settle(void)
+{
+ char at[WPE_PATH_SIZE], *text = NULL;
+ const char *why;
+ size_t len;
+
+ if (ck_mode != WS_CK_KEPT || ck_back_way || ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 ||
+     wpe_journal_read(at, &text, &len, &why) != 0) return;
+ ws_hand_known = 1;
+ if (strcmp(text, WS_HAND_NONE) == 0 || wpe_path_copy(ws_hand_cut, sizeof ws_hand_cut, text) != 0)
+  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
+ free(text);
+}
 
 /** ws_basket_wanted - Does he want what is removed in the wastebasket?  Options > File Manager says it. */
 static int ws_basket_wanted(void)
@@ -8361,6 +8389,19 @@ static int ws_heap_refused(FENSTER *f, const char *path, const WpeFileOpOutcome 
  return ws_revert_failed(f, "move to the wastebasket", path, strerror(o->err ? o->err : EIO));
 }
 
+/** ws_heap_has_it_already - Does the wastebasket hold these very bytes under the name the file r was writing would take? */
+static int ws_heap_has_it_already(const char *path, const char *rel)
+{
+ char held[WPE_PATH_SIZE];
+ WsIdent here, there;
+ size_t size, held_size;
+
+ if (!rel || !ws_hand_cut[0] || strcmp(rel, ws_hand_cut) != 0 || wpe_path_join(held, sizeof held, ws_heap.path, rel) != 0) return 0;
+ ws_ident_take(path, &here, &size);
+ ws_ident_take(held, &there, &held_size);
+ return here.what == WS_ID_FILE && there.what == WS_ID_FILE && size == held_size && strcmp(here.sha, there.sha) == 0;
+}
+
 /**
  * ws_take_judged - Take away the file r has judged, through the folder it holds open.
  * @f: any window of the editor; @path: the file; @dirfd/@leaf: where it is; @judged: the look it was judged by;
@@ -8379,7 +8420,9 @@ static int ws_take_judged(FENSTER *f, const char *path, int dirfd, const char *l
   return 0;
  }
  if (ws_heap_ready(f, path) != 0) return -1;
- if (wpe_fileop_heap_take(&ws_heap, dirfd, leaf, rel ? rel : leaf, judged, &o) != 0) return ws_heap_refused(f, path, &o);
+ if (ws_heap_has_it_already(path, rel)) {      /* the killed revert had copied it over and not yet taken it away */
+  if (wpe_write_unlink_at(dirfd, leaf) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
+ } else if (wpe_fileop_heap_take(&ws_heap, dirfd, leaf, rel ? rel : leaf, judged, &o) != 0) return ws_heap_refused(f, path, &o);
  ws_heap_in++;
  ws_heap_took = 1;
  return 0;
@@ -8595,11 +8638,21 @@ static int ws_is_still_unreadable(const WpeKeptFile *k)
  return !k->after[0] && k->left != WPE_KEPT_NO_MODE && ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &now, &look) && (long)now == k->left;
 }
 
+/** ws_kept_was_in_hand - Was the killed revert at this file?  Without a record, only a file of his that r moves away can be told. */
+static int ws_kept_was_in_hand(const WpeKeptFile *k)
+{
+ const char *rel = ws_workspace_rel(k->path);
+
+ if (ws_hand_known) return rel && strcmp(rel, ws_hand_cut) == 0;
+ return k->his_over && ws_heap_was_cut;
+}
+
 /**
- * ws_kept_is_half_done - Was the editor killed after r had put his file into the wastebasket and before the old text was back?
+ * ws_kept_is_half_done - Was the editor killed while r was putting this file back?
  *
- * What the user gets: r goes on with that file.  The name is free then, or holds the beginning of the old text; for
- * a change of his own it would be left, and the old text would go with the checkpoint.
+ * What the user gets: r goes on with that file and with no other.  Its name is free then, or holds nothing or the
+ * beginning of the old text; taken for a change of his own it would be left, and the old text would go with the
+ * checkpoint.  A file r had finished, and he cut short since, is his.
  */
 static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t size)
 {
@@ -8609,8 +8662,8 @@ static int ws_kept_is_half_done(const WpeKeptFile *k, const WsIdent *now, size_t
  size_t len;
  int same;
 
- if (!k->his_over || !ws_heap_was_cut) return 0;
- if (now->what == WS_ID_GONE) return 1;
+ if (!ws_kept_was_in_hand(k)) return 0;
+ if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
  if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
  old = ws_read_before_image(snap, &len, &ro);
  if (!old) return 0;
@@ -8640,7 +8693,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
   if (now->what == WS_ID_GONE) return WS_KEPT_BACK;
   break;
  case WPE_KEPT_REMOVED:
-  as_left = now->what == WS_ID_GONE;
+  as_left = now->what == WS_ID_GONE || ws_kept_is_half_done(k, now, size);
   break;
  case WPE_KEPT_CHANGED:
   as_left |= ws_kept_is_half_done(k, now, size);
@@ -8854,7 +8907,7 @@ static int ws_kept_finish_half(FENSTER *f, const WpeKeptFile *k)
  size_t size;
  int back = 0;
 
- if (k->what != WPE_KEPT_CHANGED) return 0;
+ if (k->what != WPE_KEPT_CHANGED && k->what != WPE_KEPT_REMOVED) return 0;
  ws_ident_take(k->path, &now, &size);
  if (!ws_kept_is_half_done(k, &now, size)) return 0;
  if (now.what == WS_ID_GONE) back = ws_heap_give_back(f, k->path);
@@ -8876,7 +8929,7 @@ static int ws_kept_finish_halves(FENSTER *f)
 {
  int i, left = 0;
 
- for (i = 0; ck_mode == WS_CK_KEPT && ws_heap_was_cut && i < ck_kept.n; i++)
+ for (i = 0; ck_mode == WS_CK_KEPT && (ws_heap_was_cut || ws_hand_cut[0]) && i < ck_kept.n; i++)
   if (ws_kept_finish_half(f, &ck_kept.file[i]) != 0) left++;
  return left;
 }
@@ -9230,7 +9283,8 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
- ws_heap_was_cut = 0;
+ ws_heap_was_cut = ws_hand_known = 0;
+ WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
  ck_back_way = 0;
 }
 
@@ -9640,7 +9694,12 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  ws_back_before(path, kind, &way, &text, &len);
  way.own_text = ws_text_is_the_runs_own(path);
  ws_heap_took = ws_heap_stopped = 0;
+ if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS) {      /* an old text is written there */
+  ws_hand_say(ws_workspace_rel(path));
+  wpe_ai_mock_hold("in-hand");
+ }
  rc = ws_revert_path(f, path, kind);
+ if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS && rc == 0) ws_hand_say(WS_HAND_NONE);
  ws_remains_fresh = 0;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
  if (rc == 0 && kind == WPE_CK_CREATED) ws_made_folders_go(path);
@@ -19646,6 +19705,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
   return 0;
  }
  ws_added_settle(f);
+ ws_hand_settle();
  ws_heap_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;

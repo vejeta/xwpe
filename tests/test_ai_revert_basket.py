@@ -391,6 +391,104 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
         assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
 
 
+def _killed_at(ws, hold, tmp_path):
+    """r, and the editor is killed where it stands at @hold."""
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "%s=%s" % (hold, fifo)
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold " + hold in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+
+
+def _next_start(ws, key):
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        if key == "r":
+            return _r(ws)
+        ws.answer(key)
+        assert wait_until(s, lambda: "changeset keep all" in ws.trace(), 40, what="the answer"), shown(s)
+        s._drain(1.0)
+        return shown(s)
+
+
+def _a_tracked_one(tmp_path, command="echo run > 0.txt"):
+    ws = _ws(tmp_path, command)
+    (ws.dir / "0.txt").write_text("one\ntwo\n")
+    ws.commit("0.txt")
+    return ws
+
+
+# @scenario SC-ai-revert-basket-24
+@pytest.mark.parametrize("key", ["r", "a"])
+@pytest.mark.parametrize("left", ["empty", "beginning", "his-own-text", "a-link", "a-folder", "no-record"])
+def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left):
+    """Killed with a tracked file emptied or half written: r, and a too, finish it.  A text that is no beginning of
+    the old one, a link and a folder are the user's and stay.  A checkpoint without the record of the file in hand,
+    as an earlier version left it, is read as before: the empty file is not written."""
+    ws = _a_tracked_one(tmp_path)
+    _killed_at(ws, "in-hand", tmp_path)
+    there = ws.dir / "0.txt"
+    there.write_text({"beginning": "one\n", "his-own-text": "mine\n"}.get(left, ""))
+    if left in ("a-link", "a-folder"):
+        there.unlink()
+        there.symlink_to("nowhere") if left == "a-link" else there.mkdir()
+    elif left == "no-record":
+        records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+        assert len(records) == 1, records
+        records[0].unlink()
+    screen = _next_start(ws, key)
+    if left == "a-link":
+        assert there.is_symlink() and os.readlink(there) == "nowhere", screen
+    elif left == "a-folder":
+        assert there.is_dir(), screen
+    else:
+        want = {"his-own-text": "mine\n", "no-record": ""}.get(left, "one\ntwo\n")
+        assert there.read_text() == want, screen
+
+
+# @scenario SC-ai-revert-basket-25
+@SECOND_DISK
+@pytest.mark.parametrize("key", ["r", "a"])
+def test_a_file_r_had_finished_and_he_then_cut_short_stays(tmp_path, other_disk, key):
+    """r had put d/a.txt back and was killed at another file, which the record names.  What he then cuts off d/a.txt
+    is his doing.  The state is made from a kill at d/a.txt: its old text back, the record at the next file."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket and there is no kill to make
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one\nand its end\n")
+    _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    _killed_at(ws, "his-in-basket", tmp_path)
+    records = list((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    assert len(records) == 1 and records[0].read_text() == "d/a.txt", records
+    records[0].write_text("another.txt")
+    there.write_text("the old one\n")
+    screen = _next_start(ws, key)
+    assert there.read_text() == "the old one\n", screen
+
+
+# @scenario SC-ai-revert-basket-26
+@SECOND_DISK
+def test_a_kill_after_the_copy_to_the_basket_goes_on(tmp_path, other_disk):
+    """The wastebasket is on another disk and the editor ended between the copy and the removal: the basket holds the
+    bytes already, so r takes the step as done and puts the old text back."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    if not reports_birth_time(tmp_path):
+        return          # no file is known for his, so none goes to the wastebasket
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    _killed_at(ws, "his-in-basket", tmp_path)
+    (ws.dir / "d" / "a.txt").write_text(HIS)
+    screen = _next_start(ws, "r")
+    assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+    assert open(os.path.join(basket, "ws-reverted", "d", "a.txt")).read() == HIS, _held(basket)
+
+
 @pytest.fixture
 def other_disk():
     """A home, and so a wastebasket, on another file system than the project: a file goes in by a copy."""
