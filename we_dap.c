@@ -1337,6 +1337,25 @@ static void dap_run_after_start(e_dap_session *s)
 }
 
 /**
+ * dap_stop_is_beside_the_focus - Is this the stop of a thread the adapter
+ * does not mean to be shown?
+ * @s: the session; @body: the `stopped` event's body.
+ *
+ * lldb-dap tells every thread that has a reason to be stopped, one event each
+ * in the order of its threads, and marks all but the one in focus with
+ * preserveFocusHint.  After a step, a thread that a Pause stopped before
+ * still has its SIGSTOP and may be told first: showing it would leave the
+ * step's own line unmarked and the Stack window with the old frames.  The
+ * event in focus is always among them.
+ * Return: 1 when the event is to be left alone.
+ */
+static int dap_stop_is_beside_the_focus(const e_dap_session *s,
+                                        struct json_object *body)
+{
+ return s->lldb && obj_bool(body, "preserveFocusHint");
+}
+
+/**
  * dap_stop_event - The adapter says the program stopped.
  * @s: the session; @body: the `stopped` event's body.
  *
@@ -1415,6 +1434,8 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
 
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
+ if (dap_stop_is_beside_the_focus(s, body))
+  return;
  dap_note_panic_hit(s, body);
  if (dap_out_met_by_another(s, body))
   return;
@@ -3122,6 +3143,21 @@ static void dap_send_configuration_done(e_dap_session *s)
 }
 
 /**
+ * dap_take_thread_baseline - Ask for the threads once, right after the start.
+ * @s: the session.
+ *
+ * lldb-dap answers the first `threads` request of a session with the list it
+ * had at the launch, whenever that request comes.  Taken here and left unread,
+ * so that a later question (Pause looking for the thread that runs his code)
+ * gets the threads there are then, and finds a thread the program has started.
+ */
+static void dap_take_thread_baseline(e_dap_session *s)
+{
+ if (s->lldb)
+  (void)dap_send(s, "threads", NULL);
+}
+
+/**
  * dap_add_panic_breakpoints - Add the runtime's panic entry to the start's
  * function breakpoints, once for each name it goes by (a name list separated
  * by ";": gdb takes the qualified one, lldb the bare one, and the one the
@@ -3325,6 +3361,7 @@ static void dap_start_advance(e_dap_session *s)
    break;
   case DAP_STEP_CONFIGURED:
    s->step = DAP_STEP_READY;
+   dap_take_thread_baseline(s);
    dap_run_after_start(s);
    break;
   default:

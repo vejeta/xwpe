@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Rust under lldb-dap, a program with several threads: the first Pause could say
+  that no line of your own is on the stack while one of your threads ran your
+  loop, and a step in the thread Pause had found could mark nothing and show the
+  old stack.  Both mark your line.
 * Pause in a Go program that computes, on a busy machine, said now and then that
   no line of your own is on the stack, and marked none.  It marks your line.
 * The manual says where Pause stops a Python script that sleeps: on the line of

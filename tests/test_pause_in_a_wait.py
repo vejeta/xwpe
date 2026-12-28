@@ -590,6 +590,54 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
                           what="the step's own stop in the worker's code"), _text(w)
 
 
+# As RUST_WORKER, with a thread that waits in libc only started before the worker: Pause stops on
+# that one, and the editor has to look for the thread that runs his code among those there are now.
+RUST_IDLE_AND_WORKER = RUST_WORKER.replace(
+    "    fn syscall(", "    fn pause();\n    fn syscall(").replace(
+    "    unsafe { pthread_create(&mut t,",
+    "    let idle: extern \"C\" fn(*mut u8) -> *mut u8 =\n"
+    "        unsafe { std::mem::transmute(pause as *const ()) };\n"
+    "    unsafe { pthread_create(&mut t, std::ptr::null(), idle, std::ptr::null_mut()); }\n"
+    "    unsafe { pthread_create(&mut t,")
+RUST_IDLE_AND_WORKER_LINES = tuple(line + 1 for line in RUST_WORKER_LINES)
+STEPS_IN_THE_WORKER = 4
+STOP_SHOWN = "stop shown line"                 # the editor's line when a stop has been shown
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
+def test_steps_in_a_thread_pause_found_mark_each_stop(tmp_path, adapter, tool):
+    """Pause stops a thread with no line of his, the editor marks the line of
+    the thread that runs his code, and every F8 from there marks where that
+    thread stands: not the stopped thread's old signal, and not nothing."""
+    require("rustc", tool)
+    trace = tmp_path / "ui.trace"
+    loop_lines = RUST_IDLE_AND_WORKER_LINES[1:]          # the two statements of the loop
+    with WpeSession(str(tmp_path), RUST_IDLE_AND_WORKER, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter,
+                               "XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in RUST_IDLE_AND_WORKER_LINES, PAUSE_STOP_S,
+                          what="the mark on the worker's loop"), _text(w)
+        marks = []
+        for _ in range(STEPS_IN_THE_WORKER):
+            shown = trace.read_text().count(STOP_SHOWN)
+            w.key(F8, delay=0.5)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_STOP_S, count=shown + 1), \
+                "no stop shown after F8:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() in loop_lines, PAUSE_STOP_S,
+                              what="the step's own stop in the worker's loop"), _text(w)
+            marks.append(w.mark_line())
+        assert set(marks) == set(loop_lines), "the steps stood on %s:\n%s" % (marks, _text(w))
+
+
 # F8 off the end of his comparator, called by the library's sort, leaves the library and stands in
 # his code again; it never runs the program on.
 SORT_RUST = ("fn main() {\n    let mut v = vec![3, 1, 2];\n    v.sort_by(|a, b| {\n"
