@@ -245,6 +245,24 @@ static int e_t_paste_swallows_lf(int c)
 static int s_t_decoder_paste = 0;
 static void e_t_paste_text_mode(int on);
 static int e_t_bytes_behind(void);
+static int e_t_keys_read_ahead(void);
+
+/* The bytes of the streaming paste taken so far, and when it began, on the
+   loop's clock. */
+static long s_t_paste_bytes = 0;
+static long s_t_paste_since_ms = 0;
+
+/* A paste that takes longer than this says in the bottom row how much of it
+   has come, and says it again at this pace.  Its size is not known before
+   its end.  No key ends it early: a paste may hold an Esc as text, and the
+   terminal sends what the user types in the same stream. */
+#define E_T_PASTE_PROGRESS_MS 1000L
+#define E_T_PASTE_PROGRESS_PACE_MS 250L
+#define E_T_PASTE_PROGRESS_ROOM 64
+#define E_T_BYTES_PER_KB 1000L
+static char s_t_paste_progress[E_T_PASTE_PROGRESS_ROOM];
+static int s_t_paste_progress_shown = 0;
+static long s_t_paste_progress_due_ms = 0;
 
 /* A paste is over when its end mark comes, or when a key that begins with
    Esc and is no paste mark comes.  Silence never ends it, however long: a
@@ -285,8 +303,42 @@ static void e_t_paste_set(int on)
  e_t_paste_text_mode(on);
  s_t_paste_last_ms = (long)wpe_clock_ms();
  s_t_paste_key_gap_ms = 0;
+ if (on)
+ {
+  s_t_paste_bytes = 0;
+  s_t_paste_since_ms = s_t_paste_last_ms;
+  s_t_paste_progress_due_ms = s_t_paste_since_ms + E_T_PASTE_PROGRESS_MS;
+ }
  if (wpe_paint_keys_kept() == 0)
   g_bracketed_paste = on;
+}
+
+/** e_t_status_uncover - Take the paste's line off the status row. */
+static void e_t_status_uncover(void)
+{
+ e_status_over(NULL);                      /* the line kept below, if it is still kept, shows again */
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_pr_uul(WpeEditor->fb);
+  e_refresh();
+ }
+}
+
+/**
+ * e_t_status_cover - Draw a line of the paste over the status row.
+ * @line: a line that stays in place while it is shown.
+ *
+ * The bottom row is the editor's even while a box is open over the text, so
+ * the line is drawn at once, not kept until the screen is free.  It lies
+ * over the kept line and leaves it to its owner.
+ */
+static void e_t_status_cover(const char *line)
+{
+ if (WpeEditor == NULL || WpeEditor->fb == NULL)
+  return;
+ e_status_over(line);
+ e_status_paint(WpeEditor->fb, line);
+ e_refresh();
 }
 
 /**
@@ -300,16 +352,38 @@ static void e_t_paste_note_clear(void)
  if (!s_t_paste_note_shown)
   return;
  s_t_paste_note_shown = 0;
- e_status_over(NULL);                      /* the line kept below, if it is still kept, shows again */
- if (WpeEditor && WpeEditor->fb)
- {
-  e_pr_uul(WpeEditor->fb);
-  e_refresh();
- }
+ e_t_status_uncover();
 }
 
 /**
- * e_t_paste_note_due - Say on the status row that the paste has gone silent.
+ * e_t_paste_progress_say - Say how much of a long paste has come.
+ * @now: the loop's clock.
+ *
+ * What the user gets: a paste still coming after a second is seen to be
+ * going on, with a count that grows.
+ */
+static void e_t_paste_progress_say(long now)
+{
+ if (now < s_t_paste_progress_due_ms)
+  return;
+ s_t_paste_progress_due_ms = now + E_T_PASTE_PROGRESS_PACE_MS;
+ WPE_FMT_SHOWN(s_t_paste_progress, "Pasting: %ld kB so far",
+               s_t_paste_bytes / E_T_BYTES_PER_KB);
+ s_t_paste_progress_shown = 1;
+ e_t_status_cover(s_t_paste_progress);
+}
+
+/** e_t_paste_progress_clear - The paste is over: its count goes. */
+static void e_t_paste_progress_clear(void)
+{
+ if (!s_t_paste_progress_shown)
+  return;
+ s_t_paste_progress_shown = 0;
+ e_t_status_uncover();
+}
+
+/**
+ * e_t_paste_note_due -Say on the status row that the paste has gone silent.
  *
  * What the user gets: a terminal that lost the end mark leaves its keys as
  * text; after one second without a byte the row says so and says what ends
@@ -322,14 +396,7 @@ static void e_t_paste_note_due(void)
  if ((long)wpe_clock_ms() < s_t_paste_last_ms + E_T_PASTE_SILENT_MS)
   return;
  s_t_paste_note_shown = 1;
- if (WpeEditor == NULL || WpeEditor->fb == NULL)
-  return;
- /* The bottom row is the editor's even while a box is open over the text, so
-    the note is drawn at once, not kept until the screen is free.  It lies
-    over the kept line and leaves it to its owner. */
- e_status_over(E_T_PASTE_NOTE);
- e_status_paint(WpeEditor->fb, E_T_PASTE_NOTE);
- e_refresh();
+ e_t_status_cover(E_T_PASTE_NOTE);
 }
 
 /**
@@ -350,6 +417,7 @@ static void e_t_paste_byte_came(int begins_key)
   s_t_paste_key_gap_ms = s_t_paste_note_shown ? E_T_PASTE_SILENT_MS : 0;
  s_t_paste_last_ms = now;
  e_t_paste_note_clear();
+ e_t_paste_progress_say(now);
 }
 
 /**
@@ -362,6 +430,7 @@ static void e_t_paste_over(void)
  s_t_decoder_paste = 0;
  e_t_paste_text_mode(0);
  e_t_paste_note_clear();
+ e_t_paste_progress_clear();
 }
 
 /* How a streaming paste's owed paint is asked for: when the bytes ready are
@@ -734,6 +803,7 @@ static void e_t_curses_face(void)
 #ifdef NCURSES
  e_u_half_key_ms = e_t_half_key_ms;
  e_u_paste_text_take = e_t_paste_take_text;
+ e_u_keys_read_ahead = e_t_keys_read_ahead;
 #endif
 }
 
@@ -2665,6 +2735,99 @@ static long e_t_input_deadline(void)
  return(key_at);
 }
 
+#ifdef NCURSES
+/* A paste is read by the editor itself, a block at a time: curses asks the
+   system once for each byte, which made a large paste take long.  What
+   curses had already taken is its own queue's, at most this many bytes
+   (ncurses queues 137), and it hands those out first: with function keys
+   off, as they are between the paste marks, each read through curses takes
+   one from the queue and adds none, so after this many the queue is empty. */
+#define E_T_CURSES_QUEUE_MAX 256
+#define E_T_BLOCK_MAX 4096
+/* The longest byte string a terminal description gives a key. */
+#define E_T_KEY_STRING_MAX 16
+
+static unsigned char s_t_block[E_T_BLOCK_MAX];
+static int s_t_block_at, s_t_block_len;
+
+/** e_t_block_left - How many bytes read from the terminal are still to take. */
+static int e_t_block_left(void)
+{
+ return(s_t_block_len - s_t_block_at);
+}
+
+/**
+ * e_t_block_fill - Add to the block what the terminal has now, with no wait.
+ */
+static void e_t_block_fill(void)
+{
+ int left = e_t_block_left();
+ ssize_t n;
+
+ memmove(s_t_block, s_t_block + s_t_block_at, (size_t)left);
+ s_t_block_at = 0;
+ s_t_block_len = left;
+ if (wpe_fd_readable_now(STDIN_FILENO) != WPE_FD_READABLE)
+  return;
+ n = read(STDIN_FILENO, s_t_block + left, sizeof s_t_block - (size_t)left);
+ if (n > 0)
+  s_t_block_len += (int)n;
+}
+
+/**
+ * e_t_block_take - The next byte of the block, or the key it begins.
+ *
+ * Inside a paste every byte is text.  Behind the end mark the block holds
+ * what the user typed: the bytes of a key the terminal description names
+ * come out as that key, as curses hands them over, when they are all there.
+ * Return: the byte, or the curses key code.
+ */
+static int e_t_block_take(void)
+{
+ char name[E_T_KEY_STRING_MAX + 1];
+ int n = 0, key = -1;       /* -1: the bytes so far only begin a key */
+
+ if (s_t_decoder_paste ||s_t_block[s_t_block_at] == '\0')
+  return(s_t_block[s_t_block_at++]);
+ while (key < 0 && n < E_T_KEY_STRING_MAX)
+ {
+  if (n == e_t_block_left())
+   e_t_block_fill();
+  if (n == e_t_block_left())
+   break;
+  name[n] = (char)s_t_block[s_t_block_at + n];
+  name[++n] = '\0';
+  key = key_defined(name);
+ }
+ if (key <= 0)
+  return(s_t_block[s_t_block_at++]);
+ s_t_block_at += n;
+ return(key);
+}
+
+/**
+ * e_t_block_after - Curses gave @c: inside a paste, read what follows it in
+ * one block.
+ * @c: a byte, a curses key code or E_T_NO_BYTE.
+ */
+static void e_t_block_after(int c)
+{
+ if (s_t_decoder_paste && c != E_T_NO_BYTE && c <= KEY_CODE_YES &&
+     s_t_paste_bytes >= E_T_CURSES_QUEUE_MAX)
+  e_t_block_fill();
+}
+#endif
+
+/** e_t_keys_read_ahead - Bytes the editor holds that it has not yet taken. */
+static int e_t_keys_read_ahead(void)
+{
+#ifdef NCURSES
+ return(e_t_block_left());
+#else
+ return(0);
+#endif
+}
+
 /**
  * e_t_next_byte - Take the next byte, or curses key code, off the keyboard.
  * @mode: E_T_READ_NO_WAIT to take only what is already typed, E_T_READ_BLOCK
@@ -2673,7 +2836,9 @@ static long e_t_input_deadline(void)
  * The one call of this file that reads the keyboard, and it takes no number
  * of milliseconds: a blocking read ends at the moment the decoder gives up a
  * half arrived Esc (and never earlier), or has no end when the decoder holds
- * nothing with a deadline.  A curses key code is tagged here, and only here,
+ * nothing with a deadline.  What a paste's block still holds comes first;
+ * with the block empty curses reads, which is also where a resize is
+ * noticed.  A curses key code is tagged here, and only here,
  * so it is never taken for a byte or a letter.
  * Return: the byte or tagged key code, or E_T_NO_BYTE when none came.
  */
@@ -2696,9 +2861,17 @@ static int e_t_next_byte(int mode)
    wait = (int)left;
   }
  }
- timeout(wait);
- c = getch();
- timeout(-1);
+ if (e_t_block_left() > 0)
+  c = e_t_block_take();
+ else
+ {
+  timeout(wait);
+  c = getch();
+  timeout(-1);
+  e_t_block_after(c);
+ }
+ if (s_t_decoder_paste && c != E_T_NO_BYTE)
+  s_t_paste_bytes++;
  e_t_sequence_note(c);
  return(e_t_curses_tag(c));
 #else
@@ -3349,6 +3522,8 @@ static int e_t_input_is_gone(void)
  int pending = 0;
  int ready = wpe_fd_readable_now(STDIN_FILENO);
 
+ if (e_t_keys_read_ahead() > 0)
+  return(0);                    /* keys already read are still to take */
  if (ready == WPE_FD_NOT_READABLE)
   return(0);                    /* nothing to read yet: the user is idle */
  if (ready == WPE_FD_INVALID)
@@ -4159,7 +4334,8 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
  */
 static int e_t_bytes_behind(void)
 {
- return(wpe_fd_readable_now(STDIN_FILENO) == WPE_FD_READABLE);
+ return(e_t_keys_read_ahead() > 0 ||
+        wpe_fd_readable_now(STDIN_FILENO) == WPE_FD_READABLE);
 }
 
 /**

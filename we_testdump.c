@@ -631,6 +631,8 @@ static int dump_keyboard_pending(void)
 {
  int n = 0;
 
+ if (e_u_keys_read_ahead != NULL && e_u_keys_read_ahead() > 0)
+  return 1;
  if (ioctl(STDIN_FILENO, FIONREAD, &n) == 0 && n > 0)
   return 1;
  return 0;

@@ -1690,6 +1690,9 @@ extern int (*e_u_paste_given_back)(int state);
    returned.  Line ends, Tabs, control bytes and every key stay for the key
    reader.  Assigned by the console only; NULL elsewhere. */
 extern int (*e_u_paste_text_take)(unsigned char *out, int room);
+/* Bytes of the keyboard the editor has read and not yet taken: keys that wait
+   although the system says nothing is there.  NULL where it reads no ahead. */
+extern int (*e_u_keys_read_ahead)(void);
 /* Whether a paste is streaming as the console's decoder sees it (we_term.c),
    0 on the display that has no such decoder. */
 int e_t_paste_decoding(void);
