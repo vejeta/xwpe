@@ -31,6 +31,9 @@ typedef enum { CK_UNKNOWN, CK_ABSENT, CK_LISTED, CK_HELD } CkState;
 /** How far a folder was read. */
 typedef enum { CK_F_NONE, CK_F_LISTED, CK_F_CUT, CK_F_REFUSED, CK_F_ABSENT, CK_F_UNREAD } CkFolder;
 
+/** What a folder that was silent at the checkpoint said when the review asked it again. */
+typedef enum { CK_NOT_ASKED, CK_ANSWERS, CK_NO_ANSWER } CkAnswer;
+
 /** What a folder's state says about a name that the folder did not list. */
 typedef enum { CK_UNDER_ABSENT, CK_UNDER_MOVED, CK_UNDER_UNSAID } CkUnder;
 
@@ -41,6 +44,7 @@ typedef struct {
  int      is_folder;
  CkFolder folder;         /* a folder: how far it was read */
  int      silent;         /* a folder that did not answer: nothing at or below it is looked at */
+ CkAnswer answer;         /* silent at the checkpoint: what it said when this review asked it */
  int      hidden;         /* a source of identity only: never a row */
  int      ignored;        /* a file git ignores: present and known, never a row */
  int      root_link;      /* a watched root: it was a link at the checkpoint */
@@ -459,8 +463,33 @@ static int ck_is_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
 }
 
 /**
- * ck_under_silent - Is @path, or a folder above it, one that did not answer
- * the checkpoint's walk or the review's?
+ * ck_then_still_silent - Is the folder @dir, silent at the checkpoint, silent
+ * now too?
+ * @below: a name in it is judged; 0 when the folder itself is.
+ *
+ * What the user gets: a mount that was only slow, or that came back, keeps no
+ * write of the run out of the review.  It is asked once a review, and only for
+ * a name in it that the record knows.
+ */
+static int ck_then_still_silent(WpeCkRecord *r, const char *dir, int below)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CK_READ_WHAT);
+ CkEntry *e = ck_find(r, WPE_CK_THEN, dir);
+ WpeReadOutcome ro;
+ DIR *d;
+
+ if (!e || !e->silent) return 0;
+ if (!below) return 1;
+ if (e->answer == CK_NOT_ASKED) {
+  d = wpe_read_folder(dir, &ask, &ro);
+  e->answer = d ? CK_ANSWERS : CK_NO_ANSWER;
+  if (d) closedir(d);
+ }
+ return e->answer == CK_NO_ANSWER;
+}
+
+/**
+ * ck_under_silent - Is @path, or a folder above it, one that does not answer?
  *
  * What the user gets: the review names a dead mount once and then leaves every
  * name in it alone, where one look at such a name would hold the editor.  A
@@ -469,9 +498,11 @@ static int ck_is_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
 static int ck_under_silent(WpeCkRecord *r, const char *path)
 {
  char p[WPE_PATH_SIZE];
+ int below = 0;
  if (WPE_FMT_WHOLE(p, "%s", path) != WPE_FMT_OK) return 0;
  do {
-  if (ck_is_silent(r, WPE_CK_NOW, p) || ck_is_silent(r, WPE_CK_THEN, p)) return 1;
+  if (ck_is_silent(r, WPE_CK_NOW, p) || ck_then_still_silent(r, p, below)) return 1;
+  below = 1;
  } while (ckrec_parent(p));
  return 0;
 }
@@ -1258,6 +1289,10 @@ void wpe_ckrec_then_begin(WpeCkRecord *r)
 /** wpe_ckrec_now_begin - The review starts again: forget what the last look at "now" found. */
 void wpe_ckrec_now_begin(WpeCkRecord *r)
 {
+ CkSide *then = ck_side(r, WPE_CK_THEN);
+ int i;
+
+ for (i = 0; i < then->n; i++) then->e[i].answer = CK_NOT_ASKED;
  ck_side_free(&r->side[WPE_CK_NOW]);
  ck_free_notes(r, WPE_CK_NOW);
  free(r->tool_root[WPE_CK_NOW]);

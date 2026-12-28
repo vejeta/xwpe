@@ -856,6 +856,35 @@ def test_the_assistant_leaves_a_dead_mount_of_the_project_out_and_says_so(tmp_pa
     assert "TWO" in _read(tmp_path / "local.txt.ESV")
 
 
+# @scenario SC-editor-end-180
+@dead_mount
+def test_a_write_into_a_mount_that_came_back_is_reviewed_and_reverted(tmp_path, monkeypatch):
+    """The mount is silent at the checkpoint only (a disk that wakes up, a slow server); then the assistant writes
+    a file in it.  The review shows that file and r puts it back."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    (tmp_path / "job.py").write_text("open('go').read()\n")
+    os.mkfifo(str(tmp_path / "go"))
+    env = _assistant_in_the_project(tmp_path, "", "none")
+    env["XWPE_AI_MOCK_REPLY"] = ("TOOL run_command python3 job.py\n@@END@@TURN@@"
+                                 "TOOL write_file mnt/b.txt\nby the run\n@@END@@TURN@@DONE ok")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _type_into(w, "ONE")
+        flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+        file = seen_by(w.proc.pid, str(tmp_path / "mnt" / "b.txt"))
+        flag.unlink()
+        (tmp_path / "go").write_text("")
+        assert wait_until(w, lambda: "question quiet for a second" in _trace(tmp_path).partition("agent done")[2],
+                          ASSISTANT_DEADLINE_S, what="the review's question"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert _read(file) == "by the run\n"
+        assert "mnt/b.txt:1: [AI]" in _screen(w), _screen(w)
+        w.key("r")
+        assert wait_until(w, lambda: _read(file).startswith("bravo two\n"), ASSISTANT_DEADLINE_S,
+                          what="his text back"), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
 def _left_by_an_earlier_editor(state, number):
     """The folder of rescue copies an editor with the process number @number left, with its list."""
     old = state / "rescue" / str(number)
