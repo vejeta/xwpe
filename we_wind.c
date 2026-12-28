@@ -6184,12 +6184,12 @@ void e_pr_line(int y, FENSTER *f)
   else if (fsw && hollow) frb = s->fb->du.fb;
   else if (fsw) frb = s->fb->db.fb;
 /*	else if( (i == s->pt[0].x && y == s->pt[0].y) || (i == s->pt[1].x && y == s->pt[1].y)  */
-  else if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  else if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #else
  for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
-  if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #endif
 /*	if( (i == s->pt[0].x && y == s->pt[0].y) || (i == s->pt[1].x && y == s->pt[1].y)  

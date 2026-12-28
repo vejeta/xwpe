@@ -3721,6 +3721,71 @@ static void check_engine_saw_only_utf8(void)
  }
 }
 
+/**
+ * same_text_rows - A pass over one long line that says the line is the last
+ * call's gets the hits it gets without saying so, and reads the line once.
+ * @sw: the options; with Case sensitive off the engine reads the capitals as
+ * other bytes, without it the line as it is.
+ */
+static void same_text_rows(const char *what, unsigned sw)
+{
+ static unsigned char line[3000 * 8 + 1];
+ int len = (int)sizeof line - 1, from = 0, plain_from = 0, i, rc, plain_rc, hits = 0;
+ const FIND *fd = fd_for("Ab", sw);
+ WpeRowHit hit, plain[64];
+ unsigned long reads;
+
+ for (i = 0; i < len; i++)
+  line[i] = (unsigned char)"xxxxxxAb"[i % 8];
+ line[len] = '\0';
+ for (i = 0; i < 64; i++, plain_from = plain[i - 1].eo)
+ {
+  plain_rc = wpe_rowfind_row(fd, line, len, KIND_BOTH, plain_from, len, 0, &plain[i]);
+  checks++;
+  if (plain_rc != 1)
+   printf("FAIL [%s]: no hit %d\n", what, i), fails++;
+ }
+ (void)wpe_rowfind_row(fd, line, len, KIND_BOTH, 0, len, 0, &hit);
+ reads = wpe_rowfind_test_reads();
+ for (i = 0; i < 64; i++, from = hit.eo)
+ {
+  rc = wpe_rowfind_row(fd, line, len, KIND_BOTH, from, len, WPE_ROWFIND_SAME_TEXT, &hit);
+  hits += rc == 1 && hit.so == plain[i].so && hit.eo == plain[i].eo;
+ }
+ checks += 2;
+ if (hits != 64)
+  printf("FAIL [%s]: %d of 64 hits agree\n", what, hits), fails++;
+ if (wpe_rowfind_test_reads() != reads)
+  printf("FAIL [%s]: the line was read %lu times more\n", what, wpe_rowfind_test_reads() - reads), fails++;
+}
+
+/**
+ * same_text_keeps_the_engine - Over a long line, a call that says the line is
+ * the last call's keeps what the engine works in, for the next hit of the
+ * pass; the first call that does not say so gives it back.
+ */
+static void same_text_keeps_the_engine(void)
+{
+ static unsigned char line[100000 + 1];
+ int len = (int)sizeof line - 1, data, stack, i;
+ const FIND *fd = fd_for("Ab", SW_CASE | SW_REGEX);
+ WpeRowHit hit;
+
+ for (i = 0; i < len; i++)
+  line[i] = (unsigned char)"xxxxxxAb"[i % 8];
+ line[len] = '\0';
+ (void)wpe_rowfind_row(fd, line, len, KIND_BOTH, 0, len, 0, &hit);
+ (void)wpe_rowfind_row(fd, line, len, KIND_BOTH, hit.eo, len, WPE_ROWFIND_SAME_TEXT, &hit);
+ wpe_rowfind_test_held(&data, &stack);
+ checks += 2;
+ if (!data)
+  printf("FAIL [same text keeps the engine]: the match data was freed between hits\n"), fails++;
+ (void)wpe_rowfind_row(fd, line, len, KIND_BOTH, 0, len, 0, &hit);
+ wpe_rowfind_test_held(&data, &stack);
+ if (data || stack)
+  printf("FAIL [same text keeps the engine]: held after the pass, %d %d\n", data, stack), fails++;
+}
+
 int main(void)
 {
  const char *e = getenv("ROWFIND_ITERS");
@@ -3738,6 +3803,9 @@ int main(void)
  setlocale(LC_ALL, "C.UTF-8");
  bound_rows();
  crash_rows();
+ same_text_rows("same text read as it is", SW_CASE);
+ same_text_rows("same text read folded", 0);
+ same_text_keeps_the_engine();
  wpe_rowfind_release();
  check_engine_saw_only_utf8();
  printf("differential: %d rows not settled (PCRE2 gave up, or the bound stopped a slow text)\n",
