@@ -8573,6 +8573,55 @@ def test_a68g_end_is_one_line(tmp_path):
                             START_TIMEOUT_S)
 
 
+# A program that takes a moment to end, so it can be held while the menu opens.
+A68_SHORT_LOOP = (
+    "INT s := 0;\n"
+    "TO 100000 DO s +:= 1 OD;\n"
+    "print ((s, newline))\n"
+)
+
+
+# @scenario SC-debug-13
+def test_a68g_that_ends_behind_an_open_menu_is_an_end_and_no_death(tmp_path):
+    """He opens a menu while his program runs, and it ends behind the menu:
+    Messages says the program exited, never that a68g ended unexpectedly.
+    a68g is gone before the editor shows its last words."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 1, START_TIMEOUT_S)
+        (pid,) = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)                 # held: it cannot end yet
+        try:
+            w.key(CTRL_G, "r", delay=0.5)
+            w.key("\x1b[21~", delay=0.8)             # F10: the menu bar
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        assert _wait_for(w, lambda: not _children(w, "a68g"), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "a68g should end behind the menu")
+        w.key(ESC, delay=0.8)
+        assert _wait_for(w, lambda: "Program exited." in _messages_lines(w)
+                         and "ended unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say the program exited, and no death")
+        assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-13
+def test_a68g_that_is_killed_says_that_and_no_other_end(tmp_path):
+    """a68g killed while it runs his program: one line says how the session ended,
+    and none says that the program exited."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SHORT_LOOP, filename="p.a68", wait=1.5) as w:
+        _stop_in_the_function(w, 1, START_TIMEOUT_S)
+        (pid,) = _children(w, "a68g")
+        os.kill(pid, signal.SIGSTOP)                 # held: it cannot end by itself
+        w.key(CTRL_G, "r", delay=0.5)
+        os.kill(pid, signal.SIGKILL)
+        assert _wait_for(w, lambda: "ended unexpectedly" in " ".join(_messages_lines(w))
+                         and "Program exited" not in _screen(w), GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Messages should say a68g died, and no other end")
+        assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-13
 def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
     """The editor is held while a68g prints the program's last line and exits,
@@ -15398,6 +15447,38 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
             % _screen(w)
         _pdb_stub_release(tmp_path)
         _assert_solid(w, PDB_TOGGLE_LINE, "set while pdb was held")
+
+
+# A pdb that looks at the file's time before every command, as Python 3.13's does on any Python.
+def _pdb_checks_the_file_before_every_command(tmp_path):
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(
+        "import pdb\n"
+        "real = pdb.Pdb.onecmd\n"
+        "def onecmd(self, line):\n"
+        "    getattr(self, '_validate_file_mtime', lambda: None)()\n"
+        "    return real(self, line)\n"
+        "pdb.Pdb.onecmd = onecmd\n")
+    return {"PYTHONPATH": str(tmp_path / "patch")}
+
+
+# A file saved at a stop makes pdb warn in front of its next answer: the warning is not that answer.
+# @scenario SC-debug-49
+def test_pdb_answers_after_a_save_at_a_stop_are_not_refusals(tmp_path):
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py", wait=1.5,
+                    env_extra=_pdb_checks_the_file_before_every_command(tmp_path)) as w:
+        _stop_on(w, PDB_STEPS_BREAK_LINE)
+        _go_to_line(w, PDB_TOGGLE_LINE)
+        w.save()
+        w.key(CTRL_G, "b", delay=0.4)
+        _assert_solid(w, PDB_TOGGLE_LINE, "set after a save")
+        assert _wait_for(w, lambda: "WARNING: file" in " ".join(_messages_lines(w)),
+                         GOTO_TIMEOUT_S), _wait_failed(w, "Messages should pass pdb's warning on")
+        w.save()
+        _add_watch(w, PDB_WATCH)
+        assert _wait_for(w, lambda: _watch_value(w, PDB_WATCH) == 42, GOTO_TIMEOUT_S), \
+            _wait_failed(w, "the watch should show g's value")
 
 
 # @scenario SC-debug-49
