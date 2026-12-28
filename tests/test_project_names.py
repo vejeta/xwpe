@@ -22,6 +22,7 @@ pytestmark = needs("gcc")
 
 ALT_P = "\033p"
 ALT_W = "\033w"
+ALT_N = "\033n"
 LONG_AGO = 1000000000           # a date before anything a row builds
 
 
@@ -95,6 +96,56 @@ def test_a_file_added_in_the_project_window_is_one_file(tmp_path, name):
     p = Project(tmp_path, {"m.c": _main("one"), name: _one("one", 4)},
                 line.split("=", 1)[1].strip())
     assert p.returns() == 4, line
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("second", ["-lm", "-s"])
+def test_an_option_behind_a_name_is_no_part_of_it(tmp_path, second):
+    """As the editors before this one read such a project."""
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 4)}, "a.c b.c",
+                "LIBNAME=\tlibx.a %s\n" % second)
+    project = p.ws / "demo.prj"
+    project.write_text(project.read_text().replace("EXENAME=\tdemo", "EXENAME=\tdemo " + second))
+    assert p.returns() == 4
+    assert (p.ws / "libx.a").exists(), sorted(os.listdir(str(p.ws)))
+    _nothing_to_build(p)
+
+
+def _write_by_add_item(p, last, *keys):
+    """Add Item with @keys pressed in its box, until the project lists @last."""
+    with p.folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as s:
+        _add_item_box(s, ALT_P, "a")
+        for key in keys:
+            s.key(key, delay=0.6)
+        _wait_for(s, re.compile("Added to project"), BUILD_WAIT)
+        s.key("\r", delay=0.6)
+        _wait_member_written(s, p.ws / "demo.prj", last)
+    return (p.ws / "demo.prj").read_text()
+
+
+# @scenario SC-compile-50
+@pytest.mark.parametrize("whole", [False, True], ids=["two-files", "a-file-of-that-name"])
+def test_two_names_typed_as_one_are_two_files_unless_one_has_that_name(tmp_path, whole):
+    files = {"a.c": _main("one", "two"), "b.c": _one("one", 1), "c.c": _one("two", 2)}
+    if whole:
+        files["b.c c.c"] = _one("one", 3) + _one("two", 4)
+    p = Project(tmp_path, files, "a.c")
+    written = _write_by_add_item(p, "c.c", ALT_N, "b.c c.c", "\r")
+    assert ("b.c\\ c.c" if whole else "b.c c.c") in written, written
+    assert p.returns() == (34 if whole else 12)
+
+
+# @scenario SC-compile-50
+def test_the_variables_of_an_option_stay_when_the_project_is_written(tmp_path):
+    """Add Item wrote what they stood for, so a later change of them was lost."""
+    lines = ["CMPFLAGS=\t-g $(INCLUDES)", "LDFLAGS=\t$(LIBS)", "LIBNAME=\t$(NAME).a"]
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": INCLUDES, "inc/h.h": "#define H 1\n",
+                           "0.c": "int z;\n"}, "a.c b.c",
+                "INCLUDES=\t-Iinc\nLIBS=\t-lm\nNAME=\tlibx\n%s\n" % "\n".join(lines))
+    assert p.returns() == 1
+    written = _write_by_add_item(p, "0.c", "\r", "\r")
+    assert all(line + "\n" in written for line in lines), written
+    assert p.returns() == 1
 
 
 # @scenario SC-compile-50

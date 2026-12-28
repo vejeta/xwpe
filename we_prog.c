@@ -10858,29 +10858,46 @@ struct dirfile *e_p_get_args(char *string)
 }
 
 /**
+ * e_prj_name_end - Where the one name in a value ends.
+ *
+ * A comment behind it is no part of it, nor is an option: "libx.a -lm" always
+ * made libx.a.  "\ -" is in the name.
+ */
+static size_t e_prj_name_end(const char *value)
+{
+ size_t i, end = 0;
+
+ if (value[0] == '#' && (!value[1] || isspace((unsigned char)value[1])))
+  return(0);
+ for (i = 0; value[i]; i++)
+ {
+  if (isspace((unsigned char)value[i]))
+   continue;
+  if (end && i > end && (value[i] == '#' || value[i] == '-'))
+   break;
+  if (value[i] == '\\' && value[i + 1])
+   i++;
+  end = i + 1;
+ }
+ return(end);
+}
+
+/**
  * e_prj_get_name - The one file a project variable names: the whole value.
  * @string: the value of EXENAME or LIBNAME.
  *
  * What the user gets: a project "my app.prj" builds "my app", with or without
- * a "\" before the blank.  A comment behind the name is no part of it.
+ * a "\" before the blank.
  * Return: as e_p_get_args, with one word or none.
  */
 static struct dirfile *e_prj_get_name(const char *string)
 {
  char *whole, *text = NULL;
  struct dirfile *df = NULL;
- size_t len;
 
  if (!(whole = WpeStrdup(string)))
   return(NULL);
- if (whole[0] == '#')
-  whole[0] = '\0';
- for (len = 1; whole[0] && whole[len]; len++)
-  if (whole[len] == '#' && isspace((unsigned char)whole[len - 1]))
-   whole[len] = '\0';
- len = strlen(whole);
- while (len > 0 && isspace((unsigned char)whole[len - 1]))
-  whole[--len] = '\0';
+ whole[e_prj_name_end(whole)] = '\0';
  e_interpr_var(whole);
  if ((text = e_prj_word_text(whole)) != NULL)
  {
@@ -10953,13 +10970,18 @@ static struct {
  * Return: the path; before the first build of a session, the one that word
  * and Exedir give.
  */
+static int e_prj_program_path(char *out, size_t sz, struct dirfile *df, const char *exedir);
+
 const char *e_prj_program(void)
 {
  static char fallback[WPE_PATH_SIZE];
+ struct dirfile *df;
 
  if (g_prj.program[0])
   return(g_prj.program);
- wpe_progname_project_program(fallback, sizeof fallback, e_s_prog.exe_name, e_prog.exedir);
+ df = e_s_prog.exe_name ? e_prj_get_name(e_s_prog.exe_name) : NULL;
+ (void)e_prj_program_path(fallback, sizeof fallback, df, e_prog.exedir);
+ if (df) freedf(df);
  return(fallback);
 }
 
@@ -13091,6 +13113,38 @@ static void e_prj_put_file(FILE *fp, const char *name)
 }
 
 /**
+ * e_prj_setting_text - A setting as the project file is to hold it.
+ * @key: its variable; @value: the setting, its $(NAME) replaced.
+ *
+ * What the user gets: Add Item leaves "-g $(INCLUDES)" as he wrote it, so a
+ * later change of INCLUDES still counts.
+ * Return: the file's own text while the setting is what it stands for.
+ */
+static const char *e_prj_setting_text(char *key, const char *value)
+{
+ const char *stands_for = e_find_var(key);
+
+ return(value && stands_for && !strcmp(stands_for, value) ? e_find_var_raw(key) : value);
+}
+
+/**
+ * e_prj_library_written - LIBNAME as the project file is to hold it.
+ *
+ * A build keeps the library as the path it hands to ar; the file's own text
+ * stays while it stands for that path.
+ */
+static const char *e_prj_library_written(void)
+{
+ char path[WPE_PATH_SIZE];
+ struct dirfile *df = e_p_get_var("LIBNAME");
+ int same = df && df->anz > 0 && !wpe_startplan_operand(path, sizeof path, NULL, df->name[0]) &&
+            !strcmp(path, e_prj_library());
+
+ if (df) freedf(df);
+ return(same ? e_find_var_raw("LIBNAME") : e_prj_setting_text("LIBNAME", e_prj_library()));
+}
+
+/**
  * e_prj_print_list - Print the open project's list and settings into its stream.
  * @fp: the stream of the project's file, open for the write.
  */
@@ -13107,12 +13161,12 @@ static void e_prj_print_list(FILE *fp)
  for (i = 0; i < wpe_listsel_count(e_p_df[1], 1); i++)
   e_prj_put_line(fp, "variables", NULL, wpe_listsel_entry(e_p_df[1], i, 1));
  fputc('\n', fp);
- e_prj_put_setting(fp, "CMP", e_s_prog.compiler);
- e_prj_put_setting(fp, "CMPFLAGS", e_s_prog.comp_str);
- e_prj_put_setting(fp, "LDFLAGS", e_s_prog.libraries);
- e_prj_put_setting(fp, "EXENAME", e_s_prog.exe_name);
+ e_prj_put_setting(fp, "CMP", e_prj_setting_text("CMP", e_s_prog.compiler));
+ e_prj_put_setting(fp, "CMPFLAGS", e_prj_setting_text("CMPFLAGS", e_s_prog.comp_str));
+ e_prj_put_setting(fp, "LDFLAGS", e_prj_setting_text("LDFLAGS", e_s_prog.libraries));
+ e_prj_put_setting(fp, "EXENAME", e_prj_setting_text("EXENAME", e_s_prog.exe_name));
  if (e_prj_library()[0])
-  e_prj_put_setting(fp, "LIBNAME", e_prj_library());
+  e_prj_put_setting(fp, "LIBNAME", e_prj_library_written());
  e_prj_put_setting(fp, "CMPSWTCH", e_prj_switch_word());
  wpe_optline_put_quoted(&e_prj_w, fp, "CMPMESSAGE", e_s_prog.intstr);
  fputs("\nFILES=\t", fp);
@@ -13341,6 +13395,38 @@ int e_prj_save_before_close(FENSTER *f)
  }
  f->save = 0;
  return(0);
+}
+
+/** e_prj_file_there - Is there a file called @name, seen from the project's folder? */
+static int e_prj_file_there(const char *name)
+{
+ char folder[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (name[0] == DIRC)
+  return(stat(name, &st) == 0);
+ e_prj_folder(folder, sizeof folder);
+ return(!wpe_path_join(path, sizeof path, folder, name) && stat(path, &st) == 0);
+}
+
+/**
+ * e_prj_typed_files - The files typed in the Name field of Add Item.
+ * @typed: the text.
+ *
+ * What the user gets: "a.c b.c" is two files, as it always was, and
+ * "my file.c" is one when there is a file of that name.  For one still to be
+ * written he types "my\ file.c", as the project file has it.
+ * Return: the names, freed by the caller, or NULL when memory ran out.
+ */
+struct dirfile *e_prj_typed_files(const char *typed)
+{
+ int plain = !strpbrk(typed, " \t\\") || e_prj_file_there(typed);
+ char *text = plain ? e_prj_word_text(typed) : WpeStrdup(typed);
+ struct dirfile *df = text ? e_p_get_args(text) : NULL;
+
+ if (text)
+  FREE(text);
+ return(df);
 }
 
 int e_p_add_df(FLWND *fw, int kind)

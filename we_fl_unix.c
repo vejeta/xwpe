@@ -1469,6 +1469,27 @@ int e_prj_add_file_unique(FLWND *fw, char *ftmp, FENSTER *f)
 }
 
 /**
+ * e_prj_add_named - Add the files the manager's Name field names.
+ * @fw: the project's list; @named: the text, freed here; @f: the manager.
+ *
+ * What the user gets: "b.c c.c" typed there adds both, unless one file has
+ * that whole name.
+ */
+static void e_prj_add_named(FLWND *fw, char *named, FENSTER *f)
+{
+  struct dirfile *files = named ? e_prj_typed_files(named) : NULL;
+  char *one;
+  int k;
+
+  FREE(named);
+  for (k = 0; files && k < files->anz; k++)
+    if ((one = WpeStrdup(files->name[k])) == NULL || e_prj_add_file_unique(fw, one, f))
+      break;
+  if (files)
+    freedf(files);
+}
+
+/**
  * WpeFileNameTake - Keep the name of the file picked in the manager.
  * @f: the manager's window; @filen: a buffer of WPE_NAME_SIZE bytes;
  * @name: the picked entry or typed name.
@@ -2545,7 +2566,7 @@ int WpeHandleFileManager(ECNT * cn)
             ftmp = wpe_fmt_dup("%s%s", f->dirct, filen);
           if (ftmp == NULL)
             e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-          e_prj_add_file_unique(fw, ftmp, f);
+          e_prj_add_named(fw, ftmp, f);
           c = AltN;
         }
         break;

@@ -87,8 +87,12 @@ A blank inside a word is written with a @samp{\} before it, as in a
 Makefile: @code{FILES = main.c my\ file.c} is two files, and
 @code{CMPFLAGS = -Imy\ headers} is one option.  Quotes, a @samp{\} and a
 @samp{$} of a name are written the same way.  The project window shows
-and takes plain names and writes the @samp{\} itself.  @code{EXENAME} and
-@code{LIBNAME} name one file each and need none.
+plain names and writes the @samp{\} itself.  Two names with a blank
+between them in the Name field of Add Item are two files, unless there is a file of that whole name.
+@code{EXENAME} and @code{LIBNAME} name one file each and need no @samp{\}; an
+option behind the name, as in @samp{libx.a -lm}, is left out.  When the
+project window writes the file, options with a variable, such as
+@samp{-g $(INCLUDES)}, stay as you wrote them.
 
 @cindex object files of a project
 Each file of @code{FILES} becomes an object named after it, @file{b.c}
