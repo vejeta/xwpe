@@ -544,20 +544,18 @@ AGAIN = {
 
 @pytest.mark.parametrize("what", list(AGAIN))
 def test_what_is_done_again_and_again_does_not_fill_the_pane(tmp_path, home, what):
-    turns = 120 if what == "ever new settings" else 12
-    run = Session(tmp_path, home, plant=_later("i=0; while [ $i -lt %d ]; do i=$((i+1)); %s; sleep %s; done" %
-                                               (turns, AGAIN[what], "0.02" if turns > 100 else "0.4")))
-    os.mkfifo(run.ws / "go")
+    many = what == "ever new settings"            # all of them at once: one look meets them all
+    run = Session(tmp_path, home)
     with run.editor() as s:
         run.start(s)
-        sh("git config user.nick me", run.ws)
-        (run.ws / "go").write_text("")
-        assert wait_until(s, lambda: (run.ws / "went").exists(), WAIT_S, what="the last turn")
-        s._drain(1.5)
+        for turn in range(1, 2 if many else 9):
+            sh("for i in $(seq %d %d); do %s; done" % (turn, 120 if many else turn, AGAIN[what]), run.ws)
+            assert wait_until(s, lambda: not (run.ws / ".git" / "commondir").exists(), SEEN_S, what="the look")
+            s._drain(0.6)                         # longer than from one look to the next
         run.end_engine(s)
     lines = run.said().count("[AI]")
     #: three lines and the one that says no more come; forty such lines in all
-    assert lines <= (41 if turns > 100 else 4), "%d lines\n%s" % (lines, run.said())
+    assert lines <= (41 if many else 4), "%d lines\n%s" % (lines, run.said())
     assert "not named again" in run.said() or "The rest is not named" in run.said() or \
         "without another line" in run.said(), run.said()
     assert not (run.ws / ".git" / "commondir").exists()

@@ -662,13 +662,15 @@ int wpe_git_scan(const char *root, WpeGitScan *s)
 int wpe_git_walk_begin(WpeGitWalk *k, const char *root)
 {
  char real[WPE_PATH_SIZE];
- struct stat st;
+ WpeSeenIdent ident;
+ WpeSeen seen;
 
  memset(k, 0, sizeof *k);
  k->found.wide = 1;
- if (!realpath(root, real) || lstat(real, &st) != 0 || !S_ISDIR(st.st_mode))
+ if (!realpath(root, real) || wpe_seen_look_name(real, 0, &seen) != 0 || wpe_seen_kind(&seen) != S_IFDIR)
   return -1;
- k->dev = st.st_dev;
+ wpe_seen_ident_of_seen(&seen, &ident);
+ k->dev = ident.ident_dev;
  /* the root itself can be the git folder, as in gs_scan */
  if (gs_is_bare(real) && gs_add(&k->found, WPE_GIT_BARE, 0, real, real, real, "") != 0)
   return -1;
