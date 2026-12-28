@@ -15,19 +15,34 @@ from edit_model.gui_session import GuiEditSession
 
 TRACE = "ui.trace"
 ENV = {"XWPE_UI_TRACE": TRACE, "XWPE_TEST_STATE_DUMP": True}
-CELL_W, SPARE = 8, 4                # pixels of a column, and what a window of whole columns has over
+SPARE = 4                           # pixels a window of whole columns has over
+ENTER = "\r"
 COMPOSITOR_LEAST_HEIGHT = 130       # weston takes no output lower than this
 GRID_WAIT_S = 20
 # (columns, pixel height): 6 to 10 rows, and 22, where the windows fit the rows but not the columns
 SIZES = [(80, 112), (80, 130), (80, 148), (80, 164), (80, 184), (30, 112), (30, 164), (48, 390)]
 MANAGER, PROJECT = ["\033f", "m"], ["\033p", "p"]
+# Window > List All opens at a fixed place: on these screens it is past the right edge and the last row.
+WINDOWS = ["\033w", "l"]
+CELL_W, CELL_H = 8, 17      # the cell the harness pins
+DOWN = "\033[B"
+TOP_LEFT = "\x01"           # the screen dump's code for a frame's top left corner
+
+
+def _list_corner(screen):
+    """The cell of the list's top left corner: the one corner that is not on the screen's left edge."""
+    for row in sorted(screen):
+        col = screen[row].find(TOP_LEFT, 1)
+        if col > 0:
+            return col, row
+    pytest.fail("no list on the screen: %r" % (screen,))
 
 
 def _resize_to(xwpe, cols, height, trace):
     """Ask this backend's door for the window and wait until the editor's grid has its new width."""
     width = cols * CELL_W + SPARE
     if xwpe.door.wayland:
-        xwpe.door.resize(xwpe.wid, width, height)
+        xwpe.door.resize(xwpe.wid, width, max(height, COMPOSITOR_LEAST_HEIGHT))
     else:
         from resize_owner import resize_window
         resize_window(xwpe, width, height, trace)
@@ -37,7 +52,7 @@ def _resize_to(xwpe, cols, height, trace):
 
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
-@pytest.mark.parametrize("keys", [MANAGER, PROJECT], ids=["manager", "project"])
+@pytest.mark.parametrize("keys", [MANAGER, PROJECT, WINDOWS], ids=["manager", "project", "windows"])
 @pytest.mark.parametrize("cols,height", SIZES)
 def test_a_window_larger_than_the_screen_is_painted(xwpe, tmp_path, cols, height, keys):
     ses = GuiEditSession(xwpe, "t.c")
@@ -53,4 +68,30 @@ def test_a_window_larger_than_the_screen_is_painted(xwpe, tmp_path, cols, height
         _resize_to(xwpe, cols, height, trace)
         ses.send(keys, timeout=20)
         assert ses.send(["\033"], timeout=20).screen, "nothing on the screen"
+    assert xwpe.proc.poll() is None, "the editor ended"
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+@pytest.mark.parametrize("cols,height", [(80, 112), (30, 164)])
+def test_a_cursor_left_below_a_shrunk_screen_is_not_read(xwpe, tmp_path, cols, height):
+    """The text cursor stands low in a big window when the screen shrinks above it.  The read was past the
+    screen's plane, which shows only under AddressSanitizer."""
+    ses = GuiEditSession(xwpe, "t.c")
+    ses.send([ENTER] * 20 + ["b"], timeout=30)
+    _resize_to(xwpe, cols, height, str(tmp_path / TRACE))
+    assert xwpe.proc.poll() is None, "the editor ended"
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_list_dragged_by_its_top_corner_on_a_low_screen_is_painted(xwpe, tmp_path):
+    """A list is never made lower than nine rows by the drag, so on a screen of six its top goes above the
+    screen.  The paint cleared the frame lines there, before the start of the screen's plane."""
+    ses = GuiEditSession(xwpe, "t.c")
+    trace = str(tmp_path / TRACE)
+    ses.send(WINDOWS, timeout=20)
+    _resize_to(xwpe, 80, 112, trace)
+    col, row = _list_corner(ses.send([DOWN], timeout=20).screen)
+    x, y = col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2
+    xwpe.drag(x, y, x + 3 * CELL_W, y)
+    ses.send([DOWN], timeout=20)
     assert xwpe.proc.poll() is None, "the editor ended"

@@ -408,9 +408,14 @@ static void e_x_render_cell(int sc, int px, int py, int cw,
 #ifdef HAVE_XFT
 /* Repaint one cell at the cursor position with the Xft renderer.  inverted
    swaps fg/bg: the cell the cursor now occupies is drawn reverse-video, the
-   cell it just left is restored to normal video.  Honours the CELL_WIDE flag. */
+   cell it just left is restored to normal video.  Honours the CELL_WIDE flag.
+   The cell it left can be outside a screen that has shrunk since: there is
+   nothing to restore there. */
 static void e_xft_paint_cursor_cell(int cx, int cy, int inverted)
 {
+ if (!SCHIRM_INBOUNDS(cx, cy))
+  return;
+
  int ch = e_gt_char(cx, cy);
  int raw = e_gt_col(cx, cy);
  int attr = ATTR_BASE(raw);
@@ -461,7 +466,7 @@ int fk_show_cursor()
 #endif /* HAVE_XFT */
  {
   /* Original core X font cursor rendering */
-  if (old_cursor_x > 0 || old_cursor_y > 0)
+  if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
   {
    int oc = e_gt_char(old_cursor_x, old_cursor_y);
    int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
@@ -1173,17 +1178,18 @@ static int wpe_x_dump_ppm(const char *path)
  * @f: the window.
  *
  * Only cells of the screen are cleared: on a very small screen a window can be
- * larger than the screen.
+ * larger than the screen, and a list dragged there by its top corner can start
+ * above it.  No window starts left of the screen.
  */
 static void e_x_clear_inside_window(const FENSTER *f)
 {
- int left = f->a.x + 1 > 0 ? f->a.x + 1 : 0;
+ int top = f->a.y + 1 > 0 ? f->a.y + 1 : 0;
  int right = f->e.x < MAXSCOL ? f->e.x : MAXSCOL;
  int bottom = f->e.y < MAXSLNS ? f->e.y : MAXSLNS;
  int i, j;
 
- for (i = f->a.y + 1 > 0 ? f->a.y + 1 : 0; i < bottom; i++)
-  for (j = left; j < right; j++)
+ for (i = top; i < bottom; i++)
+  for (j = f->a.x + 1; j < right; j++)
    extbyte[i * MAXSCOL + j] = 0;
 }
 #endif
