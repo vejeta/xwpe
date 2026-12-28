@@ -1225,13 +1225,29 @@ assistant worked: Alt-A O}, and that key shows what was changed.  You may have
 worked in the same files since, so the review tells two kinds apart:
 @itemize @bullet
 @item
-A file that is still as the run is known to have left it: @kbd{r} puts it back.
+A file that is still as the run is known to have left it, or that was changed
+while a command or a tool of the run was at work: @kbd{r} puts it back.
 @item
 Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
-many it left; @kbd{f} asks you about each one.  What a command of the run wrote
-is usually of this kind.
+many it left; @kbd{f} asks you about each one.
 @end itemize
+The editor notes when each command begins and ends, and once a second while it
+runs, and compares that with the time the system stamped on the file, which no
+program can set.  So what you saved before a command, between two or after the
+last one stays yours, also a file you put there with an older time (@code{cp -p}, a
+moved backup), and so does a file you saved in the editor.  The same doubt covers
+what a command itself moved, copied or unpacked with its old time: it is left for
+you to judge.  What you save
+in another program while a command runs counts as the run's, as it does while
+the editor is open.  No time is compared after a restart of the computer, when
+the clock was set meanwhile, for a file on another disk than the project's, or
+on file systems other than ext4 and tmpfs on Linux (network folders among
+them): then every file a command changed is @samp{by it or by you}.  Two cases
+the times cannot tell apart, so look at the review before you answer: a file you
+removed between two commands, in a folder where a later command changed
+something, is brought back; and a program that keeps a file of yours mapped in
+memory can write into it without the system stamping it at once.
 Whatever you answer can be taken back, as after every review.  @key{Esc} keeps
 the review for later.  When the hosted engine of the dead editor still runs,
 nothing is offered, because it may still write: the pane names its process, and

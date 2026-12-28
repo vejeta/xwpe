@@ -1,7 +1,9 @@
 /* we_ai_openrun.c -- the file that stands on disk while the assistant's run is open (we_ai_openrun.h). */
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "we_ai_ckrec.h"
 #include "we_ai_lines.h"
@@ -12,7 +14,19 @@
 
 /** The first line: what the file is, and its version. */
 #define OPENRUN_NAME    "xwpe open run "
-#define OPENRUN_VERSION "1"
+#define OPENRUN_VERSION "2"
+/** The version before: the same, with no line about the run's work. */
+#define OPENRUN_VERSION_UNDATED "1"
+/** How far the clock may move against the time since the boot before it counts as set: more than one reading of the
+    two apart, less than any step a user or a time service would make unnoticed. */
+#define OPENRUN_CLOCK_SLACK_MS 100
+/** The word of a boot nobody can name. */
+#define OPENRUN_NO_BOOT "-"
+/** How many times of work the first growth holds. */
+#define OPENRUN_SPANS_FIRST 16
+#define OPENRUN_NS_PER_MS 1000000L
+#define OPENRUN_MS_PER_S  1000LL
+#define OPENRUN_NS_PER_S  1000000000L
 /** The line that ends the head and the record's lines; what comes behind it was learned later. */
 #define OPENRUN_HEAD_ENDS "="
 /** How many files the first growth holds. */
@@ -111,6 +125,106 @@ char *wpe_openrun_line_quiet(int quiet)
  wpe_line_add_number(&t, quiet);
  wpe_fmt_add(&t, "\n");
  return wpe_fmt_end_heap(&t, NULL);
+}
+
+/**
+ * wpe_openrun_clock - The clock now (we_ai_openrun.h).
+ *
+ * A kernel may stamp a file that was looked at with the fine clock, a tick ahead of the coarse one: a file written
+ * just before an end line would then read as younger than it.
+ */
+void wpe_openrun_clock(WpeOpenRunClock *c, WpeOpenRunWork work)
+{
+ memset(c, 0, sizeof *c);
+ if (work == WPE_OPENRUN_BEGINS || clock_gettime(CLOCK_REALTIME, &c->at.moment_at) != 0) wpe_seen_moment_now(&c->at);
+#ifdef CLOCK_BOOTTIME
+ {
+  struct timespec real, since;
+
+  if (clock_gettime(CLOCK_REALTIME, &real) == 0 && clock_gettime(CLOCK_BOOTTIME, &since) == 0)
+   c->off_ms = (long long)(real.tv_sec - since.tv_sec) * OPENRUN_MS_PER_S +
+               (real.tv_nsec - since.tv_nsec) / OPENRUN_NS_PER_MS;
+ }
+#endif
+}
+
+/** wpe_openrun_line_work - The line about the run's work (we_ai_openrun.h). */
+char *wpe_openrun_line_work(WpeOpenRunWork work, const WpeOpenRunClock *c)
+{
+ WpeFmtText t;
+ char kind[2] = { (char)work, '\0' };
+
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, "d");
+ wpe_line_add_word(&t, kind);
+ wpe_line_add_number(&t, (long long)c->at.moment_at.tv_sec);
+ wpe_line_add_number(&t, (long long)c->at.moment_at.tv_nsec);
+ wpe_line_add_number(&t, c->off_ms);
+ wpe_line_add_word(&t, c->boot[0] ? c->boot : OPENRUN_NO_BOOT);
+ wpe_fmt_add(&t, "\n");
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** openrun_later - Is the moment @a after @b? */
+static int openrun_later(const WpeSeenMoment *a, const WpeSeenMoment *b)
+{
+ if (a->moment_at.tv_sec != b->moment_at.tv_sec) return a->moment_at.tv_sec > b->moment_at.tv_sec;
+ return a->moment_at.tv_nsec > b->moment_at.tv_nsec;
+}
+
+/** openrun_clock_was_set - Did the clock move against the time since the boot between these two readings? */
+static int openrun_clock_was_set(long long then_ms, long long now_ms)
+{
+ return llabs(now_ms - then_ms) > OPENRUN_CLOCK_SLACK_MS;
+}
+
+/** openrun_span_new - Begin a time of work at @at.  Return: 0, or -1 out of memory. */
+static int openrun_span_new(WpeOpenRun *o, const WpeSeenMoment *at)
+{
+ if (o->spans == o->span_cap) {
+  int cap = o->span_cap ? o->span_cap * 2 : OPENRUN_SPANS_FIRST;
+  WpeOpenRunSpan *span = realloc(o->span, (size_t)cap * sizeof *span);
+
+  if (!span) return -1;
+  o->span = span;
+  o->span_cap = cap;
+ }
+ o->span[o->spans].from = o->span[o->spans].to = *at;
+ o->spans++;
+ o->at_work = 1;
+ return 0;
+}
+
+/** openrun_work_at - A line about the work, read: its clock is judged, and the time of work begins or goes on. */
+static int openrun_work_at(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunClock *c)
+{
+ if (!o->boot[0]) {
+  memcpy(o->boot, c->boot, sizeof o->boot);
+  o->off_ms = c->off_ms;
+ }
+ if (strcmp(c->boot, OPENRUN_NO_BOOT) == 0 || strcmp(c->boot, o->boot) != 0 || openrun_clock_was_set(o->off_ms, c->off_ms))
+  o->undated = 1;
+ if (work == WPE_OPENRUN_BEGINS && !o->at_work) return openrun_span_new(o, &c->at);
+ if (!o->at_work) return 0;              /* a line of a time whose beginning was never written dates nothing */
+ o->span[o->spans - 1].to = c->at;
+ if (work == WPE_OPENRUN_ENDS) o->at_work = 0;
+ return 0;
+}
+
+/** openrun_take_work - The line about the run's work. */
+static int openrun_take_work(WpeOpenRun *o, WpeLine *l)
+{
+ const char *kind = wpe_line_word(l), *boot;
+ WpeOpenRunClock c;
+
+ memset(&c, 0, sizeof c);
+ c.at.moment_at.tv_sec = (time_t)wpe_line_number(l, 0, LLONG_MAX);
+ c.at.moment_at.tv_nsec = (long)wpe_line_number(l, 0, OPENRUN_NS_PER_S - 1);
+ c.off_ms = wpe_line_number(l, LLONG_MIN, LLONG_MAX);
+ boot = wpe_line_word(l);
+ if (!wpe_line_whole(l) || strlen(kind) != 1 || !strchr("bae", kind[0]) || strlen(boot) >= sizeof c.boot) return -1;
+ memcpy(c.boot, boot, strlen(boot) + 1);
+ return openrun_work_at(o, (WpeOpenRunWork)kind[0], &c);
 }
 
 /** openrun_slot - Where a file's number stands in the table, or the free place it would get.  The table is never full. */
@@ -231,6 +345,7 @@ static int openrun_take_later(WpeOpenRun *o, const char *line, WpeCkRecord *r)
  else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT);
  else if (strcmp(letter, "p") == 0) rc = openrun_take_engine(o, &l);
  else if (strcmp(letter, "q") == 0) rc = openrun_take_quiet(o, &l);
+ else if (strcmp(letter, "d") == 0) rc = openrun_take_work(o, &l);
  else rc = wpe_ckrec_take_line(r, o->root, o->as, line);
  wpe_line_end(&l);
  return rc;
@@ -339,7 +454,8 @@ static WpeOpenRunRead openrun_read_all(WpeOpenRun *o, char *text, const char *ro
  WpeOpenRunRead got;
 
  if (!line || strncmp(line, OPENRUN_NAME, sizeof OPENRUN_NAME - 1) != 0) return WPE_OPENRUN_UNREADABLE;
- if (strcmp(line + sizeof OPENRUN_NAME - 1, OPENRUN_VERSION) != 0) return WPE_OPENRUN_OTHER_VERSION;
+ if (strcmp(line + sizeof OPENRUN_NAME - 1, OPENRUN_VERSION) != 0 &&
+     strcmp(line + sizeof OPENRUN_NAME - 1, OPENRUN_VERSION_UNDATED) != 0) return WPE_OPENRUN_OTHER_VERSION;
  got = openrun_read_head(o, root, &at);
  if (got != WPE_OPENRUN_READ) return got;
  if (openrun_read_record(o, r, &at) != 0) return WPE_OPENRUN_UNREADABLE;
@@ -374,6 +490,96 @@ int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha)
  const WpeOpenRunFile *f = openrun_find(o, path);
 
  return f && f->kept[0] && strcmp(f->kept, sha) == 0;
+}
+
+/** wpe_openrun_he_saved - Did the user save this file while the run worked? (we_ai_openrun.h) */
+int wpe_openrun_he_saved(const WpeOpenRun *o, const char *path)
+{
+ const WpeOpenRunFile *f = openrun_find(o, path);
+
+ return f && f->saved[0];
+}
+
+/** wpe_openrun_dates_count - May a change be dated against this run? (we_ai_openrun.h) */
+int wpe_openrun_dates_count(const WpeOpenRun *o, const char *top, const WpeOpenRunClock *now)
+{
+ return o->spans && !o->undated && strcmp(now->boot, o->boot) == 0 && !openrun_clock_was_set(o->off_ms, now->off_ms) &&
+        !openrun_later(&o->span[o->spans - 1].to, &now->at) && wpe_seen_disk_stamps_here(top);
+}
+
+/**
+ * openrun_at_work - Was the object changed in a time of work, and its text stamped in one too?
+ *
+ * What the user gets: a file he saved before a command or between two, which a later one only touched, is still his,
+ * also one he put there with an old time (cp -p, a moved backup).  The price: what a command itself moved or copied
+ * with its old time is left for him to judge.
+ */
+static int openrun_at_work(const WpeOpenRun *o, const WpeSeen *s)
+{
+ int i, changed = 0, written = 0;
+
+ for (i = 0; i < o->spans; i++) {
+  if (wpe_seen_changed_within(s, &o->span[i].from, &o->span[i].to)) changed = 1;
+  if (wpe_seen_text_within(s, &o->span[i].from, &o->span[i].to)) written = 1;
+ }
+ return changed && written;
+}
+
+/** openrun_up - Cut a name to the folder that holds it.  Return: 1 while that is below @top, 0 when it is @top. */
+static int openrun_up(char *name, size_t top)
+{
+ char *slash = strrchr(name, '/');
+
+ if (slash) *slash = '\0';
+ return strlen(name) > top;
+}
+
+/** openrun_on_disk - Is the object of @s on the disk @disk? */
+static int openrun_on_disk(const WpeSeen *s, unsigned long long disk)
+{
+ unsigned long long dev, ino;
+
+ return wpe_seen_object_key(s, &dev, &ino) && dev == disk;
+}
+
+/**
+ * openrun_dated_name - The walk of wpe_openrun_dated on a name it may cut.
+ *
+ * The first thing that is there is what was changed: the file itself, or for a file that is gone the nearest
+ * folder of its name.  Only that one has to be changed in a time of work; a folder above it only must not have
+ * been changed after the last one.
+ */
+static int openrun_dated_name(const WpeOpenRun *o, char *name, size_t top, unsigned long long disk)
+{
+ const WpeSeenMoment *last = &o->span[o->spans - 1].to;
+ WpeSeen s;
+ int below = 1;
+
+ while (wpe_seen_look_name(name, 0, &s) != 0) {
+  if (errno != ENOENT || !below) return 0;
+  below = openrun_up(name, top);
+ }
+ if (!openrun_on_disk(&s, disk) || !openrun_at_work(o, &s)) return 0;
+ while (below && (below = openrun_up(name, top)) != 0)
+  if (wpe_seen_look_name(name, 0, &s) != 0 || !openrun_on_disk(&s, disk) || !wpe_seen_changed_no_later(&s, last))
+   return 0;
+ return 1;
+}
+
+/** wpe_openrun_dated - Was it changed while the run was at work? (we_ai_openrun.h) */
+int wpe_openrun_dated(const WpeOpenRun *o, const char *top, const char *path)
+{
+ unsigned long long disk, ino;
+ WpeSeen s;
+ char *name;
+ int got;
+
+ if (!o->spans || !wpe_line_path_below(path, top) || strcmp(path, top) == 0) return 0;
+ if (wpe_seen_look_name(top, 0, &s) != 0 || !wpe_seen_object_key(&s, &disk, &ino)) return 0;
+ name = strdup(path);
+ got = name && openrun_dated_name(o, name, strlen(top), disk);
+ free(name);
+ return got;
 }
 
 /** wpe_openrun_same_folder - Is the workspace still that folder? (we_ai_openrun.h) */
@@ -462,5 +668,6 @@ void wpe_openrun_free(WpeOpenRun *o)
  free(o->ref);
  free(o->alternate);
  free(o->engine_start);
+ free(o->span);
  memset(o, 0, sizeof *o);
 }
