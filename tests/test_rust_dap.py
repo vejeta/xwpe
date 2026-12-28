@@ -14,6 +14,7 @@ import time
 import pytest
 
 from host_tools import needs
+from program_gate import ProgramGate
 from wpe_driver import WpeSession, expect_until
 
 # Iterative factorial; `fact` grows 1 -> 2 -> 6 -> 24 -> 120.  The breakpoint
@@ -226,3 +227,54 @@ def test_a_prompt_with_no_line_end_shows_at_the_stop(tmp_path, adapter):
         w.key(F8, delay=0.5)
         expect_until(w, lambda: w.mark_line() == PROMPT_STOP_LINE + 2, END_S, "the second step")
         expect_until(w, lambda: "name? age?" in _messages(w), END_S, "the next prompt in the same row")
+
+
+# Bytes that are not UTF-8, a NUL, a child process, and a text left unfinished
+# by the line that is stepped over while a breakpoint is set.
+RAW_PROG = (
+    "use std::io::Write;\n"
+    "fn main() {\n"
+    "    let mut o = std::io::stdout();\n"
+    "    o.write_all(b\"one\\ncaf\\xe9\\ntwo\\na\\0b \").unwrap(); o.flush().unwrap();\n"
+    "    let _ = (std::process::Command::new(\"true\").status(), std::thread::spawn(|| 0).join());\n"
+    "    hold();\n"                                                                   # line 6
+    "    eprintln!(\" end\");\n"
+    "    let last = 1;\n"                                                             # line 8
+    "    let _ = last;\n"
+    "}\n"
+    "fn hold() {\n"
+    "    eprint!(\"start\");\n"
+    "@@GATE@@\n"
+    "}\n"
+)
+RAW_STOP_LINE = 6
+RAW_SET_LINE = 8
+
+
+# @scenario SC-debug-05
+def test_a_program_with_no_terminal_is_shown_as_it_wrote(tmp_path):
+    """With no pty to be had gdb reads the program's output itself: bytes that
+    are not text do not silence it, a NUL cuts nothing off, gdb's words for a
+    child it lets go and for a breakpoint set during a step are not shown."""
+    env = dict(NO_PTY, XWPE_DAP_ADAPTER="gdb")
+    gate = ProgramGate(tmp_path)
+    prog = gate.fill(RAW_PROG, "rust", fixed_pass=1)
+    with WpeSession(str(tmp_path), prog, filename="main.rs", wait=2.0, env_extra=env) as w:
+        for _ in range(RAW_STOP_LINE - 1):
+            w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        expect_until(w, lambda: w.mark_line() == RAW_STOP_LINE, END_S, "the stop at the breakpoint")
+        expect_until(w, lambda: "ab " in _messages(w), END_S, "what was written before the stop")
+        assert "two" in _messages(w), _text(w)
+        assert "Detaching" not in _messages(w) and "Thread" not in _messages(w), _text(w)
+        w.key(F8, delay=0.5)
+        for _ in range(RAW_SET_LINE - RAW_STOP_LINE):
+            w.key(CTRL_N, delay=0.12)
+        w.key(CTRL_G, "b", delay=0.5)
+        gate.open(1)
+        expect_until(w, lambda: w.mark_line() == RAW_STOP_LINE + 1, END_S, "the step")
+        expect_until(w, lambda: "start" in _messages(w), END_S, "the text the step left")
+        w.key(F8, delay=0.5)
+        expect_until(w, lambda: "start end" in _messages(w), END_S, "the rest of the line")
+        assert "Breakpoint " not in _messages(w), _text(w)

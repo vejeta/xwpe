@@ -91,8 +91,12 @@ Bugs fixed in 1.6.x:
   into your hooks folder without asking when its name has a space: the editor
   asked git in words that this git does not know.
 * Debugging Rust under gdb, Messages showed gdb's own lines ("Breakpoint 5 at
-  0x...", "[Detaching after vfork ...]") as if your program had printed them.
-  It shows what the program prints.
+  0x...", "[Detaching after vfork ...]", "[New Thread ...]") as if your program
+  had printed them.  It shows what the program prints, also a line of your own
+  that reads like one of gdb's.
+* On a system with no pty to give a Rust program under gdb, one byte that is
+  not UTF-8 ended all its later output and could leave it blocked.  The byte
+  is shown as a replacement mark and the output goes on.
 * Debugging Rust under gdb on a system with no pty to give the program, a
   last text with no line end was never shown.  It stands above the exit line.
   A prompt written before a breakpoint is in Messages at that stop.
