@@ -11248,18 +11248,18 @@ static int e_d_header_ext(const char *datnam)
  * e_d_may_hold_breakpoint - May the program stop in file @datnam?
  * @datnam: a file name.
  *
- * What the user gets: a breakpoint in a source that has a compiler (a debug
- * adapter's too), and in a header, where inline functions and templates live;
- * and the
- * end of a session leaves him in such a file.  Not the question of what to
- * compile: a header is never built by itself.
+ * What the user gets: a breakpoint in a source that has a compiler or a debug
+ * adapter (also after its compiler entry was removed), and in a header, where
+ * inline functions and templates live; and the end of a session leaves him in
+ * such a file.  Not the question of what to compile: a header is never built
+ * by itself.
  * Return: 1 when it may.
  */
 static int e_d_may_hold_breakpoint(char *datnam)
 {
  if (!datnam)
   return(0);
- if (e_d_header_ext(datnam))
+ if (e_d_header_ext(datnam) || e_d_dap_lang_of_name(datnam))
   return(1);
  return(e_check_c_file(datnam) != 0);
 }

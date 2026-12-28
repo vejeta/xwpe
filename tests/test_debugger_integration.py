@@ -18451,6 +18451,28 @@ def test_a_scala_file_takes_a_breakpoint(tmp_path):
                          STEP_TIMEOUT_S), _screen(w)
 
 
+@pytest.mark.parametrize("language, filename", [
+    ("Scala", "t.scala"), ("Rust", "t.rs"), ("Go", "t.go")])
+def test_a_debug_adapters_file_takes_a_breakpoint_without_its_compiler(
+        tmp_path, language, filename):
+    """Options > Compiler > Remove Compiler takes the language's build entry
+    away; its source still takes a breakpoint, as its debug adapter does not
+    need one."""
+    with WpeSession(str(tmp_path), HEADER_TEXT, filename=filename,
+                    wait=1.5) as w:
+        w.key(ALT.OPTIONS, delay=0.4)
+        w.key("c", delay=0.6)
+        w.key("r", delay=0.8)
+        w.key(language, delay=0.4)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: "Remove Compiler" not in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        _toggle_breakpoint_at(w, HEADER_BREAK_LINE)
+        assert _wait_for(w, lambda: len(_breakpoint_lines(w)) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
 @pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
 def test_gdb_says_a_projects_removed_header_is_gone(tmp_path, folder, gdb_interface):
     """A project compiles by relative names, so gdb names a header by one; a
