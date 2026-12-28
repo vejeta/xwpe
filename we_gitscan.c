@@ -912,6 +912,10 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
  if (wpe_path_join(path, sizeof path, dir, file) != 0 || lstat(path, &st) != 0)
   return 0;
  text = S_ISREG(st.st_mode) ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
+ if (text && memchr(text, '\0', len)) {        /* git reads on behind a zero byte; no config of anybody's has one */
+  free(text);
+  text = NULL;
+ }
  if (!text) {
   WPE_FMT_SHOWN(what, "%s (not read)", file);
   return fn(what, "", data);
