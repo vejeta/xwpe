@@ -4753,6 +4753,9 @@ def test_a_breakpoint_set_while_a_threaded_program_runs_is_no_signal(tmp_path):
     own stop, not a signal of the program: no box, and the program then
     stops on the breakpoint."""
     _need("gcc", "gdb")
+    folder = tmp_path / ".config" / "xwpe"
+    folder.mkdir(parents=True)
+    (folder / "xwperc").write_text("[Language/C]\nLibraries : -lpthread\n")    # a library of its own on NetBSD
     with WpeSession(str(tmp_path), THREAD_GATE_PROG, filename="p.c",
                     wait=1.5) as w:
         _go_to_line(w, THREAD_GATE_FIRST)
@@ -12904,7 +12907,7 @@ def test_an_interrupt_answered_at_gdbs_prompt_is_taken_back(tmp_path, mode):
     is the user's and nothing runs on; every later answer belongs to its
     own command (F8, Continue, the watch); and a SIGINT the program raises
     itself later is shown, not taken for that interrupt."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, mode)) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -12924,7 +12927,7 @@ def test_an_interrupt_gdb_reports_at_the_next_resume_is_not_shown(tmp_path,
     at the next F8 or Continue, before the program moved.  The user asked
     for the step or the Continue, not for that stop: the command is sent
     again and the program stops where it would have."""
-    _need("gcc", "gdb")
+    _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
     with WpeSession(str(tmp_path), GDB_HELD_RACE_PROG, filename="p.c",
                     wait=1.5, env_extra=_gdb_stand_in(tmp_path, "late")) as w:
         n = _the_stop_wins_the_race(w, tmp_path)
@@ -16930,8 +16933,8 @@ def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
     _need("gcc", "gdb")
     first, second, expected = SPLIT_OUTPUT_CASES[case]
     gate = program_gate.ProgramGate(tmp_path)
-    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first) \
-                            .replace("@@SECOND@@", second)
+    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first.replace("%", "%%")) \
+                            .replace("@@SECOND@@", second.replace("%", "%%"))
     prog = gate.fill_with(prog, gate.line("c", fixed_pass=1))
     with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _go_to_line(w, SPLIT_OUTPUT_BREAK)

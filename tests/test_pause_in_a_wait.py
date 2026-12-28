@@ -97,8 +97,8 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
             "mark on %s, not on line %d:\n%s" % (w.mark_line(), line, _text(w))
 
 
-# The shell gets the SIGINT; gdb never hears of it.  A call of a function of his at the Pause's stop, the second one,
-# ends it, as it ends NetBSD's gdb: the second call must come behind the calls forbidden and allowed again.
+# The shell gets the SIGINT; gdb never hears of it.  A call of a function of his at a signal's stop, the second one,
+# ends it, as a Pause's ends NetBSD's gdb:the second call must come behind the calls forbidden and allowed again.
 GDB_THAT_LOSES_INTERRUPTS = r"""#!/bin/sh
 trap '' INT
 calls=0
@@ -114,21 +114,26 @@ done | '%s' "$@"
 """
 
 
+def _netbsds_gdb(tmp_path, interface):
+    """The environment of an editor whose gdb behaves as NetBSD's does with signals."""
+    held = tmp_path / "bin"
+    held.mkdir()
+    stand_in = held / gdb_program()
+    stand_in.write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
+    stand_in.chmod(0o755)
+    return {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-loses-interrupts:1",
+            "PATH": "%s:%s" % (held, os.environ["PATH"])}
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("interface", ["cli", "mi"])
 def test_pause_and_a_new_breakpoint_reach_a_program_whose_gdb_loses_interrupts(tmp_path, interface):
     """NetBSD's gdb does not hand an interrupt on to its program, and spins for ever on the first one.  The program is
     sent it there: Pause marks his line, and a breakpoint set while the program waits is met when it goes on."""
     require("gcc", "gdb")
-    held = tmp_path / "bin"
-    held.mkdir()
-    stand_in = held / gdb_program()
-    stand_in.write_text(GDB_THAT_LOSES_INTERRUPTS % shutil.which(gdb_program()))
-    stand_in.chmod(0o755)
+    env = _netbsds_gdb(tmp_path, interface)
     ws = tmp_path / "ws"
     ws.mkdir()
-    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-loses-interrupts:1",
-           "PATH": "%s:%s" % (held, os.environ["PATH"])}
     with WpeSession(str(ws), C_READS, filename="p.c", wait=2.0, env_extra=env) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
@@ -1541,12 +1546,15 @@ def test_gdb_locale_set_up_leaves_his_own_gdbinit_and_sends_no_command_of_his_va
 
 
 # @scenario SC-debug-172
+@pytest.mark.parametrize("gdb", ["this-gdb", "as-netbsds"])
 @pytest.mark.parametrize("interface", ["mi", "cli"])
-def test_f8_after_a_signal_in_raise_stops_on_the_next_line_of_his(tmp_path, interface):
+def test_f8_after_a_signal_in_raise_stops_on_the_next_line_of_his(tmp_path, interface, gdb):
+    """As NetBSD's gdb: a function called at the signal's stop would have the signal come once more."""
     require("gcc", "gdb")
     trace = tmp_path / "ui.trace"
-    with WpeSession(str(tmp_path), C_RAISES, filename="p.c", wait=2.0,
-                    env_extra={"XWPE_GDB_INTERFACE": interface, "XWPE_UI_TRACE": str(trace)}) as w:
+    env = _netbsds_gdb(tmp_path, interface) if gdb == "as-netbsds" else {"XWPE_GDB_INTERFACE": interface}
+    env["XWPE_UI_TRACE"] = str(trace)
+    with WpeSession(str(tmp_path), C_RAISES, filename="p.c", wait=2.0, env_extra=env) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)

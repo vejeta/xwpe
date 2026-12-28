@@ -26201,17 +26201,27 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 }
 
 /**
- * e_d_gs_calls_cmd - step: no function of the program is called at the stop of an interrupt it was sent itself.
+ * e_d_gdb_must_not_call - Would gdb go wrong here if it called a function of the program at this stop?
  *
- * NetBSD's gdb (15.1) takes that signal for a second thread of the program and stands on it until the program goes
- * on.  The first function it is asked to call there (the output's flush below, a watch such as f(x)) ends gdb on an
- * error of its own.  Told to call none, it says so in the watch and the session goes on.  Choosing the first thread
- * again is no way out: the calls work then, but the next step or Finish runs past its end.  From the next stop of
- * any other kind the calls are back.
+ * NetBSD's (15.1) does at the stop of any signal.  It takes the interrupt of a Pause for a second thread of the
+ * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
+ * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
+ * delivered once more after a call, so its box comes twice and the step stays where it was.
+ */
+static int e_d_gdb_must_not_call(void)
+{
+ return(e_d_gdb_loses_interrupts() && (e_d_run.by_interrupt || e_d_stop_signalled));
+}
+
+/**
+ * e_d_gs_calls_cmd - step: gdb is told to call no function of the program at such a stop, and at the next stop of any
+ * other kind that it may again.
+ *
+ * A watch such as f(x) then says that it cannot be read here, and the session goes on.
  */
 static int e_d_gs_calls_cmd(char *cmd, size_t n, void *ctx)
 {
- int off = e_d_run.by_interrupt && e_d_gdb_loses_interrupts();
+ int off = e_d_gdb_must_not_call();
  const char *say = off ? E_D_GDB_CALLS_OFF : E_D_GDB_CALLS_ON;
 
  (void)ctx;

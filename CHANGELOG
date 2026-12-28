@@ -55,7 +55,8 @@ Bugs fixed in 1.6.x:
 * On NetBSD, Pause under gdb, or a breakpoint set or moved while the program
   ran, never stopped the program: its gdb was busy with itself from then on.
   The program stops now.  A watch that calls a function of the program says at
-  the stop of a Pause that it cannot; its gdb would end.
+  the stop of a Pause, or of a signal, that it cannot: its gdb would end, or
+  report the signal a second time.
 * A y at a question of the assistant whose text goes on below the box says
   "Read to the end first: PgDn".  It could say "Press y again in a second",
   which did not help.
