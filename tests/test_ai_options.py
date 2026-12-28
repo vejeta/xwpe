@@ -14,7 +14,7 @@ from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, title_row,
                         pane_rows_drawn, pane_logical_lines, wait_sandbox_line,
-                        FRAME_TOP_LEFT, FRAME_TOP_RIGHT)
+                        FRAME_TOP_LEFT, FRAME_TOP_RIGHT, rows_without_a_side)
 
 OPENSSL_TIMEOUT_S = 30
 
@@ -1019,6 +1019,8 @@ def test_provider_picker_list_drops_from_the_provider_field(tmp_path):
     for want in ("groq", "local8080", "Save current"):
         assert any(want in r for r in listed[top + 1:bottom]), \
             "the provider list does not offer %r:\n%s" % (want, "\n".join(listed))
+    assert rows_without_a_side(listed, top, left + 1, range(top + 1, bottom)) == [], \
+        "rows of the provider list have lost a side of the box:\n" + "\n".join(listed)
 
 
 # @scenario SC-ai-options-21

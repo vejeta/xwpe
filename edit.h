@@ -914,6 +914,7 @@ void e_cls(int frb, int chr);
 int e_puts(char *s, int xa, int ya, int frb);
 void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
   int col3);
+void e_pr_str_inside(int left, int right, int y, const char *str, int col);
 int e_pr_zstring(char *s, int x, int y, int n, int fb);
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);

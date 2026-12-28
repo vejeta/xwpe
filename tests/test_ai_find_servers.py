@@ -1,0 +1,607 @@
+"""With the OpenAI-compatible backend and nothing in Endpoint, the key that lists models looks for servers.
+
+A user who has just started llama.cpp, LM Studio or vLLM on this machine should not have to know which port it
+listens on.  The key asks the usual ports of the loopback together, each for at most a second, and what answers
+is a row of the picker he knows: "llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)".  Nothing is asked
+before the key is pressed, nothing is set before a row is chosen, and the user's key is not sent to what is
+found.  A field that still holds the default address is asked first, and the same look follows when nothing
+answers there; an address the user typed is never looked past.
+
+Every row runs the editor in a loopback room (tests/loopback_room.py): a server that runs on this machine is
+out of its reach whatever the editor does.  Most rows name the ports to look at with the test seam
+XWPE_AI_FIND_PORTS; the rows about the usual ports take those.
+"""
+import os
+import re
+
+import pytest
+
+import wpe_driver
+from build_config import requires
+from find_stand_in import FLOOD_BYTES_MAX, NotAServer, Server, free_port
+from host_tools import needs
+from loopback_room import ROOM_NEEDS, Room
+from wpe_driver import WpeSession, rows_without_a_side, wait_until
+
+SEED = "int main(void){return 0;}\n"
+MODEL = "qwen4-35b-a3b"
+KEY_FIELD = "\033u"            # Alt-U: the Endpoint field
+SEAM = "XWPE_AI_FIND_PORTS"
+SECRET = "k-secret-of-the-configured-server"
+OLLAMA_BACKEND = 0
+OPENAI_BACKEND = 1
+SEEN_WAIT_S = 8.0
+NOTHING = "No model server on this machine answered"
+LOOKING = "looking for a server on this machine"
+USUAL_PORTS = (8080, 1234, 8000, 11434)     # llama.cpp, LM Studio, vLLM, Ollama
+DEFAULT_PORT = 11434                        # the port of the address a new configuration holds
+DEFAULT_ENDPOINT = "http://localhost:%d" % DEFAULT_PORT
+
+pytestmark = [requires("enable-ai"), needs(*ROOM_NEEDS)]
+
+
+@pytest.fixture(autouse=True)
+def room(tmp_path, monkeypatch):
+    """The row's editor starts in a room of its own."""
+    made = Room()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", made.program(tmp_path / "room", wpe_driver.WPE_BIN))
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def servers(room):
+    made = []
+
+    def make(*a, **kw):
+        srv = Server(room, *a, **kw)
+        srv.start()
+        made.append(srv)
+        return srv
+    yield make
+    for srv in made:
+        srv.stop()
+
+
+@pytest.fixture
+def others(room):
+    made = []
+
+    def make(kind, port=0):
+        srv = NotAServer(room, kind, port)
+        srv.start()
+        made.append(srv)
+        return srv
+    yield make
+    for srv in made:
+        srv.stop()
+
+
+def _config(tmp_path, endpoint="", backend=OPENAI_BACKEND):
+    home = str(tmp_path / "home")
+    cfg = os.path.join(home, ".config", "xwpe")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "xwperc"), "w") as fh:
+        fh.write("[Programming]\nAIBackend : %d\nAIEndpoint : %s\nAIPolicy : ask\n" % (backend, endpoint))
+    return home
+
+
+def _env(tmp_path, ports, endpoint="", **more):
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, endpoint), SEAM: ",".join(str(p) for p in ports),
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    env.update(more)
+    return env
+
+
+def _screen(s):
+    return "\n".join(s.display())
+
+
+def _words(text):
+    """What the picker's box says, its wrapped lines joined: the dialog around it left out."""
+    rows = text.split("\n")
+    top = next(i for i, row in enumerate(rows) if "q Model q" in row)
+    at = rows[top].index("q Model q")
+    left = rows[top].rfind("l", 0, at)
+    right = rows[top].find("k", at)
+    inside = []
+    for row in rows[top + 1:]:
+        if row[left:left + 1] == "m":
+            break
+        inside.append(row[left + 1:right])
+    return re.sub(r"\s+", " ", " ".join(inside)).strip()
+
+
+def _between_sides(text, title, line):
+    """Whether the row of @line has the left and the right side of the box whose title row holds @title."""
+    rows = text.split("\n")
+    top = next(y for y, row in enumerate(rows) if title in row)
+    row = next(y for y, line_ in enumerate(rows) if line in line_)
+    return not rows_without_a_side(rows, top, rows[top].index(title), [row])
+
+
+def _await(s, done, what, turn_s=None):
+    """Wait until @done holds for the screen and return that screen, the one it was seen on."""
+    seen = []
+
+    def ready():
+        seen[:] = ["\n".join(s.screen.display)]
+        return done(seen[0])
+    kw = {"turn_s": turn_s} if turn_s else {}
+    assert wait_until(s, ready, tmo=SEEN_WAIT_S, **kw), what + " never came:\n" + "".join(seen)
+    return seen[0]
+
+
+def _open_dialog(s):
+    s.key("\033o", delay=0.5)
+    s.key("i", delay=0.6)
+    _await(s, lambda t: "AI settings" in t, "the AI settings")
+
+
+def _empty_endpoint(s):
+    s.key(KEY_FIELD, delay=0.3)
+    for _ in range(60):
+        s.key("\x08", delay=0.01)
+
+
+def _ask(s, done):
+    """Alt-M, the key that lists models; return the screen once @done holds for it."""
+    s.key("\033m", delay=0.3)
+    return _await(s, done, "the awaited state")
+
+
+def _listed(t):
+    return "Servers on this machine (" in t
+
+
+def _nothing(t):
+    return "No model server" in t
+
+
+# @scenario SC-ai-options-find
+def test_the_key_that_lists_models_lists_the_servers_that_answer_on_this_machine(tmp_path, servers):
+    """Two servers answer, two ports are closed: one row for each server that answers, named for what its list
+    says it is, with its address and its model, in the order of the ports."""
+    llama = servers(["alpha"])
+    other = servers(["opt", "second"], owned_by="vllm", meta=False)
+    ports = [free_port(), llama.port, free_port(), other.port]
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, ports)) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    first = screen.find("llama.cpp at http://127.0.0.1:%d/v1 (alpha)" % llama.port)
+    second = screen.find("vLLM at http://127.0.0.1:%d/v1 (opt, +1 more)" % other.port)
+    assert 0 <= first < second, screen
+    assert "Servers on this machine (2)" in screen, screen
+    assert _between_sides(screen, "Servers on this machine", "llama.cpp at"), screen
+    assert _between_sides(screen, "Servers on this machine", "vLLM at"), screen
+
+
+# @scenario SC-ai-options-find
+def test_nothing_is_asked_before_the_key_is_pressed(tmp_path, servers):
+    srv = servers([MODEL])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s._drain(1.0)
+        before = list(srv.asked)
+        _ask(s, _listed)
+    assert before == [] and srv.asked == ["/v1/models"], (before, srv.asked)
+
+
+# @scenario SC-ai-options-find
+def test_when_nothing_answers_the_reason_says_what_to_start_and_where_to_type_the_address(tmp_path):
+    ports = [free_port(), free_port()]
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, ports)) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        said = _words(_ask(s, _nothing))
+    assert NOTHING in said and "port %d or %d" % tuple(ports) in said, said
+    assert "llama-server" in said and "Ollama" in said and "in Endpoint" in said, said
+
+
+# @scenario SC-ai-options-find
+def test_what_holds_a_port_and_is_no_model_server_is_left_out(tmp_path, servers, others):
+    """A web page, a socket that accepts and never speaks, an answer and headers without end: none is a row,
+    the server beside them is, and the editor does not take all that the endless ones send."""
+    real = servers([MODEL])
+    held = [others(k) for k in ("page", "endless-body", "endless-head")]
+    silent = others("silent")
+    for ports in ([held[0].port, silent.port, held[1].port, real.port], [held[2].port, real.port]):
+        work = tmp_path / str(ports[0])
+        work.mkdir()
+        with WpeSession(str(work), SEED, env_extra=_env(work, ports)) as s:
+            _open_dialog(s)
+            _empty_endpoint(s)
+            screen = _ask(s, _listed)
+            assert "Servers on this machine (1)" in screen and "(%s)" % MODEL in screen, screen
+            s.key("\033", delay=0.3)
+            _await(s, lambda t: not _listed(t), "the closed picker")
+    for flood in held[1:]:
+        assert flood.left.wait(SEEN_WAIT_S), "the %s answer is still being read" % flood.kind
+        assert flood.sent < FLOOD_BYTES_MAX // 4, (flood.kind, flood.sent)
+
+
+# @scenario SC-ai-options-find
+def test_a_server_that_does_not_answer_in_a_second_is_left_out(tmp_path, servers):
+    quick = servers(["alpha"])
+    slow = servers(["slow-model"], holds=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [slow.port, quick.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "(alpha)" in screen and "slow-model" not in screen, screen
+    # The deadline the editor gave up at, in its own words: a wall clock of the row would count the load too.
+    trace = (tmp_path / "ai.trace").read_text()
+    assert "no answer from 127.0.0.1:%d within 1 s" % slow.port in trace, trace
+
+
+# @scenario SC-ai-options-find
+def test_esc_ends_the_look_and_leaves_the_dialog(tmp_path, servers):
+    slow = servers(["slow-model"], holds=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [slow.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s.key("\033m", delay=0.05)
+        looking = _await(s, lambda t: LOOKING in t, "the waiting line", turn_s=0.1)   # it stands for one second
+        s.key("\033", delay=0.3)
+        after = _await(s, lambda t: "was cancelled" in t, "the word that it was cancelled")
+    said = LOOKING + " ... (Esc cancels)"
+    rows = looking.split("\n")
+    at = next(i for i, row in enumerate(rows) if said in row)
+    # The box is as wide as its line: its bottom right corner stands behind the last word.
+    assert rows[at + 1].rfind("j") >= rows[at].index(said) + len(said), looking
+    assert _between_sides(looking, "q Model q", said), looking      # ... between the box's two sides
+    assert LOOKING not in after and "AI settings" in after, after
+
+
+# @scenario SC-ai-options-find
+def test_a_row_chosen_sets_the_endpoint_and_the_model_and_a_row_not_chosen_sets_nothing(tmp_path, servers):
+    srv = servers([MODEL])
+    url = "http://127.0.0.1:%d/v1" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        _ask(s, _listed)
+        s.key("\033", delay=0.3)                                # Esc: the picker closes, nothing is chosen
+        cancelled = _await(s, lambda t: not _listed(t), "the closed picker")
+        _ask(s, _listed)
+        s.key("\r", delay=0.3)                                  # Enter: the first row
+        chosen = _await(s, lambda t: not _listed(t) and url in t, "the chosen address in the field")
+    assert url not in cancelled and MODEL not in cancelled, cancelled
+    assert MODEL in chosen, chosen
+
+
+# @scenario SC-ai-options-find
+def test_the_users_key_is_not_sent_to_what_is_found(tmp_path, servers):
+    """The settings name a server of this machine, which may have the key; the user empties the field to look
+    around, and what is found gets none."""
+    srv = servers([MODEL])
+    env = _env(tmp_path, [srv.port], endpoint="http://127.0.0.1:%d/v1" % free_port(), OPENAI_API_KEY=SECRET)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        _ask(s, _listed)
+    assert srv.asked and not any(srv.authorization), srv.authorization
+
+
+# @scenario SC-ai-options-find
+def test_a_server_that_listens_at_the_ipv6_loopback_only_is_found(tmp_path, servers):
+    srv = servers([MODEL], host="::1")
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "http://[::1]:%d/v1 (%s)" % (srv.port, MODEL) in screen, screen
+
+
+# @scenario SC-ai-options-find
+def test_a_server_that_answers_at_both_loopback_addresses_has_one_row(tmp_path, servers):
+    v4 = servers([MODEL])
+    v6 = servers([MODEL], host="::1", port=v4.port)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [v4.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "Servers on this machine (1)" in screen and "http://127.0.0.1:%d/v1" % v4.port in screen, screen
+    assert "[::1]" not in screen and v6.port == v4.port, screen
+
+
+# @scenario SC-ai-options-find
+def test_a_proxy_of_the_environment_gets_none_of_the_questions(tmp_path, servers):
+    srv = servers([MODEL])
+    proxy = servers(["proxy-model"])
+    at = "http://127.0.0.1:%d" % proxy.port
+    env = _env(tmp_path, [srv.port], http_proxy=at, HTTP_PROXY=at, all_proxy=at, no_proxy="")
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "(%s)" % MODEL in screen and proxy.asked == [], (proxy.asked, screen)
+
+
+# @scenario SC-ai-options-find
+def test_a_field_with_an_address_lists_that_server_as_it_always_did(tmp_path, servers):
+    """Guard: only an empty Endpoint looks around."""
+    named = servers(["named-model"])
+    bystander = servers(["bystander-model"])
+    env = _env(tmp_path, [bystander.port], endpoint="http://127.0.0.1:%d" % named.port)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "named-model" in t)
+    assert "Servers on this machine" not in screen, screen
+    assert bystander.asked == [], bystander.asked
+
+
+# @scenario SC-ai-options-find
+def test_the_usual_ports_are_the_ones_asked(tmp_path, servers):
+    """No seam: llama.cpp's, LM Studio's, vLLM's and Ollama's ports, each with a stand-in in the room."""
+    models = ("one", "two", "three", "four")
+    stands = [servers([m], port=p) for p, m in zip(USUAL_PORTS, models)]
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "Servers on this machine (4)" in screen, screen
+    for port, model in zip(USUAL_PORTS, models):
+        assert "http://127.0.0.1:%d/v1 (%s)" % (port, model) in screen, screen
+    assert [srv.asked for srv in stands] == [["/v1/models"]] * 4, [srv.asked for srv in stands]
+
+
+# @scenario SC-ai-options-find
+def test_ollama_with_an_empty_endpoint_lists_the_local_ollama_as_before(tmp_path, servers):
+    """Guard: the Ollama backend does not look around: it asks its own usual address for its own list."""
+    other = servers(["one"], port=USUAL_PORTS[0])
+    ollama = servers(["local-llama"], port=DEFAULT_PORT)
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, backend=OLLAMA_BACKEND)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, lambda t: "local-llama" in t)
+    assert "Servers on this machine" not in screen and LOOKING not in screen, screen
+    assert ollama.asked == ["/api/tags"] and other.asked == [], (ollama.asked, other.asked)
+
+
+def _untouched(tmp_path, backend=OPENAI_BACKEND):
+    """The settings of a user who never wrote in Endpoint: the field holds the default address."""
+    return {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, DEFAULT_ENDPOINT, backend)}
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_nothing_answers_at_leads_to_the_servers_that_do(tmp_path, servers):
+    """A user of llama.cpp who never touched Endpoint: the key that lists models finds the server, and the row
+    taken sets its address."""
+    srv = servers([MODEL], port=USUAL_PORTS[0])
+    url = "http://127.0.0.1:%d/v1" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, _listed)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: not _listed(t) and url in t, "the chosen address in the field")
+    assert "%s (%s)" % (url, MODEL) in screen, screen
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_answers_is_listed_as_it_always_was(tmp_path, servers):
+    """Guard: with Ollama up nothing else is asked."""
+    ollama = servers(["local-llama"], port=DEFAULT_PORT)
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "local-llama" in t)
+    assert "Servers on this machine" not in screen, screen
+    assert ollama.asked == ["/v1/models"] and other.asked == [], (ollama.asked, other.asked)
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_that_refuses_the_list_is_not_looked_past(tmp_path, servers):
+    """Guard: what answers, even with a refusal, keeps its own words."""
+    servers(["local-llama"], port=DEFAULT_PORT, status=401)
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "HTTP 401" in t)
+    assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)
+
+
+# @scenario SC-ai-options-find-default
+def test_the_default_address_and_no_server_anywhere_says_what_to_start(tmp_path):
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
+        _open_dialog(s)
+        said = _words(_ask(s, _nothing))
+    assert NOTHING in said and "port 8080, 1234, 8000 or 11434" in said, said
+
+
+# @scenario SC-ai-options-find-default
+def test_an_address_the_user_typed_is_never_looked_past(tmp_path, servers):
+    """The same port as the default, written another way, is the user's own: nothing answers there, the words
+    say so and how to look around, and no other port is asked."""
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    typed = "http://127.0.0.1:%d" % DEFAULT_PORT
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, typed)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        said = _words(_ask(s, lambda t: "Nothing answered" in t))
+    assert "127.0.0.1:%d" % DEFAULT_PORT in said and "empty Endpoint" in said, said
+    assert "look for servers on this computer" in said, said
+    assert other.asked == [], other.asked
+
+
+# @scenario SC-ai-options-find-default
+def test_ollama_with_the_default_address_and_nothing_there_does_not_look(tmp_path, servers):
+    """Guard: only the OpenAI-compatible backend looks around."""
+    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+    with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path, OLLAMA_BACKEND)) as s:
+        _open_dialog(s)
+        screen = _ask(s, lambda t: "q Model q" in t and "localhost:11434" in _words(t))
+    assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)
+
+
+def _said_of_the_look(tmp_path, ports):
+    """Ask with an empty Endpoint and return the words of the box that says why there is no list."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, ports)) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        return _words(_ask(s, lambda t: "q Model q" in t and LOOKING not in t))
+
+
+# @scenario SC-ai-options-find-answered
+def test_a_server_that_wants_a_key_is_named_with_where_to_type_it(tmp_path, servers):
+    """One server answered, with a refusal: the box does not say that none did.  A web server on an earlier
+    port, which only does not know the path, does not take its place."""
+    page = servers(["none"], status=404)
+    locked = servers([MODEL], owned_by="vllm", status=401)
+    said = _said_of_the_look(tmp_path, [page.port, locked.port])
+    assert NOTHING not in said, said
+    assert "http://127.0.0.1:%d/v1 answered, but gave no model: HTTP 401 from 127.0.0.1:%d:" % (
+        locked.port, locked.port) in said, said
+    assert "wants a key" in said and "in Endpoint (Alt-U)" in said and "in API key (Alt-K)" in said, said
+
+
+# @scenario SC-ai-options-find-answered
+@pytest.mark.parametrize("null", [False, True], ids=["empty", "null"])
+def test_a_server_with_no_model_is_named_with_how_to_get_one(tmp_path, servers, null):
+    """An Ollama with nothing pulled answers its list empty, or null."""
+    srv = servers([], null=null)
+    said = _said_of_the_look(tmp_path, [srv.port])
+    assert NOTHING not in said, said
+    assert "http://127.0.0.1:%d/v1 answered, but gave no model: it lists none" % srv.port in said, said
+    assert "ollama pull <model>" in said, said
+
+
+# @scenario SC-ai-options-find-answered
+def test_a_name_of_blanks_is_not_a_model(tmp_path, servers):
+    srv = servers(["   ", "alpha"])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "/v1 (alpha)" in screen, screen
+
+
+def _cancel_and_reopen(s):
+    """Esc closes the picker's box already closed by the caller; here Esc leaves the dialog, then it is opened
+    again, which shows what the session holds."""
+    s.key("\033", delay=0.3)
+    _await(s, lambda t: "AI settings" not in t, "the closed settings")
+    _open_dialog(s)
+    return _screen(s)
+
+
+# @scenario SC-ai-options-find-cancel
+def test_cancel_takes_back_the_server_and_the_model_picked_in_the_dialog(tmp_path, servers):
+    srv = servers([MODEL])
+    url = "http://127.0.0.1:%d/v1" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        _ask(s, _listed)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: not _listed(t) and url in t, "the chosen address in the field")
+        again = _cancel_and_reopen(s)
+    assert url not in again and MODEL not in again, again
+
+
+# @scenario SC-ai-options-find-cancel
+def test_cancel_takes_back_a_typed_address_that_was_asked_for_its_models(tmp_path, servers):
+    """Alt-M commits the field to ask that server; Cancel takes the commit back."""
+    srv = servers(["typed-model"])
+    typed = "http://127.0.0.1:%d" % srv.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [free_port()])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s.key(typed, delay=0.3)
+        _ask(s, lambda t: "typed-model" in t)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: "q Model q" not in t and "typed-model" in t, "the model on its button")
+        again = _cancel_and_reopen(s)
+    assert typed not in again and "typed-model" not in again, again
+
+
+def _box_of(rows, title):
+    """The frame whose title row holds @title, as (top row, column inside its title, bottom row or None)."""
+    top = next(y for y, row in enumerate(rows) if title in row)
+    at = rows[top].index(title)
+    left = rows[top].rfind("l", 0, at + 1)
+    bottom = next((y for y in range(top + 1, len(rows)) if rows[y][left] == "m"), None)
+    return top, left, bottom
+
+
+def _whole_frame(text, title):
+    """Whether the box has both sides on every row between its corners, and both bottom corners."""
+    rows = text.split("\n")
+    top, left, bottom = _box_of(rows, title)
+    if bottom is None:
+        return False
+    right = rows[top].find("k", left)
+    return rows[bottom][right] == "j" and not rows_without_a_side(rows, top, left + 1, range(top + 1, bottom))
+
+
+SMALL = {"cols": 40, "rows": 12}
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_waiting_line_of_the_look_stays_inside_its_box(tmp_path, servers):
+    slow = servers(["slow-model"], holds=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [slow.port]), **SMALL) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        s.key("\033m", delay=0.05)
+        looking = _await(s, lambda t: "q Model q" in t and "looking" in t, "the waiting line", turn_s=0.1)
+    assert "(Esc cancels)" in looking and _whole_frame(looking, "q Model q"), looking
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_waiting_line_keeps_the_port_and_the_way_out(tmp_path, servers):
+    """The server the settings name, which may take five seconds; Enter meanwhile says it has not come."""
+    slow = servers(["slow-model"], holds=True)
+    at = "127.0.0.1:%d" % slow.port
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [free_port()], endpoint="http://" + at),
+                    **SMALL) as s:
+        _open_dialog(s)
+        s.key("\033m", delay=0.05)
+        _await(s, lambda t: "q Model q" in t, "the waiting box", turn_s=0.1)
+        s.key("\r", delay=0.05)
+        waiting = _await(s, lambda t: "(Esc cancels)" in t and "list" in t, "the word that it has not come",
+                         turn_s=0.1)
+        s.key("\033", delay=0.3)
+    assert "%s (Esc cancels)" % at.split("127.")[1] in waiting, waiting
+    assert _whole_frame(waiting, "q Model q"), waiting
+
+
+# @scenario SC-ai-options-find-small
+def test_on_a_small_screen_the_keys_of_the_list_stay_inside_its_box(tmp_path, servers):
+    srv = servers([MODEL])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port]), **SMALL) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, lambda t: "Servers on this" in t and "http://" in t)
+    assert "Esc cancel" in screen and _whole_frame(screen, "Servers on this"), screen
+    assert "http://127.0.0.1:%d/" % srv.port in screen, screen
+
+
+# @scenario SC-ai-options-find-small
+def test_a_row_too_long_for_its_box_keeps_the_maker_while_the_port_fits(tmp_path, servers):
+    """A long model name is what gives way first: the maker stands as long as the address's port is shown."""
+    srv = servers(["qwen4-35b-a3b-instruct-with-a-very-long-quantisation-name-q8_0-gguf"])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "llama.cpp at http://127.0.0.1:%d/v1 (qwen4" % srv.port in screen and "q8_0" not in screen, screen
+
+
+# @scenario SC-ai-options-find-default
+@needs("fact:port-rules")
+def test_the_default_address_refused_inside_the_connect_leads_to_the_servers_too(tmp_path, room, servers):
+    """Where the connect fails at once the listing never begins, and the look takes its place from there."""
+    room.refuse_at_once(DEFAULT_PORT)
+    srv = servers([MODEL], port=USUAL_PORTS[0])
+    env = dict(_untouched(tmp_path), XWPE_AI_TRACE=str(tmp_path / "ai.trace"))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        screen = _ask(s, _listed)
+    assert "http://127.0.0.1:%d/v1 (%s)" % (srv.port, MODEL) in screen, screen
+    trace = (tmp_path / "ai.trace").read_text()
+    assert "err=cannot connect to localhost:%d (Permission denied)" % DEFAULT_PORT in trace, trace

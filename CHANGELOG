@@ -20,6 +20,40 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The box of the Model list in Options > AI keeps its frame while it waits for
+  the server (both sides were missing) and while it shows the list (the left
+  side was).
+* The assistant's other lists (AI providers, Read folders and the like) keep
+  their left side, and its waiting box keeps both sides of the row that says
+  what it waits for.
+* With the OpenAI-compatible backend and nothing in the Endpoint field, the
+  key that lists models (Alt-M in Options > AI) now looks for a server on
+  this machine: it asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
+  (vLLM) and 11434 (Ollama) at 127.0.0.1 and ::1 only, all together, each for
+  at most a second, and shows what answers as rows like "llama.cpp at
+  http://127.0.0.1:8080/v1 (qwen4-35b-a3b)". Esc ends it. Nothing is asked
+  before you press the key, nothing is set before you choose a row (a row
+  sets Endpoint and the model), and your key is not sent with these questions.
+  The same happens without emptying the field when it still holds the default
+  address (http://localhost:11434) and nothing answers there. An address you
+  typed is never searched past: the message says that nothing answered at it.
+  A server that answers without giving a model is named with the reason: it
+  wants a key, or it has none yet (with Ollama: ollama pull <model>).
+* Cancel in Options > AI now takes back everything in the session: the
+  Endpoint, model, provider and key that Alt-M or Alt-V had already set stayed
+  in use, although the dialog was cancelled.
+* In Options > AI, Ok in Advanced wrote the whole settings file, so Cancel
+  could not take back the Endpoint, model and provider picked before it (a
+  provider's key could then go to another server after a restart); and picking
+  a provider wrote a typed API key to its file at once.  Everything waits for
+  the dialog's Ok now, Advanced included.  "Save current as..." writes the
+  profile when you choose it (it was lost if you then cancelled) and the
+  Provider button says "(saved)".
+* A key typed for one provider is no longer sent to the server of the provider
+  picked next.
+* A model name made of blanks only is no longer offered.
+* On a small screen the Model list's waiting line and key row stay inside
+  their box, and the address keeps its port.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

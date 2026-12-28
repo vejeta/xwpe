@@ -723,7 +723,22 @@ llama-server -m model.gguf -c 65536 --port 8080
 
 In Options > AI choose **OpenAI-compatible**, set the Endpoint to
 `http://localhost:8080/v1` and pick the model. A server on this machine needs no
-key, and none is sent. The editor reads the model's window from the server's
+key. You do not have to type the address: press **Alt-M** with the Endpoint as it
+came (`http://localhost:11434`) or empty. With the default address, an Ollama
+that answers there is listed as it is; when nothing answers, and at once for an
+empty field, the editor asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
+(vLLM) and 11434 (Ollama) at `127.0.0.1` and `::1` only, all together, each for
+at most a second, and lists what answers as rows such as
+`llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)`. A program that holds
+the default address and answers nothing is waited for 5 seconds before the
+others are asked. When a server answers and no row comes of it, the editor
+names it and says why: it wants a key, or it has no model yet. An address you
+typed is never searched past: the editor says that nothing answered there.
+Choosing a row sets the Endpoint and the model. Nothing is asked before you
+press the key, nothing is set before you choose, Esc ends the look, and Cancel
+in the dialog takes the choice back. Your key goes to the server the Endpoint
+names, also one on this machine that wants a key; the look over the four ports
+sends none. The editor reads the model's window from the server's
 list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
 `loaded_context_length`, else llama-server's `/props`), so the gauge beside the
 spinner, the folding of a long task and the refusal of one that cannot fit
@@ -894,7 +909,11 @@ its text at the field's own column, and above the field when the rows below it
 cannot hold the list; a long list is cut to the room beside the field and
 scrolls. The waiting box, the list and the reason box of one
 picker sit in that one place, so the box does not move when the server answers,
-and a resized terminal puts it back at the field. Host names are looked up
+and a resized terminal puts it back at the field. What you pick or type in
+Options > AI, in **Advanced** too, is written when you press the dialog's Ok;
+Cancel leaves the settings and the key files as they were. One thing saves at
+once: **Save current as...** in the provider list writes the profile and its
+key, and the button says `(saved)`. Host names are looked up
 before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.

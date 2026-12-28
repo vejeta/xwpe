@@ -31,6 +31,7 @@
 
 #include "we_ai.h"
 #include "we_ai_http.h"
+#include "we_ai_egress.h"   /* the address of a configuration that names no server */
 #include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
 #include "we_testseam.h"     /* the one hold on a fifo for the test backend */
@@ -1702,9 +1703,14 @@ void wpe_ai_cfg_user_changed(enum wpe_ai_cfg_key key)
 static void ai_config_bake_defaults(void)
 {
  if (!e_ai_endpoint)
-  e_ai_endpoint = ai_strdup("http://localhost:11434");
+  e_ai_endpoint = ai_strdup(WPE_OLLAMA_DEFAULT_ENDPOINT);
  if (!e_ai_model)
   e_ai_model = ai_strdup("");
+}
+
+int wpe_ai_endpoint_untouched(void)
+{
+ return e_ai_endpoint && strcmp(e_ai_endpoint, WPE_OLLAMA_DEFAULT_ENDPOINT) == 0;
 }
 
 static void ai_config_apply_env_sizes(void);
@@ -3584,16 +3590,16 @@ static int ai_json_error_reason(const char *body, char *out, size_t sz)
 }
 
 /*
- * ai_endpoint_hostport - "host:port" of the configured endpoint.
- * @out: destination; @sz: its size.
+ * ai_endpoint_hostport - "host:port" of an endpoint.
+ * @url: the endpoint asked, or NULL; @out: destination; @sz: its size.
  */
-static void ai_endpoint_hostport(char *out, size_t sz)
+static void ai_endpoint_hostport(const char *url, char *out, size_t sz)
 {
  char host[256];
  int port = 0, https = 0;
- if (wpe_http_parse_url(e_ai_endpoint ? e_ai_endpoint : "", host, sizeof host,
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host,
                         &port, &https, NULL, 0) != 0) {
-  snprintf(out, sz, "%s", e_ai_endpoint ? e_ai_endpoint : "?");
+  snprintf(out, sz, "%s", url ? url : "?");
   return;
  }
  wpe_http_hostport(out, sz, host, port);
@@ -3602,18 +3608,18 @@ static void ai_endpoint_hostport(char *out, size_t sz)
 /*
  * ai_listing_http_error - Say why the server refused the model listing.
  * @status: the HTTP status; @body: the reply; @phrase: the status line's words;
- * @errbuf, @errsz: destination.
+ * @asked: the endpoint that was asked; @errbuf, @errsz: destination.
  *
  * A refused listing read "no models found", which sent the user looking for
  * models instead of fixing the key: the line now reads "HTTP 401 from
  * host:port: <the server's reason>".
  */
 static void ai_listing_http_error(int status, const char *body, const char *phrase,
-                                  char *errbuf, size_t errsz)
+                                  const char *asked, char *errbuf, size_t errsz)
 {
  char where[300], reason[300];
  if (!errbuf || !errsz) return;
- ai_endpoint_hostport(where, sizeof where);
+ ai_endpoint_hostport(asked, where, sizeof where);
  if (!ai_json_error_reason(body, reason, sizeof reason)) {
   if (phrase && *phrase)
    snprintf(reason, sizeof reason, "%s", phrase);
@@ -3621,6 +3627,17 @@ static void ai_listing_http_error(int status, const char *body, const char *phra
    snprintf(reason, sizeof reason, "no reason given");
  }
  (void) wpe_fmt_shown(errbuf, errsz, "HTTP %d from %s: %s", status, where, reason);
+}
+
+int wpe_ai_listing_wants_key(const char *why)
+{
+ /* The head ai_listing_http_error writes for the two statuses that ask for a key. */
+ static const char *const heads[] = { "HTTP 401 ", "HTTP 403 " };
+ size_t i;
+ for (i = 0; why && i < sizeof heads / sizeof heads[0]; i++)
+  if (strncmp(why, heads[i], strlen(heads[i])) == 0)
+   return 1;
+ return 0;
 }
 
 int wpe_ai_list_models_now(int backend, char **names, int max)
@@ -3654,10 +3671,16 @@ int wpe_ai_list_models_now(int backend, char **names, int max)
 /* Room for the reason a listing gave no names. */
 #define AI_LISTING_WHY_MAX 400
 
+/* The path a server found on this machine is asked for its models at: the OpenAI shape's. */
+#define AI_PROBE_PATH "/v1/models"
+/* And the most that is read of its answer: what holds a port may be no model server, and send without end. */
+#define AI_PROBE_BYTES_MAX (1024 * 1024)
+
 struct wpe_ai_listing {
  wpe_http_get   *get;
  int             backend;
  char           *path;
+ char           *asked;       /* the endpoint it was started at: the reason names it */
  int             nh;
  wpe_ai_models_fn done;
  void           *ud;
@@ -3667,6 +3690,7 @@ struct wpe_ai_listing {
 static void ai_listing_free(struct wpe_ai_listing *l)
 {
  free(l->path);
+ free(l->asked);
  free(l);
 }
 
@@ -3678,11 +3702,12 @@ static void ai_listing_free(struct wpe_ai_listing *l)
  *
  * What the user gets: a name with a line break or another control byte is
  * never offered, so it can never be picked and saved as a line of the option
- * file that then reads as other settings.  The reason is in the trace.
+ * file that then reads as other settings, and neither is a name of blanks
+ * only, which would show as nothing.  The reason is in the trace.
  */
 static char *ai_listed_name_copy(const char *name, size_t len)
 {
- if (strlen(name) != len || !wpe_optline_name_ok(name)) {
+ if (strlen(name) != len || !wpe_optline_name_ok(name) || strspn(name, " ") == len) {
   wpe_ai_trace("model listing: a name with a control byte or no name was left out");
   return NULL;
  }
@@ -3764,7 +3789,7 @@ static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got 
   return -1;
  }
  if (got->status >= AI_HTTP_STATUS_ERROR_MIN) {
-  ai_listing_http_error(got->status, got->body, got->phrase, why, whysz);
+  ai_listing_http_error(got->status, got->body, got->phrase, l->asked, why, whysz);
   return -1;
  }
  return ai_listing_names(l->backend, got->body, names, why, whysz);
@@ -3784,6 +3809,8 @@ static void ai_listing_trace(const char *path, int rc, int status, int nh,
               body ? body : "(null)");
 }
 
+static const char *ai_list_maker(const char *body);
+
 /**
  * ai_listing_got - The listing's GET ended: hand the names to the owner.
  * @got: how it ended; @ud: the listing.
@@ -3800,32 +3827,57 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
   rc = -1;
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
                   got->how == WPE_HTTP_GOT_DONE ? got->body : NULL);
+ if (n < 0 && !got->status)
+  n = WPE_AI_LIST_SILENT;
  l->get = NULL;
- l->done(n, names, why, l->ud);
+ l->done(n, names, why, n > 0 && l->backend == WPE_AI_OPENAI ? ai_list_maker(got->body) : "", l->ud);
  for (i = 0; i < n; i++)
   free(names[i]);
  free(names);
  ai_listing_free(l);
 }
 
-wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
+/**
+ * ai_listing_path - The path a list of models is asked at (free it).
+ * @backend: whose list; @probe: 1 for a server found on this machine, which is asked at its own path and
+ * not at the one behind the settings' endpoint.  Return: the path, or NULL out of memory.
+ */
+static char *ai_listing_path(int backend, int probe)
+{
+ if (probe) return ai_strdup(AI_PROBE_PATH);
+ return ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
+}
+
+wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz)
 {
  struct wpe_ai_listing *l = calloc(1, sizeof *l);
  char *hdrs[AI_LIST_HEADERS_MAX + 1];
- int i;
- if (!l) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
- if (ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
+ int i, probe = endpoint != NULL, deadline = probe ? WPE_AI_FIND_DEADLINE_MS : WPE_AI_LIST_DEADLINE_MS;
+ size_t most = probe ? AI_PROBE_BYTES_MAX : 0;      /* 0: the settings' server may answer as much as it has */
+ if (!l) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); return NULL; }
+ if (!probe && ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
  l->backend = backend;
  l->done = done;
  l->ud = ud;
- l->path = ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
- if (!l->path) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); free(l); return NULL; }
- l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
+ l->path = ai_listing_path(backend, probe);
+ l->asked = ai_strdup(probe ? endpoint : e_ai_endpoint ? e_ai_endpoint : "");
+ if (!l->path || !l->asked) {
+  if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
+  ai_listing_free(l);
+  return NULL;
+ }
+ /* The key belongs to the server the settings name: one that was only found listening is sent none. */
+ if (probe) {
+  hdrs[0] = ai_strdup("Content-Type: application/json");
+  l->nh = hdrs[0] ? 1 : 0;
+ } else {
+  l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
+ }
  hdrs[l->nh] = NULL;
  if (errbuf && errsz) errbuf[0] = '\0';
- l->get = wpe_http_get_start(e_ai_endpoint, l->path, (const char *const *)hdrs,
-                             WPE_AI_LIST_DEADLINE_MS, 0, ai_listing_got, l,
+ l->get = wpe_http_get_start(probe ? endpoint : e_ai_endpoint, l->path, (const char *const *)hdrs,
+                             deadline, most, ai_listing_got, l,
                              errbuf, errsz);
  for (i = 0; i < l->nh; i++) free(hdrs[i]);
  if (!l->get) {
@@ -4038,6 +4090,37 @@ static int ai_profile_list_is_llamacpp(struct json_object *o)
    return 1;
  }
  return 0;
+}
+
+/**
+ * ai_list_maker - What a list of models of the OpenAI shape says the server is.
+ * @body: the answer's text.  Return: "llama.cpp", "vLLM", "LM Studio", "Ollama", or "" when it says nothing.
+ */
+static const char *ai_list_maker(const char *body)
+{
+ struct json_object *o = json_tokener_parse(body ? body : ""), *data, *entry, *owner, *val;
+ const char *maker = "";
+ if (!o) return maker;
+ if (ai_profile_list_is_llamacpp(o)) {
+  json_object_put(o);
+  return "llama.cpp";
+ }
+ if (json_object_object_get_ex(o, "data", &data) && json_object_get_type(data) == json_type_array &&
+     json_object_array_length(data) > 0) {
+  entry = json_object_array_get_idx(data, 0);
+  if (json_object_get_type(entry) == json_type_object) {
+   if (json_object_object_get_ex(entry, AI_OPENAI_VLLM_WINDOW, &val)) maker = "vLLM";
+   else if (json_object_object_get_ex(entry, AI_OPENAI_LMSTUDIO_WINDOW, &val)) maker = "LM Studio";
+   else if (json_object_object_get_ex(entry, "owned_by", &owner) &&
+            json_object_get_type(owner) == json_type_string) {
+    const char *by = json_object_get_string(owner);
+    if (!strcmp(by, "vllm")) maker = "vLLM";
+    else if (!strcmp(by, "library") || !strcmp(by, "ollama")) maker = "Ollama";
+   }
+  }
+ }
+ json_object_put(o);
+ return maker;
 }
 
 /**

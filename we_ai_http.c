@@ -1379,6 +1379,20 @@ static int ai_http_get_send(wpe_http_get *g)
 }
 
 /**
+ * ai_http_get_has_enough - Has a GET with a limit taken all it was asked to take?
+ * @g: the GET.  Return: 1 when it has.
+ *
+ * What the user gets: an answer that never ends its headers is cut at the limit too, so a program that
+ * only holds a port cannot keep the editor reading and filling memory.
+ */
+static int ai_http_get_has_enough(const wpe_http_get *g)
+{
+ if (!g->maxbytes) return 0;
+ if (!g->hs.header_done) return g->hs.raw_len >= g->maxbytes;
+ return g->hs.body_len >= g->maxbytes;
+}
+
+/**
  * ai_http_get_read - Take what the server has sent so far.
  * @g: the GET.  Return: 1 when the answer is complete, 0 to read on.
  */
@@ -1395,7 +1409,7 @@ static int ai_http_get_read(wpe_http_get *g)
   }
   if (wpe_http_stream_push(&g->hs, buf, (size_t)r) < 0)
    return 1;
-  if (g->maxbytes && g->hs.body_len >= g->maxbytes)
+  if (ai_http_get_has_enough(g))
    return 1;
   if (wpe_http_stream_done(&g->hs))
    return 1;
