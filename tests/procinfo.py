@@ -814,13 +814,14 @@ def _proc_argv(pid):
     return [w.decode("utf-8", "surrogateescape") for w in words]
 
 
-# What the kernels of FreeBSD and NetBSD say of one process, as the numbers of sysctl(3): the words it was started with,
-# its executable and its folder.  ps(1) gives a bare name on both, and lsof(8) is not there.  The kernel hands out the
+# What the kernels of the BSDs say of one process, as the numbers of sysctl(3): the words it was started with,
+# its executable and its folder.  ps(1) gives a bare name there, and lsof(8) is not there.  The kernel hands out the
 # environment by the same call; nothing here asks for it.
 PID = "pid"                       # stands for the process in the numbers
 KERNEL_QUESTIONS = {
     "freebsd": {"argv": (1, 14, 7, PID), "exe": (1, 14, 12, PID)},                            # CTL_KERN KERN_PROC
     "netbsd": {"argv": (1, 48, PID, 1), "exe": (1, 48, PID, 5), "cwd": (1, 48, PID, 6)},      # CTL_KERN KERN_PROC_ARGS
+    "openbsd": {"cwd": (1, 78, PID)},              # CTL_KERN KERN_PROC_CWD; no path of the executable is kept
 }
 KERNEL_ANSWER_ROOM = 1 << 19      # the longest argument list there is (FreeBSD's ARG_MAX)
 
@@ -920,7 +921,8 @@ def _exe_of_pid(pid):
 
 
 def _cwd_of_pid(pid):
-    """The working folder of pid: /proc, NetBSD's kernel, FreeBSD's pwdx(1), else lsof(8); None when unknown."""
+    """The working folder of pid: /proc, the kernel of NetBSD and OpenBSD, FreeBSD's pwdx(1), else lsof(8);
+    None when unknown."""
     if has_procfs():
         return _proc_cwd(pid)
     if sys.platform.startswith("freebsd"):
