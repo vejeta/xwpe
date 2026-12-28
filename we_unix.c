@@ -1321,12 +1321,19 @@ static void wpe_end_release_done(void)
  */
 static void wpe_end_now(int sig)
 {
+ const int stuck = wpe_end_releasing;   /* the terminal already did not take its release */
+ sigset_t one;
+
  wpe_end_children_from_handler();
  wpe_end_release_bound(sig);           /* the handler may write to a terminal that takes nothing */
  (*WpeDisplayReleaseFromHandler)();
- e_err_save_report_from_handler();     /* the copies already written are still named */
+ if (stuck == 0)
+  e_err_save_report_from_handler();    /* the copies already written are still named */
  wpe_run_folder_end_from_handler();
  signal(sig, SIG_DFL);
+ sigemptyset(&one);
+ sigaddset(&one, sig);
+ pthread_sigmask(SIG_UNBLOCK, &one, NULL);   /* the code the alarm interrupted may hold it */
  raise(sig);
 }
 
@@ -1447,49 +1454,31 @@ static void wpe_end_deadline_cancel(void)
 }
 
 /**
- * wpe_end_unwritten - In the handler: the terminal did not take what gives it
- * back in time.  The line settings go back and the editor ends as @asked.
- */
-static void wpe_end_unwritten(int asked)
-{
- sigset_t one;
-
- (*WpeDisplayReleaseFromHandler)();    /* begun already: only the line settings, nothing is written twice */
- wpe_run_folder_end_from_handler();
- if (asked == WPE_END_DISPLAY_LOST)
-  _exit(1);
- signal(asked, SIG_DFL);
- sigemptyset(&one);
- sigaddset(&one, asked);
- pthread_sigmask(SIG_UNBLOCK, &one, NULL);
- raise(asked);
- _exit(1);
-}
-
-/**
  * WpeEndDeadline - SIGALRM handler: the end request was not served in time, or
- * the terminal it gives back takes nothing (wpe_end_unwritten).
+ * the terminal did not take what gives it back (wpe_end_release_bound).
  * @sig: SIGALRM, unused.
  *
- * Does nothing when the end has begun or none was asked for.  Otherwise the
- * loop is not coming back, so the editor ends as it does on a second
- * signal (wpe_end_now): children ended, terminal given back, the signal
- * raised with its default action; a lost display's end leaves with status 1
- * as its normal end does, after telling the user which display went away.
- * Only async-signal-safe work, as wpe_end_now.
+ * Does nothing when the end has begun and the terminal is not being given
+ * back, or when no end was asked for.  Otherwise the editor ends as it does
+ * on a second signal (wpe_end_now): children ended, terminal given back, the
+ * signal raised with its default action; a lost display's end leaves with
+ * status 1 as its normal end does, after telling the user which display went
+ * away.  Only async-signal-safe work, as wpe_end_now.
  */
 static void WpeEndDeadline(int sig)
 {
+ const int stuck = wpe_end_releasing;
  int asked = wpe_end_signal;
 
  (void)sig;
- if (wpe_end_releasing != 0)
-  wpe_end_unwritten(wpe_end_releasing);
- if (e_exit_started || asked == WPE_END_NONE)
+ if (stuck != 0)
+  asked = stuck;
+ else if (e_exit_started || asked == WPE_END_NONE)
   return;
  if (asked == WPE_END_DISPLAY_LOST)
  {
-  wpe_tell_display_lost_from_handler();
+  if (stuck == 0)
+   wpe_tell_display_lost_from_handler();
   wpe_end_children_from_handler();
   (*WpeDisplayReleaseFromHandler)();
   wpe_run_folder_end_from_handler();
@@ -2297,6 +2286,17 @@ static int e_exit_children_gone(void)
 #endif
 
 /**
+ * e_exit_display_end - Close the display.  At an end that was asked the
+ * terminal gets a bounded time: nobody may be there to let its output go on.
+ */
+static void e_exit_display_end(void)
+{
+ if (wpe_end_signal != WPE_END_NONE)
+  wpe_end_release_bound(wpe_end_signal);
+ (*WpeDisplayEnd)();
+}
+
+/**
  * e_exit_teardown - Stop what the editor started and give the terminal back.
  *
  * The debugger, the language server and a running build are ended, so none
@@ -2365,9 +2365,7 @@ static void e_exit_teardown(void)
   wpe_ai_checkpoint_end();           /* the checkpoint's copies go with a review that was answered */
  }
 #endif
- if (wpe_end_signal != WPE_END_NONE)
-  wpe_end_release_bound(wpe_end_signal);   /* nobody may be there to let the output go on */
- (*WpeDisplayEnd)();
+ e_exit_display_end();
 }
 
 static void e_notices_print_kept(void);

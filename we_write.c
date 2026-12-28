@@ -4145,7 +4145,7 @@ static int write_rescue_claim(const WpeOwnDir *top)
       wpe_path_join(path, sizeof path, top->path, leaf) != 0)
    return(-1);
   if (mkdir(path, S_IRWXU) == 0)
-   return(wpe_path_copy(write_rescue_leaf, sizeof write_rescue_leaf, leaf) == 0 ? 0 : -1);
+   return(WPE_FMT_WHOLE(write_rescue_leaf, "%s", leaf) == WPE_FMT_OK ? 0 : -1);
   if (errno != EEXIST)
    return(-1);
  }

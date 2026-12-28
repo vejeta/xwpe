@@ -853,7 +853,7 @@ def test_a_note_left_under_this_editors_own_number_is_said(tmp_path, monkeypatch
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
 
 
-# @scenario SC-platform-crash-end-05
+# @scenario SC-platform-crash-end-06
 @dead_mount
 @pytest.mark.parametrize("stopped", [False, True], ids=["terminal", "stopped"])
 def test_a_crash_with_a_dead_state_folder_gives_the_terminal_back_and_ends(tmp_path, monkeypatch, stopped):
