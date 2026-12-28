@@ -451,20 +451,27 @@ static void ck_folder_refused(WpeCkRecord *r, WpeCkSide side, const char *dir, c
  ck_note_refusal(r, side, dir, o);
 }
 
+/** ck_is_silent - Did the folder @dir itself not answer the walk of @side? */
+static int ck_is_silent(WpeCkRecord *r, WpeCkSide side, const char *dir)
+{
+ const CkEntry *e = ck_find(r, side, dir);
+ return e && e->silent;
+}
+
 /**
  * ck_under_silent - Is @path, or a folder above it, one that did not answer
- * the review's walk?
+ * the checkpoint's walk or the review's?
  *
  * What the user gets: the review names a dead mount once and then leaves every
- * name in it alone, where one look at such a name would hold the editor.
+ * name in it alone, where one look at such a name would hold the editor.  A
+ * folder dead before the run is listed by the checkpoint only.
  */
 static int ck_under_silent(WpeCkRecord *r, const char *path)
 {
  char p[WPE_PATH_SIZE];
  if (WPE_FMT_WHOLE(p, "%s", path) != WPE_FMT_OK) return 0;
  do {
-  const CkEntry *e = ck_find(r, WPE_CK_NOW, p);
-  if (e && e->silent) return 1;
+  if (ck_is_silent(r, WPE_CK_NOW, p) || ck_is_silent(r, WPE_CK_THEN, p)) return 1;
  } while (ckrec_parent(p));
  return 0;
 }

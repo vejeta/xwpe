@@ -780,15 +780,15 @@ def test_the_assistant_leaves_a_dead_mount_of_the_project_out_and_says_so(tmp_pa
             flag.touch()
         (tmp_path / "go").write_text("")
         note = str(tmp_path / "mnt")
-        # A folder dead from the start is named by the checkpoint; one that dies under a command by the review,
-        # which then asks about what the run left.
+        # A folder dead from the start is named by the checkpoint; one that dies under a command by the review.
+        # The review then asks about what the run left, and takes the keys typed until its question is open.
         stage = "checkpoint" if dies == "before the run" else "changeset"
-        last = "runhash now paths" if dies == "before the run" else "question quiet for a second"
         assert wait_until(w, lambda: any(line.startswith(stage + " note ") and line.endswith(note) for line in
                                          _trace(tmp_path).splitlines())
-                          and last in _trace(tmp_path).partition("agent done")[2],
+                          and "question quiet for a second" in _trace(tmp_path).partition("agent done")[2],
                           ASSISTANT_DEADLINE_S, what="the folder to be named"), _screen(w) + _trace(tmp_path)[-3000:]
-        w.key(ESC, delay=1.0)                         # "later", where a question is open
+        w.goes_to_questions = False                   # from here he works on in his file
+        w.key(ESC, delay=1.0)                         # "later"
         w.key(ALT_WINDOW % 1, delay=1.0)
         w.key("TWO")
         assert wait_screen(w, "TWO", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
