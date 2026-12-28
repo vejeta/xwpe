@@ -13661,6 +13661,9 @@ static struct {
 #define E_D_DAP_PAUSES_AGAIN_MAX 20
 #define E_D_DAP_PAUSES_AGAIN_MS  1000
 #define E_D_DAP_DLV_TOOL         "dlv"
+/* What lies above his function when Go's preemption met it. */
+#define E_D_DAP_GO_SIGNAL_FUNC   "runtime.sighandler"
+#define E_D_DAP_GO_PREEMPT_FUNC  "runtime.asyncPreempt"
 
 static int e_d_dap_go(const char *verb);   /* (with the stops of a step) */
 
@@ -25206,6 +25209,29 @@ static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on 
 static int e_d_dap_leave_pauses;                    /* and the Pause is asked again */
 
 /**
+ * e_d_dap_pause_met_preemption - Is Go's preemption handler above his line?
+ *
+ * Go interrupts a goroutine that computes with a signal; the handler's frames
+ * then lie above his function, or the call it put there.  dlv reads the line
+ * of his frame as if it had made a call, which gives the line before the one
+ * he is on, and a step from the handler can run the program to its end.
+ * Return: 1 when such a frame is above the first frame of his.
+ */
+static int e_d_dap_pause_met_preemption(void)
+{
+ static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC };
+ int own = e_d_dap_first_his_frame();
+ int i;
+ size_t k;
+
+ for (i = 0; i < own; i++)
+  for (k = 0; k < sizeof made / sizeof made[0]; k++)
+   if (!strncmp(e_d_frames[i].func, made[k], strlen(made[k])))
+    return(1);
+ return(0);
+}
+
+/**
  * e_d_dap_pause_goes_on - Did Pause catch a Go program inside its runtime for
  * a moment, so that it is to go on and be paused again?
  * @st: the stop, its stacks read.
@@ -25213,16 +25239,22 @@ static int e_d_dap_leave_pauses;                    /* and the Pause is asked ag
  * Go interrupts a goroutine with signals of its own and moves it through its
  * scheduler.  A stop there is told by dlv with a stack that leaves out his
  * function, although the program is in it: he would read that no line is his.
- * dlv's step out does not leave that place.  A program that waits in a call
- * has his line on some stack and is never let go on.
+ * dlv's step out does not leave that place.  Nor is his line to be trusted
+ * while the preemption handler lies above it.  A program that waits in a call
+ * has his line on some stack and is never let go on.  Nor is one he was
+ * stepping: a short program would run to its end from the line he stood on.
  * Return: 1 when it is; not more often or longer than E_D_DAP_PAUSES_AGAIN_*.
  */
 static int e_d_dap_pause_goes_on(const E_D_DAP_CTX *st)
 {
  long now = e_d_ga_now_ms(NULL);
 
- if (!st->pause || !g_dap_pause_no_user || e_d_nframes == 0 ||
+ if (!st->pause || e_d_nframes == 0 ||
      strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL))
+  return(0);
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE)
+  return(0);                        /* he stepped: letting it run would leave the step far behind */
+ if (!g_dap_pause_no_user && !e_d_dap_pause_met_preemption())
   return(0);
  if (g_dap_run.pauses_again == 0)
   g_dap_run.pauses_until = now + E_D_DAP_PAUSES_AGAIN_MS;

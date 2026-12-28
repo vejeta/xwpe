@@ -1945,6 +1945,45 @@ def test_pause_that_caught_go_in_its_runtime_goes_on_to_his_line(tmp_path, pause
 
 
 # @scenario SC-debug-172
+def test_pause_that_caught_go_being_preempted_goes_on_to_a_stop_of_its_own(tmp_path):
+    """The stop has the signal handler's frames above his function: dlv gives his
+    frame the line before the one he is on, and F8 from the handler can run the
+    program to its end.  It is not shown: the program runs on, is paused again,
+    and the mark is on his loop, where F8 steps."""
+    session, asked = _go_session(tmp_path, GO_COMPUTES, 2, XWPE_STUB_PREEMPTED="1")
+    with session as w:
+        _go_runs(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the stop of the Pause"), _text(w)
+        assert w.mark_line() in GO_COMPUTES_LINES, _text(w)
+        assert 3 <= asked("pause") <= 1 + PAUSES_AGAIN_MAX, "paused %d times" % asked("pause")
+
+
+GO_SPINS = ("package main\n\nfunc spin() {\n\tn := 0\n\tfor i := 0; i >= 0; i++ {\n\t\tn += i % 7\n\t}\n"
+            "\tprintln(n)\n}\n\nfunc main() {\n\tspin()\n}\n")
+GO_SPINS_CALL = 12
+
+
+# @scenario SC-debug-172
+def test_pause_during_a_step_never_lets_the_program_run_on(tmp_path):
+    """F8 over a call that computes, then Pause meets Go's runtime: the program
+    stays where it was stopped.  Let go on, a program that ends soon would be
+    gone from the line he was stepping."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1)
+    with session as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+        if w.mark_line() != GO_SPINS_CALL:
+            w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="the stop of the Pause"), _text(w)
+        assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
+# @scenario SC-debug-172
 @pytest.mark.parametrize("name,then,line,words", [pytest.param(*s, id=s[0]) for s in OWN_STOPS])
 def test_a_stop_of_the_program_before_the_second_pause_is_shown_as_itself(tmp_path, name, then, line, words):
     """Let go on from Go's runtime, the program comes to his breakpoint, panics

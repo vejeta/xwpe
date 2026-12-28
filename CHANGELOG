@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Go under dlv: Pause could mark the line before the one your program was on,
+  when Go was preempting it, and F8 from there could run it to its end.  And a
+  Pause during F7 or F8 that met Go's runtime let the program run on, past the
+  line you stood on.  It runs on only after Run or Continue now.
 * Rust under lldb-dap, a program with several threads: the first Pause could say
   that no line of your own is on the stack while one of your threads ran your
   loop, and a step in the thread Pause had found could mark nothing and show the
