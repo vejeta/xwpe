@@ -5412,10 +5412,10 @@ typedef struct {
 static int e_line_blank_from(const BUFFER *b, int y, int off, int *len)
 {
  ELineReader r = {y, 0};
- int k, c, blank = 1;
+ int k, byte, blank = 1;
 
- for (k = 0; (c = e_line_byte(b, &r, k, NULL)) != E_LINE_BYTE_NONE; k++)
-  if (k >= off && !isspace(c))
+ for (k = 0; (byte = e_line_byte(b, &r, k, NULL)) != E_LINE_BYTE_NONE; k++)
+  if (k >= off && !isspace(byte))
    blank = 0;
  *len = k;
  return(blank);
