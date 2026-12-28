@@ -11435,16 +11435,52 @@ static char *ws_hookcmt_nul_list(char *const *names, int n, const char *carried,
  return buf;
 }
 
+static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput *in, size_t nin, WsRoomAnswer *ans);
+
+/**
+ * ws_hookcmt_index_of - What the index holds of the listed files now, asked of them only.
+ * @dir: the folder of the review; @listed/@n: the paths from the top; @len: receives the answer's length.
+ * Return: git's `ls-files -s -z` of them, malloc'd, or NULL when git did not say or holds none.
+ */
+static char *ws_hookcmt_index_of(const char *dir, char *const *listed, int n, size_t *len)
+{
+ static const char of_listed[] =
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && "
+  "xargs -0 " WS_GIT_WORD " ls-files -s -z -- < \"$" WS_ROOM_IN_VAR "/names\" > \"$" WS_ROOM_OUT_VAR "/entries\"";
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ WsRoomAnswer answer;
+ WsRoomInput in;
+ char *names;
+
+ *len = 0;
+ names = ws_hookcmt_nul_list(listed, n, NULL, 0, &in.len);
+ if (!names) return NULL;
+ in.leaf = "names";
+ in.bytes = names;
+ memset(&answer, 0, sizeof answer);
+ answer.leaf = "entries";
+ answer.ask = &ask;
+ if (ws_hookcmt_git(dir, of_listed, &in, 1, &answer) != 0) {
+  free(answer.text);
+  answer.text = NULL;
+  answer.len = 0;
+ }
+ free(names);
+ *len = answer.len;
+ return answer.text;
+}
+
 /**
  * ws_hookcmt_untouched - The listed files whose entry in the index is still the one the commit line left.
- * @after/@alen: what the line recorded of the listed files' entries at its end; @len: receives the length.
+ * @dir/@listed/@n: as ws_hookcmt_index_of; @after/@alen: what the line recorded of the listed files' entries at its
+ * end; @len: receives the length.
  * Return: the malloc'd NUL separated list of `:(top,literal)path`, or NULL when there is none or git did not say.
  *
  * What the user gets: after our commit the editor puts back the entry a formatter hook's staging left, and only
  * that.  An entry with any other mode, blob or stage is his (he staged the file again, perhaps after editing it)
  * and stays staged.
  */
-static char *ws_hookcmt_untouched(const char *after, size_t alen, size_t *len)
+static char *ws_hookcmt_untouched(const char *dir, char *const *listed, int n, const char *after, size_t alen, size_t *len)
 {
  size_t clen, at, ct, total = 0, off = 0;
  char *now, *list;
@@ -11452,7 +11488,7 @@ static char *ws_hookcmt_untouched(const char *after, size_t alen, size_t *len)
 
  *len = 0;
  if (!after || alen == 0) return NULL;
- now = ws_hookcmt_ask("ls-files -s -z --full-name -- ':(top)'", &clen);   /* named from the top, as the line recorded them */   /* named from the top, as the line recorded them */
+ now = ws_hookcmt_index_of(dir, listed, n, &clen);          /* named from the top, as the line recorded them */
  if (!now) return NULL;
  list = malloc(alen + prefix * (alen / 4 + 1) + 1);
  if (!list) { free(now); return NULL; }
@@ -11556,10 +11592,11 @@ static int ws_hookcmt_ours(WsHookCommit *a)
 }
 
 /**
- * ws_hookcmt_git - Run one git line that changes the index (a reset), in the way the commit line is run.
- * @git_args: the words after `git`.  Return: the line's status, or -1 when it could not be run.
+ * ws_hookcmt_git - Run one git line about the index (a reset, a question), in the way the commit line is run.
+ * @folder: where; @tpl: the line, the folder its one word; @in/@nin: files for its room; @ans: one file of its
+ * `out/` to read back, or NULL.  Return: the line's status, or -1 when it could not be run.
  */
-static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput *in, size_t nin)
+static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput *in, size_t nin, WsRoomAnswer *ans)
 {
  char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE];
  WsGitRoom use;
@@ -11571,6 +11608,8 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
  memset(&use, 0, sizeof use);
  use.in = in;
  use.nin = nin;
+ use.ans = ans;
+ use.nans = ans ? 1 : 0;
  wpe_contain_hooks_real_files(1);
  how = ws_hook_wait_begin(&w, cmd, NULL, &use, 0);
  wpe_contain_hooks_real_files(0);
@@ -11606,11 +11645,12 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
  int rc = 0;
 
  if (made) {
-  names = ws_hookcmt_untouched(a->answers[1].text, a->answers[1].len, &nlen);
+  names = ws_hookcmt_untouched(a->review_dir, a->names.listed, a->names.nlisted, a->answers[1].text,
+                               a->answers[1].len, &nlen);
   in.leaf = "names";
   in.bytes = names;
   in.len = nlen;
-  if (names) rc = ws_hookcmt_git(a->review_dir, was_made, &in, 1);
+  if (names) rc = ws_hookcmt_git(a->review_dir, was_made, &in, 1, NULL);
   if (names) wpe_ai_trace("changeset hooks reset made=1 status=%d", rc);
   free(names);
   rc = 0;                               /* git knows the new files for good */
@@ -11659,7 +11699,7 @@ static int ws_added_take_back(const char *dir, const char *names, size_t nlen, c
  if (names && nlen) { in[nin].leaf = "names"; in[nin].bytes = names; in[nin].len = nlen; nin++; }
  if (gone && glen) { in[nin].leaf = "gone"; in[nin].bytes = gone; in[nin].len = glen; nin++; }
  if (nin == 0) return 0;
- rc = ws_hookcmt_git(dir, not_made, in, nin);
+ rc = ws_hookcmt_git(dir, not_made, in, nin, NULL);
  wpe_ai_trace("changeset hooks reset made=0 status=%d", rc);
  return rc;
 }
