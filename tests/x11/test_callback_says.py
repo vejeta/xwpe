@@ -20,6 +20,8 @@ WAIT_S = 30
 KEPT = "notice kept for the turn"
 TURN_NOTICE = "paint turn notice"
 ERROR_BOX = "modal enter depth=1 an error box"
+ANSWERED_ESC = "test callback says kind=3 answer=27"
+NOT_ASKED = "question not asked"
 UNDER_CALLBACK = "modal under a callback"
 BOX_WORDS = "notice box says: Esc closes this; Enter, after a second"
 STATE_TAIL = 1500
@@ -121,4 +123,22 @@ def test_a_key_under_the_box_closes_it_and_is_given_back(xwpe, request):
     xwpe.key("z", delay=1.0)
     wait_for(lambda: "notice box stepped aside for a key" in rig.text(),
              "the box to step aside", WAIT_S, state_fn=rig.state)
+    assert xwpe.proc.poll() is None, rig.state()
+
+
+# @scenario SC-callback-says-x11-05
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param("callback-says:3@1")], indirect=True)
+def test_a_question_asked_by_a_callback_is_not_shown_and_a_notice_says_so(xwpe, request):
+    """No question box opens inside the callback, the caller is told Esc, and a
+    notice about it opens at the turn."""
+    rig = _rig_of(request)
+    xwpe.owned.expect_not_asked()
+    rig.ask()
+    wait_for(lambda: ANSWERED_ESC in rig.text(), "the seam's answer", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: BOX_WORDS in rig.text(), "the notice box to open", WAIT_S, state_fn=rig.state)
+    trace = rig.text()
+    assert "modal enter" not in trace.split(TURN_NOTICE)[0], trace
+    assert trace.index(NOT_ASKED) < trace.index(TURN_NOTICE), trace
+    assert UNDER_CALLBACK not in trace, trace
     assert xwpe.proc.poll() is None, rig.state()

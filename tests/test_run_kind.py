@@ -19,6 +19,7 @@ The Java rows with real tools (35, 36) run the system's JDK.
 Run: WPE_BIN=$PWD/wpe pytest tests/test_run_kind.py (and wpe-asan).
 """
 import os
+import re
 import time
 
 import pytest
@@ -223,10 +224,17 @@ def test_a_folders_java_is_shown_with_its_class_in_the_box(tmp_path):
     with kit.session(filename="T.java", seed=SEED_J) as s:
         s.key(CTRL_F9, delay=2.0)
         assert _asked(s), pn._text(s)
-        flat = _flat(s)
+        screen = pn._text(s)
         s.key(ESC, delay=1.0)
         pn._intact(s, "the box of a Java Run")
-    assert "jdk/java" in flat and "TA1" in flat, flat
+    # Read from the trace: the box wraps a path as long as the row's folder makes it.
+    assert "startcmd ask run/Java %s T A1" % (kit.tmp / "jdk" / "java") in kit.trace(), kit.trace()
+    # And what the box itself shows, a wrapped row put together again.
+    # A wrapped row ends in a backslash and goes on in the next one.
+    rows = [row.strip() for row in re.findall(r" x  (.*?) +x ", screen)]
+    shown = re.sub(r"\\\n", "", "\n".join(rows))
+    # A wrap may fall on a space, so the spaces are left out.
+    assert "%sTA1" % (kit.tmp / "jdk" / "java") in "".join(shown.split()), screen
     assert not kit.starts("java"), "java started after Esc: %r" % kit.lines()
 
 
@@ -300,12 +308,12 @@ def test_a_folders_scala_compiler_asks_again_before_its_scala_starts(tmp_path):
         assert _asked(s), "the folder's compiler was not asked:\n" + pn._text(s)
         s.key(RUN_IT, delay=2.0)
         asked_run = wait_screen(s, RUN_BOX, tmo=ASK_WAIT)
-        flat = _flat(s)
         s.key(ESC, delay=1.0)
         s._drain(1.0)
         pn._intact(s, "a folder's scalac with its own scala")
     assert asked_run, "the folder's scala was not asked about: %r" % kit.lines()
-    assert "sdk/scala" in flat, flat
+    # Read from the trace: the box wraps a path as long as the row's folder makes it.
+    assert "startcmd ask run/Scala %s T" % (sdk / "scala") in kit.trace(), kit.trace()
     assert not kit.starts("fscala"), "the folder's scala started: %r" % kit.lines()
     assert not kit.starts("fscalac"), "the build ran after No to Run: %r" % kit.lines()
 

@@ -75,14 +75,9 @@
 #       K1 and K2.  count is the number of calls of the reader in the
 #       function, roots the number of distinct callback roots (K1) or replay
 #       roots (K2) that reach it.  Count and roots may only fall, a line that
-#       matches nothing is an error.  `roots` may be `*`: the count is
-#       counted and the roots are not.  That is the ONE KNOWN HOLE of the
-#       rules: the error box family (e_error_read_answer, e_opt_getch,
-#       e_schreib_leiste_lines, e_schreib_zif) is reached through e_error,
-#       and almost every window opener reaches e_error through its
-#       low-memory path, so a roots ratchet on it would refuse every future
-#       replay that opens a window.  A new callback that reaches the error
-#       box is not seen until the owner of that class closes the hole.
+#       matches nothing is an error.  `roots` is always a number: the boxes
+#       open through the key gate (wpe_paint_key_work), so a callback reaches
+#       no reader through them.
 #   root|function|reason
 #       the function's address is taken but it is not a callback.
 #
@@ -563,7 +558,7 @@ judge() {
           key = p[1] "|" p[2] "|" p[3] "|" p[4]
           rallowed[key] = p[5] + 0; rrootsallowed[key] = p[6]
           if (p[8] == "") print "A: no reason: " line
-          if (p[6] !~ /^([0-9]+|[*])$/) print "A: roots is a number or *: " line
+          if (p[6] !~ /^[0-9]+$/) print "A: roots is a number: " line
           if (strict + 0 && p[7] != "keep") rstrictbad[key] = 1
         } else if (p[1] == "root") {
           rootline[p[2]] = 1
@@ -596,14 +591,14 @@ judge() {
         print "V: " kind ": " ex " > " $3 ": " $2 ":" $6 " " $3 " calls " $4 " x" $5 ", reached from " n " roots"
       else if ($5 + 0 > rallowed[key])
         print "V: " kind ": " $2 ":" $6 " " $3 " calls " $4 " x" $5 ", allowed " rallowed[key]
-      else if (rrootsallowed[key] != "*" && n > rrootsallowed[key] + 0)
+      else if (n > rrootsallowed[key] + 0)
         print "V: " kind ": " ex " > " $3 ": " $2 ":" $6 " " $3 " reached from " n " roots, allowed " rrootsallowed[key]
     }
     END {
       for (key in rallowed)
         if (!(key in rseen)) print "S: stale " key ", matches nothing"
         else if (rseen[key] < rallowed[key]) print "S: " key " is down to " rseen[key] ", allowed " rallowed[key] ": lower the count"
-        else if (rrootsallowed[key] != "*" && rseenroots[key] < rrootsallowed[key] + 0) print "S: " key " is reached from " rseenroots[key] " roots, allowed " rrootsallowed[key] ": lower the roots"
+        else if (rseenroots[key] < rrootsallowed[key] + 0) print "S: " key " is reached from " rseenroots[key] " roots, allowed " rrootsallowed[key] ": lower the roots"
       for (key in allowed)
         if (!(key in seen)) print "S: stale site line, matches nothing: " key
         else if (seen[key] < allowed[key]) print "S: " key " is down to " seen[key] ", allowed " allowed[key] ": lower the count"
@@ -826,7 +821,7 @@ void start(void) { e_fd_watch(3, 1, cb_one, 0, "x"); wpe_timer_add(cb_two, 0); }
   judge_canary rootsraised dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|1|keep|planted'
   judge_canary rootsfell dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|3|keep|planted'
   judge_canary rootsequal clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|2|keep|planted'
-  judge_canary rootsstar clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|*|keep|planted'
+  judge_canary rootsstar dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|*|keep|planted'
   if [ "$CANARIES" != "$CANARIES_WANTED" ]; then
     canary_fail count "$CANARIES planted, $CANARIES_WANTED wanted: one was removed"
   fi

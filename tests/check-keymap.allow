@@ -189,8 +189,7 @@ we_prog.c:e_create_project:* 1 dialog field editing
 we_prog.c:e_prj_close_window:* 1 dialog field editing
 we_prog.c:e_d_car_mouse:* 1 dialog field editing
 we_prog.c:e_exec_make:* 8 dialog field editing
-we_prog.c:e_prj_look_at_file:WPE_ESC 2 dialog field editing
-we_prog.c:e_c_project:WPE_ESC 1 dialog field editing
+we_prog.c:e_prj_end_unsaved:WPE_ESC 1 dialog field editing
 we_prog.c:e_install_ask_first:WPE_ESC 1 dialog field editing
 we_prog.c:e_install_lines_run:* 1 dialog field editing
 we_prog.c:e_install_run:* 1 dialog field editing
@@ -209,7 +208,7 @@ we_prog.c:e_project_name:* 3 dialog field editing
 we_prog.c:e_project_options:* 16 dialog field editing
 we_prog.c:e_run_c_options:* 14 dialog field editing
 we_prog.c:e_run_options:* 2 dialog field editing
-we_prog.c:e_show_error:* 1 dialog field editing
+we_prog.c:e_err_go_to_file:WPE_ESC 1 dialog field editing
 we_progn.c:e_p_beautify:* 11 dialog field editing
 we_progn.c:e_program_opt:* 10 dialog field editing
 we_progn.c:e_sh_def:* 1 dialog field editing
@@ -399,6 +398,7 @@ we_paint.c:wpe_paint_key_read:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:paint_panel_answer:WPE_RESIZE 1 the screen owner reads for a loop
 we_edit.c:e_test_desk_dialog:AltO 2 dialog field editing
 we_edit.c:e_test_desk_dialog:AltT 1 dialog field editing
+we_edit.c:e_test_says_dialog:AltO 2 dialog field editing
 we_paint.c:wpe_paint_loop_fold:WPE_RESIZE 2 the screen owner reads for a loop
 we_paint.c:wpe_paint_loop_key:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_loop_user_key:WPE_RESIZE 2 the screen owner reads for a loop
