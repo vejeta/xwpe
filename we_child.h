@@ -28,7 +28,7 @@ struct WpeStartPlan;
 #define WPE_CHILD_END_GRACE_MS   2000    /* after the polite signal, before SIGKILL */
 #define WPE_CHILD_END_KILL_MS    1000    /* after SIGKILL, before "did not end" */
 #define WPE_CHILD_NO_SIGNAL      0      /* wpe_child_end: the caller already said "quit" on the pipe */
-#define WPE_CHILD_NAMED_POLL_MS  100     /* wpe_child_end_named: how often a named process is looked at */
+#define WPE_CHILD_REST_POLL_MS   100     /* how often a record whose grace runs is looked at again */
 #define WPE_CHILD_INIT_PID       1       /* wpe_child_end_named: init, and every lower number, is never ended */
 
 /* How a child ended, for WpeChildEnded and the callbacks. */

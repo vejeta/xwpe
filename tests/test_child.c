@@ -3528,6 +3528,78 @@ static void test_an_end_asked_reaches_a_stopped_group(void)
 	close_all_ends(&r);
 }
 
+#define JOB_IN_THE_GROUP "sleep 30 >/dev/null 2>&1 & echo $!; read go; exit 0"
+
+static int nothing_ending(void)
+{
+	return wpe_child_ending() == 0;
+}
+
+/* No signal tells the editor that the last member of a group whose leader went
+ * first has ended, so its end looks again meanwhile: a job that ends at the
+ * polite signal does not cost the user the whole grace. */
+static void test_the_editors_end_goes_when_a_left_job_has_ended(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t job;
+	long t0;
+
+	begin_with_no_earlier_record();
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, JOB_IN_THE_GROUP);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	release_leader(&r);
+	wpe_child_rest_end_all(SIGTERM);
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	t0 = now_ms();
+	chk("the wait ends", wpe_fd_wait_for(nothing_ending, WPE_CHILD_END_GRACE_MS + SLACK_MS, "the job"),
+	    WPE_WAIT_DONE);
+	chk_true("well before the grace is over", now_ms() - t0 < WPE_CHILD_END_GRACE_MS / 2);
+	until_gone(job);
+	kill_known(job);
+	close_all_ends(&r);
+}
+
+#define TIMERS_HELD     64      /* more than the loop has room for */
+#define HELD_FOR_MS     60000
+
+static void on_held_timer(void *data)
+{
+	(void)data;
+}
+
+/* A loop with no room for the ladder's timer cannot look again later, so the
+ * group is killed at once and not asked about over and over until the grace. */
+static void test_an_end_with_no_room_for_its_timer_kills_at_once(void)
+{
+	static Run r;
+	pid_t leader, member;
+	int held[TIMERS_HELD], n = 0;
+	long t0;
+
+	begin_with_no_earlier_record();
+	trace_begin();
+	start_left_behind(&r, &leader, &member);
+	while (n < TIMERS_HELD && (held[n] = wpe_timer_add(HELD_FOR_MS, 0, on_held_timer, NULL)) > WPE_TIMER_NONE)
+		n++;
+	chk_true("the loop's timers are all taken", n < TIMERS_HELD);
+	t0 = now_ms();
+	wpe_child_rest_end(leader, SIGTERM);
+	chk_true("it returns at once", now_ms() - t0 < WPE_CHILD_END_GRACE_MS / 2);
+	chk_true("the group was killed", traced_rest(leader, "killed"));
+	while (n > 0)
+		wpe_timer_del(held[--n]);
+	until_gone(member);
+	chk("nothing is left", wpe_child_rest_gone(leader), 1);
+	close_ends(&r);
+	trace_end();
+}
+
 /* Signals that come closer together than one read of a keeper waits, for two
  * seconds and no longer. */
 #define SIGNAL_EVERY_US    20000
@@ -3548,7 +3620,7 @@ static void on_repeated_signal(int sig)
 static long look_under_signals_ms(pid_t group)
 {
 	const struct itimerval every = { { 0, SIGNAL_EVERY_US }, { 0, SIGNAL_EVERY_US } };
-	static const struct itimerval off;
+	struct itimerval held;	/* the hang guard's alarm() is this timer too */
 	struct sigaction counted, before;
 	long from;
 
@@ -3558,11 +3630,13 @@ static long look_under_signals_ms(pid_t group)
 	signals_left = SIGNALS_SENT;
 	chk("the signals are taken", sigaction(SIGALRM, &counted, &before), 0);
 	from = now_ms();
-	chk("the signals start", setitimer(ITIMER_REAL, &every, NULL), 0);
+	chk("the signals start", setitimer(ITIMER_REAL, &every, &held), 0);
 	chk("a stopped keeper's group is kept", wpe_child_group_gone(group), 0);
 	from = now_ms() - from;
-	chk("the signals stop", setitimer(ITIMER_REAL, &off, NULL), 0);
+	chk("the signals stop and the guard's alarm is back", setitimer(ITIMER_REAL, &held, NULL), 0);
 	sigaction(SIGALRM, &before, NULL);
+	chk("the row's hang guard is still armed", getitimer(ITIMER_REAL, &held), 0);
+	chk_true("its alarm is still to come", held.it_value.tv_sec > 0 || held.it_value.tv_usec > 0);
 	return from;
 }
 
@@ -3605,6 +3679,85 @@ static void test_a_silent_keeper_keeps_what_left_the_group(void)
 	kill_known(job);
 	close_all_ends(&r);
 }
+
+#ifdef __linux__
+/* Does a look find nobody left in @group within @ms? */
+static int found_gone_within(pid_t group, long ms)
+{
+	long until = now_ms() + ms;
+
+	while (!wpe_child_group_gone(group)) {
+		if (now_ms() >= until)
+			return 0;
+		wpe_fd_poll(LOOP_SLICE_MS);
+	}
+	return 1;
+}
+
+/* The editor's part: a command of the assistant's, with its keeper, whose job
+ * ends and is never waited for. */
+static void a_kept_group_of_an_ended_job_is_gone(const char *script)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job;
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, script);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;	/* as a command of the assistant's is */
+	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	leader = r.c.pid;
+	job = read_pid(r.c.out_fd);
+	chk_true("the job's pid", job > 0);
+	chk_true("it has its keeper", keeper_in_group(leader) > 0);
+	release_leader(&r);
+	chk("a job that runs keeps the record", wpe_child_group_gone(leader), 0);
+	if (job > 0) {
+		chk("the job is ended", kill(job, SIGKILL), 0);
+		while (!child_pid_ended(job))
+			wpe_fd_poll(LOOP_SLICE_MS);
+		chk_true("nobody waited for it", !child_pid_reaped(job));
+		/* A keeper that is slow to answer counts as members, so look again. */
+		chk_true("the keeper says nobody is left", found_gone_within(leader, SLACK_MS));
+		chk("a look closes the record", wpe_child_rest_gone(leader), 1);
+	}
+	close_all_ends(&r);
+}
+
+/* Under a first process that waits for nobody (a container without an init) an
+ * ended job stays in the table for good.  Its keeper counted it for good too,
+ * and after as many commands as the owner has records none could run.  This
+ * process plays the first one, and a child of it plays the editor: once for a
+ * job in the command's group, once for one that took a group of its own. */
+static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
+{
+	static const char *const jobs[] = { JOB_IN_THE_GROUP, JOB_IN_ITS_OWN_GROUP };
+	size_t i;
+	pid_t editor;
+	int before;
+
+	begin_with_no_earlier_record();
+	chk("this process takes the orphans", prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
+	for (i = 0; i < sizeof jobs / sizeof *jobs; i++) {
+		before = fails;
+		fflush(stdout);
+		editor = fork();
+		if (editor == 0) {
+			a_kept_group_of_an_ended_job_is_gone(jobs[i]);
+			fflush(stdout);
+			_exit(fails != before);
+		}
+		chk("the editor's part found the group gone", test_wait_child(editor, 2 * SLACK_MS), 0);
+	}
+	prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0);
+}
+#else
+static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
+{
+	printf("SKIP: a first process that waits for nobody is met in containers, on Linux\n");
+}
+#endif
 
 /* A child that leads a group in the editor's own session gets no keeper: what
  * the keeper ends beside its group is its session's, which would be his. */
@@ -3947,6 +4100,9 @@ int main(int argc, char **argv)
 	   installs the owner's reaper (wpe_child_reap_install refuses where a
 	   handler exists), and every row after it relies on that one. */
 	run_row(test_a_reaper_for_the_loop_wakes_it_when_a_child_ends);
+	/* Early: no other row's timers or children wake the loop for it yet. */
+	run_row(test_the_editors_end_goes_when_a_left_job_has_ended);
+	run_row(test_an_end_with_no_room_for_its_timer_kills_at_once);
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
 	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);
@@ -4021,6 +4177,7 @@ int main(int argc, char **argv)
 	run_row(test_a_stopped_group_never_holds_the_editor);
 	run_row(test_an_end_asked_reaches_a_stopped_group);
 	run_row(test_a_silent_keeper_keeps_what_left_the_group);
+	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
 	run_row(test_a_lost_keeper_signals_nothing);
 	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);

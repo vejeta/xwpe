@@ -34,6 +34,7 @@
 #include "we_contain_proto.h"
 #define WPE_PLATFORM_WANTS_PINNED_SIGNAL
 #include "we_platform.h"
+#include "we_procid.h"
 
 #define KEEP_ORDERS_AT_ONCE 16     /* the most orders one read takes */
 
@@ -70,19 +71,24 @@ static void keep_signal(pid_t group, int sig)
  * keep_stray - Signal @pid with @sig when it is a program of the keeper's
  * session that is not in @group.  The process is held before it is asked
  * about, so the one signalled is the one that was found in the session.
+ * One whose group has wholly ended and was never waited for is none: below a
+ * first process that waits for nobody it stays in the table for good.
  * Return: 1 when there is such a program.
  */
 static int keep_stray(pid_t group, pid_t pid, int sig)
 {
  int found = 0;
  int held;
+ pid_t theirs;
+ long runs = 0;
 
  if (pid <= 1 || pid == getpid() || getsid(pid) != group)
   return 0;
  held = wpe_platform_pin(pid);
  if (held < 0)
   return 0;
- if (getsid(pid) == group && getpgid(pid) != group)
+ theirs = getpgid(pid);
+ if (getsid(pid) == group && theirs != group && !wpe_procid_group_ended(theirs, &runs, 0))
   found = wpe_platform_pin_signal(held, sig) == 0;
  close(held);
  return found;
@@ -115,11 +121,15 @@ static int keep_strays(pid_t group, int sig)
 }
 
 /**
- * keep_done - Is nothing of the command left beside the keeper?
+ * keep_done - Is nothing of the command left beside the keeper?  Members that
+ * have ended and that nobody waits for are nothing.
  */
 static int keep_done(pid_t group)
 {
- return keep_alone(group) && !keep_strays(group, 0);
+ static long runs;            /* the member found running at the last look */
+
+ return (keep_alone(group) || wpe_procid_group_ended(group, &runs, getpid()))
+        && !keep_strays(group, 0);
 }
 
 /** keep_nap - One step of the time a command has to end after its editor has gone. */
