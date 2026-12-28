@@ -901,6 +901,7 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
   {"in a line that went", "one\ntw|o " FILLER "\nthree\n", "one\n|three\n"},
   {"at the end of a text with no last break", FILLER "alpha|", FILLER "b|"},
   {"in a line with nothing changed", FILLER "\nab|c\nlast\n", FILLER "\nab|c\nLAST " FILLER "\n"},
+  {"on a line kept between two that were put in", "| k;\n", "a\n| k;\na\n"},
   {"behind letters of three bytes", FILLER "\xe6\xbc\xa2\xe5\xad\x97 alpha| \xe6\xbc\xa2\n", FILLER "\xe6\xbc\xa2\xe5\xad\x97 b| \xe6\xbc\xa2\n"},
  };
  static const int widths[] = {24, 60, 400};
@@ -944,6 +945,137 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
    }
    fixture_free();
   }
+}
+
+/* A text of @n lines "int @name = 2;", each broken over several rows by the filler when @long_lines. */
+static char *many_lines(const char *name, int n, int long_lines)
+{
+ size_t room = strlen(name) + sizeof FILLER + 32;
+ char *text = malloc((size_t)n * room + 1), *p = text;
+ int i;
+
+ for (i = 0; i < n; i++)
+  p += snprintf(p, room, "%sint %s = 2;\n", long_lines ? FILLER : "", name);
+ return text;
+}
+
+/* @scenario SC-buffer-01 */
+/* A rename in more lines than the diff reads at once leaves the caret behind the name it stood behind. */
+static void case_the_caret_stays_on_its_text_in_a_change_too_large_to_read_whole(void)
+{
+ static const int widths[] = {24, 400};
+ static const int long_lines[] = {0, 1};
+ char *old_text, *new_text, name[160];
+ WpeLinePlace from, got;
+ size_t w, l;
+ POINT p;
+
+ for (w = 0; w < sizeof widths / sizeof widths[0]; w++)
+  for (l = 0; l < sizeof long_lines / sizeof long_lines[0]; l++)
+  {
+   int before = long_lines[l] ? (int)strlen(FILLER) : 0;
+
+   old_text = many_lines("gamma", E_BUFFER_DIFF_MAX, long_lines[l]);
+   new_text = many_lines("g5", E_BUFFER_DIFF_MAX, long_lines[l]);
+   fixture(1, E_BUFFER_HISTORY_FULL);
+   buf.mx.x = widths[w];
+   load_text(old_text);
+   from.line = E_BUFFER_DIFF_MAX / 2;
+   from.byte = before + (int)strlen("int gamma");
+   e_buffer_row_place(&buf, &from, &p);
+   e_buffer_cursor_set(&buf, p.y, p.x);
+   snprintf(name, sizeof name, "11c %s lines at %d columns", long_lines[l] ? "long" : "short", widths[w]);
+   chk(name, e_buffer_replace_all(&buf, new_text, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk(name, got.line, from.line);
+   chk(name, got.byte, before + (int)strlen("int g5"));
+   e_buffer_undo(&buf, &scr);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk("11c Undo gives the caret back", got.line * 10000 + got.byte, from.line * 10000 + from.byte);
+   fixture_free();
+   free(old_text);
+   free(new_text);
+  }
+}
+
+#define CALL_LINES 1500          /* more renamed words than the diff reads at once */
+#define CALL_ADDED_AT 1          /* a line goes in here, near the top */
+#define CALL_GONE_AT 1490        /* and this one goes out, near the bottom */
+#define CALL_PAIR 500            /* the two lines of the changed pair that gets a line in front of it */
+#define CALL_ROOM 64
+
+/* A text of CALL_LINES calls; with @renamed every second one is renamed, a line is new near the top and one is
+   gone near the bottom. */
+static char *call_lines(int renamed)
+{
+ char *text = malloc((size_t)(CALL_LINES + 1) * CALL_ROOM), *p = text;
+ int i;
+
+ for (i = 0; i < CALL_LINES; i++)
+ {
+  if (renamed && i == CALL_ADDED_AT)
+   p += snprintf(p, CALL_ROOM, "added;\n");
+  if (renamed && i == CALL_GONE_AT)
+   continue;
+  p += snprintf(p, CALL_ROOM, renamed && i % 2 == 0 ? "id%d = m(p, q, r) + s;\n" : "id%d = n(b, c, d) + e;\n", i);
+ }
+ return text;
+}
+
+/* A text of CALL_LINES lines, every second one renamed by @name; with @longer a line stands in front of the two
+   changed lines at CALL_PAIR, so one hunk has a line more than it replaces. */
+static char *pair_lines(const char *name, int longer)
+{
+ char *text = malloc((size_t)(CALL_LINES + 1) * CALL_ROOM), *p = text;
+ int i;
+
+ for (i = 0; i < CALL_LINES; i++)
+ {
+  if (longer && i == CALL_PAIR)
+   p += snprintf(p, CALL_ROOM, "%s new, one, more, two, three;\n", name);
+  if (i % 2 == 0 || i == CALL_PAIR + 1)
+   p += snprintf(p, CALL_ROOM, "%s(%s, %s) = %s + %d;\n", name, name, name, name, i);
+  else
+   p += snprintf(p, CALL_ROOM, "keep%d;\n", i);
+ }
+ return text;
+}
+
+/* Put the caret at @from of @old_text, make the text @new_text and see it at @want. */
+static void caret_goes_to(const char *name, char *old_text, char *new_text, WpeLinePlace from, WpeLinePlace want)
+{
+ WpeLinePlace got;
+ POINT p;
+
+ fixture(1, E_BUFFER_HISTORY_FULL);
+ buf.mx.x = 80;
+ load_text(old_text);
+ e_buffer_row_place(&buf, &from, &p);
+ e_buffer_cursor_set(&buf, p.y, p.x);
+ chk(name, e_buffer_replace_all(&buf, new_text, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+ p = buf.b;
+ e_buffer_file_place(&buf, &p, &got);
+ chk(name, got.line * 1000 + got.byte, want.line * 1000 + want.byte);
+ fixture_free();
+ free(old_text);
+ free(new_text);
+}
+
+/* @scenario SC-buffer-01 */
+/* Lines went in and out of a rename too large to read whole: the caret stays on its own line, also where the text
+   has as many lines as before. */
+static void case_the_caret_stays_on_its_line_in_a_large_change_that_moves_lines(void)
+{
+ WpeLinePlace from = {CALL_PAIR, 4}, want = {CALL_PAIR + 1, 4};
+
+ caret_goes_to("11d one line in, one out", call_lines(0), call_lines(1), from, want);
+ from.line = CALL_PAIR + 1;
+ from.byte = (int)strlen("gamma(gamma, ");
+ want.line = from.line + 1;
+ want.byte = (int)strlen("g5(g5, ");
+ caret_goes_to("11d a hunk with a line more", pair_lines("gamma", 0), pair_lines("g5", 1), from, want);
 }
 
 /* @scenario SC-buffer-01 */
@@ -4067,14 +4199,14 @@ static void case_a_find_mark_snaps_outward(void)
 
  pos_fixture("\xC3\xA9" "a", 3);
  for (i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
-  e_buffer_find_set(&buf, 0, CASES[i][0], CASES[i][1]);
+  e_buffer_find_set(&buf, 0, CASES[i][0], 0, CASES[i][1]);
   snprintf(what, sizeof what, "65 hit %d,%d starts at 0", CASES[i][0], CASES[i][1]);
   chk(what, scr.fa.x, 0);
   snprintf(what, sizeof what, "65 hit %d,%d ends at 2", CASES[i][0], CASES[i][1]);
   chk(what, scr.fe.x, 2);
   chk("65 the hit is on its row", scr.fa.y == 0 && scr.fe.y == 0, 1);
  }
- e_buffer_find_set(&buf, 0, 2, 3);
+ e_buffer_find_set(&buf, 0, 2, 0, 3);
  chk("65 a hit on whole glyphs stays: start", scr.fa.x, 2);
  chk("65 a hit on whole glyphs stays: end", scr.fe.x, 3);
  fixture_free();
@@ -4106,7 +4238,7 @@ static void case_a_find_mark_snaps_outward_to_places(void)
  places_locale_on();
  pos_fixture(ROW, (int) sizeof ROW - 1);
  for (i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
-  e_buffer_find_set(&buf, 0, CASES[i][0], CASES[i][1]);
+  e_buffer_find_set(&buf, 0, CASES[i][0], 0, CASES[i][1]);
   snprintf(what, sizeof what, "66 hit %d,%d starts at the place", CASES[i][0], CASES[i][1]);
   chk(what, scr.fa.x, CASES[i][2]);
   snprintf(what, sizeof what, "66 hit %d,%d ends after the place", CASES[i][0], CASES[i][1]);
@@ -4425,7 +4557,7 @@ static void case_the_find_mark_follows_an_edit(void)
  STRING l;
 
  pos_fixture("abcdefgh", 8);
- e_buffer_find_set(&buf, 0, 4, 6);
+ e_buffer_find_set(&buf, 0, 4, 0, 6);
  memmove(buf.bf[0].s + 2, buf.bf[0].s, 9);
  buf.bf[0].len = 10;
  e_buffer_text_inserted(&buf, 0, 1, 2);
@@ -5032,6 +5164,8 @@ int main(void)
  case_replace_all_changes_only_the_middle();
  case_a_format_is_cut_into_hunks();
  case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced();
+ case_the_caret_stays_on_its_text_in_a_change_too_large_to_read_whole();
+ case_the_caret_stays_on_its_line_in_a_large_change_that_moves_lines();
  case_a_refused_swap_changes_nothing();
  case_a_swap_inside_a_block_operation();
  case_a_swap_beyond_the_bound_is_one_hunk();

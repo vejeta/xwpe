@@ -690,7 +690,7 @@ static WpeBoxDrawn palette_draw(WpeBox *box)
  if (p->vis < 1)
   p->vis = 1;
  palette_keep_selection_shown(p);
- if (wpe_box_frame(box, (char *)palette_title(p), p->f->fb->nr.fb, p->f->fb->nt.fb,
+ if (wpe_box_frame(box, palette_title(p), p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
  WPE_FMT_SHOWN(input, "%s_", p->input);

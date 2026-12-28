@@ -5253,7 +5253,7 @@ static int e_arguments_field_max(size_t size)
  * the rest: as e_add_arguments.
  * Return: the text the user left (free it), or NULL for Esc or no memory.
  */
-static char *e_arguments_ask(const char *opened, int room, char *head, FENSTER *f, int n, int sw,
+static char *e_arguments_ask(const char *opened, int room, const char *head, FENSTER *f, int n, int sw,
                              struct dirfile **df)
 {
  char *tmp = wpe_fmt_dup("%s:", head);
@@ -5280,14 +5280,14 @@ static char *e_arguments_ask(const char *opened, int room, char *head, FENSTER *
 }
 
 /** e_add_arguments_whole - See edit.h. */
-char *e_add_arguments_whole(const char *opened, char *head, FENSTER *f, int n, int sw,
+char *e_add_arguments_whole(const char *opened, const char *head, FENSTER *f, int n, int sw,
                             struct dirfile **df)
 {
  return(e_arguments_ask(opened ? opened : "", E_SETTING_FIELD_ROOM, head, f, n, sw, df));
 }
 
 /*  window for entering a text line; the answer goes into @str of @size bytes */
-int e_add_arguments(char *str, size_t size, char *head, FENSTER *f, int n, int sw,
+int e_add_arguments(char *str, size_t size, const char *head, FENSTER *f, int n, int sw,
   struct dirfile **df)
 {
  char *text;
@@ -7801,7 +7801,7 @@ static int e_opt_scroll_text(W_OPTSTR *o, WpeBox *box, int dy)
  * every key is swallowed until the user gives up (Esc) or the terminal grows
  * (a resize, after which the owner has laid the box out again).
  */
-static int e_opt_wait_esc_or_resize(const W_OPTSTR *o)
+static int e_opt_wait_esc_or_resize(W_OPTSTR *o)
 {
  int c;
 

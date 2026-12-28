@@ -321,7 +321,7 @@ void e_pr_c_line(int y, FENSTER *f)
    break;
   }
  if (fsw)
-  hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
+  hollow = e_d_brk_drawn_hollow(f, y + 1);
  for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN + s->c.x - 1; i++, j++)
  {
   frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
@@ -331,13 +331,13 @@ void e_pr_c_line(int y, FENSTER *f)
    frb = s->fb->du.fb;
   else if (fsw)
    frb = s->fb->db.fb;
-  else if ( y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  else if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #else
  for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN + s->c.x - 1; i++, j++)
  {
   frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
-  if ( y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #endif
   else if ((y < s->mark_end.y && ( y > s->mark_begin.y ||
@@ -1122,7 +1122,7 @@ static void e_show_nm_land(FENSTER *f, int num, int end, const char *name)
 
  if (start < 0)
   start = 0;
- e_buffer_find_set(e_window_text(f), num, start, start + len);
+ e_buffer_find_set(e_window_text(f), num, start, num, start + len);
  e_buffer_cursor_from(e_window_text(f), E_BUFFER_MARK_FIND_E);
  e_cursor(f, 1);
  e_buffer_find_mark_restore(e_window_text(f), num);

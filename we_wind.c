@@ -56,7 +56,7 @@ static int g_rahmen_hdr_frb = -1;
 /* A window's title is its path and the mark after it. */
 #define TITLE_PARTS               2
 
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number);
 
 static int e_scale_y(int val, int old_slns, int new_slns)
@@ -4403,7 +4403,7 @@ int e_size_move(FENSTER *f)
 }
 
 /*       Standard Box                                  */
-PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
+PIC *e_std_kst(int xa, int ya, int xe, int ye, const char *name, int sw, int fr,
   int ft, int fes)
 {
  PIC *pic = e_open_view(xa, ya, xe, ye, ft, 1);
@@ -4609,12 +4609,17 @@ static int e_close_save_failed(FENSTER *f)
  * e_close_remove_one - Remove one of a closing window's copies.
  * @f: the window; @suffix: ".ASV" or ".ESV"; @own: the copy this window
  * made or read in this session.
+ *
+ * What the user gets: a window that made no copy asks nothing of its folder, so
+ * an unchanged file of a mount that stopped answering still closes.
  */
 static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIdentity *own)
 {
  char *path;
  int n;
 
+ if (!wpe_seen_known(own))
+  return;
  /* The copy may have the first free name (NAME.ASV.2); removal is by identity,
     so only the very file this window wrote or read goes. */
  for (n = 1; n <= E_COPY_NAMES_MAX; n++)
@@ -6176,7 +6181,7 @@ void e_pr_line(int y, FENSTER *f)
  for (j = 1; j <= s->brp[0]; j++)
   if (s->brp[j] == y) {  fsw = 1;  break;  }
  if (fsw)
-  hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
+  hollow = e_d_brk_drawn_hollow(f, y + 1);
  for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
   if (y == s->da.y && i >= s->da.x && i < s->de.x )
@@ -6184,12 +6189,12 @@ void e_pr_line(int y, FENSTER *f)
   else if (fsw && hollow) frb = s->fb->du.fb;
   else if (fsw) frb = s->fb->db.fb;
 /*	else if( (i == s->pt[0].x && y == s->pt[0].y) || (i == s->pt[1].x && y == s->pt[1].y)  */
-  else if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  else if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #else
  for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
-  if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
+  if (e_buffer_find_covers(s, y, i))
    frb = s->fb->ek.fb;
 #endif
 /*	if( (i == s->pt[0].x && y == s->pt[0].y) || (i == s->pt[1].x && y == s->pt[1].y)  
@@ -6426,7 +6431,7 @@ static void e_frame_title_draw(int xa, int ya, int xe, const char *name, int col
  WpeFree(shown);
 }
 
-void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
+void e_std_rahmen(int xa, int ya, int xe, int ye, const char *name, int sw, int frb,
   int fes)
 {
  e_frame_draw(xa, ya, xe, ye, name, sw, frb, fes, 0);
@@ -6438,7 +6443,7 @@ void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
  * @has_number: whether the caller draws the window number in the top row,
  * which takes room from the title.
  */
-static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+static void e_frame_draw(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes, int has_number)
 {
  int i, hfrb;

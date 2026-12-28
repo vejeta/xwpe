@@ -612,7 +612,7 @@ typedef struct W_OPTSTR {
  int frt, frs, ftt, fts, fst, fss, fsa, fbt;
  int fbs, fbz, fwt, fws;
  int tn, sn, pn, bn, wn, nn;
- char *name;
+ const char *name;
  PIC *pic;
  W_O_TXTSTR **tstr;
  W_O_SSWSTR **sstr;
@@ -1319,7 +1319,7 @@ const char *e_deb_type_name(int type);
    caller's buffer is roomy enough.  The field takes at most @size - 1 bytes,
    so a caller's buffer of any size is never written past. */
 #define E_ARG_FIELD_MAX 128
-int e_add_arguments(char *str, size_t size, char *head, FENSTER *f, int n, int sw,
+int e_add_arguments(char *str, size_t size, const char *head, FENSTER *f, int n, int sw,
   struct dirfile **df);
 /* The one way a dialog field's text leaves the dialog into a caller's buffer:
    0, or -1 (the buffer is then empty and the status row says the entry was
@@ -1328,7 +1328,7 @@ int e_opt_field_take(W_OPTSTR *o, int k, char *dst, size_t size) WPE_FIELD_TAKE_
 /* e_add_arguments for a text of any length: opens with @opened (NULL: empty)
    and hands back what the user left there (free it), or NULL when he left with
    Esc or there is no memory. */
-char *e_add_arguments_whole(const char *opened, char *head, FENSTER *f, int n, int sw,
+char *e_add_arguments_whole(const char *opened, const char *head, FENSTER *f, int n, int sw,
   struct dirfile **df);
 /* Put another value into a field of a dialog that is open, whole.  Out of
    memory the field is left empty, never with a part of the value. */
@@ -1453,7 +1453,7 @@ int e_pr_row_unit(FENSTER *f, int y, int j, const struct WpeRowUnit *u,
 /* The mark of an empty row (a breakpoint, the current line) and its one cell. */
 int e_empty_row_mark(SCHIRM *s, int y, int breakpoint, int hollow, int rowlen);
 void e_pr_empty_row_cell(int sx, int sy, int mark, int endmark, int ends_line);
-void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
+void e_std_rahmen(int xa, int ya, int xe, int ye, const char *name, int sw,
   int frb, int fes);
 int e_frame_title_room(int xa, int xe, int has_number);
 void e_ed_rahmen(FENSTER *f, int sw);
@@ -1461,7 +1461,7 @@ void e_win_twin_titles_redraw(FENSTER *f, const char *name);
 int e_schirm(FENSTER *f, int sw);
 int e_size_move(FENSTER *f);
 void e_window_placed_by_user(FENSTER *f);
-PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
+PIC *e_std_kst(int xa, int ya, int xe, int ye, const char *name, int sw, int fr,
   int ft, int fes);
 PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);
 void e_move_window_recompose(FENSTER *f);
@@ -1786,7 +1786,9 @@ int e_d_goto_break(char *file, int line, FENSTER *f);
 int e_d_goto_source(char *file, int line, FENSTER *f);
 int e_d_is_watch(int c, FENSTER *f);
 int e_d_session_runs(void);
-int e_d_brk_drawn_hollow(const char *file, int line);
+int e_d_brk_drawn_hollow(const FENSTER *f, int line);
+const char *e_d_brk_project_name(const char *file);
+char *e_prj_dir(void);
 int e_bar_offers_goto_cursor(FENSTER *f);
 int e_debug_switch(FENSTER *f, int c);
 int e_d_putchar(int c);

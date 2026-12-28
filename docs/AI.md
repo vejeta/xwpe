@@ -520,8 +520,9 @@ any session, and `/resume` goes on with the same talk without the web, when the
 engine had answered in it. "At once" means it is told to stop then; one that does
 not is stopped by force two seconds later. The same holds for a reply or a task
 that the `claude` command-line program is still working on with the web: it is
-stopped, the pane says why, and you can ask again. When you switch the web on,
-in Options or at the
+stopped, the pane says why, and you can ask again. A request you had queued
+behind it is kept and starts without the web, after your answer to the review
+when the stopped task left one. When you switch the web on, in Options or at the
 first-use notice, the pane says that it takes effect with the next session. A
 command of your own gets nothing from the switch and goes on. When `Esc` in a
 turn ends the session, because the engine did not end the turn, `/resume` goes
@@ -1657,8 +1658,10 @@ project that leads out counts as outside) and judges where a path really lands:
     state folders. A login kept anywhere else in the home is not on this list.  A place on this list that you name yourself in
     `AIContainRead` (`~/.ssh`, say) stays shown, because you asked for it, and
     the pane says once in one line that it shows a place where credentials are
-    kept; it is never shown through a wider folder you list (your home, say),
-    which is refused instead.  (`AIHostRead` keeps refusing these places: its
+    kept.  Do not also let the command see a folder that holds it (your home
+    listed, or your home as the workspace): the command is then not started, and
+    the line names both folders and which one to change.  The same holds for a
+    workspace kept inside such a place.  (`AIHostRead` keeps refusing these places: its
     list feeds the hosted engine.)  Where the same folder is mounted at a second
     path (a bind of your home somewhere else), these places are hidden at that
     path too, and a folder you list or open by that second path is refused with

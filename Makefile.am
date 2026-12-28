@@ -3214,6 +3214,7 @@ EXTRA_DIST = \
   tests/stubs/a68g/a68g \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
+  tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
@@ -3269,6 +3270,7 @@ EXTRA_DIST = \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
+  tests/test_search_over_a_wrap.py \
   tests/test_message_box_net.py \
   tests/test_question_own_key.py \
   tests/test_start_question.py \
@@ -3321,6 +3323,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_typed_keymap_check.py \
   tests/host_stub_perm.py \
   tests/host_tools.py \
+  tests/deadfs.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
   tests/test_procwitness.py \
@@ -3775,6 +3778,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_input_wrap.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
+  tests/test_ai_leaks.py \
   tests/test_ai_picker_fit.py \
   tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
@@ -3901,6 +3905,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_console_layer.py \
   tests/test_crash_file.py \
   tests/test_cursor_keys_over_a_wrap.py \
+  tests/test_dead_mount.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
@@ -3937,6 +3942,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_keytable.py \
   tests/test_edit_model_lines.py \
   tests/test_edit_model_wrap_keys.py \
+  tests/test_wrap_row_start.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
@@ -4121,6 +4127,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
   tests/test_redo_of_an_overwrite.py \
+  tests/test_replace_selected_text.py \
   tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \
