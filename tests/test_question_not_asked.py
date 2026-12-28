@@ -59,6 +59,22 @@ def test_a_question_asked_by_a_callback_is_not_shown_and_a_notice_says_so(tmp_pa
         close_box(s, desk)
 
 
+# @scenario SC-callback-says-44
+def test_a_dialog_opened_by_a_callback_is_not_shown_and_a_notice_names_it(tmp_path):
+    """A box that is no message box, asked for by a background job: it does not
+    open, its caller is told Esc, and the notice gives its title."""
+    s, desk = editor(tmp_path, "callback-says:14@1")
+    with s:
+        s.owned.expect_not_asked()
+        desk.ask()
+        wait_until(s, lambda: "test callback says kind=14" in desk.text(), WAIT_S, what="the seam")
+        assert "test callback says kind=14 answer=27" in desk.text(), desk.text()
+        assert wait_screen(s, "was not shown", tmo=WAIT_S), _screen(s)
+        screen = _screen(s)
+        assert '"said by a dialog" was not shown' in screen, screen
+        close_box(s, desk)
+
+
 # @scenario SC-callback-says-41
 def test_a_question_asked_under_a_dialog_takes_none_of_its_keys(tmp_path):
     """With Find open, the callback's question does not open: what is typed
