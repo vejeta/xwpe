@@ -17,7 +17,7 @@ import textwrap
 
 import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT,wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, pane_words_shown, wait_screen, wait_until
 
 SEED = "int main(void){return 0;}\n"
 NOTICE_S = 2             # the notice time at scale 1; the editor is handed it scaled
@@ -117,11 +117,13 @@ def test_a_silent_hosted_turn_says_its_process_is_alive_and_esc_interrupts_it(tm
         assert wait_screen(s, "FIRSTBLOCK", tmo=8), _screen(s)
         assert wait_until(s, lambda: "(process alive)" in _screen(s), tmo=POLL_S,
                           what="the notice of a quiet engine"), _screen(s)
-        screen = _screen(s)
+        disp = s.display()
+        screen = "\n".join(disp)
         s.key("\033"); s._drain(0.8)
         assert wait_screen(s, "turn interrupted", tmo=8), _screen(s)
     assert "[agent]" in screen and "Esc" in screen, screen
-    assert "Alt-A W keep waiting" in screen, screen
+    # The pane breaks the line at eighty columns: a notice after ten seconds or more has one digit more.
+    assert pane_words_shown(disp, "Alt-A W keep waiting"), screen
     assert "Alt-A L" not in screen and "stream stopped" not in screen, screen
     assert "interrupt" in (tmp_path / "interrupt.txt").read_text(), "the engine never got the interrupt"
     assert "host wait notice=1" in _trace(trace), _trace(trace)
