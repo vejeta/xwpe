@@ -5991,6 +5991,11 @@ static int contain_is_root(const WpeContainView *v, const char *dir)
 
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir);
 static int contain_git_hold_name(WpeContainView *v, const char *path);
+static int contain_git_hold_in_writable(WpeContainView *v, const char *path, const char *name);
+
+/** The folder of a repository where git keeps one folder for each linked worktree. */
+#define CONTAIN_GIT_WORKTREES "worktrees"
+#define CONTAIN_WORKTREES_READ_WHAT "folder of worktrees"   /* the noun of the sentence a refused listing would say */
 
 /**
  * contain_git_form -Show one git folder as the view's kind allows.
@@ -6015,10 +6020,76 @@ static int contain_git_form(WpeContainView *v, const char *dir, int writable)
  }
  if (!writable)
   names = wpe_git_data_names();       /* the workspace itself holds the git data: one bind over it would hold the whole workspace */
- for (i = 0; names[i]; i++)
-  if (wpe_path_join(part, sizeof part, dir, names[i]) == 0 && contain_git_hold_name(v, part))
+ for (i = 0; names[i]; i++) {
+  if (wpe_path_join(part, sizeof part, dir, names[i]) != 0)
+   continue;
+  if (writable ? contain_git_hold_in_writable(v, part, names[i]) : contain_git_hold_name(v, part))
    return -1;
+ }
  return 0;
+}
+
+/**
+ * contain_git_hold_in_writable - Hold one read-only name of a git folder the view shows writable.
+ * @v: the view; @path: the name's place; @name: the name.
+ *
+ * What the user gets: the assistant adds a linked worktree, commits in it and removes it with no question.  The
+ * folder of the worktrees is therefore bound writable over itself (a mount point, so it cannot be renamed away)
+ * and what is in it at the start is held child by child (contain_git_worktrees_hold).
+ */
+static int contain_git_hold_in_writable(WpeContainView *v, const char *path, const char *name)
+{
+ struct stat st;
+
+ if (strcmp(name, CONTAIN_GIT_WORKTREES) == 0 && lstat(path, &st) == 0 && S_ISDIR(st.st_mode))
+  return contain_list_add_existing(&v->rw, path);
+ return contain_git_hold_name(v, path);
+}
+
+/** contain_list_names - Is @path itself, at its real place, listed in @l? */
+static int contain_list_names(const WpeContainList *l, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ size_t i;
+
+ if (!realpath(path, real))
+  return 0;
+ for (i = 0; i < l->n; i++)
+  if (strcmp(l->v[i], real) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_git_worktrees_hold - Hold read-only each linked worktree's own folder that was there.
+ * @v: the view; @common: a repository's shared git folder.  Return: 0, or -1 out of memory.
+ *
+ * Called once every git folder of the view has its form: the folder of a worktree the session works in (one
+ * inside the workspace) is shown writable by then, and is left so.  Nothing is done where the folder of the
+ * worktrees was not opened.
+ */
+static int contain_git_worktrees_hold(WpeContainView *v, const char *common)
+{
+ char folder[WPE_PATH_SIZE], part[WPE_PATH_SIZE];
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(CONTAIN_WORKTREES_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ DIR *d;
+ int rc = 0;
+
+ if (wpe_path_join(folder, sizeof folder, common, CONTAIN_GIT_WORKTREES) != 0 || !contain_list_names(&v->rw, folder))
+  return 0;
+ if (!(d = wpe_read_folder(folder, &ask, &o)))
+  return -1;       /* a worktree that cannot be listed cannot be held: no command starts over it */
+ while (rc == 0 && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
+      wpe_path_join(part, sizeof part, folder, e->d_name) != 0 || contain_list_names(&v->rw, part))
+   continue;
+  if (contain_git_hold_name(v, part))
+   rc = -1;
+ }
+ closedir(d);
+ return rc;
 }
 
 /**
@@ -6070,7 +6141,7 @@ static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
   if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 ||
       (S_ISLNK(st.st_mode) && !contain_git_name_listed(wpe_git_readonly_names(), e->d_name)))
    continue;       /* a link cannot be a bind destination: the watch sets it aside */
-  if (contain_git_hold_name(v, part))
+  if (contain_git_hold_in_writable(v, part, e->d_name))
    rc = -1;
  }
  closedir(d);
@@ -6180,6 +6251,8 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
    rc = contain_git_entry(v, &s.v[k], 1, held);
+  for (k = 0; k < s.n && rc == 0; k++)
+   rc = contain_git_worktrees_hold(v, s.v[k].common);
   wpe_git_scan_free(&s);
  }
  return rc;
@@ -6540,7 +6613,9 @@ static int contain_git_place(WpeContainView *v, const WpeContainProfile *p, cons
  if (p->git_form == WPE_CONTAIN_FORM_COMMIT) {
   if (contain_git_form(v, gitdir, 1))
    return -1;
-  return strcmp(common, gitdir) != 0 ? contain_git_form(v, common, 1) : 0;
+  if (strcmp(common, gitdir) != 0 && contain_git_form(v, common, 1))
+   return -1;
+  return contain_git_worktrees_hold(v, common);
  }
  if (p->facts == WPE_CONTAIN_FACTS_REPO)
   return contain_list_add_existing(&v->ro, gitdir) || contain_list_add_existing(&v->ro, common) ? -1 : 0;

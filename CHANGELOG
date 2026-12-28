@@ -91,8 +91,10 @@ Bugs fixed in 1.6.x:
 * A session of a hosted engine or of a command of your own could leave hooks
   and settings in your workspace's repository, or one in AIHostWrite, for your
   next git to run.  Those names are now read-only for it from its start, so for
-  now its own git config, remote add, worktree add and submodule add fail there
-  too.  What you do with your own git meanwhile stays.  A commondir that appears
+  now its own git config, remote add and submodule add fail there too.  It adds
+  a linked worktree, commits in it and removes it as before; the worktrees that
+  were there when it started stay read-only to it (one inside your workspace
+  takes its commits).  What you do with your own git meanwhile stays.  A commondir that appears
   in a repository is set aside and said, and a new repository that could run a
   program is named.  A name your own git writes anew during the session (git
   config does) is held no longer; each setting or hook added or changed there is

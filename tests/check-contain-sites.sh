@@ -745,7 +745,7 @@ scan_outside_unit() {
 # temporary folders it writes (contain_view_host_files).
 # contain_home_hold adds entries of a workspace whose own top it has just made read-only: it narrows.
 scan_rw_adds() {
-  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make|lane_places|view_host_files|home_hold)[(]'
+  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|git_hold_in_writable|signing_make|lane_places|view_host_files|home_hold)[(]'
 }
 # Rule 32 (over the text with its literals kept): the old scratch folder is spelled nowhere.
 scan_scratch() {

@@ -2247,10 +2247,12 @@ project that leads out counts as outside) and judges where a path really lands:
   that, the command can read it: start the session again.
   A folder below a checkout's top gets no repository. In a repository it may
   write (your workspace's own, or one inside an `AIHostWrite` folder) it can
-  commit, add and stash. `config`, `config.worktree`, `hooks`, `info`,
-  `modules` and `worktrees` are read-only to it from the start of the session,
-  so for now its own `git config`, `remote add`, `worktree add` and `submodule
-  add` fail there, and it cannot change `.git/hooks` or `.git/info/exclude`.
+  commit, add and stash. `config`, `config.worktree`, `hooks`, `info` and
+  `modules` are read-only to it from the start of the session, so for now its
+  own `git config`, `remote add` and `submodule add` fail there, and it cannot
+  change `.git/hooks` or `.git/info/exclude`. It can add a linked worktree,
+  commit in it and remove it; the worktrees that were there when the session
+  started stay read-only to it (one inside your workspace takes its commits).
   Those that were missing are made empty first and taken away at the end if
   still empty; no file is made in a bare repository. A session of the built-in
   hosted engine is held the same way; that engine may write your whole home, and
