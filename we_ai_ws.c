@@ -8914,10 +8914,11 @@ static void ws_folder_mark(const char *path, char *hex)
  WpeSeen look;
  mode_t bits;
 
- hex[0] = '\0';
- if (!ws_folder_bits_raw(path, &bits, &look)) return;
- wpe_seen_to_numbers(&look, number);
- ws_text_of_bytes(&digest, (const char *)number, sizeof number);
+ memset(&digest, 0, sizeof digest);
+ if (ws_folder_bits_raw(path, &bits, &look)) {
+  wpe_seen_to_numbers(&look, number);
+  ws_text_of_bytes(&digest, (const char *)number, sizeof number);
+ }
  (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
 }
 

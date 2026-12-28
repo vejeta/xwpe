@@ -1027,6 +1027,7 @@ def test_the_next_start_leaves_what_may_be_his_in_a_closed_folder(tmp_path, ends
     """He opened the folder, wrote and closed it again; or no look saw how the run left it.  r names the file."""
     ws = _with_folder(tmp_path, True, "echo run > d/in.txt; chmod 000 d" + ("" if ends else "; " + HOLDS))
     os.mkfifo(ws.dir / "go")                      # nobody writes to it: the run waits until it is killed
+    folder_mode_is_obeyed(str(ws.top), 0)
     text = "run\n"
     try:
         _ends_with_d_closed(ws, command_ends=ends)
