@@ -3683,6 +3683,19 @@ static void test_a_silent_keeper_keeps_what_left_the_group(void)
 }
 
 #ifdef __linux__
+/* Does a look find nobody left in @group within @ms? */
+static int found_gone_within(pid_t group, long ms)
+{
+	long until = now_ms() + ms;
+
+	while (!wpe_child_group_gone(group)) {
+		if (now_ms() >= until)
+			return 0;
+		wpe_fd_poll(LOOP_SLICE_MS);
+	}
+	return 1;
+}
+
 /* The editor's part: a command of the assistant's, with its keeper, whose job
  * ends and is never waited for. */
 static void a_kept_group_of_an_ended_job_is_gone(const char *script)
@@ -3707,7 +3720,8 @@ static void a_kept_group_of_an_ended_job_is_gone(const char *script)
 		while (!child_pid_ended(job))
 			wpe_fd_poll(LOOP_SLICE_MS);
 		chk_true("nobody waited for it", !child_pid_reaped(job));
-		chk("the keeper says nobody is left", wpe_child_group_gone(leader), 1);
+		/* A keeper that is slow to answer counts as members, so look again. */
+		chk_true("the keeper says nobody is left", found_gone_within(leader, SLACK_MS));
 		chk("a look closes the record", wpe_child_rest_gone(leader), 1);
 	}
 	close_all_ends(&r);
