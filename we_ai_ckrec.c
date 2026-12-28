@@ -24,6 +24,8 @@
 #define CK_TEXT_MAX 4000000
 /** The step the entry arrays grow by. */
 #define CK_GROW_FIRST 64
+/** Room for the counts of the review's last line: four of them with their words. */
+#define CK_LAST_PARTS_MAX 160
 
 /** What is known about one name at one moment.  A new entry knows nothing. */
 typedef enum { CK_UNKNOWN, CK_ABSENT, CK_LISTED, CK_HELD } CkState;
@@ -96,6 +98,7 @@ typedef struct {
 typedef struct {
  char    *path;
  WpeSeen  seen;
+ int      over;       /* a save of his wrote over a file that was not as the checkpoint holds it */
 } CkUserSave;
 
 /** One moment's names, in the order they came, and the same names in path order. */
@@ -1794,7 +1797,32 @@ void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after
  s->path = ckrec_strdup(p);
  if (!s->path) return;
  s->seen = *after;
+ s->over = 0;
  r->nsaves++;
+}
+
+/** ck_save_of - His save of a path in this run, or NULL. */
+static CkUserSave *ck_save_of(const WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ int i;
+ if (!r || ckrec_spell(path, p, sizeof p) != 0) return NULL;
+ i = ck_saves_find(r, p);
+ return i >= 0 ? &r->saves[i] : NULL;
+}
+
+/** wpe_ckrec_saved_over - His save wrote over a change (we_ai_ckrec.h). */
+void wpe_ckrec_saved_over(WpeCkRecord *r, const char *path)
+{
+ CkUserSave *s = ck_save_of(r, path);
+ if (s) s->over = 1;
+}
+
+/** wpe_ckrec_saved_over_is - Did a save of his write over a change (we_ai_ckrec.h)? */
+int wpe_ckrec_saved_over_is(WpeCkRecord *r, const char *path)
+{
+ const CkUserSave *s = ck_save_of(r, path);
+ return s && s->over;
 }
 
 /**
@@ -1808,7 +1836,7 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
  int i;
  if (!r || !now || ckrec_spell(path, p, sizeof p) != 0) return 0;
  i = ck_saves_find(r, p);
- return i >= 0 && wpe_seen_judge(&r->saves[i].seen, now) == WPE_SEEN_SAME;
+ return i >= 0 && wpe_seen_judge_untouched(&r->saves[i].seen, now) == WPE_SEEN_SAME;
 }
 
 /* ---- the checkpoint's side as lines ------------------------------------------
@@ -1874,7 +1902,7 @@ static void ck_out_kept(WpeFmtText *t, const CkKept *k)
 /** ck_out_save - The line of one save of the user's. */
 static void ck_out_save(WpeFmtText *t, const CkUserSave *s)
 {
- wpe_fmt_add(t, "u");
+ wpe_fmt_add(t, s->over ? "U" : "u");
  wpe_line_add_look(t, &s->seen);
  wpe_line_add_word(t, s->path);
  wpe_fmt_add(t, "\n");
@@ -2014,8 +2042,8 @@ static int ck_take_kept(WpeCkRecord *r, WpeLine *l)
  return 0;
 }
 
-/** ck_take_save - The line of a save of the user's. */
-static int ck_take_save(WpeCkRecord *r, WpeLine *l)
+/** ck_take_save - The line of a save of the user's; @over: it wrote over a change. */
+static int ck_take_save(WpeCkRecord *r, WpeLine *l, int over)
 {
  WpeSeen seen;
  const char *path;
@@ -2024,6 +2052,7 @@ static int ck_take_save(WpeCkRecord *r, WpeLine *l)
  path = wpe_line_path(l);
  if (!wpe_line_whole(l)) return -1;
  wpe_ckrec_user_saved(r, path, &seen);
+ if (over) wpe_ckrec_saved_over(r, path);
  return 0;
 }
 
@@ -2077,7 +2106,8 @@ static int ck_take_words(WpeCkRecord *r, WpeLine *l)
  switch (letter[0]) {
  case 'e': return ck_take_entry(r, l);
  case 'k': return ck_take_kept(r, l);
- case 'u': return ck_take_save(r, l);
+ case 'u': return ck_take_save(r, l, 0);
+ case 'U': return ck_take_save(r, l, 1);
  case 'c': return ck_take_counts(r, l);
  case 'n': return ck_take_note(r, l);
  case 'b': return ck_take_folder(r, l, 1);
@@ -2931,6 +2961,12 @@ int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
  return wpe_seen_made_before(look, &r->began);
 }
 
+/** wpe_ckrec_written_in_run - Was the object of this look changed after the run began (we_ai_ckrec.h)? */
+int wpe_ckrec_written_in_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_known(look) && !wpe_seen_changed_no_later(look, &r->began);
+}
+
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path)
 {
  WpeCkVerdict v;
@@ -3161,6 +3197,7 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
  case WPE_CK_MOVED: case WPE_CK_MOVED_HIDDEN: case WPE_CK_LINKED: case WPE_CK_MAYBE_COPY:
  case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_CHANGED_NO_COPY:
  case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING: case WPE_CK_BITS_DOUBT:
+ case WPE_CK_SAVED_BY_YOU:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_NOT_READABLE_NOW:
  case WPE_CK_CANNOT_SAY: case WPE_CK_BITS:
@@ -3197,7 +3234,7 @@ int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind)
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_MOVED: case WPE_CK_LINKED:
  case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_CHANGED_NO_COPY:
  case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY: case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT:
- case WPE_CK_BITS: case WPE_CK_BITS_DOUBT:
+ case WPE_CK_BITS: case WPE_CK_BITS_DOUBT: case WPE_CK_SAVED_BY_YOU:
   return 0;
  }
  return 0;
@@ -3300,6 +3337,7 @@ const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
  case WPE_CK_DOUBT:            return "[AI] by it or by you";
  case WPE_CK_MISSING:          return "[AI] missing";
  case WPE_CK_BITS: case WPE_CK_BITS_DOUBT: return "[AI] mode changed";      /* its row says which (wpe_ckrec_bits_row) */
+ case WPE_CK_SAVED_BY_YOU:     return "[AI] saved by you";
  }
  return NULL;
 }
@@ -3397,6 +3435,7 @@ static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_MOVED_HIDDEN: case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED:
  case WPE_CK_CHANGED_NO_COPY: case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
  case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING: case WPE_CK_BITS: case WPE_CK_BITS_DOUBT:
+ case WPE_CK_SAVED_BY_YOU:
   break;
  }
  return ck_say(out, n,"%s was replaced by another file, and the checkpoint holds no copy of the "
@@ -3461,6 +3500,8 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_NOT_READABLE_NOW: return ck_sentence_unreadable(out, n, v);
  case WPE_CK_CHANGED_SINCE:
   return ck_say(out, n,"%s is not as the run left it: it was changed since. r leaves it.", v->path);
+ case WPE_CK_SAVED_BY_YOU:
+  return ck_say(out, n,"%s was changed during the run and saved by you. r leaves it as you saved it.", v->path);
  case WPE_CK_DOUBT:
   return ck_say(out, n,"%s was changed by the run or by you: nothing shows which. r leaves it, f asks.", v->path);
  case WPE_CK_MISSING:
@@ -3641,22 +3682,34 @@ int wpe_ckrec_unseen_line(char *out, size_t n, int unseen)
 /**
  * wpe_ckrec_last_line - The review's last line after a revert: only what is true.
  * @failed: files that could not be put back; @kept: files left where the run
- * put them; @unseen: places not seen.
+ * put them; @unseen: places not seen; @saved: files left as he saved them.
  *
- * "ALL changes reverted" is said only when nothing failed, nothing was kept
- * and nothing was left unseen.
+ * "ALL changes reverted" is said only when nothing failed, nothing was kept,
+ * nothing of his own saving was left and nothing was left unseen.  A count
+ * that is zero is not said.
  */
-int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen)
+int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen, int saved)
 {
- if (failed == 0 && kept == 0 && unseen == 0)
+ static const char *const words[] = { "not put back", "kept", "saved by you", "not seen" };
+ const int count[] = { failed, kept, saved, unseen };
+ WpeFmtText parts;
+ char said[CK_LAST_PARTS_MAX];
+ const char *comma = "";
+ size_t i;
+
+ if (failed == 0 && kept == 0 && unseen == 0 && saved == 0)
   return ck_say(out, n,"[AI] ALL changes reverted to the checkpoint");
- if (kept == 0 && unseen == 0)
+ if (kept == 0 && unseen == 0 && saved == 0)
   return ck_say(out, n,"[AI] %d file%s not put back (the pane says why)", failed,
                   failed == 1 ? "" : "s");
- if (failed > 0)
-  return ck_say(out, n,"[AI] reverted; %d not put back, %d kept, %d not seen (the pane says why)", failed, kept,
-                  unseen);
- return ck_say(out, n,"[AI] reverted; %d kept, %d not seen (the pane says why)", kept, unseen);
+ wpe_fmt_begin_shown(&parts, said, sizeof said);
+ for (i = 0; i < sizeof count / sizeof count[0]; i++) {
+  if (count[i] == 0) continue;
+  wpe_fmt_add(&parts, "%s%d %s", comma, count[i], words[i]);
+  comma = ", ";
+ }
+ if (wpe_fmt_end(&parts, NULL) != WPE_FMT_OK) said[0] = '\0';
+ return ck_say(out, n,"[AI] reverted; %s (the pane says why)", said);
 }
 
 int wpe_ckrec_last_line_closed(char *out, size_t n, const char *folder, int failed)
