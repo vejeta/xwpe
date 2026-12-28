@@ -20328,16 +20328,21 @@ static void ai_web_stops_task(void)
  ai_queue_run();
 }
 
+static void ai_web_ends_step(void);      /* with the web tools, below */
+
 /**
- * ai_web_reaches_engine - The web switch was turned (Options > AI or the first-use notice): hold what runs to it.
+ * ai_web_reaches_holders - The web switch was turned (Options > AI or the first-use notice): hold what runs to it.
  * @was_on: 1 when the web was on before.
  *
- * What the user gets: switched off, a reply or a task whose program was started with the web is stopped at once,
- * one started without it goes on; a running hosted engine is told or ended (host_web_switched).
+ * The one place that knows everything of the assistant's that can hold the web: the command or the page a tool
+ * step waits for, the program that answers a chat question, the one that answers a task, an edit or a
+ * completion, and a hosted engine.  A command of the user's own as the hosted engine got nothing from the switch.
+ * What the user gets: switched off, whatever holds the web is ended at once; what was started without it goes on.
  */
-static void ai_web_reaches_engine(int was_on)
+static void ai_web_reaches_holders(int was_on)
 {
  if (was_on && wpe_ai_web_state() != WPE_AI_WEB_ON) {
+  ai_web_ends_step();
   ai_web_stops_chat_reply();
   ai_web_stops_task();
  }
@@ -20355,7 +20360,7 @@ static void ai_web_reaches_engine(int was_on)
 static void ai_opt_after_close(int agent_follows, int web_was_on)
 {
  if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
- ai_web_reaches_engine(web_was_on);
+ ai_web_reaches_holders(web_was_on);
 }
 
 int e_ai_options(FENSTER *f)
@@ -24787,6 +24792,7 @@ static struct {
  int             home_state; /* run_command: what is held from it in the user's home (WPE_HOME_HOLD_SAY_*) */
  char            home_note[AI_HOME_HINT_MAX];   /* ... and in words */
  int             net_closed; /* run_command: it ran with the network closed though the web switch is on */
+ int             web_ended;  /* run_command: ended because the web was switched off, which the pane has said */
  ai_async_op    *op;         /* the task the page is for                       */
  ai_page_done_fn done;       /* how that task goes on                          */
  char           *tool, *arg; /* the request, for the sources line of a chat    */
@@ -24920,6 +24926,7 @@ static void ai_page_forget(void)
  g_ai_page.fetch = NULL;
  g_ai_page.capture = NULL;
  g_ai_page.report_timeout = 0;
+ g_ai_page.web_ended = 0;
  g_ai_page.op = NULL;
  g_ai_page.done = NULL;
  free(g_ai_page.tool);
@@ -25178,6 +25185,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  char *note = g_ai_page.note;
  int report = g_ai_page.report_timeout;
  int with_git = g_ai_page.with_git;
+ int web_ended = g_ai_page.web_ended;
  int closed = g_ai_page.net_closed, home_state = g_ai_page.home_state;
  char first[AI_TOOL_FAILED_LINE_MAX], home_note[AI_HOME_HINT_MAX];
 
@@ -25188,6 +25196,8 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  ai_page_forget();
  ai_agent_first_line(first, sizeof first, result);   /* the command's words, not a note added below */
  result = ai_result_end_with(result, note);
+ if (web_ended)
+  status = AI_TOOL_STATUS_OK;            /* the pane has said why it ended: no failure, and no hint, is added to it */
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_net_hint(result, status, closed);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
@@ -25203,6 +25213,46 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
   free(result);
  free(tool);
  free(arg);
+}
+
+#define AI_WEB_ENDED_COMMAND_RESULT "TOOL ERROR: the command was ended because web access was switched off"
+#define AI_WEB_ENDED_COMMAND_LINE \
+ "[AI] the command was ended because web access was switched off; the assistant goes on without the web"
+#define AI_WEB_ENDED_PAGE_WHY "the page was not read because web access was switched off"
+#define AI_WEB_ENDED_PAGE_LINE \
+ "[AI] the page was not read because web access was switched off; the assistant goes on without the web"
+
+/** ai_web_say_ended - Say in the pane of the task or chat that waits what the switch ended. */
+static void ai_web_say_ended(const char *line)
+{
+ ai_async_op *op = g_ai_page.op;
+
+ if (e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
+ * ai_web_ends_step - The web was switched off while a tool step holds it: end its command or its page.
+ *
+ * What the user gets: a command that runs with the open network is ended with its whole group, and a page being
+ * read is given up; the pane says which, the model reads it as the tool's result, and the work goes on without
+ * the web.  A command whose network is closed runs on.
+ */
+static void ai_web_ends_step(void)
+{
+ if (!g_ai_page.op)
+  return;
+ if (wpe_ai_capture_holds_web(g_ai_page.capture)) {
+  wpe_ai_trace("command ended, web switched off");
+  ai_web_say_ended(AI_WEB_ENDED_COMMAND_LINE);
+  g_ai_page.web_ended = 1;
+  wpe_ai_capture_end_with(g_ai_page.capture, AI_WEB_ENDED_COMMAND_RESULT);
+ } else if (g_ai_page.fetch) {
+  wpe_ai_trace("web page given up, web switched off");
+  ai_web_say_ended(AI_WEB_ENDED_PAGE_LINE);
+  wpe_ai_web_fetch_cancel(g_ai_page.fetch);
+  ai_page_fetched(NULL, AI_WEB_ENDED_PAGE_WHY, NULL);       /* the step's result, and the work goes on */
+ }
 }
 
 /**
@@ -26013,7 +26063,7 @@ static int ai_web_notice(FENSTER *f)
    wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
    ai_persist_settings(f);
    wpe_ai_trace("chat web access enabled");
-   ai_web_reaches_engine(0);            /* never answered until now, so it was not on */
+   ai_web_reaches_holders(0);           /* never answered until now, so it was not on */
    return 1;
   }
  }
@@ -28781,14 +28831,18 @@ static void host_talk_end_turn(FENSTER *f)
 }
 
 /**
- * host_talk_keep_cut_off - The session ends in a turn the user stopped (Esc): keep what /resume needs.
+ * host_talk_keep_cut_off - The session ends in the middle of a turn: keep what /resume needs.
  *
- * What the user gets: an engine that did not end the turn he interrupted is ended, and if it had given its session
- * word, the goal and the word are kept, so /resume goes on with that talk also when it was its first turn.
+ * What the user gets: if the engine had given its session word, the goal and the word are kept, so /resume goes on
+ * with that talk also when it was its first turn, whether the engine did not end a turn the user interrupted or
+ * ended by itself.  A talk gone on with by /resume whose engine leaves by itself has its word already and is left
+ * as it was, which the pane says.
  */
 static void host_talk_keep_cut_off(void)
 {
- if (!g_host || !g_host_turn || !g_host_interrupting || !g_host_talk || !*wpe_host_session_id(g_host))
+ if (!g_host || !g_host_turn || !g_host_talk || !*wpe_host_session_id(g_host))
+  return;
+ if (g_host_resumed && !g_host_interrupting)
   return;
  host_talk_take_turn();
  host_talk_keep_word();

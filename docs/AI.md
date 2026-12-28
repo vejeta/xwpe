@@ -513,20 +513,28 @@ engine that works in another folder than the one it was started in; a plug-in
 that ships inside the engine is not told, and a field the editor does not know is
 ignored. What the pane was already told is not written again while later events
 say the same.
-A hosted engine keeps the tools and the network it was started with. So when
-you switch the web off, a running built-in engine that was started with it is
-ended at once, in the middle of a turn too, its changes are reviewed as after
-any session, and `/resume` goes on with the same talk without the web, when the
-engine had answered in it. "At once" means it is told to stop then; one that does
-not is stopped by force two seconds later. The same holds for a reply or a task
-that the `claude` command-line program is still working on with the web: it is
-stopped, the pane says why, and you can ask again. A request you had queued
-behind it is kept and starts without the web, after your answer to the review
-when the stopped task left one. When you switch the web on, in Options or at the
-first-use notice, the pane says that it takes effect with the next session. A
-command of your own gets nothing from the switch and goes on. When `Esc` in a
-turn ends the session, because the engine did not end the turn, `/resume` goes
-on with that talk if the engine had given its session word.
+Switching the web off ends at once whatever the assistant has running with it.
+"At once" means it is told to stop then; what does not is stopped by force a
+moment later.
+
+- A command that runs with the open network is ended with everything it started,
+  and a page that is being fetched is given up. The pane says so, the model is
+  told that in place of the result, and the work goes on without the web.
+- A reply or a task that the `claude` command-line program is still working on
+  with the web is stopped, the pane says why, and you can ask again. A request
+  you had queued behind it is kept and starts without the web, after your answer
+  to the review when the stopped task left one.
+- A hosted engine keeps the tools and the network it was started with, so a
+  running built-in engine that was started with the web is ended, in the middle
+  of a turn too. Its changes are reviewed as after any session, and `/resume`
+  goes on with the same talk without the web. A command of your own gets nothing
+  from the switch and goes on.
+
+When you switch the web on, in Options or at the first-use notice, the pane says
+that it takes effect with the next session of a hosted engine. When a session
+ends in the middle of a turn, `/resume` goes on with that talk if the engine had
+given its session word; before that there is nothing to resume, and the pane
+says so.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session

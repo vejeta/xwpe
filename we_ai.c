@@ -396,6 +396,8 @@ struct wpe_ai_capture {
  void  *gone_ud;
  int    of_the_run;        /* a tool's command or the hook after an edit: it may change the files of the run */
  int    counted;           /* and the watcher was told that it began */
+ int    holds_web;         /* started with the open network: the web switch turned off ends it */
+ const char *ended_with;   /* ended by the editor while it ran: what the model reads instead of its output */
 };
 
 /** Who is told that a command of the run begins (1) and is over (0). */
@@ -848,7 +850,7 @@ static void ai_capture_read_ready(struct wpe_ai_capture *c)
 static int ai_capture_settled(const struct wpe_ai_capture *c)
 {
  if (!c->ended) return 0;
- if (c->timed_out) return 1;
+ if (c->timed_out || c->ended_with) return 1;
  return !c->out_open;
 }
 
@@ -1029,7 +1031,11 @@ static char *ai_capture_take_result(struct wpe_ai_capture *c)
  char *not_run = ai_capture_not_run_result(c);
 
  c->out = NULL;
- if (not_run) {
+ if (c->ended_with) {                 /* what it had written came over a network the user has taken back */
+  free(out);
+  free(not_run);
+  out = ai_strdup(c->ended_with);
+ } else if (not_run) {
   free(out);
   out = not_run;
  } else if (c->timed_out && !c->tail) {
@@ -1396,7 +1402,10 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
 {
  struct wpe_ai_capture *c = ai_capture_new_keeping(timeout_s);
 
- if (c) c->of_the_run = 1;            /* a tool's command and an edit hook: both may change the files of the run */
+ if (c) {
+  c->of_the_run = 1;                  /* a tool's command and an edit hook: both may change the files of the run */
+  c->holds_web = profile->net == WPE_CONTAIN_NET_OPEN;
+ }
  return ai_capture_start_with(c, cmd, done, ud, profile);
 }
 
@@ -1454,6 +1463,22 @@ void wpe_ai_capture_cancel(wpe_ai_capture *c)
  wpe_ai_trace("agent tool cancelled pid=%d", c->leader);
  ai_capture_let_go(c);
  ai_capture_free(c);
+}
+
+int wpe_ai_capture_holds_web(const wpe_ai_capture *c)
+{
+ return c && c->holds_web && !(ai_capture_end_is_known(c) && !c->out_open);
+}
+
+void wpe_ai_capture_end_with(wpe_ai_capture *c, const char *result)
+{
+ if (!c || c->ended_with) return;
+ c->ended_with = result;
+ wpe_ai_trace("agent tool ended by the editor pid=%d", c->leader);
+ if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
+ c->timer = WPE_TIMER_NONE;
+ ai_capture_end_command(c);
+ ai_capture_progress(c);
 }
 
 /* ---- a run whose caller needs the result before it returns ----

@@ -385,6 +385,13 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
+/** wpe_ai_capture_holds_web - Does a running command of a tool still have the network the web switch gave it? */
+int   wpe_ai_capture_holds_web(const wpe_ai_capture *c);
+/**
+ * wpe_ai_capture_end_with - End a running command, its whole group, and go on: @done still comes.
+ * @c: the run; @result: what @done is given instead of the command's output, a string that outlives the run.
+ */
+void  wpe_ai_capture_end_with(wpe_ai_capture *c, const char *result);
 /* @watch is told when a tool's command or an edit hook begins (1) and when it is over (0); NULL for nobody. */
 void  wpe_ai_capture_watch_runs(void (*watch)(int begins));
 /* The process number of the command's leader, kept so the owner of the children can be asked
