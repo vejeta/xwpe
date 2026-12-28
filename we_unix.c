@@ -1886,6 +1886,11 @@ static void e_exit_teardown(void)
 
 static void e_notices_print_kept(void);
 
+/* How long the end that follows the save takes at most: the bounded time its children get to go,
+   then the removal of the run's folder.  A signal that asks again meanwhile is the same request;
+   after it, one ends an end that hangs at once. */
+#define E_EXIT_END_KEPT_MS 8000L
+
 /**
  * e_exit_session - The one way the editor ends.
  * @keep_work: write the windows with unsaved changes to .ESV files first.
@@ -1901,6 +1906,7 @@ static void e_exit_session(int keep_work)
  wpe_end_deadline_cancel();  /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
+ wpe_end_keep(E_EXIT_END_KEPT_MS);  /* asked again from here on, the end is left to finish */
 #ifdef WPE_AI
  (void)wpe_conv_flush_pending();   /* a save that found the record held: one last try, with no wait */
 #endif

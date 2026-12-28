@@ -20,6 +20,19 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An editor that is killed outright (kill -9, the out-of-memory killer, a
+  crash) no longer leaves the assistant's engine or a command's background
+  jobs running: an engine behind a shell kept writing.  A small process stays
+  beside each command of the assistant's and ends its whole group when the
+  editor is gone: it asks first, waits a second, then kills.  On Linux it also
+  ends what took a group of its own in the command's session (`timeout`, a
+  shell with job control); other systems leave those.  A group that is stopped
+  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
+  session of its own (`setsid`) is not reached.  What you run yourself is not
+  touched.
+* A second request to end, such as a session manager's second SIGTERM, cut
+  the ending short and left the editor's temporary folder behind.  Once your
+  text is saved the ending now finishes, within 8 seconds.
 * When the terminal closed while a file of a network mount that had stopped
   answering was open, the unsaved text of every window was lost.  Each window
   is now saved beside its file, or, when its folder does not answer or does
