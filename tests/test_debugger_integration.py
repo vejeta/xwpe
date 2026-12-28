@@ -7081,6 +7081,27 @@ def test_breakpoints_survive_an_editor_restart_through_the_project(tmp_path):
             "the breakpoint should be back in the margin:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-05
+def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(tmp_path):
+    """The File Manager leaves the editor in the folder it last showed.  A
+    project's program names its source from the project's folder: the stop is
+    shown there, and the program does not run on past it."""
+    _need("gcc", "gdb")
+    project = PRJ_TEXT + "CMPFLAGS=\t-g\nBREAKPOINTS=\tp.c:%d\n" % C_BREAK_LINE
+    (tmp_path / "p.c").write_text(C_PROG)
+    (tmp_path / "p.prj").write_text(project)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "other.c").write_text("int other;\n")
+    with WpeSession(str(tmp_path), project, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        _open_source_in_folder(w, "sub", "other.c")
+        _close_to_the_script(w, "int main")
+        w.key(CTRL_G, "r", delay=1.0)
+        _run_the_projects_program(w)
+        assert _wait_for(w, lambda: "int x = 3" in (_marked_text(w) or ""),
+                         START_TIMEOUT_S), _screen(w)
+
+
 # @scenario SC-debug-09
 def test_a_project_keeps_the_file_line_of_a_breakpoint_below_a_wrapped_line(tmp_path):
     """The project file names the breakpoint by the line of the file, so it

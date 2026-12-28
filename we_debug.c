@@ -9807,6 +9807,33 @@ static const char *e_d_variant_of(int type)
  return("");
 }
 
+/* The folder the session's debugger was moved to, "" when not known. */
+static char e_d_program_folder[WPE_PATH_SIZE];
+
+/** e_d_program_folder_keep - Remember the program's folder, NULL for none. */
+static void e_d_program_folder_keep(const char *dir)
+{
+ if (!dir || wpe_path_copy(e_d_program_folder, sizeof e_d_program_folder, dir))
+  e_d_program_folder[0] = '\0';
+}
+
+/**
+ * e_d_named_source - Where the file a debugger names is.
+ * @file: the debugger's name for it; @out, @n: room for a path.
+ *
+ * A name without the root is one below the program's folder, not below the
+ * folder the editor is in, which follows the File Manager: a stop in a
+ * project's file is shown also after the user opened a file elsewhere.
+ * Return: @out with the path there, or @file as it is.
+ */
+static char *e_d_named_source(char *file, char *out, size_t n)
+{
+ if (file[0] == DIRC || !e_d_program_folder[0] ||
+     wpe_path_join(out, n, e_d_program_folder, file) || access(out, F_OK))
+  return(file);
+ return(out);
+}
+
 /**
  * e_d_plan_contain - Give the debugger's plan its working folder, and for a
  * debugger that starts apart its program and the commands that load it.
@@ -9824,6 +9851,7 @@ static void e_d_plan_contain(FENSTER *f, WpeStartPlan *p, int type, const char *
 {
  char *dir = e_build_dir(f);
 
+ e_d_program_folder_keep(dir);
  wpe_startplan_program_origin(p, e_d_prog_origin, E_D_PLAN_SOURCE_PROG);
  if (type == DEB_JDB)
   wpe_startplan_contain(p, e_deb_type_name(type), e_d_variant_of(type), dir, NULL);
@@ -22646,12 +22674,13 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  FENSTER ftmp;
  int i;
  WpeReadOutcome open_why;
- char str[WPE_PATH_SIZE + 64];
+ char str[WPE_PATH_SIZE + 64], named[WPE_PATH_SIZE];
 
 /*   if(schirm != e_d_save_schirm) e_d_switch_out(0);  */
  e_d_switch_out(0);
  ftmp.ed = cn;
  ftmp.fb = f->fb;
+ file = e_d_named_source(file, named, sizeof named);
  WpeFilenameToPathFile(file, &ftmp.dirct, &ftmp.datnam);
  e_d_out_clear();
  for (i = cn->mxedt; i > 0; i--)

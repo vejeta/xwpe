@@ -3557,6 +3557,11 @@ Changes
   in two folders showed each other's marks and stopped at each other's lines.
   A project now writes a file in one of its subfolders as folder/name.
 
+* In a project, a stop could be missed and the program run on to its end after
+  you had opened a file in a subfolder with the File Manager: the debugger
+  names the project's files from the project's folder, and the editor looked
+  for them from the folder the File Manager had last shown.
+
 * Pause while a Python script runs a step, Finish or Go to cursor no longer
   raises KeyboardInterrupt in your script, and stops on your script's next
   line, also in an endless loop that a Step Over or Finish would never come
