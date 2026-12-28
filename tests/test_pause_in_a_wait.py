@@ -51,6 +51,9 @@ def _asleep_s(seconds):
     return round(gui_owner.scaled(seconds))
 
 
+# A call that waits (sleep, read) goes on after a debugger stopped the program in it; FreeBSD's kernel ends it (EINTR).
+A_STOPPED_WAIT_GOES_ON = not sys.platform.startswith("freebsd")
+
 PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
             % _asleep_s(8))
 PY_SLEEP_LINE = 3
@@ -100,8 +103,10 @@ def test_pause_in_a_wait_marks_the_users_own_line(tmp_path, filename, source, li
 
 # The shell gets the SIGINT; gdb never hears of it.  A call of a function of his at a signal's stop, the second one,
 # ends it, as a Pause's ends NetBSD's gdb: the second call must come behind the calls forbidden and allowed again.
+# The trap is a command, not '': a program started under an ignored SIGINT ignores it too, and FreeBSD's kernel then
+# never tells gdb of one.
 GDB_THAT_LOSES_INTERRUPTS = r"""#!/bin/sh
-trap '' INT
+trap : INT
 calls=0
 told=
 while IFS= read -r line; do
@@ -1228,7 +1233,7 @@ def interrupt():
 
 while True:
     ready = select.select([0, gdb.stdout, read_end], [], [])[0]
-    if read_end in ready:
+    if read_end in ready and not os.path.exists("%(armed)s"):      # armed, it belongs to the command that comes with it
         interrupt()
     if gdb.stdout in ready:
         answer()
@@ -1493,10 +1498,13 @@ def test_f8_after_pause_stops_at_his_breakpoint_on_the_same_line(tmp_path, inter
                           what="the mark on the sleep"), _text(w)
         w.key(CTRL_G, "b", delay=1.0)
         w.key(F8, delay=0.2)
-        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
-                          what="the sleep goes on"), _text(w)
+        if A_STOPPED_WAIT_GOES_ON:
+            assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                              what="the sleep goes on"), _text(w)
         assert wait_until(w, lambda: "F8 Step" in w.display()[-1], PAUSE_START_S, what="the stop"), _text(w)
         assert w.mark_line() == 6, "F8 ran past his breakpoint:\n" + _text(w)
+        w.key(F8)                                    # one more leaves the line: the first one did stop there
+        assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_STOP_S, what="the next line"), _text(w)
 
 
 # The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.
