@@ -308,7 +308,8 @@ JOB = "(read x < go; echo late > job.txt; read x < hold) > /dev/null 2>&1 &"
 def test_a_program_the_run_left_running_is_at_work_until_he_lets_it_go(tmp_path, git):
     """With no sandbox a program that a command put in the background lives until the editor ends.  The run is done
     and only its review waits: the quit asks all the same, once, and what the program wrote until it was ended is in
-    the review of the next start, where r takes it away."""
+    the review of the next start.  It wrote after its command had ended, as a server he started himself would while he
+    edits, so r leaves the file and names it, and takes back the rest."""
     ws = Ws(tmp_path, git=git, builtin=WRITES + "TOOL run_command " + JOB + "@@TURN@@DONE ok",
             XWPE_AI_CONTAIN_FORCE="none")
     os.mkfifo(ws.dir / "go")
@@ -329,8 +330,11 @@ def test_a_program_the_run_left_running_is_at_work_until_he_lets_it_go(tmp_path,
     with ws.start() as s:
         ws.open_it()
         assert "job.txt" in shown(s), "what the program wrote last is in no review:\n" + shown(s)
+        assert "by it or by you" in shown(s), shown(s)
         ws.answer("r")
-        assert wait_until(s, lambda: not late.exists(), 20, what="r to take it away"), ws.trace()[-800:]
+        assert wait_screen(s, "reverted;", 40), shown(s)
+        assert late.read_text() == "late\n", "a file that may be his was taken back:\n" + shown(s)
+        assert (ws.dir / "old.txt").read_text() == OLD, shown(s)
 
 
 # @scenario SC-ai-quit-at-work-13

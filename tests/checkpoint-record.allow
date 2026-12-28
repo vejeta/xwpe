@@ -12,7 +12,7 @@ we_ai_ws.c|e:ws_hosted_clear_disk|2|keep|lists the files of the talks with hoste
 we_ai_ws.c|a:ws_take_judged|2|keep|takes away the file the revert has judged, through the folder it opened, into the wastebasket; removed only when the text is in the run's record or his File Manager deletes for good
 we_ai_ws.c|b:ws_take_judged|2|keep|the same: the move into the review's folder of the wastebasket, by the owner of the names
 we_ai_ws.c|a:ws_heap_ready|1|keep|writes the name of the review's folder in the wastebasket into the checkpoint's folder, for an editor that is killed
-we_ai_ws.c|b:ws_heap_ready|2|keep|makes the review's folder in the wastebasket, by the owner of the wastebasket
+we_ai_ws.c|b:ws_heap_ready|4|keep|makes the review's folder in the wastebasket, by the owner of the wastebasket, which lets go of one that is gone first
 we_ai_ws.c|b:ws_heap_settle|2|keep|opens the folder a killed editor's revert had made in the wastebasket, by its name
 we_ai_ws.c|a:ws_heap_give_back|2|keep|the way back: takes a file out of the wastebasket to the free name it had, and an empty folder there goes
 we_ai_ws.c|b:ws_heap_give_back|4|keep|the same, by the owner of the names
@@ -48,6 +48,7 @@ we_ai_ws.c|e:ws_hookcmt_settle_pending|1|keep|asks the children's owner whether 
 we_ai_ws.c|e:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system; it walks no folder of the checkpoint
 we_ai_ws.c|a:ws_hookcmt_settle|1|keep|puts the user's index right after the commit with his hooks: `git reset -q` of the listed paths only (index entries, never a file of the work tree), so a formatter hook's staging does not stay, and takes the intent-to-add entries of new files back
 we_ai_ws.c|e:#define|1|keep|the commit with the user's hooks on his own files compares each file of the stage's own tree with the file on the disk (find and cmp, read only) before git commits it; it walks the stage's room and removes nothing
+we_ai_ws.c|a:ws_hookcmt_index_of|1|keep|asks what the index holds of the listed files after a commit with the user's hooks, in a line of the start's room: xargs hands the names of a list file to git ls-files, which only reads
 we_ai_ws.c|a:ws_added_take_back|1|keep|puts the user's index right after the hooks he stopped or an editor that was killed in them, in a line of the start's room: xargs hands the names of a list file to git diff-files and diff-index, and `git reset -q` of the names that are still our own entries (an intent to add the commit line made); never a file of the work tree, and nothing he staged since
 # The families the user waits for are levels of the assistant's one wait: entering and leaving one closes
 # its box (putting back the screen it saved) and ends nothing of the checkpoint's record.
@@ -140,6 +141,7 @@ we_ai_ws.c|a:ws_apply_folders_make|1|keep|makes the folders a hook's new file go
 we_ai_ws.c|a:ws_apply_journal_write|3|keep|writes the apply's own record and the old bytes beside it, and takes them away when the record cannot be made; files of the editor's own state folder
 we_ai_ws.c|a:ws_apply_made_file_remove|1|keep|takes away a file the apply made, in the folder the plan holds open, only while it is still the file the plan wrote; the apply plan is not the checkpoint
 we_ai_ws.c|a:ws_open_base_write|1|keep|writes the pack of the checkpoint's own objects whole into the checkpoint's folder below the state folder, through the journal; the journal takes away only the half file of a write that failed
+we_ai_ws.c|a:ws_hand_say|1|keep|writes the name of the file the revert is putting back into the editor's own checkpoint folder, through the journal; nothing of the user's is touched
 we_ai_ws.c|a:ws_way_note|1|keep|writes what a folder the revert opens is owed into the same folder, through the journal; nothing of the user's is touched
 we_ai_ws.c|a:ws_made_folders_go|1|keep|takes away a folder the run made, once the last file the run made in it went: the write owner's removal of empty folders, which leaves one that holds anything
 we_ai_ws.c|a:ws_left_folder_goes|1|keep|takes away a folder the run made that no file took along: the write owner's removal of empty folders, which leaves one that holds anything

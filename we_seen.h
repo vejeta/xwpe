@@ -142,16 +142,22 @@ int  wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark);
 /* A moment, as the kernel stamps new objects with it. */
 typedef struct { struct timespec moment_at; } WpeSeenMoment;
 void wpe_seen_moment_now(WpeSeenMoment *m);
+/* 1 when the object of @s was last changed no later than @m. */
+int  wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m);
 /* The moment the object of @s was made; when the system does not tell it, a moment that nothing was made before. */
 void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s);
 /* 1 when the object of @s was made before @m, by a birth time only the kernel sets: whoever made it, it was not
    somebody who began after @m.  0 when it was made later, or the system does not tell. */
 int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* 1 when the system tells when the object of @s was made, so that a 0 of wpe_seen_made_before means "later". */
+int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 /* ---- a change dated against the time in which something was at work ----
    Only where this machine's own clock stamps the files, and only with the change time, which no program sets. */
-/* 1 when the file system at @path is one of this machine whose change times are known to move with a rename too. */
+/* 1 when the file system at @path is a local one whose change times this machine's clock stamps. */
 int  wpe_seen_disk_stamps_here(const char *path);
+/* The same for a file system by the number statfs gives it (f_type). */
+int  wpe_seen_fs_stamps_here(unsigned long type);
 /* 1 when the object of @s was last changed no earlier than @from and no later than @to.  Times in whole seconds are
    a doubt in the second of either end.  0 when the look is missing. */
 int  wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);

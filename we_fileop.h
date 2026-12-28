@@ -226,6 +226,12 @@ WPE_FILEOP_RESULT int wpe_fileop_heap_give(WpeFileOpHeap *h, const char *rel, in
 /* Is the entry @name of the wastebasket's open folder @wbfd one of these?  By its name and that it is a folder: one of the
    user's own of such a name counts too, and all that costs is a question less at the quit. */
 int wpe_fileop_heap_is_one(int wbfd, const char *name);
+/**
+ * wpe_fileop_heap_forget_gone - Let go of a heap whose folder is no longer at its name.
+ *
+ * What the user gets: after he empties the wastebasket, r still puts his files there, in a folder made anew.
+ */
+void wpe_fileop_heap_forget_gone(WpeFileOpHeap *h);
 /* Let go of it; one with nothing in it goes. */
 void wpe_fileop_heap_close(WpeFileOpHeap *h);
 

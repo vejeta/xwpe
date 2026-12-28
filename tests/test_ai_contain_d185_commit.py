@@ -493,10 +493,24 @@ def test_c_a_file_over_the_limit_is_refused_with_the_way_out(tmp_path):
 
 
 # ---- the review is built again ----------------------------------------------------------------
+RUN_EDIT_AND_LOG = "printf 'b\\n' > log.txt && " + RUN_EDIT
+
+
+def _repo_with_a_log(ws):
+    """A repository where a run that rewrites log.txt and t.c has two files to commit."""
+    _repo(ws)
+    (ws / "log.txt").write_text("a\n")
+    _git(ws, "add", "log.txt")
+    _git(ws, "commit", "-q", "-m", "log")
+
+
 # @scenario SC-ai-contain-d185-rc8-second-c
 def test_p_the_second_c_uses_the_rebuilt_rows(tmp_path):
+    """He wrote t.c while the review stood: the rebuilt review lists it as changed since, and the second `c`
+    commits the other file alone."""
     ws = tmp_path / "ws"
-    _repo(ws)
+    _repo_with_a_log(ws)
+    was = _show(ws, tmp_path, "HEAD:t.c")
 
     def twice(s, trace):
         (ws / "t.c").write_text("int sneaky;\n")
@@ -506,14 +520,15 @@ def test_p_the_second_c_uses_the_rebuilt_rows(tmp_path):
         _press_c(s)
         _end_of_commit(s, trace, 2)
 
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, twice)
-    assert _show(ws, tmp_path, "HEAD:t.c") == "int sneaky;\n", trace[-400:]
+    shown, trace = _session(tmp_path, ws, RUN_EDIT_AND_LOG, twice)
+    assert _show(ws, tmp_path, "HEAD:log.txt") == "b\n", trace[-400:]
+    assert _show(ws, tmp_path, "HEAD:t.c") == was, trace[-400:]
 
 
 # @scenario SC-ai-contain-d185-rc8-msg-kept
 def test_p_the_typed_message_is_kept(tmp_path):
     ws = tmp_path / "ws"
-    _repo(ws)
+    _repo_with_a_log(ws)
 
     def twice(s, trace):
         (ws / "t.c").write_text("int sneaky;\n")
@@ -523,7 +538,7 @@ def test_p_the_typed_message_is_kept(tmp_path):
         _press_c(s)
         _end_of_commit(s, trace, 2)
 
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, twice)
+    shown, trace = _session(tmp_path, ws, RUN_EDIT_AND_LOG, twice)
     assert _out(ws, tmp_path, "log", "-1", "--format=%s").strip() == "typed words", trace[-400:]
 
 

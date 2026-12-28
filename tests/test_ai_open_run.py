@@ -54,9 +54,15 @@ ENGINE = textwrap.dedent('''\
     sys.stdin.readline()
     for name, text in @WRITES@:
         write(name, text, name)
+    ran = {"type": "tool_use", "id": "sh", "name": "Bash", "input": {"command": "change cmd.txt and gone.txt"}}
+    if @REPORTS@:
+        emit({"type": "assistant", "message": {"content": [ran]}})
     with open("cmd.txt", "w") as fh:
         fh.write("by a command\\n")
     os.unlink("gone.txt")
+    if @REPORTS@:
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "sh", "is_error": False, "content": "done"}]}})
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE"}]}})
     open("began", "w").close()
     @THEN@
@@ -68,19 +74,23 @@ READS_ON = "while sys.stdin.readline(): pass\n"
 class Cut(Ws):
     """A workspace whose run has done its four changes and still works."""
 
-    def __init__(self, tmp_path, kind="builtin", git=True, command=COMMAND, then=READS_ON, **more):
+    def __init__(self, tmp_path, kind="builtin", git=True, command=COMMAND, then=READS_ON, reports=False, **more):
+        """@reports: the hosted engine tells of the command that writes cmd.txt and removes gone.txt, as a real one
+        does; without it they are written outside any call, which is what a program of it left running would do."""
         self.kind = kind
         script = None
         if kind == "builtin":
             script = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (n, RUNS[n]) for n in ("old.txt", "made.txt"))
             script += "TOOL run_command " + command + "@@TURN@@DONE ok"
         super().__init__(tmp_path, git=git, builtin=script, **more)
+        self.command = command
         for name, text in HIS.items():
             (self.dir / name).write_text(text)
         os.mkfifo(self.dir / "go")
         if kind == "hosted":
             writes = [(n, RUNS[n]) for n in ("old.txt", "made.txt")]
-            (self.dir / "engine.py").write_text(ENGINE.replace("@WRITES@", json.dumps(writes)).replace("@THEN@", then))
+            engine = ENGINE.replace("@WRITES@", json.dumps(writes)).replace("@REPORTS@", str(reports))
+            (self.dir / "engine.py").write_text(engine.replace("@THEN@", then))
         if git:
             self.commit(*HIS, "engine.py")
 
@@ -92,6 +102,18 @@ class Cut(Ws):
         if self.kind == "hosted":
             assert wait_screen(s, "WROTE", 60), shown(s)
         assert self.now() == dict(RUNS)
+        if self.kind == "builtin" and self.command == COMMAND:
+            self.command_is_dated()
+
+    def command_is_dated(self):
+        """The editor's file says the command was still at work after it had written: twice, since a cut file loses its
+        last line.  Only then is what it wrote the run's at the next start, on a slow machine and on a fast one."""
+        stamp = max((self.dir / n).stat().st_ctime_ns for n in ("cmd.txt", "began"))
+
+        def two_later_lines():
+            said = re.findall(r"^d a (\d+) (\d+) ", self.open_file().read_text(), re.M)
+            return len([1 for s, n in said if int(s) * 10 ** 9 + int(n) >= stamp]) >= 2
+        assert wait_until(self.s, two_later_lines, 30, what="two lines about the command at work"), self.trace()[-1500:]
 
     def now(self):
         return {n: (self.dir / n).read_text() for n in (*HIS, "made.txt") if (self.dir / n).exists()}
@@ -170,10 +192,11 @@ def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how
         assert "not seen" not in screen, screen
         for name in (*HIS, "made.txt"):
             assert name in screen, name + " is not named:\n" + screen
+        by_command = ["cmd.txt"] if kind == "builtin" else []   # written while the command was at work: the run's
         if how == "power":                    # the line that was cut is the one that said the run wrote made.txt
-            _reverts(ws, "old.txt")
+            _reverts(ws, "old.txt", *by_command)
         else:
-            _reverts(ws, "old.txt", "made.txt")
+            _reverts(ws, "old.txt", "made.txt", *by_command)
         assert re.search(r"reverted; [2-9] kept", shown(s)), shown(s)      # the two, and what the row itself put there
         ws.nothing_left()
 

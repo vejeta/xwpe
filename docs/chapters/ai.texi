@@ -1171,7 +1171,25 @@ one folder for each review, named after the project (@file{proj-reverted}, then
 with its own tools does not go there, nor does one that was linked in and stands where it
 came from.  A file of yours that the run moved over a tracked one goes there too before
 the old text comes back, and the pane names it; when the wastebasket cannot have it, it
-stays where it is and counts as kept.  When @code{Options > File Manager} says that
+stays where it is and counts as kept.  When the editor is killed between the two,
+@kbd{r} at the next start puts the old text back, and @kbd{a} brings your file back
+from the wastebasket (or the old text, when your file is no longer there), so the name
+is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
+killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.
+
+When @kbd{r} cannot write an old text to its end, because the disk is full or for another
+reason, the file may be half written.  The review and its old texts stay, now and at
+every later start, and the pane names the file.  @kbd{r} writes it again once there is
+room.  @kbd{a} keeps the other files and leaves this one in the review, and @kbd{c}
+does not commit it.  To give up the old text, answer @kbd{f}, then @kbd{y}: the file
+stays as it is.  What you write into the file yourself is yours, and @kbd{r} does not
+write over it.
+
+The same holds when such a write fails while you take a revert back, or revert again
+after that.  The way back is then a review you owe, with your own text of the file in it,
+and @kbd{r} writes that text once there is room.
+
+When @code{Options > File Manager} says that
 removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
 When your home is on another disk than the project, a file over 64 MB, and what goes over
 256 MB in one review, stays where it is, and the pane names it.  @kbd{Esc} ends such a copy:
@@ -1208,7 +1226,16 @@ keys, except @kbd{c}: @kbd{r} puts the old texts back from the editor's own
 copies, with or without git.  A file that you or another program changed after
 the run ended is listed as @samp{changed since}, and @kbd{r} leaves it alone.
 The same review is there after the editor was killed, once it had begun to wait
-for you, and after each turn of a hosted session.  A file whose old text could
+for you, and after each turn of a hosted session.  In the session @kbd{r} leaves
+a file that was changed while none of the assistant's commands or tools ran and
+that its write tools did not leave: it is listed as @samp{by it or by you}, and
+@kbd{f} asks.  A turn of a hosted engine that reports no tool counts as at work
+as a whole.  A file you save in another program while a command of the run is at
+work counts as the run's, and @kbd{r} takes it back.  @kbd{c} leaves a file
+listed as @samp{changed since} or @samp{by it or by you} out of the commit and
+names it.
+The times are read on ext4, btrfs, xfs and tmpfs on Linux; on other file
+systems nothing is dated.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
 listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
 texts of a run that changed hundreds of files are copied while you work on: a
@@ -1243,8 +1270,8 @@ a later one only set the permissions of: it is left for you to judge.  What you 
 in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
 the clock was set meanwhile, for a file on another disk than the project's, or
-on file systems other than ext4 and tmpfs on Linux (network folders among
-them): then every file a command changed is @samp{by it or by you}.  Two cases
+on file systems other than ext4, btrfs, xfs and tmpfs on Linux (network folders
+among them): then every file a command changed is @samp{by it or by you}.  Two cases
 the times cannot tell apart, so look at the review before you answer: a file you
 removed between two commands, in a folder where a later command changed
 something, is brought back; and a program that keeps a file of yours mapped in
@@ -1269,7 +1296,10 @@ are, how old the oldest is and how much space they take; type @code{/runs} to
 see each one, with the first three of your files a drop would take the copies
 of, and keep (@key{y}) or drop (@key{n}) it, eight at a time; a folder you
 kept is not asked about again in the session.  At a start, the folders of
-editors that are gone and have nothing unreviewed are removed.  An editor
+editors that are gone and have nothing unreviewed are removed.  Where the hooks
+ran on your own files and the editor was killed in them, the new files the
+commit had marked with @code{git add -N} are unmarked at the next start, or when
+@code{/runs} drops the run; while git holds the index the run stays.  An editor
 counts as gone only when this machine can know it: the machine's id (not its
 host name) is the same and the boot is another, or the boot is the same and
 the process is not running.  The folder of an editor that still runs, or of
@@ -1873,7 +1903,9 @@ and the new bytes come from the hooks: what the file held before and its mode
 are read by the editor itself.  A file the review did not list is applied only
 when git tracks it, it is not hidden (assume-unchanged, skip-worktree) and it
 holds exactly what @code{HEAD} holds; a file you changed while the hooks ran, a
-removal, a link, a mode change or a new executable is shown and left out.  A
+removal, a link, a mode change or a new executable is shown and left out.  So is
+a change to a file the commit leaves out (maybe yours, there before the run, or
+ignored): it is left as it is.  A
 commit message the hooks changed is offered too, and your pre-commit cache is
 seen read-only.  The commit
 itself is made by the editor on your repository with hooks off: the bytes the
@@ -2954,8 +2986,9 @@ of the session is running such a run does not start, and the pane says so.
 An engine at rest whose session ends, by @key{Esc} at the prompt or because you
 leave the editor, reads the end of its input and has two seconds to write down
 what it keeps; then it is killed.  The review opens when it is gone, and names a
-file it wrote in that moment as changed since; a new task you ask for meanwhile
-waits for that.  One in the middle of a turn is ended at once, so it changes no
+file written in that moment, by it or by you; a new task you ask for meanwhile
+waits for that.  When you are leaving, the editor waits for it too, and the next
+start names the file.  One in the middle of a turn is ended at once, so it changes no
 file after that.
 
 It is built as a generic host, so which CLI it runs, and how its output is read,
@@ -3121,7 +3154,13 @@ is counted and named, also when you take the revert back and revert again.
 @kbd{r} takes the folders that the run made away too, empty ones as well.  One that
 still holds something stays as it is and is named: a file or a folder of yours, or a
 file that git ignores.  After a kill in the middle of a run, an empty new folder can
-be yours, so it stays.
+be yours, so it stays.  Nobody can tell whose an empty folder is, one you made while
+the run worked too: @kbd{r} takes it, the assistant pane says its name, and the way
+back brings it again.  A folder you had that the run moved or removed is made again
+and named.  A folder you keep closed, or more than 20,000 names in the
+project, leaves no full list of the folders you had.  Then @kbd{r} takes those the
+system can date as made during the run, and where it cannot it does not say that
+all changes are reverted.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit
