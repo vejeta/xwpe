@@ -20377,11 +20377,19 @@ static int e_ai_opt_advanced(FENSTER *f)
 /* The session values the AI dialog opened with.  Compared with the values Ok
  * applied, they tell which keys the USER changed: only those replace an
  * XWPE_AI_* override in xwperc (wpe_ai_cfg_user_changed); the others keep the
- * file's own value, so a one-session override never becomes configuration. */
+ * file's own value, so a one-session override never becomes configuration.
+ * And Cancel puts them back: the Model and Provider buttons set them while the
+ * dialog is open. */
 struct ai_opt_opened {
  int   backend, policy, agent_engine;
- char *endpoint, *model, *cafile;
+ char *endpoint, *model, *cafile, *provider, *key;
 };
+
+/** ai_opt_kept - A copy of a session string, NULL staying NULL. */
+static char *ai_opt_kept(const char *s)
+{
+ return s ? strdup(s) : NULL;
+}
 
 /**
  * ai_opt_opened_take - Remember the values shown when the dialog opens.
@@ -20391,9 +20399,32 @@ static void ai_opt_opened_take(struct ai_opt_opened *was)
  was->backend      = e_ai_backend;
  was->policy       = e_ai_policy;
  was->agent_engine = e_ai_agent_engine;
- was->endpoint     = strdup(e_ai_endpoint ? e_ai_endpoint : "");
- was->model        = strdup(e_ai_model ? e_ai_model : "");
- was->cafile       = strdup(e_ai_cafile ? e_ai_cafile : "");
+ was->endpoint     = ai_opt_kept(e_ai_endpoint);
+ was->model        = ai_opt_kept(e_ai_model);
+ was->cafile       = ai_opt_kept(e_ai_cafile);
+ was->provider     = ai_opt_kept(e_ai_provider);
+ was->key          = ai_opt_kept(e_ai_key);
+}
+
+/** ai_opt_give_back - The session string @now is what was kept in @was again; @was holds nothing more. */
+static void ai_opt_give_back(char **now, char **was)
+{
+ free(*now);
+ *now = *was;
+ *was = NULL;
+}
+
+/**
+ * ai_opt_opened_restore - Cancel: the session is as it was when the dialog opened.
+ */
+static void ai_opt_opened_restore(struct ai_opt_opened *was)
+{
+ e_ai_backend = was->backend;
+ ai_opt_give_back(&e_ai_endpoint, &was->endpoint);
+ ai_opt_give_back(&e_ai_model, &was->model);
+ ai_opt_give_back(&e_ai_cafile, &was->cafile);
+ ai_opt_give_back(&e_ai_provider, &was->provider);
+ ai_opt_give_back(&e_ai_key, &was->key);
 }
 
 /**
@@ -20404,6 +20435,8 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
  free(was->endpoint);
  free(was->model);
  free(was->cafile);
+ free(was->provider);
+ free(was->key);
 }
 
 /**
@@ -20824,6 +20857,7 @@ int e_ai_options(FENSTER *f)
  ret = e_opt_kst(o);
  ai_opt_probe_dialog_ends();
  if (ret == WPE_ESC) {
+  ai_opt_opened_restore(&opened);
   ai_opt_opened_drop(&opened);
   g_ai_opt_dlg = NULL;
   freeostr(o);
