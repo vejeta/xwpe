@@ -122,6 +122,7 @@ typedef struct {
 /* The chat's own word for a peer that hung up without saying anything. */
 #define AI_CHAT_TRANSPORT_LINE "[AI: transport error]"
 #define AI_OP_FAILURE_LINE_MAX 480      /* a task's failure line: label, host:port, reason */
+#define AI_LISTING_PEER_COLS    40      /* the most of host:port the waiting line shows    */
 #define AI_LISTING_LINE_MAX    400      /* the model listing's waiting line or its reason   */
 /* What the session keeps after a reply an error cut short: the partial text,
    then this note with the server's reason. */
@@ -18668,14 +18669,15 @@ static int ai_listing_goes_online(int backend)
 
 /**
  * ai_listing_wait_line - Say where the models are being listed from.
- * @line: @size: receives the waiting line.
+ * @line: @size: receives the waiting line; @cells: the columns it has.
  *
  * The listing waits for the server, so the user sees which host:port it asks
- * and that Esc abandons it, instead of a dialog that does not react.
+ * and that Esc abandons it, instead of a dialog that does not react.  A long
+ * address, or a narrow box, loses the start of it and never its port.
  */
-static void ai_listing_wait_line(char *line, size_t size)
+static void ai_listing_wait_line(char *line, size_t size, int cells)
 {
- char host[256], at[AI_UI_PEER_MAX];
+ char host[256], at[AI_UI_PEER_MAX], peer[WPE_FIT_SIZE(AI_LISTING_PEER_COLS)];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
@@ -18683,7 +18685,11 @@ static void ai_listing_wait_line(char *line, size_t size)
   return;
  }
  wpe_http_hostport(at, sizeof at, host, port);
- snprintf(line, size, " listing models from %.40s ... (Esc cancels) ", at);
+ wpe_fit_end(peer, sizeof peer, at, AI_LISTING_PEER_COLS);
+ snprintf(line, size, " listing models from %s ... (Esc cancels) ", peer);
+ if (wpe_fit_cells(line) <= cells) return;
+ wpe_fit_end(peer, sizeof peer, at, cells - (int)strlen("  (Esc cancels) "));
+ snprintf(line, size, " %s (Esc cancels) ", peer);
 }
 
 /**
@@ -18789,6 +18795,28 @@ typedef struct ai_model_picker {
 #define AI_MP_CLOSE_HINT " any key closes "
 #define AI_MP_LIST_FRAME_ROWS    2   /* the list box's top and bottom frame rows */
 #define AI_MP_SIDE_COLS          4
+#define AI_MP_ESC_WORDS          "(Esc cancels)"
+
+/* The sentences printed inside or on the frame, each from the whole one to the shortest: a small screen
+   gets a shorter one and keeps its box. */
+#define AI_MP_FORMS 3
+static const char *const ai_find_wait_forms[AI_MP_FORMS] =
+ { AI_FIND_WAIT_LINE, " looking for a server " AI_MP_ESC_WORDS " ", " looking " AI_MP_ESC_WORDS " " };
+static const char *const ai_mp_early_forms[AI_MP_FORMS] =
+ { AI_MP_EARLY_LINE, " no list yet " AI_MP_ESC_WORDS " ", " " AI_MP_ESC_WORDS " " };
+static const char *const ai_mp_hint_forms[AI_MP_FORMS] =
+ { AI_MP_HINT, " Up/Dn  Enter ok  Esc cancel ", " Enter  Esc " };
+
+/**
+ * ai_mp_form - The longest of @forms that fits @cells columns, else the shortest.
+ */
+static const char *ai_mp_form(const char *const *forms, int cells)
+{
+ int i = 0;
+ while (i < AI_MP_FORMS - 1 && (int)strlen(forms[i]) > cells)
+  i++;
+ return forms[i];
+}
 
 /**
  * ai_mp_close_box - Take the picker's box off the screen.
@@ -18803,14 +18831,14 @@ static void ai_mp_close_box(ai_model_picker *p)
 
 /**
  * ai_mp_wait_line - What the picker says while it waits: where it asks.
- * @p: the picker; @line, @size: receives the line.
+ * @p: the picker; @line, @size: receives the line; @cells: the columns it has.
  */
-static void ai_mp_wait_line(const ai_model_picker *p, char *line, size_t size)
+static void ai_mp_wait_line(const ai_model_picker *p, char *line, size_t size, int cells)
 {
  if (p->find)
-  (void) wpe_fmt_shown(line, size, "%s", AI_FIND_WAIT_LINE);
+  (void) wpe_fmt_shown(line, size, "%s", ai_mp_form(ai_find_wait_forms, cells));
  else
-  ai_listing_wait_line(line, size);
+  ai_listing_wait_line(line, size, cells);
 }
 
 /**
@@ -18822,13 +18850,15 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
  char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
- ai_mp_wait_line(p, line, sizeof line);
+ int inside;
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
+ inside = box->at.bx_right - box->at.bx_left - 1;
+ ai_mp_wait_line(p, line, sizeof line, inside);
  e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1, line, p->f->fb->nt.fb);
- if (p->enter_early)
-  e_pr_str(box->at.bx_left + 1, box->at.bx_bottom, AI_MP_EARLY_LINE,
+ if (p->enter_early)                    /* on the bottom frame: a blank each side and the corners stay */
+  e_pr_str(box->at.bx_left + 2, box->at.bx_bottom, (char *)ai_mp_form(ai_mp_early_forms, inside - 2),
            p->f->fb->nr.fb, 0, 0, 0, 0);
  return WPE_BOX_DRAWN;
 }
@@ -18970,6 +19000,21 @@ static void ai_mp_rows_shown(ai_model_picker *p)
 }
 
 /**
+ * ai_mp_row_text - What a row of the list shows in @cells columns.
+ * @p: the picker; @row: which row.
+ *
+ * What the user gets: a found server's row that does not fit starts at its address, so the port, which
+ * tells one server from another, is not what the cut takes.
+ */
+static const char *ai_mp_row_text(const ai_model_picker *p, int row, int cells)
+{
+ const char *text = p->names[row], *address;
+ if (!p->find || wpe_fit_cells(text) <= cells) return text;
+ address = strstr(text, "http://");
+ return address ? address : text;
+}
+
+/**
  * ai_mp_list_draw - Draw the list, the selection highlighted.
  * @p: a picker with its list, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
@@ -18978,6 +19023,7 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
 {
  WpeBox *box = &p->box;
  int boxw = box->at.bx_right - box->at.bx_left, j, hl, hx;
+ const char *hint;
  ai_mp_keep_selection_shown(p);
  if (wpe_box_frame(box, p->title, p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
@@ -18986,15 +19032,16 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
   int row = p->top + j, attr = p->f->fb->nt.fb;
   char *line;
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
-  line = ai_row_dup(p->names[row], boxw - 3, 0, 1);
+  line = ai_row_dup(ai_mp_row_text(p, row, boxw - 3), boxw - 3, 0, 1);
   if (!line) return WPE_BOX_NO_MEMORY;
   e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);
  }
- hl = (int)strlen(AI_MP_HINT);
+ hint = ai_mp_form(ai_mp_hint_forms, boxw - 3);     /* e_pr_str blanks a cell each side of it */
+ hl = (int)strlen(hint);
  hx = box->at.bx_left + (boxw - hl) / 2;
- if (hx < box->at.bx_left + 1) hx = box->at.bx_left + 1;
- e_pr_str(hx, box->at.bx_bottom, AI_MP_HINT, p->f->fb->nr.fb, 0, 0, 0, 0);
+ if (hx < box->at.bx_left + 2) hx = box->at.bx_left + 2;
+ e_pr_str(hx, box->at.bx_bottom, (char *)hint, p->f->fb->nr.fb, 0, 0, 0, 0);
  return WPE_BOX_DRAWN;
 }
 
@@ -19029,7 +19076,7 @@ static void ai_mp_refresh(WpeBox *box)
  char line[AI_LISTING_LINE_MAX];
 
  if (p->state == AI_MP_LISTING) {
-  ai_mp_wait_line(p, line, sizeof line);
+  ai_mp_wait_line(p, line, sizeof line, AI_LISTING_LINE_MAX);
   box->place.w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
   box->place.h = AI_LISTING_BOX_ROWS;
  } else if (p->state == AI_MP_FAILED) {
