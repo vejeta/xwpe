@@ -6037,7 +6037,8 @@ int e_check_header_refused(void)
  return(refused);
 }
 
-static void e_chk_save_if_open(char *file, ECNT *cn)
+/** e_chk_save_if_open - Save the window of @file when it has edits; 1 when it did. */
+static int e_chk_save_if_open(char *file, ECNT *cn)
 {
  int i;
  int whole_path = (file[0] == DIRC);
@@ -6046,11 +6047,13 @@ static void e_chk_save_if_open(char *file, ECNT *cn)
  {
   if (e_window_is_path(cn->f[i], file, whole_path) && cn->f[i]->save)
   {
-   if (!e_build_saved(cn->f[i]))
-    g_chk_header_refused = 1;
+   if (e_build_saved(cn->f[i]))
+    return(1);
+   g_chk_header_refused = 1;
    break;
   }
  }
+ return(0);
 }
 
 static char *e_chk_skip_block_comment(char *p, char *buf, FILE *fp)
@@ -6262,9 +6265,12 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
  e_chk_queue(&scan, file);
  for (i = 0; i < scan.n; i++)
  {
-  /* Saved first: a save may put a new file under the name. */
-  e_chk_save_if_open(scan.names[i], cn);
-  if (!e_chk_read_before(&scan, scan.names[i]))
+  /* Saved first: a save may put a new file under the name.  A file saved
+     here is read again although it was read under another name before the
+     window was met; saved once, it has no edits left, so the look ends. */
+  int saved = e_chk_save_if_open(scan.names[i], cn);
+
+  if (!e_chk_read_before(&scan, scan.names[i]) || saved)
    sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
  }
  for (i = 0; i < scan.n; i++)
