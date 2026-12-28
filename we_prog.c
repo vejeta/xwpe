@@ -27,6 +27,7 @@
 #include "we_child.h"    /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_fmt.h"
 #include "we_endwork.h"
+#include "we_seen.h"     /* is a header met again the file already read */
 
 #ifdef PROG
 
@@ -6037,7 +6038,8 @@ int e_check_header_refused(void)
  return(refused);
 }
 
-static void e_chk_save_if_open(char *file, ECNT *cn)
+/** e_chk_save_if_open - Save the window of @file when it has edits; 1 when it did. */
+static int e_chk_save_if_open(char *file, ECNT *cn)
 {
  int i;
  int whole_path = (file[0] == DIRC);
@@ -6046,11 +6048,13 @@ static void e_chk_save_if_open(char *file, ECNT *cn)
  {
   if (e_window_is_path(cn->f[i], file, whole_path) && cn->f[i]->save)
   {
-   if (!e_build_saved(cn->f[i]))
-    g_chk_header_refused = 1;
+   if (e_build_saved(cn->f[i]))
+    return(1);
+   g_chk_header_refused = 1;
    break;
   }
  }
+ return(0);
 }
 
 static char *e_chk_skip_block_comment(char *p, char *buf, FILE *fp)
@@ -6163,15 +6167,77 @@ static int e_chk_refused_header(const WpeReadOutcome *o, int sw)
  return(sw + 1);
 }
 
-int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
+/* One look at a source and its headers: the names still to read, in the order
+   the includes were met, and the files already read.  A list and not a call
+   per include: headers include each other, and a long chain of them would use
+   up the open files and the stack. */
+typedef struct
+{
+ char **names;
+ int n, room;
+ WpeSeen *read;
+ int read_n, read_room;
+} E_HeaderScan;
+
+/** e_chk_queue - Read @name later. */
+static void e_chk_queue(E_HeaderScan *scan, const char *name)
+{
+ if (scan->n == scan->room)
+ {
+  int room = scan->room ? 2 * scan->room : 16;
+  char **names = REALLOC(scan->names, sizeof *names * room);
+
+  if (!names)
+   return;
+  scan->names = names;
+  scan->room = room;
+ }
+ if ((scan->names[scan->n] = WpeStrdup(name)) != NULL)
+  scan->n++;
+}
+
+/**
+ * e_chk_read_before - Was the file under @name read in this look already?
+ *
+ * The file and not the name: a link or another spelling is the same file.  A
+ * file met for the first time is noted.
+ * Return: 1 when it was, else 0.
+ */
+static int e_chk_read_before(E_HeaderScan *scan, const char *name)
+{
+ WpeSeen file;
+ int i;
+
+ if (wpe_seen_look_name(name, 1, &file))
+  return(0);                        /* not there: nothing in it to follow */
+ for (i = 0; i < scan->read_n; i++)
+  if (wpe_seen_judge(&scan->read[i], &file) != WPE_SEEN_OTHER)
+   return(1);                       /* one touched meanwhile counts too: the look must end */
+ if (scan->read_n == scan->read_room)
+ {
+  int room = scan->read_room ? 2 * scan->read_room : 16;
+  WpeSeen *grown = REALLOC(scan->read, sizeof *grown * room);
+
+  if (!grown)
+   return(1);                       /* no room to remember it: stop here */
+  scan->read = grown;
+  scan->read_room = room;
+ }
+ scan->read[scan->read_n++] = file;
+ return(0);
+}
+
+/**
+ * e_chk_scan_file - Note the includes of @file, saving the ones being edited.
+ * Return: @sw, one more when @file is newer than @otime or cannot be read.
+ */
+static int e_chk_scan_file(E_HeaderScan *scan, const char *file, M_TIME otime, int sw)
 {
  FILE *fp;
  char *p, str[120], str2[120];
  int if_depth = 0, skip_depth = 0;
  WpeReadAsk ask = WPE_READ_ASK_SCAN("header");
  WpeReadOutcome o;
-
- e_chk_save_if_open(file, cn);
 
  if ((fp = wpe_read_stream_open(file, &ask, &o)) == NULL)
   return(e_chk_refused_header(&o, sw));
@@ -6185,9 +6251,35 @@ int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
   e_chk_track_conditional(p, &if_depth, &skip_depth);
   if (skip_depth == 0 && e_chk_is_directive(p, "include")
       && e_chk_extract_include(p, str2, sizeof(str2)))
-   sw = e_check_header(str2, otime, cn, sw);
+   e_chk_queue(scan, str2);
  }
  fclose(fp);
+ return(sw);
+}
+
+int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw)
+{
+ E_HeaderScan scan;
+ int i;
+
+ memset(&scan, 0, sizeof scan);
+ e_chk_queue(&scan, file);
+ for (i = 0; i < scan.n; i++)
+ {
+  /* Saved first: a save may put a new file under the name.  A file saved
+     here is read again although it was read under another name before the
+     window was met; saved once, it has no edits left, so the look ends. */
+  int saved = e_chk_save_if_open(scan.names[i], cn);
+
+  if (!e_chk_read_before(&scan, scan.names[i]) || saved)
+   sw = e_chk_scan_file(&scan, scan.names[i], otime, sw);
+ }
+ for (i = 0; i < scan.n; i++)
+  FREE(scan.names[i]);
+ if (scan.names)
+  FREE(scan.names);
+ if (scan.read)
+  FREE(scan.read);
  return(sw);
 }
 #endif
@@ -11805,7 +11897,8 @@ static void e_prj_put_marks(FILE *fp)
   for (i = 0; i < e_d_nbrpts; i++)
   {
    sep = wrote ? ";" : NULL;
-   if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep, e_d_sbrpts[i], E_PRJ_TAB_NO) == 0)
+   if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep,
+                             e_d_brk_project_name(e_d_sbrpts[i]), E_PRJ_TAB_NO) == 0)
    {
     fprintf(fp, ":%d", e_d_lbrpts[i]);    /* the file's line, whatever Max. Columns is */
     wrote = 1;

@@ -513,6 +513,19 @@ engine that works in another folder than the one it was started in; a plug-in
 that ships inside the engine is not told, and a field the editor does not know is
 ignored. What the pane was already told is not written again while later events
 say the same.
+A hosted engine keeps the tools and the network it was started with. So when
+you switch the web off, a running built-in engine that was started with it is
+ended at once, in the middle of a turn too, its changes are reviewed as after
+any session, and `/resume` goes on with the same talk without the web, when the
+engine had answered in it. "At once" means it is told to stop then; one that does
+not is stopped by force two seconds later. The same holds for a reply or a task
+that the `claude` command-line program is still working on with the web: it is
+stopped, the pane says why, and you can ask again. When you switch the web on,
+in Options or at the
+first-use notice, the pane says that it takes effect with the next session. A
+command of your own gets nothing from the switch and goes on. When `Esc` in a
+turn ends the session, because the engine did not end the turn, `/resume` goes
+on with that talk if the engine had given its session word.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session
@@ -1364,7 +1377,9 @@ it, `r` puts the old texts back from these copies (with or without git), and a
 file you changed since is listed as `changed since` and left alone. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
-`r` puts back the files that are still as the run is known to have left them. Any
+`r` puts back the files that are still as the run is known to have left them, and
+those changed while a command of the run was at work (same boot of the computer,
+Linux ext4 or tmpfs). Any
 other changed file is listed as `by it or by you`, or `missing` when it is gone:
 `r` leaves it, and `f` asks you about each. For this the folder (mode 0700) holds,
 from the start of a run until its review is answered, the text of every tracked
@@ -1633,8 +1648,10 @@ project that leads out counts as outside) and judges where a path really lands:
     state folders. A login kept anywhere else in the home is not on this list.  A place on this list that you name yourself in
     `AIContainRead` (`~/.ssh`, say) stays shown, because you asked for it, and
     the pane says once in one line that it shows a place where credentials are
-    kept; it is never shown through a wider folder you list (your home, say),
-    which is refused instead.  (`AIHostRead` keeps refusing these places: its
+    kept.  Do not also let the command see a folder that holds it (your home
+    listed, or your home as the workspace): the command is then not started, and
+    the line names both folders and which one to change.  The same holds for a
+    workspace kept inside such a place.  (`AIHostRead` keeps refusing these places: its
     list feeds the hosted engine.)  Where the same folder is mounted at a second
     path (a bind of your home somewhere else), these places are hidden at that
     path too, and a folder you list or open by that second path is refused with

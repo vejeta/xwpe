@@ -4,6 +4,7 @@
  * the next one can make a review of; or, worse, a text of the user's is taken for the run's and a revert puts
  * an older one over it.  The rows write the file as the editor does, cut it, spoil it and read it back.
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,8 +12,9 @@
 #include "../we_ai_ckrec.h"
 #include "../we_ai_openrun.h"
 #include "linebuf.h"
+#include "testdir.h"
 
-#define ROOT  "/ws"
+#define ROOT "/ws"
 #define LINK  "/home/me/ws"            /* the name the workspace was opened by */
 #define SHA_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define SHA_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -173,7 +175,7 @@ static void row_foreign_text(void)
  }
  chk("foreign: nothing at all", read_text(&o, "") == WPE_OPENRUN_UNREADABLE);
  wpe_openrun_free(&o);
- chk("foreign: another version", read_text(&o, "xwpe open run 2\nq\n") == WPE_OPENRUN_OTHER_VERSION);
+ chk("foreign: another version", read_text(&o, "xwpe open run 3\nq\n") == WPE_OPENRUN_OTHER_VERSION);
  wpe_openrun_free(&o);
  snprintf(all, sizeof all, "%s", text);
  spoiled = strstr(all, "r /ws ");
@@ -348,8 +350,232 @@ static void row_what_steers_git(void)
  free(text);
 }
 
+/* A boot, and a clock as a line about the run's work holds it, at the moment @sec. */
+static WpeOpenRunClock clock_at(long sec, long long off_ms, const char *boot)
+{
+ WpeOpenRunClock c;
+
+ memset(&c, 0, sizeof c);
+ c.at.moment_at.tv_sec = (time_t)sec;
+ c.off_ms = off_ms;
+ snprintf(c.boot, sizeof c.boot, "%s", boot);
+ return c;
+}
+
+/* The run's file with these lines about its work behind it, read into @o. */
+static WpeOpenRunRead read_work(WpeOpenRun *o, const WpeOpenRunWork *kind, const WpeOpenRunClock *c, int n)
+{
+ static char all[TEXT_MAX];
+ char *text = begun(1);
+ WpeOpenRunRead got;
+ int i;
+
+ snprintf(all, sizeof all, "%s", text);
+ for (i = 0; i < n; i++) {
+  char *line = wpe_openrun_line_work(kind[i], &c[i]);
+
+  strncat(all, line, sizeof all - strlen(all) - 1);
+  free(line);
+ }
+ got = read_text(o, all);
+ free(text);
+ return got;
+}
+
+/* @scenario SC-ai-open-run-U18: the times of work, the version before, and what is no moment. */
+static void row_times_of_work(void)
+{
+ static const char *const bad[] = { "d b x 0 0 boot\n", "d b 1 1000000000 0 boot\n", "d x 1 0 0 boot\n", "d b 1 0 0\n" };
+ static char all[TEXT_MAX];
+ char *text = begun(1);
+ WpeOpenRunWork kind[4] = { WPE_OPENRUN_BEGINS, WPE_OPENRUN_WORKS, WPE_OPENRUN_ENDS, WPE_OPENRUN_BEGINS };
+ WpeOpenRunClock c[4];
+ WpeOpenRun o;
+ size_t i;
+
+ c[0] = clock_at(100, 5000, "boot");
+ c[1] = clock_at(101, 5001, "boot");
+ c[2] = clock_at(102, 5000, "boot");
+ c[3] = clock_at(200, 5000, "boot");
+ chk("work: read", read_work(&o, kind, c, 4) == WPE_OPENRUN_READ);
+ chk("work: two times of it", o.spans == 2 && o.span[0].from.moment_at.tv_sec == 100 && o.span[0].to.moment_at.tv_sec == 102 &&
+     o.span[1].to.moment_at.tv_sec == 200 && !o.undated);
+ wpe_openrun_free(&o);
+ chk("work: a line with no beginning dates nothing", read_work(&o, kind + 1, c + 1, 2) == WPE_OPENRUN_READ && o.spans == 0);
+ wpe_openrun_free(&o);
+ c[1] = clock_at(101, 5000, "other");
+ chk("work: two boots", read_work(&o, kind, c, 3) == WPE_OPENRUN_READ && o.undated);
+ wpe_openrun_free(&o);
+ c[1] = clock_at(101, 5000 - 3600000LL, "boot");
+ chk("work: the clock was set", read_work(&o, kind, c, 3) == WPE_OPENRUN_READ && o.undated);
+ wpe_openrun_free(&o);
+ c[0] = clock_at(100, 5000, "");
+ chk("work: a boot nobody can name", read_work(&o, kind, c, 1) == WPE_OPENRUN_READ && o.undated);
+ wpe_openrun_free(&o);
+ for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+  behind(all, text, &bad[i], 1);
+  chk(bad[i], read_text(&o, all) == WPE_OPENRUN_UNREADABLE);
+  wpe_openrun_free(&o);
+ }
+ snprintf(all, sizeof all, "%s", text);
+ chk("work: the first line names version 2", strncmp(all, "xwpe open run 2\n", 16) == 0);
+ all[14] = '1';
+ chk("work: version 1 is read and has none", read_text(&o, all) == WPE_OPENRUN_READ && o.spans == 0);
+ wpe_openrun_free(&o);
+ free(text);
+}
+
+/* A tick of the coarse clock and some. */
+#define TICK_US 30000
+
+/* The moment now, with a tick before and after it, so that it stands between what is done on its two sides. */
+static WpeOpenRunClock between(void)
+{
+ WpeOpenRunClock c;
+
+ usleep(TICK_US);
+ wpe_openrun_clock(&c, WPE_OPENRUN_WORKS);
+ snprintf(c.boot, sizeof c.boot, "boot");
+ usleep(TICK_US);
+ return c;
+}
+
+/** in_dir - @dir/@name into @path, a buffer of TEST_DIR_PATH_SIZE. */
+static void in_dir(char *path, const char *dir, const char *name)
+{
+ if (test_path_join(path, TEST_DIR_PATH_SIZE, dir, name) != 0) chk("dated: a path of the row", 0);
+}
+
+static void put_file(const char *dir, const char *name, const char *text)
+{
+ char path[TEST_DIR_PATH_SIZE];
+ FILE *f;
+
+ in_dir(path, dir, name);
+ f = fopen(path, "w");
+ if (!f || fputs(text, f) == EOF || fclose(f) != 0) chk("dated: a file of the row", 0);
+}
+
+/* Give @to the text time of @from, as `touch -r` does. */
+static void take_the_text_time(const char *dir, const char *from, const char *to)
+{
+ char source[TEST_DIR_PATH_SIZE], target[TEST_DIR_PATH_SIZE];
+ struct timespec times[2];
+ struct stat st;
+
+ in_dir(source, dir, from);
+ in_dir(target, dir, to);
+ if (stat(source, &st) != 0) {
+  chk("dated: a time of the row", 0);
+  return;
+ }
+ times[0] = st.st_atim;
+ times[1] = st.st_mtim;
+ chk("dated: a time of the row", utimensat(AT_FDCWD, target, times, 0) == 0);
+}
+
+static int dated(const WpeOpenRun *o, const char *dir, const char *name)
+{
+ char path[TEST_DIR_PATH_SIZE];
+
+ in_dir(path, dir, name);
+ return wpe_openrun_dated(o, dir, path);
+}
+
+/* @scenario SC-ai-open-run-U19: what was changed while a command was at work is dated; before the run, between two
+   commands, after the last and on another disk it is not; the top is not asked, a folder below it is. */
+static void row_dated_by_the_work(void)
+{
+ static const char *const sub[] = { "src", "sub", "gone" };
+ static const WpeOpenRunWork kind[4] = { WPE_OPENRUN_BEGINS, WPE_OPENRUN_ENDS, WPE_OPENRUN_BEGINS, WPE_OPENRUN_ENDS };
+ WpeOpenRunClock c[4], now;
+ WpeOpenRun o;
+ char dir[TEST_DIR_PATH_SIZE], path[TEST_DIR_PATH_SIZE];
+ struct stat st;
+ size_t i;
+
+ if (test_dir_make(dir, sizeof dir, "openrun") != 0) return;
+ for (i = 0; i < 3; i++) {
+  in_dir(path, dir, sub[i]);
+  chk("dated: a folder of the row", mkdir(path, 0700) == 0);
+ }
+ put_file(dir, "old", "his\n");
+ put_file(dir, "touched", "his\n");
+ put_file(dir, "removed", "his\n");
+ put_file(dir, "sub/removed", "his\n");
+ put_file(dir, "sub/kept", "his\n");
+ put_file(dir, "gone/his_later", "his\n");
+ put_file(dir, "early", "his\n");
+ c[0] = between();
+ in_dir(path, dir, "early");
+ chk("dated: a command sets the bits of what he saved before it", chmod(path, 0600) == 0);
+ put_file(dir, "first", "run\n");
+ put_file(dir, "src/first", "run\n");
+ put_file(dir, "src/made", "run\n");
+ in_dir(path, dir, "sub/removed");
+ chk("dated: removed by the run", unlink(path) == 0);
+ in_dir(path, dir, "removed");
+ chk("dated: removed by the run at the top", unlink(path) == 0);
+ c[1] = between();
+ put_file(dir, "between", "his\n");
+ put_file(dir, "touched", "his between\n");
+ put_file(dir, "copied", "his, with the time of a command's file\n");
+ take_the_text_time(dir, "first", "copied");
+ c[2] = between();
+ put_file(dir, "second", "run\n");
+ in_dir(path, dir, "touched");
+ chk("dated: the run sets the bits of his file", chmod(path, 0600) == 0);
+ in_dir(path, dir, "copied");
+ chk("dated: the second sets the bits of his copy of a time", chmod(path, 0600) == 0);
+ in_dir(path, dir, "src/made");
+ chk("dated: the second sets the bits of a file of the first", chmod(path, 0640) == 0);
+ c[3] = between();
+ chk("dated: read", read_work(&o, kind, c, 4) == WPE_OPENRUN_READ && o.spans == 2);
+ now = between();
+ if (stat(dir, &st) == 0 && wpe_seen_disk_stamps_here(dir)) {
+  chk("dated: dates count", wpe_openrun_dates_count(&o, dir, &now));
+  snprintf(now.boot, sizeof now.boot, "other");
+  chk("dated: not after another boot", !wpe_openrun_dates_count(&o, dir, &now));
+  snprintf(now.boot, sizeof now.boot, "boot");
+  now.off_ms -= 3600000LL;
+  chk("dated: not after the clock was set", !wpe_openrun_dates_count(&o, dir, &now));
+  now = c[0];
+  chk("dated: not with a clock behind the last line", !wpe_openrun_dates_count(&o, dir, &now));
+ }
+ chk("dated: written in the first command", dated(&o, dir, "first"));
+ chk("dated: written in the second", dated(&o, dir, "second"));
+ chk("dated: in a folder below the top", dated(&o, dir, "src/first"));
+ chk("dated: older than the run", !dated(&o, dir, "old"));
+ chk("dated: saved before the first command, then touched by it", !dated(&o, dir, "early"));
+ chk("dated: written between two commands", !dated(&o, dir, "between"));
+ chk("dated: written between, then touched by a command", !dated(&o, dir, "touched"));
+ chk("dated: given the text time of an earlier command, then touched", !dated(&o, dir, "copied"));
+ chk("dated: a file of one command whose bits a later one set is a doubt", !dated(&o, dir, "src/made"));
+ chk("dated: removed from a folder", dated(&o, dir, "sub/removed"));
+ chk("dated: his file in the folder of a removal", !dated(&o, dir, "sub/kept"));
+ put_file(dir, "after", "his\n");
+ chk("dated: after the last command", !dated(&o, dir, "after"));
+ chk("dated: a new name at the top takes nothing from the others", dated(&o, dir, "first") && dated(&o, dir, "src/first"));
+ chk("dated: gone from the top, and the top changed since", !dated(&o, dir, "removed"));
+ put_file(dir, "src/after", "his\n");
+ chk("dated: a new name in a folder below the top", !dated(&o, dir, "src/first"));
+ in_dir(path, dir, "sub/removed/deeper");
+ chk("dated: a name below what is gone", wpe_openrun_dated(&o, dir, path));
+ in_dir(path, dir, "gone/his_later");
+ chk("dated: he removes one after the end", unlink(path) == 0 && !dated(&o, dir, "gone/his_later"));
+ chk("dated: the top itself, and a name outside it", !wpe_openrun_dated(&o, dir, dir) && !wpe_openrun_dated(&o, dir, "/etc/passwd"));
+ /* another disk: a time of work that covers all, and a name below "/" that lies on the disk of /proc */
+ o.span[0].from.moment_at.tv_sec = 0;
+ o.span[o.spans - 1].to.moment_at.tv_sec += 3600;
+ if (stat("/proc/version", &st) == 0) chk("dated: not on another disk", !wpe_openrun_dated(&o, "/", "/proc/version"));
+ wpe_openrun_free(&o);
+ test_dir_remove_tree(dir);
+}
+
 int main(void)
 {
+ row_times_of_work();
+ row_dated_by_the_work();
  row_a_save_stays_his();
  row_the_engine_from_the_start();
  row_the_run_at_rest();

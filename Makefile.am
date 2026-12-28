@@ -2816,6 +2816,7 @@ EXTRA_DIST = \
   tests/test_ai_commit_killed.py \
   tests/test_ai_question_no_window.py \
   tests/test_ai_open_run_after.py \
+  tests/test_ai_open_run_dated.py \
   tests/test_askkey.c \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
@@ -3222,6 +3223,7 @@ EXTRA_DIST = \
   tests/stubs/a68g/a68g \
   tests/stubs/gdb \
   tests/stubs/gdb-long-record/gdb \
+  tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
   tests/stubs/gdb-dap-silent/gdb \
@@ -3329,6 +3331,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_typed_keymap_check.py \
   tests/host_stub_perm.py \
   tests/host_tools.py \
+  tests/deadfs.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
   tests/test_procwitness.py \
@@ -3783,6 +3786,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_input_wrap.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
+  tests/test_ai_leaks.py \
   tests/test_ai_picker_fit.py \
   tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
@@ -3909,6 +3913,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_console_layer.py \
   tests/test_crash_file.py \
   tests/test_cursor_keys_over_a_wrap.py \
+  tests/test_dead_mount.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
@@ -3917,6 +3922,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
   tests/test_ai_host_init.py \
+  tests/test_ai_host_web_switch.py \
   tests/test_ai_provenance.py \
   tests/test_markers_undo.py \
   tests/tool_result.py \
@@ -4064,6 +4070,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
   tests/test_procinfo.py \
+  tests/test_header_loop.py \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
@@ -4127,6 +4134,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_pane_view_line.py \
   tests/test_undo_marks_over_wraps.py \
   tests/test_redo_of_an_overwrite.py \
+  tests/test_replace_selected_text.py \
   tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \
   tests/test_wrapped_letters_keep_breakpoints.py \

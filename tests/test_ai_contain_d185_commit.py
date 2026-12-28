@@ -16,11 +16,11 @@ import stat
 import pytest
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
-                        wait_trace, wait_until)
+                        wait_trace, wait_until, pane_rows_if_drawn)
 from gui_owner import REVIEW_SETTLED
 from contain_support import SEED
 from build_config import requires
-from test_ai_changeset import _messages_rows, _trace_text, ORIG
+from test_ai_changeset import _messages_now, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import KEY_WITHOUT, IDENT_ENV
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -65,7 +65,7 @@ def _open_review(s, trace):
     s.key("run it")
     s.key("\r", delay=1.0)
     expect_trace(s, trace, "changeset n=", 60)
-    expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+    expect_until(s, lambda: bool(pane_rows_if_drawn(s.display(drain=0), "Messages")), 15,
                  "the Messages window of the review")
     wait_box_keys(s, trace, REVIEW_SETTLED)
 
@@ -79,7 +79,9 @@ def _press_c(s, message=None):
 
 
 def _screen(s):
-    return "\n".join(_messages_rows([r.rstrip() for r in s.display(drain=0)]))
+    """The Messages rows, once its frame is drawn whole: a look right after
+    the end of a commit can come in the middle of the repaint it started."""
+    return "\n".join(_messages_now(s))
 
 
 def _session(tmp_path, ws, command, steps, more=None, cols=160, rows=40, filename="t.c", from_pane=False):

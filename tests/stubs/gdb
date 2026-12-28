@@ -4,7 +4,8 @@
 It stands in front of the real gdb: every command the editor sends is passed
 on, and gdb's output and error stream go straight to the editor, so what the
 editor reads is what gdb writes.  One command, named by XWPE_STUB_STALL (a
-prefix of the command line), is held instead.  gdb never sees it, so it
+prefix of the command line, without the machine interface's number), is held
+instead.  gdb never sees it, so it
 never answers, until one of two things happens:
 
   - the editor sends another command (after a cancel the editor makes gdb
@@ -281,7 +282,7 @@ def main():
             break
         text = line.decode("utf-8", "replace").rstrip("\n")
         note("CMD " + text)
-        if STALL and text.startswith(STALL):
+        if STALL and text.lstrip("0123456789").startswith(STALL):
             seen += 1
             if seen == STALL_NTH:
                 pending = wait_for_go(child, line, release_fd, lines)

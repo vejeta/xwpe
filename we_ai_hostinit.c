@@ -267,17 +267,25 @@ static const char *init_string(struct json_object *o, const char *key)
 	return v && json_object_is_type(v, json_type_string) ? json_object_get_string(v) : NULL;
 }
 
-/** init_mode - The permission mode the engine names, in either spelling (Qwen writes permission_mode), or NULL. */
-static const char *init_mode(struct json_object *o)
-{
-	return init_string(o, init_get(o, "permissionMode") ? "permissionMode" : "permission_mode");
-}
-
 /** init_mode_is_looser - Does the record name a mode that acts unasked and is not the one the editor passed? */
 static int init_mode_is_looser(const char *mode, const WpeHostInitAsk *ask)
 {
 	return mode && init_mode_is_wide(mode)
 	    && !(ask && ask->permission_mode && strcmp(mode, ask->permission_mode) == 0);
+}
+
+/* The two spellings of the field that names the permission mode: claude's, and Qwen's. */
+static const char *const INIT_MODE_KEYS[] = { "permissionMode", "permission_mode", NULL };
+
+/** init_looser_mode - The mode of the record that is looser than asked, in whichever spelling it stands, or NULL. */
+static const char *init_looser_mode(struct json_object *o, const WpeHostInitAsk *ask)
+{
+	size_t k;
+
+	for (k = 0; INIT_MODE_KEYS[k]; k++)
+		if (init_mode_is_looser(init_string(o, INIT_MODE_KEYS[k]), ask))
+			return init_string(o, INIT_MODE_KEYS[k]);
+	return NULL;
 }
 
 /** init_same_folder - Do two names lead to one folder?  1 also when either cannot be resolved: that is not judged. */
@@ -343,8 +351,8 @@ int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *w
 		init_add_line(why, n, line);
 		told = 1;
 	}
-	mode = init_mode(o);
-	if (init_mode_is_looser(mode, ask)) {
+	mode = init_looser_mode(o, ask);
+	if (mode) {
 		init_shown(name, sizeof name, mode);
 		if (!own) {
 			init_say(why, n, "a looser permission mode", name);

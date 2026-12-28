@@ -1225,13 +1225,30 @@ assistant worked: Alt-A O}, and that key shows what was changed.  You may have
 worked in the same files since, so the review tells two kinds apart:
 @itemize @bullet
 @item
-A file that is still as the run is known to have left it: @kbd{r} puts it back.
+A file that is still as the run is known to have left it, or that was changed
+while a command or a tool of the run was at work: @kbd{r} puts it back.
 @item
 Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
-many it left; @kbd{f} asks you about each one.  What a command of the run wrote
-is usually of this kind.
+many it left; @kbd{f} asks you about each one.
 @end itemize
+The editor notes when each command begins and ends, and once a second while it
+runs, and compares that with the time the system stamped on the file, which no
+program can set.  So what you saved before a command, between two or after the
+last one stays yours, also a file you put there with an older time (@code{cp -p}, a
+moved backup) or with the time of a file a command wrote (@code{touch -r}), and so
+does a file you saved in the editor.  The same doubt covers what a command itself
+moved, copied or unpacked with its old time, and a file that one command wrote and
+a later one only set the permissions of: it is left for you to judge.  What you save
+in another program while a command runs counts as the run's, as it does while
+the editor is open.  No time is compared after a restart of the computer, when
+the clock was set meanwhile, for a file on another disk than the project's, or
+on file systems other than ext4 and tmpfs on Linux (network folders among
+them): then every file a command changed is @samp{by it or by you}.  Two cases
+the times cannot tell apart, so look at the review before you answer: a file you
+removed between two commands, in a folder where a later command changed
+something, is brought back; and a program that keeps a file of yours mapped in
+memory can write into it without the system stamping it at once.
 Whatever you answer can be taken back, as after every review.  @key{Esc} keeps
 the review for later.  When the hosted engine of the dead editor still runs,
 nothing is offered, because it may still write: the pane names its process, and
@@ -1458,7 +1475,20 @@ hook or a plug-in of its own settings that is still there is told in one line an
 the session goes on, and so is a built-in engine that works in another folder
 than the one it was started in; a plug-in that ships inside the engine is not
 told, and a field the editor does not know is ignored.  What the pane was already
-told is not written again while later events say the same.  When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
+told is not written again while later events say the same.  A hosted engine keeps
+the tools and the network it was started with.  So when you switch the web off, a
+running built-in engine that was started with it is ended at once, in the middle
+of a turn too, its changes are reviewed as after any session, and @kbd{/resume}
+goes on with the same talk without the web, when the engine had answered in it.
+``At once'' means it is told to stop then; one that does not is stopped by force
+two seconds later.  The same holds for a reply or a task that the @code{claude}
+command-line program is still working on with the web: it is stopped, the pane
+says why, and you can ask again.  When you switch the web on, in Options or at the first-use notice, the pane says
+that it takes effect with the next session.  A command of your own gets nothing
+from the switch and goes on.  When @kbd{Esc} in a turn ends the session, because
+the engine did not end the turn, @kbd{/resume} goes on with that talk if the
+engine had given its session word.
+When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
 or @file{QWEN.md} of the folder differ from what they held at the last session
 there, the pane names the changed files once before the first run: it is a
 line and not a question, and the first session in a folder says nothing.  The
@@ -1534,7 +1564,9 @@ branch only (@code{includeIf "onbranch:..."}) or only once there is a certain
 remote (@code{includeIf "hasconfig:remote..."}).  A file outside the
 workspace that the repository's config includes is shown read-only to the git
 that is asked, never to the assistant's commands, and only the hooks folder
-is taken from it.  Not covered: a repository whose top is above the
+is taken from it.  git is asked whose home a @file{~name} path means at
+each new task: a home that changes while a task runs is seen at the next
+one.  Not covered: a repository whose top is above the
 workspace; the hooks folder it names is protected only if it is @file{.git},
 @file{.husky} or another name above.
 
@@ -1706,9 +1738,11 @@ mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
 editor's own configuration (@file{~/.xwperc} too) and state folders.  A login
 kept anywhere else in the home is not on this list.  A place on this list that you name yourself in @code{AIContainRead}
 (@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
-once, in one line, that it shows a place where credentials are kept.  It is
-never shown through a wider folder you list (your home, say): that is refused
-instead.  @code{AIHostRead} keeps refusing these places, because its list
+once, in one line, that it shows a place where credentials are kept.  Do not
+also let the command see a folder that holds it (your home listed, or your
+home as the workspace): the command is then not started, and the line names
+both folders and which one to change.  The same holds for a workspace kept
+inside such a place.  @code{AIHostRead} keeps refusing these places, because its list
 feeds the hosted engine.  Where the same folder is mounted at a second path
 (a bind of your home somewhere else), these places are hidden at that path
 too, and a folder you list or open by that second path is refused with a line

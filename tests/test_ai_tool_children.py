@@ -145,7 +145,9 @@ def _end_group(pgid):
 
 def _seconds_until_shown(s, key, words):
     """Type @key; the seconds until @words are on the screen.  The wait looks often: the turns of a wait that
-    looks seldom would be counted as the editor's time, and at a wait scale of 3 they alone take 3.7 s."""
+    looks seldom would be counted as the editor's time, and at a wait scale of 3 they alone take 3.7 s.  For the
+    same reason nobody goes to the review the end of a run opens: that key and its drain took 1.1 s at scale 1."""
+    s.goes_to_questions = False
     s._drain(0.1)
     t0 = time.time()
     os.write(s.master_fd, key.encode())
