@@ -1205,6 +1205,8 @@ def test_a_second_pause_stops_the_program_a_step_let_run_on(tmp_path, name, file
 # says "Quit" for both: it has not read the command yet (the program is about to run, with no interrupt left), or it
 # was reading it (the command is gone and nothing runs).  The stand-in makes each of them happen: it holds one command
 # that lets the program go on until the editor's interrupt has reached gdb, then hands it on ("unread") or not ("cut").
+# After a cut the editor asks whether anything runs and interrupts once more: gdb answers the question before that
+# interrupt reaches it ("question-first"), or takes the interrupt at its prompt and then reads it ("interrupt-first").
 # "answered" is the step that was over first: its stop is read with the interrupt out, and gdb takes that at its prompt.
 GDB_THAT_QUITS = r'''#!%(python)s -I
 import os, re, select, signal, subprocess, sys
@@ -1212,12 +1214,12 @@ RESUMES = re.compile(rb"^\d*(-exec-(next|step|continue)|n|s|c)\b")
 read_end, write_end = os.pipe()
 came = os.open("%(armed)s.came", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # one letter an interrupt
 
-def interrupted(*_):
-    os.write(came, b"i")
-    os.write(write_end, b"i")
-
-signal.signal(signal.SIGINT, interrupted)
-gdb =subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+# The interpreter's own handler fills the pipe, not the function below: that one runs only between two steps of this
+# script, so an interrupt that came just before a read of the pipe was never seen by it, and the read never ended.
+os.set_blocking(write_end, False)
+signal.set_wakeup_fd(write_end)
+signal.signal(signal.SIGINT, lambda *_: os.write(came, b"i"))
+gdb = subprocess.Popen(["%(gdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
 
 def answer():
     said = os.read(gdb.stdout.fileno(), 65536)
@@ -1236,7 +1238,12 @@ def interrupt():
     gdb.send_signal(signal.SIGINT)
 
 while True:
-    ready = select.select([0, gdb.stdout, read_end], [], [])[0]
+    # The next interrupt is the armed command's and is read behind it.  A loaded machine shows both at once: taken
+    # here, the interrupt was waited for once more and gdb's answer never read.
+    armed = os.path.exists("%(armed)s")
+    ready = select.select([0, gdb.stdout] + [read_end] * (not armed), [], [])[0]
+    if read_end in ready and os.path.exists("%(armed)s"):
+        continue
     if read_end in ready:
         interrupt()
     if gdb.stdout in ready:
@@ -1259,6 +1266,19 @@ while True:
             said += answer()
         if "%(when)s" == "answered":
             gdb.send_signal(signal.SIGINT)
+        if "%(when)s" in ("question-first", "interrupt-first"):
+            question = os.read(0, 65536)
+            os.read(read_end, 1)
+            if "%(when)s" == "interrupt-first":
+                gdb.send_signal(signal.SIGINT)
+            else:
+                gdb.stdin.write(question)
+            while b"(gdb)" not in answer():
+                pass
+            if "%(when)s" == "interrupt-first":
+                gdb.stdin.write(question)
+            else:
+                gdb.send_signal(signal.SIGINT)
         if "%(when)s" != "unread":
             continue
     gdb.stdin.write(command)
@@ -1328,7 +1348,7 @@ def _paused_on_the_read(w):
 
 
 # @scenario SC-debug-172
-@pytest.mark.parametrize("when", ["unread", "cut"])
+@pytest.mark.parametrize("when", ["unread", "cut", "question-first", "interrupt-first"])
 @pytest.mark.parametrize("key", sorted(GO_ON_KEYS))
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_the_first_pause_stops_him_when_gdb_took_the_interrupt_for_itself(tmp_path, interface, key, when):
