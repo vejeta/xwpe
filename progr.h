@@ -112,7 +112,8 @@ int e_next_error(FENSTER *f);
 int e_arguments(FENSTER *f);
 int e_check_c_file(char *name);
 int e_prj_ob_file(FENSTER *f);
-int e_check_header(char *file, ECNT *cn, unsigned long long *states);
+int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
+                   unsigned long long *states);
 int e_check_header_refused(void);
 char *e_cat_string(char *p, char *str);
 int e_make_arg(char ***arg, char *str);

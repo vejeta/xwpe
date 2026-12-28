@@ -27,7 +27,8 @@
 #include "we_child.h"    /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_fmt.h"
 #include "we_endwork.h"
-#include "we_seen.h"     /* is a header met again the file already read */
+#include "we_seen.h"     /* are two files of a project one */
+#include "we_headers.h"
 
 #ifdef PROG
 
@@ -3373,20 +3374,22 @@ static int e_build_plan_approve(FENSTER *f)
 
 /**
  * e_comp_headers - The open file's headers, saved and as they now are.
- * @source: the file; @cn: the desktop; @headers: receives their hash.
+ * @source: the file; @words/@n: the compile's command line; @cn: the desktop;
+ * @headers: receives their hash.
  *
  * Looked at with or without an object, as that saves them, and before the
  * compile's mark is made of what they then are.
  * Return: 1 when one cannot be read, -1 when nothing is to be built (the
  * user's No to a save: the text on disk is older than the window's), else 0.
  */
-static int e_comp_headers(char *source, ECNT *cn, unsigned long long *headers)
+static int e_comp_headers(const char *source, char *const *words, int n, ECNT *cn,
+                          unsigned long long *headers)
 {
  int unread = 0;
 
  *headers = WPE_HASH_START;
 #ifdef CHECKHEADER
- unread = e_check_header(source, cn, headers) != 0;
+ unread = e_check_header(source, words, n, cn, headers) != 0;
  if (e_check_header_refused())
   return(-1);
 #endif
@@ -3494,7 +3497,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
     relative, so without this they would land in / be looked for in wpe's
     launch directory when it differs from the file's. */
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
- unread = e_comp_headers(fstr, cn, &headers);
+ unread = e_comp_headers(fstr, arg, argc, cn, &headers);
  if (unread < 0)
  {
   e_sys_end();
@@ -6877,7 +6880,7 @@ int e_check_header_refused(void)
 
 /**
  * e_chk_save_if_open - Save the window of an included file when it has edits.
- * @file: the name as the source includes it; @cn: the desktop.
+ * @who: the desktop; @file: the header, as the look found it.
  *
  * A name with a folder is the window of that very file.  A name alone is any
  * window of that name: the compiler may find it beside the source that
@@ -6885,8 +6888,9 @@ int e_check_header_refused(void)
  * Return: 1 when it saved one, -1 when it was not saved (the user said No, or
  * the write failed), else 0.
  */
-static int e_chk_save_if_open(const char *file, ECNT *cn)
+static int e_chk_save_if_open(void *who, const char *file)
 {
+ ECNT *cn = who;
  int i;
  int has_folder = strchr(file, DIRC) != NULL;
 
@@ -6904,289 +6908,29 @@ static int e_chk_save_if_open(const char *file, ECNT *cn)
  return(0);
 }
 
-static char *e_chk_skip_block_comment(char *p, char *buf, FILE *fp)
-{
- p++;
- for (;;)
- {
-  for (p++; *p && *p != '*'; p++)
-   ;
-  if (*p == '*' && *(p + 1) == '/')
-   return p + 2;
-  if (!*p && !fgets((p = buf), 120, fp))
-   return NULL;
- }
-}
-
-static char *e_chk_skip_whitespace_and_comments(char *p, char *buf, FILE *fp)
-{
- for (;;)
- {
-  while (isspace((unsigned char)*p))
-   p++;
-  if (*p == '/' && *(p + 1) == '*')
-  {
-   p = e_chk_skip_block_comment(p, buf, fp);
-   if (!p) return NULL;
-   continue;
-  }
-  if (*p == '/' && *(p + 1) == '/')
-   return NULL;
-  return p;
- }
-}
-
-static int e_chk_is_directive(char *p, const char *name)
-{
- int len = strlen(name);
- if (strncmp(p, name, len) != 0)
-  return 0;
- return !isalnum((unsigned char)p[len]) && p[len] != '_';
-}
-
-static void e_chk_track_conditional(char *p, int *if_depth, int *skip_depth)
-{
- if (e_chk_is_directive(p, "ifdef") || e_chk_is_directive(p, "ifndef")
-     || e_chk_is_directive(p, "if"))
- {
-  (*if_depth)++;
-  if (*skip_depth == 0 && e_chk_is_directive(p, "if")
-      && *(p + 2) == ' ' && *(p + 3) == '0')
-   *skip_depth = *if_depth;
- }
- else if (e_chk_is_directive(p, "else"))
- {
-  if (*skip_depth == *if_depth)
-   *skip_depth = 0;
- }
- else if (e_chk_is_directive(p, "endif"))
- {
-  if (*skip_depth == *if_depth)
-   *skip_depth = 0;
-  if (*if_depth > 0)
-   (*if_depth)--;
- }
-}
-
-static int e_chk_extract_include(char *p, char *out, int outsz)
-{
- int i;
-
- for (p += 7; isspace((unsigned char)*p); p++)
-  ;
- if (*p != '\"')
-  return 0;
- for (p++, i = 0; p[i] != '\"' && p[i] != '\0' && p[i] != '\n'
-      && i < outsz - 1; i++)
-  out[i] = p[i];
- out[i] = '\0';
- return 1;
-}
-
-static char *e_chk_next_directive(char *str, FILE *fp)
-{
- char *p = e_chk_skip_whitespace_and_comments(str, str, fp);
-
- if (!p || *p != '#')
-  return NULL;
- for (p++; isspace((unsigned char)*p); p++)
-  ;
- return p;
-}
-
-/**
- * e_chk_refused_header - What a header the read owner refused counts as.
- * @o: the owner's outcome; @sw: the count of changed headers so far.
- * Return: @sw for a header that does not exist, @sw + 1 for any other
- * refusal (a terminal, a pipe or a device under the name, a file the user
- * cannot read).
- *
- * The check decides whether a build is up to date.  A header that is missing
- * is the compiler's to report; one that exists and could not be read is
- * counted as changed, so the build runs and the compiler, not this scan,
- * meets the name and says what is wrong.  Reading it as unchanged would let
- * the editor build without a source whose header it could not look at.
- */
-static int e_chk_refused_header(const WpeReadOutcome *o, int sw)
-{
- if (wpe_read_outcome_missing(o))
-  return(sw);
- return(sw + 1);
-}
-
-/**
- * e_chk_beside - The header @named next to the file @file that includes it.
- *
- * The compiler looks in the including file's own folder first, so a header
- * there is the one meant; else the name as written, from the build's folder.
- * Return: a new path the caller frees, or NULL when none is there.
- */
-static char *e_chk_beside(const char *file, char *named)
-{
- const char *slash = strrchr(file, DIRC);
- char *dir, *path;
-
- if (!slash || named[0] == DIRC || !(dir = WpeStrdup(file)))
-  return(NULL);
- dir[slash - file + 1] = '\0';
- path = e_mkfilename(dir, named);
- FREE(dir);
- if (path && !e_p_file_exists(path))
- {
-  FREE(path);
-  return(NULL);
- }
- return(path);
-}
-
-/* One look at a source and its headers: the names still to read, in the order
-   the includes were met, and the files already read.  A list and not a call
-   per include: headers include each other, and a long chain of them would use
-   up the open files and the stack. */
-typedef struct
-{
- char **names;
- int n, room;
- WpeSeen *read;
- int read_n, read_room;
-} E_HeaderScan;
-
-/** e_chk_queue - Read @name later. */
-static void e_chk_queue(E_HeaderScan *scan, const char *name)
-{
- if (scan->n == scan->room)
- {
-  int room = scan->room ? 2 * scan->room : 16;
-  char **names = REALLOC(scan->names, sizeof *names * room);
-
-  if (!names)
-   return;
-  scan->names = names;
-  scan->room = room;
- }
- if ((scan->names[scan->n] = WpeStrdup(name)) != NULL)
-  scan->n++;
-}
-
-/**
- * e_chk_read_before - Was the file under @name read in this look already?
- *
- * The file and not the name: a link or another spelling is the same file.  A
- * file met for the first time is noted.
- * Return: 1 when it was, else 0.
- */
-static int e_chk_read_before(E_HeaderScan *scan, const char *name)
-{
- WpeSeen file;
- int i;
-
- if (wpe_seen_look_name(name, 1, &file))
-  return(0);                        /* not there: nothing in it to follow */
- for (i = 0; i < scan->read_n; i++)
-  if (wpe_seen_judge(&scan->read[i], &file) != WPE_SEEN_OTHER)
-   return(1);                       /* one touched meanwhile counts too: the look must end */
- if (scan->read_n == scan->read_room)
- {
-  int room = scan->read_room ? 2 * scan->read_room : 16;
-  WpeSeen *grown = REALLOC(scan->read, sizeof *grown * room);
-
-  if (!grown)
-   return(1);                       /* no room to remember it: stop here */
-  scan->read = grown;
-  scan->read_room = room;
- }
- scan->read[scan->read_n++] = file;
- return(0);
-}
-
-/**
- * e_chk_scan_file - Queue the headers @file includes.
- * Return: @sw, one more when @file is there and cannot be read.
- */
-static int e_chk_scan_file(E_HeaderScan *scan, const char *file, int sw)
-{
- FILE *fp;
- char *p, str[120], str2[120];
- int if_depth = 0, skip_depth = 0;
- WpeReadAsk ask = WPE_READ_ASK_SCAN("header");
- WpeReadOutcome o;
-
- if ((fp = wpe_read_stream_open(file, &ask, &o)) == NULL)
-  return(e_chk_refused_header(&o, sw));
- while (fgets(str, 120, fp))
- {
-  p = e_chk_next_directive(str, fp);
-  if (!p)
-   continue;
-  e_chk_track_conditional(p, &if_depth, &skip_depth);
-  if (skip_depth == 0 && e_chk_is_directive(p, "include")
-      && e_chk_extract_include(p, str2, sizeof(str2)))
-  {
-   char *beside = e_chk_beside(file, str2);
-
-   e_chk_queue(scan, beside ? beside : str2);
-   if (beside)
-    FREE(beside);
-  }
- }
- fclose(fp);
- return(sw);
-}
-
-/** e_chk_add_state - Put the header @name, as it now is, into @states. */
-static void e_chk_add_state(const char *name, unsigned long long *states)
-{
- char state[WPE_PATH_MSG_MAX];
-
- wpe_startcmd_source_state(name, state, sizeof state);
- *states = wpe_progname_hash(wpe_progname_hash(*states, name), state);
-}
-
 /**
  * e_check_header - Save the edited headers @file includes, and say what they
  * then are.
- * @file: a source; @cn: the desktop; @states: receives a hash of each header's
- * name, inode, size and time.
+ * @file: a source; @words/@n: the compile's command line, for the folders it
+ * searches; @cn: the desktop; @states: receives a hash of each header's name,
+ * inode, size and time.
  *
  * What the user gets: a header replaced by one with an older date, from a
  * backup or an archive, is compiled, as is one saved after the clock was set
- * back.
+ * back.  His No to the save of one counts for the whole look: nothing is
+ * built after it, so no other include line asks again.
  * Return: how many headers are there and cannot be read.
  */
-int e_check_header(char *file, ECNT *cn, unsigned long long *states)
+int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
+                   unsigned long long *states)
 {
- E_HeaderScan scan;
- int i, unread = 0;
+ WpeHeadersAsk ask;
 
- memset(&scan, 0, sizeof scan);
- e_chk_queue(&scan, file);
- for (i = 0; i < scan.n; i++)
- {
-  /* The file asked about was saved by the build that asks; what it includes
-     is saved here, before it is read: a save may put a new file under the
-     name.  A file saved here is read again although it was read under another
-     name before the window was met; saved once, it has no edits left, so the
-     look ends. */
-  int saved = i ? e_chk_save_if_open(scan.names[i], cn) : 0;
-
-  /* The user's No counts for the whole look: nothing is built after it, so
-     the next include line of that file asks nothing. */
-  if (saved < 0)
-   break;
-  if (!e_chk_read_before(&scan, scan.names[i]) || saved)
-  {
-   if (i)
-    e_chk_add_state(scan.names[i], states);
-   unread = e_chk_scan_file(&scan, scan.names[i], unread);
-  }
- }
- for (i = 0; i < scan.n; i++)
-  FREE(scan.names[i]);
- if (scan.names)
-  FREE(scan.names);
- if (scan.read)
-  FREE(scan.read);
- return(unread);
+ ask.words = words;
+ ask.nwords = n;
+ ask.save = e_chk_save_if_open;
+ ask.who = cn;
+ return(wpe_headers_look(file, &ask, states));
 }
 #endif
 
@@ -12207,7 +11951,7 @@ static int e_prj_object_current(int k)
 
  g_prj.headers = WPE_HASH_START;
 #ifdef CHECKHEADER
- unread = e_check_header(g_prj.df->name[k], g_prj.cn, &g_prj.headers);
+ unread = e_check_header(g_prj.df->name[k], g_prj.arg, g_prj.argc, g_prj.cn, &g_prj.headers);
 #endif
  e_build_source_mark(g_prj.df->name[k], g_prj.arg, g_prj.argc, g_prj.headers, mark);
  return(!unread && e_build_object_current(g_prj.ofile, mark, &g_prj.obuf));
@@ -12239,7 +11983,7 @@ static int e_prj_save_headers(int k)
 #ifdef CHECKHEADER
  unsigned long long states = WPE_HASH_START;
 
- (void)e_check_header(g_prj.df->name[k], g_prj.cn, &states);
+ (void)e_check_header(g_prj.df->name[k], g_prj.arg, g_prj.argc, g_prj.cn, &states);
  return(!e_check_header_refused());
 #else
  (void)k;
@@ -12446,7 +12190,7 @@ static int e_prj_look_at_file(void)
   return(E_PRJ_WAIT);
  }
  e_prj_object_name(k);
- current =e_prj_object_current(k);
+ current = e_prj_object_current(k);
 #ifdef CHECKHEADER
  if (e_check_header_refused())
  {

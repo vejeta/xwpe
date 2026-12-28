@@ -231,7 +231,13 @@ and nothing about it needs the editor to wait.
 xwpe recompiles a source file not only when the file itself changes, but
 also when any header it @code{#include}s has changed since the last
 build.  It finds those headers by scanning the source for @code{#include
-"@var{file}"} directives (recursively, through the headers too).
+"@var{file}"} and @code{#include <@var{file}>} directives (recursively,
+through the headers too), and looks for each where the compiler does:
+beside the file, then in the folders of @option{-iquote}, @option{-I},
+@option{-isystem} and @option{-idirafter} on the compile line.  A header
+named by @option{-include} counts too.  In a folder given by its full path
+that you cannot write to, such as an installed package's, headers are not
+looked at.
 
 Crucially, it ignores @code{#include}s that are not actually in effect:
 those inside a @code{//} or @code{/* @dots{} */} comment, and those

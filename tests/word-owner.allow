@@ -7,7 +7,6 @@ we_ai_path.c 1 the letter of a drive in a path
 we_commands.c 2 the letters of the editor's own command names
 we_errpat.c 1 the name of a variable in an error pattern
 we_fl_fkt.c 5 a name of a language to ask its manual page for, and the links of an Info file
-we_prog.c 1 a word of the preprocessor
 we_progn.c 12 keywords and names of a language, for the layout of a program
 we_synrow.c 6 names and numbers of a language, for the colors
 we_utf8.h 1 a byte of a name of a language, for the symbols and the caret after a rename
