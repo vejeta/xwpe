@@ -64,6 +64,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fmt.h"
 #include "we_fit.h"
 #include "we_crash_say.h"
+#include "we_thread.h"
 #include "we_paint.h"
 #include "we_shown.h"
 #include "we_testseam.h"
@@ -921,7 +922,7 @@ static void wpe_test_crash_heap(void)
   size_t length = ((size_t *)(void *)block)[-1] & ~(size_t)7;   /* the library's size of the block */
   pthread_t idle;
 
-  if (pthread_create(&idle, NULL, wpe_test_crash_wait_for_ever, NULL) != 0)
+  if (wpe_thread_start(&idle, 1, wpe_test_crash_wait_for_ever, NULL) != 0)
    abort();
   wpe_test_crash_heap_drain();
   ((size_t *)(void *)(block + length))[-1] = 1;   /* the neighbour's size: smaller than any block */
@@ -944,6 +945,30 @@ static int wpe_test_crash_stack(int depth)
  return(wpe_test_crash_stack(depth + 1) + frame[0]);
 }
 
+/** wpe_test_crash_in_thread - What a second thread of the crash a test asked
+    for does: fault, or use up its stack. */
+static void *wpe_test_crash_in_thread(void *unused)
+{
+ (void)unused;
+ if (wpe_test_crash() == WPE_TEST_CRASH_THREAD_STACK)
+  (void)wpe_test_crash_stack(0);
+ wpe_test_crash_fault();
+ return NULL;
+}
+
+/**
+ * wpe_test_crash_thread - Crash on a second thread, started as the editor
+ * starts its own.
+ */
+static void wpe_test_crash_thread(void)
+{
+ pthread_t thread;
+
+ if (wpe_thread_start(&thread, 0, wpe_test_crash_in_thread, NULL) != 0)
+  abort();
+ pthread_join(thread, NULL);
+}
+
 /**
  * wpe_test_crash_key - The display's key read, with the crash a test asked for
  * at its key.
@@ -958,6 +983,9 @@ static int wpe_test_crash_key(void)
   wpe_test_crash_heap();
  if (wpe_test_crash() == WPE_TEST_CRASH_STACK)
   return(wpe_test_crash_stack(0));
+ if (wpe_test_crash() == WPE_TEST_CRASH_THREAD
+     || wpe_test_crash() == WPE_TEST_CRASH_THREAD_STACK)
+  wpe_test_crash_thread();
  raise(SIGSEGV);
  return(key);
 }

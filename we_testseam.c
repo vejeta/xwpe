@@ -24,7 +24,8 @@
 #define SEAM_GUARD_ON "1"
 #define SEAM_CRASH_ON "1"
 /* The values of XWPE_TEST_CRASH, by WpeTestCrash. */
-static const char *const seam_crash_names[] = { NULL, SEAM_CRASH_ON, "heap", "stack", "nested", "hang" };
+static const char *const seam_crash_names[] = { NULL, SEAM_CRASH_ON, "heap", "stack", "nested", "hang",
+                                                "thread", "thread-stack" };
 #define SEAM_CRASH_KINDS ((int)(sizeof seam_crash_names / sizeof seam_crash_names[0]))
 
 #define SEAM_NOTE_MAX 12
@@ -286,7 +287,7 @@ static void seam_reason_text(char *buf, size_t size, const char *text, WpeTestFa
                 WPE_TEST_FAULT_COUNT_MIN, WPE_TEST_FAULT_COUNT_MAX);
   break;
  case WPE_TEST_PARSE_BAD_CRASH:
-  wpe_fmt_shown(buf, size, "the values are 1, heap, stack, nested and hang");
+  wpe_fmt_shown(buf, size, "the values are 1, heap, stack, nested, hang, thread and thread-stack");
   break;
  case WPE_TEST_PARSE_DUPLICATE:
   wpe_fmt_shown(buf, size, "this fault is named twice in one value");

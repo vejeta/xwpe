@@ -321,6 +321,7 @@ noinst_HEADERS = \
   we_mousedrain.h \
   we_termrelease.h \
   we_crash_say.h \
+  we_thread.h \
   we_keymap.h \
   we_keydec.h \
   we_keycode.h \

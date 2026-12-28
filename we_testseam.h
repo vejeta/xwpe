@@ -222,14 +222,17 @@ int  wpe_test_fault_entry(WpeTestFault id);
     happen at the first '~' typed, on every backend (we_unix.c): "heap", the C
     library ends the editor from inside free(); "stack", a recursion with no
     end; "nested", the crash handler faults while it writes its file; "hang",
-    the crash handler never comes back. */
+    the crash handler never comes back; "thread" and "thread-stack", a second
+    thread faults or uses up its stack. */
 typedef enum {
  WPE_TEST_CRASH_NONE = 0,
  WPE_TEST_CRASH_RAISE,
  WPE_TEST_CRASH_HEAP,
  WPE_TEST_CRASH_STACK,
  WPE_TEST_CRASH_NESTED,
- WPE_TEST_CRASH_HANG
+ WPE_TEST_CRASH_HANG,
+ WPE_TEST_CRASH_THREAD,
+ WPE_TEST_CRASH_THREAD_STACK
 } WpeTestCrash;
 
 /** The crash the test asked for, WPE_TEST_CRASH_NONE without the guard. */

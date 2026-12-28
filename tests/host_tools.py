@@ -211,7 +211,7 @@ def skip_where_the_crash_cannot_be_made(kind, program):
     damaged one or a used-up stack itself, and the damaged heap is the GNU C
     library's."""
     import pytest
-    if "asan" in os.path.basename(program) and kind in ("heap", "stack"):
+    if "asan" in os.path.basename(program) and kind in ("heap", "stack", "thread-stack"):
         pytest.skip("the sanitizer takes a damaged heap and a used-up stack for itself")
     if kind == "heap" and not sys.platform.startswith("linux"):
         pytest.skip("the damaged heap is the GNU C library's")

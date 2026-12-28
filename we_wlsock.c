@@ -23,12 +23,10 @@
  * At the bound the reader parks, the compositor's buffer fills and it may end
  * the connection, with the editor's usual rescue.
  *
- * The thread runs with every signal blocked but the six faults, so the
- * editor's handlers (SIGCHLD, SIGTERM, SIGHUP, SIGALRM) never run on it, and
- * a fault in it still reaches the crash handler.  That handler reads the
- * children's table and calls backtrace, which can allocate: run beside a
- * live main thread it can stand still, as it can today when the fault is
- * inside malloc on the main thread.  Do not add a save there.
+ * The thread is started by wpe_thread_start (we_thread.h): the editor's
+ * handlers (SIGCHLD, SIGTERM, SIGHUP, SIGALRM) never run on it, and a fault
+ * in it still reaches the crash handler.  That handler runs beside a live main
+ * thread and is bounded in time.  Do not add a save there.
  */
 
 #ifdef HAVE_WAYLAND
@@ -44,6 +42,7 @@
 #include "we_child.h"        /* wpe_child_fd_private */
 #include "we_fdloop.h"       /* wpe_fd_del */
 #include "we_platform.h"     /* wpe_platform_name_thread */
+#include "we_thread.h"       /* wpe_thread_start */
 #include "we_wlsock.h"
 
 #define WLSOCK_READ_MAX 4096                    /* one read takes no more */
@@ -254,31 +253,6 @@ static void *wlsock_thread(void *arg)
  return NULL;
 }
 
-/**
- * wlsock_thread_start - Start the reader with every signal blocked but the faults.
- *
- * The thread inherits the mask it is made under; the caller's is given back.
- * A blocked fault would end the process without its handler.
- * Return: pthread_create's answer, 0 when the thread runs.
- */
-static int wlsock_thread_start(void)
-{
- sigset_t all, held;
- int rc;
-
- sigfillset(&all);
- sigdelset(&all, SIGSEGV);
- sigdelset(&all, SIGBUS);
- sigdelset(&all, SIGILL);
- sigdelset(&all, SIGFPE);
- sigdelset(&all, SIGABRT);
- sigdelset(&all, SIGTRAP);
- pthread_sigmask(SIG_SETMASK, &all, &held);
- rc = pthread_create(&S.thread, NULL, wlsock_thread, NULL);
- pthread_sigmask(SIG_SETMASK, &held, NULL);
- return rc;
-}
-
 /** wlsock_pipe - Open a pipe, non-blocking and closed on exec. */
 static int wlsock_pipe(int fds[2])
 {
@@ -335,7 +309,7 @@ int wpe_wlsock_start(struct wl_display *d)
  S.fd = wl_display_get_fd(d);
  S.queue = wl_display_create_queue(d);
  if (!S.queue || wlsock_pipe(S.wake) < 0 || wlsock_pipe(S.nudge) < 0
-   || wlsock_thread_start() != 0)
+   || wpe_thread_start(&S.thread, 0, wlsock_thread, NULL) != 0)
  {
   wlsock_release();
   return -1;

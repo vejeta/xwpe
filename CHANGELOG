@@ -24,6 +24,10 @@ Bugs fixed in 1.6.x:
   its own memory it waited for ever with the window on screen, and the crash
   file held only the signal.  The same crash now writes its trace and ends at
   once, and no crash can take more than a few seconds to end.
+* A crash in a second thread of the editor (a web address being looked up, a
+  window's event reader) now ends the editor like any other: the terminal is
+  given back and the crash file is written, also when that thread used up its
+  stack.
 * F9 crashed the editor when two headers of a source included each other, as
   guarded headers may.  Each file is now read once, and a long chain of
   headers no longer runs out of open files.

@@ -15,6 +15,8 @@ CRASHES = {
     "stack": (signal.SIGSEGV, True),
     "nested": (signal.SIGSEGV, False),
     "hang": (signal.SIGSEGV, False),
+    "thread": (signal.SIGSEGV, True),
+    "thread-stack": (signal.SIGSEGV, True),
 }
 
 
