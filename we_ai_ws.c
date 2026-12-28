@@ -19776,6 +19776,7 @@ static void ws_cut_record_over(void)
 
  if (!fresh) return;
  wpe_ckrec_hold_root(fresh, ck_dir);
+ wpe_ckrec_take_unreached(fresh, ck_rec);
  wpe_ckrec_free(ck_rec);
  ck_rec = fresh;
 }

@@ -123,6 +123,8 @@ Bugs fixed in 1.6.x:
   and the editor with it, at the checkpoint or when a command ended.  Such a
   folder is now asked first and left out, and the review names it.  When it
   answers again during the work, what the assistant wrote in it is reviewed.
+  The review of work that the editor's end cut off no longer freezes on such
+  a folder either, and names it.
   A git project still waits for git itself, which you can stop.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says

@@ -885,6 +885,31 @@ def test_a_write_into_a_mount_that_came_back_is_reviewed_and_reverted(tmp_path, 
         _hang_up(w, END_DEADLINE_S)
 
 
+# @scenario SC-editor-end-181
+@dead_mount
+def test_the_review_of_a_run_that_was_cut_off_does_not_sleep_in_a_dead_mount(tmp_path, monkeypatch):
+    """The editor is killed while the assistant works beside a dead mount.  The next editor opens the review of
+    that run, the mount still dead: it names the mount and takes his keys."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    (tmp_path / "job.py").write_text("open('made', 'w').close()\nopen('began', 'w').close()\nopen('go').read()\n")
+    os.mkfifo(str(tmp_path / "go"))
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _type_into(w, "ONE")
+        flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: (tmp_path / "began").exists(), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+        w.kill_editor()
+        _ended_with(w)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        assert wait_screen(w, "The editor ended while the assistant worked", ASSISTANT_DEADLINE_S), _screen(w)
+        w.key(ALT.AI)
+        w.key("o")
+        assert wait_screen(w, "made:1: [AI]", ASSISTANT_DEADLINE_S), _screen(w)
+        assert "changeset note refused %s" % (tmp_path / "mnt") in _trace(tmp_path), _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
 def _left_by_an_earlier_editor(state, number):
     """The folder of rescue copies an editor with the process number @number left, with its list."""
     old = state / "rescue" / str(number)

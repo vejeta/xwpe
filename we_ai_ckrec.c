@@ -1315,6 +1315,22 @@ void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const cha
  ck_note(r, side, why, where, reason, 0);
 }
 
+/**
+ * wpe_ckrec_take_unreached - The places the checkpoint of @from could not reach
+ * are places of @to's checkpoint too.
+ *
+ * What the user gets: the review of a run that was cut off names the folder
+ * nobody looked at, as the review of a run that ended does.
+ */
+void wpe_ckrec_take_unreached(WpeCkRecord *to, const WpeCkRecord *from)
+{
+ const WpeCkNote *n = from->notes[WPE_CK_THEN];
+ int i;
+
+ for (i = 0; i < from->nnotes[WPE_CK_THEN]; i++)
+  ck_note(to, WPE_CK_THEN, n[i].why, n[i].where, n[i].reason, n[i].count);
+}
+
 int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side)
 {
  int i, most = 0;
@@ -1803,6 +1819,23 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
 /** The largest number of an image or a count that is read. */
 #define CK_LINE_COUNT_MAX 100000000LL
 
+/** In a line, the state of a folder that was refused because it did not answer: behind the last CkFolder. */
+#define CK_LINE_F_SILENT (CK_F_UNREAD + 1)
+
+/**
+ * ck_in_folder - The next word as how far the folder of @e was read.
+ *
+ * What the user gets: an editor that reads the checkpoint of one that was
+ * ended still knows which mount was dead, and does not sleep in it.
+ */
+static void ck_in_folder(WpeLine *l, CkEntry *e)
+{
+ int how = (int)wpe_line_number(l, CK_F_NONE, CK_LINE_F_SILENT);
+
+ e->silent = (how == CK_LINE_F_SILENT);
+ e->folder = e->silent ? CK_F_REFUSED : (CkFolder)how;
+}
+
 /** ck_out_entry - The line of one name. */
 static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
 {
@@ -1810,7 +1843,7 @@ static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
  wpe_line_add_number(t, e->state);
  wpe_line_add_number(t, e->why);
  wpe_line_add_number(t, e->is_folder);
- wpe_line_add_number(t, e->folder);
+ wpe_line_add_number(t, e->silent ? CK_LINE_F_SILENT : (int)e->folder);
  wpe_line_add_number(t, e->hidden);
  wpe_line_add_number(t, e->ignored);
  wpe_line_add_number(t, e->root_link);
@@ -1947,7 +1980,7 @@ static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
  in.state = (CkState)ck_in_number(l, CK_UNKNOWN, CK_HELD);
  in.why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_BITS);
  in.is_folder = ck_in_yes(l);
- in.folder = (CkFolder)ck_in_number(l, CK_F_NONE, CK_F_UNREAD);
+ ck_in_folder(l, &in);
  in.hidden = ck_in_yes(l);
  in.ignored = ck_in_yes(l);
  in.root_link = ck_in_yes(l);
