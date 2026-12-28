@@ -226,9 +226,12 @@ def _next_start_names_the_late_file(tmp_path, env):
         s.open_question_by_key()
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         assert wait_screen(s, "late.txt", tmo=20), "\n".join(s.display())
+        s.key("r", delay=0.8)
+        assert wait_until(s, lambda: "changeset revert" in trace.read_text(), 30), trace.read_text()[-1500:]
+    assert (tmp_path / "ws" / "late.txt").read_text() == "late", "r took away a file nobody saw the run leave"
 
 
-# @scenario SC-ai-agent-53h
+# @scenario SC-ai-agent-53i
 @pytest.mark.parametrize("turn_writes", [True, False], ids=["after-a-change", "after-a-turn-that-changed-nothing"])
 def test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start(tmp_path, monkeypatch, turn_writes):
     """Alt-X ends the engine at rest; it writes a file of the project before it goes."""
@@ -242,7 +245,7 @@ def test_what_an_engine_writes_as_the_editor_quits_is_named_at_the_next_start(tm
     _next_start_names_the_late_file(tmp_path, _env(tmp_path))
 
 
-# @scenario SC-ai-agent-53h
+# @scenario SC-ai-agent-53i
 def test_an_editor_killed_after_the_engines_last_write_still_names_it(tmp_path, monkeypatch):
     """Esc ended the session and the review shows the late file; the editor is killed before he answers."""
     _writes_late(monkeypatch, True)

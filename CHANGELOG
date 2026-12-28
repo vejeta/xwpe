@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A file a hosted engine wrote as it was going, after its turn, was not in the
+  list the next start reads when the editor was quitting or was killed before
+  you answered the review.  It is named there now, as changed since, and r
+  leaves it.  A quit waits for the engine to be gone, three seconds at most.
 * Esc in a slow post-commit hook, after a formatter in pre-commit had run git
   add, left the file staged at the text from before the formatter and nothing
   said so.  The index is put in step, as when the hooks end by themselves.

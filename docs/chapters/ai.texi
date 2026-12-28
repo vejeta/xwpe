@@ -2892,7 +2892,8 @@ An engine at rest whose session ends, by @key{Esc} at the prompt or because you
 leave the editor, reads the end of its input and has two seconds to write down
 what it keeps; then it is killed.  The review opens when it is gone, and names a
 file it wrote in that moment as changed since; a new task you ask for meanwhile
-waits for that.  One in the middle of a turn is ended at once, so it changes no
+waits for that.  When you are leaving, the editor waits for it too, and the next
+start names the file.  One in the middle of a turn is ended at once, so it changes no
 file after that.
 
 It is built as a generic host, so which CLI it runs, and how its output is read,

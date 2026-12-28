@@ -32170,8 +32170,11 @@ static void ai_endwork_last_words(void)
  wpe_timer_del(g_host_farewell_timer);       /* its look would open a review in an editor that is leaving */
  g_host_farewell_timer = WPE_TIMER_NONE;
  (void)wpe_fd_wait_for(ai_engine_gone, HOST_FAREWELL_MAX_MS, "the engine's last writes");
- if (g_host_farewell_serial == wpe_ai_checkpoint_serial())
-  wpe_ai_changeset_look_again();
+ if (g_host_farewell_serial != wpe_ai_checkpoint_serial())
+  return;
+ wpe_ai_checkpoint_engine(0);                /* as host_session_over, without the review */
+ wpe_ai_checkpoint_run_over();
+ wpe_ai_changeset_look_again();
 #endif
 }
 
