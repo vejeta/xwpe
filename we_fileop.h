@@ -195,6 +195,40 @@ WPE_FILEOP_RESULT int wpe_fileop_wastebasket_slot(const char *path, char *out, s
 /* @path is the wastebasket or lies inside it. */
 int wpe_fileop_in_wastebasket(const char *path);
 
+/** What a revert puts into the wastebasket when it lies on another file system, so that every file is copied: the most
+    for one file, and for one review.  A rename has no limit. */
+#define WPE_FILEOP_HEAP_FILE_MAX  (64LL * 1024 * 1024)
+#define WPE_FILEOP_HEAP_ALL_MAX   (256LL * 1024 * 1024)
+/** The ending of a heap's name. */
+#define WPE_FILEOP_HEAP_ENDING    "-reverted"
+
+/** A folder of its own in the wastebasket, "<project>-reverted", for the files one review takes away, each at its path
+    below the project.  @fd is -1 while there is none. */
+typedef struct {
+ int       fd;
+ char      name[WPE_NAME_SIZE];
+ char      path[WPE_PATH_SIZE];
+ long long copied;                 /* what went in by a copy */
+ int       files;
+} WpeFileOpHeap;
+
+void wpe_fileop_heap_none(WpeFileOpHeap *h);
+/* Make a new one: "<project>-reverted", or -reverted-2, -3 ... when that name is taken. */
+WPE_FILEOP_RESULT int wpe_fileop_heap_make(WpeFileOpHeap *h, const char *project, WpeFileOpOutcome *o);
+/* Open one by its name again (an editor that was killed left it). */
+WPE_FILEOP_RESULT int wpe_fileop_heap_open(WpeFileOpHeap *h, const char *name, WpeFileOpOutcome *o);
+/* Move the file @leaf of the open folder @fromfd to @rel in the heap, while it is still the one of @judged.  A file that
+   took its name meanwhile goes back; when it cannot, it stays in the heap and the outcome says CHANGED with where. */
+WPE_FILEOP_RESULT int wpe_fileop_heap_take(WpeFileOpHeap *h, int fromfd, const char *leaf, const char *rel,
+                                           const WpeSeen *judged, WpeFileOpOutcome *o);
+/* The way back: move @rel out of the heap to the free name @leaf in the open folder @tofd. */
+WPE_FILEOP_RESULT int wpe_fileop_heap_give(WpeFileOpHeap *h, const char *rel, int tofd, const char *leaf, WpeFileOpOutcome *o);
+/* Is the entry @name of the wastebasket's open folder @wbfd one of these?  By its name and that it is a folder: one of the
+   user's own of such a name counts too, and all that costs is a question less at the quit. */
+int wpe_fileop_heap_is_one(int wbfd, const char *name);
+/* Let go of it; one with nothing in it goes. */
+void wpe_fileop_heap_close(WpeFileOpHeap *h);
+
 /** The mode a copy may be given from who owns it and who owned its original:
     setuid needs the same owner, setgid the same owner and group.  Pure, so a
     test can give it any pair of owners; the copy itself decides through it. */

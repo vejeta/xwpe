@@ -30,6 +30,7 @@
 #include "we_startcmd.h" /* the answers a start gets */
 #include "we_startplan.h" /* the start a test asks about from a callback */
 #include "we_ai.h"       /* the assistant's key hooks (guarded by WPE_AI) */
+#include "we_ai_wait.h"  /* a copy inside a revert looks up at that wait's keys */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -2983,6 +2984,23 @@ static void e_write_work_end(void)
   e_work_end(&e_write_works[e_write_work_open]);
 }
 
+/**
+ * e_write_work_stop - Has the user stopped the copy that runs?
+ *
+ * What the user gets: Esc ends a long copy of the File Manager, and one a
+ * revert of the assistant's changes makes, each under its own box.
+ */
+static int e_write_work_stop(void)
+{
+ if (e_work_stop())
+  return(1);
+#ifdef WPE_AI
+ return(wpe_ai_wait_scope_work());
+#else
+ return(0);
+#endif
+}
+
 /* The callback-says seam (we_testseam.h): a timer of the loop says one piece,
    from inside its own callback, the first time the screen has the number of
    slots the fault's @k names.  With XWPE_UI_HOLD=callback-says-quiet=<fifo>
@@ -3261,7 +3279,7 @@ void e_paint_desk_ready(void)
  wpe_paint_desk_set(&desk);
  wpe_write_work_begin = e_write_work_begin;
  wpe_write_work_end = e_write_work_end;
- wpe_write_work_stop = e_work_stop;
+ wpe_write_work_stop = e_write_work_stop;
  if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
   wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
  e_test_says_ready();

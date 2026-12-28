@@ -54,6 +54,9 @@
 #define FILEOP_HOOK_OTHER_OWNER    WPE_TEST_FAULT_FILEOP_OTHER_OWNER
 #define FILEOP_HOOK_OWNER_UNREADABLE WPE_TEST_FAULT_FILEOP_OWNER_UNREADABLE
 
+/** How deep the empty folders of a revert's heap are looked for: as deep as a path can be. */
+#define FILEOP_HEAP_DEPTH 64
+
 /** The wastebasket is the user's alone. */
 #define FILEOP_WASTEBASKET_MODE 0700
 
@@ -1542,6 +1545,309 @@ int wpe_fileop_remove(const char *path, const WpeFileOpPolicy *p, WpeFileOpOutco
  }
  close(pfd);
  return(err);
+}
+
+/* --- a revert's own folder in the wastebasket ------------------------------ */
+
+void wpe_fileop_heap_none(WpeFileOpHeap *h)
+{
+ memset(h, 0, sizeof *h);
+ h->fd = -1;
+}
+
+/**
+ * fileop_heap_name - The try-th name of a project's heap: "p-reverted", "p-reverted-2", ...
+ *
+ * A project's name that is too long with the ending is cut, where a character ends and with "..." behind it; the ending
+ * stays, for that is what the user looks for.
+ */
+static void fileop_heap_name(char *out, size_t n, const char *project, int try)
+{
+ char ending[48], cut[WPE_NAME_SIZE];
+
+ if (try == 0)
+  WPE_FMT_SHOWN(ending, "%s", WPE_FILEOP_HEAP_ENDING);
+ else
+  WPE_FMT_SHOWN(ending, "%s-%d", WPE_FILEOP_HEAP_ENDING, try + 1);
+ (void)wpe_fmt_shown(cut, FILEOP_NAME_LIMIT + 1 - strlen(ending), "%s", project);
+ (void)wpe_fmt_shown(out, n, "%s%s", cut, ending);
+}
+
+/** fileop_heap_enter - Open the folder @name of the wastebasket @wbfd as the heap.  Return: 0, or the errno. */
+static int fileop_heap_enter(WpeFileOpHeap *h, const char *wb, int wbfd, const char *name)
+{
+ h->fd = openat(wbfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (h->fd < 0)
+  return(errno);
+ if (WPE_FMT_WHOLE(h->name, "%s", name) == WPE_FMT_OK && wpe_path_join(h->path, sizeof h->path, wb, name) == 0)
+  return(0);
+ close(h->fd);
+ h->fd = -1;
+ return(ENAMETOOLONG);
+}
+
+int wpe_fileop_heap_make(WpeFileOpHeap *h, const char *project, WpeFileOpOutcome *o)
+{
+ char wb[WPE_PATH_SIZE], name[WPE_NAME_SIZE];
+ int wbfd, err, i;
+
+ wpe_fileop_heap_none(h);
+ fileop_begin(o, WPE_FILEOP_REMOVE, project, "");
+ err = fileop_wastebasket_open(wb, sizeof wb, &wbfd);
+ if (err != 0)
+  return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, err));
+ err = EEXIST;
+ for (i = 0; i < FILEOP_TRIES && err == EEXIST; i++)
+ {
+  fileop_heap_name(name, sizeof name, project, i);
+  err = (mkdirat(wbfd, name, FILEOP_WASTEBASKET_MODE) == 0 ? 0 : errno);
+ }
+ if (err == 0)
+  err = fileop_heap_enter(h, wb, wbfd, name);
+ close(wbfd);
+ return(err == 0 ? 0 : fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, err));
+}
+
+int wpe_fileop_heap_open(WpeFileOpHeap *h, const char *name, WpeFileOpOutcome *o)
+{
+ char wb[WPE_PATH_SIZE];
+ int wbfd, err;
+
+ wpe_fileop_heap_none(h);
+ fileop_begin(o, WPE_FILEOP_REMOVE, name, "");
+ if (name[0] == '\0' || strchr(name, '/') != NULL || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+  return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, EINVAL));
+ err = fileop_wastebasket_open(wb, sizeof wb, &wbfd);
+ if (err == 0)
+ {
+  err = fileop_heap_enter(h, wb, wbfd, name);
+  close(wbfd);
+ }
+ return(err == 0 ? 0 : fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, err));
+}
+
+/**
+ * fileop_heap_folder - Open the folder of a path in the heap, one part at a time, with no link followed.
+ * @rel: the file's path; @make: make the parts that are missing; @fd: receives the folder; @leaf: the last part.
+ * Return: 0, or the errno.
+ */
+static int fileop_heap_folder(const WpeFileOpHeap *h, const char *rel, int make, int *fd, char *leaf, size_t n)
+{
+ char part[WPE_NAME_SIZE];
+ const char *p = rel, *end;
+ int next, err;
+
+ *fd = dup(h->fd);
+ for (; *fd >= 0 && (end = strchr(p, '/')) != NULL; p = end + 1)
+ {
+  if (end == p || WPE_FMT_WHOLE(part, "%.*s", (int)(end - p), p) != WPE_FMT_OK)
+  {
+   close(*fd);
+   return(EINVAL);
+  }
+  if (make && mkdirat(*fd, part, FILEOP_WASTEBASKET_MODE) != 0 && errno != EEXIST)
+   next = -1;
+  else
+   next = openat(*fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  err = errno;
+  close(*fd);
+  *fd = next;
+  errno = err;
+ }
+ if (*fd < 0)
+  return(errno);
+ if (*p == '\0' || wpe_path_copy(leaf, n, p) != 0)
+ {
+  close(*fd);
+  return(EINVAL);
+ }
+ return(0);
+}
+
+/** fileop_heap_drop_folders - Remove the folders made for a path that did not go in, from the innermost out, while they hold nothing. */
+static void fileop_heap_drop_folders(const WpeFileOpHeap *h, const char *rel)
+{
+ char path[WPE_PATH_SIZE], name[WPE_NAME_SIZE], *slash;
+ int fd, gone = 1;
+
+ if (wpe_path_copy(path, sizeof path, rel) != 0)
+  return;
+ while (gone && (slash = strrchr(path, '/')) != NULL)
+ {
+  *slash = '\0';
+  if (fileop_heap_folder(h, path, 0, &fd, name, sizeof name) != 0)
+   continue;                          /* this one was never made */
+  gone = (unlinkat(fd, name, AT_REMOVEDIR) == 0);
+  close(fd);
+ }
+}
+
+/** fileop_heap_bytes_to_copy - How many bytes a file costs between its folder and the heap: none on one file system, for it is renamed. */
+static long long fileop_heap_bytes_to_copy(const WpeFileOpHeap *h, const WpeSeen *file)
+{
+ WpeSeen there;
+ unsigned long long from = 0, to = 0, ino;
+
+ if (wpe_seen_kind(file) != S_IFREG || wpe_seen_look_fd(h->fd, &there) != 0)
+  return(0);
+ (void)wpe_seen_object_key(file, &from, &ino);
+ (void)wpe_seen_object_key(&there, &to, &ino);
+ return(from == to ? 0 : (long long)wpe_seen_size(file));
+}
+
+/** fileop_heap_has_room - May a file that costs @bytes of copying go in?  Return: 0, or EFBIG. */
+static int fileop_heap_has_room(const WpeFileOpHeap *h, long long bytes)
+{
+ long long all = wpe_test_fault_count(WPE_TEST_FAULT_HEAP_ALL_MAX);
+
+ if (all <= 0)
+  all = WPE_FILEOP_HEAP_ALL_MAX;
+ return(bytes > 0 && (bytes > WPE_FILEOP_HEAP_FILE_MAX || h->copied + bytes > all) ? EFBIG : 0);
+}
+
+int wpe_fileop_heap_is_one(int wbfd, const char *name)
+{
+ const char *end = name + strlen(name), *p = end;
+ size_t ending = strlen(WPE_FILEOP_HEAP_ENDING);
+ struct stat st;
+
+ while (p > name && p[-1] >= '0' && p[-1] <= '9')
+  p--;
+ if (p < end && p > name && p[-1] == '-')
+  end = p - 1;                        /* "-reverted-2" */
+ return((size_t)(end - name) > ending && strncmp(end - ending, WPE_FILEOP_HEAP_ENDING, ending) == 0 &&
+        fstatat(wbfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode));
+}
+
+/** fileop_heap_is_judged - Is the name in this folder the object the caller judged? */
+static int fileop_heap_is_judged(int fd, const char *name, const WpeSeen *judged)
+{
+ WpeSeen now;
+
+ return(wpe_seen_look_at(fd, name, 0, &now) == 0 && wpe_seen_judge(judged, &now) == WPE_SEEN_SAME &&
+        wpe_seen_same_text_stamps(judged, &now));
+}
+
+int wpe_fileop_heap_take(WpeFileOpHeap *h, int fromfd, const char *leaf, const char *rel,
+                         const WpeSeen *judged, WpeFileOpOutcome *o)
+{
+ WpeFileOpPolicy move;
+ FileJob j;
+ char name[WPE_NAME_SIZE], words[WPE_PATH_SIZE];
+ long long copied;
+ int tofd, err, rc;
+
+ memset(&move, 0, sizeof move);
+ move.replace = WPE_REPLACE_NEVER;
+ move.remove = WPE_REMOVE_NOW;
+ if (wpe_path_join(words, sizeof words, h->path, rel) != 0)
+  words[0] = '\0';
+ fileop_job_begin(&j, WPE_FILEOP_REMOVE, rel, words, &move, o);
+ if (words[0] == '\0')
+  return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, ENAMETOOLONG));
+ fileop_job_aim(&j, fromfd, leaf, h->fd, leaf);
+ if (fileop_job_judge_src(&j) != 0)
+  return(-1);
+ if (!fileop_heap_is_judged(fromfd, leaf, judged))
+  return(fileop_fail(o, WPE_FILEOP_STEP_CHANGED, 0));
+ copied = fileop_heap_bytes_to_copy(h, judged);
+ err = fileop_heap_has_room(h, copied);
+ if (err != 0)
+  return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, err));
+ err = fileop_heap_folder(h, rel, 1, &tofd, name, sizeof name);
+ if (err != 0)
+ {
+  fileop_heap_drop_folders(h, rel);
+  return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, err));
+ }
+ fileop_job_aim(&j, fromfd, leaf, tofd, name);
+ rc = fileop_entry_move(&j);
+ if (rc == 0 && copied == 0 && !fileop_heap_is_judged(tofd, name, judged))
+ {       /* a rename takes whatever has the name at that moment */
+  if (fileop_rename_noreplace_at(tofd, name, fromfd, leaf) == 0)
+   o->dst[0] = '\0';
+  rc = fileop_fail(o, WPE_FILEOP_STEP_CHANGED, 0);
+ }
+ close(tofd);
+ if (rc != 0)
+ {
+  fileop_heap_drop_folders(h, rel);
+  return(-1);
+ }
+ h->copied += copied;
+ h->files++;
+ return(0);
+}
+
+int wpe_fileop_heap_give(WpeFileOpHeap *h, const char *rel, int tofd, const char *leaf, WpeFileOpOutcome *o)
+{
+ WpeFileOpPolicy move;
+ FileJob j;
+ WpeSeen back;
+ char name[WPE_NAME_SIZE];
+ int fromfd, err, rc;
+
+ memset(&move, 0, sizeof move);
+ move.replace = WPE_REPLACE_NEVER;
+ move.remove = WPE_REMOVE_NOW;
+ fileop_job_begin(&j, WPE_FILEOP_MOVE, rel, leaf, &move, o);
+ err = fileop_heap_folder(h, rel, 0, &fromfd, name, sizeof name);
+ if (err != 0)
+  return(fileop_fail(o, WPE_FILEOP_STEP_SOURCE, err));
+ fileop_job_aim(&j, fromfd, name, tofd, leaf);
+ rc = fileop_job_judge_src(&j);
+ if (rc == 0)
+  rc = fileop_entry_move(&j);
+ close(fromfd);
+ if (rc != 0)
+  return(-1);
+ h->files--;
+ if (wpe_seen_look_at(tofd, leaf, 0, &back) == 0)
+  h->copied -= fileop_heap_bytes_to_copy(h, &back);      /* the room is free for the next r */
+ if (h->copied < 0)
+  h->copied = 0;                                         /* it grew in the wastebasket, or an earlier editor put it there */
+ return(0);
+}
+
+/** fileop_heap_prune - Remove the folders below this one that hold nothing.  @fd is closed here. */
+static void fileop_heap_prune(int fd, int depth)
+{
+ struct dirent *de;
+ DIR *d = fdopendir(fd);
+
+ if (d == NULL)
+ {
+  close(fd);
+  return;
+ }
+ while (depth < FILEOP_HEAP_DEPTH && (de = readdir(d)) != NULL)
+ {
+  int inner;
+
+  if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+   continue;
+  inner = openat(dirfd(d), de->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (inner < 0)
+   continue;
+  fileop_heap_prune(inner, depth + 1);
+  (void)unlinkat(dirfd(d), de->d_name, AT_REMOVEDIR);      /* the system keeps one that holds anything */
+ }
+ closedir(d);
+}
+
+void wpe_fileop_heap_close(WpeFileOpHeap *h)
+{
+ if (h->fd >= 0)
+ {
+  if (h->files <= 0)
+  {
+   fileop_heap_prune(h->fd, 0);
+   (void)rmdir(h->path);
+  }
+  else
+   close(h->fd);
+ }
+ wpe_fileop_heap_none(h);
 }
 
 int wpe_fileop_mkdir(const char *path, mode_t mode, WpeFileOpOutcome *o)

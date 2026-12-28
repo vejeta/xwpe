@@ -4430,7 +4430,9 @@ static const char *const contain_mask_home[] = {
  ".pgpass", ".my.cnf", ".mylogin.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml", ".m2/settings-security.xml",
  ".gradle/gradle.properties", ".xwperc",
  ".thunderbird", ".claws-mail", ".local/share/evolution", ".mail", "Mail", "Maildir", ".msmtprc", ".mbsyncrc", ".fetchmailrc",
- ".offlineimaprc", NULL
+ ".offlineimaprc",
+ ".wastebasket",          /* what the user removed, and what a revert took away: it can come from any folder */
+ NULL
 };
 /* The same, relative to the configuration folder. */
 static const char *const contain_mask_config[] = {

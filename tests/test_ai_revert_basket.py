@@ -1,0 +1,485 @@
+"""What r takes away goes to the user's wastebasket.
+
+A new file can be one of his that a command moved in from another disk, and nothing tells it from the run's.  So what r
+takes away goes where he looks for a file that is gone: into one folder for each review, <project>-reverted, at the path
+it had.  When his File Manager deletes for good, so does r, and the line after it says so.
+
+Every row has a home of its own (tmp_path/home), and the wastebasket in it.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_basket.py
+"""
+import os
+import signal
+import stat
+import tempfile
+
+import pytest
+
+import gui_owner
+import host_git
+from build_config import requires
+from seen_premise import reports_birth_time
+from test_ai_host_review_turn import in_his_file, shown
+from test_ai_review_kept import ALT_X, Ws
+from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_until
+
+pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
+
+GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+ALL = "ALL changes reverted"
+HIS = "his only copy\n"
+MB = 1024 * 1024
+FM_USUAL = 0x20 | 0x100 | 0x1000           # the File Manager's options as shipped, but for Remove; see options.h
+REMOVE = {"basket": 0x40, "ask": 0x80, "now": 0}
+FM_DELETE_AT_EXIT = 0x4
+ESC = "\x1b"
+SECOND_DISK = pytest.mark.skipif(not os.path.isdir("/dev/shm"), reason="no second file system that every user can write to")
+
+
+def _ws(tmp_path, command, git=True, remove=None, more=0):
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command " + command + "@@TURN@@DONE ok")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
+    if remove is not None:
+        cfg = tmp_path / "home" / ".config" / "xwpe"
+        cfg.mkdir(parents=True)
+        (cfg / "xwperc").write_text("[General]\nOptions1 : %d\n" % (FM_USUAL | REMOVE[remove] | more))
+    return ws
+
+
+def _basket(ws):
+    return ws.top / "home" / ".wastebasket"
+
+
+def _in_basket(ws):
+    top = _basket(ws)
+    return {str(p.relative_to(top)): p.read_text(errors="replace") for p in sorted(top.rglob("*")) if p.is_file()} if top.exists() else {}
+
+
+def _r(ws, count=1):
+    ws.answer("r")
+    assert wait_until(ws.s, lambda: ws.trace().count("changeset revert all failed=") >= count, 60, what="the revert"), shown(ws.s)
+    ws.s._drain(0.5)
+    return shown(ws.s)
+
+
+def _review(ws):
+    ws.ask()
+    ws.owed()
+    ws.open_it()
+    return shown(ws.s)
+
+
+def _again(ws):
+    reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+    ws.s.open_question_by_key()
+    ws.opens(count=reviews + 1)
+
+
+# @scenario SC-ai-revert-basket-01
+@GIT
+def test_new_files_are_in_the_wastebasket_at_their_paths(tmp_path, git):
+    """Two of one name stay apart, and the bits stay."""
+    ws = _ws(tmp_path, "mkdir -p b/c; echo one > a.o; echo two > b/c/a.o; chmod 600 a.o; chmod 755 b/c/a.o", git)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert ALL in screen and "2 new files in the wastebasket" in screen and "   in ws-reverted" in screen, screen
+        assert _in_basket(ws) == {"ws-reverted/a.o": "one\n", "ws-reverted/b/c/a.o": "two\n"}
+        bits = [stat.S_IMODE((_basket(ws) / "ws-reverted" / n).stat().st_mode) for n in ("a.o", "b/c/a.o")]
+        assert bits == [0o600, 0o755] and not (ws.dir / "b").exists(), bits
+        assert stat.S_IMODE(_basket(ws).stat().st_mode) == 0o700
+        assert s.alive()
+
+
+# @scenario SC-ai-revert-basket-02
+@SECOND_DISK
+@GIT
+def test_his_file_from_another_disk_outlives_the_quit(tmp_path, git):
+    with tempfile.TemporaryDirectory(prefix="xwpe-basket-", dir="/dev/shm") as shm:
+        his = os.path.join(shm, "notes.txt")
+        with open(his, "w") as f:
+            f.write(HIS)
+        ws = _ws(tmp_path, "mv %s ." % his, git)
+        with ws.start():
+            assert "notes.txt:1: [AI] new file" in _review(ws), shown(ws.s)
+            screen = _r(ws)
+            assert "1 new file in the wastebasket" in screen, screen
+        assert not os.path.exists(his) and not (ws.dir / "notes.txt").exists()
+        assert _in_basket(ws) == {"ws-reverted/notes.txt": HIS}, _in_basket(ws)
+
+
+# @scenario SC-ai-revert-basket-03
+@GIT
+def test_the_way_back_takes_them_out_and_r_puts_them_in_one_folder_again(tmp_path, git):
+    ws = _ws(tmp_path, "echo new > n.txt; dd if=/dev/zero of=large.bin bs=1000000 count=5 2>/dev/null", git)
+    with ws.start() as s:
+        _review(ws)
+        assert "cannot be taken back" not in shown(s), shown(s)
+        _r(ws, 1)
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "n.txt").read_text() == "new\n" and (ws.dir / "large.bin").stat().st_size == 5000000, shown(s)
+        assert _in_basket(ws) == {} and not list(_basket(ws).iterdir()), "an empty folder stayed"
+        _again(ws)
+        _r(ws, 3)
+        assert sorted(_in_basket(ws)) == ["ws-reverted/large.bin", "ws-reverted/n.txt"], shown(s)
+
+
+# @scenario SC-ai-revert-basket-04
+def test_two_reviews_are_not_mixed_and_his_own_name_stays(tmp_path):
+    ws = _ws(tmp_path, "echo new > n.txt")
+    del ws.env["XWPE_AI_CONTAIN_FORCE"]           # a second start without a sandbox would ask him first
+    _basket(ws).mkdir(mode=0o700)
+    (_basket(ws) / "ws-reverted").write_text("his own file\n")
+    for name in ("ws-reverted-2", "ws-reverted-3"):
+        with ws.start():
+            _review(ws)
+            assert name in _r(ws), shown(ws.s)
+    assert _in_basket(ws) == {"ws-reverted": "his own file\n", "ws-reverted-2/n.txt": "new\n", "ws-reverted-3/n.txt": "new\n"}
+
+
+# @scenario SC-ai-revert-basket-05
+def test_file_by_file_is_one_folder(tmp_path):
+    ws = _ws(tmp_path, "for i in 1 2 3; do echo $i > n$i.txt; done")
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("f")
+        for i in (1, 2, 3):
+            assert wait_screen(s, "n%d.txt ?  y = keep" % i, 20), shown(s)
+            s._drain(1.6)                     # past the quiet second of the question
+            s.key("n", delay=0.8)
+        assert wait_screen(s, "3 new files in the wastebasket", 20), shown(s)
+        assert sorted(_in_basket(ws)) == ["ws-reverted/n%d.txt" % i for i in (1, 2, 3)]
+
+
+# @scenario SC-ai-revert-basket-06
+@pytest.mark.parametrize("remove", ["ask", "now"])
+def test_who_deletes_for_good_is_told_so(tmp_path, remove):
+    ws = _ws(tmp_path, "echo new > n.txt", remove=remove)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert "1 new file deleted for good" in screen and "as Options > File Manager says" in screen and not _basket(ws).exists(), screen
+        assert not (ws.dir / "n.txt").exists() and s.alive()
+
+
+# @scenario SC-ai-revert-basket-07
+def test_a_basket_that_cannot_be_used_leaves_the_file_and_names_it(tmp_path):
+    ws = _ws(tmp_path, "echo new > n.txt")
+    _basket(ws).write_text("a file is in the way\n")
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert (ws.dir / "n.txt").read_text() == "new\n", screen
+        assert ALL not in screen and "wastebasket" in screen, screen
+
+
+# @scenario SC-ai-revert-basket-08
+def test_what_the_assistant_wrote_itself_does_not_go_in(tmp_path):
+    """Its text is in the run's record.  With a byte more, which a command added, it goes."""
+    ws = Ws(tmp_path, builtin="TOOL write_file own.txt\nits own\n@@END@@TURN@@TOOL write_file more.txt\nits own\n@@END@@TURN@@"
+                              "TOOL run_command echo . >> more.txt@@TURN@@DONE ok")
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert not (ws.dir / "own.txt").exists() and not (ws.dir / "more.txt").exists(), screen
+        assert list(_in_basket(ws)) == ["ws-reverted/more.txt"], _in_basket(ws)
+
+
+# @scenario SC-ai-revert-basket-09
+@pytest.mark.parametrize("repository", [True, False], ids=["a-repository", "plain"])
+def test_the_home_as_the_project_never_lists_the_basket(tmp_path, repository):
+    """The wastebasket lies in the project then: no row, in this review and the next, and a command does not see it."""
+    ws = _ws(tmp_path, "echo new > n.txt; cat .wastebasket/old.txt", git=repository)
+    del ws.env["XWPE_AI_CONTAIN_FORCE"]
+    ws.env["HOME"] = str(ws.dir)
+    basket = ws.dir / ".wastebasket"
+    basket.mkdir(mode=0o700)
+    (basket / "old.txt").write_text("OLD AND PRIVATE\n")
+    for count in (1, 2):
+        with ws.start() as s:
+            screen = _review(ws)
+            rows = [r for r in screen.split("\n") if ":1: [AI]" in r]
+            assert len(rows) == 1 and "n.txt:1: [AI] new file" in rows[0], screen
+            if "contained" in ws.trace() and "UNCONTAINED" not in ws.trace():
+                assert "OLD AND PRIVATE" not in screen, screen
+            _r(ws)
+            assert (basket / "old.txt").read_text() == "OLD AND PRIVATE\n", shown(s)
+    names = sorted(p.name for p in basket.iterdir())
+    assert names == ["old.txt", "ws-reverted", "ws-reverted-2"], names
+
+
+# @scenario SC-ai-revert-basket-10
+def test_an_editor_killed_after_r_moved_a_file_says_where_it_is(tmp_path):
+    """The kill stands between the move and the end of r: here it is the state such an editor leaves."""
+    ws = _ws(tmp_path, "echo new > n.txt; echo new > m.txt")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    at = ws.top / "state" / "xwpe" / "checkpoints"
+    folder = [d for d in at.iterdir() if (d / "review").exists()]
+    assert len(folder) == 1, folder
+    (folder[0] / "basket").write_text("ws-reverted")
+    (folder[0] / "basket").chmod(0o600)
+    (_basket(ws) / "ws-reverted").mkdir(parents=True, mode=0o700)
+    _basket(ws).chmod(0o700)
+    os.rename(ws.dir / "n.txt", _basket(ws) / "ws-reverted" / "n.txt")
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        assert "an earlier revert was cut off" in shown(s) and "   in ws-reverted" in shown(s), shown(s)
+        _r(ws)
+        assert sorted(_in_basket(ws)) == ["ws-reverted/m.txt", "ws-reverted/n.txt"], shown(s)
+
+
+# @scenario SC-ai-revert-basket-11
+def test_a_basket_that_is_emptied_at_the_exit_promises_no_more(tmp_path):
+    ws = _ws(tmp_path, "echo new > n.txt", remove="basket", more=FM_DELETE_AT_EXIT)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws).split("in the wastebasket")[-1]
+        assert "   until you quit" in screen.split("Alt-A O")[0], shown(ws.s)
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(60) == 0, shown(s)
+    assert _in_basket(ws) == {} and not list(_basket(ws).iterdir()), _in_basket(ws)
+
+
+# @scenario SC-ai-revert-basket-12
+def test_a_reverts_folder_alone_brings_no_question_at_the_quit(tmp_path):
+    """Who never removes a file himself would be asked at every quit from then on."""
+    ws = _ws(tmp_path, "echo new > n.txt")
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(60) == 0, shown(s)
+    assert _in_basket(ws) == {"ws-reverted/n.txt": "new\n"}, _in_basket(ws)
+
+
+# @scenario SC-ai-revert-basket-13
+def test_the_question_for_his_own_files_empties_all(tmp_path):
+    ws = _ws(tmp_path, "echo new > n.txt")
+    _basket(ws).mkdir(mode=0o700)
+    (_basket(ws) / "removed.txt").write_text("he removed it\n")
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        assert "Empty wastebasket (2)" in ws.quit_question(), shown(s)
+        s.key("e", delay=0.4)
+        s.key("q", delay=0.0)
+        assert s.ended_within(60) == 0, shown(s)
+    assert _in_basket(ws) == {}, _in_basket(ws)
+
+
+# @scenario SC-ai-revert-basket-18
+@GIT
+def test_a_file_linked_in_from_a_store_does_not_go_in(tmp_path, git):
+    """The store has it still; the run's own new file goes in.  Where the system does not tell when a file was made,
+    nothing tells the two apart, and both go in."""
+    told = reports_birth_time(tmp_path)
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "p.js").write_text("a package\n")
+    ws = _ws(tmp_path, "ln ../store/p.js .; echo new > n.txt", git)
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert ALL in screen and "for good" not in screen, screen
+        assert sorted(_in_basket(ws)) == ["ws-reverted/n.txt"] + ([] if told else ["ws-reverted/p.js"]), _in_basket(ws)
+        assert not (ws.dir / "p.js").exists(), screen
+        assert (tmp_path / "store" / "p.js").read_text() == "a package\n"
+
+
+def _loose_over_a_tracked_one(tmp_path, then="", remove=None):
+    """git has d/a.txt; loose.txt it does not have, and the run moves that over the first."""
+    ws = _ws(tmp_path, "mv loose.txt d/a.txt" + then, remove=remove)
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "a.txt").write_text("the old one\n")
+    ws.commit("d/a.txt")
+    (ws.dir / "loose.txt").write_text(HIS)
+    return ws
+
+
+# @scenario SC-ai-revert-basket-19
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("sandbox", [True, False], ids=["sandbox", "no-sandbox"])
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, closed, sandbox):
+    """His only copy: in an open folder it goes into the wastebasket and the old text is back, in a closed one, where no
+    row showed it, it stays.  Where the system does not tell when a file was made, the way back alone has it."""
+    ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
+    if sandbox:
+        del ws.env["XWPE_AI_CONTAIN_FORCE"]
+    told = reports_birth_time(tmp_path)
+    try:
+        with ws.start() as s:
+            _review(ws)
+            screen = _r(ws)
+            text = (ws.dir / "d" / "a.txt").read_text()
+            if not told:
+                assert text == "the old one\n", screen
+                return
+            assert ALL not in screen, screen
+            if closed:
+                assert text == HIS and "kept" in screen and not _in_basket(ws), screen
+                return
+            assert text == "the old one\n" and _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+            assert "1 older file in the wastebasket" in screen and "new file" not in screen.split("reverted;")[1], screen
+            named = "It is in the wastebasket, in ws-reverted."
+            assert named in " ".join("\n".join(pane_text_with_history(s, [named])).split()), shown(s)
+            _again(ws)
+            _r(ws, 2)
+            assert (ws.dir / "d" / "a.txt").read_text() == HIS, shown(s)
+            _again(ws)
+            _r(ws, 3)
+            assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", shown(s)
+        assert _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
+# @scenario SC-ai-revert-basket-21
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@pytest.mark.parametrize("end", ["killed", "he-quit"])
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_at_the_next_start_his_text_over_a_tracked_file_is_kept_too(tmp_path, closed, end):
+    """Another editor shows the review: it opens the closed folder for its look, so the file has a row there too."""
+    ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
+    told = reports_birth_time(tmp_path)
+    try:
+        with ws.start() as s:
+            if end == "killed":
+                ws.ask()
+                ws.owed()
+                assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+                s.kill_editor(signal.SIGKILL)
+            else:
+                _review(ws)
+                s.key(ESC, delay=1.0)
+                s.key(ALT_X, delay=1.0)
+            assert s.ended_within(60) is not None, shown(s)
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r(ws)
+            text = (ws.dir / "d" / "a.txt").read_text()
+            assert text == "the old one\n", screen
+            assert not told or _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+    finally:
+        (ws.dir / "d").chmod(0o755)
+
+
+# @scenario SC-ai-revert-basket-20
+@pytest.mark.parametrize("why", ["in-the-way", "for-good"])
+def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
+    ws = _loose_over_a_tracked_one(tmp_path, remove="now" if why == "for-good" else None)
+    if why == "in-the-way":
+        _basket(ws).write_text("a file is in the way\n")
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        told = reports_birth_time(tmp_path)
+        assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
+        assert not told or ("reverted; 2 kept" in screen and ALL not in screen and "for good" not in screen.split("reverted;")[1]), screen
+
+
+@pytest.fixture
+def other_disk():
+    """A home, and so a wastebasket, on another file system than the project: a file goes in by a copy."""
+    with tempfile.TemporaryDirectory(prefix="xwpe-home-", dir="/dev/shm") as home:
+        yield home
+
+
+def _on_the_other_disk(ws, home, fault):
+    ws.env.update(HOME=home, XWPE_TEST_FAULT=fault)
+    return os.path.join(home, ".wastebasket")
+
+
+def _held(basket):
+    """Every name below the wastebasket, folders and half copies too."""
+    return sorted(os.path.relpath(os.path.join(d, n), basket) for d, ds, fs in os.walk(basket) for n in ds + fs)
+
+
+LARGE = 5000000
+MAKES_LARGE = "mkdir -p b/c; dd if=/dev/zero of=b/c/large.bin bs=1000000 count=5 2>/dev/null"
+
+
+def _esc_in_the_copy(ws, count):
+    """r, and Esc once the box says that it works: the copy of the file is all there is to wait for."""
+    line = gui_owner.box_open_line(gui_owner.REVERT_BOX)
+    opened = ws.trace().count(line)
+    ws.answer("r")
+    assert wait_trace(ws.s, ws.ai, line, 60, count=opened + 1), ws.trace()[-1500:]
+    ws.s.key(ESC, delay=0.0)
+    assert wait_until(ws.s, lambda: ws.trace().count("changeset revert all failed=") >= count, 60, what="the end of r"), shown(ws.s)
+    ws.s._drain(0.5)
+    assert "changeset revert wait stopped by key" in ws.trace(), ws.trace()[-1500:]
+    return shown(ws.s)
+
+
+# @scenario SC-ai-revert-basket-14
+@SECOND_DISK
+def test_esc_in_the_copy_to_another_disk_leaves_the_file_whole_at_its_place(tmp_path, other_disk):
+    ws = _ws(tmp_path, MAKES_LARGE)
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:20")
+    with ws.start() as s:
+        _review(ws)
+        screen = _esc_in_the_copy(ws, 1)
+        assert (ws.dir / "b/c/large.bin").stat().st_size == LARGE and _held(basket) == [], _held(basket)
+        assert ALL not in screen and "in the wastebasket" not in screen, screen
+        ws.opens(count=2)                     # what r did not reach is shown to him again
+        _r(ws, 2)
+        assert _held(basket)[-1] == "ws-reverted/b/c/large.bin" and not (ws.dir / "b/c/large.bin").exists(), shown(s)
+
+
+# @scenario SC-ai-revert-basket-15
+@SECOND_DISK
+def test_esc_in_the_way_back_from_another_disk_leaves_the_file_in_the_basket(tmp_path, other_disk):
+    ws = _ws(tmp_path, MAKES_LARGE)
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:20")
+    kept = os.path.join(basket, "ws-reverted", "b", "c", "large.bin")
+    with ws.start() as s:
+        _review(ws)
+        _r(ws, 1)
+        _again(ws)
+        _esc_in_the_copy(ws, 2)
+        assert os.path.getsize(kept) == LARGE, _held(basket)
+        assert [p for p in ws.dir.rglob("*large.bin*")] == [], shown(s)
+        _again(ws)
+        _r(ws, 3)
+        assert (ws.dir / "b/c/large.bin").stat().st_size == LARGE and _held(basket) == [], shown(s)
+
+
+# @scenario SC-ai-revert-basket-16
+@SECOND_DISK
+def test_a_full_disk_leaves_the_file_and_nothing_half(tmp_path, other_disk):
+    """The disk is full in the middle of the copy."""
+    ws = _ws(tmp_path, "mkdir -p b/c; dd if=/dev/zero of=b/c/some.bin bs=100000 count=1 2>/dev/null")
+    basket = _on_the_other_disk(ws, other_disk, "copy-no-room:3")
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert (ws.dir / "b/c/some.bin").stat().st_size == 100000 and _held(basket) == [], _held(basket)
+        assert ALL not in screen and "some.bin" in screen and "No space left" in " ".join(screen.split()), screen
+
+
+# @scenario SC-ai-revert-basket-17
+@SECOND_DISK
+def test_what_goes_over_the_reviews_limit_stays_and_is_named(tmp_path, other_disk):
+    """A limit of 1500 bytes stands for the 256 MB: the first of two files goes in, the second stays."""
+    ws = _ws(tmp_path, "for i in 1 2; do dd if=/dev/zero of=n$i.bin bs=1000 count=1 2>/dev/null; done")
+    basket = _on_the_other_disk(ws, other_disk, "heap-all-max:1500")
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert _held(basket) == ["ws-reverted", "ws-reverted/n1.bin"], _held(basket)
+        assert not (ws.dir / "n1.bin").exists() and (ws.dir / "n2.bin").stat().st_size == 1000
+        assert ALL not in screen and "n2.bin" in screen and "1 new file in the wastebasket" in screen, screen
+        assert "256 MB in all" in ws.trace() or "256" in screen, screen

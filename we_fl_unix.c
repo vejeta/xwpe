@@ -3058,9 +3058,7 @@ int WpeShowWastebasket(FENSTER *f)
  */
 int WpeWastebasketEmptyAtExit(FENSTER *f)
 {
-  int mode = f->ed->flopt;
-
-  if((mode & FM_PROMPT_DELETE) || !(mode & FM_DELETE_AT_EXIT))
+  if(!FM_EMPTIES_AT_EXIT(f->ed->flopt))
     return(0);
   return(WpeDelWastebasket(f));
 }
@@ -3091,10 +3089,12 @@ static int fm_folder_has_entries(const char *path)
 
 /**
  * fm_wastebasket_entries - How many entries the wastebasket holds now.
+ * @own: receives how many of them the user removed, all but the folders of
+ * the assistant's reverts.
  * Return: their number; 0 for an empty one, one that is not there and one
  * that cannot be read.  Only looks: it never makes the folder.
  */
-static int fm_wastebasket_entries(void)
+static int fm_wastebasket_entries(int *own)
 {
   WpeReadAsk     ask = WPE_READ_ASK_FOLDER(FM_FOLDER_WHAT);
   WpeReadOutcome o;
@@ -3103,6 +3103,7 @@ static int fm_wastebasket_entries(void)
   struct dirent *e;
   int            n = 0;
 
+  *own = 0;
   if(wpe_user_home(home, sizeof home) != 0 ||
      wpe_path_join(path, sizeof path, home, WPE_FILEOP_WASTEBASKET) != 0)
     return(0);
@@ -3111,21 +3112,31 @@ static int fm_wastebasket_entries(void)
     return(0);
   while((e = readdir(d)) != NULL)
     if(strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+    {
       n++;
+      *own += !wpe_fileop_heap_is_one(dirfd(d), e->d_name);
+    }
   closedir(d);
   return(n);
 }
 
 /**
  * fm_wastebasket_count - How many entries the quit's question is about.
- * Return: the entries when the option is "prompt", else 0: "delete at exit"
- * has always removed them without a question.
+ * Return: the entries when the option is "prompt" and the user removed one of
+ * them, else 0: "delete at exit" has always removed them without a question.
+ *
+ * What the user gets: who removes nothing in the File Manager is not asked at
+ * every quit because a revert put a file there.  When the question comes, it
+ * is about all there is, for it empties all.
  */
 static int fm_wastebasket_count(void)
 {
+  int own, n;
+
   if(WpeEditor == NULL || !(WpeEditor->flopt & FM_PROMPT_DELETE))
     return(0);
-  return(fm_wastebasket_entries());
+  n = fm_wastebasket_entries(&own);
+  return(own > 0 ? n : 0);
 }
 
 /**

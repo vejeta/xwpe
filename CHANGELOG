@@ -591,6 +591,10 @@ Bugs fixed in 1.6.x:
   checkpoint holds.  Before, r left most of them ("336 kept").  The list of what a run
   changed is on disk sooner, and the wait after a run over many files is shorter.
   Rows: tests/test_ai_open_run_after.py.
+* When you left the editor, or it was killed, with the review of a run that closed a
+  folder (chmod 000) still waiting, r at the next start puts back what the run changed
+  in that folder, in a git repository.  Before, r opened the folder and said "not
+  seen", and the old texts were gone.  Rows: tests/test_ai_revert_bits.py.
 * A folder that a command of the assistant made and closed (chmod 000) is a row of the
   review, "new folder, closed".  r leaves it and names it, for nobody has seen what is
   in it; f opens it and shows that.  In a git repository nothing named it.
@@ -606,7 +610,12 @@ Bugs fixed in 1.6.x:
   folder (a program that still had it open, another name of the file), and one the run
   had made unreadable.  r takes a file away only when the review showed it: a new one it
   meets in such a folder can be yours, moved there by the command, so it stays and is
-  named.  f opens the folder and shows its files.
+  named.  f opens the folder and shows its files.  A file of yours that the command moved
+  over a tracked one there stays and is named too: r wrote the old text over it, and
+  said ALL.  r no longer says ALL when a folder the run made stays because you made an
+  empty folder in it, nor at the next start when the review had stopped at 2000 files.
+  The run's empty folders stayed behind an ALL, always at the next start and else when
+  no file had been in them.  r takes them away now, and names one that must stay.
   A read-only file that the run rewrote has its text back and stays read-only, and so
   do the files of a read-only folder.  What could not be put back is counted as "not
   put back", no longer as "kept".  A folder that could not be read is said so; the
@@ -614,6 +623,14 @@ Bugs fixed in 1.6.x:
 * In a project that is a folder below the top of its git repository, the review lists the
   new text of a file whose mode a command changed too.  It was compared with a file of
   the same name at the top, and could be missing.  Rows: tests/test_ai_revert_bits.py.
+* The new files r takes away go to the wastebasket, into a folder named after the project
+  ("proj-reverted"), at the paths they had.  One of them can be yours: a command may have
+  moved it in from another disk.  When the File Manager deletes for good, r does too and
+  says so.  What the assistant wrote with its own tools is not kept there.  The quit asks
+  about the wastebasket only when it holds something you removed yourself.  A file of
+  yours that git does not have, and that a command moved over one it has, goes there too
+  before the old text comes back, also when the review is answered at the next start; r
+  wrote over it, and it was the only one.  Rows: tests/test_ai_revert_basket.py.
 * A file of yours that a command moved into the project from outside is no longer taken
   for a new one of the assistant's: its row says "moved here", and r leaves it.  r took
   it away, and it was the only one.  Files that a package tool linked in from its store

@@ -80,11 +80,14 @@ def test_the_letters_before_the_caret_stay_in_sight(tmp_path, box, cols, text):
 
 
 # @scenario SC-dialog-field-long-02
-def test_a_smaller_screen_keeps_the_letters_before_the_caret(tmp_path):
-    s = _open(tmp_path, _find, 120)
+@pytest.mark.parametrize("box,cols", [pytest.param(_find, 60, id="find-60"), pytest.param(_task, 60, id="task-60", marks=AI),
+                                      pytest.param(_task, 44, id="task-44", marks=AI)])
+def test_a_smaller_screen_keeps_the_letters_before_the_caret(tmp_path, box, cols):
+    """At 44 columns the box of the task is narrower than its fields are made."""
+    s = _open(tmp_path, box, 120)
     try:
         s.key(PLAIN[:60], delay=0.6)
-        s.resize(60, 24)
+        s.resize(cols, 24)
         s._drain(1.0)
         _shows(s, PLAIN[60 - SEEN:60], "the field on the smaller screen")
         s.key("ZZ", delay=0.4)

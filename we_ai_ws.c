@@ -51,6 +51,8 @@
 #include "we_fmt.h"
 #include "we_seen.h"
 #include "we_testseam.h"
+#include "we_fileop.h"
+#include "options.h"
 
 #include <stdlib.h>
 #include <stdarg.h>
@@ -628,6 +630,8 @@ static int           ck_seen;
 static unsigned long ck_serial;        /* counts the checkpoints: another number is another run's */
 static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_ai_kept.h) */
 static int           ck_back_way;      /* what the held list undoes: 0 none, else WS_BACK_* */
+#define WS_BACK_REVERTED 1             /* his revert: r brings the assistant's work back */
+#define WS_BACK_BROUGHT  2             /* that in its turn: r reverts it again */
 #define WS_LOOK_NONE (-1)
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
 static int           ck_look_unknown;  /* how many places the last look could not see */
@@ -754,8 +758,17 @@ static int  ws_bits_differ(const char *path);
 static int  ws_is_just_opened(const char *path);
 static int  ws_bits_name_order(const void *a, const void *b);
 static int  ws_folder_is_the_runs(const char *path);
+static int  ws_is_his_in_its_place(const char *path);
+static int  ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown);
+static int  ws_his_goes_to_basket(FENSTER *f, const char *path);
+static int  ws_his_came_back(FENSTER *f, const char *path, int rc);
 static void ws_visit_new_closed(const char *path, void *data);
 static void ws_new_closed_forget(void);
+static void ws_folders_read_back(void);
+static void ws_visit_any_folder(const char *path, void *data);
+/** What a walk of the workspace calls for each file, or for each folder. */
+typedef void (*WsWalkVisit)(const char *path, void *data);
+static int  ws_walk_tree(const char *top, WsWalkVisit visit, WsWalkVisit visit_dir, void *data);
 static int  ws_bits_now(const char *path, mode_t *bits, WpeSeen *look);
 static int  ws_is_out_of_reach(const char *path);
 static int  ws_note_was_there(const WpeCkNote *now);
@@ -1080,6 +1093,14 @@ static void ws_name_own_place(WpeOwnKind kind, WpeOwnHow how)
  if (wpe_own_dir(kind, NULL, how, &own, &o) == 0) wpe_own_place(own.path);
 }
 
+/** ws_name_wastebasket - The wastebasket is no part of a project that is the home folder: no review lists it.  One that is not there is not made. */
+static void ws_name_wastebasket(void)
+{
+ char home[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (wpe_user_home(home, sizeof home) == 0 && wpe_path_join(path, sizeof path, home, WPE_FILEOP_WASTEBASKET) == 0) wpe_own_place(path);
+}
+
 /**
  * ws_name_own_places - Name the folders the editor keeps its own files in, once per run.
  *
@@ -1097,6 +1118,7 @@ static void ws_name_own_places(void)
 {
  ws_name_own_place(WPE_OWN_STATE, WPE_OWN_MAKE);
  ws_name_own_place(WPE_OWN_RUN, WPE_OWN_LOOK);
+ ws_name_wastebasket();
 }
 
 /**
@@ -2570,6 +2592,10 @@ static int ws_image_store_ready(FENSTER *f)
 #define WS_OPEN_STEER_LEAF "steer"
 /** The permission bits of the files git tracked then (we_ai_bits.h). */
 #define WS_OPEN_BITS_LEAF "bits"
+/** Which objects those files were. */
+#define WS_OPEN_OBJECTS_LEAF "objects"
+/** The folders there were then, as a list of we_ai_kept.h with no file. */
+#define WS_OPEN_FOLDERS_LEAF "folders"
 #define WS_OPEN_NOT_WHOLE \
  "[AI] if the editor is killed during this run, its next start cannot name every file the run changed: what it needs could not be written."
 /** A line that the write after it relies on is on the disk before that write. */
@@ -2602,6 +2628,8 @@ static void ws_cut_forget(void)
 
 static char *ws_hash_steer_text(void);
 static char *ws_bits_text(void);
+static char *ws_objects_text(void);
+static char *ws_folders_text(void);
 
 /** ws_open_path - The path of a file of the open run in the checkpoint's folder.  Return: 0, or -1. */
 static int ws_open_path(const char *leaf, char *out, size_t n)
@@ -2703,6 +2731,26 @@ static int ws_open_steer_write(void)
  return rc;
 }
 
+/** ws_open_objects_write - Put down which objects the files git tracks are, so that the next editor too knows his file in the place of one. */
+static void ws_open_objects_write(void)
+{
+ char path[WPE_PATH_SIZE], *text = ws_objects_text();
+
+ if (text && (ws_open_path(WS_OPEN_OBJECTS_LEAF, path, sizeof path) != 0 || wpe_journal_write_whole(path, text, strlen(text)) != 0))
+  wpe_ai_trace("open run: the tracked objects could not be written");
+ free(text);
+}
+
+/** ws_open_folders_write - Put down which folders there are, so that the next editor too tells those the run makes. */
+static void ws_open_folders_write(void)
+{
+ char path[WPE_PATH_SIZE], *text = ws_folders_text();
+
+ if (text && (ws_open_path(WS_OPEN_FOLDERS_LEAF, path, sizeof path) != 0 || wpe_journal_write_whole(path, text, strlen(text)) != 0))
+  wpe_ai_trace("open run: the folders could not be written");
+ free(text);
+}
+
 /** ws_open_bits_write - Put the permission bits of the files git tracks into the folder.  Return: 0, or -1. */
 static int ws_open_bits_write(void)
 {
@@ -2732,6 +2780,8 @@ static void ws_open_begin(FENSTER *f)
  if (ck_mode == WS_CK_GIT) base = ws_open_base_write();
  if (ck_mode == WS_CK_GIT && ws_open_steer_write() != 0) wpe_ai_trace("open run: what steers git is not whole");
  if (ck_mode == WS_CK_GIT && ws_open_bits_write() != 0) wpe_ai_trace("open run: the permission bits could not be written");
+ if (ck_mode == WS_CK_GIT) ws_open_objects_write();
+ ws_open_folders_write();
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
@@ -2753,6 +2803,8 @@ static void ws_open_end(void)
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_STEER_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BITS_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_OBJECTS_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_FOLDERS_LEAF);
 }
 
 /** wpe_ai_checkpoint_run_over - See we_ai.h. */
@@ -2770,14 +2822,18 @@ void wpe_ai_checkpoint_run_rests(void)
 /** ws_open_rest_say - The kept list is whole: when nothing of the run is at work, the next editor takes the list and not this file. */
 static void ws_open_rest_say(void)
 {
- if (!ws_open_stands || !ws_open_rests || ws_open_rest_said) return;
- ws_open_add(wpe_openrun_line_quiet(1), WS_OPEN_LATER);
- ws_open_rest_said = 1;
+ int rest = ws_open_rests ? WPE_OPENRUN_RESTS : 0;
+
+ if (ws_open_run_over) rest = WPE_OPENRUN_OVER;
+ if (!ws_open_stands || ws_open_rest_said >= rest) return;
+ ws_open_add(wpe_openrun_line_quiet(rest), WS_OPEN_LATER);
+ ws_open_rest_said = rest;
 }
 
 /** ws_open_rest_over - The run may write again, and the list does not tell all any more.  Said before it does. */
 static void ws_open_rest_over(void)
 {
+ if (ws_open_run_over) return;       /* that run writes no more: what stands of it is for its closed folders (ws_kept_tells_all) */
  if (ws_open_rest_said) ws_open_add(wpe_openrun_line_quiet(0), WS_OPEN_NOW);
  if (ws_open_rest_said && !ws_open_stands && ck_kept.n == 0) ws_open_end();      /* it would say that nothing was changed; /runs names the folder */
  ws_open_rests = ws_open_rest_said = 0;
@@ -4692,9 +4748,117 @@ static void ws_bits_rows_forget(void)
  ck_bits_names_n = 0;
 }
 
+/** Which object a file is on this system. */
+typedef struct { unsigned long long dev, ino; } WsObject;
+static WsObject  *ck_objects;                    /* those of the tracked files at the checkpoint, sorted */
+static int        ck_objects_n, ck_objects_cap;
+static unsigned long long ck_objects_dev;        /* they were read back: only those of this file system are known; else 0 */
+
+/** ws_object_order - Two objects, for qsort and bsearch. */
+static int ws_object_order(const void *a, const void *b)
+{
+ const WsObject *x = a, *y = b;
+
+ if (x->dev != y->dev) return x->dev < y->dev ? -1 : 1;
+ return (x->ino > y->ino) - (x->ino < y->ino);
+}
+
+/** ws_object_add - One more object.  Return: 0, or -1 out of memory. */
+static int ws_object_add(const WsObject *o)
+{
+ if (ck_objects_n == ck_objects_cap) {
+  int cap = ck_objects_cap ? ck_objects_cap * 2 : 1024;
+  WsObject *grown = realloc(ck_objects, (size_t)cap * sizeof *grown);
+
+  if (!grown) return -1;
+  ck_objects = grown;
+  ck_objects_cap = cap;
+ }
+ ck_objects[ck_objects_n++] = *o;
+ return 0;
+}
+
+/** ws_object_note - Remember which object a tracked file is.  Return: 0, or -1 out of memory. */
+static int ws_object_note(const WpeSeen *look)
+{
+ WsObject o;
+
+ return wpe_seen_object_key(look, &o.dev, &o.ino) ? ws_object_add(&o) : 0;
+}
+
+/** ws_object_was_tracked - Was this object a file git tracked at the checkpoint, under whatever name?  Yes for one nobody can tell of. */
+static int ws_object_was_tracked(const WpeSeen *look)
+{
+ WsObject o;
+
+ if (ck_objects_n == 0 || !wpe_seen_object_key(look, &o.dev, &o.ino)) return 1;
+ if (ck_objects_dev && o.dev != ck_objects_dev) return 1;
+ return bsearch(&o, ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order) != NULL;
+}
+
+/** ws_objects_forget - Nobody can say which objects the checkpoint saw. */
+static void ws_objects_forget(void)
+{
+ free(ck_objects);
+ ck_objects = NULL;
+ ck_objects_n = ck_objects_cap = 0;
+ ck_objects_dev = 0;
+}
+
+/** The first and the last line of the objects as text. */
+#define WS_OBJECTS_FIRST "xwpe tracked objects 1\n"
+#define WS_OBJECTS_LAST  "end\n"
+
+/**
+ * ws_objects_text - The objects for the next editor, malloc'd; NULL when there are none.
+ *
+ * A restart can give the disk another number, so the numbers are those of the project's own file system alone.
+ */
+static char *ws_objects_text(void)
+{
+ WpeFmtText t;
+ WpeSeen root;
+ WsObject here;
+ int i;
+
+ if (ck_objects_n == 0 || wpe_seen_look_name(ck_rdir, 0, &root) != 0 || !wpe_seen_object_key(&root, &here.dev, &here.ino)) return NULL;
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, WS_OBJECTS_FIRST);
+ for (i = 0; i < ck_objects_n; i++)
+  if (ck_objects[i].dev == here.dev) wpe_fmt_add(&t, "%llx\n", ck_objects[i].ino);
+ wpe_fmt_add(&t, WS_OBJECTS_LAST);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** ws_objects_take - The objects from their text.  Return: 0, or -1 when it is not whole: then nobody can say. */
+static int ws_objects_take(const char *text)
+{
+ const char *at = text + sizeof WS_OBJECTS_FIRST - 1;
+ WpeSeen root;
+ WsObject here;
+ char *end;
+
+ ws_objects_forget();
+ if (strncmp(text, WS_OBJECTS_FIRST, sizeof WS_OBJECTS_FIRST - 1) != 0 || wpe_seen_look_name(ck_rdir, 0, &root) != 0 ||
+     !wpe_seen_object_key(&root, &here.dev, &here.ino)) return -1;
+ while (isxdigit((unsigned char)*at) && strcmp(at, WS_OBJECTS_LAST) != 0) {
+  here.ino = strtoull(at, &end, 16);
+  if (*end != '\n' || ws_object_add(&here) != 0) break;
+  at = end + 1;
+ }
+ if (strcmp(at, WS_OBJECTS_LAST) != 0) {
+  ws_objects_forget();
+  return -1;
+ }
+ if (ck_objects_n > 0) qsort(ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
+ ck_objects_dev = here.dev;
+ return 0;
+}
+
 /** ws_bits_forget - Another checkpoint takes the place. */
 static void ws_bits_forget(void)
 {
+ ws_objects_forget();
  wpe_bits_free(&ck_bits);
  ws_bits_rows_forget();
  free(ck_bits_rows);
@@ -4817,7 +4981,7 @@ static int ws_bits_time_over(int i, long began)
 }
 
 /**
- * ws_bits_note_tracked - At the checkpoint: note the bits of the files git tracks.
+ * ws_bits_note_tracked - At the checkpoint: note the bits of the files git tracks, and which objects they are.
  * @names/@n: git's list, which was asked for anyway.
  */
 static void ws_bits_note_tracked(char *const *names, int n)
@@ -4829,9 +4993,11 @@ static void ws_bits_note_tracked(char *const *names, int n)
 
  ws_bits_forget();
  for (i = 0; i < n && !ck_bits.cut; i++) {
-  if (ws_bits_now(names[i], &bits, &look) && wpe_bits_add(&ck_bits, names[i], bits) != 0) ck_bits.cut = 1;
+  if (ws_bits_now(names[i], &bits, &look) && (wpe_bits_add(&ck_bits, names[i], bits) != 0 || ws_object_note(&look) != 0)) ck_bits.cut = 1;
   if (ws_bits_time_over(i, began)) ck_bits.cut = 1;
  }
+ if (ck_bits.cut) ws_objects_forget();           /* some of them say nothing: a file that is not among them may be one of his all the same */
+ if (ck_objects_n > 0) qsort(ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
  wpe_bits_settle(&ck_bits);
  wpe_ai_trace("bits noted files=%ld others=%d cut=%d ms=%ld", ck_bits.looked, ck_bits.n, ck_bits.cut, ws_now_ms() - began);
 }
@@ -4918,6 +5084,10 @@ static void ws_bits_read_back(void)
  ws_bits_forget();
  if (ws_open_path(WS_OPEN_BITS_LEAF, path, sizeof path) == 0 && wpe_journal_read(path, &text, &len, &why) == 0 &&
      (strlen(text) != len || wpe_bits_read(&ck_bits, text, ck_rdir, ck_dir) != 0)) wpe_ai_trace("open run: the permission bits cannot be read");
+ free(text);
+ text = NULL;
+ if (ws_open_path(WS_OPEN_OBJECTS_LEAF, path, sizeof path) == 0 && wpe_journal_read(path, &text, &len, &why) == 0 &&
+     (strlen(text) != len || ws_objects_take(text) != 0)) wpe_ai_trace("open run: the tracked objects cannot be read");
  free(text);
 }
 
@@ -5038,10 +5208,17 @@ static void ws_closed_folder_seen(const char *path, mode_t was, void *data)
    that steer git says which ones it met. */
 static char **ws_new_closed;
 static int    ws_new_closed_n, ws_new_closed_cap;
+static int    ck_hash_then_ok;       /* (below) the walk at the checkpoint was whole */
+static char **ws_new_folders;        /* all folders the run made: the kept list names them */
+static int    ws_new_folders_n, ws_new_folders_cap;
+static WpeKeptList ck_folders_then;  /* the folders there were at the checkpoint, by name; its root is the workspace as it was opened */
 
 /** ws_new_closed_forget - A new walk begins. */
 static void ws_new_closed_forget(void)
 {
+ wpe_ai_free_list(ws_new_folders, ws_new_folders_n);
+ ws_new_folders = NULL;
+ ws_new_folders_n = ws_new_folders_cap = 0;
  wpe_ai_free_list(ws_new_closed, ws_new_closed_n);
  ws_new_closed = NULL;
  ws_new_closed_n = ws_new_closed_cap = 0;
@@ -5051,8 +5228,108 @@ static void ws_new_closed_forget(void)
 static void ws_visit_new_closed(const char *path, void *data)
 {
  (void)data;
- if (ck_mode != WS_CK_KEPT && ws_folder_is_closed(path) && ws_folder_is_the_runs(path))
+ if (ck_mode == WS_CK_KEPT) return;
+ ws_visit_any_folder(path, NULL);
+ if (ws_folder_is_closed(path) && ws_folder_is_the_runs(path))
   ws_list_push(&ws_new_closed, &ws_new_closed_n, &ws_new_closed_cap, ws_strdup(path));
+}
+
+/** ws_folder_then_add - One more folder the checkpoint saw.  @data: the list. */
+static void ws_folder_then_add(const char *path, mode_t was, void *data)
+{
+ (void)was;
+ (void)wpe_kept_add_folder(data, path, 0);
+}
+
+/** ws_folder_order - Two folders by name, for qsort and bsearch. */
+static int ws_folder_order(const void *a, const void *b)
+{
+ return strcmp(((const WpeKeptFolder *)a)->path, ((const WpeKeptFolder *)b)->path);
+}
+
+/** ws_folders_then_take - The folders of the checkpoint, by name.  Of a run that was cut off they are those its editor wrote down. */
+static void ws_folders_then_take(void)
+{
+ if (ws_cut.waits) return;
+ wpe_kept_free(&ck_folders_then);
+ if (ck_hash_then_ok && wpe_kept_begin(&ck_folders_then, ck_dir) == 0) wpe_ckrec_each_folder(ck_rec, ws_folder_then_add, &ck_folders_then);
+ if (ck_folders_then.folders > 0) qsort(ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof *ck_folders_then.folder, ws_folder_order);
+}
+
+/** ws_folder_was_then - Did the checkpoint see this folder?  Yes when nobody can tell: no folder is taken for the run's without a reason. */
+static int ws_folder_was_then(const char *path)
+{
+ WpeKeptFolder one = { (char *)path, 0 };
+
+ return ck_folders_then.folders == 0 ||
+        bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order) != NULL;
+}
+
+/** ws_folders_text - The folders of the checkpoint for the next editor, malloc'd; NULL when they are not all known. */
+static char *ws_folders_text(void)
+{
+ ws_folders_then_take();
+ return ck_folders_then.folders > 0 ? wpe_kept_text(&ck_folders_then) : NULL;
+}
+
+/** ws_folders_read_back - Take the folders the other editor's checkpoint saw.  The workspace opened by another name has none of these names. */
+static void ws_folders_read_back(void)
+{
+ char path[WPE_PATH_SIZE], *text = NULL;
+ const char *why;
+ size_t len;
+
+ wpe_kept_free(&ck_folders_then);
+ if (ws_open_path(WS_OPEN_FOLDERS_LEAF, path, sizeof path) != 0 || wpe_journal_read(path, &text, &len, &why) != 0) return;
+ if (strlen(text) != len || wpe_kept_read(&ck_folders_then, text) != 0) wpe_ai_trace("open run: the folders cannot be read");
+ free(text);
+ if (ck_folders_then.root && strcmp(ck_folders_then.root, ck_dir) != 0) wpe_kept_free(&ck_folders_then);
+ if (ck_folders_then.folders > 0) qsort(ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof *ck_folders_then.folder, ws_folder_order);
+}
+
+/** ws_new_folders_judge - The walk is over: of the folders it met those stay in the list that the run made. */
+static void ws_new_folders_judge(void)
+{
+ int i, to = 0;
+
+ if (ws_new_folders_n == 0) return;
+ ws_folders_then_take();
+ for (i = 0; i < ws_new_folders_n; i++) {
+  if (ws_folder_was_then(ws_new_folders[i])) free(ws_new_folders[i]);
+  else ws_new_folders[to++] = ws_new_folders[i];
+ }
+ ws_new_folders_n = to;
+}
+
+/** ws_visit_no_file - A walk that asks for folders alone met a file. */
+static void ws_visit_no_file(const char *path, void *data)
+{
+ (void)path;
+ (void)data;
+}
+
+/** ws_visit_any_folder - The walk met a folder: whose it is, is judged when the walk is over. */
+static void ws_visit_any_folder(const char *path, void *data)
+{
+ (void)data;
+ ws_list_push(&ws_new_folders, &ws_new_folders_n, &ws_new_folders_cap, ws_strdup(path));
+}
+
+/** ws_new_folders_find - Which folders did the run make?  For a look with no walk of its own: with no git, nothing steers one. */
+static void ws_new_folders_find(void)
+{
+ ws_new_closed_forget();
+ (void)ws_walk_tree(ck_dir, ws_visit_no_file, ws_visit_any_folder, NULL);
+ ws_new_folders_judge();
+}
+
+/** ws_kept_folders - Put the folders the run made into the list; @asks: they may be the user's.  Return: 0, or -1 out of memory. */
+static int ws_kept_folders(WpeKeptList *l, int asks)
+{
+ int i;
+
+ for (i = 0; i < ws_new_folders_n; i++) if (wpe_kept_add_folder(l, ws_new_folders[i], asks) != 0) return -1;
+ return 0;
 }
 
 /** ws_is_new_closed - Is this folder one of them, and closed still? */
@@ -8031,6 +8308,152 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
  return rc;
 }
 
+/* ---- what r takes away goes to the wastebasket ---------------------------
+   A new file can be one of his that a command moved in from another disk: nothing tells it from the run's.  So a file
+   r takes away goes where he looks for a file that is gone, into one folder for each review (wpe_fileop_heap_take).  A
+   text the assistant wrote itself does not: it is in the run's record.  When his File Manager deletes for good, r does. */
+static WpeFileOpHeap ws_heap = { .fd = -1 };
+static int           ws_heap_in;        /* since the last line about it: files that went in */
+static int           ws_heap_his;       /* and files of his that stood in the place of an old one */
+static int           ws_heap_deleted;   /* and files that were deleted for good */
+static int           ws_heap_took;      /* the file r is at went in */
+static int           ws_heap_stopped;   /* Esc ended the copy of the file r is at: it is where it was, as if r had not come to it */
+#define WS_HEAP_LEAF "basket"            /* the folder's name, in the checkpoint's folder, for an editor that is killed */
+
+/** ws_basket_wanted - Does he want what is removed in the wastebasket?  Options > File Manager says it. */
+static int ws_basket_wanted(void)
+{
+ return WpeEditor == NULL || (WpeEditor->flopt & FM_REMOVE_INTO_WB) != 0;
+}
+
+/** ws_heap_ready - Have this review's folder in the wastebasket, and its name written down before a file goes in.  Return: 0, or -1 (said). */
+static int ws_heap_ready(FENSTER *f, const char *path)
+{
+ WpeFileOpOutcome o;
+ char at[WPE_PATH_SIZE];
+ const char *slash = strrchr(ck_dir, '/');
+
+ if (ws_heap.fd >= 0) return 0;
+ if (wpe_fileop_heap_make(&ws_heap, slash && slash[1] ? slash + 1 : "home", &o) != 0)
+  return ws_revert_failed(f, "move to the wastebasket", path, strerror(o.err ? o.err : EIO));
+ ws_name_wastebasket();                    /* it may be new, and the project may be the home */
+ if (ws_open_path(WS_HEAP_LEAF, at, sizeof at) == 0 && wpe_journal_write_whole(at, ws_heap.name, strlen(ws_heap.name)) != 0)
+  wpe_ai_trace("revert basket: not written down %s", ws_heap.name);
+ wpe_ai_trace("revert basket %s", ws_heap.path);
+ return 0;
+}
+
+/** ws_heap_refused - Say why a file did not go into the wastebasket: it stays.  Return: -1. */
+static int ws_heap_refused(FENSTER *f, const char *path, const WpeFileOpOutcome *o)
+{
+ if (o->step == WPE_FILEOP_STEP_CHANGED && o->dst[0])
+  return ws_revert_failed(f, "tell whose the file is that took the name of", path, ws_heap.name);
+ if (o->step == WPE_FILEOP_STEP_CHANGED) return ws_revert_left_since(f, path);
+ ws_heap_stopped = o->step == WPE_FILEOP_STEP_STOPPED;
+ if (ws_heap_stopped) return ws_revert_failed(f, "move to the wastebasket", path, "stopped");
+ if (o->err == EFBIG) {
+  char why[120];
+
+  WPE_FMT_SHOWN(why, "that is another disk, and r copies at most %lld MB a file and %lld MB in all",
+                WPE_FILEOP_HEAP_FILE_MAX >> 20, WPE_FILEOP_HEAP_ALL_MAX >> 20);
+  return ws_revert_failed(f, "move to the wastebasket", path, why);
+ }
+ return ws_revert_failed(f, "move to the wastebasket", path, strerror(o->err ? o->err : EIO));
+}
+
+/**
+ * ws_take_judged - Take away the file r has judged, through the folder it holds open.
+ * @f: any window of the editor; @path: the file; @dirfd/@leaf: where it is; @judged: the look it was judged by;
+ * @own_text: its text is the assistant's own, or is held elsewhere: the wastebasket does not need it.
+ * Return: 0 when it is gone from its place, -1 when it stays (said).
+ */
+static int ws_take_judged(FENSTER *f, const char *path, int dirfd, const char *leaf, const WpeSeen *judged, int own_text)
+{
+ const char *rel = ws_workspace_rel(path);
+ WpeFileOpOutcome o;
+
+ ws_heap_took = 0;
+ if (own_text || !ws_basket_wanted()) {
+  if (wpe_write_unlink_at(dirfd, leaf) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
+  if (!own_text) ws_heap_deleted++;
+  return 0;
+ }
+ if (ws_heap_ready(f, path) != 0) return -1;
+ if (wpe_fileop_heap_take(&ws_heap, dirfd, leaf, rel ? rel : leaf, judged, &o) != 0) return ws_heap_refused(f, path, &o);
+ ws_heap_in++;
+ ws_heap_took = 1;
+ return 0;
+}
+
+/**
+ * ws_heap_give_back - The way back: take a file out of the wastebasket again.
+ * Return: 1 when it is back; 0 when it is not there as r left it, and its copy has to do; -1 when Esc stopped it (said).
+ */
+static int ws_heap_give_back(FENSTER *f, const char *path)
+{
+ const char *rel = ws_workspace_rel(path);
+ WpeFileOpOutcome o;
+ char leaf[WPE_PATH_SIZE];
+ int dirfd, rc;
+
+ if (ws_heap.fd < 0 || !rel || ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1) <= 0) return 0;
+ rc = wpe_fileop_heap_give(&ws_heap, rel, dirfd, leaf, &o);
+ close(dirfd);
+ ws_heap_stopped = rc != 0 && o.step == WPE_FILEOP_STEP_STOPPED;
+ if (rc != 0) return ws_heap_stopped ? ws_revert_failed(f, "restore", path, "stopped") : 0;
+ if (ws_heap.files <= 0) wpe_fileop_heap_close(&ws_heap);
+ wpe_ai_trace("revert basket gave back %s", path);
+ return 1;
+}
+
+/** ws_heap_say - The rows after r: where the new files are that it took away.  Short ones, whole in a narrow Messages. */
+static void ws_heap_say(FENSTER *f)
+{
+ char line[WPE_NAME_SIZE + 120];
+
+ if (ws_heap_in + ws_heap_his > 0 && ws_heap.fd >= 0) {
+  if (ws_heap_in > 0) {
+   WPE_FMT_SHOWN(line, "[AI] %d new file%s in the wastebasket", ws_heap_in, ws_heap_in == 1 ? "" : "s");
+   wpe_ai_message(line, f);
+  }
+  if (ws_heap_his > 0) {
+   WPE_FMT_SHOWN(line, "[AI] %d older file%s in the wastebasket", ws_heap_his, ws_heap_his == 1 ? "" : "s");
+   wpe_ai_message(line, f);
+  }
+  WPE_FMT_SHOWN(line, "   in %s", ws_heap.name);
+  wpe_ai_message(line, f);
+  if (WpeEditor && FM_EMPTIES_AT_EXIT(WpeEditor->flopt)) wpe_ai_message("   until you quit", f);
+ }
+ if (ws_heap.files <= 0) wpe_fileop_heap_close(&ws_heap);      /* nothing went in: no empty folder stays */
+ if (ws_heap_deleted > 0) {
+  WPE_FMT_SHOWN(line, "[AI] %d new file%s deleted for good", ws_heap_deleted, ws_heap_deleted == 1 ? "" : "s");
+  wpe_ai_message(line, f);
+  wpe_ai_message("   as Options > File Manager says", f);
+ }
+ wpe_ai_trace("revert basket files=%d his=%d deleted=%d", ws_heap_in, ws_heap_his, ws_heap_deleted);
+ ws_heap_in = ws_heap_his = ws_heap_deleted = 0;
+}
+
+/** ws_heap_settle - The review of an earlier start is opened: did that editor's revert put files into the wastebasket? */
+static void ws_heap_settle(FENSTER *f)
+{
+ char at[WPE_PATH_SIZE], line[WPE_NAME_SIZE + 120], *text = NULL;
+ WpeFileOpOutcome o;
+ const char *why;
+ size_t len;
+
+ if (ck_mode != WS_CK_KEPT || ck_back_way || ws_heap.fd >= 0 || ws_open_path(WS_HEAP_LEAF, at, sizeof at) != 0 ||
+     wpe_journal_read(at, &text, &len, &why) != 0) return;
+ if (wpe_fileop_heap_open(&ws_heap, text, &o) == 0) {
+  ws_heap.files = 1;                       /* so many that it is never taken for an empty one */
+  wpe_ai_message("[AI] an earlier revert was cut off", f);
+  wpe_ai_message("   what it took: in the wastebasket", f);
+  WPE_FMT_SHOWN(line, "   in %s", ws_heap.name);
+  wpe_ai_message(line, f);
+ }
+ free(text);
+}
+
 /**
  * ws_take_away_snapshot - Take away one file the record proves the run made.
  * @f: any window of the editor; @path: the file.
@@ -8039,20 +8462,24 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
 static int ws_take_away_snapshot(FENSTER *f, const char *path)
 {
  WpeCkVerdict v;
+ WsIdent now;
+ WpeSeen judged;
  char leaf[WPE_PATH_SIZE];
+ size_t size;
  int dirfd, opened, rc;
 
  opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf, 0);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "remove", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
- if (!wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
+ ws_ident_take(path, &now, &size);
+ if (wpe_seen_look_at(dirfd, leaf, 0, &judged) != 0 || !wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
   close(dirfd);
   return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
  }
- rc = wpe_write_unlink_at(dirfd, leaf);
+ rc = ws_take_judged(f, path, dirfd, leaf, &judged, wpe_ckrec_is_linked_in(ck_rec, path) ||
+                     (now.what == WS_ID_FILE && ws_ident_look_same(&now, &judged) && wpe_ckrec_is_wrote(ck_rec, path, now.sha)));
  close(dirfd);
- if (rc != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
- return 0;
+ return rc;
 }
 
 /**
@@ -8195,7 +8622,7 @@ static WsKeptNow ws_kept_judge(const WpeKeptFile *k, WsIdent *now)
  case WPE_KEPT_BITS:
   return WS_KEPT_BACK;               /* its text is no matter: the row about the bits is made by ws_rows_of_kept_bits */
  }
- if (as_left && k->what != WPE_KEPT_MADE && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
+ if (as_left && k->what != WPE_KEPT_MADE && !k->in_basket && !ws_kept_copy_is_whole(k)) return WS_KEPT_NO_COPY;
  if (as_left) return k->asks ? WS_KEPT_ASKS : WS_KEPT_AS_LEFT;
  if (k->what != WPE_KEPT_MADE && ws_kept_is_the_copy(k, now)) return WS_KEPT_BACK;
  return WS_KEPT_SINCE;
@@ -8295,6 +8722,14 @@ static void ws_rows_of_kept_bits(ws_change **c, int *n, int *cap, const WpeKeptF
  ws_row_of_bits(c, n, cap, k->path, folder, (mode_t)k->mode, (mode_t)k->left, k->asks ? WPE_CK_BITS_DOUBT : WPE_CK_BITS);
 }
 
+/** ws_is_shut_in - Is a file of the list in a folder that is closed, so that nobody can say how it is? */
+static int ws_is_shut_in(const char *path)
+{
+ WpeSeen look;
+
+ return wpe_seen_look_name(path, 0, &look) != 0 && errno == EACCES;
+}
+
 /**
  * ws_collect_kept - The review's rows for a review kept from an earlier start.
  * @c/@n/@cap: the changeset being built.
@@ -8306,12 +8741,16 @@ static void ws_collect_kept(ws_change **c, int *n, int *cap)
  int i;
 
  wpe_ckrec_now_begin(ck_rec);
+ wpe_ckrec_stopped_then(ck_rec, WPE_CK_THEN, ck_dir, ck_kept.stopped[WPE_CK_THEN]);
+ wpe_ckrec_stopped_then(ck_rec, WPE_CK_NOW, ck_dir, ck_kept.stopped[WPE_CK_NOW]);
  for (i = 0; i < ck_kept.n; i++) {
   const WpeKeptFile *k = &ck_kept.file[i];
   WsIdent now;
-  WsKeptNow stands = ws_kept_judge(k, &now);
+  WsKeptNow stands;
   WpeCkVerdict v;
 
+  if (ws_is_shut_in(k->path)) continue;            /* the folder's own row says so; r opens it and looks again */
+  stands = ws_kept_judge(k, &now);
   if (stands != WS_KEPT_BACK) {
    v = wpe_ckrec_verdict_kept(ws_kept_kind(k, stands, &now), k->path, k->image);
    if (v.kind == WPE_CK_STAYED) ws_rows_of_kept_edit(c, n, cap, k);
@@ -8339,9 +8778,10 @@ static int ws_kept_take_away(FENSTER *f, const char *path, const WpeKeptFile *k,
   close(dirfd);
   return ws_revert_left_since(f, path);
  }
- rc = wpe_write_unlink_at(dirfd, leaf);
+ /* The way back removes again what the run had removed and r brought back: the checkpoint's copy holds that text. */
+ rc = ws_take_judged(f, path, dirfd, leaf, &look, k->own_text || k->linked_in || ck_back_way == WS_BACK_REVERTED);
  close(dirfd);
- return rc == 0 ? 0 : ws_revert_failed(f, "remove", path, strerror(errno));
+ return rc;
 }
 
 /**
@@ -8354,6 +8794,7 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  const WpeKeptFile *k = wpe_kept_find(&ck_kept, path);
  WsIdent now;
  WsKeptNow stands;
+ int back;
 
  if (!k) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  if (!ws_workspace_rel(path)) return ws_revert_failed(f, "restore", path, WS_KEPT_OUTSIDE);
@@ -8362,7 +8803,11 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  if (stands == WS_KEPT_BACK) return 0;
  if (stands != WS_KEPT_AS_LEFT && stands != WS_KEPT_ASKS) return ws_revert_left_since(f, path);      /* one that asks comes here by his word alone */
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, k, &now);
- return ws_restore_snapshot(f, path);
+ if (k->in_basket && (back = ws_heap_give_back(f, path)) != 0) return back > 0 ? 0 : -1;
+ if (!ws_kept_copy_is_whole(k)) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
+ if (!k->his_over) return ws_restore_snapshot(f, path);
+ back = ws_his_goes_to_basket(f, path);
+ return back != 0 ? back : ws_his_came_back(f, path, ws_restore_snapshot(f, path));
 }
 
 /** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
@@ -8456,6 +8901,28 @@ static void ws_kept_old_text(WpeKeptFile *k)
  k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
 }
 
+/**
+ * ws_folder_mark - A digest of a folder as it is now: of which one it is and of its last change, not of what is in it.
+ * @hex: receives it, WPE_KEPT_HEX bytes; "" when there is no folder.
+ *
+ * It stands in the list where a file has the digest of its text.  The next start tells by it that nobody was in a
+ * folder the run closed.
+ */
+static void ws_folder_mark(const char *path, char *hex)
+{
+ long long number[WPE_SEEN_NUMBERS];
+ WpeCkText digest;
+ WpeSeen look;
+ mode_t bits;
+
+ memset(&digest, 0, sizeof digest);
+ if (ws_folder_bits_raw(path, &bits, &look)) {
+  wpe_seen_to_numbers(&look, number);
+  ws_text_of_bytes(&digest, (const char *)number, sizeof number);
+ }
+ (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
@@ -8474,6 +8941,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->folder && !bits && ws_folder_bits_raw(c->path, &closed, &now.seen)) k->mode = k->left = (long)closed;      /* a new one: it had no other bits */
  ws_ident_take(c->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ if (c->folder && ws_folder_is_closed(c->path)) ws_folder_mark(c->path, k->mark);
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
  k->link = now.what == WS_ID_LINK;
@@ -8485,6 +8953,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
  k->gone = now.what == WS_ID_GONE;
  ws_kept_old_text(k);
+ k->his_over = !k->gone && ws_is_his_in_its_place(c->path);
 }
 
 /**
@@ -8499,7 +8968,8 @@ static void ws_opened_take_over(ws_change *c, int n)
  WpeKeptFile k;
  int i;
 
- for (i = 0; ws_opened_n > 0 && ck_kept_current && ck_mode != WS_CK_KEPT && i < n; i++) {
+ if (!ck_kept_current) return;           /* the list is still to be made, from this look: who makes it asks which folders were opened */
+ for (i = 0; ws_opened_n > 0 && ck_mode != WS_CK_KEPT && i < n; i++) {
   if (!ws_is_just_opened(c[i].path) || wpe_kept_find(&ck_kept, c[i].path)) continue;
   if (c[i].folder || ws_bits_forbid_reading(c[i].path)) ws_left_folder_note(c[i].path);      /* a closed one inside it: as the look at the run's end */
   ws_kept_entry(&c[i], &k);
@@ -8508,12 +8978,20 @@ static void ws_opened_take_over(ws_change *c, int n)
  ws_opened_forget();
 }
 
+/** ws_kept_stopped - The list says which look stopped at its limit: the next start has no checkpoint that could tell. */
+static void ws_kept_stopped(WpeKeptList *l)
+{
+ l->stopped[WPE_CK_THEN] = wpe_ckrec_stopped(ck_rec, WPE_CK_THEN);
+ l->stopped[WPE_CK_NOW] = wpe_ckrec_stopped(ck_rec, WPE_CK_NOW);
+}
+
 /** ws_kept_build - The kept list for the rows of a look.  Return: 0, or -1 out of memory. */
 static int ws_kept_build(const ws_change *c, int n, WpeKeptList *l)
 {
  int i;
 
  if (wpe_kept_begin(l, ck_rdir) != 0) return -1;
+ ws_kept_stopped(l);
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
@@ -8521,7 +8999,7 @@ static int ws_kept_build(const ws_change *c, int n, WpeKeptList *l)
   ws_kept_entry(&c[i], &k);
   if (wpe_kept_add(l, &k) != 0) return -1;
  }
- return 0;
+ return ws_kept_folders(l, 0);
 }
 
 /** ws_kept_pending - How many entries of the list wait for a text of git's. */
@@ -8535,17 +9013,31 @@ static int ws_kept_pending(void)
 
 static int ws_look_silent;           /* git did not say everything in the look the list is made from */
 
+/** ws_kept_names_shut - Is a folder in the list that the run left closed?  Nobody saw what is in it. */
+static int ws_kept_names_shut(void)
+{
+ int i;
+
+ for (i = 0; i < ck_kept.n; i++) if (ck_kept.file[i].mark[0]) return 1;
+ return 0;
+}
+
 /**
  * ws_kept_tells_all - The list is of a whole look and is on disk with its old texts, or there is nothing to list.
  *
  * What the user gets: once the run is over the file of the open run goes, so the next start offers a review that
  * waited and not an editor that ended in the middle.  While a session rests between two turns the file says so.
+ * It says so too when the run left a folder closed: the list cannot tell what is in it, and what the checkpoint
+ * holds lets r at the next start give that back.  The answer to the review ends the file then.
  */
 static void ws_kept_tells_all(void)
 {
  if (!ck_kept_current || ws_look_silent || ws_kept_pending() > 0 || (ck_kept_unwritten && ck_kept.n > 0)) return;
- if (ws_open_run_over) ws_open_end();
- else ws_open_rest_say();
+ if (ws_open_run_over && !(ws_open_stands && ws_kept_names_shut())) {
+  ws_open_end();
+  return;
+ }
+ ws_open_rest_say();
 }
 
 /**
@@ -8653,8 +9145,6 @@ static void ws_remains_add(const char *path, int made, int said);
 static int  ws_remains_fresh;        /* what is left of the run was read since the last file was put back */
 
 static WpeKeptList ws_back;        /* the list, while the files are put back */
-#define WS_BACK_REVERTED 1            /* his revert: r brings the assistant's work back */
-#define WS_BACK_BROUGHT  2            /* that in its turn: r reverts it again */
 
 /** ws_back_forget - Another checkpoint takes the place: there is no way back any more. */
 static void ws_back_forget(void)
@@ -8662,6 +9152,7 @@ static void ws_back_forget(void)
  wpe_kept_free(&ws_back);
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
+ wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
  ck_back_way = 0;
 }
 
@@ -8726,8 +9217,10 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
  if (ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
  k->gone = now.what == WS_ID_GONE;
- if (text) {
-  ws_kept_store_copy(f, k, text, len);
+ k->in_basket = k->gone && ws_heap_took;
+ if (text) ws_kept_store_copy(f, k, text, len);
+ if (k->in_basket) k->what = WPE_KEPT_REMOVED;      /* one too large to copy comes back too */
+ else if (text) {
   if (k->image == WPE_KEPT_NO_IMAGE) return;
  } else if (k->what != WPE_KEPT_MADE || now.what != WS_ID_FILE) return;
  if (!ws_back.root && wpe_kept_begin(&ws_back, ck_rdir) != 0) return;
@@ -8838,15 +9331,43 @@ static int ws_ways_unclose(void)
  return opened;
 }
 
-static int ck_hash_then_ok;          /* (below) the walk at the checkpoint was whole */
-
 /** ws_folder_is_the_runs - Did the run make this folder, as far as the checkpoint can tell?  In a way back: did a revert take it away, or make it again? */
 static int ws_folder_is_the_runs(const char *path)
 {
  mode_t bits;
 
  if (wpe_ways_find(&ws_back_made, path)) return 1;
- return ck_mode != WS_CK_KEPT && ck_hash_then_ok && !wpe_ckrec_then_mode(ck_rec, path, &bits);
+ if (ck_mode == WS_CK_KEPT) return wpe_kept_find_folder(&ck_kept, path) != NULL;
+ if (ws_cut.waits) return !ws_folder_was_then(path);
+ return ck_hash_then_ok && !wpe_ckrec_then_mode(ck_rec, path, &bits);
+}
+
+static char **ws_stays;              /* the run's folders that held something when a file in them went */
+static int    ws_stays_n;
+
+/** ws_stays_forget - They are in the list of what is left, or another checkpoint takes the place. */
+static void ws_stays_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++) free(ws_stays[i]);
+ free(ws_stays);
+ ws_stays = NULL;
+ ws_stays_n = 0;
+}
+
+/** ws_folder_stays - A folder the run made cannot go now: another file of the run may still be in it, or something of his. */
+static void ws_folder_stays(const char *path)
+{
+ char **grown;
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++) if (strcmp(ws_stays[i], path) == 0) return;
+ grown = realloc(ws_stays, ((size_t)ws_stays_n + 1) * sizeof *grown);
+ if (!grown) return;
+ ws_stays = grown;
+ ws_stays[ws_stays_n] = ws_strdup(path);
+ if (ws_stays[ws_stays_n]) ws_stays_n++;
 }
 
 /**
@@ -8871,11 +9392,162 @@ static void ws_made_folders_go(const char *path)
   *slash = '\0';
   rel = ws_workspace_rel(at);
   if (!rel || !ws_folder_is_the_runs(at) || !ws_bits_folder_now(at, &bits, &look) ||
-      wpe_path_copy(made[0], sizeof made[0], rel) != 0 || wpe_write_folders_remove(rootfd, made, 1) != 1) break;
+      wpe_path_copy(made[0], sizeof made[0], rel) != 0) break;
+  if (wpe_write_folders_remove(rootfd, made, 1) != 1) {
+   ws_folder_stays(at);
+   break;
+  }
   (void)wpe_ways_set(&ws_back_made, at, bits, bits);
   wpe_ai_trace("changeset revert took away the folder %s", at);
  }
  if (rootfd >= 0) close(rootfd);
+}
+
+/* ---- the folders of the run that no file took along ----------------------- */
+
+/** The run's folders that are still there, by name, and which of them hold something that is not the run's folder. */
+typedef struct { WpeKeptFolder *folder; char *held; int n; } WsLeftFolders;
+
+/** ws_left_folder_at - The place of a folder in the list, or -1. */
+static int ws_left_folder_at(const WsLeftFolders *l, const char *path)
+{
+ WpeKeptFolder one = { (char *)path, 0 };
+ const WpeKeptFolder *hit = bsearch(&one, l->folder, (size_t)l->n, sizeof one, ws_folder_order);
+
+ return hit ? (int)(hit - l->folder) : -1;
+}
+
+/** ws_left_folder_hold - This stays, so every folder of the run above it does. */
+static void ws_left_folder_hold(const char *path, void *data)
+{
+ WsLeftFolders *l = data;
+ char at[WPE_PATH_SIZE], *slash;
+ int i;
+
+ if (wpe_path_copy(at, sizeof at, path) != 0) return;
+ while ((slash = strrchr(at, '/')) != NULL) {
+  *slash = '\0';
+  i = ws_left_folder_at(l, at);
+  if (i < 0 || l->held[i]) return;
+  l->held[i] = 1;
+ }
+}
+
+/** ws_left_folder_met - The walk met a folder: one that is not the run's, or that nobody can look into, holds those above it. */
+static void ws_left_folder_met(const char *path, void *data)
+{
+ WsLeftFolders *l = data;
+ int i = ws_left_folder_at(l, path);
+
+ if (i >= 0 && !l->folder[i].asks && !ws_folder_is_closed(path)) return;
+ if (i >= 0) l->held[i] = 1;
+ ws_left_folder_hold(path, data);
+}
+
+/** ws_left_folder_top - The outermost folder of the run this one is in, or itself. */
+static int ws_left_folder_top(const WsLeftFolders *l, int i)
+{
+ char at[WPE_PATH_SIZE], *slash;
+ int above;
+
+ if (wpe_path_copy(at, sizeof at, l->folder[i].path) != 0) return i;
+ while ((slash = strrchr(at, '/')) != NULL) {
+  *slash = '\0';
+  above = ws_left_folder_at(l, at);
+  if (above < 0) break;
+  i = above;
+ }
+ return i;
+}
+
+/** ws_left_folders_find - Which folders of the run are there still, and what is in them?  @l->n is 0 when there are none, or no memory. */
+static void ws_left_folders_find(WsLeftFolders *l)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ memset(l, 0, sizeof *l);
+ if (ck_kept.folders == 0) return;
+ l->folder = malloc((size_t)ck_kept.folders * sizeof *l->folder);
+ l->held = calloc((size_t)ck_kept.folders, 1);
+ for (i = 0; l->folder && l->held && i < ck_kept.folders; i++)
+  if (ws_workspace_rel(ck_kept.folder[i].path) && ws_bits_folder_now(ck_kept.folder[i].path, &bits, &look)) l->folder[l->n++] = ck_kept.folder[i];
+ if (l->n == 0) return;
+ qsort(l->folder, (size_t)l->n, sizeof *l->folder, ws_folder_order);
+ (void)ws_walk_tree(ck_dir, ws_left_folder_hold, ws_left_folder_met, l);
+}
+
+/** ws_left_folder_goes - Take one away, and note it for the way back. */
+static void ws_left_folder_goes(int rootfd, const char *path)
+{
+ char made[1][WPE_PATH_SIZE];
+ WpeSeen look;
+ mode_t bits;
+
+ if (!ws_bits_folder_now(path, &bits, &look) || wpe_path_copy(made[0], sizeof made[0], ws_workspace_rel(path)) != 0 ||
+     wpe_write_folders_remove(rootfd, made, 1) != 1) return;
+ (void)wpe_ways_set(&ws_back_made, path, bits, bits);
+ if (ws_back.n > 0) (void)wpe_kept_add_folder(&ws_back, path, 0);
+ wpe_ai_trace("changeset revert took away the folder %s", path);
+}
+
+/** ws_left_folders_come - In a way back: make again the empty folders the revert took away. */
+static void ws_left_folders_come(FENSTER *f, int rootfd)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ for (i = ck_kept.folders - 1; i >= 0; i--) {         /* they went the inner ones first */
+  const char *path = ck_kept.folder[i].path, *rel = ws_workspace_rel(path);
+
+  if (!rel || ws_bits_folder_now(path, &bits, &look) || ws_revert_remake_folders(f, rootfd, rel) != 0) continue;
+  if (ws_back.n > 0) (void)wpe_kept_add_folder(&ws_back, path, 0);
+ }
+}
+
+/**
+ * ws_left_folders_go - The files are back: take away the folders of the run that hold nothing but such folders.
+ * @f: any window of the editor.
+ *
+ * What the user gets: a run that made empty folders leaves none behind r, and a folder that stays, for a file of
+ * his, one git does not show, or because it may be his own, is named and not passed over.  Such a folder keeps
+ * all that is in it.
+ */
+static void ws_left_folders_go(FENSTER *f)
+{
+ int rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC), i;
+ WpeSeen look;
+ WsLeftFolders l;
+ mode_t bits;
+
+ if (rootfd < 0) return;
+ if (ck_back_way == WS_BACK_REVERTED) {
+  ws_left_folders_come(f, rootfd);
+  close(rootfd);
+  return;
+ }
+ ws_left_folders_find(&l);
+ for (i = l.n - 1; i >= 0; i--) if (!l.held[ws_left_folder_top(&l, i)]) ws_left_folder_goes(rootfd, l.folder[i].path);
+ for (i = 0; i < l.n; i++)
+  if (ws_left_folder_top(&l, i) == i && ws_bits_folder_now(l.folder[i].path, &bits, &look)) ws_folder_stays(l.folder[i].path);
+ free(l.folder);
+ free(l.held);
+ close(rootfd);
+}
+
+/** ws_text_is_the_runs_own - Did the assistant write itself what is at this path now?  In a way back the list has it from the first revert. */
+static int ws_text_is_the_runs_own(const char *path)
+{
+ const WpeKeptFile *k = ck_back_way ? wpe_kept_find(&ck_kept, path) : NULL;
+ WsIdent now;
+ size_t size;
+
+ if (ck_back_way) return k && k->own_text;
+ if (ck_mode == WS_CK_KEPT) return 0;
+ ws_ident_take(path, &now, &size);
+ return now.what == WS_ID_FILE && wpe_ckrec_is_wrote(ck_rec, path, now.sha);
 }
 
 /** ws_revert_and_note - Put one file back (ws_revert_path, whose result it returns) and keep the way back. */
@@ -8888,6 +9560,8 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
 
  ws_ways_to(path);
  ws_back_before(path, kind, &way, &text, &len);
+ way.own_text = ws_text_is_the_runs_own(path);
+ ws_heap_took = ws_heap_stopped = 0;
  rc = ws_revert_path(f, path, kind);
  ws_remains_fresh = 0;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
@@ -8896,6 +9570,14 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
  if (rc == 0) ws_rest_refresh(path);
  free(text);
  return rc;
+}
+
+/** ws_is_linked_in - Did the run link this new file in from a place where it still has a name?  Said by the list, or by the look. */
+static int ws_is_linked_in(const char *path)
+{
+ const WpeKeptFile *k = wpe_kept_find(&ck_kept, path);
+
+ return k ? k->linked_in : wpe_ckrec_is_linked_in(ck_rec, path);
 }
 
 /** ws_back_too_large - Name, before he answers, the files whose text r would take away for good. */
@@ -8909,6 +9591,7 @@ static void ws_back_too_large(FENSTER *f, const ws_change *c, int n)
   if (i > 0 && strcmp(c[i].path, c[i - 1].path) == 0) continue;
   if (c[i].kind == WPE_CK_BITS || wpe_ckrec_kind_is_kept(c[i].kind) || lstat(c[i].path, &st) != 0) continue;
   if (S_ISREG(st.st_mode) && st.st_size <= WPE_AI_BEFORE_IMAGE_MAX) continue;
+  if (c[i].kind == WPE_CK_CREATED && ws_basket_wanted() && !ws_is_linked_in(c[i].path)) continue;      /* it comes back from the wastebasket */
   if (!said) wpe_ai_message("[AI] r cannot be taken back for:", f);
   said = 1;
   WPE_FMT_SHOWN(line, S_ISREG(st.st_mode) ? "   (too large) %s" : "   (no plain file) %s", ws_path_under_root(c[i].path, ck_dir));
@@ -8932,6 +9615,7 @@ static void ws_remains_forget(void)
 {
  int i;
 
+ ws_stays_forget();
  for (i = 0; i < ws_remains_n; i++) free(ws_remains[i].path);
  free(ws_remains);
  ws_remains = NULL;
@@ -8969,6 +9653,36 @@ static int ws_is_as_put_back(const WpeKeptFile *k)
  return now.what == WS_ID_FILE && strcmp(now.sha, k->after) == 0;
 }
 
+/** ws_stays_for_another - Does this folder stay for a file in the list, or for a folder in it that stays itself? */
+static int ws_stays_for_another(char *folder)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ for (i = 0; i < ws_remains_n; i++) if (ws_nearest_above(&folder, 1, ws_remains[i].path)) return 1;
+ for (i = 0; i < ws_stays_n; i++)
+  if (strcmp(ws_stays[i], folder) != 0 && ws_nearest_above(&folder, 1, ws_stays[i]) && ws_bits_folder_now(ws_stays[i], &bits, &look)) return 1;
+ return 0;
+}
+
+/**
+ * ws_remains_folders - The folders the run made that are still there.
+ *
+ * What the user gets: a folder that stays because of something of his in it, which may be an empty folder that no
+ * review can show, is named.  One that stays for a file that is in the list is not counted a second time.
+ */
+static void ws_remains_folders(void)
+{
+ WpeSeen look;
+ mode_t bits;
+ int i;
+
+ for (i = 0; i < ws_stays_n; i++)
+  if (ws_bits_folder_now(ws_stays[i], &bits, &look) && !ws_stays_for_another(ws_stays[i])) ws_remains_add(ws_stays[i], 1, 0);
+ ws_stays_forget();
+}
+
 /**
  * ws_remains_look - Complete the list of what is left of the run, now that his files were put back.
  *
@@ -8990,6 +9704,7 @@ static void ws_remains_look(void)
  }
  for (i = 0; i < ws_back.n; i++)
   if (!ws_is_as_put_back(&ws_back.file[i])) ws_remains_add(ws_back.file[i].path, ws_back.file[i].gone, 0);
+ ws_remains_folders();
  ws_remains_fresh = 1;
  wpe_ai_trace("changeset left after the revert files=%d unseen=%d", ws_remains_n, ws_remains_unseen);
 }
@@ -9194,6 +9909,8 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
  if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
  if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
+ if (unread && ws_is_his_in_its_place(path))
+  return ws_revert_his_stays(f, path, "could not be read, so the review had not shown its text");
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
   return ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
  return 0;
@@ -9250,6 +9967,75 @@ static int ws_revert_never_shown(FENSTER *f, const char *path)
  return WS_REVERT_KEPT;
 }
 
+/**
+ * ws_is_his_in_its_place - Is the file at a tracked name one of his that the run put there?
+ *
+ * It is older than the run, and the checkpoint saw no such object, or holds no text of it: a file git ignores, or one
+ * from outside.  A file the run wrote into is older too, but the checkpoint saw it at its name.  Where the system tells
+ * no birth time, or the checkpoint could not look at every file, the answer is no.
+ */
+static int ws_is_his_in_its_place(const char *path)
+{
+ WpeSeen look, then;
+ WpeCkWhy why;
+
+ if (ck_mode != WS_CK_GIT || ck_objects_n == 0 || wpe_seen_look_name(path, 0, &look) != 0) return 0;
+ if (!wpe_ckrec_is_older_than_run(ck_rec, &look) || ws_object_was_tracked(&look)) return 0;
+ return wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) != WPE_CK_THEN_HELD;
+}
+
+/**
+ * ws_revert_his_stays - Say that r leaves a file of his that nobody had seen in the place of another one.
+ * @unshown: why the review had not shown it.  Return: WS_REVERT_KEPT.
+ */
+static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown)
+{
+ char *line = wpe_fmt_dup("%s %s.  It is older than the run, which put it in the place of the file that was there: it stays.", path, unshown);
+
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert left %s: older than the run", path);
+ return WS_REVERT_KEPT;
+}
+
+/**
+ * ws_his_goes_to_basket - Before r writes the old text at a name, put his file that the run moved there into the wastebasket.
+ * @f: any window of the editor; @path: the file.
+ * Return: 0 when it is in there and the name is free, WS_REVERT_KEPT when it stays as it is (said), -1 when Esc stopped it (said).
+ *
+ * What the user gets: a command moved a file git does not have over one it has.  He wants the old one back, and his
+ * own text with it: it was the only one, and the way back has it for a while only.
+ */
+static int ws_his_goes_to_basket(FENSTER *f, const char *path)
+{
+ char leaf[WPE_PATH_SIZE], *line;
+ WpeSeen look;
+ int dirfd, rc = -1;
+
+ if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
+ if (!ws_basket_wanted())
+  return ws_revert_his_stays(f, path, "would be deleted for good, as Options > File Manager says");
+ if (ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 0) <= 0) return -1;
+ if (wpe_seen_look_at(dirfd, leaf, 0, &look) == 0) rc = ws_take_judged(f, path, dirfd, leaf, &look, 0);
+ close(dirfd);
+ if (rc != 0 && ws_heap_stopped) return -1;
+ if (rc != 0) return ws_revert_his_stays(f, path, "did not go into the wastebasket");
+ ws_heap_in--;                             /* it is no new file: it has a line of its own */
+ ws_heap_his++;
+ line = wpe_fmt_dup("%s was older than the run, which had put it in the place of the file that is back now.  It is in the wastebasket, in %s.", path, ws_heap.name);
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert put his file into the basket %s", path);
+ return 0;
+}
+
+/** ws_his_came_back - The old text was to follow, and @rc says how that went: when it did not come, his file stands there again.  Return: @rc. */
+static int ws_his_came_back(FENSTER *f, const char *path, int rc)
+{
+ if (rc != 0 && ws_heap_give_back(f, path) > 0) ws_heap_his--;
+ return rc;
+}
+
 /** ws_say_put_back_unseen - The old text took the place of one nobody had seen: the run's, or one of his that the run moved there. */
 static void ws_say_put_back_unseen(FENSTER *f, const char *path)
 {
@@ -9294,17 +10080,22 @@ static void ws_shown_met_ignored(FENSTER *f)
  */
 static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
- int rc = 0, take_away = kind == WPE_CK_CREATED, image;
- if (ws_is_run_backup(path)) return 0;       /* the price of a write, not the run's work */
+ int rc = 0, take_away = kind == WPE_CK_CREATED, image, his;
+ if (ws_is_run_backup(path)) return 0;      /* the price of a write, not the run's work */
  if (kind == WPE_CK_BITS) return ws_revert_bits(f, path);
  if ((take_away || wpe_ckrec_kind_is_kept(kind)) && !ws_was_shown(path)) return ws_revert_never_shown(f, path);
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
+ his = !take_away && ws_is_his_in_its_place(path);
+ if (his && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
+ if (his) rc = ws_his_goes_to_basket(f, path);
+ if (rc != 0) return rc;
  if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  else if (ck_mode == WS_CK_KEPT) rc = ws_revert_kept(f, path);
+ if (his) rc = ws_his_came_back(f, path, rc);
  if (rc != 0) return rc;
  if (!ws_was_shown(path)) ws_say_put_back_unseen(f, path);
  if (!take_away) ws_reload_window(f, path);
@@ -15996,7 +16787,6 @@ static void ws_facts_collect(WpeGitFacts *facts)
 #define WS_ATTRIBUTES_FILE  ".gitattributes"
 #define WS_INFO_ATTRIBUTES  "info/attributes"
 
-typedef void (*WsWalkVisit)(const char *path, void *data);
 
 /** One row for a file git ignores that the run changed. */
 typedef struct { char *path; WpeRunHashJudgement how; } WsHashRow;
@@ -16460,6 +17250,7 @@ static void ws_hash_review_guard(void)
  x.facts = &ck_facts_now;
  ws_new_closed_forget();
  ws_hash_note_steering(&x, &whole, ws_visit_new_closed);
+ ws_new_folders_judge();
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  ws_hash_judge_now(&now, &steered);
  wpe_runhash_free(&now);
@@ -17081,6 +17872,10 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
   }
   if (pass > 0 && ck_mode == WS_CK_GIT && i >= ahead) ahead = ws_restore_ahead_fetch(c, n, i);
   rc = ws_revert_and_note(f, c[i].path, c[i].kind);
+  if (ws_heap_stopped) {
+   left = ws_files_unreached(c, n, 0, seen, ns);
+   break;
+  }
   if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
    ws_list_push(&kept, &nk, &kc, ws_strdup(c[i].path));
@@ -17088,12 +17883,14 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
  ws_restore_ahead_drop();
+ if (left == 0) ws_left_folders_go(f);
  ws_ways_end(f, &bad, &nb, &bc);
  wpe_ai_wait_scope_leave(&scope);
  *not_reverted = nb + nk + met;            /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
  if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, ck_kept.n - (ns - nb - nk));
  else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met, unseen);     /* never "ALL changes reverted" over files a stop left */
+ ws_heap_say(f);
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
  wpe_ai_free_list(seen, ns);
@@ -17220,6 +18017,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  wpe_ai_free_list(seen, ns);
  if (left) ws_say_kept_unseen(f, left);
  if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
+ ws_heap_say(f);
  wpe_ai_message("[AI] file-by-file review done", f);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
  *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
@@ -17991,7 +18789,7 @@ static int ws_cut_files(void)
  for (i = 0; i < ws_cut.seen.n; i++) {
   const WpeKeptFile *k = &ws_cut.seen.file[i];
 
-  if (ws_kept_judge(k, &now) != WS_KEPT_BACK) n++;
+  if (ws_kept_judge(k, &now) != WS_KEPT_BACK || k->mark[0]) n++;      /* of a closed folder nobody can say that all is back */
   else if (k->what == WPE_KEPT_BITS && (ws_bits_now(k->path, &bits, &look) || ws_bits_folder_now(k->path, &bits, &look)) &&
            (long)bits != k->mode) n++;
  }
@@ -18159,6 +18957,7 @@ static void ws_cut_begin(void)
  ws_list_push(&ck_dirs, &ck_dirs_n, &cap, ws_strdup(ck_dir));
  ws_mode_names_read();
  ws_bits_read_back();
+ ws_folders_read_back();
  if (ws_cut.run.ref) WPE_FMT_SHOWN(ck_ref, "%s", ws_cut.run.ref);
  ws_open_stands = 0;
  ws_open_run_over = 1;               /* the list ends the file, once it is whole */
@@ -18228,6 +19027,54 @@ static int ws_cut_was_seen(const WpeKeptFile *k)
  return k->after[0] && strcmp(k->after, then->after) == 0;
 }
 
+/** ws_cut_was_closed_in - Did the run close the file's folder behind it, and was nobody in there until this look opened it? */
+static int ws_cut_was_closed_in(const WpeKeptFile *k)
+{
+ const char *opened = ws_nearest_above(ws_opened, ws_opened_n, k->path), *unsure = ws_nearest_above(ws_unsure, ws_unsure_n, k->path);
+
+ if (!k->gone) return ws_is_just_opened(k->path);
+ return opened && !(unsure && strlen(unsure) > strlen(opened));      /* nobody could take it away but the run */
+}
+
+/** ws_cut_folders_left - Of which folders is it known how the run left them?  The other editor's last list has a mark of each. */
+static void ws_cut_folders_left(void)
+{
+ char mark[WPE_KEPT_HEX];
+ int i;
+
+ ws_left_folders_forget();
+ for (i = 0; i < ws_cut.seen.n; i++) {
+  const WpeKeptFile *k = &ws_cut.seen.file[i];
+
+  if (k->asks || !k->mark[0]) continue;
+  ws_folder_mark(k->path, mark);
+  if (strcmp(mark, k->mark) == 0) ws_left_folder_note(k->path);
+ }
+}
+
+/**
+ * ws_cut_collect - The rows of the look, with the folders open that the run closed.
+ * @c/@n: receive them.
+ *
+ * What the user gets: a chmod 000 before the editor was killed hides no change: git and the checkpoint still hold the
+ * old texts now, and at r they are gone.  The folders are open while they are read; ws_cut_look closes them again.
+ */
+static void ws_cut_collect(ws_change **c, int *n)
+{
+ if (ck_mode == WS_CK_GIT) ws_hash_steer_read();
+ ws_collect_changes(c, n);
+ ws_cut_folders_left();
+ if (!wpe_ai_wait_scope_over() && ws_ways_unclose() > 0) {
+  ws_free_changes(*c, *n);
+  *c = NULL;
+  *n = 0;
+  ws_ids_forget();
+  ws_collect_changes(c, n);
+ }
+ if (ck_mode != WS_CK_GIT) ws_new_folders_find();
+ ws_round_unread();
+}
+
 /**
  * ws_cut_whose - Whose is the change of an entry?
  * @k: the entry; receives @asks when nobody can show that it is the run's.
@@ -18240,14 +19087,34 @@ static int ws_cut_whose(WpeKeptFile *k)
  const WpeKeptFile *then = wpe_kept_find(&ws_cut.seen, k->path);
 
  if (k->what == WPE_KEPT_BITS) {      /* no line of the run's file tells of bits, only the last look does */
-  k->asks = !(then && !then->asks && then->mode == k->mode && then->left == k->left);
+  if (then) k->asks = then->asks || then->mode != k->mode || then->left != k->left;
+  else k->asks = !ws_cut_was_closed_in(k);      /* a folder inside a closed one */
   return 1;
  }
  if (known && wpe_openrun_is_kept(&ws_cut.run, real, k->after)) return 0;
- k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k);
+ k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k) && !ws_cut_was_closed_in(k);
  if (k->asks && k->after[0] && ws_cut.run.quiet && then && then->after[0] && !then->asks) {
   memcpy(k->after, then->after, sizeof k->after);      /* the run was at rest and had left another text: "changed since" */
   k->asks = 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_cut_is_not_the_runs - The run was over, and its last look had not seen this change: somebody else made it since.
+ *
+ * What the user gets: a review that waited for days names what the run did, and not each file he changed in between.
+ * What is in a folder that look could not enter stays in: nobody has seen it yet.
+ */
+static int ws_cut_is_not_the_runs(const char *path)
+{
+ int i;
+
+ if (ws_cut.run.quiet != WPE_OPENRUN_OVER || wpe_kept_find(&ws_cut.seen, path)) return 0;
+ for (i = 0; i < ws_cut.seen.n; i++) {
+  const WpeKeptFile *k = &ws_cut.seen.file[i];
+
+  if (k->mark[0] && ws_nearest_above(&k->path, 1, path)) return 0;
  }
  return 1;
 }
@@ -18260,7 +19127,7 @@ static int ws_cut_list_rows(const ws_change *c, int n, WpeKeptList *l)
  for (i = 0; i < n; i++) {
   WpeKeptFile k;
 
-  if (wpe_kept_find(l, c[i].path)) continue;
+  if (wpe_kept_find(l, c[i].path) || ws_cut_is_not_the_runs(c[i].path)) continue;
   ws_kept_entry(&c[i], &k);
   if (ws_cut_whose(&k) && wpe_kept_add(l, &k) != 0) return -1;
  }
@@ -18340,7 +19207,9 @@ static int ws_cut_list_make(FENSTER *f, const ws_change *c, int n)
  int rc;
 
  if (wpe_kept_begin(&l, ck_rdir) != 0) return -1;
+ ws_kept_stopped(&l);
  rc = ws_cut.by_name ? ws_cut_list_names(&l) : ws_cut_list_rows(c, n, &l);
+ if (rc == 0 && !ws_cut.by_name) rc = ws_kept_folders(&l, 1);
  if (rc != 0) {
   wpe_kept_free(&l);
   return -1;
@@ -18362,16 +19231,15 @@ static int ws_cut_look(FENSTER *f)
  int n = 0, rc = -1;
 
  ck_mode = ck_ref[0] ? WS_CK_GIT : WS_CK_SNAPSHOT;
- if (!ws_cut.by_name) {
-  if (ck_mode == WS_CK_GIT) ws_hash_steer_read();
-  ws_collect_changes(&c, &n);
-  ws_round_unread();
- }
+ ws_ways_begin();
+ if (!ws_cut.by_name) ws_cut_collect(&c, &n);
  if (!wpe_ai_wait_scope_over() && (ws_cut.by_name || !ws_round_git_silent())) rc = ws_cut_list_make(f, c, n);
  if (rc == 0 && !ws_cut.by_name) ws_say_attrs_ignored(f);
  if (rc != 0 && ck_unread_why == WPE_CK_WHY_NONE) ck_unread_why = wpe_ai_wait_scope_over() ? WPE_CK_WHY_STOPPED : WPE_CK_WHY_TOOL;
  ws_free_changes(c, n);
  ws_hash_forget();
+ ws_opened_forget();
+ ws_ways_end(f, NULL, NULL, NULL);
  ck_mode = WS_CK_KEPT;
  return rc;
 }
@@ -18715,12 +19583,13 @@ static int ws_changeset_review_rounds(FENSTER *f)
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  if (ck_back_way) { ws_back_review(f); return 0; }
+ ws_ways_settle(f);                   /* before the run's folders are looked at */
  if (ws_cut.waits && ws_cut_open(f) != 0) {
   ws_review_stays(f);
   return 0;
  }
  ws_added_settle(f);
- ws_ways_settle(f);
+ ws_heap_settle(f);
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;

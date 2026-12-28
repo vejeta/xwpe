@@ -1157,9 +1157,25 @@ text stays and the pane says so.
 it has to open first it can meet a new file that nobody has seen: one the run made, or
 one of yours that the run moved there.  Such a file stays, the last line counts it as
 kept, and the pane names it.  To have it go, answer @kbd{f} for the folder: the review
-then shows its files, and @kbd{r} takes them away.  When @kbd{r} puts the old text of a
+then shows its files, and @kbd{r} takes them away.  A file of yours that the run
+moved over a tracked one in such a folder stays too, where the system tells when a
+file was made.  When @kbd{r} puts the old text of a
 file in such a folder back, the pane names that file too; @kbd{Alt-A O}, then @kbd{r},
 brings the text that was there.
+
+The new files that @kbd{r} takes away go to the wastebasket of the File Manager, for
+one of them can be yours: a command may have moved it in from another disk.  They lie in
+one folder for each review, named after the project (@file{proj-reverted}, then
+@file{proj-reverted-2}), at the paths they had, and two rows after the last line say so.
+@kbd{Alt-A O}, then @kbd{r}, takes them out again.  A file whose text the assistant wrote
+with its own tools does not go there, nor does one that was linked in and stands where it
+came from.  A file of yours that the run moved over a tracked one goes there too before
+the old text comes back, and the pane names it; when the wastebasket cannot have it, it
+stays where it is and counts as kept.  When @code{Options > File Manager} says that
+removed files are deleted for good, @kbd{r} deletes them for good and says that instead.
+When your home is on another disk than the project, a file over 64 MB, and what goes over
+256 MB in one review, stays where it is, and the pane names it.  @kbd{Esc} ends such a copy:
+the file stays at its place, and the review comes back.
 
 A folder that the run made and closed is listed as @samp{new folder, closed}.  Nobody
 has seen what is in it, so @kbd{r} leaves it and the last line names it; @kbd{f}
@@ -1196,7 +1212,10 @@ for you, and after each turn of a hosted session.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
 listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
 texts of a run that changed hundreds of files are copied while you work on: a
-kill in those seconds leaves the last ones to git, which still has them.  An editor started in another folder does not
+kill in those seconds leaves the last ones to git, which still has them.  In a
+git repository the old texts in a folder that the run closed wait for you too:
+@kbd{r} opens the folder and puts them back, and what you changed in it since is
+named and stays.  An editor started in another folder does not
 open it, but its @code{/runs} names it.
 
 @cindex AI, editor ended while the assistant worked
@@ -3033,6 +3052,10 @@ reverted to the checkpoint} only when nothing was kept and nothing was left
 unseen; otherwise it counts both.  For that the files are read once more after
 @kbd{r}: a file that you kept with @kbd{y} before, or one whose old text nobody has,
 is counted and named, also when you take the revert back and revert again.
+@kbd{r} takes the folders that the run made away too, empty ones as well.  One that
+still holds something stays as it is and is named: a file or a folder of yours, or a
+file that git ignores.  After a kill in the middle of a run, an empty new folder can
+be yours, so it stays.
 
 A review prompt then offers @kbd{a} keep all, @kbd{r} revert everything back to
 the checkpoint, @kbd{f} decide file by file, and (in a git tree) @kbd{c} commit

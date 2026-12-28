@@ -671,6 +671,168 @@ static void test_move_across_a_link_that_raced_in(void)
  clean();
 }
 
+/** put_large - A file of @bytes with nothing in it, which needs no room. */
+static void put_large(const char *name, long long bytes)
+{
+ put(name, "", 0644);
+ chk_int("a large file", truncate(name, (off_t)bytes), 0);
+}
+
+/** chk_text_at - As chk_file, for a whole path: the wastebasket may be on another file system. */
+static void chk_text_at(const char *what, const char *path, const char *want)
+{
+ char buf[256] = "(not there)";
+
+ (void)get(path, buf, sizeof buf);
+ chk_str(what, buf, want);
+}
+
+/** take - Move one name of the working folder into the heap, as it is now. */
+static int take(WpeFileOpHeap *h, const char *name, const char *rel, WpeFileOpOutcome *o)
+{
+ WpeSeen judged;
+ int here = open(".", O_RDONLY | O_DIRECTORY), rc;
+
+ chk_int("a look at it", wpe_seen_look_at(here, name, 0, &judged), 0);
+ rc = wpe_fileop_heap_take(h, here, name, rel, &judged, o);
+ close(here);
+ return rc;
+}
+
+/* What a revert takes away: a folder of its own in the wastebasket, with the paths; a second one is not mixed with it;
+   the way back takes a file out, and an empty heap goes.  @across: the wastebasket is on another file system. */
+static void heap_row(int across)
+{
+ WpeFileOpHeap h, second;
+ WpeFileOpOutcome o;
+ struct stat st;
+ char at[600];
+ int here;
+
+ make_dir();
+ make_other();
+ if (across && !other[0]) {
+  printf("SKIP: a heap on another file system: no second file system at /dev/shm\n");
+  clean();
+  return;
+ }
+ if (across)
+  setenv("HOME", other, 1);
+ chdir(dir);
+ put("notes.txt", "HIS\n", 0600);
+ put("main.o", "ONE\n", 0755);
+ chk_int("a heap", wpe_fileop_heap_make(&h, "proj", &o), 0);
+ chk_str("its name", h.name, "proj-reverted");
+ chk_int("a file goes in", take(&h, "notes.txt", "d/e/notes.txt", &o), 0);
+ chk_int("it left its place", access("notes.txt", F_OK), -1);
+ chk_int("another of a name", take(&h, "main.o", "main.o", &o), 0);
+ test_path_join(at, sizeof at, h.path, "d/e/notes.txt");
+ chk_text_at("it is at its path", at, "HIS\n");
+ chk_int("with its bits", stat(at, &st) == 0 ? (long)(st.st_mode & 07777) : -1, 0600);
+ put_large("big.bin", WPE_FILEOP_HEAP_FILE_MAX + 1);
+ chk_int("a file over the limit", take(&h, "big.bin", "big.bin", &o), across ? -1 : 0);
+ chk_int("stays only when it had to be copied", access("big.bin", F_OK), across ? 0 : -1);
+ put("late.txt", "LATE\n", 0644);
+ test_path_join(at, sizeof at, h.path, "x");
+ hooks_on("copy-no-room");
+ chk_int("a full disk", take(&h, "late.txt", "x/y/late.txt", &o), across ? -1 : 0);
+ hooks_off();
+ chk_int("refuses only a copy, and leaves no folder made for it", access(at, F_OK), across ? -1 : 0);
+ chk_int("nor a half copy", access("late.txt", F_OK), across ? 0 : -1);
+ if (across)
+ {
+  chk_int("for the full disk", o.err, ENOSPC);
+  chk_int("what went in by a copy is counted", h.copied, 8);
+ }
+ chk_int("a second heap", wpe_fileop_heap_make(&second, "proj", &o), 0);
+ chk_str("is not mixed with the first", second.name, "proj-reverted-2");
+ test_path_join(at, sizeof at, second.path, "");
+ wpe_fileop_heap_close(&second);
+ chk_int("an empty one goes", access(at, F_OK), -1);
+ here = open(".", O_RDONLY | O_DIRECTORY);
+ chk_int("the way back", wpe_fileop_heap_give(&h, "d/e/notes.txt", here, "notes.txt", &o), 0);
+ close(here);
+ chk_file("brings the text", "notes.txt", "HIS\n");
+ chk_int("and the bits", stat("notes.txt", &st) == 0 ? (long)(st.st_mode & 07777) : -1, 0600);
+ if (across)
+  chk_int("and frees its room", h.copied, 4);
+ test_path_join(at, sizeof at, h.path, "main.o");
+ wpe_fileop_heap_close(&h);
+ chk_text_at("a heap that holds something stays", at, "ONE\n");
+ clean();
+}
+
+/* The quit asks about what the user removed, and tells a revert's folder from it by its name and that it is a folder. */
+static void test_heap_is_known_by_its_name(void)
+{
+ static const struct { const char *name; int folder, is_one; } rows[] = {
+  { "proj-reverted", 1, 1 }, { "proj-reverted-2", 1, 1 }, { "a-7-reverted-10", 1, 1 },
+  { "proj-reverted.txt", 1, 0 }, { "proj-reverted-", 1, 0 }, { "proj-reverted-x", 1, 0 }, { "-reverted", 1, 0 },
+  { "proj-2", 1, 0 }, { "2", 1, 0 }, { "notes-reverted", 0, 0 }, { "reverted", 1, 0 },
+ };
+ size_t i;
+ int here;
+
+ make_dir();
+ chdir(dir);
+ here = open(".", O_RDONLY | O_DIRECTORY);
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+ {
+  if (rows[i].folder) mkdir(rows[i].name, 0700);
+  else                put(rows[i].name, "HIS\n", 0644);
+  chk_int(rows[i].name, wpe_fileop_heap_is_one(here, rows[i].name), rows[i].is_one);
+ }
+ chk_int("a name that is not there", wpe_fileop_heap_is_one(here, "gone-reverted"), 0);
+ close(here);
+ clean();
+}
+
+/* A file that took the name after it was judged is not the run's: it is where it was, and the outcome says changed. */
+static void test_heap_refuses_a_file_that_took_the_name(void)
+{
+ WpeFileOpHeap h;
+ WpeFileOpOutcome o;
+ WpeSeen judged;
+ int here;
+
+ make_dir();
+ chdir(dir);
+ put("a.txt", "RUN\n", 0644);
+ here = open(".", O_RDONLY | O_DIRECTORY);
+ chk_int("a look", wpe_seen_look_at(here, "a.txt", 0, &judged), 0);
+ put("b.txt", "HIS OWN\n", 0644);
+ chk_int("his takes the name", rename("b.txt", "a.txt"), 0);
+ chk_int("a heap", wpe_fileop_heap_make(&h, "proj", &o), 0);
+ chk_int("refused", wpe_fileop_heap_take(&h, here, "a.txt", "a.txt", &judged, &o), -1);
+ chk_int("as changed", o.step, WPE_FILEOP_STEP_CHANGED);
+ chk_file("his is there", "a.txt", "HIS OWN\n");
+ wpe_fileop_heap_close(&h);
+ close(here);
+ clean();
+}
+
+/* A project's name of 255 bytes: the ending is what he looks for, so the name gives way. */
+static void test_heap_of_a_long_name(void)
+{
+ WpeFileOpHeap h, second;
+ WpeFileOpOutcome o;
+ char name[256];
+
+ make_dir();
+ memset(name, 'n', sizeof name - 1);
+ name[sizeof name - 1] = '\0';
+ chk_int("a heap", wpe_fileop_heap_make(&h, name, &o), 0);
+ chk_int("fits", strlen(h.name) <= 255 && strlen(h.name) > 200, 1);
+ chk_str("and ends as it must", h.name + strlen(h.name) - strlen(WPE_FILEOP_HEAP_ENDING), WPE_FILEOP_HEAP_ENDING);
+ h.files = 1;
+ chk_int("a second", wpe_fileop_heap_make(&second, name, &o), 0);
+ chk_str("has its number", second.name + strlen(second.name) - 2, "-2");
+ wpe_fileop_heap_close(&second);
+ h.files = 0;
+ wpe_fileop_heap_close(&h);
+ clean();
+}
+
 /* Link, with both errors kept. */
 static void test_link(void)
 {
@@ -3174,6 +3336,11 @@ int main(void)
  test_close_and_names();
  test_move();
  test_move_across_a_link_that_raced_in();
+ heap_row(0);
+ heap_row(1);
+ test_heap_is_known_by_its_name();
+ test_heap_refuses_a_file_that_took_the_name();
+ test_heap_of_a_long_name();
  test_link();
  test_remove();
  /* the rows that arm the fake come last: they put it off when they end */

@@ -32,7 +32,8 @@ typedef enum {
  WPE_KEPT_REMOVED = 'd',      /* it is gone: r puts it back */
  WPE_KEPT_ALONE   = 'x',      /* changed, and nothing holds the old text: named, r leaves it */
  WPE_KEPT_BITS    = 'm'       /* its permission bits alone were changed: r puts them back */
-                              /* 'g' in the text: as ALONE with @pending; 'l': as MADE with @linked_in */
+                              /* 'g' in the text: as ALONE with @pending; 'l': as MADE with @linked_in;
+                                 'f': as BITS, a folder, with @mark in the place of @after */
 } WpeKeptWhat;
 
 typedef struct {
@@ -49,17 +50,34 @@ typedef struct {
  char       *path;
  int         gone;                /* not in the text: the run took the file away */
  int         link;                /* not in the text: the run left a link under the name */
+ int         in_basket;           /* not in the text: r moved it to the wastebasket, and the way back takes it from there */
+ int         own_text;            /* not in the text: the assistant wrote this text itself, it is in the run's record */
  int         lost;                /* not in the text: r can put the old text back now, and could not at the next start */
  int         pending;             /* git holds the old text and it is not copied yet: the run is known to have changed the
                                      file, and with git's part of the open run r still puts the text back */
+ char        mark[WPE_KEPT_HEX];  /* of a folder the run left closed: a digest of its look then, "" for anything else.  Nobody
+                                     saw what is in it, and while the look is the same nobody was in there */
  int         linked_in;           /* the run gave a file that is older than itself this name, and it has another one
                                      outside: r takes it away only while it still has that one */
+ int         his_over;            /* 'o' in the text, as CHANGED: what stands there is a file of the user's that the run
+                                     moved over the old one, so r keeps it before the old text comes back */
 } WpeKeptFile;
+
+/** A folder the run made.  No review shows one, and r takes it away when only such folders are in it. */
+typedef struct {
+ char       *path;
+ int         asks;                /* it may be the user's own doing: r leaves it and says so.  In the text FOLDER, else folder */
+} WpeKeptFolder;
 
 typedef struct {
  char        *root;               /* the workspace */
  WpeKeptFile *file;
  int          n, cap;
+ WpeKeptFolder *folder;
+ int          folders, folders_cap;
+ int          stopped[2];         /* how many files the checkpoint and the review had listed when they stopped at their
+                                     limit, 0 when they listed all: the review says at the next start too that not
+                                     everything was seen */
 } WpeKeptList;
 
 /** Begin a list for the workspace @root.  Return: 0, or -1 out of memory. */
@@ -70,6 +88,12 @@ int wpe_kept_add(WpeKeptList *l, const WpeKeptFile *f);
 
 /** The file of this path, or NULL. */
 WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path);
+
+/** Add a folder the run made.  Return: 0, or -1 out of memory. */
+int wpe_kept_add_folder(WpeKeptList *l, const char *path, int asks);
+
+/** The folder of this path when the run made it, or NULL. */
+const WpeKeptFolder *wpe_kept_find_folder(const WpeKeptList *l, const char *path);
 
 /** The list as text, malloc'd; NULL out of memory. */
 char *wpe_kept_text(const WpeKeptList *l);

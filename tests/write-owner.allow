@@ -136,6 +136,7 @@ we_xterm.c|r8:e_x_system_script|1|keep|the external terminal's own script
 # none: every entry is a folder's descriptor and a name.  These are the
 # paths the user typed (opened once, at the boundary) and the wastebasket,
 # a folder of ours the owner names itself, 0700 and checked before use.
+we_fileop.c|r11:wpe_fileop_heap_close|1|keep|removes the folder it made in the wastebasket when nothing is in it: the system keeps one that holds anything
 we_fileop.c|r11:fileop_parent_open|1|keep|the folder of a path the user typed, opened once
 we_fileop.c|r11:fileop_job_open_src_path|1|keep|a single file's typed source, through its one opener
 we_fileop.c|r11:fileop_job_open_dst_path|1|keep|a single file's typed destination, through its one opener

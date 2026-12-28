@@ -11,6 +11,10 @@
 #define KEPT_FIRST_FORM "xwpe-review 1"      /* without the bits as the run left them: still read */
 #define KEPT_LAST_LINE  "end"
 #define KEPT_ROOT       "root "
+#define KEPT_STOPPED    "stopped "           /* only when a look stopped at its limit */
+#define KEPT_FOLDER     "folder "
+#define KEPT_FOLDER_ASKS "FOLDER "
+#define KEPT_FILES_MAX  1000000000L
 #define KEPT_NONE       "-"
 #define KEPT_CAP_FIRST  16
 #define KEPT_MODE_MAX   07777L
@@ -72,6 +76,32 @@ int wpe_kept_add(WpeKeptList *l, const WpeKeptFile *f)
  return 0;
 }
 
+int wpe_kept_add_folder(WpeKeptList *l, const char *path, int asks)
+{
+ if (l->folders == l->folders_cap) {
+  int cap = l->folders_cap ? l->folders_cap * 2 : KEPT_CAP_FIRST;
+  WpeKeptFolder *grown = realloc(l->folder, (size_t)cap * sizeof *grown);
+
+  if (!grown) return -1;
+  l->folder = grown;
+  l->folders_cap = cap;
+ }
+ l->folder[l->folders].asks = asks;
+ l->folder[l->folders].path = strdup(path);
+ if (!l->folder[l->folders].path) return -1;
+ l->folders++;
+ return 0;
+}
+
+const WpeKeptFolder *wpe_kept_find_folder(const WpeKeptList *l, const char *path)
+{
+ int i;
+
+ for (i = 0; i < l->folders; i++)
+  if (strcmp(l->folder[i].path, path) == 0) return &l->folder[i];
+ return NULL;
+}
+
 WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 {
  int i;
@@ -82,10 +112,12 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmgl"
-#define KEPT_LETTERS_ASKS "ENDXMGL"
+#define KEPT_LETTERS      "endxmglfo"
+#define KEPT_LETTERS_ASKS "ENDXMGLFO"
+#define KEPT_HIS_OVER     'o'          /* WPE_KEPT_CHANGED: the run put a file of his in the place of the old one */
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
 #define KEPT_LINKED_IN    'l'          /* WPE_KEPT_MADE, a name for a file that has another one elsewhere */
+#define KEPT_SHUT_FOLDER  'f'          /* WPE_KEPT_BITS of a folder, with its mark */
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
@@ -94,6 +126,8 @@ static char kept_letter(const WpeKeptFile *f)
 
  if (f->pending && f->what == WPE_KEPT_ALONE) at = strchr(KEPT_LETTERS, KEPT_IN_GIT);
  if (f->linked_in && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_LINKED_IN);
+ if (f->mark[0] && f->what == WPE_KEPT_BITS) at = strchr(KEPT_LETTERS, KEPT_SHUT_FOLDER);
+ if (f->his_over && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_HIS_OVER);
  if (at && !f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
@@ -110,6 +144,8 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  if (f->pending) f->what = WPE_KEPT_ALONE;
  f->linked_in = (char)f->what == KEPT_LINKED_IN;
  if (f->linked_in) f->what = WPE_KEPT_MADE;
+ f->his_over = (char)f->what == KEPT_HIS_OVER;
+ if (f->his_over) f->what = WPE_KEPT_CHANGED;
  return 0;
 }
 
@@ -123,6 +159,7 @@ static void kept_add_mode(WpeFmtText *t, long mode)
 /** kept_add_file - One file's line. */
 static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
 {
+ const char *left_as = f->mark[0] && f->what == WPE_KEPT_BITS ? f->mark : f->after;
  char *name = kept_escaped(f->path);
 
  if (!name) return -1;
@@ -131,7 +168,21 @@ static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
  else                               wpe_fmt_add(t, "%d %s ", f->image, f->copy);
  kept_add_mode(t, f->mode);
  kept_add_mode(t, f->left);
- wpe_fmt_add(t, "%s ", f->after[0] ? f->after : KEPT_NONE);
+ wpe_fmt_add(t, "%s ", left_as[0] ? left_as : KEPT_NONE);
+ wpe_fmt_add_bytes(t, name, strlen(name));
+ wpe_fmt_add_bytes(t, "\n", 1);
+ free(name);
+ return 0;
+}
+
+/** kept_add_folder_line - One folder's line. */
+static int kept_add_folder_line(WpeFmtText *t, const WpeKeptFolder *folder)
+{
+ const char *word = folder->asks ? KEPT_FOLDER_ASKS : KEPT_FOLDER;
+ char *name = kept_escaped(folder->path);
+
+ if (!name) return -1;
+ wpe_fmt_add_bytes(t, word, strlen(word));
  wpe_fmt_add_bytes(t, name, strlen(name));
  wpe_fmt_add_bytes(t, "\n", 1);
  free(name);
@@ -150,6 +201,8 @@ char *wpe_kept_text(const WpeKeptList *l)
   wpe_fmt_add_bytes(&t, root, strlen(root));
   wpe_fmt_add_bytes(&t, "\n", 1);
  }
+ if (l->stopped[0] > 0 || l->stopped[1] > 0) wpe_fmt_add(&t, KEPT_STOPPED "%d %d\n", l->stopped[0], l->stopped[1]);
+ for (i = 0; i < l->folders && !failed; i++) failed = kept_add_folder_line(&t, &l->folder[i]) != 0;
  for (i = 0; i < l->n && !failed; i++) failed = kept_add_file(&t, &l->file[i]) != 0;
  wpe_fmt_add(&t, KEPT_LAST_LINE "\n");         /* a list cut short is no list */
  free(root);
@@ -212,7 +265,7 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
 {
  WpeKeptFile f;
  char *what = kept_word(&line), *image = NULL, *copy = NULL, *mode = NULL, *left = KEPT_NONE, *after = NULL;
- int bad = 0, rc;
+ int bad = 0, folder, rc;
 
  if (what) image = kept_word(&line);
  if (image) copy = kept_word(&line);
@@ -221,10 +274,13 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
  if (mode && left) after = kept_word(&line);
  memset(&f, 0, sizeof f);
  if (!after || !*line || kept_letter_read(&f, what) != 0) return -1;
+ folder = (char)f.what == KEPT_SHUT_FOLDER;
+ if (folder) f.what = WPE_KEPT_BITS;
  f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
  f.mode = kept_mode_read(mode, &bad);
  f.left = kept_mode_read(left, &bad);
- bad |= kept_digest_read(f.copy, copy) | kept_digest_read(f.after, after);
+ bad |= kept_digest_read(f.copy, copy) | kept_digest_read(folder ? f.mark : f.after, after);
+ bad |= folder && !f.mark[0];
  bad |= (f.image == WPE_KEPT_NO_IMAGE) != (f.copy[0] == '\0');       /* a copy and its digest come together */
  bad |= f.what == WPE_KEPT_BITS && (f.mode == WPE_KEPT_NO_MODE || f.left == WPE_KEPT_NO_MODE);
  if (bad || ((f.what == WPE_KEPT_CHANGED || f.what == WPE_KEPT_REMOVED) && f.image == WPE_KEPT_NO_IMAGE)) return -1;
@@ -235,11 +291,37 @@ static int kept_read_file(WpeKeptList *l, char *line, int first_form)
  return rc;
 }
 
+/** kept_read_stopped - The line of the looks that stopped at their limit.  Return: 0, or -1 when it is not whole. */
+static int kept_read_stopped(WpeKeptList *l, char *line)
+{
+ char *then = kept_word(&line);
+ int bad = 0;
+
+ if (!then) return -1;
+ l->stopped[0] = (int)kept_number(then, 10, KEPT_FILES_MAX, &bad);
+ l->stopped[1] = (int)kept_number(line, 10, KEPT_FILES_MAX, &bad);
+ return bad ? -1 : 0;
+}
+
+/** kept_read_folder - A folder the run made.  Return: 1 when the line is one, 0 when it is another line, -1 when it is not whole. */
+static int kept_read_folder(WpeKeptList *l, const char *line)
+{
+ int asks = strncmp(line, KEPT_FOLDER_ASKS, sizeof KEPT_FOLDER_ASKS - 1) == 0, rc;
+ char *path;
+
+ if (!asks && strncmp(line, KEPT_FOLDER, sizeof KEPT_FOLDER - 1) != 0) return 0;
+ path = kept_plain(line + sizeof KEPT_FOLDER - 1);      /* both words are of one length */
+ if (!path) return -1;
+ rc = path[0] == '/' && wpe_kept_add_folder(l, path, asks) == 0 ? 1 : -1;
+ free(path);
+ return rc;
+}
+
 /** kept_read_lines - The whole text, whose line breaks are cut in place. */
 static int kept_read_lines(WpeKeptList *l, char *text)
 {
  char *line, *next;
- int at = 0, first_form = 0;
+ int at = 0, first_form = 0, folder;
 
  for (line = text; *line; line = next, at++) {
   next = strchr(line, '\n');
@@ -254,7 +336,12 @@ static int kept_read_lines(WpeKeptList *l, char *text)
   }
   if (at < 2) continue;
   if (!strcmp(line, KEPT_LAST_LINE)) return *next ? -1 : 0;
-  if (kept_read_file(l, line, first_form) != 0) return -1;
+  if (at == 2 && !strncmp(line, KEPT_STOPPED, sizeof KEPT_STOPPED - 1)) {
+   if (kept_read_stopped(l, line + sizeof KEPT_STOPPED - 1) != 0) return -1;
+   continue;
+  }
+  folder = kept_read_folder(l, line);
+  if (folder < 0 || (folder == 0 && kept_read_file(l, line, first_form) != 0)) return -1;
  }
  return -1;
 }
@@ -278,6 +365,8 @@ void wpe_kept_free(WpeKeptList *l)
 
  for (i = 0; i < l->n; i++) free(l->file[i].path);
  free(l->file);
+ for (i = 0; i < l->folders; i++) free(l->folder[i].path);
+ free(l->folder);
  free(l->root);
  memset(l, 0, sizeof *l);
 }

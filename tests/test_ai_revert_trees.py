@@ -19,7 +19,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300),
               pytest.mark.skipif(os.getuid() == 0, reason="root enters and writes every folder")]
@@ -220,6 +220,126 @@ def test_the_folders_the_run_made_go_with_their_files(tmp_path, git, his):
             assert (ws.dir / "x" / "his.txt").read_text() == "mine\n"
         else:
             assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+
+
+RUNS_FOLDERS = {"with a file": "mkdir -p x/y; echo n > x/y/a.txt",
+                "an empty one in it": "mkdir -p x/y/z; echo n > x/y/a.txt",
+                "empty ones only": "mkdir -p x/y; echo run > b.txt"}
+
+
+# @scenario SC-ai-revert-tree-06
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("start", ["same", "next"])
+@pytest.mark.parametrize("his", [False, True], ids=["the-runs-only", "his-empty-one-in-it"])
+@pytest.mark.parametrize("run", RUNS_FOLDERS)
+def test_no_empty_folder_of_the_run_stays_behind_all(tmp_path, run, his, start, git):
+    """r takes the run's folders away, also at the next start; one that holds something of his stays and is named."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command %s@@TURN@@DONE ok" % RUNS_FOLDERS[run])
+    (ws.dir / "b.txt").write_text("before\n")
+    if git:
+        ws.commit("b.txt")
+
+    def r(s, turn=1):
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 60, what="the revert"), shown(s)
+
+    def checked(s):
+        assert (ws.dir / "b.txt").read_text() == "before\n", shown(s)
+        assert (ws.dir / "x").exists() == his, shown(s)
+        if his:
+            assert (ws.dir / "x" / "y" / "his").is_dir() and wait_screen(s, "1 kept, 0 not seen", 20), shown(s)
+        else:
+            assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 60, what="the list on disk"), ws.trace()[-800:]
+        if his:
+            (ws.dir / "x" / "y" / "his").mkdir()
+        if start == "same":
+            r(s)
+            checked(s)
+        else:
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+    if start == "next":
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            r(s)
+            checked(s)
+
+
+# @scenario SC-ai-revert-tree-07
+def test_the_way_back_makes_the_empty_folders_again(tmp_path):
+    ws = Ws(tmp_path, builtin="TOOL run_command mkdir -p x/y/z; echo run > b.txt@@TURN@@DONE ok")
+    (ws.dir / "b.txt").write_text("before\n")
+    ws.commit("b.txt")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        for turn, there in ((1, False), (2, True), (3, False)):
+            ws.answer("r")
+            assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 60, what="r %d" % turn), shown(s)
+            assert (ws.dir / "x" / "y" / "z").is_dir() == there and (ws.dir / "x").exists() == there, shown(s)
+            if turn < 3:
+                reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+                s.open_question_by_key()
+                ws.opens(count=reviews + 1)
+
+
+# @scenario SC-ai-revert-tree-08
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_after_a_kill_in_the_middle_an_empty_folder_that_may_be_his_stays(tmp_path, git):
+    """No list was made: a folder he had is not taken for the run's, and a new empty one is not taken away unasked."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir -p x/y; echo run > b.txt; read x < go@@TURN@@DONE ok")
+    (ws.dir / "b.txt").write_text("before\n")
+    os.mkfifo(ws.dir / "go")
+    (ws.dir / "old").mkdir()
+    if git:
+        ws.commit("b.txt")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: (ws.dir / "b.txt").read_text() == "run\n", 60, what="the command's work"), shown(s)
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    with ws.start() as s:
+        assert wait_screen(s, "ended while the assistant worked", 40), shown(s)
+        ws.open_it()
+        lists = [d / "review" for d in (ws.top / "state" / "xwpe" / "checkpoints").iterdir() if (d / "review").exists()]
+        named = "".join(p.read_text() for p in lists)
+        assert "\nFOLDER %s\n" % (ws.dir / "x" / "y") in named and "/old\n" not in named, named
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        assert (ws.dir / "x" / "y").is_dir() and (ws.dir / "old").is_dir(), shown(s)
+        assert "ALL changes reverted" not in shown(s)
+
+
+# @scenario SC-ai-revert-tree-05
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_an_empty_folder_of_his_in_one_of_the_runs_is_named(tmp_path, git):
+    """No review can show an empty folder, so the last line counts the folder that stays for it, once, and each r again."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir -p x/y; echo n > x/y/a.txt; echo n > x/y/b.txt; echo n > x/c.txt@@TURN@@DONE ok")
+    said = "Not put back: %s still has what the run left, or a later change." % (ws.dir / "x" / "y")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        (ws.dir / "x" / "y" / "his").mkdir()
+        ws.open_it()
+        for turn in (1, 2, 3):
+            ws.answer("r")
+            assert wait_until(s, lambda: ws.trace().count("changeset revert all failed=") >= turn, 60, what="r %d" % turn), shown(s)
+            assert (ws.dir / "x" / "y" / "his").is_dir() and (ws.dir / "x" / "c.txt").exists() == (turn == 2), shown(s)
+            if turn != 2:
+                assert wait_screen(s, "reverted; 1 kept, 0 not seen", 20), shown(s)
+                assert said in " ".join("\n".join(pane_text_with_history(s, [said])).split()), shown(s)
+            if turn < 3:
+                reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+                s.open_question_by_key()
+                ws.opens(count=reviews + 1)
+        (ws.dir / "x" / "y" / "his").rmdir()
 
 
 # @scenario SC-ai-revert-tree-03

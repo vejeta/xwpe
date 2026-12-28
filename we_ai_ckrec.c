@@ -1245,6 +1245,20 @@ void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const cha
  ck_note(r, side, why, where, reason, 0);
 }
 
+int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side)
+{
+ int i, most = 0;
+
+ for (i = 0; i < r->nnotes[side]; i++)
+  if (r->notes[side][i].why == WPE_CK_WHY_BOUND && r->notes[side][i].count > most) most = r->notes[side][i].count;
+ return most;
+}
+
+void wpe_ckrec_stopped_then(WpeCkRecord *r, WpeCkSide side, const char *root, int count)
+{
+ if (count > 0) ck_note(r, side, WPE_CK_WHY_BOUND, root, NULL, count);
+}
+
 /** wpe_ckrec_image_lost - A before image the checkpoint cannot read back. */
 void wpe_ckrec_image_lost(WpeCkRecord *r, const char *path, const WpeReadOutcome *o)
 {
@@ -1380,6 +1394,18 @@ void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after)
  if (!x) return;
  memset(&x->wrote, 0, sizeof x->wrote);
  if (after && after->known) x->wrote = *after;
+}
+
+int wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex)
+{
+ char p[WPE_PATH_SIZE];
+ WpeCkText asked;
+ const CkTexts *x;
+
+ if (ckrec_spell(path, p, sizeof p) != 0 || (x = ck_texts_find(r, p)) == NULL) return 0;
+ memset(&asked, 0, sizeof asked);
+ asked.known = hex[0] != '\0' && WPE_FMT_WHOLE(asked.hex, "%s", hex) == WPE_FMT_OK;
+ return ck_same_text(&x->wrote, &asked);
 }
 
 /** What one old-text question has found so far. */
@@ -2792,6 +2818,11 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
  if (looked != 0) return 0;
  if (wpe_seen_made_before(&fresh, &r->began) && !ck_has_more_names(&fresh, 1)) return 0;      /* its other name went since */
  return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
+}
+
+int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_made_before(look, &r->began);
 }
 
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path)

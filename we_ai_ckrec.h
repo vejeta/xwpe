@@ -211,6 +211,8 @@ const char *wpe_ckrec_old_reason(WpeCkRecord *r, const char *path);
 /* The run's own write left this text at the path (the bytes the editor wrote, or for the hosted
    engine the file as it was when the engine's result came back).  @after not known: forget it. */
 void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after);
+/* Is this digest that of the text the run's own last write left at the path?  Then the text is in the run's record. */
+int  wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex);
 /* THE question: where is the text that a write to @path is about to replace?  @look is the look of
    the file as it is now (as for wpe_ckrec_then_of: a file the run moved is found by its object,
    and a look that is not known says no file is there), @now the digest of its bytes (not known:
@@ -255,6 +257,10 @@ void wpe_ckrec_now_begin(WpeCkRecord *r);
 /* A place the "now" side could not reach, and why. */
 void wpe_ckrec_unreached(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const char *where,
                          const WpeReadOutcome *o);
+/* How many files one side had listed when it stopped at its limit, 0 when it listed all; and the same said again in the
+   record of a review that was kept. */
+int wpe_ckrec_stopped(const WpeCkRecord *r, WpeCkSide side);
+void wpe_ckrec_stopped_then(WpeCkRecord *r, WpeCkSide side, const char *root, int count);
 /* A before image that cannot be read back. */
 void wpe_ckrec_image_lost(WpeCkRecord *r, const char *path, const WpeReadOutcome *o);
 
@@ -282,6 +288,8 @@ WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);
+/* Was the file of this look made before the run began?  No where the system tells no birth time. */
+int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look);
 /* Did the run give this new name to a file that is older than the run and has another name elsewhere?  Its text is not
    the run's; r takes the name away while the other one stands. */
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);

@@ -975,9 +975,10 @@ scan_own_doors() {
     }'
 }
 # Rule 54: the editor's own places are named by one function, from the owner of the folders (we_write.c);
-# the record asks the folders nothing.
+# the record asks the folders nothing.  The wastebasket has a function of its own: a revert may have to make it, and
+# it is named then, for the review that follows in the same run.
 scan_own_place_call() {
-  scan_outside '(^|[^A-Za-z0-9_])wpe_own_place[[:space:]]*[(]' 'ws_name_own_place[(]'
+  scan_outside '(^|[^A-Za-z0-9_])wpe_own_place[[:space:]]*[(]' 'ws_name_(own_place|wastebasket)[(]'
 }
 scan_record_folders() {
   grep -E '(^|[^A-Za-z0-9_])(wpe_own_dir|wpe_state_dir|wpe_run_dir|wpe_config_dir|wpe_legacy_dir|realpath)[[:space:]]*[(]'
