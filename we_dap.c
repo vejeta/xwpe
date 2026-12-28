@@ -50,6 +50,9 @@
 #define DAP_PAUSE_AGAIN    2    /* e_dap_pause_again's: unless the adapter
                                    gives the stop another cause              */
 #define DAP_NO_BP_ID        0
+#define DAP_FIRST_REALTIME_SIGNAL 32
+#define DAP_VERB_CONTINUE  "continue"
+#define DAP_AT_BRK_MAX     32  /* threads at a breakpoint remembered for one stop */
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
@@ -261,6 +264,12 @@ struct e_dap_session {
  int           n_panic_ids;
  int           stop_hit_panic; /* the last stopped event was a hit on one of them */
  int           stop_only_panic; /* and on none of the user's breakpoints */
+ int           at_brk[DAP_AT_BRK_MAX];     /* lldb-dap: the threads told at a breakpoint at this stop */
+ int           n_at_brk;
+ int           was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
+ int           n_was_at_brk;
+ int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
+ char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
  char          out_at[E_DAP_ADDRESS_MAX]; /* where a way out ends, "" for none */
@@ -1246,6 +1255,21 @@ static void dap_out_end(e_dap_session *s)
 }
 
 /**
+ * dap_leave_breakpoints - The program goes on: keep which threads stood at a
+ * breakpoint, so lldb-dap telling them again is not taken for a new hit.
+ * @s: the session; @verb: the request that resumes.
+ *
+ * Continue takes every thread from its place, so none is kept for it.
+ */
+static void dap_leave_breakpoints(e_dap_session *s, const char *verb)
+{
+ memcpy(s->was_at_brk, s->at_brk, sizeof s->was_at_brk);
+ s->n_was_at_brk = strcmp(verb, DAP_VERB_CONTINUE) ? s->n_at_brk : 0;
+ s->n_at_brk = 0;
+ s->brk_news = 0;
+}
+
+/**
  * dap_send_resume - Send a request that lets the stopped thread go on.
  * @s: the session; @verb: "continue", "next", "stepIn" or "stepOut".
  * Return: its seq, or DAP_NO_SEQ when it was not sent.
@@ -1255,6 +1279,7 @@ static int dap_send_resume(e_dap_session *s, const char *verb)
  struct json_object *args = json_object_new_object();
 
  json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
+ dap_leave_breakpoints(s, verb);
  return dap_send_owned(s, verb, args, DAP_REQ_RESUME);
 }
 
@@ -1574,6 +1599,25 @@ static void dap_run_after_start(e_dap_session *s)
 }
 
 /**
+ * dap_stop_is_beside_the_focus - Is this the stop of a thread the adapter
+ * does not mean to be shown?
+ * @s: the session; @body: the `stopped` event's body.
+ *
+ * lldb-dap tells every thread that has a reason to be stopped, one event each
+ * in the order of its threads, and marks all but the one in focus with
+ * preserveFocusHint.  After a step, a thread that a Pause stopped before
+ * still has its SIGSTOP and may be told first: showing it would leave the
+ * step's own line unmarked and the Stack window with the old frames.  The
+ * event in focus is always among them.
+ * Return: 1 when the event is to be left alone.
+ */
+static int dap_stop_is_beside_the_focus(const e_dap_session *s,
+                                        struct json_object *body)
+{
+ return s->lldb && obj_bool(body, "preserveFocusHint");
+}
+
+/**
  * dap_stop_event - The adapter says the program stopped.
  * @s: the session; @body: the `stopped` event's body.
  *
@@ -1650,9 +1694,44 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
  return s ? s->stop_hit_panic : 0;
 }
 
+/**
+ * dap_met_breakpoint_beside - Did a thread beside the one in focus come to a
+ * breakpoint at this stop?
+ * @s: the session; @body: the `stopped` event's body.
+ *
+ * lldb-dap says it once: gone on from, the breakpoint is never told again, so
+ * this is the stop to show, also when a step ended or a Pause stopped the
+ * program at the same instant.  A thread that stood at a breakpoint at the
+ * stop stepped from was shown or left then.
+ * Return: 1 when it did.
+ */
+static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
+{
+ const char *why = obj_str(body, "reason");
+ int id = obj_int(body, "threadId", 0), i;
+
+ if (!s->lldb || !why || strcmp(why, DAP_REASON_BREAKPOINT))
+  return 0;
+ if (s->n_at_brk < DAP_AT_BRK_MAX)
+  s->at_brk[s->n_at_brk++] = id;
+ if (!obj_bool(body, "preserveFocusHint") || s->brk_news)
+  return 0;
+ for (i = 0; i < s->n_was_at_brk; i++)
+  if (s->was_at_brk[i] == id)
+   return 0;
+ return 1;
+}
+
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
+ int news = dap_met_breakpoint_beside(s, body);
+
  s->launch_told = 1;
+ if (!news && (s->brk_news || dap_stop_is_beside_the_focus(s, body)))
+  return;                      /* the focus event after a breakpoint taken is left too */
+ if (news && s->run == DAP_RUN_LOCATING)
+  s->run = DAP_RUN_GOING;      /* the focus event came first: ask where this one is */
+ s->brk_news = news;
  dap_note_panic_hit(s, body);
  if (dap_out_met_by_another(s, body))
   return;
@@ -3305,6 +3384,28 @@ int e_dap_exit_code(const e_dap_session *s, int *code)
  return 1;
 }
 
+/**
+ * dap_is_signal_lldb_passes_by - Is @n a signal that can end a program under
+ * lldb without a stop first?
+ *
+ * No debugger can hold SIGKILL, and lldb does not stop at the alarm and
+ * profiling timers or at the realtime signals.
+ */
+static int dap_is_signal_lldb_passes_by(int n)
+{
+#ifdef SIGRTMAX
+ if (n >= DAP_FIRST_REALTIME_SIGNAL && n <= SIGRTMAX)
+  return 1;
+#endif
+ return n == SIGKILL || n == SIGALRM || n == SIGPROF;
+}
+
+int e_dap_exit_code_may_be_signal(const e_dap_session *s)
+{
+ return s && s->lldb && s->exit_known &&
+        dap_is_signal_lldb_passes_by(s->exit_code);
+}
+
 /* ---- adapter spawn (reverse-connect TCP) ------------------------------ */
 
 /* Bind 127.0.0.1:0, listen, return the listen fd and chosen port. */
@@ -3537,6 +3638,21 @@ static void dap_send_configuration_done(e_dap_session *s)
 }
 
 /**
+ * dap_take_thread_baseline - Ask for the threads once, right after the start.
+ * @s: the session.
+ *
+ * lldb-dap answers the first `threads` request of a session with the list it
+ * had at the launch, whenever that request comes.  Taken here and left unread,
+ * so that a later question (Pause looking for the thread that runs his code)
+ * gets the threads there are then, and finds a thread the program has started.
+ */
+static void dap_take_thread_baseline(e_dap_session *s)
+{
+ if (s->lldb)
+  (void)dap_send(s, "threads", NULL);
+}
+
+/**
  * dap_add_panic_breakpoints - Add the runtime's panic entry to the start's
  * function breakpoints, once for each name it goes by (a name list separated
  * by ";": gdb takes the qualified one, lldb the bare one, and the one the
@@ -3743,6 +3859,7 @@ static void dap_start_advance(e_dap_session *s)
    break;
   case DAP_STEP_CONFIGURED:
    s->step = DAP_STEP_READY;
+   dap_take_thread_baseline(s);
    dap_run_after_start(s);
    dap_launch_watch(s);
    break;
@@ -4578,7 +4695,13 @@ static void dap_run_going(e_dap_session *s)
 {
  s->run = DAP_RUN_GOING;
  s->stop_reported = 0;
+ memcpy(s->went_on_from, s->stop_desc, sizeof s->went_on_from);
  s->stop_desc[0] = s->stop_text[0] = '\0';
+}
+
+const char *e_dap_went_on_from(const e_dap_session *s)
+{
+ return s ? s->went_on_from : "";
 }
 
 /**

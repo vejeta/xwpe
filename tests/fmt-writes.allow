@@ -359,7 +359,7 @@ FMT|we_debug.c|e_d_plan_approved|1|move
 FMT|we_debug.c|e_d_plan_arguments|1|move
 FMT|we_debug.c|e_d_program_tty_name|1|move
 FMT|we_debug.c|e_d_run_keep_command|1|move
-FMT|we_debug.c|e_d_say_program_exited|2|move
+FMT|we_debug.c|e_d_say_program_exited|1|move
 FMT|we_debug.c|e_d_sdb_brk_add_cmd|1|move
 FMT|we_debug.c|e_d_sdb_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_sdb_cursor_brk_cmd|2|move

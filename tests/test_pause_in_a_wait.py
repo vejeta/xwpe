@@ -711,6 +711,54 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
                           what="the step's own stop in the worker's code"), _text(w)
 
 
+# As RUST_WORKER, with a thread that waits in libc only started before the worker: Pause stops on
+# that one, and the editor has to look for the thread that runs his code among those there are now.
+RUST_IDLE_AND_WORKER = RUST_WORKER.replace(
+    "    fn syscall(", "    fn pause();\n    fn syscall(").replace(
+    "    unsafe { pthread_create(&mut t,",
+    "    let idle: extern \"C\" fn(*mut u8) -> *mut u8 =\n"
+    "        unsafe { std::mem::transmute(pause as *const ()) };\n"
+    "    unsafe { pthread_create(&mut t, std::ptr::null(), idle, std::ptr::null_mut()); }\n"
+    "    unsafe { pthread_create(&mut t,")
+RUST_IDLE_AND_WORKER_LINES = tuple(line + 1 for line in RUST_WORKER_LINES)
+STEPS_IN_THE_WORKER = 4
+STOP_SHOWN = "stop shown line"                 # the editor's line when a stop has been shown
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
+def test_steps_in_a_thread_pause_found_mark_each_stop(tmp_path, adapter, tool):
+    """Pause stops a thread with no line of his, the editor marks the line of
+    the thread that runs his code, and every F8 from there marks where that
+    thread stands: not the stopped thread's old signal, and not nothing."""
+    require("rustc", tool)
+    trace = tmp_path / "ui.trace"
+    loop_lines = RUST_IDLE_AND_WORKER_LINES[1:]          # the two statements of the loop
+    with WpeSession(str(tmp_path), RUST_IDLE_AND_WORKER, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter,
+                               "XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in RUST_IDLE_AND_WORKER_LINES, PAUSE_STOP_S,
+                          what="the mark on the worker's loop"), _text(w)
+        marks = []
+        for _ in range(STEPS_IN_THE_WORKER):
+            shown = trace.read_text().count(STOP_SHOWN)
+            w.key(F8, delay=0.5)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_STOP_S, count=shown + 1), \
+                "no stop shown after F8:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() in loop_lines, PAUSE_STOP_S,
+                              what="the step's own stop in the worker's loop"), _text(w)
+            marks.append(w.mark_line())
+        assert set(marks) == set(loop_lines), "the steps stood on %s:\n%s" % (marks, _text(w))
+
+
 # A function of his that computes and never returns: a step out of it is never over.
 RUST_SPINS = ("fn spins() {\n    let mut n = 0u64;\n    loop {\n        n += 1;\n        if n > 1000 {\n            n = 0;\n"
               "        }\n    }\n}\n\nfn main() {\n    spins();\n}\n")
@@ -794,6 +842,77 @@ def _go_to_line(w, line):
     w.key("g", delay=0.6)
     w.key(str(line))
     w.key("\r", delay=0.6)
+
+
+# `worker` calls wake() over and over, `other` spins until wake() has counted and then comes to its
+# own line.  F8 over wake() ends about when `other` reaches its breakpoint, often at the same stop.
+TWO_MEET = """use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+static GO: AtomicU64 = AtomicU64::new(0);
+#[inline(never)]
+fn wake() {
+    GO.fetch_add(1, SeqCst);
+}
+fn worker() {
+    loop {
+        wake();
+        for _ in 0..3000000 { std::hint::spin_loop(); }
+    }
+}
+fn other() {
+    let mut met = 0u64;
+    loop {
+        while GO.load(SeqCst) == met { std::hint::spin_loop(); }
+        met += 1;
+        std::hint::black_box(met);
+    }
+}
+fn main() {
+    let a = std::thread::spawn(FIRST);
+    let b = std::thread::spawn(SECOND);
+    a.join().unwrap();
+    b.join().unwrap();
+}
+"""
+TWO_MEET_WAKE, TWO_MEET_AFTER, TWO_MEET_MET = 9, 10, 17
+TWO_MEET_ROUNDS = 5
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,second", [("worker", "other"), ("other", "worker")],
+                         ids=["worker-first", "other-first"])
+def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, first, second):
+    """F8 over a call that lets another thread come to a breakpoint: that hit is
+    shown, at the F8 or at the next Run.  lldb tells it once, also when the step
+    ends at the same stop, and a hit passed by there is lost."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    source = TWO_MEET.replace("FIRST", first).replace("SECOND", second)
+    with WpeSession(str(tmp_path), source, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        for line in (TWO_MEET_WAKE, TWO_MEET_MET):
+            _go_to_line(w, line)
+            w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after(*keys):
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(*keys, delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
+            return w.mark_line()
+
+        line = stop_after(CTRL_G, "r")           # `other` waits for wake(): its call comes first
+        for _ in range(TWO_MEET_ROUNDS):
+            assert line == TWO_MEET_WAKE, "not on the call of wake():\n" + _text(w)
+            line = stop_after(F8)
+            if line == TWO_MEET_AFTER:          # the step ended first: the hit is still to come
+                line = stop_after(CTRL_G, "r")
+            assert line == TWO_MEET_MET, "F8 over wake() lost the other thread's breakpoint:\n" + _text(w)
+            line = stop_after(F8)               # the thread shown is the one a step goes to
+            assert line == TWO_MEET_MET + 1, "F8 did not step the thread shown:\n" + _text(w)
+            line = stop_after(CTRL_G, "r")
+
+
 
 
 # @scenario SC-debug-172
@@ -1905,7 +2024,6 @@ def _outside_case(tmp_path, lang):
     return "prog/p.py", "import m\n\nx = m.work()\nprint(x)\n", ("python3",), \
         {"PYTHONPATH": str(other)}, "m.py"
 
-
 # @scenario SC-debug-172
 @pytest.mark.parametrize("lang", ["rust", "go", "python"])
 def test_a_file_entered_with_f7_is_stepped_through_wherever_it_lies(tmp_path, lang):
@@ -2203,6 +2321,146 @@ def test_pause_that_caught_go_in_its_runtime_goes_on_to_his_line(tmp_path, pause
             assert asked("pause") >= 1 + pauses        # more when Go's runtime was met for real too
             w.key(F8, delay=0.5)                       # the stop is his: a step goes on from it
             assert wait_until(w, lambda: w.mark_line() not in (None, line), PAUSE_STOP_S, what="the step"), _text(w)
+
+
+# The functions Go's interrupt puts above the goroutine's own frames, on the way in, in the handler
+# and on the way out, and the one that preempts it.
+GO_INTERRUPTS = [("runtime.isAsyncSafePoint,runtime.doSigPreempt,runtime.sighandler", "sighandler"),
+                 ("runtime.asyncPreempt", "asyncPreempt"),
+                 ("runtime.sigtramp", "sigtramp"),
+                 ("runtime.sigreturn", "sigreturn")]
+PREEMPTED_WORDS = "Paused in Go's own interrupt: the program may be past the line marked"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("handler", [pytest.param(h[0], id=h[1]) for h in GO_INTERRUPTS])
+def test_pause_that_caught_go_being_preempted_goes_on_to_a_stop_of_its_own(tmp_path, handler):
+    """The stop has the signal handler's frames above his function: dlv gives his
+    frame the line before the one he is on, and F8 from the handler can run the
+    program to its end.  It is not shown: the program runs on, is paused again,
+    and the mark is on his loop, where F8 steps."""
+    session, asked = _go_session(tmp_path, GO_COMPUTES, 2, XWPE_STUB_PREEMPTED=handler)
+    with session as w:
+        _go_runs(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the stop of the Pause"), _text(w)
+        assert w.mark_line() in GO_COMPUTES_LINES, _text(w)
+        assert 3 <= asked("pause") <= 1 + PAUSES_AGAIN_MAX, "paused %d times" % asked("pause")
+
+
+GO_SPINS = ("package main\n\nfunc spin() {\n\tn := 0\n\tfor i := 0; i >= 0; i++ {\n\t\tn += i % 7\n\t}\n"
+            "\tprintln(n)\n}\n\nfunc main() {\n\tspin()\n}\n")
+GO_SPINS_CALL = 12
+
+
+# @scenario SC-debug-172
+def test_pause_during_a_step_never_lets_the_program_run_on(tmp_path):
+    """F8 over a call that computes, then Pause meets Go's runtime: the program
+    stays where it was stopped.  Let go on, a program that ends soon would be
+    gone from the line he was stepping."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1)
+    with session as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+        if w.mark_line() != GO_SPINS_CALL:
+            w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="the stop of the Pause"), _text(w)
+        assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("handler", [pytest.param(h[0], id=h[1]) for h in GO_INTERRUPTS])
+def test_pause_during_a_step_that_met_gos_interrupt_says_the_line_is_not_exact(tmp_path, handler):
+    """A step's Pause is never gone on from, so where it met Go's interrupt the
+    mark stays on the line dlv gives, and the words say it may be behind."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1, XWPE_STUB_PREEMPTED=handler)
+    with session as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+        if w.mark_line() != GO_SPINS_CALL:
+            w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: PREEMPTED_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
+# work() computes for good beside goroutines that do the same elsewhere, so a Pause stops whichever.
+GO_BESIDE = ("package main\n\nimport \"fmt\"\n\nfunc work() int {\n\tn := 0\n\tfor i := 0; i < 1<<62; i++ {\n"
+             "\t\tn += i % 7\n\t\tn ^= i\n\t}\n\treturn n\n}\n\nfunc spin() {\n\tm := 0\n\tfor {\n\t\tm++\n\t}\n}\n\n"
+             "func main() {\n\tgo spin()\n\tgo spin()\n\tgo spin()\n\tn := work()\n\tfmt.Println(\"after\", n)\n}\n")
+GO_BESIDE_CALL = 25
+GO_BESIDE_WORK_LINES = tuple(range(5, 13))
+GO_BESIDE_SPIN_LINES = tuple(range(14, 20))
+GO_BESIDE_ROUNDS = 4
+GO_BESIDE_ROWS = 50            # the whole file in the window: mark_line() counts screen rows
+OTHER_GOROUTINE_WORDS = "shows another goroutine than the one you stepped"
+
+
+def _into_work(tmp_path, w, trace):
+    """Past the call: the program is stopped in work(), with no breakpoint left."""
+    def stop_after(seconds, *keys):
+        shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+        w.key(*keys, delay=0.3)
+        assert wait_trace(w, str(trace), STOP_SHOWN, seconds, count=shown + 1), "no stop shown:\n" + _text(w)
+
+    _go_to_line(w, GO_BESIDE_CALL)
+    w.key(CTRL_G, "b", delay=0.5)
+    stop_after(PAUSE_START_S, CTRL_G, "r")
+    if "%s %d\n" % (STOP_SHOWN, GO_BESIDE_CALL) not in trace.read_text():
+        stop_after(PAUSE_STOP_S, CTRL_G, "r")
+    w.key(CTRL_G, "b", delay=0.5)    # the line's breakpoint goes: only the step and Pause stop it now
+    stop_after(PAUSE_STOP_S, F7)
+    assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_WORK_LINES, PAUSE_STOP_S, what="work()"), _text(w)
+    return stop_after
+
+
+def _go_beside(tmp_path, **more):
+    require("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    trace = tmp_path / "ui.trace"
+    env = {"XWPE_UI_TRACE": str(trace)}
+    env.update(more)
+    return WpeSession(str(tmp_path), GO_BESIDE, filename="main.go", wait=2.0, rows=GO_BESIDE_ROWS,
+                      env_extra=env), trace
+
+
+# @scenario SC-debug-172
+def test_pause_during_a_finish_marks_the_goroutine_he_was_stepping(tmp_path):
+    """Finish in work() while other goroutines compute, then Pause: the mark is
+    in work(), where he was, not in whichever goroutine dlv stopped."""
+    session, trace = _go_beside(tmp_path)
+    with session as w:
+        stop_after = _into_work(tmp_path, w, trace)
+        for _ in range(GO_BESIDE_ROUNDS):
+            w.key(CTRL_G, "f", delay=0.5)
+            assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="Finish runs"), _text(w)
+            stop_after(PAUSE_STOP_S, CTRL_G, "i")
+            assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_WORK_LINES, PAUSE_STOP_S,
+                              what="the mark in the goroutine he was stepping"), _text(w)
+            assert OTHER_GOROUTINE_WORDS not in _text(w), _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_that_shows_another_goroutine_than_the_one_stepped_says_so(tmp_path):
+    """The goroutine stepped is in Go's runtime with no line of his: the mark is
+    in another one that runs his code, and the status row says it is another."""
+    session, trace = _go_beside(tmp_path, XWPE_STUB_BLIND_STEPPED="1", XWPE_STUB_RUNTIME_PAUSES="0",
+                                PATH=RUNTIME_PAUSE_STUB_DIR + ":" + os.environ.get("PATH", ""))
+    with session as w:
+        stop_after = _into_work(tmp_path, w, trace)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="Finish runs"), _text(w)
+        stop_after(PAUSE_STOP_S, CTRL_G, "i")
+        assert wait_until(w, lambda: OTHER_GOROUTINE_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_SPIN_LINES, PAUSE_STOP_S,
+                          what="the mark in another goroutine"), _text(w)
 
 
 # @scenario SC-debug-172

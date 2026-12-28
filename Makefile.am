@@ -3360,6 +3360,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ga68_debug.py \
   tests/test_go_dap.py \
   tests/test_rust_dap.py \
+  tests/test_lldb_exit_words.py \
   tests/test_scala_dap.py \
   tests/test_scala_pin_jdk.py \
   tests/test_dap_scala.c \
