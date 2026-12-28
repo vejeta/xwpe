@@ -297,3 +297,43 @@ def test_what_he_saved_before_the_first_command_touched_it_is_his(tmp_path, git,
         _kill(s)
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "his before\n", "b.txt": _his("b.txt")}, screen
+
+
+# A first command of the hosted engine that writes c.txt, then the engine waits for the row.
+FIRST_WRITE = "; ".join((
+    'first = {"command": "write c.txt"}',
+    'emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t0", "name": "Bash", '
+    '"input": first}]}})',
+    'open("c.txt", "w").write("run\\n")',
+    'emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", '
+    '"is_error": False, "content": "done"}]}})',
+    'open("thinking", "w").close()',
+    'open("think").read()'))
+
+
+# @scenario SC-ai-open-run-29
+@requires("enable-ai-agent-host")
+@GIT
+def test_what_he_gave_the_time_of_an_earlier_command_is_his(tmp_path, git):
+    """Between two commands he writes a file and gives it the time of one the first command wrote (touch -r), and the
+    second only sets its bits: r leaves his text.  The price is a doubt, the file kept and named, also for one that a
+    command wrote and a later one set the bits of."""
+    ws = _hosted(tmp_path, git, False, before=FIRST_WRITE,
+                 act='import os; os.chmod("a.txt", 0o600); open("b.txt", "w").write("run\\n")')
+    think, touched = ws.dir / "think", ws.dir / "thinking"
+    os.mkfifo(think)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: touched.exists() and _lines(ws, "e"), 90, what="the first command"), \
+            ws.trace()[-1500:] + shown(s)
+        (ws.dir / "a.txt").write_text("his between\n")
+        first = (ws.dir / "c.txt").stat()
+        os.utime(ws.dir / "a.txt", ns=(first.st_atime_ns, first.st_mtime_ns))
+        _a_tick_after(s, ws.dir / "a.txt")
+        think.write_text("go on\n")
+        assert wait_until(s, lambda: (ws.dir / "began").exists() and len(_lines(ws, "e")) > 1, 90,
+                          what="the second result"), ws.trace()[-1500:] + shown(s)
+        _kill(s)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "b.txt", "c.txt") == {
+        "a.txt": "his between\n", "b.txt": _his("b.txt"), "c.txt": _his("c.txt")}, screen

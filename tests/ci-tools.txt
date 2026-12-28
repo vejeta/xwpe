@@ -107,6 +107,8 @@ fact:ld-preload|-|condition|a host fact: a program started with LD_PRELOAD loads
 fact:long-program-name|-|condition|a host fact: the system's cc writes a program named by 252 bytes; FreeBSD's and OpenBSD's linker makes a temporary name beside its output and leaves no room for one that long, so the rows that build a source with a 250-byte name read as a declared absence there
 fact:sanitizers|-|condition|a host fact: gcc builds a program with the address and undefined-behaviour checkers and it runs; a host whose gcc is another compiler under that name, or has no sanitizer libraries, reads the rows of tests/test_sanitizer_report.py as a declared absence
 fact:bind-mount|-|condition|a host fact: a bind mount made in own mounts (unshare -Urm), then a command run mapped back to the user; it needs unshare and mount, which the image has, and a kernel that gives an unprivileged user namespace mount rights
+fact:fuse-mount|-|condition|a host fact: a FUSE folder mounts in namespaces of its own (unshare -Urm); the hosted Ubuntu image refuses a plain user namespace, so the rows of tests/test_dead_mount.py that need it read as a declared absence there
+unshare|-|image|the runner image ships util-linux's unshare
 /proc|-|condition|
 linux|-|condition|
 darwin|-|condition|a macOS host; the macos and macos-gui layers of tests/harness/run.sh skip without it

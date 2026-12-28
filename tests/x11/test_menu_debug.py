@@ -244,6 +244,43 @@ def test_debug_quit_under_jdb_leaves_no_java_process(xwpe):
     assert xwpe.proc.poll() is None, "xwpe died ending the session"
 
 
+# The same, for a program that goes on when its terminal hangs up.
+JDB_HUP_PROG = JDB_SLEEP_PROG.replace(
+    "        System.out.println",
+    "        sun.misc.Signal.handle(new sun.misc.Signal(\"HUP\"),\n"
+    "                               sun.misc.SignalHandler.SIG_IGN);\n"
+    "        System.out.println")
+JDB_HUP_LINE = JDB_SLEEP_LINE + 2
+
+
+@needs("jdb", "javac")
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": JDB_HUP_PROG,
+                                   "XWPE_TEST_GATE": "java",
+                                   "XWPE_TEST_FILE": "P.java"}],
+                         indirect=True)
+def test_debug_quit_at_a_jdb_stop_leaves_no_java_process(xwpe):
+    """Alt-D, Q while the program is stopped at a breakpoint ends the Java VM
+    too, also one that ignores the hang-up of its terminal: the debugger's
+    own quit lets a stopped VM run on, and the program would outlive its
+    session."""
+    for _ in range(JDB_HUP_LINE - 1):
+        xwpe.key("Down", delay=0.1)
+    xwpe.key("ctrl+g", "b")
+    xwpe.key("ctrl+g", "r")
+    assert _wait(lambda: len(procinfo.descendants(xwpe.proc.pid)) >= 3,
+                 JDB_START_TIMEOUT_S), \
+        "jdb and its VM should be running: %s" \
+        % procinfo.descendants(xwpe.proc.pid)
+    assert _wait(lambda: _jdb_stopped(xwpe), JDB_START_TIMEOUT_S), \
+        "jdb should stop on the breakpoint and the editor draw the stop"
+    tree = procinfo.descendants(xwpe.proc.pid)
+    xwpe.menu("d", "q")
+    assert _wait(lambda: procinfo.all_ended(tree), 10), \
+        "no process of the session should be left (alive: %s)" \
+        % [p for p in tree if not procinfo.all_ended([p])]
+    assert xwpe.proc.poll() is None, "xwpe died ending the session"
+
+
 # A Java program that waits at a gate, prints a block of text, then stays.
 JDB_PRINT_BLOCK = "#" * 60
 JDB_PRINT_PROG = (
