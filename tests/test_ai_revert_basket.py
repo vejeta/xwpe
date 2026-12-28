@@ -553,8 +553,7 @@ def test_no_answer_gives_up_the_old_text_of_a_file_that_may_be_half(tmp_path, no
         ws.open_it()
         ws.answer("a")
         assert wait_until(s, lambda: "changeset review left" in ws.trace().split("changeset kept")[-1], 40, what="left"), shown(s)
-        said = "may be half written"
-        assert said in " ".join("\n".join(pane_text_with_history(s, [said])).split()), shown(s)
+        assert "may be half written" in " ".join("\n".join(pane_text_with_history(s, ["may be half written"])).split()), shown(s)
     _f_takes_the_old_text(ws)
 
 
