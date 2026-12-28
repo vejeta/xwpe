@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* After Ctrl-U and Ctrl-R of an insert wider than Max. Columns, such as the
+  indent Enter puts in a narrow window, the block could start and end one
+  character late.  It marks what came back.
 * Find, Find again, Replace and Change All did not find text that a wrapped line
   shows in two rows, and ^, $ and \b held where a row ended or started.  They
   search the line, however many rows show it, and the whole hit is highlighted.

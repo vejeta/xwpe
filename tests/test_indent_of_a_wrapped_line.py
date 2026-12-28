@@ -188,6 +188,16 @@ KEPT = "top\n%sx\n%s\nend\n" % (DEEP, DEEP)
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [8, 9, 120])
+def test_redo_of_an_enter_marks_what_it_brought_back_at_any_width(tmp_path, columns):
+    """The new line's indent is wider than the narrow windows: it goes in over several rows."""
+    text = " " * 9 + "zz\nend\n"
+    keys = RIGHT * 11 + ["enter", "undo", "redo"]
+    after, block = _after(tmp_path / "w", columns, text, keys)
+    assert block == (11, 21), after
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("options,text,keys,want", [
     (TRIM, INDENTED, NEW_LINE + LEAVE_UP, TRIMMED),
     (TRIM, INDENTED, NEW_LINE + ["down"], TRIMMED),
