@@ -16357,6 +16357,7 @@ static void contain_journal_replay_all(void)
  if (contain_journals_replayed || !contain_state[0] || wpe_path_join(dir, sizeof dir, contain_state, CONTAIN_WATCH_SUB) != 0)
   return;
  contain_journals_replayed = 1;
+ wpe_gitwatch_records_in(dir);
  wpe_journal_kind("watch", contain_replay_watch);
  wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
  contain_told_take();
