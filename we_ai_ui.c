@@ -19000,18 +19000,23 @@ static void ai_mp_rows_shown(ai_model_picker *p)
 }
 
 /**
- * ai_mp_row_text - What a row of the list shows in @cells columns.
+ * ai_mp_row_dup - A row of the list, made @cells columns wide (as ai_row_dup; NULL when memory is short).
  * @p: the picker; @row: which row.
  *
- * What the user gets: a found server's row that does not fit starts at its address, so the port, which
- * tells one server from another, is not what the cut takes.
+ * What the user gets: a found server's row that does not fit loses its end, the model's name, first; only
+ * when the cut would reach the port, which tells one server from another, does the maker's name before the
+ * address give way instead.
  */
-static const char *ai_mp_row_text(const ai_model_picker *p, int row, int cells)
+static char *ai_mp_row_dup(const ai_model_picker *p, int row, int cells)
 {
- const char *text = p->names[row], *address;
- if (!p->find || wpe_fit_cells(text) <= cells) return text;
+ const char *text = p->names[row], *address, *port_end;
+ char *line = ai_row_dup(text, cells, 0, 1);
+ if (!line || !p->find) return line;
  address = strstr(text, "http://");
- return address ? address : text;
+ port_end = address ? strstr(address, "/v1") : NULL;
+ if (!port_end || strncmp(line + 1, text, (size_t)(port_end - text)) == 0) return line;
+ free(line);
+ return ai_row_dup(address, cells, 0, 1);
 }
 
 /**
@@ -19032,7 +19037,7 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
   int row = p->top + j, attr = p->f->fb->nt.fb;
   char *line;
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
-  line = ai_row_dup(ai_mp_row_text(p, row, boxw - 3), boxw - 3, 0, 1);
+  line = ai_mp_row_dup(p, row, boxw - 3);
   if (!line) return WPE_BOX_NO_MEMORY;
   e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);

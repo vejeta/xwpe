@@ -581,7 +581,19 @@ def test_on_a_small_screen_the_keys_of_the_list_stay_inside_its_box(tmp_path, se
     assert "http://127.0.0.1:%d/" % srv.port in screen, screen
 
 
+# @scenario SC-ai-options-find-small
+def test_a_row_too_long_for_its_box_keeps_the_maker_while_the_port_fits(tmp_path, servers):
+    """A long model name is what gives way first: the maker stands as long as the address's port is shown."""
+    srv = servers(["qwen4-35b-a3b-instruct-with-a-very-long-quantisation-name-q8_0-gguf"])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [srv.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+    assert "llama.cpp at http://127.0.0.1:%d/v1 (qwen4" % srv.port in screen and "q8_0" not in screen, screen
+
+
 # @scenario SC-ai-options-find-default
+@needs("fact:port-rules")
 def test_the_default_address_refused_inside_the_connect_leads_to_the_servers_too(tmp_path, room, servers):
     """Where the connect fails at once the listing never begins, and the look takes its place from there."""
     room.refuse_at_once(DEFAULT_PORT)
