@@ -29225,6 +29225,7 @@ static void host_turn_look(void *data)
  (void)data;
  if (!g_host || g_host_turn || !WpeEditor || !wpe_ai_changeset_unseen() || !host_checkpoint_is_its_own())
   return;
+ wpe_paint_test_hold("turn-look");  /* a test changes a file between the turn's end and this look */
  wpe_ai_checkpoint_run_rests();
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
  if (g_host && !g_host_turn)
@@ -29234,6 +29235,7 @@ static void host_turn_look(void *data)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
+ wpe_ai_checkpoint_turn_over(1);            /* before anything of ours: what changes from here is not the turn's */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
@@ -29321,6 +29323,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
+ wpe_ai_checkpoint_turn_over(0);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();

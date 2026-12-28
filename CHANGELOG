@@ -20,11 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
-* A file you changed in another program while a hosted engine's turn ran was
-  listed at the next start as the engine's work, and r put the old text back
-  over yours.  A file the engine's own write tools did not leave so, a
-  command's output too, is listed as by it or by you there: r leaves it and f
-  asks.
+* A file you changed in another program after a hosted engine's turn had ended,
+  before the editor had looked, was listed at the next start as the engine's
+  work, and r put the old text back over yours.  It is listed as by it or by
+  you there: r leaves it and f asks.
 * A file a hosted engine wrote as it was going, after its turn, was not in the
   list the next start reads when you quit, or when the editor was killed with
   the review of a turn that had changed files unanswered.  It is named there

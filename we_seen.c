@@ -578,6 +578,14 @@ int wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark)
  return(wpe_seen_known(s) && wpe_seen_known(mark) && !seen_time_later(&s->seen_ctime, &mark->seen_ctime));
 }
 
+/** wpe_seen_changed_no_later - Was an object last changed by a moment?  (we_seen.h) */
+int wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m)
+{
+ if (!wpe_seen_known(s)) return(0);
+ if (s->seen_ctime.tv_nsec == 0) return(s->seen_ctime.tv_sec < m->moment_at.tv_sec);
+ return(!seen_time_later(&s->seen_ctime, &m->moment_at));
+}
+
 /**
  * wpe_seen_moment_now - Take the present moment.  @m: receives it.
  *

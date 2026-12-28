@@ -1355,10 +1355,9 @@ nothing, unless the old text of a file could not be kept: then it names the file
 The next start in the same folder or project says it on the status row, and from
 when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
-file you changed since is listed as `changed since` and left alone. After a
-session of a hosted engine, a file its own write tools did not leave as it is
-(what a command of the engine wrote, and what you changed meanwhile) is listed
-there as `by it or by you`: `r` leaves it and `f` asks. An editor that
+file you changed since is listed as `changed since` and left alone. A file
+changed after a hosted engine's turn had ended, before the editor had looked,
+is listed there as `by it or by you`: `r` leaves it and `f` asks. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them. Any

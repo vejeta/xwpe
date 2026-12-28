@@ -842,6 +842,9 @@ int  wpe_ai_changeset_uncounted(void);
 int  wpe_ai_changeset_unkept(char *first, size_t sz);
 /* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
+/* A turn of a hosted engine begins (@over 0), or its result has come (1): a file changed later than that is not
+   taken for the engine's by the look that follows. */
+void wpe_ai_checkpoint_turn_over(int over);
 /* The run is over and was looked at, and an engine was told at @since to end, so it may have written after that
    look: the next look reads the files again, and names what was written from @since on. */
 void wpe_ai_changeset_look_again(time_t since);

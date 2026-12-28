@@ -2627,9 +2627,9 @@ static int ws_open_rests;            /* nothing of the run is at work: a session
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
 static long ws_open_engine;          /* the hosted engine that lives, 0 for none, and which process that is */
 static char ws_open_engine_start[WPE_JOURNAL_OWNER_MAX];
-/* A hosted engine wrote under this checkpoint.  It writes on its own, so a text the record does not have as its
-   write may as well be the user's. */
-static int ws_engine_ran;
+/* A hosted engine's turn has ended, and when: the engine writes on its own, and so does the user from then on. */
+static int ws_turn_is_over;
+static WpeSeenMoment ws_turn_ended;
 
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
@@ -2853,7 +2853,6 @@ static void ws_open_rest_over(void)
 void wpe_ai_checkpoint_engine(long pid)
 {
  ws_open_engine = pid;
- if (pid) ws_engine_ran = 1;
  if (pid && wpe_journal_program_put(pid, ws_open_engine_start, sizeof ws_open_engine_start) != 0)
   ws_open_engine = 0;                /* nobody could tell it from another process later */
  if (ws_open_stands) ws_open_add(wpe_openrun_line_engine(ws_open_engine, ws_open_engine_start), WS_OPEN_LATER);
@@ -3239,7 +3238,7 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  if (wpe_ai_changeset_unseen()) (void)wpe_ai_changeset_keep(f, 0);   /* its caller shows it first; what it could not show, the next start does */
  wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
- ws_engine_ran = ws_open_engine != 0;
+ ws_turn_is_over = 0;
  ck_serial++;
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
  built =ws_checkpoint_build(f, scope, nscope);
@@ -8827,21 +8826,42 @@ static void ws_folder_mark(const char *path, char *hex)
  (void)wpe_fmt_shown(hex, WPE_KEPT_HEX, "%s", digest.hex);
 }
 
+/** wpe_ai_checkpoint_turn_over - See we_ai.h. */
+void wpe_ai_checkpoint_turn_over(int over)
+{
+ ws_turn_is_over = over && clock_gettime(CLOCK_REALTIME, &ws_turn_ended.moment_at) == 0;
+}
+
 /**
- * ws_nobody_saw_it_written - May the text in this file be the user's, though the look finds it changed?
+ * ws_changed_after_the_turn - Was this file changed once the hosted engine's turn had ended?
  * @path: the file; @now: what is in it.
  *
- * What the user gets: beside a hosted engine he may edit a file in another program, or a command of the engine's
- * may change it, and nothing tells the two apart.  Such a file is named "by it or by you", r leaves it and f asks.
- * Return: 1 for a file or a link that the engine's own write tools did not leave so.
+ * What the user gets: a file he edits in another program while the look after the turn is still to come is not taken
+ * for the engine's: it is named "by it or by you", r leaves it and f asks.  A text the engine's own write tool put
+ * there stays the engine's.
+ * Return: 1 for a file or a link changed later than the turn's end.
  */
-static int ws_nobody_saw_it_written(const char *path, const WsIdent *now)
+static int ws_changed_after_the_turn(const char *path, const WsIdent *now)
 {
  char real[WPE_PATH_SIZE];
+ WpeSeen seen;
 
- if (!ws_engine_ran || (now->what != WS_ID_FILE && now->what != WS_ID_LINK)) return 0;
- return now->what != WS_ID_FILE || ws_open_real_name(path, real, sizeof real) != 0 ||
-        !wpe_ckrec_is_wrote(ck_rec, real, now->sha);
+ if (!ws_turn_is_over || (now->what != WS_ID_FILE && now->what != WS_ID_LINK)) return 0;
+ if (now->what == WS_ID_FILE && ws_open_real_name(path, real, sizeof real) == 0 && wpe_ckrec_is_wrote(ck_rec, real, now->sha))
+  return 0;
+ return wpe_seen_look_name(path, 0, &seen) != 0 || !wpe_seen_changed_no_later(&seen, &ws_turn_ended);
+}
+
+/**
+ * ws_asked_before - Did the list so far leave this very text to the user's word?
+ *
+ * What the user gets: a later turn's look does not claim what the look before it could not.
+ */
+static int ws_asked_before(const WpeKeptFile *k)
+{
+ const WpeKeptFile *was = wpe_kept_find(&ck_kept, k->path);
+
+ return was && was->asks && strcmp(was->after, k->after) == 0;
 }
 
 /** ws_kept_entry - What the kept list says of one row's file. */
@@ -8865,7 +8885,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->folder && ws_folder_is_closed(c->path)) ws_folder_mark(c->path, k->mark);
  if (c->kind == WPE_CK_BITS && !c->folder && ck_mode == WS_CK_GIT && !k->after[0]) k->what = WPE_KEPT_ALONE;      /* nobody read its text: the next start says so */
  if (c->kind == WPE_CK_BITS) return;
- k->asks = ws_nobody_saw_it_written(c->path, &now);
+ k->asks = ws_changed_after_the_turn(c->path, &now) || ws_asked_before(k);
  k->link = now.what == WS_ID_LINK;
  if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
   k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
