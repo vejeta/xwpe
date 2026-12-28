@@ -109,10 +109,11 @@ def _built(ws):
 
 
 def _age(ws):
-    """Set the source and every header into the past.  What was built is left
-    alone: the editor only trusts an object as it made it."""
+    """Set every header into the past.  What was built is left alone, and the
+    source: the editor only trusts an object as it made it, from the source
+    as it was."""
     past = _built(ws) - LONG_AGO
-    for path in list(ws.glob("*.h")) + [ws / "b.c"]:
+    for path in ws.glob("*.h"):
         os.utime(str(path), (past, past))
 
 
