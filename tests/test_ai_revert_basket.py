@@ -9,6 +9,7 @@ Every row has a home of its own (tmp_path/home), and the wastebasket in it.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_basket.py
 """
 import os
+import shutil
 import signal
 import stat
 import tempfile
@@ -434,6 +435,49 @@ def _esc_in_the_copy(ws, count):
     ws.s._drain(0.5)
     assert "changeset revert wait stopped by key" in ws.trace(), ws.trace()[-1500:]
     return shown(ws.s)
+
+
+# @scenario SC-ai-revert-basket-22
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
+def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, other_disk, then):
+    """The editor stops with his file in the wastebasket and the old text not back, and is killed there.  The old text
+    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself.  Where the system
+    does not tell when a file was made, no file is known for his: nothing goes to the wastebasket, and r does not stop."""
+    ws = _loose_over_a_tracked_one(tmp_path)
+    told = reports_birth_time(tmp_path)
+    there = ws.dir / "d" / "a.txt"
+    there.write_text("the old one, not committed\n")
+    basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
+    kept = os.path.join(basket, "ws-reverted", "d", "a.txt")
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        if not told:
+            screen = _r(ws)
+            assert there.read_text() == "the old one, not committed\n" and _held(basket) == [], screen
+            return
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        assert not there.exists() and open(kept).read() == HIS
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    if then == "half-written":
+        there.write_text("the old o")
+    elif then == "his-own-new-text":
+        there.write_text("mine, after it\n")
+    elif then == "basket-emptied":
+        shutil.rmtree(os.path.join(basket, "ws-reverted"))
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        screen = _r(ws)
+        want = "mine, after it\n" if then == "his-own-new-text" else "the old one, not committed\n"
+        assert there.read_text() == want, screen
+        assert then == "basket-emptied" or open(kept).read() == HIS, _held(basket)
 
 
 # @scenario SC-ai-revert-basket-14
