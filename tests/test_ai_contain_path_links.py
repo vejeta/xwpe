@@ -27,6 +27,7 @@ from host_tools import needs
 from contain_support import home_outside_emptied
 from test_ai_contain_host_home import Run
 from test_ai_contain_face import face, workspace  # noqa: F401  (fixtures)
+from wpe_driver import pane_says
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -187,7 +188,7 @@ def test_a_link_from_a_bin_folder_in_the_home_into_the_home_shows_nothing(tmp_pa
     assert _refused(run.report["read"][str(build / "x.txt")]), \
         "~/bin's link showed a folder of the home: %s" % run.report["read"]
     assert run.report["tool"] == TOOL_OF_THE_HOME, run.report["tool"]
-    assert NOTE_HEAD in run.pane and named in run.pane and NOTE_HOST_TAIL in run.pane, run.pane
+    assert NOTE_HEAD in run.pane and pane_says(run.pane, named) and NOTE_HOST_TAIL in run.pane, run.pane
 
 
 def _npm_global(home):
