@@ -337,8 +337,8 @@ HELD_OUT_OF_ITS_LOOP = ("real = pdb.Pdb.cmdloop\n"
 
 
 # A Pause that lands after pdb has said it goes on is never answered at its prompt: the script is not
-# shown as stopped while it runs, and a Pause stops it.  (On Python 3.14 a signal that lands inside pdb
-# itself is dropped, so the second press is the one that must stop it.)
+# shown as stopped while it runs, and a Pause stops it.  (If the first press has not stopped it by the
+# time the gate is past, a second one must.)
 # @scenario SC-debug-172
 def test_pause_as_pdb_leaves_its_loop_never_shows_a_running_script_as_stopped(tmp_path):
     require("python3")
