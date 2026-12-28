@@ -577,7 +577,7 @@ void wpe_test_slow(WpeTestFault seam)
 }
 
 /**
- * wpe_test_fault_entry -The entry a test gave for a fault.
+ * wpe_test_fault_entry - The entry a test gave for a fault.
  * @id: the fault.
  *
  * Return: k, 1 without "@k", or 0 when the fault is not armed.

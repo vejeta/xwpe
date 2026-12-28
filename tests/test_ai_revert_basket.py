@@ -516,13 +516,90 @@ def test_a_kill_while_r_writes_an_ordinary_file_is_finished(tmp_path, key, left)
     else:
         want = {"his-own-text": "mine\n", "no-record": ""}.get(left, "one\ntwo\n")
         assert there.read_text() == want, screen
+    if left == "no-record":               # nothing says whose the empty file is: neither answer gives the old text up
+        _f_takes_the_old_text(ws)
+
+
+def _f_takes_the_old_text(ws, name="0.txt", old="one\ntwo\n"):
+    """A start at which the review is offered still, and f, then n, puts the old text back."""
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("f")
+        assert wait_screen(s, name + " ?  y = keep", 20), shown(s)
+        s._drain(1.6)                     # past the quiet second of the question
+        s.key("n", delay=0.8)
+        assert wait_until(s, lambda: (ws.dir / name).read_text() == old, 20, what="the old text"), shown(s)
+
+
+# @scenario SC-ai-revert-basket-36
+@pytest.mark.parametrize("what", ["changed", "removed"])
+@pytest.mark.parametrize("key", ["r", "a"])
+@pytest.mark.parametrize("note", ["empty", "wrong", "none"])
+def test_no_answer_gives_up_the_old_text_of_a_file_that_may_be_half(tmp_path, note, key, what):
+    """Killed with a file half written and no record of it: r and a leave it, name it, and keep its old text."""
+    ws = _a_tracked_one(tmp_path, "echo run > 0.txt" if what == "changed" else "mv 0.txt gone.txt")
+    _killed_at(ws, "in-hand", tmp_path)
+    (ws.dir / "0.txt").write_text("one\ntw")
+    record = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/hand"))
+    if note == "none":
+        record.unlink()
+    else:
+        record.write_text({"empty": "", "wrong": "another.txt"}[note])
+    screen = _next_start(ws, key)
+    assert (ws.dir / "0.txt").read_text() == "one\ntw" and ALL not in screen, screen
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 30), shown(s)
+        ws.open_it()
+        ws.answer("a")
+        assert wait_until(s, lambda: "changeset review left" in ws.trace().split("changeset kept")[-1], 40, what="left"), shown(s)
+        said = "may be half written"
+        assert said in " ".join("\n".join(pane_text_with_history(s, [said])).split()), shown(s)
+    _f_takes_the_old_text(ws)
+
+
+# @scenario SC-ai-revert-basket-37
+@pytest.mark.parametrize("end", ["same-start", "quit", "kill"])
+def test_a_revert_that_fails_keeps_its_old_text(tmp_path, end):
+    """The disk refuses one of two old texts: the review is not over, over a quit too, and r puts it back then."""
+    ws = _ws(tmp_path, "echo run > 0.txt; echo run > 1.txt")
+    for name in ("0.txt", "1.txt"):
+        (ws.dir / name).write_text("committed\n")
+    ws.commit("0.txt", "1.txt")
+    for name in ("0.txt", "1.txt"):
+        (ws.dir / name).write_text("the text of %s\n" % name)
+    ws.env["XWPE_TEST_FAULT"] = "revert-write-fail:1"
+
+    def texts():
+        return [(ws.dir / n).read_text() for n in ("0.txt", "1.txt")]
+
+    old = ["the text of 0.txt\n", "the text of 1.txt\n"]
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert texts() == ["run\n", old[1]] and ALL not in screen, screen
+        if end == "same-start":
+            _again(ws)
+            screen = _r(ws, 2)
+            assert texts() == old, screen
+            return
+        if end == "quit":
+            in_his_file(s)
+            s.key(ALT_X, delay=1.0)
+        else:
+            s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    del ws.env["XWPE_TEST_FAULT"]
+    screen = _next_start(ws, "r")
+    assert texts() == old, screen
 
 
 # @scenario SC-ai-revert-basket-31
+@pytest.mark.parametrize("when", ["at-once", "after-r"])
 @pytest.mark.parametrize("note", ["empty", "wrong", "none"])
-def test_with_a_torn_note_the_old_text_of_a_half_written_file_is_still_offered(tmp_path, note):
+def test_with_a_torn_note_the_old_text_of_a_half_written_file_is_still_offered(tmp_path, note, when):
     """Killed with a file emptied, and the record of the file in hand says nothing or names another: r leaves it and
-    names it, as it may be his doing, and f offers the old text."""
+    names it, as it may be his doing, and f offers the old text, at the first start too."""
     ws = _a_tracked_one(tmp_path)
     _killed_at(ws, "in-hand", tmp_path)
     (ws.dir / "0.txt").write_text("")
@@ -532,21 +609,15 @@ def test_with_a_torn_note_the_old_text_of_a_half_written_file_is_still_offered(t
         records[0].unlink()
     else:
         records[0].write_text({"empty": "", "wrong": "another.txt"}[note])
-    with ws.start() as s:
-        assert wait_screen(s, "for your review", 30), shown(s)
-        ws.open_it()
-        screen = _r(ws)
-        assert (ws.dir / "0.txt").read_text() == "" and ALL not in screen, screen
-        s.kill_editor(signal.SIGKILL)         # with the review still waiting
-        assert s.ended_within(30) is not None
-    with ws.start() as s:
-        assert wait_screen(s, "for your review", 30), shown(s)
-        ws.open_it()
-        ws.answer("f")
-        assert wait_screen(s, "0.txt ?  y = keep", 20), shown(s)
-        s._drain(1.6)                     # past the quiet second of the question
-        s.key("n", delay=0.8)
-        assert wait_until(s, lambda: (ws.dir / "0.txt").read_text() == "one\ntwo\n", 20, what="the old text"), shown(s)
+    if when == "after-r":
+        with ws.start() as s:
+            assert wait_screen(s, "for your review", 30), shown(s)
+            ws.open_it()
+            screen = _r(ws)
+            assert (ws.dir / "0.txt").read_text() == "" and ALL not in screen, screen
+            s.kill_editor(signal.SIGKILL)         # with the review still waiting
+            assert s.ended_within(30) is not None
+    _f_takes_the_old_text(ws)
 
 
 # @scenario SC-ai-revert-basket-32

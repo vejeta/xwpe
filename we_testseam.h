@@ -156,7 +156,8 @@
  X(AI_HOOK_EACH_NOT_SHOWN, "ai-hook-each-not-shown", 0, WPE_SEAM_ALWAYS, "the second file's box of the file by file question cannot be drawn (we_ai_ws.c)") \
  X(STORE_FLIP, "store-flip", 0, WPE_SEAM_ALWAYS, "one stored byte of a checkpoint's file is flipped before it is checked (we_ai_ws.c)") \
  X(APPLY_WRITE_FAIL, "apply-write-fail", 0, WPE_SEAM_ALWAYS, "N is the one-based item of an apply whose write fails, so the files are put back (we_ai_ws.c)") \
- X(STAGE_FILE_MAX, "stage-file-max", 0, WPE_SEAM_ALWAYS, "N is the most bytes one staged file may hold, a smaller bound than the real one (we_ai_ws.c)") \
+ X(REVERT_WRITE_FAIL, "revert-write-fail", 0, WPE_SEAM_ALWAYS, "the Nth old text a revert puts back is refused with EIO and nothing is written, as a disk that fails would (we_ai_ws.c)") \
+ X(STAGE_FILE_MAX, "stage-file-max", 0,WPE_SEAM_ALWAYS, "N is the most bytes one staged file may hold, a smaller bound than the real one (we_ai_ws.c)") \
  X(COMMIT_FAIL_INFO, "commit-fail-info", 0, WPE_SEAM_ALWAYS, "the commit line fails before the index is written, after the files were applied (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF, "commit-fail-ref", 0, WPE_SEAM_ALWAYS, "another git moves the branch before the commit line moves it (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF_INDEX, "commit-fail-ref-index", 0, WPE_SEAM_ALWAYS, "another git moves the branch and puts an entry in the index before the commit line moves it (we_ai_ws.c)") \

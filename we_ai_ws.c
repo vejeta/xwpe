@@ -890,10 +890,22 @@ static int ws_added_waits(void)
  return ck_mode == WS_CK_KEPT && ws_open_path(WS_ADDED_LEAF, path, sizeof path) == 0 && access(path, F_OK) == 0;
 }
 
+static int ws_review_unsettled(FENSTER *f);
+
+/**
+ * ws_review_must_stay - Is something of this review still owed to him, so that its list and its old texts stay?
+ *
+ * What the user gets: an answer, a quit and the next start give the old texts up only when this says no.
+ */
+static int ws_review_must_stay(void)
+{
+ return ws_added_waits() || ws_review_unsettled(NULL) > 0;
+}
+
 /** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
 static void ws_ck_settle(void)
 {
- if (ws_added_waits()) {
+ if (ws_review_must_stay()) {
   ws_ck_set_state(0);
   return;
  }
@@ -7918,6 +7930,14 @@ static void ws_restore_shut_again(const char *real, mode_t shut)
  if (wpe_seen_look_name(real, 0, &look) == 0) (void)wpe_write_put_bits_back(real, &look, shut, &kept);
 }
 
+/** ws_revert_write_test_fails - Does a test want this old text refused, as by a disk that fails? */
+static int ws_revert_write_test_fails(void)
+{
+ static int asked;
+
+ return wpe_test_fault_count(WPE_TEST_FAULT_REVERT_WRITE_FAIL) == ++asked;
+}
+
 /**
  * ws_restore_before_image - Put a file's before image back, through the write owner.
  * @f: any window of the editor; @path: the file, as the review names it;
@@ -7943,6 +7963,7 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
  int dirfd = -1, opened, rc;
  mode_t mode, shut = 0;
  int unshut = 0;
+ if (ws_revert_write_test_fails()) return ws_revert_failed(f, "restore", path, strerror(EIO));
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (opened) {
@@ -8506,13 +8527,19 @@ static int           ws_heap_stopped;   /* Esc ended the copy of the file r is a
 static char ws_hand_cut[WPE_PATH_SIZE];  /* the file the killed editor's r was writing, "" when none */
 static int  ws_hand_known;               /* that editor kept the record; one of an earlier version did not */
 static int  ws_hand_lost;                /* of an earlier start, and its record does not say: gone, torn, or naming no file of the review */
+static int  ws_hand_torn;                /* a file may be half written that no record can name: none is written again */
+static int  ws_revert_bad;               /* the files the last r was asked to put back and could not */
 
-/** ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole.  No record stays rather than an old one. */
+/**
+ * ws_hand_say - Write down which file r writes now, or WS_HAND_NONE once its old text is whole.  No record stays rather
+ * than an old one, and none while another file may be half written: a record that names one file settles the others.
+ */
 static void ws_hand_say(const char *rel)
 {
  char at[WPE_PATH_SIZE];
 
- if (!rel || ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 || wpe_journal_write_unflushed(at, rel, strlen(rel)) == 0) return;
+ if (!rel || ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0) return;
+ if (!ws_hand_torn && wpe_journal_write_unflushed(at, rel, strlen(rel)) == 0) return;
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_HAND_LEAF);
  wpe_ai_trace("revert in hand: not written down %s", rel);
 }
@@ -8526,12 +8553,14 @@ static void ws_hand_settle(void)
 
  if (ck_mode != WS_CK_KEPT || ck_back_way) return;
  ws_hand_lost = 1;
- if (ws_open_path(WS_HAND_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
- ws_hand_known = 1;
- ws_hand_lost = strcmp(text, WS_HAND_NONE) != 0 && (wpe_path_join(at, sizeof at, ck_dir, text) != 0 || !wpe_kept_find(&ck_kept, at));
- if (strcmp(text, WS_HAND_NONE) == 0 || wpe_path_copy(ws_hand_cut, sizeof ws_hand_cut, text) != 0)
-  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
- free(text);
+ if (ws_open_path(WS_HAND_LEAF, at, sizeof at) == 0 && wpe_journal_read(at, &text, &len, &why) == 0) {
+  ws_hand_known = 1;
+  ws_hand_lost = strcmp(text, WS_HAND_NONE) != 0 && (wpe_path_join(at, sizeof at, ck_dir, text) != 0 || !wpe_kept_find(&ck_kept, at));
+  if (strcmp(text, WS_HAND_NONE) == 0 || wpe_path_copy(ws_hand_cut, sizeof ws_hand_cut, text) != 0)
+   WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
+  free(text);
+ }
+ if (ws_hand_lost && ws_review_unsettled(NULL) > 0) ws_hand_torn = 1;
 }
 
 /** ws_basket_wanted - Does he want what is removed in the wastebasket?  Options > File Manager says it. */
@@ -8850,6 +8879,7 @@ static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t siz
 
  if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
  if (now->what != WS_ID_FILE || ws_snapshot_path(snap, sizeof snap, k->image) != 0) return 0;
+ if (k->after[0] && strcmp(now->sha, k->after) == 0) return 0;      /* whole, as the run left it: a short text of its own */
  old = ws_read_before_image(snap, &len, &ro);
  if (!old) return 0;
  memset(&begins, 0, sizeof begins);
@@ -9122,27 +9152,46 @@ static int ws_kept_finish_half(FENSTER *f, const WpeKeptFile *k)
 }
 
 /**
- * ws_kept_may_be_half - With no record of the file in hand, may one of these be what a killed r left half written?
+ * ws_kept_may_be_half - May this file be what a killed revert left half written, with its old text still wanted?
  *
- * What the user gets: r does not end the review over it, so f can still offer its old text; the pane names it.
+ * The file that revert had in hand, or any file when the record of it is gone.  A file he answered for is settled.
+ * A name that is gone counts only where a revert moved a file of his away first: otherwise somebody removed it.
  */
-static int ws_kept_may_be_half(FENSTER *f)
+static int ws_kept_may_be_half(const WpeKeptFile *k)
 {
- char *line;
  WsIdent now;
  size_t size;
+
+ if (k->what != WPE_KEPT_CHANGED && k->what != WPE_KEPT_REMOVED) return 0;
+ if (!ws_hand_lost && !ws_kept_was_in_hand(k)) return 0;
+ if (ws_answered_holds(k->path) || !ws_kept_copy_is_whole(k)) return 0;
+ ws_ident_take(k->path, &now, &size);
+ if (now.what == WS_ID_GONE && !ws_heap_was_cut) return 0;
+ return ws_kept_is_begun(k, &now, size);
+}
+
+/**
+ * ws_review_unsettled - How many files of an earlier start's review are not settled: not put back, not whole as the
+ * run left them, and not answered.
+ * @f: the window whose pane names each of them, or NULL to count only.
+ *
+ * What the user gets: while one is left the review and its old texts stay on disk, r does not end it, a does not end
+ * it, and f can still offer the old text.
+ */
+static int ws_review_unsettled(FENSTER *f)
+{
+ char *line;
  int i, n = 0;
 
- for (i = 0; ck_mode == WS_CK_KEPT && ws_hand_lost && i < ck_kept.n; i++) {
+ for (i = 0; ck_mode == WS_CK_KEPT && !ck_back_way && i < ck_kept.n; i++) {
   const WpeKeptFile *k = &ck_kept.file[i];
 
-  if (k->what != WPE_KEPT_CHANGED || !ws_kept_copy_is_whole(k)) continue;
-  ws_ident_take(k->path, &now, &size);
-  if (!ws_kept_is_begun(k, &now, size)) continue;
+  if (!ws_kept_may_be_half(k)) continue;
+  n++;
+  if (!f) continue;
   line = wpe_fmt_dup("%s may be half written: its old text is kept, and f offers it.", ws_path_under_root(k->path, ck_dir));
   if (line) wpe_ai_pane_note(f, line);
   free(line);
-  n++;
  }
  return n;
 }
@@ -9160,10 +9209,15 @@ static int ws_kept_finish_halves(FENSTER *f)
  return left;
 }
 
-/** ws_ck_settle_kept - He keeps what was not put back: the checkpoint goes once no file is left half done. */
-static void ws_ck_settle_kept(FENSTER *f)
+/**
+ * ws_ck_settle_kept - He keeps what was not put back: the checkpoint goes once every file is settled.
+ * Return: 1 when the review is over, 0 when a file is not settled (said) and the review stays.
+ */
+static int ws_ck_settle_kept(FENSTER *f)
 {
- if (ws_kept_finish_halves(f) == 0) ws_ck_settle();
+ if (ws_kept_finish_halves(f) + ws_review_unsettled(f) > 0) return 0;
+ ws_ck_settle();
+ return 1;
 }
 
 /** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
@@ -9541,7 +9595,7 @@ static void ws_kept_say_open(void)
 /** ws_kept_forget - No review is kept: it was shown and answered, or there is nothing to show. */
 static void ws_kept_forget(void)
 {
- if (ws_added_waits()) return;          /* the list says whose index the names are of */
+ if (ws_review_must_stay()) return;     /* the list says which old texts are still owed, and whose index the names are of */
  if (ck_kept.n > 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_KEPT_LEAF);
  wpe_kept_free(&ck_kept);
  ck_kept_unwritten = 0;
@@ -9601,7 +9655,7 @@ static void ws_back_forget(void)
  wpe_ways_free(&ws_back_made);
  ws_remains_forget();
  wpe_fileop_heap_close(&ws_heap);      /* the next review has a folder of its own */
- ws_heap_was_cut = ws_hand_known = ws_hand_lost = 0;
+ ws_heap_was_cut = ws_hand_known = ws_hand_lost = ws_hand_torn = 0;
  WPE_FMT_SHOWN(ws_hand_cut, "%s", "");
  ck_back_way = 0;
 }
@@ -10079,7 +10133,10 @@ static int ws_revert_and_note(FENSTER *f, const char *path, WpeCkVerdictKind kin
   wpe_ai_mock_hold("in-hand");
  }
  rc = ws_revert_path(f, path, kind);
- if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS && rc == 0) ws_hand_say(WS_HAND_NONE);
+ if (kind != WPE_CK_CREATED && kind != WPE_CK_BITS) {
+  if (rc != 0 && rc != WS_REVERT_KEPT) ws_hand_torn = 1;      /* what stands there may be half: every old text is in doubt */
+  ws_hand_say(WS_HAND_NONE);
+ }
  ws_remains_fresh = 0;
  way.his_back = ws_heap_his > his_files;
  if (rc != 0 && ck_back_way != WS_BACK_REVERTED) ws_remains_add(path, kind == WPE_CK_CREATED, 1);
@@ -18924,6 +18981,7 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
  ws_ways_end(f, &bad, &nb, &bc);
  wpe_ai_wait_scope_leave(&scope);
  *not_reverted = nb + nk + met;            /* a revert that failed or kept a file is no answer */
+ ws_revert_bad = nb;
  if (left > 0) ws_say_not_reverted(f, left);
  if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, ck_kept.n - (ns - nb - nk));
  else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met, unseen);     /* never "ALL changes reverted" over files a stop left */
@@ -19276,6 +19334,25 @@ static void ws_review_say_keys(void *self)
 }
 
 /**
+ * ws_review_leaves_unsettled - He kept all, and a file may be half written: keep the others, leave the review for it.
+ * @f: any window of the editor; @c/@n: the rows.
+ *
+ * What the user gets: the files that are whole are answered and not asked about again; the half one stays in the
+ * review with its old text, for f.
+ */
+static int ws_review_leaves_unsettled(FENSTER *f, const ws_change *c, int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++) {
+  const WpeKeptFile *k = wpe_kept_find(&ck_kept, c[i].path);
+
+  if (k && !ws_kept_may_be_half(k)) ws_answered_add(c[i].path);
+ }
+ return ws_review_leaves(f);
+}
+
+/**
  * ws_review_answer - Wait for the user's answer to the review and carry it out.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @kept: receives how many were kept.
  * Return: WS_REVIEW_DONE, WS_REVIEW_AGAIN when the review is to be built and shown again, or WS_REVIEW_LATER.
@@ -19302,8 +19379,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    *kept = n;
    wpe_ai_message("[AI] changes kept", f);
    wpe_ai_trace("changeset keep all");
-   ws_ck_settle_kept(f);
-   return WS_REVIEW_DONE;
+   return ws_ck_settle_kept(f) ? WS_REVIEW_DONE : ws_review_leaves_unsettled(f, c, n);
   }
   if (k == 'R') {
    int not_reverted = 0;
@@ -19312,9 +19388,10 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
     wpe_ai_question_acted();                                  /* by his Esc: it comes back for him */
     return WS_REVIEW_AGAIN;
    }
+   /* A revert that failed, or a file that may be half written: no way back takes the place of the old texts. */
+   if (ws_review_unsettled(f) > 0 || ws_revert_bad > 0) return ws_review_leaves(f);
    if (not_reverted == 0) ws_ck_settle();
    if (not_reverted == 0) ws_hook_touched_forget_rows(c, n);
-   else if (ws_kept_may_be_half(f) > 0) return ws_review_leaves(f);
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {
@@ -19327,7 +19404,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
     wpe_ai_question_acted();
     return WS_REVIEW_AGAIN;
    }
-   if (never_asked == 0) ws_ck_settle_kept(f);
+   if (never_asked > 0 || !ws_ck_settle_kept(f)) return ws_review_leaves(f);      /* a revert failed, or one is half */
    return WS_REVIEW_DONE;
   }
   if (k == 'C' && ck_mode == WS_CK_GIT) {
@@ -20678,8 +20755,8 @@ static int ws_changeset_review_rounds(FENSTER *f)
   return 0;
  }
  ws_added_settle(f);
- ws_hand_settle();
  ws_heap_settle(f);
+ ws_hand_settle();                    /* after the basket's record: it says whether a name that is gone is a revert's doing */
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;
