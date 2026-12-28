@@ -992,7 +992,7 @@ def gdb_program():
     return "gdb"
 
 
-STUBS_DIR =os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
+STUBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
 
 
 def stand_in_head():

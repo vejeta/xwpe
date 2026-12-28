@@ -15163,7 +15163,7 @@ def test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once(tmp_path):
     prompt read as its stop, and only the stop's own `where` put the mark
     right again.)"""
     _need("gcc", "gdb", "fact:gdb-gets-the-interrupt")
-    fifo =str(tmp_path / GDB_FIFO_NAME)
+    fifo = str(tmp_path / GDB_FIFO_NAME)
     os.mkfifo(fifo)
     env = _gdb_stand_in(tmp_path, "quit-before-next")
     env["XWPE_STAND_IN_HOLD"] = "finish"

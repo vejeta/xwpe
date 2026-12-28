@@ -3516,7 +3516,7 @@ static int e_d_run_stop_is_left_trap(void)
 }
 
 /**
- * e_d_run_interrupt_handled- Deal with a stop an interrupt may have made,
+ * e_d_run_interrupt_handled - Deal with a stop an interrupt may have made,
  * before the backend shows it.
  * @cn: the editor.
  *
