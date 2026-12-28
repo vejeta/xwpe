@@ -619,6 +619,9 @@ Bugs fixed in 1.6.x:
   cut.  A copy that had reached a wastebasket on another disk counts as done, and a file
   the run had replaced by a link gets its text back.
   Rows: tests/test_ai_revert_basket.py.
+* After you emptied the wastebasket yourself, r can put files into it again: it left a new
+  file in the project and said it could not move it.
+  Rows: tests/test_ai_revert_basket.py.
 * An empty folder that r takes away, one you made while the run worked too, is now named
   in the assistant pane.  Rows: tests/test_ai_revert_trees.py.
 * A file of yours that a command moved into the project from outside is no longer taken

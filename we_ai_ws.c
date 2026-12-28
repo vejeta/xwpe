@@ -8363,6 +8363,7 @@ static int ws_heap_ready(FENSTER *f, const char *path)
  char at[WPE_PATH_SIZE];
  const char *slash = strrchr(ck_dir, '/');
 
+ wpe_fileop_heap_forget_gone(&ws_heap);      /* he may have emptied the wastebasket since */
  if (ws_heap.fd >= 0) return 0;
  if (wpe_fileop_heap_make(&ws_heap, slash && slash[1] ? slash + 1 : "home", &o) != 0)
   return ws_revert_failed(f, "move to the wastebasket", path, strerror(o.err ? o.err : EIO));

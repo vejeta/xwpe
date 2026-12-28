@@ -126,6 +126,23 @@ def test_the_way_back_takes_them_out_and_r_puts_them_in_one_folder_again(tmp_pat
         assert sorted(_in_basket(ws)) == ["ws-reverted/large.bin", "ws-reverted/n.txt"], shown(s)
 
 
+# @scenario SC-ai-revert-basket-28
+def test_r_after_he_emptied_the_wastebasket_takes_the_file_again(tmp_path):
+    """r, the wastebasket emptied, the way back, and r once more: the file goes into a folder made anew."""
+    ws = _ws(tmp_path, "echo new > n.txt")
+    with ws.start() as s:
+        _review(ws)
+        _r(ws, 1)
+        shutil.rmtree(_basket(ws) / "ws-reverted")
+        _again(ws)
+        _r(ws, 2)
+        assert (ws.dir / "n.txt").read_text() == "new\n", shown(s)
+        _again(ws)
+        screen = _r(ws, 3)
+        assert not (ws.dir / "n.txt").exists(), screen
+        assert _in_basket(ws) == {"ws-reverted/n.txt": "new\n"}, screen
+
+
 # @scenario SC-ai-revert-basket-04
 def test_two_reviews_are_not_mixed_and_his_own_name_stays(tmp_path):
     ws = _ws(tmp_path, "echo new > n.txt")
