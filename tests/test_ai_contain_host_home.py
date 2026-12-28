@@ -14,6 +14,7 @@ did into the workspace, the one folder it may always write.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -704,6 +705,55 @@ def test_ending_git_by_its_process_id_ends_git(tmp_path, home, name):
     assert "rc=%d" % (129 if "HUP" in name else 143) in said, "%s: %s" % (name, said)
     if "alias" in name:
         assert "git-is-that-process" in said, "%s: %s" % (name, said)
+
+
+# An interrupt or a quit reaches the `git` the command started.  A shell ignores both in what it starts
+# with `&`, so a program of the row's own starts the commit, sends the signal and looks at the git at work.
+SIGNALLER = """import os, signal, subprocess, sys
+p = subprocess.Popen(["git", "-c", "user.name=q", "-c", "user.email=q@x", "commit", "-qm", "x"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+gitpid = int(open("pid").read())
+p.send_signal(getattr(signal, sys.argv[1]))
+try:
+    print("rc=%d" % p.wait(timeout=10))
+except subprocess.TimeoutExpired:
+    print("rc=alive")
+try:
+    os.kill(gitpid, 0)
+    print("git-lives")
+except ProcessLookupError:
+    print("git-gone")
+os.close(os.open("hold", os.O_RDWR))
+p.wait()
+"""
+
+
+# @scenario SC-ai-contain-git-note-ended
+@pytest.mark.parametrize("name", ["SIGINT", "SIGQUIT"])
+def test_an_interrupt_or_a_quit_sent_to_git_by_its_process_id_ends_git(tmp_path, home, name):
+    command = _OWN + _HOOK % _SAY_AND_STAY + "%s /tmp/signaller.py %s" % (_quote(sys.executable), name)
+    command = "printf '%%s' %s >/tmp/signaller.py && %s" % (_quote(SIGNALLER), command)
+
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [command]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    said = run.report["run"][command][1].split()
+    assert said == ["rc=-%d" % getattr(signal, name), "git-gone"], "%s: %s" % (name, said)
+
+
+# @scenario SC-ai-contain-git-note-env
+def test_a_descriptor_the_command_passes_to_git_is_the_one_its_hook_reads(tmp_path, home):
+    command = (_OWN + _HOOK % "'cat <&3 >/tmp/w/hook-saw'" + "echo passed >three && "
+               "git -c user.name=q -c user.email=q@x commit -qm x 3<three && cat hook-saw")
+
+    def prepare(run):
+        _worktree_of(home / "project", run.ws)
+
+    run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [command]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["run"][command] == [0, "passed\n"], run.report["run"][command]
 
 
 # @scenario SC-ai-contain-git-note-env

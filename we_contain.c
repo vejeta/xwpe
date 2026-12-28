@@ -11858,10 +11858,11 @@ static void contain_dns_own_drop(void)
    aliases and hooks unchanged.
 
    The sentence is printed only when it is true: git was asked for one of the commands below, which
-   change the repository, it failed, and that repository cannot be written.  Everything else (another
-   command, an alias, an option not listed here) cannot get the sentence, so git takes the program's
-   place: whoever ends it by its process id ends git itself.  For the commands below the program has
-   to stay, so it hands a signal it gets to git, waits for it and ends the same way. */
+   change the repository, that repository cannot be written, and git failed.  In every other case git
+   takes the program's place: whoever ends it by its process id ends git itself, and it gets the
+   signals and descriptors it would have had.  The program stays only for a command that cannot
+   change anything, with git in the foreground: no background job, which a shell starts with the
+   interrupt and quit signals ignored, and no descriptor of the command's taken. */
 #define CONTAIN_GIT_NOTE_FMT \
  "#!/bin/sh\n" \
  "xwpe_keep= xwpe_sep= xwpe_rest=$PATH:\n" \
@@ -11871,49 +11872,39 @@ static void contain_dns_own_drop(void)
  " [ \"${xwpe_e:-.}\" -ef '%s' ] || { xwpe_keep=$xwpe_keep$xwpe_sep$xwpe_e; xwpe_sep=:; }\n" \
  "done\n" \
  "PATH=$xwpe_keep\n" \
- "xwpe_name= xwpe_sub= xwpe_skip= xwpe_n=0\n" \
- "for xwpe_a do\n" \
- " [ -n \"$xwpe_name\" ] && { xwpe_sub=$xwpe_a; break; }\n" \
- " xwpe_n=$((xwpe_n+1))\n" \
- " [ -n \"$xwpe_skip\" ] && { xwpe_skip=; continue; }\n" \
- " case $xwpe_a in\n" \
- "  -C|-c|--git-dir|--work-tree|--namespace|--config-env) xwpe_skip=1 ;;\n" \
- "  --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
- "  --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
- "  -*) break ;;\n" \
- "  *) xwpe_name=$xwpe_a ;;\n" \
+ "xwpe_locked() {\n" /* is this a command that changes a repository it cannot write? */ \
+ " xwpe_name= xwpe_sub= xwpe_skip= xwpe_n=0\n" \
+ " for xwpe_a do\n" \
+ "  [ -n \"$xwpe_name\" ] && { xwpe_sub=$xwpe_a; break; }\n" \
+ "  xwpe_n=$((xwpe_n+1))\n" \
+ "  [ -n \"$xwpe_skip\" ] && { xwpe_skip=; continue; }\n" \
+ "  case $xwpe_a in\n" \
+ "   -C|-c|--git-dir|--work-tree|--namespace|--config-env) xwpe_skip=1 ;;\n" \
+ "   --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
+ "   --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
+ "   -*) break ;;\n" \
+ "   *) xwpe_name=$xwpe_a ;;\n" \
+ "  esac\n" \
+ " done\n" \
+ " case $xwpe_name in\n" \
+ "  add|am|checkout|cherry-pick|commit|fetch|gc|merge|mv|pull|rebase|reset|restore|revert|rm|switch) ;;\n" \
+ "  update-index|update-ref) ;;\n" \
+ "  stash) case $xwpe_sub in list|show) return 1 ;; esac ;;\n" \
+ "  branch|tag) case $xwpe_sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) return 1 ;; esac ;;\n" \
+ "  *) return 1 ;;\n" \
  " esac\n" \
- "done\n" \
- "xwpe_say=1\n" \
- "case $xwpe_name in\n" \
- " add|am|checkout|cherry-pick|commit|fetch|gc|merge|mv|pull|rebase|reset|restore|revert|rm|switch) ;;\n" \
- " update-index|update-ref) ;;\n" \
- " stash) case $xwpe_sub in list|show) xwpe_say= ;; esac ;;\n" \
- " branch|tag) case $xwpe_sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) xwpe_say= ;; esac ;;\n" \
- " *) xwpe_say= ;;\n" \
- "esac\n" \
- "[ -n \"$xwpe_say\" ] || exec '%s' \"$@\"\n" \
- "{ command exec 3<&0; } 2>/dev/null || exec 3</dev/null\n" /* a background job's input is kept */ \
- "( trap - INT QUIT; exec '%s' \"$@\" <&3 3<&- ) &\n" \
- "xwpe_pid=$! xwpe_got=\n" \
- "for xwpe_s in HUP INT QUIT TERM; do\n" \
- " trap \"xwpe_got=$xwpe_s; kill -s $xwpe_s $xwpe_pid 2>/dev/null\" $xwpe_s\n" \
- "done\n" \
- "while :; do\n" \
- " wait $xwpe_pid; xwpe_rc=$?\n" \
- " kill -0 $xwpe_pid 2>/dev/null || break\n" \
- "done\n" \
- "[ -n \"$xwpe_got\" ] && [ $xwpe_rc -gt 128 ] && { trap - $xwpe_got; kill -s $xwpe_got $$; }\n" \
- "[ $xwpe_rc -eq 0 ] && exit 0\n" \
- "[ $xwpe_rc -ge 129 ] && exit $xwpe_rc\n" /* a usage error or a signal: nothing was tried or finished */ \
- "xwpe_i=1 xwpe_total=$#\n" \
- "for xwpe_a do\n" /* keep the options before the name, which say which repository it was */ \
- " [ $xwpe_i -lt $xwpe_n ] && set -- \"$@\" \"$xwpe_a\"\n" \
- " xwpe_i=$((xwpe_i+1))\n" \
- "done\n" \
- "shift $xwpe_total\n" \
- "xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&\n" \
- " [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ] &&\n" \
+ " xwpe_i=1 xwpe_total=$#\n" \
+ " for xwpe_a do\n" /* keep the options before the name, which say which repository it is */ \
+ "  [ $xwpe_i -lt $xwpe_n ] && set -- \"$@\" \"$xwpe_a\"\n" \
+ "  xwpe_i=$((xwpe_i+1))\n" \
+ " done\n" \
+ " shift $xwpe_total\n" \
+ " xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir </dev/null 2>/dev/null) &&\n" \
+ "  [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ]\n" \
+ "}\n" \
+ "xwpe_locked \"$@\" || exec '%s' \"$@\"\n" \
+ "'%s' \"$@\"; xwpe_rc=$?\n" \
+ "[ $xwpe_rc -ge 1 ] && [ $xwpe_rc -le 128 ] &&\n" /* 129 up: a usage error or a signal, nothing was tried */ \
  " echo 'xwpe: this repository is outside the workspace and is read-only here; commit in your own terminal.' >&2\n" \
  "exit $xwpe_rc\n"
 #define CONTAIN_GIT_NOTE_MOST (4 * WPE_PATH_SIZE + 3072)
