@@ -2028,10 +2028,17 @@ static void e_blk_settle(WpeBlockOp *op)
  }
  for (i = 0; i < n; i++)
   (void) e_wrap_settle(op->bz, first[i], last[i]);
- /* A block marked up to the start of a row takes the cursor behind it to the
-    start of a row, also where the rows filled here end on it. */
+ /* A block marked up to the start of a row takes its new end, and the cursor
+    behind it, to the start of a row, also where the rows filled here end on it. */
  if (op->k.kex == 0)
  {
+  SCHIRM *s = op->bz->f != NULL ? e_window_screen(op->bz->f) : NULL;
+
+  if (s != NULL && s->mark_end.y >= 0)
+  {
+   at = e_blk_onto_byte(op->bz, s->mark_end);
+   e_buffer_mark_set(op->bz, E_BUFFER_MARK_END, at.y, at.x);
+  }
   at = e_blk_onto_byte(op->bz, op->bz->b);
   e_buffer_cursor_set(op->bz, at.y, at.x);
  }

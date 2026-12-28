@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* After a block copied or moved into a line that wraps, Ctrl-K Z could put the
+  cursor at the end of the row above the place the block ends.  It goes where
+  the copy left the cursor, at the start of the row below.
 * Ctrl-O E with the cursor in the second or a later row of a line that wraps
   cut the line there to put the end-of-page mark in.  The mark goes in front
   of the whole line.

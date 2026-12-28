@@ -49,6 +49,8 @@ LANDINGS = [
     ("copy-redone", [], "block_copy undo redo", COPIED),
     ("move", [], "block_move", MOVED),
     ("move-redone", [], "block_move undo redo", MOVED),
+    ("copy-then-its-end", [], "block_copy file_start block_goto_end", COPIED),
+    ("move-then-its-end", [], "block_move file_start block_goto_end", MOVED),
     ("paste", ["edit_copy"], "edit_paste", COPIED),
     ("paste-redone", ["edit_copy"], "edit_paste undo redo", COPIED),
 ]
