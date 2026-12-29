@@ -9764,6 +9764,40 @@ static char *e_d_contain_refusal_line(int why)
  return(E_D_CONTAIN_TOO_LONG_LINE);
 }
 
+#define E_D_GDB_LEFT_FMT \
+ "gdb loads no scripts from %s, which your gdb settings trust, because %s."
+#define E_D_GDB_LEFT_ALL_FMT \
+ "gdb loads no scripts from the folders your gdb settings trust, because %s."
+
+/**
+ * e_d_gdb_trust_say - Say in Messages which folders of the user's own gdb
+ * settings this start does not trust, and why.
+ * @f: a window of the desktop; @run: the plan that runs, or NULL.
+ *
+ * What the user gets: when his printers do not load he reads the reason.  Each
+ * folder is said once while the editor runs, so a start is not noisy.
+ */
+static void e_d_gdb_trust_say(FENSTER *f, const WpeStartPlan *run)
+{
+ const WpeStartLeft *left;
+ char *line;
+ int i;
+
+ for (i = 0; run && i < run->nleft; i++)
+ {
+  left = &run->left[i];
+  if (!wpe_gdbtrust_first_time(left->entry))
+   continue;
+  if (left->entry[0])
+   line = wpe_fmt_dup(E_D_GDB_LEFT_FMT, left->entry, left->why);
+  else
+   line = wpe_fmt_dup(E_D_GDB_LEFT_ALL_FMT, left->why);
+  if (line)
+   e_d_p_message(line, f, E_MESSAGES_BEHIND);
+  free(line);
+ }
+}
+
 /**
  * e_d_contain_keep - Take over the folder and the lines of the plan that
  * runs, before the plan is freed.
@@ -9796,6 +9830,7 @@ static int e_d_contain_keep(WpeStartPlan *plan, FENSTER *f)
   snprintf(e_d_cl.dir, sizeof e_d_cl.dir, "%s", dir);
   free(dir);
  }
+ e_d_gdb_trust_say(f, run);
  return(0);
 }
 
@@ -13485,7 +13520,10 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  if (shown)
   FREE(shown);
  if (verdict != WPE_STARTCMD_CANCEL)
+ {
+  e_d_gdb_trust_say(WpeEditor->f[WpeEditor->mxedt], wpe_startplan_running(p));
   return(p);
+ }
  e_d_dap_plan_cancelled = 1;
  wpe_startplan_free(p);
  return(NULL);

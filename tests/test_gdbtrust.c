@@ -272,6 +272,9 @@ static void case_the_plan_receives_the_judgement(void)
   expect_str("the left one, as written", p->left[0].entry, "/");
  wpe_gdbtrust_admit(p, &g, NULL);
  expect_int("no answer is said too", p->nleft, 2);
+ expect_int("told the first time", wpe_gdbtrust_first_time("/"), 1);
+ expect_int("another one too", wpe_gdbtrust_first_time(""), 1);
+ expect_int("not again", wpe_gdbtrust_first_time("/"), 0);
  wpe_startplan_free(p);
  wpe_gdbtrust_ground_free(&g);
 }

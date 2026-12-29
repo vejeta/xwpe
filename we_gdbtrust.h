@@ -46,6 +46,7 @@ int wpe_gdbtrust_judge(const WpeGdbGround *g, const char *entry, char *real, siz
                        const char **why);
 int wpe_gdbtrust_answer(const char *said, char *list, size_t n);
 const char *wpe_gdbtrust_list(const char *home);
+int wpe_gdbtrust_first_time(const char *entry);
 void wpe_gdbtrust_admit(WpeStartPlan *p, const WpeGdbGround *g, const char *list);
 
 #endif

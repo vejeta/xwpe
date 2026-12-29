@@ -301,6 +301,31 @@ void wpe_gdbtrust_admit(WpeStartPlan *p, const WpeGdbGround *g, const char *list
  free(copy);
 }
 
+/**
+ * wpe_gdbtrust_first_time - Is this the first time an entry left out is told?
+ * @entry: as the plan holds it.
+ *
+ * The user reads the reason once while the editor runs, not at every start.
+ * Return: 1 the first time (or without memory to remember it), else 0.
+ */
+int wpe_gdbtrust_first_time(const char *entry)
+{
+ static char **told;
+ static size_t n;
+ char **grown;
+ size_t i;
+
+ for (i = 0; i < n; i++)
+  if (!strcmp(told[i], entry))
+   return 0;
+ if (!(grown = realloc(told, (n + 1) * sizeof *grown)))
+  return 1;
+ told = grown;
+ if ((told[n] = strdup(entry)) != NULL)
+  n++;
+ return 1;
+}
+
 /* ---- the question ----------------------------------------------------------- */
 
 #define GDBTRUST_LIMIT_MS 5000L
