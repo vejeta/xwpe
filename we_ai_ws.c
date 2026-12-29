@@ -771,7 +771,7 @@ typedef enum {
  WS_HIS_MAYBE,        /* its text has a date from before the run: his from another disk, or unpacked by the run */
  WS_HIS_OLDER         /* another file, made before the run */
 } WsHis;
-static WsHis ws_is_his_in_its_place(const char *path);
+static WsHis ws_is_his_in_its_place(const char *path, int changed);
 static int  ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown);
 static int  ws_his_goes_to_basket(FENSTER *f, const char *path, WsHis whose);
 static int  ws_his_came_back(FENSTER *f, const char *path, int rc);
@@ -4977,6 +4977,8 @@ static void ws_bits_rows_forget(void)
 typedef struct {
  unsigned long long dev, ino;
  struct timespec    text;                        /* the date of its text then: a file that takes the number has another */
+ long long          size;                        /* or another size */
+ unsigned long      name;                        /* the hash of the name it had below the workspace */
 } WsObject;
 static WsObject  *ck_objects;                    /* those of the tracked files at the checkpoint, sorted */
 static int        ck_objects_whole;              /* all of them: one that is not there was not tracked */
@@ -5007,33 +5009,44 @@ static int ws_object_add(const WsObject *o)
  return 0;
 }
 
+/** ws_object_of - The object at a name, as the table keeps it.  Return: 1, or 0 where the system tells no number. */
+static int ws_object_of(const char *path, const WpeSeen *look, WsObject *o)
+{
+ const char *rel = ws_workspace_rel(path);
+
+ wpe_seen_text_time(look, &o->text);
+ o->size = (long long)wpe_seen_size(look);
+ o->name = wpe_place_hash(rel ? rel : path);
+ return wpe_seen_object_key(look, &o->dev, &o->ino);
+}
+
 /** ws_object_note - Remember which object a tracked file is.  Return: 0, or -1 out of memory. */
-static int ws_object_note(const WpeSeen *look)
+static int ws_object_note(const char *path, const WpeSeen *look)
 {
  WsObject o;
 
- wpe_seen_text_time(look, &o.text);
- return wpe_seen_object_key(look, &o.dev, &o.ino) ? ws_object_add(&o) : 0;
+ return ws_object_of(path, look, &o) ? ws_object_add(&o) : 0;
 }
 
 /** What the checkpoint knows of an object, under whatever name git tracked it. */
 typedef enum {
  WS_OBJECT_NOT_TRACKED,
- WS_OBJECT_TRACKED,          /* git tracked this number, and the date of the text is the one it had */
- WS_OBJECT_OTHER_TEXT,       /* git tracked this number, and the text has another date: written since, or another file */
+ WS_OBJECT_TRACKED_HERE,     /* git tracked this number at this name, and the text has the date and the size it had */
+ WS_OBJECT_TRACKED,          /* the same at another name: git has the text */
+ WS_OBJECT_OTHER_TEXT,       /* git tracked this number, and the text has another date or size: written since, or another file */
  WS_OBJECT_CANNOT_TELL
 } WsObjectThen;
 
-/** ws_object_then - Was this object a file git tracked at the checkpoint? */
-static WsObjectThen ws_object_then(const WpeSeen *look)
+/** ws_object_then - Was the object at a name a file git tracked at the checkpoint? */
+static WsObjectThen ws_object_then(const char *path, const WpeSeen *look)
 {
  const WsObject *then = NULL;
  WsObject o;
 
- wpe_seen_text_time(look, &o.text);
- if (!wpe_seen_object_key(look, &o.dev, &o.ino)) return WS_OBJECT_CANNOT_TELL;
+ if (!ws_object_of(path, look, &o)) return WS_OBJECT_CANNOT_TELL;
  if (ck_objects_n > 0) then = bsearch(&o, ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
- if (then) return then->text.tv_sec == o.text.tv_sec && then->text.tv_nsec == o.text.tv_nsec ? WS_OBJECT_TRACKED : WS_OBJECT_OTHER_TEXT;
+ if (then && (then->text.tv_sec != o.text.tv_sec || then->text.tv_nsec != o.text.tv_nsec || then->size != o.size)) return WS_OBJECT_OTHER_TEXT;
+ if (then) return then->name == o.name ? WS_OBJECT_TRACKED_HERE : WS_OBJECT_TRACKED;
  if (!ck_objects_whole || (ck_objects_dev && o.dev != ck_objects_dev)) return WS_OBJECT_CANNOT_TELL;
  return WS_OBJECT_NOT_TRACKED;
 }
@@ -5048,7 +5061,7 @@ static void ws_objects_forget(void)
 }
 
 /** The first and the last line of the objects as text. */
-#define WS_OBJECTS_FIRST "xwpe tracked objects 2\n"
+#define WS_OBJECTS_FIRST "xwpe tracked objects 3\n"
 #define WS_OBJECTS_LAST  "end\n"
 
 /**
@@ -5068,7 +5081,8 @@ static char *ws_objects_text(void)
  wpe_fmt_add(&t, WS_OBJECTS_FIRST);
  for (i = 0; i < ck_objects_n; i++)
   if (ck_objects[i].dev == here.dev)
-   wpe_fmt_add(&t, "%llx %lld %ld\n", ck_objects[i].ino, (long long)ck_objects[i].text.tv_sec, (long)ck_objects[i].text.tv_nsec);
+   wpe_fmt_add(&t, "%llx %lld %ld %lld %lx\n", ck_objects[i].ino, (long long)ck_objects[i].text.tv_sec,
+               (long)ck_objects[i].text.tv_nsec, ck_objects[i].size, ck_objects[i].name);
  wpe_fmt_add(&t, WS_OBJECTS_LAST);
  return wpe_fmt_end_heap(&t, NULL);
 }
@@ -5090,6 +5104,10 @@ static int ws_objects_take(const char *text)
   here.text.tv_sec = (time_t)strtoll(end, &end, 10);
   if (*end != ' ') break;
   here.text.tv_nsec = strtol(end, &end, 10);
+  if (*end != ' ') break;
+  here.size = strtoll(end, &end, 10);
+  if (*end != ' ') break;
+  here.name = strtoul(end, &end, 16);
   if (*end != '\n' || ws_object_add(&here) != 0) break;
   at = end + 1;
  }
@@ -5241,8 +5259,8 @@ static void ws_bits_note_tracked(char *const *names, int n)
 
  ws_bits_forget();
  for (i = 0; i < n && !ck_bits.cut; i++) {
-  if (ws_bits_now(names[i], &bits, &look) && (wpe_bits_add(&ck_bits, names[i], bits) != 0 || ws_object_note(&look) != 0)) ck_bits.cut = 1;
-  if (ws_bits_time_over(i, began)) ck_bits.cut = 1;
+  if (ws_bits_now(names[i], &bits, &look) && (wpe_bits_add(&ck_bits, names[i], bits) != 0 || ws_object_note(names[i], &look) != 0)) ck_bits.cut = 1;
+  if (ws_bits_time_over(i, began) || i + 1 == wpe_test_fault_count(WPE_TEST_FAULT_BITS_LOOK_CUT)) ck_bits.cut = 1;
  }
  ck_objects_whole = !ck_bits.cut;
  if (ck_objects_n > 0) qsort(ck_objects, (size_t)ck_objects_n, sizeof *ck_objects, ws_object_order);
@@ -9799,7 +9817,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
  k->gone = now.what == WS_ID_GONE;
  ws_kept_old_text(k);
- k->his_over = k->gone ? 0 : (int)ws_is_his_in_its_place(c->path);
+ k->his_over = k->gone ? 0 : (int)ws_is_his_in_its_place(c->path, 1);
 }
 
 /**
@@ -11049,6 +11067,8 @@ static int ws_revert_text_stays(FENSTER *f, const char *path)
  return WS_REVERT_KEPT;
 }
 
+static int ws_text_unread;       /* the text r is about to put back stands in the place of one nobody could read */
+
 /**
  * ws_revert_bits - Put the permission bits of a file back, while it has those the run left.
  * @f: any window of the editor; @path: the file.
@@ -11080,11 +11100,13 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
  if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
  if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
- if (unread && ws_is_his_in_its_place(path) != WS_HIS_NO)
+ if (unread && ws_is_his_in_its_place(path, 0) != WS_HIS_NO)
   return ws_revert_his_stays(f, path, "could not be read, so the review had not shown its text");
- if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
-  return ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
- return 0;
+ if (!unread || ws_bits_forbid_reading(path) || !ws_bits_tracked(path, &now)) return 0;
+ ws_text_unread = 1;
+ err = ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
+ ws_text_unread = 0;
+ return err;
 }
 
 /* ---- what the review has shown -------------------------------------------
@@ -11145,8 +11167,10 @@ static int ws_revert_never_shown(FENSTER *f, const char *path)
  * there, made before the run, is his.  A text with an old date alone is a doubt: his file from another disk is a new
  * one here and can even take the number of the old one, and what the run unpacked or copied with its date looks the
  * same.  With git a text git has is not his only copy.  A file the run wrote into has a new date, and is not asked about.
+ * All files of an archive have one date, so his text can even have the date and the size of the old one: @changed says
+ * that the text at the name was read and is another one.  Somebody set its date back then, and it is a doubt too.
  */
-static WsHis ws_is_his_in_its_place(const char *path)
+static WsHis ws_is_his_in_its_place(const char *path, int changed)
 {
  WpeSeen look, then;
  WpeCkWhy why;
@@ -11156,15 +11180,16 @@ static WsHis ws_is_his_in_its_place(const char *path)
  if ((ck_mode != WS_CK_GIT && ck_mode != WS_CK_SNAPSHOT) || wpe_seen_look_name(path, 0, &look) != 0) return WS_HIS_NO;
  by_text = wpe_ckrec_text_before_run(ck_rec, &look) ? WS_HIS_MAYBE : WS_HIS_NO;
  if (ck_mode == WS_CK_GIT)
-  switch (ws_object_then(&look)) {
-  case WS_OBJECT_TRACKED:     return WS_HIS_NO;
+  switch (ws_object_then(path, &look)) {
+  case WS_OBJECT_TRACKED:      return WS_HIS_NO;
+  case WS_OBJECT_TRACKED_HERE: return changed ? by_text : WS_HIS_NO;
   case WS_OBJECT_OTHER_TEXT:
-  case WS_OBJECT_CANNOT_TELL: return by_text;
-  case WS_OBJECT_NOT_TRACKED: break;
+  case WS_OBJECT_CANNOT_TELL:  return by_text;
+  case WS_OBJECT_NOT_TRACKED:  break;
   }
  if (wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) == WPE_CK_THEN_HELD) {
   other = wpe_seen_judge(&then, &look) == WPE_SEEN_OTHER;
-  if (!other && wpe_seen_same_text_stamps(&then, &look)) return WS_HIS_NO;
+  if (!other && !changed && wpe_seen_same_text_stamps(&then, &look)) return WS_HIS_NO;
  } else if (!other) return WS_HIS_NO;
  return other && wpe_ckrec_birth_before_run(ck_rec, &look) ? WS_HIS_OLDER : by_text;
 }
@@ -11272,7 +11297,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
- his = take_away || ws_half_is(path) ? WS_HIS_NO : ws_is_his_in_its_place(path);
+ his = take_away || ws_half_is(path) ? WS_HIS_NO : ws_is_his_in_its_place(path, !ws_text_unread);
  if (his != WS_HIS_NO && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
  if (his) rc = ws_his_goes_to_basket(f, path, his);
  if (rc != 0) return rc;

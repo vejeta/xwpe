@@ -488,6 +488,97 @@ def test_his_text_from_another_disk_over_a_file_is_kept(tmp_path, birth, remove,
             assert "1 older file in the wastebasket" in screen, screen
 
 
+OLD_ONE = "the old one\n"
+OF_ONE_LENGTH = "his one too\n"            # as long as the old one
+assert len(OF_ONE_LENGTH) == len(OLD_ONE)
+CUT_SHORT = {"XWPE_TEST_FAULT": "bits-look-cut:1"}          # the checkpoint's look ended after one file
+# How his file, @his in another file system, gets over d/a.txt: the command, his text, has it the old one's date, more
+# for the editor.
+WAYS_IN = {
+    "the-run-had-changed-it": ("echo run >> d/a.txt; cp -p {his} d/a.txt", HIS, False, {}),
+    "moved-over-the-runs": ("echo run >> d/a.txt; mv {his} d/a.txt", HIS, False, {}),
+    "empty": ("mv {his} d/a.txt", "", False, {}),
+    "empty-written-into": ("cp -p {his} d/a.txt", "", False, {}),
+    "same-size": ("cp -p {his} d/a.txt", OF_ONE_LENGTH, False, {}),
+    "same-date": ("cp -p {his} d/a.txt", HIS, True, {}),
+    "same-date-and-size": ("cp -p {his} d/a.txt", OF_ONE_LENGTH, True, {}),
+    "moved-with-both": ("mv {his} d/a.txt", OF_ONE_LENGTH, True, {}),
+    "through-a-link": ("cp -p {his} l.txt", HIS, False, {}),
+    "through-a-linked-folder": ("mv {his} e/a.txt", HIS, False, {}),
+    "list-cut-short": ("mv {his} d/a.txt", HIS, False, CUT_SHORT),
+    "list-cut-short-written-into": ("cp -p {his} d/a.txt", HIS, False, CUT_SHORT),
+}
+
+
+# @scenario SC-ai-revert-basket-55
+@SECOND_DISK
+@pytest.mark.parametrize("end", ["now", "killed"])
+@pytest.mark.parametrize("way", list(WAYS_IN))
+def test_his_text_is_kept_however_it_got_over_the_old_one(tmp_path, way, end):
+    """Two files of one date and one size, a list of the tracked files that was cut short, a link on the way: the old
+    text comes back and his is in the wastebasket, by a next editor too."""
+    command, text, one_date, more = WAYS_IN[way]
+    with tempfile.TemporaryDirectory(prefix="xwpe-basket-", dir="/dev/shm") as shm:
+        his = os.path.join(shm, "a.txt")
+        with open(his, "w") as f:
+            f.write(text)
+        ws = _ws(tmp_path, command.format(his=his))
+        ws.env.update(more)
+        (ws.dir / "d").mkdir()
+        (ws.dir / "d" / "a.txt").write_text(OLD_ONE)
+        os.utime(str(ws.dir / "d" / "a.txt"), (1000000000, 1000000000))
+        if one_date:
+            os.utime(his, (1000000000, 1000000000))
+        os.symlink("d/a.txt", str(ws.dir / "l.txt"))
+        os.symlink("d", str(ws.dir / "e"))
+        ws.commit("d/a.txt", "l.txt", "e")
+        with ws.start() as s:
+            if end == "killed":
+                ws.ask()
+                ws.owed()
+                assert wait_until(s, lambda: "changeset kept files=" in ws.trace(), 40, what="the list on disk"), ws.trace()[-800:]
+                assert not more or "cut=1" in ws.trace(), "the look was not cut short"
+                s.kill_editor(signal.SIGKILL)
+                assert s.ended_within(60) is not None, shown(s)
+            else:
+                _review(ws)
+                assert not more or "cut=1" in ws.trace(), "the look was not cut short"
+                screen = _r(ws)
+        if end == "killed":
+            with ws.start() as s:
+                assert wait_screen(s, "for your review", 30), shown(s)
+                ws.open_it()
+                screen = _r(ws)
+        assert (ws.dir / "d" / "a.txt").read_text() == OLD_ONE, screen
+        assert _in_basket(ws) == {"ws-reverted/d/a.txt": text}, screen
+        assert "1 older file in the wastebasket" in screen, screen
+
+
+# @scenario SC-ai-revert-basket-56
+@pytest.mark.parametrize("cut, command", [(cut, command) for cut in (False, True) for command in (
+    "echo run > d/a.txt", "echo run >> d/a.txt", "sed -i s/old/new/ d/a.txt", "echo run > n; mv n d/a.txt",
+    "echo run > ../n; mv ../n d/a.txt", "cp -p b.txt d/a.txt; touch d/a.txt", "mv b.txt d/a.txt", ": > d/a.txt",
+    "mv d/a.txt ../gone", "mv d/a.txt ../gone; echo run > d/a.txt")] + [(False, "chmod 755 d/a.txt")])
+def test_what_only_the_run_wrote_comes_back_without_a_word(tmp_path, cut, command):
+    """Nothing in it is his: no wastebasket, and no name in the pane."""
+    ws = _ws(tmp_path, command)
+    if cut:
+        ws.env.update(CUT_SHORT)
+    (ws.dir / "d").mkdir()
+    (ws.dir / "d" / "a.txt").write_text(OLD_ONE)
+    (ws.dir / "b.txt").write_text("another of git's\n")
+    ws.commit("d/a.txt", "b.txt")
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert (ws.dir / "d" / "a.txt").read_text() == OLD_ONE, screen
+        assert (ws.dir / "b.txt").read_text() == "another of git's\n", screen
+        said = "\n".join(pane_text_with_history(s, ["ok"]))
+        assert ("1 not seen" if cut else ALL) in screen, screen      # a cut list says so, and says no "all"
+        assert "wastebasket" not in screen and not _in_basket(ws), screen
+        assert "date from before the run" not in said, said
+
+
 # @scenario SC-ai-revert-basket-54
 def test_an_unpacked_archive_over_tracked_files_is_one_line(tmp_path):
     """The run's own files with old dates cannot be told from his: a folder in the wastebasket, and one line for all.
