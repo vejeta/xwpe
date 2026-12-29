@@ -244,6 +244,15 @@ def test_dropping_the_run_takes_back_the_marks_first(tmp_path, index_free):
             assert ws.left(), "the only list of the marks is gone"
 
 
+def test_git_ends_with_the_editor_where_the_system_does_not_name_its_program(tmp_path):
+    """macOS and OpenBSD have no /proc/self/exe.  An editor run from the folder it was built in found no helper there,
+    so nobody ended git when the editor was killed, and the lock stayed on his index."""
+    ws = Killed(tmp_path)
+    ws.env["XWPE_TEST_FAULT"] = "contain-no-self-exe:1"
+    with ws.start():
+        ws.dies_in_the_hook()
+
+
 # @scenario SC-ai-commit-killed-03
 def test_a_commit_he_made_himself_meanwhile_stays_as_it_is(tmp_path):
     ws = Killed(tmp_path)

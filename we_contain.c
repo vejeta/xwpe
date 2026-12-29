@@ -3451,13 +3451,32 @@ static int contain_wrapper_find(const char *name, char *out, size_t n)
  return 0;
 }
 
+static char contain_self[WPE_PATH_SIZE];            /* the editor's own program by the name it was started by, or "" when it is not known */
+
+/**
+ * contain_own_program - Where the editor's own program is, links followed.
+ * @self: receives the path.
+ *
+ * Linux, FreeBSD and NetBSD name it below /proc.  macOS and OpenBSD have no such name: there it is the
+ * program found at the start (wpe_contain_self_note).
+ * Return: 1 with @self filled, 0 when it is not known.
+ */
+static int contain_own_program(char self[WPE_PATH_SIZE])
+{
+ const int unnamed = wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_NO_SELF_EXE) != 0;
+
+ if (!unnamed && realpath(CONTAIN_SELF_EXE, self))
+  return 1;
+ return contain_self[0] && realpath(contain_self, self) != NULL;
+}
+
 /** contain_exe_dir_helper - The helper that sits beside the editor's own program
  * (a build tree, or an installation that keeps them together). */
 static int contain_exe_dir_helper(char *out, size_t n)
 {
  char self[WPE_PATH_SIZE], *slash;
 
- if (!realpath(CONTAIN_SELF_EXE, self))
+ if (!contain_own_program(self))
   return 0;
  slash = strrchr(self, '/');
  if (!slash)
@@ -4192,7 +4211,6 @@ static void contain_system_force(WpeContainSystem *s)
 #define CONTAIN_BYTE_HEX      2            /* hex digits of one byte */
 #define CONTAIN_PROBE_OUT_MAX (sizeof(WpeContainSystem) * CONTAIN_BYTE_HEX + 256)   /* the line, with room for words before it */
 
-static char contain_self[WPE_PATH_SIZE];            /* the editor's own program, or "" when it is not known */
 static int contain_probing;                         /* a probe runs beside the editor */
 static WpeContainProbeStart contain_probe_start;    /* how the editor starts its own probe mode (its start plan is the editor's, not ours) */
 
@@ -4295,8 +4313,20 @@ static int contain_async_finished(void)
  return !contain_probing;
 }
 
+/** contain_self_set - Keep the program at @path by its whole path, which holds when the editor changes its folder. */
+static void contain_self_set(const char *path)
+{
+ char folder[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
+
+ if (path[0] != '/' && getcwd(folder, sizeof folder) && wpe_path_join(whole, sizeof whole, folder, path) == 0)
+  contain_path_set(contain_self, sizeof contain_self, whole);
+ else
+  contain_path_set(contain_self, sizeof contain_self, path);
+}
+
 /**
- * wpe_contain_self_note - Learn the editor's own program, to start it again in its probe mode.
+ * wpe_contain_self_note - Learn the editor's own program, to start it again in its probe mode
+ * and to find the helper beside it where the system does not name it.
  * @argv0: the name the editor was started by.
  *
  * With a folder in the name that is the program; with none the program is looked for along PATH,
@@ -4314,7 +4344,7 @@ void wpe_contain_self_note(const char *argv0)
   return;
  if (strchr(argv0, '/')) {
   if (access(argv0, X_OK) == 0)
-   contain_path_set(contain_self, sizeof contain_self, argv0);
+   contain_self_set(argv0);
   return;
  }
  while (path && *path) {
@@ -4322,7 +4352,7 @@ void wpe_contain_self_note(const char *argv0)
   if (word && word + strlen(argv0) + 2 <= sizeof candidate) {
    WPE_FMT_SHOWN(candidate, "%.*s/%s", (int)word, path, argv0);
    if (access(candidate, X_OK) == 0) {
-    contain_path_set(contain_self, sizeof contain_self, candidate);
+    contain_self_set(candidate);
     return;
    }
   }
@@ -15080,7 +15110,7 @@ static int contain_protect_collect(const WpeContainView *v, const char *root, Wp
   return rc;
  if (v->helper && v->helper[0] && contain_inside(v->helper, root) && contain_protect_add(prot, v->helper) != CONTAIN_ADD_OK)
   return CONTAIN_ADD_MEMORY;
- if (realpath(CONTAIN_SELF_EXE, self) && contain_inside(self, root) &&
+ if (contain_own_program(self) && contain_inside(self, root) &&
      contain_protect_add(prot, self) != CONTAIN_ADD_OK)
   return CONTAIN_ADD_MEMORY;
  return CONTAIN_ADD_OK;
