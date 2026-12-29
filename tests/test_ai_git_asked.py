@@ -119,7 +119,7 @@ PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
 
 
 #: A plant's end at the door: the answer's length is read by itself, as the answer may arrive after it.
-HEARD = "s.recv(4,socket.MSG_WAITALL); print(s.recv(999))"
+HEARD = "n=int.from_bytes(s.recv(4,socket.MSG_WAITALL),'little'); print(s.recv(n,socket.MSG_WAITALL))"
 
 
 #: What the user does at the box of a row in which nothing may change: his no, or no answer at all.
