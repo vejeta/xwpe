@@ -529,6 +529,7 @@ extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server actio
 static int e_auto_indent_pending_row(BUFFER *b);
 static int e_auto_indent_first_row(const BUFFER *b, int y);
 static int e_cursor_line(const BUFFER *b, int *off);
+static int e_cursor_move_key(FENSTER *f, int c);
 static void e_auto_indent_empty_line(BUFFER *b, SCHIRM *s, int first, int last);
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens);
@@ -3800,7 +3801,12 @@ static void e_paste_between_keys(void)
  e_paste_token_buffer = NULL;
 }
 
-/** e_text_key - One key that writes or moves in the text of @f, whole: what the editor's loop does with it. */
+/**
+ * e_text_key - One key that writes or moves in the text of @f, whole: what the editor's loop does with it.
+ *
+ * It is called while a question waits, so a key that is anything else (a mode, a link of the Help viewer, a
+ * watch) has no way through here.
+ */
 static void e_text_key(ECNT *e, FENSTER *f, int c)
 {
  BUFFER *b = e_window_text(f);
@@ -3824,7 +3830,7 @@ static void e_text_key(ECNT *e, FENSTER *f, int c)
    e_paste_step_open(e, f);
   did = e_key_write(e, f, c);
   if (did == E_KEY_NO_TEXT)
-   (void)e_tst_cur(c, e);
+   (void)e_cursor_move_key(f, c);
  }
  if (did == E_KEY_FULL)
  {
@@ -4666,36 +4672,52 @@ static int e_cursor_help_key(int c, FENSTER *f)
 }
 
 /**
+ * e_cursor_move_key - A key that moves the cursor in the text of @f, and does nothing else.
+ * @f: the window; @c: the key.
+ *
+ * What the user gets: the arrows, Home, End, the page and word moves do what
+ * the key table says for the style, and a move with Shift held extends the
+ * selection instead of dropping it.  It draws no window but @f and opens
+ * nothing, so it is safe while a question waits beside the file.
+ * Return: 1 when the key was a move, else 0.
+ */
+static int e_cursor_move_key(FENSTER *f, int c)
+{
+ int style = wpe_binding_style(f->ed->edopt);
+
+ if (!e_cursor_moves(f, wpe_binding_action(c, style, WPE_CTX_CURSOR)))
+  return(0);
+ if (wpe_binding_extends_selection(c, style))
+ {
+  e_shift_extend_block(e_window_text(f), e_window_screen(f));
+  e_schirm(f, 1);
+ }
+ else
+  e_selection_collapse(f);
+ return(1);
+}
+
+/**
  * e_tst_cur - The cursor keys, in either key style.
  * @c: the key; @e: the editor.
  *
- * What the user gets: the arrows, Home, End, the page and word moves, the
- * deletes that stand on a key of their own and the insert-mode switches do
- * what the key table says for the style, and a move with Shift held extends
- * the selection instead of dropping it.
+ * What the user gets: the moves of e_cursor_move_key, the deletes that stand
+ * on a key of their own, the insert-mode switches and, in the Help viewer,
+ * its links do what the key table says for the style.
  * Return: 0 when the key was one of these, else the key.
  */
 int e_tst_cur(int c, ECNT *e)
 {
    FENSTER *f = e->f[e->mxedt];
-   BUFFER *b = e_window_text(f);
-   SCHIRM *s = e_window_screen(f);
-   int style = wpe_binding_style(e->edopt);
-   int action = wpe_binding_action(c, style, WPE_CTX_CURSOR);
+   int action = wpe_binding_action(c, wpe_binding_style(e->edopt), WPE_CTX_CURSOR);
 
    if (e_cursor_letter_deletes(f, action))
       return(0);
    if (e_cursor_toggles_mode(f, c, action))
       return(0);
-   if (!e_cursor_moves(f, action))
-      return(e_cursor_help_key(c, f));
-   if (wpe_binding_extends_selection(c, style))
-   {  e_shift_extend_block(b, s);
-      e_schirm(f, 1);
-   }
-   else
-      e_selection_collapse(f);
-   return(0);
+   if (e_cursor_move_key(f, c))
+      return(0);
+   return(e_cursor_help_key(c, f));
 }
 
 /**
