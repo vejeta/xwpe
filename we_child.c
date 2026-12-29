@@ -1235,7 +1235,7 @@ ssize_t wpe_child_command_errors(WpeChild *c, char *buf, size_t max)
  while (n < 0 && errno == EINTR);
  if (n <= 0 || !c->errors_mark_due)
   return(n);
- mark =memchr(buf, WPE_CONTAIN_ERRORS_MARK, (size_t)n);
+ mark = memchr(buf, WPE_CONTAIN_ERRORS_MARK, (size_t)n);
  before = mark ? (size_t)(mark - buf) : (size_t)n;
  wpe_child_sandbox_words(buf, before);
  c->errors_mark_due = !mark;

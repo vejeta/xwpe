@@ -155,8 +155,15 @@ typedef void (*wpe_host_errors_fn)(const char *line, void *ud);
    that finds the end closes it and takes it out of the loop). */
 int         wpe_host_errors_fd(const wpe_host *h);
 /* One read of the error stream, its whole lines given to @show; with a NULL @show they are dropped.  What is
-   past the turn's bound is read and dropped too. */
-void        wpe_host_errors_read(wpe_host *h, wpe_host_errors_fn show, void *ud);
+   past the turn's bound is read and dropped too.  1 when there were words, 0 when there were none. */
+int         wpe_host_errors_read(wpe_host *h, wpe_host_errors_fn show, void *ud);
+/* A word with no line break ("Password:") waits: how long the stream must be silent before the user is shown it
+   with wpe_host_errors_part, or 0 when nothing waits. */
+long        wpe_host_errors_part_wait_ms(const wpe_host *h);
+/* Show that word now.  What follows on its line is a line of its own, so nothing is shown twice. */
+void        wpe_host_errors_part(wpe_host *h, wpe_host_errors_fn show, void *ud);
+/* Has this turn said that more was left out?  Then nothing of the stream is shown until the next turn. */
+int         wpe_host_errors_left_out(const wpe_host *h);
 /* Everything that is there now, and a last word that has no line break: at a turn's and a session's end. */
 void        wpe_host_errors_drain(wpe_host *h, wpe_host_errors_fn show, void *ud);
 /* A turn begins: its bound on the error words starts again. */

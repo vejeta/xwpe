@@ -2885,7 +2885,8 @@ about as it was.  Any other task starts a new session.  A command of your own
 for it and @kbd{/resume} says so; another program of the same name gets no word
 either, and the pane says which program the talk was with.  What the engine
 writes on its error stream, such as a request to log in, stands in the pane as
-the engine's own words.  A turn shows 20 lines of it, or 4 KB, and says when
+the engine's own words; a word with no line end, such as @samp{Password:}, is
+shown after a short silence.  A turn shows 20 lines of it, or 4 KB, and says when
 more was left out; those words never end a turn, answer a question or join the
 talk, since a program the engine starts can write there too.  A @kbd{/resume} the
 engine cannot go on with is known by how it ended: no event at all before its

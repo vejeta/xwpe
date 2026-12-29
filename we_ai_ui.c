@@ -30390,11 +30390,89 @@ static void host_errors_drain(void)
  wpe_host_errors_drain(g_host, host_errors_show, NULL);
 }
 
-/** host_errors_cb - The error stream has something: one read of it. */
+/* How long the stream is left alone when its words are only dropped: a program that writes without end then waits
+   on its full pipe most of the time, and the editor does not use a core to read it. */
+#define HOST_ERRORS_DROP_PAUSE_MS 50L
+
+static int g_host_errors_quiet = WPE_TIMER_NONE;   /* one shot: a word with no line break waits for a silence */
+static int g_host_errors_pause = WPE_TIMER_NONE;   /* one shot: the stream is not watched until then */
+
+static void host_errors_cb(int fd, void *data);
+
+/** host_errors_timer_drop - @timer, one of the two above, runs no more. */
+static void host_errors_timer_drop(int *timer)
+{
+ wpe_timer_del(*timer);
+ *timer = WPE_TIMER_NONE;
+}
+
+/** host_errors_timer_set - Have @fire run once after @ms.  Return: 0, or -1 when there is no timer for it. */
+static int host_errors_timer_set(int *timer, long ms, wpe_timer_callback fire)
+{
+ host_errors_timer_drop(timer);
+ *timer = wpe_timer_add(ms, 0, fire, NULL);
+ if (*timer >= 0)
+  return 0;
+ *timer = WPE_TIMER_NONE;
+ return -1;
+}
+
+/** host_errors_quiet_over - The engine wrote a word with no line break and then nothing: show the word. */
+static void host_errors_quiet_over(void *data)
+{
+ (void)data;
+ g_host_errors_quiet = WPE_TIMER_NONE;      /* a one-shot is gone once it has run */
+ wpe_host_errors_part(g_host, host_errors_show, NULL);
+}
+
+/** host_errors_part_await - A word with no line break is shown when the stream has been silent for a moment. */
+static void host_errors_part_await(void)
+{
+ long quiet = wpe_host_errors_part_wait_ms(g_host);
+
+ if (quiet > 0)
+  (void)host_errors_timer_set(&g_host_errors_quiet, quiet, host_errors_quiet_over);   /* with none it is shown at the turn's end */
+ else
+  host_errors_timer_drop(&g_host_errors_quiet);
+}
+
+/** host_errors_pause_over - Look at the stream again; with no room in the loop now, a little later. */
+static void host_errors_pause_over(void *data)
+{
+ int fd = wpe_host_errors_fd(g_host);
+
+ (void)data;
+ g_host_errors_pause = WPE_TIMER_NONE;
+ if (fd >= 0 && wpe_fd_add(fd, POLLIN, host_errors_cb, NULL) != 0)
+  (void)host_errors_timer_set(&g_host_errors_pause, HOST_ERRORS_DROP_PAUSE_MS, host_errors_pause_over);
+}
+
+/** host_errors_drop - The words are only dropped until the next turn: empty the stream and leave it for a moment. */
+static void host_errors_drop(void)
+{
+ int fd;
+
+ host_errors_drain();
+ fd = wpe_host_errors_fd(g_host);
+ if (fd >= 0 && host_errors_timer_set(&g_host_errors_pause, HOST_ERRORS_DROP_PAUSE_MS, host_errors_pause_over) == 0)
+  wpe_fd_del(fd);                      /* with no timer it stays watched: the engine never stands still */
+}
+
+/** host_errors_look - One read of the error stream; what is behind its last line break waits for a silence. */
+static void host_errors_look(void)
+{
+ if (wpe_host_errors_read(g_host, host_errors_show, NULL))
+  host_errors_part_await();
+}
+
+/** host_errors_cb - The error stream has something. */
 static void host_errors_cb(int fd, void *data)
 {
  (void)fd; (void)data;
- wpe_host_errors_read(g_host, host_errors_show, NULL);
+ if (wpe_host_errors_left_out(g_host))
+  host_errors_drop();
+ else
+  host_errors_look();
 }
 
 /**
@@ -30409,6 +30487,7 @@ static int host_errors_watch(void)
 
  if (fd < 0)
   return 0;
+ host_errors_part_await();
  return e_fd_watch(fd, POLLIN, host_errors_cb, NULL, "the agent");
 }
 
@@ -30417,6 +30496,8 @@ static void host_errors_wait(void)
 {
  int fd = wpe_host_errors_fd(g_host);
 
+ host_errors_timer_drop(&g_host_errors_quiet);
+ host_errors_timer_drop(&g_host_errors_pause);
  if (fd >= 0)
   wpe_fd_del(fd);
 }
@@ -30434,6 +30515,7 @@ static void e_ai_host_end(const char *why)
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
+ host_errors_wait();                  /* the loop reads them no more */
  host_errors_drain();                 /* its last words stand before the line that says why it ended */
  host_note_unheard_end();
  /* An engine that holds a web the user switched off is not left the time to save and quit. */
@@ -31019,6 +31101,7 @@ static void host_turn_look(void *data)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
+ host_errors_drain();                       /* the turn's error words, a last one with no line break too, stand before its end */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
@@ -32756,7 +32839,6 @@ static void host_let_go(int asks)
   return;
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
  wpe_host_go_on(g_host, &g_host_ev, g_host_win, asks, &turn_done);
- if (turn_done) host_errors_drain();
  host_deadline_run_due();
  if (!g_host)
   return;
@@ -32786,8 +32868,8 @@ static void host_fd_cb(int fd, void *data)
  (void)fd; (void)data;
  if (!g_host || g_host_in_prompt) return;   /* not while a permission modal is up */
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
+ host_errors_look();                  /* a word written before an event stands before it */
  wpe_host_pump(g_host, &g_host_ev, g_host_win, &turn_done, &hup);
- if (turn_done) host_errors_drain();
  if (hup) host_end_hung_up();
  else host_wait_if_held();
  host_deadline_run_due();
@@ -32989,7 +33071,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
   e_ai_host_end(HOST_UNWATCHED_LINE);
   return 0;
  }
- WPE_FMT_SHOWN(line,"[agent] engine: %.80s - session started (Esc at the prompt ends it)", host_engine_name());
+ WPE_FMT_SHOWN(line, "[agent] engine: %.80s - session started (Esc at the prompt ends it)", host_engine_name());
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  if (!resume[0])
   host_talk_say_kept(f);          /* a new session: say that the kept talk is there and how to go on with it */

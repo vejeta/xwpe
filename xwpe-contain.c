@@ -198,7 +198,7 @@ static void helper_command_streams(const HelperStreams *streams)
   helper_write_all(STDERR_FILENO, &mark, 1);
   return;
  }
- kept =fcntl(STDERR_FILENO, F_DUPFD, HELPER_KEPT_MIN);
+ kept = fcntl(STDERR_FILENO, F_DUPFD, HELPER_KEPT_MIN);
  if (kept >= 0 && fcntl(kept, F_SETFD, FD_CLOEXEC) == 0) {
   helper_words_fd = kept;
  } else {
