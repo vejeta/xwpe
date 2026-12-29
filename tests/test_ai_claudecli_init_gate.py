@@ -377,7 +377,7 @@ def test_a_command_whose_network_is_closed_runs_on_when_the_web_is_turned_off(tm
     assert done.exists() and ENDED_COMMAND not in prompts, "the command was ended:\n" + prompts
 
 
-UNSANDBOXED = ("this system cannot close a command's network, and a program that detached itself runs on")
+UNSANDBOXED = ("this system cannot close a command's network, and a program that detached itself may run on")
 
 
 # @scenario SC-ai-sandbox-webswitch-19

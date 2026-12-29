@@ -523,7 +523,7 @@ moment later.
   told that in place of the result, and the work goes on without the web. Where
   there is no sandbox, xwpe cannot close a command's network: the command is
   ended, and the pane and the model are told that a program that detached
-  itself runs on. On Linux such a program is ended with the command unless it
+  itself may run on. On Linux such a program is ended with the command unless it
   was started with an emptied environment.
 - A reply or a task that the `claude` command-line program is still working on
   with the web is stopped, the pane says why, and you can ask again. A request
@@ -2564,7 +2564,11 @@ Without one, on Linux a program that detaches itself from the group is still the
 command's: it is ended at the limit, by Esc and when you quit. It is known by a
 word xwpe puts into the command's environment (`XWPE_START`), so a program
 started with an emptied environment, or one that writes over its own, is beyond
-reach; on macOS and the BSDs every detached program is, and runs on. A command
+reach; on macOS and the BSDs every detached program is, and runs on. An `ssh`
+connection that `git` keeps open (`ControlPersist`) or a key agent that a
+command starts ends with that command in the same way, as with the sandbox on;
+one that ran before is not touched. If xwpe itself crashes or is killed while a
+command still runs, a program that had already detached itself runs on. A command
 whose shell ends by itself and leaves a job in the background, detached or not,
 leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and

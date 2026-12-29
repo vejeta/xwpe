@@ -27280,7 +27280,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  "[AI] the command was ended because web access was switched off; the assistant goes on without the web"
 /* Where no sandbox can close a command's network, nor hold what it starts: no more is claimed than was done. */
 #define AI_WEB_ENDED_UNHELD_WORDS \
- "this system cannot close a command's network, and a program that detached itself runs on"
+ "this system cannot close a command's network, and a program that detached itself may run on"
 #define AI_WEB_ENDED_UNHELD_RESULT AI_WEB_ENDED_COMMAND_RESULT "; " AI_WEB_ENDED_UNHELD_WORDS
 #define AI_WEB_ENDED_UNHELD_LINE \
  "[AI] the command was ended because web access was switched off; " AI_WEB_ENDED_UNHELD_WORDS
@@ -27302,7 +27302,7 @@ static void ai_web_say_ended(const char *line)
  *
  * What the user gets: with a sandbox, the command and all it started are gone and the work goes on without the
  * web; without one, the command is ended and the pane and the model read that the network is not closed and a
- * program that detached itself runs on.
+ * program that detached itself may run on.
  */
 static void ai_web_ends_command(void)
 {
