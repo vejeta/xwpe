@@ -1519,7 +1519,7 @@ def _writes_block_ends(st, name):
         if name == "replace_all" or (name in HELP_MARK_STEPS and st.mb == st.me):
             return False
         return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set", "help_end",
-                            "help_strip", "marker_set", "marker_goto")
+                            "help_strip", "marker_set", "marker_goto", "goto_line", "matching_bracket")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None

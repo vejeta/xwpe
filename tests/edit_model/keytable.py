@@ -40,21 +40,25 @@ ACTIONS = {
     "Toggle comment": "comment_toggle", "Comment lines": "comment_add", "Uncomment lines": "comment_remove",
     "Move line up": "move_line_up", "Move line down": "move_line_down",
     "Duplicate line": "duplicate_line", "Duplicate line up": "duplicate_line_up", "Unindent": "unindent",
+    "Change case": "change_case", "Go to line": "goto_line", "Matching bracket": "matching_bracket",
+    "Select word": "select_word",
 }
+
+# Actions whose keys are followed by what the user says to a dialog, so the table's keys alone do not make them.
+_ASKING = ("marker_set", "marker_goto", "change_case", "goto_line")
 
 # Every action behind a key of the table that takes no argument.
 ACTIONS_WALKED = frozenset(a for name in ACTIONS.values() for a in (name, "shift_" + name)
-                           if name not in ("marker_set", "marker_goto"))
+                           if name not in _ASKING)
 
-_CHANGES = "changes the text and the model does not know it yet (EDIT-KEYS-NO-WALK-PRESSES)"
-_MOVES = "only moves or marks, and the model does not know it yet (EDIT-KEYS-NO-WALK-PRESSES)"
+_SEARCH = "the model has no search of its own yet: where the next hit is and how it is marked"
+_BEAUTIFY = "the model does not know the C layout rules of the beautifier"
 _ELSEWHERE = "opens a box or another window and leaves the text alone"
 NOT_WALKED = {
-    "Change case": _CHANGES, "Beautify block": _CHANGES, "Beautify": _CHANGES, "Read block": _CHANGES,
-    "Replace":"the walk presses Change All from the menu; one hit after the other with its question is not modelled "
-               "(EDIT-KEYS-NO-WALK-PRESSES)",
-    "Go to line": _MOVES,"Find": _MOVES, "Search again": _MOVES,
-    "Find previous": _MOVES, "Matching bracket": _MOVES, "Select word": _MOVES,
+    "Find": _SEARCH, "Search again": _SEARCH, "Find previous": _SEARCH,
+    "Beautify block": _BEAUTIFY, "Beautify": _BEAUTIFY,
+    "Read block": "what goes in comes from a file picked in the File Manager, outside the text the model holds",
+    "Replace": "the walk presses Change All from the menu; the question asked at each hit is not modelled",
     "Show buffer": _ELSEWHERE, "Write block": _ELSEWHERE, "Save as": _ELSEWHERE, "Grep": _ELSEWHERE, "New": _ELSEWHERE,
     "Close all windows": _ELSEWHERE, "Hover": _ELSEWHERE, "Show definition": _ELSEWHERE,
     "Show next definition": _ELSEWHERE, "Check help file": _ELSEWHERE,

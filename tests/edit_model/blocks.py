@@ -27,7 +27,10 @@ BLOCK_EDITS = ("block_copy", "block_move", "block_delete", "block_indent",
 CLIPBOARD =("edit_copy", "edit_cut", "edit_paste")
 MARKERS = ("marker_set", "marker_goto")
 DIALOGS = ("replace_all", "option_set")
-BLOCK_ACTIONS = BLOCK_MARKS + BLOCK_EDITS + CLIPBOARD + MARKERS + DIALOGS
+COMMANDS = ("change_case", "goto_line", "matching_bracket", "select_word")
+BLOCK_ACTIONS = BLOCK_MARKS + BLOCK_EDITS + CLIPBOARD + MARKERS + DIALOGS + COMMANDS
+
+import re  # noqa: E402
 
 from . import model  # noqa: E402
 from .model import (HARD, SOFT, NUL, SPACE, TAB, DASH, SAVE_PER_CHAR, Rows, Row,  # noqa: E402
@@ -53,6 +56,8 @@ OPTION_FIELDS = ("maxcol", "tabn", "maxchg", "numundo", "autoindent_col")
 REPLACE_LIMIT = 5000
 
 MSG_NOT_FOUND = "String NOT found"
+MSG_NO_BRACKET = "No Matching Bracket!"
+SAY_NOTHING_MARKED = "Nothing is marked: the text is unchanged"
 
 BOX_FOUND = "Found %d Replaced %d"
 
@@ -1282,6 +1287,137 @@ def _marker(st, name, n):
             st.x = model.utf8_glyph_floor(st.rows[st.y].data, st.x)
 
 
+def _cased(data, up):
+    """@data in the other case, letter by letter; a letter whose other case takes other bytes stays."""
+    out = []
+    for c in data.decode("utf-8", "surrogateescape"):
+        other = c.upper() if up else c.lower()
+        same = len(other) == 1 and len(other.encode("utf-8", "surrogateescape")) == len(
+            c.encode("utf-8", "surrogateescape"))
+        out.append(other if same else c)
+    return "".join(out).encode("utf-8", "surrogateescape")
+
+
+def _change_case(st, action):
+    """Block > ChAnge Case, Downcase or Upcase: the block's letters change in place, one Undo step."""
+    if model._locked(st):
+        _say_read_only(st)
+        return
+    if _block_empty(st):
+        st.status = SAY_NOTHING_MARKED
+        return
+    st.fired.append("change_case_letters")
+    before = Snapshot(st)
+    (by, bx), (ey, ex) = st.mb, st.me
+    for y in range(by, min(ey, len(st.rows) - 1) + 1):
+        row = st.rows[y]
+        a = bx if y == by else 0
+        b = min(ex, len(row.data)) if y == ey else len(row.data)
+        data = row.data[:a] + _cased(row.data[a:b], action.arg == "u") + row.data[max(a, b):]
+        st.rows = st.rows[:y] + [Row(data, row.end, row.ident)] + st.rows[y + 1:]
+    _commit(st, before, action, undo_marks=(before.mb, before.me))
+    if _made_a_step(st, before):
+        step = st.undo[-1]
+        step.keeps_block = True
+        step.undo_cursor = step.redo_cursor = before.cursor
+        st.save = st.options.maxchg + 1
+
+
+def _go_to_line(st, line):
+    """Go to line: the first row of the file's line @line (the last line when there are fewer), in the column Up and
+    Down keep."""
+    st.fired.append("go_to_line")
+    starts = [0] + [y + 1 for y, row in enumerate(st.rows[:-1]) if row.end == HARD]
+    st.y = starts[min(max(line, 1), len(starts)) - 1]
+    st.x = model.byte_at_col(st.rows[st.y].data, st.clsv, st.options.tabn)
+
+
+OPENERS, CLOSERS = b"({[", b")}]"
+# What the matcher reads as quoted text, a comment or an unused #else side: the model does not say where the cursor
+# goes in such a text, so the walks do not press the key there.
+_NOT_PLAIN = re.compile(rb"[\"']|/\*|\*/|//|^\s*#\s*el", re.MULTILINE)
+
+
+def brackets_are_plain(st):
+    """Does every bracket of the text count for the bracket key?"""
+    return not _NOT_PLAIN.search(b"\n".join(r.data for r in st.rows))
+
+
+def _partner(st):
+    """(row, column) of the bracket that goes with the one under the cursor; from any other character the enclosing
+    opener or the start of the text; None when there is none."""
+    under = st.rows[st.y].data[st.x:st.x + 1]
+    if under and under in OPENERS:
+        closer = CLOSERS[OPENERS.index(under)]
+        depth = 1
+        for y in range(st.y, len(st.rows)):
+            for x in range(st.x + 1 if y == st.y else 0, len(st.rows[y].data)):
+                depth += 1 if st.rows[y].data[x] == under[0] else -1 if st.rows[y].data[x] == closer else 0
+                if not depth:
+                    return y, x
+        return None
+    pair = OPENERS[CLOSERS.index(under)] if under and under in CLOSERS else None
+    depth = -1
+    for y in range(st.y, -1, -1):
+        data = st.rows[y].data
+        for x in range(min(st.x, len(data)) - 1 if y == st.y else len(data) - 1, -1, -1):
+            c = data[x]
+            if pair is None:
+                opens, closes = c in OPENERS, c in CLOSERS
+            else:
+                opens, closes = c == pair, c == under[0]
+            if opens:
+                depth += 1
+                if not depth:
+                    return y, x
+            elif closes:
+                depth -= 1
+            elif pair is None and y == 0 and x == 0:
+                return y, x
+    return None
+
+
+def _matching_bracket(st):
+    st.fired.append("matching_bracket")
+    there = _partner(st)
+    if there is None:
+        st.box = MSG_NO_BRACKET
+    else:
+        st.y, st.x = there
+
+
+def _of_a_word(c):
+    return c == "_" or c.isalnum()
+
+
+def _select_word(st):
+    """Select word: the letters and digits around the cursor, on however many rows of its line, become the block."""
+    st.fired.append("select_word")
+    first, last = st.y, st.y
+    while first > 0 and st.rows[first - 1].end != HARD:
+        first -= 1
+    while last < len(st.rows) - 1 and st.rows[last].end != HARD:
+        last += 1
+    line = b"".join(r.data for r in st.rows[first:last + 1])
+    at = sum(len(r.data) for r in st.rows[first:st.y]) + min(st.x, len(st.rows[st.y].data))
+    before, behind = line[:at].decode("utf-8", "replace"), line[at:].decode("utf-8", "replace")
+    a, b = len(before), 0
+    while a > 0 and _of_a_word(before[a - 1]):
+        a -= 1
+    while b < len(behind) and _of_a_word(behind[b]):
+        b += 1
+    start, end = len(before[:a].encode("utf-8")), at + len(behind[:b].encode("utf-8"))
+
+    def point(off, is_end):
+        y = first
+        while y < last and (off > len(st.rows[y].data) or (off == len(st.rows[y].data) and not is_end)):
+            off -= len(st.rows[y].data)
+            y += 1
+        return y, off
+
+    st.mb, st.me = point(start, False), point(end, end > start)
+
+
 def apply_action(st, action):
     """Run one block, clipboard, replace or option action on the state @st
     (already a copy the caller owns)."""
@@ -1322,6 +1458,14 @@ def apply_action(st, action):
         _replace_all(st, action)
     elif name == "option_set":
         _option_set(st, action)
+    elif name == "change_case":
+        _change_case(st, action)
+    elif name == "goto_line":
+        _go_to_line(st, action.arg)
+    elif name == "matching_bracket":
+        _matching_bracket(st)
+    elif name == "select_word":
+        _select_word(st)
     if name not in model.POSITION_NEUTRAL:
         _land_on_glyphs(st)
 
