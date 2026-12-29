@@ -4023,6 +4023,10 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* What the hosted engine writes on its error stream ("Please run /login") now
+  stands in the assistant's pane as the engine's own words, so a session that
+  ends at its start says why.
+
 * A long name in a language server's list (workspace symbols, code lenses) is
   cut on a whole letter and ends in the cut mark, with the file and line after
   it kept, also when its letters carry accents.  Before, a name of accented

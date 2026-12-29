@@ -80,8 +80,9 @@ for line in sys.stdin:
             sys.stderr.write(("short%d-%02d\n" % (n, i)) if n == 1 else ("wide%02d " % i + "w" * 990 + "\n"))
         sys.stderr.flush()
     if mode == "endless":                         # it writes without end and the turn never ends
-        while True:
-            sys.stderr.write("endless words " + "e" * 80 + "\n")
+        os.set_inheritable(os.dup(1), True)       # the events' stream stays open: the turn does not end
+        os.dup2(2, 1)                             # `yes` writes faster than any reader: the pipe is never empty
+        os.execvp("yes", ["yes", "endless words " + "e" * 80])
     if mode == "read":
         given = {"file_path": os.path.join(os.getcwd(), "notes.txt")}
         emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": given}]}})
@@ -401,6 +402,10 @@ def _wait_for_this_end(s, ws, earlier):
                       what="the session to end"), "the session did not end:\n" + "\n".join(s.display())
 
 
+# What the stand-in writes on its error stream in each mode that writes something.
+ENGINE_REASON = {"unknown": "No conversation found", "loggedout": "Please run /login"}
+
+
 def _declined_resume(tmp_path, mode):
     """A first talk, then /resume with a stand-in that fails in @mode before its first event, with an exit that is not 0:
     the pane says the conversation could not be gone on with now, whatever the engine wrote on its error stream.
@@ -413,9 +418,10 @@ def _declined_resume(tmp_path, mode):
         _type_goal(s, RESUME)
         _wait_for_this_end(s, ws, earlier)
         # The lines come in one burst and scroll the first ones out of the small pane: read its history.
-        screen = "\n".join(pane_text_with_history(s, [DECLINED_WORDS]))
+        said = ENGINE_REASON.get(mode, "")
+        screen = "\n".join(pane_text_with_history(s, [DECLINED_WORDS] + ([said] if said else [])))
         assert DECLINED_WORDS in " ".join(screen.split()), "the pane does not say it:\n" + screen
-        assert "No conversation" not in screen and "Please run" not in screen, "the engine's own words reached the pane"
+        assert said in " ".join(screen.split()), "the engine's own words are not in the pane:\n" + screen
     (path, after), = _talk_of_the_engine(ws)
     assert after == before, "a failed try changed the talk"
     return ws, before, after
@@ -529,8 +535,9 @@ def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
 # @scenario SC-ai-agent-51
 @pytest.mark.parametrize("mode", ["warnmid", "warnbefore", "warnnone", "forge"])
 def test_what_is_written_on_the_error_stream_is_never_the_engines_event_or_a_word_of_the_talk(tmp_path, mode):
-    """The engine's error stream goes nowhere: a warning in the middle of a long event or before one cannot cut it, and
-    a program the engine starts cannot put an event of its own (an answer, a result) into the engine's mouth."""
+    """The engine's error stream is a stream of its own: a warning in the middle of a long event or before one cannot
+    cut it, and a program the engine starts cannot put an event of its own (an answer, a result) into the engine's
+    mouth."""
     ws = tmp_path
     (ws / "notes.txt").write_text("ordinary notes\n")
     _mode(ws, mode)
