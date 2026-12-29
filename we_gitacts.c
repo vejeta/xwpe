@@ -13,6 +13,7 @@ typedef struct {
  int argc;                        /* words after the command */
  char *const *argv;               /* the first of them */
  int risky;                       /* an option before the command changes what git runs */
+ int bare;                        /* --bare before the command: the folder is the git folder */
  const WpeGitAsk *ask;
 } GaLine;
 
@@ -174,24 +175,19 @@ static WpeGitAct ga_maintenance(const GaLine *l)
  return sub && ga_is(sub, "register unregister start stop") ? GA_SETTINGS : GA_PASS;
 }
 
-/** ga_init - init writes settings only where a repository already is. */
+/** ga_init - init writes held settings only in the repository of its own folder, which it makes again.
+ *  One it makes anywhere else is git's own, also inside a repository. */
 static WpeGitAct ga_init(const GaLine *l)
 {
  const char *dir = ga_plain(l, 0, "--template --separate-git-dir --object-format --ref-format -b --initial-branch");
- const char *words[5];
  char out[GA_LINE];
- int n = 0;
 
- if (!l->ask)
-  return GA_SETTINGS;
- if (dir) {
-  words[n++] = "-C";
-  words[n++] = dir;
- }
- words[n++] = "rev-parse";
- words[n++] = "--git-dir";
- words[n] = NULL;
- return l->ask->git(l->ask->data, words, out, sizeof out) == 0 ? GA_SETTINGS : GA_PASS;
+ if (dir && strcmp(dir, ".") != 0)
+  return GA_PASS;
+ if (l->ask && ga_git(l, "rev-parse", "--resolve-git-dir", l->bare || ga_has(l, "--bare") ? "." : ".git",
+                      out, sizeof out) != 0)
+  return GA_PASS;
+ return GA_SETTINGS;
 }
 
 /* ---- tracking ----------------------------------------------------------- */
@@ -420,6 +416,17 @@ int wpe_gitact_command(int argc, char *const *argv)
  return i < argc ? i : argc;
 }
 
+/** ga_bare_option - Is --bare among git's own options, before the command word at @end? */
+static int ga_bare_option(int end, char *const *argv)
+{
+ int i;
+
+ for (i = 1; i < end; i++)
+  if (strcmp(argv[i], "--bare") == 0)
+   return 1;
+ return 0;
+}
+
 /** ga_risky_options - Does an option before the command change what git runs? */
 static int ga_risky_options(int end, char *const *argv)
 {
@@ -442,6 +449,7 @@ WpeGitAct wpe_gitact_judge(int argc, char *const *argv, const WpeGitAsk *ask)
  l.argc = argc - at - 1;
  l.argv = argv + at + 1;
  l.risky = ga_risky_options(at, argv);
+ l.bare = ga_bare_option(at, argv);
  l.ask = ask;
  if (ga_has(&l, "-h --help"))
   return GA_PASS;

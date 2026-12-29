@@ -13,6 +13,8 @@ static int failures;
 /* What the stand-in git answers: a repository with a remote "origin" that alone has "dev". */
 typedef struct {
  int auto_setup, push_auto, has_upstream;
+ int bare;                        /* the folder is a git folder itself, with no .git in it */
+ int from_environment;            /* a repository GIT_DIR names, and none in the folder */
 } Repo;
 
 static int says(char *out, size_t n, const char *line)
@@ -39,10 +41,11 @@ static int fake_git(void *data, const char *const *w, char *out, size_t n)
   return strcmp(w[2], "origin/dev") == 0 ? says(out, n, "refs/remotes/origin/dev") : 1;
  if (strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--abbrev-ref") == 0)
   return r->has_upstream ? says(out, n, "origin/main") : 1;
- if (strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--git-dir") == 0)
+ if (strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--resolve-git-dir") == 0)
+  return !r->from_environment && strcmp(w[2], r->bare ? "." : ".git") == 0 ? says(out, n, w[2]) : 128;
+ /* git looks upwards and at GIT_DIR: from any folder asked about, it finds a repository */
+ if ((strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--git-dir") == 0) || strcmp(w[0], "-C") == 0)
   return says(out, n, ".git");
- if (strcmp(w[0], "-C") == 0)
-  return 128;                                        /* init of a folder with no repository */
  if (strcmp(w[0], "show-ref") == 0)
   return strcmp(w[2], "refs/heads/main") == 0 ? 0 : 1;
  if (strcmp(w[0], "for-each-ref") == 0)
@@ -95,6 +98,7 @@ static const Row rows[] = {
  { S, M, "submodule set-branch --branch x sub" }, { S, M, "submodule absorbgitdirs" },
  { S, I, "sparse-checkout set src" }, { S, I, "sparse-checkout disable" },
  { S, C, "maintenance register" }, { S, C, "maintenance start" },
+ { S, C, "init" }, { S, C, "init ." }, { S, C, "init -q" }, { S, C, "-C sub init" },
  { S, W, "worktree remove old" }, { S, W, "worktree move old elsewhere" }, { S, W, "worktree lock old" },
  { S, C, "-c core.sshCommand=x push -u origin HEAD" }, { S, C, "push -u URL:x HEAD" },
  { S, C, "push --receive-pack=x -u origin HEAD" }, { S, C, "fetch --set-upstream ../other main" },
@@ -121,7 +125,10 @@ static const Row rows[] = {
  { P, 0, "config get a.b" }, { P, 0, "config --global a.b c" }, { P, 0, "config --file f a.b c" },
  { P, 0, "config --file=f a.b c" }, { P, 0, "submodule" }, { P, 0, "submodule status" },
  { P, 0, "submodule update" }, { P, 0, "sparse-checkout list" }, { P, 0, "maintenance run" },
- { P, 0, "init newdir" }, { P, 0, "worktree list" }, { P, 0, "worktree add -b nb wt" },
+ { P, 0, "init newdir" }, { P, 0, "init sub" }, { P, 0, "init ../other" }, { P, 0, "init -q new" },
+ { P, 0, "init --bare new" }, { P, 0, "init --template t new" }, { P, 0, "-C sub init new" },
+ { P, 0, "init --bare" }, { P, 0, "init --bare ." }, { P, 0, "--bare init" },
+ { P, 0, "clone URL sub" }, { P, 0, "-C sub clone -q URL new" }, { P, 0, "worktree list" }, { P, 0, "worktree add -b nb wt" },
  { P, 0, "worktree add wt" }, { P, 0, "worktree remove wt" }, { P, 0, "remote add --help" },
  { P, 0, "--version" }, { P, 0, "frobnicate" }
 };
@@ -159,6 +166,19 @@ static WpeGitActClass judged(const char *line, Repo *r)
 
 #define CHECK(cond) \
   do { if (!(cond)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
+
+/* init writes held settings only in the repository of its own folder; one anywhere else is git's own. */
+static void init_asks_only_for_the_repository_it_is_in(void)
+{
+ Repo bare = { 0, 0, 0, 1, 0 }, by_environment = { 0, 0, 0, 0, 1 };
+
+ CHECK(judged("init --bare", &bare) == S);
+ CHECK(judged("init --bare .", &bare) == S);
+ CHECK(judged("--bare init", &bare) == S);
+ CHECK(judged("init", &bare) == P);                  /* it makes a new one in .git */
+ CHECK(judged("init", &by_environment) == P);
+ CHECK(judged("init new", &by_environment) == P);
+}
 
 static void the_users_settings_count(void)
 {
@@ -209,6 +229,7 @@ static void a_plain_alias_is_judged_by_its_words(void)
 int main(void)
 {
  every_line_of_the_table();
+ init_asks_only_for_the_repository_it_is_in();
  the_users_settings_count();
  words_alone_are_never_less_careful();
  a_plain_alias_is_judged_by_its_words();
