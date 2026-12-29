@@ -158,6 +158,17 @@ struct WpeStartPlan;
 int e_java_vm_path(const char *beside, char *out, size_t n);
 int e_java_vm_words(struct WpeStartPlan *p, const char *java, const char *agent,
                     const char *classpath, int cp_from, const char *cls, int from);
+/* The program's Arguments, as the words the program gets. */
+typedef struct {
+ char **word;                 /* NULL-ended, or NULL when there are none */
+ int    n;
+} e_args_words;
+int e_args_words_make(const char *args, int from, const char *cwd, e_args_words *words,
+                      char *why, size_t n);
+void e_args_words_free(e_args_words *words);
+/* a68g reads options behind its file too, up to this word. */
+#define E_ARGS_END_MARK "--"
+int e_args_need_end_mark(const char *runner, const char *args);
 /* The class of a Java program and where java and jdb look for it. */
 typedef struct {
  char cls[WPE_PATH_SIZE];     /* the class with its package                  */

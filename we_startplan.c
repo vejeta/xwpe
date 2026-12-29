@@ -442,7 +442,8 @@ int wpe_startplan_words(WpeStartPlan *p, const char *text, int role, int from,
   blank = strchr(start, ' ');
   if (blank)
    *blank = '\0';
-  rc = wpe_startplan_word(p, start, role, from, source);
+  if (*start)                  /* several blanks part two words as one does */
+   rc = wpe_startplan_word(p, start, role, from, source);
   if (!blank)
    break;
   start = blank + 1;
