@@ -242,12 +242,11 @@ def test_one_undo_takes_back_a_change_all_of_an_empty_hit(tmp_path, prompt):
 
 
 # @scenario SC-edit-model-86
-def test_change_all_reads_the_text_it_has_made(tmp_path):
-    """Change All looks on the rows as the replacements leave them, as
-    Replace does one at a time: after the first `a` is gone the next one
-    starts the word, so `\\<a` takes all three."""
+def test_change_all_reads_the_text_as_it_stood(tmp_path):
+    """Change All finds its hits before it replaces any, as VS Code, Vim and
+    sed do: only the first `a` started a word, so `\\<a` takes that one."""
     with EditSession(str(tmp_path), "aaa b\n") as s:
-        assert _change_all(s, "\\<a", "", ALT_R, ALT_C) == b" b\n"
+        assert _change_all(s, "\\<a", "", ALT_R, ALT_C) == b"aa b\n"
 
 
 # ---- a row is not a line ----
