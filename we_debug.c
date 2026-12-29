@@ -5,6 +5,7 @@
 /* modify it under the terms of the                       */
 /* GNU General Public License, see the file COPYING.      */
 
+#include <limits.h>
 #include "messages.h"
 #include "edit.h"
 #include "we_rowkey.h"
@@ -41523,6 +41524,8 @@ typedef struct
  char *name;                     /* symbol, lens title, action title, or NULL */
  char *path;                     /* its file, or NULL for the file asked about */
  int   line, character;          /* 0-based line; character is a byte column */
+ int   has_end;                  /* a location: the server gave its end    */
+ int   end_line, end_character;  /* ... that line and byte column          */
  int   has_edit;                 /* an action: its edit is in hand         */
  e_lsp_ask_range range;          /* a selection range                      */
 } e_lsp_ask_row;
@@ -42146,6 +42149,12 @@ static void e_lsp_locs_told(E_D_REQ_END how, const e_lsp_location *locs, int n,
   rows[i].line = locs[i].line;
   rows[i].character = e_lsp_conv_col(&conv, locs[i].path, locs[i].line,
                                      locs[i].character);
+  rows[i].has_end = locs[i].has_end;
+  rows[i].end_line = locs[i].end_line;
+  if (locs[i].has_end)
+   rows[i].end_character = e_lsp_conv_col(&conv, locs[i].path,
+                                          locs[i].end_line,
+                                          locs[i].end_character);
  }
  e_lsp_conv_end(&conv);
  e_lsp_text_index_free(own);
@@ -44093,6 +44102,29 @@ static int e_lsp_ui_highlight(FENSTER *f)
 }
 
 /**
+ * e_lsp_highlight_mark - Mark one occurrence over the range the server
+ * named, a part on each line it spans, so the user sees exactly that text.
+ * @r: the occurrence; @wlen: the word's length, for an answer with no end.
+ */
+static void e_lsp_highlight_mark(const e_lsp_ask_row *r, int wlen)
+{
+ int line, last = r->has_end ? r->end_line : r->line;
+
+ for (line = r->line; line <= last && g_hl_nactive < LSP_MAX_DIAG; line++)
+ {
+  e_lsp_diag_mark *m = &g_hl_active[g_hl_nactive++];
+
+  m->line = line;
+  m->sev = 0;
+  m->c0 = line == r->line ? r->character : 0;
+  if (!r->has_end)
+   m->c1 = r->character + wlen;
+  else
+   m->c1 = line == last ? r->end_character : INT_MAX;   /* the whole rest */
+ }
+}
+
+/**
  * e_lsp_highlight_show - The occurrences came: each painted in the
  * found-word colour, or a box saying there are none.
  * @f: the window it was asked from; @a: the answer.
@@ -44107,14 +44139,8 @@ static void e_lsp_highlight_show(FENSTER *f, const e_lsp_ask_t *a)
   return;
  }
  g_hl_nactive = 0;
- for (i = 0; i < a->n && g_hl_nactive < LSP_MAX_DIAG; i++)
- {
-  g_hl_active[g_hl_nactive].line = a->rows[i].line;
-  g_hl_active[g_hl_nactive].c0 = a->rows[i].character;
-  g_hl_active[g_hl_nactive].c1 = a->rows[i].character + a->wlen;
-  g_hl_active[g_hl_nactive].sev = 0;
-  g_hl_nactive++;
- }
+ for (i = 0; i < a->n; i++)
+  e_lsp_highlight_mark(&a->rows[i], a->wlen);
  e_schirm(f, 1);
  e_cursor(f, 0);
 }

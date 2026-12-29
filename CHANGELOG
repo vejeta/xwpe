@@ -28,6 +28,9 @@ Bugs fixed in 1.6.x:
   the Stack window stand on the line that called it.  The same under gdb, its
   MI interface, the debug adapters, pdb and jdb.
   Rows: tests/test_stop_without_source.py.
+* Alt-Q U paints each use exactly as the language server names it, also when
+  that is longer or shorter than the word under the cursor or spans several
+  lines.  It painted every use with the length of that word.
 * Pause pressed just as the program stops, after Run, Continue or Finish, is
   that stop's: the row says "Paused".  It said that there was nothing to pause.
   Under dlv, lldb-dap and gdb's adapter a program that stood at its start does
