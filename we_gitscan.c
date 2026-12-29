@@ -964,6 +964,15 @@ int wpe_git_config_path(const char *common, char *out, size_t n)
 
 int wpe_git_setting_is_plain(const char *key, const char *value)
 {
+ /* a merge strategy is a program git-merge-<name>, and config.worktree counts only by the last one: whoever
+    looks at a whole repository reads that file by itself */
+ static const char *const careful[] = { "branch.mergeoptions", "pull.twohead", "pull.octopus",
+                                        "extensions.worktreeconfig", NULL };
+ int i;
+
+ for (i = 0; careful[i]; i++)
+  if (strcmp(key, careful[i]) == 0)
+   return 0;
  return gs_key_is_plain(key, value);
 }
 

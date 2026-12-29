@@ -21,6 +21,7 @@
 #define GF_GONE       "git: The editor has gone. The repository's settings are as they were."
 #define GF_SETTINGS_LARGE "git: The repository's settings file is too large to be changed from here; change it in " \
                           "a terminal. It is as it was."
+#define GF_TRIES      5
 #define GF_NOT_RUN    126
 #define GF_NOT_FOUND  127
 #define GF_SAY_MAX    (WPE_PATH_SIZE + 128)
@@ -102,67 +103,88 @@ static void gf_say(const char *sentence)
  fputc('\n', stderr);
 }
 
-/** gf_ask - Say @count texts at the door @fd and wait for the answer; @too_long is said for texts that do
- *  not go through it.  Return: 1 for yes, 0 for no, which is said. */
-static int gf_ask(int fd, int count, const char *const *texts, const char *too_long)
+/** What became of the settings git left. */
+typedef enum { GF_NOT_KEPT, GF_KEPT, GF_AGAIN } GfKept;
+
+/** gf_ask - Say @count texts at the door and wait for the answer; what is no yes is said, but not _AGAIN while
+ *  git may start @again. */
+static GfKept gf_ask(int count, const char *const *texts, int again)
 {
+ const int fd = wpe_gitdoor_connect(WPE_GITDOOR_PATH);
  WpeGitdoorMsg answer;
- int yes = 0;
+ GfKept kept = GF_NOT_KEPT;
 
  memset(&answer, 0, sizeof answer);
- if (!wpe_gitdoor_takes(count, texts))
-  gf_say(too_long);
- else if (fd < 0 || wpe_gitdoor_say(fd, count, texts) != 0 || wpe_gitdoor_hear(fd, &answer) != 1 ||
-          answer.count < 2)
+ if (fd < 0 || wpe_gitdoor_say(fd, count, texts) != 0 || wpe_gitdoor_hear(fd, &answer) != 1 || answer.count < 2)
   gf_say(GF_GONE);
  else if (strcmp(answer.text[0], WPE_GITDOOR_YES) == 0)
-  yes = 1;
+  kept = GF_KEPT;
+ else if (again && strcmp(answer.text[0], WPE_GITDOOR_AGAIN) == 0)
+  kept = GF_AGAIN;
  else
   gf_say(answer.text[1]);
  wpe_gitdoor_forget(&answer);
- return yes;
+ if (fd >= 0)
+  close(fd);
+ return kept;
 }
 
-/** gf_may_run - Ask the user for the line @argv, which writes the settings of @repo.  Return: 1 for yes. */
-static int gf_may_run(int fd, const char *repo, int argc, char *const *argv)
+/** gf_keep - Have the editor write the settings the line @l of @argc words left in the copy. */
+static GfKept gf_keep(const WpeGitcopy *c, const GfLine *l, int argc, int again)
 {
  const char *texts[WPE_GITDOOR_TEXTS];
- char cwd[WPE_PATH_SIZE];
- int i;
-
- if (!getcwd(cwd, sizeof cwd))
-  return 0;
- texts[0] = WPE_GITDOOR_ASK;
- texts[1] = cwd;
- texts[2] = repo;
- texts[3] = GF_NAME;
- for (i = 1; i < argc; i++)
-  texts[i + 3] = argv[i];
- return gf_ask(fd, argc + 3, texts, WPE_GITDOOR_WORDS_LONG);
-}
-
-/** gf_keep - Have the editor write the settings git left in the copy.  Return: 1 when they stand. */
-static int gf_keep(int fd, const WpeGitcopy *c)
-{
- const char *texts[4];
- char *left = wpe_gitcopy_text(c);
- int kept, own = -1;
+ char *left = wpe_gitcopy_text(c), cwd[WPE_PATH_SIZE];
+ GfKept kept = GF_NOT_KEPT;
+ int i, count = WPE_GITDOOR_BARE;
 
  if (left && strcmp(left, c->from) == 0) {
   free(left);
-  return 1;
+  return GF_KEPT;
  }
- if (fd < 0)
-  fd = own = wpe_gitdoor_connect(WPE_GITDOOR_PATH);
  texts[0] = WPE_GITDOOR_KEEP;
  texts[1] = c->common;
  texts[2] = c->from;
- texts[3] = left ? left : "";
- kept = left && gf_ask(fd, 4, texts, GF_SETTINGS_LARGE);
- if (own >= 0)
-  close(own);
+ texts[3] = left;
+ if (getcwd(cwd, sizeof cwd)) {
+  texts[4] = cwd;
+  texts[WPE_GITDOOR_HEAD] = GF_NAME;
+  for (i = 1; i < argc; i++)
+   texts[WPE_GITDOOR_HEAD + i] = l->argv[i];
+  count = WPE_GITDOOR_HEAD + argc;
+ }
+ if (left && !wpe_gitdoor_takes(count, texts))
+  count = WPE_GITDOOR_BARE;       /* the words are only the question's heading */
+ if (left && wpe_gitdoor_takes(count, texts))
+  kept = gf_ask(count, texts, again);
+ else
+  gf_say(GF_SETTINGS_LARGE);
  free(left);
  return kept;
+}
+
+/** gf_say_rest - Say what the line @l has done beside the settings that were not written, and how it is mended:
+ *  nobody takes the whole command for undone. */
+static void gf_say_rest(const GfLine *l)
+{
+ static const struct { const char *command, *sub, *said; } rests[] = {
+  { "config", NULL, NULL },
+  { "remote", "add", "git: Branches it fetched stay." },
+  { "remote", "rename", "git: The remote's branches have the new name already; 'git fetch --all' brings the old ones back." },
+  { "remote", "remove", "git: The remote's branches are gone here already; 'git fetch --all' brings them back." },
+  { "remote", "rm", "git: The remote's branches are gone here already; 'git fetch --all' brings them back." },
+  { "remote", NULL, NULL },
+  { "submodule", "add", "git: The submodule's folder and its entry in .gitmodules stay; 'git submodule init' puts it in use." },
+  { "submodule", "deinit", "git: The submodule's folder is empty already; 'git submodule update' fills it." },
+  { NULL, NULL, "git: What else the command did stays." }
+ };
+ const char *command = l->argv[l->options + 1], *sub = l->argv[l->options + 2];
+ int i;
+
+ for (i = 0; rests[i].command; i++)
+  if (strcmp(command, rests[i].command) == 0 && (!rests[i].sub || (sub && strcmp(sub, rests[i].sub) == 0)))
+   break;
+ if (rests[i].said)
+  gf_say(rests[i].said);
 }
 
 /**
@@ -223,37 +245,39 @@ static int gf_reaches(const WpeGitAct *act, const GfLine *l)
  return sub && strcmp(sub, "update") != 0 && strcmp(sub, "absorbgitdirs") != 0;
 }
 
-/** gf_on_copy - Run the line on a copy of the settings, asked first when it is no mere tracking.
- *  Return: the status, or -1 when the line is git's own business. */
+/** gf_tries - How often may the line run, when others write the settings meanwhile?  What `config` and `remote`
+ *  do is the same the second time; anything else runs once. */
+static int gf_tries(const GfLine *l)
+{
+ const char *command = l->argv[l->options + 1];
+
+ return strcmp(command, "config") == 0 || strcmp(command, "remote") == 0 ? GF_TRIES : 1;
+}
+
+/** gf_on_copy - Run the line on a copy of the settings, and have the editor write what it left there: the user
+ *  is asked then, with the changes in hand.  Return: the status, or -1 when the line is git's own business. */
 static int gf_on_copy(const WpeGitAct *act, const GfLine *l, int argc, const WpeGitAsk *ask)
 {
- const int asks = act->cls == WPE_GITACT_SETTINGS;
  WpeGitcopy copy;
- int fd = -1, status = -1;
+ GfKept kept = GF_AGAIN;
+ int tries, status = 0;
 
- if (wpe_gitcopy_make(&copy, ask) != 0)
-  return -1;
- if (!asks || (fd = wpe_gitdoor_connect(WPE_GITDOOR_PATH)) >= 0) {
-  status = asks && !gf_may_run(fd, copy.common, argc, l->argv) ? 1 : 0;
-  if (!status && asks) {     /* the settings may have been written while the user was asked: copy them as they are now */
-   wpe_gitcopy_drop(&copy);
-   if (wpe_gitcopy_make(&copy, ask) != 0) {
-    close(fd);
-    return -1;
-   }
-  }
-  if (!status && (act->opens & WPE_GITACT_MODULES) && strcmp(l->argv[l->options + 2], "add") == 0)
+ for (tries = gf_tries(l); kept == GF_AGAIN; tries--) {
+  if (wpe_gitcopy_make(&copy, ask) != 0)
+   return -1;
+  if ((act->opens & WPE_GITACT_MODULES) && strcmp(l->argv[l->options + 2], "add") == 0)
    status = gf_submodule_clone(l, argc);
+  kept = GF_KEPT;
   if (!status) {
    status = wpe_gitcopy_run(&copy, l->real, l->argv);
-   if (!gf_keep(fd, &copy) && !status)
-    status = 1;
+   kept = gf_keep(&copy, l, argc, tries > 1);
   }
+  wpe_gitcopy_drop(&copy);
  }
- if (fd >= 0)
-  close(fd);
- wpe_gitcopy_drop(&copy);
- return status;
+ if (kept == GF_KEPT || status)
+  return status;
+ gf_say_rest(l);
+ return 1;
 }
 
 int wpe_gitfront_asked(int argc, char **argv)

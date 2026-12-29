@@ -1,12 +1,10 @@
 /* we_gitdoor.h -- the talk between the front over a session's git and the editor.
  *
- * Two things are said through it, each a list of texts:
- *   WPE_GITDOOR_ASK, the folder, the repository's common folder, the words of the line
- *                                                        -> _YES, or _NO and a sentence
- *   WPE_GITDOOR_KEEP, the repository's common folder, the text git started from, the text it left
- *                                                        -> _YES, or _NO and a sentence
- * An ASK that was answered yes counts for the KEEP that follows on the same connection for the same
- * repository.
+ * One thing is said through it, a list of texts, once git has ended:
+ *   WPE_GITDOOR_KEEP, the repository's common folder, the text git started from, the text it left,
+ *   and, when a command made it, the folder it was typed in and its words
+ *                        -> _YES; _NO and a sentence; or _AGAIN and a sentence: another text was written
+ *                           meanwhile, and git has to start from that one
  *
  * Plain C: sockets and the owner of formatted text. */
 #ifndef WE_GITDOOR_H
@@ -17,18 +15,16 @@
 /* Where a session finds the door, beside the real git. */
 #define WPE_GITDOOR_PATH   "/run/xwpe-git/door"
 
-#define WPE_GITDOOR_ASK    "ask"
 #define WPE_GITDOOR_KEEP   "keep"
 #define WPE_GITDOOR_YES    "yes"
 #define WPE_GITDOOR_NO     "no"
+#define WPE_GITDOOR_AGAIN  "again"
+
+#define WPE_GITDOOR_BARE   4               /* the texts of a KEEP that names no command */
+#define WPE_GITDOOR_HEAD   5               /* ... and those before the words of one that does */
 
 #define WPE_GITDOOR_MAX    (512u * 1024u)  /* the bytes of one message */
 #define WPE_GITDOOR_TEXTS  1040            /* the texts of one message */
-
-/* The words of one command that a question can be asked about, and what is said of longer ones. */
-#define WPE_GITDOOR_WORDS_MAX  (32u * 1024u)
-#define WPE_GITDOOR_WORDS_LONG "git: The command is too long to be shown in a question (over 32 KB). " \
-                               "Nothing was changed."
 
 /** One message, as far as it has arrived. */
 typedef struct {

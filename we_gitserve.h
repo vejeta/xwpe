@@ -4,20 +4,25 @@
  * copy, and here the text it left is judged and written into the held file itself: the same file, so the
  * session's hold on it stays and the session reads the new text at once.
  *
- * A line that changes more than a branch's tracking is asked before it runs.  The question is the caller's
- * (wpe_gitserve_asker_set); without one every such line is answered no. */
+ * A text that changes more than a branch's tracking is asked about before it is written.  The question is the
+ * caller's (wpe_gitserve_asker_set); without one every such text is answered no. */
 #ifndef WE_GITSERVE_H
 #define WE_GITSERVE_H
 
-/** Put the question @id to the user: may git run the words @argv, typed in @cwd, on the settings of the
- *  repository @repo (its git folder)?  @more: NULL, or every
- *  setting the words did not show that git's text has all the same, a line each ("| core.fsmonitor = x"),
- *  control bytes written out, one that names a program with its warning behind it; nothing is written before
- *  the answer.  With @argc 1 no command came with the text, and @cwd is the repository's git folder.
- *  The answer comes by wpe_gitserve_answer, now or later.  @argv is gone after the call.
- *  A question whose asker went away is taken back by a call with @argc 0. */
-typedef void (*WpeGitserveAsker)(int id, const char *cwd, const char *repo, int argc, char *const *argv,
-                                 const char *more);
+/** One question about the settings of a repository.  Its texts are gone after the call. */
+typedef struct {
+ int id;
+ const char *repo;                /* the repository's git folder */
+ const char *cwd;                 /* where the command was typed, as it says; @repo when there is none */
+ int argc;                        /* 1: no command came with the text; 0: the asker went away, take it back */
+ char *const *argv;
+ const char *changes;             /* every setting a yes writes, a line each ("| core.fsmonitor = x"), control
+                                     bytes written out, one that names a program with its warning behind it */
+ int said;                        /* the words say exactly this one change (wpe_gitset_is_said) */
+} WpeGitserveQuestion;
+
+/** Put the question to the user.  The answer comes by wpe_gitserve_answer, now or later. */
+typedef void (*WpeGitserveAsker)(const WpeGitserveQuestion *q);
 void wpe_gitserve_asker_set(WpeGitserveAsker ask);
 
 /** The row of the box that warns of a setting by its name. */

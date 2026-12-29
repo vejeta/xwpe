@@ -31,14 +31,12 @@
 #define SERVE_SAID       512
 #define SERVE_SHOWN      (4 * SERVE_SAID)   /* a control byte written out takes more room */
 #define SERVE_TOLD_LINES 5
-#define SERVE_LINE_HEAD  3                  /* what stands before the words of an ASK */
 
 #define SERVE_GIT        "git"
 #define SERVE_GONE       "taken away: "     /* before the name, where no value can say it */
 
 #define SERVE_NO_GIT     "git: This is no git command. Nothing was changed."
-#define SERVE_NO         "git: The answer was no. Nothing was changed."
-#define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
+#define SERVE_NO  "git: The answer was no. The repository's settings are as they were."
 #define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
 #define SERVE_MEANWHILE  "git: The repository's settings were changed meanwhile. Run the command again."
 #define SERVE_NOT_SHOWN  "git: The change cannot be shown in a question: a section's name is too long, or memory is short. " \
@@ -48,19 +46,13 @@
 #define SERVE_BOX_MAX    (32u * 1024u)      /* the most text of a question: some thirty pages of a small screen */
 #define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
 
-/** What a caller waits for. */
-typedef enum { SERVE_IDLE, SERVE_MAY_RUN, SERVE_MAY_KEEP } ServeWait;
-
 /** One front at the door. */
 typedef struct {
  int fd, id;
- ServeWait wait;
+ int waits;                       /* its text is to be asked about */
  int put;                         /* its question is before the user */
- int shown;                       /* the user said yes to the words in @line; one text uses it up */
- WpeGitdoorMsg line;              /* the ASK: the folder, the repository and the words */
- char repo[WPE_PATH_RESOLVED_MAX]; /* the ASK's repository, where its name leads */
  WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
- char *more;                      /* what the words did not show, a line for each, or NULL */
+ char *changes;                   /* what its text changes, a line for each, or NULL */
 } ServeCaller;
 
 static ServeCaller *serve_callers[SERVE_CALLERS];
@@ -82,24 +74,25 @@ static void serve_say(ServeCaller *c, const char *word, const char *why)
   (void)shutdown(c->fd, SHUT_RDWR);  /* half an answer may be out: the loop hears the end and drops it */
  }
  wpe_gitdoor_forget(&c->now);
- c->wait = SERVE_IDLE;
+ c->waits = 0;
  c->put = 0;
- c->shown = 0;
 }
 
 /** serve_drop - The caller at @i is gone: take its question back and free it. */
 static void serve_drop(int i)
 {
  ServeCaller *c = serve_callers[i];
+ WpeGitserveQuestion over;
 
+ memset(&over, 0, sizeof over);
+ over.id = c->id;
  serve_callers[i] = NULL;
  wpe_fd_del(c->fd);
  close(c->fd);
  if (c->put && serve_asker)
-  serve_asker(c->id, "", "", 0, NULL, NULL);
- wpe_gitdoor_forget(&c->line);
+  serve_asker(&over);
  wpe_gitdoor_forget(&c->now);
- free(c->more);
+ free(c->changes);
  free(c);
 }
 
@@ -216,7 +209,10 @@ static void serve_keep(ServeCaller *c)
   wpe_gitwatch_own_settings(c->now.text[1], c->now.text[2], c->now.text[3]);
   serve_tell(c->now.text[2], c->now.text[3]);
  }
- serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
+ if (why)
+  serve_say(c, strcmp(why, SERVE_MEANWHILE) == 0 ? WPE_GITDOOR_AGAIN : WPE_GITDOOR_NO, why);
+ else
+  serve_say(c, WPE_GITDOOR_YES, "");
 }
 
 /** The rows of one question while they are gathered. */
@@ -236,8 +232,8 @@ static char *serve_printable(const char *text)
  return shown;
 }
 
-/** serve_more_line - Add one change nobody was shown to the ServeRows @data, whole. */
-static void serve_more_line(const char *name, const char *value, int gone, int careful, void *data)
+/** serve_change_line - Add one change to the ServeRows @data, whole. */
+static void serve_change_line(const char *name, const char *value, int gone, int careful, void *data)
 {
  char *key = serve_printable(name), *set = serve_printable(value ? value : "");
  ServeRows *rows = data;
@@ -252,108 +248,68 @@ static void serve_more_line(const char *name, const char *value, int gone, int c
  free(set);
 }
 
-/** serve_line_covers - Did @c's question name the repository its text is for?  A yes for one repository
- *  is none for another. */
-static int serve_line_covers(const ServeCaller *c)
-{
- return c->line.count > SERVE_LINE_HEAD && strcmp(c->repo, c->now.text[1]) == 0;
-}
-
-/** serve_find_unshown - Put every change of @c's text that its words did not show in @c->more.
- *  @found: receives 1 when there is one, 0 for none.  Return: NULL, or why it cannot be shown to the user. */
-static const char *serve_find_unshown(ServeCaller *c, int *found)
+/** serve_find_changes - Put every change of @c's text in @c->changes.
+ *  Return: NULL, or why they cannot be shown to the user. */
+static const char *serve_find_changes(ServeCaller *c)
 {
  ServeRows rows = { NULL, 0 };
  size_t len = 0;
 
- free(c->more);
- c->more = NULL;
- rows.f = open_memstream(&c->more, &len);
+ free(c->changes);
+ c->changes = NULL;
+ rows.f = open_memstream(&c->changes, &len);
  if (!rows.f)
   return SERVE_NOT_SHOWN;
- *found = wpe_gitset_unshown(c->now.text[2], c->now.text[3],
-                             c->shown && serve_line_covers(c) ? c->line.count - SERVE_LINE_HEAD : 0,
-                             c->line.text + SERVE_LINE_HEAD, serve_more_line, &rows);
+ rows.lost = wpe_gitset_changes(c->now.text[2], c->now.text[3], serve_change_line, &rows) != 0;
  rows.lost |= ferror(rows.f) != 0;
  rows.lost |= fclose(rows.f) != 0;
- if (*found < 0 || rows.lost)
+ if (rows.lost)
   return SERVE_NOT_SHOWN;
  return len > SERVE_BOX_MAX ? SERVE_TOO_LONG : NULL;
 }
 
-/** serve_judge_keep - Is the text of @c written at once, asked with all that nobody was shown, or refused? */
-static void serve_judge_keep(ServeCaller *c)
+/** serve_is_stale - Has the repository of @c other settings by now than those its git started from? */
+static int serve_is_stale(const ServeCaller *c)
 {
- const char *from = c->now.text[2], *to = c->now.text[3], *why = NULL;
  char path[WPE_PATH_SIZE];
- int unshown = 0;
 
- if (c->now.count != 4 || !wpe_contain_git_holds(c->now.text[1]) ||
-     wpe_git_config_path(c->now.text[1], path, sizeof path) != 0) {
+ return wpe_git_config_path(c->now.text[1], path, sizeof path) != 0 || !serve_still(path, c->now.text[2]);
+}
+
+/** serve_names_git - Has the message of @c the words of a git command, or none at all? */
+static int serve_names_git(const ServeCaller *c)
+{
+ return c->now.count == WPE_GITDOOR_BARE ||
+        (c->now.count > WPE_GITDOOR_HEAD + 1 && strcmp(c->now.text[WPE_GITDOOR_HEAD], SERVE_GIT) == 0);
+}
+
+/** serve_hear - One whole message of @c: is its text written at once, asked with all it changes, or refused? */
+static void serve_hear(ServeCaller *c)
+{
+ const char *why = NULL;
+
+ if (strcmp(c->now.text[0], WPE_GITDOOR_KEEP) != 0 || c->now.count < WPE_GITDOOR_BARE ||
+     !wpe_contain_git_holds(c->now.text[1])) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
   return;
  }
- if (!serve_still(path, from)) {   /* the difference from another text is not what would be written */
-  serve_say(c, WPE_GITDOOR_NO, SERVE_MEANWHILE);
-  return;
- }
- if (!wpe_gitset_tracks(from, to))
-  why = serve_find_unshown(c, &unshown);
- if (why)                         /* what cannot be shown is not asked, and not written */
-  serve_say(c, WPE_GITDOOR_NO, why);
- else if (!unshown)
-  serve_keep(c);
- else
-  c->wait = SERVE_MAY_KEEP;
-}
-
-/** serve_words_fit - Can the words of the ASK @m be read in a question? */
-static int serve_words_fit(const WpeGitdoorMsg *m)
-{
- size_t bytes = 0;
- int i;
-
- for (i = SERVE_LINE_HEAD; i < m->count && bytes <= WPE_GITDOOR_WORDS_MAX; i++)
-  bytes += strlen(m->text[i]) + 1;
- return bytes <= WPE_GITDOOR_WORDS_MAX;
-}
-
-/** serve_take_line - Keep the words of @c's ASK for the text that follows them, and ask. */
-static void serve_take_line(ServeCaller *c)
-{
- if (strcmp(c->now.text[SERVE_LINE_HEAD], SERVE_GIT) != 0) {
+ if (!serve_names_git(c)) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NO_GIT);
   return;
  }
- if (!serve_words_fit(&c->now)) {
-  serve_say(c, WPE_GITDOOR_NO, WPE_GITDOOR_WORDS_LONG);
+ if (serve_is_stale(c)) {         /* the difference from another text is not what would be written */
+  serve_say(c, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   return;
  }
- if (wpe_path_resolve(c->now.text[2], c->repo, sizeof c->repo) != WPE_PATH_RESOLVED) {
-  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+ if (wpe_gitset_tracks(c->now.text[2], c->now.text[3])) {
+  serve_keep(c);
   return;
  }
- wpe_gitdoor_forget(&c->line);
- c->line = c->now;
- memset(&c->now, 0, sizeof c->now);
- c->shown = 0;
- free(c->more);
- c->more = NULL;
- c->wait = SERVE_MAY_RUN;
-}
-
-/** serve_hear - One whole message of @c. */
-static void serve_hear(ServeCaller *c)
-{
- const char *what = c->now.text[0];
-
- if (strcmp(what, WPE_GITDOOR_KEEP) == 0) {
-  serve_judge_keep(c);
- } else if (strcmp(what, WPE_GITDOOR_ASK) == 0 && c->now.count > SERVE_LINE_HEAD) {
-  serve_take_line(c);
- } else {
-  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
- }
+ why = serve_find_changes(c);
+ if (why)                         /* what cannot be shown is not asked, and not written */
+  serve_say(c, WPE_GITDOOR_NO, why);
+ else
+  c->waits = 1;
 }
 
 /** serve_on_caller - A front said something, or went away. */
@@ -367,7 +323,7 @@ static void serve_on_caller(int fd, void *data)
  if (i == SERVE_CALLERS)
   return;
  heard = wpe_gitdoor_hear(fd, &c->now);
- if (heard < 0 || (heard && c->wait != SERVE_IDLE))
+ if (heard < 0 || (heard && c->waits))
   serve_drop(i);                  /* gone, or it speaks while its question waits */
  else if (heard)
   serve_hear(c);
@@ -378,12 +334,18 @@ static void serve_on_caller(int fd, void *data)
 static void serve_question(ServeCaller *c)
 {
  static char *const nameless[] = { SERVE_GIT, NULL };
- const int has_line = c->wait == SERVE_MAY_RUN || serve_line_covers(c);
+ const int has_line = c->now.count > WPE_GITDOOR_BARE;
+ WpeGitserveQuestion q;
 
+ q.id = c->id;
+ q.repo = c->now.text[1];
+ q.cwd = has_line ? c->now.text[WPE_GITDOOR_HEAD - 1] : q.repo;
+ q.argc = has_line ? c->now.count - WPE_GITDOOR_HEAD : 1;
+ q.argv = has_line ? c->now.text + WPE_GITDOOR_HEAD : nameless;
+ q.changes = c->changes;
+ q.said = wpe_gitset_is_said(c->now.text[2], c->now.text[3], q.argc, q.argv);
  c->put = 1;
- serve_asker(c->id, has_line ? c->line.text[1] : c->now.text[1], has_line ? c->repo : c->now.text[1],
-             has_line ? c->line.count - SERVE_LINE_HEAD : 1, has_line ? c->line.text + SERVE_LINE_HEAD : nameless,
-             c->wait == SERVE_MAY_KEEP ? c->more : NULL);
+ serve_asker(&q);
 }
 
 /** serve_ask_next - One question at a time: put the oldest that waits, or answer no where nobody asks. */
@@ -395,7 +357,7 @@ static void serve_ask_next(void)
  for (i = 0; i < SERVE_CALLERS; i++) {
   ServeCaller *c = serve_callers[i];
 
-  if (!c || c->wait == SERVE_IDLE)
+  if (!c || !c->waits)
    continue;
   if (c->put)
    return;
@@ -404,7 +366,10 @@ static void serve_ask_next(void)
  }
  if (!oldest)
   return;
- if (wpe_test_fault_count(WPE_TEST_FAULT_GIT_ASKED_YES) != 0)
+ if (serve_is_stale(oldest)) {    /* the answer before this one wrote them: git starts again from that text */
+  serve_say(oldest, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
+  serve_ask_next();
+ } else if (wpe_test_fault_count(WPE_TEST_FAULT_GIT_ASKED_YES) != 0)
   wpe_gitserve_answer(oldest->id, 1);
  else if (serve_asker)
   serve_question(oldest);
@@ -419,16 +384,12 @@ void wpe_gitserve_answer(int id, int yes)
  for (i = 0; i < SERVE_CALLERS; i++) {
   ServeCaller *c = serve_callers[i];
 
-  if (!c || c->id != id || c->wait == SERVE_IDLE)
+  if (!c || c->id != id || !c->waits)
    continue;
-  if (c->wait == SERVE_MAY_KEEP && yes) {
+  if (yes)
    serve_keep(c);
-  } else if (c->wait == SERVE_MAY_KEEP) {
-   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_KEPT);
-  } else {
-   serve_say(c, yes ? WPE_GITDOOR_YES : WPE_GITDOOR_NO, yes ? "" : SERVE_NO);
-   c->shown = yes;
-  }
+  else
+   serve_say(c, WPE_GITDOOR_NO, SERVE_NO);
   serve_ask_next();
   return;
  }
