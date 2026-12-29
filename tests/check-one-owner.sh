@@ -879,9 +879,11 @@ done
 # assistant's boxes and its changeset review) read their keys through the
 # owner's bracket; the Run loop and a short command's Esc take a key
 # through the owner's one key peek, which every display answers alike.
-for loop in we_menue.o we_debug.o we_wind.o we_opt.o we_unix.o we_ai_ui.o; do
+for loop in we_menue.o we_wind.o we_opt.o we_unix.o we_ai_ui.o; do
   canary_import $loop wpe_paint_modal_getch "a key loop reads its keys around the owner"
 done
+# A tip any key closes gives a paste to the text under it.
+canary_import we_debug.o wpe_paint_tip_getch "a tip reads its key around the owner"
 # A field and a list that finds names take a paste's keys too.
 for loop in we_e_aus.o we_fl_fkt.o we_cmdpal.o; do
   canary_import $loop wpe_paint_field_getch "a key loop reads its keys around the owner"

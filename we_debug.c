@@ -41421,7 +41421,7 @@ static int e_lsp_cursor_popup(FENSTER *f, const char *title, const char *text,
  {  fk_cursor(1);  return(0);  }
 
  do
-  c = wpe_paint_modal_getch();                 /* any key dismisses (consumed)     */
+  c = wpe_paint_tip_getch();                   /* any key dismisses (consumed)     */
  while (c == WPE_RESIZE);                      /* a resize only places it again    */
 
  if (t.box.pic)

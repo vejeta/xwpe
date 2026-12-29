@@ -924,12 +924,13 @@ static int e_error_notice_click(WpeBox *box)
  * Esc, Enter and a click on OK or the close box close it and are used up.
  * Any other key, and a click off the box, closes it and is given back whole,
  * so it does what it would have done without the box (the owner's rule,
- * wpe_paint_notice_answer).
+ * wpe_paint_notice_answer).  A paste too: its keys belong to the window under
+ * the box, so they are read here and none is passed over.
  * Return: what closes it, WPE_RESIZE for a new size, else 0.
  */
 static int e_error_read_notice(WpeBox *box)
 {
- int c = wpe_paint_modal_getch();
+ int c = wpe_paint_field_getch();
 
 #if  MOUSE
  if (c == -1)

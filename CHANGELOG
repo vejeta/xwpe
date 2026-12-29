@@ -36,8 +36,10 @@ Bugs fixed in 1.6.x:
   pasted with Ctrl-V too, and says how many, after the words for a full input
   when the paste was cut too.  It shows the pasted text at once; before, only the
   first letter showed until the next key.  A name pasted into a list of files is
-  found there.  Rows: tests/test_ai_compose_paste.py, tests/x11/test_ai_compose_paste.py,
-  tests/wayland/test_ai_compose_paste.py.
+  found there, and one over a language server's tooltip closes it and is whole in
+  the text; before, its first letter was lost.  Rows:
+  tests/test_ai_compose_paste.py, tests/x11/test_ai_compose_paste.py,
+  tests/wayland/test_ai_compose_paste.py, tests/test_clangd_lsp.py.
 * A debug adapter too busy to answer a Pause (lldb-dap with a condition on a
   line met very often) left you at "Pausing".  After two seconds the row says
   that it has not answered and that ^F2 ends the session.

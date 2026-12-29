@@ -296,6 +296,7 @@ K5|result|we_wind.c|e_say_path_refused|11|names no key: the Cancel codes counted
 K5|result|we_wind.c|e_error_click_answer|1|a click on the close box reads as the box's Cancel
 K5|loop|we_wind.c|e_error_wait_asked|1|the error box's own key loop: Esc leaves it
 K5|result|we_paint.c|wpe_paint_notice_answer|1|Esc closes a box nobody asked for and is used up
+K5|result|we_paint.c|wpe_paint_tip_getch|1|a paste closes a tip as Esc does and goes into the text under it
 K5|loop|we_wind.c|e_error_wait_notice|1|the key loop of a box nobody asked for: Esc leaves it
 K5|loop|we_wind.c|e_opt_sec_box|3|a box of its own reads the key: Esc leaves it
 K5|result|we_wind.c|e_startcmd_add_buttons|3|a dialog's Cancel button code

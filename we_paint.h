@@ -269,6 +269,7 @@ int  wpe_paint_modal_getch(void);
 int  wpe_paint_field_getch(void);
 int  wpe_paint_field_panel_getch(void);
 int  wpe_paint_field_window_getch(void);
+int  wpe_paint_tip_getch(void);        /* a tip any key closes: a paste goes to the text under it */
 int  wpe_paint_window_getch(void);
 int  wpe_paint_letter_getch(void);
 int  wpe_paint_ask_settle(WpeAsk *ask);

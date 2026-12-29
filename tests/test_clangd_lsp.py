@@ -352,6 +352,16 @@ def test_hover_is_a_cursor_tooltip_not_a_modal_box(tmp_path):
             "the dismiss key edited the buffer (tooltip must consume it):\n%r" \
             % w.text()
 
+        # a paste is no such key: it closes the tooltip and lands whole in the text
+        w.key(ALT_Q, delay=0.4)
+        w.key("h", delay=3.0)
+        assert any("Hover" in r for r in w.display()), "no second tooltip"
+        w.burst("\033[200~my_\033[201~", delay=1.0)
+        assert not any("Hover" in r for r in w.display()), "a paste left the tooltip open"
+        w.save()
+        assert w.text().count("my_") == 1 and w.text().replace("my_", "") == HOVER_PROG, \
+            "the paste over the tooltip is not whole in the text:\n%r" % w.text()
+
 
 # Two undeclared identifiers => two clangd errors, on known lines, to navigate.
 DIAG_PROG = (

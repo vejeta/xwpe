@@ -1252,6 +1252,23 @@ int wpe_paint_field_getch(void)
 }
 
 /**
+ * wpe_paint_tip_getch - Read the key that takes a tip off his text.
+ *
+ * What the user gets: a typed key closes the tip and is used up.  A paste
+ * closes it too, and goes whole into the text he had the tip open on.
+ * Return: the key, WPE_ESC for a paste, WPE_RESIZE for a new size.
+ */
+int wpe_paint_tip_getch(void)
+{
+ int c = wpe_paint_field_getch();
+
+ if (c <= 0 || c == WPE_RESIZE || !wpe_paint_ask_stream())
+  return c;
+ (void)wpe_paint_notice_answer(c);      /* gives the paste back from its first key */
+ return WPE_ESC;
+}
+
+/**
  * paint_window_key - The desk's reader for a list window's keys.
  */
 static int (*paint_window_key(void))(void)
