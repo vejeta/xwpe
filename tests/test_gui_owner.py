@@ -730,7 +730,9 @@ def test_a_sandbox_the_kernel_is_still_taking_down_is_not_left_behind(
     editor = _start_standin(owner, tmp_path, request, ["--sandbox-editor"])
     sandbox = _wait_grandchild(editor)
     ready = _GoPipe(tmp_path / "ready", request)
-    holder = subprocess.Popen(STANDIN + ["--slow-collector", str(sandbox), str(ready), str(go)])
+    holder = owner.launch(STANDIN + ["--slow-collector", str(sandbox), str(ready), str(go)],
+                          gui_owner.tool_env(), None, str(tmp_path), "tool",
+                          "what keeps the sandbox from being taken down")
     letting = threading.Thread(target=_release_after, args=(editor, go))
     try:
         _block_until_released(str(ready))
@@ -740,7 +742,10 @@ def test_a_sandbox_the_kernel_is_still_taking_down_is_not_left_behind(
     finally:
         go.release()
         letting.join()
-        assert holder.wait(gui_owner.scaled(READY_S)) == 0
+        try:
+            assert holder.proc.wait(gui_owner.scaled(READY_S)) == 0
+        finally:
+            holder.end()
 
 
 def _release_after(editor, go):
