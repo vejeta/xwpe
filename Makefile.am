@@ -3964,6 +3964,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_box_clicks_aim.py \
   tests/test_ai_pane_clicks.py \
   tests/test_ai_pane_clicks_aim.py \
+  tests/test_ai_pane_clicks_held.py \
   tests/test_ai_question_line_back.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \

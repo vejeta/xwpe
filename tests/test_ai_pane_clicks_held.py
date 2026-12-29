@@ -11,6 +11,7 @@ window that has been made small many times.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_pane_clicks_held.py
 """
+import os
 import textwrap
 
 import pytest
@@ -31,11 +32,11 @@ ALT_K = "\033k"                    # Make: runs the folder's makefile
 F1, F5, ALT_F3 = "\033OP", "\033[15~", "\033[13;3~"
 OUTSIDE_S = 20                     # for what another program does
 BUILD_LINES = 40                   # more than Messages shows
-GATED_MAKEFILE = ("all:\n\t@while [ ! -f go ]; do sleep 0.1; done\n"
+GATED_MAKEFILE = ("all:\n\t@cat go\n"          # a fifo: read when the row writes to it
                   "\t@seq -f 'BUILD_LINE %%g' 1 %d\n\t@touch built\n" % BUILD_LINES)
 SMALLER = range(44, 23, -1)        # each leaves the places of the answers one row off the window
 ENGINE = textwrap.dedent('''\
-    import sys, json, os, time
+    import sys, json, os
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     def ask(name, what):
@@ -53,8 +54,7 @@ ENGINE = textwrap.dedent('''\
     sys.stdin.readline()
     emit({"type": "system", "subtype": "init", "session_id": "m"})
     ask("Bash", {"command": "echo hi"})
-    while not os.path.exists("go"):
-        time.sleep(0.05)
+    open("go").read()
     @DOES@()
     open("did", "w").close()
     for line in sys.stdin:
@@ -77,6 +77,7 @@ def test_a_build_that_prints_under_the_held_button_moves_no_answer(tmp_path):
     """The build's rows are drawn after the release: what he aimed at is what he gets, once."""
     work, session = review(tmp_path, UNCUT_COLS)
     (work / "Makefile").write_text(GATED_MAKEFILE)
+    os.mkfifo(str(work / "go"))
     with session as s:
         s.key(ALT_K, delay=1.0)
         open_review(s, work)
@@ -99,6 +100,7 @@ def test_what_the_engine_does_under_the_held_button_changes_no_answer(tmp_path, 
     """More of its words, a second question that opens as a box, its end: one release answers one question."""
     r = Run(tmp_path, "hosted", cols=UNCUT_COLS)
     (r.ws / "engine.py").write_text(ENGINE.replace("@DOES@", does))
+    os.mkfifo(str(r.ws / "go"))
     with r.s as s:
         web_asked(r)
         at = cell_of(s, "y = allow")
@@ -146,10 +148,10 @@ def test_a_key_for_the_window_under_the_held_button_ends_the_press(tmp_path, key
         open_notice(s)
         press(s, cell_of(s, "y = enable"))
         s.key_at_his_pace(key, pace=0.5)
-        s._drain(0.5)
+        s.pause_at_his_pace(0.5)
         assert nothing_said(s), screen(s)
         release(s, cell_of(s, "y = enable"), RACE_PACE_S)
-        s._drain(0.5)
+        s.pause_at_his_pace(0.5)
         assert nothing_said(s), screen(s)
         quiet(s)
         click(s, cell_of(s, "y = enable"))
@@ -166,7 +168,7 @@ def test_the_wheel_under_the_held_button_moves_no_answer_under_it(tmp_path):
             report(s, wheel, at)
         under = screen(s).split("\n")[at[1]][at[0]:].startswith("n / Esc")
         release(s, at, RACE_PACE_S)
-        s._drain(0.8)
+        s.pause_at_his_pace(0.8)
         assert MENU not in screen(s) and (NOT_ENABLED in screen(s)) == under, screen(s)
 
 
@@ -178,7 +180,7 @@ def test_another_button_on_the_words_answers_nothing(tmp_path, button):
         for words in ("y = enable", "n / Esc"):
             report(s, button, cell_of(s, words))
             report(s, button, cell_of(s, words), "m", RACE_PACE_S)
-            s._drain(0.5)
+            s.pause_at_his_pace(0.5)
             assert nothing_said(s), screen(s)
 
 
@@ -196,7 +198,7 @@ def test_a_click_on_an_answer_of_a_question_that_waits_only_opens_it(tmp_path):
         his = [row.split("(")[0] for row in s.display() if "int main" in row]
         click(s, cell_of(s, "y = enable"))
         assert wait_until(s, lambda: ARMED in r.ai(), ANSWER_S, what="the way to it"), r.scr() + r.ai()[-600:]
-        s._drain(0.8)
+        s.pause_at_his_pace(0.8)
         assert CLICKED not in r.ai() and WEB_ON not in r.ai(), r.ai()[-600:]
         assert his == [row.split("(")[0] for row in s.display() if "int main" in row], r.scr()     # his text is as it was
         quiet(s)
@@ -209,7 +211,7 @@ def test_the_answers_are_clicked_after_many_new_sizes(tmp_path):
     with notice(tmp_path, UNCUT_COLS) as s:
         open_notice(s)
         for rows in SMALLER:
-            s.resize(UNCUT_COLS, rows, delay=0.2)
+            s.resize(UNCUT_COLS, rows)
         quiet(s)
         assert cell_of(s, "y = enable"), screen(s)
         click(s, cell_of(s, "y = enable"))
