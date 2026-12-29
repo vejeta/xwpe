@@ -2441,16 +2441,30 @@ static void e_w_render_one(int x, int y, int invert)
  e_w_render_cell(sc, WpeRender.font_width * x, WpeRender.font_height * y, cw, fg, bg);
 }
 
-/* Draw the block cursor as a reverse-video cell, restoring the one it left. */
-static void e_w_show_cursor(void)
+/* A block stands on old_cursor_x/y and has not been given back. */
+static int s_w_block_drawn;
+
+/** e_w_draw_block - Draw the cursor where it is, and note that it stands there. */
+static void e_w_draw_block(void)
 {
- if (!cur_on)
-  return;
- if (old_cursor_x != cur_x || old_cursor_y != cur_y)
-  e_w_render_one(old_cursor_x, old_cursor_y, 0);
  e_w_render_one(cur_x, cur_y, 1);
  old_cursor_x = cur_x;
  old_cursor_y = cur_y;
+ s_w_block_drawn = 1;
+}
+
+/* Draw the block cursor as a reverse-video cell, restoring the one it left: also
+   when the cursor goes off, so no solid block stays behind a closed box. */
+static void e_w_show_cursor(void)
+{
+ if (s_w_block_drawn &&
+     (!cur_on || old_cursor_x != cur_x || old_cursor_y != cur_y))
+ {
+  e_w_render_one(old_cursor_x, old_cursor_y, 0);
+  s_w_block_drawn = 0;
+ }
+ if (cur_on)
+  e_w_draw_block();
 }
 
 /**
@@ -2467,7 +2481,7 @@ static void e_w_repaint_frame(void)
  e_w_render_dirty_cells(1);
  wpe_render_wayland_chrome();     /* the scrollbars over the cells, under the cursor */
  if (cur_on)
-  e_w_render_one(cur_x, cur_y, 1);
+  e_w_draw_block();
 }
 
 /**

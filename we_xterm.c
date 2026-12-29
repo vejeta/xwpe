@@ -436,10 +436,68 @@ static void e_xft_paint_cursor_cell(int cx, int cy, int inverted)
 }
 #endif /* HAVE_XFT */
 
+/* A block stands on old_cursor_x/y and has not been given back. */
+static int s_x_block_drawn;
+
+/** e_x_font_cell_give_back - Paint the cell the block was last on as text again (core X font). */
+static void e_x_font_cell_give_back(void)
+{
+ if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
+ {
+  int oc = e_gt_char(old_cursor_x, old_cursor_y);
+  int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
+  char obuf[2] = { e_x_map_char(oc), 0 };
+
+  XSetForeground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa % 16]);
+  XSetBackground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa / 16]);
+  XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
+    WpeXInfo.font_width*old_cursor_x,
+    WpeXInfo.font_height*(old_cursor_y+1) - WpeXInfo.font_descent,
+    obuf, 1);
+#ifdef NEWSTYLE
+  { int _n = old_cursor_y * MAXSCOL + old_cursor_x;
+    e_print_xrect(old_cursor_x, old_cursor_y, _n);
+#ifndef NOXCACHE
+    e_flush_xrect();
+#endif
+  }
+#endif
+ }
+}
+
+/**
+ * e_x_cursor_give_back - Take the block away when the cursor goes off.
+ *
+ * What the user gets: a box that hides the cursor as it leaves a field leaves
+ * no solid block behind in the text.
+ */
+static void e_x_cursor_give_back(void)
+{
+ if (!s_x_block_drawn)
+  return;
+ s_x_block_drawn = 0;
+#ifdef HAVE_XFT
+ if (e_x_backbuf_exists())
+ {
+  if (!SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
+   return;
+  e_xft_paint_cursor_cell(old_cursor_x, old_cursor_y, 0);
+  e_xft_copy_cell_area(old_cursor_x, old_cursor_y,
+    old_cursor_x + ((schirm[old_cursor_y * MAXSCOL + old_cursor_x].flags & CELL_WIDE) ? 2 : 1),
+    old_cursor_y + 1);
+  return;
+ }
+#endif /* HAVE_XFT */
+ e_x_font_cell_give_back();
+}
+
 int fk_show_cursor()
 {
  if (!cur_on)
+ {
+  e_x_cursor_give_back();
   return(0);
+ }
 
 #ifdef HAVE_XFT
  if (e_x_backbuf_exists())
@@ -467,28 +525,7 @@ int fk_show_cursor()
 #endif /* HAVE_XFT */
  {
   /* Original core X font cursor rendering */
-  if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
-  {
-   int oc = e_gt_char(old_cursor_x, old_cursor_y);
-   int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
-   char obuf[2] = { e_x_map_char(oc), 0 };
-   XSetForeground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[oa % 16]);
-   XSetBackground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[oa / 16]);
-   XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-     WpeXInfo.font_width*old_cursor_x,
-     WpeXInfo.font_height*(old_cursor_y+1) - WpeXInfo.font_descent,
-     obuf, 1);
-#ifdef NEWSTYLE
-   { int _n = old_cursor_y * MAXSCOL + old_cursor_x;
-     e_print_xrect(old_cursor_x, old_cursor_y, _n);
-#ifndef NOXCACHE
-     e_flush_xrect();
-#endif
-   }
-#endif
-  }
+  e_x_font_cell_give_back();
   {
    int cc = e_gt_char(cur_x, cur_y);
    int ca = ATTR_BASE(e_gt_col(cur_x, cur_y));
@@ -506,6 +543,7 @@ int fk_show_cursor()
 
  old_cursor_x = cur_x;
  old_cursor_y = cur_y;
+ s_x_block_drawn = 1;
  return(cur_on);
 }
 

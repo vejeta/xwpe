@@ -95,6 +95,9 @@ Bugs fixed in 1.6.x:
 * A second click made on the close mark of a window before the window was gone
   closed the window under it.  It does nothing now, and neither does a click
   on the text of a window that has closed or moved since.
+* After closing the File Manager the cursor stayed where it had been in the
+  box until the next key.  On X11 and Wayland a box that hides the cursor left
+  a solid block standing in the text.
 * A drag that began beside a box that had opened by itself marked nothing, and
   the second press of a double click there was lost.
 * A click made on X11 or Wayland while a slow Save is at work does not answer

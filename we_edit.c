@@ -3679,6 +3679,14 @@ int e_eingabe(ECNT *e)
 
  indent_step.b = indent_step.keyed = NULL;
  fk_cursor(1);
+ /* This loop is entered again when a window of another kind, the File Manager
+    or a list, has closed: its text takes the cursor back at once, not only at
+    the next key. */
+ if (e->mxedt >= 1 && e_window_is_text(f))
+ {
+  e_cursor(f, 1);
+  e_refresh();
+ }
  while (c != WPE_ESC)
  {
   pasted_byte = -1;       /* set where the key read is a control byte of a paste */
