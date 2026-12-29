@@ -663,22 +663,6 @@ int e_buffer_pos_fits(const BUFFER *b, const POINT *p)
 }
 
 /**
- * e_buffer_row_change_fits - May a change take @n bytes out of the @len
- * bytes of @row at column @x?  The rule of e_buffer_change_fits for a row
- * that is not in a buffer yet.
- * Return: 1 when both ends are places, else 0.
- */
-int e_buffer_row_change_fits(const unsigned char *row, int len, int x, int n)
-{
- STRING l;
-
- memset(&l, 0, sizeof l);
- l.s = (unsigned char *) row;
- l.len = len;
- return(buffer_glyph_floor(&l, x) == x && buffer_glyph_floor(&l, x + n) == x + n);
-}
-
-/**
  * e_buffer_cursor_fits -Does the cursor of @b stand on a place of its text?
  *
  * The question the painter asks before it draws the cursor.

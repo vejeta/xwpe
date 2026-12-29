@@ -1603,10 +1603,12 @@ hit with nothing changes nothing and leaves no undo step.  The reason: five
 searchers that disagree make five different editors, and one owner settles
 what a word, a character, a case and an empty hit are.
 
-One difference is kept for now: Change All searches the text as its own
-replacements leave it, so @code{\<a} replaced by nothing turns @samp{aaa b}
-into @samp{ b}, while VS Code, Vim and sed, which find every hit on the
-line before they replace, give @samp{aa b}.
+The original's Change All searched the text as its own replacements left
+it, and a search back found other hits than one forward.  Change All now
+finds the hits of each line as the line stood, whatever the direction, as
+VS Code, Vim and sed do: @code{\<a} replaced by nothing turns @samp{aaa b}
+into @samp{aa b}.  With Prompt on Replace each question is still about the
+text as it is by then.
 
 @item Regular expressions on one library
 @cindex regular expressions, PCRE2
