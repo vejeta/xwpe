@@ -2411,14 +2411,16 @@ folder below a checkout's top gets no repository.  In a repository it may write
 commit, add and stash.  @file{config}, @file{config.worktree}, @file{hooks},
 @file{info} and @file{modules} are read-only to it from the start of the
 session, so it cannot change @file{.git/hooks} or @file{.git/info/exclude}.
-Its own @code{git config}, @code{remote add} and @code{submodule add} work:
+Its own @code{git config}, @code{remote add}, @code{submodule add} and
+@code{submodule update --init} work:
 git runs on a copy of the settings, and when it has ended a box shows you the
-command and every setting it changed, by name and value.  @kbd{y} writes
+command and every setting it changed, by name and value, and every comment.  @kbd{y} writes
 exactly these; @kbd{n} or @key{Esc} leaves the settings as they were.  What else
 the command did stays, and its answer says so: after a no to @command{git remote
 rename} the remote's branches have the new name already, and @command{git fetch
 --all} brings the old ones back.  A setting that names a program is marked
-@samp{Careful}.  After two noes in a turn it does not ask again.
+@samp{Careful}.  After two noes in a turn it does not ask again, and
+git's answer says that you were not asked.
 Two things are written without the box: the tracking of a branch, and the one
 setting of a plain @code{git config NAME VALUE} that you have just allowed, in
 the repository you work in and when it names no program.

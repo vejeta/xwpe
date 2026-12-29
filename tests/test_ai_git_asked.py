@@ -579,6 +579,7 @@ def test_after_two_noes_git_is_not_asked_again_in_the_turn(tmp_path, home):
         out = _output(run, s)
         said = _pane(s, "denied: git remote add three")
     assert _boxes(run) == 2 and "three=1" in out, out + run.trace()[-900:]
+    assert out.count("The answer was no") == 2 and out.count("The user was not asked about this change") == 1, out
     assert "denied: git remote add three" in said and '"three"' not in config.read_text(), said
 
 

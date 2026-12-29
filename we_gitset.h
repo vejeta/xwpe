@@ -16,7 +16,8 @@ int wpe_gitset_tracks(const char *from, const char *to);
  *  @careful: git would run a program by it. */
 typedef void (*WpeGitsetChanged)(const char *name, const char *value, int gone, int careful, void *data);
 
-/** wpe_gitset_changes - Tell @fn every change, those that take away first.
+/** wpe_gitset_changes - Tell @fn every change, those that take away first; a comment is one, named "(a comment)".
+ *  Blanks and a section with nothing in it are none.
  *  What the user gets: he reads all that a yes would write, not the first of it.
  *  Return: 0, or -1 out of memory or for a text that is not judged (a section's name over 1,024 bytes). */
 int wpe_gitset_changes(const char *from, const char *to, WpeGitsetChanged fn, void *data);

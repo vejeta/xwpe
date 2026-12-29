@@ -31688,7 +31688,7 @@ static void git_question_refuse_all(void)
   const int id = g_git_q.id;
 
   git_question_forget();
-  wpe_gitserve_answer(id, 0);   /* the next one that waited is asked at once, and refused in its turn */
+  wpe_gitserve_answer(id, WPE_GITSERVE_NOT_ASKED);   /* the next one that waited comes at once, and goes the same way */
  }
 }
 
@@ -31750,7 +31750,7 @@ static void git_question_put_off(void)
   const int id = g_git_q.id;
 
   git_question_forget();
-  wpe_gitserve_answer(id, 0);
+  wpe_gitserve_answer(id, WPE_GITSERVE_NOT_ASKED);
  }
 }
 
@@ -31768,10 +31768,14 @@ static void git_noes_count(const char *command)
   g_git_refused = strdup(command);
 }
 
-/** git_noes_cover - Has the user answered @command already by his noes of this turn? */
-static int git_noes_cover(const char *command)
+/** git_noes_cover - Do the user's noes of this turn settle @command?  @answer: his no, when he gave it to this
+ *  very command, or that he was not asked. */
+static int git_noes_cover(const char *command, WpeGitserveAnswer *answer)
 {
- return g_git_noes >= AI_GIT_NOES_MAX || (g_git_refused && strcmp(g_git_refused, command) == 0);
+ const int same = g_git_refused && strcmp(g_git_refused, command) == 0;
+
+ *answer = same ? WPE_GITSERVE_NO : WPE_GITSERVE_NOT_ASKED;
+ return same || g_git_noes >= AI_GIT_NOES_MAX;
 }
 
 /** git_writes_the_sessions - Is @repo the repository of the folder the session works in? */
@@ -31801,17 +31805,17 @@ static int git_asked_already(const WpeGitserveQuestion *q)
  */
 static int git_question_settled(const WpeGitserveQuestion *q, const char *command)
 {
- int yes = 0;
+ WpeGitserveAnswer answer;
 
- if (git_noes_cover(command)) {
+ if (git_noes_cover(command, &answer)) {
   git_question_denied(command);
  } else {
   if (!git_asked_already(q))
    return 0;
   wpe_ai_trace("git asked already %s", command);
-  yes = 1;
+  answer = WPE_GITSERVE_YES;
  }
- wpe_gitserve_answer(q->id, yes);
+ wpe_gitserve_answer(q->id, answer);
  return 1;
 }
 
@@ -31840,7 +31844,7 @@ static void git_question_asked(const WpeGitserveQuestion *q)
  g_git_q.text = command ? git_question_text(q, command) : NULL;
  if (!g_git_q.text) {
   git_question_forget();
-  wpe_gitserve_answer(q->id, 0);
+  wpe_gitserve_answer(q->id, WPE_GITSERVE_NOT_ASKED);
   return;
  }
  git_question_put_off();
@@ -31902,7 +31906,7 @@ static void git_question_put(void)
    git_question_denied(command);
    git_noes_count(command);
   }
-  wpe_gitserve_answer(id, yes);
+  wpe_gitserve_answer(id, yes ? WPE_GITSERVE_YES : WPE_GITSERVE_NO);
  }
  free(text);
  free(command);

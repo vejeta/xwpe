@@ -31,8 +31,11 @@ void wpe_gitserve_asker_set(WpeGitserveAsker ask);
 /** How a line begins that says which setting was written: it is news, and the pane shows it as such. */
 #define WPE_GITSERVE_TOLD_HEAD "git config: "
 
-/** wpe_gitserve_answer -The user's answer to the question @id; one that is over already is no fault. */
-void wpe_gitserve_answer(int id, int yes);
+/** What came of a question.  _NOT_ASKED: the user never saw it, and git says so instead of a no he did not give. */
+typedef enum { WPE_GITSERVE_NO, WPE_GITSERVE_YES, WPE_GITSERVE_NOT_ASKED } WpeGitserveAnswer;
+
+/** wpe_gitserve_answer - The answer to the question @id; one that is over already is no fault. */
+void wpe_gitserve_answer(int id, WpeGitserveAnswer answer);
 
 /** wpe_gitserve_begin - Open the door for the sessions started from now on, once; it stays until the editor ends.
  *  Where it cannot be opened, a session's git is refused by the hold as it was. */

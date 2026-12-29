@@ -19,7 +19,8 @@
 #define SET_HEAD_BYTES SET_KEY_BYTES "."
 #define SET_BOM        "\xef\xbb\xbf"
 #define SET_STRANGE    "(a line git may not read)"
-#define SET_SECTION_MAX 1024           /* a text with a longer header is not judged */
+#define SET_COMMENT    "(a comment)"    /* stands for a name, which always has a dot */
+#define SET_SECTION_MAX 1024          /* a text with a longer header is not judged */
 #define SET_NONE       ((size_t)-1)
 
 /** One change, as set_tell gives it. */
@@ -116,6 +117,15 @@ static void set_strange(SetAll *a, const char *text, size_t len)
   s->odd = 1;
 }
 
+/** set_comment - Keep the comment at @text, up to @end: git obeys none, but it is the user's text, and a change
+ *  of it is told and asked as every other. */
+static void set_comment(SetAll *a, const char *text, const char *end)
+{
+ while (end > text && strchr(SET_BLANKS, end[-1]))
+  end--;
+ (void)set_keep(a, wpe_fmt_dup("%s", SET_COMMENT), wpe_fmt_dup_bytes(text, (size_t)(end - text)));
+}
+
 /** set_lower - Write the first @n bytes of @text in small letters. */
 static void set_lower(char *text, size_t n)
 {
@@ -210,8 +220,9 @@ static const char *set_escape(const char *p, char *out, size_t *n, int *odd)
 }
 
 /** set_value - The value at the reading's place as git reads it: without its quotes, its escapes as the bytes
- *  they stand for, and no comment.  The place moves behind it.  Return: a text to free, or NULL. */
-static char *set_value(SetRead *r, int *odd)
+ *  they stand for, and no comment, which is kept in @a by itself.  The place moves behind it.
+ *  Return: a text to free, or NULL. */
+static char *set_value(SetRead *r, SetAll *a, int *odd)
 {
  const char *p = r->at, *end = set_value_end(p);
  char *out = malloc((size_t)(end - p) + 1);
@@ -236,6 +247,8 @@ static char *set_value(SetRead *r, int *odd)
   kept = n;
  }
  out[kept] = '\0';
+ if (p < end)
+  set_comment(a, p, end);
  *odd |= quoted;
  return out;
 }
@@ -256,6 +269,7 @@ static void set_line(SetRead *r, SetAll *a)
  }
  if (*key == '#' || *key == ';') {
   r->at = key + strcspn(key, "\n");
+  set_comment(a, key, r->at);
   return;
  }
  klen = strspn(key, SET_KEY_BYTES);
@@ -271,7 +285,7 @@ static void set_line(SetRead *r, SetAll *a)
  name = wpe_fmt_dup("%s.%.*s", r->section, (int)klen, key);
  if (name)
   set_lower(name + strlen(r->section), klen + 1);
- value = set_value(r, &odd);
+ value = set_value(r, a, &odd);
  s = set_keep(a, name, value);
  if (!s)
   return;
@@ -621,7 +635,7 @@ static int set_is_plain(const WpeGitsetChange *c)
  int slen, plain;
 
  if (c->odd || !dot)
-  return 0;
+  return !c->odd && strcmp(c->name, SET_COMMENT) == 0;
  flat = wpe_fmt_dup("%.*s.%s", (int)(dot - c->name), c->name, set_part(c->name, &sub, &slen));
  plain = flat && wpe_git_setting_is_plain(flat, c->bare ? "true" : c->value);
  free(flat);

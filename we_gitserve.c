@@ -37,7 +37,10 @@
 
 #define SERVE_NO_GIT     "git: This is no git command. Nothing was changed."
 #define SERVE_NO  "git: The answer was no. The repository's settings are as they were."
-#define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
+#define SERVE_NOT_ASKED  "git: The user was not asked about this change: the assistant's turn had two noes already, or it " \
+                         "ended. The repository's settings are as they were. Tell him what you want to change; in the " \
+                         "next turn he is asked."
+#define SERVE_NOT_HELD  "git: This is no repository of the session. Its settings are as they were."
 #define SERVE_MEANWHILE  "git: The repository's settings were changed meanwhile. Run the command again."
 #define SERVE_NOT_SHOWN  "git: The change cannot be shown in a question: a section's name is too long, or memory is short. " \
                          "The repository's settings are as they were."
@@ -58,6 +61,7 @@ typedef struct {
 static ServeCaller *serve_callers[SERVE_CALLERS];
 static WpeGitserveAsker serve_asker;
 static int serve_door = -1, serve_next_id = 1;
+static int serve_door_events = -1;   /* what the door listened for before all places were taken; -1: it listens */
 
 static void serve_ask_next(void);
 
@@ -78,6 +82,22 @@ static void serve_say(ServeCaller *c, const char *word, const char *why)
  c->put = 0;
 }
 
+/** serve_door_look - Let the door ring only while a place is free: who comes meanwhile waits before it, as one
+ *  whose question waits does. */
+static void serve_door_look(void)
+{
+ int i;
+
+ for (i = 0; i < SERVE_CALLERS && serve_callers[i]; i++)
+  ;
+ if (i == SERVE_CALLERS && serve_door_events < 0) {
+  serve_door_events = wpe_fd_mute(serve_door);
+ } else if (i < SERVE_CALLERS && serve_door_events >= 0) {
+  wpe_fd_unmute(serve_door, serve_door_events);
+  serve_door_events = -1;
+ }
+}
+
 /** serve_drop - The caller at @i is gone: take its question back and free it. */
 static void serve_drop(int i)
 {
@@ -94,6 +114,7 @@ static void serve_drop(int i)
  wpe_gitdoor_forget(&c->now);
  free(c->changes);
  free(c);
+ serve_door_look();
 }
 
 /** serve_read - The settings @path holds now.  Return: a text to free, or NULL; also for one with a zero byte,
@@ -301,12 +322,12 @@ static void serve_hear(ServeCaller *c)
   serve_say(c, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   return;
  }
- if (wpe_gitset_tracks(c->now.text[2], c->now.text[3])) {
-  serve_keep(c);
-  return;
- }
  why = serve_find_changes(c);
- if (why)                         /* what cannot be shown is not asked, and not written */
+ if (!why && !c->changes[0])      /* other blanks, or an empty section: for git the text as it is says the same */
+  serve_say(c, WPE_GITDOOR_YES, "");
+ else if (wpe_gitset_tracks(c->now.text[2], c->now.text[3]))
+  serve_keep(c);
+ else if (why)                       /* what cannot be shown is not asked, and not written */
   serve_say(c, WPE_GITDOOR_NO, why);
  else
   c->waits = 1;
@@ -370,14 +391,14 @@ static void serve_ask_next(void)
   serve_say(oldest, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   serve_ask_next();
  } else if (wpe_test_fault_count(WPE_TEST_FAULT_GIT_ASKED_YES) != 0)
-  wpe_gitserve_answer(oldest->id, 1);
+  wpe_gitserve_answer(oldest->id, WPE_GITSERVE_YES);
  else if (serve_asker)
   serve_question(oldest);
  else
-  wpe_gitserve_answer(oldest->id, 0);
+  wpe_gitserve_answer(oldest->id, WPE_GITSERVE_NOT_ASKED);
 }
 
-void wpe_gitserve_answer(int id, int yes)
+void wpe_gitserve_answer(int id, WpeGitserveAnswer answer)
 {
  int i;
 
@@ -386,16 +407,16 @@ void wpe_gitserve_answer(int id, int yes)
 
   if (!c || c->id != id || !c->waits)
    continue;
-  if (yes)
+  if (answer == WPE_GITSERVE_YES)
    serve_keep(c);
   else
-   serve_say(c, WPE_GITDOOR_NO, SERVE_NO);
+   serve_say(c, WPE_GITDOOR_NO, answer == WPE_GITSERVE_NO ? SERVE_NO : SERVE_NOT_ASKED);
   serve_ask_next();
   return;
  }
 }
 
-/** serve_on_door - Somebody is at the door; with all places taken they are sent away. */
+/** serve_on_door - Somebody is at the door, and a place is free (serve_door_look). */
 static void serve_on_door(int listener, void *data)
 {
  const int fd = wpe_gitdoor_accept(listener);
@@ -419,6 +440,7 @@ static void serve_on_door(int listener, void *data)
  c->fd = fd;
  c->id = serve_next_id++;
  serve_callers[i] = c;
+ serve_door_look();
 }
 
 void wpe_gitserve_asker_set(WpeGitserveAsker ask)

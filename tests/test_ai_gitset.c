@@ -143,6 +143,7 @@ static void careful_rows(void)
   "[merge \"m\"]\ndriver = x\n", "[difftool \"t\"]\ncmd = x\n", "[mergetool \"t\"]\ncmd = x\n",
   "[remote \"r\"]\nuploadpack = x\n", "[remote \"r\"]\nreceivepack = x\n", "[remote \"r\"]\nvcs = x\n",
   "[remote \"r\"]\nurl = ext::sh -c x\n", "[remote \"r\"]\npushurl = ext::x\n", "[remote \"r\"]\nproxy = x\n",
+  "[remote \"r\"]\nurl = foo://x\n", "[remote \"r\"]\npushurl = HTTPS://x\n", "[submodule \"s\"]\nurl = a+b://x\n",
   "[remote]\npushDefault = ext::x\n", "[branch \"b\"]\nremote = ext::x\n", "[branch \"b\"]\npushRemote = ext::x\n",
   "[protocol \"ext\"]\nallow = always\n", "[protocol]\nallow = always\n", "[submodule \"s\"]\nupdate = !x\n",
   "[submodule \"s\"]\nupdate = \"!x\"\n", "[submodule \"s\"]\nupdate = \\\n!x\n", "[submodule \"s\"]\nurl = ext::x\n",
@@ -158,6 +159,22 @@ static void careful_rows(void)
 
  for (i = 0; i < sizeof risky / sizeof *risky; i++)
   check(risky[i], careful(risky[i]), 1);
+}
+
+/** address_rows - The addresses git reaches by itself bring no warning. */
+static void address_rows(void)
+{
+ static const char *const plain[] = {
+  "https://h/x", "http://h/x", "ssh://h/x", "git+ssh://h/x", "ssh+git://h/x", "git://h/x", "file:///x", "ftp://h/x",
+  "ftps://h/x", "git@h:x/y", "../up.git", "/x/a://b", "."
+ };
+ char text[SAID_MAX];
+ size_t i;
+
+ for (i = 0; i < sizeof plain / sizeof *plain; i++) {
+  snprintf(text, sizeof text, "[remote \"r\"]\nurl = %s\n", plain[i]);
+  check(plain[i], told("", text), 1);
+ }
 }
 
 /** beside_rows - A yes to a command is none for what rides along with the setting it names. */
@@ -180,7 +197,7 @@ static void beside_rows(void)
 static void quoted_rows(void)
 {
  static char *const words[] = { "git", "config", "user.name", "a #b" };
- const char *to = "[user]\nname = \"a #b\"  # why\n";
+ const char *to = "[user]\nname = \"a #b\"  \n";
  Told t = { 0, "", "" };
 
  (void)wpe_gitset_changes("", to, hear, &t);
@@ -235,7 +252,13 @@ static void line_rows(void)
        careful("[x]\nk = v # \\\n[core]\nhookspath = h\n"), 1);
  check("and the line behind it is read on its own",
        named("[x]\nk = v # \\\n", "[x]\nk = v # \\\nj = w\n", "x.j"), 1);
- check("a comment alone", told("[x]\nk = v\n", "# note \\\n; more\n[x]\nk = v\n"), 0);
+ check("each comment is told, and names no program", told("[x]\nk = v\n", "# note \\\n; more\n[x]\nk = v\n"), 2);
+ check("a comment behind a value", told("[x]\nk = v\n", "[x]\nk = v ; why\n"), 1);
+ check("a comment taken away", told("[x] # why\r\nk = v\n", "[x]\nk = v\n"), 1);
+ check("comments that stay", told("# a\n[x] ; b\nk = v # c\r\n", "# a\r\n[x] ; b\nk = v # c\n"), 0);
+ check("a comment is no tracking", wpe_gitset_tracks("", "[branch \"b\"]\nrebase = true # why\n"), 0);
+ check("a comment no word names", said("", "[user]\nname = P # why\n", "git config user.name P"), 0);
+ check("an empty section and blanks", told("[x]\nk = v\n", "[y]\n\n[x]\n  k = v\n"), 0);
  check("a quoted comment sign continues", asked("[x]\nk = \"#\" \\\n", "[x]\nk = \"#\" \\\nq\n"), 1);
  check("several headers in a line", named("", "[a][core] editor = vi\n", "core.editor"), 1);
 }
@@ -340,6 +363,7 @@ int main(void)
  tracking_rows();
  argument_rows();
  careful_rows();
+ address_rows();
  beside_rows();
  quoted_rows();
  big_rows();

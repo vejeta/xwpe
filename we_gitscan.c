@@ -889,6 +889,8 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino)
 #define GS_HOOK_SAMPLE      ".sample"
 #define GS_KEY_MAX          64
 #define GS_URL_HELPER       "::"     /* "<helper>::<address>": git runs a program for it */
+#define GS_URL_BODY         "://"    /* "<scheme>://...": so does a scheme git has not itself */
+#define GS_SCHEME_BYTES     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-."
 #define GS_EXEC_BITS        (S_IXUSR | S_IXGRP | S_IXOTH)
 
 /** wpe_git_commondir_path - See we_gitscan.h. */
@@ -929,6 +931,24 @@ static int gs_key_ends(const char *key, const char *word)
  return n > w && strcmp(key + n - w, word) == 0;
 }
 
+/** gs_is_helped - Is @url an address git leaves to a program git-remote-<its scheme>?  Those of http and ftp are
+ *  git's own; git compares the letters as they are. */
+static int gs_is_helped(const char *url)
+{
+ static const char *const own[] = { "https", "http", "ssh", "git", "file", "git+ssh", "ssh+git", "ftp", "ftps", NULL };
+ const size_t len = strspn(url, GS_SCHEME_BYTES);
+ int i;
+
+ if (strstr(url, GS_URL_HELPER))
+  return 1;
+ if (!len || strncmp(url + len, GS_URL_BODY, strlen(GS_URL_BODY)) != 0)
+  return 0;                  /* a path, or ssh's "host:path" */
+ for (i = 0; own[i]; i++)
+  if (strlen(own[i]) == len && strncmp(url, own[i], len) == 0)
+   return 0;
+ return 1;
+}
+
 /** gs_value_is_plain - Is the value of a plain key one that still names no program? */
 static int gs_value_is_plain(const char *key, const char *value)
 {
@@ -937,7 +957,7 @@ static int gs_value_is_plain(const char *key, const char *value)
 
  if ((url || strcmp(key, "submodule.update") == 0) && strpbrk(value, "\"\\"))
   return 0;                  /* quotes or escapes inside: git reads another value than these bytes */
- if (url && strstr(value, GS_URL_HELPER))
+ if (url && gs_is_helped(value))
   return 0;
  return strcmp(key, "submodule.update") != 0 || value[0] != '!';
 }

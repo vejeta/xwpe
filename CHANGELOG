@@ -167,8 +167,9 @@ Bugs fixed in 1.6.x:
 * A session of a hosted engine or of a command of your own could leave hooks
   and settings in your workspace's repository, or one in AIHostWrite, for your
   next git to run.  Those names are now read-only for it from its start.  Its own
-  git config, remote add and submodule add still work: when git has ended, one
-  box shows every setting it changed, and your yes writes exactly these.  A
+  git config, remote add, submodule add and submodule update --init still work:
+  when git has ended, one box shows every setting and comment it changed, and
+  your yes writes exactly these.  A
   setting that names a program is marked Careful, after two noes in a turn it
   is not asked again, and the pane names each setting that was changed.  The box
   names the repository, and your yes counts for that one only.  A plain git

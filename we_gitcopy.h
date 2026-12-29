@@ -41,6 +41,10 @@ int wpe_gitcopy_run(const WpeGitcopy *c, const char *real, char *const *argv);
  *  @out, @n: receives that line.  Return: the shell's status of it. */
 int wpe_gitcopy_ask(const char *real, char *const *argv, char *out, size_t n);
 
+/** wpe_gitcopy_ask_all - As wpe_gitcopy_ask, for all it prints.
+ *  @out: receives the @len bytes and a zero byte behind them, to free; NULL out of memory. */
+int wpe_gitcopy_ask_all(const char *real, char *const *argv, char **out, size_t *len);
+
 /** wpe_gitcopy_text- The settings git left in the copy.  Return: a text to free, or NULL. */
 char *wpe_gitcopy_text(const WpeGitcopy *c);
 

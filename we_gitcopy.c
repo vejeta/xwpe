@@ -349,34 +349,35 @@ static int copy_wait(pid_t child)
  return WIFEXITED(status) ? WEXITSTATUS(status) : COPY_SIGNALLED + WTERMSIG(status);
 }
 
-/** copy_first_line - The first line read from @from into @out; the rest is read and dropped. */
-static void copy_first_line(int from, char *out, size_t n)
+/** copy_take - Write all that is read from @from into @to. */
+static void copy_take(int from, FILE *to)
 {
- char drop[256], *end;
- size_t used = 0;
+ char part[4096];
+ ssize_t got;
 
- for (;;) {
-  int room = used + 1 < n;
-  ssize_t got = read(from, room ? out + used : drop, room ? n - used - 1 : sizeof drop);
-
-  if (got < 0 && errno == EINTR)
-   continue;
-  if (got <= 0)
-   break;
-  if (room)
-   used += (size_t)got;
- }
- out[used] = '\0';
- if ((end = strchr(out, '\n')) != NULL)
-  *end = '\0';
+ while ((got = read(from, part, sizeof part)) > 0 || (got < 0 && errno == EINTR))
+  if (got > 0)
+   (void)fwrite(part, 1, (size_t)got, to);   /* one that has no room says so at its end */
 }
 
 int wpe_gitcopy_ask(const char *real, char *const *argv, char *out, size_t n)
 {
+ size_t len;
+ char *all;
+ const int status = wpe_gitcopy_ask_all(real, argv, &all, &len);
+
+ if (n)
+  wpe_fmt_shown(out, n, "%.*s", all ? (int)strcspn(all, "\n") : 0, all ? all : "");
+ free(all);
+ return status;
+}
+
+/** copy_ask_into - Run the git at @real with the words @argv, unheard, its output into @out. */
+static int copy_ask_into(const char *real, char *const *argv, FILE *out)
+{
  int ends[2];
  pid_t child;
 
- out[0] = '\0';
  if (pipe(ends) != 0)
   return COPY_NOT_RUN;
  if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(ends[1], F_SETFD, FD_CLOEXEC) != 0)
@@ -385,9 +386,30 @@ int wpe_gitcopy_ask(const char *real, char *const *argv, char *out, size_t n)
   child = copy_start(NULL, real, argv, ends[1], NULL);
  close(ends[1]);
  if (child > 0)
-  copy_first_line(ends[0], out, n);
+  copy_take(ends[0], out);
  close(ends[0]);
  return copy_wait(child);
+}
+
+int wpe_gitcopy_ask_all(const char *real, char *const *argv, char **out, size_t *len)
+{
+ FILE *f;
+ int status, lost;
+
+ *out = NULL;
+ *len = 0;
+ f = open_memstream(out, len);
+ if (!f)
+  return COPY_NOT_RUN;
+ status = copy_ask_into(real, argv, f);
+ lost = ferror(f) != 0;
+ lost |= fclose(f) != 0;
+ if (!lost)
+  return status;
+ free(*out);
+ *out = NULL;
+ *len = 0;
+ return COPY_NOT_RUN;
 }
 
 int wpe_gitcopy_run(const WpeGitcopy *c, const char *real, char *const *argv)
