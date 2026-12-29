@@ -33,6 +33,53 @@ Bugs fixed in 1.6.x:
   stopping inside it.  The question where Python keeps its libraries is asked
   outside your project and ends after 30 seconds.  Rows:
   tests/test_pause_in_a_wait.py.
+* What you type in Messages between Run under the debugger and the program's
+  start (the build, the debugger's load) is the program's, as in a terminal:
+  it is kept, the status row counts it ("Kept for the program: 5 letters"),
+  and the program reads it when it asks.  It was refused as "Read-only window".
+  When the build fails, or you give the start up with Esc or Quit, the row says
+  how many letters never reached the program; none lands in your source or in
+  the next session.
+  Rows: tests/test_typed_before_the_program.py.
+* A debugged program that stops in a source which is not on this disk opens no
+  box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
+  own, a Go or Python file that is not here) comes back to your line.  A stop
+  in a file of your folder that has gone is named on the status row ("Stopped
+  in helper.c:12, which is not on this disk"), and the mark, the Watches and
+  the Stack window stand on the line that called it.  The same under gdb, its
+  MI interface, the debug adapters, pdb and jdb.
+  Rows: tests/test_stop_without_source.py.
+* Alt-Q U paints each use exactly as the language server names it, also when
+  that is longer or shorter than the word under the cursor or spans several
+  lines.  It painted every use with the length of that word.
+* Pause pressed just as the program stops, after Run, Continue or Finish, is
+  that stop's: the row says "Paused".  It said that there was nothing to pause.
+  Under dlv, lldb-dap and gdb's adapter a program that stood at its start does
+  not run on to the breakpoint behind it.  When the stop is a crash or an
+  uncaught exception, its words stay and "Paused" is not written over them.
+  Rows: tests/test_pause_at_a_held_stop.py.
+* A question before a start that is read in pages says on its first page
+  where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
+  narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
+* Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
+  ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
+  was stopping, and the step went on.  One F8 is no longer cut off after some
+  thousand turns of such a loop.  Row:
+  tests/test_algol68_debug.py::test_a68g_pause_stops_f8_on_a_loop_that_never_ends.
+* When dlv cannot build a Go program, the editor and Next Error (Alt-T) go to
+  the line it refused now.  With an error of an older build still in Messages
+  they went to that one, or looked for the file in the folder an older make
+  had named.
+* Replace with Back from Cursor begins at the cursor and goes up, as Find does.
+  It began at the end of the text, so OK and Change All also changed what stands
+  below the cursor.  Rows: tests/test_replace_back_from_cursor.py.
+* A dialog on a screen made narrower keeps the label of its field, cut with
+  "..." where it goes on, and the field: the assistant's task box at 60 columns
+  no longer said what its field is for.  Row: tests/test_dialog_field_long_text.py.
+* On a screen of 30 columns a question that is not all in view says which key
+  shows the rest, or the size of screen it needs, in words that fit; and the quit
+  box says a whole sentence where no file name fits.  Rows:
+  tests/test_dialog_ask_unseen.py.
 * Algol 68 (a68g): a program that only gets warnings, such as a name that is
   not used, runs and can be debugged.  Messages counts the warning as one.
   Before, it was counted as an error and the program was not started.  A
@@ -44,6 +91,12 @@ Bugs fixed in 1.6.x:
   again, and F8 passes a long loop that stands on one line.  Before, both
   could stop inside a call.  Rows: tests/test_algol68_debug.py,
   tests/test_brk_closed_window.py.
+* The editor ended while the assistant worked, and at the next start git could
+  not be started (missing, too slow, refused by the sandbox, or a folder is
+  mounted over one of the project's): the review was called empty and was never
+  offered again.  Now it stays, the pane says why it cannot be shown and what to
+  do, and Alt-A O or the next start shows it once git works.  Row:
+  tests/test_ai_open_run_dated.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
   Shift it cuts it), the middle button pastes it where you click, in a file and in
@@ -67,7 +120,18 @@ Bugs fixed in 1.6.x:
   tests/test_ai_revert_killed.py.
 * When the editor is killed just after c made its commit, the next start says
   that the commit is in your branch and no longer asks you to review the run
-  again.  Rows: tests/test_ai_revert_killed.py.
+  again.  It also brings your index after the commit when git was killed
+  before it did, and keeps what you had staged.  Rows:
+  tests/test_ai_revert_killed.py.
+* A git you started yourself keeps its lock on the index when the assistant's
+  watch looks at git's folder, also one started after the editor was killed.
+  The watch took every lock that was new since the command began.  A lock
+  that somebody may still be using stays, and one line names it and the
+  process.  Rows: tests/test_ai_revert_killed.py.
+* A git of any project that stands in a network folder which has died no longer
+  stops the editor when it looks who may hold a lock.  That look read the folder
+  of every running git and waited there for ever.  Now the folder's name alone
+  is compared with your repository and its worktrees.
 * Pause pressed right after Run (or Go to cursor) stops the program where it starts,
   with the line marked and "Paused" on the status row, under every debugger.  Before,
   while the program was built or the debugger started, the key was lost ("No debug
@@ -1136,6 +1200,10 @@ Bugs fixed in 1.6.x:
   with, what it did on 15 small tasks (all 45 runs right) and how far that
   number goes.  An agent reply that ends its tool line with a stray closing tag
   is read as the call it meant.
+* In the graphical window a character its font draws wider than its cell (a
+  circled letter, a warning sign) is made smaller and shown whole.  It was cut
+  by the letter after it, and drawn over that letter once the cursor had been
+  on it.
 * The question before a folder's command starts showed long Arguments cut, with
   Run it beside them: a folder could hide the end of what it runs behind a long
   start, a run of blanks or wide letters.  Every line is shown whole now, over

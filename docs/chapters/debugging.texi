@@ -56,6 +56,14 @@ shown.  This holds for gdb (both of its interfaces) and for the debug
 adapters, with or without the debug symbols of the library.
 
 @item
+A source that is not on this disk opens no box.  @key{F7} into a library
+whose source is not here comes back to your line.  When the program stops in
+a file of your folder that has gone, the status row names the place
+(@samp{Stopped in helper.c:12, which is not on this disk}); the mark, the
+Watches and the Stack window stand on the line that called it, and @key{F8}
+goes on from there.
+
+@item
 Press @kbd{Ctrl-G W} (Modern: @kbd{Ctrl-F7}), type a variable name, press @key{Return}.
 The Watch Window shows its value, updated after each step, or at the
 next stop when the program is running.  Watches
@@ -225,7 +233,9 @@ whatever reason the adapter gives it (lldb-dap says
 @samp{signal SIGSTOP}, dlv may stop inside Go's runtime): the status
 row says @samp{Paused}, the bar goes to the first frame of the stack that
 is in your program, and that frame is the one the Watches are read in.
-Continue goes on as after any stop.  Go's runtime interrupts a function for a
+A Pause pressed just as the program stops by itself makes that stop the
+Pause's; when it is a crash or an uncaught exception you read its words instead
+of @samp{Paused}.  Continue goes on as after any stop.  Go's runtime interrupts a function for a
 moment of its own, and dlv leaves your function out of the stack there: xwpe
 lets the program go on and pauses it again, for a second at most, and only then
 says that no line of your own is on the stack.  A breakpoint, a panic or the
@@ -240,7 +250,11 @@ interrupted; the bar is then on the line that called it, and the row says
 @samp{Paused in a call of the line marked: Go's own interrupt hides where}.
 An adapter that answers a Pause and does not stop the
 program is asked again twice a second; when it has not stopped after two seconds
-the row says so, and @kbd{^F2} ends the session.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
+the row says so, and @kbd{^F2} ends the session.  lldb-dap has no time for a
+Pause while it looks again and again at a breakpoint whose condition does not
+hold.  xwpe sets such conditions only for Finish, and takes them off at your
+Pause; one in your own @file{.lldbinit}, on a line the program passes all the
+time, is yours to take away.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
 bar goes to the goroutine you were stepping when a line of yours is on its
 stack, and where another one is shown the row says @samp{Paused: shows
 another goroutine than the one you stepped}.
@@ -529,6 +543,14 @@ you pressed runs.  Another debugger command pressed meanwhile does
 nothing, and the status row says that the debugger is starting.  Pause is
 kept: the program stops as soon as it starts.
 
+Text and @key{Return} typed in Messages while the program is built and the
+debugger starts are kept for the program, up to 4096 bytes, as a terminal
+keeps what you type ahead.  The status row counts them (@samp{Kept for the
+program: 5 letters}), @key{Backspace} takes back the last one of the line,
+and the program reads them when it asks for its input.  When the program
+does not start, because the build fails or you press @key{Esc} or Quit, the
+status row says how many letters never reached it, and they go nowhere else.
+
 The debugger follows the file's language.  When a @file{.java} or
 @file{.py} file needs another debugger than the one selected, the
 status row says which one starts, for example @samp{Python file:
@@ -559,8 +581,9 @@ second limit applies until the adapter first answers.  After that the
 adapter is known to be alive, so the limit no longer applies.  The line
 then says what the adapter is doing, for example @samp{dlv building
 ... 40s  (Esc cancels)} while dlv builds the package, and Esc still ends
-it.  If dlv cannot build the package, its error appears in Messages and
-the session ends.  Rust is compiled before the adapter starts, as a
+it.  If dlv cannot build the package, its error appears in Messages,
+Next Error (@kbd{Alt-T}) goes to the line it names, not to an older error
+above it, and the session ends.  Rust is compiled before the adapter starts, as a
 build is: Messages says @samp{Compiling for debug... (Esc cancels)},
 you keep your keys, and the session starts once the compiler has
 succeeded.  That line is a waiting line: it goes when the compile ends,
@@ -1536,7 +1559,8 @@ package's directory, below the folder your packages lie in, the folder
 of the file you debug or the current directory (@file{com/x/Q.java} for
 @code{com.x.Q}).  A second class written in another class's file is found
 in the file you debug and in files with breakpoints.  When no source is
-found (a library class, say), the status row says
+found (a library class, say) and a line of yours called it, that line is
+marked and the status row names the place; with none of yours below it says
 @samp{R: source not found} the first time and the session goes on.
 
 @item
@@ -1715,8 +1739,8 @@ recursive.  A breakpoint of yours inside the call is a stop.  @kbd{F7}
 goes into the call, one a68g unit at a time, so a line can take several
 presses.  On the last line of a procedure @kbd{F8} leads back to its
 caller, and on the last line of the program it ends it.  One @kbd{F8}
-passes a loop that stands on one line; in one of many thousand turns it
-stops on that line again after a second or two.
+passes a loop that stands on one line; when the loop never ends, Pause
+stops the program on that line.
 
 @item
 @strong{Break at start}: a68g automatically breaks at the first line,

@@ -2526,6 +2526,7 @@ def test_f8_off_the_comparator_of_a_usual_sort_stands_in_his_code_in_one_press(t
 # program says.  The editor holds a stop it has read, before it is judged or shown, until the row
 # writes to the fifo (XWPE_UI_HOLD=debug-step-stop-quiet=<fifo>), so no clock decides the moment.
 HOLD_STEP = "debug-step-stop"
+HOLD_RUN = "debug-run-stop"       # the same for a stop outside F7 and F8: of Run, Continue, Finish
 PAUSING = "Pausing"
 NOTHING_TO_PAUSE = "Nothing to pause"
 
@@ -2533,14 +2534,15 @@ NOTHING_TO_PAUSE = "Nothing to pause"
 class StepHold:
     """The fifo that lets a held stop go, and the trace that says it is held."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, what=HOLD_STEP):
+        self.what = what
         self.fifo = str(tmp_path.parent / (tmp_path.name + ".step"))
         self.trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
         os.mkfifo(self.fifo)
 
     def env(self, more=None):
         return dict(more or {}, XWPE_UI_TRACE=self.trace,
-                    XWPE_UI_HOLD="%s-quiet=%s" % (HOLD_STEP, self.fifo))
+                    XWPE_UI_HOLD="%s-quiet=%s" % (self.what, self.fifo))
 
     def held(self, w, count=1):
         return wait_trace(w, self.trace, "hold debug-step-stop", PAUSE_STOP_S, count=count)
@@ -2558,7 +2560,7 @@ HOLDS_MAX = 6                 # the stops of one step the row lets go before it 
 
 def wait_trace_count(hold):
     """How many stops the editor has held so far."""
-    return gui_owner.trace_text(hold.trace).count("hold debug-step-stop")
+    return gui_owner.trace_text(hold.trace).count("hold " + hold.what)
 
 
 def _gdb_to_the_comparator(w, text_line=C_QSORT_CMP_LINE):

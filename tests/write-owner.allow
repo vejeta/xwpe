@@ -17,6 +17,7 @@ we_gitcopy.c|r2:copy_hush|1|keep|the null device, opened as the input and the er
 we_gitcopy.c|r8:copy_point|1|keep|the names in a folder made for one run of git, leading to the repository's own entries and to this program as its hooks; no text of the user's
 we_gitcopy.c|r9:copy_take|1|keep|what a git answers to a question of the front, gathered in memory (open_memstream); no file is written
 we_gitlock.c|r2:gitlock_make|1|keep|git's own lock beside the settings, made exclusively, never through a link, held over the write and taken away after it; no text goes into it
+we_githolder.c|r8:holder_link|1|keep|reads where a link of the system's process table leads (a working folder, an open file); nothing is made, moved or removed
 we_walk.c|r8:walk_link_before|1|keep|reads where a link leads, to follow it part by part; nothing is made, moved or removed
 we_walk.c|r24c:walk_look|1|keep|asks statx for the kind of an entry and whether a mount begins there; no birth time and no identity of an object is judged
 we_gitlock.c|r8:gitlock_holder|1|keep|the side file of a write whose editor is gone, taken away by the process that runs after a fork and can call no owner

@@ -898,15 +898,17 @@ static int ws_added_waits(void)
 }
 
 static int ws_review_unsettled(FENSTER *f);
+static int ws_cut_unread(void);
 
 /**
  * ws_review_must_stay - Is something of this review still owed to him, so that its list and its old texts stay?
  *
- * What the user gets: an answer, a quit and the next start give the old texts up only when this says no.
+ * What the user gets: an answer, a quit and the next start give the old texts up only when this says no.  A run
+ * that was cut off and that nobody could read yet is owed whole.
  */
 static int ws_review_must_stay(void)
 {
- return ws_added_waits() || ws_review_unsettled(NULL) > 0;
+ return ws_cut_unread() || ws_added_waits() || ws_review_unsettled(NULL) > 0;
 }
 
 /** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
@@ -1714,6 +1716,11 @@ typedef enum {
 /** Did the user's Esc stop the question that got the last reply?  Said in the words of a reply that is no answer. */
 static int ws_git_last_stopped;
 
+/* How a shell says that a program it found cannot be run; one that is not there ends as a start with no room. */
+#define WS_GIT_EXIT_NOT_RUN 126
+/** Did the question that got the last reply end before any git ran?  It can be asked again when git is there. */
+static int ws_git_last_never_ran;
+
 /**
  * ws_git_reply_of - The one place the status of a start of the editor's git becomes a reply.
  * @status: what the capture owner gave for the start.
@@ -1724,6 +1731,7 @@ static int ws_git_last_stopped;
 static WsGitReply ws_git_reply_of(int status)
 {
  ws_git_last_stopped = 0;
+ ws_git_last_never_ran = status == WS_GIT_ROOM_REFUSED || status == WS_GIT_EXIT_NOT_RUN;
  if (status == 0) return WS_GIT_YES;
  if (status == 1) return WS_GIT_NO;
  if (status == WPE_FACE_EXIT_REFUSED) return WS_GIT_REFUSED;
@@ -1753,6 +1761,7 @@ static WsGitReply ws_git_reply_of_done(int status)
 }
 
 #define WS_GIT_SILENT_WORDS "git did not answer"
+#define WS_GIT_ABSENT_WORDS "git did not start"
 
 /**
  * ws_git_reply_words - The words of a reply that is not an answer, for a sentence.
@@ -2677,6 +2686,7 @@ static struct {
  int        dated;                   /* a change may be dated against its times of work (we_ai_openrun.h) */
  int        shown;                   /* the review that is held is of such a run */
  int        by_name;                /* what git needs is gone: its files are those the run is known to have written */
+ const char *unread;                 /* why it could not be read, in words of its own, or NULL */
 } ws_cut;
 
 /** ws_cut_forget - No run that was cut off is held. */
@@ -2685,6 +2695,13 @@ static void ws_cut_forget(void)
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
  ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = 0;
+ ws_cut.unread = NULL;
+}
+
+/** ws_cut_unread - Is a run held that was cut off, and that neither git nor the walk has told the changes of yet? */
+static int ws_cut_unread(void)
+{
+ return ws_cut.waits;
 }
 
 static char *ws_hash_steer_text(void);
@@ -13153,6 +13170,7 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
 static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen);
 static WsHookCommit *ws_hookcmt_pending_in(const char *dir);
 #define WS_BEGUN_LEAF "commit"           /* the commit that is about to be made: see ws_commit_begun */
+#define WS_BEGUN_ENTRIES_LEAF "commit-entries"   /* what the index held of its files: see ws_commit_begun_entries */
 
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
@@ -13267,6 +13285,25 @@ static void ws_added_settle(FENSTER *f)
    that commit is there. */
 
 /**
+ * ws_commit_begun_entries - Write down what the index holds of the files of a commit that is about to be made.
+ * @top/@n: the files, from the repository's top.
+ *
+ * What the user gets: after a kill in the middle, what they had staged of these files before the commit is told
+ * from what they staged after it.  Not written: only the entries of the old head are brought along then.
+ */
+static void ws_commit_begun_entries(char *const *top, int n)
+{
+ size_t len = 0;
+ char *entries = ws_hookcmt_index_of(ck_dir, top, n, &len);
+ WpeWriteOutcome o;
+
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_BEGUN_ENTRIES_LEAF);      /* an earlier try's */
+ if (entries && len && wpe_write_own_bytes(WPE_OWN_STATE, ck_leaf, WS_BEGUN_ENTRIES_LEAF, entries, len, &o) != 0)
+  wpe_ai_trace("changeset commit begun entries not written");
+ free(entries);
+}
+
+/**
  * ws_commit_begun - Write down the commit that is about to be made.
  * @s: the stage; @head: the head it is made on, "" when there is none; @msg: its message.
  *
@@ -13285,6 +13322,7 @@ static void ws_commit_begun(const WsStage *s, const char *head, const char *msg)
  paths = n > 0 && ws_review_unsettled(NULL) == 0 ? ws_hookcmt_nul_list(top, n, NULL, 0, &plen) : NULL;
  all = paths ? malloc(hlen + mlen + plen) : NULL;
  if (all) {
+  ws_commit_begun_entries(top, n);
   memcpy(all, head, hlen);
   memcpy(all + hlen, msg, mlen);
   memcpy(all + hlen + mlen, paths, plen);
@@ -13313,6 +13351,70 @@ static void ws_commit_not_begun(void)
  "W=$(tr -cd '\\0' < \"$L\" | wc -c); H=$(xargs -0 " WS_GIT_WORD " diff-tree -r --root --no-commit-id --no-renames --name-only -z \"$C\" -- " \
  "< \"$L\" | tr -cd '\\0' | wc -c); " \
  "[ \"$H\" -ge \"$W\" ] || xargs -0 " WS_GIT_WORD " diff --quiet \"$C\" -- < \"$L\""
+
+/* The line of ws_commit_begun_index.  The entries of before the commit are read back through an index of the
+   start's own room ($X), never the user's. */
+#define WS_BEGUN_INDEX_FMT \
+ "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && O=$(cat \"$" WS_ROOM_IN_VAR "/head\") && " \
+ "{ [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD^)\" = \"$O\" ] || exit 0; } && " \
+ "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && " \
+ "M=\"$" WS_ROOM_OUT_VAR "/made\" && B=\"$" WS_ROOM_OUT_VAR "/behind\" && N=\"$" WS_ROOM_OUT_VAR "/own\" && " \
+ "E=\"$" WS_ROOM_IN_VAR "/entries\" && X=\"$" WS_ROOM_OUT_VAR "/began\" && export O E X && " \
+ "xargs -0 " WS_GIT_WORD " diff-index --cached -z --no-renames --name-only HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" > \"$M\" && " \
+ "{ [ -s \"$M\" ] || exit 0; } && " \
+ "xargs -0 " WS_GIT_WORD " --literal-pathspecs diff-index --cached -z --no-renames --name-only \"$O\" -- < \"$M\" > \"$N\" && " \
+ "if [ -s \"$N\" ]; then " \
+ "{ [ ! -s \"$E\" ] || GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " update-index -z --index-info < \"$E\"; } && " \
+ "xargs -0 -n 1 sh -c '" WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet \"$O\" -- \"$1\"; " \
+ "case $? in 0) printf \"%%s\\0\" \"$1\"; exit 0;; 1) ;; *) exit 255;; esac; [ -s \"$E\" ] || exit 0; " \
+ WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.now\" && " \
+ "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.then\" || exit 255; " \
+ "if cmp -s \"$X.now\" \"$X.then\"; then printf \"%%s\\0\" \"$1\"; fi' sh < \"$M\" > \"$B\"; " \
+ "else cp \"$M\" \"$B\"; fi && { [ -s \"$B\" ] || exit 0; } && " \
+ "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$B\" --pathspec-file-nul 2>&1"
+
+/**
+ * ws_commit_begun_index - The commit is made: bring the index after it where the killed editor's git had not.
+ * @head: the head before that commit; @paths/@len: what it committed, each ended by a NUL.
+ *
+ * What the user gets: a git that was killed after it moved the branch leaves an index of before the commit, which
+ * reads as if he had staged the way back of all of it.  An entry goes on when it is still the old head's, or what it
+ * was when c began (a commit that came to its end takes that one too), and only while that commit is the last one:
+ * anything else he staged since.  The files are asked one by one only when one of them is not the old head's.
+ */
+static void ws_commit_begun_index(const char *head, const char *paths, size_t len)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], began[WPE_PATH_SIZE], *entries = NULL;
+ WpeReadOutcome o;
+ WsRoomInput in[3];
+ WsGitRoom use;
+ int rc = -1;
+
+ memset(in, 0, sizeof in);
+ memset(&use, 0, sizeof use);
+ use.in = in;
+ use.nin = 3;
+ if (ws_open_path(WS_BEGUN_ENTRIES_LEAF, began, sizeof began) == 0 && access(began, F_OK) == 0)
+  entries = ws_read_before_image(began, &in[2].len, &o);
+ in[2].leaf = "entries";
+ in[2].bytes = entries ? entries : "";
+ if (!entries) in[2].len = 0;                  /* not written down: the old head's entries alone go on */
+ in[0].leaf = "head";
+ in[0].bytes = head;
+ in[0].len = strlen(head);
+ in[1].leaf = "names";
+ in[1].bytes = paths;
+ in[1].len = len;
+ /* The form of a commit: it writes git's own folder also where a hook's git would write into a copy. */
+ if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, WS_BEGUN_INDEX_FMT, q) == WPE_FMT_OK)
+  free(ws_git_run_with(WS_GITQ_MARKS, cmd, &rc, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use));
+ free(entries);
+ wpe_ai_trace("changeset commit begun index status=%d", rc);
+ if (ws_git_reply_of_done(rc) != WS_GIT_YES)
+  wpe_ai_message("[AI] your index may still be the one of before that commit: git did not bring it along. "
+                 "`git reset` does: it leaves your files as they are, and what you had staged is no longer staged",
+                 WpeEditor->f[WpeEditor->mxedt]);
+}
 
 /**
  * ws_commit_begun_is_made - Did an earlier editor make the commit of this review before it was killed?
@@ -13349,6 +13451,11 @@ static int ws_commit_begun_is_made(void)
   free(ws_git_run_with(WS_GITQ_WHERE, cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, &use));
   made = wpe_ai_wait_scope_leave(&scope) == WPE_AI_WAIT_WHOLE && ws_git_reply_of_done(status) == WS_GIT_YES;      /* stopped: the review asks */
   wpe_ai_trace("changeset commit begun status=%d", status);
+  if (made) {
+   wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
+   ws_commit_begun_index(text, paths, (size_t)(text + len - paths));
+   (void)wpe_ai_wait_scope_leave(&scope);          /* stopped: the line above says what is left to do */
+  }
  }
  free(text);
  return made;
@@ -16452,6 +16559,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "%s" \
  "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
  "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
+ "%s" \
  "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
 
@@ -16461,11 +16569,13 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
 #define WS_SEAM_MOVE_REF   "X=$(" WS_GIT_WORD " commit-tree \"$TR\" $PA -m other) && " WS_GIT_WORD " update-ref HEAD \"$X\"; "
 #define WS_SEAM_OTHER_GIT  "B=$(echo x | " WS_GIT_WORD " hash-object -w --stdin) && " WS_GIT_WORD \
                            " update-index --add --cacheinfo 100644,$B,other-git.txt; "
+#define WS_SEAM_WAIT       "read -r HX < \"$G/xwpe-test-held\"; "
 #define WS_SEAM_ROOM       (WS_GIT_TEMPLATE_MAX)
 
 /**
- * ws_commit_seam - The shell the commit line runs at a named point, when a test asked for a failure there.
- * @point: "info" (before the index is written) or "ref" (before the branch is moved);
+ * ws_commit_seam - The shell the commit line runs at a named point, when a test asked for a failure or a wait there.
+ * @point: "info" (the index is held, and not written), "ref" (before the branch is moved) or "moved" (the branch has
+ * moved, the index has not);
  * @buf/@sz: receive the words.
  * Return: @buf, "" when no test asked for them: a normal editor runs nothing extra.
  */
@@ -16474,8 +16584,11 @@ static const char *ws_commit_seam(const char *point, char *buf, size_t sz)
  const char *text = "";
  int at_info = strcmp(point, "info") == 0;
  int at_ref = strcmp(point, "ref") == 0;
+ int at_moved = strcmp(point, "moved") == 0;
 
- if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_INFO) != 0) text = WS_SEAM_INFO;
+ if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_WAIT_HELD) != 0) text = WS_SEAM_WAIT;
+ else if (at_moved && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_WAIT_MOVED) != 0) text = WS_SEAM_WAIT;
+ else if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_INFO) != 0) text = WS_SEAM_INFO;
  else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF) != 0) text = WS_SEAM_MOVE_REF;
  else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF_INDEX) != 0) text = WS_SEAM_MOVE_REF WS_SEAM_OTHER_GIT;
  if (ws_git_expand(buf, sz, text) != 0) buf[0] = '\0';
@@ -16502,7 +16615,7 @@ typedef struct {
 static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *made)
 {
  char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
- char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM];
+ char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM];
  WsGitRoom use;
  int signing;
 
@@ -16510,7 +16623,8 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
  signing = ws_commit_signing(q);
  if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
-                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref)) != WPE_FMT_OK)
+                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref),
+                ws_commit_seam("moved", seam_moved, sizeof seam_moved)) != WPE_FMT_OK)
   return -1;
  memset(&use, 0, sizeof use);
  use.held = &s->room;
@@ -20866,6 +20980,9 @@ static int ws_kept_list_read(const char *folder, WpeKeptList *l)
 #define WS_CUT_NOT_WRITTEN   "Its review cannot be offered now, because nothing can be written there (is the disk full?)"
 #define WS_CUT_BY_NAME \
  "[AI] what git needs for this run is gone: a file that only a command of the run changed may be missing from this review."
+/* What he can do about a run that git could not tell of. */
+#define WS_CUT_WHEN_GIT_IS_BACK "when git works again, open it with the key in the bottom row, or at the next start."
+#define WS_CUT_LEFT_TO_HIM      "/runs names its folder."
 
 /** ws_cut_say - Say once in this session why a run that was cut off is not offered, and where its copies are. */
 static void ws_cut_say(FENSTER *f, const char *why, const char *folder)
@@ -21112,14 +21229,18 @@ static void ws_cut_begin(void)
 }
 
 /* The line that makes the checkpoint's store again in the room of its start: the pack the other editor left is
-   unpacked into the object folder, and the index is read from the commit. */
+   unpacked into the object folder, and the index is read from the commit.  A git that knows the repository and cannot
+   use the pack ends the line with a number of its own: only then is what git needs gone. */
+#define WS_TAKE_UP_PACK_BAD      4
+#define WS_TAKE_UP_PACK_BAD_TEXT "4"
 #define WS_TAKE_UP_LINE \
  "cd %s && S=\"$" WS_ROOM_OUT_VAR "\" && " \
  "A=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path objects) && " \
  "export GIT_INDEX_FILE=\"$S/" WS_CHECKPOINT_INDEX "\" GIT_OBJECT_DIRECTORY=\"$S/" WS_CHECKPOINT_OBJECTS "\" " \
  "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\" && " \
- WS_GIT_WORD " unpack-objects -q < \"$" WS_ROOM_IN_VAR "/" WS_CHECKPOINT_BASE "\" >/dev/null 2>&1 && " \
- WS_GIT_WORD " read-tree %s 2>/dev/null && " \
+ "{ { " WS_GIT_WORD " unpack-objects -q < \"$" WS_ROOM_IN_VAR "/" WS_CHECKPOINT_BASE "\" >/dev/null 2>&1 && " \
+ WS_GIT_WORD " read-tree %s 2>/dev/null; } || " \
+ "{ R=$?; [ $R -eq 1 ] || [ $R -eq 128 ] || exit 3; exit " WS_TAKE_UP_PACK_BAD_TEXT "; }; } && " \
  "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
  "echo " WS_CHECKPOINT_ALT_KEY "\"$A\""
 
@@ -21130,23 +21251,57 @@ static void ws_cut_store_close(void)
  ck_priv_objects[0] = ck_priv_index[0] = ck_alt_objects[0] = '\0';
 }
 
-/** ws_cut_store_open - Make the checkpoint's store again from the pack in the folder.  Return: 0, or -1. */
-static int ws_cut_store_open(void)
+/** What came of the wish to ask git about a run that was cut off. */
+typedef enum {
+ WS_CUT_STORE_OPEN,       /* git can be asked */
+ WS_CUT_STORE_GONE,       /* the pack is missing or damaged: git will never tell */
+ WS_CUT_STORE_NOT_NOW     /* git, or the disk, did not get as far as the pack: another time it may */
+} WsCutStore;
+
+/** ws_cut_pack_refused - The pack could not be read.  Return: GONE when none is there or it is no pack of ours, else NOT_NOW. */
+static WsCutStore ws_cut_pack_refused(const WpeReadOutcome *ro)
+{
+ int is_there = ro->why == WPE_READ_REFUSED_BY_SYSTEM && ro->err != ENOENT;
+
+ if (!is_there && ro->why != WPE_READ_NO_MEMORY) return WS_CUT_STORE_GONE;
+ ck_unread_why = WPE_CK_WHY_TOOL;
+ ws_cut.unread = "what git needs for it could not be opened";
+ return WS_CUT_STORE_NOT_NOW;
+}
+
+/** ws_cut_git_failed - The take-up line ended with @status and not well.  Return: GONE when git said the pack is no good, else NOT_NOW. */
+static WsCutStore ws_cut_git_failed(int status)
+{
+ WsGitReply reply = ws_git_reply_of_done(status);
+
+ if (reply == WS_GIT_YES || status == WS_TAKE_UP_PACK_BAD) return WS_CUT_STORE_GONE;
+ ck_unread_why = reply == WS_GIT_REFUSED ? WPE_CK_WHY_SANDBOX : WPE_CK_WHY_TOOL;
+ if (ws_git_last_never_ran) ws_cut.unread = WS_GIT_ABSENT_WORDS;
+ return WS_CUT_STORE_NOT_NOW;
+}
+
+/**
+ * ws_cut_store_open - Make the checkpoint's store again from the pack in the folder.
+ *
+ * What the user gets: a git that is missing, refused or late today is not taken for a run whose old texts are lost.
+ */
+static WsCutStore ws_cut_store_open(void)
 {
  char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)], path[WPE_PATH_SIZE], alt[WPE_PATH_SIZE], *out;
  static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
  WsRoomInput pack;
  WpeReadOutcome ro;
  WsGitRoom use;
- int status = 0, rc = -1;
+ WsCutStore got = WS_CUT_STORE_GONE;
+ int status = 0;
 
  ws_store_drop();
  memset(&pack, 0, sizeof pack);
  if (ws_open_path(WS_OPEN_BASE_LEAF, path, sizeof path) != 0 || ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
-     ws_git_fmt(cmd, sizeof cmd, WS_TAKE_UP_LINE, q, ck_ref) != WPE_FMT_OK) return -1;
+     ws_git_fmt(cmd, sizeof cmd, WS_TAKE_UP_LINE, q, ck_ref) != WPE_FMT_OK) return WS_CUT_STORE_GONE;
  pack.leaf = WS_CHECKPOINT_BASE;
  pack.bytes = wpe_path_read_judged(path, WS_OPEN_BASE_MAX, WPE_READ_WHOLE_OR_REFUSE, &pack.len, &ro);
- if (!pack.bytes) return -1;
+ if (!pack.bytes) return ws_cut_pack_refused(&ro);
  memset(&use, 0, sizeof use);
  use.in = &pack;
  use.nin = 1;
@@ -21157,12 +21312,13 @@ static int ws_cut_store_open(void)
      ws_line_value(out, WS_CHECKPOINT_ALT_KEY, alt, sizeof alt) == 0 && alt[0] == '/' &&
      wpe_path_copy(ck_alt_objects, sizeof ck_alt_objects, alt) == 0 &&
      wpe_contain_room_out(&ws_store, WS_CHECKPOINT_OBJECTS, ck_priv_objects, sizeof ck_priv_objects) == 0 &&
-     wpe_contain_room_out(&ws_store, WS_CHECKPOINT_INDEX, ck_priv_index, sizeof ck_priv_index) == 0) rc = 0;
+     wpe_contain_room_out(&ws_store, WS_CHECKPOINT_INDEX, ck_priv_index, sizeof ck_priv_index) == 0) got = WS_CUT_STORE_OPEN;
+ else got = ws_cut_git_failed(status);
  free(out);
  free((char *)pack.bytes);
- if (rc != 0) ws_cut_store_close();
- wpe_ai_trace("open run base usable=%d status=%d", rc == 0, status);
- return rc;
+ if (got != WS_CUT_STORE_OPEN) ws_cut_store_close();
+ wpe_ai_trace("open run base usable=%d gone=%d status=%d", got == WS_CUT_STORE_OPEN, got == WS_CUT_STORE_GONE, status);
+ return got;
 }
 
 /** ws_cut_was_seen - Had the other editor's last look seen the run leave the file as it is now, or take it away? */
@@ -21448,19 +21604,29 @@ static void ws_cut_record_over(void)
  * Return: 0 when the review can be shown, -1 when it goes on waiting (he stopped it, or git did not answer).
  *
  * What the user gets: every file the run changed or may have changed.  One that the run is known to have left so
- * goes back with r; any other may be his own doing since, so r leaves it and f asks.
+ * goes back with r; any other may be his own doing since, so r leaves it and f asks.  With git not there he can put
+ * that right and open the review again: a refusal of the sandbox a moment ago does not answer for now.
  */
 static int ws_cut_open(FENSTER *f)
 {
+ WsCutStore store = WS_CUT_STORE_OPEN;
  WpeAiWaitScope scope;
  int rc = -1;
 
  ck_unread_why = WPE_CK_WHY_NONE;
+ ws_cut.unread = NULL;
+ ws_git_run_forget();
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_ids_forget();
- ws_cut.by_name = ck_ref[0] && ws_cut_store_open() != 0;
+ if (ck_ref[0]) store = ws_cut_store_open();
+ ws_cut.by_name = store == WS_CUT_STORE_GONE;
  if (wpe_ai_wait_scope_over()) ck_unread_why = WPE_CK_WHY_STOPPED;
- else rc = ws_cut_look(f);
+ else if (store != WS_CUT_STORE_NOT_NOW) rc = ws_cut_look(f);
+ if (rc == 0 && ws_cut.by_name && ck_kept.n == 0) {      /* no file is known, and nobody said that none was changed */
+  ck_unread_why = WPE_CK_WHY_TOOL;
+  ws_cut.unread = "what git needs for this run is gone";
+  rc = -1;
+ }
  ws_cut_store_close();
  wpe_ai_wait_scope_leave(&scope);
  wpe_ai_trace("open run taken up files=%d by_name=%d rc=%d", ck_kept.n, ws_cut.by_name, rc);
@@ -21585,6 +21751,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
  ws_added_settle(f);                     /* before the look reads the index, and without waiting for him to open it */
  if (ws_commit_begun_is_made()) {        /* he answered c, and it was done: there is nothing left to ask */
   wpe_ai_message("[AI] an earlier editor ended just after your commit of its run: the commit is in your branch", f);
+  ws_cut.waits = 0;
   ws_ck_abandon();
   ck_clear();
   return 0;
@@ -21594,6 +21761,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
   left->cut_off = !ws_cut.run.quiet;
   left->files = ws_cut_files();
   if (left->cut_off || left->files > 0) return 1;
+  ws_cut.waits = 0;                      /* the run was at rest, and the last look of the other editor told it all */
  } else if (ws_look(f, WS_LOOK_ONLY)) {
   left->files = ck_look_files > 0 ? ck_look_files : ck_kept.n;   /* none could be read: the list's own number */
   return left->files > 0;
@@ -21686,6 +21854,7 @@ const char *wpe_ai_changeset_unread_words(void)
 {
  if (ck_unread_why == WPE_CK_WHY_NONE) return "";
  if (ck_unread_why == WPE_CK_WHY_STOPPED) return "you stopped the reading";
+ if (ws_cut.unread) return ws_cut.unread;
  if (ck_unread_why == WPE_CK_WHY_SANDBOX) return ws_git_reply_words(WS_GIT_REFUSED);
  if (ck_unread_why == WPE_CK_WHY_TOOL) return WS_GIT_SILENT_WORDS;
  return "a place in it could not be opened";
@@ -21697,7 +21866,8 @@ const char *wpe_ai_changeset_unread_words(void)
  *
  * What the user gets: an Esc while the changes are read, or a git that hangs,
  * costs him nothing.  The review stays owed and on disk, r keeps its texts,
- * and the line says why and which key reads it again.
+ * and the line says why and which key reads it again.  A run that was cut off
+ * and that git could not tell of yet is offered at each next start too.
  */
 static void ws_review_stays(FENSTER *f)
 {
@@ -21705,9 +21875,15 @@ static void ws_review_stays(FENSTER *f)
  const char *why = wpe_ai_changeset_unread_words();
 
  ws_ck_unsettle();
- WPE_FMT_SHOWN(line, "[AI] this review is not over: %s.", why);
- wpe_ai_message(line, f);
- wpe_ai_message("[AI] It is kept; the bottom row names the key that reads it again.", f);
+ if (ws_cut_unread() && ck_unread_why != WPE_CK_WHY_STOPPED) {
+  WPE_FMT_SHOWN(line, "[AI] this review cannot be shown now: %s. It is kept with your old texts: %s", why,
+                ws_cut.by_name ? WS_CUT_LEFT_TO_HIM : WS_CUT_WHEN_GIT_IS_BACK);
+  wpe_ai_pane_error(f, line);          /* the pane shows a long line whole */
+ } else {
+  WPE_FMT_SHOWN(line, "[AI] this review is not over: %s.", why);
+  wpe_ai_message(line, f);
+  wpe_ai_message("[AI] It is kept; the bottom row names the key that reads it again.", f);
+ }
  wpe_ai_trace("changeset review stays: %s", why);
 }
 

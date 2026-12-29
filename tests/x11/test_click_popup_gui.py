@@ -68,6 +68,31 @@ def test_the_key_codes_view_names_a_click(xwpe, button, words):
                        "the click to be named", WAIT_S)
 
 
+def _keys_shown(xwpe):
+    """The view's trace line of each key it wrote a "Code:" line for."""
+    with open(xwpe.ui_trace) as fh:
+        return [line for line in fh.read().splitlines()
+                if line.startswith("key codes: sent")]
+
+
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [STATE_ENV], indirect=True)
+def test_a_click_in_the_key_codes_view_shows_no_code(xwpe):
+    """A click before any key: the view shows no key and no "Code: -1" for
+    it, so the one key pressed after it is the only one it has shown."""
+    xwpe.key("alt+h", "s")
+    owner_api.wait_for(lambda: _trace_has(xwpe, "the key-codes view"), "the view to open", WAIT_S)
+    _pointer_to(xwpe, 3 * CELL_W, 3 * CELL_H)
+    xwpe.door.click(1)
+    owner_api.wait_for(lambda: _trace_has(xwpe, "key codes: click of the left button")
+                       or _keys_shown(xwpe), "the view to take the click", WAIT_S)
+    xwpe.key("x")
+    owner_api.wait_for(lambda: any("[x]" in line or "78" in line for line in _keys_shown(xwpe)),
+                       "the key after the click", WAIT_S)
+    shown = _keys_shown(xwpe)
+    assert len(shown) == 1 and "code -1 " not in shown[0], "\n".join(shown)
+
+
 # @scenario SC-box-04
 @requires_gui()
 @pytest.mark.parametrize("xwpe", [STATE_ENV], indirect=True)

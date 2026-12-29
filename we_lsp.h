@@ -94,6 +94,9 @@ typedef struct {
  char *path;      /* filesystem path of the location's file */
  int   line;      /* 0-based                                */
  e_lsp_units character; /* 0-based, in the session's units   */
+ int   has_end;   /* 1 when the server gave the end of its range */
+ int   end_line;  /* where it ends, the end itself not in it     */
+ e_lsp_units end_character;
 } e_lsp_location;
 
 /* A text range [start, end), both ends 0-based (line, character) as in LSP. */

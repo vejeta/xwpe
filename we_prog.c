@@ -5341,23 +5341,47 @@ static void e_build_say_pattern(BUFFER *b)
 }
 
 /**
+ * e_build_words_row - The row of Messages a tool's next line is put on.
+ * @f: any window of the desk.
+ *
+ * Asked before the lines are said and given to e_build_words_listed after
+ * them, with Messages open, closed or never opened.  An empty last row is the
+ * one the next line takes.
+ */
+int e_build_words_row(FENSTER *f)
+{
+ FENSTER *mf = e_window_pane_find(f->ed, WPE_PANE_MESSAGES);
+ BUFFER *b = mf != NULL ? e_window_text(mf) : e_p_m_buffer;
+ int last;
+
+ if (b == NULL)
+  return(0);
+ last = e_view_output_last(b);
+ if (last >= 0 && wpe_row_len(b, last) == 0)
+  return(last);
+ return(last + 1);
+}
+
+/**
  * e_build_words_listed - Make the lines a tool said in Messages walkable and
  * go to the first one.
- * @f: the window on top.
+ * @f: the window on top; @first: the row of the tool's first line
+ * (e_build_words_row, asked before it was said).
  *
  * What the user gets: when a debug adapter refuses to start because the
  * program does not build, the compiler's lines it said are in Messages and
  * Next Error (Alt-T) goes through them to the lines of the source, as after
- * a build of the editor's own.
+ * a build of the editor's own.  An error of an older build that still stands
+ * above them is not gone to.
  * Return: as e_show_error: 0 when it went to a line, else 1.
  */
-int e_build_words_listed(FENSTER *f)
+int e_build_words_listed(FENSTER *f, int first)
 {
  FENSTER *mf = e_find_or_create_messages(f->ed);
  char cwd_saved[WPE_PATH_SIZE];
  int cwd_chg = e_build_pushd(e_p_source_window(f->ed), cwd_saved, sizeof cwd_saved);
 
- e_make_error_list(mf);       /* the adapter built in the build's folder */
+ e_make_error_list_from(mf, first);       /* the adapter built in the build's folder */
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(e_show_error(0, f));
@@ -6672,12 +6696,12 @@ typedef struct
  size_t speaker;         /* its "make[N]": the same text up to the ':'   */
 } E_MakeRow;
 
-/** e_err_make_rows - The rows of @b that name a folder, each read once. */
-static int e_err_make_rows(BUFFER *b, E_MakeRow *rows)
+/** e_err_make_rows - The rows of @b from @first on that name a folder, each read once. */
+static int e_err_make_rows(BUFFER *b, int first, E_MakeRow *rows)
 {
  int row, n = 0;
 
- for (row = 0; row < b->mxlines; row++)
+ for (row = first; row < b->mxlines; row++)
  {
   int len = wpe_row_len(b, row);
   char *text = MALLOC(len + 1);
@@ -6949,14 +6973,15 @@ static struct dirfile *e_err_project_files(FENSTER *f)
 /**
  * e_err_note_folders - Say for every row of the list where its names are from.
  * @f: the Messages window; @b: its text, which the list was read from; the
- * list is in its row order.
+ * list is in its row order; @first: the first row the list was read from.  A
+ * make that began above it, in another build, encloses none of its rows.
  *
  * What the user gets: an error of a make run in sub/ opens the file in sub/,
  * also when the jump is taken later from another folder.  A row make did not
  * enclose is named from the folder the editor is in as the list is read,
  * which is the one the build ran in.
  */
-static void e_err_note_folders(FENSTER *f, BUFFER *b)
+static void e_err_note_folders(FENSTER *f, BUFFER *b, int first)
 {
  char here[WPE_PATH_SIZE], *project;
  const E_MakeRow *in[E_MAKE_DEPTH_MAX];
@@ -6968,8 +6993,8 @@ static void e_err_note_folders(FENSTER *f, BUFFER *b)
   return;
  files = e_err_project_files(f);
  project = files ? e_prj_dir() : NULL;
- n = e_err_make_rows(b, rows);
- for (row = 0; row < b->mxlines && k < err_num; row++)
+ n = e_err_make_rows(b, first, rows);
+ for (row = first; row < b->mxlines && k < err_num; row++)
  {
   if (at < n && rows[at].row == row)
    depth = e_err_follow_make(rows, n, at++, in, depth);
@@ -7019,6 +7044,8 @@ static int e_make_error_list_from(FENSTER *f, int first)
  struct e_p_run run;
  int ret;
 
+ if (first < 0)
+  first = 0;
  e_err_list_free();
  err_li = MALLOC(sizeof(struct ERR_LI) * b->mxlines);
  memset(err_li, 0, sizeof(struct ERR_LI) * b->mxlines);
@@ -7026,10 +7053,10 @@ static int e_make_error_list_from(FENSTER *f, int first)
  err_walked = 0;
  g_build_pattern_say[0] = '\0';
  e_p_run_begin(b, &run);
- ret = e_p_scan_messages(f, b, &run, first < 0 ? 0 : first);
+ ret = e_p_scan_messages(f, b, &run, first);
  e_p_say_costly_row(&run);
  e_p_run_end(&run);
- e_err_note_folders(f, b);
+ e_err_note_folders(f, b, first);
  return(ret);
 }
 

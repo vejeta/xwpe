@@ -92,6 +92,17 @@ def test_a_smaller_screen_keeps_the_letters_before_the_caret(tmp_path, box, cols
         _shows(s, PLAIN[60 - SEEN:60], "the field on the smaller screen")
         s.key("ZZ", delay=0.4)
         _shows(s, PLAIN[62 - SEEN:60] + "ZZ", "typing goes on")
+        s.key(HOME, delay=0.3)
+        _shows(s, PLAIN[:SEEN], "Home")
+        s.key(END, delay=0.3)
+        _shows(s, PLAIN[62 - SEEN:60] + "ZZ", "End")
+        row, col = s.screen.cursor.y, s.screen.cursor.x
+        assert s.display(drain=0)[row][:col].endswith("ZZ"), "the caret is not behind the text"
+        s.key("Y", delay=0.3)
+        _shows(s, PLAIN[63 - SEEN:60] + "ZZY", "typing goes on after End")
+        if box is _task:
+            assert any("Prompt (Enter/Alt-S" in r for r in s.display(drain=0)), \
+                "the box does not say what its field is for\n" + "\n".join(s.display(drain=0))
         s.key(ESC, delay=0.3)
     finally:
         s.__exit__(None, None, None)

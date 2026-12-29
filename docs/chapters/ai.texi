@@ -1323,6 +1323,9 @@ Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
 many it left; @kbd{f} asks you about each one.
 @end itemize
+When git cannot be started then (it is missing, the sandbox refuses it, a folder is
+mounted over one of the project's), the review stays: the pane says why it cannot be
+shown, and @kbd{Alt-A O} shows it once git works again, now or at a later start.
 The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
@@ -2098,7 +2101,10 @@ untracked cache or a file system monitor's record the command added to the
 index, which can hide new files, is taken out and said (the marks you had
 before are left).  A lock file (@file{index.lock}, @file{refs/heads/x.lock})
 left after every git of the command has ended is set aside, since it would
-stop your next git.  @file{refs/bisect} and @file{refs/rewritten} are let
+stop your next git.  A lock that a running git of yours could hold stays, and
+one line names it.  A git in a network folder that does not answer counts only when that
+folder is a worktree of the repository.  Where the system does not show its processes (macOS, the
+BSDs) every new lock stays that way.  @file{refs/bisect} and @file{refs/rewritten} are let
 through only while a bisect or a rebase is on.  A changed @file{shallow} file
 is said, not changed: look at it before you rely on @command{git log} or
 @command{blame}.  An index of a SHA-256 repository, or of a version the editor

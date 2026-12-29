@@ -12,11 +12,11 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from edit_model.oracle import EditSession, F2, alt  # noqa: E402
+from edit_model.oracle import CTRL_PGDN, EditSession, F2, alt # noqa: E402
 from wpe_driver import ALT, WpeSession  # noqa: E402
 
 ALT_R = alt("r")     # Regular expression
-ALT_B = alt("b")     # Backward
+ALT_B = alt("b")     # Backward, from the cursor
 ALT_N = alt("n")     # New Text of the Replace dialog
 ALT_P = alt("p")     # Prompt on Replace
 ALT_A = alt("a")     # Change All
@@ -54,6 +54,8 @@ def _change_all(s, text, new, *extra, prompt=False):
         "plain-case-off", "whole-word"])
 def test_change_all_writes_exactly_the_hit(tmp_path, seed, text, opts, want):
     with EditSession(str(tmp_path), seed) as s:
+        if ALT_B in opts:
+            s.send([CTRL_PGDN])
         assert _change_all(s, text, "X", *opts) == want
 
 
