@@ -3,6 +3,7 @@ for and written, what the program sees as its folder, and the files whose main
 has no class around it."""
 
 import os
+import re
 
 import pytest
 
@@ -23,8 +24,8 @@ JAVAC_S = 60                # one javac, scaled by the owner
 
 def _javac_version():
     said = gui_owner.run_tool(["javac", "-version"], JAVAC_S)
-    words = said.stdout.decode().split()
-    return int(words[-1].split(".")[0]) if words else 0
+    found = re.search(r"\d+", said.stdout.decode())    # "javac 25.0.1", "javac 27-ea"
+    return int(found.group()) if found else 0
 
 
 def _tree(root):
