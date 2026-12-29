@@ -13799,22 +13799,46 @@ static FENSTER *ai_question_place_window(void)
  return e_window_find(WpeEditor, &ask);
 }
 
+/** ai_question_back_in_view - The pane @pane shows its last rows again, and those are the question's. */
+static void ai_question_back_in_view(FENSTER *pane)
+{
+ ai_pane_release_browsed_view();
+ ai_pane_show(pane);
+}
+
+/**
+ * ai_question_scrolled_away - Did he scroll the pane away from the question that is open in it?
+ *
+ * What the user gets: a yes pressed while he reads an older part of the talk allows nothing he does not see.
+ * It brings the question back, and he presses again.
+ */
+static int ai_question_scrolled_away(void)
+{
+ return g_ai_net_in_pane && g_ai_net_place == WPE_PANE_ASSISTANT && ai_pane_keeps_browsed_view();
+}
+
 /**
  * ai_question_go_to_place - His key opened the question: he goes to it.
  *
  * What the user gets: Alt-A O brings the pane, or the Messages window with
  * the review, in front, so the keys he types are the question's, and
- * ai_question_over brings him back to where he was.
+ * ai_question_over brings him back to where he was.  The pane shows the
+ * question then, however long the talk above it is.
  */
 static void ai_question_go_to_place(void)
 {
  FENSTER *place = ai_question_place_window(), *front = e_window_top(WpeEditor);
 
- if (!place || place == front)
+ if (!place)
   return;
- if (g_ai_question_from < 0)
-  g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
- e_window_raise(WpeEditor, place);
+ if (place != front)
+ {
+  if (g_ai_question_from < 0)
+   g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
+  e_window_raise(WpeEditor, place);
+ }
+ if (g_ai_net_place == WPE_PANE_ASSISTANT)
+  ai_question_back_in_view(place);
 }
 
 /**
@@ -14828,6 +14852,12 @@ static int ai_net_take(WpeAsk *ask, int c)
  if (awake && !q.prefix && step.act != WPE_NET_PREFIX_ON && step.act != WPE_NET_SLEEPS)
   ai_question_acted();                                       /* his key at a question that is awake is his act */
  ai_net_apply(ask, step.act, key, c, prefix);
+ if (step.act == WPE_NET_ANSWERS && key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NO && ai_question_scrolled_away()) {
+  wpe_ai_trace("question back in view for a yes");
+  ai_question_back_in_view(ai_question_place_window());
+  wpe_paint_quiet_restart();
+  return 0;
+ }
  if (step.act == WPE_NET_ANSWERS)
   return key == WPE_NET_KEY_CLOSE ? WPE_ESC : c;
  return step.act == WPE_NET_MOVES || (awake && step.act == WPE_NET_NOTHING) ? c : 0;
@@ -14901,6 +14931,8 @@ static int ai_net_click(int c)
 #endif
 }
 
+static int ai_question_browse_key(FENSTER *f, int c);      /* with the rows of a question, below */
+
 /**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
@@ -14908,7 +14940,9 @@ static int ai_net_click(int c)
  * What the user gets: every question judges his keys alike (we_askkey.h).  The
  * owner of the question gets only a key that answers it now, a key that moves
  * in it, Esc or a new size; a letter typed for something else, a held key and
- * a key inside the question's second never reach it.
+ * a key inside the question's second never reach it.  Beside a question in the
+ * pane or in Messages the wheel, the arrows and the page keys scroll its rows,
+ * so he reads what stands above it before he answers.
  * Return: the key, WPE_ESC also for a click on the close mark, WPE_RESIZE,
  * WPE_AI_KEY_ELSEWHERE, or to a box WPE_AI_QUESTION_NOTE.
  */
@@ -14930,6 +14964,8 @@ int wpe_ai_question_key(WpeAsk *ask)
   }
   c = ai_net_click(c);
   if (c != 0) c = ai_net_take(ask, c);
+  if (c != 0 && g_ai_net_in_pane && ai_question_browse_key(e_window_top(WpeEditor), c))
+   continue;
   if (c != 0)
    return c;
   if (g_ai_net_elsewhere) {
@@ -15048,8 +15084,15 @@ static int ai_browse_top(const FENSTER *wf, int first, int c, int *top)
  }
 }
 
-/** wpe_ai_question_browse_key - See we_ai_box.h. */
-int wpe_ai_question_browse_key(FENSTER *f, int c)
+/**
+ * ai_question_browse_key - A key that moves, at a question in the pane or in Messages.
+ * @f: any window of the editor; @c: the key.
+ *
+ * What the user gets: the keys scroll the question's rows in Messages, or the assistant's pane when all of them
+ * are in view; the wheel scrolls the window under the pointer.
+ * Return: 1 when it was used.
+ */
+static int ai_question_browse_key(FENSTER *f, int c)
 {
  FENSTER *wf;
  int top;

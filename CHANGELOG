@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A question of the assistant that waited while you worked in a file is on the
+  screen when you go to it (Alt-A O or a click), also under a long talk: the
+  pane showed the first rows of the talk, and your next y answered a question
+  you could not see.  While a question is open in the pane the wheel, the
+  arrows and PgUp/PgDn scroll it, and a yes pressed while the question is out
+  of view brings it back and answers nothing.  Rows:
+  tests/test_ai_question_in_view.py, tests/x11/test_ai_pane_clicks.py.
 * A click on an answer of one of the assistant's questions counts once a full
   second has passed, also where you clicked before and another answer has come
   to lie: it is no longer refused with "again in a second".  Rows:

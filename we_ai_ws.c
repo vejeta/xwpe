@@ -11656,7 +11656,7 @@ static WsGitReply ws_commit_where(WsCommitWhere *w)
  return reply;
 }
 
-static int ws_review_key(FENSTER *f, WpeAsk *ask);
+static int ws_review_key(WpeAsk *ask);
 static void ws_ask_settle(FENSTER *f, WpeAsk *ask);
 static void ws_say_whole(FENSTER *f, const char *text);
 static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec);
@@ -19543,19 +19543,18 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask)
 
 /**
  * ws_review_key - The next key of the review that is the review's own.
- * @f: any window of the editor; @ask: the question being answered.
+ * @ask: the question being answered.
  *
- * PgUp, PgDn and the arrows browse the pane, so the user can read every
- * sentence at the moment of the decision; the answer keys come back upper case.
+ * PgUp, PgDn and the arrows scroll the rows and never come here
+ * (wpe_ai_question_key); the answer keys come back upper case.
  * Only a key pressed after the question was shown is read, and a letter comes
  * back only when it answers now (wpe_ai_question_key).
  */
-static int ws_review_key(FENSTER *f, WpeAsk *ask)
+static int ws_review_key(WpeAsk *ask)
 {
- for (;;) {  int raw = wpe_ai_question_key(ask);
-  if (raw == WPE_AI_KEY_ELSEWHERE) return raw;
-  if (!wpe_ai_question_browse_key(f, raw)) return e_toupper(raw);
- }
+ int raw = wpe_ai_question_key(ask);
+
+ return raw == WPE_AI_KEY_ELSEWHERE ? raw : e_toupper(raw);
 }
 
 static int ws_review_first_row;      /* the row of Messages the review shown last begins with */
@@ -19803,7 +19802,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  wpe_ai_question_rows_from(ws_review_first_row);
  wpe_ai_question_can_wait();          /* as the questions about the other files */
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_ESC || k == WPE_AI_KEY_ELSEWHERE || k == 13 || k == '\r' || k == '\n' || (k >= ' ' && k < WPE_KEY_BASE))
    return k;                           /* a click, Tab or a new size of the screen is not his word to go on */
@@ -19852,7 +19851,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   wpe_ai_question_rows_from(ws_review_first_row);
   wpe_ai_question_can_wait();
   for (;;) {
-   int kk = ws_review_key(f, &ask);
+   int kk = ws_review_key(&ask);
 
    if (kk == 'Y') { kept++; ws_answered_add(c[i].path); break; }
    if (kk == 'N') {
@@ -20055,7 +20054,7 @@ static void ws_back_review(FENSTER *f)
  wpe_ai_question_is(&is);
  wpe_ai_question_can_wait();
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_AI_KEY_ELSEWHERE || k == WPE_ESC) break;
   if (k != 'R') continue;
@@ -20132,7 +20131,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  wpe_ai_question_rows_from(ws_review_first_row);
  wpe_ai_question_show_rows();
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_AI_KEY_ELSEWHERE) return WS_REVIEW_LATER;
   if (k == WPE_ESC) return ws_review_leaves(f);

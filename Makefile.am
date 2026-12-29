@@ -3971,6 +3971,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_pane_clicks.py \
   tests/test_ai_pane_clicks_aim.py \
   tests/test_ai_pane_clicks_held.py \
+  tests/test_ai_question_in_view.py \
   tests/test_ai_question_line_back.py \
   tests/test_ai_question_typed_text.py \
   tests/test_ai_persist.py \
@@ -4039,6 +4040,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_missing_line.py \
   tests/test_buffer_owner.py \
   tests/test_build_long_path.py \
+  tests/test_build_own_rows.py \
   tests/test_child_end_letgo.py \
   tests/test_child_ends.py \
   tests/test_child_exec.py \

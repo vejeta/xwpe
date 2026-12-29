@@ -6,14 +6,22 @@ what the click came to.  Self-skips if the graphical harness or --enable-ai is m
 """
 import re
 
+import gui_owner
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
+from edit_model.oracle import Dump
 from test_ai_second_kinds import QUIET, SETTLED, _env, _start
 from test_box_layout import CELL_H, CELL_W
 from test_question_typeahead import Held, WAIT_S
 
 CLICKED = "question answer clicked"
+ARMED, UNARMED = "question armed", "question opens unarmed"
+ANSWERS = "y = enable web access"
+LONG = "".join("line %d of the answer\n" % i for i in range(60))      # more than the pane shows
+REPLY_MS = 4000                    # he is in his file again before the question comes
+LATE_WEB = dict(_env(LONG + "TOOL web_search what is new@@TURN@@ANSWER ok", "ask"), XWPE_TEST_STATE_DUMP=True,
+                **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", REPLY_MS))
 
 
 def _pixel(trace, key):
@@ -44,3 +52,52 @@ def test_a_click_beside_and_a_drag_allow_nothing_and_a_click_on_the_words_does(x
     xwpe.click(x, y)
     wait_for(lambda: h.made("ONE"), "the command", WAIT_S)
     assert CLICKED + ": y" in h.ai(), h.ai()[-600:]
+
+
+class Screen:
+    """The rows of the screen as the editor last said them."""
+
+    def __init__(self, xwpe):
+        self.state = xwpe.owned.state
+        self.state.keep_whole()
+        self.text = ""
+
+    def shows(self, words):
+        self.state.pump()
+        while self.state.whole:
+            dump = Dump(self.state.whole.pop(0))
+            self.text = "\n".join("".join(c for _x, c in dump.screen_cells(y)) for y in sorted(dump.screen))
+        return words in self.text
+
+    def wait(self, words):
+        wait_for(lambda: self.shows(words), "%r on the screen" % words, WAIT_S, state_fn=lambda: self.text)
+
+
+# @scenario SC-ai-question-in-view-04
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [LATE_WEB], indirect=True, ids=["web"])
+def test_he_types_beside_a_question_goes_to_it_and_scrolls_and_only_a_click_on_it_answers(xwpe):
+    """Each letter is in his file at once; his key shows the question under the long talk; the wheel shows the rows
+    above; a drag from one answer to the other and the middle button answer nothing."""
+    h, screen = Held(xwpe), Screen(xwpe)
+    _start(xwpe, "a")
+    xwpe.key("alt+1")
+    wait_for(lambda: UNARMED in h.ai() and SETTLED in h.ai(), "the question beside his file", WAIT_S)
+    for typed in ("a", "ab", "aby", "abyn"):
+        xwpe.type_now(typed[-1])
+        screen.wait(typed + "int main")
+    xwpe.key("alt+a")
+    xwpe.key("o")
+    wait_for(lambda: ARMED in h.ai(), "the way to it", WAIT_S)
+    screen.wait(ANSWERS)
+    (x, y), (no_x, no_y) = _pixel(h.ai(), "y"), _pixel(h.ai(), "n")
+    xwpe.wheel("up", px=x, py=y)
+    wait_for(lambda: not screen.shows(ANSWERS), "the rows above", WAIT_S)
+    xwpe.wheel("down", px=x, py=y)
+    screen.wait(ANSWERS)
+    wait_for(lambda: QUIET in h.ai()[h.ai().rfind(ARMED):], "its second to be over", WAIT_S)
+    xwpe.drag(x, y, no_x, no_y)
+    xwpe.click(x, y, button=2)
+    assert CLICKED not in h.ai() and "web access enabled" not in h.ai() and screen.shows(ANSWERS), h.ai()[-600:]
+    xwpe.click(x, y)
+    wait_for(lambda: "chat web access enabled" in h.ai(), "the answer", WAIT_S)
