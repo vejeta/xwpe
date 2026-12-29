@@ -87,4 +87,37 @@ typedef struct {
  * Alt-A (O), whatever else it is to this one. */
 WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens);
 
+/* ---- the answers a question's row names, as places to click ---- */
+
+/* A key that a row names by a word: "Esc", "PgDn". */
+typedef struct {
+ const char *word;
+ int key;
+ int anywhere;              /* it counts behind other words too: "3 lines not shown: PgDn" */
+} WpeNetWord;
+
+/* One answer of a row: its key, the bytes of the row that say it, and the name of the key among them. */
+typedef struct {
+ int key;
+ int at, len;
+ int name_at, name_len;
+} WpeNetPlace;
+
+/* What stands between two answers of a row. */
+#define WPE_NET_ROW_GAP "  "
+
+/* The answers @row names, in their order, at most @max.  @letters: the question's letters, upper case; @words: its
+ * other keys, ended by a NULL word.  "n / Esc deny" is two places, and what the row does not name has none. */
+int wpe_net_row_places(const char *row, const char *letters, const WpeNetWord *words, WpeNetPlace *place, int max);
+
+/* Where the pointer was clicked last at a question, and on which key. */
+typedef struct {
+ int known, x, y, key;
+ int told;                  /* the key there had changed under the pointer, and he was told */
+} WpeNetRest;
+
+/* A click at @x/@y on the place of @key: does it count?  @quiet: a full second without a key was over.
+ * A click where he clicked before, on a key that has come there since, counts only when he was told and waited. */
+int wpe_net_click_counts(WpeNetRest *rest, int x, int y, int key, int quiet);
+
 #endif

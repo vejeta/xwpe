@@ -10186,6 +10186,109 @@ static void ai_box_key_row_say(const FENSTER *f, const ai_box_frame *fr, const c
  e_pr_str(x, fr->ye, (char *)text, f->fb->nr.fb, 0, 0, 0, 0);
 }
 
+/* The answers of a box's key row as they are drawn: where the row begins and which of its cells are which key. */
+#define AI_BOX_PLACES_MAX 8
+typedef struct {
+ int         x;                    /* the column of the row's first cell */
+ int         n;
+ WpeNetPlace at[AI_BOX_PLACES_MAX];
+} ai_box_places;
+
+/* A click on "Alt-A O to answer": he comes to the question.  No key has this code, and a click's is negative. */
+#define AI_CLICK_OPENS (-0x4f50)
+#define AI_BOX_OPENS_WORDS " to answer"
+
+/* The keys with a name in a key row; the page keys count also behind other words ("3 lines not shown: PgDn"). */
+static const WpeNetWord ai_box_words[] = {
+ { "PgUp", BUP, 1 }, { "PgDn", BDO, 1 }, { "Esc", WPE_ESC, 0 }, { "Enter", AI_BOX_ENTER, 0 }, { NULL, 0, 0 } };
+static const WpeNetWord ai_box_page_words[] = { { "PgUp", BUP, 1 }, { "PgDn", BDO, 1 }, { NULL, 0, 0 } };
+
+/**
+ * ai_box_note_places - The key that the note of a row names.
+ * @p: the places so far; @note: the note as drawn; @at: its first byte in the row.
+ *
+ * What the user gets: "Press y again in a second" is the y, also where it stands in place of the keys, and the PgDn
+ * of "Read to the end first: PgDn" turns the page.  The other notes name no key to press now.
+ */
+static void ai_box_note_places(ai_box_places *p, const char *note, int at)
+{
+ int again = wpe_ai_question_repeat_key(), i, before = p->n;
+
+ if (p->n == AI_BOX_PLACES_MAX) return;
+ if (again && !wpe_ai_question_not_now() && !strncmp(note, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD))) {
+  WpeNetPlace *here = &p->at[p->n++];
+
+  here->key = again;
+  here->at = at;
+  here->len = (int)strlen(note);
+  here->name_at = at + (int)strlen(AI_BOX_PRESS_WORD);
+  here->name_len = (int)strcspn(note + strlen(AI_BOX_PRESS_WORD), " ");
+  return;
+ }
+ p->n += wpe_net_row_places(note, NULL, ai_box_page_words, p->at + p->n, AI_BOX_PLACES_MAX - p->n);
+ for (i = before; i < p->n; i++) {
+  p->at[i].at += at;
+  p->at[i].name_at += at;
+ }
+}
+
+/** ai_box_opens_place - "Alt-A O to answer" in the row of a question that sleeps.  @p: the places; @row: the row. */
+static void ai_box_opens_place(ai_box_places *p, const char *row)
+{
+ const char *end = strstr(row, AI_BOX_OPENS_WORDS);
+ int at = (int)strspn(row, " ");
+
+ if (!end || p->n == AI_BOX_PLACES_MAX) return;
+ p->at[p->n].key = AI_CLICK_OPENS;
+ p->at[p->n].at = p->at[p->n].name_at = at;
+ p->at[p->n].name_len = (int)(end - row) - at;
+ p->at[p->n].len = p->at[p->n].name_len + (int)strlen(AI_BOX_OPENS_WORDS);
+ p->n++;
+}
+
+/**
+ * ai_box_places_find - Which cells of the finished key row are which key.
+ * @p: receives the places; @row: the row as it will be drawn, cut to the box; @tail: the note it may hold;
+ * @ask: the question.
+ */
+static void ai_box_places_find(ai_box_places *p, const char *row, const char *tail, const WpeBoxAsk *ask)
+{
+ const char *bare = tail + strspn(tail, " "), *note = *bare ? strstr(row, bare) : NULL;
+ char answers[AI_BOX_KEY_ROW_MAX];
+ int armed = wpe_ai_question_armed();
+
+ WPE_FMT_SHOWN(answers, "%.*s", note ? (int)(note - row) : (int)strlen(row), row);
+ p->n = wpe_net_row_places(answers, armed ? ask->accept : NULL, ai_box_words, p->at, AI_BOX_PLACES_MAX);
+ if (!armed) ai_box_opens_place(p, answers);
+ if (note) ai_box_note_places(p, note, (int)(note - row));
+}
+
+/**
+ * ai_box_answers_say - Draw the key row of a question, its answers as buttons, and keep where they are.
+ * @f: the window (for the colours); @fr: the frame; @row: the row; @keys_len: the columns of its keys without a note;
+ * @p: the places in @row; receives the column it begins at.
+ *
+ * What the user gets: an answer looks like a dialog's button, its key marked, and lies where it is drawn.  The keys
+ * keep room for the widest note at their right, so they stay under his pointer when the row says "Press y again".
+ */
+static void ai_box_answers_say(const FENSTER *f, const ai_box_frame *fr, const char *row, int keys_len, ai_box_places *p)
+{
+ int x = fr->xa + (fr->xe - fr->xa - keys_len) / 2, noted = fr->xe - keys_len - AI_BOX_NOTE_WIDTH, i, k;
+
+ if (x > noted) x = noted;
+ if (x < fr->xa + 1) x = fr->xa + 1;
+ p->x = x;
+ for (i = 0; row[i] != '\0' && x + i < fr->xe; i++) {
+  int colour = f->fb->nr.fb;
+
+  for (k = 0; k < p->n; k++) {
+   if (i < p->at[k].at || i >= p->at[k].at + p->at[k].len) continue;
+   colour = i >= p->at[k].name_at && i < p->at[k].name_at + p->at[k].name_len ? f->fb->ns.fb : f->fb->nz.fb;
+  }
+  e_pr_char(x + i, fr->ye, (unsigned char)row[i], colour);
+ }
+}
+
 /**
  * ai_ask_box - The one box's own state: the rows it shows and where it sits,
  * which the layout owner places by rule and draws again on a resize.
@@ -10198,6 +10301,7 @@ typedef struct {
  int              ya_pref, width, top;
  int              placed;           /* the first placement used the caller's anchor */
  ai_box_frame     fr;               /* the frame the owner's place was asked for */
+ ai_box_places    places;           /* the answers of the key row, as drawn last */
  WpeBox           box;
 } ai_ask_box;
 
@@ -10241,9 +10345,12 @@ static void ai_box_put_row(int x, int y, const char *line, int col)
 static const char *ai_key_name(int c)
 {
  static char name[AI_KEY_WORD_MAX];
+ const WpeNetWord *w;
 
  if (c == WPE_CR || c == WPE_WR)
   return "Enter";
+ for (w = ai_box_words; w->word; w++)
+  if (w->key == c) return w->word;
  if (c >= ' ' && c < 0x7f)
   WPE_FMT_SHOWN(name, "%c", c);
  else
@@ -10251,8 +10358,14 @@ static const char *ai_key_name(int c)
  return name;
 }
 
+/** ai_key_word - The name of an answer's key, for the trace: opens, or what ai_key_name says. */
+static const char *ai_key_word(int key)
+{
+ return key == AI_CLICK_OPENS ? "opens" : ai_key_name(key);
+}
+
 /* What stands between two keys of a key row. */
-#define AI_BOX_KEY_GAP "  "
+#define AI_BOX_KEY_GAP WPE_NET_ROW_GAP
 
 /**
  * ai_box_key_row_compose - The key row with the note the question has to say.
@@ -10313,6 +10426,20 @@ static const char *ai_box_key_note(int unshown)
  return tail;
 }
 
+/** ai_box_places_trace - Write where the answers of the key row lie: its row, then key@column+cells.  @s: the box, drawn. */
+static void ai_box_places_trace(const ai_ask_box *s)
+{
+ char line[AI_BOX_KEY_ROW_MAX];
+ WpeFmtText t;
+ int i;
+
+ wpe_fmt_begin_shown(&t, line, sizeof line);
+ for (i = 0; i < s->places.n; i++)
+  wpe_fmt_add(&t, " %s@%d+%d", ai_key_word(s->places.at[i].key), s->places.x + s->places.at[i].at, s->places.at[i].len);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) return;
+ wpe_ai_trace("box %s places row=%d%s", s->spec->what, s->box.at.bx_bottom, line);
+}
+
 /**
  * ai_ask_box_draw - Draw the box: its frame and title, the rows from top, the key row.
  * @box: the one box's box, placed by the owner.
@@ -10329,6 +10456,7 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
  FENSTER *f = s->f;
  ai_box_frame fr = ai_ask_box_frame(s);
  char keys[AI_BOX_KEY_ROW_MAX], with_note[AI_BOX_KEY_ROW_MAX];
+ const char *note;
  int j, drawn = 0, unshown;
 
  if (wpe_box_frame(box, (char *)s->title, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb) != 0)
@@ -10347,8 +10475,11 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
  if (!wpe_ai_question_armed()) ai_box_unarmed_row(keys, sizeof keys);
  else if (unshown == 0)        WPE_FMT_SHOWN(keys, "%s", s->spec->hint);
  else                          ai_box_closed_row(keys, sizeof keys, unshown, s->spec);
- ai_box_key_row_compose(with_note, sizeof with_note, keys, ai_box_key_note(unshown), fr.xe - fr.xa - 1);
- ai_box_key_row_say(f, &fr, with_note);
+ note = ai_box_key_note(unshown);
+ ai_box_key_row_compose(with_note, sizeof with_note, keys, note, fr.xe - fr.xa - 1);
+ ai_box_places_find(&s->places, with_note, note, s->spec);
+ ai_box_answers_say(f, &fr, with_note, (int)strlen(keys), &s->places);
+ ai_box_places_trace(s);
  e_refresh();
  return WPE_BOX_DRAWN;
 }
@@ -10570,6 +10701,23 @@ static int ai_ask_box_closes(void *self)
  return ai_box_click_closes(&fr, -1);
 }
 
+/** ai_ask_box_place - The key whose words in the key row the pointer is on, or 0.  @self: the box. */
+static int ai_ask_box_place(void *self)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+ const ai_ask_box *s = self;
+ int i, at = e_mouse.x - s->places.x;
+
+ if (e_mouse.y != s->box.at.bx_bottom) return 0;
+ for (i = 0; i < s->places.n; i++)
+  if (at >= s->places.at[i].at && at < s->places.at[i].at + s->places.at[i].len) return s->places.at[i].key;
+#else
+ (void)self;
+#endif
+ return 0;
+}
+
 /**
  * ai_ask_box_says_its_keys - Tell the net which keys of the box mean yes.
  * @s: the box, open.
@@ -10588,6 +10736,7 @@ static void ai_ask_box_says_its_keys(ai_ask_box *s)
  is.enter_answers = !s->spec->enter_ignored;
  is.whole = ai_ask_box_whole;
  is.closes = ai_ask_box_closes;
+ is.place = ai_ask_box_place;
  is.self = s;
  wpe_ai_question_is(&is);
 }
@@ -13366,7 +13515,8 @@ static int g_ai_net_typing = 0;      /* a key it does not know came, and no seco
 static unsigned long g_ai_key_gen = 0;
 static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
-static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
+static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once until he presses another */
+static WpeNetRest g_ai_net_rest;          /* where he clicked last at the open question */
 #define AI_NO_ROWS (-1)
 static int g_ai_net_rows_from = AI_NO_ROWS;   /* the row of Messages the open question's rows begin with */
 static int g_ai_net_unread_said = 0;     /* a yes came before all it covers was on the screen */
@@ -13545,6 +13695,7 @@ static void ai_net_end(void)
  g_ai_net_settle_pending = 0;
  g_ai_net_rows_from = AI_NO_ROWS;
  g_ai_net_repeat_key = 0;
+ memset(&g_ai_net_rest, 0, sizeof g_ai_net_rest);
  g_ai_net_unread_said = 0;
  g_ai_net_in_pane = 0;
  g_ai_net_unasked = 0;
@@ -14235,7 +14386,7 @@ static WpeNetKey ai_net_key(int c)
   return WPE_NET_KEY_PREFIX;
  if (ai_key_moves(c))
   return WPE_NET_KEY_MOVE;
- if (g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c))
+ if (g_ai_net_state == WPE_NET_ASLEEP && (c == AI_CLICK_OPENS || ai_unasked_click(c)))
   return WPE_NET_KEY_CLICK_ON;
  if (!ai_key_is_text(c) && !ai_key_is_enter(c))
   return (c > 0 && c < ' ') || wpe_key_is_alt_letter(c) ? WPE_NET_KEY_FOREIGN : WPE_NET_KEY_OTHER;
@@ -14304,9 +14455,9 @@ static void ai_question_say_repeat(int c)
  char line[120];
  FENSTER *win;
 
- if (g_ai_net_repeat_key)
+ if (e_toupper(g_ai_net_repeat_key) == e_toupper(c))
   return;
- g_ai_net_repeat_key = c;
+ g_ai_net_repeat_key = c;             /* the key he pressed last, not one he has left */
  wpe_ai_trace("question ignored a key pressed again within a second");
  win = g_ai_net_in_pane ? ai_wait_box_window() : NULL;
  if (!win)
@@ -14461,6 +14612,45 @@ static int ai_net_take(WpeAsk *ask, int c)
 }
 
 /**
+ * ai_net_click - A click on the words of an answer is the answer's key.
+ * @c: what the reader returned.
+ *
+ * What the user gets: a click on "y allow" is the y, judged like the key.  The button has to be let go on the same
+ * answer.  A click at a cell he clicked before, where the row has since put another answer ("PgDn" gave way to
+ * "y allow"), is not aimed at that answer: the row names the key, and he clicks again after a second.
+ * Return: the key; 0 when the click is used up; else @c.
+ */
+static int ai_net_click(int c)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+ int x = e_mouse.x, y = e_mouse.y, key, counts;
+
+ if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
+  return c;                            /* a notice, nothing of his */
+ if (c > 0) g_ai_net_rest.known = 0;
+ if (c > 0 || !g_ai_net_is.place || !(e_mouse.b & AI_MOUSE_LEFT))
+  return c;
+ key = g_ai_net_is.place(g_ai_net_is.self);
+ counts = wpe_net_click_counts(&g_ai_net_rest, x, y, key, wpe_paint_key_after_silence());
+ if (key == 0)
+  return c;
+ g_ai_net_prefix = 0;                  /* a click ends Alt-A */
+ if (!e_hold_until_release("a click on an answer of the assistant's box") ||
+     g_ai_net_is.place(g_ai_net_is.self) != key)
+  return 0;
+ wpe_ai_trace("question answer clicked: %s", ai_key_word(key));
+ if (counts || ai_key_moves(key) || key == AI_CLICK_OPENS)
+  return key;
+ ai_question_say_repeat(key);
+ wpe_paint_quiet_restart();            /* clicks alone do not begin the second again */
+ return 0;
+#else
+ return c;
+#endif
+}
+
+/**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
  *
@@ -14481,7 +14671,8 @@ int wpe_ai_question_key(WpeAsk *ask)
   c = wpe_paint_ask_key(ask);
   if (c == WPE_RESIZE)
    return c;
-  c = ai_net_take(ask, c);
+  c = ai_net_click(c);
+  if (c != 0) c = ai_net_take(ask, c);
   if (c != 0)
    return c;
   if (g_ai_net_elsewhere) {

@@ -4,8 +4,10 @@
  * every key and holds what must be so whatever the table says: no yes from a sleeping question, from a key of
  * Alt-A, before all of it was seen, or inside the second.
  */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "linebuf.h"
 #include "../we_askkey.h"
@@ -202,10 +204,78 @@ static void every_cell(void)
  }
 }
 
+/* The keys with a name of the rows below, by numbers of their own. */
+enum { ESC = 1001, ENTER, PGUP, PGDN };
+static const WpeNetWord words[] = {
+ { "Esc", ESC, 0 }, { "Enter", ENTER, 0 }, { "PgUp", PGUP, 1 }, { "PgDn", PGDN, 1 }, { NULL, 0, 0 } };
+
+/* The rows the boxes show.  @under has, for each byte of the row, the key a click there is: E Esc, R Enter, U PgUp,
+   D PgDn, a letter itself, '.' nothing. */
+static const struct { const char *letters, *row, *under; } places[] = {
+ { "YN",   " y allow  n / Esc deny  PgUp/PgDn ",
+           ".YYYYYYY..NNNNEEEEEEEE..UUUUUDDDD." },
+ { "YF",   " y once  f this folder  n / Esc no ",
+           ".YYYYYY..FFFFFFFFFFFFF............." },
+ { "YNF",  " y once  f this folder  n / Esc no ",
+           ".YYYYYY..FFFFFFFFFFFFF..NNNNEEEEEE." },
+ { "YAN",  " y yes  a yes to all commands  n no  PgUp PgDn ",
+           ".YYYYY..AAAAAAAAAAAAAAAAAAAAA..NNNN..UUUUUDDDD." },
+ { "AFQ",  " Enter/A = Apply all    F = Review file-by-file    Q/Esc = Cancel ",
+           ".RRRRRRAAAAAAAAAAAAA....FFFFFFFFFFFFFFFFFFFFFFF....QQEEEEEEEEEEEE." },
+ { "YN",   " 12 lines not shown: PgDn  n / Esc deny ",
+           ".....................DDDD..NNNNEEEEEEEE." },
+ { "YN",   " all the yes and no words ",
+           ".........................." },
+ { "YN",   "", "" },
+};
+
+/** key_mark - The letter of @under for a key. */
+static char key_mark(int key)
+{
+ return key == ESC ? 'E' : key == ENTER ? 'R' : key == PGUP ? 'U' : key == PGDN ? 'D' : (char)toupper(key);
+}
+
+/** every_row_has_its_places - Each byte of each row is the key it names, or none. */
+static void every_row_has_its_places(void)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof places / sizeof *places; i++) {
+  char got[120];
+  WpeNetPlace p[8];
+  int k, n = wpe_net_row_places(places[i].row, places[i].letters, words, p, 8);
+
+  memset(got, '.', sizeof got);
+  got[strlen(places[i].row)] = '\0';
+  for (k = 0; k < n; k++)
+   memset(got + p[k].at, key_mark(p[k].key), (size_t)p[k].len);
+  if (strcmp(got, places[i].under)) fprintf(stderr, "%s\n%s\n", places[i].row, got);
+  check("a row's keys lie where it names them", !strcmp(got, places[i].under));
+  check("no more places than there is room for", wpe_net_row_places(places[i].row, places[i].letters, words, p, 1) <= 1);
+ }
+}
+
+/** the_click_at_rest - A click where he clicked before, on a key that came there since, is not at once an answer. */
+static void the_click_at_rest(void)
+{
+ WpeNetRest rest = { 0, 0, 0, 0, 0 };
+
+ check("the first click counts", wpe_net_click_counts(&rest, 5, 9, PGDN, 0));
+ check("the same again counts", wpe_net_click_counts(&rest, 5, 9, PGDN, 0));
+ check("another key under it does not, however long he waited", !wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
+ check("nor one more click at once", !wpe_net_click_counts(&rest, 6, 9, 'Y', 0));
+ check("nor the next", !wpe_net_click_counts(&rest, 6, 9, 'Y', 0));
+ check("after a second it does", wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
+ check("another place counts at once", wpe_net_click_counts(&rest, 20, 9, 'N', 0));
+ check("another row too", wpe_net_click_counts(&rest, 20, 8, 'Y', 0));
+}
+
 int main(void)
 {
  the_table();
  every_cell();
+ every_row_has_its_places();
+ the_click_at_rest();
  if (fails) { fprintf(stderr, "test_askkey: %d of %d failed\n", fails, rows); return 1; }
  printf("test_askkey: %d checks\n", rows);
  return 0;
