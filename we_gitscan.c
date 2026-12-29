@@ -518,10 +518,18 @@ static int gs_leads_to_folder(const char *dir, const char *name)
  return wpe_path_join(p, sizeof p, dir, name) == 0 && stat(p, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+/** gs_may_enter - May @dir/@name be entered, for git?  It asks for the right only, which a program's file has too. */
+static int gs_may_enter(const char *dir, const char *name)
+{
+ char p[WPE_PATH_SIZE];
+
+ return wpe_path_join(p, sizeof p, dir, name) == 0 && access(p, X_OK) == 0;
+}
+
 /**
  * gs_is_taken - Does git take @dir itself for a git folder?  Its own rule: a HEAD, which may be a link, even one
- * to nothing, and objects and refs, links or not, in the folder its commondir names.  One whose commondir cannot
- * be read here counts.
+ * to nothing, and objects and refs, links or not, that may be entered, in the folder its commondir names.  One
+ * whose commondir cannot be read here counts.
  */
 static int gs_is_taken(const char *dir)
 {
@@ -531,7 +539,7 @@ static int gs_is_taken(const char *dir)
  if (wpe_path_join(p, sizeof p, dir, GS_HEAD) != 0 || lstat(p, &st) != 0 || (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)))
   return 0;
  return gs_common_of(dir, common) == GS_UNREAD ||
-        (gs_leads_to_folder(common, GS_OBJECTS) && gs_leads_to_folder(common, GS_REFS));
+        (gs_may_enter(common, GS_OBJECTS) && gs_may_enter(common, GS_REFS));
 }
 
 /** gs_child_is_entry - Is @child a git folder of the bare shape? If so it is kept, and entered by a wide walk only. */

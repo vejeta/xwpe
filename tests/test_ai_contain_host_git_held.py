@@ -569,6 +569,9 @@ LED_AWAY = {
     "by a .git file with a blank": (SHARED + "cp .git/HEAD c/ && mkdir in && mv c 'in/ c' && printf 'gitdir:  c\\n' > in/.git", "in"),
     "by a HEAD that is a link": (SHARED + "ln -s refs/heads/master c/HEAD", "c"),
     "by objects that are a link": (SHARED + "cp .git/HEAD c/ && mv c/objects o && ln -s ../o c/objects", "c"),
+    "by objects and refs that are files": ("mkdir f && cp .git/HEAD f/ && echo x > f/objects && echo x > f/refs && "
+                                           "chmod +x f/objects f/refs && printf '[core]\\n\\trepositoryformatversion = 0\\n"
+                                           "[alias]\\n\\tzz = !echo RAN\\n' > f/config", "f"),
 }
 
 
