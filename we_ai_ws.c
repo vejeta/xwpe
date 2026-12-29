@@ -13307,6 +13307,50 @@ static void ws_commit_not_begun(void)
  "[ \"$H\" -ge \"$W\" ] || xargs -0 " WS_GIT_WORD " diff --quiet \"$C\" -- < \"$L\""
 
 /**
+ * ws_commit_begun_index - The commit is made: bring the index after it where the killed editor's git had not.
+ * @head: the head before that commit; @paths/@len: what it committed, each ended by a NUL.
+ *
+ * What the user gets: a git that was killed after it moved the branch leaves an index of before the commit, which
+ * reads as if he had staged the way back of all of it.  Only an entry that is still the old head's goes on, and only
+ * while that commit is the last one: anything else he staged himself.
+ */
+static void ws_commit_begun_index(const char *head, const char *paths, size_t len)
+{
+ static const char follow[] =
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && O=$(cat \"$" WS_ROOM_IN_VAR "/head\") && "
+  "{ [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD^)\" = \"$O\" ] || exit 0; } && "
+  "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && export O && "
+  "xargs -0 " WS_GIT_WORD " diff-tree -r -z --no-renames --name-only \"$O\" HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" "
+  "> \"$" WS_ROOM_OUT_VAR "/made\" && : > \"$" WS_ROOM_OUT_VAR "/behind\" && { [ -s \"$" WS_ROOM_OUT_VAR "/made\" ] || exit 0; } && "
+  "xargs -0 -n 1 sh -c '" WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet \"$O\" -- \"$1\"; "
+  "case $? in 0) printf \"%%s\\0\" \"$1\";; 1) ;; *) exit 255;; esac' sh < \"$" WS_ROOM_OUT_VAR "/made\" "
+  ">> \"$" WS_ROOM_OUT_VAR "/behind\" && { [ -s \"$" WS_ROOM_OUT_VAR "/behind\" ] || exit 0; } && "
+  "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$" WS_ROOM_OUT_VAR "/behind\" --pathspec-file-nul 2>&1";
+ char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE];
+ WsRoomInput in[2];
+ WsGitRoom use;
+ int rc = -1;
+
+ memset(in, 0, sizeof in);
+ memset(&use, 0, sizeof use);
+ use.in = in;
+ use.nin = 2;
+ in[0].leaf = "head";
+ in[0].bytes = head;
+ in[0].len = strlen(head);
+ in[1].leaf = "names";
+ in[1].bytes = paths;
+ in[1].len = len;
+ /* The form of a commit: it writes git's own folder also where a hook's git would write into a copy. */
+ if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, follow, q) == WPE_FMT_OK)
+  free(ws_git_run_with(WS_GITQ_MARKS, cmd, &rc, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use));
+ wpe_ai_trace("changeset commit begun index status=%d", rc);
+ if (rc != 0)
+  wpe_ai_message("[AI] your index may still be the one of before that commit: git did not bring it along. "
+                 "`git reset` does, and leaves your files as they are", WpeEditor->f[WpeEditor->mxedt]);
+}
+
+/**
  * ws_commit_begun_is_made - Did an earlier editor make the commit of this review before it was killed?
  * Return: 1 when the commit is in the branch; 0 when not, when none was begun or when git did not say.
  */
@@ -13341,6 +13385,11 @@ static int ws_commit_begun_is_made(void)
   free(ws_git_run_with(WS_GITQ_WHERE, cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, &use));
   made = wpe_ai_wait_scope_leave(&scope) == WPE_AI_WAIT_WHOLE && ws_git_reply_of_done(status) == WS_GIT_YES;      /* stopped: the review asks */
   wpe_ai_trace("changeset commit begun status=%d", status);
+  if (made) {
+   wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
+   ws_commit_begun_index(text, paths, (size_t)(text + len - paths));
+   (void)wpe_ai_wait_scope_leave(&scope);          /* stopped: the line above says what is left to do */
+  }
  }
  free(text);
  return made;
@@ -16444,6 +16493,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "%s" \
  "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
  "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
+ "%s" \
  "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
 
@@ -16453,11 +16503,13 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
 #define WS_SEAM_MOVE_REF   "X=$(" WS_GIT_WORD " commit-tree \"$TR\" $PA -m other) && " WS_GIT_WORD " update-ref HEAD \"$X\"; "
 #define WS_SEAM_OTHER_GIT  "B=$(echo x | " WS_GIT_WORD " hash-object -w --stdin) && " WS_GIT_WORD \
                            " update-index --add --cacheinfo 100644,$B,other-git.txt; "
+#define WS_SEAM_WAIT       "read -r HX < \"$G/xwpe-test-held\"; "
 #define WS_SEAM_ROOM       (WS_GIT_TEMPLATE_MAX)
 
 /**
- * ws_commit_seam - The shell the commit line runs at a named point, when a test asked for a failure there.
- * @point: "info" (before the index is written) or "ref" (before the branch is moved);
+ * ws_commit_seam - The shell the commit line runs at a named point, when a test asked for a failure or a wait there.
+ * @point: "info" (the index is held, and not written), "ref" (before the branch is moved) or "moved" (the branch has
+ * moved, the index has not);
  * @buf/@sz: receive the words.
  * Return: @buf, "" when no test asked for them: a normal editor runs nothing extra.
  */
@@ -16466,8 +16518,11 @@ static const char *ws_commit_seam(const char *point, char *buf, size_t sz)
  const char *text = "";
  int at_info = strcmp(point, "info") == 0;
  int at_ref = strcmp(point, "ref") == 0;
+ int at_moved = strcmp(point, "moved") == 0;
 
- if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_INFO) != 0) text = WS_SEAM_INFO;
+ if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_WAIT_HELD) != 0) text = WS_SEAM_WAIT;
+ else if (at_moved && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_WAIT_MOVED) != 0) text = WS_SEAM_WAIT;
+ else if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_INFO) != 0) text = WS_SEAM_INFO;
  else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF) != 0) text = WS_SEAM_MOVE_REF;
  else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF_INDEX) != 0) text = WS_SEAM_MOVE_REF WS_SEAM_OTHER_GIT;
  if (ws_git_expand(buf, sz, text) != 0) buf[0] = '\0';
@@ -16494,7 +16549,7 @@ typedef struct {
 static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *made)
 {
  char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
- char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM];
+ char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM];
  WsGitRoom use;
  int signing;
 
@@ -16502,7 +16557,8 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
  signing = ws_commit_signing(q);
  if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
-                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref)) != WPE_FMT_OK)
+                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref),
+                ws_commit_seam("moved", seam_moved, sizeof seam_moved)) != WPE_FMT_OK)
   return -1;
  memset(&use, 0, sizeof use);
  use.held = &s->room;
