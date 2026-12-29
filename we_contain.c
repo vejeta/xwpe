@@ -2642,6 +2642,8 @@ static int contain_argv_lock(ContainVec *a, const WpeContainView *v)
   return -1;
  if (v->lock == WPE_CONTAIN_LOCK_HOST && contain_vec_add2(a, WPE_LOCK_OPT_STEP, WPE_LOCK_STEP_NOBWRAP))
   return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_HOST && getpid() == WPE_CONTAIN_INIT_PID && contain_vec_add(a, WPE_CONTAIN_OPT_PARENT_FIRST))
+  return -1;
  if (v->lock_net_off && contain_vec_add(a, WPE_LOCK_OPT_NET_OFF))
   return -1;
  if (v->lock_no_unix && contain_vec_add(a, WPE_LOCK_OPT_NO_UNIX))
@@ -12478,6 +12480,27 @@ static int contain_dns_in_a_grant(const char *path)
 }
 
 /**
+ * contain_dns_command_writes - Is @path in a place the view shows a command writable?
+ * @path: a plain absolute path.
+ *
+ * The workspace, the editor's rooms, the folders the user granted and those a lane gives to write.
+ */
+static int contain_dns_command_writes(const char *path)
+{
+ char here[WPE_PATH_SIZE];
+ const char *workspace = contain_dns_start[0] ? contain_dns_start : getcwd(here, sizeof here);
+ char given[WPE_PATH_SIZE];
+ size_t i;
+
+ if (contain_writable_place_holds(path, workspace) || contain_dns_in_a_grant(path))
+  return 1;
+ for (i = 0; contain_lane && i < contain_lane->rw.n; i++)
+  if (contain_real(contain_lane->rw.v[i], given, sizeof given) == 0 && contain_inside(path, given))
+   return 1;
+ return 0;
+}
+
+/**
  * contain_dns_trusted_place - May the text of a resolver file at @path be taken as the system's?
  * @path: a place the walk of the file passes or ends in.
  *
@@ -12491,14 +12514,13 @@ static int contain_dns_in_a_grant(const char *path)
  */
 static int contain_dns_trusted_place(const char *path)
 {
- char plain[WPE_PATH_SIZE], here[WPE_PATH_SIZE];
- const char *workspace = contain_dns_start[0] ? contain_dns_start : getcwd(here, sizeof here);
+ char plain[WPE_PATH_SIZE];
 
  if (contain_dns_plain(path, plain, sizeof plain) != 0)
   return 0;
  if (contain_dns_trust_seam[0])
   return contain_inside(plain, contain_dns_trust_seam);
- if (contain_writable_place_holds(plain, workspace) || contain_dns_in_a_grant(plain))
+ if (contain_dns_command_writes(plain))
   return 0;
  if (geteuid() == 0)
   return 1;
@@ -12637,9 +12659,13 @@ static void contain_dns_own_signal(int sig)
 static void contain_dns_own_register(void)
 {
  static const int signals[] = { SIGTERM, SIGINT, SIGHUP };
+ static int registered;
  struct sigaction have, ours;
  size_t i;
 
+ if (registered)
+  return;                        /* a folder made anew: its end is seen to already */
+ registered = 1;
  atexit(contain_dns_own_drop);
  memset(&ours, 0, sizeof ours);
  ours.sa_handler = contain_dns_own_signal;
@@ -12650,6 +12676,26 @@ static void contain_dns_own_register(void)
 }
 
 /**
+ * contain_dns_own_base - The folder the private folder of this process is made in.
+ * @out, @n: receive it.  Return: 1 when there is one, else 0.
+ *
+ * The user's temporary folder, or where a command could write in that one (a project that keeps $TMPDIR
+ * inside itself) the first of the system's that no command can: what lies in our folder is shown to the
+ * command to read, and the end of the process follows its path to take it away.
+ */
+static int contain_dns_own_base(char *out, size_t n)
+{
+ size_t i;
+
+ if (wpe_tmp_base(out, n) < 0)
+  return 0;
+ for (i = 0; contain_dns_command_writes(out) && contain_lock_scratch[i]; i++)
+  if (wpe_path_copy(out, n, contain_lock_scratch[i]) != 0)
+   return 0;
+ return !contain_dns_command_writes(out);
+}
+
+/**
  * contain_dns_own_folder - The private folder of this process for the resolver file, made on first use.
  * @out, @n: receive it.  Return: 1 when there is one, else 0.
  */
@@ -12657,8 +12703,10 @@ static int contain_dns_own_folder(char *out, size_t n)
 {
  char base[WPE_PATH_SIZE], tpl[WPE_PATH_SIZE];
 
+ if (contain_dns_own[0] && contain_dns_command_writes(contain_dns_own))
+  contain_dns_own_drop();        /* made before this start's places were known: they hold it, so another is made */
  if (!contain_dns_own[0]) {
-  if (wpe_tmp_base(base, sizeof base) < 0 || wpe_path_join(tpl, sizeof tpl, base, CONTAIN_DNS_OWN_TEMPLATE) != 0 ||
+  if (!contain_dns_own_base(base, sizeof base) || wpe_path_join(tpl, sizeof tpl, base, CONTAIN_DNS_OWN_TEMPLATE) != 0 ||
       !mkdtemp(tpl) || wpe_path_copy(contain_dns_own, sizeof contain_dns_own, tpl) != 0)
    return 0;
   contain_dns_own_maker = getpid();

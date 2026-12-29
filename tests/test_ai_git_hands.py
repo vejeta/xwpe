@@ -5,6 +5,7 @@ box open when the question comes, closes the window, ends the session, or loses 
 Whatever he does, the settings are the old ones or the new ones, whole, only a yes writes them, and his own git
 works in the repository afterwards.
 """
+import ctypes
 import os
 import signal
 import threading
@@ -22,6 +23,8 @@ from wpe_driver import ALT, close_window_and_its_work, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
+LIBC = ctypes.CDLL(None, use_errno=True)
+MADE = 0x100                    # IN_CREATE
 ARROW_DOWN = "\033[B"
 ENTER = "\r"
 #: Settings enough for some pages, the last one a program.
@@ -96,8 +99,24 @@ def _at(s, word):
     raise AssertionError("%r is not on the screen:\n%s" % (word, _screen(s)))
 
 
-def test_the_mouse_on_the_box_and_beside_it_answers_nothing(tmp_path, home):
-    """The words of the answers, their neighbours, the text, the frame and the desk: the box stays as it is."""
+@pytest.mark.parametrize("words, code", [("y once", 0), ("n /", 1)])
+def test_a_click_on_an_answer_of_the_box_is_its_key(tmp_path, home, words, code):
+    run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s._drain(1.2)                   # a click in the box's first second is not taken for an answer
+        row, col = _at(s, "y once")     # "n /" may stand in the text above the answers too
+        _click(s, row, col + KEYS.index(words))
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=%d" % code in out and (config.read_text() == before) == (code == 1), out
+    _works(run.ws)
+
+
+def test_the_mouse_beside_the_answers_and_its_other_buttons_answer_nothing(tmp_path, home):
+    """The neighbours of the answers, the text, the frame and the desk, and on an answer all but the first button."""
     run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
     before = config.read_text()
     with run.editor() as s:
@@ -105,11 +124,11 @@ def test_the_mouse_on_the_box_and_beside_it_answers_nothing(tmp_path, home):
         _box(run, s)
         keys, col = _at(s, "y once")
         title, left = _at(s, BOX_TITLE)
-        spots = [(keys, col), (keys, col + 3), (keys, col - 2), (keys, col + KEYS.index("n /")),
-                 (keys, col + KEYS.index("Esc")), (keys, col + len(KEYS) + 1), (title, left), (title + 2, left),
+        answers = [(keys, col), (keys, col + 3), (keys, col + KEYS.index("n /")), (keys, col + KEYS.index("Esc"))]
+        spots = [(keys, col - 2), (keys, col + len(KEYS) + 1), (title, left), (title + 2, left),
                  (0, 0), (0, 12), (keys + 1, 2), (23, 5)]
-        for row, column in spots:
-            for button in (0, 1, 2, 64, 65):
+        for row, column in answers + spots:
+            for button in (1, 2, 64, 65) if (row, column) in answers else (0, 1, 2, 64, 65):
                 _click(s, row, column, button)
             assert BOX_TITLE in _screen(s) and not (run.ws / "plant.out").exists(), "%s:\n%s" % ((row, column), _screen(s))
         assert config.read_text() == before
@@ -248,13 +267,23 @@ def test_an_editor_killed_under_the_box_leaves_a_sound_repository(tmp_path, home
     _works(run.ws)
 
 
-def _kill_at_the_lock(pid, lock, over, done):
-    """End @pid with SIGKILL as soon as the file @lock is there; give up when @over is set."""
-    while not over.is_set():
-        if os.path.exists(lock):
-            os.kill(pid, signal.SIGKILL)
-            done.append(True)
-            return
+class _KillAtTheLock(threading.Thread):
+    """End @pid with SIGKILL as the lock of the settings in the folder @git is made.
+
+    The system tells of it: on a busy machine the write can be over between two looks for the file."""
+
+    def __init__(self, pid, git):
+        super().__init__(daemon=True)
+        self.pid, self.done = pid, False
+        self.fd = LIBC.inotify_init()
+        assert self.fd >= 0 and LIBC.inotify_add_watch(self.fd, str(git).encode(), MADE) >= 0
+        self.start()
+
+    def run(self):
+        while not self.done:
+            if b"config.lock\0" in os.read(self.fd, 65536):
+                os.kill(self.pid, signal.SIGKILL)
+                self.done = True
 
 
 def test_an_editor_killed_in_the_write_leaves_whole_settings_and_no_lock(tmp_path, home):
@@ -262,21 +291,18 @@ def test_an_editor_killed_in_the_write_leaves_whole_settings_and_no_lock(tmp_pat
     that would stop his every next `git config` is gone.  tests/test_gitlock.c holds each moment of the write."""
     value = "v" * 9000
     run, config = _asking(tmp_path, home, "git config user.name " + value + "; echo act=$?")
-    before, done, over = config.read_text(), [], threading.Event()
+    before = config.read_text()
     with run.editor() as s:
         run.ask(s)
         _box(run, s)
         while KEYS not in _screen(s):
             s.key(PAGE_DOWN, delay=0.2)
         s.owned.expect_crash(signal.SIGKILL)
-        killer = threading.Thread(target=_kill_at_the_lock,
-                                  args=(s.proc.pid, str(run.ws / ".git" / "config.lock"), over, done))
-        killer.start()
-        s.key("y", delay=3.0)
-        over.set()
-        killer.join()
+        killer = _KillAtTheLock(s.proc.pid, run.ws / ".git")
+        s.key("y", delay=0.2)
+        killer.join(WAIT_S)
         s._drain(3.0)
-    assert done, "the lock was never seen"
+    assert killer.done, "the lock was never made"
     now = config.read_text()
     assert now == before or now == before + "[user]\n\tname = " + value + "\n", len(now)
     _works(run.ws)

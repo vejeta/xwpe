@@ -445,6 +445,46 @@ def _standin_namespace_orphan(pid_file, go):
     sys.exit(0)
 
 
+def _standin_sandbox_editor():
+    """An editor with a sandbox under it: the first process of a new pid
+    namespace, in a session of its own, that the kernel ends with the editor
+    as it ends bubblewrap's.  Says that process's pid."""
+    try:
+        os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWPID)
+    except (AttributeError, OSError):
+        sys.exit(NAMESPACE_REFUSED)
+    child = os.fork()
+    if child == 0:
+        os.setsid()
+        ctypes.CDLL(None).prctl(gui_owner.PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+        _let_go_of_streams()
+        _wait_forever()
+    _say("%s%d" % (GRANDCHILD_LINE, child))
+    _wait_forever()
+
+
+def _standin_slow_collector(sandbox, ready, go):
+    """A process that keeps the kernel from taking a sandbox down.
+
+    It puts a child into the pid namespace of @sandbox and collects it only
+    once @go is released.  The kernel ends a namespace's first process only
+    when every other one in it has been collected, so until then a killed
+    @sandbox is on its way out and still there, as one is whose file system
+    waits for a busy disk."""
+    for kind, flag in (("user", os.CLONE_NEWUSER), ("pid", os.CLONE_NEWPID)):
+        fd = os.open("/proc/%s/ns/%s" % (sandbox, kind), os.O_RDONLY)
+        os.setns(fd, flag)
+        os.close(fd)
+    child = os.fork()
+    if child == 0:
+        _wait_forever()
+    with open(ready, "wb") as pipe:
+        pipe.write(b"x")
+    _block_until_released(go)
+    os.waitpid(child, 0)
+    sys.exit(0)
+
+
 # The word that keeps the apart-child stand-in running after it has started
 # its child (an editor); without it the stand-in ends (a tool).
 STAY_WORD = "stay"
@@ -500,6 +540,10 @@ def _run_standin(argv):
     """Dispatch this file run as a program."""
     if argv[:1] == ["--namespace-orphan"] and len(argv) == 3:
         _standin_namespace_orphan(*argv[1:])
+    if argv == ["--sandbox-editor"]:
+        _standin_sandbox_editor()
+    if argv[:1] == ["--slow-collector"] and len(argv) == 4:
+        _standin_slow_collector(*argv[1:])
     if argv[:1] == ["--apart-child"] and len(argv) in (3, 4):
         _standin_apart_child(argv[1], argv[2], "".join(argv[3:]))
     if argv == ["--exits-with-status"]:
@@ -549,7 +593,8 @@ def _run_standin(argv):
                      "| --crasher COMM "
                      "| --crasher-apart COMM GO | --orphan-maker SEEN GO "
                      "| --orphan-in-group COMM | --namespace-orphan PID_FILE GO "
-                     "| --apart-child PID_FILE GO [stay] | --exits-with-status "
+                     "| --sandbox-editor | --slow-collector PID READY GO "
+                     "| --apart-child PID_FILE GO [stay]| --exits-with-status "
                      "| --popen-before-begin OUT_DIR "
                      "| --sleeper | --env-names | --record DIR [ARG...] "
                      "| --print-env NAME...\n")
@@ -665,6 +710,50 @@ def test_end_names_and_ends_a_grandchild_left_in_its_own_session(owner, tmp_path
     leak_file = owner.write_leak_file()
     with open(leak_file, encoding="utf-8") as fh:
         assert "pid %d comm %s" % (grandchild, LEAK_COMM) in fh.read()
+
+
+# How long the kernel is kept from taking the row's sandbox down: longer than
+# the sweep takes to look, shorter than it waits for an end that has begun.
+TAKING_DOWN_S = 0.5
+
+
+# @scenario SC-harness-owner-01
+@needs("fact:namespaces")
+def test_a_sandbox_the_kernel_is_still_taking_down_is_not_left_behind(
+        owner, tmp_path, request, monkeypatch):
+    """The editor's end killed its sandbox, and the kernel needs a while to
+    take it down: the sweep waits for that end and the row passes.  Seen when
+    a sandbox's file system waited for a busy disk: the row said that the
+    editor left a process behind, which it had ended."""
+    monkeypatch.setattr(gui_owner, "LEFTOVER_GRACE_S", 0)
+    go = _GoPipe(tmp_path / "go", request)
+    editor = _start_standin(owner, tmp_path, request, ["--sandbox-editor"])
+    sandbox = _wait_grandchild(editor)
+    ready = _GoPipe(tmp_path / "ready", request)
+    holder = owner.launch(STANDIN + ["--slow-collector", str(sandbox), str(ready), str(go)],
+                          gui_owner.tool_env(), None, str(tmp_path), "tool",
+                          "what keeps the sandbox from being taken down")
+    letting = threading.Thread(target=_release_after, args=(editor, go))
+    try:
+        _block_until_released(str(ready))
+        letting.start()
+        editor.end()
+        assert procinfo.run_state(sandbox) == procinfo.GONE
+    finally:
+        go.release()
+        letting.join()
+        try:
+            assert holder.proc.wait(gui_owner.scaled(READY_S)) == 0
+        finally:
+            holder.end()
+
+
+def _release_after(editor, go):
+    """Release @go TAKING_DOWN_S after @editor has ended."""
+    gui_owner.wait_for(lambda: procinfo.run_state(editor.pid) in (procinfo.GONE, procinfo.ZOMBIE),
+                       "the stand-in editor to end", READY_S)
+    gui_owner.hold_for(TAKING_DOWN_S, "the kernel is still taking the sandbox down")
+    go.release()
 
 
 # @scenario SC-harness-owner-02

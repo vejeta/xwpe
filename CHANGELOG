@@ -31,7 +31,19 @@ Bugs fixed in 1.6.x:
   Grep passes a single file mounted from such a mount, where it hung, and a
   folder mounted anew is listed again however often the old one was asked.
   Rows: tests/test_dead_mount.py, tests/test_far_walks.py.
-
+* Ending a debug session cannot end another program of yours: when the program
+  you were debugging had already ended and the system had given its process
+  number to something else, Quit could stop that other program.  Rows:
+  tests/test_child.c.
+* When the editor is the only program of a container (docker run -it image wpe)
+  and bubblewrap is not there, a background program that a command of the
+  assistant's left running in a session of its own now ends with the command,
+  as it does everywhere else.  Before, it ran on and could still change your
+  files.  Rows: tests/test_ai_contain_end_all.py.
+* What a crashed editor left is recovered at the next start also when the
+  program that started that editor has not taken notice of its end yet (a
+  terminal or a container that waits for nobody).  Before, the editor counted as
+  still running, and its record was left alone.  Rows: tests/test_journal.c.
 * The answers in the bottom row of the assistant's boxes ("y allow", "n / Esc
   deny", "PgDn") can be clicked: they look like a dialog's buttons, and a click is
   the same as the key.  It says yes only when the key would, and a pointer left
@@ -296,6 +308,8 @@ Bugs fixed in 1.6.x:
 * A login in pip.conf of a mise, asdf, uv or pyenv virtualenv Python, in
   Volta's npm, pnpm's global folder or SDKMAN's Maven settings.xml is hidden
   from sandboxed commands.
+* With TMPDIR inside the workspace, a command run by xwpe-contain could change
+  the file its name lookups are read from.
 * A sandboxed command could open another repository of yours through a .git
   file or commondir planted inside the workspace.
 * Logins inside Volta, nvm, pnpm and pyenv installs are hidden from sandboxed

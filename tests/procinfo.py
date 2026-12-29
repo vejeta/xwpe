@@ -383,6 +383,32 @@ def choose_next_pid(number):
     return True
 
 
+PROC_STAT_FLAGS = 6     # index of the kernel's flags word in _proc_stat_fields
+PF_EXITING = 0x4        # include/linux/sched.h: the process is inside its exit
+PENDING_LINES = ("SigPnd:", "ShdPnd:")   # signals sent and not taken yet: the thread's, the process's
+
+
+def death_under_way(pid):
+    """True when pid has been killed and the kernel is still taking it down.
+
+    Its SIGKILL waits for a system call that cannot be broken off, or it is
+    already inside its exit (the first process of a sandbox whose file system
+    is written out to a busy disk).  Nothing can be asked of it any more and
+    it will be gone.  False where the system does not show it (Linux only)."""
+    fields = _proc_stat_fields(pid)
+    if fields is None or fields[0] == ZOMBIE:
+        return False
+    if int(fields[PROC_STAT_FLAGS]) & PF_EXITING:
+        return True
+    kill_bit = 1 << (signal.SIGKILL - 1)
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "status")) as f:
+            return any(int(line.split()[1], 16) & kill_bit
+                       for line in f if line.startswith(PENDING_LINES))
+    except OSError:
+        return False
+
+
 def thread_blocked_mask(pid, name):
     """The signals blocked in the thread of pid called @name, as the number
     whose bit n - 1 is signal n, or None when the process has no such thread

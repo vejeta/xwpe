@@ -250,6 +250,25 @@ def test_a_lane_leaves_no_folder_of_its_own_behind_when_it_ends_and_when_a_signa
     assert folders() == [], "a lane ended by a signal left its folder: %r" % folders()
 
 
+# @scenario SC-ai-contain-lookups-lane-folder
+@pytest.mark.parametrize("place", ["the workspace", "a folder given to write"])
+def test_a_command_never_reaches_the_lanes_own_folder_where_the_temporary_folder_is_shown_writable(
+        face, workspace, tmp_path, place):
+    """$TMPDIR may lie where the command writes (a project that keeps its temporary files inside itself).  The
+    lane then makes its folder elsewhere: a command that can write there could change the file its names are
+    read from, or put a link in the folder's place that the lane's end would follow."""
+    given = tmp_path / "given"
+    given.mkdir()
+    scratch = (workspace if place == "the workspace" else given) / "lane-tmp"
+    scratch.mkdir()
+    look = "ls -A %s; cat /etc/resolv.conf" % scratch
+    done = face(["--workspace", str(workspace), "--rw", str(given), "--net", "open", "--", "/bin/sh", "-c", look],
+                env={"TMPDIR": str(scratch)})
+    assert done.returncode == 0, done.stderr
+    assert "xwpe-names" not in done.stdout, "the command sees the lane's own folder where it can write: " + done.stdout
+    assert done.stdout == FORWARDED, "the command reads another resolver file than ours: " + done.stdout
+
+
 # @scenario SC-ai-contain-lookups-lane-tmp
 def test_a_lane_with_a_temporary_folder_that_cannot_be_used_still_gets_names(face, workspace, tmp_path):
     folder = tmp_path / "stubface"

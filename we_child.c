@@ -172,6 +172,8 @@ typedef struct {
                                         lost or never made.  Read only when @kept */
  long keep_pid;                      /* the keeper's number, 0 until it was read: never signalled, only
                                         left out of a look at the group */
+ WpeProcidMark mark;                 /* NAMED only: which process the number meant when it was heard */
+ volatile sig_atomic_t held;         /* NAMED only: what holds that process (wpe_procid_hold_marked) */
  long due_ms;                    /* the next step or look, or WPE_CHILD_REST_NO_DUE */
  long kill_ms;                       /* while the record is ending: when its grace is over */
  long serial;                        /* the order records were opened in */
@@ -1760,9 +1762,11 @@ static int wpe_child_rest_number_reused(const WpeChildRest *r)
  * editor's end reaches it.
  * @r: a record, free or open.
  *
- * Async-signal-safe: reads sig_atomic_t fields once and calls kill() and
- * send() only.  A named process is signalled alone, a group as a group, and a
- * group whose leader has been reaped through its keeper.  The id is read
+ * Async-signal-safe: reads sig_atomic_t fields once and makes plain system
+ * calls only.  A named process is signalled alone, and only through what holds
+ * it: its number cannot be looked up here, so without that nothing is sent.  A
+ * group is signalled as a group, and one whose leader has been reaped through
+ * its keeper.  The id is read
  * before anything else and a free record has none, so a record the main loop
  * is closing is either whole or skipped.
  */
@@ -1775,7 +1779,7 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
   return;
  if (kind == WPE_CHILD_REST_NAMED)
  {
-  kill(id, SIGKILL);
+  (void)wpe_procid_signal_held(r->held, SIGKILL);
   return;
  }
  if (!wpe_child_rest_ended_with_editor(r->policy, r->state))
@@ -1796,7 +1800,7 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
  * signals reach it alone (the build server's launcher) keeps its group.
  * Then each open record of a group whose leader is gone, or whose end was
  * asked: what a user's program left running (LEFT) stays.
- * Async-signal-safe: reads sig_atomic_t fields and calls kill() only.
+ * Async-signal-safe: reads sig_atomic_t fields and makes plain system calls.
  */
 void wpe_child_end_from_handler(void)
 {
@@ -2159,7 +2163,21 @@ static int wpe_child_rest_empty(WpeChildRest *r)
   return(1);
  if (r->kind == WPE_CHILD_REST_GROUP)
   return(!wpe_child_group_has_members(id, r, &r->runs));
- return(wpe_child_number_gone(id));
+ return(wpe_child_number_gone(id) || !wpe_procid_marked_there(&r->mark, r->held));
+}
+
+/**
+ * wpe_child_rest_signal_named - Send @sig to the process a NAMED record
+ * marked, and never to another that has its number by now.
+ * @r: an open record of a named process.
+ * @sig: the signal.
+ */
+static void wpe_child_rest_signal_named(const WpeChildRest *r, int sig)
+{
+ if (wpe_procid_signal_marked(&r->mark, r->held, sig) == 0)
+  wpe_child_trace_end_signal(sig, (int)r->id);
+ else
+  wpe_child_rest_trace(r, "not signalled");
 }
 
 /**
@@ -2183,15 +2201,20 @@ static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 
  if (target <= 0)
   return;
+ if (r->kind == WPE_CHILD_REST_NAMED)
+ {
+  wpe_child_rest_signal_named(r, sig);
+  return;
+ }
  WpeChildSignalBlock(&saved);
- if (r->kind == WPE_CHILD_REST_GROUP && r->kept)
+ if (r->kept)
   by_number = wpe_child_leader_is_ours(target);
  else
   by_number = !wpe_child_rest_number_reused(r);
  if (by_number)
  {
   wpe_child_trace_end_signal(sig, target);
-  kill(r->kind == WPE_CHILD_REST_GROUP ? -target : target, sig);
+  kill(-target, sig);
  }
  else if (wpe_child_keeper_tell(r, sig))
   wpe_child_trace_end_signal(sig, target);
@@ -2211,6 +2234,9 @@ static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 static void wpe_child_rest_close(WpeChildRest *r)
 {
  r->id = 0;
+ if (r->kind == WPE_CHILD_REST_NAMED && r->held >= 0)
+  close(r->held);
+ r->held = WPE_PROCID_UNPINNED;
  wpe_child_keeper_drop(r);
  r->kept = 0;
  r->keep_fd = WPE_CHILD_NO_FD;
@@ -2412,19 +2438,23 @@ static WpeChildRest *wpe_child_rest_open(int id, int policy, const char *what)
 
 /**
  * wpe_child_rest_open_named - Open the record of a process a child named.
- * @pid: the process; @what: the child that named it.
+ * @mark: the process; @held: what holds it, the record's to close from here
+ * on; @what: the child that named it.
  *
  * Its end is followed on the same ladder as a group's, but it is signalled
  * alone, and it is ended with the editor like anything whose end was asked.
  * Return: the record, or NULL when none is free.
  */
-static WpeChildRest *wpe_child_rest_open_named(int pid, const char *what)
+static WpeChildRest *wpe_child_rest_open_named(const WpeProcidMark *mark, int held,
+                                               const char *what)
 {
  WpeChildRest *r = wpe_child_rest_free_record();
 
  if (!r)
   return(NULL);
- wpe_child_rest_fill(r, pid, WPE_CHILD_REST_NAMED, WPE_CHILD_REST_WITH_LEADER, what);
+ r->mark = *mark;
+ r->held = held;                  /* before the id: the handlers read it once they see the record */
+ wpe_child_rest_fill(r, (int)mark->pid, WPE_CHILD_REST_NAMED, WPE_CHILD_REST_WITH_LEADER, what);
  return(r);
 }
 
@@ -5835,11 +5865,24 @@ int wpe_child_rest_gone(int id)
  return(wpe_child_rest_look_one(r));
 }
 
+#define WPE_CHILD_NAMED_OTHER_FMT "child named id=%ld -> not signalled: its number is another process's, or its start cannot be read"
+
+/** wpe_child_named_left_alone - Trace that a named process was sent nothing: @pid, its number. */
+static void wpe_child_named_left_alone(long pid)
+{
+ char line[WPE_CHILD_LINE_MAX];
+
+ if (!wpe_child_trace_hook)
+  return;
+ (void)WPE_FMT_SHOWN(line, WPE_CHILD_NAMED_OTHER_FMT, pid);
+ wpe_child_trace_hook(line);
+}
+
 /**
  * wpe_child_end_named - End a process the editor did not start but was
  * told about, without waiting for it.
- * @pid: the process a child named (a debug adapter's program, from its
- * `process` event); @polite_sig: as for wpe_child_end, WPE_CHILD_NO_SIGNAL
+ * @mark: the process a child named (a debug adapter's program, from its
+ * `process` event), marked when it was named; @polite_sig: as for wpe_child_end, WPE_CHILD_NO_SIGNAL
  * when the child was already asked to end it.
  *
  * Quit of a debug session whose adapter does not end the program it was
@@ -5848,21 +5891,33 @@ int wpe_child_rest_gone(int id)
  * children, so it does not run on after the session (or after the editor).
  * Only that process is signalled, never its group: it may share one with a
  * server other editors use.  One that has ended needs nothing, and neither
- * init nor the editor itself is ever signalled, whatever a child says.
+ * init nor the editor itself is ever signalled, whatever a child says.  The
+ * program is not the editor's child, so its number can be another program's
+ * by now: that one is left alone (wpe_procid_hold_marked).
  */
-void wpe_child_end_named(int pid, int polite_sig)
+void wpe_child_end_named(const WpeProcidMark *mark, int polite_sig)
 {
+ int pid = (int)mark->pid;
  WpeChildRest *r;
  long now;
+ int held;
 
  if (pid <= WPE_CHILD_INIT_PID || pid == (int)getpid() || kill(pid, 0) != 0)
   return;
+ held = wpe_procid_hold_marked(mark);
+ if (held == WPE_PROCID_ANOTHER)
+ {
+  wpe_child_named_left_alone(mark->pid);
+  return;
+ }
  if (polite_sig != WPE_CHILD_NO_SIGNAL)
-  kill(pid, polite_sig);
- r = wpe_child_rest_open_named(pid, NULL);
+  (void)wpe_procid_signal_marked(mark, held, polite_sig);
+ r = wpe_child_rest_open_named(mark, held, NULL);
  if (!r)
  {
-  kill(pid, SIGKILL);
+  (void)wpe_procid_signal_marked(mark, held, SIGKILL);
+  if (held >= 0)
+   close(held);
   return;
  }
  now = wpe_child_now_ms();

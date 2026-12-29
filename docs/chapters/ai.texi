@@ -1886,7 +1886,9 @@ machine's resolver and the ordinary lookup, and the report says @samp{dns=off};
 a program that asks a public name server by its address can still look a name
 up, because the routes cannot tell ports apart: turn web access off to stop all
 of it.  A lane (@command{xwpe-contain}) keeps its resolver file in a folder of
-its own, so off and the forward mean the same there as in the editor.  With the
+its own, so off and the forward mean the same there as in the editor.  That
+folder lies in your @env{TMPDIR}, or in @file{/tmp} or @file{/var/tmp} when
+@env{TMPDIR} is inside a folder the command can write.  With the
 network open the command reads our file or none as @file{/etc/resolv.conf}.  The
 address names are forwarded to is taken only from a file no command can have
 written: when the link leads to, or through, the workspace, a folder you

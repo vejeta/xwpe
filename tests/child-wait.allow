@@ -24,11 +24,13 @@ test_child.c|SIGALRM|2|keep|the signal of that row, taken and put back
 test_childsafe.c|waitid|1|keep|peeks, with WNOWAIT, at how a released child exited before the owner reaps it, to read whether the report pipe's closing killed it
 test_childsafe.c|waitpid|4|keep|reaps the children the test forked itself, to read how the program ended after the child path ran
 test_ai_contain_face.c|poll|1|keep|the hook that raises the stop signal just before the face's wait for room on a full output pipe, then calls the real poll: it is the case's own seam, no wait of its own
+test_ai_contain.c|waitpid|1|keep|reaps the copies of itself the row forked into a process namespace of their own, where one is process 1, to read what they found
 test_ai_contain.c|waitid|1|keep|peeks at an ended shell with WNOWAIT, so the row knows it has exited while the owner's report of its end is still owed
 test_ai_contain.c|poll|1|keep|bounded look at the owner's wake pipe, as a caller that waits for its own answer does: the row learns a start's end from the owner's slot, which a wait on the loop would report instead
 test_childsig.c|poll|1|keep|bounded wait (DEATH_WAIT_MS) for the pipe a dead parent's child holds, the row that checks the parent-death signal
 test_childsig.c|wait|1|keep|collects the fakes of the row after the read under test returned
 test_ai_ckfolder.c|wait|1|keep|collects the children the row forked itself, which claimed one folder at one moment, to count how many got it
+test_journal.c|waitid|1|keep|peeks, with WNOWAIT, at a child that has ended, which stays not waited for: such an editor is the case being proved
 test_journal.c|waitpid|1|keep|reaps the child the row forked itself, whose word must not name a living program afterwards
 test_childsig.c|waitpid|1|keep|reaps the middle process of the parent-death row to read its status
 test_dap.c|poll|3|keep|the test plays the adapter on a socket or a pipe: it waits, bounded, for the engine's request
