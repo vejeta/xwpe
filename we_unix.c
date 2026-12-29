@@ -2376,13 +2376,12 @@ static int e_err_save_home_is_quick(long ms)
 static void e_err_save_all_ahead(ECNT *cn, const FENSTER *saving)
 {
  long begun = wpe_end_clock_ms();
- int i;
+ int i, saved = e_window_slot(cn, saving);
 
- for (i = 0; i <= cn->mxedt; i++)
-  if (cn->f[i] == saving)
-   e_err_save_one_ahead(cn->f[i], i);
+ if (saved >= 0 && saved <= cn->mxedt)
+  e_err_save_one_ahead(cn->f[saved], saved);
  for (i = 0; i <= cn->mxedt && wpe_end_clock_ms() - begun < E_ESV_AHEAD_MS; i++)
-  if (cn->f[i] != saving && e_err_save_wanted(cn->f[i]))
+  if (i != saved && e_err_save_wanted(cn->f[i]))
    e_err_save_one_ahead(cn->f[i], i);
 }
 
