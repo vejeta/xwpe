@@ -12,12 +12,14 @@ one after it (so a row can tell that an engine ended at its record never went on
 """
 import json
 import os
+import pathlib
 import socket
 
 import procinfo
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_until, wait_screen
+from host_tools import needs
+from wpe_driver import WpeSession, ALT, home_beside, pane_text_with_history, wait_until, wait_screen
 
 pytestmark = requires("enable-ai")
 
@@ -309,17 +311,19 @@ def _start_the_queued_request_after_the_review(s, tmp_path, eng):
 
 
 def _web_engine(tmp_path, reply, later="done"):
-    """A stand-in that asks for @reply first and says @later afterwards, the web on; (engine, xwperc)."""
+    """A stand-in that asks for @reply first and says @later afterwards, the web on; (engine, xwperc).  The user's
+    home lies beside the workspace: a command is refused where the workspace holds it."""
     eng = Engine(tmp_path, _record(tools=["Read"]), reply=reply, later=later)
-    cfg = tmp_path / ".config" / "xwpe"
-    cfg.mkdir(parents=True, exist_ok=True)
+    eng.home = home_beside(tmp_path)
+    cfg = pathlib.Path(eng.home) / ".config" / "xwpe"
+    cfg.mkdir(parents=True)
     (cfg / "xwperc").write_text("[Programming]\nAIWeb : on\n")
     return eng, cfg / "xwperc"
 
 
 def _web_session(tmp_path, eng, **env):
     return WpeSession(str(tmp_path), SEED, rows=TALL,
-                      env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="auto", **env))
+                      env_extra=eng.env(XWPE_AI_AGENT_ENGINE="builtin", XWPE_AI_POLICY="auto", HOME=eng.home, **env))
 
 
 # @scenario SC-ai-sandbox-webswitch-16
@@ -351,6 +355,7 @@ def test_the_web_turned_off_ends_the_command_that_holds_it(tmp_path):
 
 
 # @scenario SC-ai-sandbox-webswitch-18
+@needs("fact:namespaces")
 def test_a_command_whose_network_is_closed_runs_on_when_the_web_is_turned_off(tmp_path):
     """After a read the command runs with no network: the switch has nothing of it to take back."""
     gate, done = tmp_path / "command.gate", tmp_path / "command-done"

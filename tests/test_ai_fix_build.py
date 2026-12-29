@@ -15,7 +15,8 @@ import subprocess
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, OwnWaySession, ALT, WPE_BIN, wait_answering_asks, wait_box_keys, wait_until
+from wpe_driver import (WpeSession, OwnWaySession, ALT, WPE_BIN, home_beside, wait_answering_asks, wait_box_keys,
+                        wait_until)
 
 MAKEFILE = ("all:\n"
             "\t@test -f ok.flag && echo BUILD OK || "
@@ -36,7 +37,7 @@ def test_fix_build_loop(tmp_path):
     (tmp_path / "Makefile").write_text(MAKEFILE)
     trace = tmp_path / "b.trace"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
-           "XWPE_AI_MOCK_REPLY": TURNS, "XWPE_AI_TRACE": str(trace)}
+           "XWPE_AI_MOCK_REPLY": TURNS, "XWPE_AI_TRACE": str(trace), "HOME": home_beside(tmp_path)}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
@@ -66,7 +67,8 @@ def test_build_and_fix_ends_and_starts_again_however_he_leaves_its_review(tmp_pa
     (tmp_path / "Makefile").write_text(MAKEFILE)
     trace = tmp_path / "b.trace"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
-           "XWPE_AI_MOCK_REPLY": TURNS + "@@TURN@@TOOL run_command make@@TURN@@DONE it builds", "XWPE_AI_TRACE": str(trace)}
+           "XWPE_AI_MOCK_REPLY": TURNS + "@@TURN@@TOOL run_command make@@TURN@@DONE it builds", "XWPE_AI_TRACE": str(trace),
+           "HOME": home_beside(tmp_path)}
     said = lambda what: gui_owner.trace_text(trace).count(what)                # noqa: E731
     with OwnWaySession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env, filename="t.c") as s:
         s._drain(0.5)

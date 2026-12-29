@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from build_config import requires
-from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_answering_asks, wait_until
+from wpe_driver import ALT, WpeSession, home_beside, pane_text_with_history,wait_answering_asks, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -107,7 +107,8 @@ class Stand(threading.Thread):
 
 def _env(tmp_path, srv, **more):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": srv.proto, "XWPE_AI_ENDPOINT": srv.url, "XWPE_AI_MODEL": "m",
-           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "XWPE_AI_API_KEY": "k"}
+           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "XWPE_AI_API_KEY": "k",
+           "HOME": home_beside(tmp_path)}    # outside the workspace, or a system with no bubblewrap refuses commands
     env.update(more)
     return env
 
