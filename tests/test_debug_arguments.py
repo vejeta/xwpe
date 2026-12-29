@@ -231,8 +231,7 @@ def test_a_folders_words_are_words_and_nothing_else(tmp_path, debugger):
 
 
 NEXT_PAGE = "\033[6~"
-PAGES_MAX = 30
-READ_FIRST = 1.2
+PRESSES_MAX = 60
 GDB_WORDS = 400
 LONG = ["word%04d" % i for i in range(700)]       # longer than the longest path
 
@@ -249,12 +248,14 @@ def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
         s.key(CTRL_G, "r", delay=1.0)
         assert wait_screen(s, "Command from ./xwperc", tmo=START_WAIT), _screen(s)
         shown = _screen(s)
-        for _ in range(PAGES_MAX):               # Run it is offered on the last page
+        page = 2
+        for _ in range(PRESSES_MAX):             # Run it is offered on the last page
             if "Run it" in _screen(s):
                 break
-            s._drain(READ_FIRST)                 # a page just drawn takes no key yet
-            s.key(NEXT_PAGE, delay=0.4)
-            shown += _screen(s)
+            s.key(NEXT_PAGE, delay=0.4)          # too early a press is asked for again
+            if wait_screen(s, "Page %d of" % page, tmo=1):
+                shown += _screen(s)
+                page += 1
         assert not [w for w in words if w not in shown], shown[-2000:]
         s.key(RUN_IT, delay=1.0)
         got = p.words() if _wait(s, lambda: p.words() is not None, 10) else p.run_on(s)
