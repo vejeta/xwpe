@@ -11,11 +11,9 @@
    read through wpe_paint_modal_getch, so what arrives behind the box is shown
    after it closes, as for every box. */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "edit.h"
 #include "we_buffer.h"
@@ -24,9 +22,8 @@
 #include "we_fmt.h"
 #include "we_layout.h"
 #include "we_paint.h"
-#include "we_path.h"
-#include "we_read.h"
 #include "we_symwin.h"
+#include "we_walk.h"
 #include "we_winkind.h"
 
 /* The list shows this many rows under the input row. */
@@ -43,7 +40,9 @@
 #define PALETTE_FILES_MAX 4000
 #define PALETTE_FOLDERS_MAX 2000
 #define PALETTE_DEPTH_MAX 8
-#define PALETTE_FOLDER_WHAT "quick open folder"
+/* The first picture waits so long for the files, and Enter waits so long for more. */
+#define PALETTE_FIRST_MS 100
+#define PALETTE_ENTER_MS 500
 #define PALETTE_UTF8_MAX 4
 #define PALETTE_KEY_DEL 127
 #define PALETTE_ASCII_FIRST 32
@@ -61,11 +60,9 @@ typedef struct {
  WpeCommand cmds[WPE_CMD_TABLE_SIZE];
  const char *cmd_texts[WPE_CMD_TABLE_SIZE];
  size_t ncmds;
- char **files;
- size_t nfiles;
+ WpeWalk *walk;                 /* the files of the folder, NULL until they are asked for */
  int files_loaded;
- int files_cut;                 /* the walk stopped at the cap: the list is partial */
- int files_unheard;             /* a folder did not answer: the list is without it */
+ int on_screen;                 /* the box is open and its loop reads the keys */
  char *wins[MAXEDT + 1];
  int win_slot[MAXEDT + 1];
  size_t nwins;
@@ -85,168 +82,31 @@ typedef struct {
 
 /* ---- the files quick open looks through ---- */
 
-/**
- * palette_skip_folder - Is this folder not worth looking through?
- * @name: the folder's name.
- *
- * Hidden folders (.git) and the usual dependency trees would bury the files
- * the user means.
- */
-static int palette_skip_folder(const char *name)
+static void palette_files_came(void *data);
+
+/** palette_reading - May more files still come? */
+static int palette_reading(const Palette *p)
 {
- return(name[0] == '.' || strcmp(name, "node_modules") == 0);
+ return(p->walk != NULL && !wpe_walk_over(p->walk));
 }
 
 /**
- * palette_join - A name under a folder, "dir/name" or just "name" at the top.
- */
-static char *palette_join(const char *dir, const char *name)
-{
- if (dir[0] == '\0')
-  return(wpe_fmt_dup("%s", name));
- return(wpe_fmt_dup("%s/%s", dir, name));
-}
-
-/**
- * palette_depth - How many folders deep a path is.
- */
-static int palette_depth(const char *path)
-{
- int d = 0;
-
- for (; *path != '\0'; path++)
-  if (*path == '/')
-   d++;
- return(d);
-}
-
-/**
- * palette_file_cmp - Order paths shallow first, then by name.
- */
-static int palette_file_cmp(const void *a, const void *b)
-{
- const char *x = *(char *const *)a, *y = *(char *const *)b;
- int dx = palette_depth(x), dy = palette_depth(y);
-
- if (dx != dy)
-  return(dx < dy ? -1 : 1);
- return(strcmp(x, y));
-}
-
-/**
- * palette_entry_kind - What kind of entry this is for the list.
- * @d: the open folder; @name: the entry.
- *
- * A link to a regular file counts as that file, so a file linked into the
- * project is found.  A link to a folder stays a link and is never entered.
- */
-static mode_t palette_entry_kind(DIR *d, const char *name)
-{
- mode_t kind = wpe_read_entry_kind(d, name);
- WpeSeen target;
-
- if (!S_ISLNK(kind))
-  return(kind);
- if (wpe_read_entry_look_target(d, name, &target) == 0 && S_ISREG(wpe_seen_kind(&target)))
-  return(S_IFREG);
- return(kind);
-}
-
-/**
- * palette_add_entry - Take one entry of a folder: a file is kept, a folder queued.
- * @p: the palette; @d: the open folder; @dir: its path; @name: the entry.
- * @folders, @nfolders: the queue of folders still to look through.
- */
-static void palette_add_entry(Palette *p, DIR *d, const char *dir, const char *name,
-                              char **folders, size_t *nfolders)
-{
- mode_t kind = palette_entry_kind(d, name);
- char *path;
-
- if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
-  return;
- if (S_ISREG(kind) && name[0] != '.')
- {
-  if (p->nfiles >= PALETTE_FILES_MAX)
-  {
-   p->files_cut = 1;
-   return;
-  }
-  path = palette_join(dir, name);
-  if (path != NULL)
-   p->files[p->nfiles++] = path;
- }
- else if (S_ISDIR(kind) && !palette_skip_folder(name) && palette_depth(dir) < PALETTE_DEPTH_MAX)
- {
-  if (*nfolders >= PALETTE_FOLDERS_MAX)
-  {
-   p->files_cut = 1;
-   return;
-  }
-  path = palette_join(dir, name);
-  if (path != NULL)
-   folders[(*nfolders)++] = path;
- }
-}
-
-/**
- * palette_read_folder - Take every entry of one folder.
- * @p: the palette; @dir: the folder, "" for the current one.
- * @folders, @nfolders: the queue of folders still to look through.
- *
- * A folder that cannot be read is skipped without a word: the list is what
- * the user can reach.  One that does not answer is skipped too, and the box
- * says so: its files are there, only not now.  The top folder is the user's own;
- * a link met below it is a link, and is never entered.
- */
-static void palette_read_folder(Palette *p, const char *dir, char **folders,
-                                size_t *nfolders)
-{
- WpeReadAsk top = WPE_READ_ASK_FOLDER(PALETTE_FOLDER_WHAT);
- WpeReadAsk below = WPE_READ_ASK_FOLDER_ENTRY(PALETTE_FOLDER_WHAT);
- WpeReadOutcome how;
- struct dirent *e;
- DIR *d = wpe_read_folder(dir[0] == '\0' ? "." : dir, dir[0] == '\0' ? &top : &below, &how);
-
- if (d == NULL)
-  return;
- while (!p->files_cut && (e = readdir(d)) != NULL)
-  palette_add_entry(p, d, dir, e->d_name, folders, nfolders);
- closedir(d);
-}
-
-/**
- * palette_load_files - Collect the files under the current folder, once.
+ * palette_load_files - Begin to collect the files under the current folder, once.
  * @p: the palette.
  *
  * What the user gets: quick open finds a file anywhere in the project folder
  * by part of its name, without the File Manager's walk down folder by
- * folder.  Shallow files come first.
+ * folder.  Shallow files come first.  The files of an ordinary project are all
+ * in the first picture; a slow disk's come while the user types.
  */
 static void palette_load_files(Palette *p)
 {
- char **folders = calloc(PALETTE_FOLDERS_MAX + 1, sizeof *folders);
- size_t nfolders = 0, head = 0, i;
- unsigned long silent = wpe_read_silent_met();
+ WpeWalkBounds bounds = {PALETTE_FILES_MAX, PALETTE_FOLDERS_MAX, PALETTE_DEPTH_MAX};
 
  p->files_loaded = 1;
- p->files = calloc(PALETTE_FILES_MAX + 1, sizeof *p->files);
- if (folders == NULL || p->files == NULL)
- {
-  free(folders);
-  return;
- }
- palette_read_folder(p, "", folders, &nfolders);
- while (head < nfolders && !p->files_cut)
- {
-  palette_read_folder(p, folders[head], folders, &nfolders);
-  head++;
- }
- p->files_unheard = (wpe_read_silent_met() != silent);
- for (i = 0; i < nfolders; i++)
-  free(folders[i]);
- free(folders);
- qsort(p->files, p->nfiles, sizeof *p->files, palette_file_cmp);
+ p->walk = wpe_walk_start(&bounds);
+ if (p->walk != NULL && !wpe_walk_settle(p->walk, PALETTE_FIRST_MS))
+  wpe_walk_serve(p->walk, palette_files_came, p);
 }
 
 /* ---- the windows ---- */
@@ -336,8 +196,8 @@ static void palette_choose_candidates(Palette *p)
  {
   if (!p->files_loaded)
    palette_load_files(p);
-  p->texts = (const char *const *)p->files;
-  p->ntexts = p->nfiles;
+  if (p->walk != NULL)
+   p->texts = (const char *const *)wpe_walk_names(p->walk, &p->ntexts);
  }
  else if (p->mode == WPE_PALETTE_WINDOWS)
  {
@@ -380,6 +240,26 @@ static void palette_refilter(Palette *p)
 
 /* ---- the box ---- */
 
+/** palette_files_title - The title over the files, which says what the list lacks. */
+static const char *palette_files_title(const WpeWalk *walk)
+{
+ if (walk == NULL)
+  return("Quick open");
+ if (wpe_walk_left_out(walk) && wpe_walk_cut(walk))
+  return("Quick open: list cut, folder not answering");
+ if (wpe_walk_left_out(walk))
+  return("Quick open: folder not answering, left out");
+ if (wpe_walk_unread(walk))
+  return("Quick open: a folder could not be read");
+ if (wpe_walk_cut(walk))
+  return("Quick open (list cut)");
+ if (wpe_walk_silent(walk))
+  return("Quick open: folder not answering yet");
+ if (!wpe_walk_over(walk))
+  return("Quick open: reading folders");
+ return("Quick open");
+}
+
 /**
  * palette_title - The box's title for the mode.
  */
@@ -397,13 +277,7 @@ static const char *palette_title(const Palette *p)
    return("Symbols (list cut)");
   return("Symbols");
  }
- if (p->files_unheard && p->files_cut)
-  return("Quick open: list cut, folder not answering");
- if (p->files_unheard)
-  return("Quick open: folder not answering, left out");
- if (p->files_cut)
-  return("Quick open (list cut)");
- return("Quick open");
+ return(palette_files_title(p->walk));
 }
 
 /* The legend names the four modes in this order, then the keys.  When the box
@@ -666,6 +540,19 @@ static const char *palette_symbols_hint(const Palette *p)
  return(" Nothing matches");
 }
 
+/** palette_files_hint - The line in place of the files when none is shown: a folder
+ * that was not read is not called empty. */
+static const char *palette_files_hint(const Palette *p)
+{
+ if (palette_reading(p))
+  return(" Nothing matches yet, still reading");
+ if (p->ntexts > 0)
+  return(" Nothing matches");
+ if (p->walk == NULL || wpe_walk_left_out(p->walk) || wpe_walk_unread(p->walk))
+  return(" The files could not be read, try again");
+ return(" No files under this folder");
+}
+
 /**
  * palette_hint_for - The line shown in place of a list that has no rows.
  * @p: the palette.
@@ -676,8 +563,8 @@ static const char *palette_hint_for(const Palette *p)
   return(" Type a line number, Enter goes there");
  if (p->mode == WPE_PALETTE_SYMBOLS)
   return(palette_symbols_hint(p));
- if (p->ntexts == 0 && p->mode == WPE_PALETTE_FILES)
-  return(" No files under this folder");
+ if (p->mode == WPE_PALETTE_FILES)
+  return(palette_files_hint(p));
  return(" Nothing matches");
 }
 
@@ -739,6 +626,48 @@ static void palette_paint(Palette *p)
  palette_close_box(p);
  if (wpe_box_replace(&p->box) != WPE_BOX_DRAWN)
   wpe_ui_trace("palette: no memory for its background");
+}
+
+/**
+ * palette_take_files - Rank the files again with those that came since.
+ * @p: the palette, in the files' mode.
+ *
+ * What the user gets: a row he went to with the arrows stays the chosen one
+ * while the list grows around it; if he went to none, the best match is on top.
+ */
+static void palette_take_files(Palette *p)
+{
+ const char *chosen = NULL;
+ size_t i;
+
+ if (p->sel > 0 && (size_t)p->sel < p->nmatch)
+  chosen = p->texts[p->order[p->sel]];
+ palette_refilter(p);
+ for (i = 0; chosen != NULL && i < p->nmatch; i++)
+  if (p->texts[p->order[i]] == chosen)
+  {
+   p->sel = (int)i;
+   break;
+  }
+}
+
+/**
+ * palette_files_came - wpe_walk_serve: more files are known, or a folder fell silent.
+ * @data: the palette.
+ *
+ * The palette is the box on the screen while its loop waits for a key: what is
+ * drawn here is the box's own drawing.
+ */
+static void palette_files_came(void *data)
+{
+ Palette *p = data;
+
+ if (!p->on_screen || p->mode != WPE_PALETTE_FILES)
+  return;                      /* the next key that asks for the files takes them */
+ palette_take_files(p);
+ wpe_paint_owner_draws(1);
+ palette_paint(p);
+ wpe_paint_owner_draws(0);
 }
 
 /* ---- keys ---- */
@@ -827,6 +756,25 @@ static int palette_is_text_key(int c)
 }
 
 /**
+ * palette_enter - Enter was pressed.
+ * @p: the palette.
+ *
+ * What the user gets: the row he sees marked is the one that opens, however
+ * many files are still to come.  The matches are ranked for all he typed and
+ * drawn after each key, so those here are the ones on the screen.  A name typed
+ * faster than a slow disk is read is still opened: where nothing matches yet,
+ * Enter waits a moment, and while more may come the box stays open.
+ */
+static int palette_enter(Palette *p)
+{
+ if (p->mode != WPE_PALETTE_FILES || p->nmatch > 0 || !palette_reading(p))
+  return(PALETTE_CHOSEN);
+ (void)wpe_walk_settle(p->walk, PALETTE_ENTER_MS);
+ palette_take_files(p);
+ return(p->nmatch == 0 && palette_reading(p) ? PALETTE_GO_ON : PALETTE_CHOSEN);
+}
+
+/**
  * palette_key - Act on one key.
  * @p: the palette; @c: the key.
  * Return: PALETTE_GO_ON, PALETTE_CLOSED or PALETTE_CHOSEN.
@@ -846,7 +794,7 @@ static int palette_key(Palette *p, int c)
  if (cmdpal_is_cancel_key(c, p->style))
   return(PALETTE_CLOSED);
  if (c == WPE_CR || c == '\n')
-  return(PALETTE_CHOSEN);
+  return(palette_enter(p));
  if (c == CUP || c == CDO || c == BUP || c == BDO)
   palette_move(p, c);
  else if (c == WPE_TAB)
@@ -905,7 +853,8 @@ static void palette_run_file(Palette *p)
  const char *rest;
  char typed[PALETTE_INPUT_MAX];
  int line, col, how;
- char *path = p->files[p->order[p->sel]];
+ /* As ranked: a name that came since would move the others when sorted in. */
+ char *path = (char *)p->texts[p->order[p->sel]];
  FENSTER *opened;
 
  wpe_palette_mode(p->input, &rest);
@@ -1016,9 +965,7 @@ static void palette_free(Palette *p)
 {
  size_t i;
 
- for (i = 0; i < p->nfiles; i++)
-  free(p->files[i]);
- free(p->files);
+ wpe_walk_free(p->walk);
  for (i = 0; i < p->nwins; i++)
   free(p->wins[i]);
  wpe_symbols_close(p->syms);
@@ -1069,11 +1016,16 @@ static int palette_loop(Palette *p)
  fk_cursor(0);
  for (;;)
  {
-  how = palette_key(p, wpe_paint_field_getch());
+  p->on_screen = 1;
+  how = wpe_paint_field_getch();
+  p->on_screen = 0;
+  how = palette_key(p, how);
   if (how != PALETTE_GO_ON)
    break;
   palette_paint(p);
  }
+ if (p->walk != NULL)
+  wpe_walk_stop(p->walk);
  palette_close_box(p);
  wpe_box_close(&p->box);
  fk_cursor(1);

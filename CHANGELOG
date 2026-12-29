@@ -32,6 +32,16 @@ Bugs fixed in 1.6.x:
   to end in the usual way no longer leaves its temporary folder, with copies of
   your files, behind until the next start.  Rows: tests/test_run_folder.py,
   tests/x11/test_bounded_end.py, tests/wayland/test_bounded_end.py.
+* Quick Open no longer holds the editor over a slow disk or a network mount
+  that dies while its folders are read.  The list opens at once, takes keys
+  while it fills, and says when a folder is not answering yet; a slow folder
+  is listed when it answers.  Enter opens the row you see marked, also when a
+  better match comes a moment later.  Unsaved text stays at hand.  When no process or
+  no descriptor is left to read a folder with, the title says that a folder
+  could not be read.  In a place of more than two thousand folders, as
+  /usr/share/doc, it showed no file at all: it lists those of the first ones.
+  Rows: tests/test_far_walks.py, tests/test_quick_open_limits.py,
+  tests/x11/test_palette.py.
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or

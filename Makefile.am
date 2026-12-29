@@ -86,6 +86,7 @@ we_SOURCES = \
   we_lineend.c \
   we_write.c \
   we_far.c \
+  we_walk.c \
   we_runhash.c \
   we_fileop.c \
   we_fl_fkt.c \
@@ -419,6 +420,7 @@ noinst_HEADERS = \
   we_lineend.h \
   we_write.h \
   we_far.h \
+  we_walk.h \
   we_fileop.h \
   we_rowfind.h \
   we_rowfind_dialect.h \
@@ -3187,6 +3189,7 @@ EXTRA_DIST = \
   tests/child-exec-safe.allow \
   tests/far-child-safe.allow \
   tests/gitlock-child-safe.allow \
+  tests/walk-child-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \
@@ -4044,6 +4047,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_cursor_keys_over_a_wrap.py \
   tests/test_dead_mount.py \
   tests/test_far_walks.py \
+  tests/test_quick_open_limits.py \
   tests/test_slow_folder_end.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \

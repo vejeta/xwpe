@@ -171,6 +171,9 @@ we_far.o poll 2 keep the wait for the children's bytes, never past its time limi
 we_far.o waitpid 1 keep wpe_far_end's look, without waiting, whether the silent child still runs, with SIGCHLD held
 we_far.o kill 1 keep the signal to that child, the default of wpe_far_end's sender
 we_far.o write 1 keep the child's one byte on its own pipe
+we_walk.o fork 1 keep the child that reads folders, which may never return from a call
+we_walk.o poll 1 keep the wait for the end of an ordinary walk before the first picture, never past its time limit
+we_walk.o write 1 keep the child's records on its own pipe
 
 # The process that holds git's lock on a settings file (we_gitlock.c).  It
 # runs no program, and has to outlive an editor that is killed in the write.

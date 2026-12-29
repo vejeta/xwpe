@@ -71,6 +71,7 @@ root|e_fl_name_follow|a step of a file name carried in a list with the button he
 # the owner: M2 and M3 the debugger's end and stop, M4 the bars, the waiting lines,
 # the language client and the assistant, M5 the hold tests and the shared helpers
 # they reach.  The root of each is named by --list.
+site|we_cmdpal.c|palette_close_box|e_close_view|1|keep|the palette takes its own box off to draw itself again when names came, inside wpe_paint_owner_draws: it is the box on the screen
 site|we_ai_ui.c|ai_ask_box_scroll_to|e_close_view|1|keep|the question box takes its own picture off to draw itself from another row, from its own key loop or its refresh hook
 site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|keep|the model picker takes its own box off the screen, from ai_mp_paint inside wpe_paint_owner_draws or from its own loop
 site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when the listing answers, inside wpe_paint_owner_draws: the picker is the box on the screen
