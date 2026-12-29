@@ -240,6 +240,9 @@ own files or of @option{-D}, and the folders of @env{CPATH},
 @env{C_INCLUDE_PATH} and @env{CPLUS_INCLUDE_PATH} are searched.  A header of
 an installed package counts when your own files include it from one of these
 folders; the headers it includes itself are not looked at.
+A source is compiled at every build when the scan cannot tell what it
+includes: a header named by a macro with arguments, or one on a network
+folder that does not answer.
 
 Crucially, it ignores @code{#include}s that are not actually in effect:
 those inside a @code{//} or @code{/* @dots{} */} comment, and those

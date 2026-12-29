@@ -111,6 +111,18 @@ def test_an_option_behind_a_name_is_no_part_of_it(tmp_path, second):
     _nothing_to_build(p)
 
 
+# @scenario SC-compile-50
+def test_a_name_that_begins_with_a_hash_is_no_comment(tmp_path):
+    """A comment has a blank behind its #."""
+    p = Project(tmp_path, {"a.c": "int main(void) { return 4; }\n"}, "a.c")
+    project = p.ws / "demo.prj"
+    project.write_text(project.read_text().replace("EXENAME=\tdemo", "EXENAME=\t#demo"))
+    screen = p.f9()
+    assert (p.ws / "#demo").exists(), "%s\n%s" % (sorted(os.listdir(str(p.ws))), screen)
+    assert _returns(p.ws / "#demo") == 4
+    _nothing_to_build(p)
+
+
 def _write_by_add_item(p, last, *keys):
     """Add Item with @keys pressed in its box, until the project lists @last."""
     with p.folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as s:

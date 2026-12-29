@@ -41,6 +41,7 @@ RESCUE_LIST = "where-from.txt"
 SECOND_SIGNAL_AT_S = 1.3           # later than the second in which it counts as the same request
 LONG_NAME = "n" * 253
 F3 = "\x1bOR"                      # File Manager
+F9 = "\x1b[20~"                    # Make
 FIRST_SIGNAL_AT_S = 0.3            # inside the wait for a folder
 CHILDREN_A_FOLDER = 3              # asking children a silent folder may have at once
 CHILDREN_WHEN_ASKED = 16           # and at most, when the user goes on asking
@@ -950,6 +951,19 @@ def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
 
 # @scenario SC-editor-end-178
 @refusing_folder
+@dead_mount
+@needs("gcc")
+@pytest.mark.parametrize("line", ['#include "mnt/d1/x"', '#include "link.h"'], ids=["its folder", "a link"])
+def test_a_build_whose_header_is_on_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch, line):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "link.h").symlink_to("mnt/a.txt")
+    with WpeSession(str(tmp_path), line + "\nint x;\n", filename="t.c", env_extra={"XWPE_TEST_TOOLS": "unshare"},
+                    cols=100) as w:
+        flag.touch()
+        w.key(F9, delay=ONE_WAIT_S)
+        _type_into(w, "ONE")
+
+
 @pytest.mark.parametrize("taken", [100, NUMBERED_FOLDERS], ids=["a hundred", "every number"])
 def test_a_text_is_kept_however_many_rescue_folders_there_are(tmp_path, taken):
     """One process number and one home for ever (a container), and its folders are all still there: the text

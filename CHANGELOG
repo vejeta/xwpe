@@ -357,6 +357,9 @@ Bugs fixed in 1.6.x:
   So is one of CPATH, one named by a macro (#include CONFIG_H), one behind
   #include_next, and one below a comment that begins behind code.  A header of
   an installed package that you include from a folder of -I counts too.
+  A header is read once for the whole project, so F9 in a project of thousands
+  of files with nothing to build answers at once, and a header on a network
+  folder that does not answer no longer stops the editor.
 * A project could not hold a name with a blank: "my file.c" was two files, and
   a project "my app.prj" built "my".  The blank is written "\ " in the project
   file, by the project window too; EXENAME and LIBNAME need no "\".

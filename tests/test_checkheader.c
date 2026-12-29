@@ -62,6 +62,7 @@ static int look(const char *source, char *const *words, int n)
  ask.nwords = n;
  ask.save = meet;
  ask.who = NULL;
+ ask.known = NULL;
  met[0] = '\0';
  met_count = 0;
  look_states = WPE_HASH_START;
@@ -186,7 +187,13 @@ static const LookRow rows[] = {
  { "macros that name each other end",
    "#define A B\n#define B A\n#include A\n#include \"real.h\"\n", "real.h" },
  { "a header that includes itself is read once",
-   "#include \"self.h\"\n#include \"real.h\"\n", "self.h real.h self.h" },
+   "#include \"self.h\"\n#include \"real.h\"\n", "self.h real.h" },
+ { "blanks behind the \\ still join two lines",
+   "#include \\ \t\n\"real.h\"\n", "real.h" },
+ { "%: is another spelling of #",
+   "%:include \"real.h\"\n", "real.h" },
+ { "a ' between digits begins no text",
+   "int n = 1'000; /* old:\n#if 0\n*/\n#include \"real.h\"\n", "real.h" },
 };
 
 static void test_rows(void)
@@ -208,6 +215,73 @@ static void test_a_long_line(void)
  write_file("t.c", text);
  (void)look("t.c", NULL, 0);
  check("a long include line is read whole", !strcmp(met, "real.h"));
+}
+
+/** test_what_leaves_a_doubt - Lines the look cannot follow: the source is compiled. */
+static void test_what_leaves_a_doubt(void)
+{
+ write_file("t.c", "#define NAME(x) <x>\n#include NAME(real.h)\n");
+ check("a macro with arguments leaves a doubt", look("t.c", NULL, 0) != 0);
+ write_file("t.c", "#define H NAME(real.h)\n#include H\n");
+ check("so does one behind another macro", look("t.c", NULL, 0) != 0);
+ write_file("t.c", "char *s = R\"(/*\";\n#include \"real.h\"\n");
+ check("so does a raw string with no end", look("t.c", NULL, 0) != 0);
+ write_file("t.c", "#define F(x) x\nint a = F(1);\n#include \"real.h\"\n");
+ check("a macro no include line names leaves none", look("t.c", NULL, 0) == 0);
+}
+
+/** test_a_link_to_a_header - Its text is looked at from each folder it is named in. */
+static void test_a_link_to_a_header(void)
+{
+ make_folder("far");
+ write_file("far/up.h", "#include \"near.h\"\n");
+ write_file("far/near.h", "int f;\n");
+ write_file("near.h", "int n;\n");
+ if (symlink("far/up.h", "up.h") != 0 || symlink(".", "loop") != 0)
+  exit(1);
+ write_file("t.c", "#include \"up.h\"\n#include \"far/up.h\"\n");
+ (void)look("t.c", NULL, 0);
+ check("what stands beside the link and beside the file is met",
+       strstr(met, " near.h") && strstr(met, "far/near.h"));
+ write_file("round.h", "#include \"loop/round.h\"\n");
+ write_file("t.c", "#include \"round.h\"\n");
+ (void)look("t.c", NULL, 0);
+ check("a folder that leads to itself ends the look", met_count == 2);
+}
+
+static int saves_left;         /* how often write_header still finds an edit */
+
+/** write_header - A save that writes real.h, once. */
+static int write_header(void *who, const char *header)
+{
+ (void)who;
+ if (strcmp(header, "real.h") || saves_left-- <= 0)
+  return 0;
+ write_file("real.h", "#include \"fake.h\"\nint saved_now;\n");
+ return 1;
+}
+
+/** test_looks_that_share - The sources of one build: the same answer as without sharing. */
+static void test_looks_that_share(void)
+{
+ WpeHeadersKnown *known = NULL;
+ WpeHeadersAsk ask = { NULL, 0, write_header, NULL, &known };
+ unsigned long long shared = WPE_HASH_START, alone = WPE_HASH_START, first = WPE_HASH_START;
+
+ write_file("t.c", "#include \"guarded.h\"\n#include \"fake.h\"\n");
+ write_file("u.c", "#include \"real.h\"\n");
+ saves_left = 1;
+ (void)wpe_headers_look("t.c", &ask, &first);
+ (void)wpe_headers_look("u.c", &ask, &shared);
+ wpe_headers_forget(&known);
+ (void)wpe_headers_look("u.c", &ask, &alone);
+ check("a header read for another source gives the same hash", shared == alone);
+ alone = WPE_HASH_START;
+ wpe_headers_forget(&known);
+ (void)wpe_headers_look("t.c", &ask, &alone);
+ check("a save in the look gives the hash of the next one", first == alone);
+ wpe_headers_forget(&known);
+ write_file("real.h", "int x;\n");
 }
 
 #define WORDS(w) (w), (int)(sizeof (w) / sizeof (w)[0])
@@ -346,6 +420,9 @@ int main(void)
 
  test_rows();
  test_a_long_line();
+ test_what_leaves_a_doubt();
+ test_a_link_to_a_header();
+ test_looks_that_share();
  test_folders_of_the_compile();
  test_folders_of_the_environment();
  test_odd_bytes();

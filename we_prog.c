@@ -3991,11 +3991,15 @@ int e_build_saved(FENSTER *w)
 
 /**
  * e_build_same_file - Is @named, on the disk now, the file @w holds?
+ *
+ * A window on a mount that does not answer holds none: a look there would
+ * stop the editor.
  */
 static int e_build_same_file(const FENSTER *w, const char *named)
 {
  char *path = e_mkfilename(w->dirct, w->datnam);
- int same = wpe_seen_names_same_now(named, path);
+ int same = !wpe_read_path_silent(path) && !wpe_read_path_silent(named) &&
+            wpe_seen_names_same_now(named, path);
 
  FREE(path);
  return(same);
@@ -4035,7 +4039,8 @@ static int e_build_window_holds(const FENSTER *w, const char *named)
   memcpy(folder, named, len);
   folder[len] = '\0';
  }
- return(wpe_seen_names_same_now(folder, w->dirct));
+ return(!wpe_read_path_silent(folder) && !wpe_read_path_silent(w->dirct) &&
+        wpe_seen_names_same_now(folder, w->dirct));
 }
 
 /**
@@ -6866,6 +6871,9 @@ int e_check_c_file(char *name)
    question, or the write failed): e_check_header_refused reads and clears it. */
 static int g_chk_header_refused;
 
+/* What the looks at a project's headers read, while nothing else runs. */
+static WpeHeadersKnown *g_prj_headers;
+
 /**
  * e_check_header_refused - Was the save of a header's window refused since the last ask?
  * Return: 1 when it was (the build must not go on and the status row said why), else 0.
@@ -6913,7 +6921,8 @@ static int e_chk_save_if_open(void *who, const char *file)
  * then are.
  * @file: a source; @words/@n: the compile's command line, for the folders it
  * searches; @cn: the desktop; @states: receives a hash of each header's name,
- * inode, size and time.
+ * inode, size and time.  The sources of a project share what was read, until
+ * a step runs (e_prj_run).
  *
  * What the user gets: a header replaced by one with an older date, from a
  * backup or an archive, is compiled, as is one saved after the clock was set
@@ -6930,6 +6939,7 @@ int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
  ask.nwords = n;
  ask.save = e_chk_save_if_open;
  ask.who = cn;
+ ask.known = e__project ? &g_prj_headers : NULL;
  return(wpe_headers_look(file, &ask, states));
 }
 #endif
@@ -12423,6 +12433,14 @@ static int e_prj_finish(void)
  return(E_PRJ_WAIT);
 }
 
+/** e_prj_headers_forget - A step runs or the user has the keys: a header may change from here on. */
+static void e_prj_headers_forget(void)
+{
+#ifdef CHECKHEADER
+ wpe_headers_forget(&g_prj_headers);
+#endif
+}
+
 /**
  * e_prj_run - Drive the project build until it waits for a step or ends.
  *
@@ -12447,6 +12465,7 @@ static void e_prj_run(void)
    default:           wait = E_PRJ_WAIT;                 break;
   }
  }
+ e_prj_headers_forget();
 }
 
 /**
@@ -12482,10 +12501,14 @@ int e_c_project(FENSTER *f, e_build_cont done, void *data)
  g_prj.data = data;
  g_prj.k = 0;
  g_prj.phase = PRJ_FILE;
+ e_prj_headers_forget();
  if (e_prj_save_files())
   e_prj_run();
  else
+ {
+  e_prj_headers_forget();
   e_prj_end_unsaved();
+ }
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(0);
