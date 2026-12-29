@@ -4241,6 +4241,11 @@ static int g_build_chain_cancelled;    /* Esc, or its file was closed        */
 static int g_build_chain_list;        /* the last step's list verdict       */
 static int g_build_chain_exit;         /* the last step's exit status        */
 static int g_build_chain_pattern_said; /* the pattern row was written already */
+#define E_BUILD_NO_ROW (-1)
+/* The first row of Messages this build wrote; what stands above it (a review
+   of the assistant's changes, an older build) is not the build's to count. */
+static int g_build_first_row = E_BUILD_NO_ROW;
+static int e_make_error_list_from(FENSTER *f, int first);
 static e_build_cont g_build_final;
 static void *g_build_final_data;
 /* What waits for the key loop's turn once a build that succeeded has ended: the
@@ -5039,7 +5044,7 @@ static int e_build_step_verdict(FENSTER *mf, int ret)
  if (g_build.runaway)
   e_view_append(b, E_BUILD_RUNAWAY_LINE);
  if (e_view_output_rows(b) - g_build.is > 2)
-  list = e_make_error_list(mf);
+  list = e_make_error_list_from(mf, g_build_first_row);
  g_build_chain_list = list;
  g_build_chain_exit = ret;
  if (ret || list)
@@ -5115,6 +5120,8 @@ static void e_build_step_begin(ECNT *cn, FENSTER *mf, PIC *pic,
  g_build.data = data;
  g_build.start = time(NULL);
  g_build.is = e_view_output_last(e_window_text(mf));
+ if (g_build_first_row == E_BUILD_NO_ROW)
+  g_build_first_row = g_build.is + 1;
  if (!getcwd(g_build.dir, sizeof g_build.dir))
   g_build.dir[0] = '\0';
 }
@@ -5215,6 +5222,7 @@ static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data)
  e_startplan_ahead_forget();
  g_build_chain_open = 1;
  g_build_chain_ran = 0;
+ g_build_first_row = E_BUILD_NO_ROW;
  g_build_chain_cancelled = 0;
  g_build_chain_list = 0;
  g_build_chain_exit = 0;
@@ -5359,7 +5367,7 @@ int e_build_words_listed(FENSTER *f)
  */
 static void e_build_tally(FENSTER *mf, int result)
 {
- e_make_error_list(mf);
+ e_make_error_list_from(mf, g_build_first_row);
  e_build_mark_warnings(e_window_text(mf));
  e_build_say_pattern(e_window_text(mf));
  e_build_print_count(e_window_text(mf), result);
@@ -6435,18 +6443,19 @@ static int e_p_makefile_mark(BUFFER *b, int y)
  * @f: the window; @b: the Messages buffer; @run: the pattern run.
  *
  * Make's and the linker's own rows are read here; every other row goes to the
- * compiler's pattern.
+ * compiler's pattern.  Rows above @first are not read.
  * Return: -1 when the build failed at a place the user can jump to, -2 when
  * it failed with nothing to jump to, E_LIST_COMPILER_FAILED when the compiler
  * itself said so, 0 for a build that passed.
  */
-static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
+static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run,
+                             int first)
 {
  int i, j, k = 0, ret = 0, ctx_y = -1;
  int mark;
  int summary = E_ERR_SUMMARY_UNASKED;
 
- for (i = 0; i < b->mxlines; i++)
+ for (i = first; i < b->mxlines; i++)
  {
   if (!strncmp(wpe_row_text(b, i, 0), "Error at Command:", 17))
    return(!ret ? -2 : ret);
@@ -6981,7 +6990,23 @@ static void e_err_note_folders(FENSTER *f, BUFFER *b)
  FREE(rows);
 }
 
+/**
+ * e_make_error_list - Read all of Messages into the list Alt-T steps through.
+ * @f: the Messages window.
+ * Return: the verdict of e_p_scan_messages.
+ */
 int e_make_error_list(FENSTER *f)
+{
+ return(e_make_error_list_from(f, 0));
+}
+
+/**
+ * e_make_error_list_from - As e_make_error_list, from one row on, so a build
+ * counts and jumps to its own rows only.
+ * @f: the Messages window; @first: the first row to read.
+ * Return: the verdict of e_p_scan_messages.
+ */
+static int e_make_error_list_from(FENSTER *f, int first)
 {
  /* The list is read from the window the caller handed over, which is the
     pane the build wrote into, and not from whatever is on top: a build that
@@ -6998,7 +7023,7 @@ int e_make_error_list(FENSTER *f)
  err_walked = 0;
  g_build_pattern_say[0] = '\0';
  e_p_run_begin(b, &run);
- ret = e_p_scan_messages(f, b, &run);
+ ret = e_p_scan_messages(f, b, &run, first < 0 ? 0 : first);
  e_p_say_costly_row(&run);
  e_p_run_end(&run);
  e_err_note_folders(f, b);
@@ -13923,6 +13948,8 @@ int e_new_message(FENSTER *f)
 
  if (e_p_m_buffer && wpe_wait_messages_clear(e_p_m_buffer) != E_BUFFER_OK)
   wpe_buffer_say_nomem(e_p_m_buffer, "the new build's messages");
+ else
+  g_build_first_row = 0;           /* emptied: every row from here on is the build's */
  if (old != NULL)
   (void)e_window_put_away(old);
  if (e_window_pane_open(cn, WPE_PANE_MESSAGES) == NULL)

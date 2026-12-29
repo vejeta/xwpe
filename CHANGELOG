@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The errors and warnings counted at the end of a build are the build's own.
+  The lines a review of the assistant's changes left in Messages are no longer
+  counted, so a build that succeeds says "0 errors, 0 warnings", and a failed
+  one goes to its own first error.  Rows: tests/test_build_own_rows.py.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
