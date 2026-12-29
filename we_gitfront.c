@@ -134,11 +134,12 @@ static int gf_held(void *data, const char *name)
         access(folder, W_OK) != 0 && errno == EROFS;
 }
 
-/** gf_elsewhere - Is git told by its environment to work somewhere else, or by settings of its own? */
+/** gf_elsewhere - Is git told by its environment to keep its settings somewhere else (as the children of a git on a
+ *  copy are), or given settings beside them?  GIT_DIR and GIT_WORK_TREE only name the repository, as a hook's git
+ *  is told: git answers for them when it is asked where its settings are. */
 static int gf_elsewhere(void)
 {
- return getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_COMMON_DIR") || getenv("GIT_CONFIG") ||
-        getenv("GIT_CONFIG_COUNT");
+ return getenv("GIT_COMMON_DIR") || getenv("GIT_CONFIG") || getenv("GIT_CONFIG_COUNT");
 }
 
 /** gf_say - A sentence of the editor's, where git says why it stops. */
@@ -458,6 +459,18 @@ static int gf_tries(const GfLine *l)
  return strcmp(command, "config") == 0 || strcmp(command, "remote") == 0 ? GF_TRIES : 1;
 }
 
+/** gf_keep_once - gf_keep for a line that cannot run again: settings that others wrote meanwhile are taken up under
+ *  what git left, and it is judged anew. */
+static GfKept gf_keep_once(WpeGitcopy *c, const GfLine *l, int argc)
+{
+ GfKept kept = gf_keep(c, l, argc, 1);
+ int tries;
+
+ for (tries = GF_TRIES - 1; kept == GF_AGAIN && tries > 0 && wpe_gitcopy_take_up(c) == 0; tries--)
+  kept = gf_keep(c, l, argc, 1);
+ return kept == GF_AGAIN ? gf_keep(c, l, argc, 0) : kept;      /* the editor's sentence is said then */
+}
+
 /** gf_on_copy - Run the line on a copy of the settings, and have the editor write what it left there: the user
  *  is asked then, with the changes in hand.  Return: the status, or -1 when the line is git's own business. */
 static int gf_on_copy(const GfLine *l, int argc, const WpeGitAsk *ask)
@@ -473,7 +486,7 @@ static int gf_on_copy(const GfLine *l, int argc, const WpeGitAsk *ask)
   kept = GF_KEPT;
   if (!status) {
    status = wpe_gitcopy_run(&copy, l->real, l->argv);
-   kept = gf_keep(&copy, l, argc, tries > 1);
+   kept = gf_tries(l) > 1 ? gf_keep(&copy, l, argc, tries > 1) : gf_keep_once(&copy, l, argc);
   }
   wpe_gitcopy_drop(&copy);
  }

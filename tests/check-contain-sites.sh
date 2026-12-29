@@ -255,7 +255,7 @@ scan_bind_names() {
         n = call_args(after, arg)
         # the git front: the real git at its own place in /run, and the front over the file git leads to
         front = fn ~ /(^|[^A-Za-z0-9_])contain_argv_git_front[[:space:]]*\(/ && arg[2] == "CONTAIN_BW_RO" &&
-                ((arg[3] == "v->git_over" && arg[4] == "WPE_GITFRONT_REAL") || (arg[3] == "v->git_front" && arg[4] == "v->git_over") ||
+                ((arg[3] == "v->git_over" && arg[4] == "WPE_GITFRONT_REAL") || (arg[3] == "v->git_front" && (arg[4] == "v->git_over" || arg[4] == "v->git_inner")) ||
                  (arg[3] == "v->git_door" && arg[4] == "WPE_GITDOOR_PATH"))
         if (!(front || arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
         rest = after

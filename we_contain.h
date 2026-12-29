@@ -653,7 +653,9 @@ typedef struct WpeContainView {
                                     helper is ready (we_contain_hold.h) */
  char git_note[WPE_PATH_SIZE];   /* the program before git on the PATH that says why a change failed, "" for none */
  char git_over[WPE_PATH_SIZE];   /* a hosted session: the file its git resolves to, "" when git is left as it is ... */
- char git_front[WPE_PATH_SIZE];  /* ... and the program shown in its place; the real git is at WPE_GITFRONT_REAL */
+ char git_inner[WPE_PATH_SIZE];  /* ... the second file of that git, in the folder it puts first on the PATH of what it
+                                    starts (an alias, a hook, `git flow`), "" for none ... */
+ char git_front[WPE_PATH_SIZE];  /* ... and the program shown in place of both; the real git is at WPE_GITFRONT_REAL */
  char git_door[WPE_PATH_SIZE];   /* ... and the editor's socket the front asks at, "" for none */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */

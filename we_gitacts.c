@@ -282,7 +282,7 @@ static WpeGitAct ga_tracking_if(int yes)
 }
 
 #define GA_BRANCH_LISTS  "--list -a --all -r --remotes --contains --no-contains --merged --no-merged " \
-                         "--points-at --show-current --edit-description"
+                         "--points-at --show-current"
 #define GA_BRANCH_VALUED "--sort --format --color --column --abbrev"
 
 static WpeGitAct ga_branch(const GaLine *l)
@@ -291,7 +291,7 @@ static WpeGitAct ga_branch(const GaLine *l)
  int i;
 
  /* git rewrites config for every delete, also of a branch that has no settings there */
- if (ga_has_short(l, "umMcCtdD") || ga_has(l, "--unset-upstream --move --copy --track --delete"))
+ if (ga_has_short(l, "umMcCtdD") || ga_has(l, "--unset-upstream --move --copy --track --delete --edit-description"))
   return GA_TRACKING;
  for (i = 0; i < l->argc; i++)
   if (ga_starts(l->argv[i], "--set-upstream-to") || ga_starts(l->argv[i], "--track="))

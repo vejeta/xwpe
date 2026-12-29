@@ -3329,8 +3329,8 @@ static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
  return contain_argv_names(a, v);
 }
 
-/** contain_argv_files - What the command is shown of the files: the host's own, or the system, the places and the masks. */
-/** contain_argv_git_front - The real git at its own place in /run, and the front over the file `git` leads to. */
+/** contain_argv_git_front - The real git at its own place in /run, and the front over the file `git` leads to and
+ *  over the one git's own children find. */
 static int contain_argv_git_front(ContainVec *a, const WpeContainView *v)
 {
  if (!v->git_over[0])
@@ -3338,8 +3338,12 @@ static int contain_argv_git_front(ContainVec *a, const WpeContainView *v)
  if (contain_vec_add3(a, CONTAIN_BW_RO, v->git_over, WPE_GITFRONT_REAL) ||
      contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over))
   return -1;
+ if (v->git_inner[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_inner))
+  return -1;
  return v->git_door[0] ? contain_vec_add3(a, CONTAIN_BW_RO, v->git_door, WPE_GITDOOR_PATH) : 0;
 }
+
+/** contain_argv_files - What the command is shown of the files: the host's own, or the system, the places and the masks. */
 
 static int contain_argv_files(ContainVec *a, const WpeContainView *v)
 {
@@ -10042,15 +10046,17 @@ static void contain_notes_add(const char *line, void *data);
 /**
  * contain_front_starts - Does the git at @git run from where the front finds it?
  * @bwrap: the wrapper; @front: the program shown in git's place; @git: the file `git` leads to; @path: the
- * session's PATH, which a shim of the user's searches for the git behind it.
- * Return: 1 when `git --version` through the front ends well.
+ * session's PATH, which a shim of the user's searches for the git behind it; @own: receives the folder git
+ * names as its own, "" when it names none.
+ * Return: 1 when `git --exec-path` through the front ends well.
  *
  * What the user gets: the front never breaks git.  One that finds its files beside itself (a relocatable
  * build), or a shim that takes its own folder off PATH and would then find the front again, is left as it is.
  */
-static int contain_front_starts(const char *bwrap, const char *front, const char *git, const char *path)
+static int contain_front_starts(const char *bwrap, const char *front, const char *git, const char *path,
+                                char own[WPE_PATH_SIZE])
 {
- char *program[3] = { (char *)git, (char *)"--version", NULL };
+ char *program[3] = { (char *)git, (char *)"--exec-path", NULL };
  char *env[2] = { wpe_fmt_dup("PATH=%s", path), NULL };
  char folder[WPE_PATH_SIZE], out[CONTAIN_PROBE_OUT];
  WpeContainView v;
@@ -10058,6 +10064,7 @@ static int contain_front_starts(const char *bwrap, const char *front, const char
  char **argv = NULL, *slash;
  int status = 0, ran;
 
+ own[0] = '\0';
  memset(&v, 0, sizeof v);
  v.bwrap = bwrap;
  v.host_files = 1;
@@ -10086,7 +10093,32 @@ static int contain_front_starts(const char *bwrap, const char *front, const char
  ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status, "git through its front");
  wpe_contain_env_free(argv);
  free(env[0]);
- return wpe_capture_succeeded(ran, status);
+ if (!wpe_capture_succeeded(ran, status))
+  return 0;
+ out[strcspn(out, "\n")] = '\0';
+ if (out[0] == '/' && wpe_path_copy(own, WPE_PATH_SIZE, out) != 0)
+  own[0] = '\0';
+ return 1;
+}
+
+/**
+ * contain_git_inner - The second file of the git at @git in @own, the folder git names as its own.
+ * @inner: receives it, "" when there is none to show the front over.
+ *
+ * What the user gets: git puts that folder first on the PATH of all it starts, so an alias of the shell, a hook
+ * or `git flow init` finds this file and not the first one; without the front there their settings are refused.
+ * A file that is not the same program is left alone: @git may be a wrapper of the user's that starts it.
+ */
+static void contain_git_inner(const char *git, const char *own, char inner[WPE_PATH_SIZE])
+{
+ char path[WPE_PATH_SIZE];
+ struct stat outer, second;
+
+ inner[0] = '\0';
+ if (!own[0] || wpe_path_join(path, sizeof path, own, "git") != 0 || !realpath(path, inner) ||
+     strcmp(inner, git) == 0 || stat(git, &outer) != 0 || stat(inner, &second) != 0 ||
+     outer.st_size != second.st_size)
+  inner[0] = '\0';
 }
 
 /**
@@ -10098,7 +10130,7 @@ static int contain_front_starts(const char *bwrap, const char *front, const char
  */
 static void contain_view_git_front(WpeContainView *v, const char *path)
 {
- static char tried[WPE_PATH_SIZE];
+ static char tried[WPE_PATH_SIZE], own[WPE_PATH_SIZE];
  static int starts;
  char git[WPE_PATH_SIZE], said[WPE_PATH_SIZE + sizeof CONTAIN_GIT_FRONT_NOT_FMT], *found;
 
@@ -10110,7 +10142,7 @@ static void contain_view_git_front(WpeContainView *v, const char *path)
  if (!git[0])
   return;
  if (strcmp(tried, git) != 0) {
-  starts = contain_front_starts(v->bwrap, v->hosted_check, git, path);
+  starts = contain_front_starts(v->bwrap, v->hosted_check, git, path, own);
   if (wpe_path_copy(tried, sizeof tried, git) != 0)
    tried[0] = '\0';
   if (!starts) {
@@ -10121,6 +10153,9 @@ static void contain_view_git_front(WpeContainView *v, const char *path)
  if (!starts || wpe_path_copy(v->git_front, sizeof v->git_front, v->hosted_check) != 0 ||
      wpe_path_copy(v->git_over, sizeof v->git_over, git) != 0)
   v->git_over[0] = '\0';
+ contain_git_inner(git, own, v->git_inner);
+ if (contain_under_any(&v->roots, v->git_inner) || (v->home[0] && contain_inside(v->git_inner, v->home)))
+  v->git_inner[0] = '\0';          /* where the session may write, or may not see its folder */
 }
 
 /**

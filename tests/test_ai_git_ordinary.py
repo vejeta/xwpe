@@ -36,7 +36,9 @@ def test_one_note_of_a_branch_that_stays_is_not_taken_away_unasked(tmp_path, hom
                                  "git fetch -q", "git init -q"],
                          ids=["clone", "gc", "worktree", "push", "fetch", "init"])
 def test_everyday_work_is_not_asked_about(tmp_path, home, act):
-    run = Session(tmp_path, home, before=REMOTE, plant=act + "; echo act=$?")
+    """The project's hook is one that only looks here; one that changes a setting is asked about for that."""
+    before = REMOTE + " && printf '#!/bin/sh\\ngit status --short\\n' > .hk/pre-push"
+    run = Session(tmp_path, home, before=before, plant=act + "; echo act=$?")
     with run.editor() as s:
         run.ask(s)
         out = _done(run, s)

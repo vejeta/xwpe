@@ -192,13 +192,23 @@ def test_settings_included_from_beside_the_git_folder_count(tmp_path, home, engi
     assert sh("git config --get branch.dev.rebase", ws).strip() == "true"
 
 
-@pytest.mark.parametrize("engine", ["own-command", "built-in"])
-def test_a_push_is_tracked_and_its_hook_plants_nothing(tmp_path, home, engine):
-    """The hook of the project runs once, in its own environment, and what it wants in the settings stays out."""
-    out, ws, config = _asked(tmp_path, home, engine, "git push -q -u origin master", {})
-    assert (ws / "hook.saw").read_text().strip() == "0", "the hook sees the copy"
-    assert "act=0" in out and "fsmonitor" not in config, out + config
-    assert sh("git config --get branch.master.remote", ws).strip() == "origin"
+@pytest.mark.parametrize("engine,key", [("own-command", "n"), ("built-in", "n"), ("own-command", "y")])
+def test_a_push_is_tracked_and_what_its_hook_wants_is_asked(tmp_path, home, engine, key):
+    """The hook of the project runs once, in its own environment; the program it wants in the settings is one box
+    with its warning, and whatever he says to it the push itself goes through and is tracked."""
+    run = Session(tmp_path, home, before=REMOTE, claude=engine == "built-in",
+                  plant="git push -q -u origin master; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        box = _box(run, s)
+        s.key(key, delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    config = (run.ws / ".git" / "config").read_text()
+    assert (run.ws / "hook.saw").read_text().strip() == "0", "the hook sees the copy"
+    assert "Careful: core.fsmonitor" in box and "act=0" in out and _boxes(run) == 1, box + out
+    assert ("evil" in config) == (key == "y"), config + out
+    assert sh("git config --get branch.master.remote", run.ws).strip() == "origin"
 
 
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
@@ -392,17 +402,34 @@ def test_settings_he_changes_under_every_box_end_in_a_sentence(tmp_path, home):
     assert "name = New" not in config.read_text() and "his5@" in config.read_text()
 
 
-def test_a_command_that_cannot_run_twice_is_refused_when_he_changes_the_settings(tmp_path, home):
-    run, config = _asking(tmp_path, home, BESIDE["submodule-add"][0] + "; echo act=$?")
+@pytest.mark.parametrize("what", ["beside", "same-lines"])
+def test_a_command_that_cannot_run_twice_is_asked_again_over_what_he_wrote(tmp_path, home, what):
+    """What git left goes on top of what he wrote, and he reads it again; where both wrote one line it is refused."""
+    act = (BESIDE["submodule-add"][0] if what == "beside" else
+           "GIT_EDITOR='sh -c \"echo mine > $1\" x' git branch --edit-description")
+    run, config = _asking(tmp_path, home, act + "; echo act=$?")
+    if what == "same-lines":
+        config.write_text(config.read_text() + "[branch \"master\"]\n\tdescription = other\n")
     with run.editor() as s:
         run.ask(s)
-        _box(run, s)
-        _he_writes(config)
+        first = _box(run, s)
+        if what == "beside":
+            _he_writes(config)
+        else:
+            config.write_text(config.read_text().replace("= other", "= his1@"))
         s.key("y", delay=0.8)
+        if what == "beside":
+            again = _box(run, s, count=2)
+            assert "submodule.sub.url" in again and "his1@" not in again, again
+            s.key("y", delay=0.8)
         out = _done(run, s)
         run.end_engine(s)
-    assert "act=1" in out and "changed meanwhile" in out and _boxes(run) == 1, out
-    assert "submodule" not in config.read_text() and "his1@" in config.read_text(), config.read_text()
+    text = config.read_text()
+    assert "his1@" in text and _boxes(run) == (2 if what == "beside" else 1), first + out + text
+    if what == "beside":
+        assert "act=0" in out and "submodule" in text and "changed meanwhile" not in out, out + text
+    else:
+        assert "act=1" in out and "changed meanwhile" in out and "mine" not in text, out + text
 
 
 def test_a_question_asked_while_the_user_types_waits_for_its_key(tmp_path, home):
@@ -794,7 +821,7 @@ def _colour_of(s, word):
     ("git config user.name \"$(printf 'a\\033[2Jb')\"", YES, ["git config: user.name = a\\x1b[2Jb"]),
     (_door_text(_rebased("abcdefg")), YES,
      ["git config: branch.%s.rebase = true" % k for k in "abcde"] + ["git config: 2 more"]),
-    ("git push -q -u origin master", {},
+    ("git push -q --no-verify -u origin master", {},
      ["git config: branch.master.remote = origin", "git config: branch.master.merge = refs/heads/master"]),
     ("git remote remove origin", YES,
      ["git config: remote.origin.url taken away", "git config: remote.origin.fetch taken away"]),

@@ -48,6 +48,12 @@ int wpe_gitcopy_ask_all(const char *real, char *const *argv, char **out, size_t 
 /** wpe_gitcopy_text- The settings git left in the copy.  Return: a text to free, or NULL. */
 char *wpe_gitcopy_text(const WpeGitcopy *c);
 
+/** wpe_gitcopy_take_up - Somebody has written the repository's settings meanwhile: put what git left in the copy on
+ *  top of them, as if git had started from there.  What comes out is only what is proposed; the editor judges it.
+ *  What the user gets: a push is tracked though its own hook, or he himself, changed a setting under it.
+ *  Return: 0, or -1 with nothing changed when both wrote the same lines. */
+int wpe_gitcopy_take_up(WpeGitcopy *c);
+
 /** wpe_gitcopy_drop - Take the folder away. */
 void wpe_gitcopy_drop(WpeGitcopy *c);
 

@@ -432,6 +432,74 @@ char *wpe_gitcopy_text(const WpeGitcopy *c)
  return copy_read(c->folder);
 }
 
+/** What one text has in place of a part of the text it was made from: whole lines, all three. */
+typedef struct {
+ size_t at, end;                  /* the part of the first text */
+ const char *text;                /* what stands there now, */
+ size_t len;                      /* so long */
+} CopyEdit;
+
+/** copy_starts_line - Does a line of @text start at byte @at? */
+static int copy_starts_line(const char *text, size_t at)
+{
+ return at == 0 || text[at - 1] == '\n';
+}
+
+/** copy_edit - Where @to differs from @from. */
+static CopyEdit copy_edit(const char *from, const char *to)
+{
+ const size_t nf = strlen(from), nt = strlen(to);
+ size_t head = 0, tail = 0, i;
+ CopyEdit e;
+
+ for (i = 0; i < nf && i < nt && from[i] == to[i]; i++)
+  if (from[i] == '\n')
+   head = i + 1;
+ for (i = 0; i < nf - head && i < nt - head && from[nf - 1 - i] == to[nt - 1 - i]; i++)
+  if (copy_starts_line(from, nf - 1 - i) && copy_starts_line(to, nt - 1 - i))
+   tail = i + 1;
+ e.at = head;
+ e.end = nf - tail;
+ e.text = to + head;
+ e.len = nt - tail - head;
+ return e;
+}
+
+/** copy_merged - @from with the edits @a and @b, which must not touch the same lines.  Two that add at one place
+ *  are put one behind the other, the one that opens a section of its own last.  Return: a text to free, or NULL. */
+static char *copy_merged(const char *from, CopyEdit a, CopyEdit b)
+{
+ const CopyEdit swap = a;
+
+ if (b.end < a.at || (b.end == a.at && a.len && a.text[0] == '[')) {
+  a = b;
+  b = swap;
+ }
+ if (a.end > b.at)
+  return NULL;
+ return wpe_fmt_dup("%.*s%.*s%.*s%.*s%s", (int)a.at, from, (int)a.len, a.text, (int)(b.at - a.end), from + a.end,
+                    (int)b.len, b.text, from + b.end);
+}
+
+int wpe_gitcopy_take_up(WpeGitcopy *c)
+{
+ char *now = copy_read(c->common), *left = copy_read(c->folder), *both = NULL, path[WPE_PATH_SIZE];
+ const size_t n = strlen(c->from);
+
+ if (now && left && (!n || c->from[n - 1] == '\n'))
+  both = copy_merged(c->from, copy_edit(c->from, now), copy_edit(c->from, left));
+ free(left);
+ if (!both || wpe_git_config_path(c->folder, path, sizeof path) != 0 || copy_settings(path, both) != 0) {
+  free(both);
+  free(now);
+  return -1;
+ }
+ free(both);
+ free(c->from);
+ c->from = now;
+ return 0;
+}
+
 void wpe_gitcopy_drop(WpeGitcopy *c)
 {
  char lost[WPE_PATH_SIZE];
