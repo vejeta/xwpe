@@ -33624,11 +33624,49 @@ static int e_lsp_sem_fg(SCHIRM *s, const char *t)
  return(-1);                             /* operator / event / decorator / ... */
 }
 
-/* The attribute to paint at cell (y,x) when the semantic overlay is on: if a
-   token covers it, keep the cell's background (16*(base/16)) and swap in the
-   token category's foreground; otherwise return `base` unchanged.  Called per
-   cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which win). */
-static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
+/* The bytes of one letter of a row, with every accent on it: from @from up to
+   and without @to. */
+typedef struct { int from, to; } e_lsp_letter;
+
+/**
+ * e_lsp_letter_at - The letter byte @x of row @y belongs to.
+ *
+ * The question is asked for every cell of a painted row, so a letter that no
+ * mark can follow (the next byte is ASCII, or the row ends) is answered
+ * without a walk.
+ */
+static e_lsp_letter e_lsp_letter_at(const BUFFER *b, int y, int x)
+{
+ int len;
+ const unsigned char *row = wpe_row_bytes(b, y, &len);
+ e_lsp_letter l = { x, x + 1 };
+
+ if (row == NULL || x >= len ||
+     (row[x] < 0x80 && (x + 1 >= len || row[x + 1] < 0x80)))
+  return(l);
+ l.from = e_utf8_place_floor(row, len, x);
+ l.to = e_utf8_place_end(row, l.from, len);
+ return(l);
+}
+
+/**
+ * e_lsp_span_covers - Does the span of bytes [@c0, @c1) take any part of @l?
+ *
+ * What the user gets: a server counts an accent typed after its letter as a
+ * character of its own, so its span may begin or end between the two; the
+ * letter is then coloured whole, never left out.
+ */
+static int e_lsp_span_covers(int c0, int c1, e_lsp_letter l)
+{
+ return(c0 < c1 && c0 < l.to && c1 > l.from);
+}
+
+/* The attribute to paint for letter @l of row @y when the semantic overlay is
+   on: if a token covers it, keep the cell's background (16*(base/16)) and swap
+   in the token category's foreground; otherwise return `base` unchanged.
+   Called per cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which
+   win). */
+static int e_lsp_sem_color_at(SCHIRM *s, int y, e_lsp_letter l, int base)
 {
  int i, fg, slot;
  const char *legend;
@@ -33636,8 +33674,8 @@ static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
  if (!g_sem_on)
   return(base);
  for (i = 0; i < g_sem_nactive; i++)
-  if (g_sem_active[i].line == y && x >= g_sem_active[i].x0 &&
-      x < g_sem_active[i].x1)
+  if (g_sem_active[i].line == y &&
+      e_lsp_span_covers(g_sem_active[i].x0, g_sem_active[i].x1, l))
   {
    legend = e_lsp_semantic_legend(g_lsp, g_sem_active[i].type);
    fg = e_lsp_sem_fg(s, legend);
@@ -33792,15 +33830,18 @@ int e_lsp_decor_active_for(FENSTER *f)
  return(strcmp(path, g_lsp_file) == 0);
 }
 
-/* Per-character: the colour for cell (y,x).  A diagnostic range wins (error over
-   warning); else a document-highlight span paints the found-word colour; else
-   the caller's base colour. */
-int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base)
+/* Per-character: the colour for the letter that starts at byte x of row y.  A
+   diagnostic range that takes any part of it wins (error over warning); else a
+   document-highlight span paints the found-word colour; else the caller's base
+   colour. */
+int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
+ e_lsp_letter l = e_lsp_letter_at(b, y, x);
  int i, warn = -1;
+
  for (i = 0; i < g_diag_nactive; i++)
   if (g_diag_active[i].line == y &&
-      x >= g_diag_active[i].c0 && x < g_diag_active[i].c1)
+      e_lsp_span_covers(g_diag_active[i].c0, g_diag_active[i].c1, l))
   {
    if (g_diag_active[i].sev == 1)        /* error: take it immediately */
     return(e_lsp_diag_color(s, 1));
@@ -33811,9 +33852,9 @@ int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base)
   return(e_lsp_diag_color(s, g_diag_active[warn].sev));
  for (i = 0; i < g_hl_nactive; i++)
   if (g_hl_active[i].line == y &&
-      x >= g_hl_active[i].c0 && x < g_hl_active[i].c1)
+      e_lsp_span_covers(g_hl_active[i].c0, g_hl_active[i].c1, l))
    return(s->fb->ek.fb);                 /* found-word colour */
- return(e_lsp_sem_color_at(s, y, x, base)); /* else the semantic overlay, or base */
+ return(e_lsp_sem_color_at(s, y, l, base)); /* else the semantic overlay, or base */
 }
 
 /* Drop all decorations (server closing, or switching the open file). */
