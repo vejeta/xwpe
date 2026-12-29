@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When dlv cannot build a Go program, the editor and Next Error (Alt-T) go to
+  the line it refused now.  With an error of an older build still in Messages
+  they went to that one, or looked for the file in the folder an older make
+  had named.
 * Replace with Back from Cursor begins at the cursor and goes up, as Find does.
   It began at the end of the text, so OK and Change All also changed what stands
   below the cursor.  Rows: tests/test_replace_back_from_cursor.py.
