@@ -167,7 +167,9 @@ BLANK_C=$(cat "$HERE/blank-c.awk")
 # The names each clause looks for, in the one place that holds them.
 A_NAMES="unlink unlinkat remove rmdir rename renameat renameat2 system popen syscall"
 X_NAMES="execl execlp execle execv execvp execvpe execve fexecve posix_spawn posix_spawnp"
-KIND_CALLERS="ck_add_entry ck_walk_entry ck_folder_now wpe_ckrec_bits_changed"      # the last: a link has no bits of its own
+# wpe_ckrec_bits_changed: a link has no bits of its own.  ck_take_entry makes the entry of a record that was kept on the disk,
+# and takes a target only for a link.
+KIND_CALLERS="ck_add_entry ck_walk_entry ck_folder_now wpe_ckrec_bits_changed ck_take_entry"
 WORDS_LAST="ALL changes reverted|no files changed|not put back (the pane|not seen (the pane|removed by the run|moved by the run|cannot say what the run did"
 E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folder wpe_read_entry_look wpe_read_entry_kind"
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"

@@ -8715,6 +8715,14 @@ static int ws_copy_number(const char *path, int *image)
  return 1;
 }
 
+/** ws_copy_is_target - Is the kept copy of this name where a link led, and not a file's text?  Only a review of an earlier start has such. */
+static int ws_copy_is_target(const char *path)
+{
+ const WpeKeptFile *had = ck_mode == WS_CK_KEPT ? wpe_kept_find(&ck_kept, path) : NULL;
+
+ return had && had->was_link;
+}
+
 /**
  * ws_restore_snapshot - Put the checkpoint's copy of one file back.
  * @f: any window of the editor; @path: the file.
@@ -8733,7 +8741,7 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
  if (ws_snapshot_path(snap, sizeof snap, image) != 0) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  text = ws_read_before_image(snap, &len, &ro);
  if (!text) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- if (ck_mode == WS_CK_KEPT && wpe_kept_find(&ck_kept, path)->was_link) rc = ws_put_link(f, path, text);
+ if (ws_copy_is_target(path)) rc = ws_put_link(f, path, text);
  else {
   rc = ws_take_link_away(f, path);
   if (rc == 0) rc = ws_restore_before_image(f, path, text, len);
@@ -9110,6 +9118,12 @@ static int ws_revert_image(FENSTER *f, const char *path)
 {
  if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
  return ws_restore_snapshot(f, path);
+}
+
+/** ws_record_has_link - Did this run's own checkpoint read a link at this name?  A review of an earlier start has the copy instead. */
+static int ws_record_has_link(const char *path)
+{
+ return ck_mode != WS_CK_KEPT && wpe_ckrec_link_then(ck_rec, path) != NULL;
 }
 
 /** ws_revert_link - Make the link again that was at this name when the run began, as the checkpoint read it.  Return: 0, or -1 (said). */
@@ -11365,7 +11379,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (his != WS_HIS_NO && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
  if (his) rc = ws_his_goes_to_basket(f, path, his);
  if (rc != 0) return rc;
- if (!take_away && ck_mode != WS_CK_KEPT && wpe_ckrec_link_then(ck_rec, path)) rc = ws_revert_link(f, path);
+ if (!take_away && ws_record_has_link(path)) rc = ws_revert_link(f, path);
  else if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
