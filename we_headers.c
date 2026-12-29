@@ -94,9 +94,12 @@ typedef struct {
 } HeadersName;
 
 /* A file in a folder.  The folder counts, as "name" is looked for beside the
-   file: a link to a header in another folder may include others. */
+   file: a link to a header in another folder may include others.  So does what
+   it is called there: the sum of a look would hang on which of two names was
+   met first. */
 typedef struct {
  unsigned long long device, number, folder_device, folder_number;
+ unsigned long long called;    /* a number made of its name in the folder */
  int look;                     /* the last look that met it */
 } HeadersObject;
 
@@ -809,27 +812,64 @@ static void headers_edge_to(WpeHeadersKnown *known, HeadersEdges *edges, const c
   headers_edge_add(known, edges, edge);
 }
 
+/** headers_same_folder - Do two names lead to one folder that is there? */
+static int headers_same_folder(WpeHeadersKnown *known, const char *a, const char *b)
+{
+ const HeadersFolder *folder = headers_folder(known, a, strlen(a));
+ HeadersFolder first;
+
+ if (!folder || !folder->there)
+  return 0;
+ first = *folder;                 /* the next one may move the list */
+ folder = headers_folder(known, b, strlen(b));
+ return folder && folder->there && folder->device == first.device && folder->number == first.number;
+}
+
+/** headers_named_again - Is @folder one of those the search has still before it at @at? */
+static int headers_named_again(WpeHeadersKnown *known, const WpeHeadersAsk *ask, const char *folder,
+                               int quoted, HeadersAt at)
+{
+ char *next;
+ int same = 0;
+
+ while (!same && (next = headers_next_folder(ask, &at, quoted)) != NULL)
+ {
+  same = headers_same_folder(known, folder, next);
+  free(next);
+ }
+ return same;
+}
+
 /**
  * headers_in_folders - Look for @name in the folders the compile searches.
- * @at: where the search stands, moved behind the folder that has it.
+ * @at: where the search stands, moved behind the folder that ends it.
  * @edges: receives the file.
+ *
+ * A folder of -I that is also one of -isystem, or one the compiler searches
+ * by itself (/usr/local/include), has only its later place: a file there does
+ * not end the search, and the one behind it is looked at too.
  * Return: 0 when no more folder has one.
  */
 static int headers_in_folders(WpeHeadersKnown *known, const WpeHeadersAsk *ask, const char *name,
                               int quoted, HeadersAt *at, HeadersEdges *edges)
 {
  char *folder, *path;
- int there = 0;
+ int found = 0, ends = 0, package;
 
- while (!there && (folder = headers_next_folder(ask, at, quoted)) != NULL)
+ while (!ends && (folder = headers_next_folder(ask, at, quoted)) != NULL)
  {
   path = wpe_fmt_dup("%s/%s", folder, name);
-  if ((there = path && headers_there(known, path)) != 0)
-   headers_edge_to(known, edges, path, headers_of_package(known, folder));
+  if (path && headers_there(known, path))
+  {
+   package = headers_of_package(known, folder);
+   headers_edge_to(known, edges, path, package);
+   found = 1;
+   ends = !package && !headers_named_again(known, ask, folder, quoted, *at);
+  }
   free(path);
   free(folder);
  }
- return there;
+ return found;
 }
 
 /** headers_beside - Look for @name next to @file, which includes it; as headers_in_folders. */
@@ -1076,8 +1116,24 @@ static void headers_text_read(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
  known->doubt = doubt;
 }
 
-/** headers_object - The entry of @file as named in @folder; HEADERS_NONE without memory. */
-static int headers_object(WpeHeadersKnown *known, const WpeSeen *file, const HeadersFolder *folder)
+/** headers_called - What the file @path is called in its folder. */
+static const char *headers_called(const char *path)
+{
+ const char *slash = strrchr(path, '/');
+
+ return slash ? slash + 1 : path;
+}
+
+/** headers_object_same - Are two entries one file under one name of a folder? */
+static int headers_object_same(const HeadersObject *a, const HeadersObject *b)
+{
+ return a->device == b->device && a->number == b->number && a->called == b->called &&
+        a->folder_device == b->folder_device && a->folder_number == b->folder_number;
+}
+
+/** headers_object - The entry of @file, the one at @path in @folder; HEADERS_NONE without memory. */
+static int headers_object(WpeHeadersKnown *known, const WpeSeen *file, const HeadersFolder *folder,
+                          const char *path)
 {
  HeadersObject object, *objects;
  unsigned long long key;
@@ -1088,11 +1144,10 @@ static int headers_object(WpeHeadersKnown *known, const WpeSeen *file, const Hea
   return HEADERS_NONE;
  object.folder_device = folder->device;
  object.folder_number = folder->number;
- key = object.number ^ (object.folder_number << 1);
+ object.called = headers_key(headers_called(path));
+ key = object.number ^ (object.folder_number << 1) ^ object.called;
  while ((i = headers_find(&known->by_object, key, i)) != HEADERS_NONE)
-  if (known->objects[i].device == object.device && known->objects[i].number == object.number &&
-      known->objects[i].folder_device == object.folder_device &&
-      known->objects[i].folder_number == object.folder_number)
+  if (headers_object_same(&known->objects[i], &object))
    return i;
  objects = headers_grown(known, known->objects, known->by_object.n, &known->objects_room, sizeof *objects);
  if (!objects)
@@ -1105,6 +1160,22 @@ static int headers_object(WpeHeadersKnown *known, const WpeSeen *file, const Hea
 }
 
 /**
+ * headers_mixed - Spread each bit of @mark over the whole number.
+ *
+ * The marks of a look are added.  A last digit that changes moves a hash by a
+ * small step up or down, and the steps of two headers changed together could
+ * cancel: the source would have counted as current.
+ */
+static unsigned long long headers_mixed(unsigned long long mark)
+{
+ mark ^= mark >> 30;
+ mark *= 0xBF58476D1CE4E5B9ULL;
+ mark ^= mark >> 27;
+ mark *= 0x94D049BB133111EBULL;
+ return mark ^ (mark >> 31);
+}
+
+/**
  * headers_mark - The number that stands for a header as it now is.
  * @name: its name; @folder: the folder it is in, or NULL when it is not there.
  *
@@ -1114,16 +1185,15 @@ static int headers_object(WpeHeadersKnown *known, const WpeSeen *file, const Hea
 static unsigned long long headers_mark(const char *name, const HeadersFolder *folder)
 {
  char state[WPE_PATH_MSG_MAX];
- const char *slash = strrchr(name, '/');
  unsigned long long mark = WPE_HASH_START;
 
  if (!folder)
-  return wpe_progname_hash(mark, name);
+  return headers_mixed(wpe_progname_hash(mark, name));
  WPE_FMT_SHOWN(state, "%llu", folder->number);
  mark = wpe_progname_hash(mark, state);
- mark = wpe_progname_hash(mark, slash ? slash + 1 : name);
+ mark = wpe_progname_hash(mark, headers_called(name));
  wpe_startcmd_source_state(name, state, sizeof state);
- return wpe_progname_hash(mark, state);
+ return headers_mixed(wpe_progname_hash(mark, state));
 }
 
 /** headers_state_read - Look what is under the name @i, unless this round did. */
@@ -1142,7 +1212,7 @@ static void headers_state_read(WpeHeadersKnown *known, int i)
  name->object = HEADERS_NONE;
  folder = what == HEADERS_SOMETHING ? headers_folder_of(known, name->name) : NULL;
  if (folder)
-  name->object = headers_object(known, &file, folder);
+  name->object = headers_object(known, &file, folder, name->name);
  name->mark = headers_mark(name->name, folder);
 }
 
@@ -1234,8 +1304,8 @@ static void headers_expand(WpeHeadersKnown *known, const WpeHeadersAsk *ask, int
 /**
  * headers_met_before - Was this header met in this look already?
  *
- * The file and not the name: a link or another spelling is the same file.  A
- * file met for the first time is noted.
+ * The file and not the path: another way to its folder leads to the same file.
+ * A file met for the first time is noted.
  */
 static int headers_met_before(WpeHeadersKnown *known, HeadersEdge edge)
 {

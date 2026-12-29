@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "../we_headers.h"
@@ -249,6 +250,68 @@ static void test_a_link_to_a_header(void)
  check("a folder that leads to itself ends the look", met_count == 2);
 }
 
+#define HEADERS_PAIRED 12
+#define HEADER_NAME_ROOM 32
+#define A_SECOND 1700000000
+
+/** date_header - Give the header @name the date @when and @part of a second. */
+static void date_header(const char *name, time_t when, long part)
+{
+ struct timespec times[2] = { { when, part }, { when, part } };
+
+ if (utimensat(AT_FDCWD, name, times, 0) != 0)
+  exit(1);
+}
+
+/** hash_now - The hash of a look at t.c. */
+static unsigned long long hash_now(void)
+{
+ (void)look("t.c", NULL, 0);
+ return look_states;
+}
+
+/** date_pair - Date two of the headers of a pair, and have t.c include both. */
+static unsigned long long date_pair(const char *a, const char *b, long part)
+{
+ char text[2 * HEADER_NAME_ROOM + 32];
+
+ snprintf(text, sizeof text, "#include \"%s\"\n#include \"%s\"\n", a, b);
+ write_file("t.c", text);
+ date_header(a, A_SECOND, part);
+ date_header(b, A_SECOND, part);
+ return hash_now();
+}
+
+/** test_two_headers_changed_together - Their changes do not cancel in the hash. */
+static void test_two_headers_changed_together(void)
+{
+ char names[HEADERS_PAIRED][HEADER_NAME_ROOM];
+ int i, k, same = 0;
+
+ for (i = 0; i < HEADERS_PAIRED; i++)
+ {
+  snprintf(names[i], sizeof names[i], "pair%d.h", i);
+  write_file(names[i], "int x;\n");
+ }
+ for (i = 0; i < HEADERS_PAIRED; i++)
+  for (k = 0; k < i; k++)
+   same += date_pair(names[i], names[k], 5) == date_pair(names[i], names[k], 6);
+ check("two headers a little newer always give another hash", same == 0);
+}
+
+/** test_two_names_of_one_file - Which name is met first does not count. */
+static void test_two_names_of_one_file(void)
+{
+ unsigned long long before;
+
+ if (symlink("real.h", "also.h") != 0)
+  exit(1);
+ write_file("t.c", "#include \"real.h\"\n#include \"also.h\"\n");
+ before = hash_now();
+ write_file("t.c", "#include \"also.h\"\n#include \"real.h\"\n");
+ check("two names of one file give one hash in any order", hash_now() == before);
+}
+
 static int saves_left;         /* how often write_header still finds an edit */
 
 /** write_header - A save that writes real.h, once. */
@@ -292,6 +355,7 @@ static void test_folders_of_the_compile(void)
  static char *const joined[] = { "gcc", "-Iinc" };
  static char *const apart[] = { "gcc", "-I", "inc" };
  static char *const order[] = { "gcc", "-isystem", "sys", "-Iinc" };
+ static char *const twice[] = { "gcc", "-I./sys", "-Iinc", "-isystem", "sys" };
  static char *const quote[] = { "gcc", "-Iinc", "-iquote", "sys" };
  static char *const before[] = { "gcc", "-include", "inc/beside.h" };
  static char *const attached[] = { "gcc", "-includeinc/beside.h" };
@@ -310,6 +374,8 @@ static void test_folders_of_the_compile(void)
  check("-I is searched before -isystem", !strcmp(met, "inc/both.h"));
  (void)look("t.c", WORDS(quote));
  check("-iquote is not for <name>", !strcmp(met, "inc/both.h"));
+ (void)look("t.c", WORDS(twice));
+ check("a folder of -I that is one of -isystem too has the later place", strstr(met, "inc/both.h") != NULL);
  write_file("t.c", "#include \"both.h\"\n");
  (void)look("t.c", WORDS(quote));
  check("-iquote is searched before -I", !strcmp(met, "sys/both.h"));
@@ -422,6 +488,8 @@ int main(void)
  test_a_long_line();
  test_what_leaves_a_doubt();
  test_a_link_to_a_header();
+ test_two_headers_changed_together();
+ test_two_names_of_one_file();
  test_looks_that_share();
  test_folders_of_the_compile();
  test_folders_of_the_environment();
