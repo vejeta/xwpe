@@ -1045,13 +1045,53 @@ static int read_way_link(char way[WPE_PATH_SIZE], char rest[WPE_PATH_SIZE])
  return(1);
 }
 
+/** The folder the last whole look went through to its end: no link and no silent
+ * mount on the way.  A project's folders are listed one after the other, and
+ * those beside each other share the folder above. */
+static struct {
+ char path[WPE_PATH_SIZE];          /* "": none */
+ struct timespec when;              /* when the look at its first part began */
+} read_above;
+
+/** read_above_covers - Was the folder above @path found good in this very second?
+ *
+ * Return: the length of its name in @path, 0 when @path is to be looked at whole.
+ */
+static size_t read_above_covers(const char *path, const struct timespec *now)
+{
+ size_t len = strlen(read_above.path);
+
+ if (len == 0 || now->tv_sec != read_above.when.tv_sec)
+  return(0);
+ return(strncmp(path, read_above.path, len) == 0 && path[len] == '/' ? len : 0);
+}
+
+/** read_above_note - Remember the first @len bytes of @way as a folder found good at @when. */
+static void read_above_note(char way[WPE_PATH_SIZE], size_t len, const struct timespec *when)
+{
+ while (len > 0 && way[len - 1] == '/')
+  len--;
+ way[len] = '\0';
+ if (wpe_path_copy(read_above.path, sizeof read_above.path, way))
+  read_above.path[0] = '\0';
+ read_above.when = *when;
+}
+
 int wpe_read_path_silent(const char *path)
 {
  char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ struct timespec since;
  int links = 0, link;
- size_t skip, len;
+ size_t skip, len, above;
 
- if (read_folder_answers == NULL || wpe_path_copy(rest, sizeof rest, path))
+ if (read_folder_answers == NULL)
+  return(0);
+ (void)clock_gettime(CLOCK_MONOTONIC, &since);
+ above = read_above_covers(path, &since);
+ if (above > 0)
+  since = read_above.when;
+ if (wpe_path_copy(rest, sizeof rest, path + above) ||
+     (above > 0 && wpe_path_copy(way, sizeof way, read_above.path)))
   return(0);
  for (;;)
  {
@@ -1060,10 +1100,15 @@ int wpe_read_path_silent(const char *path)
   skip = strspn(rest, "/");
   len = strcspn(rest + skip, "/");
   if (len == 0)
+  {
+   if (links == 0)
+    read_above_note(way, above, &since);
    return(0);
+  }
   memcpy(name, rest + skip, len);
   name[len] = '\0';
   memmove(rest, rest + skip + len, strlen(rest + skip + len) + 1);
+  above = strlen(way);
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
    return(0);
