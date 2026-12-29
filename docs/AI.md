@@ -1232,7 +1232,9 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   rename there and back show as `changed, no copy` with the bytes intact.
   `c` commits only the files git tracked before the run plus the files the
   run created; every other file of the run's, which you had untracked or
-  ignored, is named as left out of the commit.
+  ignored, is named as left out of the commit.  So is a file the run removed
+  that your last commit does not have.  If the editor is killed just after the
+  commit was made, the next start says so and does not ask about the run again.
   `c` needs git 2.31 or later: with an older git the pane says "git <version> is
   too old to commit from here (2.31 is needed); your changes are in your files:
   commit them in your shell", and nothing is staged.

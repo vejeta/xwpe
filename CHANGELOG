@@ -25,6 +25,13 @@ Bugs fixed in 1.6.x:
   killed in a commit of the assistant's review: git ends and takes its lock on
   the index away, so your next git command works.  Rows:
   tests/test_ai_commit_killed.py, tests/test_child.c.
+* c in the assistant's review commits a run that moved or removed a file git
+  never had.  It ended with "pathspec did not match any files" and committed
+  nothing; the file is named in Messages now as not in the commit.  Rows:
+  tests/test_ai_revert_killed.py.
+* When the editor is killed just after c made its commit, the next start says
+  that the commit is in your branch and no longer asks you to review the run
+  again.  Rows: tests/test_ai_revert_killed.py.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
