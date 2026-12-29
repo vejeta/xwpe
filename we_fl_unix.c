@@ -5034,9 +5034,7 @@ struct dirfile *e_make_funct(char *man)
  dout->anz = 0;
  dout->name = NULL;
  if (getenv("MANPATH"))
- {
   manpath = strdup(getenv("MANPATH"));
- }
  if ((!manpath) || (manpath[0] == '\0'))
  {
   manpath = strdup("/usr/man:/usr/share/man:/usr/X11R6/man:/usr/local/man");

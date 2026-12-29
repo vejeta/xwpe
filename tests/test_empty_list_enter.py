@@ -5,7 +5,8 @@ When nothing matched the list is empty, and Enter used to take the name of
 an entry that does not exist: the editor died.  The list now says "No entry
 in this list" and stays open until the user closes it.
 """
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until
+from test_dead_mount import _ended_with
+from wpe_driver import ALT, WpeSession, wait_screen
 
 NO_MATCH = "zzqnomatchzzq"
 NO_ENTRY = "No entry in this list"
@@ -127,8 +128,7 @@ def test_result_lists_that_were_closed_leave_nothing_behind(tmp_path):
             w.key("\x17", delay=0.8)           # Ctrl-W closes the list
             assert title not in _screen(w), _screen(w)
         w.key(ALT_X)
-        assert wait_until(w, lambda: w.proc.poll() is not None, 20, what="the editor to end"), _screen(w)
-        assert w.proc.poll() == 0, _screen(w)
+        assert _ended_with(w) == 0, _screen(w)
 
 
 # @scenario SC-empty-list-entry-06
