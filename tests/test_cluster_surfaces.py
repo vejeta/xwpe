@@ -30,7 +30,6 @@ def _beautified(tmp_path, text):
             return fh.read().decode("utf-8")
 
 
-# @scenario SC-cluster-surfaces-01
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_beautify_lays_out_accents_as_it_lays_out_letters(tmp_path, shape):
     """Beautify gives a file with accents typed after their letters the

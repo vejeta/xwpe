@@ -37,7 +37,6 @@ def _open(tmp_path, monkeypatch, diag=None, highlight_start=None):
     return lsp.Session(tmp_path, KIND, highlight_start=highlight_start)
 
 
-# @scenario SC-cluster-lsp-01
 def test_a_problem_on_the_accent_colours_its_letter(tmp_path, monkeypatch):
     """A problem reported on the accent alone colours the cell that shows
     the letter with it, and not the cells beside it."""
@@ -48,7 +47,6 @@ def test_a_problem_on_the_accent_colours_its_letter(tmp_path, monkeypatch):
                            [LETTER_COL - 1, LETTER_COL + 1])
 
 
-# @scenario SC-cluster-lsp-02
 def test_a_found_word_that_begins_on_the_accent_colours_its_letter(
         tmp_path, monkeypatch):
     """Alt-Q U with an occurrence that begins on the accent paints the

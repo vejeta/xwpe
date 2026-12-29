@@ -3361,6 +3361,8 @@ EXTRA_DIST = \
   tests/test_utf8_border.py \
   tests/test_cluster_marks.py \
   tests/test_cluster_steps.py \
+  tests/test_cluster_lsp.py \
+  tests/test_cluster_surfaces.py \
   tests/test_messages_cluster.py \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
