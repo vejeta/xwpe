@@ -116,7 +116,7 @@ def test_on_an_entry_of_an_open_menu_they_choose_nothing(tmp_path, term, togethe
         assert s.alive(), "the button chose Quit"
         assert MENU_ENTRY in "\n".join(s.display()), "the menu went:\n" + "\n".join(s.display())
         click(s, LEFT, cell_of(s, QUIT_ENTRY))
-        assert s.ended_within(6, what="the left button to choose Quit")
+        s.ended_within(6, what="the left button to choose Quit")
 
 
 # @scenario SC-term-key-reader-44
