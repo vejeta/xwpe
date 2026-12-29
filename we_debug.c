@@ -31807,7 +31807,7 @@ static int e_d_gp_pause_decide(E_D_GA_CTX *st)
   e_d_pdb_pause_note_script(&e_d_frames[mine]);
  if (e_d_pdb_pause_needs_return(i))
   return(e_d_gp_pause_leave_or_lose(st, i));
- if (i + 1 >= e_d_nframes)
+ if (mine < 0 && i + 1 >= e_d_nframes)
   return(e_d_gp_pause_saved_place(st));
  if (mine < 0)
   return(E_D_PDB_PAUSE_NO_USER);
