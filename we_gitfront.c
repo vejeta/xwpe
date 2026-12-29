@@ -117,8 +117,8 @@ static int gf_ask(int fd, int count, const char *const *texts)
  return yes;
 }
 
-/** gf_may_run - Ask the user for the line @argv.  Return: 1 for yes. */
-static int gf_may_run(int fd, int argc, char *const *argv)
+/** gf_may_run - Ask the user for the line @argv, which writes the settings of @repo.  Return: 1 for yes. */
+static int gf_may_run(int fd, const char *repo, int argc, char *const *argv)
 {
  const char *texts[WPE_GITDOOR_TEXTS];
  char cwd[WPE_PATH_SIZE];
@@ -128,10 +128,11 @@ static int gf_may_run(int fd, int argc, char *const *argv)
   return 0;
  texts[0] = WPE_GITDOOR_ASK;
  texts[1] = cwd;
- texts[2] = GF_NAME;
+ texts[2] = repo;
+ texts[3] = GF_NAME;
  for (i = 1; i < argc; i++)
-  texts[i + 2] = argv[i];
- return gf_ask(fd, argc + 2, texts);
+  texts[i + 3] = argv[i];
+ return gf_ask(fd, argc + 3, texts);
 }
 
 /** gf_keep - Have the editor write the settings git left in the copy.  Return: 1 when they stand. */
@@ -227,7 +228,7 @@ static int gf_on_copy(const WpeGitAct *act, const GfLine *l, int argc, const Wpe
  if (wpe_gitcopy_make(&copy, ask) != 0)
   return -1;
  if (!asks || (fd = wpe_gitdoor_connect(WPE_GITDOOR_PATH)) >= 0) {
-  status = asks && !gf_may_run(fd, argc, l->argv) ? 1 : 0;
+  status = asks && !gf_may_run(fd, copy.common, argc, l->argv) ? 1 : 0;
   if (!status && asks) {     /* the settings may have been written while the user was asked: copy them as they are now */
    wpe_gitcopy_drop(&copy);
    if (wpe_gitcopy_make(&copy, ask) != 0) {

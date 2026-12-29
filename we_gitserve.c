@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "we_ai.h"
+#include "we_ai_path.h"
 #include "we_contain.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
@@ -30,6 +31,7 @@
 #define SERVE_SAID       512
 #define SERVE_SHOWN      (4 * SERVE_SAID)   /* a control byte written out takes more room */
 #define SERVE_TOLD_LINES 5
+#define SERVE_LINE_HEAD  3                  /* what stands before the words of an ASK */
 
 #define SERVE_NO         "git: The answer was no. Nothing was changed."
 #define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
@@ -51,7 +53,8 @@ typedef struct {
  ServeWait wait;
  int put;                         /* its question is before the user */
  int shown;                       /* the user said yes to the words in @line; one text uses it up */
- WpeGitdoorMsg line;              /* the ASK: the folder and the words */
+ WpeGitdoorMsg line;              /* the ASK: the folder, the repository and the words */
+ char repo[WPE_PATH_RESOLVED_MAX]; /* the ASK's repository, where its name leads */
  WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
  char *more;                      /* what the words did not show, a line for each, or NULL */
 } ServeCaller;
@@ -89,7 +92,7 @@ static void serve_drop(int i)
  wpe_fd_del(c->fd);
  close(c->fd);
  if (c->put && serve_asker)
-  serve_asker(c->id, "", 0, NULL, NULL);
+  serve_asker(c->id, "", "", 0, NULL, NULL);
  wpe_gitdoor_forget(&c->line);
  wpe_gitdoor_forget(&c->now);
  free(c->more);
@@ -245,6 +248,13 @@ static void serve_more_line(const char *name, const char *value, int gone, int c
  free(set);
 }
 
+/** serve_line_covers - Did @c's question name the repository its text is for?  A yes for one repository
+ *  is none for another. */
+static int serve_line_covers(const ServeCaller *c)
+{
+ return c->line.count > SERVE_LINE_HEAD && strcmp(c->repo, c->now.text[1]) == 0;
+}
+
 /** serve_find_unshown - Put every change of @c's text that its words did not show in @c->more.
  *  @found: receives 1 when there is one, 0 for none.  Return: NULL, or why it cannot be shown to the user. */
 static const char *serve_find_unshown(ServeCaller *c, int *found)
@@ -257,8 +267,9 @@ static const char *serve_find_unshown(ServeCaller *c, int *found)
  rows.f = open_memstream(&c->more, &len);
  if (!rows.f)
   return SERVE_NOT_SHOWN;
- *found = wpe_gitset_unshown(c->now.text[2], c->now.text[3], c->shown ? c->line.count - 2 : 0, c->line.text + 2,
-                             serve_more_line, &rows);
+ *found = wpe_gitset_unshown(c->now.text[2], c->now.text[3],
+                             c->shown && serve_line_covers(c) ? c->line.count - SERVE_LINE_HEAD : 0,
+                             c->line.text + SERVE_LINE_HEAD, serve_more_line, &rows);
  rows.lost |= ferror(rows.f) != 0;
  rows.lost |= fclose(rows.f) != 0;
  if (*found < 0 || rows.lost)
@@ -292,6 +303,22 @@ static void serve_judge_keep(ServeCaller *c)
   c->wait = SERVE_MAY_KEEP;
 }
 
+/** serve_take_line - Keep the words of @c's ASK for the text that follows them, and ask. */
+static void serve_take_line(ServeCaller *c)
+{
+ if (wpe_path_resolve(c->now.text[2], c->repo, sizeof c->repo) != WPE_PATH_RESOLVED) {
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+  return;
+ }
+ wpe_gitdoor_forget(&c->line);
+ c->line = c->now;
+ memset(&c->now, 0, sizeof c->now);
+ c->shown = 0;
+ free(c->more);
+ c->more = NULL;
+ c->wait = SERVE_MAY_RUN;
+}
+
 /** serve_hear - One whole message of @c. */
 static void serve_hear(ServeCaller *c)
 {
@@ -299,14 +326,8 @@ static void serve_hear(ServeCaller *c)
 
  if (strcmp(what, WPE_GITDOOR_KEEP) == 0) {
   serve_judge_keep(c);
- } else if (strcmp(what, WPE_GITDOOR_ASK) == 0 && c->now.count > 2) {
-  wpe_gitdoor_forget(&c->line);
-  c->line = c->now;               /* the words are kept for the text that follows them */
-  memset(&c->now, 0, sizeof c->now);
-  c->shown = 0;
-  free(c->more);
-  c->more = NULL;
-  c->wait = SERVE_MAY_RUN;
+ } else if (strcmp(what, WPE_GITDOOR_ASK) == 0 && c->now.count > SERVE_LINE_HEAD) {
+  serve_take_line(c);
  } else {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
  }
@@ -334,11 +355,12 @@ static void serve_on_caller(int fd, void *data)
 static void serve_question(ServeCaller *c)
 {
  static char *const nameless[] = { "git", NULL };
- const int has_line = c->line.count > 2;
+ const int has_line = c->wait == SERVE_MAY_RUN || serve_line_covers(c);
 
  c->put = 1;
- serve_asker(c->id, has_line ? c->line.text[1] : c->now.text[1], has_line ? c->line.count - 2 : 1,
-             has_line ? c->line.text + 2 : nameless, c->wait == SERVE_MAY_KEEP ? c->more : NULL);
+ serve_asker(c->id, has_line ? c->line.text[1] : c->now.text[1], has_line ? c->repo : c->now.text[1],
+             has_line ? c->line.count - SERVE_LINE_HEAD : 1, has_line ? c->line.text + SERVE_LINE_HEAD : nameless,
+             c->wait == SERVE_MAY_KEEP ? c->more : NULL);
 }
 
 /** serve_ask_next - One question at a time: put the oldest that waits, or answer no where nobody asks. */

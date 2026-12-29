@@ -31782,22 +31782,23 @@ static char *git_words_careful(int argc, char *const *argv)
 }
 
 /** git_question_text - The rows of the box: the command, the folder, what else it writes and the warning. */
-static char *git_question_text(const char *cwd, const char *command, int argc, char *const *argv,
-                               const char *more)
+static char *git_question_text(const char *cwd, const char *repo, const char *command, int argc,
+                               char *const *argv, const char *more)
 {
- char *words = ai_approval_text(command), *folder = ai_approval_text(cwd);
+ char *words = ai_approval_text(command), *folder = ai_approval_text(cwd), *into = ai_approval_text(repo);
  char *careful = git_words_careful(argc, argv), *text = NULL;
  const int adds = more && more[0];       /* its rows end with a line break each */
 
- if (words && folder && argc > 1)
-  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%s%sIt writes this repository's settings.",
+ if (words && folder && into && argc > 1)
+  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%s%sIt writes this repository's settings: %s",
                      words, folder, careful ? careful : "", careful ? "\n" : "", adds ? "It also writes:\n" : "",
-                     adds ? more : "");
+                     adds ? more : "", into);
  else if (words && folder)
   text = wpe_fmt_dup("A program of the assistant wants to change the settings in\n%s\nIt writes:\n%s"
                      "It did not say by which command.", folder, adds ? more : "");
  free(words);
  free(folder);
+ free(into);
  free(careful);
  return text;
 }
@@ -31887,7 +31888,8 @@ static int git_question_settled(int id, const char *cwd, const char *command, in
 }
 
 /** git_question_asked - The door's asker: keep the question for the key loop's turn, or take it back. */
-static void git_question_asked(int id, const char *cwd, int argc, char *const *argv, const char *more)
+static void git_question_asked(int id, const char *cwd, const char *repo, int argc, char *const *argv,
+                               const char *more)
 {
  char *command;
 
@@ -31908,7 +31910,7 @@ static void git_question_asked(int id, const char *cwd, int argc, char *const *a
  }
  g_git_q.id = id;
  g_git_q.command = command;
- g_git_q.text = g_git_q.command ? git_question_text(cwd, g_git_q.command, argc, argv, more) : NULL;
+ g_git_q.text = g_git_q.command ? git_question_text(cwd, repo, g_git_q.command, argc, argv, more) : NULL;
  if (!g_git_q.text) {
   git_question_forget();
   wpe_gitserve_answer(id, 0);

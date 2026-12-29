@@ -1,10 +1,12 @@
 /* we_gitdoor.h -- the talk between the front over a session's git and the editor.
  *
  * Two things are said through it, each a list of texts:
- *   WPE_GITDOOR_ASK, the folder, the words of the line   -> _YES, or _NO and a sentence
+ *   WPE_GITDOOR_ASK, the folder, the repository's common folder, the words of the line
+ *                                                        -> _YES, or _NO and a sentence
  *   WPE_GITDOOR_KEEP, the repository's common folder, the text git started from, the text it left
  *                                                        -> _YES, or _NO and a sentence
- * An ASK that was answered yes counts for the KEEP that follows on the same connection.
+ * An ASK that was answered yes counts for the KEEP that follows on the same connection for the same
+ * repository.
  *
  * Plain C: sockets and the owner of formatted text. */
 #ifndef WE_GITDOOR_H
