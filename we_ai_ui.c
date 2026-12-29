@@ -10040,8 +10040,10 @@ int wpe_ai_box_wrap_width(void)
  * @out/@n: where it goes.
  *
  * What the user gets: the row names the key that arms the box, so no letter
- * typed for the text is its answer, and says Esc refuses.
+ * typed for the text is its answer, and says Esc refuses.  The box lies over
+ * his file, so it says how many of his letters wait for that file.
  */
+#define AI_BOX_KEPT_COLS 76         /* a narrower screen gets the short form */
 static const char *ai_live_key_label(int action, char *buf, size_t n);
 
 static void ai_box_unarmed_row(char *out, size_t n)
@@ -10049,7 +10051,14 @@ static void ai_box_unarmed_row(char *out, size_t n)
  char key[AI_BOX_KEY_ROW_MAX];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
 
- wpe_fmt_shown(out, n, " %s to answer   Esc refuse ", label ? label : "the arming key");
+ char tail[AI_BOX_KEY_ROW_MAX] = "";
+ int kept = wpe_paint_question_letters();
+
+ if (kept > 0 && MAXSCOL >= AI_BOX_KEPT_COLS)
+  WPE_FMT_SHOWN(tail, "  Letters kept for your file: %d ", kept);
+ else if (kept > 0)
+  WPE_FMT_SHOWN(tail, "  %d kept ", kept);
+ wpe_fmt_shown(out, n, " %s to answer   Esc refuse %s", label ? label : "the arming key", tail);
 }
 
 /**
@@ -14716,6 +14725,61 @@ static void ai_question_keeps_text(int c)
  wpe_paint_question_window(NULL);
 }
 
+/* The line of a waiting question while letters are kept for his file, and its form for a narrow screen. */
+#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+#define AI_KEPT_NARROW_FMT "%d kept for your file; %s answers"
+#define AI_KEPT_COLS       72
+
+/** ai_question_say_kept - The bottom row says how many of his letters wait until the question is over. */
+static void ai_question_say_kept(void)
+{
+ static int said;
+ char key[AI_KEY_LABEL_MAX];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+ int n = wpe_paint_question_letters();
+
+ if (n == 0)
+  said = 0;
+ if (n == said || !label || !g_ai_question_line[0])
+  return;
+ said = n;
+ ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? AI_KEPT_FMT : AI_KEPT_NARROW_FMT, AI_ASKS_SHORT_FMT, n, label, "");
+}
+
+/**
+ * ai_question_text_goes_in - What he types under a question that waits goes into his file, and he sees it.
+ *
+ * What the user gets: a question beside his file takes nothing from him: each letter stands in the file as he
+ * types it.  Where an answer may give that file another text (the review of his own file), or the question's
+ * box lies over it, the letters wait for the end of the question and the row says how many.
+ */
+static void ai_question_text_goes_in(void)
+{
+ FENSTER *his = ai_question_text_window();
+
+ if (!his)
+  return;
+ if (g_ai_net_in_pane && e_window_pane(his) == WPE_PANE_FILE && g_ai_net_is.spares && g_ai_net_is.spares(his))
+  e_text_keys_write(his, ai_key_writes);
+ ai_question_say_kept();
+}
+
+/** ai_question_spares_all - No answer of this question touches a file. */
+static int ai_question_spares_all(FENSTER *his)
+{
+ (void)his;
+ return 1;
+}
+
+/* The window on the file the assistant asks to write now, or NULL: a yes gives it another text. */
+static FENSTER *g_ai_write_window;
+
+/** ai_question_spares_unwritten - Every file but the one the question asks to write is spared. */
+static int ai_question_spares_unwritten(FENSTER *his)
+{
+ return his != g_ai_write_window;
+}
+
 /** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
 static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int prefix)
 {
@@ -14855,6 +14919,7 @@ int wpe_ai_question_key(WpeAsk *ask)
  wpe_paint_ask_settle(ask);
  wpe_ai_question_settled(ask);
  for (;;) {
+  ai_question_text_goes_in();
   ask->keeps_letters = ai_question_text_window() != NULL;
   c = wpe_paint_ask_key(ask);
   if (c == WPE_RESIZE)
@@ -23244,7 +23309,8 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
- WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1, .in_text = 1 };
+ WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1, .in_text = 1,
+                      .spares = ai_question_spares_unwritten };
 
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
@@ -25699,7 +25765,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  char real[WPE_PATH_RESOLVED_MAX], sentence[WPE_WRITE_SENTENCE_MAX], *result;
  WpeWriteExpect look;
  WpeWriteOutcome o;
- int where, allow, looked, look_err, put, replaced, refused, boxed;
+ int where, allow, looked, look_err, put = AI_WRITE_REFUSED, replaced, refused, boxed;
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
  *waits = 0;
  if (!content) return strdup("(no content)");
@@ -25719,12 +25785,15 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  if (refused) window = WPE_AI_WINDOW_FILE_UNCHANGED;   /* a refused replacement is never asked about */
  replaced = replaced && !refused;
  boxed = replaced && e_ai_policy == WPE_AI_POLICY_ASK;     /* the diff box asked it */
+ if (looked == 0) g_ai_write_window = wpe_ai_window_of_file(f, real, &look);
  if (refused && e_ai_policy == WPE_AI_POLICY_ASK) allow = 1;   /* no box: the owner's sentence follows */
  else allow = ai_agent_decide_write(op, where, path, content, &look, window);
+ if (allow && looked == 0)
+  put = ai_agent_write_asking(f, path, real, content, &look, boxed,
+                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
+ g_ai_write_window = NULL;
  if (!allow) return ai_agent_deny(f, tool, path);
  if (looked != 0) return ai_agent_report_write_unlooked(f, path, look_err);
- put = ai_agent_write_asking(f, path, real, content, &look, boxed,
-                             refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
  if (put == AI_WRITE_STOPPED) return ai_agent_step_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
@@ -27709,7 +27778,7 @@ static void ai_web_notice_commands(FENSTER *f)
 static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
- WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1, .in_text = 1 };
+ WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1, .in_text = 1, .spares = ai_question_spares_all };
  WpeAsk ask = WPE_ASK("web-notice");
  ai_url_host(ai_search_url_template(), host, sizeof host);
  ai_pane(f, "Web access -- first use.  To answer this the assistant wants to search the",

@@ -1289,7 +1289,7 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   is shown: what you typed while the run was ending (the first words of your
   next request, say, whose `r` would have reverted the run) answers nothing. What
   was typed in your file while a question opened, or while it waits there for `Alt-A O`, goes to your
-  file when the question closes (letters, a paste, the keys that move and delete; a command such as Ctrl-S is not kept), and
+  file as you type; under a box that lies over the file it is kept until the question closes, and the box says how many letters (letters, a paste, the keys that move and delete; a command such as Ctrl-S is not kept), and
   Messages says the question ignored it (`[AI] keys typed before this question were ignored`; for
   pasted text, `[AI] pasted text ignored: answer the question first`). The same
   holds for the file-by-file questions, for the approval of a command or a

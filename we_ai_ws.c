@@ -3711,6 +3711,12 @@ static FENSTER *ws_window_of_file(FENSTER *f, const char *real, const WpeWriteEx
  return NULL;
 }
 
+/** wpe_ai_window_of_file - The open window on the file a write goes to, or NULL.  @f: any window; @real, @x: as the look saw it. */
+FENSTER *wpe_ai_window_of_file(FENSTER *f, const char *real, const WpeWriteExpect *x)
+{
+ return ws_window_of_file(f, real, x);
+}
+
 /**
  * wpe_ai_window_file_state - Was the file an open window read replaced or changed on disk?
  * @f: any window of the editor; @real: the place the look resolved; @x: what
@@ -19816,7 +19822,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  ws_remains_forget();                        /* what an earlier answer could not put back is a row again */
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
-  WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f, .in_text = 1 };      /* n takes the change away: it waits like y */
+  WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f, .in_text = 1 };    /* n takes the change away: it waits like y */
   bits = c[i].kind == WPE_CK_BITS || c[i].kind == WPE_CK_BITS_DOUBT;
   if (bits ? ws_bits_are_back(c[i].path) : ws_list_has(seen, ns, c[i].path)) continue;      /* his n for the text may have brought them */
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));

@@ -2627,6 +2627,42 @@ int wpe_paint_question_pasted(void)
 }
 
 /**
+ * wpe_paint_question_text_next - Under an open question: the oldest kept key, when it writes in his window.
+ * @window: the window he types in; @writes: does a key write or move in a text?  @out: the key.
+ *
+ * What the user gets: his letters go into his file while the question waits, in their order.  A command he
+ * pressed among them stays kept, and what he typed behind it stays behind it.
+ * Return: 1 when @out was taken from the store, else 0.
+ */
+int wpe_paint_question_text_next(const void *window, int (*writes)(int), WpeTypedKey *out)
+{
+ const WpeTypedKey *k = paint_kept + paint_kept_head;
+
+ if (paint_hold_depth > 0 || paint_kept_resize || paint_kept_n == 0 || k->for_question)
+  return 0;
+ if (paint_kept_by_question(k) && k->window != window)
+  return 0;
+ if (!k->paste_end && !k->pasted && (k->mouse_k != 0 || !writes(k->key)))
+  return 0;
+ return paint_kept_pop(out);
+}
+
+/** wpe_paint_question_letters - How many letters are kept for his window until the open question is over. */
+int wpe_paint_question_letters(void)
+{
+ int i, n = 0;
+
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  const WpeTypedKey *k = &paint_kept[paint_kept_head + i];
+
+  if (!k->paste_end && !k->for_question && k->mouse_k == 0 && paint_key_is_text(k->key))
+   n++;
+ }
+ return n;
+}
+
+/**
  * wpe_paint_question_keep - Keep a key a question did not take, for his window.
  * @c: the key the question's reader returned.
  *

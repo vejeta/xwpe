@@ -819,6 +819,7 @@ FENSTER *e_window_pane_open_behind(ECNT *cn, WpePane pane);
 #define E_ASSISTANT_ROW_BYTES 400
 FENSTER *e_window_view_open(ECNT *cn, WpePane kind, const char *label, const char *source);
 int e_eingabe(ECNT *e);
+void e_text_keys_write(FENSTER *f, int (*writes)(int));
 void e_paint_desk_ready(void);
 void e_layout_desk_ready(void);
 int e_tst_cur(int c, ECNT *e);

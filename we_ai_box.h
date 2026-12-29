@@ -115,6 +115,8 @@ typedef struct {
  int (*place)(void *self);        /* the key whose words the pointer is on, or 0.  NULL: its keys are no places to click */
  void (*say_keys)(void *self);    /* a key that answers nothing: say the ones that do.  NULL: they are in sight */
  void *self;
+ int (*spares)(struct FNST *his); /* no answer gives the text of his window another one: what he types goes in at once.
+                                     NULL: one may, so it is kept until the question is over */
  int in_text;                     /* its answers are words of a window's rows (we_asktext.h): a click on them is the key */
 } WpeAiQuestion;
 void wpe_ai_question_is(const WpeAiQuestion *q);  /* right after wpe_ai_question_opens; copied */

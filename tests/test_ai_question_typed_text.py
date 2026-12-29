@@ -6,6 +6,8 @@ whatever the moment it opened at, and whichever way he answered.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_question_typed_text.py
 """
+import os
+
 import pytest
 from build_config import requires
 from test_ai_box_clicks import cell_of, click
@@ -14,7 +16,7 @@ from test_ai_pane_clicks import ANSWER_S, quiet
 from test_ai_pane_clicks_aim import UNCUT_COLS, WEB_ON
 from test_ai_question_line_back import HIS_FILE, UNARMED
 from test_ai_second_kinds import Run, SEED
-from wpe_driver import wait_until
+from wpe_driver import ALT, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -123,3 +125,79 @@ def test_a_paste_behind_letters_typed_under_the_question_is_still_a_paste(tmp_pa
         assert wait_until(s, lambda: NOT_ON in r.ai(), ANSWER_S, what="the refusal"), r.scr() + r.ai()[-600:]
         words_are_whole(r, "out by")
         assert any(row[1:].startswith("out by" + SEED.strip()) for row in his_file(s)), r.scr()
+
+
+def nothing_answered(r):
+    assert WEB_ON not in r.ai() and NOT_ON not in r.ai() and ARMED not in r.ai(), r.ai()[-600:]
+
+
+# @scenario SC-ai-question-typed-06
+def test_he_sees_each_letter_while_the_question_waits(tmp_path):
+    """The question stands unanswered and his file shows what he types: letters, a Backspace, an arrow, Enter and a
+    paste.  Ctrl-U takes the paste back in one step when the question is over."""
+    r = Run(tmp_path, "web", cols=UNCUT_COLS)
+    with r.s as s:
+        asked_while_he_types(r, "ab")
+        words_are_whole(r, "ab")
+        for key, words in (("c", "abc"), ("y", "abcy"), (BACKSPACE, "abc"), (" ", "abc "), ("n", "abc n")):
+            s.key(key)
+            words_are_whole(r, words)
+        s.key(PASTE % "yn pasted ")
+        words_are_whole(r, "abc nyn pasted ")
+        s.key(LINE_BEGIN)
+        s.key("0")
+        words_are_whole(r, "0abc nyn pasted ")
+        s.key("\r")
+        assert wait_until(s, lambda: any("abc nyn pasted " in row and "0abc" not in row for row in his_file(s)),
+                          ANSWER_S, what="the new line"), r.scr()
+        nothing_answered(r)
+        assert "kept for your file" not in r.scr(), r.scr()
+        s.key(ESC)
+        assert wait_until(s, lambda: NOT_ON in r.ai(), ANSWER_S, what="the refusal"), r.scr() + r.ai()[-600:]
+        assert any("abc nyn pasted " + SEED.strip() in row for row in his_file(s)), r.scr()
+
+
+# @scenario SC-ai-question-typed-07
+def test_a_paste_under_a_question_is_one_step_of_undo(tmp_path):
+    """The question is refused, and one Ctrl-U takes the paste out and leaves the letter before it."""
+    r = Run(tmp_path, "web", cols=UNCUT_COLS)
+    with r.s as s:
+        asked_while_he_types(r, "a")
+        s.key(PASTE % "yn pasted ")
+        words_are_whole(r, "ayn pasted ")
+        s.key(ESC)
+        assert wait_until(s, lambda: NOT_ON in r.ai(), ANSWER_S, what="the refusal"), r.scr() + r.ai()[-600:]
+        s.key("\x15")
+        words_are_whole(r, "a")
+        assert not any("pasted" in row for row in his_file(s)), r.scr()
+
+
+OVER_HIS_FILE = "TOOL write_file t.c\nnew " + SEED + "@@END@@TURN@@DONE ok"
+
+
+# @scenario SC-ai-question-typed-08
+@pytest.mark.parametrize("answer", ["y", "n"])
+def test_letters_for_the_file_a_yes_would_write_are_counted_beside_it(tmp_path, answer):
+    """The assistant asks to write the file he is in (it has a second name).  A yes gives it a new text, so his
+    letters wait: the box says how many, and they stand before the word he was at when he has answered, either way."""
+    r = Run(tmp_path, "review", cols=UNCUT_COLS, more_env={"XWPE_AI_MOCK_REPLY": OVER_HIS_FILE})
+    os.link(r.ws / "t.c", r.ws / "second-name.c")
+    with r.s as s:
+        s.goes_to_questions = False
+        r.ask()
+        s.key_at_his_pace(HIS_FILE, pace=PACE_S)
+        assert wait_until(s, lambda: "Write t.c ?" in r.scr(), QUESTION_S, what="the box"), r.scr() + r.ai()[-900:]
+        quiet(s)
+        assert UNARMED in r.ai(), r.ai()[-600:]
+        s.key_at_his_pace(*"abc", pace=PACE_S)
+        assert wait_until(s, lambda: "Letters kept for your file: 3" in r.scr(), ANSWER_S,
+                          what="the count"), r.scr() + r.ai()[-600:]
+        assert not any("abc" in row for row in his_file(s)), r.scr()
+        s.key(ALT.AI)
+        s.key("o")
+        quiet(s)
+        s.key(answer)
+        new = "new " if answer == "y" else ""
+        assert wait_until(s, lambda: any(new + "abc" + SEED.strip() in row for row in his_file(s)), ANSWER_S,
+                          what="his letters"), r.scr() + r.ai()[-600:]
+        assert "kept for your file" not in r.scr(), r.scr()

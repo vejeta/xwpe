@@ -296,6 +296,8 @@ int  wpe_paint_keys_kept(void);
 int  wpe_paint_keys_room(void);
 int  wpe_paint_question_keep(int c);
 int  wpe_paint_question_pasted(void);
+int  wpe_paint_question_text_next(const void *window, int (*writes)(int), WpeTypedKey *out);
+int  wpe_paint_question_letters(void);
 int  wpe_paint_keys_give_back(void);
 void wpe_paint_question_window(void *window);
 void wpe_paint_window_closing(void *window);

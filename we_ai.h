@@ -1096,6 +1096,7 @@ typedef enum {
  WPE_AI_WINDOW_FILE_REPLACED,
  WPE_AI_WINDOW_FILE_CHANGED
 } WpeAiWindowFile;
+struct FNST *wpe_ai_window_of_file(struct FNST *f, const char *real, const WpeWriteExpect *x);
 WpeAiWindowFile wpe_ai_window_file_state(struct FNST *f, const char *real, const WpeWriteExpect *x);
 /* The assistant's whole text for the file at @real with the file's byte
  * order mark first: @made gets a malloc'd copy, or NULL when @text goes as it

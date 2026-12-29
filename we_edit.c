@@ -3714,6 +3714,182 @@ static void e_cursor_to_text(ECNT *e)
  }
 }
 
+/** e_key_backspace - Backspace in the text of @f: the selection, or what stands before the cursor, goes. */
+static void e_key_backspace(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ if (e_selection_active(f))
+  e_selection_delete(f);
+ else if (b->b.y == 0 && b->b.x == 0)
+  return;
+ else if (wpe_row_len(b, b->b.y) == 0)
+  e_backspace_empty_row(b, s);
+ else if (b->b.x > 0)
+  e_backspace_in_row(f, b, s);
+ else
+  e_backspace_at_row_start(f, b, s);
+ e_schirm(f, 1);
+}
+
+/* What e_key_write made of a key. */
+#define E_KEY_NO_TEXT  0      /* it changes no text: a move or a command */
+#define E_KEY_WROTE    1
+#define E_KEY_FULL     2      /* the window takes no more, and said so */
+
+/**
+ * e_key_write - A key that changes the text of window @f does it.
+ * @e, @f: the desk and the window in front; @c: the key.
+ *
+ * What the user gets: a typed character is inserted as that character, and
+ * Backspace, Delete, Enter and Tab do the same wherever the key was read, in
+ * the editor's own loop or under a question that waits beside his file.
+ * Return: E_KEY_*.
+ */
+static int e_key_write(ECNT *e, FENSTER *f, int c)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ if (e_key_inserts_text(f, c))
+ {
+  if (e_window_full(f, e_key_text_bytes(c))) return E_KEY_FULL;
+  e_key_put_text(f, b, s, c);
+  e_key_paint(e, f);
+ }
+ else if (c == WPE_DC)
+  e_key_backspace(f);
+ else if (c == ENTF || e_key_is_delete_char_letter(c, e->edopt))
+ {
+  if (e_delete_key(f, b, s))
+   e_schirm(f, 1);
+ }
+ else if (c == WPE_CR)
+ {
+  if (e_window_full(f, E_LINE_BREAK_BYTES)) return E_KEY_FULL;
+  if (e_selection_active(f))
+   e_selection_break(f);
+  else
+   e_car_ret(b, s);
+  e_key_paint(e, f);
+ }
+ else if (c == WPE_TAB)
+ {
+  if (e_window_full(f, E_TAB_KEY_BYTES)) return E_KEY_FULL;
+  if (e_selection_tab(f))
+   ;
+  else if (e_paste_text_streams())
+   e_ins_nchar(b, s, (unsigned char *)"\t", b->b.x, b->b.y, 1);   /* pasted text goes in as it is */
+  else
+   e_tab_a_ind(b, s);
+  e_key_paint(e, f);
+ }
+ else
+  return E_KEY_NO_TEXT;
+ return E_KEY_WROTE;
+}
+
+/** e_paste_between_keys - The key before this one is done with its step; no paste streams: the next is a new step. */
+static void e_paste_between_keys(void)
+{
+ e_paste_step_close();
+ if (e_paste_text_streams() || e_t_paste_decoding())
+  return;
+ e_paste_join_off();
+ e_paste_token_buffer = NULL;
+}
+
+/** e_text_key - One key that writes or moves in the text of @f, whole: what the editor's loop does with it. */
+static void e_text_key(ECNT *e, FENSTER *f, int c)
+{
+ BUFFER *b = e_window_text(f);
+ EAutoIndentStep step;
+ int did = E_KEY_WROTE, redraw;
+
+ step.b = step.keyed = NULL;
+ e_paste_between_keys();
+ if (e_paste_byte_is_control(c))
+ {
+  e_auto_indent_key_begin(f, &step);
+  e_paste_put_control(e, f, (unsigned char)c);
+ }
+ else
+ {
+  c = e_fold_key(c, f);
+  if (e_key_edits_text(c, f) && wpe_window_refuses_edit(f))
+   return;
+  e_auto_indent_key_begin(f, &step);
+  if (e_key_edits_text(c, f))
+   e_paste_step_open(e, f);
+  did = e_key_write(e, f, c);
+  if (did == E_KEY_NO_TEXT)
+   (void)e_tst_cur(c, e);
+ }
+ if (did == E_KEY_FULL)
+ {
+  e_auto_indent_key_close(e, &step);
+  return;
+ }
+ redraw = e_key_leaves(e, b, &step);
+ e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
+ e_key_cursor(e, f, b, c, redraw);
+}
+
+/* The window that took text under a question: its language server is told when the loop goes on. */
+static FENSTER *e_text_untold;
+
+/** e_text_tell_server - Tell the language server of the text that came while a question waited. */
+static void e_text_tell_server(ECNT *e)
+{
+#ifdef DEBUGGER
+ extern void e_lsp_after_bulk_edit(FENSTER *f);  /* in we_debug.c */
+ FENSTER *f = e_text_untold;
+
+ e_text_untold = NULL;
+ if (f && e_window_is_open(e, f))
+  e_lsp_after_bulk_edit(f);
+#else
+ (void)e;
+ e_text_untold = NULL;
+#endif
+}
+
+/**
+ * e_text_keys_write - A question waits and he goes on typing in his file: write what the store kept for it.
+ * @f: the file's window, in front; @writes: does a key write or move in a text?
+ *
+ * What the user gets: he sees each letter as he types it, as with no question
+ * there.  The keys come from the store of kept keys, so those he typed before
+ * the question was drawn go in first, and a paste is a paste.
+ */
+void e_text_keys_write(FENSTER *f, int (*writes)(int))
+{
+ ECNT *e = f->ed;
+ WpeTypedKey k;
+ int n = 0;
+
+ if (e->f[e->mxedt] != f)
+  return;
+ while (wpe_paint_question_text_next(f, writes, &k))
+ {
+  n++;
+  if (k.paste_end)
+  {
+   (void)e_key_paste_back(WPE_PASTE_BACK_END);
+   continue;
+  }
+  e_key_paste_back(k.pasted ? WPE_PASTE_BACK_PASTED : WPE_PASTE_BACK_TYPED);
+  e_text_key(e, f, k.key);
+ }
+ e_paste_pace_paint();
+ if (n == 0)
+  return;
+ e_key_paste_back(WPE_PASTE_BACK_DECODER);
+ e_text_untold = f;
+ e_refresh();
+}
+
 /*   keyboard output routine */
 int e_eingabe(ECNT *e)
 {
@@ -3745,12 +3921,8 @@ int e_eingabe(ECNT *e)
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
   e_paste_pace_paint();           /* a paste's text, shown as it comes */
-  e_paste_step_close();            /* the key before this one is done with its step */
-  if (!e_paste_text_streams() && !e_t_paste_decoding())
-  {
-   e_paste_join_off();
-   e_paste_token_buffer = NULL;   /* no paste streams: the next one is a new step */
-  }
+  e_paste_between_keys();
+  e_text_tell_server(e);
   wpe_paint_turn();
   wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */
   if (e->mxedt >= 1)
@@ -3862,58 +4034,9 @@ int e_eingabe(ECNT *e)
   if (e_key_edits_text(c, f) && wpe_window_refuses_edit(f)) continue;
   if (e_key_edits_text(c, f))
    e_paste_step_open(e, f);
-  /* A typed character is inserted as that character.  The editor's own key
-     codes lie above Unicode, so a key falls through to its handler below. */
-  if (e_key_inserts_text(f, c))
-  {
-   if (e_window_full(f, e_key_text_bytes(c))) continue;
-   e_key_put_text(f, b, s, c);
-   e_key_paint(e, f);
-  }
-  else if (c == WPE_DC)
-  {
-   if (e_selection_active(f))
-   {
-    e_selection_delete(f);
-    e_schirm(f, 1);
-   }
-   else if (b->b.y > 0 || b->b.x > 0)
-   {
-    if (wpe_row_len(b, b->b.y) == 0)
-     e_backspace_empty_row(b, s);
-    else if (b->b.x > 0)
-     e_backspace_in_row(f, b, s);
-    else
-     e_backspace_at_row_start(f, b, s);
-    e_schirm(f, 1);
-   }
-  }
-  else if (c == ENTF || e_key_is_delete_char_letter(c, e->edopt))
-  {
-   if (e_delete_key(f, b, s))
-    e_schirm(f, 1);
-  }
-  else if (c == WPE_CR)
-  {
-   if (e_window_full(f, E_LINE_BREAK_BYTES)) continue;
-   if (e_selection_active(f))
-    e_selection_break(f);
-   else
-    e_car_ret(b, s);
-   e_key_paint(e, f);
-  }
-  else if (c == WPE_TAB)
-  {
-   if (e_window_full(f, E_TAB_KEY_BYTES)) continue;
-   if (e_selection_tab(f))
-    ;
-   else if (e_paste_text_streams())
-    e_ins_nchar(b, s, (unsigned char *)"\t", b->b.x, b->b.y, 1);   /* pasted text goes in as it is */
-   else
-    e_tab_a_ind(b, s);
-   e_key_paint(e, f);
-  }
-  else
+  ret = e_key_write(e, f, c);
+  if (ret == E_KEY_FULL) continue;
+  if (ret == E_KEY_NO_TEXT)
   {
    ret = e_tst_cur(c, e); /*up/down arrows go this way*/
    if (ret != 0) ret = e_tst_fkt(c, e);
