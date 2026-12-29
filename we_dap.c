@@ -72,9 +72,6 @@
 #define DAP_REQ_OUT_SHARED  12  /* then: does the program stand there already? */
 #define DAP_REQ_TAIL        13  /* evaluate: end the program's unfinished line */
 
-/* Room for "0x" and the digits of an address. */
-#define E_DAP_ADDRESS_MAX 32
-
 /* gdb's adapter reads a program without a terminal from a pipe of its own, a
    line at a time, and keeps a text with no line end to itself: a prompt while
    the program is stopped, and at the end for good, as the pipe never closes
@@ -279,6 +276,9 @@ struct e_dap_session {
  int           pause_pending; /* DAP_PAUSE_*: pause sent, its stop is awaited */
  int           pause_wanted;  /* DAP_PAUSE_*: he waits for it, refused or not */
  int           pauses_out;    /* pause requests the adapter has not answered */
+ int           pauses_sent;   /* pause requests since the program went on   */
+ int           pause_may_come;/* one of them may still interrupt the next run */
+ int           pause_came;    /* ... and this stop is the first of that run */
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
  char          stop_desc[DAP_STOP_WORDS_MAX]; /* the adapter's description of the stop */
@@ -1778,21 +1778,44 @@ static void dap_note_stop_reason(e_dap_session *s, const char *why)
 }
 
 /**
+ * dap_note_pause_left - Keep whether an interrupt of a Pause may be left over
+ * for the next run, and whether this stop may be the one an earlier stop left.
+ * @s: the session; @why: the adapter's own reason for the stop, or NULL.
+ *
+ * A stop the adapter itself calls a pause has used up one request.  Any other
+ * stop came by its own cause while the interrupt was on its way.
+ */
+static void dap_note_pause_left(e_dap_session *s, const char *why)
+{
+ int used = why && !strcmp(why, DAP_REASON_PAUSE);
+
+ s->pause_came = s->pause_may_come;
+ s->pause_may_come = s->pauses_sent > used;
+ s->pauses_sent = 0;
+}
+
+int e_dap_stop_may_be_an_old_pause(const e_dap_session *s)
+{
+ return s ? s->pause_came : 0;
+}
+
+/**
  * dap_note_entry_stop - A stop that names the entry function's breakpoint is
  * the program's start, in the words every adapter's start is told in.
- * @s: the session; @body: the stopped event's body.
+ * @s: the session; @body: the stopped event's body; @paused: a Pause was asked
+ * for before this stop.
  *
  * What the user gets: Rust under gdb stops at the start of main on Run and
  * F8 with no breakpoint, as Go does, and a Run with breakpoints further on
  * goes past it.  A breakpoint of the user's on the same line is also hit
- * there: that stop is theirs, and is not passed.
+ * there: that stop is theirs, and is not passed.  Nor is one he paused for.
  */
-static void dap_note_entry_stop(e_dap_session *s, struct json_object *body)
+static void dap_note_entry_stop(e_dap_session *s, struct json_object *body, int paused)
 {
  struct json_object *ids = NULL;
  int i, n;
 
- if (s->entry_bp_id == DAP_NO_BP_ID || s->pause_pending ||
+ if (s->entry_bp_id == DAP_NO_BP_ID || paused ||
      !json_object_object_get_ex(body, "hitBreakpointIds", &ids))
   return;
  n = (int)json_object_array_length(ids);
@@ -2141,10 +2164,11 @@ static void dap_stop_event(e_dap_session *s, struct json_object *body)
  }
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
   return;
- paused = s->pause_pending;
+ paused = s->pause_wanted;     /* also one the adapter refused: he waits for a stop */
+ dap_note_pause_left(s, obj_str(body, "reason"));
  dap_note_stop_reason(s, obj_str(body, "reason"));
  dap_note_step_end(s, body, paused);
- dap_note_entry_stop(s, body);
+ dap_note_entry_stop(s, body, paused);
  dap_note_stop_words(s, body);
  if (s->run == DAP_RUN_STARTING)
  {
@@ -3753,6 +3777,23 @@ int e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd, size_t n)
  return e_dap_stage_stack_trace_of(s, s->thread_id, levels, cmd, n);
 }
 
+int e_dap_stage_instruction(e_dap_session *s, const char *pc, char *cmd, size_t n)
+{
+ struct json_object *args;
+ int ok;
+
+ if (!s || !pc || !pc[0])
+  return 0;
+ args = json_object_new_object();
+ json_object_object_add(args, "memoryReference", json_object_new_string(pc));
+ json_object_object_add(args, "instructionOffset", json_object_new_int(0));
+ json_object_object_add(args, "instructionCount", json_object_new_int(1));
+ ok = dap_stage(s, "disassemble", args, cmd, n);
+ if (ok)
+  s->staged_quick = 1;      /* the stop is shown without it as well */
+ return ok;
+}
+
 int e_dap_stage_threads(e_dap_session *s, char *cmd, size_t n)
 {
  if (!s)
@@ -4001,6 +4042,9 @@ static void dap_frame_from_json(struct json_object *fr, e_dap_frame *out)
  out->line = path ? obj_int(fr, "line", 0) : 0;
  snprintf(out->name, sizeof(out->name), "%s", name ? name : "??");
  snprintf(out->path, sizeof(out->path), "%s", path ? path : "");
+ path = obj_str(fr, "instructionPointerReference");
+ if (WPE_FMT_WHOLE(out->pc, "%s", path ? path : "") != WPE_FMT_OK)
+  out->pc[0] = '\0';                    /* a cut address is another address */
 }
 
 int e_dap_answer_frames(const E_D_ANSWER *ans, e_dap_frame *frames, int max)
@@ -4021,6 +4065,23 @@ int e_dap_answer_frames(const E_D_ANSWER *ans, e_dap_frame *frames, int max)
  }
  json_object_put(m);
  return n;
+}
+
+int e_dap_answer_instruction_line(const E_D_ANSWER *ans, const char *file)
+{
+ struct json_object *m = dap_answer_json(ans);
+ struct json_object *list = obj_obj(obj_obj(m, "body"), "instructions");
+ struct json_object *first = NULL;
+ const char *path;
+ int line = 0;
+
+ if (list && json_object_is_type(list, json_type_array) && json_object_array_length(list) > 0)
+  first = json_object_array_get_idx(list, 0);
+ path = obj_str(obj_obj(first, "location"), "path");
+ if (path && !strcmp(path, file))
+  line = obj_int(first, "line", 0);
+ json_object_put(m);
+ return line > 0 ? line : 0;
 }
 
 void e_dap_select_frame(e_dap_session *s, int frame_id)
@@ -5558,6 +5619,7 @@ static int dap_pause_send(e_dap_session *s, int kind)
  if (dap_send_owned(s, "pause", args, DAP_REQ_PAUSE) == DAP_NO_SEQ)
   return -1;
  s->pauses_out++;
+ s->pauses_sent++;
  s->pause_pending = kind;
  s->pause_wanted = kind;
  return 0;

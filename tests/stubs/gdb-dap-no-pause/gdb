@@ -12,11 +12,17 @@ stop nothing ("LOST" in the log), and everything else goes on to gdb: what
 gdb does with a pause that comes just before the step has begun.
 XWPE_STUB_REFUSES does the same with an answer that refuses ("REFUSED").
 
+XWPE_STUB_CROSSES names a file it makes at the first pause ("CROSSES"), for a
+program that comes to a breakpoint then: the pause is answered, and its
+interrupt reaches the program when it next goes on ("KEPT"), as gdb does when
+a stop of the program's own comes while the interrupt is on its way.
+
 Nothing here waits on a clock.
 """
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -25,6 +31,7 @@ LOG = os.path.join(HOME, "gdb-dap-no-pause.log")
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER_END = b"\r\n\r\n"
 READ_MAX = 65536
+GO_ON = ("continue", "next", "stepIn", "stepOut")
 
 
 def note(text):
@@ -69,15 +76,34 @@ def answer_pause(request, success):
     os.write(1, b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
 
 
+def interrupt_program(gdb):
+    """Send SIGINT to the stopped program: gdb meets it once the program goes on."""
+    with open("/proc/%d/task/%d/children" % (gdb.pid, gdb.pid)) as fh:
+        for pid in fh.read().split():
+            os.kill(int(pid), signal.SIGINT)
+            note("KEPT")
+
+
 def main():
     gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE)
     deaf = False
     lost = int(os.environ.get("XWPE_STUB_LOSES", "0"))
     refused = int(os.environ.get("XWPE_STUB_REFUSES", "0"))
-    hears = lost + refused > 0
+    crosses = os.environ.get("XWPE_STUB_CROSSES", "")
+    crossed = False
+    hears = lost + refused > 0 or crosses
     for whole, body in frames(0):
         request = json.loads(body)
         command = request.get("command", "")
+        if command == "pause" and crosses and not crossed:
+            note("CROSSES")
+            answer_pause(request, success=True)
+            crossed = True
+            open(crosses, "w").close()
+            continue
+        if crossed and command in GO_ON:
+            interrupt_program(gdb)
+            crossed, crosses = False, ""
         if command == "pause" and lost + refused > 0:
             note("LOST" if lost else "REFUSED")
             answer_pause(request, success=lost > 0)

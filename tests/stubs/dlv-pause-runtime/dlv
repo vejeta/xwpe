@@ -12,6 +12,10 @@ keep every frame and get frames of those names above them: the interrupt met Go
 preempting the goroutine, where the line of his frame below is not to be
 trusted.
 
+With XWPE_STUB_HIS_LINE set, the innermost frame of package main in those stacks
+has that line, the one before his that dlv gives there.  With
+XWPE_STUB_NO_DISASSEMBLE set, a disassemble is refused.
+
 With XWPE_STUB_BLIND_STEPPED set, the stacks of the goroutine the last step was
 sent to hold no frame of package main at a Pause's stop: it is in the runtime,
 while others run his code.
@@ -40,6 +44,8 @@ THEN = os.environ.get("XWPE_STUB_THEN", "")
 ASKED = os.environ.get("XWPE_STUB_ASKED", "")
 PREEMPTED = os.environ.get("XWPE_STUB_PREEMPTED", "")
 HANDLER = tuple(name for name in PREEMPTED.split(",") if name)
+HIS_LINE = int(os.environ.get("XWPE_STUB_HIS_LINE", "0"))
+NO_DISASSEMBLE = os.environ.get("XWPE_STUB_NO_DISASSEMBLE", "")
 BLIND_STEPPED = os.environ.get("XWPE_STUB_BLIND_STEPPED", "")
 STEPS = ("next", "stepIn", "stepOut")
 RUNS = ("continue", "next", "stepIn", "stepOut", "pause", "disconnect")
@@ -90,6 +96,10 @@ def to_dlv(editor, dlv, state):
             send(editor, {"seq": 0, "type": "response", "command": "pause", "success": True,
                           "request_seq": message["seq"]})
             continue                                # the program is to reach its own stop first
+        if message.get("command") == "disassemble" and NO_DISASSEMBLE:
+            send(editor, {"seq": 0, "type": "response", "command": "disassemble", "success": False,
+                          "request_seq": message["seq"], "message": "Unable to disassemble"})
+            continue
         if message.get("command") in STEPS:
             state["stepped"] = message["arguments"]["threadId"]
         if message.get("command") == "stackTrace":
@@ -108,6 +118,9 @@ def without_his_frames(message, state):
             open(THEN, "w").close()
     if state["inside"] and message.get("command") == "stackTrace" and message.get("body"):
         frames = message["body"]["stackFrames"]
+        his = next((f for f in frames if f["name"].startswith("main.")), None)
+        if HIS_LINE and his:
+            his["line"] = HIS_LINE
         if PREEMPTED:
             kept = [{"id": 0, "name": name, "line": 0, "column": 0} for name in HANDLER] + frames
         else:

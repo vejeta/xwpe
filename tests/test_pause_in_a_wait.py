@@ -3508,22 +3508,49 @@ def test_pause_during_a_step_never_lets_the_program_run_on(tmp_path):
         assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
 
 
+GO_SPINS_LOOP = (5, 6)
+GO_SPINS_BEFORE_LOOP = 4       # what the stand-in calls his line: the loop never is there
+
+
+def _pause_in_the_step_over_spin(w):
+    """F8 over the call of spin(), and Pause while it computes."""
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
+    if w.mark_line() != GO_SPINS_CALL:
+        w.key(F8, delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
+    w.key(F8, delay=0.5)
+    assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
+    w.key(CTRL_G, "i", delay=0.3)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("handler", [pytest.param(h[0], id=h[1]) for h in GO_INTERRUPTS])
+def test_pause_during_a_step_that_met_gos_interrupt_marks_the_line_of_the_instruction(tmp_path, handler):
+    """dlv names the line before his in the stack, and the right one for the
+    instruction he was interrupted at: the mark is on that one."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1, XWPE_STUB_PREEMPTED=handler,
+                                 XWPE_STUB_HIS_LINE=str(GO_SPINS_BEFORE_LOOP))
+    with session as w:
+        _pause_in_the_step_over_spin(w)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="the stop of the Pause"), _text(w)
+        assert w.mark_line() in GO_SPINS_LOOP, _text(w)
+        assert PREEMPTED_WORDS not in _text(w), _text(w)
+        assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("handler", [pytest.param(h[0], id=h[1]) for h in GO_INTERRUPTS])
 def test_pause_during_a_step_that_met_gos_interrupt_says_the_line_is_not_exact(tmp_path, handler):
-    """A step's Pause is never gone on from, so where it met Go's interrupt the
-    mark stays on the line dlv gives, and the words say it may be behind."""
-    session, asked = _go_session(tmp_path, GO_SPINS, 1, XWPE_STUB_PREEMPTED=handler)
+    """A step's Pause is never gone on from, so where it met Go's interrupt and
+    dlv does not say which line the instruction is on, the mark stays on the
+    line of the stack, and the words say it may be behind."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1, XWPE_STUB_PREEMPTED=handler,
+                                 XWPE_STUB_HIS_LINE=str(GO_SPINS_BEFORE_LOOP), XWPE_STUB_NO_DISASSEMBLE="1")
     with session as w:
-        w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
-        if w.mark_line() != GO_SPINS_CALL:
-            w.key(F8, delay=0.5)
-        assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
-        w.key(F8, delay=0.5)
-        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
-        w.key(CTRL_G, "i", delay=0.3)
+        _pause_in_the_step_over_spin(w)
         assert wait_until(w, lambda: PREEMPTED_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert w.mark_line() == GO_SPINS_BEFORE_LOOP, _text(w)
         assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
 
 

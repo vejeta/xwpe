@@ -1962,6 +1962,44 @@ static void test_a_pause_that_stopped_nothing_is_asked_again(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* A Pause that met a breakpoint on its way: the first stop after it, and no
+   later one, may be its interrupt.  After a stop the adapter calls a pause
+   none is left. */
+static void test_a_pause_that_met_a_breakpoint_may_come_in_the_next_run(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ CHECK(stop_at(conn, &rd, s, 6, "breakpoint", 3) == E_DAP_RUN_STOPPED, "first stop");
+ resume(conn, &rd, s, "continue");
+ CHECK(e_dap_pause(s) == 0, "pause refused while running");
+ answer_the_pause(conn, &rd, s, 1);
+ CHECK(stop_at(conn, &rd, s, 9, "breakpoint", 3) == E_DAP_RUN_STOPPED, "the program's own stop");
+ CHECK(!e_dap_stop_may_be_an_old_pause(s), "the stop the Pause met is no old Pause");
+ resume(conn, &rd, s, "continue");
+ CHECK(stop_at(conn, &rd, s, 9, "signal", 3) == E_DAP_RUN_STOPPED, "the interrupt");
+ CHECK(e_dap_stop_may_be_an_old_pause(s), "the interrupt is not known for the old Pause's");
+ resume(conn, &rd, s, "continue");
+ CHECK(stop_at(conn, &rd, s, 9, "signal", 3) == E_DAP_RUN_STOPPED, "a signal of the program");
+ CHECK(!e_dap_stop_may_be_an_old_pause(s), "a later signal is the program's own");
+ resume(conn, &rd, s, "continue");
+ CHECK(e_dap_pause(s) == 0, "pause refused while running");
+ answer_the_pause(conn, &rd, s, 1);
+ CHECK(stop_at(conn, &rd, s, 9, "pause", 3) == E_DAP_RUN_STOPPED, "the Pause's stop");
+ resume(conn, &rd, s, "continue");
+ CHECK(stop_at(conn, &rd, s, 9, "signal", 3) == E_DAP_RUN_STOPPED, "a signal of the program");
+ CHECK(!e_dap_stop_may_be_an_old_pause(s), "the Pause's own stop used it up");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* @scenario SC-debug-05 */
 static void test_pause_stop_whatever_its_reason(void)
 {
@@ -5433,6 +5471,7 @@ int main(int argc, char **argv)
  RUN(test_late_breakpoints_during_the_stops_location);
  RUN(test_stop_before_the_resume_answer_is_the_stop);
  RUN(test_a_pause_that_stopped_nothing_is_asked_again);
+ RUN(test_a_pause_that_met_a_breakpoint_may_come_in_the_next_run);
  RUN(test_pause_stop_whatever_its_reason);
  RUN(test_lldb_stop_of_two_threads);
  RUN(test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run);
