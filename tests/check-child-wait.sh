@@ -189,7 +189,8 @@ scan_calls() {
 # A signal for a held process is no death notice: the two calls that make it,
 # and the line that asks whether they exist, are let through as they are written
 # in the platform header alone, and its functions (PIN_RE) are
-# for the keeper alone, which waits on neither.
+# for the keeper and for the mark of a process another one named
+# (we_procid.c), which wait on neither.
 not_the_pinned_signal() {
   grep -vE '(^|/)we_platform\.h:[0-9]+: +(# if defined\(SYS_pidfd_open\) && defined\(SYS_pidfd_send_signal\)|return \(int\)syscall\(SYS_pidfd_(open, pid, 0|send_signal, held, sig, NULL, 0)\);)$'
 }
@@ -435,7 +436,7 @@ fi
 # no-exit-fd: anywhere, no allow line.
 # shellcheck disable=SC2046
 banned=$( (scan_regex "$NO_EXIT_FD_RE" $(top_sources); scan_build_regex "$NO_EXIT_FD_RE" "$SRCDIR/configure.ac" "$SRCDIR/Makefile.am") | not_the_pinned_signal
-  scan_regex "$PIN_RE" $(top_sources) | grep -vE '(^|/)(we_platform\.h|xwpe-keep\.c):')
+  scan_regex "$PIN_RE" $(top_sources) | grep -vE '(^|/)(we_platform\.h|xwpe-keep\.c|we_procid\.c):')
 if [ -n "$banned" ]; then
   echo "check-child-wait: a second death notice (pidfd, kqueue, EVFILT_PROC) outside comments:"
   echo "$banned"

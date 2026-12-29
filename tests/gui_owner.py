@@ -125,6 +125,10 @@ TURN_READ_S = 0.4
 # After SIGKILL a process ends as soon as the kernel delivers it; this is
 # only the bound on that, before the scale.
 KILL_WAIT_S = 2.0
+# The bound for a process that was killed before the sweep came and that the
+# kernel is still taking down, before the scale: the end of a sandbox writes
+# out the file system its layer lies on, 21 s measured beside a large copy.
+TAKEN_DOWN_WAIT_S = 30.0
 # How long a process the owner started without its own end ladder (a
 # server, a client, a busy process) gets after SIGTERM, before the scale.
 SERVICE_GRACE_S = 2.0
@@ -3505,21 +3509,26 @@ def _end_adopted(tree, pid, fields, daemons):
     """SIGKILL one adopted leftover through its pidfd, reap it, describe it.
 
     A zombie (it ended on its own after it was adopted) is reaped and not
-    reported; anything that was still running is."""
+    reported, and so is one that was killed before the sweep came and that
+    the kernel is still taking down: what the row ran had ended it.  Anything
+    that was still running is reported."""
     comm = _stat_comm(pid)
     cwd = working_dir(pid)
     state = fields[STAT_STATE]
     watch = watch_process(pid)
     try:
+        dying = procinfo.death_under_way(pid)
         tree.extend(pid)
         watch.signal(signal.SIGKILL)
-        if not watch.wait(scaled(KILL_WAIT_S)):
-            raise EndFailed("pid %d (%s) left by %s survived SIGKILL"
-                            % (pid, comm, tree.label))
+        if not watch.wait(scaled(TAKEN_DOWN_WAIT_S if dying else KILL_WAIT_S)):
+            raise EndFailed("pid %d (%s) left by %s %s"
+                            % (pid, comm, tree.label,
+                               "was killed before the sweep and is still there" if dying
+                               else "survived SIGKILL"))
         watch.reap()
     finally:
         watch.close()
-    if state == ZOMBIE:
+    if state == ZOMBIE or dying:
         return None
     return Leak(pid, comm, cwd, state, tree.label, comm in daemons)
 

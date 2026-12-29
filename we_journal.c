@@ -128,6 +128,20 @@ void wpe_journal_owner_put(char *line, size_t n)
   line[0] = '\0';
 }
 
+/**
+ * journal_writer_runs - Can the process @pid still write?
+ * @pid: a writer's number; @running: what the system says of it, filled when it exists.
+ *
+ * One that ended and that nobody waited for keeps its number in the table and writes no more.
+ */
+static int journal_writer_runs(long long pid, WpeProcid *running)
+{
+ if (!wpe_child_process_exists(pid))
+  return 0;
+ wpe_procid_read((long)pid, running);
+ return running->state != WPE_PROCID_ENDED;
+}
+
 /** wpe_journal_owner_alive - See we_journal.h. */
 int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start, const char *boot)
 {
@@ -139,9 +153,8 @@ int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start,
   return 0;
  if (wpe_procid_other_world(boot, now))
   return 1;                    /* its pid is a number of another pid namespace's table: it cannot be judged gone */
- if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
+ if (pid > 0x7fffffffULL || !journal_writer_runs((long long)pid, &running))
   return 0;
- wpe_procid_read((long)pid, &running);
  return wpe_procid_same_start(start, &running.start) != 0;
 }
 
@@ -645,12 +658,13 @@ static void journal_side_take(const char *folder, const char *name, const char *
  char path[WPE_PATH_SIZE], beside[WPE_PATH_SIZE];
  struct stat st;
  long long pid = 0;
+ WpeProcid writer;
 
  if (wpe_path_join(path, sizeof path, folder, name) != 0 || wpe_path_join(beside, sizeof beside, folder, record) != 0)
   return;
  if (lstat(beside, &st) == 0)
   return;
- if (journal_name_pid(record, &pid) && (!journal_name_judgeable(record) || wpe_child_process_exists(pid)))
+ if (journal_name_pid(record, &pid) && (!journal_name_judgeable(record) || journal_writer_runs(pid, &writer)))
   return;                            /* a writer of another pid namespace cannot be judged gone from here */
  journal_side_remove(path, say, data);
 }
@@ -746,9 +760,10 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
 static int journal_entry_is_dead_leftover(const char *name)
 {
  long long pid;
+ WpeProcid writer;
 
  return wpe_write_record_is_leftover(name) && journal_name_pid(name, &pid) && journal_name_judgeable(name)
-     && !wpe_child_process_exists(pid);
+     && !journal_writer_runs(pid, &writer);
 }
 
 /** journal_show_running - Show @see the record at @path when it is of @kind and its editor is running. */
