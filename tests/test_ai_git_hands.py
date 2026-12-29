@@ -96,8 +96,24 @@ def _at(s, word):
     raise AssertionError("%r is not on the screen:\n%s" % (word, _screen(s)))
 
 
-def test_the_mouse_on_the_box_and_beside_it_answers_nothing(tmp_path, home):
-    """The words of the answers, their neighbours, the text, the frame and the desk: the box stays as it is."""
+@pytest.mark.parametrize("words, code", [("y once", 0), ("n /", 1)])
+def test_a_click_on_an_answer_of_the_box_is_its_key(tmp_path, home, words, code):
+    run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s._drain(1.2)                   # a click in the box's first second is not taken for an answer
+        row, col = _at(s, "y once")     # "n /" may stand in the text above the answers too
+        _click(s, row, col + KEYS.index(words))
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=%d" % code in out and (config.read_text() == before) == (code == 1), out
+    _works(run.ws)
+
+
+def test_the_mouse_beside_the_answers_and_its_other_buttons_answer_nothing(tmp_path, home):
+    """The neighbours of the answers, the text, the frame and the desk, and on an answer all but the first button."""
     run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
     before = config.read_text()
     with run.editor() as s:
@@ -105,11 +121,11 @@ def test_the_mouse_on_the_box_and_beside_it_answers_nothing(tmp_path, home):
         _box(run, s)
         keys, col = _at(s, "y once")
         title, left = _at(s, BOX_TITLE)
-        spots = [(keys, col), (keys, col + 3), (keys, col - 2), (keys, col + KEYS.index("n /")),
-                 (keys, col + KEYS.index("Esc")), (keys, col + len(KEYS) + 1), (title, left), (title + 2, left),
+        answers = [(keys, col), (keys, col + 3), (keys, col + KEYS.index("n /")), (keys, col + KEYS.index("Esc"))]
+        spots = [(keys, col - 2), (keys, col + len(KEYS) + 1), (title, left), (title + 2, left),
                  (0, 0), (0, 12), (keys + 1, 2), (23, 5)]
-        for row, column in spots:
-            for button in (0, 1, 2, 64, 65):
+        for row, column in answers + spots:
+            for button in (1, 2, 64, 65) if (row, column) in answers else (0, 1, 2, 64, 65):
                 _click(s, row, column, button)
             assert BOX_TITLE in _screen(s) and not (run.ws / "plant.out").exists(), "%s:\n%s" % ((row, column), _screen(s))
         assert config.read_text() == before
