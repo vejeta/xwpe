@@ -3374,6 +3374,7 @@ tests/stubs/slowbuild/gcc \
   tests/click_table.py \
   tests/test_click_popup.py \
   tests/test_click_table.py \
+  tests/test_cursor_after_a_box.py \
   tests/test_click_shown.py \
   tests/test_click_typed_ahead.py \
   tests/test_clipboard_osc52.py \
@@ -4244,6 +4245,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_question_row.py \
   tests/wayland/test_click_popup_gui.py \
   tests/wayland/test_click_table_gui.py \
+  tests/wayland/test_cursor_block_left.py \
   tests/wayland/test_double_click_word.py \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
@@ -4405,6 +4407,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_question_row.py \
   tests/x11/test_click_popup_gui.py \
   tests/x11/test_click_table_gui.py \
+  tests/x11/test_cursor_block_left.py \
   tests/x11/test_press_beside.py \
   tests/x11/test_double_click_word.py \
   tests/x11/test_ai_prefix_key.py \

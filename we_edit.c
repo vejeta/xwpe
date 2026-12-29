@@ -3664,6 +3664,25 @@ static int e_key_edits_text(int c, FENSTER *f)
    c == WPE_TAB || e_key_is_delete_char_letter(c, f->ed->edopt));
 }
 
+/**
+ * e_cursor_to_text - Give the text on top its cursor back.
+ *
+ * What the user gets: after a window of another kind, the File Manager or a
+ * list, has closed, the cursor stands in the text at once and not only at the
+ * next key.
+ */
+static void e_cursor_to_text(ECNT *e)
+{
+ FENSTER *f = e->f[e->mxedt];
+
+ fk_cursor(1);
+ if (e->mxedt >= 1 && e_window_is_text(f))
+ {
+  e_cursor(f, 1);
+  e_refresh();
+ }
+}
+
 /*   keyboard output routine */
 int e_eingabe(ECNT *e)
 {
@@ -3678,15 +3697,7 @@ int e_eingabe(ECNT *e)
  int redraw;
 
  indent_step.b = indent_step.keyed = NULL;
- fk_cursor(1);
- /* This loop is entered again when a window of another kind, the File Manager
-    or a list, has closed: its text takes the cursor back at once, not only at
-    the next key. */
- if (e->mxedt >= 1 && e_window_is_text(f))
- {
-  e_cursor(f, 1);
-  e_refresh();
- }
+ e_cursor_to_text(e);
  while (c != WPE_ESC)
  {
   pasted_byte = -1;       /* set where the key read is a control byte of a paste */
