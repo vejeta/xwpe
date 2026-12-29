@@ -16,6 +16,7 @@ import os
 import re
 import select
 import signal
+import subprocess
 
 import pytest
 
@@ -421,6 +422,104 @@ def test_c_killed_while_git_holds_the_index_leaves_no_lock(tmp_path, shim, point
     assert said.startswith("NO REVIEW") == made, said
     assert not _changed(disk, d.project()), said
     d.ws.git("add", "--", "his.txt")              # git goes on for him
+
+
+# @scenario SC-ai-revert-killed-09
+@pytest.mark.parametrize("which", _steps(FEW))
+@pytest.mark.parametrize("then", ["r", "a"])
+def test_r_killed_leaves_what_the_user_staged(tmp_path, shim, then, which):
+    """The user staged a file the run then changed: the index holds that text after the kill, and after the next answer."""
+    def make(top):
+        d = Commits(top, shim, stage=True)
+        d.ws.git("add", "changed.txt")
+        return d
+
+    at, kept = _place(which, "r-staged", tmp_path, make)
+    d = make(tmp_path / "dies")
+    before = d.index()
+    _killed_revert(d, at, kept, then)
+    assert d.index() == before
+    assert not d.in_the_way()
+
+
+# @scenario SC-ai-revert-killed-08
+@pytest.mark.parametrize("point", ["held", "moved", "moved-staged-since"])
+def test_c_killed_over_a_file_the_user_staged_too_ends_as_a_whole_answer(tmp_path, shim, point):
+    """The user staged a text of a file the run then changed: after a kill between the branch and the index the index says
+    what it says after a c that came to its end, and before the branch moved it is as they left it.  A text they staged
+    after the kill stays staged."""
+    def index(d):
+        return [line for line in d.index().splitlines() if "engine.py" not in line]      # it names its own folder
+
+    def make(name):
+        d = InGit(tmp_path / name, shim, "auto")
+        d.ws.git("add", "changed.txt")
+        return d
+
+    whole = make("whole")
+    whole.answer("c")
+    d = make("dies")
+    before = index(d)
+    d.dies_at(point.split("-")[0])
+    since = ""
+    if point == "moved-staged-since":
+        d.lock.unlink(missing_ok=True)
+        (d.ws.dir / "changed.txt").write_text(STAGED_LATER)
+        d.ws.git("add", "changed.txt")
+        since = d.index("changed.txt")
+    said = _next_answer(d, "a")
+    if point == "held":
+        assert index(d) == before, said
+        return
+    assert d.said("log", "-1", "--format=%P").strip() == d.old_head.strip(), said
+    left = "%s\nthe commit left %s" % (said, d.said("status", "--short"))
+    assert not since or d.index("changed.txt") == since, left
+    want = [since.strip() if since and "changed.txt" in line else line for line in index(whole)]
+    assert index(d) == want, left
+
+
+class HisGit:
+    """A `git commit <file>` of the user's own that waits in their text editor and holds the index all that time."""
+
+    def __init__(self, d):
+        self.lock = d.lock
+        self.go = d.ws.dir.parent / "his-editor-goes-on"
+        os.mkfifo(self.go)
+        editor = d.ws.dir.parent / "his-editor"
+        editor.write_text("#!/bin/sh\nread -r x < '%s'\necho 'his commit' > \"$1\"\n" % self.go)
+        editor.chmod(0o755)
+        self.run = subprocess.Popen(host_git.argv([*host_git.IDENTITY, "-c", "core.editor=%s" % editor, "commit", "his.txt"]),
+                                    cwd=d.ws.dir, env=host_git.environment(), stdout=subprocess.DEVNULL)
+        gui_owner.wait_for(self.lock.exists, "the user's git to hold the index", 30)
+        self.took = self.lock.stat().st_ino
+
+    def still_holds(self):
+        return self.run.poll() is None and self.lock.exists() and self.lock.stat().st_ino == self.took
+
+    def goes_on(self):
+        self.go.write_text("\n")
+        return self.run.wait(30)
+
+
+# @scenario SC-ai-revert-killed-07
+@pytest.mark.parametrize("force", ["auto", "no-bwrap", "none"])
+def test_a_git_the_user_started_after_the_kill_keeps_its_lock(tmp_path, shim, force):
+    """The user frees the index themselves after the kill and commits: the next start leaves the index with their git."""
+    d = InGit(tmp_path / "dies", shim, force)
+    d.dies_at("held")
+    d.lock.unlink(missing_ok=True)
+    his = HisGit(d)
+    try:
+        said = _next_answer(d, "a")
+        kept = his.still_holds()
+    finally:
+        status = his.goes_on()
+    assert kept, "the lock of the user's git was taken away\n" + said
+    line = d.ws.trace()
+    assert "left alone: %s, process %d may be using it" % (d.lock, his.run.pid) in line, line[-3000:]
+    assert status == 0 and not d.lock.exists(), said
+    assert d.said("log", "-1", "--format=%s").strip() == "his commit"
+    assert d.said("show", "HEAD:his.txt") == STAGED_LATER
 
 
 def _rows(screen):
