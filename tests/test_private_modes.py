@@ -19,7 +19,7 @@ import os
 import signal
 
 import terminfo
-from crash_rows import CRASH_LINES
+from crash_rows import assert_released_then_said
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
@@ -137,13 +137,7 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
         raw = bytes(w.raw)
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
-    _, released, said = raw.rpartition(release_string(database))
-    assert released, "the release string was not written:\n%r" % raw[-260:]
-    line = said.decode().replace("\r\n", "\n")
-    assert any(line.startswith(one.split("%s")[0]) for one in CRASH_LINES), \
-        "not the line about the crash:\n%r" % said
-    assert line.count("\n") == 1 and line.endswith("\n") and line[:-1].isprintable(), \
-        "more than one line of text behind the release string:\n%r" % said
+    assert_released_then_said(raw, release_string(database))
 
 
 def test_a_stop_and_a_continue_give_the_modes_back_and_take_them_again(tmp_path):
