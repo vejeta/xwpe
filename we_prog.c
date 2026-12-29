@@ -2879,7 +2879,8 @@ static int e_run_plan_first(WpeStartPlan *plan, FENSTER *f, const e_run_values *
  * ./xwperc: Arguments = ...", and asked about.
  */
 static void e_args_plan_words(WpeStartPlan *plan, const char *args, int role)
-{ wpe_startplan_words(plan, args, role, WPE_FROM_FOLDER, E_ARGS_SOURCE);
+{
+ wpe_startplan_words(plan, args, role, WPE_FROM_FOLDER, E_ARGS_SOURCE);
  wpe_startplan_value(plan, E_STARTCMD_XWPERC, E_ARGS_KEY, args, NULL);
 }
 
