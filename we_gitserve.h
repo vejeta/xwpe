@@ -12,7 +12,8 @@
 /** Put the question @id to the user: may git run the words @argv, typed in @cwd?  @more: NULL, or every
  *  setting the words did not show that git's text has all the same, a line each ("| core.fsmonitor = x"),
  *  control bytes written out, one that names a program with its warning behind it; nothing is written before
- *  the answer.  With @argc 1 no command came with the text, and @cwd is the repository's git folder.  The answer comes by wpe_gitserve_answer, now or later.  @argv is gone after the call.
+ *  the answer.  With @argc 1 no command came with the text, and @cwd is the repository's git folder.
+ *  The answer comes by wpe_gitserve_answer, now or later.  @argv is gone after the call.
  *  A question whose asker went away is taken back by a call with @argc 0. */
 typedef void (*WpeGitserveAsker)(int id, const char *cwd, int argc, char *const *argv, const char *more);
 void wpe_gitserve_asker_set(WpeGitserveAsker ask);

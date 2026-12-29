@@ -35,8 +35,12 @@
 #define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
 #define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
 #define SERVE_MEANWHILE  "git: The repository's settings were changed meanwhile. Run the command again."
-#define SERVE_NOT_SHOWN  "git: Out of memory. The repository's settings are as they were."
-#define SERVE_LOCKED    "git: Another git writes the repository's settings now. Run the command again."
+#define SERVE_NOT_SHOWN  "git: The change cannot be shown in a question: a section's name is too long, or memory is short. " \
+                         "The repository's settings are as they were."
+#define SERVE_TOO_LONG   "git: The change cannot be shown whole in a question: it is too long. " \
+                         "The repository's settings are as they were."
+#define SERVE_BOX_MAX    (32u * 1024u)      /* the most text of a question: some thirty pages of a small screen */
+#define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
 
 /** What a caller waits for. */
 typedef enum { SERVE_IDLE, SERVE_MAY_RUN, SERVE_MAY_KEEP } ServeWait;
@@ -46,7 +50,7 @@ typedef struct {
  int fd, id;
  ServeWait wait;
  int put;                         /* its question is before the user */
- int shown;                       /* the user said yes to the words in @line */
+ int shown;                       /* the user said yes to the words in @line; one text uses it up */
  WpeGitdoorMsg line;              /* the ASK: the folder and the words */
  WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
  char *more;                      /* what the words did not show, a line for each, or NULL */
@@ -73,6 +77,7 @@ static void serve_say(ServeCaller *c, const char *word, const char *why)
  wpe_gitdoor_forget(&c->now);
  c->wait = SERVE_IDLE;
  c->put = 0;
+ c->shown = 0;
 }
 
 /** serve_drop - The caller at @i is gone: take its question back and free it. */
@@ -91,14 +96,19 @@ static void serve_drop(int i)
  free(c);
 }
 
-/** serve_read - The settings @path holds now.  Return: a text to free, or NULL. */
+/** serve_read - The settings @path holds now.  Return: a text to free, or NULL; also for one with a zero byte,
+ *  behind which git reads on and a write of the text would cut. */
 static char *serve_read(const char *path)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
  WpeReadOutcome outcome;
  size_t len = 0;
+ char *text = wpe_read_text(path, &ask, &len, &outcome);
 
- return wpe_read_text(path, &ask, &len, &outcome);
+ if (!text || strlen(text) == len)
+  return text;
+ free(text);
+ return NULL;
 }
 
 /** serve_still - Does the file @path still hold the text @from? */
@@ -202,6 +212,12 @@ static void serve_keep(ServeCaller *c)
  serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
 }
 
+/** The rows of one question while they are gathered. */
+typedef struct {
+ FILE *f;
+ int lost;                        /* a change is missing in them: the question may not be put */
+} ServeRows;
+
 /** serve_printable - @text whole, with every control byte written out, in memory of its own; or NULL. */
 static char *serve_printable(const char *text)
 {
@@ -213,46 +229,49 @@ static char *serve_printable(const char *text)
  return shown;
 }
 
-/** serve_more_line - Add one change nobody was shown to the rows of the question (a stream), whole. */
+/** serve_more_line - Add one change nobody was shown to the ServeRows @data, whole. */
 static void serve_more_line(const char *name, const char *value, int gone, int careful, void *data)
 {
  char *key = serve_printable(name), *set = serve_printable(value ? value : "");
- FILE *rows = data;
+ ServeRows *rows = data;
 
- if (!key || !set)
-  fputs("| (a setting that could not be shown)\n", rows);
+ if (key && set)
+  fprintf(rows->f, "| %s%s%s%s\n", key, value ? " = " : ", with no value", set, gone ? " (taken away)" : "");
  else
-  fprintf(rows, "| %s%s%s%s\n", key, value ? " = " : ", with no value", set, gone ? " (taken away)" : "");
+  rows->lost = 1;
  if (careful && key)
-  fprintf(rows, WPE_GITSERVE_CAREFUL_FMT "\n", key);
+  fprintf(rows->f, WPE_GITSERVE_CAREFUL_FMT "\n", key);
  free(key);
  free(set);
 }
 
 /** serve_find_unshown - Put every change of @c's text that its words did not show in @c->more.
- *  Return: 1 when there is one, 0 for none, -1 out of memory. */
-static int serve_find_unshown(ServeCaller *c)
+ *  @found: receives 1 when there is one, 0 for none.  Return: NULL, or why it cannot be shown to the user. */
+static const char *serve_find_unshown(ServeCaller *c, int *found)
 {
+ ServeRows rows = { NULL, 0 };
  size_t len = 0;
- FILE *rows;
- int found;
 
  free(c->more);
  c->more = NULL;
- rows = open_memstream(&c->more, &len);
- if (!rows)
-  return -1;
- found = wpe_gitset_unshown(c->now.text[2], c->now.text[3], c->shown ? c->line.count - 2 : 0, c->line.text + 2,
-                            serve_more_line, rows);
- return fclose(rows) == 0 ? found : -1;
+ rows.f = open_memstream(&c->more, &len);
+ if (!rows.f)
+  return SERVE_NOT_SHOWN;
+ *found = wpe_gitset_unshown(c->now.text[2], c->now.text[3], c->shown ? c->line.count - 2 : 0, c->line.text + 2,
+                             serve_more_line, &rows);
+ rows.lost |= ferror(rows.f) != 0;
+ rows.lost |= fclose(rows.f) != 0;
+ if (*found < 0 || rows.lost)
+  return SERVE_NOT_SHOWN;
+ return len > SERVE_BOX_MAX ? SERVE_TOO_LONG : NULL;
 }
 
-/** serve_judge_keep - Is the text of @c written at once, asked by name, or refused? */
+/** serve_judge_keep - Is the text of @c written at once, asked with all that nobody was shown, or refused? */
 static void serve_judge_keep(ServeCaller *c)
 {
- const char *from = c->now.text[2], *to = c->now.text[3];
+ const char *from = c->now.text[2], *to = c->now.text[3], *why = NULL;
  char path[WPE_PATH_SIZE];
- int unshown;
+ int unshown = 0;
 
  if (c->now.count != 4 || !wpe_contain_git_holds(c->now.text[1]) ||
      wpe_git_config_path(c->now.text[1], path, sizeof path) != 0) {
@@ -263,16 +282,14 @@ static void serve_judge_keep(ServeCaller *c)
   serve_say(c, WPE_GITDOOR_NO, SERVE_MEANWHILE);
   return;
  }
- unshown = wpe_gitset_tracks(from, to) ? 0 : serve_find_unshown(c);
- if (unshown == 0) {
+ if (!wpe_gitset_tracks(from, to))
+  why = serve_find_unshown(c, &unshown);
+ if (why)                         /* what cannot be shown is not asked, and not written */
+  serve_say(c, WPE_GITDOOR_NO, why);
+ else if (!unshown)
   serve_keep(c);
-  return;
- }
- if (unshown < 0) {               /* what cannot be shown is not asked, and not written */
-  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_SHOWN);
-  return;
- }
- c->wait = SERVE_MAY_KEEP;
+ else
+  c->wait = SERVE_MAY_KEEP;
 }
 
 /** serve_hear - One whole message of @c. */
@@ -359,13 +376,14 @@ void wpe_gitserve_answer(int id, int yes)
 
   if (!c || c->id != id || c->wait == SERVE_IDLE)
    continue;
-  if (c->wait == SERVE_MAY_KEEP && yes)
+  if (c->wait == SERVE_MAY_KEEP && yes) {
    serve_keep(c);
-  else if (c->wait == SERVE_MAY_KEEP)
+  } else if (c->wait == SERVE_MAY_KEEP) {
    serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_KEPT);
-  else
+  } else {
    serve_say(c, yes ? WPE_GITDOOR_YES : WPE_GITDOOR_NO, yes ? "" : SERVE_NO);
-  c->shown = yes;
+   c->shown = yes;
+  }
   serve_ask_next();
   return;
  }

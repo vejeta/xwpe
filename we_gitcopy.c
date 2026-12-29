@@ -214,12 +214,15 @@ static int copy_fill(const WpeGitcopy *c)
  return 0;
 }
 
-/** copy_is_held - Are the settings of the folder @common read-only here? */
+/** copy_is_held - Are the settings of the folder @common read-only here, in a repository the session may work
+ *  in?  One that is read-only as a whole lies outside the workspace: the editor writes nothing there, so
+ *  nobody is asked, and git says what it says. */
 static int copy_is_held(const char *common)
 {
  char path[WPE_PATH_SIZE];
 
- return wpe_git_config_path(common, path, sizeof path) == 0 && access(path, W_OK) != 0 && errno == EROFS;
+ return access(common, W_OK) == 0 && wpe_git_config_path(common, path, sizeof path) == 0 &&
+        access(path, W_OK) != 0 && errno == EROFS;
 }
 
 /** copy_place - Make the folder of @c, some levels deep in a new one.  Return: 0, or -1 with what was made

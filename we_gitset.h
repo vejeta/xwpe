@@ -20,7 +20,8 @@ typedef void (*WpeGitsetMore)(const char *name, const char *value, int gone, int
 
 /** wpe_gitset_unshown - Tell @fn (NULL: nobody) every change the words @argv did not show.
  *  What the user gets: he reads all that a yes would write, not the first of it.
- *  Return: 1 when there is one, 0 when the words showed every change, -1 out of memory. */
+ *  Return: 1 when there is one, 0 when the words showed every change, -1 out of memory or for a text that is
+ *  not judged (a section's name over 1,024 bytes). */
 int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, WpeGitsetMore fn, void *data);
 
 /** Hears one setting that changed: @name as git names it; @value as the file writes it, NULL for a key with

@@ -57,6 +57,19 @@ static void every_change_row(void)
  check("both are told, one with care", told, 102);
 }
 
+/** place_rows - A value the words show counts only where they say it goes. */
+static void place_rows(void)
+{
+ check("an address given to another remote",
+       unshown("[remote \"origin\"]\nurl = O\n", "[remote \"origin\"]\nurl = U\n[remote \"up\"]\nurl = U\n",
+               "git remote add up U"), 1);
+ check("a submodule named by its address",
+       unshown("", "[submodule \"lib\"]\nurl = /x/lib.git\nactive = true\n", "git submodule add /x/lib.git"), 0);
+ check("a renamed remote a branch pushes to",
+       unshown("[remote \"up\"]\nurl = U\n[branch \"m\"]\npushRemote = up\n",
+               "[remote \"two\"]\nurl = U\n[branch \"m\"]\npushRemote = two\n", "git remote rename up two"), 0);
+}
+
 #define REMOTE_UP "[remote \"up\"]\n\turl = U\n\tfetch = +refs/heads/*:refs/remotes/up/*\n"
 
 static void order_rows(void)
@@ -191,6 +204,7 @@ int main(void)
  odd_rows();
  line_rows();
  git_line_rows();
+ place_rows();
  big_rows();
  if (failures)
   return 1;

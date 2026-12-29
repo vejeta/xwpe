@@ -666,6 +666,36 @@ static int set_is_plain(const WpeGitsetChange *c)
  return !c->odd && strchr(c->name, '.') && !wpe_gitset_name_careful(c->name, c->bare ? "true" : c->value);
 }
 
+/** set_is_tail - Is the submodule's name @sub what git calls one that comes from the address @url? */
+static int set_is_tail(const char *url, const char *sub, size_t slen)
+{
+ static const char git[] = ".git";
+ size_t len = strlen(url);
+
+ while (len && url[len - 1] == '/')
+  len--;
+ if (len > strlen(git) && strncmp(url + len - strlen(git), git, strlen(git)) == 0)
+  len -= strlen(git);
+ return len > slen && url[len - slen - 1] == '/' && memcmp(url + len - slen, sub, slen) == 0;
+}
+
+/**
+ * set_place_shown - Did the words say where the value of @c goes?
+ *
+ * What the user gets: a yes to `git remote add up URL` gives that address to "up" and to no other remote.
+ * A submodule takes its name from the address when the words give no path, and a renamed remote is
+ * renamed where a branch pushes to it too.
+ */
+static int set_place_shown(const WpeGitsetChange *c, const SetJudge *j, const char *sub, int slen, const char *key)
+{
+ if (strcmp(key, "pushdefault") == 0 || strcmp(key, "pushremote") == 0)
+  return set_names_remote(j->new, c->value);
+ if (!slen)
+  return 0;
+ return set_word(j, sub, (size_t)slen) ||
+        (strncmp(c->name, "submodule.", 10) == 0 && set_is_tail(c->value, sub, (size_t)slen));
+}
+
 /** set_shown - Did the words show @c, or does git write it beside what they say? */
 static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
 {
@@ -684,7 +714,7 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
  value = !c->bare && set_word(j, c->value, strlen(c->value));
  if (!set_is_plain(c))
   return !c->odd && named && value;
- return value || set_follows(c, sub, slen, key) ||
+ return (value && (named || set_place_shown(c, j, sub, slen, key))) || set_follows(c, sub, slen, key) ||
         (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));
 }
 

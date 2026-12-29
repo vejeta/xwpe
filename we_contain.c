@@ -6279,10 +6279,18 @@ static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writab
 /* The common folders of the repositories a view of this editor held: the door writes the settings of these only. */
 static WpeContainList contain_git_held;
 
-/** contain_git_held_keep - Remember the repository @e as one whose settings are held. */
-static int contain_git_held_keep(const WpeGitEntry *e)
+/**
+ * contain_git_held_keep - Remember the repository @e as one whose settings are held, when it lies in @held,
+ * the places the session may write.
+ *
+ * What the user gets: a .git file of the project that names another repository of his does not make that one
+ * the session's, so its settings are never written for it.
+ */
+static int contain_git_held_keep(const WpeContainView *v, const WpeGitEntry *e, const WpeContainList *held)
 {
- return e->kind == WPE_GIT_LINK ? 0 : wpe_contain_list_add(&contain_git_held, e->common);
+ if (e->kind == WPE_GIT_LINK || !contain_under_any(held, e->path) || !contain_git_may_show(v, e, e->common, held))
+  return 0;
+ return wpe_contain_list_add(&contain_git_held, e->common);
 }
 
 int wpe_contain_git_holds(const char *common)
@@ -6316,7 +6324,7 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
   if (wpe_git_scan(places->v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], 1, held) || contain_git_held_keep(&s.v[k]) ? -1 : 0;
+   rc = contain_git_entry(v, &s.v[k], 1, held) || contain_git_held_keep(v, &s.v[k], held) ? -1 : 0;
   for (k = 0; k < s.n && rc == 0; k++)
    rc = contain_git_worktrees_hold(v, s.v[k].common);
   wpe_git_scan_free(&s);
