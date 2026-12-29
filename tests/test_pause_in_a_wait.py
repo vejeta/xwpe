@@ -980,6 +980,21 @@ def test_an_uncaught_exception_stops_on_his_line_and_ends_with_code_1(tmp_path, 
                           what="the end with the code of a crash"), _text(w)
 
 
+# An exception whose text is longer than a pipe or a terminal holds is a stop like any other.
+# @scenario SC-debug-45
+@pytest.mark.parametrize("size", [20000, 200000])
+def test_an_uncaught_exception_with_a_very_long_text_stops_on_his_line(tmp_path, size):
+    require("python3")
+    script = "def f():\n    raise ValueError('z' * %d)\nf()\n" % size
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 2, PAUSE_START_S,
+                          what="his line"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_STOP_S,
+                          what="the end with the code of a crash"), _text(w)
+
+
 # @scenario SC-debug-45
 def test_an_exception_that_is_caught_is_no_stop(tmp_path):
     require("python3")
