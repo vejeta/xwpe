@@ -803,7 +803,8 @@ itself, the palette is how the command is reached by name.
 @samp{Help @result{} Show Key Codes} answers ``my key does nothing'': press the
 key and the box shows the bytes the terminal sent (a graphical window shows the
 keysym and modifiers), the code the editor made of them, what that does with
-the keys in use, and which keyboard protocol the terminal answered.
+the keys in use, and which keyboard protocol the terminal answered.  A click
+of the mouse is named on a line of its own, with its button.
 @kbd{q} or @key{Esc} closes it.
 
 @anchor{LineCommands}

@@ -1076,13 +1076,13 @@ static int ai_pane_tab_width(void)
  *
  * What the user gets: a reason or a request that carries a tab or a control byte is wrapped where it
  * is drawn, so no word of it is pushed past the pane's edge and lost.  The editor's painter (e_pr_line)
- * draws a tab up to the next tab stop and a control byte as `^` and a letter; any other glyph takes
- * the columns e_utf8_glyph_at gives it.
+ * draws a tab up to the next tab stop and a control byte as `^` and a letter.  Its caller has no
+ * other byte for it but the end of the text, which counts one column.
  * Return: the glyph's bytes.
  */
 static int ai_pane_glyph_cols(const char *s, int col, int *cols)
 {
- int codepoint, tabn;
+ int tabn;
  unsigned char c = (unsigned char)*s;
  if (c == '\t') {
   tabn = ai_pane_tab_width();
@@ -1093,7 +1093,8 @@ static int ai_pane_glyph_cols(const char *s, int col, int *cols)
   *cols = AI_PANE_CONTROL_COLS;
   return 1;
  }
- return e_utf8_glyph_at((const unsigned char *)s, E_UTF8_MAX_BYTES, &codepoint, cols);
+ *cols = 1;
+ return 1;
 }
 
 /**

@@ -13,6 +13,7 @@
 #include "linebuf.h"
 #include <stdlib.h>
 #include <string.h>
+#include <locale.h>
 #include <stdarg.h>
 
 #include "../we_buffer.h"
@@ -284,6 +285,57 @@ static void test_the_end_inside_a_bracket_lays_the_row_first(void)
  free_buffer(b);
 }
 
+/* A backspace from the program takes the letter it wrote with its accent, as
+   the one cell a terminal showed them in. */
+static void test_a_backspace_takes_a_letter_with_its_accent(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "ae\xcc\x81\bx\n");
+ chk_row("one cell back over the accented letter", b, 0, "ax");
+ free_buffer(b);
+}
+
+/* A letter of two cells is erased with two backspaces, as readline writes
+   them, and the letter before it stays. */
+static void test_two_backspaces_take_a_wide_letter_only(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "a\xe4\xb8\xad\b\b  \b\bx\n");
+ chk_row("two cells back over the wide letter", b, 0, "ax");
+ prog(b, "a\xe4\xb8\xad\bx\n");
+ chk_row("one cell back leaves the other blank", b, 1, "a x");
+ free_buffer(b);
+}
+
+/* An accent that comes in a write of its own joins its letter. */
+static void test_an_accent_in_a_second_write_joins_its_letter(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "ae");
+ prog(b, "\xcc\x81");
+ prog(b, "x\n");
+ chk_row("the letter, its accent and the next letter", b, 0, "ae\xcc\x81x");
+ free_buffer(b);
+}
+
+/* A tab goes to the next multiple of eight of the columns shown. */
+static void test_a_tab_counts_the_columns_shown(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "caf\xc3\xa9\tx\ncafe\xcc\x81\tx\n\xe4\xb8\xad\tx\n");
+ chk_row("an accented letter", b, 0, "caf\xc3\xa9    x");
+ chk_row("a letter and its accent", b, 1, "cafe\xcc\x81    x");
+ chk_row("a wide letter", b, 2, "\xe4\xb8\xad      x");
+ free_buffer(b);
+}
+
 /* A tab is the spaces to the next multiple of eight, so two words it
    separated stay apart and a table's columns line up. */
 static void test_a_tab_is_spaces_to_the_next_stop(void)
@@ -478,6 +530,90 @@ static void test_a_character_is_not_cut_between_rows(void)
  free_buffer(b);
 }
 
+/* Prints a row full to its last byte that ends in @letter, then @marks in the
+   pieces @cut makes of them, then "z"; the letter goes on with its marks. */
+static void letter_at_the_edge(const char *name, const char *letter,
+                               const char *marks, int cut)
+{
+ BUFFER *b = fresh_messages();
+ char line[ROW_LIMIT + 1], want[ROW_LIMIT + 1];
+ int before = ROW_LIMIT - (int)strlen(letter);
+
+ memset(line, 'x', (size_t)before);
+ strcpy(line + before, letter);
+ prog(b, line);
+ chk_row(name, b, 0, line);
+ wpe_progrow_write(b, marks, cut);
+ chk("no row passes the width", b->bf[0].len <= ROW_LIMIT, 1);
+ prog(b, marks + cut);
+ prog(b, "z\n");
+ line[before] = '\0';
+ chk_row(name, b, 0, line);
+ strcpy(want, letter);
+ strcat(want, marks);
+ strcat(want, "z");
+ chk_row(name, b, 1, want);
+ free_buffer(b);
+}
+
+/* An accent that falls just past the width takes its letter with it to the
+   next row, however the program cuts its writes. */
+static void test_an_accent_past_the_width_keeps_its_letter(void)
+{
+ BUFFER *b = fresh_messages();
+ char line[ROW_LIMIT + 8];
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ memset(line, 'x', ROW_LIMIT - 1);
+ strcpy(line + ROW_LIMIT - 1, "e\xcc\x81z\n");
+ prog(b, line);
+ line[ROW_LIMIT - 1] = '\0';
+ chk_row("one write: the row ends before the letter", b, 0, line);
+ chk_row("one write: the letter and its accent", b, 1, "e\xcc\x81z");
+ free_buffer(b);
+ letter_at_the_edge("the accent whole", "e", "\xcc\x81", 0);
+ letter_at_the_edge("the accent in two pieces", "e", "\xcc\x81", 1);
+ letter_at_the_edge("two accents", "e", "\xcc\x81\xcc\xa3", 2);
+ letter_at_the_edge("a wide letter", "\xe4\xb8\xad", "\xcc\x81", 1);
+}
+
+/* A letter with more accents than a row holds is cut between two of them,
+   and nothing of it is lost. */
+static void test_a_letter_longer_than_a_row_is_cut_between_accents(void)
+{
+ BUFFER *b = fresh_messages();
+ int i, total = 0;
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "e");
+ for (i = 0; i < 2 * ROW_LIMIT; i++)
+  prog(b, "\xcc\x81");
+ for (i = 0; i < b->mxlines; i++)
+ {
+  total += b->bf[i].len;
+  chk("no row passes the width", b->bf[i].len <= ROW_LIMIT, 1);
+  chk("a row starts with a whole character",
+      (b->bf[i].s[0] & 0xC0) == 0x80, 0);
+ }
+ chk("every byte is kept", total, 1 + 4 * ROW_LIMIT);
+ free_buffer(b);
+}
+
+/* Bytes that are no UTF-8 (a Latin-1 program) are all kept at the width. */
+static void test_latin1_bytes_at_the_width_are_kept(void)
+{
+ BUFFER *b = fresh_messages();
+ char line[ROW_LIMIT + 8];
+
+ memset(line, 'x', ROW_LIMIT);
+ strcpy(line + ROW_LIMIT, "\xe9t\xe9\n");
+ prog(b, line);
+ line[ROW_LIMIT] = '\0';
+ chk_row("the full row", b, 0, line);
+ chk_row("the bytes past it", b, 1, "\xe9t\xe9");
+ free_buffer(b);
+}
+
 /* R13: a line feed cut from its carriage return between two writes is one
    row; a lone carriage return ends nothing. */
 static void test_carriage_return_ends_no_line(void)
@@ -568,6 +704,10 @@ int main(void)
  test_a_tab_is_spaces_to_the_next_stop();
  test_a_tab_at_the_row_edge_fills_the_row_and_stops();
  test_an_escape_sequence_shows_nothing();
+ test_a_backspace_takes_a_letter_with_its_accent();
+ test_two_backspaces_take_a_wide_letter_only();
+ test_an_accent_in_a_second_write_joins_its_letter();
+ test_a_tab_counts_the_columns_shown();
  test_a_lone_escape_takes_no_text();
  test_a_title_and_a_charset_switch_show_nothing();
  test_other_control_bytes_show_nothing();
@@ -575,6 +715,9 @@ int main(void)
  test_a_strangers_blank_row_is_not_taken_back();
  test_a_long_line_wraps_and_loses_nothing();
  test_a_character_is_not_cut_between_rows();
+ test_an_accent_past_the_width_keeps_its_letter();
+ test_a_letter_longer_than_a_row_is_cut_between_accents();
+ test_latin1_bytes_at_the_width_are_kept();
  test_carriage_return_ends_no_line();
  test_the_row_comes_back_exactly();
  test_a_write_inside_a_bracket_keeps_its_order();

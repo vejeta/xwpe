@@ -4435,7 +4435,7 @@ void e_ed_rahmen(FENSTER *f, int sw)
           : (kind == WIN_TOOL_PANE)   ? WIN_GLYPH_TOOL : 0;
    if (gl)
    {
-    int cw = wcwidth(gl);
+    int cw = e_utf8_scalar_cols(gl);
     EUtf8Cluster glyph;
     wpe_cluster_of_scalar(&glyph, gl, cw > 0 ? cw : 1);
     e_put_cluster_cell(f->a.x + 2, f->a.y, &glyph, f->fb->er.fb, 1);
