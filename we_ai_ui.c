@@ -17659,6 +17659,25 @@ static void ai_conv_start(ai_async_op *op, const char *label)
 }
 
 /**
+ * ai_edit_prompt - What the model is told for an Edit: the request, the diagnostics, the other windows, the text.
+ * @f: the file window; @instr: what the user asked for; @hdr: which part of the file follows; @cur: that part,
+ * NULL for none.  An allocated string, or NULL.
+ */
+static char *ai_edit_prompt(FENSTER *f, const char *instr, const char *hdr, const char *cur)
+{
+ char diag[1700], ow[1400];
+ size_t n;
+ char *user;
+
+ ai_diag_block(diag, sizeof diag);
+ wpe_ai_open_windows_block(f, ow, sizeof ow);
+ n = strlen(instr) + (cur ? strlen(cur) : 0) + strlen(diag) + strlen(ow) + strlen(hdr) + 64;
+ user = malloc(n);
+ if (user) snprintf(user, n, "%s%s\n%s\n%s\n%s", instr, diag, ow, hdr, cur ? cur : "");
+ return user;
+}
+
+/**
  * ai_edit_launch - Send an Edit instruction and leave the editor live.
  * @f: the file window the change belongs to; @instr: what the user asked for.
  *
@@ -17712,12 +17731,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  else                              { cur = ai_lines_text(f, sy0, sy1); sys = sys_window; }
  ai_edit_scope_header(scope, sy0, sy1, e_window_text(f), hdr, sizeof hdr);
  if (scope == AI_SCOPE_WINDOW) ai_edit_announce_window(f, sy0, sy1);
- { char diag[1700], ow[1400]; ai_diag_block(diag, sizeof diag);
-   wpe_ai_open_windows_block(f, ow, sizeof ow);
-   size_t n = strlen(instr) + (cur ? strlen(cur) : 0) + strlen(diag) + strlen(ow) + sizeof hdr + 64;
-   user = malloc(n);
-   if (user) snprintf(user, n, "%s%s\n%s\n%s\n%s",
-                      instr, diag, ow, hdr, cur ? cur : ""); }
+ user = ai_edit_prompt(f, instr, hdr, cur);
  msgs[0].role = "system"; msgs[0].content = sys;
  msgs[1].role = "user";   msgs[1].content = user ? user : instr;
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
@@ -18245,14 +18259,32 @@ static char *ai_complete_prompt(const char *before, const char *after)
  return user;
 }
 
+/**
+ * ai_complete_split - The complete file in two halves at the cursor.
+ * @f: the file window; @before/@after: receive the halves, the caller's to free; @off: the cursor's byte.
+ *
+ * The reply is spliced back as before + suggestion + after, so a capped copy here would drop the tail; only
+ * the prompt is trimmed to the context around the cursor.  0 on success.
+ */
+static int ai_complete_split(FENSTER *f, char **before, char **after, size_t *off)
+{
+ char *text = ai_full_file_text(f);
+ int failed;
+
+ if (!text) return -1;
+ *off = ai_cursor_byte_offset(e_window_text(f));
+ failed = ai_split_text_at(text, *off, before, after);
+ free(text);
+ return failed ? -1 : 0;
+}
+
 static int e_ai_complete(FENSTER *f)
 {
  char err[320], line[360];
- char *text, *before, *after, *user = NULL;
+ char *before, *after, *user = NULL;
  ai_complete_ud *ud;
  ai_async_op *op;
  ai_question_acted();                 /* he asked for the completion: that is his act */
- BUFFER *b = e_window_text(f);
  size_t off;
  static const char sys[] =
    "You are a code completion engine. Complete the code at the <CURSOR> marker. "
@@ -18266,17 +18298,7 @@ static int e_ai_complete(FENSTER *f)
  if (ai_task_ready(f, ai_launch_complete, "", &ai_ready_words_task) != AI_READY_NOW)
   return 0;
 
- /* Split the COMPLETE file at the cursor: the reply is spliced back as
-    before + suggestion + after, so a capped copy here would drop the tail.
-    Only the prompt below is trimmed to the context around the cursor. */
- text = ai_full_file_text(f);
- if (!text) return 0;
- off = ai_cursor_byte_offset(b);
- if (ai_split_text_at(text, off, &before, &after)) {
-  free(text);
-  return 0;
- }
- free(text);
+ if (ai_complete_split(f, &before, &after, &off)) return 0;
 
  user = ai_complete_prompt(before, after);
  if (!user) { free(before); free(after); return 0; }
@@ -21449,6 +21471,16 @@ static void ai_opt_after_close(int agent_follows, int web_was_on)
  ai_web_reaches_holders(web_was_on);
 }
 
+/** ai_opt_enable_apply - Ok takes the Enable box: a change of it is the user's own and goes into their file. */
+static void ai_opt_enable_apply(FENSTER *f, int on)
+{
+ int was_on = (f->ed->edopt & ED_AI_ENABLE) != 0;
+
+ f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (on ? ED_AI_ENABLE : 0);
+ if (was_on != (on != 0))
+  e_opt_ai_bit_clicked(f->ed);
+}
+
 int e_ai_options(FENSTER *f)
 {
  static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
@@ -21571,13 +21603,7 @@ int e_ai_options(FENSTER *f)
 
  /* Ok read: apply EVERY field, then save once.  (A Model pick happens in place:
     the Model button floats the picker over the dialog and never returns here.) */
- {
-  int was_on = (f->ed->edopt & ED_AI_ENABLE) != 0;
-
-  f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (o->sstr[0]->num ? ED_AI_ENABLE : 0);
-  if (was_on != (o->sstr[0]->num != 0))
-   e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
- }
+ ai_opt_enable_apply(f, o->sstr[0]->num);
  web_was_on = ai_opt_web_apply(o->sstr[1]->num);
  ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;

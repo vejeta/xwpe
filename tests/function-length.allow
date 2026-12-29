@@ -13,11 +13,10 @@ we_ai_host.c host_handle_line 109
 we_ai_taint.c taint_read_line 83
 we_ai_ui.c ai_diff_confirm_write 75
 we_ai_ui.c ai_edit_done 102
-we_ai_ui.c ai_edit_launch 87
+we_ai_ui.c ai_edit_launch 83
 we_ai_ui.c ai_plan_finish 66
 we_ai_ui.c ai_plan_launch 62
-we_ai_ui.c e_ai_complete 69
-we_ai_ui.c e_ai_options 157
+we_ai_ui.c e_ai_options 152
 we_ai_ui.c wpe_ai_box_ask 68
 we_block.c e_replace 70
 we_block.c e_show_clipboard 81
@@ -74,8 +73,8 @@ we_mouse.c WpeMouseInFileDirList 71
 we_mouse.c e_edt_mouse 122
 we_opt.c WpeReadColor 146
 we_opt.c WpeReadLanguage 82
-we_opt.c WpeReadProgramming 108
-we_opt.c WpeWriteProgramming 93
+we_opt.c WpeReadProgramming 95
+we_opt.c WpeWriteProgramming 73
 we_opt.c e_get_opt_sw_tab 86
 we_opt.c e_opt_kst_run 86
 we_opt.c e_pr_ed_beispiel 119

@@ -2193,6 +2193,33 @@ static void e_opt_write_provider_name(FILE *opt_file)
  e_opt_put_name(opt_file, "AIProviderName", name);
 }
 
+/** e_opt_write_waits - Write the waits for a model and its tools that the user moved off their defaults. */
+static void e_opt_write_waits(FILE *opt_file)
+{
+ /* The tool time limit is written only when the user set one, so an xwperc
+    that never named it stays as it was. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_TIMEOUT) != WPE_AI_TOOL_TIMEOUT_DEFAULT)
+  fprintf(opt_file, "AIToolTimeout : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_TIMEOUT));
+ /* The wait for a model's first byte follows the same rule: written only when
+    the user moved it off the default, so an xwperc that never named it stays
+    as it was. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT) != WPE_AI_ANSWER_TIMEOUT_DEFAULT)
+  fprintf(opt_file, "AIAnswerTimeout : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT));
+ /* The wait between bytes of a reply that has begun: written only when set. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT) != WPE_AI_STALL_DEFAULT)
+  fprintf(opt_file, "AIStallLimit : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT));
+ /* The silence that makes the editor tell the user, and what it does when
+    nobody answers: written only when set. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE) != WPE_AI_STALL_NOTICE_DEFAULT)
+  fprintf(opt_file, "AIStallNotice : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
+  e_opt_put_text(opt_file, "AIStallPolicy",
+                 wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
+}
+
 /** The key the address of an API key is written under. */
 #define E_OPT_KEY_ADDRESS "AIKeyAddress"
 
@@ -2233,6 +2260,34 @@ static const char *e_opt_engine_word(int engine)
 
 static void e_opt_own_set(char **field, const char *value);
 
+#ifdef WPE_AI
+/** e_opt_read_contain - Take a setting of the assistant's containment; 0 when @option is none. */
+static int e_opt_read_contain(const char *option, char *value)
+{
+ if (WpeStrccmp("AIContain", option) == 0)
+  wpe_contain_mode_set(wpe_contain_mode_from_name(value));
+ else if (WpeStrccmp("AIContainLookups", option) == 0)
+  wpe_contain_lookups_set(wpe_contain_lookups_from_name(value));
+ else if (WpeStrccmp("AIContainEnv", option) == 0)
+  wpe_contain_keep_names_set(value);
+ else if (WpeStrccmp("AIHostEnv", option) == 0)
+  wpe_contain_host_names_set(value);
+ else if (WpeStrccmp("AIHostRead", option) == 0)
+  wpe_contain_host_read_set(value);
+ else if (WpeStrccmp("AIHostWrite", option) == 0)
+  wpe_contain_host_write_set(value);
+ else if (WpeStrccmp("AIEgressHosts", option) == 0)
+  wpe_contain_egress_hosts_set(value);
+ else if (WpeStrccmp("AIContainPathAllow", option) == 0)
+  wpe_contain_path_allow_set(value);
+ else if (WpeStrccmp("AIContainRead", option) == 0)
+  wpe_contain_read_set(value);
+ else
+  return 0;
+ return 1;
+}
+#endif
+
 int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
 {
  if (WpeStrccmp("Arguments", option) == 0)
@@ -2268,24 +2323,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
  } else if (WpeStrccmp("AIHostCommand", option) == 0) {
   free(e_ai_host_command);
   e_ai_host_command = (value && *value) ? WpeStrdup(value) : NULL;
- } else if (WpeStrccmp("AIContain", option) == 0) {
-  wpe_contain_mode_set(wpe_contain_mode_from_name(value));
- } else if (WpeStrccmp("AIContainLookups", option) == 0) {
-  wpe_contain_lookups_set(wpe_contain_lookups_from_name(value));
- } else if (WpeStrccmp("AIContainEnv", option) == 0) {
-  wpe_contain_keep_names_set(value);
- } else if (WpeStrccmp("AIHostEnv", option) == 0) {
-  wpe_contain_host_names_set(value);
- } else if (WpeStrccmp("AIHostRead", option) == 0) {
-  wpe_contain_host_read_set(value);
- } else if (WpeStrccmp("AIHostWrite", option) == 0) {
-  wpe_contain_host_write_set(value);
- } else if (WpeStrccmp("AIEgressHosts", option) == 0) {
-  wpe_contain_egress_hosts_set(value);
- } else if (WpeStrccmp("AIContainPathAllow", option) == 0) {
-  wpe_contain_path_allow_set(value);
- } else if (WpeStrccmp("AIContainRead", option) == 0) {
-  wpe_contain_read_set(value);
+ } else if (e_opt_read_contain(option, value)) {
+  return 0;
  } else if (WpeStrccmp("AIReadRoots", option) == 0) {
   free(e_ai_read_roots);
   e_ai_read_roots = (value && *value) ? WpeStrdup(value) : NULL;
@@ -2380,28 +2419,7 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  e_opt_put_text(opt_file, "AICAFile", wpe_ai_cfg_str_to_save(WPE_AI_CFG_CAFILE));
  if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_SEARCH_URL))
   e_opt_put_text(opt_file, "AISearchURL", wpe_ai_cfg_str_to_save(WPE_AI_CFG_SEARCH_URL));
- /* The tool time limit is written only when the user set one, so an xwperc
-    that never named it stays as it was. */
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_TIMEOUT) != WPE_AI_TOOL_TIMEOUT_DEFAULT)
-  fprintf(opt_file, "AIToolTimeout : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_TIMEOUT));
- /* The wait for a model's first byte follows the same rule: written only when
-    the user moved it off the default, so an xwperc that never named it stays
-    as it was. */
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT) != WPE_AI_ANSWER_TIMEOUT_DEFAULT)
-  fprintf(opt_file, "AIAnswerTimeout : %d\n",
-          wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT));
- /* The wait between bytes of a reply that has begun: written only when set. */
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT) != WPE_AI_STALL_DEFAULT)
-  fprintf(opt_file, "AIStallLimit : %d\n",
-          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT));
- /* The silence that makes the editor tell the user, and what it does when
-    nobody answers: written only when set. */
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE) != WPE_AI_STALL_NOTICE_DEFAULT)
-  fprintf(opt_file, "AIStallNotice : %d\n",
-          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE));
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
-  e_opt_put_text(opt_file, "AIStallPolicy",
-                 wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
+ e_opt_write_waits(opt_file);
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM) != WPE_AI_TOOL_FORM_TEXT)
   e_opt_put_text(opt_file, "AIToolForm",
                  wpe_ai_tool_form_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM)));
