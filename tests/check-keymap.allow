@@ -233,6 +233,8 @@ we_ai_ui.c:ai_key_moves:ENDE 1 dialog field editing
 we_ai_ui.c:ai_key_moves:POS1 1 dialog field editing
 we_ai_ui.c:ai_key_moves:WPE_TAB 1 dialog field editing
 we_ai_ui.c:ai_key_moves:WPE_SCROLL_DOWN 1 dialog field editing
+we_ai_ui.c:ai_question_wheel:WPE_SCROLL_DOWN 1 AI pane text keys
+we_ai_ui.c:ai_question_wheel:WPE_SCROLL_UP 1 AI pane text keys
 we_ai_ui.c:ai_key_moves:WPE_SCROLL_UP 1 dialog field editing
 we_ai_ui.c:ai_box_key_row_say:BDO 2 a key the line names, for a click on it
 we_ai_ui.c:ai_box_key_row_say:BUP 2 a key the line names, for a click on it
