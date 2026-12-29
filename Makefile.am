@@ -2898,6 +2898,8 @@ EXTRA_DIST = \
   tests/test_ai_review_asked_task.py \
   tests/test_ai_review_engine_writes.py \
   tests/test_ai_revert_way_back.py \
+  tests/test_ai_revert_killed.py \
+  tests/kill_step_shim.c \
   tests/test_ai_between_turns.py \
   tests/test_ai_review_list.py \
   tests/x11/test_ai_review_list.py \

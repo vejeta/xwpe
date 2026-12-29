@@ -8247,14 +8247,36 @@ static WsGitReply ws_git_entry_is_link(const char *rel)
  return ws_git_ask(WS_GITQ_LINK, cmd, WS_GIT_KIND_READ);
 }
 
+#define WS_LINK_ASIDE ".xwpe-link-%ld"   /* the new link, until it takes the name */
+
+/**
+ * ws_link_swap - Make @leaf in the open folder a link to @text, in one step.
+ *
+ * What the user gets: the name is never empty.  An editor killed here leaves the link that stood there, or the new one.
+ * Return: 0, or -1 with errno, and what stood there stays.
+ */
+static int ws_link_swap(int dirfd, const char *leaf, const char *text)
+{
+ char aside[sizeof WS_LINK_ASIDE + 24];
+ int why;
+
+ WPE_FMT_SHOWN(aside, WS_LINK_ASIDE, (long)getpid());
+ if (symlinkat(text, dirfd, aside) != 0) return -1;
+ if (renameat(dirfd, aside, dirfd, leaf) == 0) return 0;
+ why = errno;
+ (void)wpe_write_unlink_at(dirfd, aside);
+ errno = why;
+ return -1;
+}
+
 /**
  * ws_restore_link - Put a link back as the checkpoint held it, with the editor's own hands.
  * @f: any window of the editor; @path: the name; @rel: relative to the workspace.
  *
  * What the user gets: `r` on a link restores the link itself, never what it
  * leads to, and no git writes the work tree to do it.  The target comes from
- * git's copy (a link's blob is its target), and the name is replaced by an
- * unlink and a symlink, which never write through a link.
+ * git's copy (a link's blob is its target), and the name is replaced by a
+ * rename (ws_link_swap), which never writes through a link.
  * Return: 0 when the link is back, -1 when it kept the change (the sentence is said).
  */
 static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
@@ -8275,8 +8297,7 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "restore", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
- rc = wpe_write_unlink_at(dirfd, leaf);
- if (rc == 0) rc = symlinkat(text, dirfd, leaf);
+ rc = ws_link_swap(dirfd, leaf, text);
  close(dirfd);
  if (rc != 0) return ws_revert_failed(f, "restore", path, strerror(errno));
  return 0;

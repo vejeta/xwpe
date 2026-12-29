@@ -158,6 +158,8 @@ Bugs fixed in 1.6.x:
   the editor was writing when it was killed is no longer written over.
 * The same full disk while you took a revert back, or reverted again after
   that, lost your old text.  It is now a review you owe, and r writes it.
+* An editor killed while r put a symbolic link back could leave no link at
+  all.  Now the old link or the new one is there at every moment.
 * An editor killed while it brought the assistant's work back after r, or
   while it reverted that again, lost your old texts, and so did a disk too
   full to keep them.  They are on disk now before the first one is written
