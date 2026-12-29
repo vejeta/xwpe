@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from host_tools import needs
-from test_java_packages import (CTRL_F9, CTRL_G, STOP_S, _break_on,
+from test_java_packages import (CTRL_F9, CTRL_G, FOLDER_BOX, RUN_IT, STOP_S, _break_on,
                                 _java_options, _put, _shown, _wait_marked,
                                 _wait_shown)
 from wpe_driver import WpeSession
@@ -96,7 +96,8 @@ def test_a_library_and_a_second_package_are_both_found(tmp_path, told):
     if told == "CLASSPATH":
         env["CLASSPATH"] = str(vendor)
     else:
-        _java_options(tmp_path, "-g  %s  vendor" % told)
+        blanks = "  " if told == "-cp" else " "
+        _java_options(tmp_path, blanks.join(("-g", told, "vendor")))
     _put(tmp_path, "src/lib/Two.java", TWO)
     _put(tmp_path, "src/app/Main.java", USER)
     with WpeSession(str(tmp_path / "src"), USER, filename="app/Main.java",
@@ -106,6 +107,32 @@ def test_a_library_and_a_second_package_are_both_found(tmp_path, told):
         _break_on(w, 4)
         w.key(CTRL_G, "r", delay=1.0)
         _wait_marked(w, "System.out.println(\"both=")
+
+
+def test_two_blanks_in_a_folders_options_build_what_the_box_shows(tmp_path):
+    text = HERE % ("app", "app")
+    _put(tmp_path, "app/Main.java", text)
+    _put(tmp_path, "app/xwperc", "[Language/Java]\nCompilerOptions : -g  -Xlint:all\n")
+    with WpeSession(str(tmp_path / "app"), text, filename="Main.java",
+                    env_extra={"HOME": str(tmp_path)}, wait=1.5) as w:
+        w.key(CTRL_F9, delay=1.0)
+        _wait_shown(w, FOLDER_BOX)
+        w.key(RUN_IT, delay=1.0)
+        _wait_shown(w, "in-its-folder")
+
+
+def test_of_two_mains_the_one_in_the_window_starts(tmp_path):
+    text = "package %s;\nclass Main {\n    public static void main(String[] a) {\n" \
+           "        System.out.println(\"of \" + Main.class);\n    }\n}\n"
+    for package in ("one", "two"):
+        _put(tmp_path, package + "/Main.java", text % package)
+    with WpeSession(str(tmp_path), text % "two", filename="two/Main.java",
+                    args=("one/Main.java",), wait=1.5) as w:
+        w.key(CTRL_F9, delay=1.0)
+        _wait_shown(w, "of class two.Main")
+        w.key("\x1b1", delay=0.5)
+        w.key(CTRL_F9, delay=1.0)
+        _wait_shown(w, "of class one.Main")
 
 
 def test_an_executable_the_user_names_is_the_class_that_runs(tmp_path):
