@@ -62,3 +62,20 @@ def test_copying_a_last_line_that_got_no_break_counts_the_break(tmp_path):
     rc = next(r for r in covering.load() if r.name == "r077").xwperc()
     _hold_the_model_to_the_editor(tmp_path, "abc\ndef\n",
                                   ["shift_file_end", "left", "delete_word", "duplicate_line_up"], rc)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("to_the_end", [["down", "home"], ["end"]], ids=["start-of-next-row", "end-of-row"])
+def test_move_block_to_its_own_end_at_a_wrap_makes_no_step(tmp_path, to_the_end):
+    """The end of a wrapped row and the start of the next are one place: Ctrl-K V there leaves the text, the block and
+    the Undo list as they are."""
+    _hold_the_model_to_the_editor(tmp_path, TEXT,
+                                  ["block_begin", "end", "block_end"] + to_the_end + ["block_move", "undo"], WRAP_RC)
+
+
+# @scenario SC-edit-model-26
+def test_move_block_to_its_own_end_behind_text_undo_brought_back(tmp_path):
+    """The same place, with the block an Undo marked: the text it gave back ends where the second row starts."""
+    _hold_the_model_to_the_editor(tmp_path, TEXT,
+                                  ["right", "right", "right", "delete_word", "undo", "down", "home", "block_move",
+                                   "undo", "file_end"], WRAP_RC)
