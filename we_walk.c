@@ -36,7 +36,7 @@
 #define WALK_LINKS_MAX   40      /* links followed in one path, as the kernel does */
 #define WALK_ENTRIES     32768   /* bytes of a folder read at once */
 #define WALK_OUT         16384   /* bytes kept before a write */
-#define WALK_PATH_ROOM   256     /* bytes a folder's path may take, one with another */
+#define WALK_PATH_ROOM   (9 * 256)       /* bytes for a folder's path, eight deep below another, each of the longest name */
 #define WALK_BEAT_MS     500    /* a child at work says so this often */
 #define WALK_TICK_MS     100     /* the list is shown again this often at most */
 #define WALK_ASLEEP_MS   100     /* a child quiet for so long may sleep in the kernel */

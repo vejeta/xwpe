@@ -1,5 +1,6 @@
 """Quick Open where something runs out or goes wrong under its walk: no process, no descriptor, many
-mounts, mounts inside mounts, crowds of links, odd names, a reader that is killed or stopped.
+mounts, mounts inside mounts, crowds of links, odd names, folders replaced while they are read, a reader
+that is killed or stopped, Enter before the name is there, a debugger or the assistant at work beside it.
 
 What the user is told must be true, and the editor goes on.  The mounts are memory disks in a
 namespace of the editor's own, or those of tests/deadfs.py where one has to be slow.
@@ -11,21 +12,28 @@ import re
 import resource
 import shlex
 import signal
+import socket
+import subprocess
+import sys
 
 import pytest
 
 pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
+import test_debugger_integration as dbg  # noqa: E402
 import wpe_driver  # noqa: E402
+from build_config import requires  # noqa: E402
+from host_tools import needs  # noqa: E402
 from mode_premise import folder_mode_is_obeyed  # noqa: E402
 from procinfo import command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
                              _seconds_to_show, _session, dead_mount)
 from test_far_walks import _editor, _editor_over_mounts, _leave, _server_of, _walkers  # noqa: E402
-from wpe_driver import wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 DOWN = "\x1b[B"
+F5, F9 = "\x1b[15~", "\x1b[20~"        # Modern keys: run or continue, breakpoint
 NOT_ANSWERING = "not answering"
 NO_FILES = "No files under this folder"
 UNREAD = "could not be read"
@@ -376,3 +384,139 @@ def test_the_row_he_went_to_stays_while_names_come_in_above(tmp_path, monkeypatc
         w.key("\r", delay=0.5)
         assert wait_screen(w, "text of zz2.txt", ONE_WAIT_S), _screen(w)
         _leave(w)
+
+
+# Folders that are renamed, replaced by a link out of the project and removed, for ever.
+CHURN = """
+import os, shutil, sys
+os.chdir(sys.argv[1])
+while True:
+    for n in range(20):
+        os.makedirs("t%d/in/side" % n)
+        open("t%d/in/side/passing.txt" % n, "w").close()
+    for n in range(20):
+        os.rename("t%d/in" % n, "t%d/out" % n)
+        os.symlink("/", "t%d/in" % n)
+        shutil.rmtree("t%d/out" % n)
+        os.unlink("t%d/in" % n)
+        os.rmdir("t%d" % n)
+"""
+
+
+def test_folders_that_go_and_are_replaced_while_they_are_read(tmp_path):
+    """A build or a checkout works in the project: what stays is listed each time, and the title does not
+    speak of a folder that could not be read."""
+    stays = tmp_path / "z" / "stays"
+    stays.mkdir(parents=True)
+    (stays / "kept.txt").touch()
+    with _editor_alone(tmp_path) as w:
+        _ready(w)
+        work = subprocess.Popen([sys.executable, "-I", "-c", CHURN, str(tmp_path)], stderr=subprocess.PIPE)
+        try:
+            for _ in range(40):
+                w.key(CTRL_P, delay=0.05)
+                w.key("kept", delay=0.1)
+                shown = _screen(w)
+                assert "z/stays/kept.txt" in shown and UNREAD not in shown and NOT_ANSWERING not in shown, shown
+                w.key(ESC, delay=0.05)
+            assert work.poll() is None, work.stderr.read()
+        finally:
+            work.kill()
+            work.wait()
+        _leave(w)
+
+
+def test_many_folders_of_long_paths_are_all_listed(tmp_path):
+    """Nine hundred folders below three of the longest names: no more than are looked through."""
+    deep = os.path.join(str(tmp_path), *[letter * 250 for letter in "abc"])
+    for number in range(900):
+        os.makedirs(os.path.join(deep, "p%03d" % number))
+        with open(os.path.join(deep, "p%03d" % number, "leaf%03d" % number), "w"):
+            pass
+    with _editor_alone(tmp_path) as w:
+        _ready(w)
+        w.key(CTRL_P, delay=1.0)
+        assert "cut" not in _screen(w), _screen(w)
+        for number in (0, 450, 899):
+            w.key("leaf%03d" % number, delay=0.4)
+            assert "x " + "a" * 40 in _screen(w) and "Nothing matches" not in _screen(w), _screen(w)
+            w.key("\x7f" * 7, delay=0.2)
+        _leave(w)
+
+
+def test_sockets_and_devices_are_no_files(tmp_path, monkeypatch):
+    """Nor are the links that lead to them."""
+    monkeypatch.chdir(tmp_path)
+    with socket.socket(socket.AF_UNIX) as ear:
+        ear.bind("ear.txt")
+        (tmp_path / "null.txt").symlink_to("/dev/null")
+        (tmp_path / "toear.txt").symlink_to("ear.txt")
+        (tmp_path / "gone.txt").symlink_to("nowhere")
+        with _editor_alone(tmp_path) as w:
+            _ready(w)
+            w.key(CTRL_P, delay=0.5)
+            w.key("txt", delay=0.3)
+            shown = _screen(w)
+            assert "x local.txt" in shown and UNREAD not in shown, shown
+            assert not re.search(r"(ear|null|gone)\.txt", shown), shown
+            _leave(w)
+
+
+@dead_mount
+def test_root_without_proc_lists_the_folder(tmp_path, monkeypatch):
+    """As in a small container: a mount of its own is listed too, and no descriptor of the editor stays open
+    in the reader for want of a list of them."""
+    _editor_after(tmp_path, monkeypatch, _memory_disk(tmp_path / "disk", "ondisk.txt") + ["mount -t tmpfs t /proc"])
+    with _editor(tmp_path) as w:
+        _ready(w)
+        for _ in range(3):
+            w.key(CTRL_P, delay=0.5)
+            shown = _screen(w)
+            assert "disk/ondisk.txt" in shown and "local.txt" in shown and UNREAD not in shown, shown
+            w.key(ESC, delay=0.3)
+        _leave(w)
+
+
+@dead_mount
+@needs("gcc|cc", "gdb")
+def test_quick_open_while_the_debugged_program_is_stopped(tmp_path, monkeypatch):
+    """The names of a slow folder come in, and the next step goes on from where the program stood."""
+    flag = _editor_over_mounts(tmp_path, monkeypatch, ["mt"])["mt"]
+    with WpeSession(str(tmp_path), dbg.C_PROG, filename="p.c",
+                    env_extra={"XWPE_KEYS": "modern", "XWPE_TEST_TOOLS": "unshare"}) as w:
+        w.key(*[DOWN] * 7, delay=0.05)
+        w.key(F9, delay=0.4)
+        w.key(F5, delay=1.0)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == 8, dbg.START_TIMEOUT_S), _screen(w)
+        flag.write_text("hold")
+        w.key(CTRL_P, delay=0.3)
+        w.key("a.txt", delay=0.3)
+        assert "Nothing matches yet" in _screen(w), _screen(w)
+        os.kill(_server_of(w, tmp_path, "mt"), signal.SIGUSR2)
+        _seconds_to_show(w, "mt/a.txt", WALK_WAIT_S)
+        w.key(ESC, delay=0.4)
+        w.key(dbg.F8, delay=0.5)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == 9, dbg.STEP_TIMEOUT_S), _screen(w)
+
+
+@dead_mount
+@requires("enable-ai")
+def test_quick_open_while_the_assistant_works(tmp_path, monkeypatch):
+    """Its answer and the names of a slow folder come in side by side; neither is lost."""
+    flag = _editor_over_mounts(tmp_path, monkeypatch, ["mt"])["mt"]
+    env = {"XWPE_KEYS": "modern", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": "the whole answer", "XWPE_AI_MOCK_DELAY_MS": str(int(gui_owner.scaled(2500)))}
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _ready(w)
+        w.key(ALT.AI)
+        w.key("a", delay=0.8)
+        w.key("a question", "\r", delay=0.3)
+        flag.write_text("hold")
+        w.key(CTRL_P, delay=0.3)
+        w.key("mt/a.txt", delay=0.3)
+        assert "Nothing matches yet" in _screen(w), _screen(w)
+        assert "the whole answer" not in _screen(w), "the answer came too soon to show anything"
+        os.kill(_server_of(w, tmp_path, "mt"), signal.SIGUSR2)
+        _seconds_to_show(w, "x mt/a.txt", WALK_WAIT_S)
+        w.key(ESC, delay=0.3)
+        assert wait_screen(w, "the whole answer", END_DEADLINE_S), _screen(w)
