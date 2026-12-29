@@ -200,7 +200,7 @@ def test_a_click_on_an_answer_of_a_question_that_waits_only_opens_it(tmp_path):
         assert CLICKED not in r.ai() and WEB_ON not in r.ai(), r.ai()[-600:]
         assert his == [row.split("(")[0] for row in s.display() if "int main" in row], r.scr()     # his text is as it was
         quiet(s)
-        click(s, cell_of(s, "y = enable"))
+        click(s, cell_of(s, "enable web"))                # the cell of the first click would be asked for once more
         assert wait_until(s, lambda: WEB_ON in r.ai(), ANSWER_S, what="the y"), r.scr() + r.ai()[-600:]
 
 
