@@ -22,6 +22,7 @@ test_the_bars_look_the_same_after_a_menu_was_open
 """
 import pytest
 
+import gui_owner
 from test_box_layout import _door, _window
 
 LINES = 150
@@ -40,6 +41,7 @@ THUMB_MOVED_TO = (THUMB_X, 200)
 DRAG_SLACK_PX = 4                 # the view moves a line (about 3 px of thumb) at a time
 WHEEL_AT = (300, 300)
 MENUS_OPENED = 3                  # each one paints the bars again
+BACK_S = 8                        # for the last menu to be off the screen
 VIEW_MOVED_PIXELS = 3000          # a scrolled screen differs by this many pixels
 
 
@@ -114,13 +116,13 @@ def test_the_bars_look_the_same_after_a_menu_was_open(xwpe):
         xwpe.key("alt+s", delay=0.5)
         opened = xwpe.screenshot()
         xwpe.key("Escape", delay=0.5)
-    after = xwpe.screenshot()
     assert ImageChops.difference(before, opened).getbbox(), "no menu was opened"
-    changed = ImageChops.difference(before, after)
-    box = changed.getbbox()
-    assert box is None, "pixels changed in %s: %s" % (
-        box, [(x, y) for x in range(box[0], box[2]) for y in range(box[1], box[3])
-              if any(changed.getpixel((x, y)))][:MENUS_OPENED * CELL_PX])
+
+    def changed():
+        return ImageChops.difference(before, xwpe.screenshot()).getbbox()
+
+    gui_owner.wait_for(lambda: changed() is None, "the picture from before the menus", BACK_S,
+                       state_fn=lambda: "pixels changed in %s" % (changed(),))
 
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
