@@ -8,7 +8,9 @@
  *    away) leaves no stale pixels next to it (clip);
  *  - an accent with no letter is drawn inside its own cell, and not in the
  *    next one, where the font puts a mark that follows a blank (alone);
- *  - a letter with no accent is drawn as it always was (plain).
+ *  - a letter with no accent is drawn as it always was (plain);
+ *  - a character the font draws wider than its cell leaves no ink beside it
+ *    (wide ink).
  *
  * A row whose premise the font does not meet (no ink beside the cell when
  * the text is drawn unclipped) says so and passes: it could not tell a clip
@@ -145,6 +147,19 @@ static void row_plain(void)
       ink_inside("a", 1) == ink_inside("a", 0));
 }
 
+static void row_wide_ink(void)
+{
+  const char *circled = "\xE2\x92\xB6";       /* a circled A: one column */
+
+  if (!ink_outside(circled, 0))
+  {
+    printf("SKIP wide ink: this font keeps a circled letter in its cell\n");
+    return;
+  }
+  chk("a circled letter has ink in its own cell", ink_inside(circled, 1));
+  chk("  and none beside it", !ink_outside(circled, 1));
+}
+
 /* Pango, cairo and fontconfig keep their font caches until the process ends,
  * and a thread of Pango's may still be reading them then, so they cannot be
  * given back: cairo ends the process when one of its fonts is still held.
@@ -182,6 +197,7 @@ int main(void)
   row_clip();
   row_alone();
   row_plain();
+  row_wide_ink();
   pango_font_metrics_unref(metrics);
   g_object_unref(font);
   pango_font_description_free(desc);

@@ -162,6 +162,36 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
 }
 
 /**
+ * wpe_glyph_fit_cells - Bring the ink of the character in @layout into the
+ * width of its cells.
+ * @cr: the target, its origin at the top left of the cell; the change is
+ * made on its matrix, for the caller to save and restore.
+ *
+ * Ink wider than the cells is made smaller, on the same line of writing as
+ * the letters beside it; ink that only stands to one side is moved in.  A
+ * letter with accents is not asked here: its accents may reach out while the
+ * letter itself has the right size.
+ */
+static void wpe_glyph_fit_cells(cairo_t *cr, PangoLayout *layout, int cells_px)
+{
+ PangoRectangle ink;
+ double scale, baseline;
+
+ pango_layout_get_pixel_extents(layout, &ink, NULL);
+ if (ink.width <= 0 || (ink.x >= 0 && ink.x + ink.width <= cells_px))
+  return;
+ if (ink.width <= cells_px)
+ {
+  cairo_translate(cr, ink.x < 0 ? -ink.x : cells_px - ink.width - ink.x, 0);
+  return;
+ }
+ scale = (double)cells_px / ink.width;
+ baseline = (double)pango_layout_get_baseline(layout) / PANGO_SCALE;
+ cairo_translate(cr, -ink.x * scale, baseline * (1.0 - scale));
+ cairo_scale(cr, scale, scale);
+}
+
+/**
  * wpe_glyph_show_text - Draw the text of one cell into its own cells.
  * @cr: the target; @layout: the layout to use; @x/@y: the top left of the
  * cell; @cells_px/@cell_h: its size in pixels; @utf8/@u8len: the text, in
@@ -169,8 +199,10 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
  *
  * What the user gets: a letter with accents never leaves ink in the cell
  * beside it, so repainting one cell on its own (the key that took the last
- * accent away) leaves no stale pixels.  Text with no mark is drawn as it
- * always was, ink and all.
+ * accent away) leaves no stale pixels.  A character whose font draws it wider
+ * than its cells (a circled letter, a warning sign) is made smaller until it
+ * fits, so it is seen whole and not under its neighbour.  One ASCII letter,
+ * which the fixed-width font fits by itself, is drawn as it always was.
  * Return: the x the layout was drawn at.
  */
 static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
@@ -182,7 +214,7 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
 
  pango_layout_set_text(layout, utf8, u8len);
  e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
- if (c.nmarks == 0)
+ if (u8len == 1)
  {
   cairo_move_to(cr, x, y);
   pango_cairo_show_layout(cr, layout);
@@ -192,7 +224,10 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
  cairo_save(cr);
  cairo_rectangle(cr, x, y, cells_px, cell_h);
  cairo_clip(cr);
- cairo_move_to(cr, x + shift, y);
+ cairo_translate(cr, x + shift, y);
+ if (c.nmarks == 0 || e_utf8_is_pictographic(c.base))
+  wpe_glyph_fit_cells(cr, layout, cells_px);
+ cairo_move_to(cr, 0, 0);
  pango_cairo_show_layout(cr, layout);
  cairo_restore(cr);
  return x + shift;

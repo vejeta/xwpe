@@ -382,14 +382,22 @@ static void e_x_render_cell(int sc, int px, int py, int cw,
   else
   {
    XftFont *font = WpeXInfo.xftfont;
+   XRectangle cells = { 0, 0, (unsigned short)(WpeXInfo.font_width * cw),
+                        (unsigned short)WpeXInfo.font_height };
    XftDrawRect(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[bg_idx],
      px, py, WpeXInfo.font_width * cw, WpeXInfo.font_height);
    if (base >= 128
        && !XftCharExists(WpeXInfo.display, WpeXInfo.xftfont, base))
     font = e_xft_fallback_font(base);
+   /* The ink stays in the character's own cells: the cell beside it may not
+      be painted again when this one is. */
+   if (u8len > 1)
+    XftDrawSetClipRectangles(WpeXInfo.xftdraw, px, py, &cells, 1);
    XftDrawStringUtf8(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
      font, px, py + WpeXInfo.xftfont->ascent,
      (FcChar8 *)u8, u8len);
+   if (u8len > 1)
+    XftDrawSetClip(WpeXInfo.xftdraw, NULL);
   }
  }
  else

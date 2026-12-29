@@ -108,6 +108,30 @@ def test_a_wide_letter_cut_by_the_left_edge_draws_blanks(xwpe):
         "the first text cell holds %r, not a blank" % drawn.get(first)
 
 
+# Characters the fonts draw wider than their one cell, an accent, two accents
+# and a wide letter: each stands between plain letters on a row of its own.
+INKED = ["\u24b6", "\u2460", "\u26a0\ufe0f", "\ufdfa", "e\u0301", "a\u0301\u0323", "\u4e2d"]
+INK_SEED = {"XWPE_TEST_SOURCE": "".join("xy%sxy\n" % c for c in INKED) + "end\n",
+            "XWPE_TEST_FILE": "t.txt"}
+COLUMNS_BEFORE = 2
+
+
+@pytest.mark.parametrize("xwpe", [INK_SEED], indirect=True)
+def test_a_cursor_that_went_over_a_character_leaves_no_ink_beside_it(xwpe):
+    """The cursor goes down over the characters and back to its start: each
+    cell was painted again alone, and the picture is the one before it."""
+    from PIL import ImageChops
+    before = xwpe.screenshot()
+    xwpe.key(*["Right"] * COLUMNS_BEFORE, delay=0.2)
+    xwpe.key(*["Down"] * len(INKED), delay=0.2)
+    away = xwpe.screenshot()
+    xwpe.key("Home", *["Up"] * len(INKED), delay=0.2)
+    after = xwpe.screenshot()
+    assert ImageChops.difference(before, away).getbbox(), "the cursor did not move"
+    box = ImageChops.difference(before, after).getbbox()
+    assert box is None, "ink was left in %s" % (box,)
+
+
 @pytest.mark.parametrize("xwpe", [_rows(SEEDS["tab"], name)
                                   for name in PAINTERS],
                          ids=PAINTERS, indirect=True)
