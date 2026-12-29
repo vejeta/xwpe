@@ -214,6 +214,22 @@ site|we_edit.c|e_paste_put_control|e_schirm|1|keep|a control byte of his paste i
 site|we_edit.c|e_text_keys_write|e_refresh|1|keep|what his keys drew goes to the screen, under a question in the pane
 site|we_hfkt.c|e_status_cursor_moved|e_pr_uul|2|keep|the bottom row after his key in the file in front; e_pr_uul gives way to a held line
 site|we_hfkt.c|e_status_cursor_moved|e_refresh|2|keep|the bottom row after his key in the file in front, under a question in the pane
+# The same for his click beside the answers: ai_click_through takes it only for a question
+# in the pane, only in the text or on a scroll bar, and in a window it has brought to the front.
+site|we_block.c|e_copy_block_as_rows|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_block.c|e_edt_copy_block|e_schirm|1|keep|his copy from the window in front, under a question in the pane
+site|we_block.c|e_paste_last_line|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_block.c|e_paste_over_selection|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_edit.c|e_text_command_done|e_refresh|1|keep|what his click or paste drew goes to the screen, under a question in the pane
+site|we_mouse.c|e_arrow_step_char|e_refresh|1|keep|his click on an arrow of the scroll bar of the window in front
+site|we_mouse.c|e_arrow_step_line|e_refresh|1|keep|his click on an arrow of the scroll bar of the window in front
+site|we_mouse.c|e_cur_mouse|e_schirm|1|keep|his click in the text of the window in front, under a question in the pane
+site|we_mouse.c|e_lst_thumb_drag|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_lst_thumb_mark|e_pr_char|2|keep|the thumb that follows his pointer on the scroll bar of the window in front
+site|we_mouse.c|e_scroll_bar_h_mouse|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_scroll_bar_v_mouse|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_scroll_drag_end_cursor|e_refresh|1|keep|the thumb he let go on the scroll bar of the window in front
+site|we_mouse.c|e_scroll_drag_end_cursor|e_schirm|1|keep|the thumb he let go on the scroll bar of the window in front
 
 # ---- K1: a function a callback reaches calls a key reader -------------------------------
 # reader|file|function|reader|count|roots|pass|reason

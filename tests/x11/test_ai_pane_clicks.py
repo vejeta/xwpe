@@ -72,6 +72,53 @@ class Screen:
     def wait(self, words):
         wait_for(lambda: self.shows(words), "%r on the screen" % words, WAIT_S, state_fn=lambda: self.text)
 
+    def pixel(self, words):
+        """The middle of the first cell of @words, in the lowest row that shows them."""
+        rows = self.text.split("\n")
+        y = max(n for n, row in enumerate(rows) if words in row)
+        return rows[y].index(words) * CELL_W + CELL_W // 2, y * CELL_H + CELL_H // 2
+
+    def bar_top(self):
+        """The upper arrow of the pane's scroll bar: the last cell of the row under the pane's title."""
+        rows = self.text.split("\n")
+        y = max(n for n, row in enumerate(rows) if re.match(r"\W*AI\W*\d", row)) + 1
+        col = max(len(row.rstrip()) for row in rows) - 1
+        return col * CELL_W + CELL_W // 2, y * CELL_H + CELL_H // 2
+
+
+COPIED = "Your query"               # words of the question's text
+
+
+# @scenario SC-ai-question-mouse-05
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [LATE_WEB], indirect=True, ids=["web"])
+def test_he_selects_words_of_the_question_and_pastes_them_into_his_file_and_scrolls(xwpe):
+    """A drag over the question's words, the copy key, a click in his file and the middle button; then a letter
+    is the file's, and the pane's scroll bar shows the rows above.  Nothing is answered."""
+    h, screen = Held(xwpe), Screen(xwpe)
+    _start(xwpe, "a")
+    xwpe.key("alt+1")
+    wait_for(lambda: UNARMED in h.ai() and SETTLED in h.ai(), "the question beside his file", WAIT_S)
+    screen.wait(COPIED)
+    x, y = screen.pixel(COPIED)
+    xwpe.drag(x, y, x + len(COPIED) * CELL_W, y)
+    wait_for(lambda: ARMED in h.ai(), "the way to it", WAIT_S)
+    xwpe.key("ctrl+c")
+    x, y = screen.pixel("int main")
+    xwpe.click(x, y)
+    xwpe.click(x, y, button=2)
+    screen.wait(COPIED + "int main")
+    xwpe.type_now("y")
+    screen.wait(COPIED + "yint main")
+    xwpe.key("alt+a")
+    xwpe.key("o")
+    screen.wait(ANSWERS)
+    col, top = screen.bar_top()
+    for _ in range(12):
+        xwpe.click(col, top)
+    wait_for(lambda: not screen.shows(ANSWERS), "the rows above", WAIT_S)
+    assert CLICKED not in h.ai() and "web access enabled" not in h.ai(), h.ai()[-600:]
+
 
 # @scenario SC-ai-question-in-view-04
 @requires_gui("enable-ai")

@@ -2680,6 +2680,8 @@ static void ai_pane_draw(FENSTER *wf)
  ai_pane_reflow(wf);                 /* the rows at the pane's present width */
  ai_pane_place_view(wf, pane_focused);
  e_window_show_written(wf);          /* never over a zoomed window in front */
+ if (pane_focused)
+  e_window_thumbs_show(wf);          /* where the view is now: he takes the thumb there */
  e_cursor(caret, 0);
  e_refresh();
 }
@@ -2747,6 +2749,37 @@ static void ai_pane_scroll(FENSTER *wf, int delta)
  e_buffer_cursor_set(b, s->c.y, 0);
  ai_pane_paint(wf);
  ai_pane_trace_view(s->c.y, bottom);
+}
+
+/**
+ * wpe_ai_pane_scrolled - The scroll bar of @f, or a selection that ran over its edge, moved its view.
+ * @f: any window; only the assistant's pane does something here.
+ *
+ * What the user gets: the pane stays where he put it while new lines come, and follows them again when he put
+ * it at its end, as after the wheel.
+ */
+void wpe_ai_pane_scrolled(FENSTER *f)
+{
+ if (f != ai_pane_existing(f->ed))
+  return;
+ g_ai_scroll_lock = e_window_screen(f)->c.y < ai_pane_bottom_offset(f);
+ ai_pane_trace_view(e_window_screen(f)->c.y, ai_pane_bottom_offset(f));
+}
+
+/**
+ * wpe_ai_pane_bar_moves - A click on an arrow or on the track of the pane's scroll bar moves its view.
+ * @f: the window; @lines: how far, up when below 0.
+ *
+ * What the user gets: the first click already moves the talk.  The pane's cursor stands in the prompt, so a bar
+ * that moved the cursor, as in a file, would show nothing until it had left the view.
+ * Return: 1 when @f is the assistant's pane, 0 to let the bar move the window's cursor.
+ */
+int wpe_ai_pane_bar_moves(FENSTER *f, int lines)
+{
+ if (f != ai_pane_existing(f->ed))
+  return 0;
+ ai_pane_scroll(f, lines);
+ return 1;
 }
 
 /**
@@ -13817,6 +13850,18 @@ static int ai_question_scrolled_away(void)
  return g_ai_net_in_pane && g_ai_net_place == WPE_PANE_ASSISTANT && ai_pane_keeps_browsed_view();
 }
 
+static int g_ai_net_selects = 0;       /* he selected text in the question's window: what he selected stays in view */
+
+/** ai_question_raise - The question's window @place comes in front; the one he leaves for it is kept for the way back. */
+static void ai_question_raise(FENSTER *place)
+{
+ if (place == e_window_top(WpeEditor))
+  return;
+ if (g_ai_question_from < 0)
+  g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
+ e_window_raise(WpeEditor, place);
+}
+
 /**
  * ai_question_go_to_place - His key opened the question: he goes to it.
  *
@@ -13827,17 +13872,12 @@ static int ai_question_scrolled_away(void)
  */
 static void ai_question_go_to_place(void)
 {
- FENSTER *place = ai_question_place_window(), *front = e_window_top(WpeEditor);
+ FENSTER *place = ai_question_place_window();
 
  if (!place)
   return;
- if (place != front)
- {
-  if (g_ai_question_from < 0)
-   g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
-  e_window_raise(WpeEditor, place);
- }
- if (g_ai_net_place == WPE_PANE_ASSISTANT)
+ ai_question_raise(place);
+ if (g_ai_net_place == WPE_PANE_ASSISTANT && !g_ai_net_selects)
   ai_question_back_in_view(place);
 }
 
@@ -14770,6 +14810,12 @@ static void ai_question_say_kept(void)
  ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? AI_KEPT_FMT : AI_KEPT_NARROW_FMT, AI_ASKS_SHORT_FMT, n, label, "");
 }
 
+/** ai_question_writes_in - May @his take text now?  A box over it, or an answer that gives it another text, says no. */
+static int ai_question_writes_in(FENSTER *his)
+{
+ return g_ai_net_in_pane && e_window_pane(his) == WPE_PANE_FILE && g_ai_net_is.spares && g_ai_net_is.spares(his);
+}
+
 /**
  * ai_question_text_goes_in - What he types under a question that waits goes into his file, and he sees it.
  *
@@ -14783,7 +14829,7 @@ static void ai_question_text_goes_in(void)
 
  if (!his)
   return;
- if (g_ai_net_in_pane && e_window_pane(his) == WPE_PANE_FILE && g_ai_net_is.spares && g_ai_net_is.spares(his))
+ if (ai_question_writes_in(his))
   e_text_keys_write(his, ai_key_writes);
  ai_question_say_kept();
 }
@@ -14863,6 +14909,150 @@ static int ai_net_take(WpeAsk *ask, int c)
  return step.act == WPE_NET_MOVES || (awake && step.act == WPE_NET_NOTHING) ? c : 0;
 }
 
+#if MOUSE
+static FENSTER *ai_window_under_pointer(void);      /* with the rows of a question, below */
+
+/**
+ * ai_click_on_bar - A click on a scroll bar beside a question scrolls that window, and the question stays as it is.
+ * @wf: the window in front; no other shows its bars.
+ */
+static void ai_click_on_bar(FENSTER *wf)
+{
+ e_scroll_bar_mouse(wf);
+ if (e_window_is_open(WpeEditor, wf) && e_window_pane(wf) == WPE_PANE_FILE)
+  e_text_command_done(wf, 0);
+}
+
+/**
+ * ai_click_in_place - A click, or a selection by drag, in the text of the question's own window @place.
+ *
+ * What the user gets: he selects what the question is about and copies it.  A question that slept is awake after
+ * it, as after any click in its window, and its view does not jump away from what he selected.
+ * Return: AI_CLICK_OPENS when the question slept, else 0.
+ */
+static int ai_click_in_place(FENSTER *place)
+{
+ int slept = g_ai_net_state == WPE_NET_ASLEEP;
+ int top = e_window_screen(place)->c.y;
+
+ ai_question_raise(place);
+ e_window_screen(place)->c.y = top;    /* the row under the pointer is the one he pressed on */
+ e_cur_mouse(place);
+ if (!e_window_is_open(WpeEditor, place))
+  return 0;
+ wpe_ai_pane_scrolled(place);
+ g_ai_net_selects = !e_block_marks_nothing(e_window_text(place), e_window_screen(place));
+ if (!slept)
+  ai_question_acted();
+ return slept ? AI_CLICK_OPENS : 0;
+}
+
+/**
+ * ai_click_in_file - A click, or a selection by drag, in the text of a file beside the question.
+ * @wf: the file's window; @part: where in it.
+ *
+ * What the user gets: he goes on in his file at the place he clicked.  A question he had open sleeps then, its
+ * keys are letters of his file again, and the bottom row names the key that opens it.  A click on the edge of a
+ * file that is not in front, where its scroll bar will be, only brings it there.
+ */
+static void ai_click_in_file(FENSTER *wf, EMousePart part)
+{
+ if (g_ai_net_state != WPE_NET_ASLEEP) {
+  g_ai_net_state = WPE_NET_ASLEEP;
+  g_ai_net_his = 0;
+  g_ai_question_from = -1;             /* he went back himself */
+  ai_question_sleeps();
+ }
+ e_window_raise(WpeEditor, wf);
+ if (part == E_MOUSE_PART_TEXT)
+  e_cur_mouse(wf);
+ if (e_window_is_open(WpeEditor, wf))
+  e_text_command_done(wf, 0);
+}
+
+/**
+ * ai_click_through - A click beside the answers of a question in the pane does what it does there at any other time.
+ * @key: receives AI_CLICK_OPENS when the click wakes the question, else 0.
+ *
+ * What the user gets: the scroll bars, a selection and the cursor work in the question's window and in his files.
+ * Nothing here answers the question or opens a box: the frame's buttons, the bars of the screen and the other
+ * windows wait until it is over.  While letters are kept for his file its cursor stays where they go in.
+ * Return: 1 when the click was one of these.
+ */
+static int ai_click_through(int *key)
+{
+ FENSTER *wf = g_ai_net_in_pane ? ai_window_under_pointer() : NULL;
+ EMousePart part = wf && e_window_is_text(wf) ? e_window_mouse_part(wf) : E_MOUSE_PART_OTHER;
+ int in_file, on_bar;
+
+ *key = 0;
+ if (part == E_MOUSE_PART_OTHER)
+  return 0;
+ in_file = wf != ai_question_place_window();
+ on_bar = part != E_MOUSE_PART_TEXT && wf == e_window_top(WpeEditor);
+ if (in_file && (e_window_pane(wf) != WPE_PANE_FILE || wpe_paint_keys_kept() > 0))
+  return 0;
+ if (in_file && !on_bar && g_ai_net_unasked)
+  return 0;                            /* his keys are the words of a task */
+ if (!in_file && !on_bar && part != E_MOUSE_PART_TEXT)
+  return 0;                            /* the edge of a pane behind his file: a click in it, as before */
+ g_ai_net_prefix = 0;                  /* a click ends Alt-A */
+ wpe_ai_trace("question lets a click through");
+ if (on_bar)
+  ai_click_on_bar(wf);
+ else if (in_file)
+  ai_click_in_file(wf, part);
+ else
+  *key = ai_click_in_place(wf);
+ return 1;
+}
+#endif
+
+/**
+ * ai_question_edit_key - Copy and Paste work beside a question that waits.
+ * @c: the key, or the key a click of another button stands for.
+ *
+ * What the user gets: he copies what he selected, in the question's window or in his file, and pastes into his
+ * file.  A paste into a file that an answer may give another text does nothing here.
+ * Return: 1 when it was used.
+ */
+static int ai_question_edit_key(int c)
+{
+ FENSTER *front = e_window_top(WpeEditor);
+ WpeAction action = wpe_binding_action(c, ai_menu_style(), WPE_CTX_EDIT);
+
+ if (!g_ai_net_in_pane || g_ai_net_prefix || !front || !e_window_is_text(front))
+  return 0;
+ if (action == WPE_ACT_EDIT_COPY)
+  return e_edt_copy_block(front) == E_COPY_DONE;
+ if (action != WPE_ACT_EDIT_PASTE || front != ai_question_text_window() || !ai_question_writes_in(front) ||
+     wpe_paint_keys_kept() > 0)
+  return 0;
+ e_edt_einf(front);
+ e_text_command_done(front, 1);
+ return 1;
+}
+
+/**
+ * ai_question_other_button - The middle button pastes into his file beside a question that waits, the right one copies.
+ * @c: what the reader returned.
+ * Return: 1 when it was used.
+ */
+static int ai_question_other_button(int c)
+{
+#if MOUSE
+ FENSTER *his = ai_question_text_window();
+
+ if (c >= -1 || !g_ai_net_in_pane || !his || his != ai_window_under_pointer() ||
+     e_window_mouse_part(his) != E_MOUSE_PART_TEXT || !ai_question_writes_in(his) || wpe_paint_keys_kept() > 0)
+  return 0;
+ return ai_question_edit_key(e_ccp_mouse(c, his));
+#else
+ (void)c;
+ return 0;
+#endif
+}
+
 /**
  * ai_net_click_beside - A click in a box or beside it, on none of its answers.
  * @c: what the reader returned.
@@ -14870,17 +15060,22 @@ static int ai_net_take(WpeAsk *ask, int c)
  * What the user gets: the click lasts until he lets the button go, so a drag that began beside an answer and
  * ends on it is not a click on that answer, nor on the close mark.
  * Return: WPE_ESC for the close mark; AI_CLICK_OPENS when it wakes a question that sleeps; 0 when it was cut
- * short; else @c.
+ * short or did its work in a window; else @c.
  */
 static int ai_net_click_beside(int c)
 {
 #if MOUSE
  extern struct mouse e_mouse;
- int wakes = g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c), over;
+ int wakes = g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c), over, key;
 
  if (g_ai_net_is.closes && g_ai_net_is.closes(g_ai_net_is.self)) {
   g_ai_net_prefix = 0;                 /* a click ends Alt-A */
   return WPE_ESC;
+ }
+ if (ai_click_through(&key)) {
+  (void)e_hold_until_release("a click in a window beside the assistant's question");
+  e_mouse.b = 0;
+  return key;
  }
  over = e_hold_until_release("a click beside the answers of the assistant's box");
  e_mouse.b = 0;                        /* where it was let go is no click */
@@ -14910,6 +15105,8 @@ static int ai_net_click(int c)
  if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
   return c;                            /* a notice, nothing of his */
  if (c > 0) g_ai_net_rest.known = 0;
+ if (ai_question_other_button(c))
+  return 0;
  if (c > 0 || !g_ai_net_is.place || !(e_mouse.b & AI_MOUSE_LEFT))
   return c;
  key = g_ai_net_is.place(g_ai_net_is.self);
@@ -14962,8 +15159,11 @@ int wpe_ai_question_key(WpeAsk *ask)
    ai_question_keeps_text(c);          /* pasted into his file: no letter of it is a key of the question */
    continue;
   }
+  if (ai_question_edit_key(c))
+   continue;
   c = ai_net_click(c);
   if (c != 0) c = ai_net_take(ask, c);
+  g_ai_net_selects = 0;
   if (c != 0 && g_ai_net_in_pane && ai_question_browse_key(e_window_top(WpeEditor), c))
    continue;
   if (c != 0)

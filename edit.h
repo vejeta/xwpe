@@ -820,6 +820,7 @@ FENSTER *e_window_pane_open_behind(ECNT *cn, WpePane pane);
 FENSTER *e_window_view_open(ECNT *cn, WpePane kind, const char *label, const char *source);
 int e_eingabe(ECNT *e);
 void e_text_keys_write(FENSTER *f, int (*writes)(int));
+void e_text_command_done(FENSTER *f, int wrote);
 void e_paint_desk_ready(void);
 void e_layout_desk_ready(void);
 int e_tst_cur(int c, ECNT *e);
@@ -1182,6 +1183,17 @@ int WpeMouseInFileDirList(int k, int sw, FENSTER *f);
 int fl_wnd_mouse(int sw, int k, FLWND *fw);
 int e_lst_mouse(int x, int y, int n, int sw, int max, int nf);
 void e_eck_mouse(FENSTER *f, int sw);
+/* The part of a window a click is on (e_window_mouse_part). */
+typedef enum
+{
+ E_MOUSE_PART_OTHER,       /* the frame, its buttons, or beside the window */
+ E_MOUSE_PART_TEXT,
+ E_MOUSE_PART_BAR_V,
+ E_MOUSE_PART_BAR_H
+} EMousePart;
+#define E_HBAR_FIRST_COL 19      /* the column, from the window's left edge, of the horizontal bar's first arrow */
+EMousePart e_window_mouse_part(const FENSTER *f);
+void e_scroll_bar_mouse(FENSTER *f);
 int e_edt_mouse(int c, FENSTER *f);
 int e_ccp_mouse(int c, FENSTER *f);
 void e_cur_mouse(FENSTER *f);
@@ -1249,6 +1261,8 @@ int e_ai_chat_key(FENSTER *f, int c);
 int e_ai_chat_focused(FENSTER *f);
 int e_ai_chat_wheel(FENSTER *f, int c);
 void wpe_ai_input_clicked(FENSTER *f);
+void wpe_ai_pane_scrolled(FENSTER *f);
+int wpe_ai_pane_bar_moves(FENSTER *f, int lines);
 int wpe_ai_pane_row_lead(FENSTER *f, int y);   /* the cells of the pane's mark at the head of row y (we_ai.h) */
 int e_ai_window_full(FENSTER *f, int n);
 int e_ai_window_limited(const FENSTER *f);

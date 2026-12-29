@@ -70,7 +70,7 @@ we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 180
 we_mouse.c WpeMngMouseInFileManager 74
 we_mouse.c WpeMouseInFileDirList 71
-we_mouse.c e_edt_mouse 122
+we_mouse.c e_edt_mouse 88
 we_opt.c WpeReadColor 146
 we_opt.c WpeReadLanguage 82
 we_opt.c WpeReadProgramming 95

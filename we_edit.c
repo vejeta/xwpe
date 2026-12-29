@@ -3896,6 +3896,22 @@ void e_text_keys_write(FENSTER *f, int (*writes)(int))
  e_refresh();
 }
 
+/**
+ * e_text_command_done - A click or a paste worked in the text of @f while a question waits: show where it left him.
+ *
+ * @wrote: the text is another one now.
+ *
+ * What the user gets: the rule and the bottom row name the new place at once,
+ * and the language server hears of a new text when the question is over.
+ */
+void e_text_command_done(FENSTER *f, int wrote)
+{
+ if (wrote)
+  e_text_untold = f;
+ e_key_row_paint(f);
+ e_refresh();
+}
+
 /*   keyboard output routine */
 int e_eingabe(ECNT *e)
 {
