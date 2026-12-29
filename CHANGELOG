@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Replace with Back from Cursor begins at the cursor and goes up, as Find does.
+  It began at the end of the text, so OK and Change All also changed what stands
+  below the cursor.  Rows: tests/test_replace_back_from_cursor.py.
+* A dialog on a screen made narrower keeps the label of its field, cut with
+  "..." where it goes on, and the field: the assistant's task box at 60 columns
+  no longer said what its field is for.  Row: tests/test_dialog_field_long_text.py.
+* On a screen of 30 columns a question that is not all in view says which key
+  shows the rest, or the size of screen it needs, in words that fit; and the quit
+  box says a whole sentence where no file name fits.  Rows:
+  tests/test_dialog_ask_unseen.py.
 * Algol 68 (a68g): a program that only gets warnings, such as a name that is
   not used, runs and can be debugged.  Messages counts the warning as one.
   Before, it was counted as an error and the program was not started.  A

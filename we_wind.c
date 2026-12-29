@@ -5295,8 +5295,10 @@ static unsigned long e_unsaved_mark(void)
  *
  * "2 files have unsaved changes: a.c, b.c": the count first and whole, then
  * as many names as fit the line, each cut by the fit owner, then
- * ", and N more".
+ * ", and N more".  Where not one name fits there is no colon, and a line too
+ * short for these words has shorter ones.
  */
+#define E_QUIT_COUNT_CELLS 30        /* "99 files have unsaved changes" and one more digit */
 static void e_unsaved_say(char *out, size_t n, int count)
 {
  char name[WPE_FIT_SIZE(E_QUIT_NAME_CELLS)];
@@ -5306,9 +5308,11 @@ static void e_unsaved_say(char *out, size_t n, int count)
 
  wpe_fmt_begin_shown(&text, out, n);
  if (count == 1)
-  wpe_fmt_add(&text, "1 file has unsaved changes:");
+  wpe_fmt_add(&text, "1 file has unsaved changes");
+ else if (room < E_QUIT_COUNT_CELLS)
+  wpe_fmt_add(&text, "%d files are not saved", count);
  else
-  wpe_fmt_add(&text, "%d files have unsaved changes:", count);
+  wpe_fmt_add(&text, "%d files have unsaved changes", count);
  for (i = 1; cn != NULL && i <= cn->mxedt; i++)
  {
   int need, reserve;
@@ -5323,7 +5327,7 @@ static void e_unsaved_say(char *out, size_t n, int count)
   if (need + reserve > room)
    break;                    /* the count stays whole; names go while they do not fit */
   if (shown == 0)
-   wpe_fmt_add(&text, " %s", name);
+   wpe_fmt_add(&text, ": %s", name);
   else
    wpe_fmt_add(&text, ", %s", name);
   if (wpe_write_window_has_no_name(cn->f[i]))

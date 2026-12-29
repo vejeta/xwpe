@@ -19,6 +19,7 @@ CHANGE_ALL = "\033a"
 REGEX = "\033r"
 WORDS = "\033w"
 BACK = "\033b"
+END_OF_TEXT = "\033[6;5~"
 
 HITS = 30000
 LINE_BYTES = 1 << 20
@@ -34,6 +35,8 @@ def test_change_all_of_many_hits_in_one_line_answers_at_once(tmp_path, find, opt
     line = unit * HITS + "\n"
     trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
     with WpeSession(str(tmp_path), line, env_extra={"XWPE_UI_TRACE": trace}) as s:
+        if BACK in options:
+            s.key(END_OF_TEXT)
         s.menu(ALT.SEARCH, "r")
         for key in [find, NEW_TEXT, "ZZZ"] + options + [NO_PROMPT, CHANGE_ALL]:
             s.key(key)
