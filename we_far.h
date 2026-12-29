@@ -84,6 +84,21 @@ void wpe_far_set_end(int (*fd)(void));
  */
 void wpe_far_end(pid_t pid);
 
+/* For an owner whose own child works in a folder that may not answer (the walk
+   of we_walk.c): its children count with those that ask. */
+
+/** wpe_far_may_send - May the user's request send one more child to @path?
+ * No, when as many as are allowed sleep there already. */
+int wpe_far_may_send(const char *path);
+
+/** wpe_far_leave_asleep - End the child @pid sent to @path @age ms ago, and remember
+ * it for as long as it sleeps there.  @rd: its pipe, owned here from now on. */
+void wpe_far_leave_asleep(const char *path, pid_t pid, int rd, long age);
+
+/** wpe_far_heard - A child came through @path: the children left there before it
+ * wait on a mount that is gone. */
+void wpe_far_heard(const char *path);
+
 /** wpe_far_kill_set - Name what sends the signal of wpe_far_end (kill); NULL
  * gives kill back.  For the unit test. */
 void wpe_far_kill_set(int (*send)(pid_t pid, int sig));

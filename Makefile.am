@@ -86,6 +86,7 @@ we_SOURCES = \
   we_lineend.c \
   we_write.c \
   we_far.c \
+  we_walk.c \
   we_runhash.c \
   we_fileop.c \
   we_fl_fkt.c \
@@ -419,6 +420,7 @@ noinst_HEADERS = \
   we_lineend.h \
   we_write.h \
   we_far.h \
+  we_walk.h \
   we_fileop.h \
   we_rowfind.h \
   we_rowfind_dialect.h \
