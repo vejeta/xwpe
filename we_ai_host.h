@@ -148,6 +148,20 @@ const struct WpeContainProfile *wpe_host_profile_now(void);
 /* The child's stdout fd, to register with wpe_fd_add. */
 int         wpe_host_fd(wpe_host *h);
 
+/* One line of the engine's error words, without its line break; NULL says that more was written than a turn
+   shows.  The words are the engine's own: never an event, never an answer. */
+typedef void (*wpe_host_errors_fn)(const char *line, void *ud);
+/* The child's error stream, to register with wpe_fd_add; -1 when there is none or it has ended (a read
+   that finds the end closes it and takes it out of the loop). */
+int         wpe_host_errors_fd(const wpe_host *h);
+/* One read of the error stream, its whole lines given to @show; with a NULL @show they are dropped.  What is
+   past the turn's bound is read and dropped too. */
+void        wpe_host_errors_read(wpe_host *h, wpe_host_errors_fn show, void *ud);
+/* Everything that is there now, and a last word that has no line break: at a turn's and a session's end. */
+void        wpe_host_errors_drain(wpe_host *h, wpe_host_errors_fn show, void *ud);
+/* A turn begins: its bound on the error words starts again. */
+void        wpe_host_errors_turn(wpe_host *h);
+
 /* The engine's pid, 0 when none runs. */
 long        wpe_host_pid(const wpe_host *h);
 
@@ -202,7 +216,7 @@ int         wpe_host_never_ran(wpe_host *h);
    cannot tell yet why it ended: the owner asks again when the end is reported (wpe_host_on_end). */
 int         wpe_host_end_awaited(wpe_host *h);
 /* Did the engine end before it said anything at all, with an exit that is not 0?  That is how a resume it refuses
-   looks, whatever its words (its error stream goes nowhere). */
+   looks, whatever its words (a program the engine starts can write anything to its error stream). */
 int         wpe_host_failed_unheard(const wpe_host *h);
 
 /* Called, from the loop, when the children's owner reports the engine's end.  The hook may end the session
