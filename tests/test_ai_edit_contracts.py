@@ -119,10 +119,12 @@ def test_review_box_ignores_unrelated_keys_altg_and_mouse(tmp_path):
         s.key("\033[<0;20;10M", delay=0.2)
         s.key("\033[<0;20;10m", delay=0.5)
         assert BOX in "\n".join(s.display()), "box closed after mouse click"
+        assert "Letters kept for your file: 2" in "\n".join(s.display()), "the box does not say it keeps his letters"
         s.key("\033", delay=0.7)     # the typed "x" made the box unarmed: Esc refuses it
         s._drain(0.5)
         s.save()
-        assert s.text() == ORIG, "ignored keys must not change the file"
+        first, rest = ORIG.split("\n", 1)
+        assert s.text() == first + "\nx1" + rest, "his letters go to the cursor in his file, and nothing else changes"
 
 
 def _without_count(screen):
