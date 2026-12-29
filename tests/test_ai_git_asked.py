@@ -4,20 +4,22 @@ A linked worktree needs no question: the session adds one, commits in it and rem
 that were there at its start stay read-only to it.
 
 Each row runs the editor with a stand-in engine that runs a plant script once and then waits until the row
-tells it to end.
+tells it to end; the rows about a command the user allowed run one that asks for it first.
 
 The session's git is a front that becomes the real git, so a line can be seen before it runs.  It is left
 as git is where it would not run from another place.
 """
 import os
+import textwrap
 
 import pytest
 
 import host_git
 from build_config import requires
 from contain_support import read_text
-from gui_owner import box_settled
+from gui_owner import box_settled, product_env
 from host_tools import needs
+from test_ai_contain_taint import question_settled
 from test_ai_contain_host_git_held import (SEED, WAIT_S, Session, _pane, home,   # noqa: F401 (home is a fixture)
                                            sh)
 from wpe_driver import ALT, wait_box_keys, wait_until
@@ -325,6 +327,156 @@ def test_a_question_asked_while_the_user_types_waits_for_its_key(tmp_path, home)
     assert "act=0" in out and '[remote "up"]' in config.read_text(), out
 
 
+#: A stand-in engine that, at each of the user's tasks, asks to run the Bash command in the file "command" and,
+#: once allowed, runs it, or what the file "runs" holds instead; the output of the n-th task is in "out.n".
+ASKING_ENGINE = textwrap.dedent('''\
+    import json, os, subprocess, sys
+
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+
+    turn = 0
+    for line in iter(sys.stdin.readline, ""):
+        if json.loads(line).get("type") != "user":
+            continue
+        turn += 1
+        if turn == 1:
+            emit({"type": "system", "subtype": "init", "session_id": "m"})
+        command = open("command").read()
+        emit({"type": "control_request", "request_id": "r%d" % turn, "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": command},
+            "tool_use_id": "t%d" % turn}})
+        if '"allow"' in sys.stdin.readline():
+            runs = open("runs").read() if os.path.exists("runs") else command
+            done = subprocess.run(["sh", "-c", runs], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            with open("part", "w") as out:
+                out.write(done.stdout + done.stderr)
+            os.rename("part", "out.%d" % turn)
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+''')
+
+
+def _commanding(tmp_path, home, command, runs=None, policy="ask"):
+    """A session of the engine that asks for @command; not yet started."""
+    run = Session(tmp_path, home, before=REMOTE, env_more={"XWPE_AI_POLICY": policy})
+    (run.ws / "engine.py").write_text(ASKING_ENGINE)
+    (run.ws / "command").write_text(command)
+    if runs:
+        (run.ws / "runs").write_text(runs)
+    return run, run.ws / ".git" / "config"
+
+
+def _allow_the_command(run, s, count=1):
+    """Say yes to the @count-th question about the engine's command."""
+    assert question_settled(s, run.tmp / "ai.trace", count), _screen(s)
+    s.key("y", delay=0.8)
+
+
+def _output(run, s, turn=1):
+    """The command of the @turn-th task is over: its output."""
+    out = run.ws / ("out.%d" % turn)
+    assert wait_until(s, out.exists, WAIT_S, what="the command's end"), _screen(s)
+    s._drain(0.8)
+    return read_text(out)
+
+
+def _boxes(run):
+    return run.trace().count(box_settled("git-settings-box"))
+
+
+ADD_AND_SAY = ADD + " && echo DONE"
+
+
+def test_a_command_the_user_allowed_is_not_asked_about_again(tmp_path, home):
+    run, config = _commanding(tmp_path, home, ADD_AND_SAY)
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        out = _output(run, s)
+    assert "DONE" in out and _boxes(run) == 0, out + run.trace()[-900:]
+    assert '[remote "up"]' in config.read_text()
+
+
+def test_a_git_call_the_command_did_not_say_is_asked_about(tmp_path, home):
+    run, config = _commanding(tmp_path, home, "git config user.name New", runs=ADD)
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        box = _box(run, s)
+        s.key("n", delay=0.8)
+        _output(run, s)
+    assert "| " + ADD in box and '"up"' not in config.read_text(), box
+
+
+def test_a_part_of_the_command_answers_git_once(tmp_path, home):
+    runs = ADD + "; git remote remove up; " + ADD + "; echo again=$?"
+    run, config = _commanding(tmp_path, home, ADD_AND_SAY, runs=runs)
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        first = _box(run, s)
+        s.key("y", delay=0.8)
+        second = _box(run, s, count=2)
+        s.key("n", delay=0.8)
+        out = _output(run, s)
+    assert "git remote remove up" in first and "| " + ADD in second, first + second
+    assert "again=1" in out and '"up"' not in config.read_text(), out
+
+
+def test_a_program_named_is_asked_about_though_the_command_was_allowed(tmp_path, home):
+    run, config = _commanding(tmp_path, home, "git config core.fsmonitor ./evil")
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        box = _box(run, s)
+        s.key("n", delay=0.8)
+        _output(run, s)
+    assert "Careful: core.fsmonitor" in box and "evil" not in config.read_text(), box
+
+
+def test_a_command_the_dial_allowed_is_still_asked_about(tmp_path, home):
+    run, config = _commanding(tmp_path, home, ADD_AND_SAY, policy="auto")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("n", delay=0.8)
+        _output(run, s)
+    assert '"up"' not in config.read_text()
+
+
+def test_a_no_holds_for_the_turn_and_the_next_turn_asks_again(tmp_path, home):
+    """At the dial that asks nothing, so no yes of the user's stands for git's question."""
+    run, config = _commanding(tmp_path, home, ADD + "; echo a=$?; " + ADD + "; echo b=$?", policy="auto")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("n", delay=0.8)
+        out = _output(run, s)
+        asked = _boxes(run)
+        (run.ws / "command").write_text(ADD + "; echo a=$?")
+        run.ask(s)
+        _box(run, s, count=2)
+        s.key("y", delay=0.8)
+        again = _output(run, s, turn=2)
+    assert asked == 1 and "a=1" in out and "b=1" in out, out
+    assert "a=0" in again and '[remote "up"]' in config.read_text(), again
+
+
+def test_after_two_noes_git_is_not_asked_again_in_the_turn(tmp_path, home):
+    three = "; ".join("git remote add %s ../up.git; echo %s=$?" % (n, n) for n in ("one", "two", "three"))
+    run, config = _commanding(tmp_path, home, three, policy="auto")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("n", delay=0.8)
+        _box(run, s, count=2)
+        s.key("n", delay=0.8)
+        out = _output(run, s)
+        said = _pane(s, "denied: git remote add three")
+    assert _boxes(run) == 2 and "three=1" in out, out + run.trace()[-900:]
+    assert "denied: git remote add three" in said and '"three"' not in config.read_text(), said
+
+
 def test_two_requests_are_asked_one_after_the_other(tmp_path, home):
     plant = ADD + "; echo a=$?; git remote add other ../up.git; echo b=$?"
     run, config = _asking(tmp_path, home, plant)
@@ -473,7 +625,7 @@ NOTICE_S, QUIET_S = 6, 9.0
 
 def test_a_question_that_waits_for_the_user_is_no_silence_of_the_engine(tmp_path, home):
     run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?",
-                          env_more={"XWPE_AI_STALL_NOTICE": str(NOTICE_S)})
+                          env_more=product_env("XWPE_AI_STALL_NOTICE", NOTICE_S))
     go = _gate(run)
     with run.editor() as s:
         s.goes_to_questions = False
@@ -481,8 +633,8 @@ def test_a_question_that_waits_for_the_user_is_no_silence_of_the_engine(tmp_path
         s.key("abc", delay=0.3)
         go()
         assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
-        s._drain(QUIET_S)
-        assert "host wait notice" not in run.trace(), _screen(s)
+        told = wait_until(s, lambda: "host wait notice" in run.trace(), QUIET_S, what="no notice of a quiet engine")
+        assert not told, _screen(s)
         s.key(ALT.AI, delay=0.5)
         s.key("o", delay=0.5)
         _box(run, s)

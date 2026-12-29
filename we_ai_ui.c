@@ -21909,6 +21909,18 @@ static int ai_approval_box(FENSTER *f, const char *shown, const char *what, cons
  return answer;
 }
 
+/* Set when a question of the assistant's is answered yes by the user's key, never by a rule or the dial. */
+static int g_approval_user_yes;
+
+/** ai_approval_took - The user's answer to a question; his yes is noted.  Return: 1 for yes. */
+static int ai_approval_took(int answer)
+{
+ if (answer != AI_ANSWER_YES)
+  return 0;
+ g_approval_user_yes = 1;
+ return 1;
+}
+
 /**
  * ai_approval_ask_in_box - Ask a question in the paging box, free its text, and say what the answer was.
  * @f: the window the pane belongs to; @shown: the malloc'd text of the question, freed here;
@@ -21926,7 +21938,7 @@ static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, con
  answer = ai_approval_box(f, shown, what, noun);
  free(shown);
  if (answer == AI_ANSWER_LOST) ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
- return answer == AI_ANSWER_YES;
+ return ai_approval_took(answer);
 }
 
 /* The words that open the one question a web request owes after text was read (ai_taint_owes): which host,
@@ -22154,7 +22166,7 @@ static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, cons
   ai_approval_too_big(f, what, noun, refusal);
   return 0;
  }
- return answer == AI_ANSWER_YES;
+ return ai_approval_took(answer);
 }
 
 /**
@@ -28725,7 +28737,20 @@ static void      git_question_refuse_all(void);   /* with the question of the se
    for the record.  While one waits the engine waits for the user. */
 static struct { int id; char *text; char *command; } g_git_q;
 
-static int       g_host_interrupting;  /* Esc asked the engine to stop its turn */
+/* The user's noes to git's question in this turn: from this many on nothing more is asked until the next turn. */
+#define AI_GIT_NOES_MAX 2
+static int       g_git_noes;
+static char     *g_git_refused;         /* the command of the first no, malloc'd: not asked again in the turn */
+
+/** git_noes_forget - A new turn: what the user refused may be asked again. */
+static void git_noes_forget(void)
+{
+ free(g_git_refused);
+ g_git_refused = NULL;
+ g_git_noes = 0;
+}
+
+static int       g_host_interrupting;   /* Esc asked the engine to stop its turn */
 static unsigned long g_host_ck;         /* the number of the session's own checkpoint */
 static struct wpe_ai_loop g_host_loop;  /* what the engine's tool calls this turn say about a run that goes round */
 static int       g_host_loop_said;     /* the pane said this turn that the engine asks the same thing again */
@@ -29085,7 +29110,7 @@ static void host_live_tick(void *data)
  wpe_ai_live_in in;
  (void)data;
  if (!g_host || !g_host_turn || g_host_in_prompt || g_git_q.id || wpe_host_holds(g_host) || !g_host_win)
-  return;                             /* a request that waits for him is no silence of the engine */
+  return;                              /* a request that waits for him is no silence of the engine */
  if (!e_window_is_open(g_host_cn, g_host_win))
   return;
  host_live_read_session(&in);
@@ -29622,10 +29647,12 @@ int  wpe_ai_host_active(void) { return g_host != NULL; }
 void wpe_ai_host_shutdown(void) { wpe_contain_leaving(); if (g_host) e_ai_host_end(NULL); }
 
 /* The engine's Bash calls that have no result yet, each by the id the engine gave it: the output of a call is a read
-   only when that call's own result arrives, never because the call was reported, asked, or another one ended. */
+   only when that call's own result arrives, never because the call was reported, asked, or another one ended.
+   @user_allowed: the user himself said yes to it; @git_used: a bit for each plain part of it that answered git. */
 #define HOST_CALLS_MAX 16
 #define HOST_CALL_ID_MAX 96
-static struct { char id[HOST_CALL_ID_MAX]; char *command; } g_host_calls[HOST_CALLS_MAX];
+static struct { char id[HOST_CALL_ID_MAX]; char *command; int user_allowed; unsigned long git_used; }
+ g_host_calls[HOST_CALLS_MAX];
 static int g_host_ncalls;
 static char g_host_cur_id[HOST_CALL_ID_MAX];      /* the id of the call now being reported, before its on_tool */
 
@@ -29716,7 +29743,38 @@ static void host_call_remember(const char *id, const char *command)
   return;
  }
  (void)WPE_FMT_SHOWN(g_host_calls[g_host_ncalls].id, "%s", id);
+ g_host_calls[g_host_ncalls].user_allowed = 0;
+ g_host_calls[g_host_ncalls].git_used = 0;
  g_host_ncalls++;
+}
+
+/** host_call_user_allowed - The user himself said yes to the call @id. */
+static void host_call_user_allowed(const char *id)
+{
+ int i;
+
+ for (i = 0; i < g_host_ncalls; i++)
+  if (!strcmp(g_host_calls[i].id, id))
+   g_host_calls[i].user_allowed = 1;
+}
+
+/**
+ * host_call_use_git - Take the part of a command the user allowed that says exactly this git call.
+ * Return: 1 when there was one that had not answered git yet.
+ */
+static int host_call_use_git(int argc, char *const *argv)
+{
+ int i;
+
+ for (i = 0; i < g_host_ncalls; i++) {
+  const int part = g_host_calls[i].user_allowed ? wpe_ai_shell_plain_part(g_host_calls[i].command, argc, argv) : -1;
+
+  if (part < 0 || (g_host_calls[i].git_used & (1UL << part)))
+   continue;
+  g_host_calls[i].git_used |= 1UL << part;
+  return 1;
+ }
+ return 0;
 }
 
 /** host_ev_tool_id - The id of the call the engine reports next. */
@@ -29923,6 +29981,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
+ git_noes_forget();
  wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
@@ -31237,6 +31296,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
+ g_approval_user_yes = 0;
  if (act) host_work_over(act->tool_use_id);        /* not at work while he is asked */
  owed = host_taint_owes(f, tool, shown, host, sizeof host);
  if (owed == AI_TAINT_COMMAND_REFUSED)        /* he said no to this command and has not spoken since: no question */
@@ -31246,6 +31306,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
  if (ok && act) host_work_begins(tool, act->tool_use_id);
+ if (ok && g_approval_user_yes && act && act->tool_use_id && !strcmp(name, HOST_TOOL_BASH))
+  host_call_user_allowed(act->tool_use_id);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
  if (!ok && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
@@ -31597,7 +31659,7 @@ static void host_let_go(int asks)
 #define AI_GIT_HEAD_BYTES 400
 #define AI_GIT_TAIL_BYTES 200
 
-static int g_git_box_id;     /* the question whose box is up, or 0 */
+static int g_git_box_id;      /* the question whose box is up, or 0 */
 static int g_git_box_ended;   /* its git went away under the box */
 
 static void git_question_turn(void *data);
@@ -31771,9 +31833,84 @@ static void git_question_put_off(void)
  }
 }
 
+/** git_question_denied - The pane and trace lines of a git command the user refused. */
+static void git_question_denied(const char *command)
+{
+ if (g_host_win)
+  free(ai_agent_deny(g_host_win, "git", strncmp(command, "git ", 4) == 0 ? command + 4 : command));
+}
+
+/** git_noes_count - Note the user's no to @command: the turn does not ask the same again. */
+static void git_noes_count(const char *command)
+{
+ if (!g_git_noes++)
+  g_git_refused = strdup(command);
+}
+
+/** git_noes_cover - Has the user answered @command already by his noes of this turn? */
+static int git_noes_cover(const char *command)
+{
+ return g_git_noes >= AI_GIT_NOES_MAX || (g_git_refused && strcmp(g_git_refused, command) == 0);
+}
+
+/** git_runs_in_workspace - Is git's folder the workspace or below it? */
+static int git_runs_in_workspace(const char *cwd)
+{
+ char real[WPE_PATH_RESOLVED_MAX];
+
+ return g_host_root && wpe_path_resolve(cwd, real, sizeof real) == WPE_PATH_RESOLVED &&
+        wpe_path_lies_in(g_host_root, real);
+}
+
+/**
+ * git_asked_already - Did the user just say yes to a command that says exactly this git call?
+ * @cwd/@argc/@argv/@more: git's question.
+ *
+ * What the user gets: one box for one command.  The yes counts once for each plain part of the command line, and
+ * only when the box would say nothing more than the command did: nothing else is written, no program is named,
+ * and git runs in the workspace.
+ * Return: 1 when so, and that part is used from now on.
+ */
+static int git_asked_already(const char *cwd, int argc, char *const *argv, const char *more)
+{
+ char *careful;
+
+ if (argc < 2 || (more && more[0]) || !git_runs_in_workspace(cwd))
+  return 0;
+ careful = git_words_careful(argc, argv);
+ if (careful) {
+  free(careful);
+  return 0;
+ }
+ return host_call_use_git(argc, argv);
+}
+
+/**
+ * git_question_settled - Answer the question @id with no box, when the user has answered it before.
+ * Return: 1 when it is answered.
+ */
+static int git_question_settled(int id, const char *cwd, const char *command, int argc, char *const *argv,
+                                const char *more)
+{
+ int yes = 0;
+
+ if (git_noes_cover(command)) {
+  git_question_denied(command);
+ } else {
+  if (!git_asked_already(cwd, argc, argv, more))
+   return 0;
+  wpe_ai_trace("git asked already %s", command);
+  yes = 1;
+ }
+ wpe_gitserve_answer(id, yes);
+ return 1;
+}
+
 /** git_question_asked - The door's asker: keep the question for the key loop's turn, or take it back. */
 static void git_question_asked(int id, const char *cwd, int argc, char *const *argv, const char *more)
 {
+ char *command;
+
  if (!argc) {
   if (id == g_git_box_id)
    g_git_box_ended = 1;          /* the box stays; its answer finds nobody */
@@ -31784,8 +31921,13 @@ static void git_question_asked(int id, const char *cwd, int argc, char *const *a
   return;
  }
  git_question_forget();
+ command = git_command_words(argc, argv);
+ if (command && git_question_settled(id, cwd, command, argc, argv, more)) {
+  free(command);                 /* the answer may have brought the next question here already */
+  return;
+ }
  g_git_q.id = id;
- g_git_q.command = git_command_words(argc, argv);
+ g_git_q.command = command;
  g_git_q.text = g_git_q.command ? git_question_text(cwd, g_git_q.command, argc, argv, more) : NULL;
  if (!g_git_q.text) {
   git_question_forget();
@@ -31847,8 +31989,10 @@ static void git_question_put(void)
   if (g_host_win)
    ai_pane(g_host_win, AI_GIT_ENDED_LINE, AI_ROLE_MACHINERY, 1);
  } else {
-  if (!yes && g_host_win)
-   free(ai_agent_deny(g_host_win, "git", strncmp(command, "git ", 4) == 0 ? command + 4 : command));
+  if (!yes) {
+   git_question_denied(command);
+   git_noes_count(command);
+  }
   wpe_gitserve_answer(id, yes);
  }
  free(text);
