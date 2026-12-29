@@ -5,13 +5,14 @@ given, and ends the editor before the Nth.  A row counts the steps of one whole 
 there, starts it again and answers the review that waits.  Then every text of the user's, and every text of the run that
 a whole answer keeps, is in the project, in the wastebasket or in git, and what the pane says is so.
 
-The suite takes a spread of the steps.  By hand, all of them: XWPE_TEST_KILL_STEPS=1-80 makes a row of each number; a
-number past the last step takes the last.  Each row leaves `table.txt` in its folder: the step, what stood on the disk, what the
+The suite takes a spread of the steps.  By hand, all of them: XWPE_TEST_KILL_STEPS=1-80 makes a row of each number (1-80/5: of
+each fifth); a number past the last step takes the last.  Each row leaves `table.txt` in its folder: the step, what stood on the disk, what the
 next start said.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_killed.py
 """
 import os
+import re
 import signal
 
 import pytest
@@ -31,7 +32,7 @@ pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai"), needs("fac
 
 SPREAD = 8                                  # rows of the suite for each way to die
 BY_HAND = os.environ.get("XWPE_TEST_KILL_STEPS", "")
-ENDS = {"r": "changeset revert all failed=", "a": "changeset keep all", "c": "changeset commit"}
+ENDS = {"r": "changeset revert all failed=", "a": "changeset keep all", "c": "changeset commit end"}
 WAITS = "for your review"
 BUILD_S = 60
 
@@ -45,8 +46,9 @@ COMMAND = ("printf \"the run's own line\\n\" > changed.txt; printf \"the run's n
 
 def _steps():
     if BY_HAND:
-        first, _, last = BY_HAND.partition("-")
-        return [pytest.param(n, id="step-%d" % n) for n in range(int(first), int(last or first) + 1)]
+        steps, _, stride = BY_HAND.partition("/")
+        first, _, last = steps.partition("-")
+        return [pytest.param(n, id="step-%d" % n) for n in range(int(first), int(last or first) + 1, int(stride or 1))]
     return [pytest.param((i, SPREAD), id="%d-of-%d" % (i + 1, SPREAD)) for i in range(SPREAD)]
 
 
@@ -121,6 +123,8 @@ class Dies:
             else:
                 assert wait_screen(s, WAITS, 30), shown(s)
                 ws.open_it()
+            self.first, self.ran = shown(s), self.project()
+            self.at = at
             self.arm.touch()
             if at:
                 s.owned.expect_crash(signal.SIGKILL)
@@ -129,9 +133,14 @@ class Dies:
                 s.ended_within(90, what="the kill at step %d" % at)
             else:
                 assert wait_until(s, lambda: ENDS[key] in ws.trace(), 90, what="the end of the answer"), shown(s)
-                s._drain(0.5)
+                self.settled()
             self.arm.unlink()
         return self.log.read_text().splitlines()
+
+    def settled(self):
+        """The trace names the answer before its last steps: read on until those are taken."""
+        self.ws.s._drain(QUIET_S)
+        self.end = shown(self.ws.s)
 
     def press(self, key):
         self.ws.answer(key)
@@ -193,3 +202,151 @@ def test_r_killed_at_any_step_loses_no_text(tmp_path, shim, git, then, which):
         left_out = {"loose.txt"}
         assert {n: after.get(n) for n in d.before if n not in left_out} == \
             {n: t for n, t in d.before.items() if n not in left_out}, "%s\n%s" % (steps[-1], said)
+
+
+STAGED, STAGED_LATER = "his staged text\n", "his text after he staged\n"
+MESSAGE = "all of it"
+QUIET_S = 1.5                               # past the quiet second of a question
+
+
+class Commits(Dies):
+    """The same review, answered with c.  @stage: the user had staged a file of his own.  @hook: a commit hook of his."""
+
+    def __init__(self, top, shim, stage=False, hook=False):
+        super().__init__(top, shim)
+        self.hook = hook
+        if stage:
+            (self.ws.dir / "his.txt").write_text(STAGED)
+            self.ws.git("add", "his.txt")
+            (self.ws.dir / "his.txt").write_text(STAGED_LATER)
+        if hook:
+            at = self.ws.dir / ".git" / "hooks" / "pre-commit"
+            at.parent.mkdir(exist_ok=True)
+            at.write_text("#!/bin/sh\nexit 0\n")
+            at.chmod(0o755)
+        self.staged = self.index("his.txt")
+        self.old_head = self.said("rev-parse", "HEAD")
+
+    def said(self, *args):
+        return host_git.run([*args], cwd=self.ws.dir, check=True, capture_output=True, text=True).stdout
+
+    def index(self, *names):
+        return self.said("ls-files", "-s", "--", *names)
+
+    def press(self, key):
+        """c, the message and the question about his hook.  An editor that died on the way takes no more keys."""
+        s = self.ws.s
+        self.ws.answer(key)
+        if key != "c":
+            return
+        for words, keys in[("Commit message", (MESSAGE, "\r"))] + [("hooks run at a commit", ("y",))] * self.hook:
+            assert wait_until(s, lambda: self.died() or words in shown(s), 60, what=words), shown(s)
+            s._drain(QUIET_S)
+            for k in keys:
+                if s.alive():
+                    s.key(k, delay=0.5)
+
+    def died(self):
+        """The step the row dies at is in the log."""
+        return self.at > 0 and self.log.exists() and len(self.log.read_text().splitlines()) >= self.at
+
+    def last_commit(self):
+        """Every path the last commit changed, with its bytes' names before and after."""
+        return self.said("diff", "--raw", "--no-abbrev", "--no-renames", "HEAD^", "HEAD")
+
+    def in_the_way(self):
+        """What a dead git leaves in the repository, and any name of the editor's in the project."""
+        top = self.ws.dir
+        found = [os.path.join(at, n) for at, _, names in os.walk(str(top / ".git")) for n in names if n.endswith(".lock")]
+        return found + [n for n in self.project() if "xwpe-" in n or n.endswith("~")]
+
+
+def _commit_is_whole_or_not_there(d, holds, where):
+    """HEAD is the old one or the whole commit (@holds: its changes), and what he had staged is staged as it was.  Return: is the commit made?"""
+    head = d.said("rev-parse", "HEAD")
+    assert d.index("his.txt") == d.staged, "%s\nwhat he staged is not as it was\n%s" % (where, d.index())
+    assert not d.in_the_way(), "%s\nleft in his way: %s" % (where, d.in_the_way())
+    if head == d.old_head:
+        return False
+    assert d.said("rev-parse", "HEAD^") == d.old_head, "%s\nmore than one commit" % where
+    assert d.last_commit() == holds, "%s\na part of the commit\n%s\nand not\n%s" % (where, d.last_commit(), holds)
+    others = [line for line in d.said("diff", "--cached", "--name-status", "HEAD").splitlines() if "his.txt" not in line]
+    assert not others, "%s\nthe index does not follow the commit: %s" % (where, others)
+    return True
+
+
+def _changed(old, new):
+    """What differs between two looks at the project, but for the editor's folder and the driver's logs: name, old text, new text."""
+    return [(n, old.get(n), new.get(n)) for n in sorted(set(old) | set(new))
+            if old.get(n) != new.get(n) and not n.startswith((".xwpe/", "wpe-"))]
+
+
+def _killed_commit(d, at, holds):
+    """Die at step @at of c, look, start again, and keep what is still offered (a later start offers no c)."""
+    steps = d.answer("c", at)
+    where = steps[-1]
+    disk = d.project(), d.said("status", "--porcelain")
+    said = _next_answer(d, "a")
+    _table(d, at, steps, disk, said)
+    made = _commit_is_whole_or_not_there(d, holds, where)
+    offered = not said.startswith("NO REVIEW")
+    assert offered != made, "%s\nthe commit is %s and the review is %s\n%s" % (
+        where, "made" if made else "not made", "offered" if offered else "not offered", said)
+    changed = _changed(disk[0], d.project())
+    assert not changed, "%s\nchanged at the next start: %s\n%s" % (where, changed, said)
+    lost = [t for t in (RUN_CHANGED, RUN_MADE, HIS_LOOSE, MOVED) if t not in d.texts()]
+    assert not lost, "%s\nlost %s\n%s" % (where, lost, said)
+
+
+_commits = {}                               # what a whole commit holds, for each way
+
+
+# @scenario SC-ai-revert-killed-02
+@STEP
+@pytest.mark.parametrize("stage,hook", [(False, False), (True, False), (False, True), (True, True)],
+                         ids=["plain", "staged", "hook", "staged-hook"])
+def test_c_killed_at_any_step_commits_whole_or_not_at_all(tmp_path, shim, stage, hook, which):
+    """Killed inside c: the next start offers the run when it is not committed, and says nothing of it when it is."""
+    way = "c-%d%d" % (stage, hook)
+
+    def make(top):
+        made = Commits(top, shim, stage, hook)
+        whole.setdefault(way, made)
+        return made
+
+    whole = {}
+    at, _ = _place(which, way, tmp_path, make)
+    if way not in _commits:
+        holds = whole[way].last_commit() if whole[way].said("rev-parse", "HEAD") != whole[way].old_head else ""
+        assert _commit_is_whole_or_not_there(whole[way], holds, "a whole answer"), whole[way].end
+        _commits[way] = holds
+    _killed_commit(make(tmp_path / "dies"), at, _commits[way])
+
+
+def _rows(screen):
+    found = re.search(r"AI changeset: (\d+) change", screen)
+    return int(found.group(1)) if found else 0
+
+
+# @scenario SC-ai-revert-killed-03
+@STEP
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_a_killed_at_any_step_offers_the_whole_review_or_none(tmp_path, shim, git, which):
+    """Killed inside a: every text stands as shown, and the next start offers all of it, with the old texts, or nothing."""
+    make = lambda top: Dies(top, shim, git)
+    at, _ = _place(which, "a-git" if git else "a-plain", tmp_path, make)
+    d = make(tmp_path / "dies")
+    steps = d.answer("a", at)
+    disk = d.project(), d.tree(d.basket)
+    assert not _changed(d.ran, disk[0]), "%s\na changed a file: %s" % (steps[-1], _changed(d.ran, disk[0]))
+    said = _next_answer(d, "r")
+    _table(d, at, steps, disk, said)
+    after = d.project()
+    if said.startswith("NO REVIEW"):
+        assert not _changed(disk[0], after), "%s\nchanged at the next start: %s" % (steps[-1], _changed(disk[0], after))
+        return
+    assert _rows(said) == _rows(d.first) > 0, "%s\nnot the whole review\n%s\n----\n%s" % (steps[-1], d.first, said)
+    lost = [t for t in HIS if t not in d.texts()]
+    assert not lost, "%s\nlost %s\n%s" % (steps[-1], lost, said)
+    assert {n: after.get(n) for n in ("changed.txt", "gone.txt", "over.txt")} == \
+        {"changed.txt": HIS_CHANGED, "gone.txt": HIS_GONE, "over.txt": HIS_OVER}, "%s\n%s\n%s" % (steps[-1], after, said)

@@ -11576,6 +11576,7 @@ typedef struct {
  int            before_run; /* left_out because the file existed, untracked or ignored, before the run */
  int            doubt;      /* left_out because the review lists it as maybe his: "changed since", "by it or by you" */
  int            half;       /* left_out as the others in doubt, because a failed r left it: it may be half written */
+ int            never_in;   /* left_out because it is removed and the last commit does not hold it: nothing to commit */
 } WsStageEntry;
 
 /** The stage: a held room and the paths the commit holds (made in the section "the stage" below). */
@@ -13128,6 +13129,8 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
 
 
 static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen);
+static WsHookCommit *ws_hookcmt_pending_in(const char *dir);
+#define WS_BEGUN_LEAF "commit"           /* the commit that is about to be made: see ws_commit_begun */
 
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
@@ -13163,6 +13166,7 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
   gone = ws_hookcmt_nul_list(a->names.extra, a->names.nextra, NULL, 0, &glen);
   rc = ws_added_take_back(a->review_dir, a->answers[0].text, a->answers[0].len, gone, glen);
   free(gone);
+  wpe_write_own_remove(WPE_OWN_STATE, a->ck_leaf, WS_BEGUN_LEAF);
  }
  if (rc == 0) wpe_write_own_remove(WPE_OWN_STATE, a->ck_leaf, WS_ADDED_LEAF);      /* the next start has nothing to do */
 }
@@ -13232,6 +13236,100 @@ static void ws_added_settle(FENSTER *f)
                        "index (git add -N): git did not take that back now, the next Alt-A O tries again");
  } else wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_ADDED_LEAF);
  free(names);
+}
+
+/* ---- a commit that was begun --------------------------------------------------------------------
+   The branch moves in git and the review is settled in the checkpoint's folder: an editor that dies between
+   the two leaves a commit that is made and a review that still asks.  So the folder says first what is about to
+   be committed: the head, the message and the paths, each ended by a NUL.  The next start asks git whether
+   that commit is there. */
+
+/**
+ * ws_commit_begun - Write down the commit that is about to be made.
+ * @s: the stage; @head: the head it is made on, "" when there is none; @msg: its message.
+ *
+ * What the user gets: a run whose commit was made is not offered again after the editor was killed.  One that
+ * cannot be written stops no commit.  A file that is still owed its old text keeps the review, so nothing is written.
+ */
+static void ws_commit_begun(const WsStage *s, const char *head, const char *msg)
+{
+ size_t hlen = strlen(head) + 1, mlen = strlen(msg) + 1, plen = 0;
+ char **top = calloc((size_t)(s->n ? s->n : 1), sizeof *top), *paths, *all;
+ WpeWriteOutcome o;
+ int i, n = 0;
+
+ for (i = 0; top && i < s->n; i++)
+  if (ws_stage_listed(&s->e[i], WS_LIST_ALL) && !ws_stage_replaced_by_folder(s, i)) top[n++] = s->e[i].top;
+ paths = n > 0 && ws_review_unsettled(NULL) == 0 ? ws_hookcmt_nul_list(top, n, NULL, 0, &plen) : NULL;
+ all = paths ? malloc(hlen + mlen + plen) : NULL;
+ if (all) {
+  memcpy(all, head, hlen);
+  memcpy(all + hlen, msg, mlen);
+  memcpy(all + hlen + mlen, paths, plen);
+  if (wpe_write_own_bytes(WPE_OWN_STATE, ck_leaf, WS_BEGUN_LEAF, all, hlen + mlen + plen, &o) != 0)
+   wpe_ai_trace("changeset commit begun not written");
+ }
+ free(all);
+ free(paths);
+ free(top);
+}
+
+/** ws_commit_not_begun - No commit was made: the review asks as before.  Hooks that still run keep the words. */
+static void ws_commit_not_begun(void)
+{
+ if (!ws_hookcmt_pending_in(ck_dir)) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_BEGUN_LEAF);
+}
+
+/* The oldest commit of the branch after the old head: its parent is that head, it has the message (a hook may
+   have put words around it), and each listed path is changed by it, or is on the disk as it holds it. */
+#define WS_BEGUN_FMT \
+ "cd %s || exit 1; export GIT_OPTIONAL_LOCKS=0; O=%s; L=\"$" WS_ROOM_IN_VAR "/names\"; " \
+ "if [ -n \"$O\" ]; then set -- $(" WS_GIT_WORD " rev-list --first-parent --parents \"$O\"..HEAD | tail -n 1); " \
+ "[ \"$2\" = \"$O\" ] || exit 1; else set -- $(" WS_GIT_WORD " rev-list --first-parent HEAD | tail -n 1); [ -n \"$1\" ] || exit 1; fi; C=$1; " \
+ "case \"$(" WS_GIT_WORD " log -1 --format=%%B \"$C\" | " WS_GIT_WORD " stripspace -s)\" in " \
+ "*\"$(" WS_GIT_WORD " stripspace -s < \"$" WS_ROOM_IN_VAR "/msg\")\"*) ;; *) exit 1;; esac; " \
+ "W=$(tr -cd '\\0' < \"$L\" | wc -c); H=$(xargs -0 " WS_GIT_WORD " diff-tree -r --root --no-commit-id --no-renames --name-only -z \"$C\" -- " \
+ "< \"$L\" | tr -cd '\\0' | wc -c); " \
+ "[ \"$H\" -ge \"$W\" ] || xargs -0 " WS_GIT_WORD " diff --quiet \"$C\" -- < \"$L\""
+
+/**
+ * ws_commit_begun_is_made - Did an earlier editor make the commit of this review before it was killed?
+ * Return: 1 when the commit is in the branch; 0 when not, when none was begun or when git did not say.
+ */
+static int ws_commit_begun_is_made(void)
+{
+ char path[WPE_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qhead[WS_OBJECT_ID_ROOM + 8];
+ char *text, *msg, *paths;
+ WpeReadOutcome o;
+ WsRoomInput in[2];
+ WpeAiWaitScope scope;
+ WsGitRoom use;
+ size_t len = 0;
+ int status = -1, made = 0;
+
+ if (ws_open_path(WS_BEGUN_LEAF, path, sizeof path) != 0 || access(path, F_OK) != 0) return 0;
+ text = ws_read_before_image(path, &len, &o);
+ msg = text && len && text[len - 1] == '\0' ? text + strlen(text) + 1 : NULL;
+ paths = msg && msg < text + len ? msg + strlen(msg) + 1 : NULL;
+ if (paths && paths < text + len && ws_quote_whole(q, sizeof q, ck_dir) == 0 &&
+     wpe_ai_shell_quote_whole(qhead, sizeof qhead, text) == 0 && ws_git_fmt(cmd, sizeof cmd, WS_BEGUN_FMT, q, qhead) == WPE_FMT_OK) {
+  memset(&use, 0, sizeof use);
+  memset(in, 0, sizeof in);
+  in[0].leaf = "msg";
+  in[0].bytes = msg;
+  in[0].len = strlen(msg);
+  in[1].leaf = "names";
+  in[1].bytes = paths;
+  in[1].len = (size_t)(text + len - paths);
+  use.in = in;
+  use.nin = 2;
+  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
+  free(ws_git_run_with(WS_GITQ_WHERE, cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, &use));
+  made = wpe_ai_wait_scope_leave(&scope) == WPE_AI_WAIT_WHOLE && ws_git_reply_of_done(status) == WS_GIT_YES;      /* stopped: the review asks */
+  wpe_ai_trace("changeset commit begun status=%d", status);
+ }
+ free(text);
+ return made;
 }
 
 static int ws_kept_list_read(const char *folder, WpeKeptList *l);
@@ -15884,24 +15982,38 @@ static WsStageWhy ws_stage_copy_entry(WsStage *s, const WsStageEntry *e)
  "if [ -s " WS_IGNORE_RAW " ]; then xargs -0 -n 1 sh -c '" WS_GIT_WORD " cat-file -e \"HEAD:$1\" 2>/dev/null || printf \"%%s\\0\" \"$1\"' sh < " \
  WS_IGNORE_RAW " > " WS_OUT_ANSWER "; else : > " WS_OUT_ANSWER "; fi"
 
+/** The line that asks which of the listed files the commit %s holds. */
+#define WS_HELD_FMT \
+ "cd %s && xargs -0 " WS_GIT_WORD " --literal-pathspecs ls-tree -r -z --name-only %s -- < \"$" WS_ROOM_IN_VAR "/" WS_IGNORE_LIST_LEAF \
+ "\" > " WS_OUT_ANSWER
+
+/** Which entries a question to git is about. */
+typedef int (*WsStagePick)(const WsStageEntry *e);
+
+/** ws_stage_is_added - A file git may refuse as ignored. */
+static int ws_stage_is_added(const WsStageEntry *e) { return e->added; }
+
+/** ws_stage_is_removal - A removal the commit is to hold. */
+static int ws_stage_is_removal(const WsStageEntry *e) { return e->gone && !e->left_out; }
+
 /**
- * ws_stage_ignore_list - The names of the rows git may refuse as ignored, NUL separated.
+ * ws_stage_names - The names of the entries @pick takes, NUL separated.
  * @s: the stage; @len: receives the byte count.  Return: the malloc'd list, or NULL when there is none.
  */
-static char *ws_stage_ignore_list(const WsStage *s, size_t *len)
+static char *ws_stage_names(const WsStage *s, WsStagePick pick, size_t *len)
 {
  size_t total = 0, off = 0;
  char *buf;
  int i;
 
  for (i = 0; i < s->n; i++)
-  if (s->e[i].added) total += strlen(s->e[i].rel) + 1;
+  if (pick(&s->e[i])) total += strlen(s->e[i].rel) + 1;
  *len = total;
  buf = total ? malloc(total) : NULL;
  for (i = 0; buf && i < s->n; i++) {
   size_t l;
 
-  if (!s->e[i].added) continue;
+  if (!pick(&s->e[i])) continue;
   l = strlen(s->e[i].rel) + 1;
   memcpy(buf + off, s->e[i].rel, l);
   off += l;
@@ -15910,32 +16022,24 @@ static char *ws_stage_ignore_list(const WsStage *s, size_t *len)
 }
 
 /**
- * ws_stage_mark_ignored - Leave out of the commit what the user's .gitignore ignores.
- * @s: the stage.
- * Return: WS_STAGE_OK, WS_STAGE_SANDBOX_REFUSED when the sandbox that holds git would not start, or
- * WS_STAGE_FAILED when git did not answer the question.
- *
- * What the user gets: a build product the run made is not committed by accident, as
- * `git add` would not have staged it; a file the user staged by hand with `git add -f` is in
- * their own index, so it is not named here and is committed.
+ * ws_stage_ask_names - Ask git about the names of some entries.
+ * @s: the stage; @pick: which entries; @cmd: the line, which reads the names from the room and answers with some of them;
+ * @named/@nnamed: receive the full paths git answered with.
+ * Return: WS_STAGE_OK (also when no entry is picked), WS_STAGE_SANDBOX_REFUSED when the sandbox that holds git
+ * would not start, or WS_STAGE_FAILED when git did not answer the question.
  */
-static WsStageWhy ws_stage_mark_ignored(WsStage *s)
+static WsStageWhy ws_stage_ask_names(const WsStage *s, WsStagePick pick, const char *cmd, char ***named, int *nnamed)
 {
- char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], *list, *out, **named = NULL;
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
  WsRoomInput input;
  WsRoomAnswer ans;
  WsGitRoom use;
  WsGitReply reply;
  size_t len = 0;
- int status = 0, i, nnamed = 0;
+ char *list = ws_stage_names(s, pick, &len), *out;
+ int status = 0;
 
- list = ws_stage_ignore_list(s, &len);
  if (!list) return WS_STAGE_OK;
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_IGNORE_FMT, q) != WPE_FMT_OK) {
-  free(list);
-  return WS_STAGE_FAILED;
- }
  ws_git_answer_use(&use, &ans, &ask);
  input.leaf = WS_IGNORE_LIST_LEAF;
  input.bytes = list;
@@ -15951,8 +16055,57 @@ static WsStageWhy ws_stage_mark_ignored(WsStage *s)
   free(ans.text);
   return reply == WS_GIT_REFUSED ? WS_STAGE_SANDBOX_REFUSED : WS_STAGE_FAILED;
  }
- if (ans.text) ws_parse_nul_list(ans.text, ans.len, &named, &nnamed);
+ if (ans.text) ws_parse_nul_list(ans.text, ans.len, named, nnamed);
  free(ans.text);
+ return WS_STAGE_OK;
+}
+
+/**
+ * ws_stage_mark_never_in - Leave out of the commit the removal of what the last commit does not hold.
+ * @s: the stage; @head: the last commit, "" when there is none.
+ * Return: as ws_stage_ask_names.
+ *
+ * What the user gets: a run that moved or removed a file git never had can be committed: such a removal is
+ * nothing to git, and naming it would end the whole commit ("pathspec did not match any files").  When the
+ * user had staged the file, it stays staged.
+ */
+static WsStageWhy ws_stage_mark_never_in(WsStage *s, const char *head)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], **held = NULL;
+ WsStageWhy why = WS_STAGE_OK;
+ int i, nheld = 0;
+
+ if (head[0]) {
+  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HELD_FMT, q, head) != WPE_FMT_OK)
+   return WS_STAGE_FAILED;
+  why = ws_stage_ask_names(s, ws_stage_is_removal, cmd, &held, &nheld);
+  if (why != WS_STAGE_OK) return why;
+ }
+ for (i = 0; i < s->n; i++)
+  if (ws_stage_is_removal(&s->e[i]) && !ws_list_has(held, nheld, s->e[i].full)) s->e[i].never_in = s->e[i].left_out = 1;
+ wpe_ai_free_list(held, nheld);
+ return WS_STAGE_OK;
+}
+
+/**
+ * ws_stage_mark_ignored - Leave out of the commit what the user's .gitignore ignores.
+ * @s: the stage.
+ * Return: as ws_stage_ask_names.
+ *
+ * What the user gets: a build product the run made is not committed by accident, as
+ * `git add` would not have staged it; a file the user staged by hand with `git add -f` is in
+ * their own index, so it is not named here and is committed.
+ */
+static WsStageWhy ws_stage_mark_ignored(WsStage *s)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], **named = NULL;
+ WsStageWhy why;
+ int i, nnamed = 0;
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_IGNORE_FMT, q) != WPE_FMT_OK)
+  return WS_STAGE_FAILED;
+ why = ws_stage_ask_names(s, ws_stage_is_added, cmd, &named, &nnamed);
+ if (why != WS_STAGE_OK) return why;
  for (i = 0; i < s->n; i++)
   if (s->e[i].added && ws_list_has(named, nnamed, s->e[i].full)) s->e[i].left_out = 1;
  wpe_ai_free_list(named, nnamed);
@@ -15984,6 +16137,7 @@ static WsStageWhy ws_stage_make(WsStage *s, const WsCommitWhere *w, const ws_cha
   why = ws_stage_rows(s, c, n, bad, badsz);
  }
  if (why == WS_STAGE_OK) why = ws_stage_mark_ignored(s);
+ if (why == WS_STAGE_OK) why = ws_stage_mark_never_in(s, w->head);
  for (i = 0; why == WS_STAGE_OK && i < s->n; i++) {
   why = ws_stage_copy_entry(s, &s->e[i]);
   if (why != WS_STAGE_OK) (void)wpe_fmt_shown(bad, badsz, "%s", s->e[i].rel);
@@ -16005,7 +16159,9 @@ static void ws_stage_say_left_out_one(FENSTER *f, const WsStageEntry *e)
   ws_say_notice(f, line);
   return;
  }
- if (e->before_run)
+ if (e->never_in)
+  WPE_FMT_SHOWN(line, "[AI] not in the commit: %s was removed, and your last commit does not have it.", e->rel);
+ else if (e->before_run)
   WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s was untracked or ignored by git before the run.", e->rel);
  else
   WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s is ignored by your .gitignore.", e->rel);
@@ -16706,17 +16862,20 @@ static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage,
 static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWhere *where, const WsHookRun *run,
                                   const char *msg, int chose, WsApplyPlan *plan)
 {
+ const char *said = run->msg_chosen && run->msg ? run->msg : msg;      /* the message the user took, never one they did not */
  WsCommitMade made;
 
  if (chose > 0 && ws_stage_take_applied(stage, plan) != 0) {
   ws_say_failed(f, "stage", "the hooks' changes", "they could not be copied");
   return 0;
  }
- if (ws_stage_publish(stage, run->msg_chosen && run->msg ? run->msg : msg) != 0) {   /* the message the user took, never one they did not */
+ if (ws_stage_publish(stage, said) != 0) {
   ws_say_failed(f, "stage", "the commit message", "it could not be written");
   return 0;
  }
+ ws_commit_begun(stage, where->head, said);
  if (ws_commit_build(stage, where, &made) != 0) {
+  ws_commit_not_begun();
   ws_commit_say_failure(f, &made);
   return 0;
  }
@@ -16830,7 +16989,9 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
 
   if (hooks_way == 1) goto end;
   if (hooks_way == 2) {
+   ws_commit_begun(stage, where->head, msg);
    ok = ws_commit_with_hooks(f, stage, where);     /* one question, then one commit with the hooks, on the real files */
+   if (!ok) ws_commit_not_begun();
    ws_hook_run_free(&run);
    ws_apply_plan_end(f, &plan, 0);
    return ok;
@@ -21367,6 +21528,12 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
  wpe_ai_checkpoint_folders_sweep();      /* and it is not told again among the runs nobody answered */
  wpe_ai_trace("changeset loaded files=%d cut_off=%d", ck_kept.n, ws_cut.waits);
  ws_added_settle(f);                     /* before the look reads the index, and without waiting for him to open it */
+ if (ws_commit_begun_is_made()) {        /* he answered c, and it was done: there is nothing left to ask */
+  wpe_ai_message("[AI] an earlier editor ended just after your commit of its run: the commit is in your branch", f);
+  ws_ck_abandon();
+  ck_clear();
+  return 0;
+ }
  if (ws_cut.waits) {
   ws_cut_begin();
   left->cut_off = !ws_cut.run.quiet;
