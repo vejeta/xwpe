@@ -175,6 +175,25 @@ static WpeGitAct ga_maintenance(const GaLine *l)
  return sub && ga_is(sub, "register unregister start stop") ? GA_SETTINGS : GA_PASS;
 }
 
+/** ga_same_folder - Is @dir, however it is spelled, the folder git works in: the same repository and the
+ *  same place in it, as git sees both? */
+static int ga_same_folder(const GaLine *l, const char *dir)
+{
+ static const char *const asked[] = { "--git-dir", "--show-prefix" };
+ const char *words[6] = { "-C", dir, "rev-parse", "--path-format=absolute", NULL, NULL };
+ char here[GA_LINE], there[GA_LINE];
+ size_t i;
+
+ for (i = 0; i < sizeof asked / sizeof *asked; i++) {
+  words[4] = asked[i];
+  here[0] = there[0] = '\0';
+  if (l->ask->git(l->ask->data, words + 2, here, sizeof here) != 0 ||
+      l->ask->git(l->ask->data, words, there, sizeof there) != 0 || strcmp(here, there) != 0)
+   return 0;
+ }
+ return 1;
+}
+
 /** ga_init - init writes held settings only in the repository of its own folder, which it makes again.
  *  One it makes anywhere else is git's own, also inside a repository. */
 static WpeGitAct ga_init(const GaLine *l)
@@ -182,7 +201,7 @@ static WpeGitAct ga_init(const GaLine *l)
  const char *dir = ga_plain(l, 0, "--template --separate-git-dir --object-format --ref-format -b --initial-branch");
  char out[GA_LINE];
 
- if (dir && strcmp(dir, ".") != 0)
+ if (dir && strcmp(dir, ".") != 0 && !(l->ask && ga_same_folder(l, dir)))
   return GA_PASS;
  if (l->ask && ga_git(l, "rev-parse", "--resolve-git-dir", l->bare || ga_has(l, "--bare") ? "." : ".git",
                       out, sizeof out) != 0)

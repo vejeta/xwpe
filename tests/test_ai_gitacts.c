@@ -43,6 +43,14 @@ static int fake_git(void *data, const char *const *w, char *out, size_t n)
   return r->has_upstream ? says(out, n, "origin/main") : 1;
  if (strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--resolve-git-dir") == 0)
   return !r->from_environment && strcmp(w[2], r->bare ? "." : ".git") == 0 ? says(out, n, w[2]) : 128;
+ /* where the folder of a line's word lies, seen from git's own: "./" and /here/repo are the same folder */
+ if (strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--path-format=absolute") == 0)
+  return says(out, n, strcmp(w[2], "--git-dir") == 0 ? "/here/repo/.git" : "");
+ if (strcmp(w[0], "-C") == 0 && w[2] && strcmp(w[2], "rev-parse") == 0) {
+  const int same = strcmp(w[1], "./") == 0 || strcmp(w[1], "/here/repo") == 0;
+
+  return says(out, n, strcmp(w[4], "--git-dir") != 0 ? (same ? "" : "sub/") : "/here/repo/.git");
+ }
  /* git looks upwards and at GIT_DIR: from any folder asked about, it finds a repository */
  if ((strcmp(w[0], "rev-parse") == 0 && strcmp(w[1], "--git-dir") == 0) || strcmp(w[0], "-C") == 0)
   return says(out, n, ".git");
@@ -180,6 +188,17 @@ static void init_asks_only_for_the_repository_it_is_in(void)
  CHECK(judged("init new", &by_environment) == P);
 }
 
+/* The folder counts, not how the line spells it. */
+static void init_knows_its_own_folder_however_it_is_spelled(void)
+{
+ Repo repo = { 0, 0, 0, 0, 0 };
+
+ CHECK(judged("init ./", &repo) == S);
+ CHECK(judged("init /here/repo", &repo) == S);
+ CHECK(judged("init -q /here/repo", &repo) == S);
+ CHECK(judged("init sub", &repo) == P);
+}
+
 static void the_users_settings_count(void)
 {
  Repo always = { 1, 0, 0 }, sends = { 0, 1, 0 }, sent = { 0, 1, 1 };
@@ -230,6 +249,7 @@ int main(void)
 {
  every_line_of_the_table();
  init_asks_only_for_the_repository_it_is_in();
+ init_knows_its_own_folder_however_it_is_spelled();
  the_users_settings_count();
  words_alone_are_never_less_careful();
  a_plain_alias_is_judged_by_its_words();
