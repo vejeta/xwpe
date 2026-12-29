@@ -1053,6 +1053,16 @@ if ! compile "$SRCDIR/we_gitlock.c" "$LOCKOBJ" > "$WORK/cc.out" 2>&1; then
 fi
 judge_path we_gitlock.c gitlock_holder "$LOCKOBJ" "$SRCDIR/tests/gitlock-child-safe.allow"
 
+# The fourth: the child that reads the folders for Quick Open, and ends without
+# an exec.
+WALKOBJ=$WORK/we_walk.o
+if ! compile "$SRCDIR/we_walk.c" "$WALKOBJ" > "$WORK/cc.out" 2>&1; then
+  echo "check-child-exec: we_walk.c did not compile with the build's flags:"
+  sed 's/^/  /' "$WORK/cc.out"
+  exit $BAD
+fi
+judge_path we_walk.c wpe_walk_child "$WALKOBJ" "$SRCDIR/tests/walk-child-safe.allow"
+
 hooks=$(atfork_problems "$SRCDIR")
 if [ -n "$hooks" ]; then
   printf '%s\n' "$hooks" | sed 's/^/check-child-exec: /'

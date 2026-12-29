@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <locale.h>
 
 #include "../we_fmt.h"
 
@@ -147,6 +148,11 @@ static void test_shown_cut_at_a_character(void)
   b = fresh(mem, 9);
   chk_int("F5 exact", wpe_fmt_shown(b, 9, "ab" EURO EURO EURO EURO), 1);
   chk_str("F5 exact text", b, "ab" EURO "...");
+
+  /* The cut falls between a letter and the accent typed after it: both go. */
+  b = fresh(mem, 8);
+  chk_int("F5 accent cut", wpe_fmt_shown(b, 8, "%s", "abe\xcc\x81 and more"), 1);
+  chk_str("F5 the letter goes with its accent", b, "ab...");
 }
 
 /* @scenario SC-fmt-06 */
@@ -404,6 +410,7 @@ static void test_cut_text_stays_closed(void)
 
 int main(void)
 {
+  setlocale(LC_CTYPE, "C.UTF-8");
   test_cut_text_stays_closed();
   test_pair_refused_at_20();
   test_pair_fits_its_room();

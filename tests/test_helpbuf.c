@@ -15,6 +15,7 @@
 #include "linebuf.h"
 #include <stdlib.h>
 #include <string.h>
+#include <locale.h>
 
 #include "../we_helpbuf.h"
 
@@ -335,8 +336,23 @@ static void test_insert_bad_args(void)
   chk_int("unterminated line", wpe_help_line_insert(line, sizeof line, 0, "x", 1), -1);
 }
 
+/* A token cut for want of room keeps no letter without its accent. */
+static void test_token_cut_keeps_an_accent(void)
+{
+  char buf[4];
+  const char *end = NULL;
+  int cut = -1;
+  const char *src = "abe\xcc\x81";
+
+  setlocale(LC_CTYPE, "C.UTF-8");
+  wpe_help_token(buf, sizeof buf, src, strlen(src), ",", &end, &cut);
+  chk_str("accent cut: text", buf, "ab");
+  chk_int("accent cut: cut", cut, 1);
+}
+
 int main(void)
 {
+  test_token_cut_keeps_an_accent();
   test_token_stops();
   test_token_stop_first();
   test_token_source_bound();

@@ -1420,7 +1420,8 @@ static void wpe_end_release_done(void)
  * the editor was set up, in a forked child before it ran its program, or a
  * second time while the first one's save was still running (a save that
  * hangs must never leave the editor impossible to end).  Only
- * async-signal-safe work: every child is killed and the display gives the
+ * async-signal-safe work here (the run's folder is a child's work, a few
+ * seconds at most): every child is killed and the display gives the
  * terminal back (the alternate screen, the mouse, the keyboard modes and
  * the line settings), so the shell is usable again, and the signal is
  * raised again with its default action, so the parent sees the usual
@@ -1436,7 +1437,7 @@ static void wpe_end_now(int sig)
  (*WpeDisplayReleaseFromHandler)();
  if (stuck == 0)
   e_err_save_report_from_handler();    /* the copies already written are still named */
- wpe_run_folder_end_from_handler();
+ wpe_run_folder_end_cut_short();
  signal(sig, SIG_DFL);
  sigemptyset(&one);
  sigaddset(&one, sig);
@@ -1588,7 +1589,7 @@ static void WpeEndDeadline(int sig)
    wpe_tell_display_lost_from_handler();
   wpe_end_children_from_handler();
   (*WpeDisplayReleaseFromHandler)();
-  wpe_run_folder_end_from_handler();
+  wpe_run_folder_end_cut_short();
   _exit(1);
  }
  wpe_end_now(asked);
@@ -1846,7 +1847,7 @@ void e_display_lost(const char *what, const char *why)
  {
   e_display_lost_line();
   wpe_end_children_from_handler();
-  wpe_run_folder_end_from_handler();
+  wpe_run_folder_end_cut_short();
   exit(1);
  }
  wpe_end_first_ms = wpe_end_clock_ms();
@@ -2981,7 +2982,7 @@ void e_display_lost_exit(void)
  if (!e_exit_started && wpe_end_signal != WPE_END_NONE)
   wpe_end_run(wpe_end_signal);
  wpe_child_end_from_handler();
- wpe_run_folder_end_from_handler();
+ wpe_run_folder_end_cut_short();
  exit(1);
 }
 

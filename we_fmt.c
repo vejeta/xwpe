@@ -42,8 +42,8 @@ static size_t fmt_keep_whole_chars(const char *s, size_t len, size_t cap)
   return(len);
  if (len > (size_t) INT_MAX)
   len = INT_MAX;
- return((size_t) e_utf8_glyph_floor((const unsigned char *) s, (int) len,
-                                    (int) cap));
+ return((size_t) e_utf8_cluster_floor((const unsigned char *) s, (int) len,
+                                      (int) cap));
 }
 
 /**

@@ -32,6 +32,8 @@ we_child.c|wpe_child_keeper_ask|1|child||throws away an answer that came too lat
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 we_far.c|far_hear|1|child||the one-byte answer of the child that asked a folder, read once its pipe is ready, again after EINTR
+we_far.c|wpe_far_leave_asleep|1|loop|walk_send|throws away what a silent child said before, from a pipe made so that it never waits
+we_walk.c|walk_hear|1|loop|walk_send|the names a walking child sends, from a pipe made so that it never waits, read when the loop or a bounded poll says so
 we_gitlock.c|gitlock_word|1|child||the holder's word whether it has git's lock, read once its pipe is ready; the pipe ends when the holder does, again after EINTR
 we_gitlock.c|gitlock_holder|1|child||in the holder: waits for the editor's end of its pipe to close
 we_gitlock.c|gitlock_same|1|child||in the holder: the settings file it may have to finish, in parts
