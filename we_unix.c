@@ -2378,7 +2378,7 @@ static void e_err_save_all_ahead(ECNT *cn, const FENSTER *saving)
  long begun = wpe_end_clock_ms();
  int i, saved = e_window_slot(cn, saving);
 
- if (saved >= 0 && saved <= cn->mxedt)
+ if (saved > 0)
   e_err_save_one_ahead(cn->f[saved], saved);
  for (i = 0; i <= cn->mxedt && wpe_end_clock_ms() - begun < E_ESV_AHEAD_MS; i++)
   if (i != saved && e_err_save_wanted(cn->f[i]))
