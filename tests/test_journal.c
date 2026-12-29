@@ -542,7 +542,7 @@ static void test_liveness_is_the_table_for_every_combination(void)
 						one_combination(pk, sk, su, bk, bu, &real[pk], real_boot, others);
 	arm(NULL);
 	close(fd[1]);
-	chk_true("the third was still there to be waited for", waitpid(ended, NULL, 0) == ended);
+	chk_true("the third was still there to be waited for", test_wait_child(ended, CHILD_END_MS) != -1);
 	chk_true("the second process ended when its pipe closed", test_wait_child(other, CHILD_END_MS) != -1);
 }
 

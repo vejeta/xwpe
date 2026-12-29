@@ -28,6 +28,7 @@ test_ai_contain.c|poll|1|keep|bounded look at the owner's wake pipe, as a caller
 test_childsig.c|poll|1|keep|bounded wait (DEATH_WAIT_MS) for the pipe a dead parent's child holds, the row that checks the parent-death signal
 test_childsig.c|wait|1|keep|collects the fakes of the row after the read under test returned
 test_ai_ckfolder.c|wait|1|keep|collects the children the row forked itself, which claimed one folder at one moment, to count how many got it
+test_journal.c|waitid|1|keep|peeks, with WNOWAIT, at a child that has ended, which stays not waited for: such an editor is the case being proved
 test_journal.c|waitpid|1|keep|reaps the child the row forked itself, whose word must not name a living program afterwards
 test_childsig.c|waitpid|1|keep|reaps the middle process of the parent-death row to read its status
 test_dap.c|poll|3|keep|the test plays the adapter on a socket or a pipe: it waits, bounded, for the engine's request
