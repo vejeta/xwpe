@@ -38479,6 +38479,25 @@ int e_lsp_decor_active_for(FENSTER *f)
  return(strcmp(path, g_lsp_file) == 0);
 }
 
+/**
+ * e_lsp_letter_bytes - The bytes of the letter that starts at (@y, @x), its
+ * accents included.
+ *
+ * Asked for every cell of every paint, so a page down stays quick: two plain
+ * ASCII bytes in a row are answered without reading a cluster, as no accent
+ * is one.
+ */
+static int e_lsp_letter_bytes(const BUFFER *b, int y, int x)
+{
+ const unsigned char *s = wpe_row_from(b, y, x);
+ int avail = wpe_row_len(b, y) - x;
+ EUtf8Cluster letter;
+
+ if (avail > 1 && s[0] < E_UTF8_MIN_2_BYTES && s[1] < E_UTF8_MIN_2_BYTES)
+  return(1);
+ return(e_utf8_cluster_at(s, avail, &letter));
+}
+
 /* Per-character: the colour for cell (y,x).  A diagnostic range wins (error over
    warning); else a document-highlight span paints the found-word colour; else
    the caller's base colour. */
@@ -38486,10 +38505,8 @@ int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
  WpeLinePlace at = e_lsp_paint_place(b, y, x);
  int i, warn = -1, len;
- EUtf8Cluster letter;
 
- len = e_utf8_cluster_at(wpe_row_from(b, y, x), wpe_row_len(b, y) - x,
-                         &letter);
+ len = e_lsp_letter_bytes(b, y, x);
  for (i = 0; i < g_diag_nactive; i++)
   if (g_diag_active[i].line == at.line &&
       e_lsp_colour_covers(at.byte, len, g_diag_active[i].c0,
