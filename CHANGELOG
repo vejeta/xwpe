@@ -104,6 +104,14 @@ Bugs fixed in 1.6.x:
   offered again.  Now it stays, the pane says why it cannot be shown and what to
   do, and Alt-A O or the next start shows it once git works.  Row:
   tests/test_ai_open_run_dated.py.
+* The same with a disk that is full at the next start: the review was taken for
+  one whose old texts are lost, and once you answered it they were given up.  Now
+  the pane says that there is no room, and with room the whole review opens.  Row:
+  tests/test_ai_open_run_dated.py.
+* A review of which nothing can be shown any more, because what git needs for it
+  is damaged or gone, is not offered at every start for ever: the pane says that
+  it is lost, and a keeps the files as they are and ends it.  Row:
+  tests/test_ai_open_run_dated.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
   Shift it cuts it), the middle button pastes it where you click, in a file and in

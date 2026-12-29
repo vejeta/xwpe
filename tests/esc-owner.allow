@@ -164,6 +164,11 @@ K5|result|we_ai_ui.c|e_ai_prompt|2|reads the prompt box's result, not a key
 K5|loop|we_ai_ws.c|ws_ask_file_by_file|2|the file-by-file review reads its keys: Esc leaves it
 K5|result|we_ai_ws.c|ws_hook_ask_each|1|file by file: Esc stops asking, the files not yet answered are no
 K5|loop|we_ai_ws.c|ws_review_answer|1|the review's key reader: Esc is its answer
+K4|claim|the assistant's task|we_ai_ws.c|WS_CUT_LOST_KEYS_LINE|1|the bottom row at a key the lost review does not know
+K4|word|WPE_ESC|we_ai_ws.c|ws_cut_lost_say_keys|1|the name of the key as the line spells it, given to the row for a click
+K4|claim|the assistant's task|we_ai_ws.c|ws_cut_lost_show|1|the lost review's own row: Esc is read by its loop (ws_cut_lost_answer) and leaves it for later
+K5|word|we_ai_ws.c|ws_cut_lost_say_keys|1|the key the line names, given to the row for a click
+K5|loop|we_ai_ws.c|ws_cut_lost_answer|2|the lost review's key reader: Esc leaves it for later
 K5|loop|we_ai_ws.c|ws_back_review|1|the key reader of the way back from a revert: Esc leaves the files as they are
 K5|word|we_bindings.c|-|5|the key table's own rows name the key (Ctrl-K Ctrl-C, the comment chord, is a fifth)
 K5|word|we_bindings.c|wpe_legacy_key|1|folds Ctrl-[ to the key it is, under a key protocol

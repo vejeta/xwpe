@@ -158,4 +158,9 @@ size_t wpe_gitwatch_marks_clear(WpeGitWatch *w, WpeGitSayFn say, void *data);
    be changed by a command with git work. */
 int wpe_gitwatch_writes_name(const char *name);
 
+/* Are the @n bytes at @bytes a pack of git, whole as it was written?  Its last bytes are the checksum of all the
+   others (SHA-1, or SHA-256 in a repository of such names).  So a git that could not unpack it met another
+   trouble, a full disk for one, and the pack is good for another time. */
+int wpe_gitwatch_pack_is_whole(const void *bytes, size_t n);
+
 #endif /* WE_GITWATCH_H */

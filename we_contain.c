@@ -16512,15 +16512,17 @@ int wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind)
  }
  if (contain_room_made_at(path, sizeof path) != 0)
   return -1;
+ errno = 0;
  rec = contain_room_rec_new(path);
  if (!rec || contain_room_folders_make(path) != 0 || contain_room_record_write(rec, kind) != 0) {
   char lost[WPE_PATH_SIZE];
+  int full = errno == ENOSPC || errno == EDQUOT ? errno : 0;      /* he can mend that one: the caller tells him */
 
   if (rec) {
    contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost);
    rec->live = 0;
   }
-  errno = EIO;
+  errno = full ? full : EIO;
   return -1;
  }
  if (wpe_path_copy(r->path, sizeof r->path, path) != 0)
@@ -16546,7 +16548,9 @@ int wpe_contain_room_write_in(WpeContainRoom *r, const char *leaf, const void *b
 
  if (!contain_room_writable_in(r) || leaf[0] == '\0' || wpe_contain_room_in(r, leaf, path, sizeof path) != 0)
   return -1;
- return wpe_write_record(path, (const char *)bytes, len, &o);
+ if (wpe_write_record(path, (const char *)bytes, len, &o) == 0) return 0;
+ errno = o.err;
+ return -1;
 }
 
 /** contain_room_folder_make - Make the empty folder `<room>/<part>/<leaf>`. */
