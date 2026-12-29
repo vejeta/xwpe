@@ -249,7 +249,8 @@ def test_a_commit_he_made_himself_meanwhile_stays_as_it_is(tmp_path):
     ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.git("commit", "-q", "--no-verify", "-a", "-m", "all of it")
+    (ws.dir / ".git" / "hooks" / "pre-commit").unlink()        # it waits for a word no row sends
+    ws.commit("old.txt", *NEW)
     with ws.start() as s:
         assert wait_screen(s, "for your review", 30), shown(s)
         ws.open_it()

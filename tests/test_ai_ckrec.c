@@ -2452,7 +2452,7 @@ static void row_words(void)
                                            WPE_CK_MOVED, WPE_CK_MOVED_HIDDEN, WPE_CK_LINKED, WPE_CK_MAYBE_COPY,
                                            WPE_CK_REPLACED, WPE_CK_CHANGED_NO_COPY,
                                            WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY, WPE_CK_CHANGED_SINCE,
-                                           WPE_CK_BITS };
+                                           WPE_CK_BITS, WPE_CK_SAVED_BY_YOU };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
                                   WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
                                   WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX, WPE_CK_WHY_STOPPED, WPE_CK_WHY_BITS };
@@ -3257,7 +3257,8 @@ static void row_lines_of_a_save_over_a_change(void)
   say_fail("save over", "a file whose bits were set is not told by its text");
  put_file(w, "a.c", "then the run\n");
  rows++;
- if (wpe_seen_look_name(p, 0, &now) != 0 || wpe_ckrec_user_saved_is(s, p, &now) || wpe_ckrec_user_saved_asks_text(s, p, &now))
+ if (wpe_seen_look_name(p, 0, &now) != 0 || wpe_ckrec_user_saved_is(s, p, &now) ||
+     wpe_ckrec_user_saved_still(s, p, &now, &other) || wpe_ckrec_user_saved_is(s, p, &now))
   say_fail("save over", "a write in place after his save still counts as his");
  free(more);
  free(text);

@@ -1856,7 +1856,7 @@ void wpe_ckrec_user_saved_text(WpeCkRecord *r, const char *path, const char *hex
 int wpe_ckrec_user_saved_asks_text(WpeCkRecord *r, const char *path, const WpeSeen *now)
 {
  const CkUserSave *s = ck_save_of(r, path);
- return s && s->text.known && wpe_seen_known(now) && wpe_seen_size(&s->seen) == wpe_seen_size(now);
+ return s && s->text.known && wpe_seen_known(now);
 }
 
 /**
@@ -3780,7 +3780,7 @@ int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen, i
   wpe_fmt_add(&parts, "%s%d %s", comma, count[i], words[i]);
   comma = ", ";
  }
- if (wpe_fmt_end(&parts, NULL) != WPE_FMT_OK) said[0] = '\0';
+ if (wpe_fmt_end(&parts, NULL) != WPE_FMT_OK) return ck_say(out, n, "[AI] reverted; the rest is left (the pane says why)");
  return ck_say(out, n,"[AI] reverted; %s (the pane says why)", said);
 }
 
