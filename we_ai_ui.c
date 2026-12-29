@@ -31703,17 +31703,22 @@ static char *git_word_shown(const char *word)
 /** git_command_words - The words of the command on one line, so that two commands never read alike. */
 static char *git_command_words(int argc, char *const *argv)
 {
- char *line = strdup(""), *word, *longer;
- int i;
+ char *line = NULL, *word;
+ size_t len = 0;
+ FILE *f = open_memstream(&line, &len);
+ int i, lost = !f;
 
- for (i = 0; line && i < argc; i++) {
+ for (i = 0; !lost && i < argc; i++) {
   word = git_word_shown(argv[i]);
-  longer = word ? wpe_fmt_dup("%s%s%s", line, i ? " " : "", word) : NULL;
+  lost = !word || fprintf(f, "%s%s", i ? " " : "", word) < 0;
   free(word);
-  free(line);
-  line = longer;
  }
- return line;
+ if (f)
+  lost |= fclose(f) != 0;
+ if (!lost)
+  return line;
+ free(line);
+ return NULL;
 }
 
 /**

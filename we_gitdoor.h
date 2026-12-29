@@ -25,6 +25,11 @@
 #define WPE_GITDOOR_MAX    (512u * 1024u)  /* the bytes of one message */
 #define WPE_GITDOOR_TEXTS  1040            /* the texts of one message */
 
+/* The words of one command that a question can be asked about, and what is said of longer ones. */
+#define WPE_GITDOOR_WORDS_MAX  (32u * 1024u)
+#define WPE_GITDOOR_WORDS_LONG "git: The command is too long to be shown in a question (over 32 KB). " \
+                               "Nothing was changed."
+
 /** One message, as far as it has arrived. */
 typedef struct {
  unsigned char head[4];
@@ -42,6 +47,9 @@ int wpe_gitdoor_listen(const char *path);
 
 /** wpe_gitdoor_accept - The next one at the door @listener.  Return: a descriptor that does not wait, or -1. */
 int wpe_gitdoor_accept(int listener);
+
+/** wpe_gitdoor_takes - Do @count texts go into one message? */
+int wpe_gitdoor_takes(int count, const char *const *texts);
 
 /** wpe_gitdoor_say - Send @count texts.  Return: 0, or -1 when they are too long or the other end is gone. */
 int wpe_gitdoor_say(int fd, int count, const char *const *texts);

@@ -92,16 +92,31 @@ static int gd_send(int fd, const void *bytes, size_t n)
  return 0;
 }
 
-int wpe_gitdoor_say(int fd, int count, const char *const *texts)
+/** gd_size - The bytes @count texts take in a message. */
+static size_t gd_size(int count, const char *const *texts)
 {
- unsigned char head[GD_HEAD];
  size_t total = 0;
  int i;
 
  for (i = 0; i < count; i++)
   total += strlen(texts[i]) + 1;
- if (total > WPE_GITDOOR_MAX || count > WPE_GITDOOR_TEXTS)
+ return total;
+}
+
+int wpe_gitdoor_takes(int count, const char *const *texts)
+{
+ return count <= WPE_GITDOOR_TEXTS && gd_size(count, texts) <= WPE_GITDOOR_MAX;
+}
+
+int wpe_gitdoor_say(int fd, int count, const char *const *texts)
+{
+ unsigned char head[GD_HEAD];
+ size_t total;
+ int i;
+
+ if (!wpe_gitdoor_takes(count, texts))
   return -1;
+ total = gd_size(count, texts);
  for (i = 0; i < (int)sizeof head; i++)
   head[i] = (unsigned char)(total >> (8 * i));
  if (gd_send(fd, head, sizeof head) != 0)

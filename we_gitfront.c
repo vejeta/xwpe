@@ -19,6 +19,8 @@
 #define GF_LINK_HEAD  "git-"
 #define GF_SELF       "/proc/self/exe"
 #define GF_GONE       "git: The editor has gone. The repository's settings are as they were."
+#define GF_SETTINGS_LARGE "git: The repository's settings file is too large to be changed from here; change it in " \
+                          "a terminal. It is as it was."
 #define GF_NOT_RUN    126
 #define GF_NOT_FOUND  127
 #define GF_SAY_MAX    (WPE_PATH_SIZE + 128)
@@ -100,14 +102,18 @@ static void gf_say(const char *sentence)
  fputc('\n', stderr);
 }
 
-/** gf_ask - Say @count texts at the door @fd and wait for the answer.  Return: 1 for yes, 0 for no, which is said. */
-static int gf_ask(int fd, int count, const char *const *texts)
+/** gf_ask - Say @count texts at the door @fd and wait for the answer; @too_long is said for texts that do
+ *  not go through it.  Return: 1 for yes, 0 for no, which is said. */
+static int gf_ask(int fd, int count, const char *const *texts, const char *too_long)
 {
  WpeGitdoorMsg answer;
  int yes = 0;
 
  memset(&answer, 0, sizeof answer);
- if (fd < 0 || wpe_gitdoor_say(fd, count, texts) != 0 || wpe_gitdoor_hear(fd, &answer) != 1 || answer.count < 2)
+ if (!wpe_gitdoor_takes(count, texts))
+  gf_say(too_long);
+ else if (fd < 0 || wpe_gitdoor_say(fd, count, texts) != 0 || wpe_gitdoor_hear(fd, &answer) != 1 ||
+          answer.count < 2)
   gf_say(GF_GONE);
  else if (strcmp(answer.text[0], WPE_GITDOOR_YES) == 0)
   yes = 1;
@@ -132,7 +138,7 @@ static int gf_may_run(int fd, const char *repo, int argc, char *const *argv)
  texts[3] = GF_NAME;
  for (i = 1; i < argc; i++)
   texts[i + 3] = argv[i];
- return gf_ask(fd, argc + 3, texts);
+ return gf_ask(fd, argc + 3, texts, WPE_GITDOOR_WORDS_LONG);
 }
 
 /** gf_keep - Have the editor write the settings git left in the copy.  Return: 1 when they stand. */
@@ -152,7 +158,7 @@ static int gf_keep(int fd, const WpeGitcopy *c)
  texts[1] = c->common;
  texts[2] = c->from;
  texts[3] = left ? left : "";
- kept = left && gf_ask(fd, 4, texts);
+ kept = left && gf_ask(fd, 4, texts, GF_SETTINGS_LARGE);
  if (own >= 0)
   close(own);
  free(left);

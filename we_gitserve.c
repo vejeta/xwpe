@@ -303,9 +303,24 @@ static void serve_judge_keep(ServeCaller *c)
   c->wait = SERVE_MAY_KEEP;
 }
 
+/** serve_words_fit - Can the words of the ASK @m be read in a question? */
+static int serve_words_fit(const WpeGitdoorMsg *m)
+{
+ size_t bytes = 0;
+ int i;
+
+ for (i = SERVE_LINE_HEAD; i < m->count && bytes <= WPE_GITDOOR_WORDS_MAX; i++)
+  bytes += strlen(m->text[i]) + 1;
+ return bytes <= WPE_GITDOOR_WORDS_MAX;
+}
+
 /** serve_take_line - Keep the words of @c's ASK for the text that follows them, and ask. */
 static void serve_take_line(ServeCaller *c)
 {
+ if (!serve_words_fit(&c->now)) {
+  serve_say(c, WPE_GITDOOR_NO, WPE_GITDOOR_WORDS_LONG);
+  return;
+ }
  if (wpe_path_resolve(c->now.text[2], c->repo, sizeof c->repo) != WPE_PATH_RESOLVED) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
   return;
