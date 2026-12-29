@@ -38,6 +38,7 @@
 #include "we_contain.h"
 #include "we_gitscan.h"
 #include "we_gitserve.h"
+#include "we_gitset.h"
 #include "we_homehold.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
@@ -31742,22 +31743,12 @@ static char *git_command_words(int argc, char *const *argv)
  */
 static char *git_setting_careful(const char *name, const char *value)
 {
- const char *first = strchr(name, '.'), *last = strrchr(name, '.');
- char *key, *shown, *row = NULL;
- size_t i;
+ char *shown, *row = NULL;
 
- if (!first)
-  return NULL;
- key = wpe_fmt_dup("%.*s%s", (int)(first - name), name, last);
- if (!key)
-  return NULL;
- for (i = 0; key[i]; i++)
-  key[i] = (char)tolower((unsigned char)key[i]);
- if (!wpe_git_setting_is_plain(key, value) && (shown = git_shown_part(name)) != NULL) {
+ if (wpe_gitset_name_careful(name, value) && (shown = git_shown_part(name)) != NULL) {
   row = wpe_fmt_dup("Careful: %s names a program that your own git will run.", shown);
   free(shown);
  }
- free(key);
  return row;
 }
 

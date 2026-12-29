@@ -639,15 +639,28 @@ static int set_follows(const WpeGitsetChange *c, const char *sub, int slen, cons
  return same;
 }
 
-/** set_is_plain - Does @c name no program, now or for git's next run? */
-static int set_is_plain(const WpeGitsetChange *c, const char *key)
+int wpe_gitset_name_careful(const char *name, const char *value)
 {
- const char *dot = strchr(c->name, '.');
- char *flat = wpe_fmt_dup("%.*s.%s", dot ? (int)(dot - c->name) : 0, c->name, key);
- const int plain = flat && !c->odd && wpe_git_setting_is_plain(flat, c->bare ? "true" : c->value);
+ const char *dot = strchr(name, '.'), *sub;
+ char *flat, *p;
+ int slen, careful;
 
+ if (!dot)
+  return 0;
+ flat = wpe_fmt_dup("%.*s.%s", (int)(dot - name), name, set_part(name, &sub, &slen));
+ if (!flat)
+  return 1;
+ for (p = flat; *p; p++)
+  *p = (char)tolower((unsigned char)*p);
+ careful = !wpe_git_setting_is_plain(flat, value);
  free(flat);
- return plain;
+ return careful;
+}
+
+/** set_is_plain - Does @c name no program, now or for git's next run? */
+static int set_is_plain(const WpeGitsetChange *c)
+{
+ return !c->odd && strchr(c->name, '.') && !wpe_gitset_name_careful(c->name, c->bare ? "true" : c->value);
 }
 
 /** set_shown - Did the words show @c, or does git write it beside what they say? */
@@ -666,7 +679,7 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
   return (slen && set_word(j, sub, (size_t)slen)) || set_names(j->new, c->name) ||
          set_section_removed(j, c->name);
  value = !c->bare && set_word(j, c->value, strlen(c->value));
- if (!set_is_plain(c, key))
+ if (!set_is_plain(c))
   return !c->odd && named && value;
  return value || set_follows(c, sub, slen, key) ||
         (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));

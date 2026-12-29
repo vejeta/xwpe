@@ -19,4 +19,9 @@ int wpe_gitset_tracks(const char *from, const char *to);
  *  showed every change, -1 out of memory. */
 int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, char *name, size_t n);
 
+/** wpe_gitset_name_careful - Does the setting @name, as typed ("remote.up.url"), with @value name a program
+ *  git would run?  What the user gets: the box warns of exactly the settings the editor itself holds to be
+ *  careful ones.  Return: 1 careful, or out of memory; 0 plain, or a word that is no setting. */
+int wpe_gitset_name_careful(const char *name, const char *value);
+
 #endif /* WE_GITSET_H */
