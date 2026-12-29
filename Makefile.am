@@ -4050,6 +4050,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_tab_indent.py \
   tests/test_edit_model_tab_width.py \
   tests/test_edit_model_terminfo.py \
+  tests/test_edit_model_text_places.py \
   tests/test_edit_model_undo_cursor.py \
   tests/test_edit_model_utf8_positions.py \
   tests/desk_work_rig.py \
