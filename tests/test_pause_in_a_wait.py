@@ -1289,6 +1289,32 @@ RECORDS_STOPS = ("import os, pdb\n"
                  "pdb.Pdb.user_return = recording(pdb.Pdb.user_return)\n")
 # pdb.py's main and what the editor gave pdb to say the end with.
 END_CODE_NAMES = {"main", "say", "crash"}
+# A Pause inside a function of a library marks his line that called it, and Finish leaves his function, not
+# the library's.
+LIBRARY_TURNS = "import os\ndef turns():\n    while not os.access('go', 0):\n        pass\n    return True\n"
+PY_CALLS_LIBRARY = "import spinlib\ndef mine():\n    n = 1\n    spinlib.turns()\n    n = 2\n    return n\nx = mine()\ny = 1\n"
+LIBRARY_CALL_LINE, HIS_CALLER_LINE = 4, 7
+
+
+# @scenario SC-debug-45
+def test_finish_after_a_pause_in_a_library_function_leaves_his_own_function(tmp_path):
+    require("python3")
+    library = tmp_path / "lib" / "python3" / "site-packages"
+    library.mkdir(parents=True)
+    (library / "spinlib.py").write_text(LIBRARY_TURNS)
+    with WpeSession(str(tmp_path), PY_CALLS_LIBRARY, filename="p.py", wait=1.5,
+                    env_extra={"PYTHONPATH": str(library)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        _paused_on_a_line_of(w, (LIBRARY_CALL_LINE,))
+        (tmp_path / "go").write_text("")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() not in (None, LIBRARY_CALL_LINE), PAUSE_STOP_S,
+                          what="the stop after Finish"), _text(w)
+        assert w.mark_line() == HIS_CALLER_LINE, _text(w)
+
+
 PY_PAUSED_AT_EXIT = ("import atexit, os\n"
                      "def last():\n"
                      "    open('arrived', 'w').close()\n"
