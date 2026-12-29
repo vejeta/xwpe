@@ -20,7 +20,7 @@ from procinfo import cpu_seconds
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _show, _head
-from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_review, _session, _press_c, _end_of_commit
+from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_message, _open_review, _session, _press_c, _end_of_commit
 from test_ai_contain_d185_commit_fixes import _flat
 from test_ai_contain_d185_hooks import ESC, HANG, _wait_box
 from test_ai_contain_d185 import _rooms_of, _journal_folder
@@ -52,7 +52,7 @@ def test_h_an_esc_typed_before_the_box_stops_the_hooks(tmp_path):
     before = _head(ws, tmp_path)
 
     def steps(s, trace):
-        s.key("c", delay=1.2)
+        _open_message(s)
         s.burst("\r", ESC, delay=0.2)
         _end_of_commit(s, trace)
 
