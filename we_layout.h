@@ -100,6 +100,7 @@ typedef struct
 {
  WpeBoxRect at;
  int window;              /* an editor window, not a box */
+ int text;                /* ... whose rows of text stand from its top left corner */
  unsigned long number;
 } WpeBoxShown;
 #define WPE_WINDOW_SHOWN_MAX 35                 /* MAXEDT of edit.h */
@@ -147,7 +148,7 @@ unsigned long wpe_box_opened_count(void);
 int         wpe_box_shown(WpeBoxShown *out);
 /* Note where window @number stands, for the desk's windows hook. */
 void        wpe_box_shown_window(WpeBoxShown *out, int left, int top, int right,
-                                 int bottom, unsigned long number);
+                                 int bottom, int text, unsigned long number);
 /* A box the user moved keeps its new place across a resize, moved in only as
    far as it must be to sit whole on the screen; a box never moved is placed
    by its rule again. */
