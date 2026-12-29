@@ -20,6 +20,18 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An Algol 68 program that ran to its end is no longer called "a68g ended
+  unexpectedly (exit status 0)" when a process it left behind still holds its
+  output: Messages says "Program exited.".  Rows:
+  tests/test_debugger_integration.py.
+* Two Scala debug sessions started at the same moment share one build server,
+  and the second start no longer fails because the first is still bringing it
+  up: Messages says that the server is not up yet and the editor asks again,
+  for up to three minutes.  Esc ends the wait.  Rows: tests/test_bsp_start.py.
+* An editor that a logout, a "kill" or a lost display ends while it is too busy
+  to end in the usual way no longer leaves its temporary folder, with copies of
+  your files, behind until the next start.  Rows: tests/test_run_folder.py,
+  tests/x11/test_bounded_end.py, tests/wayland/test_bounded_end.py.
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or
