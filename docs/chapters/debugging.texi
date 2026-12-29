@@ -171,8 +171,8 @@ you stood and the row says @samp{Paused}.
 A Python script stops on its next line, also in a loop that a Step Over,
 Finish or Go to cursor would never come back from.  It gets no
 @code{KeyboardInterrupt}, and its own Ctrl-C handler is not run: pdb is
-sent another signal, SIGURG.  A script that handles SIGURG itself gets that
-signal and is not stopped by Pause.
+sent another signal, SIGURG.  A script that handles or blocks SIGURG itself
+is not stopped by Pause: set a breakpoint before you run it.
 Python now and then loses an interrupt that reaches it inside pdb: when a
 Python script that runs does not stop, press Pause again.
 pdb stops inside its own signal handler, so the bar goes to the frame
@@ -184,8 +184,10 @@ in its own code after 100 of these, the status row says so.  Python takes the
 interrupt only when a call such as @code{time.sleep(8)} has ended, and the bar
 goes where pdb says the script is then: the line of the call, or, under
 Python 3.12, the line after it, which has not run yet.  A call that
-never returns, such as a read nobody answers, has no next line: the
-status row then names @samp{^F2 Quit}, which ends the session.  a68g
+never returns, such as a read nobody answers or @code{t.join()} of a
+thread that works on, has no next line: press Pause again, and the script
+stops inside the call, with the bar on your line that made it.  The status
+row also names @samp{^F2 Quit}, which ends the session.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
 bar goes to that line.
 Under pdb, a step off the end of a function of yours that a library

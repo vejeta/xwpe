@@ -31413,6 +31413,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      own (cmdqueue): the prompt counts as there when that is done.
      Python 3.13 and later stop between two lines through user_opcode.  A
      prompt that stands in another thread leaves the main one alone (me).
+     Before Python 3.10 a frame that is traced and has had no line since
+     keeps the line it had then: the bar stood on line 1 and a breakpoint of
+     that frame was not met.  halt takes the trace off first, which makes
+     Python work the line out again.
    - Python 3.14 ignores set_trace while pdb is still inside a stop, and
      the script has been told to go on there before it has left: the signal
      that lands then would be lost with one press.  From the command that
@@ -31470,6 +31474,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "ed,here,asked=[],[],[]\\n" \
  "me=__import__('_thread').get_ident\\n" \
  "def halt(n,frame):\\n" \
+ " g=frame\\n" \
+ " while g and sys.version_info<(3,10): g.f_trace=None; g=g.f_back\\n" \
  " d.sigint_handler(n,frame)\\n" \
  "def urg(n,frame):\\n" \
  " if not here: halt(n,frame)\\n" \

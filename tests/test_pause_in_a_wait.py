@@ -194,6 +194,27 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+# The main thread waits for one that works: it has no next line for as long as that takes.
+PY_JOIN = ("import threading, time\n\ndef work():\n    while True:\n        time.sleep(0.01)\n\n"
+           "t = threading.Thread(target=work, daemon=True)\nt.start()\nprint('R' + 'DY', flush=True)\nt.join()\n")
+PY_JOIN_LINE = 10
+
+
+# @scenario SC-debug-172
+def test_a_second_pause_stops_a_script_inside_the_call_it_waits_in(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_JOIN, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S, what="the script's words"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1], PAUSE_STOP_S,
+                          what="the words of the first press"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == PY_JOIN_LINE,
+                          PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+
+
 # A script in a call that does not return: os.read of a pipe nobody writes to.
 PY_BLOCKED = "import os\nr, w = os.pipe()\nprint('R' + 'DY', flush=True)\nos.read(r, 1)\n"
 

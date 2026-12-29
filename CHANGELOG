@@ -24,7 +24,10 @@ Bugs fixed in 1.6.x:
   handler is not run.  Before, the handler got the Pause and the script ran on.
   A breakpoint you set while such a script runs works at once too.  A Pause that
   comes just as the script stops by itself no longer ends the script with a
-  KeyboardInterrupt.  Rows: tests/test_pause_in_a_wait.py.
+  KeyboardInterrupt, also when the stop is in a thread.  Pause is no longer lost
+  at a breakpoint with pdb commands that go on by themselves.  With Python 3.9 the
+  bar stands on the line the script is at, where it stood on line 1 after a Pause
+  in a long call.  Rows: tests/test_pause_in_a_wait.py.
 * With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
   the review's commit and the assistant's git work now use the name and address
   your own git would use; before, they could commit as somebody else without a
