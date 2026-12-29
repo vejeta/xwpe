@@ -3098,6 +3098,66 @@ static char *e_d_pause_signal_line(char *line)
  * during the stop being handled, so the Pause report does not wipe it. */
 static int e_d_refusal_said;
 
+/* The keys that would have run the program on behind a Pause, named: the
+ * row of that Pause says that they were not applied. */
+static char e_d_pause_took_back[E_D_LINE_MAX];
+
+/**
+ * e_d_pause_takes_back_runs - A step or a run typed before this Pause that
+ * still waits for the debugger's answers does not start any more.
+ *
+ * The user pressed Pause last, so the program stands at the end.  Were the
+ * key left waiting it would start behind the Pause, and the program would
+ * run on under the word "Paused".
+ */
+static void e_d_pause_takes_back_runs(void)
+{
+ (void)e_d_keys_drop_motion(&e_d_kept, e_d_pause_took_back, sizeof e_d_pause_took_back);
+}
+
+/**
+ * e_d_pause_say - Say on the status row how a Pause went, until the next key,
+ * and name the keys it took back.
+ * @f: the window the row belongs to.
+ * @words: how it went.
+ */
+static void e_d_pause_say(FENSTER *f, const char *words)
+{
+ char line[E_D_LINE_MAX];
+
+ if (!e_d_pause_took_back[0])
+ {
+  e_status_say_until_key(f, words);
+  return;
+ }
+ WPE_FMT_SHOWN(line, "%s%s%s", words, E_D_KEYS_NOT_APPLIED_LEAD, e_d_pause_took_back);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_pause_words - The status row's sentence for the stop of a Pause.
+ * @pause: how the run controller found it, not E_D_PAUSE_NONE.
+ *
+ * The user reads "Paused", what is particular about the line marked, or that
+ * the interrupt missed and this is another stop.
+ */
+static const char *e_d_pause_words(int pause)
+{
+ if (pause == E_D_PAUSE_ASKED && e_d_step_open)
+  pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
+ if (pause != E_D_PAUSE_TAKEN)
+  return(E_D_PAUSE_MISSED_LINE);
+ if (g_dap_pause_other_goroutine && !g_dap_pause_no_user)
+  return(E_D_PAUSED_OTHER_GOROUTINE_LINE);
+ if (g_dap_pause_other_thread)
+  return(E_D_PAUSED_OTHER_THREAD_LINE);
+ if (g_dap_pause_no_user)
+  return(E_D_PAUSED_NO_USER_LINE);
+ if (g_dap_pause_preempted)
+  return(E_D_PAUSED_IN_PREEMPTION_LINE);
+ return(E_D_PAUSED_LINE);
+}
+
 /**
  * e_d_pause_report - Say on the status row how Pause ended, once the
  * program has stopped.
@@ -3116,24 +3176,9 @@ static void e_d_pause_report(ECNT *cn)
  int pause = e_d_run.pause;
 
  e_d_run.pause = E_D_PAUSE_NONE;
- if (pause == E_D_PAUSE_NONE || !e_d_session_runs())
-  return;
- if (e_d_refusal_said)
-  return;
- if (pause == E_D_PAUSE_ASKED && e_d_step_open)
-  pause = E_D_PAUSE_TAKEN;         /* the step's own stop answers a Pause asked during it */
- if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_goroutine && !g_dap_pause_no_user)
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_GOROUTINE_LINE);
- else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_other_thread)
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_OTHER_THREAD_LINE);
- else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_no_user)
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_NO_USER_LINE);
- else if (pause == E_D_PAUSE_TAKEN && g_dap_pause_preempted)
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_IN_PREEMPTION_LINE);
- else if (pause == E_D_PAUSE_TAKEN)
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSED_LINE);
- else
-  e_status_say_until_key(e_d_run_window(cn), E_D_PAUSE_MISSED_LINE);
+ if (pause != E_D_PAUSE_NONE && e_d_session_runs() && !e_d_refusal_said)
+  e_d_pause_say(e_d_run_window(cn), e_d_pause_words(pause));
+ e_d_pause_took_back[0] = '\0';
 }
 
 #define E_D_OWN_SIGINT_LINE \
@@ -15234,6 +15279,21 @@ static int e_d_refuse_while_running(FENSTER *f)
 }
 
 /**
+ * e_d_pause_stopped_say - Pause at a stop: say that the program is stopped,
+ * and which waiting keys will not run it on any more.
+ */
+static void e_d_pause_stopped_say(FENSTER *f)
+{
+ if (!e_d_pause_took_back[0])
+ {
+  e_status_say(f, E_D_PAUSE_STOPPED_LINE);
+  return;
+ }
+ e_d_pause_say(f, E_D_PAUSE_STOPPED_LINE);
+ e_d_pause_took_back[0] = '\0';
+}
+
+/**
  * e_d_pause_refused - Say why Pause has nothing to do, when it has not.
  * @f: the window the key was pressed in.
  *
@@ -15251,7 +15311,7 @@ static int e_d_pause_refused(FENSTER *f)
  if (!e_d_session_runs())
   e_status_say(f, E_D_PAUSE_NO_SESSION_LINE);
  else if (!e_d_run_going() || e_d_run.stop_held)
-  e_status_say(f, E_D_PAUSE_STOPPED_LINE);
+  e_d_pause_stopped_say(f);
  else if (!e_d_run.ops->interrupt)
   e_status_say(f, E_D_PAUSE_NO_WAY_LINE);
  else
@@ -15420,7 +15480,10 @@ static void e_d_pause_send(FENSTER *f)
  */
 int e_d_pause(FENSTER *f)
 {
- if (e_d_start_refused(f) || e_d_ga_pause_takes_sync(f))
+ if (e_d_start_refused(f))
+  return(0);
+ e_d_pause_takes_back_runs();
+ if (e_d_ga_pause_takes_sync(f))
   return(0);
  if (e_d_pause_in_step(f))
   return(0);
@@ -25136,6 +25199,7 @@ static void e_d_ga_begin(ECNT *cn)
  e_d_ga.act_timer = E_D_GA_NO_TIMER;
  e_d_ga.chain = E_D_GA_NONE;
  e_d_keys_reset(&e_d_kept);
+ e_d_pause_took_back[0] = '\0';
  e_d_ga.brk_owed = 0;
  e_d_ga.owed = 0;
  e_d_gs_settle_forget();
@@ -25631,6 +25695,7 @@ static void e_d_dr_begin(void)
     timer", not the 0 of memory nobody set, which scheduled nothing. */
  e_d_ga.act_timer = E_D_GA_NO_TIMER;
  e_d_keys_reset(&e_d_kept);
+ e_d_pause_took_back[0] = '\0';
  e_d_ga.brk_owed = 0;
  e_dap_requests_init(g_dap, &e_d_dr.io, getenv(E_D_REQ_TIMEOUT_ENV));
 }

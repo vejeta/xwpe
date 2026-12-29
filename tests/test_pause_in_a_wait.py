@@ -2784,6 +2784,47 @@ def test_four_presses_of_pause_stop_once(tmp_path, interface):
             assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="the next Pause"), _text(w)
 
 
+# The second key waits for gdb's answers to the first; the Pause typed behind it must not go past it.
+C_SLEEPS_ON = ("#include <stdio.h>\n#include <unistd.h>\n\nint main(void)\n{\n    int m = 0;\n"
+               "    printf(\"R%s\\n\", \"DY\");\n    fflush(stdout);\n    while (1) {\n        m++;\n"
+               "        sleep(100);\n        m++;\n    }\n    return 0;\n}\n")
+SLEEPS_ON_LINE = 11
+# A second Run is refused at once, for the program runs; a step still asks gdb first, and the next one waits.
+KEYS_THEN_PAUSE = {"into": ("\033[18~", "Paused; not applied: Trace into"), "over": (F8, "Paused; not applied: Step over"),
+                   "run": (CTRL_G + "r", "Paused")}
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("key", list(KEYS_THEN_PAUSE))
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_the_last_pause_of_a_quick_key_pause_key_pause_stands(tmp_path, interface, key):
+    """F7 Pause F7 Pause typed at once at a program in a long sleep: it stands
+    at the end, his line is marked, and the row names the key not applied."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLEEPS_ON, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_STOP_S, what="the program's word"), _text(w)
+        w._drain(1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE, PAUSE_STOP_S, what="the first Pause"), _text(w)
+        w._drain(1.0)
+        keys, words = KEYS_THEN_PAUSE[key]
+        w.key((keys + CTRL_G + "i") * 2)
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE and words in w.display()[-1],
+                          PAUSE_STOP_S, what="the stop of the last Pause"), _text(w)
+        w._drain(1.5)
+        assert w.mark_line() == SLEEPS_ON_LINE, "it ran on:\n" + _text(w)
+        w.key(CTRL_G, "r")
+        assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the run"), _text(w)
+        w._drain(1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE and "Paused" in w.display()[-1],
+                          PAUSE_STOP_S, what="the next Pause"), _text(w)
+
+
 # He presses Pause during a short step and the step's own stop comes first: he is stopped, and the row
 # says "Paused" (not that the interrupt missed); no second stop is owed, the next F8 is one line.
 C_SHORT_STEPS = ("#include <stdio.h>\n\nint main(void)\n{\n  long n = 0;\n  n++;\n  n++;\n  n++;\n"
