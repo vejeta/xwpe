@@ -29,7 +29,8 @@
   owner keeps the last screens, each with the editor's windows and the boxes on
   it, and finds the one a press was made on.  The press acts when its cell
   belongs to the same box or window, or to none, on that screen and now, and no
-  box is there now that was not there then.  Each time a display shows a screen
+  box is there now that was not there then.  A text window that was only cut or
+  grew at its right or its bottom is the same for a cell of its text.  Each time a display shows a screen
   on which boxes or windows have come, gone or moved, it says which was the last press made before that, in the order its
   own presses have: the server's time of the press (X11, Wayland), or the
   press's place in the bytes the terminal sent.
@@ -137,6 +138,12 @@ int e_click_screen_ask(void);
     now, taken from the display already or not, is placed no later than @upto in
     the display's order.  @dated: 0 when the display has had no press yet. */
 void e_click_screen_shows(int dated, uint32_t upto);
+
+/** A window or a dialog follows the pointer while the button is down (@on 1),
+    or has stopped (@on 0; the caller then shows the screen once).  The user can
+    make no other press meanwhile, so its steps are not asked about one by one:
+    the drag keeps up with the pointer on a slow line. */
+void e_click_drag(int on);
 
 /** Test seam frame-slow: time passes between the send of a frame and the
     display's word on what was pressed, as on a slow line. */

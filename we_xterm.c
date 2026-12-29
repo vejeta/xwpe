@@ -442,6 +442,8 @@ static int s_x_block_drawn;
 /** e_x_font_cell_give_back - Paint the cell the block was last on as text again (core X font). */
 static void e_x_font_cell_give_back(void)
 {
+ if (!e_x_conn_usable("the cell below the cursor"))
+  return;
  if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
  {
   int oc = e_gt_char(old_cursor_x, old_cursor_y);
@@ -473,6 +475,8 @@ static void e_x_font_cell_give_back(void)
  */
 static void e_x_cursor_give_back(void)
 {
+ if (!e_x_conn_usable("the cursor's block"))
+  return;
  if (!s_x_block_drawn)
   return;
  s_x_block_drawn = 0;

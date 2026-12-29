@@ -451,8 +451,9 @@ def _host_run(tmp_path, policy, end_session=False, web=None, files=None, more_en
                 review = s.display()
                 s.open_question_by_key()       # he asked for the end of the session: the review takes no letter before
                 s.key("a", delay=1.0)
-            assert _seen_within(s, "session ended", 8), _screen(s)
-            ended = s.display()
+            # The end is said before the review, whose rows (a full path each) push it
+            # above the view in a folder with a long name: read back to it.
+            ended = pane_text_with_history(s, ["[agent] Claude Code session ended"])
     argv = open(str(tmp_path / "host.argv")).read().split("\n")
     hf = open(facts).read() if os.path.exists(facts) else ""
     return rows, argv, hf, review, ended

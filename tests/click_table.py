@@ -20,6 +20,8 @@ BOX_ANSWERED = "the box is gone"
 
 TEXT_TOP, TEXT_LEFT = 2, 1     # the screen's cell of the text's first cell
 TEXT = "".join("L%02d %s\n" % (i, "a" * 70) for i in range(60))
+WIDE_TEXT = "".join("L%02d %s\n" % (i, "a" * 300) for i in range(60))
+ROWS_CUT = 3
 # a Save of this many rows takes some seconds under the save-slow seam
 SLOW_TEXT = "".join("L%04d %s\n" % (i, "a" * 60) for i in range(1000))
 SLOW_SAVE = {"XWPE_TEST_FAULT": "save-slow:300"}
@@ -287,8 +289,33 @@ def _notice(hand):
 def _shell(hand):
     hand.key("alt+f", "h")
     hand.settle(SHELL_S)
+    hand.leave_the_shell()
     hand.click(AWAY)
     return AWAY
+
+
+def _cut_the_window(hand):
+    """Take some rows off the bottom of the one window, as Messages and the
+    assistant do when they open under it."""
+    hand.key("alt+F2", *["shift+Up"] * ROWS_CUT)
+    hand.key("Return")
+
+
+@case("the text of a window cut at its bottom", ACTS)
+def _window_cut(hand):
+    with hand.held():
+        _cut_the_window(hand)
+        hand.click(AWAY)
+    return AWAY
+
+
+@case("a row of the text that is the frame now", DROPPED, WIDE_TEXT)
+def _text_now_frame(hand):
+    """The window's lower frame holds a scrollbar, which would take the click."""
+    frame = 2 * hand.size[1] // 3 - ROWS_CUT
+    with hand.held():
+        _cut_the_window(hand)
+        hand.click((AWAY[0], frame))
 
 
 @case("a box in a box, not there when its button was pressed", BOX_STAYS)

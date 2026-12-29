@@ -14,11 +14,10 @@ from conftest import _real_sleep
 CELL_W, CELL_H = 8, 17
 SIZE = (128, 45)               # columns, rows of the window every row starts with
 SETTLE_S = 1.5
-# The shell of a graphical display is an xterm that waits for its user, so
-# this case is the terminal's alone here.
-GUI_CASES = [c for c in CASES if c[0] != "a shell and back"]
+XTERM = ("--class", "XTerm")
+XTERM_S = 10
 PARAMS = [(dict(env, XWPE_TEST_SOURCE=text, XWPE_TEST_UI_TRACE=True), expects, steps)
-          for _, expects, text, env, steps in GUI_CASES]
+          for _, expects, text, env, steps in CASES]
 
 
 class Hand:
@@ -36,6 +35,16 @@ class Hand:
 
     def ask(self):
         ask_the_notice(os.path.dirname(self.xwpe.srcfile))
+
+    def leave_the_shell(self):
+        """The shell ran in an xterm, which waits for Return when it has ended."""
+        door = self.xwpe.door
+        ids = door.window_ids(*XTERM)
+        assert ids, "File > Shell opened no xterm"
+        door.focus(ids[-1])
+        door.key("Return")
+        owner_api.wait_for(lambda: not door.window_ids(*XTERM), "the xterm to close", XTERM_S)
+        self.xwpe.focus()
 
     def key(self, *names):
         for name in names:
@@ -91,7 +100,7 @@ def says_fifo(tmp_path):
 # @scenario SC-box-04
 @requires_gui()
 @pytest.mark.parametrize("xwpe,expects,steps", PARAMS, indirect=["xwpe"],
-                         ids=[c[0] for c in GUI_CASES])
+                         ids=[c[0] for c in CASES])
 def test_a_click_on_a_changing_screen(says_fifo, xwpe, expects, steps):
     hand = Hand(xwpe)
     hand.let_the_window_be_sized()
