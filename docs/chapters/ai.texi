@@ -2416,7 +2416,8 @@ xwpe shows you the command in a box and, on @kbd{y}, writes the settings
 itself.  @kbd{n} or @key{Esc} leaves them as they were.  A setting that names
 a program is marked @samp{Careful}.  After two noes in a turn it does not ask
 again.  A command you have just allowed is not asked about a second time,
-unless it names a program; the tracking of a branch is written without asking.
+unless it names a program or changes another repository than the one you work
+in; the tracking of a branch is written without asking.
 The pane names each setting that was changed.  Where your @command{git} runs
 only from its own folder, the session has it as it is, and these fail.
 The box shows everything a @kbd{y} would write; a long one is read with
