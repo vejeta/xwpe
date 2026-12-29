@@ -11,7 +11,6 @@
 # stream, which is out of this rule's class (the stream is the storage).
 FMT|we_ai.c|ai_capture_timeout_result|1|move
 FMT|we_ai.c|ai_endpoint_hostport|1|move
-FMT|we_ai.c|ai_get_api_key|1|move
 FMT|we_ai.c|ai_listing_answer|1|move
 FMT|we_ai.c|ai_listing_http_error|2|move
 FMT|we_ai.c|ai_listing_names|1|move
@@ -19,9 +18,7 @@ FMT|we_ai.c|ai_mock_open|1|move
 FMT|we_ai.c|ai_reached|1|move
 FMT|we_ai.c|ai_stream_open_http|1|move
 FMT|we_ai.c|ai_web_page_text|1|move
-FMT|we_ai.c|wpe_ai_list_models_start|1|move
 FMT|we_ai.c|wpe_ai_preflight_start|3|move
-FMT|we_ai.c|wpe_ai_stream_error_message|2|move
 FMT|we_ai.c|wpe_ai_stream_start|3|move
 FMT|we_ai.c|wpe_ai_take_model|2|move
 FMT|we_ai.c|wpe_ai_tool_result_mark_cut|1|move
@@ -63,7 +60,7 @@ FMT|we_ai_ui.c|ai_diff_fmt_n|2|move
 FMT|we_ai_ui.c|ai_diff_hunk_hint|2|move
 FMT|we_ai_ui.c|ai_edit_announce_window|1|move
 FMT|we_ai_ui.c|ai_edit_done|3|move
-FMT|we_ai_ui.c|ai_edit_launch|2|move
+FMT|we_ai_ui.c|ai_edit_launch|1|move
 FMT|we_ai_ui.c|ai_edit_report_discarded|1|move
 FMT|we_ai_ui.c|ai_edit_scope_header|3|move
 FMT|we_ai_ui.c|ai_enqueue|2|move
@@ -77,7 +74,6 @@ FMT|we_ai_ui.c|ai_hook_report_too_long|1|move
 FMT|we_ai_ui.c|ai_identity_text|2|move
 FMT|we_ai_ui.c|ai_input_put_row|1|move
 FMT|we_ai_ui.c|ai_listing_report|1|move
-FMT|we_ai_ui.c|ai_listing_wait_line|2|move
 FMT|we_ai_ui.c|ai_mp_apply|1|move
 FMT|we_ai_ui.c|ai_mp_start|1|move
 FMT|we_ai_ui.c|ai_mp_take_names|2|move

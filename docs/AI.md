@@ -722,7 +722,7 @@ was opened from (and its marked block) as context, never its own transcript.
 |---------|------------|-------|
 | **Ollama** (default) | a local model server at `http://localhost:11434` | `ollama serve` + a pulled model |
 | **OpenAI-compatible** | llama.cpp / LM Studio / vLLM / OpenAI | an endpoint (and a key for OpenAI) |
-| **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `XWPE_AI_KEY` |
+| **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `ANTHROPIC_API_KEY` |
 | **Claude CLI** | the `claude` command as a subprocess | a Claude Code login (`claude`, no key/TLS) |
 
 ### llama.cpp (and LM Studio, vLLM)
@@ -736,7 +736,22 @@ llama-server -m model.gguf -c 65536 --port 8080
 
 In Options > AI choose **OpenAI-compatible**, set the Endpoint to
 `http://localhost:8080/v1` and pick the model. A server on this machine needs no
-key, and none is sent. The editor reads the model's window from the server's
+key. You do not have to type the address: press **Alt-M** with the Endpoint as it
+came (`http://localhost:11434`) or empty. With the default address, an Ollama
+that answers there is listed as it is; when nothing answers, and at once for an
+empty field, the editor asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
+(vLLM) and 11434 (Ollama) at `127.0.0.1` and `::1` only, all together, each for
+at most a second, and lists what answers as rows such as
+`llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)`. A program that holds
+the default address and answers nothing is waited for 5 seconds before the
+others are asked. When a server answers and no row comes of it, the editor
+names it and says why: it wants a key, or it has no model yet. An address you
+typed is never searched past: the editor says that nothing answered there.
+Choosing a row sets the Endpoint and the model. Nothing is asked before you
+press the key, nothing is set before you choose, Esc ends the look, and Cancel
+in the dialog takes the choice back. A key typed for the chosen server goes to
+it, also one on this machine that wants a key; the look over the four ports
+sends none. The editor reads the model's window from the server's
 list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
 `loaded_context_length`, else llama-server's `/props`), so the gauge beside the
 spinner, the folding of a long task and the refusal of one that cannot fit
@@ -908,8 +923,25 @@ its text at the field's own column, and above the field when the rows below it
 cannot hold the list; a long list is cut to the room beside the field and
 scrolls. The waiting box, the list and the reason box of one
 picker sit in that one place, so the box does not move when the server answers,
-and a resized terminal puts it back at the field. Host names are looked up
-before the deadline starts: a
+and a resized terminal puts it back at the field. What you pick or type in
+Options > AI, in **Advanced** too, is written when you press the dialog's Ok;
+Cancel leaves everything as it was: settings, key files and what the session
+uses. **Save current as...** in the provider list is a save: it writes the
+profile and its key at once, and the button says `(saved)`; under the active
+name the running address, model and key move with it.
+
+**Which server gets a key.** A key goes to the server it was typed for, and its
+key file remembers that address. A named provider uses only its own key file,
+and only for the server of its profile. With no name, `OPENAI_API_KEY` goes to
+api.openai.com, `OPENAI_BASE_URL`, `XWPE_AI_ENDPOINT` and the Endpoint you
+confirmed with Ok; settings from an earlier version keep their `AIEndpoint`. A
+Claude key from `ANTHROPIC_API_KEY` or a hand-made file goes to
+api.anthropic.com and `ANTHROPIC_BASE_URL` only, so a Claude proxy named only
+by `AIEndpoint` needs that variable or a typed key. A key held back is named in
+the pane with what to do. Type a key together with a new address and Ok moves
+both.
+
+Host names are looked up before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
 
@@ -2201,7 +2233,8 @@ project that leads out counts as outside) and judges where a path really lands:
   that says the engine could not run names the file, with the exit status and
   what to do (`could not run python3: the sandbox does not show
   ~/tools/engine.py (exit status 2). To let the engine read it, add its folder
-  /home/you/tools to Host reads (Options > AI > Advanced)`). A script right in
+  /home/you/tools to Host reads (Options > AI > Advanced), then Ok both
+  boxes`). A script right in
   the home, or in a place your credentials are kept in, is not offered for
   listing, since the listing would show the whole home or be refused: the line
   says to move it to a folder of its own and list that. Only the program of the
@@ -2578,7 +2611,7 @@ fixed setup:
 | `XWPE_AI_BACKEND` | `ollama` / `openai` / `claude` / `claudecli` / `mock` |
 | `XWPE_AI_ENDPOINT` | backend URL (e.g. `http://localhost:11434`) |
 | `XWPE_AI_MODEL` | model name/alias |
-| `XWPE_AI_KEY` | API key for the OpenAI/Claude HTTP backends |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | API key for the Claude and the OpenAI-compatible backend (which server gets it: Options > AI above) |
 | `XWPE_AI_POLICY` | `ask` / `edits` / `auto` |
 | `XWPE_AI_WEB` | `1` / `0`: web access for one session (`AIWeb`, asked once at first need, off by default). Governs the chat's and the agent's web tools, and what the browsing backends are launched with (see "Web access" above) |
 | `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 600) |

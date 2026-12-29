@@ -466,7 +466,6 @@ void wpe_write_copies_forget(WpeWindowCopies *c);
 void wpe_write_copy_remove(const char *path, const WpeFileIdentity *own);
 
 /* Text that is not a window's rows. */
-WPE_WRITE_RESULT int wpe_write_fd(int fd, const char *text, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_bytes_fd(int fd, const void *bytes, size_t len, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o);
 

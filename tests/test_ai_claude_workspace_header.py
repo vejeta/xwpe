@@ -52,6 +52,7 @@ def _ask_once(tmp_path, env_more):
            "XWPE_AI_ENDPOINT": "http://127.0.0.1:%d" % srv.server_address[1],
            "XWPE_AI_MODEL": "m", "ANTHROPIC_API_KEY": "test-key-not-real",
            "ANTHROPIC_WORKSPACE_ID": "", "ANTHROPIC_WORKSPACE_ID_FILE": ""}
+    env["ANTHROPIC_BASE_URL"] = env["XWPE_AI_ENDPOINT"]      # a Claude key goes to no other stand-in
     env.update(env_more)
     try:
         with WpeSession(str(tmp_path), "int main(void){return 0;}\n",

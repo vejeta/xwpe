@@ -99,7 +99,7 @@ def read_key_file(home, provider=None):
     if not os.path.exists(path):
         return None
     with open(path) as fh:
-        return fh.read().strip()
+        return fh.read().split("\n")[0].strip()      # line 2 names the server
 
 
 # -- driving the dialog -------------------------------------------------------
@@ -399,7 +399,7 @@ def test_advanced_cancel_changes_nothing(tmp_path):
 
 # @scenario SC-ai-options-44
 def test_host_command_persists(tmp_path):
-    # Advanced > Host command (Alt-D) + Ok writes AIHostCommand to xwperc.
+    # Advanced > Host command (Alt-D) + Ok, then the dialog's Ok, writes AIHostCommand to xwperc.
     home = str(tmp_path / "home")
     command = "agent-host --stdio"
     write_xwperc(home, ["AIBackend : 4", "AIPolicy : ask"])
@@ -414,8 +414,8 @@ def test_host_command_persists(tmp_path):
         type_text(s, command)
         assert command in row_with(s.display(), "Host command"), \
             "the command did not land in the Host command field"
-        press_ok(s)                                  # Ok the sub-dialog (saves)
-        leave_dialog_if_open(s)
+        press_ok(s)                                  # Ok the sub-dialog
+        press_ok(s)                                  # Ok the dialog, which saves
     saved = read_xwperc(home)
     assert xwperc_value(saved, "AIHostCommand") == command, \
         "the host command was not persisted:\n" + saved

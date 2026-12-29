@@ -31,6 +31,7 @@
 
 #include "we_ai.h"
 #include "we_ai_http.h"
+#include "we_ai_egress.h"   /* the address of a configuration that names no server */
 #include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
 #include "we_testseam.h"     /* the one hold on a fifo for the test backend */
@@ -51,7 +52,7 @@
 #include "we_ai_live.h"  /* the phases and verdicts of a wait */
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
-static char *ai_read_first_line(const char *path); /* defined below; used early */
+static void ai_notes_from_settings(void);         /* defined below; used early */
 
 /* ----- configuration globals (defaults chosen so an empty config works) --- */
 int   e_ai_backend  = WPE_AI_OLLAMA;
@@ -95,6 +96,8 @@ char *e_ai_provider = NULL;            /* active provider profile name, or NULL 
 char *e_ai_key      = NULL;            /* OpenAI key typed in the dialog this
                                           session; overrides the key files/env so
                                           Alt-M works before the provider is saved */
+char *e_ai_key_for  = NULL;            /* the address e_ai_key was typed for     */
+int   e_ai_key_claude = 0;             /* e_ai_key was typed for the Claude API  */
 
 /* ---- provider profiles: named OpenAI-compatible endpoints ---------------- */
 static struct wpe_ai_provider *g_ai_providers;
@@ -138,6 +141,21 @@ void wpe_ai_provider_set(const char *name, const char *endpoint,
  free(p->endpoint); p->endpoint = ai_strdup(endpoint);
  free(p->model);    p->model    = ai_strdup(model  ? model  : "");
  free(p->cafile);   p->cafile   = ai_strdup(cafile ? cafile : "");
+}
+
+void wpe_ai_provider_forget(const char *name)
+{
+ int i;
+ for (i = 0; name && i < g_ai_provider_n; i++) {
+  if (strcmp(g_ai_providers[i].name, name) != 0) continue;
+  free(g_ai_providers[i].name);
+  free(g_ai_providers[i].endpoint);
+  free(g_ai_providers[i].model);
+  free(g_ai_providers[i].cafile);
+  g_ai_provider_n--;
+  memmove(&g_ai_providers[i], &g_ai_providers[i + 1], (size_t)(g_ai_provider_n - i) * sizeof *g_ai_providers);
+  return;
+ }
 }
 
 int wpe_ai_provider_name_usable(const char *name)
@@ -1727,9 +1745,14 @@ void wpe_ai_cfg_user_changed(enum wpe_ai_cfg_key key)
 static void ai_config_bake_defaults(void)
 {
  if (!e_ai_endpoint)
-  e_ai_endpoint = ai_strdup("http://localhost:11434");
+  e_ai_endpoint = ai_strdup(WPE_OLLAMA_DEFAULT_ENDPOINT);
  if (!e_ai_model)
   e_ai_model = ai_strdup("");
+}
+
+int wpe_ai_endpoint_untouched(void)
+{
+ return e_ai_endpoint && strcmp(e_ai_endpoint, WPE_OLLAMA_DEFAULT_ENDPOINT) == 0;
 }
 
 static void ai_config_apply_env_sizes(void);
@@ -2151,6 +2174,7 @@ void wpe_ai_config_init(void)
  wpe_contain_ollama_endpoint_set(ai_endpoint_now);
  ai_config_bake_defaults();
  ai_file_remember_all();
+ ai_notes_from_settings();       /* before the environment: the addresses are the settings' own */
  ai_config_apply_env();
 
  /* Both the file and the env overrides are in now -- drop a model that cannot
@@ -2246,22 +2270,16 @@ char *wpe_ai_ollama_address(const char *url, int left_over, const char **why)
  return instead;
 }
 
-/* The key file's name in the configuration folder, without a provider. */
-#define AI_KEY_FILE_BASE "openai-api-key"
-
 /**
- * ai_key_leaf - The name of a provider's key file.
- * @provider: the profile, or NULL or "" for the generic file; @out/@n: receive it.
+ * ai_key_leaf - The name of a key file.
+ * @claude: 1 for the Claude API's; @provider: the profile, or NULL or "" for none; @out/@n: receive it.
  * Return: 0, or -1 when it does not fit.
  */
-static int ai_key_leaf(const char *provider, char *out, size_t n)
+static int ai_key_leaf(int claude, const char *provider, char *out, size_t n)
 {
- if (provider && *provider) {
-  if (wpe_fmt_whole(out, n, "%s-%s", AI_KEY_FILE_BASE, provider) != WPE_FMT_OK)
-   return -1;
-  return 0;
- }
- if (wpe_fmt_whole(out, n, "%s", AI_KEY_FILE_BASE) != WPE_FMT_OK)
+ int named = !claude && provider && *provider;
+ if (wpe_fmt_whole(out, n, "%s%s%s", claude ? WPE_AI_FILE_ANTHROPIC : WPE_AI_FILE_OPENAI,
+                   named ? "-" : "", named ? provider : "") != WPE_FMT_OK)
   return -1;
  return 0;
 }
@@ -2282,26 +2300,30 @@ static int ai_config_file(const char *leaf, char *out, size_t n)
  return wpe_path_join(out, n, dir, leaf);
 }
 
+/* The second line of a key file: the address its key is for. */
+#define AI_KEY_FOR_LEAD "# for "
+
 /**
- * wpe_ai_write_openai_key - Keep the OpenAI key typed in the settings dialog.
- * @provider: the profile (NULL or "" for the generic file); @key: the key;
- * @o: receives why it was not kept.
+ * wpe_ai_write_key - Keep a key typed in the settings dialog, with the address it was typed for.
+ * @claude: 1 for a Claude API key; @provider: the profile (NULL or "" for none); @key: the key;
+ * @address: the server it is for; @o: receives why it was not kept.
  * Return: 0 when the file holds the key, -1 when not.
  *
- * What the user gets: the key is in <config folder>/openai-api-key[-<provider>],
- * a new file readable by you alone from its first byte.  A link at that name,
- * or a file of another user, is never written through (the key would land in
+ * What the user gets: the key is in <config folder>/openai-api-key[-<provider>] or anthropic-api-key,
+ * a new file readable by you alone from its first byte, and it says which server the key may go to.
+ * A link at that name, or a file of another user, is never written through (the key would land in
  * whatever file the link names), and the dialog says so.
  */
-int wpe_ai_write_openai_key(const char *provider, const char *key, WpeWriteOutcome *o)
+int wpe_ai_write_key(int claude, const char *provider, const char *key, const char *address, WpeWriteOutcome *o)
 {
  char leaf[WPE_NAME_SIZE], *text;
- int rc;
+ int rc, addressed = address && *address && !strpbrk(address, "\r\n");
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  o->err = EINVAL;
- if (!key || ai_key_leaf(provider, leaf, sizeof leaf) != 0) return -1;
- text = wpe_fmt_dup("%s\n", key);
+ if (!key || ai_key_leaf(claude, provider, leaf, sizeof leaf) != 0) return -1;
+ text = wpe_fmt_dup("%s\n%s%s%s", key, addressed ? AI_KEY_FOR_LEAD : "", addressed ? address : "",
+                    addressed ? "\n" : "");
  if (!text) {
   o->err = ENOMEM;
   return -1;
@@ -2311,16 +2333,73 @@ int wpe_ai_write_openai_key(const char *provider, const char *key, WpeWriteOutco
  return rc;
 }
 
-/* Read the stored OpenAI key for a provider from its file (NULL/"" => the generic
- * file), for showing in the settings dialog so the user can see a key is set.
- * Does NOT consult the environment (that is a runtime override, not the stored
- * key).  Returns a malloc'd string or NULL. */
-char *wpe_ai_read_openai_key_file(const char *provider)
+/** ai_key_line - The line of @len bytes at @text without the blanks at its end (free it), or NULL. */
+static char *ai_key_line(const char *text, size_t len)
 {
- char leaf[WPE_NAME_SIZE], path[WPE_PATH_SIZE];
- if (ai_key_leaf(provider, leaf, sizeof leaf) != 0) return NULL;
+ while (len && (text[len-1] == '\r' || text[len-1] == ' ' || text[len-1] == '\t')) len--;
+ return len ? wpe_fmt_dup_bytes(text, len) : NULL;
+}
+
+/** ai_key_for_line - The address named by the second line of a key file's @text (free it), or NULL. */
+static char *ai_key_for_line(const char *text)
+{
+ const char *second = strchr(text, '\n');
+
+ if (!second || strncmp(second + 1, AI_KEY_FOR_LEAD, strlen(AI_KEY_FOR_LEAD)) != 0)
+  return NULL;
+ second += 1 + strlen(AI_KEY_FOR_LEAD);
+ return ai_key_line(second, strcspn(second, "\n"));
+}
+
+/**
+ * ai_read_key_path - The key of the file at @path, and the address the file names for it.
+ * @address: receives the address (free it) or NULL; may be NULL.
+ *
+ * A name that holds a pipe or a terminal gives no key and never waits for one: the file is judged before
+ * a byte is read and is refused when it is not a regular file or is over a megabyte.
+ * Return: the first line (free it), or NULL when the file cannot be read or is blank.
+ */
+static char *ai_read_key_path(const char *path, char **address)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("key file");
+ WpeReadOutcome o;
+ size_t len = 0;
+ char *text = wpe_read_text(path, &ask, &len, &o), *key;
+
+ if (address) *address = NULL;
+ if (!text) return NULL;
+ key = ai_key_line(text, strcspn(text, "\n"));
+ if (key && address) *address = ai_key_for_line(text);
+ free(text);
+ return key;
+}
+
+/** ai_read_key_leaf - ai_read_key_path for the file @leaf of the configuration folder. */
+static char *ai_read_key_leaf(const char *leaf, char **address)
+{
+ char path[WPE_PATH_SIZE];
+ if (address) *address = NULL;
  if (ai_config_file(leaf, path, sizeof path) != 0) return NULL;
- return ai_read_first_line(path);
+ return ai_read_key_path(path, address);
+}
+
+/* The stored key of a provider (NULL/"" => the unnamed file) or of the Claude API, whatever address it is
+ * for.  Does NOT consult the environment.  Returns a malloc'd string or NULL. */
+char *wpe_ai_read_key_file(int claude, const char *provider)
+{
+ char leaf[WPE_NAME_SIZE];
+ if (ai_key_leaf(claude, provider, leaf, sizeof leaf) != 0) return NULL;
+ return ai_read_key_leaf(leaf, NULL);
+}
+
+/** wpe_ai_key_file_lacks_address - Is there a key file @leaf that does not name its server itself? */
+int wpe_ai_key_file_lacks_address(const char *leaf)
+{
+ char *address = NULL, *key = ai_read_key_leaf(leaf, &address);
+ int lacks = key && !address;
+ free(key);
+ free(address);
+ return lacks;
 }
 
 /* Build the request path for a backend, honouring the endpoint's path prefix.
@@ -2356,46 +2435,25 @@ static char *ai_chat_path(int backend)
  }
 }
 
-#define AI_KEY_FILE_WHAT "key file"
-
-/**
- * ai_read_first_line - The first line of a key file, trimmed.
- * @path: the file the user named.
- *
- * A name that holds a pipe or a terminal gives no key and never waits for
- * one: the file is judged before a byte is read and is refused when it is
- * not a regular file or is over a megabyte.
- * Return: the line (free it), or NULL when the file cannot be read or is
- * blank.
- */
-static char *ai_read_first_line(const char *path)
-{
- WpeReadAsk ask = WPE_READ_ASK_CONFIG(AI_KEY_FILE_WHAT);
- WpeReadOutcome o;
- size_t len = 0;
- char *text = wpe_read_text(path, &ask, &len, &o), *line = NULL;
- if (!text) return NULL;
- len = strcspn(text, "\n");
- while (len && (text[len-1] == '\r' || text[len-1] == ' ' || text[len-1] == '\t')) len--;
- if (len) line = wpe_fmt_dup_bytes(text, len);
- free(text);
- return line;
-}
-
-/* Resolve an API key by the expectable convention: the standard env var first
- * (e.g. ANTHROPIC_API_KEY), then <ENV>_FILE, then the XDG config file
- * $XDG_CONFIG_HOME/xwpe/<file_base> (default ~/.config/xwpe/<file_base>).
- * Returns malloc'd key or NULL. */
-static char *ai_get_api_key(const char *env_name, const char *file_base)
+/** ai_variable_value - What <env_name> or the file <env_name>_FILE gives (free it), or NULL. */
+static char *ai_variable_value(const char *env_name)
 {
  const char *e = getenv(env_name);
- char fenv[80], path[WPE_PATH_SIZE];
+ char fenv[80];
  if (e && *e) return ai_strdup(e);
- snprintf(fenv, sizeof fenv, "%s_FILE", env_name);
+ (void) WPE_FMT_SHOWN(fenv, "%s_FILE", env_name);
  e = getenv(fenv);
- if (e && *e) { char *k = ai_read_first_line(e); if (k) return k; }
- if (ai_config_file(file_base, path, sizeof path) != 0) return NULL;
- return ai_read_first_line(path);
+ return e && *e ? ai_read_key_path(e, NULL) : NULL;
+}
+
+/* Resolve a value by the expectable convention: the standard env var first
+ * (e.g. ANTHROPIC_WORKSPACE_ID), then <ENV>_FILE, then the XDG config file
+ * $XDG_CONFIG_HOME/xwpe/<file_base> (default ~/.config/xwpe/<file_base>).
+ * Returns malloc'd value or NULL. */
+static char *ai_get_api_key(const char *env_name, const char *file_base)
+{
+ char *v = ai_variable_value(env_name);
+ return v ? v : ai_read_key_leaf(file_base, NULL);
 }
 
 #define AI_HEADER_CHAR_MIN 0x20   /* below: control characters, CR and LF */
@@ -2446,35 +2504,224 @@ static int ai_add_workspace_header(char *hdrs[], int n, int max)
  return n;
 }
 
-/* Room for the host named in the line that refuses a key. */
+/* Room for the host named in a line about a key. */
 #define AI_KEY_HOST_SHOWN 256
+#define AI_HTTP_STATUS_UNAUTHORIZED 401
+#define AI_HTTP_STATUS_FORBIDDEN    403
+#define AI_WHERE_TO_TYPE "the API key field of Options > AI, then Ok"
+/* Room for the sentence that says no key was sent. */
+#define AI_NO_KEY_ROOM 512
+
+/** ai_shown_server - The host and port of @url as a line for the user names them, else @url itself. */
+static void ai_shown_server(const char *url, char *out, size_t n)
+{
+ char host[AI_KEY_HOST_SHOWN];
+ int port = 0, https = 0;
+
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host, &port, &https, NULL, 0) == 0)
+  wpe_http_hostport(out, n, host, port);
+ else
+  (void) wpe_fmt_shown(out, n, "%s", url ? url : "");
+}
 
 /**
- * ai_backend_key - The API key a backend would send, from where the user keeps it.
- * @backend: WPE_AI_OPENAI or WPE_AI_CLAUDE.
- *
- * OpenAI-style: the key typed in the dialog this session (so Alt-M works
- * before the provider is saved), then the provider profile's own key file
- * (openai-api-key-<name>, so Groq/Proton/... each carry a distinct key), then
- * the generic OPENAI_API_KEY / openai-api-key.  Anthropic-style:
- * ANTHROPIC_API_KEY / anthropic-api-key.
- * Return: the key (malloc'd), or NULL when the backend has none.
+ * ai_key_held_words - The line that says which key stayed behind and how to send it.
+ * @claude: 1 for the Claude API; @whose: the provider's name, else the key file's; @url: where the request
+ * goes; @held: what the rule held back; @out/@n: receive the line, "" when nothing was held.
  */
-static char *ai_backend_key(int backend)
+static void ai_key_held_words(int claude, const char *whose, const char *url, const WpeAiKeyHeld *held,
+                              char *out, size_t n)
 {
- char *k = NULL;
- if (backend == WPE_AI_OPENAI) {
-  if (e_ai_key && *e_ai_key) k = ai_strdup(e_ai_key);
-  if (!k && e_ai_provider && *e_ai_provider) {
-   char base[160];
-   if (wpe_fmt_whole(base, WPE_FMT_ARRAY_SIZE(base), "openai-api-key-%s", e_ai_provider) == WPE_FMT_OK)
-    k = ai_get_api_key("OPENAI_API_KEY", base);
-  }
-  if (!k) k = ai_get_api_key("OPENAI_API_KEY", "openai-api-key");
- } else if (backend == WPE_AI_CLAUDE) {
-  k = ai_get_api_key("ANTHROPIC_API_KEY", "anthropic-api-key");
+ char to[AI_KEY_HOST_SHOWN + 8], owner[AI_KEY_HOST_SHOWN + 8];
+
+ (void) wpe_fmt_shown(out, n, "%s", "");
+ if (held->from == WPE_AI_KEY_NONE) return;
+ ai_shown_server(url, to, sizeof to);
+ if (held->from == WPE_AI_KEY_VARIABLE && !claude)
+  (void) wpe_fmt_shown(out, n, WPE_AI_VAR_OPENAI " was not sent to %s: press Ok in Options > AI to send it there", to);
+ else if (claude && !held->for_server && held->from != WPE_AI_KEY_TYPED)
+  (void) wpe_fmt_shown(out, n, "%s was not sent to %s, only to api.anthropic.com: set ANTHROPIC_BASE_URL, "
+                       "or type a key for %s in Options > AI",
+                       held->from == WPE_AI_KEY_VARIABLE ? WPE_AI_VAR_ANTHROPIC : whose, to, to);
+ else if (held->for_server) {
+  ai_shown_server(held->for_server, owner, sizeof owner);
+  (void) wpe_fmt_shown(out, n, "the key saved for %s is for %s: type one for this address in " AI_WHERE_TO_TYPE,
+                       whose, owner);
+ } else
+  (void) wpe_fmt_shown(out, n, "the key saved for %s was not sent to %s: type one for this address in "
+                       AI_WHERE_TO_TYPE, whose, to);
+}
+
+/* What ai_key_pick_at looks at beside the key file. */
+#define AI_KEY_TYPED_TOO    1     /* the key typed this session */
+#define AI_KEY_VARIABLE_TOO 2     /* the key variable */
+
+/**
+ * ai_key_pick_at - The one key that may go to the server of @url, from where the user keeps them.
+ * @claude: 1 for the Claude API; @provider: the active profile or NULL; @sources: AI_KEY_TYPED_TOO,
+ * AI_KEY_VARIABLE_TOO, the sources that count beside the key file; @url: where the request goes;
+ * @words/@n: receive the line about a key held back, or ""; @words may be NULL.
+ *
+ * What the user gets: a key reaches the server it was typed for or the one they confirmed, and no other.
+ * Return: the key (free it), or NULL when none may go there.
+ */
+static char *ai_key_pick_at(int claude, const char *provider, int sources, const char *url,
+                            char *words, size_t n)
+{
+ const struct wpe_ai_provider *p;
+ WpeAiKeyFacts f;
+ WpeAiKeyHeld held;
+ char leaf[WPE_NAME_SIZE], *variable, *file_key, *file_for = NULL, *key = NULL;
+ const char *name = !claude && provider && *provider ? provider : NULL, *picked;
+
+ if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
+ if (ai_key_leaf(claude, name, leaf, sizeof leaf) != 0) return NULL;
+ p = name ? wpe_ai_provider_find(name) : NULL;
+ variable = NULL;
+ if (sources & AI_KEY_VARIABLE_TOO)
+  variable = ai_variable_value(claude ? WPE_AI_VAR_ANTHROPIC : WPE_AI_VAR_OPENAI);
+ file_key = ai_read_key_leaf(leaf, &file_for);
+ memset(&f, 0, sizeof f);
+ f.claude = claude;
+ f.name = name;
+ f.typed = (sources & AI_KEY_TYPED_TOO) ? e_ai_key : NULL;
+ f.typed_for = e_ai_key_for;
+ f.typed_claude = e_ai_key_claude;
+ f.variable = variable;
+ f.variable_note = wpe_ai_note_get(WPE_AI_VAR_OPENAI);
+ f.file_key = file_key;
+ f.file_for = file_for;
+ f.file_note = wpe_ai_note_get(leaf);
+ f.profile_at = p && p->endpoint && *p->endpoint ? p->endpoint : NULL;
+ f.loaded_at = wpe_ai_loaded_endpoint();
+ f.base = getenv(claude ? "ANTHROPIC_BASE_URL" : "OPENAI_BASE_URL");
+ f.env_endpoint = getenv("XWPE_AI_ENDPOINT");
+ picked = wpe_ai_key_pick(&f, url, &held);
+ if (picked)
+  key = ai_strdup(picked);
+ else if (words && n)
+  ai_key_held_words(claude, name ? name : leaf, url, &held, words, n);
+ free(variable);
+ free(file_key);
+ free(file_for);
+ return key;
+}
+
+char *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed)
+{
+ return ai_key_pick_at(0, provider, with_typed ? AI_KEY_TYPED_TOO : 0, endpoint, NULL, 0);
+}
+
+int wpe_ai_openai_variable_set(void)
+{
+ char *value = ai_variable_value(WPE_AI_VAR_OPENAI);
+ int set = value != NULL;
+
+ free(value);
+ return set;
+}
+
+/** ai_backend_key - ai_key_pick_at for what @backend asks of @url under the settings of now. */
+static char *ai_backend_key(int backend, const char *url, char *words, size_t n)
+{
+ if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
+ if (backend != WPE_AI_OPENAI && backend != WPE_AI_CLAUDE) return NULL;
+ return ai_key_pick_at(backend == WPE_AI_CLAUDE, e_ai_provider, AI_KEY_TYPED_TOO | AI_KEY_VARIABLE_TOO, url,
+                       words, n);
+}
+
+/* The most servers a session remembers having told the user about. */
+#define AI_KEY_SAID_MAX 16
+
+/** ai_key_held_say - Put @words about a key held back from @url in the pane, once a session for a server. */
+static void ai_key_held_say(const char *url, const char *words)
+{
+ static char *said[AI_KEY_SAID_MAX];
+ static int next;
+ int i;
+
+ if (!words[0] || !url || !*url) return;
+ for (i = 0; i < AI_KEY_SAID_MAX; i++)
+  if (wpe_ai_same_server(said[i], url)) return;
+ free(said[next]);
+ said[next] = ai_strdup(url);
+ next = (next + 1) % AI_KEY_SAID_MAX;
+ wpe_ai_trace("key held back: %s", words);
+ if (WpeEditor && WpeEditor->f[WpeEditor->mxedt])
+  wpe_ai_pane_note(WpeEditor->f[WpeEditor->mxedt], words);
+}
+
+void wpe_ai_key_held_tell(void)
+{
+ char words[AI_NO_KEY_ROOM];
+ char *key = ai_backend_key(e_ai_backend, e_ai_endpoint, words, sizeof words);
+
+ free(key);
+ ai_key_held_say(e_ai_endpoint, words);
+}
+
+/** ai_note_provider - Note where the key file of profile @name went, when it does not say so itself. */
+static void ai_note_provider(const char *name, const char *profile_at, int unclear)
+{
+ char leaf[WPE_NAME_SIZE];
+
+ if (name && *name && ai_key_leaf(0, name, leaf, sizeof leaf) == 0 && wpe_ai_key_file_lacks_address(leaf))
+  wpe_ai_note_provider_loaded(leaf, profile_at && *profile_at ? profile_at : NULL, unclear);
+}
+
+/** ai_notes_from_settings - Give the keys the settings were loaded with the address they were used at. */
+static void ai_notes_from_settings(void)
+{
+ const char *active = e_ai_provider ? e_ai_provider : "";
+ int i, old = wpe_ai_notes_loaded(e_ai_backend == WPE_AI_OPENAI, active);
+
+ for (i = 0; i < wpe_ai_provider_count(); i++) {
+  const struct wpe_ai_provider *p = wpe_ai_provider_get(i);
+  ai_note_provider(p->name, p->endpoint, old && strcmp(p->name, active) == 0);
  }
- return k;
+ if (!wpe_ai_provider_find(active))
+  ai_note_provider(active, NULL, old);
+}
+
+void wpe_ai_note_ok(void)
+{
+ const char *env = getenv("XWPE_AI_ENDPOINT"), *noted = wpe_ai_note_get(WPE_AI_VAR_OPENAI);
+
+ if (e_ai_backend != WPE_AI_OPENAI || (e_ai_provider && *e_ai_provider) || !e_ai_endpoint || !*e_ai_endpoint)
+  return;
+ if (e_ai_key && *e_ai_key && !e_ai_key_claude && wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
+  if (wpe_ai_same_server(noted, e_ai_endpoint))
+   wpe_ai_note_set(WPE_AI_VAR_OPENAI, "");   /* the typed one is the key of this server from now on */
+  return;
+ }
+ if (wpe_ai_same_server(env, e_ai_endpoint))
+  return;
+ wpe_ai_note_set(WPE_AI_VAR_OPENAI, e_ai_endpoint);
+ noted = wpe_ai_note_get(WPE_AI_FILE_OPENAI);
+ if ((!noted || !*noted) && wpe_ai_key_file_lacks_address(WPE_AI_FILE_OPENAI))
+  wpe_ai_note_set(WPE_AI_FILE_OPENAI, e_ai_endpoint);
+}
+
+/**
+ * ai_no_key_words - Why a request went without a key, for a server that refused it.
+ * @backend: the backend asked; @status: the server's answer; @out/@n: receive "" or the sentence, led by "; ".
+ *
+ * What the user gets: a refusal of a request whose key stayed behind names the key and how to send it, and
+ * one from a provider that has no key at all says where to type one.
+ */
+static void ai_no_key_words(int backend, int status, char *out, size_t n)
+{
+ char *k, words[AI_NO_KEY_ROOM];
+
+ (void) wpe_fmt_shown(out, n, "%s", "");
+ if (status != AI_HTTP_STATUS_UNAUTHORIZED && status != AI_HTTP_STATUS_FORBIDDEN) return;
+ if (backend != WPE_AI_OPENAI && backend != WPE_AI_CLAUDE) return;
+ k = ai_backend_key(backend, e_ai_endpoint, words, sizeof words);
+ if (k) { free(k); return; }
+ if (words[0])
+  (void) wpe_fmt_shown(out, n, "; %s", words);
+ else if (backend == WPE_AI_OPENAI && e_ai_provider && *e_ai_provider)
+  (void) wpe_fmt_shown(out, n, "; no key is saved for %s: type it in " AI_WHERE_TO_TYPE, e_ai_provider);
 }
 
 /**
@@ -2488,15 +2735,15 @@ static char *ai_backend_key(int backend)
  * Return: 1 when the key must not be sent (the line says so and how to fix
  * it), else 0.
  */
-static int ai_key_refusal(int backend, char *why, size_t whysz)
+static int ai_key_refusal(int backend, const char *url, char *why, size_t whysz)
 {
  char host[AI_KEY_HOST_SHOWN];
  char shown[AI_KEY_HOST_SHOWN + 2];
- char *k = ai_backend_key(backend);
+ char *k = ai_backend_key(backend, url, NULL, 0);
  int refuse;
  if (!k) return 0;
  free(k);
- refuse = !wpe_http_endpoint_may_carry_key(e_ai_endpoint, host, sizeof host);
+ refuse = !wpe_http_endpoint_may_carry_key(url, host, sizeof host);
  wpe_http_hostport(shown, sizeof shown, host, 0);
  if (refuse && why && whysz)
   (void) wpe_fmt_shown(why, whysz,
@@ -2506,24 +2753,27 @@ static int ai_key_refusal(int backend, char *why, size_t whysz)
  return refuse;
 }
 
-/* Fill hdrs[] (NULL-terminated) with malloc'd "Key: Value" strings; count.
-   A key that must not cross to this endpoint in clear is left out, so no
-   request can carry it there even when its caller did not check first. */
-static int ai_headers(int backend, char *hdrs[], int max)
+/* Fill hdrs[] (NULL-terminated) with malloc'd "Key: Value" strings for a request to @url; count.
+   The one sender of a key: it gets only the one that may go to the server of @url, one that must not
+   cross to it in clear is left out too; wpe_ai_key_held_tell says when a key stayed behind. */
+static int ai_headers(int backend, const char *url, char *hdrs[], int max)
 {
- int n = 0;
+ int n = 0, carries = 0;
  char *k = NULL;
  if (n < max) hdrs[n++] = ai_strdup("Content-Type: application/json");
  if (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE) {
-  if (!ai_key_refusal(backend, NULL, 0)) k = ai_backend_key(backend);
+  k = ai_backend_key(backend, url, NULL, 0);
+  if (k && ai_key_refusal(backend, url, NULL, 0)) { free(k); k = NULL; }
   /* A key goes whole, however long: a token of a login service can be some thousand bytes. */
-  if (k && n < max)
+  if (k && n < max) {
    hdrs[n++] = backend == WPE_AI_OPENAI ? wpe_fmt_dup("Authorization: Bearer %s", k) : wpe_fmt_dup("x-api-key: %s", k);
+   carries = 1;
+  }
   free(k);
  }
  if (backend == WPE_AI_CLAUDE) {
   if (n < max) hdrs[n++] = ai_strdup("anthropic-version: 2023-06-01");
-  n = ai_add_workspace_header(hdrs, n, max);
+  if (carries) n = ai_add_workspace_header(hdrs, n, max);   /* it belongs to the key's account */
  }
  hdrs[n] = NULL;
  return n;
@@ -3547,7 +3797,7 @@ int wpe_ai_preflight_start(int backend, wpe_ai_reached_fn done, void *ud,
     "Claude Code CLI not found - install `claude` and log in (claude auth)");
   return WPE_AI_REACH_FAILED;
  }
- if (ai_key_refusal(backend, errbuf, errsz))
+ if (ai_key_refusal(backend, e_ai_endpoint, errbuf, errsz))
   return WPE_AI_REACH_FAILED;
  r = calloc(1, sizeof *r);
  if (!r) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return WPE_AI_REACH_FAILED; }
@@ -3609,16 +3859,16 @@ static int ai_json_error_reason(const char *body, char *out, size_t sz)
 }
 
 /*
- * ai_endpoint_hostport - "host:port" of the configured endpoint.
- * @out: destination; @sz: its size.
+ * ai_endpoint_hostport - "host:port" of an endpoint.
+ * @url: the endpoint asked, or NULL; @out: destination; @sz: its size.
  */
-static void ai_endpoint_hostport(char *out, size_t sz)
+static void ai_endpoint_hostport(const char *url, char *out, size_t sz)
 {
  char host[256];
  int port = 0, https = 0;
- if (wpe_http_parse_url(e_ai_endpoint ? e_ai_endpoint : "", host, sizeof host,
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host,
                         &port, &https, NULL, 0) != 0) {
-  snprintf(out, sz, "%s", e_ai_endpoint ? e_ai_endpoint : "?");
+  snprintf(out, sz, "%s", url ? url : "?");
   return;
  }
  wpe_http_hostport(out, sz, host, port);
@@ -3627,18 +3877,18 @@ static void ai_endpoint_hostport(char *out, size_t sz)
 /*
  * ai_listing_http_error - Say why the server refused the model listing.
  * @status: the HTTP status; @body: the reply; @phrase: the status line's words;
- * @errbuf, @errsz: destination.
+ * @asked: the endpoint that was asked; @errbuf, @errsz: destination.
  *
  * A refused listing read "no models found", which sent the user looking for
  * models instead of fixing the key: the line now reads "HTTP 401 from
  * host:port: <the server's reason>".
  */
 static void ai_listing_http_error(int status, const char *body, const char *phrase,
-                                  char *errbuf, size_t errsz)
+                                  const char *asked, char *errbuf, size_t errsz)
 {
  char where[300], reason[300];
  if (!errbuf || !errsz) return;
- ai_endpoint_hostport(where, sizeof where);
+ ai_endpoint_hostport(asked, where, sizeof where);
  if (!ai_json_error_reason(body, reason, sizeof reason)) {
   if (phrase && *phrase)
    snprintf(reason, sizeof reason, "%s", phrase);
@@ -3646,6 +3896,17 @@ static void ai_listing_http_error(int status, const char *body, const char *phra
    snprintf(reason, sizeof reason, "no reason given");
  }
  (void) wpe_fmt_shown(errbuf, errsz, "HTTP %d from %s: %s", status, where, reason);
+}
+
+int wpe_ai_listing_wants_key(const char *why)
+{
+ /* The head ai_listing_http_error writes for the two statuses that ask for a key. */
+ static const char *const heads[] = { "HTTP 401 ", "HTTP 403 " };
+ size_t i;
+ for (i = 0; why && i < sizeof heads / sizeof heads[0]; i++)
+  if (strncmp(why, heads[i], strlen(heads[i])) == 0)
+   return 1;
+ return 0;
 }
 
 int wpe_ai_list_models_now(int backend, char **names, int max)
@@ -3679,10 +3940,16 @@ int wpe_ai_list_models_now(int backend, char **names, int max)
 /* Room for the reason a listing gave no names. */
 #define AI_LISTING_WHY_MAX 400
 
+/* The path a server found on this machine is asked for its models at: the OpenAI shape's. */
+#define AI_PROBE_PATH "/v1/models"
+/* And the most that is read of its answer: what holds a port may be no model server, and send without end. */
+#define AI_PROBE_BYTES_MAX (1024 * 1024)
+
 struct wpe_ai_listing {
  wpe_http_get   *get;
  int             backend;
  char           *path;
+ char           *asked;       /* the endpoint it was started at: the reason names it */
  int             nh;
  wpe_ai_models_fn done;
  void           *ud;
@@ -3692,6 +3959,7 @@ struct wpe_ai_listing {
 static void ai_listing_free(struct wpe_ai_listing *l)
 {
  free(l->path);
+ free(l->asked);
  free(l);
 }
 
@@ -3703,11 +3971,12 @@ static void ai_listing_free(struct wpe_ai_listing *l)
  *
  * What the user gets: a name with a line break or another control byte is
  * never offered, so it can never be picked and saved as a line of the option
- * file that then reads as other settings.  The reason is in the trace.
+ * file that then reads as other settings, and neither is a name of blanks
+ * only, which would show as nothing.  The reason is in the trace.
  */
 static char *ai_listed_name_copy(const char *name, size_t len)
 {
- if (strlen(name) != len || !wpe_optline_name_ok(name)) {
+ if (strlen(name) != len || !wpe_optline_name_ok(name) || strspn(name, " ") == len) {
   wpe_ai_trace("model listing: a name with a control byte or no name was left out");
   return NULL;
  }
@@ -3789,7 +4058,12 @@ static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got 
   return -1;
  }
  if (got->status >= AI_HTTP_STATUS_ERROR_MIN) {
-  ai_listing_http_error(got->status, got->body, got->phrase, why, whysz);
+  ai_listing_http_error(got->status, got->body, got->phrase, l->asked, why, whysz);
+  if (wpe_ai_same_server(l->asked, e_ai_endpoint)) {
+   char no_key[AI_NO_KEY_ROOM];
+   ai_no_key_words(l->backend, got->status, no_key, sizeof no_key);
+   ai_append_shown(why, whysz, no_key);
+  }
   return -1;
  }
  return ai_listing_names(l->backend, got->body, names, why, whysz);
@@ -3809,6 +4083,8 @@ static void ai_listing_trace(const char *path, int rc, int status, int nh,
               body ? body : "(null)");
 }
 
+static const char *ai_list_maker(const char *body);
+
 /**
  * ai_listing_got - The listing's GET ended: hand the names to the owner.
  * @got: how it ended; @ud: the listing.
@@ -3825,32 +4101,57 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
   rc = -1;
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
                   got->how == WPE_HTTP_GOT_DONE ? got->body : NULL);
+ if (n < 0 && !got->status)
+  n = WPE_AI_LIST_SILENT;
  l->get = NULL;
- l->done(n, names, why, l->ud);
+ l->done(n, names, why, n > 0 && l->backend == WPE_AI_OPENAI ? ai_list_maker(got->body) : "", l->ud);
  for (i = 0; i < n; i++)
   free(names[i]);
  free(names);
  ai_listing_free(l);
 }
 
-wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
+/**
+ * ai_listing_path - The path a list of models is asked at (free it).
+ * @backend: whose list; @probe: 1 for a server found on this machine, which is asked at its own path and
+ * not at the one behind the settings' endpoint.  Return: the path, or NULL out of memory.
+ */
+static char *ai_listing_path(int backend, int probe)
+{
+ if (probe) return ai_strdup(AI_PROBE_PATH);
+ return ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
+}
+
+wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz)
 {
  struct wpe_ai_listing *l = calloc(1, sizeof *l);
  char *hdrs[AI_LIST_HEADERS_MAX + 1];
- int i;
- if (!l) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
- if (ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
+ int i, probe = endpoint != NULL, deadline = probe ? WPE_AI_FIND_DEADLINE_MS : WPE_AI_LIST_DEADLINE_MS;
+ size_t most = probe ? AI_PROBE_BYTES_MAX : 0;      /* 0: the settings' server may answer as much as it has */
+ if (!l) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); return NULL; }
+ if (!probe && ai_key_refusal(backend, e_ai_endpoint, errbuf, errsz)) { free(l); return NULL; }
  l->backend = backend;
  l->done = done;
  l->ud = ud;
- l->path = ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
- if (!l->path) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); free(l); return NULL; }
- l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
+ l->path = ai_listing_path(backend, probe);
+ l->asked = ai_strdup(probe ? endpoint : e_ai_endpoint ? e_ai_endpoint : "");
+ if (!l->path || !l->asked) {
+  if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
+  ai_listing_free(l);
+  return NULL;
+ }
+ /* The key belongs to the server the settings name: one that was only found listening is sent none. */
+ if (probe) {
+  hdrs[0] = ai_strdup("Content-Type: application/json");
+  l->nh = hdrs[0] ? 1 : 0;
+ } else {
+  l->nh = ai_headers(backend, e_ai_endpoint, hdrs, AI_LIST_HEADERS_MAX);
+ }
  hdrs[l->nh] = NULL;
  if (errbuf && errsz) errbuf[0] = '\0';
- l->get = wpe_http_get_start(e_ai_endpoint, l->path, (const char *const *)hdrs,
-                             WPE_AI_LIST_DEADLINE_MS, 0, ai_listing_got, l,
+ l->get = wpe_http_get_start(probe ? endpoint : e_ai_endpoint, l->path, (const char *const *)hdrs,
+                             deadline, most, ai_listing_got, l,
                              errbuf, errsz);
  for (i = 0; i < l->nh; i++) free(hdrs[i]);
  if (!l->get) {
@@ -4066,6 +4367,37 @@ static int ai_profile_list_is_llamacpp(struct json_object *o)
 }
 
 /**
+ * ai_list_maker - What a list of models of the OpenAI shape says the server is.
+ * @body: the answer's text.  Return: "llama.cpp", "vLLM", "LM Studio", "Ollama", or "" when it says nothing.
+ */
+static const char *ai_list_maker(const char *body)
+{
+ struct json_object *o = json_tokener_parse(body ? body : ""), *data, *entry, *owner, *val;
+ const char *maker = "";
+ if (!o) return maker;
+ if (ai_profile_list_is_llamacpp(o)) {
+  json_object_put(o);
+  return "llama.cpp";
+ }
+ if (json_object_object_get_ex(o, "data", &data) && json_object_get_type(data) == json_type_array &&
+     json_object_array_length(data) > 0) {
+  entry = json_object_array_get_idx(data, 0);
+  if (json_object_get_type(entry) == json_type_object) {
+   if (json_object_object_get_ex(entry, AI_OPENAI_VLLM_WINDOW, &val)) maker = "vLLM";
+   else if (json_object_object_get_ex(entry, AI_OPENAI_LMSTUDIO_WINDOW, &val)) maker = "LM Studio";
+   else if (json_object_object_get_ex(entry, "owned_by", &owner) &&
+            json_object_get_type(owner) == json_type_string) {
+    const char *by = json_object_get_string(owner);
+    if (!strcmp(by, "vllm")) maker = "vLLM";
+    else if (!strcmp(by, "library") || !strcmp(by, "ollama")) maker = "Ollama";
+   }
+  }
+ }
+ json_object_put(o);
+ return maker;
+}
+
+/**
  * ai_profile_window_from_props - The window llama-server's /props gives.
  * @o: the answer; return tokens, or 0.
  */
@@ -4155,7 +4487,7 @@ static void ai_version_ask(void)
  char *path = ai_make_path(e_ai_backend, "/api/version");
  int i, nh;
  if (!path) return;
- nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ nh = ai_headers(e_ai_backend, e_ai_endpoint, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
  wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
@@ -4312,7 +4644,7 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe
  json_object_object_add(b, "model", json_object_new_string(model));
  body = ai_strdup(json_object_to_json_string_ext(b, JSON_C_TO_STRING_PLAIN));
  json_object_put(b);
- nh = ai_headers(e_ai_backend, p->hdrs, AI_LIST_HEADERS_MAX);   /* kept: the second question uses them */
+ nh = ai_headers(e_ai_backend, p->endpoint, p->hdrs, AI_LIST_HEADERS_MAX);   /* kept: the second question uses them */
  p->hdrs[nh] = NULL;
  err[0] = '\0';
  if (p->openai) {
@@ -4418,7 +4750,7 @@ void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
  a->done = done;
  a->ud = ud;
  a->model = ai_strdup(model);
- nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ nh = ai_headers(e_ai_backend, e_ai_endpoint, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
  if (wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
@@ -4533,7 +4865,7 @@ static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *endpoint, cons
  p->done = done;
  p->ud = ud;
  p->model = ai_strdup(model ? model : "");
- nh = ai_headers(WPE_AI_OLLAMA, hdrs, AI_LIST_HEADERS_MAX);
+ nh = ai_headers(WPE_AI_OLLAMA, endpoint, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
  p->get = wpe_http_get_start(endpoint, path, (const char *const *)hdrs,
@@ -6148,14 +6480,14 @@ static int ai_stream_open_http(struct wpe_ai_stream *st, const wpe_ai_req *req,
                                char *errbuf, size_t errsz)
 {
  int rc;
- if (ai_key_refusal(st->backend, errbuf, errsz))
+ if (ai_key_refusal(st->backend, e_ai_endpoint, errbuf, errsz))
   return -1;
  st->req_path = ai_chat_path(st->backend);
  if (!st->req_path) {
   if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
   return -1;
  }
- st->req_nh = ai_headers(st->backend, st->req_hdrs, AI_STREAM_MAX_HEADERS);
+ st->req_nh = ai_headers(st->backend, e_ai_endpoint, st->req_hdrs, AI_STREAM_MAX_HEADERS);
  st->req_body = ai_build_body(st->backend, req);
  ai_stream_arm_deadline(st);
  st->reach_by = wpe_http_now_ms() + WPE_AI_REACH_DEADLINE_MS;
@@ -6293,7 +6625,7 @@ int wpe_ai_stream_http_status(wpe_ai_stream *st)
  * model `x` does not exist or you do not have access to it"), or a generic
  * "server error (HTTP n)".  NULL when the response was OK, so the caller can tell
  * a real failure from a genuinely empty answer. */
-char *wpe_ai_stream_error_message(wpe_ai_stream *st)
+static char *ai_stream_server_words(wpe_ai_stream *st)
 {
  int status;
  struct json_object *o, *err, *msg;
@@ -6307,15 +6639,28 @@ char *wpe_ai_stream_error_message(wpe_ai_stream *st)
   if (o) {
    if (json_object_object_get_ex(o, "error", &err) &&
        json_object_object_get_ex(err, "message", &msg)) {
-    snprintf(buf, sizeof buf, "%s", json_object_get_string(msg));
+    (void)WPE_FMT_SHOWN(buf, "%s", json_object_get_string(msg));
     json_object_put(o);
     return ai_strdup(buf);
    }
    json_object_put(o);
   }
  }
- snprintf(buf, sizeof buf, "server error (HTTP %d)", status);
+ (void)WPE_FMT_SHOWN(buf, "server error (HTTP %d)", status);
  return ai_strdup(buf);
+}
+
+/** wpe_ai_stream_error_message - The server's words for a failed request, and that no key was sent when so. */
+char *wpe_ai_stream_error_message(wpe_ai_stream *st)
+{
+ char *words = ai_stream_server_words(st), *said, no_key[AI_NO_KEY_ROOM];
+ if (!words) return words;
+ ai_no_key_words(st->backend, wpe_http_stream_status(&st->hs), no_key, sizeof no_key);
+ if (!no_key[0]) return words;
+ said = wpe_fmt_dup("%s%s", words, no_key);
+ if (!said) return words;
+ free(words);
+ return said;
 }
 
 /* If one streamed line is an error event -- {"error":{"message":...}} (OpenAI)

@@ -15,6 +15,7 @@
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
 #include "we_ai_usage.h"
+#include "we_ai_conn.h"      /* which key may go to which server */
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
@@ -163,6 +164,8 @@ const char *wpe_ai_tool_form_name(int form);
 #define WPE_AI_STALL_RETRIES_RUN  3
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
+/* The look for a server on this machine: each one it asks has this long. */
+#define WPE_AI_FIND_DEADLINE_MS   1000
 /* The reachability check before a request: a TCP connect only, no TLS. */
 #define WPE_AI_REACH_DEADLINE_MS  3000
 /* A web page fetched for the agent: connect, handshake and the whole page. */
@@ -463,13 +466,31 @@ extern char *e_ai_provider;
  * (the key file is named openai-api-key-<name>, so '/' would make a path). */
 int         wpe_ai_provider_name_usable(const char *name);
 extern char *e_ai_key;        /* session OpenAI key from the dialog; NULL=use files */
-/* Persist an OpenAI key to <config folder>/openai-api-key[-<provider>] as a new
- * file readable by you alone, never through a link at that name.  0, or -1 with
- * @o saying why (no home folder, a link or another user's file in the way). */
-WPE_WRITE_RESULT int wpe_ai_write_openai_key(const char *provider, const char *key,
-                                             WpeWriteOutcome *o);
-/* Read the stored OpenAI key file for a provider (NULL => generic); NULL if none. */
-char       *wpe_ai_read_openai_key_file(const char *provider);
+/* The address e_ai_key was typed for: it is sent to that server only (NULL: none was noted). */
+extern char *e_ai_key_for;
+/* e_ai_key was typed for the Claude API: it is no OpenAI-compatible server's, and it is saved as Claude's. */
+extern int   e_ai_key_claude;
+/** wpe_ai_key_to_keep - The OpenAI-compatible key that may go to @endpoint under @provider and may be written to
+ * a file: the stored one, and with @with_typed the one typed this session first; never the variable's, which the
+ * user keeps out of files.  free it; NULL if none may. */
+char       *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed);
+/** wpe_ai_openai_variable_set - Does OPENAI_API_KEY, or the file it names, give a key? */
+int         wpe_ai_openai_variable_set(void);
+/** wpe_ai_key_held_tell - After a question was sent: say in the pane, once an address, that a key stayed behind. */
+void        wpe_ai_key_held_tell(void);
+/** wpe_ai_note_ok - Ok in Options > AI: the address shown is the one OPENAI_API_KEY may go to from now on. */
+void        wpe_ai_note_ok(void);
+/** wpe_ai_provider_forget - Take the profile @name out of the list, as after a save of it that failed. */
+void        wpe_ai_provider_forget(const char *name);
+/* Persist a key to <config folder>/openai-api-key[-<provider>] (or anthropic-api-key when @claude) with the
+ * server @address it is for, as a new file readable by you alone, never through a link at that name.  0, or -1
+ * with @o saying why (no home folder, a link or another user's file in the way). */
+WPE_WRITE_RESULT int wpe_ai_write_key(int claude, const char *provider, const char *key,
+                                      const char *address, WpeWriteOutcome *o);
+/* Read the stored key file for a provider (NULL => generic) or for Claude; NULL if none. */
+char       *wpe_ai_read_key_file(int claude, const char *provider);
+/** wpe_ai_key_file_lacks_address - Is there a key file @leaf that does not name its server itself? */
+int         wpe_ai_key_file_lacks_address(const char *leaf);
 int         wpe_ai_provider_count(void);
 const struct wpe_ai_provider *wpe_ai_provider_get(int i);
 const struct wpe_ai_provider *wpe_ai_provider_find(const char *name);
@@ -611,6 +632,10 @@ void          wpe_ai_web_fetch_cancel(wpe_ai_fetch *f);
 #define WPE_AI_MODELS_MAX 32
 /* wpe_ai_list_models_now / wpe_ai_ensure_model_now: the list is the server's. */
 #define WPE_AI_LIST_ONLINE (-2)
+/* A listing's count when no HTTP answer came: nothing listens, or what does is silent or speaks something else. */
+#define WPE_AI_LIST_SILENT (-3)
+/* Does a listing's reason say the server asked for a key (HTTP 401 or 403)? */
+int wpe_ai_listing_wants_key(const char *why);
 
 /* The names a backend offers without asking a server (mock: one; the Claude
  * backends: their aliases), into names[0..max) as malloc'd strings.  Returns
@@ -622,14 +647,26 @@ int  wpe_ai_list_models_now(int backend, char **names, int max);
  * editor's loop, bounded by WPE_AI_LIST_DEADLINE_MS.  done(n, names, why, ud)
  * is called once, from the loop: names[0..n) are valid for the call only; n is
  * -1 with the reason in why ("HTTP 401 from host:port: ...", "no answer from
- * host:port within 5 s").  start returns NULL with the reason in errbuf when
+ * host:port within 5 s"), or WPE_AI_LIST_SILENT, also with the reason, when
+ * nothing at the address answered in HTTP.  start returns NULL with the reason in errbuf when
  * the listing could not begin (a refused local connect); done is then never
  * called.  cancel gives it up and done is not called. */
-typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, void *ud);
+typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, const char *maker, void *ud);
 typedef struct wpe_ai_listing wpe_ai_listing;
-wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
+/* @endpoint NULL asks the server the settings name, with the user's key, for up to WPE_AI_LIST_DEADLINE_MS.
+ * A given @endpoint (a base URL such as http://127.0.0.1:8080/v1, of the OpenAI shape) is asked for its
+ * models without the user's key and for up to WPE_AI_FIND_DEADLINE_MS: a server found on this machine is
+ * never sent a key that belongs to another.  @maker, in done, names what the server's list says it is
+ * ("llama.cpp", "vLLM", "LM Studio", "Ollama") and is "" when it says nothing. */
+wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz);
 void            wpe_ai_list_models_cancel(wpe_ai_listing *l);
+
+/* 1 while the endpoint is, letter for letter, the address a configuration that never named one holds.  The
+ * configuration file writes that address on every save, so its text is what tells it apart, not where it was
+ * read from.  What the user gets: an address he wrote himself, also this machine's in another spelling, is
+ * taken as his and never replaced by a search. */
+int  wpe_ai_endpoint_untouched(void);
 
 /* Must a request learn the backend's models first?  1 when AIModel is empty
  * and the backend needs one named (the claude CLI picks its own). */

@@ -383,7 +383,7 @@ def test_ok_keeps_a_long_key_address_and_list_whole(tmp_path):
         press_ok(s)
     saved = read_xwperc(home)
     with open(key_file_path(home)) as fh:
-        assert fh.read().strip() == secret, "Ok cut the key in its file"
+        assert fh.read().split("\n")[0] == secret, "Ok cut the key in its file"
     assert xwperc_value(saved, "AIEndpoint") == address, "Ok cut the address"
     assert xwperc_value(saved, "AIEgressHosts") == hosts, "Ok cut the list of hosts"
 
@@ -402,7 +402,7 @@ def test_a_long_key_pasted_in_the_field_is_kept_whole(tmp_path):
     path = key_file_path(home)
     assert os.path.exists(path), "Ok did not write the key file"
     with open(path) as fh:
-        assert fh.read() == secret + "\n"
+        assert fh.read() == secret + "\n# for http://127.0.0.1:1/v1\n"
 
 
 def _words(prefix, size):
@@ -494,6 +494,20 @@ def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
         field = row_with(s, "Endpoint (Alt-U)")
         press_cancel(s)
     assert HIS in field and "/v1" not in field, field
+
+
+# @scenario SC-ai-options-ollama-list
+def test_an_address_the_model_list_changed_is_said_after_ok(tmp_path):
+    """Alt-M changes the address while the box is up, where the next key wipes the bar: Ok says it again."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + HIS + "/v1", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        s.key(alt("m"), delay=1.5)
+        s.key(ESC, delay=0.6)                           # the box that says why there is no list
+        press_ok(s)
+        said = s.display()[-1]
+    assert "/v1 is taken off" + ASKED_AT + HIS[:20] in said, said
 
 
 # @scenario SC-ai-options-ollama-chosen

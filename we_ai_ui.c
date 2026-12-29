@@ -18,6 +18,8 @@
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_ai.h"
+#include "we_ai_http.h"  /* the head of the reason of a connect nothing took */
+#include "we_ai_conn.h"  /* the maker's address of the Claude API */
 #include "we_ai_path.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
@@ -121,6 +123,7 @@ typedef struct {
 /* The chat's own word for a peer that hung up without saying anything. */
 #define AI_CHAT_TRANSPORT_LINE "[AI: transport error]"
 #define AI_OP_FAILURE_LINE_MAX 480      /* a task's failure line: label, host:port, reason */
+#define AI_LISTING_PEER_COLS    40      /* the most of host:port the waiting line shows    */
 #define AI_LISTING_LINE_MAX    400      /* the model listing's waiting line or its reason   */
 /* What the session keeps after a reply an error cut short: the partial text,
    then this note with the server's reason. */
@@ -7071,6 +7074,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  req.parts = NULL; req.tools = 0;
  err[0] = '\0';
  s->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(sys);
  free(msgs);
  if (!s->st) {
@@ -10701,21 +10705,17 @@ static FENSTER *ai_wait_box_window(void)
 }
 
 /**
- * ai_wait_box_body_paint - Write the body row over the old one, padded so a shorter text leaves nothing of the old.
+ * ai_wait_box_body_paint - Write the body row over the old one; a shorter text leaves nothing of the old.
  * @b: the waiting box, placed.
  *
  * With no window open the row is left as it is: nothing is drawn in colours that are not there.
  */
 static void ai_wait_box_body_paint(struct wpe_ai_wait_box *b)
 {
- char row[AI_WAIT_BODY_COLS + 1];
- int w = b->box.at.bx_right - b->box.at.bx_left - 1, i;
  FENSTER *f = ai_wait_box_window();
 
  if (!f) return;
- for (i = 0; i < w && i < AI_WAIT_BODY_COLS; i++) row[i] = i < (int)strlen(b->body) ? b->body[i] : ' ';
- row[i] = '\0';
- e_pr_str(b->box.at.bx_left + 1, b->box.at.bx_top + 1, row, f->fb->nt.fb, 0, 0, 0, 0);
+ e_pr_str_inside(b->box.at.bx_left, b->box.at.bx_right, b->box.at.bx_top + 1, b->body, f->fb->nt.fb);
 }
 
 /**
@@ -15732,10 +15732,11 @@ static int ai_ready_profile_step(ai_async_op *op)
  * ai_ready_listed - The model listing answered (or failed).
  * @n, @names: the models; @why: the reason when n < 0; @ud: the check's task.
  */
-static void ai_ready_listed(int n, char **names, const char *why, void *ud)
+static void ai_ready_listed(int n, char **names, const char *why, const char *maker, void *ud)
 {
  ai_async_op *op = ud;
  ai_ready_wait *w = op->ud;
+ (void)maker;
  w->listing = NULL;
  snprintf(w->why, sizeof w->why, "%s", why ? why : "");
  w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
@@ -15765,7 +15766,7 @@ static int ai_ready_model_step(ai_async_op *op)
  }
  if (rc != WPE_AI_LIST_ONLINE)
   return AI_READY_STEP_FAILED;
- w->listing = wpe_ai_list_models_start(e_ai_backend, ai_ready_listed, op,
+ w->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_ready_listed, op,
                                        w->why, sizeof w->why);
  if (!w->listing)
   return AI_READY_STEP_FAILED;
@@ -16878,6 +16879,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  op->paused = 0;
  op->spin = ai_spin_begin(op->f, op->label);
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(msgs);
  free(parts);
  if (!op->st) {
@@ -17657,6 +17659,25 @@ static void ai_conv_start(ai_async_op *op, const char *label)
 }
 
 /**
+ * ai_edit_prompt - What the model is told for an Edit: the request, the diagnostics, the other windows, the text.
+ * @f: the file window; @instr: what the user asked for; @hdr: which part of the file follows; @cur: that part,
+ * NULL for none.  An allocated string, or NULL.
+ */
+static char *ai_edit_prompt(FENSTER *f, const char *instr, const char *hdr, const char *cur)
+{
+ char diag[1700], ow[1400];
+ size_t n;
+ char *user;
+
+ ai_diag_block(diag, sizeof diag);
+ wpe_ai_open_windows_block(f, ow, sizeof ow);
+ n = strlen(instr) + (cur ? strlen(cur) : 0) + strlen(diag) + strlen(ow) + strlen(hdr) + 64;
+ user = malloc(n);
+ if (user) (void) wpe_fmt_shown(user, n, "%s%s\n%s\n%s\n%s", instr, diag, ow, hdr, cur ? cur : "");
+ return user;
+}
+
+/**
  * ai_edit_launch - Send an Edit instruction and leave the editor live.
  * @f: the file window the change belongs to; @instr: what the user asked for.
  *
@@ -17710,12 +17731,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  else                              { cur = ai_lines_text(f, sy0, sy1); sys = sys_window; }
  ai_edit_scope_header(scope, sy0, sy1, e_window_text(f), hdr, sizeof hdr);
  if (scope == AI_SCOPE_WINDOW) ai_edit_announce_window(f, sy0, sy1);
- { char diag[1700], ow[1400]; ai_diag_block(diag, sizeof diag);
-   wpe_ai_open_windows_block(f, ow, sizeof ow);
-   size_t n = strlen(instr) + (cur ? strlen(cur) : 0) + strlen(diag) + strlen(ow) + sizeof hdr + 64;
-   user = malloc(n);
-   if (user) snprintf(user, n, "%s%s\n%s\n%s\n%s",
-                      instr, diag, ow, hdr, cur ? cur : ""); }
+ user = ai_edit_prompt(f, instr, hdr, cur);
  msgs[0].role = "system"; msgs[0].content = sys;
  msgs[1].role = "user";   msgs[1].content = user ? user : instr;
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
@@ -17728,6 +17744,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  op = ai_op_new();
  if (!op) { free(user); free(cur); return; }
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(user);
  free(cur);
  if (!op->st) {
@@ -18242,14 +18259,32 @@ static char *ai_complete_prompt(const char *before, const char *after)
  return user;
 }
 
+/**
+ * ai_complete_split - The complete file in two halves at the cursor.
+ * @f: the file window; @before/@after: receive the halves, the caller's to free; @off: the cursor's byte.
+ *
+ * The reply is spliced back as before + suggestion + after, so a capped copy here would drop the tail; only
+ * the prompt is trimmed to the context around the cursor.  0 on success.
+ */
+static int ai_complete_split(FENSTER *f, char **before, char **after, size_t *off)
+{
+ char *text = ai_full_file_text(f);
+ int failed;
+
+ if (!text) return -1;
+ *off = ai_cursor_byte_offset(e_window_text(f));
+ failed = ai_split_text_at(text, *off, before, after);
+ free(text);
+ return failed ? -1 : 0;
+}
+
 static int e_ai_complete(FENSTER *f)
 {
  char err[320], line[360];
- char *text, *before, *after, *user = NULL;
+ char *before, *after, *user = NULL;
  ai_complete_ud *ud;
  ai_async_op *op;
  ai_question_acted();                 /* he asked for the completion: that is his act */
- BUFFER *b = e_window_text(f);
  size_t off;
  static const char sys[] =
    "You are a code completion engine. Complete the code at the <CURSOR> marker. "
@@ -18263,17 +18298,7 @@ static int e_ai_complete(FENSTER *f)
  if (ai_task_ready(f, ai_launch_complete, "", &ai_ready_words_task) != AI_READY_NOW)
   return 0;
 
- /* Split the COMPLETE file at the cursor: the reply is spliced back as
-    before + suggestion + after, so a capped copy here would drop the tail.
-    Only the prompt below is trimmed to the context around the cursor. */
- text = ai_full_file_text(f);
- if (!text) return 0;
- off = ai_cursor_byte_offset(b);
- if (ai_split_text_at(text, off, &before, &after)) {
-  free(text);
-  return 0;
- }
- free(text);
+ if (ai_complete_split(f, &before, &after, &off)) return 0;
 
  user = ai_complete_prompt(before, after);
  if (!user) { free(before); free(after); return 0; }
@@ -18290,6 +18315,7 @@ static int e_ai_complete(FENSTER *f)
  if (!op || !ud) { free(op); free(ud); free(before); free(after); free(user); return 0; }
  ud->before = before; ud->after = after;
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(user);
  if (!op->st) {
   snprintf(line, sizeof line, "[AI complete] %s", err[0] ? err : "could not start");
@@ -18593,7 +18619,7 @@ static WpeBoxDrawn ai_pick_draw(WpeBox *box)
   line = ai_row_dup(s->labels[row] ? s->labels[row] : "", boxw - 3, s->paths,
                     ai_pick_keep_tail(s, row));
   if (!line) return WPE_BOX_NO_MEMORY;
-  e_pr_str(left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  e_pr_str_inside(left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);
  }
  hl = (int)strlen(AI_PICK_HINT);
@@ -18711,22 +18737,27 @@ static int ai_listing_goes_online(int backend)
 
 /**
  * ai_listing_wait_line - Say where the models are being listed from.
- * @line: @size: receives the waiting line.
+ * @line: @size: receives the waiting line; @cells: the columns it has.
  *
  * The listing waits for the server, so the user sees which host:port it asks
- * and that Esc abandons it, instead of a dialog that does not react.
+ * and that Esc abandons it, instead of a dialog that does not react.  A long
+ * address, or a narrow box, loses the start of it and never its port.
  */
-static void ai_listing_wait_line(char *line, size_t size)
+static void ai_listing_wait_line(char *line, size_t size, int cells)
 {
- char host[256], at[AI_UI_PEER_MAX];
+ char host[256], at[AI_UI_PEER_MAX], peer[WPE_FIT_SIZE(AI_LISTING_PEER_COLS)];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
-  snprintf(line, size, " listing models ... (Esc cancels) ");
+  (void) wpe_fmt_shown(line, size, " listing models ... (Esc cancels) ");
   return;
  }
  wpe_http_hostport(at, sizeof at, host, port);
- snprintf(line, size, " listing models from %.40s ... (Esc cancels) ", at);
+ wpe_fit_end(peer, sizeof peer, at, AI_LISTING_PEER_COLS);
+ (void) wpe_fmt_shown(line, size, " listing models from %s ... (Esc cancels) ", peer);
+ if (wpe_fit_cells(line) <= cells) return;
+ wpe_fit_end(peer, sizeof peer, at, cells - (int)strlen("  (Esc cancels) "));
+ (void) wpe_fmt_shown(line, size, " %s (Esc cancels) ", peer);
 }
 
 /**
@@ -18797,7 +18828,19 @@ typedef struct {
  int  cols;                    /* the longest row: the box is as wide as it */
 } ai_mp_reason;
 
-typedef struct {
+#define AI_FIND_WAIT_LINE " looking for a server on this machine ... (Esc cancels) "
+struct ai_find;
+
+/* Whether the key that lists models may look for servers on this machine. */
+typedef enum ai_look {
+ AI_LOOK_NEVER,                 /* this backend has its own place                          */
+ AI_LOOK_NOW,                   /* the Endpoint is empty                                   */
+ AI_LOOK_IF_SILENT,             /* the Endpoint is the default one: ask it, then look      */
+ AI_LOOK_OFFERED                /* the Endpoint is his own: never past it, but say how to  */
+} AiLook;
+
+typedef struct ai_model_picker {
+ AiLook          look;
  FENSTER        *f;
  wpe_ai_listing *listing;                 /* out while state is AI_MP_LISTING */
  int             state;
@@ -18811,6 +18854,8 @@ typedef struct {
  char            why[AI_LISTING_LINE_MAX];
  ai_mp_reason    reason;                  /* why, broken into the box's rows   */
  WpeBox          box;                     /* the box the layout owner places   */
+ struct ai_find *find;                    /* the look for servers on this machine, when that is what is listed */
+ int            *pick;                    /* with it: the server each row stands for */
 } ai_model_picker;
 
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
@@ -18818,6 +18863,28 @@ typedef struct {
 #define AI_MP_CLOSE_HINT " any key closes "
 #define AI_MP_LIST_FRAME_ROWS    2   /* the list box's top and bottom frame rows */
 #define AI_MP_SIDE_COLS          4
+#define AI_MP_ESC_WORDS          "(Esc cancels)"
+
+/* The sentences printed inside or on the frame, each from the whole one to the shortest: a small screen
+   gets a shorter one and keeps its box. */
+#define AI_MP_FORMS 3
+static const char *const ai_find_wait_forms[AI_MP_FORMS] =
+ { AI_FIND_WAIT_LINE, " looking for a server " AI_MP_ESC_WORDS " ", " looking " AI_MP_ESC_WORDS " " };
+static const char *const ai_mp_early_forms[AI_MP_FORMS] =
+ { AI_MP_EARLY_LINE, " no list yet " AI_MP_ESC_WORDS " ", " " AI_MP_ESC_WORDS " " };
+static const char *const ai_mp_hint_forms[AI_MP_FORMS] =
+ { AI_MP_HINT, " Up/Dn  Enter ok  Esc cancel ", " Enter  Esc " };
+
+/**
+ * ai_mp_form - The longest of @forms that fits @cells columns, else the shortest.
+ */
+static const char *ai_mp_form(const char *const *forms, int cells)
+{
+ int i = 0;
+ while (i < AI_MP_FORMS - 1 && (int)strlen(forms[i]) > cells)
+  i++;
+ return forms[i];
+}
 
 /**
  * ai_mp_close_box - Take the picker's box off the screen.
@@ -18831,6 +18898,18 @@ static void ai_mp_close_box(ai_model_picker *p)
 }
 
 /**
+ * ai_mp_wait_line - What the picker says while it waits: where it asks.
+ * @p: the picker; @line, @size: receives the line; @cells: the columns it has.
+ */
+static void ai_mp_wait_line(const ai_model_picker *p, char *line, size_t size, int cells)
+{
+ if (p->find)
+  (void) wpe_fmt_shown(line, size, "%s", ai_mp_form(ai_find_wait_forms, cells));
+ else
+  ai_listing_wait_line(line, size, cells);
+}
+
+/**
  * ai_mp_waiting_draw - Draw the box while the list is awaited: where it is asked.
  * @p: the picker, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
@@ -18839,14 +18918,15 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
  char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
- ai_listing_wait_line(line, sizeof line);
+ int inside;
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
- e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1, line, p->f->fb->nt.fb,
-          0, 0, 0, 0);
- if (p->enter_early)
-  e_pr_str(box->at.bx_left + 1, box->at.bx_bottom, AI_MP_EARLY_LINE,
+ inside = box->at.bx_right - box->at.bx_left - 1;
+ ai_mp_wait_line(p, line, sizeof line, inside);
+ e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1, line, p->f->fb->nt.fb);
+ if (p->enter_early)                    /* on the bottom frame: a blank each side and the corners stay */
+  e_pr_str(box->at.bx_left + 2, box->at.bx_bottom, (char *)ai_mp_form(ai_mp_early_forms, inside - 2),
            p->f->fb->nr.fb, 0, 0, 0, 0);
  return WPE_BOX_DRAWN;
 }
@@ -18951,10 +19031,11 @@ static WpeBoxDrawn ai_mp_failed_draw(ai_model_picker *p)
  */
 static int ai_mp_box_width(const ai_model_picker *p)
 {
- int i, maxw = 0;
+ /* A found server's row ends in the model's name: it takes what the screen gives, so the name is read. */
+ int i, maxw = 0, most = p->find ? MAXSCOL : AI_PICK_MAXW;
  for (i = 0; i < p->n; i++)
   if (wpe_fit_cells(p->names[i]) > maxw) maxw = wpe_fit_cells(p->names[i]);
- if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
+ if (maxw > most) maxw = most;
  if (maxw < wpe_fit_cells(p->title)) maxw = wpe_fit_cells(p->title);
  if (maxw < wpe_fit_cells(AI_MP_HINT)) maxw = wpe_fit_cells(AI_MP_HINT);
  if (maxw + AI_MP_SIDE_COLS > MAXSCOL - AI_MP_SIDE_COLS)
@@ -18987,6 +19068,26 @@ static void ai_mp_rows_shown(ai_model_picker *p)
 }
 
 /**
+ * ai_mp_row_dup - A row of the list, made @cells columns wide (as ai_row_dup; NULL when memory is short).
+ * @p: the picker; @row: which row.
+ *
+ * What the user gets: a found server's row that does not fit loses its end, the model's name, first; only
+ * when the cut would reach the port, which tells one server from another, does the maker's name before the
+ * address give way instead.
+ */
+static char *ai_mp_row_dup(const ai_model_picker *p, int row, int cells)
+{
+ const char *text = p->names[row], *address, *port_end;
+ char *line = ai_row_dup(text, cells, 0, 1);
+ if (!line || !p->find) return line;
+ address = strstr(text, "http://");
+ port_end = address ? strstr(address, "/v1") : NULL;
+ if (!port_end || strncmp(line + 1, text, (size_t)(port_end - text)) == 0) return line;
+ free(line);
+ return ai_row_dup(address, cells, 0, 1);
+}
+
+/**
  * ai_mp_list_draw - Draw the list, the selection highlighted.
  * @p: a picker with its list, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
@@ -18995,6 +19096,7 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
 {
  WpeBox *box = &p->box;
  int boxw = box->at.bx_right - box->at.bx_left, j, hl, hx;
+ const char *hint;
  ai_mp_keep_selection_shown(p);
  if (wpe_box_frame(box, p->title, p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
@@ -19003,15 +19105,16 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
   int row = p->top + j, attr = p->f->fb->nt.fb;
   char *line;
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
-  line = ai_row_dup(p->names[row], boxw - 3, 0, 1);
+  line = ai_mp_row_dup(p, row, boxw - 3);
   if (!line) return WPE_BOX_NO_MEMORY;
-  e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  e_pr_str_inside(box->at.bx_left, box->at.bx_right, box->at.bx_top + 1 + j, line, attr);
   free(line);
  }
- hl = (int)strlen(AI_MP_HINT);
+ hint = ai_mp_form(ai_mp_hint_forms, boxw - 3);     /* e_pr_str blanks a cell each side of it */
+ hl = (int)strlen(hint);
  hx = box->at.bx_left + (boxw - hl) / 2;
- if (hx < box->at.bx_left + 1) hx = box->at.bx_left + 1;
- e_pr_str(hx, box->at.bx_bottom, AI_MP_HINT, p->f->fb->nr.fb, 0, 0, 0, 0);
+ if (hx < box->at.bx_left + 2) hx = box->at.bx_left + 2;
+ e_pr_str(hx, box->at.bx_bottom, (char *)hint, p->f->fb->nr.fb, 0, 0, 0, 0);
  return WPE_BOX_DRAWN;
 }
 
@@ -19046,7 +19149,7 @@ static void ai_mp_refresh(WpeBox *box)
  char line[AI_LISTING_LINE_MAX];
 
  if (p->state == AI_MP_LISTING) {
-  ai_listing_wait_line(line, sizeof line);
+  ai_mp_wait_line(p, line, sizeof line, AI_LISTING_LINE_MAX);
   box->place.w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
   box->place.h = AI_LISTING_BOX_ROWS;
  } else if (p->state == AI_MP_FAILED) {
@@ -19151,14 +19254,51 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
   WPE_FMT_SHOWN(p->why, "no models found");
 }
 
+static int ai_find_start(ai_model_picker *p);
+
+/**
+ * ai_mp_look_instead - Nothing answered at the Endpoint: look around, when it is the default one.
+ * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
+ */
+static int ai_mp_look_instead(ai_model_picker *p)
+{
+ return p->look == AI_LOOK_IF_SILENT && ai_find_start(p) == 0;
+}
+
+/**
+ * ai_mp_say_silent - The words for an Endpoint where nothing answered.
+ * @p: the picker; @why: the listing's reason; @out, @n: receives the words.
+ *
+ * What the user gets: an address he wrote is named as silent, with the way to the servers of his machine.
+ */
+static void ai_mp_say_silent(const ai_model_picker *p, const char *why, char *out, size_t n)
+{
+ if (p->look == AI_LOOK_OFFERED)
+  /* The listing's reason first: it names the address, and stands on the box's first row. */
+  (void) wpe_fmt_shown(out, n, "%s.  Nothing answered at the Endpoint; an empty Endpoint makes the editor "
+                       "look for servers on this computer.", why);
+ else
+  (void) wpe_fmt_shown(out, n, "%s", why);
+}
+
 /**
  * ai_mp_listed - The listing answered while the picker waits in its loop.
  * @n, @names, @why: the answer; @ud: the picker.
  */
-static void ai_mp_listed(int n, char **names, const char *why, void *ud)
+static void ai_mp_listed(int n, char **names, const char *why, const char *maker, void *ud)
 {
  ai_model_picker *p = ud;
+ char silent[AI_LISTING_LINE_MAX];
+ (void)maker;
  p->listing = NULL;
+ if (n == WPE_AI_LIST_SILENT) {
+  if (ai_mp_look_instead(p)) {
+   ai_mp_paint(p);
+   return;
+  }
+  ai_mp_say_silent(p, why, silent, sizeof silent);
+  why = silent;
+ }
  if (n > 0)
   ai_mp_take_names(p, names, n);
  if (p->state != AI_MP_LISTED && n > 0)
@@ -19280,15 +19420,305 @@ static int ai_mp_open(ai_model_picker *p)
  return 0;
 }
 
+/* ---- the look for a server on this machine -----------------------------------------------------------
+ * With the OpenAI-compatible backend and nothing in the Endpoint field, the key that lists models asks
+ * the ports where such servers usually listen (llama.cpp 8080, LM Studio 1234, vLLM 8000, Ollama's
+ * OpenAI door 11434), at this machine's two loopback addresses and no other, all together, each for at
+ * most a second, on the editor's loop.  What answers is a row of the picker:
+ * "llama.cpp at http://127.0.0.1:8080/v1 (model)".  Nothing is asked before the key is pressed and nothing
+ * is set before a row is chosen; the user's key is not sent with these questions. */
+#define AI_FIND_PORTS_MAX 4
+#define AI_FIND_ADDRS     2
+#define AI_FIND_SLOTS_MAX (AI_FIND_PORTS_MAX * AI_FIND_ADDRS)
+#define AI_FIND_URL_MAX   64
+#define AI_FIND_ROW_MAX   (AI_FIND_URL_MAX + 160)
+#define AI_FIND_PORT_LIMIT 65535
+#define AI_FIND_PORTS_TEXT 64    /* room for the ports named in a sentence */
+#define AI_FIND_REASON_CELLS 100 /* of a server's own words about why it lists nothing */
+
+/* What an answer without a model says about the server, the one the user most likely means last: a web
+   page on a port is less likely his model server than one that asks for a key. */
+typedef enum ai_find_reply {
+ AI_FIND_NO_REPLY,              /* nothing answered there                                  */
+ AI_FIND_REFUSED,               /* it answered something that is no list                   */
+ AI_FIND_NO_MODEL,              /* its list is empty                                       */
+ AI_FIND_WANTS_KEY              /* it asks for a key                                       */
+} ai_find_reply;
+#define AI_FIND_SEAM_ENV  "XWPE_AI_FIND_PORTS"     /* a test seam: the ports, comma separated */
+static const int ai_find_default_ports[AI_FIND_PORTS_MAX] = { 8080, 1234, 8000, 11434 };
+/* The loopback by number: a name such as localhost is whatever the resolver says it is.  IPv4 first: when
+   one server answers at both, it has one row. */
+static const char *const ai_find_hosts[AI_FIND_ADDRS] = { "127.0.0.1", "[::1]" };
+
+typedef struct ai_find_slot {
+ struct ai_find *owner;
+ wpe_ai_listing *listing;
+ char            url[AI_FIND_URL_MAX];
+ const char     *maker;          /* what its list says it is, "" when nothing */
+ char           *model;          /* the first model it lists, NULL when it answered none */
+ int             more;           /* and how many others */
+ ai_find_reply   reply;          /* and, when it gave none, what it said instead */
+ char            reason[WPE_FIT_SIZE(AI_FIND_REASON_CELLS)];
+} ai_find_slot;
+
+typedef struct ai_find {
+ ai_model_picker *p;
+ ai_find_slot     slot[AI_FIND_SLOTS_MAX];   /* port by port, each port's addresses together */
+ int              port[AI_FIND_PORTS_MAX];
+ int              ports;         /* ports looked at */
+ int              pending;       /* answers still awaited */
+} ai_find;
+
+/**
+ * ai_find_ports - The ports to look at.
+ * @ports: AI_FIND_PORTS_MAX room.  Return: how many.
+ *
+ * The four usual ones; the environment may name others (the tests', whose servers cannot take the fixed ones).
+ */
+static int ai_find_ports(int *ports)
+{
+ const char *seam = getenv(AI_FIND_SEAM_ENV);
+ int n = 0, i;
+ if (seam && *seam) {
+  while (*seam && n < AI_FIND_PORTS_MAX) {
+   char *end;
+   long v = strtol(seam, &end, 10);
+   if (end == seam) break;
+   if (v > 0 && v <= AI_FIND_PORT_LIMIT) ports[n++] = (int)v;
+   seam = *end == ',' ? end + 1 : end;
+  }
+  return n;
+ }
+ for (i = 0; i < AI_FIND_PORTS_MAX; i++) ports[i] = ai_find_default_ports[i];
+ return AI_FIND_PORTS_MAX;
+}
+
+/**
+ * ai_find_row - The row of the picker for the server in @s.
+ * @s: a slot that answered; @out: AI_FIND_ROW_MAX bytes.
+ */
+static void ai_find_row(const ai_find_slot *s, char *out, size_t n)
+{
+ char more[24] = "";
+ if (s->more > 0) WPE_FMT_SHOWN(more, ", +%d more", s->more);
+ (void) wpe_fmt_shown(out, n, "%s at %s (%s%s)", s->maker && *s->maker ? s->maker : "server", s->url,
+                      s->model, more);
+}
+
+/**
+ * ai_find_port_answer - The server found at one port.
+ * @f: the look; @port: which of its ports.  Return: the slot of the address that listed a model, or -1.
+ */
+static int ai_find_port_answer(const ai_find *f, int port)
+{
+ int a;
+ for (a = 0; a < AI_FIND_ADDRS; a++)
+  if (f->slot[port * AI_FIND_ADDRS + a].model) return port * AI_FIND_ADDRS + a;
+ return -1;
+}
+
+/**
+ * ai_find_answered - The server that answered without a model and is most likely the user's, or NULL.
+ * @f: the look.  Among equals, the first in the order the ports are named.
+ */
+static const ai_find_slot *ai_find_answered(const ai_find *f)
+{
+ const ai_find_slot *best = NULL;
+ int i;
+ for (i = 0; i < AI_FIND_SLOTS_MAX; i++)
+  if (f->slot[i].reply > (best ? best->reply : AI_FIND_NO_REPLY))
+   best = &f->slot[i];
+ return best;
+}
+
+/**
+ * ai_find_say_no_model - Say which server answered, why it gave no model and what to do about it.
+ * @s: the server; @why, @size: receives the sentence.
+ */
+static void ai_find_say_no_model(const ai_find_slot *s, char *why, size_t size)
+{
+ if (s->reply == AI_FIND_NO_MODEL)
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: it lists none.  Load or download one there (with Ollama: "
+          "ollama pull <model>), then press Alt-M.", s->url);
+ else if (s->reply == AI_FIND_WANTS_KEY)
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: %s.  It wants a key: put this address in Endpoint (Alt-U) "
+          "and the key in API key (Alt-K), then press Alt-M.", s->url, s->reason);
+ else
+  (void) wpe_fmt_shown(why, size,
+          "%s answered, but gave no model: %s.  If your model server is elsewhere, type its address in "
+          "Endpoint.", s->url, s->reason);
+}
+
+/**
+ * ai_find_nothing - Say why the look has no row: who answered without a model, or that no server did,
+ * where it was looked for and what to start.
+ * @f: the look; @why, @size: receives the sentence.
+ */
+static void ai_find_nothing(const ai_find *f, char *why, size_t size)
+{
+ const ai_find_slot *answered = ai_find_answered(f);
+ char at[AI_FIND_PORTS_TEXT] = "";
+ int i;
+ if (answered) {
+  ai_find_say_no_model(answered, why, size);
+  return;
+ }
+ for (i = 0; i < f->ports; i++) {
+  const char *between = i == 0 ? "" : i == f->ports - 1 ? " or " : ", ";
+  size_t used = strlen(at);
+  (void) wpe_fmt_shown(at + used, sizeof at - used, "%s%d", between, f->port[i]);
+ }
+ (void) wpe_fmt_shown(why, size,
+          "No model server on this machine answered at port %s.  Start llama.cpp (llama-server), LM Studio, "
+          "vLLM or Ollama, or type your server's address in Endpoint.", at);
+}
+
+/**
+ * ai_find_finish - Every ask has ended: the picker shows what answered, or says nothing did.
+ * @f: the look.
+ */
+static void ai_find_finish(ai_find *f)
+{
+ ai_model_picker *p = f->p;
+ int i, rows = 0;
+ p->names = calloc(AI_FIND_PORTS_MAX, sizeof *p->names);
+ p->pick = calloc(AI_FIND_PORTS_MAX, sizeof *p->pick);
+ for (i = 0; p->names && p->pick && i < f->ports; i++) {
+  char row[AI_FIND_ROW_MAX];
+  int answer = ai_find_port_answer(f, i);
+  if (answer < 0) continue;
+  ai_find_row(&f->slot[answer], row, sizeof row);
+  p->names[rows] = strdup(row);
+  if (!p->names[rows]) continue;
+  p->pick[rows++] = answer;
+ }
+ p->n = rows;
+ if (rows > 0) {
+  p->sel = 0;
+  ai_mp_rows_shown(p);
+  p->sel += p->moves + p->pages * p->vis;
+  ai_mp_clamp(p);
+  (void) WPE_FMT_SHOWN(p->title, "Servers on this machine (%d)", rows);
+  p->state = AI_MP_LISTED;
+ } else {
+  ai_find_nothing(f, p->why, sizeof p->why);
+  p->state = AI_MP_FAILED;
+ }
+ ai_mp_paint(p);                       /* nothing is drawn when the box is not open yet */
+}
+
+/**
+ * ai_find_note_no_model - Keep what a server said that answered without a model.
+ * @s: its slot; @n: the listing's count, not above 0; @why: its reason.
+ */
+static void ai_find_note_no_model(ai_find_slot *s, int n, const char *why)
+{
+ if (n == WPE_AI_LIST_SILENT) return;
+ s->reply = n == 0 ? AI_FIND_NO_MODEL
+          : wpe_ai_listing_wants_key(why) ? AI_FIND_WANTS_KEY : AI_FIND_REFUSED;
+ wpe_fit_start(s->reason, sizeof s->reason, why, AI_FIND_REASON_CELLS);
+}
+
+/**
+ * ai_find_listed - One server answered its list, or did not.
+ * @n, @names, @why, @maker: the answer; @ud: its slot.
+ */
+static void ai_find_listed(int n, char **names, const char *why, const char *maker, void *ud)
+{
+ ai_find_slot *s = ud;
+ ai_find *f = s->owner;
+ s->listing = NULL;
+ if (n > 0 && names[0]) {
+  s->model = strdup(names[0]);
+  s->maker = maker;
+  s->more = n - 1;
+ } else {
+  ai_find_note_no_model(s, n, why);
+ }
+ if (--f->pending == 0)
+  ai_find_finish(f);
+}
+
+/**
+ * ai_find_free - Give up the asks still out and let go of the look.
+ * @f: the look, or NULL.
+ */
+static void ai_find_free(ai_find *f)
+{
+ int i;
+ if (!f) return;
+ for (i = 0; i < AI_FIND_SLOTS_MAX; i++) {
+  wpe_ai_list_models_cancel(f->slot[i].listing);
+  free(f->slot[i].model);
+ }
+ free(f);
+}
+
+/**
+ * ai_find_ask - Ask one address of this machine for its models.
+ * @f: the look; @s: the slot for it; @host, @port: where.
+ */
+static void ai_find_ask(ai_find *f, ai_find_slot *s, const char *host, int port)
+{
+ char why[AI_LISTING_LINE_MAX] = "";
+ s->owner = f;
+ WPE_FMT_SHOWN(s->url, "http://%s:%d/v1", host, port);
+ s->listing = wpe_ai_list_models_start(WPE_AI_OPENAI, s->url, ai_find_listed, s, why, sizeof why);
+ if (s->listing) f->pending++;                /* NULL: nothing listens there, refused at once */
+}
+
+/**
+ * ai_find_start - Ask the usual ports of this machine, all together.
+ * @p: the picker, which then waits in its loop.  Return: 0, or -1 with the reason in the picker's why.
+ */
+static int ai_find_start(ai_model_picker *p)
+{
+ ai_find *f = calloc(1, sizeof *f);
+ int i;
+ if (!f) return -1;
+ f->p = p;
+ f->ports = ai_find_ports(f->port);
+ p->find = f;
+ for (i = 0; i < f->ports * AI_FIND_ADDRS; i++)
+  ai_find_ask(f, &f->slot[i], ai_find_hosts[i % AI_FIND_ADDRS], f->port[i / AI_FIND_ADDRS]);
+ p->state = AI_MP_LISTING;
+ if (f->pending == 0)
+  ai_find_finish(f);                          /* every port refused: say so now */
+ return 0;
+}
+
+/**
+ * ai_mp_start_refused - The listing could not even begin.
+ * @p: the picker; @why, @whysz: its reason, reworded for an Endpoint where nothing listens.
+ * Return: 0 when the look takes its place and the picker can open, -1 with the reason.
+ */
+static int ai_mp_start_refused(ai_model_picker *p, char *why, size_t whysz)
+{
+ char reason[AI_LISTING_LINE_MAX];
+ if (strncmp(why, WPE_HTTP_UNREACHABLE_HEAD, strlen(WPE_HTTP_UNREACHABLE_HEAD)) != 0) return -1;
+ if (ai_mp_look_instead(p)) return 0;
+ WPE_FMT_SHOWN(reason, "%s", why);
+ ai_mp_say_silent(p, reason, why, whysz);
+ return -1;
+}
+
 /**
  * ai_mp_start - Fill the picker at once, or start the listing it waits for.
- * @p: the picker; @why, @whysz: the reason when no picker can open.
+ * @p: the picker, which says whether to look for servers on this machine;
+ * @why, @whysz: the reason when no picker can open.
  * Return: 0 when the picker can open, -1 with the reason.
  */
 static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
 {
  char *names[WPE_AI_MODELS_MAX];
- int n = wpe_ai_list_models_now(e_ai_backend, names, WPE_AI_MODELS_MAX), i;
+ int n, i;
+ if (p->look == AI_LOOK_NOW) {
+  if (ai_find_start(p) < 0) { (void)wpe_fmt_shown(why, whysz, "out of memory"); return -1; }
+  return 0;
+ }
+ n = wpe_ai_list_models_now(e_ai_backend, names, WPE_AI_MODELS_MAX);
  if (n != WPE_AI_LIST_ONLINE) {
   if (n <= 0) { snprintf(why, whysz, "no models found"); return -1; }
   ai_mp_take_names(p, names, n);
@@ -19300,8 +19730,8 @@ static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
   return 0;
  }
  why[0] = '\0';
- p->listing = wpe_ai_list_models_start(e_ai_backend, ai_mp_listed, p, why, whysz);
- if (!p->listing) return -1;
+ p->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_mp_listed, p, why, whysz);
+ if (!p->listing) return ai_mp_start_refused(p, why, whysz);
  p->state = AI_MP_LISTING;
  return 0;
 }
@@ -19319,6 +19749,10 @@ static void ai_mp_free(ai_model_picker *p)
  free(p->names);
  p->names = NULL;
  p->n = 0;
+ ai_find_free(p->find);
+ p->find = NULL;
+ free(p->pick);
+ p->pick = NULL;
 }
 
 /**
@@ -19337,13 +19771,32 @@ static void ai_mp_apply(FENSTER *f, const char *name, int announce)
  wpe_ai_trace("model set %s", name);
 }
 
-static int e_ai_pick_model_apply(FENSTER *f, int announce)
+/**
+ * ai_find_apply - The user chose a server the look found: its address and its model are the session's.
+ * @f: the window; @p: the picker; @announce: echo it into the pane.
+ */
+static void ai_find_apply(FENSTER *f, ai_model_picker *p, int announce)
+{
+ const ai_find_slot *s = &p->find->slot[p->pick[p->sel]];
+ free(e_ai_endpoint);
+ e_ai_endpoint = strdup(s->url);
+ wpe_ai_trace("server found %s model %s", s->url, s->model);
+ ai_mp_apply(f, s->model, announce);
+}
+
+/**
+ * e_ai_pick_model_apply - Show the Model picker and take what is chosen in it.
+ * @f: the window; @announce: echo the choice into the pane; @look: whether the rows may be the servers
+ * found on this machine.  Return: 1 when a found server was chosen, so the Endpoint field has a new address.
+ */
+static int e_ai_pick_model_apply(FENSTER *f, int announce, AiLook look)
 {
  ai_model_picker p;
  char why[AI_LISTING_LINE_MAX];
- int how;
+ int how, looked, chose_server = 0;
  memset(&p, 0, sizeof p);
  p.f = f;
+ p.look = look;
  if (ai_mp_start(&p, why, sizeof why) < 0) {
   ai_listing_report(f, why[0] ? why : "no models found");
   ai_mp_free(&p);
@@ -19355,14 +19808,19 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
   return 0;
  }
  how = ai_mp_run(&p);
- if (how == AI_MP_CHOSEN)
+ if (how == AI_MP_CHOSEN && p.find) {
+  ai_find_apply(f, &p, announce);
+  chose_server = 1;
+ } else if (how == AI_MP_CHOSEN) {
   ai_mp_apply(f, p.names[p.sel], announce);
+ }
  if (p.state == AI_MP_FAILED)
   ai_listing_say(f, p.why);
+ looked = p.find != NULL;
  ai_mp_free(&p);
  if (how == AI_MP_CANCELLED)
-  ai_listing_report(f, "listing cancelled");
- return 0;
+  ai_listing_report(f, looked ? "the look for a server was cancelled" : "listing cancelled");
+ return chose_server;
 }
 
 /* The Model button's caption (fixed width so an in-place refresh always
@@ -19445,12 +19903,135 @@ static void ai_opt_mlabel(void)
                     (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
 }
 
+/* A profile as it was before a save that may fail; name is NULL when none was noted. */
+typedef struct ai_opt_profile_was {
+ int existed;
+ char *name, *endpoint, *model, *cafile;
+} ai_opt_profile_was;
+
+/* The keys typed for providers left while the dialog is open: their files are written at Ok. */
+typedef struct ai_opt_held_key {
+ struct ai_opt_held_key *next;
+ char *provider, *key;          /* provider "" is the generic key file */
+ char *at;                      /* the address the key was typed for */
+ int claude;                    /* typed for the Claude API; its provider is "" */
+ ai_opt_profile_was moved;      /* its profile as it was, while Ok saves the new address */
+} ai_opt_held_key;
+
+static ai_opt_held_key *g_ai_opt_keys;
+/* The name "Save current as..." last wrote to the settings file in this dialog, NULL for none. */
+static char *g_ai_opt_saved_as;
+
+/** ai_opt_key_slot - The held key of @provider, or with @claude the held Claude key; NULL for none. */
+static ai_opt_held_key *ai_opt_key_slot(const char *provider, int claude)
+{
+ const char *name = !claude && provider ? provider : "";
+ ai_opt_held_key *k;
+ for (k = g_ai_opt_keys; k; k = k->next)
+  if (k->claude == claude && strcmp(k->provider, name) == 0)
+   return k;
+ return NULL;
+}
+
+/** ai_opt_key_held - The key typed for that file and not yet written, or NULL. */
+static const char *ai_opt_key_held(const char *provider, int claude)
+{
+ const ai_opt_held_key *k = ai_opt_key_slot(provider, claude);
+ return k ? k->key : NULL;
+}
+
+/** ai_opt_key_hold - Keep @key as typed for that file at the address @at until the dialog ends. */
+static void ai_opt_key_hold(const char *provider, int claude, const char *key, const char *at)
+{
+ ai_opt_held_key *k = ai_opt_key_slot(provider, claude);
+ if (!key || !*key) return;
+ if (!k) {
+  k = calloc(1, sizeof *k);
+  if (!k || !(k->provider = strdup(!claude && provider ? provider : ""))) { free(k); return; }
+  k->claude = claude;
+  k->next = g_ai_opt_keys;
+  g_ai_opt_keys = k;
+ }
+ free(k->key);
+ k->key = strdup(key);
+ free(k->at);
+ k->at = at ? strdup(at) : NULL;
+}
+
+/* What the key field was last given to show, NULL for empty: only a text that differs from it was typed. */
+static char *g_ai_opt_shown_key;
+
+/** ai_opt_key_show - Note @key as what the key field shows. */
+static void ai_opt_key_show(const char *key)
+{
+ free(g_ai_opt_shown_key);
+ g_ai_opt_shown_key = key ? strdup(key) : NULL;
+}
+
+/**
+ * ai_opt_field_key - What the key field shows: the key held for that file, else the stored one.
+ * @provider: the active profile; @claude: 1 under the Claude API, whose key has a file of its own.
+ * Return: the key (free it), or NULL.
+ */
+static char *ai_opt_field_key(const char *provider, int claude)
+{
+ const char *held = ai_opt_key_held(provider, claude);
+ return held ? strdup(held) : wpe_ai_read_key_file(claude, claude ? NULL : provider);
+}
+
+/* The backend and the address the dialog opened with, and the address the Endpoint field read before marking
+ * Claude API put the maker's there (NULL: it did not). */
+static int   g_ai_opt_opened_backend;
+static char *g_ai_opt_opened_address;
+static char *g_ai_opt_before_claude;
+
+/** ai_opt_opened_at - Remember the backend and the address the dialog opens with; -1 and NULL forget them. */
+static void ai_opt_opened_at(int backend, const char *address)
+{
+ g_ai_opt_opened_backend = backend;
+ free(g_ai_opt_opened_address);
+ g_ai_opt_opened_address = address ? strdup(address) : NULL;
+ free(g_ai_opt_before_claude);
+ g_ai_opt_before_claude = NULL;
+}
+
+static void ai_opt_listed_at(const char *address);
+
+/** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
+static void ai_opt_keys_drop(void)
+{
+ while (g_ai_opt_keys) {
+  ai_opt_held_key *k = g_ai_opt_keys;
+  g_ai_opt_keys = k->next;
+  free(k->provider);
+  free(k->key);
+  free(k->at);
+  free(k);
+ }
+ free(g_ai_opt_saved_as);
+ g_ai_opt_saved_as = NULL;
+ ai_opt_key_show(NULL);
+ ai_opt_opened_at(-1, NULL);
+ ai_opt_listed_at(NULL);
+}
+
+static int ai_opt_save_committed(FENSTER *f);
+
 /* The Provider button's caption: the active profile name, or a hint to pick one. */
+/* The word after a name "Save current as..." wrote; it is never the part that is cut. */
+#define AI_OPT_SAVED_WORD " (saved)"
+#define AI_OPT_SAVED_NAME_CELLS (AI_OPT_MLABELW - (int)(sizeof AI_OPT_SAVED_WORD - 1))
 static char g_ai_opt_plabel[AI_OPT_LABEL_ROOM];
 static void ai_opt_plabel(void)
 {
- ai_opt_fit_caption(g_ai_opt_plabel,
-                    (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
+ char cut[WPE_FIT_SIZE(AI_OPT_SAVED_NAME_CELLS)], saved[sizeof cut + sizeof AI_OPT_SAVED_WORD];
+ const char *name = (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)";
+ if (g_ai_opt_saved_as && strcmp(g_ai_opt_saved_as, name) == 0) {
+  (void)wpe_fit_start(cut, sizeof cut, name, AI_OPT_SAVED_NAME_CELLS);
+  (void) WPE_FMT_SHOWN(saved, "%s" AI_OPT_SAVED_WORD, cut);
+  name = saved;
+ }
+ ai_opt_fit_caption(g_ai_opt_plabel, name);
 }
 
 /**
@@ -19500,15 +20081,41 @@ static void ai_set_cafile(const char *text)
  e_ai_cafile = (*ca) ? strdup(ca) : NULL;
 }
 
-/* Adopt an API key typed in the dialog's key field (trimmed) as the session key,
- * so it is used immediately by Alt-M without waiting for Ok.  A blank field
- * leaves the current key untouched.  Returns 1 if a key was set. */
-static int ai_set_typed_key(const char *text)
+/** ai_opt_key_typed - The key typed into the field reading @text (free it), or NULL: it is blank, or still
+    shows what it was given to show. */
+static char *ai_opt_key_typed(const char *text)
 {
  char *typed = ai_opt_typed(text);
+ if (typed && g_ai_opt_shown_key && strcmp(typed, g_ai_opt_shown_key) == 0) {
+  free(typed);
+  return NULL;
+ }
+ return typed;
+}
+
+/* Adopt an API key typed in the dialog's key field as the session key, so it is
+ * used immediately by Alt-M without waiting for Ok, for the address @at of the
+ * Endpoint field (NULL: the field is blank and the key is nobody's) and, with
+ * @claude, for the Claude API.  A field that was not typed in leaves the current
+ * key untouched.  A key already adopted stays with its address while the
+ * Endpoint field is not edited (@address_edited), so a server taken from the
+ * list does not inherit it, and stays the kind it was adopted as.
+ * Returns 1 if a key was typed. */
+static int ai_set_typed_key(const char *text, const char *at, int address_edited, int claude)
+{
+ char *typed = ai_opt_key_typed(text);
+ int again;
  if (!typed) return 0;
+ again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0;
+ if (again && (!address_edited || e_ai_key_claude != claude)) {
+  free(typed);
+  return 1;
+ }
  free(e_ai_key);
  e_ai_key = typed;
+ free(e_ai_key_for);
+ e_ai_key_for = at ? strdup(at) : NULL;
+ e_ai_key_claude = claude;
  return 1;
 }
 
@@ -19517,6 +20124,128 @@ static int ai_set_typed_key(const char *text)
 #define AI_OPT_ENDPOINT_WSTR 0
 #define AI_OPT_CAFILE_WSTR   1
 #define AI_OPT_KEY_WSTR      2
+
+/* The address that is in the dialog for another kind of server than Ollama: the one it opened with, or that of a
+ * provider picked in it.  Is it still there, he has not written one for Ollama. */
+static char *g_ai_opt_left_address;
+
+/**
+ * ai_opt_endpoint_blank - Is the dialog's Endpoint field empty (blanks aside)?
+ * @o: the open dialog, or NULL.  Return: 1 when it is.
+ */
+static int ai_opt_endpoint_blank(W_OPTSTR *o)
+{
+ char *typed;
+ if (!o || o->wn <= AI_OPT_ENDPOINT_WSTR) return 0;
+ typed = ai_opt_typed(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
+ free(typed);
+ return typed == NULL;
+}
+
+/** ai_opt_dialog_claude - Is the Claude API the backend the dialog @o marks now? */
+static int ai_opt_dialog_claude(const W_OPTSTR *o)
+{
+ int backend = o && o->pn > 0 ? ai_opt_backend_from_radio(o->pstr[0]->num) : e_ai_backend;
+ return backend == WPE_AI_CLAUDE;
+}
+
+/* The address of the server last taken from the list in this dialog, NULL for none: no Claude server. */
+static char *g_ai_opt_listed_address;
+
+/** ai_opt_listed_at - Remember @address as the one of a server taken from the list; NULL forgets it. */
+static void ai_opt_listed_at(const char *address)
+{
+ free(g_ai_opt_listed_address);
+ g_ai_opt_listed_address = address ? strdup(address) : NULL;
+}
+
+/** ai_opt_address_unedited - Is @field an address the dialog put there itself: a listed server's, or, when it
+    was not opened under the Claude API, the one it opened with or a picked provider's? */
+static int ai_opt_address_unedited(const char *field)
+{
+ if (g_ai_opt_listed_address && strcmp(field, g_ai_opt_listed_address) == 0) return 1;
+ if (g_ai_opt_opened_backend == WPE_AI_CLAUDE) return 0;
+ return (g_ai_opt_opened_address && strcmp(field, g_ai_opt_opened_address) == 0) ||
+        (g_ai_opt_left_address && strcmp(field, g_ai_opt_left_address) == 0);
+}
+
+/**
+ * ai_opt_claude_address - Marking Claude API puts its maker's address in an Endpoint field nobody wrote in.
+ * @o: the open dialog.
+ *
+ * What the user gets: a Claude key never goes to the server that was there before; an address typed by hand (a
+ * proxy) stays, and marking another backend again gives the old address back.
+ */
+static void ai_opt_claude_address(W_OPTSTR *o)
+{
+ W_O_WRSTR *w = o->wstr[AI_OPT_ENDPOINT_WSTR];
+ char *field = ai_opt_typed(w->txt);
+ int claude = ai_opt_dialog_claude(o);
+
+ if (field && claude && ai_opt_address_unedited(field)) {
+  free(g_ai_opt_before_claude);
+  g_ai_opt_before_claude = field;
+  e_opt_field_show(w, WPE_AI_URL_ANTHROPIC);
+  return;
+ }
+ if (field && !claude && g_ai_opt_before_claude && strcmp(field, WPE_AI_URL_ANTHROPIC) == 0) {
+  e_opt_field_show(w, g_ai_opt_before_claude);
+  free(g_ai_opt_before_claude);
+  g_ai_opt_before_claude = NULL;
+ }
+ free(field);
+}
+
+/* The last line the open dialog said: the user's next key wipes the bottom row before the box is gone. */
+static char *g_ai_opt_said;
+
+/** ai_opt_say_forget - Drop the kept line: a new dialog starts with nothing to repeat. */
+static void ai_opt_say_forget(void)
+{
+ free(g_ai_opt_said);
+ g_ai_opt_said = NULL;
+}
+
+/** ai_opt_say - Say @line on the bottom row, and keep it so Ok can say it again once the dialog is gone. */
+static void ai_opt_say(const char *line)
+{
+ ai_opt_say_forget();
+ g_ai_opt_said = strdup(line);
+ e_status_say_when_free(line);
+}
+
+/** ai_opt_say_again - After Ok: what the dialog changed or dropped is on the bottom row where he can read it. */
+static void ai_opt_say_again(void)
+{
+ if (g_ai_opt_said) e_status_say_when_free(g_ai_opt_said);
+ ai_opt_say_forget();
+}
+
+/** ai_opt_say_server - Say @lead and the host and port of @url, unless a line already waits to be read. */
+static void ai_opt_say_server(const char *lead, const char *url)
+{
+ char host[AI_UI_PEER_MAX], at[AI_UI_PEER_MAX], line[AI_LISTING_LINE_MAX];
+ int port = 0, https = 0;
+
+ if (g_ai_opt_said) return;
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host, &port, &https, NULL, 0) != 0) return;
+ wpe_http_hostport(at, sizeof at, host, port);
+ (void) WPE_FMT_SHOWN(line, "%s %s", lead, at);
+ ai_opt_say(line);
+}
+
+/* Said when a key was typed while the Endpoint field was empty. */
+#define AI_OPT_KEY_NOBODY_SAY "The key had no address: type it again"
+
+/** ai_opt_drop_nobodys_key - Forget a session key typed with no address, and say so.  Return: 1 when it did. */
+static int ai_opt_drop_nobodys_key(void)
+{
+ if (!e_ai_key || e_ai_key_for) return 0;
+ free(e_ai_key);
+ e_ai_key = NULL;
+ ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
+ return 1;
+}
 
 /**
  * ai_opt_commit_connection_fields - Make the Connection fields the session's values.
@@ -19531,20 +20260,23 @@ static int ai_set_typed_key(const char *text)
  */
 static int ai_opt_commit_connection_fields(W_OPTSTR *o)
 {
- int key_typed = 0;
+ int key_typed = 0, address_edited = 0, blank = 0;
  if (!o) return 0;
- if (o->wn > AI_OPT_ENDPOINT_WSTR)
+ if (o->wn > AI_OPT_ENDPOINT_WSTR) {
+  char *before = e_ai_endpoint ? strdup(e_ai_endpoint) : NULL;
+  ai_opt_claude_address(o);
+  blank = ai_opt_endpoint_blank(o);
   ai_set_endpoint(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
+  address_edited = !before || !e_ai_endpoint || strcmp(before, e_ai_endpoint) != 0 || blank;
+  free(before);
+ }
  if (o->wn > AI_OPT_CAFILE_WSTR)
   ai_set_cafile(o->wstr[AI_OPT_CAFILE_WSTR]->txt);
  if (o->wn > AI_OPT_KEY_WSTR)
-  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt);
+  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt, blank ? NULL : e_ai_endpoint, address_edited,
+                               ai_opt_dialog_claude(o));
  return key_typed;
 }
-
-/* The address that is in the dialog for another kind of server than Ollama: the one it opened with, or that of a
- * provider picked in it.  Is it still there, he has not written one for Ollama. */
-static char *g_ai_opt_left_address;
 
 /** ai_opt_leave_address - Remember @address as another provider's; NULL for none. */
 static void ai_opt_leave_address(const char *address)
@@ -19577,10 +20309,55 @@ static int ai_opt_ollama_address(void)
  if (!instead) return 0;
  (void)wpe_fit_start(now, sizeof now, instead, AI_OPT_ADDRESS_COLS);
  WPE_FMT_SHOWN(line, "%s: Ollama is asked at %s", why, now);
- e_status_say_when_free(line);
+ ai_opt_say(line);
  free(e_ai_endpoint);
  e_ai_endpoint = instead;
  return 1;
+}
+
+/**
+ * ai_opt_commit_and_look - Take the dialog's connection fields and say whether listing may look around.
+ * @o: the open dialog, or NULL.  Return: AI_LOOK_*.
+ *
+ * With an empty Endpoint nothing is taken: a look for servers sets nothing, not even the default address.
+ */
+static AiLook ai_opt_commit_and_look(W_OPTSTR *o)
+{
+ if (e_ai_backend == WPE_AI_OPENAI && ai_opt_endpoint_blank(o))
+  return AI_LOOK_NOW;
+ ai_opt_commit_connection_fields(o);
+ if (e_ai_backend != WPE_AI_OPENAI)
+  return AI_LOOK_NEVER;
+ return wpe_ai_endpoint_untouched() ? AI_LOOK_IF_SILENT : AI_LOOK_OFFERED;
+}
+
+/**
+ * ai_opt_server_picked - A server was taken from the list: show its address and empty the key field.
+ * @o: the open dialog, or NULL.
+ *
+ * What the user gets: a key never follows a server he picked.  A key typed for the address before is still saved
+ * for that one at Ok; a key typed with no address is forgotten, and the bar says so.
+ */
+static void ai_opt_server_picked(W_OPTSTR *o)
+{
+ char *typed;
+ if (!o) return;
+ ai_opt_listed_at(e_ai_endpoint);
+ if (o->wn > AI_OPT_ENDPOINT_WSTR)
+  e_opt_field_show(o->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
+ if (o->wn <= AI_OPT_KEY_WSTR) return;
+ typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
+ if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
+  ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
+ else if (typed && !wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+  ai_opt_say_server("The key typed stays with", e_ai_key_for);
+ } else if (typed)
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+ free(typed);
+ (void) ai_opt_drop_nobodys_key();
+ e_opt_field_show(o->wstr[AI_OPT_KEY_WSTR], NULL);
+ ai_opt_key_show(NULL);
 }
 
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
@@ -19590,6 +20367,7 @@ static int ai_opt_ollama_address(void)
 static int e_ai_opt_pick_model(FENSTER *f)
 {
  int i;
+ AiLook look;
 
  /* List the models of the backend SELECTED in the radio right now, not the one
     a previous Ok applied: the radio changes e_ai_backend only on Ok, so without
@@ -19607,10 +20385,11 @@ static int e_ai_opt_pick_model(FENSTER *f)
  /* List from the URL, CA file and key the user just typed, not the ones a
     previous Ok saved -- so Alt-M works before Ok, also against an authenticated
     endpoint (Groq, a Lumo bridge, ...) or a self-signed HTTPS bridge. */
- ai_opt_commit_connection_fields(g_ai_opt_dlg);
+ look = ai_opt_commit_and_look(g_ai_opt_dlg);
  if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
- e_ai_pick_model_apply(f, 0);                    /* announce=0: do not raise the pane */
+ if (e_ai_pick_model_apply(f, 0, look))          /* announce=0: do not raise the pane */
+  ai_opt_server_picked(g_ai_opt_dlg);
  ai_opt_mlabel();
  if (g_ai_opt_dlg)
   for (i = 0; i < g_ai_opt_dlg->bn; i++)
@@ -19638,8 +20417,9 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
-  char *k = wpe_ai_read_openai_key_file(e_ai_provider);
+  char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
+  ai_opt_key_show(k);
   free(k);
  }
  ai_opt_mlabel();
@@ -19654,19 +20434,19 @@ static void ai_opt_sync_widgets(void)
 
 /**
  * ai_opt_save_key - Keep a key typed in the settings, and say when it is not kept.
- * @provider: the profile the key belongs to (NULL or "" for the generic one);
- * @key: the key typed.
+ * @claude: 1 for a Claude API key; @provider: the profile the key belongs to (NULL or "" for the generic one);
+ * @key: the key typed; @address: the server it was typed for.
  *
  * The key stays in use for this session either way.  When the file cannot be
  * made (no home folder, a link or another user's file at its name) a box says
  * which file and why, so a key that will not survive the session is never a
  * surprise at the next start.
  */
-static void ai_opt_save_key(const char *provider, const char *key)
+static void ai_opt_save_key(int claude, const char *provider, const char *key, const char *address)
 {
  WpeWriteOutcome o;
 
- if (wpe_ai_write_openai_key(provider, key, &o) == 0 || !WpeEditor)
+ if (wpe_ai_write_key(claude, provider, key, address, &o) == 0 || !WpeEditor)
   return;
  wpe_write_say(WpeEditor->f[WpeEditor->mxedt], &o, WPE_WRITE_THEN_NOTHING_MORE);
 }
@@ -19676,16 +20456,25 @@ static void ai_opt_save_key(const char *provider, const char *key)
  * @p: the picked profile
  * @key_typed: the key field carried a key for the profile being left
  *
- * A key typed for the current profile is written to that profile's key file
- * BEFORE the field reloads with the picked profile's own key, so switching
- * never silently drops a key entered but not yet confirmed with Ok.  The
- * backend becomes OpenAI-compatible and the profile's endpoint, model, CA file
- * and name are applied, so its model list and its key file are the ones used.
+ * A key typed for the current profile is held for it before the field reloads
+ * with the picked profile's own key, so switching never drops a key entered and
+ * Ok writes it to its file; Cancel writes nothing.  The session's typed key is
+ * then the picked profile's own, or none: the other one's is never sent to its
+ * server.  The backend becomes OpenAI-compatible and the profile's endpoint,
+ * model, CA file and name are applied, so its model list and its key file are
+ * the ones used.
  */
 static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_typed)
 {
+ const ai_opt_held_key *held;
  if (key_typed)
-  ai_opt_save_key(e_ai_provider, e_ai_key);
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+ held = ai_opt_key_slot(p->name, 0);
+ free(e_ai_key);
+ free(e_ai_key_for);
+ e_ai_key = held ? strdup(held->key) : NULL;
+ e_ai_key_for = held && held->at ? strdup(held->at) : NULL;
+ e_ai_key_claude = 0;
  e_ai_backend = WPE_AI_OPENAI;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
  ai_opt_leave_address(p->endpoint);
@@ -19723,14 +20512,140 @@ static void ai_opt_refuse_provider_name(FENSTER *f)
  e_error(msg, 0, f->fb);
 }
 
+/** ai_opt_profile_keep - Note the profile @name as it is now, or that there is none. */
+static void ai_opt_profile_keep(ai_opt_profile_was *was, const char *name)
+{
+ const struct wpe_ai_provider *p = wpe_ai_provider_find(name);
+ memset(was, 0, sizeof *was);
+ was->name = strdup(name);
+ if (!p) return;
+ was->existed  = 1;
+ was->endpoint = strdup(p->endpoint);
+ was->model    = strdup(p->model ? p->model : "");
+ was->cafile   = strdup(p->cafile ? p->cafile : "");
+}
+
+/** ai_opt_profile_put_back - The save failed: the profile is what it was. */
+static void ai_opt_profile_put_back(const ai_opt_profile_was *was)
+{
+ if (!was->existed)
+  wpe_ai_provider_forget(was->name);
+ else
+  wpe_ai_provider_set(was->name, was->endpoint, was->model, was->cafile);
+}
+
+/** ai_opt_profile_release - Free what ai_opt_profile_keep noted. */
+static void ai_opt_profile_release(ai_opt_profile_was *was)
+{
+ free(was->name);
+ free(was->endpoint);
+ free(was->model);
+ free(was->cafile);
+}
+
+/**
+ * ai_opt_key_to_save - The key that belongs to the address the dialog shows: the one typed for it, else the one
+ * stored for it.  Return: the key (free it), or NULL.
+ */
+static char *ai_opt_key_to_save(void)
+{
+ return wpe_ai_key_to_keep(e_ai_provider, e_ai_endpoint, 1);
+}
+
+/**
+ * ai_opt_would_strand_key - Would saving @name without a key leave it the key of another server?
+ * @name: the profile to be written; @key: what goes with it, or NULL.
+ * Return: 1 when the key file of @name holds a key that may not go to the dialog's address.
+ */
+static int ai_opt_would_strand_key(const char *name, const char *key)
+{
+ char *stored = key ? NULL : wpe_ai_key_to_keep(name, e_ai_endpoint, 0);
+ if (key || stored) {
+  free(stored);
+  return 0;
+ }
+ stored = wpe_ai_read_key_file(0, name);
+ free(stored);
+ return stored != NULL;
+}
+
+static struct ai_opt_opened *ai_opt_active_to_become(const char *name, const char *key);
+static void ai_opt_active_exchange(struct ai_opt_opened *other);
+static void ai_opt_active_release(struct ai_opt_opened *other);
+
+/**
+ * ai_opt_write_profile - Save the profile @name with its address and key.
+ * @f: the window; @name: the profile; @key: its key, or NULL.
+ *
+ * What the user gets: the settings file first and the key file only after it was written, so the one never
+ * lands without the other.  Under the name that is active, the settings and the session take the address, model
+ * and key at once, and Cancel leaves them.  Return: 1 when saved; on 0 nothing has changed.
+ */
+static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
+{
+ ai_opt_profile_was was;
+ struct ai_opt_opened *active;
+ char *provider_was = e_ai_provider;
+ int saved;
+
+ ai_opt_profile_keep(&was, name);
+ wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
+ e_ai_provider = strdup(name);
+ active = ai_opt_active_to_become(name, key);
+ ai_opt_active_exchange(active);
+ saved = ai_opt_save_committed(f) == 0;
+ if (saved) {
+  free(provider_was);
+  if (key) {
+   ai_opt_key_hold(name, 0, key, e_ai_endpoint);
+   ai_opt_save_key(0, name, key, e_ai_endpoint);
+  }
+ } else {
+  ai_opt_active_exchange(active);
+  ai_opt_profile_put_back(&was);
+  free(e_ai_provider);
+  e_ai_provider = provider_was;
+ }
+ ai_opt_active_release(active);
+ ai_opt_profile_release(&was);
+ return saved;
+}
+
+static int ai_opt_variable_is_the_key(void);
+
+/**
+ * ai_opt_save_named - Save the profile @name with the key that belongs to the address the dialog shows.
+ * @f: the window; @name: a usable name.
+ *
+ * What the user gets: a key they keep in OPENAI_API_KEY is never written to a file for them.  A named provider
+ * does not use the variable, so a box says that the new one has no key yet.
+ */
+static void ai_opt_save_named(FENSTER *f, const char *name)
+{
+ char *key = ai_opt_key_to_save();
+ int variable_left = !key && ai_opt_variable_is_the_key();
+
+ if (ai_opt_would_strand_key(name, key))
+  e_error("Not saved: type the key for this address in API key, then save again", 0, f->fb);
+ else if (ai_opt_write_profile(f, name, key)) {
+  free(g_ai_opt_saved_as);
+  g_ai_opt_saved_as = strdup(name);
+  if (variable_left)
+   e_error("Saved without a key: OPENAI_API_KEY is not copied, type one in API key", 0, f->fb);
+ }
+ free(key);
+}
+
 /**
  * ai_opt_save_provider_as - Store the Connection fields as a new named profile.
  *
  * Asks for a name and saves the endpoint, model and CA file the dialog shows
- * under it, making it the active profile; the session key (typed in the field
- * or set by Alt-M) goes to that name's own key file, so the profile is
- * complete on the next launch and the key field keeps showing it.  A name
- * that cannot be stored is refused with a message and nothing changes.
+ * under it, in the settings file at once, making it the active profile of the
+ * dialog; the key that belongs to that address goes to the name's own key
+ * file, so the profile is complete on the next launch and the key field keeps
+ * showing it.  A name that cannot be stored, or one whose stored key belongs
+ * to another address with no key typed for this one, is refused with a
+ * message and nothing changes.
  */
 static void ai_opt_save_provider_as(FENSTER *f)
 {
@@ -19745,10 +20660,7 @@ static void ai_opt_save_provider_as(FENSTER *f)
   ai_opt_refuse_provider_name(f);
   return;
  }
- wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
- free(e_ai_provider); e_ai_provider = strdup(name);
- if (e_ai_key && *e_ai_key)
-  ai_opt_save_key(name, e_ai_key);
+ ai_opt_save_named(f, name);
 }
 
 /* Provider button (Alt-V): pick a saved OpenAI-compatible provider profile, or
@@ -19771,7 +20683,14 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  sel = e_ai_pick(f, "AI providers", labels, np + 1, 0, AltV, 0);
  free(labels);
  if (sel < 0) { fk_cursor(0); return -1; }
+ if (sel == np && ai_opt_dialog_claude(g_ai_opt_dlg)) {
+  e_error("Not saved: a saved provider is OpenAI-compatible, mark that backend first", 0, f->fb);
+  fk_cursor(0);
+  return -1;
+ }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
+ if (key_typed && ai_opt_drop_nobodys_key())
+  key_typed = 0;
  if (sel < np)
   ai_opt_switch_provider(wpe_ai_provider_get(sel), key_typed);
  else
@@ -19888,8 +20807,8 @@ static void ai_adv_add_limit(W_OPTSTR *o)
  * ai_adv_apply_limit - Keep the command limit the field says.
  * @f: the window; @o: the dialog.
  *
- * What the user gets: a number of seconds from 1 to a day is used at once and saved; anything else is said
- * in a box and the limit stays as it was, so a slip never changes how long a command may run.
+ * What the user gets: a number of seconds from 1 to a day is the session's at once and is saved by the
+ * settings dialog's Ok; anything else is said in a box and the limit stays as it was, so a slip never changes how long a command may run.
  */
 static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
 {
@@ -19902,10 +20821,7 @@ static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
   e_error("The command limit is whole seconds, 1 to 86400; it stays as it was", 0, f->fb);
   return;
  }
- if (secs == e_ai_tool_timeout)
-  return;
  e_ai_tool_timeout = secs;
- wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 static int e_ai_opt_advanced(FENSTER *f)
@@ -19952,31 +20868,219 @@ static int e_ai_opt_advanced(FENSTER *f)
  ai_adv_apply_host_folders(o);
 #endif
  ai_adv_apply_limit(f, o);
- e_save_opt(f);
- freeostr(o);
+ freeostr(o);                 /* saved by the settings dialog's Ok; its Cancel takes these back */
  return -1;
 }
 
 /* The session values the AI dialog opened with.  Compared with the values Ok
  * applied, they tell which keys the USER changed: only those replace an
  * XWPE_AI_* override in xwperc (wpe_ai_cfg_user_changed); the others keep the
- * file's own value, so a one-session override never becomes configuration. */
+ * file's own value, so a one-session override never becomes configuration.
+ * And Cancel puts them back: the Model, Provider and Advanced buttons set
+ * them while the dialog is open, and nothing is saved before its Ok. */
 struct ai_opt_opened {
- int   backend, policy, agent_engine;
- char *endpoint, *model, *cafile;
+ int   backend, policy, agent_engine, tool_timeout;
+ char *endpoint, *model, *cafile, *provider, *key;
+ char *model_fallback, *edit_hook, *host_command;         /* the Advanced box's */
+ char *egress_hosts, *host_read, *host_write;
+ char *key_for;                                           /* the address the key was typed for */
+ int   key_claude;                                        /* and for the Claude API */
 };
+
+/** ai_opt_kept - A copy of a session string, NULL staying NULL. */
+static char *ai_opt_kept(const char *s)
+{
+ return s ? strdup(s) : NULL;
+}
+
+/* What the dialog that is open now opened with, NULL when none is. */
+static struct ai_opt_opened *g_ai_opt_opened;
+
+/** ai_opt_swap - Exchange two session strings. */
+static void ai_opt_swap(char **a, char **b)
+{
+ char *t = *a;
+ *a = *b;
+ *b = t;
+}
+
+/** ai_opt_swap_int - Exchange two session numbers. */
+static void ai_opt_swap_int(int *a, int *b)
+{
+ int t = *a;
+ *a = *b;
+ *b = t;
+}
+
+/** ai_opt_swap_set - ai_opt_swap for a value another owner keeps: read by @get, stored by @set. */
+static void ai_opt_swap_set(const char *(*get)(void), void (*set)(const char *), char **kept)
+{
+ char *now = ai_opt_kept(get());
+ set(*kept);
+ free(*kept);
+ *kept = now;
+}
+
+/**
+ * ai_opt_swap_pending - Exchange what the dialog and its boxes have set in the session with what @was keeps:
+ * once to take the session back to how the dialog opened, again to return to what is being chosen.
+ */
+static void ai_opt_swap_pending(struct ai_opt_opened *was)
+{
+ ai_opt_swap_int(&e_ai_backend, &was->backend);
+ ai_opt_swap_int(&e_ai_tool_timeout, &was->tool_timeout);
+ ai_opt_swap(&e_ai_endpoint, &was->endpoint);
+ ai_opt_swap(&e_ai_model, &was->model);
+ ai_opt_swap(&e_ai_cafile, &was->cafile);
+ ai_opt_swap(&e_ai_provider, &was->provider);
+ ai_opt_swap(&e_ai_key, &was->key);
+ ai_opt_swap(&e_ai_key_for, &was->key_for);
+ ai_opt_swap_int(&e_ai_key_claude, &was->key_claude);
+ ai_opt_swap(&e_ai_model_fallback, &was->model_fallback);
+ ai_opt_swap(&e_ai_edit_hook, &was->edit_hook);
+ ai_opt_swap(&e_ai_host_command, &was->host_command);
+ ai_opt_swap_set(wpe_contain_egress_hosts_file, wpe_contain_egress_hosts_set, &was->egress_hosts);
+ ai_opt_swap_set(wpe_contain_host_read_file, wpe_contain_host_read_set, &was->host_read);
+ ai_opt_swap_set(wpe_contain_host_write_file, wpe_contain_host_write_set, &was->host_write);
+}
+
+/**
+ * ai_opt_save_committed - Save the settings file without what the open AI dialog has not confirmed.
+ * @f: the window.  Return: as e_save_opt.
+ *
+ * What the user gets: "Save current as..." writes the new profile, and everything still being chosen in the
+ * dialog and its Advanced box waits for the dialog's Ok.
+ */
+static int ai_opt_save_committed(FENSTER *f)
+{
+ int rc;
+ if (!g_ai_opt_opened) return e_save_opt(f);
+ ai_opt_swap_pending(g_ai_opt_opened);
+ rc = e_save_opt(f);
+ ai_opt_swap_pending(g_ai_opt_opened);
+ return rc;
+}
+
+/**
+ * ai_opt_active_to_become - What the active settings are once "Save current as..." wrote the profile @name.
+ * @name: the profile; @key: the key saved with it, or NULL.
+ *
+ * Only the name the dialog opened with is active; for any other the answer is NULL and the settings stay.
+ * Return: the address, model, CA file and key for ai_opt_active_exchange, or NULL.
+ */
+static struct ai_opt_opened *ai_opt_active_to_become(const char *name, const char *key)
+{
+ struct ai_opt_opened *now;
+ if (!g_ai_opt_opened || !g_ai_opt_opened->provider || strcmp(g_ai_opt_opened->provider, name) != 0)
+  return NULL;
+ now = calloc(1, sizeof *now);
+ if (!now) return NULL;
+ now->endpoint = ai_opt_kept(e_ai_endpoint);
+ now->model    = ai_opt_kept(e_ai_model);
+ now->cafile   = ai_opt_kept(e_ai_cafile);
+ now->key      = ai_opt_kept(key);
+ now->key_for  = key ? ai_opt_kept(e_ai_endpoint) : NULL;
+ wpe_ai_cfg_user_changed(WPE_AI_CFG_ENDPOINT);
+ wpe_ai_cfg_user_changed(WPE_AI_CFG_MODEL);
+ wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
+ return now;
+}
+
+/** ai_opt_active_exchange - Swap @other with what Cancel returns to and a save writes; NULL: nothing. */
+static void ai_opt_active_exchange(struct ai_opt_opened *other)
+{
+ if (!other) return;
+ ai_opt_swap(&g_ai_opt_opened->endpoint, &other->endpoint);
+ ai_opt_swap(&g_ai_opt_opened->model, &other->model);
+ ai_opt_swap(&g_ai_opt_opened->cafile, &other->cafile);
+ ai_opt_swap(&g_ai_opt_opened->key, &other->key);
+ ai_opt_swap(&g_ai_opt_opened->key_for, &other->key_for);
+ ai_opt_swap_int(&g_ai_opt_opened->key_claude, &other->key_claude);    /* a saved one is never Claude's */
+}
+
+/** ai_opt_active_release - Free what ai_opt_active_to_become made. */
+static void ai_opt_active_release(struct ai_opt_opened *other)
+{
+ if (!other) return;
+ free(other->endpoint);
+ free(other->model);
+ free(other->cafile);
+ free(other->key);
+ free(other->key_for);
+ free(other);
+}
+
+/** ai_opt_hold_typed_key - Ok: take the fields, and hold the key typed in them for the active provider. */
+static void ai_opt_hold_typed_key(W_OPTSTR *o)
+{
+ if (ai_opt_commit_connection_fields(o) && !ai_opt_drop_nobodys_key())
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+}
+
+/** ai_opt_move_profile - A key typed for another address takes its profile there; @was notes what it was. */
+static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *was)
+{
+ const struct wpe_ai_provider *p = k->provider[0] ? wpe_ai_provider_find(k->provider) : NULL;
+ memset(was, 0, sizeof *was);
+ if (!p || !k->at || wpe_ai_same_server(p->endpoint, k->at)) return;
+ ai_opt_profile_keep(was, k->provider);
+ wpe_ai_provider_set(k->provider, k->at, was->model, was->cafile);
+}
+
+/**
+ * ai_opt_save_with_keys - Ok: save the settings, then the keys typed in the dialog.
+ * @f: the window.
+ *
+ * What the user gets: a key file is written only when the settings that name its address were saved.  A profile
+ * whose key was typed for a new address takes that address in the same save.
+ */
+static void ai_opt_save_with_keys(FENSTER *f)
+{
+ ai_opt_held_key *k;
+ int saved, noted;
+
+ for (k = g_ai_opt_keys; k; k = k->next)
+  ai_opt_move_profile(k, &k->moved);
+ noted = wpe_ai_same_server(wpe_ai_note_get(WPE_AI_VAR_OPENAI), e_ai_endpoint);
+ wpe_ai_note_ok();       /* before the save: the line it writes is this Ok's */
+ if (!noted && ai_opt_variable_is_the_key())
+  ai_opt_say_server(WPE_AI_VAR_OPENAI " now goes to", e_ai_endpoint);
+ saved = e_save_opt(f) == 0;
+ for (k = g_ai_opt_keys; k; k = k->next) {
+  if (saved)
+   ai_opt_save_key(k->claude, k->provider, k->key, k->at);
+  else if (k->moved.name)
+   ai_opt_profile_put_back(&k->moved);
+  ai_opt_profile_release(&k->moved);
+ }
+}
 
 /**
  * ai_opt_opened_take - Remember the values shown when the dialog opens.
  */
 static void ai_opt_opened_take(struct ai_opt_opened *was)
 {
+ ai_opt_keys_drop();
+ ai_opt_say_forget();
+ ai_opt_opened_at(e_ai_backend, e_ai_endpoint);
+ g_ai_opt_opened = was;
+ was->key_claude   = e_ai_key_claude;
  was->backend      = e_ai_backend;
  was->policy       = e_ai_policy;
  was->agent_engine = e_ai_agent_engine;
- was->endpoint     = strdup(e_ai_endpoint ? e_ai_endpoint : "");
- was->model        = strdup(e_ai_model ? e_ai_model : "");
- was->cafile       = strdup(e_ai_cafile ? e_ai_cafile : "");
+ was->endpoint     = ai_opt_kept(e_ai_endpoint);
+ was->model        = ai_opt_kept(e_ai_model);
+ was->cafile       = ai_opt_kept(e_ai_cafile);
+ was->provider     = ai_opt_kept(e_ai_provider);
+ was->key          = ai_opt_kept(e_ai_key);
+ was->key_for      = ai_opt_kept(e_ai_key_for);
+ was->tool_timeout = e_ai_tool_timeout;
+ was->model_fallback = ai_opt_kept(e_ai_model_fallback);
+ was->edit_hook    = ai_opt_kept(e_ai_edit_hook);
+ was->host_command = ai_opt_kept(e_ai_host_command);
+ was->egress_hosts = ai_opt_kept(wpe_contain_egress_hosts_file());
+ was->host_read    = ai_opt_kept(wpe_contain_host_read_file());
+ was->host_write   = ai_opt_kept(wpe_contain_host_write_file());
 }
 
 /**
@@ -19987,6 +21091,26 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
  free(was->endpoint);
  free(was->model);
  free(was->cafile);
+ free(was->provider);
+ free(was->key);
+ free(was->key_for);
+ free(was->model_fallback);
+ free(was->edit_hook);
+ free(was->host_command);
+ free(was->egress_hosts);
+ free(was->host_read);
+ free(was->host_write);
+ ai_opt_keys_drop();
+ g_ai_opt_opened = NULL;
+}
+
+/**
+ * ai_opt_opened_cancel - Cancel: put the session back and release what was kept.
+ */
+static void ai_opt_opened_cancel(struct ai_opt_opened *was)
+{
+ ai_opt_swap_pending(was);
+ ai_opt_opened_drop(was);
 }
 
 /**
@@ -20020,6 +21144,8 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_MODEL);
  if (ai_str_changed(was->cafile, e_ai_cafile))
   wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
+ if (was->tool_timeout != e_ai_tool_timeout)
+  wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 /* The box that gives commands names on the open network: beside the web box, one row below it. */
@@ -20369,6 +21495,22 @@ static void ai_web_reaches_holders(int was_on)
 #endif
 }
 
+/** ai_opt_variable_is_the_key - Is OPENAI_API_KEY the key the dialog is about: an OpenAI-compatible server, no
+    provider name and no key typed for this address? */
+static int ai_opt_variable_is_the_key(void)
+{
+ if (e_ai_backend != WPE_AI_OPENAI || (e_ai_provider && *e_ai_provider)) return 0;
+ if (e_ai_key && !e_ai_key_claude && wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) return 0;
+ return wpe_ai_openai_variable_set();
+}
+
+/** ai_opt_help_line - The dialog's help row: the keys that edit, or where OPENAI_API_KEY goes. */
+static const char *ai_opt_help_line(void)
+{
+ return ai_opt_variable_is_the_key() ? "OPENAI_API_KEY: Ok sends it to the Endpoint"
+                                     : "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit";
+}
+
 /**
  * ai_opt_after_close - What Ok of Options > AI brings once the dialog is gone.
  * @agent_follows: 1 when the agent followed the pick of the backend; @web_was_on: the web switch before Ok.
@@ -20378,7 +21520,18 @@ static void ai_web_reaches_holders(int was_on)
 static void ai_opt_after_close(int agent_follows, int web_was_on)
 {
  if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
+ ai_opt_say_again();                           /* last: a key or an address of his was not kept as typed */
  ai_web_reaches_holders(web_was_on);
+}
+
+/** ai_opt_enable_apply - Ok takes the Enable box: a change of it is the user's own and goes into their file. */
+static void ai_opt_enable_apply(FENSTER *f, int on)
+{
+ int was_on = (f->ed->edopt & ED_AI_ENABLE) != 0;
+
+ f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (on ? ED_AI_ENABLE : 0);
+ if (was_on != (on != 0))
+  e_opt_ai_bit_clicked(f->ed);
 }
 
 int e_ai_options(FENSTER *f)
@@ -20467,9 +21620,10 @@ int e_ai_options(FENSTER *f)
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
  ai_opt_add_field(o, 5, 22, 12, 40, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
  ai_opt_add_field(o, 5, 22, 13, 40, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
- { char *k = wpe_ai_read_openai_key_file(e_ai_provider);      /* show the saved key */
-   ai_opt_add_field(o, 5, 22, 14, 40, AltK, "API key (Alt-K):", k);                /* wstr[2] */
-   free(k); }
+ { char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE); /* show the saved key */
+   ai_opt_add_field(o, 5, 22, 14, 40, AltK,                                       /* wstr[2] */
+                    ai_opt_variable_is_the_key() ? "API key (env):" : "API key (Alt-K):", k);
+   ai_opt_key_show(k); free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 
 #ifdef WPE_AI_AGENT_HOST
@@ -20479,13 +21633,13 @@ int e_ai_options(FENSTER *f)
  e_add_pswstr(2, 35, 16, 1, 4301, e_ai_agent_engine, "Claude Code", o);
  contain_group = 3;                     /* after Backend, Permission and Agent */
  ai_opt_contain_add(o, 17, contain_group);
- e_add_txtstr(3, 19, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_txtstr(3, 19, (char *)ai_opt_help_line(), o);
  e_add_bttstr(24, 20, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 20, -1, WPE_ESC, "Cancel", NULL, o);
 #else
  contain_group = 2;                     /* after Backend and Permission */
  ai_opt_contain_add(o, 16, contain_group);
- e_add_txtstr(3, 18, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_txtstr(3, 18, (char *)ai_opt_help_line(), o);
  e_add_bttstr(24, 19, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
 #endif
@@ -20494,7 +21648,7 @@ int e_ai_options(FENSTER *f)
  ret = e_opt_kst(o);
  ai_opt_probe_dialog_ends();
  if (ret == WPE_ESC) {
-  ai_opt_opened_drop(&opened);
+  ai_opt_opened_cancel(&opened);
   g_ai_opt_dlg = NULL;
   freeostr(o);
   return 0;
@@ -20502,22 +21656,13 @@ int e_ai_options(FENSTER *f)
 
  /* Ok read: apply EVERY field, then save once.  (A Model pick happens in place:
     the Model button floats the picker over the dialog and never returns here.) */
- {
-  int was_on = (f->ed->edopt & ED_AI_ENABLE) != 0;
-
-  f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (o->sstr[0]->num ? ED_AI_ENABLE : 0);
-  if (was_on != (o->sstr[0]->num != 0))
-   e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
- }
+ ai_opt_enable_apply(f, o->sstr[0]->num);
  web_was_on = ai_opt_web_apply(o->sstr[1]->num);
  ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
  new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
- if (ai_opt_commit_connection_fields(o))
-  /* Persist a newly typed key to the active provider's file (or the generic
-     one), so it survives the session; e_ai_key holds it meanwhile. */
-  ai_opt_save_key(e_ai_provider, e_ai_key);
+ ai_opt_hold_typed_key(o);
 #ifdef WPE_AI_AGENT_HOST
  agent_follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, &opened);
 #endif
@@ -20532,12 +21677,12 @@ int e_ai_options(FENSTER *f)
  }
  (void)ai_opt_ollama_address();
  ai_opt_report_user_changes(&opened);
- ai_opt_opened_drop(&opened);
 
  wpe_ai_trace("options backend=%s model=%s policy=%s enable=%d",
               wpe_ai_backend_name(e_ai_backend), e_ai_model ? e_ai_model : "-",
               wpe_ai_policy_name(e_ai_policy), (f->ed->edopt & ED_AI_ENABLE) ? 1 : 0);
- e_save_opt(f);              /* Ok persists the working mode -- no separate save */
+ ai_opt_save_with_keys(f);   /* Ok persists the working mode -- no separate save */
+ ai_opt_opened_drop(&opened);
  g_ai_opt_dlg = NULL;
  freeostr(o);
  ai_opt_after_close(agent_follows, web_was_on);
@@ -29324,9 +30469,10 @@ static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when th
 #define HOST_END_LEAD "[agent] could not run "
 #define HOST_END_NOT_SHOWN ": the sandbox does not show "
 #define HOST_END_ADD_FOLDER ". To let the engine read it, add its folder "
-#define HOST_END_ADD_FOLDER_END " to Host reads (Options > AI > Advanced)"
+#define HOST_END_ADD_FOLDER_END " to Host reads (Options > AI > Advanced), then Ok both boxes"
 #define HOST_END_MOVE_IT \
-  ". To let the engine read it, move it to a folder of its own and add that folder to Host reads (Options > AI > Advanced)"
+  ". To let the engine read it, move it to a folder of its own and add that folder to Host reads" \
+  " (Options > AI > Advanced), then Ok both boxes"
 /* Room for the words after the file: the exit status of the engine and what to do. */
 #define HOST_END_AFTER_MAX 160
 /* The parts of the longest line: lead, engine, "not shown", the file, the status, "add its folder", the folder, the end. */
