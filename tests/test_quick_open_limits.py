@@ -188,7 +188,8 @@ def test_three_thousand_links_into_a_mount_are_listed(tmp_path, monkeypatch):
 
 @dead_mount
 def test_a_crowd_of_links_into_a_mount_does_not_hold_the_editor(tmp_path, monkeypatch):
-    _links_into_a_mount(tmp_path, monkeypatch, 100000)
+    """More links than the list holds, and no more files than a shared /tmp can bear."""
+    _links_into_a_mount(tmp_path, monkeypatch, 4900)
     with _editor(tmp_path) as w:
         _ready(w)
         w.key(CTRL_P, delay=0.1)
