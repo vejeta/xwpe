@@ -361,7 +361,6 @@ static void test_jdb_breakpoint_hit_before_its_set_answer_is_kept_apart(void)
 	E_D_ANSWER a;
 	int k, state = E_DS_NOT_FOUND;
 
-	chk_int("jdb: the reply is a stop", e_ds_jdb_reply_is_stop(text), 1);
 	stop = e_ds_jdb_stop_line_in(text);
 	chk_int("jdb: a stop line is found", stop != NULL, 1);
 	if (stop) {
@@ -401,6 +400,51 @@ static void test_jdb_breakpoint_hit_before_its_set_answer_is_kept_apart(void)
 	        e_ds_take_cli_stop_line(&sess, E_DS_JDB, text), 1);
 	chk_int("jdb plain: frame line", sess.frames[0].line, 3);
 	chk_str("jdb plain: frame class", sess.frames[0].file, "P");
+}
+
+/* "next" and Pause's "suspend" in one write: what jdb 25 wrote, each order
+   seen in 80 runs.  jdb reports the step's end in one thread and answers in
+   another, so the two are mixed in any way.  Whatever the order, and
+   wherever a read ends, the stop is told once, with its line, and only when
+   jdb has nothing more to say about it. */
+#define JDB_PLACE  "\"thread=main\", p.main(), line=12 bci=14\n"
+#define JDB_SOURCE "12                n = n + 1;\n"
+
+static void test_jdb_step_end_that_meets_a_suspend_is_told_once(void)
+{
+	static const char *const said[] = {
+		"> \nStep completed: " JDB_PLACE JDB_SOURCE "\nmain[1] All threads suspended.\nmain[1] ",
+		"> All threads suspended.\n\n> Step completed: " JDB_PLACE JDB_SOURCE "\nmain[1] ",
+		"> \nStep completed: All threads suspended.\nmain[1] " JDB_PLACE JDB_SOURCE "\nmain[1] ",
+		"> All threads suspended.\n\nStep completed: > " JDB_PLACE JDB_SOURCE "\nmain[1] ",
+		"> \nStep completed: All threads suspended.\n" JDB_PLACE "main[1] " JDB_SOURCE "\nmain[1] ",
+		"> \nStep completed: " JDB_PLACE JDB_SOURCE "All threads suspended.\nmain[1] \nmain[1] ",
+		"\nStep completed: " JDB_PLACE JDB_SOURCE "\nmain[1] main[1] All threads suspended.\nmain[1] ",
+	};
+	static E_DS_JDB_RUN run;
+	char name[80];
+	size_t i, at;
+	int early, k;
+
+	for (i = 0; i < sizeof said / sizeof said[0]; i++) {
+		memset(&run, 0, sizeof run);
+		early = 0;
+		for (at = 0; said[i][at]; at++) {
+			early += e_ds_jdb_run_state(&run, 2) != E_DS_JDB_RUN_GOES;
+			e_ds_jdb_run_feed(&run, said[i] + at, 1);
+		}
+		k = (int)i;
+		snprintf(name, sizeof name, "jdb order %d: no stop before the end", k);
+		chk_int(name, early, 0);
+		snprintf(name, sizeof name, "jdb order %d: the stop", k);
+		chk_int(name, e_ds_jdb_run_state(&run, 2), E_DS_JDB_RUN_STOPPED);
+		snprintf(name, sizeof name, "jdb order %d: its line", k);
+		chk_int(name, e_ds_jdb_stop_line(run.stop), 12);
+	}
+	memset(&run, 0, sizeof run);
+	e_ds_jdb_run_feed(&run, "> All threads suspended.\n> ", 27);
+	chk_int("jdb: a suspend alone", e_ds_jdb_run_state(&run, 2),
+	        E_DS_JDB_RUN_SUSPENDED);
 }
 
 /* gdb's answer to "b p.c:3" in each of its three shapes, through the one
@@ -597,6 +641,7 @@ int main(void)
 	test_a68g_monitor_stop_line();
 	test_a68g_stop_in_a_wrapped_source_line();
 	test_jdb_breakpoint_hit_before_its_set_answer_is_kept_apart();
+	test_jdb_step_end_that_meets_a_suspend_is_told_once();
 	test_gdb_breakpoint_answer_in_each_shape();
 	if (fails) {
 		printf("test_debsess: %d check(s) failed\n", fails);

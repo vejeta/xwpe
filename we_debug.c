@@ -494,7 +494,7 @@ static int  e_d_cli_step_go(FENSTER *f, int sw);
 static int  e_d_cli_run_line_own(const char *line);
 static void e_d_cli_awaits_forget(void);
 /* jdb's stops and Pause, asked on the fd loop too. */
-static void e_d_gj_stop_ask(ECNT *cn, const char *stop);
+static void e_d_gj_ask_of_stop(ECNT *cn, const char *stop);
 static void e_d_gj_pause_ask(ECNT *cn);
 static void e_d_gj_forget_events(void);   /* jdb's events between answers */
 static void e_d_jdb_owe_at_stop(void);
@@ -18471,87 +18471,32 @@ static E_D_STEP_REPLY e_d_jdb_reply;
 /* jdb's answer while it starts: its listen line, then its first prompt. */
 static E_D_STEP_REPLY e_d_jdb_start_reply;
 
-/* Whether jdb's answer names a stop (a line that names it, its "line="
-   after it, the prompt last: jdb can write its answer to a breakpoint set
-   while the program runs, and a prompt, between the stop's words and its
-   place), says the program is gone, or ends with its prompt, is read by
-   e_ds_jdb_reply_is_stop, e_ds_jdb_says_end and e_ds_jdb_asks_command
-   (we_debsess.c).  Only jdb writes to its pipe, so the program's own text,
-   whatever it says, is never read there. */
-
-/* jdb's prompt, which ends each of its answers with no line end: the bare
-   E_D_JDB_BARE_PROMPT while it has no current thread (before the program
-   first runs, while it runs, after Pause's "suspend"), and the thread and
-   frame, "main[1] ", at a stop.  The thread's name may hold blanks
-   ("Signal Dispatcher[1] ") but never starts with one, unlike a row of
-   "where" ("  [1] P.sq (P.java:3)"). */
-#define E_D_JDB_PROMPT_OPEN  '['
-#define E_D_JDB_PROMPT_CLOSE "] "
+/* What jdb wrote since the program was last let run: whether it stopped,
+   where, and whether jdb has said all it says about it (we_debsess.c).
+   Only jdb writes to its pipe, so the program's own text, whatever it says,
+   is never read there. */
+static E_DS_JDB_RUN e_d_jdb_run;
+/* The commands jdb was sent since then, with the one that let it run: each
+   is answered with one prompt. */
+static int e_d_jdb_run_commands;
 
 /**
- * e_d_jdb_prompt_len - The length of the jdb prompt that starts at @p.
- * @p: a place in jdb's answer.
- *
- * The editor tells where one of jdb's answers ends, and steps over a prompt
- * jdb wrote in front of a line, by the prompt's own shape.
- * Return: its bytes, or 0 when no prompt starts there.
+ * e_d_jdb_run_clear - The program runs again: nothing is read of this run.
+ * @commands: the commands jdb still has to answer.
  */
-static size_t e_d_jdb_prompt_len(const char *p)
+static void e_d_jdb_run_clear(int commands)
 {
- size_t bare = strlen(E_D_JDB_BARE_PROMPT);
- const char *open, *q;
-
- if (!strncmp(p, E_D_JDB_BARE_PROMPT, bare))
-  return(bare);
- if (!*p || isspace((unsigned char)*p))
-  return(0);
- open = strchr(p, E_D_JDB_PROMPT_OPEN);
- if (!open || memchr(p, '\n', (size_t)(open - p)))
-  return(0);
- for (q = open + 1; isdigit((unsigned char)*q); q++)
-  ;
- if (q == open + 1 ||
-     strncmp(q, E_D_JDB_PROMPT_CLOSE, strlen(E_D_JDB_PROMPT_CLOSE)))
-  return(0);
- return((size_t)(q - p) + strlen(E_D_JDB_PROMPT_CLOSE));
+ memset(&e_d_jdb_run, 0, sizeof e_d_jdb_run);
+ e_d_jdb_run_commands = commands;
 }
 
 /**
- * e_d_jdb_skip_prompts - Where a line of jdb's answer starts once the
- * prompts jdb wrote in front of it are stepped over.
- * @line: the line.
- *
- * jdb writes its prompt with no line end, so the next thing it writes (an
- * answer, an event) goes on the prompt's line.
+ * e_d_jdb_run_stop - jdb's words on the event that stopped the program, its
+ * name and its place in one line, or NULL when none did.
  */
-static const char *e_d_jdb_skip_prompts(const char *line)
+static const char *e_d_jdb_run_stop(void)
 {
- size_t len;
-
- while ((len = e_d_jdb_prompt_len(line)) > 0)
-  line += len;
- return(line);
-}
-
-/**
- * e_d_jdb_prompts_only - How many prompts make up the whole of @len bytes
- * at @line, and nothing else.
- * Return: their number, or 0 when the bytes hold anything else.
- */
-static int e_d_jdb_prompts_only(const char *line, size_t len)
-{
- size_t at = 0, one;
- int k = 0;
-
- while (at < len && (one = e_d_jdb_prompt_len(line + at)) > 0 &&
-        at + one <= len)
- {
-  at += one;
-  k++;
- }
- if (at != len)
-  return(0);
- return(k);
+ return(e_d_jdb_run.named ? e_d_jdb_run.stop : NULL);
 }
 
 /* jdb's answers still owed to commands sent while the program ran: Pause's
@@ -18572,6 +18517,7 @@ static int e_d_jdb_owed;
 static void e_d_jdb_owe_one(void)
 {
  e_d_jdb_owed++;
+ e_d_jdb_run_commands++;
 }
 
 /**
@@ -18611,32 +18557,16 @@ static void e_d_jdb_owed_forget(void)
  e_d_jdb_owed = 0;
 }
 
-/**
- * e_d_jdb_says_suspended - Does jdb's answer say Pause's "suspend" took
- * hold and ask for the next command?
- * @text: the answer.
- *
- * Told by the line jdb answers "suspend" with and its bare prompt as the
- * last thing it wrote, and only while Pause waits for its stop, so the
- * same words at another time are not taken for it.
- * Return: 1 when the pause's stop has come.
- */
-static int e_d_jdb_says_suspended(const char *text)
-{
- if (e_d_run.pause == E_D_PAUSE_NONE)
-  return(0);
- return(e_ds_jdb_says_suspended_text(text));
-}
-
 /* Set when jdb's stop was Pause's: the VM is suspended as a whole, and
    Continue has to resume it (see e_d_jdb_continue_command). */
 static int e_d_jdb_suspended;
 /* Pause's "suspend" went to jdb in this run. */
 static int e_d_jdb_suspend_sent;
-/* The program stopped on its own while that "suspend" was on its way: the
-   VM is then held twice, once by its stop and once by the suspend, and
-   every resume ("cont", "next", "resume") lifts it only once. */
-static int e_d_jdb_suspended_twice;
+/* The holds on the VM beyond the first.  Each event holds it once and so
+   does a "suspend", and every resume ("cont", "next", "resume") lifts one:
+   a program that stopped on its own while "suspend" was on its way is held
+   twice. */
+static int e_d_jdb_more_holds;
 
 /**
  * e_d_jdb_note_suspend_at_stop - jdb's stop has come: when it is one of the
@@ -18645,27 +18575,27 @@ static int e_d_jdb_suspended_twice;
  */
 static void e_d_jdb_note_suspend_at_stop(void)
 {
- if (e_d_jdb_suspend_sent && e_ds_jdb_stop_line_in(e_d_jdb_reply.buf))
-  e_d_jdb_suspended_twice = 1;
+ if (e_d_jdb_suspend_sent && e_d_jdb_run_stop())
+  e_d_jdb_more_holds++;
 }
 
 /**
- * e_d_jdb_release_second_suspend - A run starts from a stop that a Pause's
- * "suspend" met: the command just sent lifts the VM once, and one more
- * "resume" lifts the suspend's hold.
+ * e_d_jdb_release_more_holds - A run starts from a stop that a Pause's
+ * "suspend" or a second event met: the command just sent lifts the VM once,
+ * and one more "resume" lifts each other hold.
  *
  * The user's Continue, step or Finish after such a stop then lets the
  * program run, instead of leaving it held with the editor saying it runs.
- * jdb's answer to the extra "resume" is owed like any command sent while
+ * jdb's answer to each extra "resume" is owed like any command sent while
  * the program runs (e_d_jdb_owed).
  */
-static void e_d_jdb_release_second_suspend(void)
+static void e_d_jdb_release_more_holds(void)
 {
- if (!e_d_jdb_suspended_twice)
-  return;
- e_d_jdb_suspended_twice = 0;
- e_d_send_cmd(E_D_JDB_RESUME);
- e_d_jdb_owe_one();
+ for (; e_d_jdb_more_holds > 0; e_d_jdb_more_holds--)
+ {
+  e_d_send_cmd(E_D_JDB_RESUME);
+  e_d_jdb_owe_one();
+ }
 }
 
 /**
@@ -18680,7 +18610,7 @@ static void e_d_jdb_pause_forget(void)
 {
  e_d_jdb_suspended = 0;
  e_d_jdb_suspend_sent = 0;
- e_d_jdb_suspended_twice = 0;
+ e_d_jdb_more_holds = 0;
  e_d_jdb_owed_forget();
 }
 
@@ -18741,8 +18671,9 @@ static void e_d_jdb_begin(void)
  e_d_jdb_live_scanned = 0;
  e_d_jdb_ncleared = 0;
  e_d_jdb_suspend_sent = 0;
+ e_d_jdb_run_clear(1);
  e_d_gj_forget_events();
- e_d_jdb_release_second_suspend();
+ e_d_jdb_release_more_holds();
 }
 
 /**
@@ -18912,6 +18843,7 @@ static int e_d_jdb_feed(FENSTER *f)
 {
  int flags = fcntl(wfildes[0], F_GETFL, 0);
  int reads, n, fed = E_D_FEED_GOING;
+ E_DS_JDB_RUN_STATE state;
 
  (void)f;
  fcntl(wfildes[0], F_SETFL, flags | O_NONBLOCK);
@@ -18931,14 +18863,17 @@ static int e_d_jdb_feed(FENSTER *f)
             n, e_d_jdb_reply.len, e_d_jdb_reply.buf);
   e_d_jdb_note_live_answers(e_d_jdb_reply.buf);
   e_d_jdb_note_deferred_sets(e_d_jdb_reply.buf);
+  e_ds_jdb_run_feed(&e_d_jdb_run, e_d_jdb_reply.buf + e_d_jdb_reply.len - n,
+                    (size_t)n);
+  state = e_ds_jdb_run_state(&e_d_jdb_run, e_d_jdb_run_commands);
   if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
   {
    e_d_dbg.end_expected = 1;    /* the stop says the end, behind a box too */
    fed = E_D_FEED_STOPPED;
   }
-  else if (e_ds_jdb_reply_is_stop(e_d_jdb_reply.buf))
+  else if (state == E_DS_JDB_RUN_STOPPED)
    fed = E_D_FEED_STOPPED;
-  else if (e_d_jdb_says_suspended(e_d_jdb_reply.buf))
+  else if (state == E_DS_JDB_RUN_SUSPENDED && e_d_run.pause != E_D_PAUSE_NONE)
    fed = e_d_jdb_pause_stop();
  }
  fcntl(wfildes[0], F_SETFL, flags);
@@ -19151,10 +19086,7 @@ static void e_d_jdb_stopped(FENSTER *f)
  }
  e_d_switch_out(0);
  e_d_run.stop_on_loop = 1;
- if (!e_ds_jdb_stop_line_in(e_d_jdb_reply.buf) && e_d_jdb_suspended)
-  e_d_gj_pause_ask(f->ed);
- else
-  e_d_gj_stop_ask(f->ed, e_ds_jdb_stop_line_in(e_d_jdb_reply.buf));
+ e_d_gj_ask_of_stop(f->ed, e_d_jdb_run_stop());
 }
 
 /* The breakpoints the user removed while the program ran, which jdb has
@@ -19285,7 +19217,7 @@ static int e_d_jdb_removal_waits(const char *cls, int line)
  */
 static int e_d_jdb_stale_stop(void)
 {
- const char *stop = e_ds_jdb_stop_line_in(e_d_jdb_reply.buf);
+ const char *stop = e_d_jdb_run_stop();
  char cls[E_D_JDB_SPEC_MAX];
  int line;
 
@@ -19308,6 +19240,7 @@ static void e_d_jdb_answer_reset(void)
 {
  e_d_step_reply_init(&e_d_jdb_reply);
  e_d_jdb_live_scanned = 0;
+ e_d_jdb_run_clear(1);
 }
 
 /**
@@ -21882,7 +21815,7 @@ static int e_d_frame_follow_refused(FENSTER *f)
  */
 static int e_d_jdb_thread_id(const char *row, char *id, size_t n)
 {
- const char *p = e_d_jdb_skip_prompts(row);
+ const char *p = e_ds_jdb_skip_prompts(row);
  size_t len;
 
  while (*p == ' ')
@@ -32752,20 +32685,14 @@ static int e_d_ga_sets_cursor_brk(void)
 #define E_D_GJ_PRINT          "print "
 #define E_D_GJ_PRINT_SAYS_FMT " %s = "
 #define E_D_GJ_PARSER_WORDS   "com.sun.tools.example.debug.expr."
-/* The lines of an event after the one that names it: the source line and
-   the blank line before its prompt. */
-#define E_D_GJ_EVENT_LINES    2
 /* A stop of jdb's not shown yet, and a line of jdb's output read with
    nothing asked that has no end yet. */
 #define E_D_GJ_LOOSE_MAX      E_D_LINE_MAX
-/* The start of a line kept to tell whether it is prompts alone: longer
-   than a few prompts, a line is jdb's words. */
-#define E_D_GJ_HEAD_MAX       160
 
 /* What jdb wrote in the middle of the engine's answers. */
 static struct
 {
- int ev_lines;                  /* lines of the event's block still to come */
+ E_DS_JDB_EVENT event;          /* what the event being written still lacks */
  int ev_prompts;                /* prompts that end events, not seen yet */
  char *stop;                    /* the stop it reported, kept to be shown */
  int timer;                     /* the loop's timer that shows it, or
@@ -32775,11 +32702,9 @@ static struct
  size_t loose_len;
  char *owed_print;              /* the expression of a "print" given up on,
                                    whose answer jdb still owes */
- char head[E_D_GJ_HEAD_MAX];    /* the start of the line being read, while
-                                   it may be prompts alone */
- size_t head_len;
- int head_long;                 /* that line is longer than any prompt */
-} e_d_gj = { 0, 0, NULL, E_D_GA_NO_TIMER, "", 0, NULL, "", 0, 0 };
+ E_DS_JDB_HEAD head;            /* the start of the line being read */
+} e_d_gj = { E_DS_JDB_EVENT_NONE, 0, NULL, E_D_GA_NO_TIMER, "", 0, NULL,
+             { "", 0, 0 } };
 
 /* ---- a breakpoint's place, as jdb is told it ---- */
 
@@ -32977,7 +32902,7 @@ static int e_d_jdb_ends_in_prompt(const E_D_ANSWER *ans, size_t *prompt_len)
  if (!ans->text || ans->len == 0)
   return(0);
  last = e_d_gj_last_line(ans, &len);
- k = e_d_jdb_prompts_only(last, len);
+ k = e_ds_jdb_prompts_only(last, len);
  if (k <= e_d_gj.ev_prompts)
   return(0);
  if (e_d_gj_answer_in_string(ans, last))
@@ -32990,27 +32915,13 @@ static int e_d_jdb_ends_in_prompt(const E_D_ANSWER *ans, size_t *prompt_len)
 }
 
 /**
- * e_d_gj_names_stop - Does the line, past its prompts, name a stop of
- * jdb's (a breakpoint hit, a step's end, an uncaught exception)?
- */
-static int e_d_gj_names_stop(const char *line)
-{
- const char *text = e_d_jdb_skip_prompts(line);
-
- return(!strncmp(text, E_D_JDB_STOP_MARK, strlen(E_D_JDB_STOP_MARK)) ||
-        !strncmp(text, E_D_JDB_STEP_MARK, strlen(E_D_JDB_STEP_MARK)) ||
-        !strncmp(text, E_D_JDB_EXCEPTION_MARK,
-                 strlen(E_D_JDB_EXCEPTION_MARK)));
-}
-
-/**
  * e_d_gj_names_other_event - Does the line, past its prompts, say a
  * deferred breakpoint was set or that the program is gone?  Neither has a
  * prompt of its own.
  */
 static int e_d_gj_names_other_event(const char *line)
 {
- const char *text = e_d_jdb_skip_prompts(line);
+ const char *text = e_ds_jdb_skip_prompts(line);
 
  return(!strncmp(text, E_D_JDB_SET_DEFERRED, strlen(E_D_JDB_SET_DEFERRED)) ||
         !strncmp(text, E_D_JDB_EXIT, strlen(E_D_JDB_EXIT)) ||
@@ -33028,46 +32939,13 @@ static const char *e_d_gj_take_event_prompts(const char *line, int *took)
  size_t len;
 
  *took = 0;
- while (e_d_gj.ev_prompts > 0 && (len = e_d_jdb_prompt_len(line)) > 0)
+ while (e_d_gj.ev_prompts > 0 && (len = e_ds_jdb_prompt_len(line)) > 0)
  {
   line += len;
   e_d_gj.ev_prompts--;
   *took = 1;
  }
  return(line);
-}
-
-/**
- * e_d_gj_head_is_prompts - Is the line read so far nothing but jdb's
- * prompts?
- */
-static int e_d_gj_head_is_prompts(void)
-{
- if (e_d_gj.head_long || e_d_gj.head_len == 0)
-  return(0);
- return(e_d_jdb_prompts_only(e_d_gj.head, e_d_gj.head_len) > 0);
-}
-
-/**
- * e_d_gj_head_add - Keep a byte of the line being read, while it may still
- * be prompts alone.
- * @c: the byte; a line end starts a new line.
- */
-static void e_d_gj_head_add(char c)
-{
- if (c == '\n')
- {
-  e_d_gj.head_len = 0;
-  e_d_gj.head_long = 0;
-  return;
- }
- if (e_d_gj.head_len + 1 >= sizeof e_d_gj.head)
- {
-  e_d_gj.head_long = 1;
-  return;
- }
- e_d_gj.head[e_d_gj.head_len++] = c;
- e_d_gj.head[e_d_gj.head_len] = '\0';
 }
 
 /**
@@ -33081,7 +32959,8 @@ static void e_d_gj_head_add(char c)
  * line the answer it ends is seen to end there, and the event or the late
  * answer is a line of its own the editor can tell apart.  The line read so
  * far is kept across reads, since a prompt may end one read and the text
- * start the next.
+ * start the next.  The empty line that closes an event is kept as one too
+ * when an answer's prompt stands in front of it.
  * Return: the bytes in @out.
  */
 static size_t e_d_jdb_separate_prompts(const char *in, size_t n, char *out)
@@ -33090,13 +32969,10 @@ static size_t e_d_jdb_separate_prompts(const char *in, size_t n, char *out)
 
  for (i = 0; i < n; i++)
  {
-  if (in[i] != '\n' && e_d_gj_head_is_prompts())
-  {
+  if (in[i] == '\n' && e_d_gj.event == E_DS_JDB_EVENT_REST &&
+      e_ds_jdb_prompts_only(e_d_gj.head.text, e_d_gj.head.len) > 0)
    out[k++] = '\n';
-   e_d_gj_head_add('\n');
-  }
-  out[k++] = in[i];
-  e_d_gj_head_add(in[i]);
+  k += e_ds_jdb_split(&e_d_gj.head, in[i], out + k);
  }
  return(k);
 }
@@ -33114,7 +32990,7 @@ static size_t e_d_jdb_separate_prompts(const char *in, size_t n, char *out)
  */
 static void e_d_gj_event_dropped(void)
 {
- e_d_gj.ev_lines = 0;
+ e_d_gj.event = E_DS_JDB_EVENT_NONE;
  e_d_gj.ev_prompts = 0;
 }
 
@@ -33197,20 +33073,6 @@ static int e_d_gj_late_print(const char *line)
 }
 
 /**
- * e_d_gj_event_body - Is the line one of the lines that follow an event's
- * first (its source line, the blank line before its prompt)?
- */
-static int e_d_gj_event_body(const char *line)
-{
- if (e_d_gj.ev_lines <= 0)
-  return(0);
- e_d_gj.ev_lines--;
- if (!line[0])
-  e_d_gj.ev_lines = 0;               /* the blank line closes the block */
- return(1);
-}
-
-/**
  * e_d_gj_line_is_async - Is this whole line of jdb's output no part of the
  * answer the engine waits for, but an event jdb wrote meanwhile?
  * @line: the line, without its end; @io: unused.
@@ -33226,20 +33088,23 @@ static int e_d_gj_line_is_async(const char *line, void *io)
  int took;
 
  (void)io;
- if (e_d_gj_event_body(line))
-  return(1);
  rest = e_d_gj_take_event_prompts(line, &took);
- if (e_d_gj_names_stop(rest))
+ if (took && !rest[0])
+  return(1);                            /* only an event's prompt */
+ switch (e_ds_jdb_event_line(&e_d_gj.event, e_ds_jdb_skip_prompts(rest)))
  {
-  e_d_gj.ev_lines = E_D_GJ_EVENT_LINES;
-  e_d_gj.ev_prompts++;
-  return(1);
+  case E_DS_JDB_LINE_MARK:
+   e_d_gj.ev_prompts++;
+   return(1);
+  case E_DS_JDB_LINE_PLACE:
+  case E_DS_JDB_LINE_REST:
+   return(1);
+  default:
+   break;
  }
  if (e_d_gj_names_other_event(rest))
   return(1);
- if (e_d_gj_late_print(rest))
-  return(1);
- return(took && !rest[0]);              /* only an event's prompt */
+ return(e_d_gj_late_print(rest));
 }
 
 static void e_d_gj_show_soon(void);   /* (below) */
@@ -33247,14 +33112,40 @@ static void e_d_gj_show_soon(void);   /* (below) */
 /**
  * e_d_gj_keep_stop - Keep the stop jdb reported in the middle of other
  * answers, to show it once they are in.
- * @line: its line, from its mark on.
+ * @line: its line, from its mark on; its place may still be to come.
+ *
+ * The event holds the VM once more than the stop the user stands at.  The
+ * end of a step that a Pause met says nothing new: the Pause's own answers
+ * mark the line, and are never replaced by a place jdb wrote while it was
+ * asked for other threads.
  */
 static void e_d_gj_keep_stop(const char *line)
 {
  if (e_d_gj.stop)
   FREE(e_d_gj.stop);
+ e_d_gj.stop = NULL;
+ e_d_jdb_more_holds++;
+ if (e_d_jdb_suspend_sent && e_ds_jdb_line_starts_with_mark(line, E_D_JDB_STEP_MARK))
+  return;
  e_d_gj.stop = WpeStrdup(line);
  e_d_gj_show_soon();
+}
+
+/**
+ * e_d_gj_keep_place - The place of the stop kept has come on a line of its
+ * own: put it behind the stop's name.
+ */
+static void e_d_gj_keep_place(const char *place)
+{
+ char *whole;
+
+ if (!e_d_gj.stop)
+  return;
+ whole = wpe_fmt_dup("%s%s", e_d_gj.stop, place);
+ if (!whole)
+  return;
+ FREE(e_d_gj.stop);
+ e_d_gj.stop = whole;
 }
 
 /**
@@ -33266,11 +33157,13 @@ static void e_d_gj_keep_stop(const char *line)
  */
 static void e_d_gj_deliver_async(const char *line, void *io)
 {
- const char *text = e_d_jdb_skip_prompts(line);
+ const char *text = e_ds_jdb_skip_prompts(line);
 
  (void)io;
- if (e_d_gj_names_stop(text))
+ if (e_ds_jdb_stop_line_in(text))
   e_d_gj_keep_stop(text);
+ else if (e_ds_jdb_stop_line(text) > 0)
+  e_d_gj_keep_place(text);
  else if (!strncmp(text, E_D_JDB_SET_DEFERRED, strlen(E_D_JDB_SET_DEFERRED)))
   e_d_jdb_confirm_deferred(text + strlen(E_D_JDB_SET_DEFERRED));
 }
@@ -33336,7 +33229,7 @@ static void e_d_gj_unsolicited(const char *bytes, size_t n)
  */
 static int e_d_gj_event_unfinished(void)
 {
- return(e_d_gj.loose_len > 0 || e_d_gj.ev_lines > 0 || e_d_gj.ev_prompts > 0);
+ return(e_d_gj.loose_len > 0 || e_d_gj.event != E_DS_JDB_EVENT_NONE || e_d_gj.ev_prompts > 0);
 }
 
 /**
@@ -33355,11 +33248,10 @@ static int e_d_gj_reads_on(void)
  */
 static void e_d_gj_forget_events(void)
 {
- e_d_gj.ev_lines = 0;
+ e_d_gj.event = E_DS_JDB_EVENT_NONE;
  e_d_gj.ev_prompts = 0;
  e_d_gj.loose_len = 0;
- e_d_gj.head_len = 0;
- e_d_gj.head_long = 0;
+ memset(&e_d_gj.head, 0, sizeof e_d_gj.head);
  if (e_d_gj.owed_print)
   FREE(e_d_gj.owed_print);
  e_d_gj.owed_print = NULL;
@@ -33612,7 +33504,7 @@ static void e_d_gj_show_kept_stop(void)
  e_d_gj.stop = NULL;
  e_d_nstack = 0;
  e_d_nframes = 0;
- e_d_gj_stop_ask(cn, stop);
+ e_d_gj_ask_of_stop(cn, stop);
  FREE(stop);
 }
 
@@ -33797,8 +33689,8 @@ static const E_D_STEP e_d_jdb_pause_steps[] =
 /**
  * e_d_gj_pause_shown - The thread a Pause stopped in is read: mark its
  * innermost line of the user's code, with the watches of that frame, or
- * nothing when no thread runs the user's code ("Paused" is all there is to
- * say then); then the next kept key runs.
+ * nothing when no thread runs the user's code (the status row says why no
+ * line is marked); then the next kept key runs.
  * @cn: the editor; @st: the context.
  */
 static void e_d_gj_pause_shown(ECNT *cn, E_D_GA_CTX *st)
@@ -33809,6 +33701,7 @@ static void e_d_gj_pause_shown(ECNT *cn, E_D_GA_CTX *st)
  if (st->user_frame < 0)
  {
   e_d_nframes = 0;
+  g_dap_pause_no_user = 1;
   e_d_gs_free(st);
   e_d_gj_show_stop(cn, NULL);
   return;
@@ -33869,6 +33762,7 @@ static void e_d_gj_pause_ask(ECNT *cn)
 {
  E_D_GA_CTX *st = &e_d_gs;
 
+ g_dap_pause_no_user = 0;
  e_d_gs_reset(st, cn);
  st->user_frame = -1;
  st->start_brk = e_d_run.start_brk;
@@ -33878,6 +33772,20 @@ static void e_d_gj_pause_ask(ECNT *cn)
  e_d_run.stop_on_loop = 1;
  e_d_ga_chain_start(cn, e_d_jdb_pause_steps, st, e_d_gj_pause_finished,
                     E_D_GA_STOP);
+}
+
+/**
+ * e_d_gj_ask_of_stop - The program stands: ask jdb what the stop's place
+ * needs, or, when jdb named no place (a Pause's "suspend", or an event jdb
+ * could not place), look for the thread that runs the user's code.
+ * @cn: the editor; @stop: jdb's words on the event, or NULL.
+ */
+static void e_d_gj_ask_of_stop(ECNT *cn, const char *stop)
+{
+ if (stop && e_ds_jdb_stop_line(stop) > 0)
+  e_d_gj_stop_ask(cn, stop);
+ else
+  e_d_gj_pause_ask(cn);
 }
 
 /**
@@ -33891,7 +33799,7 @@ static void e_d_gj_pause_instead(ECNT *cn)
  e_d_async_pending = 0;
  e_d_ga.pause_asked = 0;
  e_d_run.pause = E_D_PAUSE_TAKEN;
- e_d_gj_stop_ask(cn, e_ds_jdb_stop_line_in(e_d_jdb_reply.buf));
+ e_d_gj_ask_of_stop(cn, e_d_jdb_run_stop());
 }
 
 /* ---- commands of the user's at a stop, the set-up and the resumes ---- */
