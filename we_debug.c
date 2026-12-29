@@ -856,8 +856,183 @@ int e_d_pty_type(int key)
  return(-1);
 }
 
+/* ---- letters typed before the program runs ----
+
+   From Run under the debugger until the program runs (its build, the
+   debugger's load, its settings) there is no terminal to type into yet.
+   What the user types in Messages then is kept here and given to the
+   program's terminal when the program first goes, as a shell's terminal
+   keeps what is typed ahead of a program.
+
+   The screen's owner keeps keys too (wpe_paint_question_keep), but it hands
+   them back to the editor's key loop, in front of every later key, and that
+   is over with the question.  These must outlive any number of the editor's
+   own keys and never come back to the editor. */
+
+/* As much as a terminal keeps for a program that does not read yet. */
+#define E_D_TYPED_AHEAD_MAX 4096
+#define E_D_TYPED_AHEAD_LINE_MAX 80
+#define E_D_TYPED_AHEAD_FMT "Kept for the program: %d letter%s%s"
+#define E_D_TYPED_AHEAD_FULL ", no more fit"
+#define E_D_TYPED_AHEAD_LOST_FMT "%d letter%s never reached the program"
+#define E_D_TYPED_AHEAD_LOST_WHAT "the letters typed for a program that did not start"
+
+static struct
+{
+ int keys[E_D_TYPED_AHEAD_MAX];
+ int n;                                /* how many are kept */
+ size_t bytes;                         /* what the program will read for them */
+ int lost;                             /* dropped, and not said yet */
+ char line[E_D_TYPED_AHEAD_LINE_MAX];  /* the row as it was last said */
+} e_d_typed;
+
+/** e_d_typed_ahead_plural - The end of "letter" for @n of them. */
+static const char *e_d_typed_ahead_plural(int n)
+{
+ return(n == 1 ? "" : "s");
+}
+
+/** e_d_typed_ahead_say - The status row says how many letters wait for the program; @more: E_D_TYPED_AHEAD_FULL or "". */
+static void e_d_typed_ahead_say(const char *more)
+{
+ e_status_drop_held_line(e_d_typed.line);
+ if (e_d_typed.n == 0)
+  return;
+ (void)WPE_FMT_SHOWN(e_d_typed.line, E_D_TYPED_AHEAD_FMT, e_d_typed.n, e_d_typed_ahead_plural(e_d_typed.n), more);
+ e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], e_d_typed.line);
+}
+
+/** e_d_typed_ahead_forget - Nothing is kept any more, and the row does not say so. */
+static void e_d_typed_ahead_forget(void)
+{
+ e_status_drop_held_line(e_d_typed.line);
+ e_d_typed.n = 0;
+ e_d_typed.bytes = 0;
+}
+
+/** e_d_typed_ahead_say_lost - The status row says how many letters reached no program. */
+static void e_d_typed_ahead_say_lost(void *data)
+{
+ char line[E_D_TYPED_AHEAD_LINE_MAX];
+ int lost = e_d_typed.lost;
+
+ (void)data;
+ e_d_typed.lost = 0;
+ if (lost == 0)
+  return;
+ (void)WPE_FMT_SHOWN(line, E_D_TYPED_AHEAD_LOST_FMT, lost, e_d_typed_ahead_plural(lost));
+ e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], line);
+}
+
 /**
- * e_d_close_fd - Close one of the session's descriptors (the debugger's
+ * e_d_typed_ahead_drop - No program will read what was typed for it: the
+ * build failed, the start was given up, or the session ended first.
+ *
+ * What the user gets: the letters land nowhere else, not in his source and
+ * not in the next session, and the status row says how many there were.  It
+ * is said behind the line of whatever ended the start, which stays in
+ * Messages.
+ */
+static void e_d_typed_ahead_drop(void)
+{
+ if (e_d_typed.n == 0)
+  return;
+ e_d_typed.lost += e_d_typed.n;
+ e_d_typed_ahead_forget();
+ wpe_paint_request(e_d_typed_ahead_say_lost, NULL, E_D_TYPED_AHEAD_LOST_WHAT);
+}
+
+/** e_d_typed_ahead_is_open - Is there a program on its way that will read what is typed now? */
+static int e_d_typed_ahead_is_open(void)
+{
+ if (e_d_start_ending())
+  return(0);
+ return(e_d_typed.n > 0 || e_d_session_on_its_way() || e_d_ga_go_pending());
+}
+
+/** e_d_typed_ahead_erase - Backspace takes back the last letter of the line being typed, as a terminal does. */
+static void e_d_typed_ahead_erase(void)
+{
+ unsigned char buf[E_PTY_KEY_BYTES_MAX];
+
+ if (e_d_typed.n == 0 || e_d_typed.keys[e_d_typed.n - 1] == WPE_CR)
+  return;
+ e_d_typed.n--;
+ e_d_typed.bytes -= (size_t)e_pty_key_bytes(e_d_typed.keys[e_d_typed.n], buf);
+ e_d_typed_ahead_say("");
+}
+
+/**
+ * e_d_typed_ahead_key - Keep a key typed in Messages for the program that is
+ * on its way.
+ * @key: a key e_key_is_program_text took for the program.
+ *
+ * What the user gets: he answers the program's first question while it is
+ * still built, as in a terminal, and the status row counts what waits.
+ * Return: 1 when the key was the program's, 0 when none is on its way.
+ */
+int e_d_typed_ahead_key(int key)
+{
+ unsigned char buf[E_PTY_KEY_BYTES_MAX];
+ size_t len;
+
+ if (!e_d_typed_ahead_is_open())
+  return(0);
+ if (key == WPE_DC)
+ {
+  e_d_typed_ahead_erase();
+  return(1);
+ }
+ len = (size_t)e_pty_key_bytes(key, buf);
+ if (e_d_typed.bytes + len > E_D_TYPED_AHEAD_MAX)
+ {
+  e_d_typed_ahead_say(E_D_TYPED_AHEAD_FULL);
+  return(1);
+ }
+ e_d_typed.keys[e_d_typed.n++] = key;
+ e_d_typed.bytes += len;
+ e_d_typed_ahead_say("");
+ return(1);
+}
+
+/**
+ * e_d_typed_ahead_give - The program runs: what was typed for it goes to its
+ * terminal, once and in order, where it waits until the program reads.
+ *
+ * He typed it in Messages, so it counts as typed there: a stop in the middle
+ * of his line leaves him in it.  A program without a terminal of its own
+ * reads nothing he types, and the row says that the letters are lost.
+ */
+static void e_d_typed_ahead_give(void)
+{
+ unsigned char out[E_D_TYPED_AHEAD_MAX];
+ int fd = e_d_program_terminal();
+ size_t len = 0;
+ int i, r;
+
+ if (e_d_typed.n == 0)
+  return;
+ if (fd < 0)
+ {
+  e_d_typed_ahead_drop();
+  return;
+ }
+ for (i = 0; i < e_d_typed.n; i++)
+  len += (size_t)e_pty_key_bytes(e_d_typed.keys[i], out + len);
+ r = wpe_fd_write(fd, out, len, E_D_PROGRAM_WHAT, E_D_INPUT_ENDS);
+ if (r != WPE_FD_WRITE_SENT && r != WPE_FD_WRITE_QUEUED)
+ {
+  e_d_typed_ahead_drop();
+  return;
+ }
+ for (i = 0; i < e_d_typed.n; i++)
+  e_told_program_key(e_d_typed.keys[i]);
+ e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
+ e_d_typed_ahead_forget();
+}
+
+/**
+ * e_d_close_fd -Close one of the session's descriptors (the debugger's
  * input among them).
  * @fd: the descriptor, set to -1; already -1 is left alone.
  *
@@ -4074,7 +4249,10 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  if (!was_going && out >= 0)   /* the program has a terminal of its own */
   wpe_ui_trace(E_D_RUN_KEYS_TRACE);
  if (!was_going)
+ {
+  e_d_typed_ahead_give();
   e_d_dialogue_goes_on();
+ }
  if (out < 0)
   return;
  if (ops->on_output)
@@ -5655,6 +5833,7 @@ static void e_d_session_end(FENSTER *f)
  char died[E_D_DIED_LINE_MAX];
 
  e_d_step_close();                 /* the program's end is where its step is shown to end */
+ e_d_typed_ahead_drop();           /* it never ran: a program that runs has its letters */
  jdb_trace("e_d_quit: CALLED, e_d_swtch=%d, e_deb_type=%d\n",
            e_d_swtch, e_deb_type);
  /* Quit while the program still compiles for its session: the compiler is
@@ -15211,6 +15390,8 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
  cmd(f->ed->f[f->ed->mxedt], e_d_resume_arg);
  e_d_key_applying = 0;
  e_d_build_done = 0;
+ if (!e_d_swtch && !e_d_session_on_its_way())
+  e_d_way_given_up();        /* the start was refused */
 }
 
 /**
@@ -15267,7 +15448,7 @@ static void e_d_scala_setup_done(int ok, const char *dir)
   e_d_after_build(top, 0, NULL);
   return;
  }
- e_d_resume_cmd = NULL;
+ e_d_resume_drop();
  e_d_p_message(E_D_SCALA_SETUP_FAILED_LINE, top, 1);
  e_status_say(top, E_D_SCALA_SETUP_FAILED_LINE);
 }
@@ -15291,7 +15472,7 @@ static int e_d_scala_setup_first(FENSTER *f, const char *dir)
  }
  if (e_scala_setup_begin(&e_scala_setup_dap, dir, e_d_scala_setup_done) != 0)
  {
-  e_d_resume_cmd = NULL;
+  e_d_resume_drop();
   e_error(E_D_SCALA_SETUP_FAILED_LINE, 0, f->fb);
   return(1);
  }
@@ -15441,11 +15622,13 @@ static void e_d_way_begins(e_d_resume_fn cmd)
 }
 
 /**
- * e_d_way_given_up - The start ended without a session: a Pause kept for it
- * is forgotten, and the row no longer promises a stop.
+ * e_d_way_given_up - The start ended without a session: the letters typed for
+ * its program are dropped with a word, a Pause kept for it is forgotten, and
+ * the row no longer promises a stop.
  */
 static void e_d_way_given_up(void)
 {
+ e_d_typed_ahead_drop();
  if (!e_d_way_pause)
   return;
  e_d_way_pause = 0;
@@ -17152,7 +17335,9 @@ static int e_d_messages_empty(BUFFER *b)
  * Messages and Watches share the bottom strip: an empty Messages left open
  * would hide the Watches a user added before Run, which the first stop
  * fills.  A Messages that received any output stays open, and so does one the
- * assistant's task was started from: the editor's tidying ends no task.
+ * assistant's task was started from: the editor's tidying ends no task.  With
+ * letters kept for the program he is typing in it: closed under his fingers,
+ * his next letter would land in his source.
  */
 static void e_d_dap_start_close_messages(ECNT *cn)
 {
@@ -17160,7 +17345,7 @@ static void e_d_dap_start_close_messages(ECNT *cn)
  FENSTER *top = cn->f[cn->mxedt];
  int i;
 
- if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)))
+ if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)) || e_d_typed.n > 0)
   return;
  e_d_start.opened_messages = 0;
  if (e_window_put_away(mf) == WPE_CLOSE_KEPT)
@@ -42734,7 +42919,7 @@ void e_scala_setup_cancel(void)
  FENSTER *top = WpeEditor->f[WpeEditor->mxedt];
 
  if (e_scala_setup_busy(&e_scala_setup_dap, NULL))
-  e_d_resume_cmd = NULL;
+  e_d_resume_drop();
  e_scala_setup_drop(&e_scala_setup_lsp);
  e_scala_setup_drop(&e_scala_setup_dap);
  g_lsp_setup_for[0] = '\0';

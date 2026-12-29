@@ -543,6 +543,14 @@ you pressed runs.  Another debugger command pressed meanwhile does
 nothing, and the status row says that the debugger is starting.  Pause is
 kept: the program stops as soon as it starts.
 
+Text and @key{Return} typed in Messages while the program is built and the
+debugger starts are kept for the program, up to 4096 bytes, as a terminal
+keeps what you type ahead.  The status row counts them (@samp{Kept for the
+program: 5 letters}), @key{Backspace} takes back the last one of the line,
+and the program reads them when it asks for its input.  When the program
+does not start, because the build fails or you press @key{Esc} or Quit, the
+status row says how many letters never reached it, and they go nowhere else.
+
 The debugger follows the file's language.  When a @file{.java} or
 @file{.py} file needs another debugger than the one selected, the
 status row says which one starts, for example @samp{Python file:
