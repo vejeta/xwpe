@@ -374,7 +374,7 @@ class InGit(Commits):
 
     def dies_at(self, point):
         ws = self.ws
-        ws.env["XWPE_TEST_FAULT"] = "commit-wait-%s:1" % point
+        ws.env["XWPE_TEST_FAULT"] = {"held": "commit-wait-held:1", "moved": "commit-wait-moved:1"}[point]
         os.mkfifo(self.held)
         with ws.start() as s:
             _review(ws)

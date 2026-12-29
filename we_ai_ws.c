@@ -13345,7 +13345,7 @@ static void ws_commit_begun_index(const char *head, const char *paths, size_t le
  if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, follow, q) == WPE_FMT_OK)
   free(ws_git_run_with(WS_GITQ_MARKS, cmd, &rc, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use));
  wpe_ai_trace("changeset commit begun index status=%d", rc);
- if (rc != 0)
+ if (ws_git_reply_of_done(rc) != WS_GIT_YES)
   wpe_ai_message("[AI] your index may still be the one of before that commit: git did not bring it along. "
                  "`git reset` does, and leaves your files as they are", WpeEditor->f[WpeEditor->mxedt]);
 }
