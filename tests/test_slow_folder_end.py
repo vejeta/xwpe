@@ -130,7 +130,9 @@ def test_the_start_after_a_cut_slow_save_names_both_the_file_and_the_copies(tmp_
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     (tmp_path / "local.txt").write_text("local text\n")
     with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
-        _save_in_a_slow_folder(w, flag, 1, 3)
+        _save_in_a_slow_folder(w, flag, 1, 1)
+        assert wait_until(w, lambda: any("cut-saves" in path for path in _left_in_the_state_folder(tmp_path)),
+                          END_DEADLINE_S, what="the write of the file to begin"), _screen(w)
         os.kill(w.proc.pid, signal.SIGHUP)
         assert _ended_with(w, SLOW_END_S) is not None, _screen(w)
     monkeypatch.undo()
