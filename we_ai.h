@@ -1243,6 +1243,9 @@ void  wpe_ai_mock_hold(const char *point);
 /* One line of the assistant's for Messages.  Every such line goes through here:
  * Messages opened for it stays behind the window the user types in. */
 void  wpe_ai_message(char *line, struct FNST *f);
+/* The same for a row that ends in @answers, the answers of the question about
+ * to open; @letters: we_asktext.h.  wpe_asktext_begin comes before the first. */
+void  wpe_ai_message_answers(char *line, const char *answers, const char *letters, struct FNST *f);
 /* The review asks for a key: as wpe_ai_question_opens, for a question whose
  * rows are in Messages. */
 int   wpe_ai_question_opens_in_messages(struct FNST *f);

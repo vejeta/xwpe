@@ -23,6 +23,15 @@
 /* tests only: 0, or how many allocations from now the first refusal is */
 static int buffer_fail_from = 0;
 
+/* who keeps the place of a row outside this file, or NULL */
+static WpeRowsMoved buffer_rows_told = NULL;
+
+/** e_buffer_rows_moved_tell - See we_buffer.h. */
+void e_buffer_rows_moved_tell(WpeRowsMoved told)
+{
+ buffer_rows_told = told;
+}
+
 /**
  * e_buffer_test_fail_allocs - From the @n-th allocation of the owner on,
  * every allocation fails (0: none fails).
@@ -3598,6 +3607,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  m->canon.s = NULL;             /* adopted, when it was made */
  b->mxlines = old_mxlines + delta;
  buffer_syntax_move(b, y, n_del, n_ins, old_mxlines);
+ if (buffer_rows_told != NULL)
+  buffer_rows_told(b, y, n_del, n_ins);
  buffer_marks_move(b, y, n_del, n_ins, changed);
  buffer_markers_apply(b, &marker_map);
  if (m->rec != NULL)

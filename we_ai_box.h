@@ -115,6 +115,7 @@ typedef struct {
  int (*place)(void *self);        /* the key whose words the pointer is on, or 0.  NULL: its keys are no places to click */
  void (*say_keys)(void *self);    /* a key that answers nothing: say the ones that do.  NULL: they are in sight */
  void *self;
+ int in_text;                     /* its answers are words of a window's rows (we_asktext.h): a click on them is the key */
 } WpeAiQuestion;
 void wpe_ai_question_is(const WpeAiQuestion *q);  /* right after wpe_ai_question_opens; copied */
 int wpe_ai_question_key(struct WpeAsk *ask);     /* the key that answers: wpe_paint_ask_key behind the net */

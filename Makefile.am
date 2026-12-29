@@ -103,6 +103,7 @@ we_SOURCES = \
   we_keymap.c \
   we_keydec.c \
   we_askkey.c \
+  we_asktext.c \
   we_bindings.c \
   we_bars.c \
   we_mouse.c \
@@ -445,6 +446,7 @@ noinst_HEADERS = \
   we_ai_pace.h \
   we_ai_openrun.h \
   we_askkey.h \
+  we_asktext.h \
   we_ai_opgen.h \
   we_ai_ownnames.h \
   we_ai_instr.h \

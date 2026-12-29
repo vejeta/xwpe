@@ -311,6 +311,9 @@ int    e_buffer_row_became_continuation(BUFFER *b, int y);
 int   *e_buffer_margin_resize(SCHIRM *s, int ints);
 #endif
 void   e_buffer_row_positions_snap(BUFFER *b, int y);
+/* Who else keeps the place of a row: told after each splice of any text that @n_del rows went at @y and @n_ins came. */
+typedef void (*WpeRowsMoved)(const BUFFER *b, int y, int n_del, int n_ins);
+void   e_buffer_rows_moved_tell(WpeRowsMoved told);
 
 /* ---- a change made of several splices, whole or not at all ----
 

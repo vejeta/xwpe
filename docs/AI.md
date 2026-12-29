@@ -886,7 +886,9 @@ question that opened by itself a letter that means nothing to it makes it unarme
 and Enter answers nothing until a key that moves in it was pressed (arrows, Tab,
 PgUp, PgDn, Home, End), because a held Enter cannot be told from a new one; y, n, a,
 Esc and a click answer as before, and a question opened with `Alt-A O` stays armed
-and takes Enter as before. A user who pressed nothing and, with a box over his
+and takes Enter as before. A click on the words of an answer is its key, in a box and
+also where the question is rows of the assistant's pane or of Messages; the same words
+of an older question, or in a reply, are only text. A user who pressed nothing and, with a box over his
 file, types a text that begins with the letter of an answer more than a second after
 it appeared is not told apart. A question
 takes a plain key (y, n, Enter) as its answer only after it has been on the screen

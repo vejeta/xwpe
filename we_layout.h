@@ -104,7 +104,8 @@ typedef struct
  unsigned long number;
 } WpeBoxShown;
 #define WPE_WINDOW_SHOWN_MAX 35                 /* MAXEDT of edit.h */
-#define WPE_BOX_SHOWN_MAX (WPE_WINDOW_SHOWN_MAX + WPE_PAINT_DEPTH_MAX)   /* we_paint.h */
+#define WPE_ANSWER_SHOWN_MAX 16                 /* the answers of a question written as text, a wrapped one counted for each row */
+#define WPE_BOX_SHOWN_MAX (WPE_WINDOW_SHOWN_MAX + WPE_ANSWER_SHOWN_MAX + WPE_PAINT_DEPTH_MAX)   /* we_paint.h */
 
 /* What the owner needs of the editor, given once at start. */
 typedef struct

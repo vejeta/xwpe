@@ -24,6 +24,7 @@
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
 #include "we_askkey.h"
+#include "we_asktext.h"
 #include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
@@ -1313,6 +1314,22 @@ static void ai_pane_attn(FENSTER *f, const char *text)
  char buf[AI_PANE_ATTN_MAX];
  snprintf(buf, sizeof buf, "%s%s", AI_ATTN_MARK, text);
  ai_pane(f, buf, AI_ROLE_ATTENTION, 1);
+}
+
+/**
+ * ai_pane_attn_answers - The attention line that names the answers of the question about to open.
+ * @f: the window the pane belongs to; @text: the answers; @letters: we_asktext.h.
+ *
+ * What the user gets: a click on the words of an answer is its key.
+ */
+static void ai_pane_attn_answers(FENSTER *f, const char *text, const char *letters)
+{
+ FENSTER *wf;
+
+ wpe_asktext_begin();
+ ai_pane_attn(f, text);
+ wf = ai_pane_win(f);
+ if (wf) wpe_asktext_line(wf, ai_pane_last_transcript_row(wf), text, letters);
 }
 
 /**
@@ -13706,6 +13723,7 @@ static void ai_net_end(void)
  g_ai_net_unasked = 0;
  g_ai_net_can_wait = 0;
  g_ai_net_elsewhere = 0;
+ wpe_asktext_end();
  ai_question_keys_off_row();
  ai_question_line_over();
 }
@@ -14358,11 +14376,40 @@ static int ai_key_is_text(int c)
  return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
 }
 
+/** ai_text_answer_place - The answer of a question in the pane or in Messages that the pointer is on, or 0. */
+static int ai_text_answer_place(void *self)
+{
+ (void)self;
+#if MOUSE
+ {
+  extern struct mouse e_mouse;
+
+  if (wpe_ai_question_armed())
+   return wpe_asktext_key_at(e_mouse.x, e_mouse.y);
+ }
+#endif
+ return 0;                   /* one that sleeps is woken by the click, not answered */
+}
+
+/** ai_text_answers_stand - The question's rows are written: its window is drawn again, and says where the answers are. */
+static void ai_text_answers_stand(void)
+{
+ FENSTER *wf = ai_question_place_window();
+
+ wpe_asktext_open();
+ g_ai_net_is.place = ai_text_answer_place;
+ if (wf) e_window_show_written(wf);
+}
+
 /** wpe_ai_question_is - See we_ai_box.h. */
 void wpe_ai_question_is(const WpeAiQuestion *q)
 {
  ai_question_keys_off_row();
  g_ai_net_is = *q;
+ if (q->in_text)
+  ai_text_answers_stand();
+ else
+  wpe_asktext_begin();       /* rows that were written for a question that never opened are only text */
  if (q->part)
   g_ai_net_his = 1;                    /* its second is its own, though: the state stays as it opened */
 }
@@ -14658,6 +14705,7 @@ static int ai_net_click(int c)
 #if MOUSE
  extern struct mouse e_mouse;
  int x = e_mouse.x, y = e_mouse.y, key, counts;
+ unsigned long stood = wpe_asktext_stands_at(x, y);      /* words that move under the held button are not aimed at */
 
  if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
   return c;                            /* a notice, nothing of his */
@@ -14670,7 +14718,7 @@ static int ai_net_click(int c)
   return ai_net_click_beside(c);
  g_ai_net_prefix = 0;                /* a click ends Alt-A */
  if (!e_hold_until_release("a click on an answer of the assistant's box") ||
-     g_ai_net_is.place(g_ai_net_is.self) != key)
+     g_ai_net_is.place(g_ai_net_is.self) != key || wpe_asktext_stands_at(x, y) != stood)
   return 0;
  wpe_ai_trace("question answer clicked: %s", ai_key_word(key));
  if (counts || ai_key_moves(key) || key == AI_CLICK_OPENS)
@@ -22098,12 +22146,12 @@ static void ai_consent_say(FENSTER *f)
  */
 static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
- WpeAiQuestion is = { .yes = "Y", .yes_too = ai_menu_has_key, .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = "Y", .yes_too = ai_menu_has_key, .no = "N", .enter_answers = 1, .in_text = 1 };
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
  if (wpe_ai_enabled() && ai_consent_given()) return 1;
  ai_consent_say(f);
- ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
+ ai_pane_attn_answers(f, "Enter / y = enable and continue      n / Esc = not now", "YN");
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
@@ -23080,7 +23128,7 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
- WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1, .in_text = 1 };
 
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
@@ -23174,7 +23222,7 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
   if (!end) break;
   rest = end + 1;
  }
- ai_pane_attn(f, ai_approval_keys());
+ ai_pane_attn_answers(f, ai_approval_keys(), g_ai_offer_all ? "YAN" : "YN");
  return 1;
 }
 
@@ -24338,6 +24386,22 @@ static BUFFER *ai_messages_open_buffer(FENSTER *f)
 void wpe_ai_message(char *line, FENSTER *f)
 {
  e_d_p_message(line, f, E_MESSAGES_BEHIND);
+}
+
+/** wpe_ai_message_answers - See we_ai.h. */
+void wpe_ai_message_answers(char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ FENSTER *wf;
+ BUFFER *b;
+ int row;
+
+ wpe_ai_message(line, f);
+ wf = ai_messages_window(f);
+ if (!wf) return;
+ b = e_window_text(wf);
+ row = b->mxlines - 1 - wpe_wait_foot_rows(b);
+ while (row > 0 && wpe_row_len(b, row) == 0) row--;
+ wpe_asktext_line(wf, row, answers, letters);
 }
 
 /* A run has started and has not yet written to Messages: its first row empties
@@ -27485,7 +27549,7 @@ static void ai_web_notice_commands(FENSTER *f)
 static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
- WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1, .in_text = 1 };
  WpeAsk ask = WPE_ASK("web-notice");
  ai_url_host(ai_search_url_template(), host, sizeof host);
  ai_pane(f, "Web access -- first use.  To answer this the assistant wants to search the",
@@ -27499,7 +27563,7 @@ static int ai_web_notice(FENSTER *f)
          AI_ROLE_MACHINERY, 1);
  ai_pane(f, "turns this off again.", AI_ROLE_MACHINERY, 1);
  ai_web_notice_commands(f);
- ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
+ ai_pane_attn_answers(f, AI_WEB_NOTICE_KEYS, "YN");
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
