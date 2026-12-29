@@ -377,12 +377,13 @@ def test_a_file_the_run_changed_and_he_saved_is_listed_as_saved_by_him(tmp_path,
         assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
-        s.key("\033OQ", delay=0.8)            # F2
         if by == "a-command":                 # the window holds the text of before: he says to write his
+            s.key("\033OQ", delay=0.8)        # F2
             assert wait_screen(s, "Write", 20), shown(s)
-            s.key("y", delay=0.8)
-        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
-        text = mine.read_text()
+            text = s.saved_text("y", path=str(mine))
+        else:
+            text = s.saved_text("\033OQ", path=str(mine))
+        assert "// mine" in text, shown(s)
         (ws.dir / "go").write_text("on\n")
         ws.owed()
         ws.open_it()
@@ -431,9 +432,8 @@ def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, g
         assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
-        s.key("\033OQ", delay=0.8)            # F2
-        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
-        text = mine.read_text()
+        text = s.saved_text("\033OQ", path=str(mine))
+        assert "// mine" in text, shown(s)
         (ws.dir / "go").write_text("on\n")
         ws.owed()
         ws.open_it()
