@@ -1543,6 +1543,7 @@ void WpeNullFunction(void);
 int WpeZeroFunction();
 int e_tast_sim(int c);
 void e_err_save(void);
+void e_err_save_ahead(const FENSTER *saving, long ms);
 int e_emergency_save_running(void);
 int e_error_notice(char *text, int sw, FARBE *f);
 /* The kind of a kept notice that comes back as the Ok box of e_message (its

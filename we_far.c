@@ -379,3 +379,18 @@ int wpe_far_answers(const char *path, int ms)
  wpe_far_answers_each(&path, 1, ms, &yes);
  return(yes);
 }
+
+/** far_one_call_ms - How long one call on @path takes. */
+static long far_one_call_ms(const char *path)
+{
+ struct statvfs v;
+ long begun = far_clock_ms();
+
+ (void)statvfs(path, &v);                  /* whatever it says: only its time counts */
+ return(far_clock_ms() - begun);
+}
+
+int wpe_far_is_quick(const char *path, int ms)
+{
+ return(far_one_call_ms(path) <= ms || far_one_call_ms(path) <= ms);
+}

@@ -236,6 +236,11 @@ Bugs fixed in 1.6.x:
   is now saved beside its file, or, when its folder does not answer or does
   not take the copy, in ~/.local/state/xwpe/rescue, and the next start says
   where.
+* When the terminal closed during a Save into a slow network folder, the
+  unsaved text of every window was lost, that of local files too.  Before a
+  Save goes to such a folder, all unsaved text is now copied to
+  ~/.local/state/xwpe/rescue; the copies go when the Save is over, and if the
+  editor ends first the next start says where they are.
 * Saving into a mount that had stopped answering froze the editor.  It now
   says that the folder is not answering, and the window keeps your text.
   The same for a file that is a link into such a mount or is itself mounted

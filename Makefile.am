@@ -3993,6 +3993,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_crash_handler.py \
   tests/test_cursor_keys_over_a_wrap.py \
   tests/test_dead_mount.py \
+  tests/test_slow_folder_end.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
