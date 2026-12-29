@@ -240,6 +240,7 @@ NEXT_PAGE = "\033[6~"
 PRESSES_MAX = 60
 GDB_WORDS = 400
 LONG = ["word%04d" % i for i in range(700)]       # longer than the longest path
+VERY_LONG = ["word%04d" % i for i in range(3700)]  # over 32 KB
 
 
 @pytest.mark.parametrize("debugger", DEBUGGERS)
@@ -247,7 +248,7 @@ def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
     """The last word of a long line is asked about and reaches the program."""
     p = Program(tmp_path, debugger)
     words = LONG
-    if debugger.startswith("gdb"):               # its run command has a longest line
+    if debugger.startswith("gdb"):               # its box holds fewer of them
         words = LONG[:GDB_WORDS]
     p.folder.xwperc("[Programming]\nArguments : %s\n" % " ".join(words))
     with p.session() as s:
@@ -288,6 +289,18 @@ def test_a_line_break_in_a_folders_arguments_runs_nothing(tmp_path, debugger, by
     if byte == "\r":
         assert p.words() is None, screen
         assert "the Arguments" in screen or "was not run" in screen, screen
+
+
+@pytest.mark.parametrize("debugger", [d for d in DEBUGGERS if d.values[0].startswith("gdb")])
+def test_gdb_hands_over_thirty_thousand_bytes_of_arguments(tmp_path, debugger):
+    """gdb's run command carries what the kernel takes, whole."""
+    p = Program(tmp_path, debugger)
+    p.folder.own_config("[Programming]\nArguments : %s\n" % " ".join(VERY_LONG))
+    with p.session() as s:
+        got = p.run_on(s)
+        screen = _screen(s)
+    assert got == "".join("[%s]" % w for w in VERY_LONG), \
+        "%d words\n%s" % (got.count("[") if got else 0, screen)
 
 
 @pytest.mark.parametrize("debugger", DEBUGGERS)

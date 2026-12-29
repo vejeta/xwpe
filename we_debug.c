@@ -280,6 +280,9 @@ char **e_d_swtchs; /* e_d_swtchs[i] is the i-th watch expression (a char*) */
    (E_D_LINE): their "at file:line" comes after a function name and
    arguments of any length. */
 #define E_D_LINE_MARGIN  512
+/* The command that starts the program carries its Arguments: room for the
+   longest single argument a kernel hands a program. */
+#define E_D_RUN_LINE_MAX (128 * 1024)
 #define E_D_LINE_MAX     (WPE_PATH_SIZE + E_D_LINE_MARGIN)
 /* A debugger line of any length, read by e_d_line_read_nb_whole. */
 typedef struct
@@ -763,7 +766,8 @@ static int e_d_gdbmi_word_of(const char *line, const char **mi)
  */
 static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
 {
- char quoted[E_D_GDBMI_QUOTED_MAX];
+ size_t size = E_D_GDBMI_QUOTE_ESCAPE * strlen(line) + 1;
+ char *quoted;
  const char *mi;
 
  if (e_d_gdbmi_word_of(line, &mi))
@@ -778,9 +782,12 @@ static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
   snprintf(out, n, "%d%s\n", token, line);
   return(1);
  }
- e_d_gdbmi_quote(quoted, sizeof quoted, line);
+ if (!(quoted = malloc(size)))     /* a run command with long Arguments */
+  return(0);
+ e_d_gdbmi_quote(quoted, size, line);
  snprintf(out, n, "%d%s%s%s\n", token, E_D_GDBMI_CONSOLE_HEAD, quoted,
           E_D_GDBMI_CONSOLE_TAIL);
+ free(quoted);
  return(1);
 }
 
@@ -1087,35 +1094,37 @@ static size_t e_d_gdbmi_lines_max(const char *cmd)
  */
 static int e_d_gdbmi_send_lines(const char *cmd)
 {
- char line[E_D_REQ_CMD_MAX + 1];
- char out[E_D_GDBMI_LINE_MAX];
  const char *p = cmd, *nl;
- size_t len, used = 0, room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX;
- char *all = malloc(room);
+ size_t len, used = 0;
+ /* every line's frame, and each byte of the command quoted */
+ size_t room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX
+               + E_D_GDBMI_QUOTE_ESCAPE * strlen(cmd);
+ char *all = malloc(room), *line = malloc(strlen(cmd) + 1);
  int r;
 
- if (!all)
+ if (!all || !line)
+ {
+  free(all);
+  free(line);
   return(WPE_FD_WRITE_REFUSED);
+ }
  while (*p)
  {
   nl = strchr(p, '\n');
   len = nl ? (size_t)(nl - p) : strlen(p);
-  if (len >= sizeof line)
-   len = sizeof line - 1;
   memcpy(line, p, len);
   line[len] = '\0';
   p = nl ? nl + 1 : p + strlen(p);
   if (!line[0])
    continue;
-  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), out, sizeof out))
+  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), all + used, room - used))
    continue;
   e_d_mi.token = e_d_gdbmi_next_token();
-  len = strlen(out);
-  memcpy(all + used, out, len);
-  used += len;
+  used += strlen(all + used);
  }
  r = e_d_pipe_write(all, used);
  free(all);
+ free(line);
  return(r);
 }
 
@@ -19424,7 +19433,7 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
 int e_deb_run(FENSTER *f)
 {
  ECNT *cn = f->ed;
- char eing[E_D_LINE_MAX + 128];
+ static char eing[E_D_RUN_LINE_MAX];
  const char *args;
  int ret, prsw = 0, main_brk = 0;
 
@@ -31689,7 +31698,7 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 #define E_D_GDB_PAGE_HEIGHT  "set height 0"
 /* A resume command: "r" with the program's arguments, or "advance" with a
    path. */
-#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + 2)
+#define E_D_GO_CMD_MAX       E_D_RUN_LINE_MAX   /* the run command with its Arguments */
 
 /* What a start or a resume is to do once the debugger has answered. */
 struct e_d_ga_go
