@@ -15894,7 +15894,8 @@ def test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped(tmp_path, a
         w._drain(NOTHING_MORE_S)
         assert _wait_for(w, lambda: _mark_line(w) == PDB_FIFO_STOP_LINE, STEP_TIMEOUT_S), _screen(w)
         assert OWN_SIGINT_WORDS not in _bottom_row(w), _screen(w)
-        assert "KeyboardInterrupt" not in _screen(w), _screen(w)
+        # The words would stay in Messages: they are looked for once the row has settled.
+        assert _wait_for(w, lambda: "KeyboardInterrupt" not in _screen(w), STEP_TIMEOUT_S), _screen(w)
         w.key(F8, delay=0.5)
         assert _wait_for(w, lambda: _mark_line(w) == PDB_FIFO_TOGGLE_LINE, STEP_TIMEOUT_S), _screen(w)
 
