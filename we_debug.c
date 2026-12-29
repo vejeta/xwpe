@@ -18482,12 +18482,12 @@ static int e_d_jdb_run_commands;
 
 /**
  * e_d_jdb_run_clear - The program runs again: nothing is read of this run.
- * @commands: the commands jdb still has to answer.
+ * @owed: the commands of the run before that jdb still has to answer.
  */
-static void e_d_jdb_run_clear(int commands)
+static void e_d_jdb_run_clear(int owed)
 {
  memset(&e_d_jdb_run, 0, sizeof e_d_jdb_run);
- e_d_jdb_run_commands = commands;
+ e_d_jdb_run_commands = owed + 1;
 }
 
 /**
@@ -18671,7 +18671,7 @@ static void e_d_jdb_begin(void)
  e_d_jdb_live_scanned = 0;
  e_d_jdb_ncleared = 0;
  e_d_jdb_suspend_sent = 0;
- e_d_jdb_run_clear(1);
+ e_d_jdb_run_clear(e_d_jdb_owed);
  e_d_gj_forget_events();
  e_d_jdb_release_more_holds();
 }
@@ -18865,7 +18865,9 @@ static int e_d_jdb_feed(FENSTER *f)
   e_d_jdb_note_deferred_sets(e_d_jdb_reply.buf);
   e_ds_jdb_run_feed(&e_d_jdb_run, e_d_jdb_reply.buf + e_d_jdb_reply.len - n,
                     (size_t)n);
-  state = e_ds_jdb_run_state(&e_d_jdb_run, e_d_jdb_run_commands);
+  /* A command jdb has not answered yet holds no stop back: the stop's first
+     request takes that answer back (e_d_jdb_owe_at_stop). */
+  state = e_ds_jdb_run_state(&e_d_jdb_run, e_d_jdb_run_commands - e_d_jdb_owed);
   if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
   {
    e_d_dbg.end_expected = 1;    /* the stop says the end, behind a box too */
@@ -19240,7 +19242,7 @@ static void e_d_jdb_answer_reset(void)
 {
  e_d_step_reply_init(&e_d_jdb_reply);
  e_d_jdb_live_scanned = 0;
- e_d_jdb_run_clear(1);
+ e_d_jdb_run_clear(e_d_jdb_owed);
 }
 
 /**
@@ -33135,13 +33137,13 @@ static void e_d_gj_keep_stop(const char *line)
  * e_d_gj_keep_place - The place of the stop kept has come on a line of its
  * own: put it behind the stop's name.
  */
-static void e_d_gj_keep_place(const char *place)
+static void e_d_gj_keep_place(const char *words)
 {
  char *whole;
 
  if (!e_d_gj.stop)
   return;
- whole = wpe_fmt_dup("%s%s", e_d_gj.stop, place);
+ whole = wpe_fmt_dup("%s%s", e_d_gj.stop, words);
  if (!whole)
   return;
  FREE(e_d_gj.stop);
