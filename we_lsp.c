@@ -82,6 +82,8 @@ struct e_lsp_session {
  e_lsp_host   host;
  int          doc_version;       /* textDocument version (didOpen = 1)    */
  char         root_uri[WPE_PATH_SIZE + 8];
+ char         doc_path[WPE_PATH_SIZE];  /* the open document as the editor names it, */
+ char         doc_real[WPE_PATH_SIZE];  /* and as the server was told it             */
  e_lsp_completion_item items[256];  /* engine-owned completion result      */
  int          nitems;
  e_lsp_location locs[256];          /* engine-owned references result      */
@@ -619,14 +621,42 @@ static void lsp_dispatch_diagnostics(e_lsp_session *s, struct json_object *param
   s->diag_watch_hits++;
 }
 
+/**
+ * lsp_real_path - Where @path really is, without links, or @path itself when
+ * that cannot be told.
+ * @s: the session; @out: WPE_PATH_SIZE bytes for the result.
+ *
+ * The open document's place was read when it was opened and is not read
+ * again: a letter typed never waits for a folder that stopped answering, and
+ * the server hears one name for it even when it was first saved later.
+ * Return: 0, or -1 when @path does not fit.
+ */
+static int lsp_real_path(const e_lsp_session *s, const char *path, char *out)
+{
+ if (s->doc_path[0] && !strcmp(path, s->doc_path))
+  path = s->doc_real;
+ else if (realpath(path, out))
+  return 0;
+ return wpe_fmt_whole(out, WPE_PATH_SIZE, "%s", path) == 0 ? 0 : -1;
+}
+
+/**
+ * lsp_abspath - The request's file as the server knows it, cut when it does
+ * not fit.
+ */
+static void lsp_abspath(const e_lsp_session *s, const char *path, char *out)
+{
+ if (lsp_real_path(s, path, out) != 0)
+  snprintf(out, WPE_PATH_SIZE, "%s", path);
+}
+
 void e_lsp_diagnostics_watch(e_lsp_session *s, const char *path)
 {
  char abspath[WPE_PATH_SIZE];
 
  if (!s)
   return;
- if (!realpath(path, abspath))
-  snprintf(abspath, sizeof(abspath), "%s", path);
+ lsp_abspath(s, path, abspath);
  snprintf(s->diag_watch, sizeof(s->diag_watch), "%s", abspath);
  s->diag_watch_hits = 0;
 }
@@ -1963,20 +1993,31 @@ static struct json_object *lsp_text_pos(e_lsp_session *s, const char *path,
  * lsp_document_uri - Name a file the way every notification names it to the
  * server: file:// and its real path, or the path as given when it cannot be
  * resolved (a file not yet on disk).
- * @path: the file; @uri: LSP_URI_SIZE bytes for the result.
+ * @s: the session; @path: the file; @uri: LSP_URI_SIZE bytes for the result.
  * Return: 0, or -1 when the path or the URI does not fit, so a long path is
  * never sent cut short and taken by the server for another file.
  *
  * The open, the edits, the focus and the save of one file must carry the
  * same URI, or a server such as Metals keeps them as different documents.
  */
-static int lsp_document_uri(const char *path, char *uri)
+static int lsp_document_uri(const e_lsp_session *s, const char *path, char *uri)
 {
  char abspath[WPE_PATH_SIZE];
 
- if (!realpath(path, abspath) && WPE_FMT_WHOLE(abspath, "%s", path) != 0)
+ if (lsp_real_path(s, path, abspath) != 0)
   return -1;
  return wpe_fmt_whole(uri, LSP_URI_SIZE, "file://%s", abspath) == 0 ? 0 : -1;
+}
+
+/**
+ * lsp_document_take - @path is the document now: note where it really is.
+ * Out of room it is not noted, and its place is looked up each time.
+ */
+static void lsp_document_take(e_lsp_session *s, const char *path)
+{
+ s->doc_path[0] = '\0';
+ if (lsp_real_path(s, path, s->doc_real) != 0 || WPE_FMT_WHOLE(s->doc_path, "%s", path) != 0)
+  s->doc_path[0] = '\0';
 }
 
 int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text)
@@ -1986,7 +2027,8 @@ int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text)
 
  if (!s)
   return -1;
- if (lsp_document_uri(path, uri) != 0)
+ lsp_document_take(s, path);
+ if (lsp_document_uri(s, path, uri) != 0)
   return -1;
  args = json_object_new_object();
  doc = json_object_new_object();
@@ -2018,7 +2060,7 @@ int e_lsp_did_close(e_lsp_session *s, const char *path)
 
  if (!s)
   return -1;
- if (lsp_document_uri(path, uri) != 0)
+ if (lsp_document_uri(s, path, uri) != 0)
   return -1;
  args = json_object_new_object();
  doc = json_object_new_object();
@@ -2039,7 +2081,7 @@ int e_lsp_did_focus(e_lsp_session *s, const char *path)
  if (strcmp(s->lang_id, "scala") != 0)
   return 0;
  /* same URI as didOpen so Metals ties the focus to the open document */
- if (lsp_document_uri(path, uri) != 0)
+ if (lsp_document_uri(s, path, uri) != 0)
   return -1;
  lsp_notify(s, "metals/didFocusTextDocument", json_object_new_string(uri));
  return 0;
@@ -2052,7 +2094,7 @@ int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text)
 
  if (!s)
   return -1;
- if (lsp_document_uri(path, uri) != 0)
+ if (lsp_document_uri(s, path, uri) != 0)
   return -1;
  args = json_object_new_object();
  doc = json_object_new_object();
@@ -2099,7 +2141,7 @@ int e_lsp_did_save(e_lsp_session *s, const char *path, const char *text)
   return -1;
  if (!s->save_wanted)
   return 0;
- if (lsp_document_uri(path, uri) != 0)
+ if (lsp_document_uri(s, path, uri) != 0)
   return -1;                        /* a path that does not fit is not told */
  args = json_object_new_object();
  doc = json_object_new_object();
@@ -2315,16 +2357,6 @@ static char *lsp_hover_text(struct json_object *resp)
  return lsp_markdown_to_text(v);
 }
 
-/**
- * lsp_abspath - The request's file as the server knows it: the real path,
- * or @path as given when it cannot be resolved.
- */
-static void lsp_abspath(const char *path, char *out)
-{
- if (!realpath(path, out))
-  snprintf(out, WPE_PATH_SIZE, "%s", path);
-}
-
 /* What a typed request keeps until its answer: the caller's continuation, and
    what the parser needs besides the response. */
 typedef struct {
@@ -2402,8 +2434,7 @@ static void lsp_typed_free(lsp_typed *t)
  */
 static void lsp_typed_at(lsp_typed *t, const char *path)
 {
- if (!realpath(path, t->path))
-  snprintf(t->path, sizeof t->path, "%s", path);
+ lsp_abspath(t->s, path, t->path);
  snprintf(t->uri, sizeof t->uri, "file://%s", t->path);
 }
 
@@ -2462,7 +2493,7 @@ int e_lsp_hover_async(e_lsp_session *s, const char *path, int line,
  if (!t)
   return E_D_SEND_FAILED;
  t->text_fn = fn;
- lsp_abspath(path, abspath);
+ lsp_abspath(s, path, abspath);
  return lsp_typed_send(s, "textDocument/hover",
                        lsp_text_pos(s, abspath, line, character),
                        lsp_hover_answered, t);
@@ -2602,7 +2633,7 @@ int e_lsp_locate_async(e_lsp_session *s, int which, const char *path,
  if (!t)
   return E_D_SEND_FAILED;
  t->loc_fn = fn;
- lsp_abspath(path, abspath);
+ lsp_abspath(s, path, abspath);
  return lsp_typed_send(s, lsp_locate_methods[which],
                        lsp_text_pos(s, abspath, line, character),
                        lsp_locate_answered, t);
@@ -2696,7 +2727,7 @@ int e_lsp_completion_async(e_lsp_session *s, const char *path, int line,
   return E_D_SEND_FAILED;
  t->items_fn = fn;
  t->max = max;
- lsp_abspath(path, abspath);
+ lsp_abspath(s, path, abspath);
  return lsp_typed_send(s, "textDocument/completion",
                        lsp_text_pos(s, abspath, line, character),
                        lsp_completion_answered, t);
@@ -3847,7 +3878,7 @@ int e_lsp_format_async(e_lsp_session *s, const char *path,
  }
  if (range)
   method = "textDocument/rangeFormatting";
- lsp_abspath(path, abspath);
+ lsp_abspath(s, path, abspath);
  return lsp_typed_send(s, method, lsp_format_params(abspath, range),
                        lsp_format_answered, t);
 }

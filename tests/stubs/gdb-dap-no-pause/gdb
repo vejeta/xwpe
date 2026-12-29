@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""A gdb over its debug adapter protocol that goes deaf at "pause".
+
+It stands in front of the real gdb: every request the editor sends goes to
+gdb and what gdb writes goes to the editor, byte for byte.  The first "pause"
+request and everything after it is logged to $HOME/gdb-dap-no-pause.log
+("DEAF <command>") and never forwarded: an adapter so busy with a condition
+that it answers nothing, neither the Pause nor the request to end.
+
+Nothing here waits on a clock.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HOME = os.environ.get("HOME", ".")
+LOG = os.path.join(HOME, "gdb-dap-no-pause.log")
+HERE = os.path.dirname(os.path.abspath(__file__))
+HEADER_END = b"\r\n\r\n"
+READ_MAX = 65536
+
+
+def note(text):
+    with open(LOG, "a") as fh:
+        fh.write(text + "\n")
+
+
+def real_gdb():
+    """The gdb this one stands in front of: the next one on PATH."""
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("gdb", path=os.pathsep.join(dirs))
+    if not found:
+        sys.exit("gdb-dap-no-pause: no real gdb on PATH")
+    return found
+
+
+def frames(fd):
+    """The messages the editor writes, each whole with its header."""
+    buf = b""
+    while True:
+        chunk = os.read(fd, READ_MAX)
+        if not chunk:
+            return
+        buf += chunk
+        while HEADER_END in buf:
+            head, rest = buf.split(HEADER_END, 1)
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length"):
+                    length = int(line.split(b":", 1)[1])
+            if len(rest) < length:
+                break
+            buf = rest[length:]
+            yield head + HEADER_END + rest[:length], rest[:length]
+
+
+def main():
+    gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE)
+    deaf = False
+    for whole, body in frames(0):
+        command = json.loads(body).get("command", "")
+        deaf = deaf or command == "pause"
+        if deaf:
+            note("DEAF " + command)
+            continue
+        gdb.stdin.write(whole)
+        gdb.stdin.flush()
+    gdb.stdin.close()
+    gdb.kill()
+    gdb.wait()
+
+
+if __name__ == "__main__":
+    main()

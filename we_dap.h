@@ -359,6 +359,8 @@ int  e_dap_pause(e_dap_session *s);
 /* The same for a Pause whose stop was not shown and is asked for again: a stop
  * of another cause keeps the adapter's reason. */
 int  e_dap_pause_again(e_dap_session *s);
+/* 1 while a Pause was sent and no stop has come for it. */
+int  e_dap_pause_pending(const e_dap_session *s);
 /* Replace one file's breakpoints without waiting, running or stopped; the
  * answer comes through the pump (or any later wait) as on_breakpoints.
  * Returns 0, or -1 when the session has ended, its start is not done, @n is

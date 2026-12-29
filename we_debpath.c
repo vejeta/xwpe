@@ -10,6 +10,7 @@
 #include "we_debpath.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
+#include "we_utf8.h"
 
 int e_d_copy_arg(char *out, size_t n, const char *src)
 {
@@ -363,10 +364,7 @@ static int place_dbx(PLACE_W *p, const char *file, int line, char *why,
  */
 static int place_class_byte(unsigned char c)
 {
-	if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-	    (c >= '0' && c <= '9'))
-		return (1);
-	return (c == '_' || c == '$' || c == '.');
+	return (e_utf8_is_name_byte(c) || c == '$' || c == '.');
 }
 
 /**

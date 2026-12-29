@@ -37,6 +37,27 @@ int wpe_path_copy(char *out, size_t n, const char *src)
 }
 
 /**
+ * wpe_path_folder - The folder a file lies in, as its name says it.
+ * @out/@n: the buffer and its size; @file: the file's name.
+ *
+ * Lets a site ask about a folder before it touches the file: "." for a name
+ * with no folder, "/" for a file of the root.
+ * Return: 0, or -1 with @out empty when @file does not fit.
+ */
+int wpe_path_folder(char *out, size_t n, const char *file)
+{
+ char *slash;
+
+ if (wpe_path_copy(out, n, file) != 0)
+  return -1;
+ slash = strrchr(out, '/');
+ if (!slash)
+  return wpe_path_copy(out, n, ".");
+ slash[slash == out ? 1 : 0] = '\0';
+ return 0;
+}
+
+/**
  * wpe_path_join - Write "dir/name" into a buffer, or nothing.
  * @out/@n: the buffer and its size; @dir: a folder with or without its
  * trailing separator, or NULL or "" for none; @name: the file's name.
