@@ -2420,7 +2420,11 @@ unless it names a program; the tracking of a branch is written without asking.
 The pane names each setting that was changed.  Where your @command{git} runs
 only from its own folder, the session has it as it is, and these fail.
 The box shows everything a @kbd{y} would write; a long one is read with
-@key{PgDn}, and @kbd{y} counts only after its last row.
+@key{PgDn}, and @kbd{y} counts only after its last row.  Its last row names
+the repository whose settings are written, and the @kbd{y} counts for that one
+only.  A command over 32@tie{}KB is refused, and a settings file of some
+256@tie{}KB or more is too large to be changed from the session: change it in a
+terminal.
 
 It can add a linked worktree, commit in it and remove it; the worktrees that
 were there when the session started stay read-only to it (one inside your
