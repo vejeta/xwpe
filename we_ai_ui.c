@@ -20761,6 +20761,14 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
  }
 }
 
+/** ai_note_role - How the pane shows a line of the notes: a setting that was written is news, the rest is
+ *  what the watch had to set aside or refuse. */
+static int ai_note_role(const char *line)
+{
+ return strncmp(line, WPE_GITSERVE_TOLD_HEAD, strlen(WPE_GITSERVE_TOLD_HEAD)) == 0 ? AI_ROLE_MACHINERY
+                                                                                  : AI_ROLE_ERROR;
+}
+
 /**
  * ai_say_journal_replay - Look at what an editor that ended in the middle of
  * a command left, and tell the user at once.
@@ -20782,7 +20790,7 @@ static void ai_say_journal_replay(FENSTER *f)
  if (!notes)
   return;
  for (line = strtok_r(notes, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-  ai_pane(f, line, AI_ROLE_ERROR, 1);
+  ai_pane(f, line, ai_note_role(line), 1);
   wpe_ai_trace("agent watch: %s", line);
  }
  free(notes);
@@ -24895,7 +24903,7 @@ static void ai_say_notes_in(FENSTER *f, const char *notes)
 
  for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
   if (f)
-   ai_pane(f, line, AI_ROLE_ERROR, 1);
+   ai_pane(f, line, ai_note_role(line), 1);
   wpe_ai_trace("agent watch: %s", line);
  }
  free(copy);

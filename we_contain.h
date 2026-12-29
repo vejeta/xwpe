@@ -325,6 +325,9 @@ typedef struct {
    (malloc'd; NULL when nothing), and the look at commands that ended without
    being reported (let go, time limit, the editor leaving). */
 char *wpe_contain_notes_take(void);
+/** wpe_contain_note - Add @line to those lines and have them shown from the loop, so what the editor did for
+ *  a hosted session is read while it goes on. */
+void wpe_contain_note(const char *line);
 /* Call @fn from the loop when a hosted session has made such lines, while it goes on or at its end (NULL: none). */
 typedef void (*WpeContainToldFn)(void);
 void  wpe_contain_told_set(WpeContainToldFn fn);

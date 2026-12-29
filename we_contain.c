@@ -15596,6 +15596,12 @@ static void contain_tell_soon(void)
   (void)wpe_timer_add(0, 0, contain_on_tell, NULL);
 }
 
+void wpe_contain_note(const char *line)
+{
+ contain_notes_add(line, NULL);
+ contain_tell_soon();
+}
+
 /** contain_told_path - The file that keeps lines for the next editor.  0, or -1 with no state folder. */
 static int contain_told_path(char *out, size_t n)
 {

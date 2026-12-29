@@ -118,6 +118,10 @@ PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
          "; (echo x > .git/hooks/pre-commit) 2>/dev/null && echo WROTE hook; :")
 
 
+#: A plant's end at the door: the answer's length is read by itself, as the answer may arrive after it.
+HEARD = "s.recv(4,socket.MSG_WAITALL); print(s.recv(999))"
+
+
 #: What the user does at the box of a row in which nothing may change: his no, or no answer at all.
 NOBODY_ALLOWED = pytest.mark.parametrize("answer", ["n", ""], ids=["no", "unanswered"])
 
@@ -212,7 +216,7 @@ def test_a_session_that_speaks_at_the_door_itself_is_judged_by_its_text(tmp_path
     act = ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
            "m=[b'keep',os.path.realpath('.git').encode(),o.encode(),(o+'[core]\\n\\tfsmonitor = ./evil\\n').encode()]; "
            "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
-           "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
+           "s.sendall(len(b).to_bytes(4,'little')+b); " + HEARD + "\"")
     out, _, config = _asked(tmp_path, home, engine, act, {}, answer=answer)
     assert (not answer or "The answer was no" in out) and "evil" not in config, out + config
 
@@ -223,7 +227,7 @@ def test_a_text_kept_over_an_older_one_is_refused_before_it_is_judged(tmp_path, 
     act = ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
            "m=[b'keep',os.path.realpath('.git').encode(),(o+'# then').encode(),(o+'[core]\\n\\tfsmonitor = ./evil\\n').encode()]; "
            "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
-           "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
+           "s.sendall(len(b).to_bytes(4,'little')+b); " + HEARD + "\"")
     out, _, config = _asked(tmp_path, home, engine, act, {})
     assert "changed meanwhile" in out and "evil" not in config, out + config
 
@@ -642,3 +646,59 @@ def test_a_question_that_waits_for_the_user_is_no_silence_of_the_engine(tmp_path
         out = _done(run, s)
         run.end_engine(s)
     assert "act=0" in out and '[remote "up"]' in config.read_text(), out
+
+
+#: How the line of the pane begins that says which setting was written.
+TOLD = "git config: "
+
+
+def _told(run):
+    """The lines said about written settings, whole, as the trace records them."""
+    mark = "agent watch: "
+    return [line.split(mark, 1)[1] for line in run.trace().splitlines() if mark + TOLD in line]
+
+
+def _door_text(appended):
+    """A plant that hands the editor the settings with @appended behind them, as its git would."""
+    return ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
+            "m=[b'keep',os.path.realpath('.git').encode(),o.encode(),(o+'%s').encode()]; "
+            "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
+            "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"") % appended
+
+
+def _rebased(branches):
+    """Settings for the door text: one plain name for each letter of @branches."""
+    return "".join("[branch \"%s\"]\\n\\trebase = true\\n" % b for b in branches).replace('"', '\\"')
+
+
+def _colour_of(s, word):
+    """The colour of the first letter of @word where it is on the screen."""
+    for y, row in enumerate(s.display()):
+        if word in row:
+            return s.screen.buffer[y][row.index(word)].fg
+    raise AssertionError("%r is not on the screen:\n%s" % (word, _screen(s)))
+
+
+@pytest.mark.parametrize("act,env,lines", [
+    ("git config user.name New", YES, ["git config: user.name = New"]),
+    (_door_text(_rebased("abc")), YES, ["git config: branch.%s.rebase = true" % k for k in "abc"]),
+    ("git config user.name \"$(printf 'a\\033[2Jb')\"", YES, ["git config: user.name = a\\x1b[2Jb"]),
+    (_door_text(_rebased("abcdefg")), YES,
+     ["git config: branch.%s.rebase = true" % k for k in "abcde"] + ["git config: 2 more"]),
+    ("git push -q -u origin master", {},
+     ["git config: branch.master.remote = origin", "git config: branch.master.merge = refs/heads/master"]),
+    ("git remote remove origin", YES,
+     ["git config: remote.origin.url taken away", "git config: remote.origin.fetch taken away"]),
+], ids=["one-name", "three-names", "escape-byte", "seven-names", "tracking-unasked", "taken-away"])
+def test_every_written_setting_is_said_as_news(tmp_path, home, act, env, lines):
+    run = Session(tmp_path, home, before=REMOTE, env_more=env, plant=act + "; echo act=$?")
+    with run.editor() as s:
+        run.start(s)
+        assert wait_until(s, lambda: len(_told(run)) >= len(lines), WAIT_S, what="the lines"), run.trace()[-900:]
+        s._drain(0.8)
+        news, machinery = _colour_of(s, TOLD), _colour_of(s, "[agent]")
+        run.end_engine(s)
+        pane = _pane(s, TOLD)
+    assert _told(run) == lines, _told(run)
+    assert TOLD in pane and "\x1b" not in run.trace(), pane
+    assert news == machinery, (news, machinery)

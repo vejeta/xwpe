@@ -504,6 +504,8 @@ typedef struct {
  char *const *argv;
  char *said;                      /* receives the change nobody was shown */
  size_t n;
+ WpeGitsetSaid name_fn;           /* hears the changed names */
+ void *name_data;
 } SetJudge;
 
 /** set_part - The key of @name (behind its last dot), and the length of what lies between its first and last. */
@@ -724,6 +726,46 @@ static int set_judge(const char *from, const char *to, SetJudge *j, WpeGitsetFn 
  set_free(&old);
  set_free(&new);
  return told;
+}
+
+/** set_changed_of - The first, or with @last the last, changed setting of the name @name in @a, or NULL. */
+static const SetOne *set_changed_of(const SetAll *a, const char *name, int last)
+{
+ const SetOne *found = NULL;
+ size_t i;
+
+ for (i = set_first(a, name); i < a->n && strcmp(a->by_name[i]->name, name) == 0; i++) {
+  if (a->by_name[i]->mate != SET_NONE)
+   continue;
+  if (!found || (last ? a->by_name[i] > found : a->by_name[i] < found))
+   found = a->by_name[i];
+ }
+ return found;
+}
+
+/** set_say_name - One line a name: the value it has now, or else the first that was taken away. */
+static int set_say_name(const WpeGitsetChange *c, void *data)
+{
+ const SetJudge *j = data;
+ const SetOne *one = set_changed_of(c->gone ? j->old : j->new, c->name, !c->gone);
+ int gone = 0;
+
+ if (!one || one->name != c->name || (c->gone && set_changed_of(j->new, c->name, 1)))
+  return 0;
+ if (c->gone)
+  gone = set_names(j->new, c->name) ? 1 : 2;
+ j->name_fn(c->name, c->bare ? NULL : c->value, gone, j->name_data);
+ return 0;
+}
+
+int wpe_gitset_changed_names(const char *from, const char *to, WpeGitsetSaid fn, void *data)
+{
+ SetJudge j;
+
+ memset(&j, 0, sizeof j);
+ j.name_fn = fn;
+ j.name_data = data;
+ return set_judge(from, to, &j, set_say_name);
 }
 
 int wpe_gitset_tracks(const char *from, const char *to)

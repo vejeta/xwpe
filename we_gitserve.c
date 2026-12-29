@@ -18,6 +18,7 @@
 #include "we_gitset.h"
 #include "we_path.h"
 #include "we_read.h"
+#include "we_startcmd.h"
 #include "we_testseam.h"
 #include "we_write.h"
 
@@ -25,6 +26,8 @@
 #define SERVE_CALLERS    8
 #define SERVE_LOCK_TAIL  ".lock"     /* git's own rule: who writes a file holds this name beside it */
 #define SERVE_SAID       512
+#define SERVE_SHOWN      (4 * SERVE_SAID)   /* a control byte written out takes more room */
+#define SERVE_TOLD_LINES 5
 
 #define SERVE_NO         "git: The answer was no. Nothing was changed."
 #define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
@@ -128,6 +131,47 @@ static const char *serve_write(const char *path, const char *from, const char *t
  return said;
 }
 
+/** serve_tell_line - Hand one line to the pane, with every control byte written out: a value cannot clear
+ *  the screen or start a line of its own. */
+static void serve_tell_line(const char *line)
+{
+ char shown[SERVE_SHOWN];
+
+ (void)wpe_startcmd_printable(line, shown, sizeof shown);
+ wpe_contain_note(shown);
+}
+
+/** serve_tell_name - Say what the setting @name is now; past SERVE_TOLD_LINES names they are only counted. */
+static void serve_tell_name(const char *name, const char *value, int gone, void *data)
+{
+ int *names = data;
+ char line[SERVE_SAID];
+
+ if (++*names > SERVE_TOLD_LINES)
+  return;
+ if (gone == 2)
+  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s taken away", name);
+ else if (!value)
+  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s, with no value%s", name, gone ? " (taken away)" : "");
+ else
+  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s = %s%s", name, value, gone ? " (taken away)" : "");
+ serve_tell_line(line);
+}
+
+/** serve_tell - Say in the pane which settings were written, so no change is a silent one. */
+static void serve_tell(const char *from, const char *to)
+{
+ char line[SERVE_SAID];
+ int names = 0;
+
+ if (wpe_gitset_changed_names(from, to, serve_tell_name, &names) != 0)
+  wpe_ai_trace("git door: the change was not said: out of memory");
+ if (names <= SERVE_TOLD_LINES)
+  return;
+ WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%d more", names - SERVE_TOLD_LINES);
+ serve_tell_line(line);
+}
+
 /** serve_keep - Write the text the caller @c left, under git's own lock, and answer it. */
 static void serve_keep(ServeCaller *c)
 {
@@ -147,6 +191,8 @@ static void serve_keep(ServeCaller *c)
   if (wpe_write_unlink_at(AT_FDCWD, lock) != 0)
    wpe_ai_trace("git door: the lock stays: %s", strerror(errno));
  }
+ if (!why)
+  serve_tell(c->now.text[2], c->now.text[3]);
  serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
 }
 
