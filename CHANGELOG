@@ -34,6 +34,11 @@ Bugs fixed in 1.6.x:
   again.  It also brings your index after the commit when git was killed
   before it did, and keeps what you had staged.  Rows:
   tests/test_ai_revert_killed.py.
+* A git you started yourself keeps its lock on the index when the assistant's
+  watch looks at git's folder, also one started after the editor was killed.
+  The watch took every lock that was new since the command began.  A lock
+  that somebody may still be using stays, and one line names it and the
+  process.  Rows: tests/test_ai_revert_killed.py.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
