@@ -58,9 +58,11 @@ void wpe_procid_read(long pid, WpeProcid *out);
    Read on Linux only; elsewhere the answer is 0. */
 int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
-/* Can the environment a process was started with be read here, so that a program can be known by a
-   word put into it?  Linux only. */
-int  wpe_procid_tags_found(void);
+/* A word of this editor's own for the environment of a command, "@name<pid>.<start>.@count", so that
+   what the command starts can be known by it.  @word: @n bytes.  0, or -1 (and "") where no program's
+   environment can be read (all but Linux), where this editor's start is not known, or when it does
+   not fit. */
+int  wpe_procid_own_word(char *word, size_t n, const char *name, unsigned long count);
 
 /* Was the process @pid, of this editor's user, started with the word @entry ("NAME=value") in its
    environment?  0 for the editor itself, for the first process, and whenever it cannot be read:
@@ -157,5 +159,9 @@ int  wpe_procid_marked_there(const WpeProcidMark *mark, int held);
 
 /* Send @sig through the descriptor @held alone, and nothing without one.  Async-signal-safe. */
 int  wpe_procid_signal_held(int held, int sig);
+
+/* Does the marked process still run?  0 also for one that has ended and waits, and when its start
+   cannot be compared. */
+int  wpe_procid_marked_runs(const WpeProcidMark *mark);
 
 #endif /* WE_PROCID_H */

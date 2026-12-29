@@ -297,12 +297,6 @@ static void procid_forget(char *text, size_t got)
   at[--got] = '\0';
 }
 
-/** wpe_procid_tags_found - See we_procid.h. */
-int wpe_procid_tags_found(void)
-{
- return WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_STAT_FILE;
-}
-
 /** wpe_procid_carries - See we_procid.h. */
 int wpe_procid_carries(long pid, const char *entry)
 {
@@ -312,7 +306,7 @@ int wpe_procid_carries(long pid, const char *entry)
  size_t got = 0;
  int holds;
 
- if (!wpe_procid_tags_found() || pid <= PROCID_FIRST_PID || pid == (long)getpid() || !entry[0])
+ if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE || pid <= PROCID_FIRST_PID || pid == (long)getpid() || !entry[0])
   return 0;
  if (!procid_is_ours(pid) ||
      WPE_FMT_WHOLE(path, PROCID_TABLE_FOLDER "/%ld/environ", pid) != WPE_FMT_OK)
@@ -353,7 +347,7 @@ int wpe_procid_tagged(const char *entry, long except, long *pids, int max)
  DIR *d;
  int n = 0;
 
- if (!wpe_procid_tags_found())
+ if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE)
   return 0;
  d = wpe_read_folder(PROCID_TABLE_FOLDER, &ask, &o);
  if (!d)
@@ -552,6 +546,31 @@ void wpe_procid_own_start(WpeProcidStart *out)
 
  wpe_procid_read((long)getpid(), &me);
  *out = me.start;
+}
+
+/** wpe_procid_own_word - See we_procid.h. */
+int wpe_procid_own_word(char *word, size_t n, const char *name, unsigned long count)
+{
+ WpeProcidStart me;
+
+ word[0] = '\0';
+ if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE)
+  return -1;
+ wpe_procid_own_start(&me);
+ if (me.value &&
+     wpe_fmt_whole(word, n, "%s%ld.%llu.%lu", name, (long)getpid(), me.value, count) == WPE_FMT_OK)
+  return 0;
+ word[0] = '\0';
+ return -1;
+}
+
+/** wpe_procid_marked_runs - See we_procid.h. */
+int wpe_procid_marked_runs(const WpeProcidMark *mark)
+{
+ WpeProcid now;
+
+ wpe_procid_read(mark->pid, &now);
+ return now.state == WPE_PROCID_RUNNING && wpe_procid_same_start(&mark->start, &now.start) == 1;
 }
 
 /**

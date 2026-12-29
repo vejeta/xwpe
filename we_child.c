@@ -2191,16 +2191,13 @@ static void wpe_child_rest_out_drop(WpeChildRest *r, int i)
  */
 static int wpe_child_rest_out_runs(WpeChildRest *r)
 {
- WpeProcid now;
  int i, runs = 0;
 
  for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
  {
   if (r->out[i].held < 0)
    continue;
-  wpe_procid_read(r->out[i].mark.pid, &now);
-  if (now.state == WPE_PROCID_RUNNING &&
-      wpe_procid_same_start(&r->out[i].mark.start, &now.start) == 1)
+  if (wpe_procid_marked_runs(&r->out[i].mark))
    runs = 1;
   else
    wpe_child_rest_out_drop(r, i);
@@ -3885,20 +3882,13 @@ static int wpe_child_tag_make(const WpeChildSpec *spec, WpeChildWords *w)
 {
  static unsigned long serial;
  const WpeChildContain *k = spec->contain;
- WpeProcidStart me;
  size_t i, n = 0, at = 1;
 
  if (!k || !k->envp || k->own_pids || spec->reach != WPE_CHILD_REACH_TREE ||
-     !wpe_child_spec_leads_group(spec) || !wpe_procid_tags_found())
+     !wpe_child_spec_leads_group(spec))
   return(0);
- wpe_procid_own_start(&me);
- if (!me.value ||
-     WPE_FMT_WHOLE(w->tag, WPE_CHILD_TAG_NAME "%ld.%llu.%lu",
-                   (long)getpid(), me.value, ++serial) != WPE_FMT_OK)
- {
-  w->tag[0] = '\0';
+ if (wpe_procid_own_word(w->tag, sizeof w->tag, WPE_CHILD_TAG_NAME, ++serial) != 0)
   return(0);
- }
  while (k->envp[n])
   n++;
  w->envp = malloc((n + 2) * sizeof *w->envp);
