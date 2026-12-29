@@ -9,10 +9,17 @@ without running anything, and the key-codes view named the keysym the display
 reported.  The Wayland twin runs this body under its own fixture.
 """
 import os
+import shlex
+import shutil
+import sys
 
 import pytest
 
 import gui_owner
+from host_tools import needs
+
+DEADFS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "deadfs.py")
+dead_mount = needs("fact:fuse-mount", "unshare")
 
 TRACE = "trace.txt"
 MODERN = {"XWPE_KEYS": "modern", "XWPE_UI_TRACE": TRACE}
@@ -218,3 +225,40 @@ def test_colon_m_and_a_digit_goes_to_the_marker(xwpe):
     xwpe.key("ctrl+s")
     gui_owner.wait_for(lambda: "X  int b = 2;\n" in open(xwpe.srcfile).read(),
                        "the letter to land on line 3", WAIT_S)
+
+
+SLOW_LIFE_S = 90
+TYPED_WITHIN_S = 5                    # a walk that holds the keys takes longer over a slow folder
+
+
+@pytest.fixture
+def over_a_mount(tmp_path, monkeypatch):
+    """Start the editor of this row in a project with a mount at mnt: the flag that makes it slow.
+    A row names this fixture before `xwpe`."""
+    import conftest
+    flag = tmp_path / "slow"
+    (tmp_path / "mnt").mkdir()
+    (tmp_path / "starter").mkdir()
+    words = ["exec", shutil.which("unshare"), "-Urm", sys.executable, "-I", DEADFS, str(tmp_path / "mnt"),
+             str(flag), str(int(gui_owner.scaled(SLOW_LIFE_S))), "--", os.path.abspath(conftest.XWPE_BIN)]
+    starter = tmp_path / "starter" / os.path.basename(conftest.XWPE_BIN)
+    starter.write_text("#!/bin/sh\n%s \"$@\"\n" % " ".join(shlex.quote(word) for word in words))
+    starter.chmod(0o755)
+    monkeypatch.setattr(conftest, "XWPE_BIN", str(starter))
+    return flag
+
+
+@dead_mount
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_typing_and_esc_over_a_slow_folder(over_a_mount, xwpe):
+    """A folder that answers slowly: Esc closes Quick Open and the next letter is saved, without waiting for it."""
+    over_a_mount.write_text("slow 1.5")
+    since = gui_owner.Stopwatch()
+    xwpe.key("ctrl+p")
+    xwpe.type("want")
+    xwpe.key("Escape")
+    xwpe.type("X")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "Xint main(){\n"),
+                       "the letter to be saved", 30)
+    assert since.took() < gui_owner.scaled(TYPED_WITHIN_S), "%.1f s" % since.took()
