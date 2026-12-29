@@ -32218,7 +32218,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      next line without sending Ctrl-C into it (e_d_pdb_interrupt); a forked
      child gets the default back.  From the moment pdb begins a stop to the
      command that ends it (here) nothing is left to interrupt: at the prompt
-     the signal is Ctrl-C's there.  Before that it is noted (asked): the
+     the signal is Ctrl-C's there, once for each prompt: a second one that
+     comes while pdb still answers the first left pdb's loop and ended his
+     script with a traceback of this handler.  Before that it is noted (asked): the
      prompt that follows says the same words (tell), so the editor counts it
      as answered by that stop.  A breakpoint whose own commands go on shows
      no prompt: the Pause then stops the script on its next line (line).
@@ -32340,7 +32342,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  late.clear()\\n" \
  "  if here or not wait: return\\n" \
  " if not here: " E_D_PDB_HAND_HANDLER "_now(n,frame)\\n" \
- " elif len(here)>2 and here[0].allow_kbdint and here[1]==me(): raise KeyboardInterrupt\\n" \
+ " elif len(here)>2 and here[0].allow_kbdint and here[1]==me():\\n" \
+ "  del here[2:]\\n" \
+ "  raise KeyboardInterrupt\\n" \
  " else: asked[:]=[n]\\n" \
  "def own(p):\\n" \
  " c,l,u,t,v,b=p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line,p.preloop\\n" \

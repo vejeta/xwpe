@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Python: Pause, or a breakpoint set while the script runs, just as the script stops
+  by itself leaves it stopped on that line.  Before, when the machine was busy, the
+  script could end there with a KeyboardInterrupt in Messages that was not its own,
+  and the row could say that the program handles SIGURG itself.  Row:
+  test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped.
 * Java: Pause pressed together with F7 or F8 marks the line the program stands on.
   Before, when the step ended just as the Pause came, the row could say "Paused"
   with no line marked, or stay at "Pausing the program".  When no thread is in code
