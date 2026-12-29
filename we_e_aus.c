@@ -354,6 +354,7 @@ void e_paste_left_out_say(void)
   return;
  WPE_FMT_SHOWN(line, "%d control byte%s of the paste left out", e_paste_left_out_n,
                e_paste_left_out_n == 1 ? "" : "s");
+ wpe_ui_trace("paste: %s", line);
  e_paste_left_out_n = 0;
  said = e_status_held_begins(E_INPUT_LIMIT_WORDS_HEAD);
  if (said)          /* the paste was cut too: the limit first, then this */

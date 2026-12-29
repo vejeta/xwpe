@@ -1295,6 +1295,15 @@ int wpe_paint_field_panel_getch(void)
  return paint_modal_read(paint_desk_known ? paint_desk.read_key : NULL, 1);
 }
 
+/**
+ * wpe_paint_field_window_getch - wpe_paint_window_getch for a list that finds
+ * what is typed in it, a paste's keys too (see wpe_paint_field_getch).
+ */
+int wpe_paint_field_window_getch(void)
+{
+ return paint_modal_read(paint_window_key(), 1);
+}
+
 /** paint_top_window - The window on top, or NULL on the empty desk. */
 static const void *paint_top_window(void)
 {

@@ -3,9 +3,11 @@
 Between ESC [ 200 ~ and ESC [ 201 ~ each byte is a byte of the pasted text.
 An Esc or Ctrl-C among them ends nothing, and a pasted letter or line end
 picks nothing: the assistant's composer leaves the control bytes out of the
-prompt and says how many, the command palette searches the printable
-characters, and a menu or a list passes the paste over.  The first key typed
-after the paste works as always.
+prompt and says how many, and shows the rest as soon as the paste is in; the
+command palette and a list that finds names take the printable characters,
+and a menu passes the paste over.  The first key typed after the paste works
+as always.  A clipboard put into the composer with the Paste key loses its
+control bytes too.
 """
 import pytest
 
@@ -18,7 +20,9 @@ PASTE_END = ESC + "[201~"
 SEED = "int main(void){return 0;}\n"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 MODERN = {"XWPE_KEYS": "modern"}
-CTRL_P = "\x10"
+CTRL_A, CTRL_C, CTRL_P, CTRL_V, CTRL_Z = "\x01", "\x03", "\x10", "\x16", "\x1a"
+CTRL_END = ESC + "[1;5F"
+F3 = ESC + "OR"
 QUESTION = "Send this prompt to the AI?"
 ONE_LEFT_OUT = "1 control byte of the paste left out"
 LIMIT_WORDS = "Input at its limit (32768 bytes)"
@@ -60,10 +64,11 @@ def test_a_control_byte_pasted_into_the_composer_is_left_out(tmp_path, byte, fir
         _composer(s)
         s.key(_paste("one" + byte + "two\nthree"), delay=1.0)
         _bottom_says(s, ONE_LEFT_OUT)
-        s.key("z", delay=0.8)       # typed behind the paste; it draws the window whole
         shown = _screen(s)
-        assert first_line in shown and "threez" in shown, shown
+        assert first_line in shown and "three" in shown, "the paste is not drawn:\n" + shown
         assert QUESTION not in shown, "the paste ended the composer:\n" + shown
+        s.key("z", delay=0.8)
+        _until(s, "threez")         # typed behind the paste
         s.key(ESC, delay=1.0)
         _until(s, QUESTION)
 
@@ -81,6 +86,50 @@ def test_a_cut_paste_with_a_control_byte_says_both(tmp_path):
         bottom = s.display()[-1]
         assert "Input at its limit" not in bottom and "Pasting" not in bottom, \
             "the question's keys are covered: %r" % bottom
+
+
+@needs_ai
+@pytest.mark.parametrize("selected", [False, True], ids=["at-the-cursor", "over-a-selection"])
+def test_the_clipboards_control_byte_is_left_out_of_the_composer(tmp_path, selected):
+    """Copied from a file that holds an Esc, pasted with the Paste key: the prompt has no Esc, the file's copy has."""
+    source = "one\x1btwo\nthree\x7f\n"
+    with WpeSession(str(tmp_path), source, env_extra=dict(ENV, **MODERN)) as s:
+        s.key(CTRL_A, delay=0.4)
+        s.key(CTRL_C, delay=0.6)
+        _composer(s)
+        if selected:
+            s.key("gone", delay=0.4)
+            s.key(CTRL_A, delay=0.4)
+        s.key(CTRL_V, delay=1.0)
+        _bottom_says(s, "2 control bytes of the paste left out")
+        shown = _screen(s)
+        assert "onetwo" in shown and "three" in shown and "gone" not in shown, shown
+        s.key("z", delay=0.6)
+        s.key(CTRL_Z, delay=0.6)
+        s.key(CTRL_Z, delay=0.6)
+        assert "onetwo" not in _screen(s), "one Undo leaves some of the paste:\n" + _screen(s)
+        s.key("w", delay=0.4)          # an empty prompt is not asked about
+        s.key(ESC, delay=1.0)
+        _until(s, QUESTION)
+        s.key("n", delay=0.8)
+        s.key(CTRL_END, delay=0.4)
+        s.key(CTRL_V, delay=0.8)       # the clipboard is as it was: a file takes the Esc
+        s.save()
+        assert s.text().count("one\x1btwo") == 2, repr(s.text())
+
+
+def test_a_name_pasted_into_a_list_of_files_finds_it(tmp_path):
+    """The list jumps to what is typed in it: a pasted name is found, its Esc and line end do nothing."""
+    for name in ("alpha.c", "beta.c", "gamma.c"):
+        (tmp_path / name).write_text("X-%s\n" % name)
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key(F3, delay=1.0)
+        _until(s, "Files:")
+        s.key(ESC + "f", delay=0.5)     # into the list
+        s.key(_paste("\x1bgam\x03\r"), delay=0.8)
+        assert "Files:" in _screen(s), "the paste closed the box:\n" + _screen(s)
+        s.key("\r", delay=1.0)
+        _until(s, "X-gamma.c")
 
 
 def test_a_paste_into_an_open_menu_picks_nothing(tmp_path):
