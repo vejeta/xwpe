@@ -415,8 +415,9 @@ def test_his_edit_while_a_turn_goes_on_is_not_taken_back(tmp_path, monkeypatch, 
             assert wait_trace(s, trace, "changeset revert all failed=", 30), trace.read_text()[-1500:]
         elif how == "f-here":
             _answer_in_this_session(s, trace, side, "f")
-            # the question's own words are cut at the window's width; "keep <name> ?" would be a plain row's
-            assert wait_screen(s, "a_his.txt ?  y = keep  n = revert  (cha", tmo=20), "\n".join(s.display())
+            # each answer has a row of its own in a window this narrow; "keep <name> ?" would be a plain row's
+            for words in ("xa_his.txt ? ", " y = keep ", " n = revert ", " (changed by the run or by you)"):
+                assert wait_screen(s, words, tmo=20), words + "\n" + "\n".join(s.display())
             return
         else:
             if how == "quit":
