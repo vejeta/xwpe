@@ -15273,8 +15273,9 @@ GDB_PASSES_PROG = (
     "}\n"
 )
 GDB_PASSES_LINE = 6
-# the row cuts the head of a sentence that names a long folder
-GDB_DID_NOT_ANSWER_SET = "/p.c:%d`: Debug > Quit" % GDB_PASSES_LINE
+# the file by its last name: its folder would push the head off the row
+GDB_DID_NOT_ANSWER_SET = ("gdb did not answer `b p.c:%d`: Debug > Quit"
+                          % GDB_PASSES_LINE)
 
 
 # @scenario SC-debug-50

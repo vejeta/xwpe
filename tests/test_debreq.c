@@ -297,6 +297,59 @@ static void call_init(CALL *c, int id)
 	ncall_order = 0;
 }
 
+/* Commands that name a file in a long folder, as gdb's two interfaces are
+   sent them, and one with no path; the row shows the first three so. */
+#define LONG_FOLDER "/home/somebody/projects/a very long folder/of a project"
+#define ROW_COLS    80
+
+/**
+ * give_up_on - Send @cmd, let its deadline pass, and copy the waiting line's
+ * command and the notice.
+ */
+static void give_up_on(const char *cmd, char *waited, char *notice)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	CALL c;
+
+	world_init(&f, &io, 1);
+	e_d_req_init(&rq, NULL);
+	call_init(&c, 1);
+	chk_int("long folder: sent", e_d_req_send(&rq, &io, cmd, on_answered, &c),
+	        E_D_SEND_OK);
+	chk_str("long folder: the debugger is told the whole path", f.sent[0], cmd);
+	advance(&f, &rq, &io, (long)E_D_REQ_TIMEOUT_S * MS_PER_S);
+	snprintf(waited, TEXT_ROOM, "%s", f.nwait ? f.wait_cmd[0] : "");
+	snprintf(notice, TEXT_ROOM, "%s", f.nnotice ? f.notice[0] : "");
+	e_d_req_free(&rq);
+}
+
+static void test_a_long_folder_leaves_the_row_its_words(void)
+{
+	char waited[TEXT_ROOM], notice[TEXT_ROOM];
+
+	give_up_on("b \"" LONG_FOLDER "/util.c\":3", waited, notice);
+	chk_str("long folder: waiting names the file", waited, "b \"util.c\":3");
+	chk_has("long folder: the notice too", notice, "did not answer `b \"util.c\":3`");
+	chk_int("long folder: the notice fits the row", strlen(notice) < ROW_COLS, 1);
+
+	give_up_on("-break-insert \"\\\"" LONG_FOLDER "/util.c\\\":3\"", waited, notice);
+	chk_has("long folder: under MI", notice,
+	        "did not answer `-break-insert \"\\\"util.c\\\":3\"`");
+	chk_int("long folder: MI's notice fits the row", strlen(notice) < ROW_COLS, 1);
+
+	give_up_on("cd /home/somebody/projects/with/a/deep/tree", waited, notice);
+	chk_str("long folder: a path without quotes", waited, "cd tree");
+
+	give_up_on("p first_total / second_total * third_total", waited, notice);
+	chk_str("long folder: a division is no path", waited,
+	        "p first_total / second_total * third_total");
+	give_up_on("set inferior-tty /dev/pts/12", waited, notice);
+	chk_str("long folder: a short command is whole", waited,
+	        "set inferior-tty /dev/pts/12");
+}
+
 /* ---- test 11 ---- */
 
 static void test_request_deadline_fires_without_an_answer(void)
@@ -2466,6 +2519,7 @@ int main(void)
 	test_the_line_the_bound_cut_is_whole_to_the_end_test();
 	test_an_answer_holds_the_longest_record_and_its_prompt();
 	test_a_line_over_the_bound_is_judged_once_by_its_head();
+	test_a_long_folder_leaves_the_row_its_words();
 	test_request_deadline_fires_without_an_answer();
 	test_requests_go_out_one_at_a_time_and_the_queue_refuses_past_its_bound();
 	test_request_cancel_empties_the_queue_and_names_the_command();

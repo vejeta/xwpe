@@ -134,6 +134,7 @@ const E_D_OTHER_PROMPT *e_d_req_other_prompt_at(const E_D_ANSWER *ans,
    engine that asks a debugger says it in these words. */
 #define E_D_REQ_CANCEL_FMT   "%s did not answer `%s`: Debug > Quit ends the session"
 #define E_D_REQ_TIMEOUT_FMT  "%s did not answer `%s` within %d s: Debug > Quit ends the session"
+#define E_D_REQ_SHORT_FMT    "%s did not answer `%s`: Debug > Quit ends it"  /* for a long command */
 /* A debug adapter that was asked to run the program and has said nothing of it
    since.  Nothing is given up: a program that only starts late goes on. */
 #define E_D_LAUNCH_SILENT_FMT "%s has said nothing of your program in %d s: Debug > Quit ends it"
