@@ -1194,6 +1194,7 @@ int wpe_paint_modal_depth(void)
 }
 
 static int paint_modal_read(int (*desk_key)(void), int panel);
+static int paint_read_past_paste(int (*desk_key)(void), int panel);
 
 /**
  * paint_key_to_window - A key came for a window's loop to act on: the line
@@ -1227,9 +1228,25 @@ static void paint_key_to_window(int c)
  * and after the wait to say so in the trace, where a row holds it.  A notice
  * that reaches a box anyway is thrown away, because a box has no loop to
  * leave and no window of its own to hand the key to; the box reads on.
+ * A paste is text and these places take none: every key of one is passed
+ * over, so a pasted Esc closes no box or menu and a pasted letter or line end
+ * picks nothing.  The first key typed after the paste is returned.
  * Return: the key, or 0 for a notice that was thrown away.
  */
 int wpe_paint_modal_getch(void)
+{
+ return paint_read_past_paste(paint_desk_known ? paint_desk.read_key : NULL, 0);
+}
+
+/**
+ * wpe_paint_field_getch - Read one key of a box's input, a paste's keys too.
+ *
+ * For a reader that holds pasted text: a field, a question that keeps what
+ * belongs to the window under it, the dialog engine.  It answers for the
+ * paste itself: a control byte of one is never a key to it.
+ * Return: the key, as wpe_paint_modal_getch.
+ */
+int wpe_paint_field_getch(void)
 {
  return paint_modal_read(paint_desk_known ? paint_desk.read_key : NULL, 0);
 }
@@ -1257,7 +1274,7 @@ static int (*paint_window_key(void))(void)
  */
 int wpe_paint_window_getch(void)
 {
- return paint_modal_read(paint_window_key(), 1);
+ return paint_read_past_paste(paint_window_key(), 1);
 }
 
 /**
@@ -1265,6 +1282,15 @@ int wpe_paint_window_getch(void)
  * we_paint.h for what it answers).
  */
 int wpe_paint_panel_getch(void)
+{
+ return paint_read_past_paste(paint_desk_known ? paint_desk.read_key : NULL, 1);
+}
+
+/**
+ * wpe_paint_field_panel_getch - wpe_paint_panel_getch for a panel's input,
+ * a paste's keys too (see wpe_paint_field_getch).
+ */
+int wpe_paint_field_panel_getch(void)
 {
  return paint_modal_read(paint_desk_known ? paint_desk.read_key : NULL, 1);
 }
@@ -1393,6 +1419,23 @@ static int paint_modal_read(int (*desk_key)(void), int panel)
   wpe_paint_trace("a box threw away the top-window notice");
   return 0;
  }
+ return c;
+}
+
+/**
+ * paint_read_past_paste - The next key that is none of a paste.
+ * @desk_key, @panel: as paint_modal_read.
+ *
+ * A click, a new size and desk work are no bytes of the paste and are
+ * answered as they come.
+ */
+static int paint_read_past_paste(int (*desk_key)(void), int panel)
+{
+ int c;
+
+ do
+  c = paint_modal_read(desk_key, panel);
+ while (c > 0 && c != WPE_RESIZE && c != WPE_TOP_CHANGED && wpe_paint_ask_stream());
  return c;
 }
 
@@ -2398,7 +2441,7 @@ static int paint_question_read_one(WpeAsk *ask)
 
  paint_question_last_set = 0;
  paint_question_ends_paste = 0;
- c = wpe_paint_modal_getch();
+ c = wpe_paint_field_getch();
  streaming = wpe_paint_ask_stream();
  if (streaming)
  {
@@ -2430,8 +2473,8 @@ int wpe_paint_ask_key(WpeAsk *ask)
 {
  int c, streaming;
 
- if (ask->series)
-  return wpe_paint_modal_getch();
+ if (ask->series)          /* a paste is no answer to these either */
+  return ask->keeps_letters ? wpe_paint_field_getch() : wpe_paint_modal_getch();
  wpe_paint_ask_settle(ask);
  if (paint_desk_known && paint_desk.question_begins)
   paint_desk.question_begins(wpe_paint_label(ask->what), ask->dropped,
@@ -2445,7 +2488,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
  {
   do
   {
-   c = wpe_paint_modal_getch();
+   c = wpe_paint_field_getch();
    streaming = wpe_paint_ask_stream();
    if (streaming)
     ask->pasted = 1;
@@ -2590,7 +2633,7 @@ int wpe_paint_box_key(WpeAsk *ask)
 {
  if (ask != NULL)
   return wpe_paint_ask_key(ask);
- return wpe_paint_modal_getch();
+ return wpe_paint_field_getch();
 }
 
 /**

@@ -3743,6 +3743,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_complete_preview.py \
   tests/test_ai_complete.py \
   tests/test_ai_compose.py \
+  tests/test_ai_compose_paste.py \
   tests/test_ai_consent_contracts.py \
   tests/test_ai_consent.py \
   tests/test_ai_contain_abstract_sockets.py \

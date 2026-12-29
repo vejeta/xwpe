@@ -972,6 +972,8 @@ extern int (*e_paste_pace_hook)(void);
    left out, and the line that says how many when the paste ends. */
 void e_paste_left_out(int n);
 void e_paste_left_out_say(void);
+/* 1 when key @c of a streaming paste is none a one-line input takes. */
+int e_pasted_control_byte(int c);
 extern int g_paste_end_wanted;
 /* we_e_aus.c: the one wording of "this input is full" */
 int e_input_limit_words(char *buf, size_t n, int limit);
@@ -1114,6 +1116,7 @@ void e_status_stand_gives_way(void);
 int e_status_holds(void);
 void e_status_say_at_start(FENSTER *f, const char *text);
 int e_status_held_is(const char *text);
+const char *e_status_held_begins(const char *head);
 void e_status_over(const char *text);
 int e_status_keep_under(const char *text);
 int e_status_drop_held(void);

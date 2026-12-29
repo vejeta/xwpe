@@ -264,6 +264,10 @@ void wpe_paint_modal_enter(const char *what);
 void wpe_paint_modal_leave(void);
 int  wpe_paint_modal_depth(void);
 int  wpe_paint_modal_getch(void);
+/* The same read and the panel's, for a box's input that holds pasted text:
+   the others pass a paste's keys over. */
+int  wpe_paint_field_getch(void);
+int  wpe_paint_field_panel_getch(void);
 int  wpe_paint_window_getch(void);
 int  wpe_paint_letter_getch(void);
 int  wpe_paint_ask_settle(WpeAsk *ask);

@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A terminal paste with an Esc or another control byte in it no longer ends the
+  assistant's multi-line composer, and a paste runs nothing in a menu, a list or
+  the command palette.  The composer leaves such bytes out and says how many,
+  after the words for a full input when the paste was cut too.  Rows:
+  tests/test_ai_compose_paste.py.
 * With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
   the review's commit and the assistant's git work now use the name and address
   your own git would use; before, they could commit as somebody else without a

@@ -32,7 +32,7 @@ we_cmdpal.c:palette_key:CDO 1 dialog field editing
 we_cmdpal.c:palette_key:CUP 1 dialog field editing
 we_cmdpal.c:palette_key:WPE_CR 1 dialog field editing
 we_cmdpal.c:palette_key:WPE_DC 1 dialog field editing
-we_cmdpal.c:palette_key:WPE_RESIZE 1 dialog field editing
+we_cmdpal.c:palette_key:WPE_RESIZE 2 dialog field editing; a new size is no byte of a paste
 we_cmdpal.c:palette_key:WPE_TAB 1 dialog field editing
 we_cmdpal.c:palette_move:BUP 1 dialog field editing
 we_cmdpal.c:palette_move:CDO 1 dialog field editing
@@ -403,6 +403,7 @@ we_menue.c:WpeHandleSubmenu_run:WPE_ESC 8 menu navigation
 we_menue.c:WpeSubmenuScrolls:* 2 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_RESIZE 1 menu navigation
 we_paint.c:wpe_paint_letter_getch:WPE_RESIZE 1 the screen owner reads for a loop
+we_paint.c:paint_read_past_paste:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_key_read:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:paint_panel_answer:WPE_RESIZE 1 the screen owner reads for a loop
 we_edit.c:e_test_desk_dialog:AltO 2 dialog field editing

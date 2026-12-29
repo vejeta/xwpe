@@ -2889,10 +2889,11 @@ static int e_paste_byte_is_control(int c)
  * e_paste_put_control - Put a control byte of a paste into the text of @f.
  * @e, @f: the desk and the window; @byte: the byte.
  *
- * The byte stands in the text as it would in a file opened with it.  The
- * assistant's prompt cannot hold it: it is left out and counted, and the
- * status row says how many when the paste ends.  A window the user cannot
- * change takes nothing.
+ * The byte stands in the text as it would in a file opened with it.  A prompt
+ * for the assistant, the input row or the multi-line composer, is words to be
+ * sent and cannot hold it: it is left out and counted, and the status row says
+ * how many when the paste ends.  A window the user cannot change takes
+ * nothing.
  */
 static void e_paste_put_control(ECNT *e, FENSTER *f, unsigned char byte)
 {
@@ -2900,7 +2901,7 @@ static void e_paste_put_control(ECNT *e, FENSTER *f, unsigned char byte)
  SCHIRM *s = e_window_screen(f);
 
 #ifdef WPE_AI
- if (e_ai_chat_focused(f))
+ if (e_ai_chat_focused(f) || e_ai_window_limited(f))   /* the composer is the limited one */
  {
   e_paste_left_out(1);
   return;
@@ -3715,7 +3716,7 @@ int e_eingabe(ECNT *e)
 
  indent_step.b = indent_step.keyed = NULL;
  e_cursor_to_text(e);
- while (c != WPE_ESC)
+ while (c != WPE_ESC || pasted_byte >= 0)   /* an Esc of a paste is text, it ends nothing */
  {
   pasted_byte = -1;       /* set where the key read is a control byte of a paste */
   by_click = 0;           /* noted afresh where the reader reports a click */
