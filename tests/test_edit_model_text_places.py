@@ -53,3 +53,12 @@ def test_a_marker_set_anew_stays_where_it_is_when_undo_brings_text_back(tmp_path
     """Text goes, a marker is set at that place, Ctrl-U: the marker stays in front of the text that comes back.  One at
     the start of the second half of a broken line goes back with its letter."""
     _hold_the_model_to_the_editor(tmp_path, text, actions, rc)
+
+
+# @scenario SC-edit-model-26
+def test_copying_a_last_line_that_got_no_break_counts_the_break(tmp_path):
+    """Delete Word takes the last line's end away; Duplicate Line Up then gives it a break, which is a change of its
+    own in the count towards the autosave."""
+    rc = next(r for r in covering.load() if r.name == "r077").xwperc()
+    _hold_the_model_to_the_editor(tmp_path, "abc\ndef\n",
+                                  ["shift_file_end", "left", "delete_word", "duplicate_line_up"], rc)
