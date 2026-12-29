@@ -296,6 +296,8 @@ Bugs fixed in 1.6.x:
 * A login in pip.conf of a mise, asdf, uv or pyenv virtualenv Python, in
   Volta's npm, pnpm's global folder or SDKMAN's Maven settings.xml is hidden
   from sandboxed commands.
+* With TMPDIR inside the workspace, a command run by xwpe-contain could change
+  the file its name lookups are read from.
 * A sandboxed command could open another repository of yours through a .git
   file or commondir planted inside the workspace.
 * Logins inside Volta, nvm, pnpm and pyenv installs are hidden from sandboxed
