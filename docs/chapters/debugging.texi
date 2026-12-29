@@ -1663,7 +1663,19 @@ a68g differences from gdb:
 @item
 @strong{No compilation step}: @kbd{Ctrl-G R} runs
 @code{a68g --monitor} on the source file.  (Make, @kbd{Alt-M}, still runs
-@code{a68g --norun} as a standalone syntax check.)
+@code{a68g --norun} as a standalone syntax check.)  The source is checked
+first: Messages shows what a68g warns about, such as a name that is not
+used, and the session starts; an error ends the start.
+
+@item
+@strong{Step Over and Trace into}: @kbd{F8} passes the calls on the line
+and stops on the next line of the same procedure, also when the call is
+recursive.  A breakpoint of yours inside the call is a stop.  @kbd{F7}
+goes into the call, one a68g unit at a time, so a line can take several
+presses.  On the last line of a procedure @kbd{F8} leads back to its
+caller, and on the last line of the program it ends it.  One @kbd{F8}
+passes a loop that stands on one line; in one of many thousand turns it
+stops on that line again after a second or two.
 
 @item
 @strong{Break at start}: a68g automatically breaks at the first line,
@@ -1691,7 +1703,9 @@ program ends the list.
 
 @item
 @strong{Finish function}: @kbd{Ctrl-G F} sends @code{finish}.  a68g
-stops on the caller's next unit, usually the line after the call.
+stops on the caller's next unit, usually the line after the call.  Other
+calls on the caller's line, as in @code{fib (n - 1) + fib (n - 2)}, are
+passed.
 
 @item
 @strong{Program output}: captured from a68g's single stream and shown

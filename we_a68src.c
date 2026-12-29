@@ -221,16 +221,75 @@ static int a68_next_letter(const char **p)
 	return (0);
 }
 
+/** a68_line_at - Where line @line of @text begins, or NULL past its end. */
+static const char *a68_line_at(const char *text, int line)
+{
+	while (--line > 0) {
+		text = strchr(text, '\n');
+		if (text == NULL)
+			return (NULL);
+		text++;
+	}
+	return (text);
+}
+
+/* What stands between a procedure's heading and a place in it. */
+typedef struct {
+	int colons;             /* how many colons */
+	int last;               /* the last character that is no blank */
+} A68Heading;
+
+/** a68_heading_take - Take what stands from @p up to @end. */
+static void a68_heading_take(A68Heading *h, const char *p, const char *end)
+{
+	for (; p < end; p++) {
+		if (*p == ':')
+			h->colons++;
+		if (!isspace((unsigned char)*p))
+			h->last = *p;
+	}
+}
+
+int wpe_a68_is_first_unit(const char *text, const char *head, int line,
+                          const char *row, int col)
+{
+	A68Heading h = { 0, 0 };
+	int head_line = atoi(head);
+	size_t head_len = strcspn(head, "\n"), head_col;
+	size_t digits = strspn(row, "0123456789");
+	const char *from, *to;
+
+	if (head_line <= 0 || head[head_len] == '\0' || line < head_line ||
+	    col < 0 || (size_t)col > strlen(row))
+		return (0);
+	head_col = strspn(head + head_len + 1, " ");
+	if (head_col > head_len)
+		return (0);
+	if (line == head_line) {
+		if ((size_t)col < head_col)
+			return (0);
+		a68_heading_take(&h, row + head_col, row + col);
+		return (h.colons == 1 && h.last == ':');
+	}
+	a68_heading_take(&h, head + head_col, head + head_len);
+	from = a68_line_at(text, head_line + 1);
+	to = a68_line_at(text, line);
+	if (from == NULL || to == NULL)
+		return (0);
+	a68_heading_take(&h, from, to);
+	if ((size_t)col < digits)
+		return (0);
+	a68_heading_take(&h, row + digits, row + col);
+	return (h.colons == 1 && h.last == ':');
+}
+
 int wpe_a68_line_is(const char *text, int line, const char *row, int cut)
 {
 	int want, have;
 
-	while (--line > 0) {
-		text = strchr(text, '\n');
-		if (text == NULL)
-			return (0);
-		text++;
-	}
+	text = a68_line_at(text, line);
+	if (text == NULL)
+		return (0);
 	do {
 		want = a68_next_letter(&row);
 		have = a68_next_letter(&text);

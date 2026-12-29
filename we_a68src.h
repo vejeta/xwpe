@@ -48,4 +48,19 @@ void wpe_a68_files_free(WpeA68Files *s);
  */
 int wpe_a68_line_is(const char *text, int line, const char *row, int cut);
 
+/**
+ * wpe_a68_is_first_unit - Is the place a68g stopped on the first unit of the
+ * procedure it is in?
+ * @text: the source file;
+ * @head: a68g's words on the call: the row of the procedure's declaration,
+ *        its number first, and the row that marks "(INT n) INT:" in it;
+ * @line, @row, @col: the stop: its line, a68g's row and the column marked.
+ *
+ * A procedure's first unit runs once in a call, so a stop on it tells a call
+ * that just began from one that goes on.  It is the one right after the
+ * colon that ends the procedure's heading.  0 when that cannot be told.
+ */
+int wpe_a68_is_first_unit(const char *text, const char *head, int line,
+                          const char *row, int col);
+
 #endif
