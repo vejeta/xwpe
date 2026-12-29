@@ -286,9 +286,9 @@ static WpeOpenRunFile *openrun_put(WpeOpenRun *o, const char *path)
  * openrun_take_text - A line about a file's text.
  *
  * A save of the user's ends what the run left, and the other way round.  The text he saved, seen again by a
- * look at the end of a turn, is still his.
+ * look at the end of a turn, is still his; the record @r is told of it.
  */
-static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says)
+static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says, WpeCkRecord *r)
 {
  char sha[WPE_LINE_HEX];
  const char *path;
@@ -300,6 +300,7 @@ static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says)
  f = openrun_put(o, path);
  if (!f) return -1;
  if (says == WPE_OPENRUN_WROTE) o->quiet = 0;
+ if (says == WPE_OPENRUN_SAVED) wpe_ckrec_user_saved_text(r, path, sha);
  if (says == WPE_OPENRUN_KEPT) {
   memcpy(f->kept, sha, sizeof f->kept);
   return 0;
@@ -341,9 +342,9 @@ static int openrun_take_later(WpeOpenRun *o, const char *line, WpeCkRecord *r)
  int rc;
 
  if (wpe_line_begin(&l, o->root, o->as, line) == 0) letter = wpe_line_word(&l);
- if (strcmp(letter, "w") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_WROTE);
- else if (strcmp(letter, "s") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_SAVED);
- else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT);
+ if (strcmp(letter, "w") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_WROTE, r);
+ else if (strcmp(letter, "s") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_SAVED, r);
+ else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT, r);
  else if (strcmp(letter, "p") == 0) rc = openrun_take_engine(o, &l);
  else if (strcmp(letter, "q") == 0) rc = openrun_take_quiet(o, &l);
  else if (strcmp(letter, "d") == 0) rc = openrun_take_work(o, &l);

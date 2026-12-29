@@ -1184,7 +1184,10 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   leaves it, says so, and the last line of `r` counts it as kept. The row says
   `changed during the run`, because the editor cannot tell the run from a save
   you made meanwhile. A file the run moved and then wrote is `changed, no copy`
-  too. A file git ignores that a command changed gets no row: one pane
+  too. A file the run changed that you then saved in the editor is listed as
+  `saved by you`: `r` leaves it as you saved it, and the last line counts it
+  (`reverted; 1 saved by you`). The last line says only the counts that are not
+  zero. A file git ignores that a command changed gets no row: one pane
   sentence names the first few and says they have no copy. Files the editor
   keeps for itself (`.git`, its own places and traces) are never listed; a
   `.env` of yours is an ordinary row. In a workspace without git, a build that

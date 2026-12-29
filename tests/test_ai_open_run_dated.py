@@ -359,3 +359,92 @@ def test_what_he_gave_the_time_of_an_earlier_command_is_his(tmp_path, git):
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "b.txt", "c.txt") == {
         "a.txt": "his between\n", "b.txt": _his("b.txt"), "c.txt": _his("c.txt")}, screen
+
+
+# @scenario SC-ai-open-run-30
+@GIT
+@pytest.mark.parametrize("by", ["a-command", "the-write-tool"])
+def test_a_file_the_run_changed_and_he_saved_is_listed_as_saved_by_him(tmp_path, git, by):
+    """The run changes his file, then he saves it in the editor: the review says so, r leaves it, and the last
+    line counts it instead of saying that everything was reverted."""
+    ws = _ws(tmp_path, git, "echo run >> t.c; " + _written("a.txt") + "; " + HOLD)
+    if by == "the-write-tool":
+        ws.env["XWPE_AI_MOCK_REPLY"] = ("TOOL write_file t.c\nint main(void){return 7;}\n@@END@@TURN@@"
+                                        + ws.env["XWPE_AI_MOCK_REPLY"].replace("echo run >> t.c; ", ""))
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key("// mine\r", delay=0.4)
+        s.key("\033OQ", delay=0.8)            # F2
+        if by == "a-command":                 # the window holds the text of before: he says to write his
+            assert wait_screen(s, "Write", 20), shown(s)
+            s.key("y", delay=0.8)
+        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
+        text = mine.read_text()
+        (ws.dir / "go").write_text("on\n")
+        ws.owed()
+        ws.open_it()
+        assert wait_screen(s, "saved by you", 20), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=1 " in ws.trace(), 90, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        assert wait_screen(s, "reverted; 1 saved by you", 20), shown(s)
+        assert "ALL changes" not in shown(s), shown(s)
+    assert mine.read_text() == text, "his save is gone"
+    assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}
+
+
+# @scenario SC-ai-open-run-31
+@GIT
+def test_his_save_of_a_file_the_run_left_alone_is_not_listed(tmp_path, git):
+    """He saves a file nobody else wrote while the run works: it is no row, and r reverts all the run did."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD)
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key("// mine\r", delay=0.4)
+        s.key("\033OQ", delay=0.8)            # F2
+        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
+        (ws.dir / "go").write_text("on\n")
+        ws.owed()
+        ws.open_it()
+        assert "saved by you" not in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_screen(s, "ALL changes reverted", 30), shown(s)
+    assert "// mine" in mine.read_text(), "his save is gone"
+
+
+# @scenario SC-ai-open-run-32
+@GIT
+@pytest.mark.parametrize("then", ["writes-again", "sets-its-bits"])
+def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, git, then):
+    """He saves a file while a command works.  When that command then writes into it, the file is the run's again
+    and has its rows; when it only sets the file's bits, the text is still his and r leaves it."""
+    ws = _ws(tmp_path, git, HOLD + "; " + ("echo run >> t.c" if then == "writes-again" else "chmod 600 t.c"))
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key("// mine\r", delay=0.4)
+        s.key("\033OQ", delay=0.8)            # F2
+        assert wait_until(s, lambda: "// mine" in mine.read_text(), 20, what="his save"), shown(s)
+        text = mine.read_text()
+        (ws.dir / "go").write_text("on\n")
+        ws.owed()
+        ws.open_it()
+        assert "saved by you" not in shown(s), shown(s)
+        if then == "writes-again":
+            assert wait_screen(s, "t.c", 20) and "[AI]" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=0 " in ws.trace(), 90, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        screen = shown(s)
+    if then == "writes-again":
+        assert "run\n" not in mine.read_text(), "the run's line stayed\n" + screen
+    else:
+        assert mine.read_text() == text, "his save is gone\n" + screen

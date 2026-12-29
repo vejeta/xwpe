@@ -967,6 +967,8 @@ char *wpe_ai_git_identity_of_project(struct FNST *f);
 /* The user's own Save wrote a window's file (the outcome says which file and which .bak): during a
    run the review knows it for the editor's own and does not list it as a change of the run. */
 void  wpe_ai_user_saved(struct FNST *f, const WpeWriteOutcome *o);
+/* The user's own Save is about to write @path. */
+void  wpe_ai_user_saving(const char *path);
 /* A prompt block naming the files currently open in the editor (working set),
  * the focused one marked.  Writes into buf and returns it ("" if none). */
 char *wpe_ai_open_windows_block(struct FNST *f, char *buf, size_t n);
