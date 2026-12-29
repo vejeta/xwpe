@@ -19448,6 +19448,59 @@ typedef struct {
 
 static E_D_PDB_RUN e_d_pdb_run;
 
+/* How long pdb has to say that it took an interrupt before it is sent once more. */
+#define E_D_PDB_UNHEARD_MS 500
+/* How often it is sent again: a script with a handler of its own for the
+   signal must not have it run for as long as the Pause waits. */
+#define E_D_PDB_UNHEARD_MAX 4
+
+static int e_d_pdb_unheard_timer;   /* 0: none runs */
+static int e_d_pdb_unheard_sent;    /* times it was sent again */
+
+static void e_d_pdb_unheard_look_later(void);
+
+/**
+ * e_d_pdb_unheard_look - Has pdb said that it took the interrupt?
+ * @data: unused.
+ *
+ * A signal that comes after Python has looked for one and before its call
+ * sleeps again wakes nothing: Python hears of it when the call is over, which
+ * for the join of a thread that works on is never.  The next signal wakes the
+ * call, so it is sent again until pdb has said its word, and the user presses
+ * Pause once.  Nothing is sent at a stop the editor still asks about.
+ */
+static void e_d_pdb_unheard_look(void *data)
+{
+ int sent = e_d_pdb_unheard_sent;
+
+ (void)data;
+ e_d_pdb_unheard_timer = 0;
+ if (e_deb_type != DEB_PDB || !e_d_run_going() || e_d_run.stop_held)
+  return;
+ if (e_d_run.interrupt_for == E_D_INT_NONE || e_d_run.int_taken)
+  return;
+ if (strstr(e_d_pdb_run.reply.buf, E_D_PDB_INTERRUPTED))
+  return;
+ if (e_d_pdb_run.command_unread || e_d_run.stop_on_loop)
+  e_d_pdb_unheard_look_later();
+ else if (sent < E_D_PDB_UNHEARD_MAX)
+ {
+  (void)e_d_run_interrupt(e_d_run.interrupt_for);
+  e_d_pdb_unheard_sent = sent + 1;
+ }
+}
+
+/**
+ * e_d_pdb_unheard_look_later - Look, a moment from now, whether pdb took the
+ * interrupt.
+ */
+static void e_d_pdb_unheard_look_later(void)
+{
+ if (e_d_pdb_unheard_timer > 0)
+  wpe_timer_del(e_d_pdb_unheard_timer);
+ e_d_pdb_unheard_timer = wpe_timer_add(E_D_PDB_UNHEARD_MS, 0, e_d_pdb_unheard_look, NULL);
+}
+
 /**
  * e_d_pdb_signal_when_taken - Send pdb @sig, or keep it for the moment pdb
  * says it has read the run's command.
@@ -19455,6 +19508,8 @@ static E_D_PDB_RUN e_d_pdb_run;
  */
 static int e_d_pdb_signal_when_taken(int sig)
 {
+ e_d_pdb_unheard_sent = 0;
+ e_d_pdb_unheard_look_later();
  if (!e_d_pdb_run.command_unread)
   return(e_d_signal_debugger(sig));
  e_d_pdb_run.held_signal = sig;
