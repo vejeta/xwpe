@@ -5,6 +5,7 @@ box open when the question comes, closes the window, ends the session, or loses 
 Whatever he does, the settings are the old ones or the new ones, whole, only a yes writes them, and his own git
 works in the repository afterwards.
 """
+import ctypes
 import os
 import signal
 import threading
@@ -22,6 +23,8 @@ from wpe_driver import ALT, close_window_and_its_work, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
+LIBC = ctypes.CDLL(None, use_errno=True)
+MADE = 0x100                    # IN_CREATE
 ARROW_DOWN = "\033[B"
 ENTER = "\r"
 #: Settings enough for some pages, the last one a program.
@@ -264,13 +267,23 @@ def test_an_editor_killed_under_the_box_leaves_a_sound_repository(tmp_path, home
     _works(run.ws)
 
 
-def _kill_at_the_lock(pid, lock, over, done):
-    """End @pid with SIGKILL as soon as the file @lock is there; give up when @over is set."""
-    while not over.is_set():
-        if os.path.exists(lock):
-            os.kill(pid, signal.SIGKILL)
-            done.append(True)
-            return
+class _KillAtTheLock(threading.Thread):
+    """End @pid with SIGKILL as the lock of the settings in the folder @git is made.
+
+    The system tells of it: on a busy machine the write can be over between two looks for the file."""
+
+    def __init__(self, pid, git):
+        super().__init__(daemon=True)
+        self.pid, self.done = pid, False
+        self.fd = LIBC.inotify_init()
+        assert self.fd >= 0 and LIBC.inotify_add_watch(self.fd, str(git).encode(), MADE) >= 0
+        self.start()
+
+    def run(self):
+        while not self.done:
+            if b"config.lock\0" in os.read(self.fd, 65536):
+                os.kill(self.pid, signal.SIGKILL)
+                self.done = True
 
 
 def test_an_editor_killed_in_the_write_leaves_whole_settings_and_no_lock(tmp_path, home):
@@ -278,21 +291,18 @@ def test_an_editor_killed_in_the_write_leaves_whole_settings_and_no_lock(tmp_pat
     that would stop his every next `git config` is gone.  tests/test_gitlock.c holds each moment of the write."""
     value = "v" * 9000
     run, config = _asking(tmp_path, home, "git config user.name " + value + "; echo act=$?")
-    before, done, over = config.read_text(), [], threading.Event()
+    before = config.read_text()
     with run.editor() as s:
         run.ask(s)
         _box(run, s)
         while KEYS not in _screen(s):
             s.key(PAGE_DOWN, delay=0.2)
         s.owned.expect_crash(signal.SIGKILL)
-        killer = threading.Thread(target=_kill_at_the_lock,
-                                  args=(s.proc.pid, str(run.ws / ".git" / "config.lock"), over, done))
-        killer.start()
-        s.key("y", delay=3.0)
-        over.set()
-        killer.join()
+        killer = _KillAtTheLock(s.proc.pid, run.ws / ".git")
+        s.key("y", delay=0.2)
+        killer.join(WAIT_S)
         s._drain(3.0)
-    assert done, "the lock was never seen"
+    assert killer.done, "the lock was never made"
     now = config.read_text()
     assert now == before or now == before + "[user]\n\tname = " + value + "\n", len(now)
     _works(run.ws)
