@@ -66,7 +66,7 @@ tests/test_gui_owner.py HS 18 fourteen forks run in the stand-in programs the ow
 tests/harness/job_cut.py HO 1 the job's cut tool runs outside pytest and starts the command it cuts
 tests/inner_job_cut.py HO 3 children of the commands the job-cut rows cut, started in sessions of their own to stand for what an owner starts
 tests/macos_gui_smoke.py HO 1 the standalone smoke runs outside pytest, where no row owner exists
-tests/test_ai_contain_end_all.py HO 2 a sibling sleeper started next to the helper in a fresh namespace, to see that kill(-1) does not reach it
+tests/test_ai_contain_end_all.py HO 1 a sibling sleeper started next to the helper in a fresh namespace, to see that kill(-1) does not reach it
 tests/test_ai_contain_face.py HO 3 the sandbox command line under test, started with the row's own environment and a pipe the row reads
 tests/test_ai_contain_floor.py HO 5 the sandbox helper under test and the stand-ins it signals, started with a socket pair on standard input which the owner cannot give
 tests/test_ai_open_run_after.py HO 1 a program that lives in the place of a dead editor's engine and that the row ends itself while the next editor runs

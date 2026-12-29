@@ -26,7 +26,9 @@
 #include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
+#include <linux/sched.h>
 #include <sys/inotify.h>
+#include <sys/syscall.h>
 #endif
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -2448,19 +2450,100 @@ static void test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_
 	const unsigned both = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
 	const int parent = 4242;
 
-	chk_true("all conditions allow it", wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent, parent));
+	const int first = WPE_CONTAIN_INIT_PID;
+
+	chk_true("all conditions allow it", wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent, parent, 0));
 	chk_true("a parent that is the first process does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, WPE_CONTAIN_INIT_PID, WPE_CONTAIN_INIT_PID));
-	chk_true("no parent at all does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, 0, 0));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, first, first, 0));
+	chk_true("unless the editor said it is the first process itself",
+	         wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, first, first, 1));
+	chk_true("a helper the first process adopted later does not, whatever was said",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, first, parent, 1));
+	chk_true("the editor's word stands for no witness",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, first, first, 1));
+	chk_true("no parent at all does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, 0, 0, 1));
 	chk_true("a parent that is not the one it started with (a subreaper adopted it) does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent + 1, parent));
-	chk_true("no witness does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, parent, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent + 1, parent, 0));
+	chk_true("no witness does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, parent, parent, 0));
 	chk_true("no signal hold does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_LIFETIME, 1, parent, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_LIFETIME, 1, parent, parent, 0));
 	chk_true("no lifetime hold does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_SIGNAL, 1, parent, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_SIGNAL, 1, parent, parent, 0));
 	chk_true("the namespaces step never does",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NAMESPACES, both, 1, parent, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NAMESPACES, both, 1, parent, parent, 0));
+}
+
+static void lock_view(WpeContainView *v, int mode);
+static int count_of(char **v, const char *word);
+
+/* What the forked copies of the row below end with. */
+#define FIRST_ROW_OK      0
+#define FIRST_ROW_WRONG   1
+#define FIRST_ROW_NO_NS   77
+
+/** as_process_one - Run in a new process namespace as its first process: is the helper told so? */
+static int as_process_one(char **prog)
+{
+	WpeContainView v;
+	char **a;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_HOST);
+	a = wpe_contain_host_argv(&v, prog);
+	return getpid() == WPE_CONTAIN_INIT_PID && a && count_of(a, WPE_CONTAIN_OPT_PARENT_FIRST) == 1 ?
+	       FIRST_ROW_OK : FIRST_ROW_WRONG;
+}
+
+/** ended_with - The exit number of the child @pid, FIRST_ROW_WRONG when it did not exit. */
+static int ended_with(pid_t pid)
+{
+	int st;
+
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st))
+		return FIRST_ROW_WRONG;
+	return WEXITSTATUS(st);
+}
+
+/** in_a_process_namespace - as_process_one in a namespace of its own; FIRST_ROW_NO_NS where none is given. */
+static int in_a_process_namespace(char **prog)
+{
+#ifdef __linux__
+	pid_t pid;
+
+	if (syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWPID) != 0)
+		return FIRST_ROW_NO_NS;
+	pid = fork();
+	if (pid == 0)
+		_exit(as_process_one(prog));
+	return ended_with(pid);
+#else
+	(void)prog;
+	return FIRST_ROW_NO_NS;
+#endif
+}
+
+/* @scenario SC-ai-contain-end-all-first-word */
+static void test_only_an_editor_that_is_process_one_tells_its_helper_so(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+	pid_t pid;
+	int rc;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_HOST);
+	a = wpe_contain_host_argv(&v, prog);
+	chk_true("an editor with another number says nothing", a && count_of(a, WPE_CONTAIN_OPT_PARENT_FIRST) == 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+	pid = fork();
+	if (pid == 0)
+		_exit(in_a_process_namespace(prog));
+	rc = ended_with(pid);
+	if (rc == FIRST_ROW_NO_NS) {
+		printf("SKIP the word of an editor that is process 1: no process namespace here\n");
+		return;
+	}
+	chk_true("an editor that is process 1 says it", rc == FIRST_ROW_OK);
 }
 
 /* @scenario SC-ai-contain-16 */
@@ -12779,6 +12862,7 @@ int main(int argc, char **argv)
 	test_a_long_line_of_the_sandbox_keeps_its_start_and_its_last_words();
 	test_a_refusal_that_the_credentials_gave_is_not_taken_for_the_scope();
 	test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_parent();
+	test_only_an_editor_that_is_process_one_tells_its_helper_so();
 	/* the names rows change HOME and the state folder, which they put back as far as the owner lets them */
 	test_a_name_is_walked_as_the_kernel_walks_it();
 	test_a_link_moved_between_the_ask_and_the_lay_is_dropped_with_its_name();
