@@ -1124,10 +1124,10 @@ offered whenever the box opens for them.  What the box cannot list, such as the
 scripts of a shared library the program loads, is never run (gdb refuses it
 with a warning of its own, which xwpe does not show); the way to allow one
 is a line in the folder's @file{.gdbinit}, @code{add-auto-load-safe-path
-@var{file}}, which @samp{Run it} loads after the box showed it.  A
-@code{set auto-load safe-path} or @code{add-auto-load-safe-path} in your
-@file{~/.gdbinit} does not apply inside xwpe.  A width or a height your
-@file{~/.gdbinit} sets does not apply either: gdb writes every row whole
+@var{file}}, which @samp{Run it} loads after the box showed it.  Folders of
+your own that your @file{~/.gdbinit} trusts are trusted inside xwpe too
+(@pxref{gdb and your trusted folders}); trust for the project is not.  A
+width or a height your @file{~/.gdbinit} sets does not apply either: gdb writes every row whole
 and prints a listing to its end, so no frame row is broken in two and no
 listing stops at a page.  The program is loaded by its
 absolute path; @code{pwd} and @code{info source} in gdb see the program's
@@ -1146,12 +1146,11 @@ folder only what the box showed and you chose @samp{Run it} for.  The editor
 pins gdb's auto-load trust to gdb's own default (the places of the system
 stay) and then admits each file the box listed by its resolved path, so a
 file that was not shown does not run, whatever its name, wherever gdb looks
-for it and whenever it appeared.  The safe-path your own @file{~/.gdbinit}
-sets does not apply: what it trusts outside the folder, such as a folder of
-pretty-printers, is not loaded, and the box says so; the places gdb trusts
-by default stay.  A file the box showed and that changed while the
-question was open is not run: the start is refused and says which file.
-With nothing listed there is no question and nothing of the folder runs.
+for it and whenever it appeared.  The places gdb trusts by default stay,
+and so do the folders of your own that your @file{~/.gdbinit} trusts.  A
+file the box showed and that changed while the question was open is not
+run: the start is refused and says which file.  With nothing listed there
+is no question and nothing of the folder runs.
 
 @cindex gdb, as a debug adapter
 gdb as a debug adapter (the DAP client, for @file{.rs}) still starts in the
@@ -1162,8 +1161,9 @@ program whose scripts are all absent asks nothing).  When there is something to 
 files: the @file{.gdbinit}, the scripts beside the program and the ones
 inside it, or that its language names.  gdb is told so after your own
 @file{~/.gdbinit} has run and before the folder's file would, so your own
-init files still run, and a safe-path or @code{local-gdbinit} they set does
-not apply to this start.
+init files still run; a @code{local-gdbinit} they set does not apply to
+this start, and of the safe-path they set only your own folders are taken,
+as above.
 
 @cindex pdb, jdb, started apart from the folder
 pdb and jdb are started the same way, in an empty folder of their own.
@@ -1376,6 +1376,40 @@ HP-UX debugger.  Historical compatibility only.  Built only with
 dialog beside dbx.  Without it the dialog offers six backends and dbx
 keeps the row xdb would take.
 @end table
+
+@anchor{gdb and your trusted folders}
+@subheading gdb and your trusted folders
+@cindex gdb, your own pretty-printers
+@cindex safe-path, gdb's auto-load
+If you keep pretty-printers in a folder such as @file{~/printers} and
+trust it in @file{~/.gdbinit} with @code{add-auto-load-safe-path} or
+@code{set auto-load safe-path}, they load in xwpe as they do at the shell,
+in the console, with MI and with the debug adapter, also after
+@samp{Use mine}.  An entry is taken when it is a whole path (@file{~} and
+@file{~/} are your home folder) to a folder or a file that exists, that is
+yours or root's, that nobody else can write, nor move aside by writing a
+folder above it, and that the project cannot reach.
+
+The project here means the program's folder (also the one its links lead
+to), the folder the editor works in (the one you started it in, or where
+the File Manager took it), the folders of the project file and of the
+options in use, and the top of every checkout (@file{.git}, @file{.hg},
+@file{.svn}) that holds one of them.  An entry stays out when it holds one
+of these folders, as @file{/} does, or lies in one of them.  Your home
+folder and the folders above it are the exception to the second rule:
+working in your home folder does not drop @file{~/printers}.  A relative
+entry, a pattern, a name that holds a colon, a @samp{$} or one of
+@samp{*?[}, and every entry after the sixteenth that is taken stay out too.
+
+For each entry left out, Messages says once while the editor runs which one
+and why, for example: @samp{gdb loads no scripts from /tmp/printers, which
+your gdb settings trust, because others can write it.}  When the editor
+cannot tell, because gdb did not answer or a folder of the project is gone,
+none are taken and Messages says that.
+
+To learn what you trust, the editor runs gdb once more, outside the
+project, and again after you change your gdb init file; that run reads
+your @file{~/.gdbinit}, so a command in it runs then too.
 
 @section Debugging C++ programs
 

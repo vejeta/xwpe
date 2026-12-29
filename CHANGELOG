@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* gdb: pretty-printers you keep in a folder of your own and trust in your
+  ~/.gdbinit load in the editor again, in the console, with MI and with the
+  debug adapter, also after Use mine.  A folder stays out when the project
+  can reach it, when others can write it or a folder above it, or when it is
+  not a whole path; Messages says which one and why.  Nothing else of the
+  project runs without your Run it.  Rows: tests/test_startplan_gdb_trust.py.
+* Python under pdb: F8 goes through a library kept behind a link, instead of
+  stopping inside it.  The question where Python keeps its libraries is asked
+  outside your project and ends after 30 seconds.  Rows:
+  tests/test_pause_in_a_wait.py.
 * Algol 68 (a68g): a program that only gets warnings, such as a name that is
   not used, runs and can be debugged.  Messages counts the warning as one.
   Before, it was counted as an error and the program was not started.  A
