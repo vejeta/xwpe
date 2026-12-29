@@ -186,6 +186,13 @@ pastes; on a graphical display so does the middle button.  Only a click on an
 answer's own words answers.  When a yes would write the file you are in,
 @kbd{Ctrl-V} does nothing there until you have answered.
 
+The keys that go to another window work there too, also while a question is open:
+@kbd{Alt-1} to @kbd{Alt-9}, @key{F6} and @kbd{Alt-N}, and with the Modern keys
+@kbd{Ctrl-PgDn} and @kbd{Ctrl-PgUp}.  In your file you go on writing, the
+question waits, and the bottom row names the key that opens it.  The same keys
+take you to the pane, and the question is open again.  The mouse wheel scrolls the
+window under the pointer, the pane or your file, whichever of them is in front.
+
 To work from the pane, go there with
 @kbd{Alt-A a}: its questions then open by themselves.  A question that comes in
 a box over your window (a write with its changes, a Multi-file edit) opens by
