@@ -1032,7 +1032,7 @@ static void e_d_typed_ahead_give(void)
 }
 
 /**
- * e_d_close_fd -Close one of the session's descriptors (the debugger's
+ * e_d_close_fd - Close one of the session's descriptors (the debugger's
  * input among them).
  * @fd: the descriptor, set to -1; already -1 is left alone.
  *
@@ -9272,7 +9272,7 @@ static int e_d_brk_file_line(const char *file, int row_line)
 }
 
 /**
- * e_d_brk_list_add -Give the list a new entry for @line of @file, not told
+ * e_d_brk_list_add - Give the list a new entry for @line of @file, not told
  * to any debugger yet.
  * @file: the window's file name; @line: 1-based.
  *
@@ -20378,7 +20378,7 @@ static int e_d_pdb_step_out_of_internal(FENSTER *f)
 }
 
 /**
- * e_d_pdb_finish_up- Finish function reached the end of the function:
+ * e_d_pdb_finish_up - Finish function reached the end of the function:
  * ask pdb for the caller's line.
  *
  * pdb's "return" stops at the end of the function, still inside it; "up"
