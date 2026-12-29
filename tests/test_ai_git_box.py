@@ -13,7 +13,7 @@ from contain_support import read_text
 from host_tools import needs
 from test_ai_contain_host_git_held import WAIT_S, home, sh   # noqa: F401 (home is a fixture)
 from test_ai_git_asked import (ADD, BOX_TITLE, HELD, _asked, _asking, _box, _boxes, _commanding, _done, _door_text,
-                               _gate, _output, _screen)   # ADD: one remote added
+                               _gate, _output, _screen, _unfolded)   # ADD: one remote added
 from wpe_driver import wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -78,7 +78,7 @@ def test_a_text_that_comes_with_no_command_says_where_and_forges_none(tmp_path, 
         s.key("n", delay=0.8)
         _done(run, s)
         run.end_engine(s)
-    assert str(run.ws / ".git") in box, box
+    assert str(run.ws / ".git") in _unfolded(box), box
     assert "| git" not in box, box
 
 

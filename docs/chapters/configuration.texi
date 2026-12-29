@@ -1330,7 +1330,10 @@ the record names it, the editor that made it is gone, and it is still the
 very folder that editor made, yours and not a link; it never goes outside
 the folder the record names, and it leaves the folder of an editor that
 still runs, also one that runs in another container or whose process number
-was reused after a restart.  A record names the machine that wrote it:
+was reused after a restart.  From outside a container the editor cannot tell
+that an editor inside it has ended, so what a container that is gone left
+in a shared home folder is taken up after the next restart of the machine.
+A record names the machine that wrote it:
 an editor on another machine that shares your home folder leaves the
 folder and the record alone, and it leaves a record of another version of the
 editor alone too.  When a machine changes its name, the folders its editors
