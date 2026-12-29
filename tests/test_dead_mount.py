@@ -24,7 +24,7 @@ from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets, seen_by  # noqa: E402
 from test_startplan import Folder  # noqa: E402
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, CURRENT_LINE_BG, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
 refusing_folder = pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a folder of mode 555")
@@ -1096,3 +1096,41 @@ def _whole_crash_file(name, folder):
     except OSError:
         return None
     return lines if lines and lines[-1].startswith("MAXSLNS=") else None
+
+
+CTRL_G = "\x07"                     # debugger command prefix
+BREAK_FILES = ("mnt/a.py", "mnt/d1/b.py", "mnt/d2/c.py", "mnt/many/d.py")    # four folders of the mount
+NOT_ANSWERING_THE_FOLDER = "the folder does not answer"
+START_AFTER_ONE_WAIT_S = 6          # the start and one wait; a wait for each folder is 8 s
+
+
+@dead_mount
+@needs("python3")
+def test_breakpoints_in_silent_folders_cost_the_debugger_one_wait(tmp_path, monkeypatch):
+    """Four folders stop answering: each breakpoint is named with that, after one wait, and nothing hangs."""
+    inner = tmp_path / "wpe"
+    written = "".join("echo 'print(1)' > %s\n" % shlex.quote(str(tmp_path / name)) for name in BREAK_FILES)
+    inner.write_text("#!/bin/sh\n%sexec %s \"$@\"\n" % (written,shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
+    inner.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with WpeSession(str(tmp_path), "print(1)\n", filename="main.py", args=BREAK_FILES,
+                    env_extra={"XWPE_TEST_TOOLS": "unshare python3"}, cols=100) as w:
+        for number in range(len(BREAK_FILES), 0, -1):
+            w.key(ALT_WINDOW % number, delay=0.5)
+            w.key(CTRL_G, "b", delay=0.5)
+            assert w.breakpoint_lines(), _screen(w)
+            w.key(CTRL_W, delay=0.5)
+        w.key(CTRL_G, "b", delay=0.5)          # and one in the program, which answers
+        flag.touch()
+        w.key(CTRL_G, "r", delay=0.1)
+        # the list holds the last window's first: its line has left the four rows of Messages
+        wanted = ["%s:1, %s" % (name, NOT_ANSWERING_THE_FOLDER) for name in BREAK_FILES[:-1]]
+        assert wait_until(w, lambda: all(line in _screen(w) for line in wanted),
+                          gui_owner.scaled(START_AFTER_ONE_WAIT_S), what="the breakpoints named"), _screen(w)
+        assert "the file is not there" not in _screen(w), _screen(w)
+        stopped = lambda: any("print(1)" in w.display(drain=0)[row] for row in w.rows_with_bg(CURRENT_LINE_BG))
+        assert wait_until(w, stopped, END_DEADLINE_S, what="the stop in the program"), _screen(w)
+        w.key(CTRL_G, "q", delay=1.0)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)

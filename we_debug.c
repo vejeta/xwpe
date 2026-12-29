@@ -5664,6 +5664,7 @@ int e_d_quit(FENSTER *f)
 
 static void e_d_brk_name_gone_files(ECNT *cn);
 static void e_d_java_seen_forget(void);
+static void e_d_silent_ask(void);
 
 /**
  * e_d_session_start_begin - A debugging session is about to start: the end
@@ -5701,6 +5702,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_step_close();                 /* a step of the last session ends with it */
  e_told_program_begin(E_TOLD_BY_DEBUGGER);
  e_d_java_seen_forget();
+ e_d_silent_ask();
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -7453,6 +7455,8 @@ int e_make_stack(FENSTER *f)
    that file when its window is closed, and two files named alike in two
    folders keep their own. */
 
+static int e_d_in_silent_folder(const char *file);
+
 /**
  * e_d_brk_is_file - Is the list's @file the file at @path?
  *
@@ -7469,6 +7473,8 @@ static int e_d_brk_is_file(const char *file, const char *path)
   return(1);
  if (file[0] && !strchr(file, DIRC))
   return(!strcmp(file, e_ds_file_last_name(path)));
+ if (e_d_in_silent_folder(file) || e_d_in_silent_folder(path))
+  return(0);                  /* told apart by name alone */
  if (!realpath(file, a) || !realpath(path, b))
   return(0);
  return(!strcmp(a, b));
@@ -7714,36 +7720,165 @@ static int e_d_brk_start_entry(void)
  return(-1);
 }
 
-/* What Messages says of a breakpoint no debugger can set. */
-#define E_D_BRK_FILE_GONE_FMT "Breakpoint not set: %s:%d, the file is not there"
+/* What Messages says of a breakpoint no debugger can set, and why. */
+#define E_D_BRK_NOT_SET_FMT   "Breakpoint not set: %s:%d, %s"
+#define E_D_BRK_FILE_GONE     "the file is not there"
+#define E_D_BRK_FOLDER_SILENT "the folder does not answer"
 
 static const char *e_d_path_below_program(const char *file);
 
 /**
+ * e_d_file_folder - The folder @file lies in, "." for a bare name, so it can
+ * be asked whether it answers before the file is touched.
+ * Return: 0, or -1 when the name does not fit.
+ */
+static int e_d_file_folder(const char *file, char *dir, size_t size)
+{
+ char *slash;
+
+ if (wpe_path_copy(dir, size, file) != 0)
+  return(-1);
+ slash = strrchr(dir, DIRC);
+ if (slash)
+  slash[slash == dir ? 1 : 0] = '\0';
+ else
+  (void)snprintf(dir, size, "%s", ".");
+ return(0);
+}
+
+/* The folders of breakpoint files that did not answer when this session
+   started.  Nothing below them is touched: a stat there never comes back. */
+static char (*e_d_silent_dir)[WPE_PATH_SIZE];
+static int e_d_nsilent_dir;
+
+/**
+ * e_d_silent_forget - Forget which folders were silent; the next start asks
+ * again.
+ */
+static void e_d_silent_forget(void)
+{
+ if (e_d_silent_dir)
+  FREE(e_d_silent_dir);
+ e_d_silent_dir = NULL;
+ e_d_nsilent_dir = 0;
+}
+
+/**
+ * e_d_in_silent_folder - Does @file lie in a folder that did not answer?  The
+ * margins and the debugger's stops compare the list's files all the time, and
+ * following the links of such a file would hang the editor.
+ * Return: 1 when it does.
+ */
+static int e_d_in_silent_folder(const char *file)
+{
+ char dir[WPE_PATH_SIZE];
+ int i;
+
+ if (!e_d_nsilent_dir || e_d_file_folder(file, dir, sizeof dir))
+  return(0);
+ for (i = 0; i < e_d_nsilent_dir; i++)
+  if (!strcmp(e_d_silent_dir[i], dir))
+   return(1);
+ return(0);
+}
+
+static void e_d_brk_set_state(int i, int state, const char *msg);
+
+/**
+ * e_d_brk_say_not_set - Name the breakpoint @i in Messages with @why.
+ * @cn: the editor.
+ */
+static void e_d_brk_say_not_set(ECNT *cn, int i, const char *why)
+{
+ char line[WPE_PATH_SIZE + sizeof E_D_BRK_NOT_SET_FMT + sizeof E_D_BRK_FOLDER_SILENT];
+ const char *name = e_d_path_below_program(e_d_sbrpts[i]);
+
+ if (name == NULL)
+  name = e_d_brk_project_name(e_d_sbrpts[i]);
+ (void)WPE_FMT_SHOWN(line, E_D_BRK_NOT_SET_FMT, name, e_d_lbrpts[i], why);
+ e_d_p_message(line, cn->f[cn->mxedt], 0);
+}
+
+/**
+ * e_d_silent_ask - Ask the folders of the user's breakpoint files all at once,
+ * before anything of the session touches those files, and keep the silent
+ * ones.  Several dead folders cost the start of the debugger one wait.
+ */
+static void e_d_silent_ask(void)
+{
+ char (*dir)[WPE_PATH_SIZE];
+ const char **ask;
+ char *yes;
+ int i, k, n = 0;
+
+ e_d_silent_forget();
+ if (e_d_nbrpts < 1)
+  return;
+ dir = MALLOC((size_t)e_d_nbrpts * sizeof *dir);
+ ask = MALLOC((size_t)e_d_nbrpts * sizeof *ask);
+ yes = MALLOC((size_t)e_d_nbrpts);
+ if (dir && ask && yes)
+ {
+  for (i = 0; i < e_d_nbrpts; i++)
+  {
+   if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC) ||
+       e_d_file_folder(e_d_sbrpts[i], dir[n], sizeof *dir))
+    continue;
+   for (k = 0; k < n && strcmp(dir[k], dir[n]); k++)
+    ;
+   if (k == n)
+   {
+    ask[n] = dir[n];
+    n++;
+   }
+  }
+  if (n)
+   wpe_far_answers_each(ask, n, WPE_FAR_ANSWER_MS, yes);
+  for (k = 0; k < n; k++)
+   if (!yes[k])
+   {
+    if (k != e_d_nsilent_dir)
+     memcpy(dir[e_d_nsilent_dir], dir[k], sizeof *dir);
+    e_d_nsilent_dir++;
+   }
+  if (e_d_nsilent_dir)
+  {
+   e_d_silent_dir = dir;           /* the session keeps them */
+   dir = NULL;
+  }
+ }
+ if (dir)
+  FREE(dir);
+ if (ask)
+  FREE(ask);
+ if (yes)
+  FREE(yes);
+}
+
+/**
  * e_d_brk_name_gone_files - Name in Messages every breakpoint of the user's
- * whose file is not there any more, so a run that does not stop on it is no
- * riddle.  A name without a folder (an older project's) is left to the
- * debugger, which looks for it by that name.
+ * whose file is not there any more, or lies in a folder that does not answer,
+ * so a run that does not stop on it is no riddle.  A name without a folder (an
+ * older project's) is left to the debugger, which looks for it by that name.
  * @cn: the editor.
  */
 static void e_d_brk_name_gone_files(ECNT *cn)
 {
- char line[WPE_PATH_SIZE + sizeof E_D_BRK_FILE_GONE_FMT];
- const char *name;
  int i;
 
  if (cn->mxedt < 1)
   return;
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC) ||
-      access(e_d_sbrpts[i], F_OK) == 0)
+  if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC))
    continue;
-  name = e_d_path_below_program(e_d_sbrpts[i]);
-  if (name == NULL)
-   name = e_d_brk_project_name(e_d_sbrpts[i]);
-  (void)WPE_FMT_SHOWN(line, E_D_BRK_FILE_GONE_FMT, name, e_d_lbrpts[i]);
-  e_d_p_message(line, cn->f[cn->mxedt], 0);
+  if (e_d_in_silent_folder(e_d_sbrpts[i]))
+  {
+   e_d_brk_set_state(i, E_D_BRK_REFUSED, E_D_BRK_FOLDER_SILENT);
+   e_d_brk_say_not_set(cn, i, E_D_BRK_FOLDER_SILENT);
+  }
+  else if (access(e_d_sbrpts[i], F_OK))
+   e_d_brk_say_not_set(cn, i, E_D_BRK_FILE_GONE);
  }
 }
 
@@ -13898,6 +14033,8 @@ static int e_d_dap_start(FENSTER *f)
  {
   char full[WPE_PATH_SIZE];
 
+  if (e_d_in_silent_folder(e_d_sbrpts[i]))
+   continue;                  /* the adapter would hang on it */
   e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
   if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
    refused++;
@@ -22130,16 +22267,11 @@ static void e_d_java_seen_forget(void)
  */
 static WpeJavaSource *e_d_java_read(const char *file)
 {
- char dir[WPE_PATH_SIZE], *slash;
+ char dir[WPE_PATH_SIZE];
 
- if (wpe_path_copy(dir, sizeof dir, file) != 0)
-  return(NULL);
- slash = strrchr(dir, DIRC);
- if (slash)
-  slash[slash == dir ? 1 : 0] = '\0';
- else
-  (void)WPE_FMT_SHOWN(dir, "%s", ".");
- if (!wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
+ if (e_d_in_silent_folder(file) ||          /* waited for already */
+     e_d_file_folder(file, dir, sizeof dir) ||
+     !wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
   return(NULL);
  return(wpe_javasrc_read(file));
 }
