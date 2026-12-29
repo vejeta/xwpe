@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "we_fmt.h"
@@ -34,6 +36,7 @@
 #define PROCID_MACHINE_HEX    32     /* the digits of an id: 128 bits, dashes taken out */
 #define PROCID_NAMESPACE_LINK "/proc/self/ns/pid"
 #define PROCID_STAT_MAX       1023     /* the start time is in the first line; the rest of a longer record is cut */
+#define PROCID_ENVIRON_MAX    (4u * 1024u * 1024u)   /* of an environment; more than a program is started with */
 #define PROCID_STAT_START_FIELD 22     /* field 22 of /proc/PID/stat, counted from 1 */
 #define PROCID_STAT_FIRST_FIELD 3      /* the fields after the command name start at the third */
 #define PROCID_STAT_GROUP_FIELD 5      /* the number of the process's group */
@@ -247,6 +250,122 @@ static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
  }
  closedir(d);
  return all;
+}
+
+/**
+ * procid_is_ours - Is @pid a process of the user this editor runs as?  The folder of a process
+ * carries its owner, and one that hides what it holds is root's there: not ours.
+ * @pid: a process of the table.
+ */
+static int procid_is_ours(long pid)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (WPE_FMT_WHOLE(path, PROCID_TABLE_FOLDER "/%ld", pid) != WPE_FMT_OK)
+  return 0;
+ return stat(path, &st) == 0 && st.st_uid == geteuid();
+}
+
+/**
+ * procid_entries_hold - Is @entry one of the NUL-ended words of @text?  A word the bound cut
+ * short has no NUL of its own and is never taken.
+ * @text: @got bytes; @entry: the whole word looked for.
+ */
+static int procid_entries_hold(const char *text, size_t got, const char *entry)
+{
+ size_t at = 0, len = strlen(entry), word;
+
+ while (at < got) {
+  word = strnlen(text + at, got - at);
+  if (word == len && at + len < got && memcmp(text + at, entry, len) == 0)
+   return 1;
+  at += word + 1;
+ }
+ return 0;
+}
+
+/**
+ * procid_forget - Overwrite what was read of another program's environment, which may hold its
+ * secrets, before the memory is given back.
+ */
+static void procid_forget(char *text, size_t got)
+{
+ volatile char *at = text;
+
+ while (got > 0)
+  at[--got] = '\0';
+}
+
+/** wpe_procid_tags_found - See we_procid.h. */
+int wpe_procid_tags_found(void)
+{
+ return WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_STAT_FILE;
+}
+
+/** wpe_procid_carries - See we_procid.h. */
+int wpe_procid_carries(long pid, const char *entry)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, PROCID_ENVIRON_MAX);
+ WpeReadOutcome o;
+ char path[WPE_PATH_SIZE], *text;
+ size_t got = 0;
+ int holds;
+
+ if (!wpe_procid_tags_found() || pid <= PROCID_FIRST_PID || pid == (long)getpid() || !entry[0])
+  return 0;
+ if (!procid_is_ours(pid) ||
+     WPE_FMT_WHOLE(path, PROCID_TABLE_FOLDER "/%ld/environ", pid) != WPE_FMT_OK)
+  return 0;
+ text = wpe_read_text(path, &ask, &got, &o);
+ if (!text)
+  return 0;
+ holds = procid_entries_hold(text, got, entry);
+ procid_forget(text, got);
+ free(text);
+ return holds;
+}
+
+/**
+ * procid_runs_outside - Does the process @pid run, in another group than @except?
+ * @pid: a process of the table; @except: a group, 0 for none.
+ */
+static int procid_runs_outside(long pid, long except)
+{
+ long group;
+ int gone, ended, whole;
+ char *text = procid_stat_text(pid, &gone);
+
+ if (!text)
+  return 0;
+ whole = procid_parse_member(text, &group, &ended);
+ free(text);
+ return whole && !ended && (except <= 0 || group != except);
+}
+
+/** wpe_procid_tagged - See we_procid.h. */
+int wpe_procid_tagged(const char *entry, long except, long *pids, int max)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(PROCID_WHAT);
+ WpeReadOutcome o;
+ unsigned long long pid;
+ struct dirent *e;
+ DIR *d;
+ int n = 0;
+
+ if (!wpe_procid_tags_found())
+  return 0;
+ d = wpe_read_folder(PROCID_TABLE_FOLDER, &ask, &o);
+ if (!d)
+  return 0;
+ while (n < max && (e = readdir(d)) != NULL) {
+  if (wpe_procid_decimal_take(e->d_name, &pid) != 0 || pid > INT_MAX)
+   continue;                                    /* no process */
+  if (procid_runs_outside((long)pid, except) && wpe_procid_carries((long)pid, entry))
+   pids[n++] = (long)pid;
+ }
+ closedir(d);
+ return n;
 }
 
 /**

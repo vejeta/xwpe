@@ -58,6 +58,19 @@ void wpe_procid_read(long pid, WpeProcid *out);
    Read on Linux only; elsewhere the answer is 0. */
 int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
+/* Can the environment a process was started with be read here, so that a program can be known by a
+   word put into it?  Linux only. */
+int  wpe_procid_tags_found(void);
+
+/* Was the process @pid, of this editor's user, started with the word @entry ("NAME=value") in its
+   environment?  0 for the editor itself, for the first process, and whenever it cannot be read:
+   nothing is taken on a doubt. */
+int  wpe_procid_carries(long pid, const char *entry);
+
+/* The processes that run, in another group than @except (0 for none), and carry @entry: at most
+   @max of their numbers into @pids.  Return: how many.  One walk over the table. */
+int  wpe_procid_tagged(const char *entry, long except, long *pids, int max);
+
 /* The start of this editor, for the owner line of a record; value 0 when it is not known. */
 void wpe_procid_own_start(WpeProcidStart *out);
 
