@@ -23,7 +23,7 @@ import gui_owner
 import host_git
 from host_tools import needs
 from test_dead_mount import _editor_over_dead_mount
-from wpe_driver import ALT, F2_KEY, WpeSession, pane_text_with_history, wait_until
+from wpe_driver import ALT, F2_KEY, WpeSession, pane_text_with_history, wait_box_keys, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -282,7 +282,11 @@ def test_a_session_cannot_write_the_names_git_runs_programs_through(tmp_path, ho
                   SEED + " && mkdir -p %s && cd %s && %s" % (repo, repo, before))
     (run.ws / "plant.sh").write_text(_plants(run.ws, repo))
     with run.editor() as s:
-        run.start(s)
+        run.ask(s)
+        wait_box_keys(s, run.tmp / "ai.trace", gui_owner.box_settled("git-settings-box"), WAIT_S)
+        s.key("n", delay=0.8)           # git itself asks the user, whose answer here is no
+        assert wait_until(s, lambda: (run.ws / "engine.up").exists(), WAIT_S, what="the engine"), "\n".join(s.display())
+        s._drain(0.8)
         out = read_text(run.ws / "plant.out")
         assert "WROTE" not in out, out
         assert "COMMITTED" in out, "the engine cannot commit:\n" + out
