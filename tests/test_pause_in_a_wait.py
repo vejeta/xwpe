@@ -4213,3 +4213,102 @@ def test_every_step_moves_after_an_interrupt_that_reached_pdb_in_its_tracer(tmp_
             w.key(F8, delay=0.5)
             assert wait_until(w, lambda: w.mark_line() in SPIN_LOOP_LINES and w.mark_line() != was,
                               PAUSE_STOP_S, what="the next step in the loop"), _text(w)
+
+
+# The real jdb behind a stand-in that puts the first step's end and the answer to the "suspend" that met it
+# in one given order.  jdb reports the end in one thread and answers in another: both orders were read from it.
+JDB_IN_ORDER = '''#!%(python)s
+import os, re, select, subprocess, sys
+real = subprocess.Popen(["%(jdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+OUT, ORDER, WHOLE = real.stdout.fileno(), "%(order)s", re.compile(rb"\\n\\n[^\\n]*\\[1\\] $")
+ENDED = re.compile(rb"Step completed: (.*\\n.*\\n)\\n.*\\[1\\] $", re.S)
+
+def say(data):
+    os.write(1, data)
+
+def answer(whole=re.compile(rb"(> |\\[\\d+\\] )$")):
+    got = b""
+    while not whole.search(got):
+        more = os.read(OUT, 65536)
+        if not more:
+            sys.exit(0)
+        got += more
+    return got
+
+def ask(line):
+    real.stdin.write(line)
+    return answer()
+
+def line():
+    got = b""
+    while not got.endswith(b"\\n"):
+        more = os.read(0, 1)
+        if not more:
+            real.stdin.close()
+            sys.exit(0)
+        got += more
+    return got
+
+def mixed():
+    """The step is over: hold its words back, and say them in the order asked for."""
+    place = ENDED.search(answer(ENDED)).group(1)
+    assert line() == b"suspend\\n"
+    ask(b"suspend\\n")
+    if ORDER == "answer inside the end":
+        say(b"All threads suspended.\\n\\nStep completed: > ")
+        select.select([], [], [], 0.5)     # the editor reads this much and no more
+        say(place + b"\\nmain[1] ")
+        return
+    say(b"All threads suspended.\\n> ")
+    say(ask(line()) + b"\\nStep completed: ")
+    say(ask(line()))                       # the end waits for no more: jdb writes it by itself
+    say(b"No frames on the current call stack\\n\\nmain[1] ")
+
+while True:
+    ready = select.select([0, OUT], [], [])[0]
+    if OUT in ready:
+        got = os.read(OUT, 65536)
+        if not got:
+            sys.exit(real.wait())
+        say(got)
+        continue
+    asked = line()
+    real.stdin.write(asked)
+    if asked == b"next\\n" and ORDER:
+        say(b"> ")
+        mixed()
+        ORDER = ""
+'''
+
+JAVA_STEPS = """public class p {
+    static volatile long n;
+    public static void main(String[] a) {
+        n = 1;
+        n = 2;
+        n = 3;
+        n = 4;
+    }
+}
+"""
+
+
+@pytest.mark.parametrize("order", ["answer inside the end", "end among the answers"])
+def test_a_pause_that_meets_the_end_of_a_java_step_marks_the_line(tmp_path, order):
+    """F8 and Pause in one write under jdb: whatever way jdb mixes the step's end with its answers, the row
+    says "Paused", the line the step ended on is marked, and the next F8 steps on from there."""
+    require("jdb")
+    tools = tmp_path / "jdk"
+    tools.mkdir()
+    jdb = tools / "jdb"
+    jdb.write_text(JDB_IN_ORDER % {"python": sys.executable, "jdb": shutil.which("jdb"), "order": order})
+    jdb.chmod(0o755)
+    (tools / "java").symlink_to(shutil.which("java"))
+    env = {"PATH": "%s:%s" % (tools, os.environ["PATH"])}
+    with WpeSession(str(tmp_path), JAVA_STEPS, filename="p.java", wait=1.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 4, PAUSE_START_S, what="the stop at the start"), _text(w)
+        w.key(F8 + CTRL_G + "i", delay=0.1)
+        assert wait_until(w, lambda: w.mark_line() == 5 and "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the step's line, paused"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S, what="the next step"), _text(w)
