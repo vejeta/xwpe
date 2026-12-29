@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a terminal and on the Linux console the middle and the right mouse button do
+  what they do on X11 and Wayland: the right button copies the marked text (with
+  Shift it cuts it), the middle button pastes it where you click, in a file and in
+  a field of a box, also beside a question of the assistant.  They acted as the
+  left button before.  Shift with the left button extends the mark there too, when
+  your terminal hands that click on.  Row: tests/test_mouse_buttons.py.
 * On macOS and OpenBSD, an editor run from the folder it was built in, or with
   its helper beside it, no longer leaves git and your hooks at work when it is
   killed in a commit of the assistant's review: git ends and takes its lock on

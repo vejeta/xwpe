@@ -182,7 +182,7 @@ The mouse goes on working while a question in the pane waits.  The pane's scroll
 bar shows what stands above the question, and a drag in the pane selects text
 that @kbd{Ctrl-C} copies.  A click in your file puts the cursor there and leaves
 the question waiting, a drag selects, the scroll bar scrolls, and @kbd{Ctrl-V}
-pastes; on a graphical display so does the middle button.  Only a click on an
+pastes, and so does the middle button.  Only a click on an
 answer's own words answers.  When a yes would write the file you are in,
 @kbd{Ctrl-V} does nothing there until you have answered.
 

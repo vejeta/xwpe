@@ -925,7 +925,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     if (c == -2)
     {
      int len;
-     if (bioskey() & 8)
+     if (e_click_modifiers() & E_MOUSE_MOD_ALT)
       len = e_field_clipboard_len(1);
      else
       len = e_field_clipboard_len(0);

@@ -174,29 +174,73 @@ static int WpeGpmButtonsToXwpe(int buttons)
  return(k);
 }
 
+/* The buttons that are down by the events read so far, in GPM's bits. */
+static int s_gpm_held = 0;
+
+/**
+ * WpeGpmHeldAfter - The buttons that are down after an event.
+ * @ep: the event; @held: the buttons that were down before it.
+ *
+ * A release names the buttons that come up, every other event those that are
+ * down.
+ * Return: GPM's button bits.
+ */
+static int WpeGpmHeldAfter(const Gpm_Event *ep, int held)
+{
+ int named = ep->buttons & GPM_BUTTON_MASK;
+
+ if (!(ep->type & GPM_UP))
+  return((ep->type & GPM_DOWN) ? held | named : named);
+ return(named ? held & ~named : 0);
+}
+
+/**
+ * WpeGpmPressed - The button an event pressed.
+ * @ep: the event; @held: the buttons that were down before it.
+ *
+ * What the user gets: each button of the console's mouse does what it does on
+ * X11, once for each press; a move and a release press nothing.
+ * Return: 1 left, 2 middle, 4 right, 0 for none.
+ */
+static int WpeGpmPressed(const Gpm_Event *ep, int held)
+{
+ int named = ep->buttons & GPM_BUTTON_MASK;
+ int pressed;
+
+ if (!(ep->type & GPM_DOWN))
+  return(0);
+ pressed = WpeGpmButtonsToXwpe((named & ~held) ? named & ~held : named);
+ return(pressed & -pressed);
+}
+
+/**
+ * WpeGpmHandler - Take one event of the console's mouse.
+ * @ep: the event; @data: unused.
+ *
+ * Draws the pointer and fills e_mouse.
+ * Return: a press as its negative button mask (-1 left, -2 middle, -4 right),
+ * as X11's reader gives it, else 0.
+ */
 int WpeGpmHandler(Gpm_Event *ep, void *data)
 {
  extern struct mouse e_mouse;
+ int pressed = WpeGpmPressed(ep, s_gpm_held);
 
+ (void) data;
  GPM_DRAWPOINTER(ep);
+ s_gpm_held = WpeGpmHeldAfter(ep, s_gpm_held);
  if (ep->buttons & GPM_BUTTON_MASK)
  {
   e_mouse.x = ep->x;
   e_mouse.y = ep->y;
-  e_mouse.b = WpeGpmButtonsToXwpe(ep->buttons);
   e_mouse.k = WpeGpmModifiers(ep->modifiers);
-  /* Inherited Suraci (1998) gpm_handler return convention: a negative value
-     tells libgpm's Gpm_Getc() that this event was consumed, and its magnitude
-     carries the button bitmask back to xwpe's input layer (XOR 5 swaps the
-     left/right bits to the order that layer expects).  Left verbatim. */
-  return(-(ep->buttons ^ 5));
  }
- e_mouse.b = 0;
- return(0);
+ e_mouse.b = WpeGpmButtonsToXwpe(s_gpm_held);
+ return(-pressed);
 }
 
-/* Set by WpeGpmReadable when a GPM button event arrives, so the terminal
-   input loop knows to return a mouse keycode (e_mouse is already filled). */
+/* The button of a press WpeGpmReadable took (1 left, 2 middle, 4 right), for
+   the terminal's reader to give as a key (e_mouse is already filled); else 0. */
 int g_gpm_click_pending = 0;
 
 /* The last state the console reported, written by WpeGpmReadable (the loop's
@@ -209,36 +253,6 @@ static unsigned long s_gpm_events = 0;
    was watched for before. */
 static const int s_gpm_kbd_fd = STDIN_FILENO;
 static int s_gpm_kbd_events = -1;
-/* A key ended a hold while the button was down: the motion and the release
-   that follow belong to that hold, not to a click (WpeGpmReportIsOwed). */
-static int s_gpm_release_owed = 0;
-
-/**
- * WpeGpmReportIsOwed - Does this console report belong to a hold a key ended?
- * @ev: the report; @prev: the one before it; @have_prev: @prev is set.
- *
- * What the user gets: the motion and the release that follow the key that
- * ended a held click are not read as a click of their own.  The release
- * ends the debt, and so does a new press.
- * Return: non-zero when the report is not to be given to the key reader.
- */
-static int WpeGpmReportIsOwed(const Gpm_Event *ev, const Gpm_Event *prev,
-                              int have_prev)
-{
- int now = ev->buttons & GPM_BUTTON_MASK;
- int before = have_prev ? (prev->buttons & GPM_BUTTON_MASK) : 0;
-
- if (!s_gpm_release_owed)
-  return(0);
- if (now & ~before)
- {
-  s_gpm_release_owed = 0;
-  return(0);
- }
- if (!now)
-  s_gpm_release_owed = 0;
- return(1);
-}
 
 /**
  * WpeGpmKeyWaiting - Has the user typed a key during the hold?
@@ -267,8 +281,8 @@ int WpeGpmFd(void)
 #define GPM_CONNECTION_ENDED 0
 
 /* wpe_fd_poll callback: drain one GPM event when gpm_fd is readable, run our
-   handler (draws the pointer via GPM_DRAWPOINTER and fills e_mouse), and flag
-   button events for the input loop.  This is the missing pump: without it the
+   handler (draws the pointer via GPM_DRAWPOINTER and fills e_mouse), and keep
+   the button of a press for the input loop.  This is the missing pump: without it the
    GPM pointer never moves and clicks never register on the bare console.
    When gpmd ends the connection the descriptor leaves the loop here: it is
    closed, and watching it on would call this for ever or watch whatever the
@@ -287,14 +301,14 @@ void WpeGpmReadable(int fd, void *data)
  }
  if (got > 0)
  {
-  int owed = WpeGpmReportIsOwed(&ev, &s_gpm_last, s_gpm_have_last);
+  int press = WpeGpmHandler(&ev, NULL);
 
   s_gpm_last = ev;
+  s_gpm_last.buttons = s_gpm_held;
   s_gpm_have_last = 1;
   s_gpm_events++;
-  WpeGpmHandler(&ev, NULL);
-  if ((ev.buttons & GPM_BUTTON_MASK) && !owed)
-   g_gpm_click_pending = 1;
+  if (press != 0)
+   g_gpm_click_pending = -press;
  }
 }
 
@@ -337,7 +351,7 @@ int WpeGpmMouse(int *g)
  else
   e = s_gpm_last;
 
- g[1] = g[0] = e.buttons;
+ g[1] = g[0] = WpeGpmButtonsToXwpe(e.buttons);
  g[2] = e.x * 8;
  g[3] = e.y * 8;
  return(1);
@@ -353,7 +367,7 @@ int WpeGpmMouse(int *g)
  * by the loop with WpeGpmReadable as its callback, which stores the event;
  * the console may report nothing, so the wait is bounded by GPM_POLL_MS.  A
  * key typed ends the hold without being read (the click chooses nothing)
- * and the release that follows is owed to the hold.
+ * and the release that follows is no key (WpeGpmPressed).
  * Return: E_HOLD_WAKE_POINTER when the console reported during the wait,
  * E_HOLD_WAKE_LAID_OUT when the desk was laid out, E_HOLD_WAKE_KEY when a
  * key was typed, else E_HOLD_WAKE_NOTHING.
@@ -367,10 +381,7 @@ EHoldWake WpeGpmHoldWait(int bound_ms)
  if (WpeTermHoldWalkRan())
   return(E_HOLD_WAKE_LAID_OUT);
  if (WpeGpmKeyWaiting())
- {
-  s_gpm_release_owed = 1;
   return(E_HOLD_WAKE_KEY);
- }
  e_fd_hold_wait(WpeTermGpmWatched(), bound_ms);
  if (WpeTermHoldWalkRan())
   return(E_HOLD_WAKE_LAID_OUT);
@@ -380,10 +391,7 @@ EHoldWake WpeGpmHoldWait(int bound_ms)
     a release that came first is a row not run, never a row run by mistake.
     A key that was already waiting when the wait began is caught above. */
  if (WpeGpmKeyWaiting())
- {
-  s_gpm_release_owed = 1;
   return(E_HOLD_WAKE_KEY);
- }
  if (s_gpm_events != before)
   return(E_HOLD_WAKE_POINTER);
  return(E_HOLD_WAKE_NOTHING);
