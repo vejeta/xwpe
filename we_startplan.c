@@ -5834,10 +5834,16 @@ int wpe_startplan_word_is_shown(const WpeStartPlan *p, int index)
  return !(w->role == WPE_WORD_OPERAND && wpe_startplan_is_apart(p));
 }
 
+/* The word that names the editor's port for dlv: another port at every start. */
+#define STARTPLAN_DIAL_BACK "--client-addr="
+
 /**
  * wpe_startplan_adapter_words - Put a debug adapter's command line into its plan.
  * @p: the plan; @argv: the adapter's program and the editor's fixed words
  * for it, nothing of the folder or the user among them.
+ *
+ * The word with the editor's port is no part of a kept answer, or the user
+ * would be asked at every start.
  *
  * The program is the one the user's system names; the words are the editor's.
  * A switch that only hands gdb a setting of the editor's, and the setting, are
@@ -5856,6 +5862,7 @@ int wpe_startplan_adapter_words(WpeStartPlan *p, char *const argv[])
    return -1;
   is_switch = !value && strcmp(argv[i], STARTPLAN_IEX) == 0;
   p->word[p->nword - 1].setting = value || is_switch;
+  p->word[p->nword - 1].once = !strncmp(argv[i], STARTPLAN_DIAL_BACK, strlen(STARTPLAN_DIAL_BACK));
   value = is_switch;
  }
  return 0;

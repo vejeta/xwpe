@@ -2962,14 +2962,14 @@ static int e_args_words_read(const char *said, e_args_words *words, char *why, s
  {
   if (e_args_words_add(words, p + 1, (size_t)(end - p - 1)))
   {
-   snprintf(why, n, "%s", E_ARGS_NO_MEMORY);
+   (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
    return(-1);
   }
   p = end + 1;
  }
  if (strchr(p, E_ARGS_ALL_SAID))
   return(0);
- snprintf(why, n, "%.*s", (int)strcspn(p, "\n"), *p ? p : E_ARGS_NO_ANSWER);
+ (void)wpe_fmt_shown(why, n, "%.*s", (int)strcspn(p, "\n"), *p ? p : E_ARGS_NO_ANSWER);
  return(-1);
 }
 
@@ -2985,10 +2985,9 @@ static int e_args_words_of_user(const char *args, const char *cwd, e_args_words 
  char *line = malloc(size), *said = malloc(E_ARGS_SAID_MAX);
  int status = 0, rc = -1;
 
- snprintf(why, n, "%s", E_ARGS_NO_ANSWER);
- if (plan && line && said)
+ (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_ANSWER);
+ if (plan && line && said && wpe_fmt_whole(line, size, E_ARGS_LINE_FMT, args) == WPE_FMT_OK)
  {
-  snprintf(line, size, E_ARGS_LINE_FMT, args);
   wpe_startplan_set_cwd(plan, cwd ? cwd : E_RUN_HERE);
   wpe_startplan_shell(plan, line, WPE_FROM_USER, NULL);
   plan->honest = 1;
@@ -3024,7 +3023,7 @@ int e_args_words_make(const char *args, int from, const char *cwd, e_args_words 
  if (from != WPE_FROM_FOLDER)
   rc = e_args_words_of_user(args, cwd, words, why, n);
  else if ((rc = e_args_words_of_folder(args, words)) != 0)
-  snprintf(why, n, "%s", E_ARGS_NO_MEMORY);
+  (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
  if (rc)
   e_args_words_free(words);
  return(rc);

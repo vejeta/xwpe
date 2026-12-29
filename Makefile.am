@@ -3008,6 +3008,7 @@ EXTRA_DIST = \
   tests/check-debug-command.sh \
   tests/check-debug-busy-keys.sh \
   tests/debug-busy-keys.allow \
+  tests/test_debug_arguments.py \
   tests/test_debugger_busy_keys.py \
   tests/check-debug-place.sh \
   tests/debug-place.allow \

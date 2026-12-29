@@ -10536,7 +10536,7 @@ static int e_d_args_words_ready(FENSTER *f, const char *dir)
  if (e_args_words_make(args, e_d_arguments_from(args), dir, &e_d_args_words,
                        why, sizeof why) == 0)
   return(0);
- snprintf(line, sizeof line, E_D_ARGS_UNREAD_FMT, why);
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_UNREAD_FMT, why);
  e_status_say_until_key(f, line);
  return(-1);
 }
@@ -10571,10 +10571,13 @@ static const char *e_d_args_folder_line(const char *args)
    *to++ = '\'';
   for (; *word; word++)
   {
-   if (*word == '\'')
-    to = stpcpy(to, "'\\''");
-   else
-    *to++ = *word;
+   if (*word == '\'')          /* '\'' : out of the quotes, a quote, in again */
+   {
+    *to++ = '\'';
+    *to++ = '\\';
+    *to++ = '\'';
+   }
+   *to++ = *word;
   }
   if (quoted)
    *to++ = '\'';
@@ -10632,7 +10635,7 @@ static int e_d_plan_args_told(WpeStartPlan *p, const char *starts)
 
  if (!args || from != WPE_FROM_FOLDER)
   return(WPE_FROM_USER);
- snprintf(line, sizeof line, E_D_RUN_LINE_FMT, starts, args);
+ (void)WPE_FMT_SHOWN(line, E_D_RUN_LINE_FMT, starts, args);   /* the value below is whole */
  wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
  wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
  return(from);
