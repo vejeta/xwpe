@@ -22,7 +22,6 @@
 #include "we_runhash.h"
 #include "we_startplan.h"
 #include "we_testseam.h"
-#include "we_utf8.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -2067,16 +2066,7 @@ static int host_errors_blank(const char *text, size_t n)
  */
 static size_t host_errors_whole(const wpe_host *h)
 {
- size_t n = h->errors_len, back;
- unsigned char c;
-
- for (back = 1; back < E_UTF8_MAX_BYTES && back <= n; back++) {
-  c = (unsigned char)h->errors_line[n - back];
-  if (e_utf8_is_continuation(c))
-   continue;
-  return (size_t)e_utf8_charlen(c) > back ? n - back : n;
- }
- return n;
+ return wpe_fmt_whole_len(h->errors_line, h->errors_len);
 }
 
 /** host_errors_bounded - Show @line of @n bytes, or say once that more was left out than a turn shows. */

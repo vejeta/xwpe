@@ -14,11 +14,11 @@ import glob
 import json
 import os
 import signal
-import time
 
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
 from test_ai_host_web_switch import WORD as STAND_WORD, Stand
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
@@ -30,7 +30,7 @@ TEXT = "int main(void){return 0;}\n"
 # for a WebFetch, "big" answers with a very long text, "refuse" ends at once when it is given --resume, "gate"
 # waits for gate.fifo before it answers.
 ENGINE_SCRIPT = r'''
-import json, os, sys, time
+import json, os, sys
 SESSION_WORD = {"one": "11111111-1111-4111-8111-111111111111", "two": "22222222-2222-4222-8222-222222222222"}
 OUT = OUT_DIR       # the stand-in keeps its notes beside the folder the editor works in, not in it
 def out(name):
@@ -61,14 +61,12 @@ def emit(obj):
     sys.stdout.flush()
 
 
-def errors(moment):                  # what a row gave for this moment, to the error stream; None waits at the gate, a number is a pause
+def errors(moment):                  # what a row gave for this moment, to the error stream; None waits at the gate
     if not os.path.exists(out(moment + ".json")):
         return
     for part in json.load(open(out(moment + ".json"))):
         if part is None:
             open(out("gate.fifo")).read()
-        elif isinstance(part, float):
-            time.sleep(part)
         else:
             os.write(2, part.encode("latin-1"))
 
@@ -694,7 +692,7 @@ def test_keys_answer_while_an_engine_writes_error_words_without_end(tmp_path):
 
 def _error_steps(ws, moment, *parts):
     """What the stand-in writes on its error stream at @moment ("turn", "rest" after its answer, "bye" when the
-    session is over): text as Latin-1 bytes, None waits at the gate, a number is a pause."""
+    session is over): text as Latin-1 bytes, None waits at the gate."""
     (ws / "notes.txt").write_text("ordinary notes\n")
     if not (ws / "gate.fifo").exists():
         os.mkfifo(str(ws / "gate.fifo"))
@@ -740,9 +738,12 @@ def test_a_slow_row_of_dots_does_not_use_up_the_lines_of_the_turn(tmp_path):
     that matter after them still have their place."""
     ws = tmp_path
     _mode(ws, "")
-    _error_steps(ws, "turn", *([".", 0.7] * 8 + ["\n", "THE-REASON\n"]))
+    _error_steps(ws, "turn", *([".", None] * 8 + ["\n", "THE-REASON\n"]))
     with _editor(ws, env_extra=_env(ws, "one")) as s:
-        _type_goal(s, GOAL, "THE-REASON")
+        _type_goal(s, GOAL)
+        for _dot in range(8):
+            s._drain(0.7)                         # longer than the first silence, shorter than the doubled ones
+            _release(s, ws / "gate.fifo")
         assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "\n".join(s.display())
         dots = [r for r in s.display() if "| ." in r]
         assert "THE-REASON" in _shown(s) and 1 <= len(dots) <= 4, "\n".join(s.display())
@@ -790,24 +791,11 @@ def test_an_engine_that_writes_only_blanks_and_ends_is_not_said_to_have_written(
         assert "with no word of its own (exit status 1)" in text, text
 
 
-def _state(pid):
-    """The state letter of a process, "gone" when there is none: one that has ended and whose parent has not asked
-    yet is a "Z"."""
-    try:
-        with open("/proc/%d/stat" % pid) as fh:
-            return fh.read().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return "gone"
-
-
 def _processor_share(s, seconds):
     """How much of one core the editor used while @seconds went by."""
-    def used():
-        fields = open("/proc/%d/stat" % s.proc.pid).read().rsplit(")", 1)[1].split()
-        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-    before, began = used(), time.monotonic()
+    before = procinfo.cpu_seconds(s.proc.pid)
     s._drain(seconds)
-    return (used() - before) / (time.monotonic() - began)
+    return (procinfo.cpu_seconds(s.proc.pid) - before) / seconds
 
 
 # @scenario SC-ai-agent-51
@@ -822,7 +810,7 @@ def test_a_program_that_writes_without_end_uses_no_core_of_the_editor_and_is_let
         assert wait_until(s, lambda: (ws / "left.pid").exists() and "ANSWER-1" in json.dumps(_talk_of_the_engine(ws)),
                           WAIT_S, what="the turn"), "\n".join(s.display())
         left = int((ws / "left.pid").read_text())
-        assert os.path.exists("/proc/%d" % left), "the stand-in left nothing behind"
+        assert gui_owner.process_running(left), "the stand-in left nothing behind"
         share = _processor_share(s, 3)
         assert share < 0.5, "the editor used %d %% of a core for words it drops" % (share * 100)
         s.key(ALT.AI)
@@ -831,8 +819,8 @@ def test_a_program_that_writes_without_end_uses_no_core_of_the_editor_and_is_let
         s.key("\x1b")
         assert wait_until(s, lambda: "session ended" in _shown(s), WAIT_S, what="the session's end"), \
             "\n".join(s.display())
-        assert wait_until(s, lambda: _state(left) in ("gone", "Z"), WAIT_S, what="the writer to be let go"), \
-            "the editor still reads a program of a session that is over: its state is %s" % _state(left)
+        assert wait_until(s, lambda: not gui_owner.process_running(left), WAIT_S, what="the writer to be let go"), \
+            "the editor still reads a program of a session that is over"
 
 
 # @scenario SC-ai-agent-51

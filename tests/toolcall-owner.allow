@@ -48,7 +48,8 @@ T3|we_ai_instr.c|instr_list_end|text|1|fixed|a list that could not be made is a 
 T3|we_ai_instr.c|wpe_ai_instr_changed|told|1|fixed|nothing told is a NUL at 0
 T3|we_ai_egress.c|egress_split_target|host|1|checked|a refused target leaves the host empty (host[0] of a room the caller sizes), never a prefix
 T3|we_ai_host.c|wpe_host_start|err|1|fixed|no reason yet is a NUL at 0
-T2|we_ai_host.c|host_errors_say|part|1|checked|a part of the line read so far, never longer than that line's room, ended with a NUL at its own length
+T2|we_ai_host.c|host_errors_say|part|2|checked|a part of the line read so far, never longer than that line's room, ended with a NUL at its own length
+T2|we_ai_host.c|host_errors_say|errors_line|1|checked|what stands behind the shown part moves to the front of its own room
 T2|we_ai_host.c|host_errors_take|errors_line|1|checked|the engine's error words, never a tool line: a line as long as the room is shown before the next byte, in parts, nothing cut
 T2|we_ai_http.c|ai_http_begin|host|1|checked|the parser refuses a host longer than this array, and the connection's array is as large
 T2|we_ai_http.c|ai_http_get_advance|why|1|fixed|no reason yet is a NUL at 0
