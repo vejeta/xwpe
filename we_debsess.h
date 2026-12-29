@@ -688,10 +688,10 @@ typedef enum
 /**
  * e_ds_jdb_run_state - Has the program stopped, and has jdb said all it says
  * about it?
- * @commands: the commands jdb was sent in this run, with the one that let
- * the program go.  Each is answered with one prompt and an event ends with
- * one more, so a stop is reported when all of them are read and none is
- * left to be taken for the end of a later answer.
+ * @commands: the commands jdb has answered in this run, with the one that
+ * let the program go.  Each answer has one prompt and an event ends with one
+ * more, so a stop is reported when all of them are read and none is left to
+ * be taken for the end of a later answer.
  */
 E_DS_JDB_RUN_STATE e_ds_jdb_run_state(const E_DS_JDB_RUN *r, int commands);
 
