@@ -240,7 +240,8 @@ def test_a_kept_line_that_stopped_being_true_does_not_come_back_under_the_note(t
     debugger drops its line; when the paste ends the row does not say again
     that the program runs."""
     flag = tmp_path / "go"
-    src = "import os\na = 1\nwhile not os.path.exists(%r): pass\nb = 2\nprint(b)\n" % str(flag)
+    # its name alone: with a long path the line would stand on two rows, and Down would stop short
+    src = "import os\na = 1\nwhile not os.path.exists(%r): pass\nb = 2\nprint(b)\n" % flag.name
     running = "The program is running"
     with WpeSession(str(tmp_path), src, filename="p.py", wait=2.0, cols=100) as s:
         s.key("\033[B", delay=0.2)
