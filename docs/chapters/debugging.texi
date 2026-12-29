@@ -1235,10 +1235,18 @@ debugged program itself does is not checked: the box says @samp{This
 runs the folder's own program.}  A Python program you debug still
 imports the folder's own modules.
 
-The program's @code{Arguments} go on the debugger's run command
-(@samp{r @var{arguments}}), and gdb starts the program through a shell.
-When the @file{xwperc} of the folder you started in sets them, the box
-shows the run command they make under @samp{Then runs:} first.  A file
+The program gets the same @code{Arguments} as with Ctrl-F9, in every
+language: your own text is read as the shell reads it (quotes, @samp{*},
+@samp{$HOME}).  They go on gdb's run command (@samp{r @var{arguments}}),
+and the other debuggers get the words when they start the program.  A
+redirection (@samp{< file}) works under gdb, dbx, xdb and sdb only; the
+others do not carry it out, and never write to a file that exists.  a68g
+counts its own words too: the program's first argument is the
+@code{argv} that follows @samp{--}, which the editor writes for you.
+When the @file{xwperc} of the folder you started in sets the Arguments,
+the box shows them first, and what they are handed to under
+@samp{Then runs:}; they are plain words, cut at the blanks, and
+@samp{Use mine} starts the program with your own.  A file
 named like an option (@file{-command=x.c} builds @file{-command=x.e})
 reaches the debugger as @file{./-command=x.e}, a program.  A value with
 a line break (a project file's watch or breakpoint, Arguments, a file
@@ -1449,7 +1457,7 @@ packages.
 While jdb waits for it the waiting line in Messages says
 @samp{jdb starting the Java VM}; Esc ends both.  A JVM that cannot
 start says why in Messages (@samp{Could not find or load main class P},
-for one) and the session ends.  Program arguments are not passed.
+for one) and the session ends.
 
 @item
 @strong{Slower startup}: the JVM takes 2--3 seconds to initialise, and

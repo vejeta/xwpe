@@ -73,6 +73,7 @@ struct e_bsp_session {
  e_dap_reader rd;             /* incoming frame reassembly (reused from DAP)*/
  int          id;             /* JSON-RPC id counter                       */
  WpeSessEnd   end;            /* how the session ended (we_sessend.c)      */
+ struct json_object *program_args; /* the main class's arguments, or NULL */
  int          input_lost;     /* a message could not be handed to it       */
  int          eof;            /* its output has ended                      */
  /* The one request out, for the start's chain. */
@@ -1163,6 +1164,17 @@ static int bsp_mains_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return E_D_STEP_NEXT;
 }
 
+void e_bsp_set_arguments(e_bsp_session *b, char *const words[])
+{
+ int i;
+
+ if (!b || !words || !words[0] || b->program_args)
+  return;
+ b->program_args = json_object_new_array();
+ for (i = 0; words[i]; i++)
+  json_object_array_add(b->program_args, json_object_new_string(words[i]));
+}
+
 /** bsp_debug_cmd - debugSession/start for the main class. */
 static int bsp_debug_cmd(char *cmd, size_t n, void *ctx)
 {
@@ -1172,7 +1184,9 @@ static int bsp_debug_cmd(char *cmd, size_t n, void *ctx)
  json_object_object_add(args, "dataKind", json_object_new_string("scala-main-class"));
  data = json_object_new_object();
  json_object_object_add(data, "class", json_object_new_string(b->mainclass));
- json_object_object_add(data, "arguments", json_object_new_array());
+ json_object_object_add(data, "arguments",
+                        b->program_args ? json_object_get(b->program_args)
+                                        : json_object_new_array());
  json_object_object_add(data, "jvmOptions", json_object_new_array());
  json_object_object_add(data, "environmentVariables", json_object_new_array());
  json_object_object_add(args, "data", data);
@@ -1522,6 +1536,8 @@ static void bsp_close_now(e_bsp_session *b)
  wpe_child_end_detached(&b->launcher, SIGTERM);
  e_dap_reader_free(&b->rd);
  wpe_startplan_free(b->plan);
+ if (b->program_args)
+  json_object_put(b->program_args);
  free(b);
 }
 

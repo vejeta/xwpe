@@ -10446,7 +10446,8 @@ static void e_d_plan_words(WpeStartPlan *p, const char *operand)
 /**
  * e_d_run_takes_arguments - Does this debugger's run command carry the
  * program's Arguments (e_deb_run)?
- * Return: 1 for gdb, dbx, xdb and sdb; pdb, jdb and a68g run without them.
+ * Return: 1 for gdb, dbx, xdb and sdb; pdb, jdb's VM and a68g are started
+ * with them.
  */
 static int e_d_run_takes_arguments(void)
 {
@@ -10463,6 +10464,23 @@ static const char *e_d_run_word(void)
  return(E_D_RUN_WORD);
 }
 
+/* The user answered "Use mine": this session's program gets his own Arguments,
+   never the folder's. */
+static int e_d_args_own;
+static int e_d_args_choose_words(FENSTER *f, int own);
+/* The words of the program's Arguments (e_d_args_words_ready). */
+static e_args_words e_d_args_words;
+/* The program that runs jdb's debuggee, and a debug adapter's request that
+   starts its program, as the box names what the Arguments go to. */
+#define E_D_JDB_JAVA        "java"
+#define E_D_DAP_LAUNCH_WORD "launch"
+#define E_D_OWN_ARGS_TEXT   "your own Arguments"
+#define E_D_ARGS_WHY_MAX    160
+#define E_D_ARGS_UNREAD_FMT "Not started: the Arguments cannot be read (%s)"
+/* The bytes a shell reads as themselves. */
+#define E_D_ARGS_PLAIN \
+ "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-"
+
 /**
  * e_d_arguments - The program's Arguments, the one place the debugger reads
  * them.
@@ -10472,9 +10490,152 @@ static const char *e_d_arguments(void)
 {
  const char *args = e_prog.arguments;
 
+ if (args && args[0] && e_d_args_own &&
+     e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args) == WPE_FROM_FOLDER)
+  args = e_opt_own_value(E_D_PLAN_KEY_ARGS);
  if (!args || !args[0])
   return(NULL);
  return(args);
+}
+
+/**
+ * e_d_arguments_from - Whose the Arguments in force are.
+ * @args: what e_d_arguments gave.
+ * Return: WPE_FROM_*; the user's after "Use mine".
+ */
+static int e_d_arguments_from(const char *args)
+{
+ if (!args || e_d_args_own)
+  return(WPE_FROM_USER);
+ return(e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args));
+}
+
+/**
+ * e_d_args_words_ready - Make the words the program gets of the Arguments in
+ * force (e_d_args_words), for a debugger that is handed words.
+ * @f: the window, for the status row; @dir: the folder the program runs in,
+ * or NULL.
+ *
+ * The words are those of Run.  Arguments with a line break start nothing, and
+ * neither does a text the shell cannot read; the status row says why.
+ * Return: 0, or -1 when the program may not be started.
+ */
+static int e_d_args_words_ready(FENSTER *f, const char *dir)
+{
+ const char *args = e_d_arguments();
+ char why[E_D_ARGS_WHY_MAX], line[E_D_LINE_MAX];
+
+ e_args_words_free(&e_d_args_words);
+ if (!args)
+  return(0);
+ if (!wpe_startplan_line_ok(args))
+ {
+  (void)e_d_sendable(f, args, E_D_NOT_SENT_ARGS);
+  return(-1);
+ }
+ if (e_args_words_make(args, e_d_arguments_from(args), dir, &e_d_args_words,
+                       why, sizeof why) == 0)
+  return(0);
+ snprintf(line, sizeof line, E_D_ARGS_UNREAD_FMT, why);
+ e_status_say_until_key(f, line);
+ return(-1);
+}
+
+/**
+ * e_d_args_folder_line - A folder's Arguments for gdb's run command: the
+ * words Run gives the program, each quoted when the shell gdb starts the
+ * program through would read more than a word in it.
+ * @args: the folder's text.
+ * Return: the text, valid until the next call, or NULL out of memory.
+ */
+static const char *e_d_args_folder_line(const char *args)
+{
+ static char *line = NULL;
+ char why[E_D_ARGS_WHY_MAX], *to;
+ const char *word;
+ e_args_words words;
+ int i, quoted;
+
+ free(line);
+ /* at most four bytes for one ('), and two quotes and a blank for a word */
+ line = malloc(strlen(args) * 7 + 1);
+ if (!line || e_args_words_make(args, WPE_FROM_FOLDER, NULL, &words, why, sizeof why))
+  return(NULL);
+ for (to = line, i = 0; i < words.n; i++)
+ {
+  word = words.word[i];
+  quoted = word[strspn(word, E_D_ARGS_PLAIN)] != '\0';
+  if (i)
+   *to++ = ' ';
+  if (quoted)
+   *to++ = '\'';
+  for (; *word; word++)
+  {
+   if (*word == '\'')
+    to = stpcpy(to, "'\\''");
+   else
+    *to++ = *word;
+  }
+  if (quoted)
+   *to++ = '\'';
+ }
+ *to = '\0';
+ e_args_words_free(&words);
+ return(line);
+}
+
+/**
+ * e_d_run_line_arguments - The Arguments as the run command carries them.
+ * Return: the text, or NULL when there are none.
+ */
+static const char *e_d_run_line_arguments(void)
+{
+ const char *args = e_d_arguments();
+
+ if (e_deb_type == DEB_GDB && args && e_d_arguments_from(args) == WPE_FROM_FOLDER &&
+     wpe_startplan_line_ok(args))
+  return(e_d_args_folder_line(args));
+ return(args);
+}
+
+/**
+ * e_d_plan_args_words - Put the program's words behind its name on the
+ * debugger's command line (pdb, a68g).
+ * @p: the plan; @from: whose they are.
+ *
+ * Python hands all that follows the script to it.  a68g reads options behind
+ * the file too, up to a "--".
+ */
+static void e_d_plan_args_words(WpeStartPlan *p, int from)
+{
+ int i;
+
+ if (e_deb_type == DEB_A68G && e_d_args_words.n && e_args_need_end_mark("a68g", e_d_args_words.word[0]))
+  e_d_plan_word(p, E_ARGS_END_MARK, WPE_WORD_OPTION, WPE_FROM_EDITOR);
+ for (i = 0; i < e_d_args_words.n; i++)
+  wpe_startplan_word(p, e_d_args_words.word[i], WPE_WORD_TEXT, from,
+                     from == WPE_FROM_FOLDER ? E_D_PLAN_SOURCE_ARGS : NULL);
+}
+
+/**
+ * e_d_plan_args_told - Tell the plan of Arguments that no command line of it
+ * carries (jdb's VM, a debug adapter's launch): a folder's are shown and
+ * asked about, and an answer holds for these Arguments alone.
+ * @p: the plan; @starts: what they are handed to, for the box.
+ * Return: the Arguments' origin, WPE_FROM_*.
+ */
+static int e_d_plan_args_told(WpeStartPlan *p, const char *starts)
+{
+ const char *args = e_d_arguments();
+ int from = e_d_arguments_from(args);
+ char line[E_D_LINE_MAX];
+
+ if (!args || from != WPE_FROM_FOLDER)
+  return(WPE_FROM_USER);
+ snprintf(line, sizeof line, E_D_RUN_LINE_FMT, starts, args);
+ wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
+ return(from);
 }
 
 /**
@@ -10482,19 +10643,28 @@ static const char *e_d_arguments(void)
  * the plan's input: a folder's Arguments are shown and asked about, and no
  * Arguments with a line break are ever sent.
  * @p: the plan.
+ * pdb and a68g get them as words of their own command line, and jdb's VM is
+ * started with them.
  * Return: the Arguments' origin, WPE_FROM_*.
  */
 static int e_d_plan_arguments(WpeStartPlan *p)
 {
- const char *args = e_d_arguments();
+ const char *args = e_d_arguments(), *sent;
  char line[E_D_LINE_MAX];
- int from;
+ int from = e_d_arguments_from(args);
 
- if (!e_d_run_takes_arguments() || !args)
+ if (!args)
   return(WPE_FROM_USER);
- from = e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args);
- snprintf(line, sizeof line, E_D_RUN_LINE_FMT, e_d_run_word(), args);
- wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ if (e_deb_type == DEB_JDB)
+  return(e_d_plan_args_told(p, E_D_JDB_JAVA));
+ if (e_d_run_takes_arguments())
+ {
+  sent = e_d_run_line_arguments();
+  snprintf(line, sizeof line, E_D_RUN_LINE_FMT, e_d_run_word(), sent ? sent : args);
+  wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ }
+ else if (p->nword && p->word[p->nword - 1].role == WPE_WORD_OPERAND)
+  e_d_plan_args_words(p, from);        /* never the first word after "-m pdb" */
  if (from == WPE_FROM_FOLDER)
   wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
  return(from);
@@ -10729,9 +10899,55 @@ static const char *e_d_own_text(int type, int folder_chose)
 }
 
 /**
+ * e_d_args_are_folders - Did the start folder set the Arguments in force?
+ */
+static int e_d_args_are_folders(void)
+{
+ const char *args = e_d_arguments();
+
+ return(args && e_d_arguments_from(args) == WPE_FROM_FOLDER);
+}
+
+/**
+ * e_d_args_choose - Take the Arguments in force (@own 0) or the user's own
+ * (1) for the session.
+ * @f: the source window.
+ *
+ * Their words are made for a debugger that is started with them; a run
+ * command carries the text itself.
+ * Return: 0, or -1 when the program may not be started (said).
+ */
+static int e_d_args_choose(FENSTER *f, int own)
+{
+ if (!e_d_run_takes_arguments())
+  return(e_d_args_choose_words(f, own));
+ e_d_args_own = own;
+ return(0);
+}
+
+/**
+ * e_d_args_choose_words - e_d_args_choose for a debug adapter too, whose
+ * launch carries the words.
+ * Return: as e_d_args_choose.
+ */
+static int e_d_args_choose_words(FENSTER *f, int own)
+{
+ char *dir;
+ int rc;
+
+ e_d_args_own = own;
+ dir = e_build_dir(f);
+ rc = e_d_args_words_ready(f, dir);
+ if (dir)
+  FREE(dir);
+ return(rc);
+}
+
+/**
  * e_d_plan_offers_own - Is there a start of the user's own to offer?
  * @p: the plan.
  *
+ * A folder's Arguments are left out of it: the program gets the user's own.
  * For a debugger that starts apart, when the folder holds a start-up file
  * the plan lists: the contained start without the editor's load lines is
  * the user's own.  (A debugger the folder chose is offered against the user's
@@ -10741,7 +10957,9 @@ static const char *e_d_own_text(int type, int folder_chose)
  */
 static int e_d_plan_offers_own(const WpeStartPlan *p)
 {
- return(wpe_startplan_is_apart(p) && e_d_plan_reads_first(p) != NULL);
+ if (e_d_plan_reads_first(p))
+  return(wpe_startplan_is_apart(p));
+ return(e_d_args_are_folders());
 }
 
 /**
@@ -10755,6 +10973,9 @@ static int e_d_plan_offers_own(const WpeStartPlan *p)
 static int e_d_plan_set_own(FENSTER *f, WpeStartPlan *p, const char *operand,
                             E_STARTPLAN_SHOW *show)
 {
+ WpeStartPlan *own;
+ int reads;
+
  show->own = NULL;
  if (e_d_deb_origin == WPE_FROM_FOLDER)
  {
@@ -10765,8 +10986,13 @@ static int e_d_plan_set_own(FENSTER *f, WpeStartPlan *p, const char *operand,
  }
  if (!e_d_plan_offers_own(p))
   return(0);
- wpe_startplan_set_own(p, e_d_plan_make(f, operand, 1));
- show->own = e_d_own_text(e_deb_type, 0);
+ reads = e_d_plan_reads_first(p) != NULL;
+ own = e_d_args_choose(f, 1) == 0 ? e_d_plan_make(f, operand, 1) : NULL;
+ (void)e_d_args_choose(f, 0);
+ if (!own)
+  return(0);
+ wpe_startplan_set_own(p, own);
+ show->own = reads ? e_d_own_text(e_deb_type, 0) : E_D_OWN_ARGS_TEXT;
  return(0);
 }
 
@@ -10797,6 +11023,8 @@ static WpeStartPlan *e_d_plan_approved(FENSTER *f, const char *prog, int *use_ow
  operand[0] = '\0';
  if (prog && prog[0] && wpe_startplan_operand(operand, sizeof operand, NULL, prog))
   return(NULL);
+ if (e_d_args_choose(f, 0))
+  return(NULL);
  if (!(p = e_d_plan_make(f, operand, 0)))
   return(NULL);
  swaps = e_d_plan_set_own(f, p, operand, &show);
@@ -10810,6 +11038,8 @@ static WpeStartPlan *e_d_plan_approved(FENSTER *f, const char *prog, int *use_ow
   FREE(shown);
  if (verdict == WPE_STARTCMD_USE_OWN && swaps)
   *use_own_debugger = 1;
+ else if (verdict == WPE_STARTCMD_USE_OWN && e_d_args_choose(f, 1))
+  verdict = WPE_STARTCMD_CANCEL;
  if (verdict == WPE_STARTCMD_CANCEL || *use_own_debugger)
  {
   wpe_startplan_free(p);
@@ -10924,7 +11154,6 @@ static void e_d_pty_slave_close(void)
  * end of the session.
  */
 
-#define E_D_JDB_JAVA      "java"
 #define E_D_JDB_AGENT_FMT \
  "-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:%d"
 #define E_D_JDB_AGENT_MAX 128
@@ -11112,7 +11341,9 @@ static int e_d_jdb_vm_await_end(void)
  * The java beside jdb (the user's), the editor's agent option, and the
  * class of the file the user debugs; it runs in the build's folder and runs
  * the folder's own program, which the plan says.  A class named like an
- * option is no class java could run, and is never handed to it.
+ * option is no class java could run, and is never handed to it.  The
+ * program's words follow the class, where java reads no option; a folder's
+ * were asked about at the session's start (e_d_plan_args_told).
  * Return: the judged plan (the caller frees it), or NULL when nothing may
  * start.
  */
@@ -11130,6 +11361,7 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
   wpe_startplan_free(p);
   return(NULL);
  }
+ e_d_plan_args_words(p, WPE_FROM_USER);
  p->honest = 1;
  wpe_startplan_judge(p);
  return(p);
@@ -13341,17 +13573,18 @@ static void e_d_dap_set_program_origin(const e_d_dap_lang *lang)
 /**
  * e_d_dap_plan_file - Name the folder file a debug adapter's answer is kept
  * for.
- * @p: the plan.
+ * @p: the plan; @args_from: whose the program's Arguments are.
  *
- * The start folder's xwperc when it placed the program the adapter loads, so
- * the answer is remembered for that folder; else the start-up file the
- * adapter's working folder holds, as before.
+ * The start folder's xwperc when it placed the program the adapter loads or
+ * set its Arguments, so the answer is remembered for that folder; else the
+ * start-up file the adapter's working folder holds, as before.
  */
-static void e_d_dap_plan_file(WpeStartPlan *p)
+static void e_d_dap_plan_file(WpeStartPlan *p, int args_from)
 {
  const WpeStartPath *reads = e_d_plan_reads_first(p);
 
- if (e_d_prog_origin == WPE_FROM_FOLDER && e_opt_start_folder())
+ if ((e_d_prog_origin == WPE_FROM_FOLDER || args_from == WPE_FROM_FOLDER) &&
+     e_opt_start_folder())
   wpe_startplan_set_file(p, E_STARTCMD_XWPERC, e_opt_start_folder());
  else if (reads && p->cwd)
   wpe_startplan_set_file(p, reads->path, p->cwd);
@@ -13388,7 +13621,7 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
   wpe_startplan_adapter_run(p, tool);
  }
  wpe_startplan_adapter_terminal(p, tool, e_d_pty_slave_name);
- e_d_dap_plan_file(p);
+ e_d_dap_plan_file(p, e_d_plan_args_told(p, E_D_DAP_LAUNCH_WORD));
  p->honest = 1;
  return(p);
 }
@@ -13408,13 +13641,18 @@ static const char *e_d_dap_plan_set_own(WpeStartPlan *p, char *const argv[], con
                                         const char *program)
 {
  WpeStartPlan *own;
- const char *words;
+ const char *words = E_D_OWN_ARGS_TEXT;
+ int reads = e_d_plan_reads_first(p) != NULL;
 
- if (!e_d_plan_reads_first(p))
+ if (!reads && !e_d_args_are_folders())
   return(NULL);
- if (!(own = e_d_dap_plan_make(argv, cwd, program, 1)))
+ e_d_args_own = 1;
+ own = e_d_dap_plan_make(argv, cwd, program, 1);
+ e_d_args_own = 0;
+ if (!own)
   return(NULL);
- words = wpe_startplan_adapter_own(own, e_d_dap_tool(argv[0]));
+ if (reads)
+  words = wpe_startplan_adapter_own(own, e_d_dap_tool(argv[0]));
  if (!words)
  {
   wpe_startplan_free(own);
@@ -13457,6 +13695,9 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  if (shown)
   FREE(shown);
+ if (verdict == WPE_STARTCMD_USE_OWN &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 1))
+  verdict = WPE_STARTCMD_CANCEL;
  if (verdict != WPE_STARTCMD_CANCEL)
   return(p);
  e_d_dap_plan_cancelled = 1;
@@ -13515,6 +13756,11 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  e_d_dap_plan_cancelled = 0;
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
+ if (e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 0))
+ {
+  e_d_dap_plan_cancelled = 1;        /* the status row says why */
+  return(NULL);
+ }
  if (e_d_dap_takes_terminal(adapter[0]))
   e_d_pty_open();
  if (lang->stdio)
@@ -13523,6 +13769,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
   s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
  if (!s)
   e_d_pty_close();
+ e_dap_set_arguments(s, e_d_args_words.word);
  if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
   e_dap_set_lldb(s);
  if (e_d_dap_takes_terminal(adapter[0]))
@@ -14149,8 +14396,31 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
  wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, from, source);
  for (i = 1; argv[i]; i++)
   wpe_startplan_word(p, argv[i], WPE_WORD_TEXT, from, source);
+ (void)e_d_plan_args_told(p, E_D_DAP_LAUNCH_WORD);
  p->honest = 1;
  return(p);
+}
+
+/**
+ * e_d_bsp_plan_set_own - Offer the user's own Arguments in place of a
+ * folder's, for a build server that is the user's own.
+ * @p: the plan; the rest as e_d_bsp_plan_make.
+ * Return: what the box names that start by, or NULL when there is none.
+ */
+static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, const char *file,
+                                        char *const *argv, int from)
+{
+ WpeStartPlan *own;
+
+ if (from != WPE_FROM_USER || !e_d_args_are_folders())
+  return(NULL);
+ e_d_args_own = 1;
+ own = e_d_bsp_plan_make(rootdir, file, argv, from);
+ e_d_args_own = 0;
+ if (!own)
+  return(NULL);
+ wpe_startplan_set_own(p, own);
+ return(E_D_OWN_ARGS_TEXT);
 }
 
 /**
@@ -14163,7 +14433,7 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
  * folder and command, as a folder's compiler is.  The very file and command
  * the editor's own setup-ide wrote at the user's key are his and start
  * without a question.  There is no build server of the user's own to start
- * instead, so "Use mine" is not offered.
+ * instead, so "Use mine" is offered for a folder's Arguments only.
  * Return: the plan answered for (we_bsp.c frees it), or NULL to start nothing.
  */
 static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *const *argv)
@@ -14185,9 +14455,12 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  show.who = E_D_BSP_WHO;
  show.what = E_D_BSP_WHAT;
  show.shown = text;
- show.own = NULL;
+ show.own = e_d_bsp_plan_set_own(p, rootdir, file, argv, from);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
+ if (verdict == WPE_STARTCMD_USE_OWN && show.own &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 1) == 0)
+  return(p);
  if (verdict == WPE_STARTCMD_RUN)
   return(p);
  wpe_startplan_free(p);
@@ -14217,7 +14490,12 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_d_bsp.timer[i] = E_D_BSP_NO_TIMER;
  e_d_bsp.held = e_d_bsp.ready = e_d_bsp.ok = 0;
  e_bsp_set_planner(e_d_bsp_plan);
- e_d_bsp.b = e_bsp_start_async(dir, &e_d_bsp.io, e_d_bsp_done, NULL,
+ if (e_d_args_choose_words(f, 0))
+ {
+  e_d_resume_drop();
+  return(-1);
+ }
+ e_d_bsp.b =e_bsp_start_async(dir, &e_d_bsp.io, e_d_bsp_done, NULL,
                                err, sizeof err);
  if (!e_d_bsp.b)
  {
@@ -14225,6 +14503,7 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_error(err[0] ? err : E_D_BSP_FAILED_LINE, 0, f->fb);
   return(-1);
  }
+ e_bsp_set_arguments(e_d_bsp.b, e_d_args_words.word);
  e_d_bsp.fd = e_d_bsp.said_fd = E_D_BSP_NO_FD;
  if (e_d_bsp_watch_launcher() != 0)
  {
@@ -18542,7 +18821,7 @@ static int e_d_run_hand_over_continue(FENSTER *f, const E_D_RUN_OPS *ops,
  */
 static int e_d_run_arguments(FENSTER *f, const char **args)
 {
- *args = e_d_arguments();
+ *args = e_d_run_line_arguments();
  if (*args && !e_d_sendable(f, *args, E_D_NOT_SENT_ARGS))
  {
   *args = NULL;
@@ -18589,7 +18868,7 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
   return(wpe_fmt_whole(out, n, "c\n"));
  }
  /* jdb: the VM the editor started is already connected and held at its
-    start; "cont" lets it run.  No arguments reach the program. */
+    start, with the program's Arguments; "cont" lets it run. */
  if (e_deb_type == DEB_JDB)
   return(wpe_fmt_whole(out, n, "cont\n"));
  /* pdb: the program is already loaded and paused at line 1; "continue"

@@ -69,6 +69,9 @@ long e_bsp_silence_act_ms(void);
 e_bsp_session *e_bsp_start_async(const char *workdir, const E_D_REQ_IO *io,
                                  e_bsp_started_fn done, void *ctx,
                                  char *errbuf, size_t errsz);
+/* The words the program is debugged with, @words NULL-ended (copied), or NULL
+ * for none.  Call it right after e_bsp_start_async(). */
+void e_bsp_set_arguments(e_bsp_session *b, char *const words[]);
 int  e_bsp_fd(const e_bsp_session *b);
 /* The launcher's error stream: watch it too, and call e_bsp_drain_said when it
  * is readable, so a launcher that says a great deal never blocks on its own
