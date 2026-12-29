@@ -413,6 +413,10 @@ static void e_d_gm_deliver_overlong(const char *head, size_t kept,
 static void e_d_ga_run_begins(void);         /* the program runs again */
 static int  e_d_ga_pause_takes_sync(FENSTER *f);
 static int  e_d_ga_go_pending(void);         /* a run waits for gdb's answers */
+static int  e_d_ga_setting_up(void);         /* the debugger is told its settings */
+static int  e_d_session_on_its_way(void);    /* from his key to the session set up */
+static void e_d_way_given_up(void);          /* it ended without a session */
+static void e_d_gg_send_kept_pause(FENSTER *f);
 static void e_d_ga_owe_settle(int owed);     /* interrupts gdb may answer */
 static int  e_d_ga_at_stop(void);            /* gdb stopped, nothing asked */
 static int  e_d_ga_brk_sync(ECNT *cn);       /* tell gdb the list's changes */
@@ -2950,7 +2954,8 @@ static FENSTER *e_d_run_window(ECNT *cn)
  *
  * Go to cursor pressed before any session first runs to the start of main,
  * like any first command; the user gets the cursor's line, as in Borland,
- * not a stop on the way.  A session the stop ended is left alone.
+ * not a stop on the way.  A session the stop ended is left alone, and so is
+ * a program he paused before it had started.
  */
 static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 {
@@ -2959,6 +2964,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  e_d_run.goto_line = 0;
  if (line <= 0 || e_d_swtch < 3 || !ops->run_to_line)
   return;
+ if (e_d_pause_kept)
+  return;                        /* he pressed Pause behind it: this stop is the Pause's */
  ops->run_to_line(e_d_run_window(cn), line);
 }
 
@@ -2976,6 +2983,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " The program could not be interrupted"
 #define E_D_PAUSING_LINE \
  " Pausing the program"
+#define E_D_PAUSE_AT_START_LINE \
+ " Pause asked: the program stops as soon as it starts"
 #define E_D_PAUSING_PYTHON_LINE \
  " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
 #define E_D_PAUSE_LATE_LINE \
@@ -4504,21 +4513,16 @@ int e_d_say_no_session(FENSTER *f)
  * e_d_say_no_program - Tell the user a command has no program to act on.
  * @f: the window on top.
  *
- * Pause and the commands that act on the program itself find two states
- * with nothing to do: a session whose program is still being compiled, and
- * no session at all.  Each says its own line here, in the entry every way in
- * runs through, so the answer to the state never depends on the key that
- * asked, and a command's own refusal has no state of the session to name.
+ * Pause asks here, in the entry every way in runs through, so the answer never
+ * depends on the key that asked.  A session on its way will have a program,
+ * and Pause is kept for it: only with no session at all is the line said.
  * Return: 1 when there is no program and the line was said, else 0.
  */
 int e_d_say_no_program(FENSTER *f)
 {
- if (e_d_session_runs())
+ if (e_d_session_on_its_way())
   return(0);
- if (!e_d_compile_busy())
-  return(e_d_say_no_session(f));
- e_status_say_until_key(f, E_SAY_DEBUG_COMPILING);
- return(1);
+ return(e_d_say_no_session(f));
 }
 
 /**
@@ -4541,7 +4545,10 @@ int e_d_quit_entry(FENSTER *f)
  return(e_d_quit_his(f));
 }
 
-/** Debug > Interrupt, and Ctrl-G I: pause the program, or say why there is none. */
+/**
+ * Debug > Interrupt, and Ctrl-G I: pause the program, or say why there is none.
+ * A session on its way counts as one: its program is stopped where it starts.
+ */
 int e_d_pause_command(FENSTER *f)
 {
  if (e_d_say_no_program(f))
@@ -14798,13 +14805,17 @@ static const E_D_RUN_OPS *e_d_dap_run_ops(void)
  * The adapter was started without waiting for the stop, so the program
  * is on its way to it; the editor keeps its keys until it gets there,
  * however long that is.  The adapter may have written the stop with its
- * last answer to the start, so it is read once at once.
+ * last answer to the start, so it is read once at once.  A Pause pressed on
+ * the way shows that stop whatever the command was; a language that stops at
+ * no start of its own (Scala) is interrupted instead.
  * Return: 0, or the end of the session.
  */
 static int e_d_dap_take_first_run(FENSTER *f, int kind)
 {
  int ret;
 
+ if (e_d_pause_kept)
+  kind = E_D_DAP_ON_STOP_SHOW;
  g_dap_first = 0;
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
@@ -14814,6 +14825,8 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
  ret = e_d_run_hand_over(f, e_d_dap_run_ops(), 0);
  if (e_d_run_going())
   e_d_run_on_answer(g_dap_run_fd, NULL);
+ if (!g_dap_entry_func)
+  e_d_gg_send_kept_pause(f);
  return(ret);
 }
 
@@ -15037,8 +15050,9 @@ static int e_d_resume_arg = 0;
 static void e_d_resume_drop(void)
 {
  e_d_resume_cmd = NULL;
+ e_d_way_given_up();
  if (!e_d_swtch)
-  e_d_built_forget();           /* the next start takes the sources as they are then */
+  e_d_built_forget();          /* the next start takes the sources as they are then */
 }
 static int e_d_build_done = 0;     /* the build for this start has succeeded */
 
@@ -15071,6 +15085,8 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
 
  (void)data;
  e_d_resume_cmd = NULL;
+ if (result)
+  e_d_way_given_up();
  if (result || !cmd)
   return;
  if (e_d_swtch || e_d_start_busy())
@@ -15268,6 +15284,84 @@ int e_d_start_busy(void)
  return(e_d_start.active);
 }
 
+/* ---- a session on its way ----
+
+   From the key that asks for a session (Run, a step, Go to cursor) until the
+   debugger is set up there is no program yet: it is built or compiled, the
+   build server answers, the debugger starts, it is told its settings.  Pause
+   means the same in all of them, so all of them are one state here. */
+
+static int e_d_way_pause;            /* Pause was pressed while the session was on its way */
+
+/**
+ * e_d_session_on_its_way - Was a session asked for that is not set up yet?
+ *
+ * What the user gets: Pause works from the moment he pressed Run, whatever
+ * the editor waits for just then.  A build of his own (F9) is no session's.
+ * Return: 1 from his key until the debugger is set up or the start given up.
+ */
+static int e_d_session_on_its_way(void)
+{
+ if (e_d_start.active || e_d_ga_setting_up() || e_d_compile_busy())
+  return(1);
+ if (!e_d_build_starts_session())
+  return(0);
+ return(e_build_busy() || e_d_bsp_busy() ||
+        e_scala_setup_busy(&e_scala_setup_dap, NULL));
+}
+
+/**
+ * e_d_way_begins - A key that may start a session was pressed: a Pause kept
+ * for an earlier start, which was given up (a compile error, a refused start,
+ * Esc), is not this one's.
+ *
+ * The same command run again by the editor, its build done, is no new key.
+ */
+static void e_d_way_begins(void)
+{
+ if (e_d_key_applying || e_d_session_on_its_way())
+  return;
+ e_d_way_pause = 0;
+}
+
+/**
+ * e_d_way_given_up - The start ended without a session: a Pause kept for it
+ * is forgotten, and the row no longer promises a stop.
+ */
+static void e_d_way_given_up(void)
+{
+ if (!e_d_way_pause)
+  return;
+ e_d_way_pause = 0;
+ e_status_drop_held_line(E_D_PAUSE_AT_START_LINE);
+}
+
+/**
+ * e_d_pause_on_the_way - Pause pressed while the session is on its way: there
+ * is no program to interrupt, so the press is kept and the program stops
+ * where it starts.
+ * @f: the window the key was pressed in.
+ * Return: 1 when Pause was kept here.
+ */
+static int e_d_pause_on_the_way(FENSTER *f)
+{
+ if (!e_d_session_on_its_way())
+  return(0);
+ e_d_way_pause = 1;
+ e_d_pause_say(f, E_D_PAUSE_AT_START_LINE);
+ return(1);
+}
+
+/**
+ * e_d_way_ends - The session is set up: hand a Pause pressed on the way to
+ * the run that goes out now (e_d_gg_hand_over, e_d_dap_take_first_run).
+ */
+static void e_d_way_ends(void)
+{
+ e_d_pause_kept = e_d_way_pause;
+ e_d_way_pause = 0;
+}
+
 /**
  * e_d_start_ending - Is the start's end already on its way?
  *
@@ -15407,10 +15501,9 @@ static void e_d_pause_stopped_say(FENSTER *f)
  * Pause only means something while the program runs: at a stop (or a stop
  * waiting behind a box) the status row says so and nothing is sent to the
  * debugger.  A backend that cannot interrupt yet says that.  The states of
- * the session itself are not named here: with no session, or while its
- * program is still being compiled, the command's entry has already said its
- * line (e_d_say_no_program), so the row below is reached only by a key that
- * went around the table.
+ * the session itself are not named here: with no session the command's entry
+ * has already said its line (e_d_say_no_program), so the row below is reached
+ * only by a key that went around the table.
  * Return: 1 when Pause must not go on.
  */
 static int e_d_pause_refused(FENSTER *f)
@@ -15587,9 +15680,9 @@ static void e_d_pause_send(FENSTER *f)
  */
 int e_d_pause(FENSTER *f)
 {
- if (e_d_start_refused(f))
-  return(0);
  e_d_pause_takes_back_runs();
+ if (e_d_pause_on_the_way(f))
+  return(0);
  if (e_d_ga_pause_takes_sync(f))
   return(0);
  if (e_d_pause_in_step(f))
@@ -15964,6 +16057,7 @@ static void e_d_start_end(void)
  strncpy(label, e_d_start_label(), sizeof label - 1);
  label[sizeof label - 1] = '\0';
  e_d_start_forget();
+ e_d_way_given_up();
  e_d_start_quit(why, f);
  f = cn->f[cn->mxedt];
  if (why == E_D_START_WAITING)
@@ -16117,8 +16211,11 @@ static void e_d_start_session_ready(ECNT *cn, e_d_resume_fn cmd, int arg)
     selected debugger may differ from the one the start began with: name
     the keys of the session that now runs. */
  e_refresh_editor_bars(cn);
+ e_d_way_ends();
  if (cmd)
   e_d_start_run_pressed(cmd, cn->f[cn->mxedt], arg);
+ if (!e_d_ga_go_pending() && !e_d_run_going())
+  e_d_pause_kept = 0;            /* nothing runs: there is no stop for it */
 }
 
 /**
@@ -17022,6 +17119,7 @@ static int e_d_deferred(int ret)
  */
 static void e_d_resume_after_build(e_d_resume_fn cmd, int arg)
 {
+ e_d_way_begins();
  e_d_resume_after_start(cmd, arg);
  if (e_d_swtch || e_build_busy())
   return;                 /* already debugging, or a build owns the resume */
@@ -18120,15 +18218,16 @@ static void e_d_pdb_start_line(const char *line)
  * @by_step: the first key was a step.
  *
  * It is when a step asked (gdb, jdb and dlv stop at the start of the
- * program for one) or when the user has a breakpoint on that statement,
- * which "continue" would run past.
+ * program for one), when Pause was pressed before the program ran, or when
+ * the user has a breakpoint on that statement, which "continue" would run
+ * past.
  * Return: 1 when it is.
  */
 static int e_d_pdb_first_place_is_the_stop(int by_step)
 {
  if (e_d_pdb_first.line <= 0)
   return(0);
- if (by_step)
+ if (by_step || e_d_pause_kept)
   return(1);
  return(e_d_user_brk_on(e_d_pdb_first.file, e_d_pdb_first.line));
 }
@@ -30377,6 +30476,7 @@ struct e_d_ga_go
  int libs_needed;            /* Finish: which frames are the program's is asked */
  char *frames;               /* Finish: gdb's frames, kept for that question */
  int first_step;             /* pdb's first run was asked by a step key */
+ int stops_at_start;         /* the first run ends where the program starts, for a Pause */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
  int pressed_arg;
@@ -31326,7 +31426,8 @@ static int e_d_gg_run_now(E_D_GA_GO *go)
  e_d_swtch = 3;            /* pdb's first run is a Continue: it says nothing */
  e_d_gg_awaits_its_line(go);
  ret = e_d_run_hand_over_continue(f, e_d_run_ops_of_backend(), go->start_brk);
- e_d_gg_send_kept_pause(f);
+ if (!go->stops_at_start)
+  e_d_gg_send_kept_pause(f);
  if (go->goto_line > 0 && e_d_run_going() && e_d_run.ops->run_to_line)
   e_d_run.goto_line = go->goto_line;
  return(ret);
@@ -31369,6 +31470,47 @@ static int e_d_gg_go_on_now(E_D_GA_GO *go)
  return(0);
 }
 
+static int e_d_gg_launch(E_D_GA_GO *go);
+
+/**
+ * e_d_gg_pdb_first_run - pdb stands on the script's first statement: the first
+ * Run asks for that place instead of going on when it is the stop.
+ * @go: the context.
+ */
+static void e_d_gg_pdb_first_run(E_D_GA_GO *go)
+{
+ if (!e_d_pdb_first_place_is_the_stop(go->first_step))
+  return;
+ snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_GP_WHERE_CMD);
+ go->stops_at_start = e_d_pause_kept;
+}
+
+/**
+ * e_d_gg_start_brk_owed - The program is about to be run for the first time
+ * with a Pause pressed before: does the debugger still have to be given the
+ * start breakpoint?
+ * @go: the context.
+ *
+ * What the user gets: the program stands on the first line of his main and not
+ * in the system's loader, where an interrupt sent behind the run would find it.
+ * A debugger that refused the breakpoint is interrupted after all.
+ * Return: 1 when the breakpoint is to be told first.
+ */
+static int e_d_gg_start_brk_owed(E_D_GA_GO *go)
+{
+ int start = e_d_brk_start_entry();
+
+ if (!e_d_pause_kept)
+  return(0);
+ if (start >= 0)
+ {
+  go->stops_at_start = (e_d_nrbrpts[start] != 0);
+  return(0);
+ }
+ go->start_brk = e_mk_brk_main(go->cn->f[go->cn->mxedt], 0);
+ return(go->start_brk > 0);
+}
+
 /**
  * e_d_gg_hand_over - gdb has nothing left to answer: send the resume
  * command.
@@ -31377,10 +31519,12 @@ static int e_d_gg_go_on_now(E_D_GA_GO *go)
  */
 static int e_d_gg_hand_over(E_D_GA_GO *go)
 {
- if (go->how != E_D_GO_START && e_d_gdb_pause_kept_instead(go->cn))
+ if (go->how == E_D_GO_START && e_d_gg_start_brk_owed(go))
+  return(e_d_gg_launch(go));
+ if (e_d_gg_is_first_run_of_pdb(go))
+  e_d_gg_pdb_first_run(go);
+ if (go->how != E_D_GO_START && !go->stops_at_start && e_d_gdb_pause_kept_instead(go->cn))
   return(0);                     /* Pause came before the command went out: it does not go */
- if (e_d_gg_is_first_run_of_pdb(go) && e_d_pdb_first_place_is_the_stop(go->first_step))
-  snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_GP_WHERE_CMD);
  if (go->how == E_D_GO_ON)
   return(e_d_gg_go_on_now(go));
  if (go->how == E_D_GO_STEP)
@@ -31604,6 +31748,15 @@ static void e_d_ga_go_on(const char *cmd)
 static int e_d_ga_go_pending(void)
 {
  return(e_d_ga.live && e_d_ga.chain == E_D_GA_RESUME);
+}
+
+/**
+ * e_d_ga_setting_up - Is the debugger told its settings and the breakpoints,
+ * before the command that started the session goes out?
+ */
+static int e_d_ga_setting_up(void)
+{
+ return(e_d_ga.live && e_d_ga.chain == E_D_GA_START);
 }
 
 /**

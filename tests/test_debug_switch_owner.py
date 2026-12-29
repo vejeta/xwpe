@@ -421,11 +421,12 @@ def test_a_wrapper_that_asks_a_look_alike_check_is_named():
     assert any("entry e_d_say_no_session_soon reaches e_d_pause" in f for f in offences(text))
 
 
-def test_the_pause_entry_asks_the_owner_that_names_the_compiling_session():
-    """Pause needs the program, so its entry asks the owner that says which
-    state of the session left it with none: a session still being compiled
-    gets its own line there, and never one of Pause's own."""
+def test_the_pause_entry_asks_the_owner_of_the_session_on_its_way():
+    """Pause needs the program, so its entry asks whether there is one or will
+    be: a session on its way (built, compiled, started, set up) is one state
+    with one owner, and the entry names none of its parts."""
     text = source_text()
     assert PAUSE_COMMAND_BODY in text
     assert "e_d_say_no_program" in functions_of(text)
-    assert "E_SAY_DEBUG_COMPILING" in functions_of(text)["e_d_say_no_program"]
+    assert "e_d_session_on_its_way" in functions_of(text)["e_d_say_no_program"]
+    assert "e_d_compile_busy" not in functions_of(text)["e_d_say_no_program"]
