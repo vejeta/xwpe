@@ -473,6 +473,8 @@ static void e_x_font_cell_give_back(void)
  */
 static void e_x_cursor_give_back(void)
 {
+ if (!e_x_conn_usable("the cursor give-back"))
+  return;
  if (!s_x_block_drawn)
   return;
  s_x_block_drawn = 0;
