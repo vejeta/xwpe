@@ -412,8 +412,9 @@ JDB_READ_PROG = (
 )
 JDB_READ_BREAK_LINE = 8
 JDB_BLANK_SOURCE = "a b.java"       # the class a file with a blank would name
-JDB_BLANK_TEXT = "class Other {\n    int v = 1;\n}\n"
+JDB_BLANK_TEXT = "// no class yet\nint v = 1;\n"   # so only the file's name is left to go by
 JDB_BLANK_LINE = 2
+JDB_NAMED_TEXT = "class Other {\n    int v = 1;\n}\n"
 
 
 def _jdb_commands(tmp_path):
@@ -425,13 +426,11 @@ def _jdb_commands(tmp_path):
     return [l[4:] for l in text.splitlines() if l.startswith("CMD ")]
 
 
-def test_jdb_is_not_sent_a_class_a_blank_would_split_while_the_program_runs(
-        tmp_path):
-    """A breakpoint set in a file whose class name holds a blank, while the
-    program runs, is refused with the sentence and no "stop at" is sent for
-    it: the entry stays without a number, hollow, as for any refusal."""
+def _break_in_a_second_file_while_java_runs(tmp_path, text, said):
+    """Set a breakpoint in "a b.java" with @text while P waits for its input,
+    wait until @said holds, and return the "stop at" commands sent since."""
     _need("jdb", "javac")
-    (tmp_path / JDB_BLANK_SOURCE).write_text(JDB_BLANK_TEXT)
+    (tmp_path / JDB_BLANK_SOURCE).write_text(text)
     env = _trace_env(tmp_path)
     env.update({"PATH": JDB_STUB_DIR + ":" + os.environ.get("PATH", ""),
                 "XWPE_STUB_REAL_JDB": __import__("shutil").which("jdb") or "",
@@ -450,13 +449,29 @@ def test_jdb_is_not_sent_a_class_a_blank_would_split_while_the_program_runs(
         w.key("\r", delay=1.2)
         _move_down(w, JDB_BLANK_LINE - 1)
         w.key(CTRL_G, "b", delay=1.0)
-        assert _wait_for(w, lambda: _refusal_said(tmp_path, "a b"),
-                         REFUSAL_SAID_S), \
-            "the editor should say jdb cannot be told the class:\n%s" \
+        assert _wait_for(w, lambda: said(tmp_path), REFUSAL_SAID_S), \
+            "the editor did not answer the breakpoint as it should:\n%s" \
             % _screen(w)
-        sent = [c for c in _jdb_commands(tmp_path)
-                if c.startswith("stop at a b")]
-        assert not sent, "jdb must not be sent a place in 'a b': %r" % sent
+        return [c for c in _jdb_commands(tmp_path)
+                if c.startswith("stop at ") and not c.startswith("stop at P:")]
+
+
+def test_jdb_is_not_sent_a_class_a_blank_would_split_while_the_program_runs(
+        tmp_path):
+    """A breakpoint set in a file that names no class, and whose own name
+    holds a blank, while the program runs, is refused with the sentence and
+    no "stop at" is sent for it."""
+    sent = _break_in_a_second_file_while_java_runs(
+        tmp_path, JDB_BLANK_TEXT, lambda folder: _refusal_said(folder, "a b"))
+    assert not sent, "jdb must not be sent a place in 'a b': %r" % sent
+
+
+def test_jdb_is_sent_the_class_in_a_file_with_a_blank_in_its_name(tmp_path):
+    """The class the file holds is what jdb is told, not the file's name."""
+    place = "stop at Other:%d" % JDB_BLANK_LINE
+    sent = _break_in_a_second_file_while_java_runs(
+        tmp_path, JDB_NAMED_TEXT, lambda folder: place in _jdb_commands(folder))
+    assert sent == [place], sent
 
 
 # --- the contract with the real debuggers --------------------------------
