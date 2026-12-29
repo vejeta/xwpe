@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
+  Continue and Go to cursor stop only on the line you marked, not on the same
+  line of another file, and every stop shows the file it is in.  A line the
+  program prints that begins with a number is shown in Messages; it was lost.
+  Rows: tests/test_brk_closed_window.py.
 * gdb: a breakpoint in a file beside the program no longer stops the program in a
   file of the same name in a subfolder.  Python: a breakpoint on the script's first
   line stops only in the file you set it in, not in a script of the same name in

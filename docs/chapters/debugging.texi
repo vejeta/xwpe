@@ -314,8 +314,12 @@ after @kbd{Ctrl-G Q}, or a program that ran to its end, the next
 A breakpoint belongs to the file you set it in, also once its window is
 closed: two files of the same name in two folders each keep their own.
 gdb is told the file's whole path, and a shorter name only when the program
-was built in another place and gdb does not know that path.  a68g is told
-the line alone: keep its breakpoints in the program's own source.  A
+was built in another place and gdb does not know that path.  a68g can
+only be told a line, so it stops on that line of every file the program
+reads with @code{PR read}; xwpe tells the files apart by the text of the
+line, and Run, Continue and Go to cursor run past a line that is not marked
+in its own file.  Step Over and Finish function still stop on such a line
+inside a procedure they pass: press Run to go on to your next breakpoint.  A
 project names a file in one of its subfolders by @file{folder/name}.
 
 @cindex breakpoints, in a header
