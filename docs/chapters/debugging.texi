@@ -1397,7 +1397,9 @@ options in use, and the top of every checkout (@file{.git}, @file{.hg},
 @file{.svn}) that holds one of them.  An entry stays out when it holds one
 of these folders, as @file{/} does, or lies in one of them.  Your home
 folder and the folders above it are the exception to the second rule:
-working in your home folder does not drop @file{~/printers}.  A relative
+working in your home folder does not drop @file{~/printers}.  An entry that
+leads over a link stays out when the link itself lies in the project, or in
+a folder others can write: they would choose where it leads.  A relative
 entry, a pattern, a name that holds a colon, a @samp{$} or one of
 @samp{*?[}, and every entry after the sixteenth that is taken stay out too.
 
@@ -1409,7 +1411,12 @@ none are taken and Messages says that.
 
 To learn what you trust, the editor runs gdb once more, outside the
 project, and again after you change your gdb init file; that run reads
-your @file{~/.gdbinit}, so a command in it runs then too.
+your @file{~/.gdbinit}, so a command in it runs then too.  A debugger is not
+given a @env{HOME} or @env{XDG_CONFIG_HOME} that is not a whole path: gdb
+would look for your init file in the project.
+
+A script that you link yourself into a trusted folder, beside a library
+there, runs wherever the link leads, as at the shell.
 
 @section Debugging C++ programs
 

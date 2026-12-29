@@ -18,6 +18,7 @@ import subprocess
 
 import pytest
 
+from gui_owner import NO_PASSWD_HOME_FAULT, TEST_FAULT_VARIABLE
 from host_tools import needs
 from wpe_driver import WpeSession
 from test_startplan_debug import (CTRL_G, USE_MINE, SETTLE, Folder, _debug_box, _screen, _wait)
@@ -95,9 +96,9 @@ class TrustFolder(Folder):
     def filename(self):
         return "main.rs" if self.route == "dap" else "t.c"
 
-    def session(self, seed):
+    def session(self, seed, **variables):
         """The editor on the program, tall enough to show all of Messages."""
-        env = {"HOME": str(self.home), "XWPE_UI_TRACE": str(self.trace)}
+        env = {"HOME": str(self.home), "XWPE_UI_TRACE": str(self.trace), **variables}
         if self.route == "mi":
             env["XWPE_GDB_INTERFACE"] = "mi"
         return WpeSession(str(self.ws), seed, filename=self.filename, env_extra=env,
@@ -193,7 +194,15 @@ def _entry_others_write(folder):
     return shared, "others can write it"
 
 
-ENTRIES = {"inside": _entry_inside, "above": _entry_above, "others_write": _entry_others_write}
+def _entry_link_of_the_project(folder):
+    """The project ships a link that leads to another folder of the user's."""
+    link = folder.ws / "tools"
+    link.symlink_to(folder.printers)
+    return link, "a link on its way is in the project"
+
+
+ENTRIES = {"inside": _entry_inside, "above": _entry_above, "others_write": _entry_others_write,
+           "link_of_the_project": _entry_link_of_the_project}
 
 
 # @scenario SC-debug-115
@@ -235,6 +244,49 @@ def test_use_mine_loads_the_printers_and_not_the_folders_gdbinit(tmp_path, route
     assert loaded, "the user's own printers did not load after Use mine:\n" + folder.traced()
     assert not folder.ran.exists(), "gdb read the folder's .gdbinit after Use mine"
     assert not folder.theirs_ran.exists(), "a script of the project ran"
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("trusted, line", [
+    ("~/printers", "No other file of the folder runs; your trusted gdb folders load."),
+    ("/", "No other file of the folder runs; not all your gdb folders load."),
+])
+def test_the_box_says_whether_the_trusted_folders_load(tmp_path, route, trusted, line):
+    """The box of a folder with a .gdbinit does not promise a folder the
+    start leaves out."""
+    folder = TrustFolder(tmp_path, route)
+    folder.trust(trusted)
+    (folder.ws / ".gdbinit").write_text("shell %s\n" % folder.touch_line())
+    with folder.session(folder.seed()) as s:
+        box = _debug_box(s, "Command from ./.gdbinit")
+    assert line in " ".join(box.split()), box
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("variable", ["XDG_CONFIG_HOME", "HOME"])
+def test_a_home_that_is_no_whole_path_is_not_read_in_the_project(tmp_path, route, variable):
+    """gdb looks for the user's init file in the folder it runs in when the
+    variable that names the home is no whole path: a file the project ships
+    there must not run, and nobody was asked about it."""
+    folder = TrustFolder(tmp_path, route)
+    seed = folder.seed()
+    for name in ("gdb/gdbinit", "h/.gdbinit"):
+        planted = folder.ws / name
+        planted.parent.mkdir()
+        planted.write_text("shell %s\n" % folder.touch_line())
+    env = {"XDG_CONFIG_HOME": "."}
+    if variable == "HOME":
+        env = {"HOME": "h", TEST_FAULT_VARIABLE: NO_PASSWD_HOME_FAULT}
+    with folder.session(seed, **env) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
+        s._drain(SETTLE)
+        screen = _screen(s)
+    assert stopped, screen
+    assert "startcmd ask" not in folder.traced(), "a clean start asked a question"
+    assert not folder.ran.exists(), "gdb read an init file of the project unasked"
 
 
 def _entries_seed(route, names):

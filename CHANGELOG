@@ -23,8 +23,11 @@ Bugs fixed in 1.6.x:
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
-  can reach it, when others can write it or a folder above it, or when it is
-  not a whole path; Messages says which one and why.  Nothing else of the
+  can reach it, when others can write it or a folder above it, when it leads
+  over a link of the project's, or when it is not a whole path; Messages says
+  which one and why, and the box says when not all of them load.  A HOME or
+  XDG_CONFIG_HOME that is not a whole path no longer makes gdb read an init
+  file of the project.  Nothing else of the
   project runs without your Run it.  Rows: tests/test_startplan_gdb_trust.py.
 * Python under pdb: F8 goes through a library kept behind a link, instead of
   stopping inside it.  The question where Python keeps its libraries is asked
