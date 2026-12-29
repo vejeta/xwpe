@@ -971,15 +971,16 @@ int wpe_read_mount_silent(const char *path)
         !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
 }
 
-#define READ_MOUNTS_KEPT 8         /* mount points whose last answer is remembered */
+#define READ_MOUNTS_KEPT 32       /* mount points whose last answer is remembered */
 #define READ_LINKS_MAX   40        /* links followed in one path, as the kernel does */
 
 /** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
  *
+ * @path: the name; @again: 1 when a mount remembered as silent is asked again.
  * Many folders of one look lie on the same few mounts: a child is not sent to
  * the mount for each of them.
  */
-static int read_mount_silent_lately(const char *path)
+static int read_mount_silent_lately(const char *path, int again)
 {
  static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
  static int next;
@@ -991,7 +992,7 @@ static int read_mount_silent_lately(const char *path)
  (void)clock_gettime(CLOCK_MONOTONIC, &now);
  for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
   ;
- if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1)
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && !(again && kept[i].silent))
   return(kept[i].silent);
  if (i == READ_MOUNTS_KEPT)
  {
@@ -1006,6 +1007,20 @@ static int read_mount_silent_lately(const char *path)
  return(kept[i].silent);
 }
 
+/** read_link_target - Where the link @name of the folder @dirfd leads, into @target.
+ *
+ * Return: 1, 0 when @name is no link, -1 when nothing can be found behind it.
+ */
+static int read_link_target(int dirfd, const char *name, char target[WPE_PATH_SIZE])
+{
+ ssize_t len = readlinkat(dirfd, name, target, WPE_PATH_SIZE - 1);
+
+ if (len < 0)
+  return(errno == EINVAL ? 0 : -1);
+ target[len] = '\0';
+ return(1);
+}
+
 /** read_way_link - Put what the link @way leads to before @rest.
  *
  * Return: 1 when @way is a link (it is cut back to where its target begins),
@@ -1014,12 +1029,11 @@ static int read_mount_silent_lately(const char *path)
 static int read_way_link(char way[WPE_PATH_SIZE], char rest[WPE_PATH_SIZE])
 {
  char target[WPE_PATH_SIZE], more[WPE_PATH_SIZE];
- ssize_t len = readlink(way, target, sizeof target - 1);
+ int link = read_link_target(AT_FDCWD, way, target);
  char *slash;
 
- if (len < 0)
-  return(errno == EINVAL ? 0 : -1);
- target[len] = '\0';
+ if (link <= 0)
+  return(link);
  if (wpe_path_join(more, sizeof more, target, rest) || wpe_path_copy(rest, WPE_PATH_SIZE, more))
   return(-1);
  slash = strrchr(way, '/');
@@ -1032,13 +1046,54 @@ static int read_way_link(char way[WPE_PATH_SIZE], char rest[WPE_PATH_SIZE])
  return(1);
 }
 
-int wpe_read_path_silent(const char *path)
+/** The folder the last whole look went through to its end: no link and no silent
+ * mount on the way.  A project's folders are listed one after the other, and
+ * those beside each other share the folder above. */
+static struct {
+ char path[WPE_PATH_SIZE];          /* "": none */
+ struct timespec when;              /* when the look at its first part began */
+} read_above;
+
+/** read_above_covers - Was the folder above @path found good in this very second?
+ *
+ * Return: the length of its name in @path, 0 when @path is to be looked at whole.
+ */
+static size_t read_above_covers(const char *path, const struct timespec *now)
+{
+ size_t len = strlen(read_above.path);
+
+ if (len == 0 || now->tv_sec != read_above.when.tv_sec)
+  return(0);
+ return(strncmp(path, read_above.path, len) == 0 && path[len] == '/' ? len : 0);
+}
+
+/** read_above_note - Remember the first @len bytes of @way as a folder found good at @when. */
+static void read_above_note(char way[WPE_PATH_SIZE], size_t len, const struct timespec *when)
+{
+ while (len > 0 && way[len - 1] == '/')
+  len--;
+ way[len] = '\0';
+ if (wpe_path_copy(read_above.path, sizeof read_above.path, way))
+  read_above.path[0] = '\0';
+ read_above.when = *when;
+}
+
+/** read_path_silent - wpe_read_path_silent; @again: 1 when a mount remembered as silent is asked again. */
+static int read_path_silent(const char *path, int again)
 {
  char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ struct timespec since;
  int links = 0, link;
- size_t skip, len;
+ size_t skip, len, above;
 
- if (read_folder_answers == NULL || wpe_path_copy(rest, sizeof rest, path))
+ if (read_folder_answers == NULL)
+  return(0);
+ (void)clock_gettime(CLOCK_MONOTONIC, &since);
+ above = read_above_covers(path, &since);
+ if (above > 0)
+  since = read_above.when;
+ if (wpe_path_copy(rest, sizeof rest, path + above) ||
+     (above > 0 && wpe_path_copy(way, sizeof way, read_above.path)))
   return(0);
  for (;;)
  {
@@ -1047,19 +1102,82 @@ int wpe_read_path_silent(const char *path)
   skip = strspn(rest, "/");
   len = strcspn(rest + skip, "/");
   if (len == 0)
+  {
+   if (links == 0)
+    read_above_note(way, above, &since);
    return(0);
+  }
   memcpy(name, rest + skip, len);
   name[len] = '\0';
   memmove(rest, rest + skip + len, strlen(rest + skip + len) + 1);
+  above = strlen(way);
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
    return(0);
-  if (read_mount_silent_lately(way))
+  if (read_mount_silent_lately(way, again))
    return(1);
   link = read_way_link(way, rest);
   if (link < 0 || (link && ++links > READ_LINKS_MAX))
    return(0);
  }
+}
+
+int wpe_read_path_silent(const char *path)
+{
+ return(read_path_silent(path, 0));
+}
+
+/** read_link_silent - Does the entry @name of the folder @dirfd lead through a
+ * folder that does not answer?  An entry that is no link costs one call. */
+static int read_link_silent(int dirfd, const char *name)
+{
+ char target[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], way[WPE_PATH_SIZE];
+
+ if (read_folder_answers == NULL || read_link_target(dirfd, name, target) != 1)
+  return(0);
+ if (target[0] == '/')
+  return(wpe_read_path_silent(target));
+ if (WPE_FMT_WHOLE(way, READ_SPELLING_PROC_FD "%d", dirfd) != WPE_FMT_OK ||
+     read_link_target(AT_FDCWD, way, folder) != 1)       /* no /proc: the link is looked at as before */
+  return(0);
+ return(!wpe_path_join(way, sizeof way, folder, target) && wpe_read_path_silent(way));
+}
+
+/** Folders and links left alone since the start because nobody answered there. */
+static unsigned long read_silent_met;
+
+unsigned long wpe_read_silent_met(void)
+{
+ return(read_silent_met);
+}
+
+int wpe_read_file_silent(const char *path)
+{
+ char target[WPE_PATH_SIZE];
+
+ if (read_folder_answers == NULL ||
+     (read_link_target(AT_FDCWD, path, target) != 1 && !wpe_seen_is_mount_point(AT_FDCWD, path)) ||
+     !wpe_read_path_silent(path))
+  return(0);
+ read_silent_met++;
+ return(1);
+}
+
+/** read_folder_silent - Is the folder @path on a mount that does not answer?
+ *
+ * The working folder is asked for by its whole name: it may lie deep in a mount.
+ * A mount just found silent is asked again, which is a short question: a folder
+ * that came back between two walks is in the second one.
+ */
+static int read_folder_silent(const char *path)
+{
+ char here[WPE_PATH_SIZE];
+
+ if (read_folder_answers == NULL)
+  return(0);
+ if (strcmp(path, ".") == 0 && getcwd(here, sizeof here) != NULL)
+  return(read_path_silent(here, 1));
+ return(read_path_silent(path, 1));
 }
 
 /**
@@ -1068,8 +1186,9 @@ int wpe_read_path_silent(const char *path)
  *
  * The one way to list a folder: opened as a folder and judged on the
  * descriptor, so a name that is a pipe is refused by its kind before it is
- * opened.  A mount point that does not answer is refused as timed out, where
- * the open would sleep in the kernel with every window's text.
+ * opened.  A folder on a mount that does not answer, reached through a link or
+ * while the mount died under a walk too, is refused as timed out, where the open
+ * would sleep in the kernel with every window's text.
  * Return: the folder, to be closed with closedir, or NULL with the outcome set.
  */
 DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
@@ -1077,8 +1196,9 @@ DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
  DIR *d;
  int fd;
 
- if (wpe_read_mount_silent(path))
+ if (ask->dirfd == AT_FDCWD && read_folder_silent(path))
  {
+  read_silent_met++;
   memset(o, 0, sizeof *o);
   read_note_system(o, ETIMEDOUT);
   return NULL;
@@ -1117,11 +1237,19 @@ int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
  * Lets a listing show a link as the file it points to (its size, its date,
  * whether it is a folder), asked of the folder's descriptor and the name like
  * wpe_read_entry_look.  A link whose target is gone has no target: the call
- * fails and the caller asks wpe_read_entry_look for the link itself.
+ * fails and the caller asks wpe_read_entry_look for the link itself.  So does
+ * a link into a folder that does not answer (ETIMEDOUT): it is listed as the
+ * link it is, and the listing does not sleep on it.
  * Return: 0, or -1 with errno set.
  */
 int wpe_read_entry_look_target(DIR *d, const char *name, WpeSeen *s)
 {
+ if (read_link_silent(dirfd(d), name))
+ {
+  read_silent_met++;
+  errno = ETIMEDOUT;
+  return -1;
+ }
  return wpe_seen_look_listed(dirfd(d), name, 1, s);
 }
 

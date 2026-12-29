@@ -441,6 +441,9 @@ int wpe_write_cut_save_sentence(char *out, size_t n, const char *file, const cha
    the sentence has to send the user elsewhere.  NULL: nobody is asked. */
 void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
                             int (*spent)(const char *folder));
+/* 1 while the state folder is asked before the note of a Save the end may cut: an end
+   already asked for must not give up that wait (wpe_far_set_end). */
+int wpe_write_asks_for_note(void);
 /**
  * wpe_write_window_silent - Is the window's file where nobody answers: its
  * folder, or, for a name that is a link, what the link leads to?

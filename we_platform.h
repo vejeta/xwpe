@@ -85,6 +85,24 @@
 # include <linux/rtnetlink.h>
 #endif
 
+/**
+ * WPE_PLATFORM_MOUNT_TABLE - Can the table of mounts be read as a file?
+ *
+ * Linux lists its mounts in /proc, and reading that asks no mount anything.
+ * Always 0 or 1.  A file that reads it asks by defining
+ * WPE_PLATFORM_WANTS_MOUNT_TABLE.
+ */
+#ifdef WPE_PLATFORM_WANTS_MOUNT_TABLE
+# if defined(__linux__)
+#  include <mntent.h>
+#  define WPE_PLATFORM_MOUNT_TABLE 1
+#  define WPE_PLATFORM_MOUNT_TABLE_NAME "/proc/self/mounts"
+#  define WPE_PLATFORM_MOUNT_NUMBERS_NAME "/proc/self/mountinfo"  /* the same, each with its number */
+# else
+#  define WPE_PLATFORM_MOUNT_TABLE 0
+# endif
+#endif
+
 /* The longest path the system takes is WPE_PLATFORM_PATH_MAX, in we_path.h:
    the path owner holds every number of a path's length. */
 

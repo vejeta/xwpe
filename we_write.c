@@ -3924,6 +3924,33 @@ static int write_cut_leaf(char *leaf, size_t n)
  return(wpe_fmt_whole(leaf, n, "%ld", (long)getpid()) == WPE_FMT_OK ? 0 : -1);
 }
 
+/** What tells whether a folder answers, and whether it is past asking (wpe_write_set_far_hook). */
+static int (*write_folder_answers)(const char *folder, int ms);
+static int (*write_folder_spent)(const char *folder);
+
+/** Set while the state folder is asked for the note: the end that is already
+    asked for must not give up that one wait. */
+static int write_asks_for_note;
+
+int wpe_write_asks_for_note(void)
+{
+ return(write_asks_for_note);
+}
+
+/** write_note_folder_answers - Does the state folder, where the note goes, answer? */
+static int write_note_folder_answers(void)
+{
+ char state[WPE_PATH_SIZE];
+ int yes;
+
+ if (write_folder_answers == NULL || wpe_write_state_path(state, sizeof state) != 0)
+  return(1);                          /* no state folder: the write of the note says so */
+ write_asks_for_note = 1;
+ yes = (*write_folder_answers)(state, WPE_FAR_ANSWER_MS);
+ write_asks_for_note = 0;
+ return(yes);
+}
+
 /**
  * write_cut_note_make - Leave the note that a Save is running that the end may cut.
  * @w: the watch of the Save; @copy: the rescue copy of its window, "" for none.
@@ -3946,6 +3973,8 @@ static void write_cut_note_make(WriteEndWatch *w, const char *copy)
   return;
  memcpy(bytes, file, a);
  memcpy(bytes + a, copy, b);
+ if (!write_note_folder_answers())
+  return;                             /* nobody asked for the note: it is not worth a sleeping editor */
  w->noted = 1;
  if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_CUT_SUB, leaf, bytes, a + b, &o) != 0)
   return;                             /* no state folder: the end's own report still names the copy */
@@ -5439,10 +5468,6 @@ void wpe_write_set_user_saving_hook(void (*fn)(const char *path))
 {
  write_user_saving_hook = fn;
 }
-
-/** What tells whether a folder answers, and whether it is past asking (wpe_write_set_far_hook). */
-static int (*write_folder_answers)(const char *folder, int ms);
-static int (*write_folder_spent)(const char *folder);
 
 void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
                             int (*spent)(const char *folder))

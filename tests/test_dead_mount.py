@@ -68,15 +68,20 @@ CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
 
 
-def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S):
+def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S, also=()):
     """A starter named wpe that mounts the folder at tmp_path/mnt and becomes the editor; the flag that kills it.
-    With @standing_in, the editor's working folder is that folder of the mount."""
+    With @standing_in, the editor's working folder is that folder of the mount.  Each name of @also is one more
+    mount of its own, killed by the same flag."""
     flag = tmp_path / "dead"
     (tmp_path / "mnt").mkdir()
     (tmp_path / "starter").mkdir()
     starter = tmp_path / "starter" / "wpe"
-    words = ["unshare", "-Urm", sys.executable, "-I", DEADFS, str(tmp_path / "mnt"), str(flag),
-             str(int(gui_owner.scaled(life))), "--"]
+    serve = [sys.executable, "-I", DEADFS]
+    lasts = str(int(gui_owner.scaled(life)))
+    words = ["unshare", "-Urm"] + serve + [str(tmp_path / "mnt"), str(flag), lasts, "--"]
+    for name in also:
+        (tmp_path / name).mkdir()
+        words += serve + [str(tmp_path / name), str(flag), lasts, "--"]
     if standing_in is not None:
         words += ["/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", str(tmp_path / "mnt" / standing_in)]
     words.append(os.path.abspath(wpe_driver.WPE_BIN))
@@ -1282,3 +1287,115 @@ def test_breakpoints_in_silent_folders_cost_the_debugger_one_wait(tmp_path, monk
         w.key(CTRL_G, "q", delay=1.0)
         w.key(ALT_X)
         assert _ended_with(w) == 0, _screen(w)
+
+
+CTRL_P = "\x10"                    # Quick Open
+SEVEN_MORE = ["mnt%d" % number for number in range(2, 9)]   # beside mnt: eight in all
+ALT_S = "\x1bs"
+PAST_A_FRESH_SILENCE_S = 4.5       # a silence found less than 4 s ago is not waited for again
+WALK_WAIT_S = 20                 # a red walk is timed, not cut short
+
+
+def _seconds_to_show(w, needle, seconds):
+    """How long until @needle is on the screen, at most @seconds."""
+    since = gui_owner.Stopwatch()
+    assert wait_until(w, lambda: needle in _screen(w), seconds, what=needle, turn_s=KEY_LOOK_S), _screen(w)
+    return since.took()
+
+
+@dead_mount
+def test_quick_open_waits_once_for_many_dead_mounts_and_says_so(tmp_path, monkeypatch):
+    """Eight mounts of the project are dead: the list comes after one wait, not eight, and says what it lacks."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE)
+    (tmp_path / "wanted.txt").write_text("x\n")
+    with _session(tmp_path, "local.txt", env={"XWPE_KEYS": "modern"}) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(CTRL_P, delay=0.1)
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        assert "folder not answering" in _screen(w), _screen(w)
+        w.key(ESC, delay=0.5)
+        w.key(CTRL_P, delay=0.1)               # and once more: already known silent
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(1.0), "again: %.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=PAST_A_FRESH_SILENCE_S)
+        w.key(CTRL_P, delay=0.1)               # the silence is old: asked anew, all in one wait
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "later: %.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_quick_open_in_a_folder_deep_in_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    """The working folder itself lies in the mount that died: Quick Open says so and Esc goes on."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="d1")
+    with _session(tmp_path, str(tmp_path / "local.txt"), env={"XWPE_KEYS": "modern"}) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(CTRL_P, delay=0.1)
+        assert _seconds_to_show(w, "folder not answering", WALK_WAIT_S) < gui_owner.scaled(ONE_WAIT_S), _screen(w)
+        w.key(ESC, delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_a_recursive_grep_leaves_dead_mounts_and_a_link_into_one_out_and_says_so(tmp_path, monkeypatch):
+    """Grep through all folders ends after one wait, and its title says the list is not whole."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE)
+    os.symlink("mnt/a.txt", tmp_path / "link.txt")
+    (tmp_path / "wanted.txt").write_text("needle\n")
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(ALT.FILE, "g", delay=1.0)
+        w.key("needle", delay=0.3)
+        w.key(ALT_S, delay=0.3)                # Search Recursive
+        w.key("\r", delay=0.1)
+        took = _seconds_to_show(w, "Grep (incomplete)", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        assert str(tmp_path)[:8] in _screen(w), _screen(w)      # wanted.txt, its long name cut by the list
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_the_file_manager_lists_a_local_folder_that_holds_dead_mounts(tmp_path, monkeypatch):
+    """A local folder with two dead mounts and a link into one is listed after one wait, and takes keys."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE[:1])
+    os.symlink("mnt/a.txt", tmp_path / "link.txt")
+    (tmp_path / "wanted.txt").write_text("x\n")
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(F3, delay=0.1)
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=0.5)
+        _type_into(w, "STILL")
+        w.key(ALT_X)
+        w.key("n")
+        assert _ended_with(w) == 0, _screen(w)
+
+
+ROWS_OF_A_SLOW_SAVE = 640          # ten ticks of the slow disk of save-slow, at every 64 rows
+
+
+@dead_mount
+def test_the_end_inside_a_save_leaves_no_note_in_a_dead_state_folder(tmp_path, monkeypatch):
+    """The state folder stops answering and the terminal closes inside a Save: the file is whole and the editor
+    gone, where the note about that Save put it to sleep."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    text = "".join("line %d\n" % number for number in range(ROWS_OF_A_SLOW_SAVE))
+    env = {"XWPE_TEST_TOOLS": "unshare", "XDG_STATE_HOME": str(tmp_path / "mnt"),
+           "XWPE_TEST_FAULT": "save-slow:300"}
+    with WpeSession(str(tmp_path), text, filename="local.txt", env_extra=env, cols=100) as w:
+        _type_into(w, "ONE")
+        flag.touch()
+        w.key(F2, delay=0)
+        w._read_for(1, 0)                      # not a wait to be stretched: the end comes inside the Save
+        _hang_up(w, END_DEADLINE_S)
+    assert _read(tmp_path / "local.txt") == "ONE" + text

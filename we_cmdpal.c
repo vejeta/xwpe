@@ -65,6 +65,7 @@ typedef struct {
  size_t nfiles;
  int files_loaded;
  int files_cut;                 /* the walk stopped at the cap: the list is partial */
+ int files_unheard;             /* a folder did not answer: the list is without it */
  char *wins[MAXEDT + 1];
  int win_slot[MAXEDT + 1];
  size_t nwins;
@@ -194,8 +195,9 @@ static void palette_add_entry(Palette *p, DIR *d, const char *dir, const char *n
  * @folders, @nfolders: the queue of folders still to look through.
  *
  * A folder that cannot be read is skipped without a word: the list is what
- * the user can reach.  The top folder is the user's own; a link met below it
- * is a link, and is never entered.
+ * the user can reach.  One that does not answer is skipped too, and the box
+ * says so: its files are there, only not now.  The top folder is the user's own;
+ * a link met below it is a link, and is never entered.
  */
 static void palette_read_folder(Palette *p, const char *dir, char **folders,
                                 size_t *nfolders)
@@ -225,6 +227,7 @@ static void palette_load_files(Palette *p)
 {
  char **folders = calloc(PALETTE_FOLDERS_MAX + 1, sizeof *folders);
  size_t nfolders = 0, head = 0, i;
+ unsigned long silent = wpe_read_silent_met();
 
  p->files_loaded = 1;
  p->files = calloc(PALETTE_FILES_MAX + 1, sizeof *p->files);
@@ -239,6 +242,7 @@ static void palette_load_files(Palette *p)
   palette_read_folder(p, folders[head], folders, &nfolders);
   head++;
  }
+ p->files_unheard = (wpe_read_silent_met() != silent);
  for (i = 0; i < nfolders; i++)
   free(folders[i]);
  free(folders);
@@ -393,6 +397,10 @@ static const char *palette_title(const Palette *p)
    return("Symbols (list cut)");
   return("Symbols");
  }
+ if (p->files_unheard && p->files_cut)
+  return("Quick open: list cut, folder not answering");
+ if (p->files_unheard)
+  return("Quick open: folder not answering, left out");
  if (p->files_cut)
   return("Quick open (list cut)");
  return("Quick open");

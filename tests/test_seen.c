@@ -1467,10 +1467,28 @@ static void test_the_dated_file_systems(void)
  chk_int("a FUSE folder is not dated", wpe_seen_fs_stamps_here(0x65735546UL), 0);
 }
 
+/** The number of a mount: one for all that lies on it, another for another mount. */
+static void test_the_number_of_a_mount(void)
+{
+ long root = wpe_seen_mount_number("/");
+
+ if (root == 0)
+ {
+  printf("SKIP: this system has no table of mounts with numbers\n");
+  skips++;
+  return;
+ }
+ chk_int("/proc is another mount than /", wpe_seen_mount_number("/proc") != root, 1);
+ chk_int("a folder of /proc lies on it", wpe_seen_mount_number("/proc/self") == wpe_seen_mount_number("/proc"), 1);
+ chk_int("a name that only begins like it does not",
+         wpe_seen_mount_number("/procession") == root, 1);
+}
+
 int main(void)
 {
  if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
   return 2;
+ test_the_number_of_a_mount();
  test_the_dated_file_systems();
  test_the_table();
  test_the_disk_rows();

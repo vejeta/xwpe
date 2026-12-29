@@ -128,6 +128,13 @@ int  wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s);
 int  wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s);
 /* 1 when the name is a mount point, told without a word to the mount; 0 where the system cannot tell that. */
 int  wpe_seen_is_mount_point(int dirfd, const char *leaf);
+/* Hand every mount point of the system's table to @each; no mount is asked anything.
+   Where the system has no such table to read (WPE_PLATFORM_MOUNT_TABLE) nothing is handed. */
+void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data);
+/* The number of the mount the whole name @path lies on, read from the table alone: a folder
+   mounted anew at the same place has another as long as anybody sleeps in the old one.
+   0 where the system does not tell. */
+long wpe_seen_mount_number(const char *path);
 void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);
 void wpe_seen_forget(WpeSeen *s);
