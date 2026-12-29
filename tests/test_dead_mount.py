@@ -12,6 +12,7 @@ import shlex
 import signal
 import sys
 import termios
+import time
 
 import pytest
 
@@ -59,6 +60,10 @@ END_DEADLINE_S = 10                # the editor has closed or ended this long af
 ASSISTANT_DEADLINE_S = 30          # a run's checkpoint and review, each asking the folder that is silent
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
 ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
+AUTOSAVE_SAID = "Autosave:"
+STALL_MS = 800                     # a key held by a folder's wait (2 s) is past the live folder's longest and this
+KEY_LOOK_S = 0.05                  # how often a timed key's mark is looked for
+PAST_FIRST_PAUSE_S = 5.5           # the autosave leaves a silent folder alone for 5 s the first time
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
 CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
@@ -468,6 +473,101 @@ def test_typing_past_the_autosave_count_on_a_dead_mount_keeps_the_editor(tmp_pat
         assert wait_screen(w, "SIX", END_DEADLINE_S), _screen(w)
         _hang_up(w, END_DEADLINE_S)
     assert "SIX" in _read(tmp_path / "local.txt.ESV")
+
+
+def _longest_key_ms(w, marks):
+    """Each of @marks typed on its own; the longest time from a key to its mark on the screen, and whether the
+    autosave's sentence stood on the screen after any of them."""
+    typed, longest, said = "", 0.0, False
+    for mark in marks:
+        typed += mark
+        sent = time.monotonic()
+        w.key(mark, delay=0)
+        assert wait_until(w, lambda: typed in _screen(w), END_DEADLINE_S, what=typed, turn_s=KEY_LOOK_S), _screen(w)
+        longest = max(longest, time.monotonic() - sent)
+        said = said or AUTOSAVE_SAID in "\n".join(w.display(drain=KEY_LOOK_S))
+    return longest * 1000, said
+
+
+def _type_until_autosave_says(w):
+    """Changes, one at a time, until the autosave has said on the bottom row that it wrote no copy."""
+    typed = ""
+    for mark in "456789":
+        typed += mark
+        w.key(mark, delay=0.3)
+        assert wait_until(w, lambda: typed in _screen(w), END_DEADLINE_S, what=typed), _screen(w)
+        if AUTOSAVE_SAID in "\n".join(w.display(drain=0.3)):
+            return
+    assert wait_screen(w, AUTOSAVE_SAID, END_DEADLINE_S), _screen(w)
+
+
+def _clear_bottom_row(w):
+    """The sentence stays through typing; a menu opened and closed draws the row anew.  After it, a sentence on the
+    screen is one said since."""
+    w.key(ALT.FILE, delay=0.3)
+    w.key(ESC, delay=0.5)
+    assert AUTOSAVE_SAID not in _screen(w), _screen(w)
+
+
+def _window_with_a_stuck_folder(w, flag, how):
+    """One change, the folder falls silent, and Saves leave it the most asking children it may have."""
+    assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S) or "local text" in _screen(w), _screen(w)
+    w.key("ONE")
+    flag.write_text(how)
+    for _ in range(CHILDREN_A_FOLDER):
+        _refused_save(w)
+
+
+# @scenario SC-editor-end-192
+@dead_mount
+def test_keys_do_not_wait_for_an_autosave_on_a_dead_folder(tmp_path, monkeypatch):
+    """Three children are stuck there.  The autosave says it once; typing on is as quick as on a live folder."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    _autosave_at_two_changes(tmp_path)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        live, _ = _longest_key_ms(w, "abcdefgh")
+        flag.write_text("")
+        for _ in range(CHILDREN_A_FOLDER):
+            _refused_save(w)
+        _type_until_autosave_says(w)
+        _clear_bottom_row(w)
+        dead, said = _longest_key_ms(w, "ijklmnop")
+        limit = live + gui_owner.scaled(STALL_MS)
+        print("longest key: live folder %.0f ms, dead folder %.0f ms" % (live, dead))
+        assert dead < limit, "a key took %.0f ms (live folder %.0f ms)" % (dead, live)
+        assert not said, "the sentence came again inside the pause:\n%s" % _screen(w)
+        time.sleep(PAST_FIRST_PAUSE_S)             # the next autosave asks again, and says nothing
+        _, said = _longest_key_ms(w, "qrst")
+        assert not said, "the sentence came again after the pause:\n%s" % _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
+# @scenario SC-editor-end-193
+@dead_mount
+@pytest.mark.parametrize("ended_by", ["the pause", "the user's Save"])
+def test_the_autosave_copy_is_written_again_when_the_folder_answers(tmp_path, monkeypatch, ended_by):
+    """link.txt is local, the file behind it is on the mount; its copy stands beside the link."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    _autosave_at_two_changes(tmp_path)
+    os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
+    copy = tmp_path / "link.txt.ASV"
+    with _session(tmp_path, "link.txt") as w:
+        _window_with_a_stuck_folder(w, flag, "hold")
+        _type_until_autosave_says(w)
+        os.kill(_server(w), signal.SIGUSR2)        # the folder answers what was kept, and all that follows
+        assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder to answer")
+        if ended_by == "the user's Save":
+            _saves(w)                              # inside the pause: it asks
+        else:
+            time.sleep(PAST_FIRST_PAUSE_S)
+        _clear_bottom_row(w)
+        w.key("UV", delay=0.3)
+        w.key("WX", delay=0.3)
+        assert wait_until(w, lambda: copy.exists() and "UVW" in _read(copy), ONE_WAIT_S,
+                          what="the autosave copy"), _screen(w)
+        assert AUTOSAVE_SAID not in _screen(w), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
 
 
 # @scenario SC-editor-end-161

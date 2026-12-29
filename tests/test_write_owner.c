@@ -8308,6 +8308,42 @@ static void test_a_link_to_a_target_not_made_yet_creates_the_target(void)
  chk_int("the link lives", n > 0, 1);
 }
 
+/* How long a folder that gave the autosave no answer is left alone, on a clock of the test's own. */
+static void test_a_silent_folder_is_left_alone_for_a_pause_that_doubles(void)
+{
+ static const long pauses[] = { 5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000 };
+ char name[32];
+ long now = 1000;
+ size_t i;
+ int left = 0;
+
+ chk_int("a folder never heard of is asked", wpe_write_unheard_paused("/dead", now), 0);
+ for (i = 0; i < sizeof pauses / sizeof pauses[0]; i++)
+ {
+  chk_int("only the first silence is new", wpe_write_unheard_note("/dead", now), i == 0);
+  chk_int("left alone to the pause's end", wpe_write_unheard_paused("/dead", now + pauses[i] - 1), 1);
+  chk_int("asked again after the pause", wpe_write_unheard_paused("/dead", now + pauses[i]), 0);
+  now += pauses[i];
+ }
+ chk_int("another folder is not paused", wpe_write_unheard_paused("/deader", now - 1), 0);
+ wpe_write_unheard_forget("/dead");
+ chk_int("an answer ends the pause", wpe_write_unheard_paused("/dead", now - 1), 0);
+ chk_int("the next silence is a new one", wpe_write_unheard_note("/dead", now), 1);
+ chk_int("and starts at the first pause", wpe_write_unheard_paused("/dead", now + 5000), 0);
+ for (i = 0; i < 40; i++)
+ {
+  snprintf(name, sizeof name, "/dead/%d", (int)i);
+  (void)wpe_write_unheard_note(name, now + (long)i);
+ }
+ for (i = 0; i < 40; i++)
+ {
+  snprintf(name, sizeof name, "/dead/%d", (int)i);
+  left += wpe_write_unheard_paused(name, now + 100);
+ }
+ chk_int("a full table stays bounded", left, 16);
+ chk_int("and keeps the newest", wpe_write_unheard_paused("/dead/39", now + 100), 1);
+}
+
 int main(void)
 {
  if (test_seam_lane_restore(FAULT_PROGRAM) != 0)
@@ -8542,6 +8578,7 @@ int main(void)
  test_a_required_copy_that_can_be_made_is_made();
  test_the_owner_gives_back_the_digest_of_what_it_wrote();
  test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_flag();
+ test_a_silent_folder_is_left_alone_for_a_pause_that_doubles();
  free_garbage();
  remove_made_dirs();
  fails += test_dir_failures;

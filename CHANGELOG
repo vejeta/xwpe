@@ -228,6 +228,9 @@ Bugs fixed in 1.6.x:
   is now saved beside its file, or, when its folder does not answer or does
   not take the copy, in ~/.local/state/xwpe/rescue, and the next start says
   where.
+* With Autosave on and a folder that stopped answering, typing stopped for two
+  seconds again and again.  The bottom row now says it once, and the folder is
+  left alone for a while, from 5 seconds up to 5 minutes.
 * When the terminal closed during a Save into a slow network folder, the
   unsaved text of every window was lost, that of local files too.  Before a
   Save goes to such a folder, all unsaved text is now copied to

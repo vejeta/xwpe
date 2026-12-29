@@ -8404,15 +8404,18 @@ static void e_autosave_say_failed(FENSTER *f, const WpeWriteOutcome *o)
  * The autosave is not the user's action, so a copy that cannot be made (a
  * link or another user's file at the .ASV name, a full disk) is said in
  * one line on the bottom row and never in a box that would stop the user at
- * every interval.
+ * every interval.  A folder that does not answer is said once, and is left
+ * alone for a while (wpe_write_autosave_folder).
  */
 static void e_autosave_copy(FENSTER *f)
 {
  WpeWriteOutcome o;
- char silent[WPE_PATH_SIZE];
+ WpeAutosaveFolder folder = wpe_write_autosave_folder(f, wpe_far_answers);
  char *path;
 
- if (wpe_write_window_silent(f, wpe_far_answers, silent, sizeof silent))
+ if (folder == WPE_AUTOSAVE_SILENT_SAID)
+  return;
+ if (folder == WPE_AUTOSAVE_SILENT)
  {
   memset(&o, 0, sizeof o);
   o.err = ETIMEDOUT;
