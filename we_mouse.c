@@ -1367,8 +1367,10 @@ void e_eck_mouse(FENSTER *f, int sw)
   d.xmin = 15;
  else if (!DTMD_ISTEXT(f->dtmd))
   d.ymin = 9;
+ e_click_drag(1);
  why = e_hold_follow("a window dragged by its title or corner", E_HOLD_ON_EVENT,
                      e_eck_step, &d);
+ e_click_drag(0);
  if (d.moved)
  {
   f->zoom = 0;
@@ -1377,6 +1379,7 @@ void e_eck_mouse(FENSTER *f, int sw)
  if (e_hold_why_is_desk_change(why))
   return;
  e_ed_rahmen(f, 1);
+ e_refresh();              /* where the window stands now is noted here, once */
 }
 
 /**
@@ -2105,11 +2108,14 @@ void e_opt_eck_mouse(o)
    d.xold = e_mouse.x;
    d.yold = e_mouse.y;
    d.xa = d.xold - o->xa;
+   e_click_drag(1);
    why = e_hold_follow("a dialog dragged by its title", E_HOLD_ON_EVENT,
                        e_opt_eck_step, &d);
+   e_click_drag(0);
    if(e_hold_why_is_desk_change(why))
     return;
    e_std_rahmen(o->xa, o->ya, o->xe, o->ye, o->name, 1, o->frt, o->frs);
+   e_refresh();            /* where the dialog stands now is noted here, once */
 }
 
 /* Button bits of a mouse report, in the one order the dialog engine relies on:

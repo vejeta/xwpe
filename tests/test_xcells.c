@@ -324,6 +324,8 @@ void e_click_screen_shows(int queued, uint32_t latest_ms)
 {
 	(void)queued; (void)latest_ms;
 }
+void e_click_frame_slow_test(void) { }
+EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
 void e_free_view(PIC **pp) { (void)pp; }
 void e_ini_desk(ECNT *cn) { (void)cn; }
 int e_message(int sw, char *str, FENSTER *f)

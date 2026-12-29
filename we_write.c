@@ -5360,6 +5360,20 @@ void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutc
  write_user_saved_hook = fn;
 }
 
+/** Who is told the path just before the user's Save writes it. */
+static void (*write_user_saving_hook)(const char *path);
+
+/**
+ * wpe_write_set_user_saving_hook - Name who is told before the user's own Save writes a file.
+ *
+ * What the user gets: the assistant's review sees what the save writes over, and lists a file the
+ * run had changed as saved by him.
+ */
+void wpe_write_set_user_saving_hook(void (*fn)(const char *path))
+{
+ write_user_saving_hook = fn;
+}
+
 /** What tells whether a folder answers, and whether it is past asking (wpe_write_set_far_hook). */
 static int (*write_folder_answers)(const char *folder, int ms);
 static int (*write_folder_spent)(const char *folder);
@@ -5463,6 +5477,8 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   return(-1);
  }
  WpeMouseChangeShape(WpeWorkingShape);
+ if (write_user_saving_hook)
+  write_user_saving_hook(path);
  write_window_pass(f, path, plain_save ? &write_replaced_ask : &write_replaced_as_copy, o);
  if (o->ask_overwrite && write_many)
   write_refuse_unasked(f, o);

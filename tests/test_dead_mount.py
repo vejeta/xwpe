@@ -23,6 +23,7 @@ from crash_rows import CRASH_KEY, CRASH_NOT_FINISHED, CRASHES, TRACE_LINES  # no
 from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets, seen_by  # noqa: E402
+from test_startplan import Folder  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
@@ -41,6 +42,7 @@ RESCUE_LIST = "where-from.txt"
 SECOND_SIGNAL_AT_S = 1.3           # later than the second in which it counts as the same request
 LONG_NAME = "n" * 253
 F3 = "\x1bOR"                      # File Manager
+F9 = "\x1b[20~"                    # Make
 FIRST_SIGNAL_AT_S = 0.3            # inside the wait for a folder
 CHILDREN_A_FOLDER = 3              # asking children a silent folder may have at once
 CHILDREN_WHEN_ASKED = 16           # and at most, when the user goes on asking
@@ -948,9 +950,42 @@ def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
         assert wait_screen(w, new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps, also before the name
 
 
+# @scenario SC-compile-51
+@dead_mount
+@needs("gcc")
+@pytest.mark.parametrize("line", ['#include "mnt/d1/x"', '#include "link.h"'], ids=["its folder", "a link"])
+def test_a_build_whose_header_is_on_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch, line):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "link.h").symlink_to("mnt/a.txt")
+    with WpeSession(str(tmp_path), line + "\nint x;\n", filename="t.c", env_extra={"XWPE_TEST_TOOLS": "unshare"},
+                    cols=100) as w:
+        flag.touch()
+        w.key(F9, delay=ONE_WAIT_S)
+        _type_into(w, "ONE")
+
+
+# @scenario SC-compile-51
+@dead_mount
+@needs("gcc")
+def test_a_project_whose_header_folder_is_on_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    """The folder is one of -I, and the header is not beside the source."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    folder = Folder(tmp_path)
+    (folder.ws / "a.c").write_text("#include \"x.h\"\nint main(void) { return 0; }\n")
+    (folder.ws / "demo.prj").write_text("CMP=\tgcc\nCMPFLAGS=\t-I%s\nEXENAME=\tdemo\nFILES=\ta.c\n"
+                                        % (tmp_path / "mnt" / "d1"))
+    folder.own_config("[Programming]\nProject : %s\n" % (folder.ws / "demo.prj"))
+    with folder.session(filename="t.c", seed="int t;\n", env={"XWPE_TEST_TOOLS": "unshare"}) as w:
+        w.key(F9, delay=1.0)
+        assert wait_screen(w, "Run it", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key("r", delay=ONE_WAIT_S)
+        _type_into(w, "ONE")
+
+
 # @scenario SC-editor-end-178
 @refusing_folder
-@pytest.mark.parametrize("taken", [100, NUMBERED_FOLDERS], ids=["a hundred", "every number"])
+@pytest.mark.parametrize("taken",[100, NUMBERED_FOLDERS], ids=["a hundred", "every number"])
 def test_a_text_is_kept_however_many_rescue_folders_there_are(tmp_path, taken):
     """One process number and one home for ever (a container), and its folders are all still there: the text
     gets one more, the end says so and the next start names it."""

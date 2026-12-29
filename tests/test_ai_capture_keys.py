@@ -254,6 +254,32 @@ def test_r2_4_the_end_of_a_kept_paste_runs_where_it_is_given_back(tmp_path):
 
 
 # @scenario SC-ai-capture-wait-k6-click
+def test_k6_a_click_the_box_then_covered_is_acted_on_when_the_box_is_gone(tmp_path):
+    """The click was made on the text, and the box of the wait opened over that very cell and went by
+    itself: the click is still the text's.  It is below the last line, so the cursor goes to that line."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+    seen = {}
+    col, row = 80, 3                    # where the box of the wait stands, off the commit message's own box
+
+    def steps(s, trace):
+        s.key("c", delay=1.2)
+        s.burst("\r", "\x1b[<0;%d;%dM" % (col + 1, row + 1), "\x1b[<0;%d;%dm" % (col + 1, row + 1), delay=0.2)
+        _wait_box(s, trace)
+        seen["box"] = s.display()
+        said = "your hooks are running"
+        left = seen["box"][row].find(said)
+        seen["covered"] = 0 <= left <= col < left + len(said)
+        _end_of_commit(s, trace)
+        s.key("zz", delay=0.6)
+        seen["rows"] = s.display()
+
+    _run(tmp_path, ws, steps, from_pane=True)
+    assert seen["covered"], "the box did not stand over the click:\n" + "\n".join(seen["box"])
+    assert any("int main" in r and "zz" in r for r in seen["rows"]), "\n".join(seen["rows"])
+
+
+# @scenario SC-ai-capture-wait-k6-click
 def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path):
     """A click on the text window before the box is acted on after it, where it was made, so the focus is
     the text window's and a key typed then lands in the text.  (What is clicked or typed while the box is up

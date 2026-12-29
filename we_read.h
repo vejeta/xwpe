@@ -247,6 +247,15 @@ void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms));
  */
 int wpe_read_mount_silent(const char *path);
 
+/** wpe_read_path_silent - Does the way to @path, or a link in it, go through a
+ * mount that does not answer?
+ *
+ * What the user gets: a look at a file by its name (a header of a build) is
+ * left out where it would sleep in the kernel.  A mount asked a moment ago is
+ * not asked again.
+ */
+int wpe_read_path_silent(const char *path);
+
 /* What an entry of that folder is, asked of the folder's descriptor and the
    entry's name, never of a joined path.  A link is reported as a link.
    Returns 0 or -1. */

@@ -197,7 +197,21 @@ static int s_t_mouse_queue_mods[E_T_MOUSE_QUEUE_MAX];   /* a raw report's modifi
 /* Is the read that is running the pointer's own (a hold's level read or
    wait), not the editor's wait for a key? */
 static int s_t_pointer_read = 0;
+/* The place of each queued report, of the one being applied and of the owed
+   clicks' report in the bytes of the terminal (we_click.h). */
+static uint32_t s_t_mouse_queue_place[E_T_MOUSE_QUEUE_MAX];
+static uint32_t s_t_apply_place, s_t_owed_place;
 #endif
+/* The bytes of the shortest mouse report, "Esc [ M" and three.  A report
+   begins that far before its last byte, at least. */
+#define E_T_PRESS_BYTES 6
+/* The bytes read from the terminal so far; it wraps.  A key or a run of mouse
+   reports curses folded counts as what the terminal had less of after it. */
+static uint32_t s_t_bytes_taken = 0;
+/* The count before the last key curses folded. */
+static uint32_t s_t_folded_from = 0;
+/* The furthest place the click owner was told of. */
+static uint32_t s_t_place_told = 0;
 static int s_t_mouse_queue_head = 0;
 static int s_t_mouse_queue_n = 0;
 /* The modifiers a raw SGR mouse report carried (E_MOUSE_MOD_* bits); curses'
@@ -2442,13 +2456,93 @@ static void e_t_showing_begin(void)
  fk_cursor(0);
 }
 
+/** e_t_bytes_waiting - How many bytes the terminal has sent that nobody has read. */
+static int e_t_bytes_waiting(void)
+{
+ int waiting = 0;
+
+ if (ioctl(STDIN_FILENO, FIONREAD, &waiting) != 0 || waiting < 0)
+  return 0;
+ return waiting;
+}
+
+/**
+ * e_t_count_taken - Count the bytes of what curses gave.
+ * @c: what its read answered; @waiting: the bytes that waited before the read.
+ *
+ * What the user gets: a click made on a shown menu acts, however many arrow
+ * keys or clicks were typed ahead of it.  Curses hands three bytes of an arrow
+ * out as one key and a run of old mouse reports as one, so those are counted by
+ * what is gone from the terminal; a key counted short would leave the clicks
+ * after it placed before the screen they were made on.
+ */
+static void e_t_count_taken(int c, int waiting)
+{
+ int least = c == KEY_MOUSE ? E_T_PRESS_BYTES : 1;
+ int gone;
+
+ if (c == ERR || c == KEY_RESIZE)
+  return;
+ if (c <= KEY_CODE_YES)
+ {
+  s_t_bytes_taken++;
+  return;
+ }
+ gone = waiting - e_t_bytes_waiting();
+ s_t_folded_from = s_t_bytes_taken;
+ s_t_bytes_taken += (uint32_t)(gone > least ? gone : least);
+}
+
+/**
+ * e_t_count_all_taken - Nothing typed is waiting: every place told of has been read.
+ *
+ * What the user gets: a click acts after a program he ran, or the system's own
+ * flush, took bytes that had waited for the editor.
+ */
+static void e_t_count_all_taken(void)
+{
+ if ((int32_t)(s_t_place_told - s_t_bytes_taken) > 0)
+  s_t_bytes_taken = s_t_place_told;
+}
+
+#if MOUSE
+/**
+ * e_t_press_place_now - The place after the last byte the terminal has sent.
+ *
+ * What the user gets: a click is aimed at what the terminal showed when it was
+ * made.  The bytes read and the bytes waiting before a screen is sent came
+ * before the user saw it.  Asked before the flush: after it, a quick press on
+ * the new screen could be waiting too.
+ */
+static uint32_t e_t_press_place_now(void)
+{
+ uint32_t now = s_t_bytes_taken + (uint32_t)e_t_bytes_waiting();
+
+ if ((int32_t)(now - s_t_place_told) > 0)
+  s_t_place_told = now;
+ return now;
+}
+#endif
+
 /** e_t_showing_end - The cells are sent: show the cursor at column @x of row @y, and flush. */
 static void e_t_showing_end(int x, int y)
 {
+#if MOUSE
+ int boxes_changed = e_click_screen_ask();
+ uint32_t before = boxes_changed ? e_t_press_place_now() : 0;
+#endif
+
  fk_cursor(1);
  fk_locate(x, y);
  s_t_showing = 0;
  term_refresh();
+#if MOUSE
+ if (boxes_changed)
+ {
+  e_click_frame_slow_test();
+  e_click_screen_shows(1, before);
+ }
+#endif
 }
 
 /**
@@ -2786,7 +2880,10 @@ static void e_t_block_fill(void)
   return;
  n = read(STDIN_FILENO, s_t_block + left, sizeof s_t_block - (size_t)left);
  if (n > 0)
+ {
   s_t_block_len += (int)n;
+  s_t_bytes_taken += (uint32_t)n;
+ }
 }
 
 #if MOUSE
@@ -2900,6 +2997,7 @@ static int e_t_block_mouse(int n)
  ev.y = report[2] - E_T_REPORT_CELL;
  s_t_block_at += n + E_T_REPORT_BYTES;
  s_t_held_len = 0;
+ s_t_bytes_taken -= E_T_PRESS_BYTES;   /* counted with the block, and again when curses gives it */
  ungetmouse(&ev);
  return(E_T_BLOCK_EMPTY);
 }
@@ -2996,6 +3094,7 @@ static int e_t_next_byte(int mode)
  long deadline = e_t_input_deadline();
  long left;
  int wait = 0;
+ int waiting;
 
  if (mode == E_T_READ_BLOCK)
  {
@@ -3019,9 +3118,11 @@ static int e_t_next_byte(int mode)
  }
  if (c == E_T_BLOCK_EMPTY)
  {
+  waiting = e_t_bytes_waiting();
   timeout(wait);
   c = getch();
   timeout(-1);
+  e_t_count_taken(c, waiting);
   e_t_block_after(c);
  }
  if (s_t_decoder_paste && c != E_T_NO_BYTE)
@@ -3349,8 +3450,11 @@ static void e_t_unread_key(int key);
 #if MOUSE
 static void e_t_owe_clicks(const MEVENT *mev);
 static int e_t_mouse_queue_push(const MEVENT *mev, int mods);
-static void e_t_mouse_queue_curses(void);
+static int e_t_mouse_queue_curses(void);
+static void e_t_mouse_queue_place_run(int run);
 static int e_t_mouse_take(int for_a_hold);
+static int e_t_mouse_head_begins_click(void);
+static int e_t_replay_owed_click(void);
 #endif
 
 /**
@@ -3532,6 +3636,42 @@ static unsigned long e_t_key_hold(int key)
  return WPE_PAINT_NO_HOLD;
 }
 
+#if MOUSE
+/**
+ * e_t_kept_click_released - A click kept for later is let go already.
+ *
+ * What the user gets: a click curses folded brings its release with it; kept
+ * with the keys, no hold takes that release, and with the button said to be
+ * down the next click would not count as a press.
+ */
+static void e_t_kept_click_released(void)
+{
+ if (!s_t_pending_click_release)
+  return;
+ s_t_pending_click_release = 0;
+ g_mouse_buttons = 0;
+}
+
+/**
+ * e_t_typed_report - The oldest mouse report already read, as a thing typed.
+ * @key: receives the key for a press or a wheel step.
+ *
+ * What the user gets: the second press of a double click, read behind the
+ * first one's release, is kept with the keys and acts in its turn.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_t_typed_report(int *key)
+{
+ int is_press = s_t_clicks_owed > 0 || e_t_mouse_head_begins_click();
+
+ *key = e_t_replay_owed_click();
+ e_t_kept_click_released();
+ if (e_t_decoded_is_wheel(*key))
+  return WPE_TYPED_WHEEL;
+ return is_press && *key != 0 ? WPE_TYPED_KEY : WPE_TYPED_OTHER;
+}
+#endif
+
 /**
  * e_t_typed_one - The terminal's take of one thing typed, without waiting.
  * @key: receives the key for a press.
@@ -3546,10 +3686,13 @@ static unsigned long e_t_key_hold(int key)
 static int e_t_typed_one(int *key)
 {
  extern int g_mouse_buttons;
- int held_before = g_mouse_buttons, decoded;
+ int held_before = g_mouse_buttons, decoded, kind;
  WpeKeyDecEvent ev;
 
- e_t_owed_clicks_drop();
+#if MOUSE
+ if (s_t_clicks_owed > 0 || s_t_mouse_queue_n > 0)
+  return e_t_typed_report(key);
+#endif
  if (!e_t_next_typed_event(&ev, wpe_paint_take_is_hold()))
   return WPE_TYPED_NONE;
  if (ev.kind == WPE_KEYDEC_PASTE_END || e_t_event_leaves_paste(&ev))
@@ -3558,7 +3701,11 @@ static int e_t_typed_one(int *key)
   return WPE_TYPED_PASTE_END;
  }
  decoded = e_t_event_key(&ev);
- return e_t_typed_kind(decoded, held_before, key);
+ kind = e_t_typed_kind(decoded, held_before, key);
+#if MOUSE
+ e_t_kept_click_released();
+#endif
+ return kind;
 }
 
 /** e_t_typed_take - The terminal's part of a waiting box: see e_u_typed_take. */
@@ -3860,6 +4007,8 @@ static int e_t_key_sleep(WpeKeyDecEvent *ev)
   return(E_T_TURN_AGAIN);
  wait_mark = wpe_paint_wait_begin();
  e_click_reader_sleeps();     /* nothing typed is waiting: a later click is not */
+ if (e_t_bytes_waiting() == 0)
+  e_t_count_all_taken();
  e_fd_key_wait(s_t_stdin_registered);
  notice = wpe_paint_wait_notice(&wait_mark);
  if (notice)
@@ -4136,9 +4285,10 @@ static int e_t_mouse_wheel_key(mmask_t bstate)
 static int e_t_mouse_report_key(const MEVENT *mev, int mods)
 {
  int key;
+ int run = e_t_mouse_queue_push(mev, mods);
 
- e_t_mouse_queue_push(mev, mods);
- e_t_mouse_queue_curses();
+ run += e_t_mouse_queue_curses();
+ e_t_mouse_queue_place_run(run);
  key = e_t_mouse_take(s_t_pointer_read);
  return(key == E_T_MOUSE_DEFERRED ? 0 : key);
 }
@@ -4647,6 +4797,38 @@ static void e_t_test_crash_hook(void)
 
 #if MOUSE
 /**
+ * e_t_clicks_in - How many clicks one curses mouse report stands for.
+ * @bstate: the ncurses button state of the report.
+ *
+ * Curses folds the press and release pairs it reads together: one pair is a
+ * click, two a double click, three a triple click.
+ * Return: 1, 2 or 3.
+ */
+static int e_t_clicks_in(mmask_t bstate)
+{
+ if (bstate & (BUTTON1_TRIPLE_CLICKED|BUTTON2_TRIPLE_CLICKED
+               |BUTTON3_TRIPLE_CLICKED))
+  return 3;
+ if (bstate & (BUTTON1_DOUBLE_CLICKED|BUTTON2_DOUBLE_CLICKED
+               |BUTTON3_DOUBLE_CLICKED))
+  return 2;
+ return 1;
+}
+
+/**
+ * e_t_report_bytes - The least bytes a queued report came in.
+ * @bstate: its button state; a click curses folded is a press and a release.
+ */
+static uint32_t e_t_report_bytes(mmask_t bstate)
+{
+ mmask_t folded = BUTTON1_CLICKED | BUTTON2_CLICKED | BUTTON3_CLICKED;
+
+ if ((bstate & folded) == 0 && e_t_clicks_in(bstate) == 1)
+  return E_T_PRESS_BYTES;
+ return 2u * E_T_PRESS_BYTES * (uint32_t)e_t_clicks_in(bstate);
+}
+
+/**
  * e_t_mouse_queue_push - Keep a report to be handed out in its turn.
  * @mev: the report; @mods: the modifiers a raw report carried.
  * Return: 1 when it was kept, 0 when the queue is full.
@@ -4662,6 +4844,42 @@ static int e_t_mouse_queue_push(const MEVENT *mev, int mods)
  s_t_mouse_queue_mods[slot] = mods;
  s_t_mouse_queue_n++;
  return 1;
+}
+
+/** e_t_mouse_queue_from_end - The slot of the report @i places before the newest. */
+static int e_t_mouse_queue_from_end(int i)
+{
+ return (s_t_mouse_queue_head + s_t_mouse_queue_n - 1 - i) % E_T_MOUSE_QUEUE_MAX;
+}
+
+/**
+ * e_t_mouse_queue_place_run - Say where in the terminal's bytes the reports of
+ * one read came.
+ * @run: how many reports at the end of the queue that read brought.
+ *
+ * What the user gets: of the clicks curses reads in one go, the one he made on
+ * the screen he sees is not taken for one made before it was shown.  Their
+ * places are counted back from the last byte.  Curses may have waited for the
+ * rest of a report inside the read, so the run counts at least what its
+ * reports are long.
+ */
+static void e_t_mouse_queue_place_run(int run)
+{
+ uint32_t bytes = 0, end;
+ int i;
+
+ for (i = 0; i < run; i++)
+  bytes += e_t_report_bytes(s_t_mouse_queue[e_t_mouse_queue_from_end(i)].bstate);
+ if (s_t_bytes_taken - s_t_folded_from < bytes)
+  s_t_bytes_taken = s_t_folded_from + bytes;
+ end = s_t_bytes_taken - (uint32_t)e_t_keys_read_ahead();
+ for (i = 0; i < run; i++)
+ {
+  int slot = e_t_mouse_queue_from_end(i);
+
+  end -= e_t_report_bytes(s_t_mouse_queue[slot].bstate);
+  s_t_mouse_queue_place[slot] = end + 1;
+ }
 }
 
 /**
@@ -4690,13 +4908,16 @@ static int e_t_mouse_head_begins_click(void)
  * its own queue, in the order they came, and the reads that follow take them
  * from there (e_t_mouse_take).  What the user gets: every click acts, in the
  * order it was made.
+ * Return: how many it queued.
  */
-static void e_t_mouse_queue_curses(void)
+static int e_t_mouse_queue_curses(void)
 {
  MEVENT next;
+ int n = 0;
 
  while (s_t_mouse_queue_n < E_T_MOUSE_QUEUE_MAX && getmouse(&next) == OK)
-  e_t_mouse_queue_push(&next, 0);
+  n += e_t_mouse_queue_push(&next, 0);
+ return n;
 }
 
 /**
@@ -4722,6 +4943,7 @@ static int e_t_mouse_take(int for_a_hold)
    return E_T_MOUSE_DEFERRED;
   mev = s_t_mouse_queue[s_t_mouse_queue_head];
   s_t_raw_mods = s_t_mouse_queue_mods[s_t_mouse_queue_head];
+  s_t_apply_place = s_t_mouse_queue_place[s_t_mouse_queue_head];
   s_t_mouse_queue_head = (s_t_mouse_queue_head + 1) % E_T_MOUSE_QUEUE_MAX;
   s_t_mouse_queue_n--;
   e_t_mouse_apply_event(&mev);
@@ -4734,25 +4956,6 @@ static int e_t_mouse_take(int for_a_hold)
   return wheel != 0 ? wheel : -1;
  }
  return 0;
-}
-
-/**
- * e_t_clicks_in - How many clicks one curses mouse report stands for.
- * @bstate: the ncurses button state of the report.
- *
- * Curses folds the press and release pairs it reads together: one pair is a
- * click, two a double click, three a triple click.
- * Return: 1, 2 or 3.
- */
-static int e_t_clicks_in(mmask_t bstate)
-{
- if (bstate & (BUTTON1_TRIPLE_CLICKED|BUTTON2_TRIPLE_CLICKED
-               |BUTTON3_TRIPLE_CLICKED))
-  return 3;
- if (bstate & (BUTTON1_DOUBLE_CLICKED|BUTTON2_DOUBLE_CLICKED
-               |BUTTON3_DOUBLE_CLICKED))
-  return 2;
- return 1;
 }
 
 /**
@@ -4773,6 +4976,7 @@ static void e_t_owe_clicks(const MEVENT *mev)
  s_t_owed_x = mev->x;
  s_t_owed_y = mev->y;
  s_t_owed_mods = e_mouse.k;
+ s_t_owed_place = s_t_apply_place;
 }
 
 /**
@@ -4799,6 +5003,7 @@ static int e_t_replay_owed_click(void)
   e_mouse.y = s_t_owed_y;
   e_mouse.k = s_t_owed_mods;
   e_mouse.b = g_mouse_buttons;
+  e_click_stamp_place(&e_mouse.when, s_t_owed_place);
   s_t_pending_click_release = 1;
   e_t_sequence_closed = 1;
   return -1;
@@ -5264,6 +5469,8 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  if (e_mouse.k)
   wpe_ui_trace("mouse report with modifiers %d", e_mouse.k);
  e_mouse.b = g_mouse_buttons;
+ if (is_click || is_press)
+  e_click_stamp_place(&e_mouse.when, s_t_apply_place);
  if (is_click)
   s_t_pending_click_release = 1;
  else if (is_press || is_release)

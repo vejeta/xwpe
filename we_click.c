@@ -8,36 +8,55 @@
    about every key it takes, so the rule holds for the menus, the lists, the
    message boxes and the dialogs alike, on every display. */
 
+#include <string.h>
 #include <time.h>
 #include "edit.h"
 #include "we_click.h"
 #include "we_layout.h"
+#include "we_paint.h"
+#include "we_testseam.h"
+
+void e_click_frame_slow_test(void)
+{
+ wpe_test_slow(WPE_TEST_FAULT_FRAME_SLOW);
+}
 
 #if MOUSE
-/* The last click handed out: when, on which row, and how many boxes had been
-   closed by then.  A count that went up by the time the next key is taken
-   says that click closed a popup. */
-static int           s_click_known;
-static EClickWhen    s_click_when;
-static int           s_click_row;
-static int           s_click_col;
-static unsigned long s_click_closed;
-static unsigned long s_click_gone;    /* the boxes closed by then */
+/* A screen the user was shown: the boxes on it, and the presses made before
+   it.  A press belongs to the latest screen it was not made before. */
+typedef struct
+{
+ unsigned long number;        /* the n-th shown; 0 for the desk at the start */
+ int           dated;         /* the display placed a press before it */
+ uint32_t      upto;          /* ... no press placed after this was */
+ int           boxes;
+ WpeBoxShown   box[WPE_BOX_SHOWN_MAX];
+} EClickScreen;
 
-/* The click that closed a popup, while its double click may still follow. */
-static int        s_popup_click_known;
-static EClickWhen s_popup_click_when;
-static int        s_popup_click_row;
-static int        s_popup_click_col;
+/* The screens a press that still waits may have been made on.  One on which
+   nothing was typed or pressed gives its place to the next. */
+#define E_CLICK_SCREENS 16
+static EClickScreen  s_screen[E_CLICK_SCREENS];
+static int           s_screen_last;      /* the place of the one shown now */
+static int           s_screens = 1;      /* how many are kept */
+static unsigned long s_shown_events;     /* e_click_box_events when it was shown */
+static int           s_dragged;          /* the button is down on a window or a box that follows it */
+
+/* The last click handed out, the screen there was, and the box events by
+   then: a count that went up by the time the next key is taken says that
+   click opened or closed a popup. */
+typedef struct
+{
+ int           known;
+ EClickWhen    when;
+ int           row, col;
+ unsigned long screen;
+ unsigned long events;
+} EClickMade;
+static EClickMade s_click;
+/* The click that opened or closed a popup, while its double click may follow. */
+static EClickMade s_popup_click;
 static int        s_popup_dropped;  /* clicks dropped after this popup's click */
-
-/* The presses a display with click times held when it first showed what the
-   click in hand had done to the popups: the latest one's time. */
-static int      s_screen_asked;
-static int      s_screen_queued;
-static uint32_t s_screen_latest_ms;
-static int      s_popup_queued;
-static uint32_t s_popup_latest_ms;
 
 /* Which click a press is waiting behind, for a display with no click times. */
 static uint32_t s_click_serial;    /* the clicks numbered so far */
@@ -98,44 +117,181 @@ static unsigned long e_click_box_events(void)
  return wpe_box_closed_count() + wpe_box_opened_count();
 }
 
-int e_click_screen_ask(void)
+/** e_click_same_box - Is this the same box, or the same window, in the same place? */
+static int e_click_same_box(const WpeBoxShown *a, const WpeBoxShown *b)
 {
- if (!s_click_known || s_screen_asked || wpe_box_closed_count() == s_click_gone)
-  return 0;
- s_screen_asked = 1;
- return 1;
+ return a->window == b->window && a->number == b->number &&
+        a->at.bx_left == b->at.bx_left && a->at.bx_top == b->at.bx_top &&
+        a->at.bx_right == b->at.bx_right && a->at.bx_bottom == b->at.bx_bottom;
 }
 
-void e_click_screen_shows(int queued, uint32_t latest_ms)
+/** e_click_inside - Is a cell inside a window's frame, on none of its four sides? */
+static int e_click_inside(const WpeBoxRect *at, int row, int col)
 {
- s_screen_queued = queued;
- s_screen_latest_ms = latest_ms;
+ return row > at->bx_top && row < at->bx_bottom && col > at->bx_left && col < at->bx_right;
+}
+
+/**
+ * e_click_same_text - Is a cell the text of one window on two screens?
+ * @a, @b: the window on them; @row, @col: the cell.
+ *
+ * What the user gets: a click in his text acts also when Messages or the
+ * assistant has just opened under it and cut the window: a text stands from
+ * the window's top left corner, so the cell is where it was.
+ */
+static int e_click_same_text(const WpeBoxShown *a, const WpeBoxShown *b, int row, int col)
+{
+ return a->text && b->text && a->number == b->number &&
+        a->at.bx_left == b->at.bx_left && a->at.bx_top == b->at.bx_top &&
+        e_click_inside(&a->at, row, col) && e_click_inside(&b->at, row, col);
+}
+
+void e_click_drag(int on)
+{
+ s_dragged = on;
+}
+
+int e_click_screen_ask(void)
+{
+ const EClickScreen *last = &s_screen[s_screen_last];
+ WpeBoxShown box[WPE_BOX_SHOWN_MAX];
+ int i, boxes = wpe_box_shown(box);
+
+ if (boxes != last->boxes || e_click_box_events() != s_shown_events)
+  return 1;
+ if (s_dragged)
+  return 0;
+ for (i = 0; i < boxes; i++)
+  if (!e_click_same_box(&box[i], &last->box[i]))
+   return 1;
+ return 0;
+}
+
+void e_click_screen_shows(int dated, uint32_t upto)
+{
+ const EClickScreen *last = &s_screen[s_screen_last];
+ unsigned long number = last->number + 1;
+ EClickScreen *now;
+
+ if (dated != last->dated || upto != last->upto)
+ {
+  s_screen_last = (s_screen_last + 1) % E_CLICK_SCREENS;
+  if (s_screens < E_CLICK_SCREENS)
+   s_screens++;
+ }
+ now = &s_screen[s_screen_last];
+ now->number = number;
+ now->dated = dated;
+ now->upto = upto;
+ now->boxes = wpe_box_shown(now->box);
+ s_shown_events = e_click_box_events();
+ wpe_ui_trace("click screen %lu shown", number);
+}
+
+/**
+ * e_click_screen_of - The screen the user saw when he made a press.
+ * @when: when it was made; a press the display did not place is one on the
+ * screen shown now.
+ * Return: the screen, or NULL when it is no longer kept.
+ */
+static const EClickScreen *e_click_screen_of(const EClickWhen *when)
+{
+ int i;
+
+ for (i = 0; i < s_screens; i++)
+ {
+  const EClickScreen *seen =
+   &s_screen[(s_screen_last + E_CLICK_SCREENS - i) % E_CLICK_SCREENS];
+
+  if (!seen->dated || !e_click_made_by(when, seen->upto))
+   return seen;
+ }
+ return NULL;
+}
+
+/** e_click_box_at - The uppermost of some boxes on the cell (@row, @col), or NULL. */
+static const WpeBoxShown *e_click_box_at(const WpeBoxShown *box, int boxes, int row, int col)
+{
+ while (--boxes >= 0)
+  if (row >= box[boxes].at.bx_top && row <= box[boxes].at.bx_bottom &&
+      col >= box[boxes].at.bx_left && col <= box[boxes].at.bx_right)
+   return &box[boxes];
+ return NULL;
+}
+
+/** e_click_was_shown - Was this box on a screen, wherever it stood? */
+static int e_click_was_shown(const EClickScreen *seen, unsigned long number)
+{
+ int i;
+
+ for (i = 0; i < seen->boxes; i++)
+  if (!seen->box[i].window && seen->box[i].number == number)
+   return 1;
+ return 0;
+}
+
+/**
+ * e_click_aimed_elsewhere - Was a press aimed at another screen than this one?
+ * @when: when it was made; @row, @col: its cell.
+ *
+ * What the user gets: a click does what it would have done on the screen he
+ * saw, or nothing.  Its cell must belong to the box or the window it belonged
+ * to then, or to none as then, and every box now on the screen must have been
+ * there: a box takes the clicks beside it too, a window does not.  Boxes that
+ * came and went in between change nothing.  A press on a screen too long ago
+ * to be kept does nothing.
+ */
+static int e_click_aimed_elsewhere(const EClickWhen *when, int row, int col)
+{
+ const EClickScreen *seen = e_click_screen_of(when);
+ WpeBoxShown box[WPE_BOX_SHOWN_MAX];
+ const WpeBoxShown *was, *is;
+ int i, boxes = wpe_box_shown(box);
+
+ if (seen == NULL)
+  return 1;
+ for (i = 0; i < boxes; i++)
+  if (!box[i].window && !e_click_was_shown(seen, box[i].number))
+   return 1;
+ was = e_click_box_at(seen->box, seen->boxes, row, col);
+ is = e_click_box_at(box, boxes, row, col);
+ if (was == NULL || is == NULL)
+  return was != is;
+ return !e_click_same_box(was, is) && !e_click_same_text(was, is, row, col);
 }
 
 void e_click_box_aside(void)
 {
- s_click_known = 0;
+ s_click.known = 0;
 }
 
 /**
- * e_click_note_closed - Did the click before this key close a popup?
+ * e_click_note_closed - Did the click before this key open or close a popup?
  *
  * Read when the next key is taken, after the click was handled to its end.
  */
 static void e_click_note_closed(void)
 {
- if (!s_click_known)
-  return;
- s_click_known = 0;
- if (e_click_box_events() == s_click_closed)
-  return;
- s_popup_click_known = 1;
- s_popup_dropped = 0;
- s_popup_click_when = s_click_when;
- s_popup_click_row = s_click_row;
- s_popup_click_col = s_click_col;
- s_popup_queued = s_screen_queued;
- s_popup_latest_ms = s_screen_latest_ms;
+ if (s_click.known && e_click_box_events() != s_click.events)
+ {
+  s_popup_click = s_click;
+  s_popup_dropped = 0;
+ }
+ s_click.known = 0;
+}
+
+/**
+ * e_click_double - Did the user make two presses as one double click?
+ * @first, @second: when they were made, in that order.
+ *
+ * A press that waited while the editor worked is no sign of it where the
+ * display says where the press came: the screen it was made on is asked apart.
+ */
+static int e_click_double(const EClickWhen *first, const EClickWhen *second)
+{
+ if (second->ordered && !second->server)
+  return (uint32_t)(second->ms - first->ms) <= (uint32_t)E_DCLICK_MS;
+ return e_click_same_run(first, second);
 }
 
 /**
@@ -146,17 +302,17 @@ static void e_click_note_closed(void)
  * either side, as a hand's double click lands; the same row farther along is
  * another thing (the next entry of the menu bar, a mark beside a list row).
  * There the press is the second when the user made it with the first, or before
- * he could see the popup gone.
+ * he was shown what the first did.
  */
 static int e_click_is_second(const EClickWhen *when, int row, int col)
 {
- int dx = col - s_popup_click_col;
+ int dx = col - s_popup_click.col;
 
- if (!s_popup_click_known || row != s_popup_click_row ||
+ if (!s_popup_click.known || row != s_popup_click.row ||
      dx < -E_DCLICK_CELLS || dx > E_DCLICK_CELLS)
   return 0;
- return e_click_same_run(&s_popup_click_when, when) ||
-        (s_popup_queued && e_click_made_by(when, s_popup_latest_ms));
+ return e_click_double(&s_popup_click.when, when) ||
+        e_click_screen_of(when)->number <= s_popup_click.screen;
 }
 
 /**
@@ -177,28 +333,32 @@ int e_click_drop(int c)
  {
   if (e_click_is_notice(c))
    return 0;                     /* a notice is no key: the double click goes on */
-  s_popup_click_known = 0;       /* a key ends the double click */
+  s_popup_click.known = 0;       /* a key ends the double click */
   s_reader_slept = 1;            /* and no press after it waits behind a click */
+  e_mouse.b = 0;                 /* a key is no press: a menu it opens follows no button */
   return 0;
  }
  e_click_note_taken(&e_mouse.when);
+ if (e_click_aimed_elsewhere(&e_mouse.when, e_mouse.y, e_mouse.x))
+ {
+  e_hold_until_release("a click aimed at a screen that is gone");
+  return 1;                      /* not counted as a click of any run */
+ }
  if (e_click_is_second(&e_mouse.when, e_mouse.y, e_mouse.x))
  {
-  s_popup_click_when = e_mouse.when; /* the third click of the run goes with the second */
+  s_popup_click.when = e_mouse.when; /* the third click of the run goes with the second */
   if (++s_popup_dropped >= E_DCLICK_DROPS)
-   s_popup_click_known = 0;      /* a triple click is over: the next click acts */
+   s_popup_click.known = 0;      /* a triple click is over: the next click acts */
   e_hold_until_release("the second click of one that closed a popup");
   return 1;                      /* press, drags and release: all of it is dropped */
  }
- s_popup_click_known = 0;
- s_click_col = e_mouse.x;
- s_click_known = 1;
- s_click_when = e_mouse.when;
- s_click_row = e_mouse.y;
- s_click_closed = e_click_box_events();
- s_click_gone = wpe_box_closed_count();
- s_screen_asked = 0;
- s_screen_queued = 0;
+ s_popup_click.known = 0;
+ s_click.known = 1;
+ s_click.when = e_mouse.when;
+ s_click.row = e_mouse.y;
+ s_click.col = e_mouse.x;
+ s_click.screen = s_screen[s_screen_last].number;
+ s_click.events = e_click_box_events();
  return 0;
 }
 #else
@@ -215,10 +375,15 @@ int e_click_screen_ask(void)
  return 0;
 }
 
-void e_click_screen_shows(int queued, uint32_t latest_ms)
+void e_click_screen_shows(int dated, uint32_t upto)
 {
- (void)queued;
- (void)latest_ms;
+ (void)dated;
+ (void)upto;
+}
+
+void e_click_drag(int on)
+{
+ (void)on;
 }
 
 void e_click_box_aside(void)

@@ -21,6 +21,7 @@ we_treedrop.c|walker|tree_has_entries|a folder of the editor's own run folder: i
 we_treedrop.c|walker|wpe_tree_drop_below|a folder of the editor's own run folder, removed whole
 we_gitwatch.c|walker|gw_names|the editor's git watch folder, for its own record names
 we_gitwatch.c|walker|gw_worktree_folder_next|the folders git keeps for a repository's linked worktrees, for their settings
+we_gitwatch.c|walker|gw_run_folder|a hooks folder in the project, to name a file of it that changes after a turn: samples and the editor's own copies are left out
 we_gitwatch.c|walker|gw_entry_changed_since|a repository's hooks folder, to see whether anything in it was written
 we_journal.c|walker|journal_side_remove|the side folder of one record, files only
 we_journal.c|walker|wpe_journal_replay_all|the records of one folder of the editor's own state

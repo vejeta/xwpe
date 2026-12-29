@@ -6,6 +6,7 @@ folder, and the next start takes back what is still only an intent to add when h
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_commit_killed.py
 """
+import contextlib
 import os
 import shutil
 import signal
@@ -28,13 +29,14 @@ SCRIPT = "".join("TOOL write_file %s\nint x;\n@@END@@TURN@@" % name for name in 
 class Killed(Ws):
     """A review is committed; the hook waits at a pipe of the row, and the editor is killed there."""
 
-    def __init__(self, tmp_path, hook_ends):
+    def __init__(self, tmp_path):
         super().__init__(tmp_path, builtin=SCRIPT, XWPE_AI_CONTAIN_FORCE="no-bwrap")
-        self.began, self.ended, self.goes_on = (tmp_path / n for n in ("began", "ended", "goes_on"))
-        os.mkfifo(self.goes_on)
+        self.began, self.ended, goes_on = (tmp_path / n for n in ("began", "ended", "goes_on"))
+        self.lock = self.dir / ".git" / "index.lock"
+        os.mkfifo(goes_on)
         hook = self.dir / ".git" / "hooks" / "pre-commit"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\n: > '%s'\nread x < '%s'\n: > '%s'\nexit %d\n" % (self.began, self.goes_on, self.ended, hook_ends))
+        hook.write_text("#!/bin/sh\n: > '%s'\nread x < '%s'\n: > '%s'\nexit 1\n" % (self.began, goes_on, self.ended))
         hook.chmod(0o755)
 
     def status(self, *names):
@@ -56,12 +58,18 @@ class Killed(Ws):
         assert wait_until(s, self.began.exists, 60, what="the hook"), shown(s) + self.trace()[-1500:]
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
+        # What the editor ran ends with it, however it ended: git takes its lock away and commits nothing.
+        gui_owner.wait_for(lambda: not self.lock.exists(), "git to end", 30)
+        assert not self.ended.exists(), "the hook went on without its editor"
 
-    def hook_goes_on(self):
-        """The hook and git end with nobody watching."""
-        with open(self.goes_on, "w") as pipe:
-            pipe.write("on\n")
-        gui_owner.wait_for(lambda: self.ended.exists() and not (self.dir / ".git" / "index.lock").exists(), "git to end", 30)
+    @contextlib.contextmanager
+    def his_git_at_work(self):
+        """A git of his own holds the index, as one in another terminal does."""
+        self.lock.touch(exist_ok=False)
+        try:
+            yield
+        finally:
+            self.lock.unlink()
 
     def left(self):
         at = self.top / "state" / "xwpe" / "checkpoints"
@@ -71,10 +79,9 @@ class Killed(Ws):
 # @scenario SC-ai-commit-killed-01
 @pytest.mark.parametrize("he_stages", [False, True], ids=["left-alone", "he-staged-one"])
 def test_the_next_start_takes_back_what_a_killed_commit_had_marked(tmp_path, he_stages):
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
     assert ws.status() == [" A", " A"], ws.status()
     if he_stages:
         ws.git("add", NEW[0])
@@ -90,10 +97,9 @@ def test_the_next_start_takes_back_what_a_killed_commit_had_marked(tmp_path, he_
 @pytest.mark.parametrize("he_stages", ["", "as-it-is", "empty"],
                          ids=["deleted", "staged-and-deleted", "staged-empty-and-deleted"])
 def test_the_mark_of_a_deleted_file_goes_and_staged_bytes_stay(tmp_path, he_stages):
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
     if he_stages:
         if he_stages == "empty":
             (ws.dir / NEW[0]).write_text("")
@@ -107,17 +113,19 @@ def test_the_mark_of_a_deleted_file_goes_and_staged_bytes_stay(tmp_path, he_stag
 
 
 # @scenario SC-ai-commit-killed-02
-def test_while_the_hook_still_works_the_names_wait(tmp_path):
+def test_while_a_git_holds_the_index_the_names_wait(tmp_path):
     """git holds the index: nothing is taken back and the pane says so; the next Alt-A O does it."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
+    held = ws.his_git_at_work()
+    held.__enter__()
     with ws.start() as s:
         assert wait_screen(s, "for your review", 30), shown(s)
         ws.open_it()
         assert ws.left(), "the names are gone while git still works"
         ws.answer("\033")
-        ws.hook_goes_on()
+        held.__exit__(None, None, None)
         assert ws.status() == [" A", " A"], ws.status()
         s.open_question_by_key()
         ws.opens(count=2)
@@ -126,13 +134,13 @@ def test_while_the_hook_still_works_the_names_wait(tmp_path):
 
 # @scenario SC-ai-commit-killed-09
 @pytest.mark.parametrize("answer", ["a", "r", "\033"], ids=["keep", "revert", "later"])
-def test_an_answer_given_while_the_hook_works_keeps_the_names(tmp_path, answer):
+def test_an_answer_given_while_a_git_holds_the_index_keeps_the_names(tmp_path, answer):
     """git holds the index while he answers the review: the list of the marks outlives the answer, and the next
     start takes them back."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    with ws.start() as s:
+    with ws.his_git_at_work(), ws.start() as s:
         assert wait_screen(s, "for your review", 30), shown(s)
         ws.open_it()
         ws.answer(answer)
@@ -141,7 +149,6 @@ def test_an_answer_given_while_the_hook_works_keeps_the_names(tmp_path, answer):
         assert ws.left(), "the only list of the marks is gone"
         s.key("\033x", delay=1.0)
         assert s.ended_within(30) is not None, shown(s)
-    ws.hook_goes_on()
     assert ws.left(), "the only list of the marks is gone at the quit"
     with ws.start() as s:
         assert wait_until(s, lambda: marks_in(ws.dir).count(" A") == 0, 60, what="the marks to go"), ws.status()
@@ -151,10 +158,9 @@ def test_an_answer_given_while_the_hook_works_keeps_the_names(tmp_path, answer):
 # @scenario SC-ai-commit-killed-05
 def test_the_marks_go_at_the_next_start_though_he_never_opens_the_review(tmp_path):
     """His index is as it was before the commit without an act of his."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
     with ws.start() as s:
         assert wait_screen(s, "for your review", 30), shown(s)
         assert wait_until(s, lambda: ws.status() == ["??", "??"], 30, what="the marks to go"), ws.status()
@@ -186,10 +192,9 @@ def answers_runs_with_drop(ws, elsewhere):
 # @scenario SC-ai-commit-killed-07
 def test_when_git_cannot_take_the_marks_back_the_names_are_kept(tmp_path):
     """An index git cannot read: nothing is mended, so the only list of the marks stays for a later time."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
     index = ws.dir / ".git" / "index"
     good = index.read_bytes()
     index.write_bytes(b"not an index")
@@ -204,10 +209,9 @@ def test_when_git_cannot_take_the_marks_back_the_names_are_kept(tmp_path):
 @pytest.mark.parametrize("gone", ["repository", "folder", "end-of-the-list"])
 def test_the_run_of_a_project_that_is_no_repository_any_more_is_dropped(tmp_path, gone):
     """Nothing is left to mend, or nothing says what: the drop goes on."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
     if gone == "repository":
         shutil.rmtree(ws.dir / ".git")
     elif gone == "folder":
@@ -221,39 +225,32 @@ def test_the_run_of_a_project_that_is_no_repository_any_more_is_dropped(tmp_path
 
 
 # @scenario SC-ai-commit-killed-06
-@pytest.mark.parametrize("hook_done", [True, False], ids=["hook-ended", "hook-still-runs"])
-def test_dropping_the_run_takes_back_the_marks_first(tmp_path, hook_done):
+@pytest.mark.parametrize("index_free", [True, False], ids=["index-free", "a-git-holds-it"])
+def test_dropping_the_run_takes_back_the_marks_first(tmp_path, index_free):
     """/runs drops the copies, and with them the only list of what was marked: the marks go first.  While git
     holds the index they cannot, so the run stays and the pane says why."""
-    ws = Killed(tmp_path, hook_ends=1)
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
     mine = ws.dir
-    if hook_done:
-        ws.hook_goes_on()
-    with answers_runs_with_drop(ws, tmp_path / "elsewhere") as s:
-        wanted = "1 dropped" if hook_done else "not removed, its new files are still marked"
+    git = contextlib.nullcontext() if index_free else ws.his_git_at_work()
+    with git, answers_runs_with_drop(ws, tmp_path / "elsewhere") as s:
+        wanted = "1 dropped" if index_free else "not removed, its new files are still marked"
         assert wait_screen(s, wanted, 30), shown(s)
-        if hook_done:
+        if index_free:
             assert wait_until(s, lambda: marks_in(mine) == ["??", "??"], 30, what="the marks to go"), marks_in(mine)
             assert not ws.left(), "the run is still there"
         else:
             assert ws.left(), "the only list of the marks is gone"
-    if not hook_done:
-        ws.dir = mine
-        ws.hook_goes_on()
 
 
 # @scenario SC-ai-commit-killed-03
-def test_a_commit_that_was_made_after_all_stays_as_it_is(tmp_path):
-    ws = Killed(tmp_path, hook_ends=0)
+def test_a_commit_he_made_himself_meanwhile_stays_as_it_is(tmp_path):
+    ws = Killed(tmp_path)
     with ws.start():
         ws.dies_in_the_hook()
-    ws.hook_goes_on()
-
-    def subject():
-        return host_git.run(["log", "-1", "--format=%s"], cwd=ws.dir, check=True, capture_output=True, text=True).stdout.strip()
-    gui_owner.wait_for(lambda: subject() == "all of it", "the commit", 30)
+    (ws.dir / ".git" / "hooks" / "pre-commit").unlink()        # it waits for a word no row sends
+    ws.commit("old.txt", *NEW)
     with ws.start() as s:
         assert wait_screen(s, "for your review", 30), shown(s)
         ws.open_it()

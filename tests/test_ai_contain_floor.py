@@ -807,10 +807,13 @@ def build_mutant(tmp_path, edits):
         (folder / name).write_text(text, encoding="utf-8")
     out = str(folder / "xwpe-contain")
     defines, libs = mutant_seccomp_flags()
+    keeper = folder / "keeper.c"        # the program is the keeper of command groups too: no mutant is run as that one
+    keeper.write_text("int wpe_keep_main(int argc, char **argv);\n"
+                      "int wpe_keep_main(int argc, char **argv) { (void)argc; (void)argv; return 1; }\n")
     argv = [cc, "-DHAVE_CONFIG_H", "-I", str(folder), "-I", ROOT, "-include", config, "-std=gnu17",
             "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", *defines, "-o", out,
             str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"),
-            os.path.join(ROOT, "we_fmt.c"), *libs]      # the pin's header (we_pin.h) formats a path with we_fmt.c
+            str(keeper), os.path.join(ROOT, "we_fmt.c"), *libs]   # the pin's header (we_pin.h) formats a path with we_fmt.c
     done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         # The tree's own helper was built here with this compiler and config.h, so a copy that does not

@@ -1184,7 +1184,10 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   leaves it, says so, and the last line of `r` counts it as kept. The row says
   `changed during the run`, because the editor cannot tell the run from a save
   you made meanwhile. A file the run moved and then wrote is `changed, no copy`
-  too. A file git ignores that a command changed gets no row: one pane
+  too. A file the run changed that you then saved in the editor is listed as
+  `saved by you`: `r` leaves it as you saved it, and the last line counts it
+  (`reverted; 1 saved by you`). The last line says only the counts that are not
+  zero. A file git ignores that a command changed gets no row: one pane
   sentence names the first few and says they have no copy. Files the editor
   keeps for itself (`.git`, its own places and traces) are never listed; a
   `.env` of yours is an ordinary row. In a workspace without git, a build that
@@ -1210,7 +1213,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   renamed is `moved here` and `r` keeps it, a file the run removed is
   `removed` (`r` writes the checkpoint's copy back) or `removed, no copy`, a
   file made unreadable is `not readable now`, a file as large as one the run
-  removed is `new, kept`, and the pane says which file each sentence is about.
+  removed is `new, kept` (so is one that may be yours, renamed and changed,
+  where the file system does not tell), and the pane says which file each sentence is about.
   What the review could not see (a folder the run closed or the checkpoint
   could not read, a replaced workspace folder, a git that did not answer after
   the run or a sandbox that holds git that could not be started then, the
@@ -2281,7 +2285,10 @@ project that leads out counts as outside) and judges where a path really lands:
   `.git` folder that became a file or a link is set aside only when the old
   folder was deleted; otherwise it is kept and said. A repository that was not
   there at the start and whose hooks or settings could run a program is named in
-  the pane and kept. What a quit or a kill left unsaid, the next editor says.
+  the pane and kept. While the session goes on, a project file your git runs or
+  reads (a hook in the folder `core.hooksPath` names, an included config) that
+  changes after a turn has ended is named in the pane too, whoever changed it,
+  and stays as it is. What a quit or a kill left unsaid, the next editor says.
   Two limits. The read-only hold is on the file or folder that was there at the
   start: when your own `git` replaces one during the session (`git config`
   writes a new `config`), or you delete one and make it again, the new one is

@@ -28,7 +28,7 @@ def _env_for(tmp_path):
 
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_TEST_ENV_FOR": _env_for,
-       "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
+       "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && printf 'b\\n' > log.txt && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 
 
@@ -61,13 +61,15 @@ def _settled(folder):
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_v12_the_review_comes_back_under_x11(xwpe):
     """Esc at the message, a refused `c` with typed words, then `c` and Enter commits the rebuilt
-    rows with the kept words."""
+    rows with the kept words, without the file he changed meanwhile."""
     folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
     pathlib.Path(_host_home(folder)).mkdir(exist_ok=True)
     _git(folder, "init", "-q")
-    _git(folder, "add", "t.c")
+    (folder / "log.txt").write_text("a\n")
+    _git(folder, "add", "t.c", "log.txt")
     _git(folder, "commit", "-q", "-m", "seed")
     head = _git(folder, "rev-parse", "HEAD").strip()
+    was = _git(folder, "show", "HEAD:t.c")
     xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
@@ -88,4 +90,6 @@ def test_v12_the_review_comes_back_under_x11(xwpe):
     xwpe.key("Return", delay=1.5)
     wait_for(lambda: "changeset commit verify same" in _trace(folder), "the commit", 60)
     assert _git(folder, "log", "-1", "--format=%s").strip() == "x11 words"
-    assert _git(folder, "show", "HEAD:t.c") == "int s1;\n"
+    assert _git(folder, "show", "HEAD:log.txt") == "b\n", "the run's own file is not in the commit"
+    assert _git(folder, "show", "HEAD:t.c") == was, "a file he changed was committed"
+    assert (folder / "t.c").read_text() == "int s1;\n"

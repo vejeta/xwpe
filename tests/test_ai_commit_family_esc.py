@@ -17,8 +17,8 @@ import pytest
 from build_config import requires
 from contain_support import steps_budget
 from host_tools import needs
-from git_standin import KthGit
-from gui_owner import box_stopped_line
+from git_standin import GitStandin
+from gui_owner import GIT_VERSION_BOX, STAGE_BOX, WRITE_FACTS_BOX, box_stopped_line
 from test_ai_capture_keys import _run, _ui_lines
 from test_ai_contain_d185_commit import ORIG, RUN_EDIT, _env, _open_review
 from test_ai_contain_d185_hooks import ESC, SLOW
@@ -81,23 +81,23 @@ def _ended(trace):
 
 
 # @scenario SC-ai-capture-wait-commit-family-esc-starts
-@pytest.mark.parametrize("k", [1, 2, 3])
+@pytest.mark.parametrize("family", [WRITE_FACTS_BOX, GIT_VERSION_BOX, STAGE_BOX], ids=lambda family: family.hold)
 @pytest.mark.wpe_row_budget(300)
-def test_an_esc_at_each_of_the_first_starts_of_a_commit_stops_it(tmp_path, k):
-    """A stand-in git holds the k-th command the editor starts after the review is on screen (who he commits as,
-    git's settings, git's version), past the quiet second: one Esc stops the commit, nothing is committed, the
-    message is not asked after it, and the review is back with its keys.  Before the commit was one family the
-    Esc stopped only the check that held it, and the commit went on to the message and was made."""
+def test_an_esc_at_each_of_the_first_starts_of_a_commit_stops_it(tmp_path, family):
+    """A stand-in git holds the commit's first git of a step (git's settings, git's version, the stage), past the
+    quiet second: one Esc stops the commit, nothing is committed, the message is not asked after it, and the
+    review is back with its keys.  Before the commit was one family the Esc stopped only the check that held it,
+    and the commit went on to the message and was made."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": "#!/bin/sh\nexit 0\n"})
-    git = KthGit(tmp_path)
+    git = GitStandin(tmp_path)
     env, _ = _env(tmp_path, RUN_EDIT, git.env())
     before = _head(ws, tmp_path)
     trace = git.trace_path
     with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace)
         s._drain(1.0)
-        git.arm(git.starts_so_far() + k)
+        git.hold_family(family)
         s.key("c", delay=0.3)
         assert wait_until(s, lambda: git.held_pids() or "Commit message" in _screen(s), 40, what="the hold or the message")
         if not git.held_pids():

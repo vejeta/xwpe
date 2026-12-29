@@ -95,7 +95,12 @@
 /* Sizes. */
 #define WPE_STARTPLAN_PATH_MAX  WPE_PATH_SIZE   /* a path the editor holds, one number */
 #define WPE_STARTPLAN_KEY_MAX   256
-#define WPE_STARTPLAN_WORDS_MAX 1024     /* a project with many FILES               */
+#define WPE_STARTPLAN_WORDS_MAX 1024     /* of one command line or list             */
+/* The most files a project's build takes, and the paths a plan holds: three a
+   file (the source, its object written and removed) and the rest. */
+#define WPE_STARTPLAN_PROJECT_FILES_MAX 5000
+#define WPE_STARTPLAN_PATHS_MAX \
+ (3 * WPE_STARTPLAN_PROJECT_FILES_MAX + WPE_STARTPLAN_WORDS_MAX)
 #define WPE_STARTPLAN_TEXT_MAX  65536    /* past it the plan cannot be remembered   */
 #define WPE_STARTPLAN_READS_MAX 16384    /* of one start-up file: past it the file is
                                             shown in part and Run it is not offered */

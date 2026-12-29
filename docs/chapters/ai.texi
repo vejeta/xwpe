@@ -2427,8 +2427,11 @@ while the session goes on and at its end, since no @command{git} of yours makes
 one.  A @file{.git} folder that became a file or a link is set aside only when
 the old folder was deleted; otherwise it is kept and said.  A repository that
 was not there at the start and whose hooks or settings could run a program is
-named in the pane and kept.  What a quit or a kill left unsaid, the next editor
-says.
+named in the pane and kept.  While the session goes on, a project file your git
+runs or reads (a hook in the folder @code{core.hooksPath} names, an included
+config) that changes after a turn has ended is named in the pane too, whoever
+changed it, and stays as it is.  What a quit or a kill left unsaid, the next
+editor says.
 
 Two limits.  The read-only hold is on the file or folder that was there at the
 start: when your own @command{git} replaces one during the session
@@ -3209,7 +3212,9 @@ file reads @samp{second name}, and a file the run replaced by another one
 name the pane sentence names that name (@samp{c.c was replaced by b.c, which
 the run moved here}), for a file and for a folder.  On FreeBSD and NetBSD, where no system
 call moves a birth time forward, a removed file stays @samp{removed} even when
-a file made after it took its inode number.  Whatever the review could not see is said: a folder
+a file made after it took its inode number.  Where the file system keeps no birth time
+(OpenBSD) it stays @samp{removed} too, and the new file that took the number reads
+@samp{new, kept}: it may be yours, renamed and changed, and the pane says so.  Whatever the review could not see is said: a folder
 the checkpoint or the review could not read, the bound of the walk, a workspace
 folder the run replaced, a git that did not answer after the run, or a
 sandbox that holds git that could not be started then (the sentence says

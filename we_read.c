@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -968,6 +969,97 @@ int wpe_read_mount_silent(const char *path)
 {
  return(read_folder_answers != NULL && wpe_seen_is_mount_point(AT_FDCWD, path) &&
         !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
+}
+
+#define READ_MOUNTS_KEPT 8         /* mount points whose last answer is remembered */
+#define READ_LINKS_MAX   40        /* links followed in one path, as the kernel does */
+
+/** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
+ *
+ * Many folders of one look lie on the same few mounts: a child is not sent to
+ * the mount for each of them.
+ */
+static int read_mount_silent_lately(const char *path)
+{
+ static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
+ static int next;
+ struct timespec now;
+ int i;
+
+ if (read_folder_answers == NULL || !wpe_seen_is_mount_point(AT_FDCWD, path))
+  return(0);
+ (void)clock_gettime(CLOCK_MONOTONIC, &now);
+ for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
+  ;
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1)
+  return(kept[i].silent);
+ if (i == READ_MOUNTS_KEPT)
+ {
+  i = next;
+  next = (next + 1) % READ_MOUNTS_KEPT;
+ }
+ kept[i].silent = !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS);
+ (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
+ kept[i].when = now.tv_sec;
+ if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
+  kept[i].path[0] = '\0';
+ return(kept[i].silent);
+}
+
+/** read_way_link - Put what the link @way leads to before @rest.
+ *
+ * Return: 1 when @way is a link (it is cut back to where its target begins),
+ * 0 when it is none, -1 when nothing can be found behind it.
+ */
+static int read_way_link(char way[WPE_PATH_SIZE], char rest[WPE_PATH_SIZE])
+{
+ char target[WPE_PATH_SIZE], more[WPE_PATH_SIZE];
+ ssize_t len = readlink(way, target, sizeof target - 1);
+ char *slash;
+
+ if (len < 0)
+  return(errno == EINVAL ? 0 : -1);
+ target[len] = '\0';
+ if (wpe_path_join(more, sizeof more, target, rest) || wpe_path_copy(rest, WPE_PATH_SIZE, more))
+  return(-1);
+ slash = strrchr(way, '/');
+ if (target[0] == '/')
+  way[0] = '\0';
+ else if (slash)
+  slash[1] = '\0';
+ else
+  way[0] = '\0';
+ return(1);
+}
+
+int wpe_read_path_silent(const char *path)
+{
+ char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ int links = 0, link;
+ size_t skip, len;
+
+ if (read_folder_answers == NULL || wpe_path_copy(rest, sizeof rest, path))
+  return(0);
+ for (;;)
+ {
+  if (rest[0] == '/' && way[0] == '\0' && wpe_path_copy(way, sizeof way, "/"))
+   return(0);
+  skip = strspn(rest, "/");
+  len = strcspn(rest + skip, "/");
+  if (len == 0)
+   return(0);
+  memcpy(name, rest + skip, len);
+  name[len] = '\0';
+  memmove(rest, rest + skip + len, strlen(rest + skip + len) + 1);
+  if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
+      wpe_path_cat(way, sizeof way, name))
+   return(0);
+  if (read_mount_silent_lately(way))
+   return(1);
+  link = read_way_link(way, rest);
+  if (link < 0 || (link && ++links > READ_LINKS_MAX))
+   return(0);
+ }
 }
 
 /**

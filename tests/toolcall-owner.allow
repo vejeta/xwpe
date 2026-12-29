@@ -70,8 +70,8 @@ T3|we_ai_path.c|path_trim_line_end|s|1|sized|takes line ends off a text, in plac
 T3|we_ai_path.c|wpe_path_fold_key|key|4|checked|the key is never longer than its path, and every caller gives the room of a path
 T3|we_ai_path.c|wpe_path_look_name|real|1|fixed|no place yet is a NUL at 0
 T3|we_ai_path.c|wpe_path_look_write|real|1|fixed|no place yet is a NUL at 0
-T2|we_ai_path.c|wpe_path_resolve|rest|1|checked|a path as long as the room is refused before the copy
-T3|we_ai_path.c|wpe_path_resolve|out|3|checked|a place as long as the room is refused before the copy; the way starts as "/"
+T2|we_ai_path.c|wpe_path_resolve_asking|rest|1|checked|a path as long as the room is refused before the copy
+T3|we_ai_path.c|wpe_path_resolve_asking|out|3|checked|a place as long as the room is refused before the copy; the way starts as "/"
 T3|we_ai_path.c|wpe_path_resolve_for_read|real|1|fixed|no place yet is a NUL at 0
 T3|we_ai_path.c|wpe_scope_classify|real|2|checked|the place is copied only when it fits, else left empty
 T3|we_ai_quote.c|wpe_ai_shell_quote|dst|6|checked|its two callers size the room first: wpe_ai_shell_quote_dup makes it, ws_quote_whole refuses a word that would not fit
@@ -143,6 +143,7 @@ T2|we_ai_ws.c|ws_checkpoint_try_git|ck_ref|1|fixed|no git checkpoint is a NUL at
 T3|we_ai_ws.c|ws_commit_seam|buf|1|fixed|a test's text that could not be made is a NUL at 0
 T3|we_ai_ws.c|ws_git_expand|out|3|checked|a line that does not fit is refused (used + take + 1 > n) and no git runs
 T3|we_ai_ws.c|ws_git_fmt|cmd|1|fixed|a line that could not be made is a NUL at 0 and no git runs
+T2|we_ai_ws.c|ws_facts_watch_hook_shims|above|1|checked|a path that does not fit is refused before; the cut is at its own last slash
 T2|we_ai_ws.c|ws_cut_store_close|ck_alt_objects|1|fixed|no store is a NUL at 0
 T2|we_ai_ws.c|ws_cut_store_close|ck_priv_index|1|fixed|no store is a NUL at 0
 T2|we_ai_ws.c|ws_cut_store_close|ck_priv_objects|1|fixed|no store is a NUL at 0
