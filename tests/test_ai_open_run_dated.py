@@ -7,16 +7,22 @@ could be taken for one: each of them must stay.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_open_run_dated.py
 """
 import os
+import pathlib
 import re
+import shlex
+import shutil
 import signal
 import textwrap
 
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
+from host_tools import mount_program, needs
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run_after import _another
+from test_ai_revert_full_disk import start_editors_inside
 from test_ai_review_kept import Ws
 from wpe_driver import wait_answering_asks, wait_screen, wait_until
 
@@ -27,6 +33,7 @@ CUT_OFF = "ended while the assistant worked"
 HOLD = ": > began; read x < go"
 NAMES = ("a.txt", "b.txt", "c.txt")
 TICKS_NS = 50 * 10 ** 6         # more than one tick of the clock that stamps files
+A_LATER_LINE_NS = 3 * 10 ** 9   # the run writes a line once a second: by now it would have written two
 
 
 def _his(name):
@@ -59,14 +66,14 @@ def _wait_said(ws, path):
         ws.trace()[-1500:]
 
 
-def _a_tick_after(s, path):
+def _a_tick_after(s, path, after_ns=TICKS_NS):
     """The clock that stamps files stands still between two ticks: nobody answers within one of his own save."""
     stamp = path.stat().st_ctime_ns
     probe = path.parent.parent / "tick"
 
     def a_later_stamp():
         probe.write_text("")
-        return probe.stat().st_ctime_ns > stamp + TICKS_NS
+        return probe.stat().st_ctime_ns > stamp + after_ns
 
     assert wait_until(s, a_later_stamp, 10, what="a later stamp"), path
 
@@ -448,3 +455,112 @@ def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, g
         assert "run\n" not in mine.read_text(), "the run's line stayed\n" + screen
     else:
         assert mine.read_text() == text, "his save is gone\n" + screen
+
+
+class Mounts:
+    """A mount namespace of the row's own, kept up until the row ends: the editors start in it, and do() mounts."""
+
+    def __init__(self, tmp_path):
+        script = 'echo ready; while read -r line; do eval "$line" || exit 1; echo ready; done'
+        self.owned = gui_owner.current().launch(
+            [shutil.which("unshare"), "-Urm", "--propagation", "private", "sh", "-c", script],
+            gui_owner.tool_env(extra_env={"XWPE_TEST_TOOLS": "unshare mount"}), str(tmp_path), str(tmp_path), "tool",
+            "the mounts of the row", stdio=gui_owner.PIPES)
+        self.holder = self.owned.proc
+        self._ready("the namespace")
+
+    def _ready(self, what):
+        assert self.holder.stdout.readline() == b"ready\n", "%s failed" % what
+
+    def do(self, command):
+        self.holder.stdin.write(command.encode() + b"\n")
+        self.holder.stdin.flush()
+        self._ready(command)
+
+    def enter(self, ws, tmp_path, monkeypatch):
+        """Editors start in the namespace from here on, and the row sees @ws as they do."""
+        start_editors_inside(self.holder.pid, ws.dir, tmp_path, monkeypatch)
+        ws.dir = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, ws.dir))
+
+    def end(self):
+        self.holder.stdin.close()
+        self.holder.wait(timeout=30)
+        self.owned.end()
+
+
+@pytest.fixture
+def mounts(tmp_path):
+    made = Mounts(tmp_path)
+    yield made
+    made.end()
+
+
+MOUNTING = needs("nsenter", "fact:bind-mount")
+
+
+# @scenario SC-ai-open-run-33
+@MOUNTING
+@GIT
+def test_a_folder_on_another_disk_leaves_its_files_a_doubt(tmp_path, git, mounts, monkeypatch):
+    """A folder of the project lies on a disk of its own: its clock and its files cannot be judged by the run's times,
+    so r leaves them, and gives back those beside it."""
+    ws = _ws(tmp_path, git, _written("a.txt", "far/c.txt") + "@@TURN@@TOOL run_command " + HOLD,
+             names=("a.txt", "far/c.txt"))
+    far, was = shlex.quote(str(ws.dir / "far")), shlex.quote(str(tmp_path / "far-was"))
+    mounts.do("cp -a %s %s && %s -t tmpfs tmpfs %s && cp -a %s/. %s/" %
+              (far, was, shlex.quote(mount_program()), far, was, far))
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "far/c.txt") == {"a.txt": _his("a.txt"), "far/c.txt": "run\n"}, screen
+
+
+# @scenario SC-ai-open-run-34
+@MOUNTING
+@GIT
+def test_a_folder_mounted_over_one_of_the_project_is_left(tmp_path, git, mounts, monkeypatch):
+    """After the kill an older folder lies over one of the project: its files changed before the run began."""
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "b.txt").write_text("an old one\n")
+    ws = _ws(tmp_path, git, _written("a.txt") + "@@TURN@@TOOL run_command " + HOLD, names=("a.txt", "dir/b.txt"))
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox starts nothing in a folder that holds such a mount
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", "none")    # and the run may ask before its command
+    over = str(ws.dir / "dir")
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    mounts.do("%s --bind %s %s" % (shlex.quote(mount_program()), shlex.quote(str(old)), shlex.quote(over)))
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "dir/b.txt") == {"a.txt": _his("a.txt"), "dir/b.txt": "an old one\n"}, screen
+
+
+# @scenario SC-ai-open-run-35
+@GIT
+def test_no_later_line_counts_once_one_could_not_be_written(tmp_path, git):
+    """His save's line cannot be written and the disk takes lines again a moment later: none is added, so no later
+    time of work can make his save the run's."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD)
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
+        _wait_said(ws, ws.dir / "began")
+        record = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/open"))
+        in_his_file(s)
+        record.chmod(0o400)
+        s.key("// mine\r", delay=0.4)
+        text = s.saved_text("\033OQ", path=str(mine))
+        assert wait_until(s, lambda: "open run: a line could not be added" in ws.trace(), 30, what="the line"), ws.trace()[-1500:]
+        record.chmod(0o600)
+        _a_tick_after(s, mine, A_LATER_LINE_NS)
+        assert "// mine" in text, shown(s)
+        _kill(s)
+    ws.s, ws.ai = _another(ws, "next")        # a start on t.c writes the row's own text into it
+    with ws.s as s:
+        assert wait_screen(s, CUT_OFF, 30), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=" in ws.trace(), 90, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        assert wait_screen(s, "reverted", 20), shown(s)
+        assert _texts(ws, "a.txt", "t.c") == {"a.txt": _his("a.txt"), "t.c": text}, shown(s)

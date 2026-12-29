@@ -37,11 +37,26 @@ DISK = "2m"
 HALF = "may be half written"
 
 
+def start_editors_inside(holder, folder, tmp_path, monkeypatch):
+    """From here on every editor starts in the mounts of the process @holder, in @folder, as this user."""
+    unshare, nsenter = shutil.which("unshare"), shutil.which("nsenter")
+    bin_dir = tmp_path / "editor"
+    bin_dir.mkdir()
+    editor = bin_dir / "wpe"
+    into = [nsenter, "-t", str(holder), "-U", "-m", "--preserve-credentials", "--"]
+    back = [unshare, "-U", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid(), "--"]
+    editor.write_text('#!/bin/sh\nexec %s sh -c \'cd "$0" && exec "$@"\' %s %s "$@"\n'
+                      % (" ".join(map(shlex.quote, into)), shlex.quote(str(folder)),
+                         " ".join(map(shlex.quote, back + [os.path.abspath(wpe_driver.WPE_BIN)]))))
+    editor.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(editor))
+
+
 class SmallDisk:
     """The workspace of a row on a tmpfs of its own, kept up by a process of its own until the row ends."""
 
     def __init__(self, ws, tmp_path, monkeypatch):
-        unshare, nsenter = shutil.which("unshare"), shutil.which("nsenter")
+        unshare = shutil.which("unshare")
         disk = tmp_path / "disk"      # the workspace is a folder of it, so that the filler is no file of the workspace
         disk.mkdir()
         mount = shlex.quote(mount_program())
@@ -55,16 +70,7 @@ class SmallDisk:
         self.host = ws.dir                                                       # the folder as the editor sees it
         self.dir = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, ws.dir))      # and as the row does
         self.filler = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, disk)) / "filler"
-        folder = tmp_path / "editor"
-        folder.mkdir()
-        editor = folder / "wpe"
-        into = [nsenter, "-t", str(self.holder.pid), "-U", "-m", "--preserve-credentials", "--"]
-        back = [unshare, "-U", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid(), "--"]
-        editor.write_text('#!/bin/sh\nexec %s sh -c \'cd "$0" && exec "$@"\' %s %s "$@"\n'
-                          % (" ".join(map(shlex.quote, into)), shlex.quote(str(self.host)),
-                             " ".join(map(shlex.quote, back + [os.path.abspath(wpe_driver.WPE_BIN)]))))
-        editor.chmod(0o755)
-        monkeypatch.setattr(wpe_driver, "WPE_BIN", str(editor))
+        start_editors_inside(self.holder.pid, self.host, tmp_path, monkeypatch)
 
     def fill(self):
         """Write until the file system has no block left."""
