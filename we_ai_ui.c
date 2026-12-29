@@ -17673,7 +17673,7 @@ static char *ai_edit_prompt(FENSTER *f, const char *instr, const char *hdr, cons
  wpe_ai_open_windows_block(f, ow, sizeof ow);
  n = strlen(instr) + (cur ? strlen(cur) : 0) + strlen(diag) + strlen(ow) + strlen(hdr) + 64;
  user = malloc(n);
- if (user) snprintf(user, n, "%s%s\n%s\n%s\n%s", instr, diag, ow, hdr, cur ? cur : "");
+ if (user) (void) wpe_fmt_shown(user, n, "%s%s\n%s\n%s\n%s", instr, diag, ow, hdr, cur ? cur : "");
  return user;
 }
 
@@ -21452,7 +21452,7 @@ static int ai_opt_variable_is_the_key(void)
 }
 
 /** ai_opt_help_line - The dialog's help row: the keys that edit, or where OPENAI_API_KEY goes. */
-static char *ai_opt_help_line(void)
+static const char *ai_opt_help_line(void)
 {
  return ai_opt_variable_is_the_key() ? "OPENAI_API_KEY: Ok sends it to the Endpoint"
                                      : "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit";
@@ -21580,13 +21580,13 @@ int e_ai_options(FENSTER *f)
  e_add_pswstr(2, 35, 16, 1, 4301, e_ai_agent_engine, "Claude Code", o);
  contain_group = 3;                     /* after Backend, Permission and Agent */
  ai_opt_contain_add(o, 17, contain_group);
- e_add_txtstr(3, 19, ai_opt_help_line(), o);
+ e_add_txtstr(3, 19, (char *)ai_opt_help_line(), o);
  e_add_bttstr(24, 20, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 20, -1, WPE_ESC, "Cancel", NULL, o);
 #else
  contain_group = 2;                     /* after Backend and Permission */
  ai_opt_contain_add(o, 16, contain_group);
- e_add_txtstr(3, 18, ai_opt_help_line(), o);
+ e_add_txtstr(3, 18, (char *)ai_opt_help_line(), o);
  e_add_bttstr(24, 19, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
 #endif

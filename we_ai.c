@@ -2441,7 +2441,7 @@ static char *ai_variable_value(const char *env_name)
  const char *e = getenv(env_name);
  char fenv[80];
  if (e && *e) return ai_strdup(e);
- snprintf(fenv, sizeof fenv, "%s_FILE", env_name);
+ (void) WPE_FMT_SHOWN(fenv, "%s_FILE", env_name);
  e = getenv(fenv);
  return e && *e ? ai_read_key_path(e, NULL) : NULL;
 }
@@ -2570,7 +2570,7 @@ static char *ai_key_pick_at(int claude, const char *provider, int with_typed, co
  char leaf[WPE_NAME_SIZE], *variable, *file_key, *file_for = NULL, *key = NULL;
  const char *name = !claude && provider && *provider ? provider : NULL, *picked;
 
- if (words && n) words[0] = '\0';
+ if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
  if (ai_key_leaf(claude, name, leaf, sizeof leaf) != 0) return NULL;
  p = name ? wpe_ai_provider_find(name) : NULL;
  variable = ai_variable_value(claude ? WPE_AI_VAR_ANTHROPIC : WPE_AI_VAR_OPENAI);
@@ -2618,7 +2618,7 @@ int wpe_ai_openai_variable_set(void)
 /** ai_backend_key - ai_key_pick_at for what @backend asks of @url under the settings of now. */
 static char *ai_backend_key(int backend, const char *url, char *words, size_t n)
 {
- if (words && n) words[0] = '\0';
+ if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
  if (backend != WPE_AI_OPENAI && backend != WPE_AI_CLAUDE) return NULL;
  return ai_key_pick_at(backend == WPE_AI_CLAUDE, e_ai_provider, 1, url, words, n);
 }

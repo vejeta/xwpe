@@ -1,5 +1,6 @@
 /* Unit test: which API key may go to which server (we_ai_conn.c).  No editor, no network. */
 #include <stdio.h>
+#include "linebuf.h"
 #include <string.h>
 #include "we_ai_conn.h"
 
