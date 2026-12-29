@@ -3267,6 +3267,7 @@ EXTRA_DIST = \
   tests/stubs/gdb-long-record/gdb \
   tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/dap-late-launch/gdb \
+  tests/stubs/gdb-dap-no-pause/gdb \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-between-lines/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
@@ -3429,6 +3430,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ga68.py \
   tests/test_ga68_debug.py \
   tests/test_go_dap.py \
+  tests/test_brk_closed_window.py \
+  tests/test_pause_unanswered.py \
   tests/test_rust_dap.py \
   tests/test_lldb_exit_words.py \
   tests/test_scala_dap.py \

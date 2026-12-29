@@ -2974,6 +2974,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Pausing the program"
 #define E_D_PAUSING_PYTHON_LINE \
  " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
+#define E_D_PAUSE_LATE_LINE \
+ " The debugger has not answered the Pause yet, ^F2 Quit ends the session"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -7733,7 +7735,7 @@ static void e_d_brk_name_gone_files(ECNT *cn)
   name = e_d_path_below_program(e_d_sbrpts[i]);
   if (name == NULL)
    name = e_d_brk_project_name(e_d_sbrpts[i]);
-  snprintf(line, sizeof line, E_D_BRK_FILE_GONE_FMT, name, e_d_lbrpts[i]);
+  (void)WPE_FMT_SHOWN(line, E_D_BRK_FILE_GONE_FMT, name, e_d_lbrpts[i]);
   e_d_p_message(line, cn->f[cn->mxedt], 0);
  }
 }
@@ -13855,9 +13857,8 @@ static int e_d_dap_start(FENSTER *f)
  if (wpe_path_copy(e_d_file, sizeof e_d_file, f->datnam))
   e_d_file[0] = '\0';
  e_d_brk_name_gone_files(f->ed);
- /* Install breakpoints the user toggled before Run.  e_make_breakpoint already
-    recorded them as (file, line) in the e_d_*brpts arrays; translate each to a
-    full path the adapter can resolve. */
+ /* The breakpoints set before Run (the e_d_*brpts arrays), each as a full
+    path the adapter can resolve. */
  for (i = 0; i < e_d_nbrpts; i++)
  {
   char full[WPE_PATH_SIZE];
@@ -14912,10 +14913,16 @@ static void e_d_pause_takes_over_sync(void)
  * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
  * into it).  Another press says the same.
  */
-static void e_d_say_pausing(FENSTER *f)
+static void e_d_say_pausing(FENSTER *f, int late)
 {
  static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
 
+ if (late)
+ {
+  e_row_keys(E_D_PAUSE_LATE_LINE, quit, E_ROW_KEYS_N(quit));
+  e_status_say_until_key(f, E_D_PAUSE_LATE_LINE);
+  return;
+ }
  if (e_deb_type != DEB_PDB)
  {
   e_status_say(f, E_D_PAUSING_LINE);
@@ -14945,7 +14952,7 @@ static int e_d_pause_in_step(FENSTER *f)
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
  e_d_pause_kept = 1;
- e_d_say_pausing(f);
+ e_d_say_pausing(f, 0);
  return(1);
 }
 
@@ -14963,6 +14970,41 @@ static int e_d_run_is_pdb_step_in(void)
  return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
 }
 
+/* How long a debug adapter has to stop the program at a Pause before the row
+   says that it has not. */
+#define E_D_PAUSE_LATE_MS 2000
+
+static int e_d_pause_late_timer;    /* 0: none runs */
+
+/**
+ * e_d_pause_late - The time a debug adapter had for a Pause is over: when
+ * the program still has not stopped, say so on the status row and name the
+ * key that ends the session, so he is not left waiting at "Pausing".
+ * @data: unused.
+ */
+static void e_d_pause_late(void *data)
+{
+ (void)data;
+ e_d_pause_late_timer = 0;
+ if (!e_d_session_runs() || !g_dap || !e_dap_pause_pending(g_dap))
+  return;
+ e_d_say_pausing(e_d_run_window(WpeEditor), 1);
+}
+
+/**
+ * e_d_pause_watch - Count the time a debug adapter takes to answer the Pause
+ * just sent; a second press counts anew.
+ */
+static void e_d_pause_watch(void)
+{
+ if (e_d_run.ops != &e_d_dap_ops)
+  return;
+ if (e_d_pause_late_timer > 0)
+  wpe_timer_del(e_d_pause_late_timer);
+ e_d_pause_late_timer = wpe_timer_add(E_D_PAUSE_LATE_MS, 0, e_d_pause_late,
+                                      NULL);
+}
+
 /**
  * e_d_pause_send - Ask the debugger to stop the program that runs now, and say
  * so on the status row.
@@ -14973,7 +15015,7 @@ static void e_d_pause_send(FENSTER *f)
  if (e_d_run_is_pdb_step_in())
  {
   e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
-  e_d_say_pausing(f);
+  e_d_say_pausing(f, 0);
   return;
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -14984,7 +15026,8 @@ static void e_d_pause_send(FENSTER *f)
   return;
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_d_say_pausing(f);
+ e_d_say_pausing(f, 0);
+ e_d_pause_watch();
 }
 
 /**
@@ -21960,6 +22003,8 @@ static int e_d_user_brk_on(const char *file, int line)
 
 /* The word a Java file names its package with. */
 #define E_D_JAVA_PACKAGE_WORD "package"
+/* What ends a name in a Java source, besides blanks. */
+#define E_D_JAVA_NAME_ENDS    ";{}()@/\"'"
 
 /**
  * e_d_java_next - The next byte of a Java source that is not in a comment;
@@ -21993,7 +22038,7 @@ static int e_d_java_next(FILE *fp)
  */
 static int e_d_java_name_byte(int c)
 {
- return(c >= 0x80 || isalnum(c) || c == '_' || c == '$' || c == '.');
+ return(!isspace((unsigned char)c) && strchr(E_D_JAVA_NAME_ENDS, c) == NULL);
 }
 
 /**
@@ -22006,7 +22051,7 @@ static int e_d_java_word(FILE *fp, char *out, size_t n)
  size_t len = 0;
  int c = e_d_java_next(fp);
 
- while (c != EOF && isspace(c))
+ while (c != EOF && isspace((unsigned char)c))
   c = e_d_java_next(fp);
  while (c != EOF && e_d_java_name_byte(c))
  {
@@ -22015,7 +22060,7 @@ static int e_d_java_word(FILE *fp, char *out, size_t n)
   c = e_d_java_next(fp);
  }
  out[len] = '\0';
- while (c != EOF && isspace(c))
+ while (c != EOF && isspace((unsigned char)c))
   c = e_d_java_next(fp);
  if (c != EOF)
   ungetc(c, fp);
@@ -22053,7 +22098,7 @@ static void e_d_brk_jdb_class(const char *file, char *out, size_t size)
  wpe_progname_stem(stem, sizeof stem, file);
  e_d_java_package(file, pkg, sizeof pkg);
  if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, stem) != WPE_FMT_OK)
-  snprintf(out, size, "%s", stem);
+  wpe_progname_stem(out, size, file);
 }
 
 /* What e_d_brk_line_cmd says of the command it was asked for. */

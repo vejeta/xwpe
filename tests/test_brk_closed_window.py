@@ -3,10 +3,10 @@ the session started: the next run stops on it, in that very file, with every
 debugger.  Two files of one name in two folders keep their own breakpoint."""
 
 import os
-import shutil
 
 import pytest
 
+from host_tools import needs
 from wpe_driver import CURRENT_LINE_BG, WpeSession, wait_until
 
 BREAK_TEXT = "v * v"    # what line BREAK_LINE of every helper holds
@@ -105,6 +105,12 @@ DEBUGGERS = {
 }
 
 
+def _rows():
+    """Each debugger as a row that skips where its tools are missing."""
+    return [pytest.param(name, marks=needs(*d["need"]), id=name)
+            for name, d in DEBUGGERS.items()]
+
+
 def _put(root, name, text):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,9 +122,6 @@ def _session(tmp_path, debugger, folders, program=None):
     the program opened under it, the program nearest.  @program replaces the
     program that calls the helpers."""
     d = DEBUGGERS[debugger]
-    for tool in d["need"]:
-        if shutil.which(tool) is None:
-            pytest.skip("needs %s" % tool)
     main_name, main_of = d["main"]
     leaf, helper = d["helper"]
     for f in folders:
@@ -165,7 +168,7 @@ CASES = {"subfolder": (("pkg",), "pkg"),
 
 
 @pytest.mark.parametrize("case", list(CASES))
-@pytest.mark.parametrize("debugger", list(DEBUGGERS))
+@pytest.mark.parametrize("debugger", _rows())
 def test_run_stops_in_the_file_whose_window_was_closed(tmp_path, debugger,
                                                        case):
     folders, marked = CASES[case]
@@ -184,7 +187,7 @@ ALONE = {"pdb": "print(1)\n",
          "jdb": _java_main(())}
 
 
-@pytest.mark.parametrize("debugger", list(DEBUGGERS))
+@pytest.mark.parametrize("debugger", _rows())
 def test_a_breakpoint_whose_file_is_gone_is_named_at_the_start(tmp_path,
                                                               debugger):
     leaf = DEBUGGERS[debugger]["helper"][0]
@@ -198,6 +201,7 @@ def test_a_breakpoint_whose_file_is_gone_is_named_at_the_start(tmp_path,
             "nothing names %s:\n%s" % (wanted, "\n".join(w.display()))
 
 
+@needs("python3")
 def test_pdb_f8_over_the_call_stops_in_the_closed_file(tmp_path):
     with _session(tmp_path, "pdb", ("pkg",)) as w:
         _break_and_close(w)
@@ -205,6 +209,8 @@ def test_pdb_f8_over_the_call_stops_in_the_closed_file(tmp_path):
         assert wait_until(w, lambda: w.mark_line() is not None, START_S), \
             "F8 started nothing:\n%s" % w.display()
         w.key(F8, delay=1.0)
-        wait_until(w, lambda: "def sq_pkg" in _marked_text(w), STEP_S)
+        second = lambda: "sq_pkg(3)" in _marked_text(w)
+        assert wait_until(w, second, STEP_S) or second(), \
+            "F8 should reach the call:\n%s" % "\n".join(w.display())
         w.key(F8, delay=1.0)
         _assert_stops_in(w, "pkg", STEP_S)

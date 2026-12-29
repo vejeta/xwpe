@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A debug adapter too busy to answer a Pause (lldb-dap with a condition on a
+  line met very often) left you at "Pausing".  After two seconds the row says
+  that it has not answered and that ^F2 ends the session.
 * Java under jdb: a breakpoint in a class of a package of yours was never hit,
   and of two files of one name the other could be shown at a stop.  It stops in
   your class now.  Rows: tests/test_brk_closed_window.py.
