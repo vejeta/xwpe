@@ -4231,6 +4231,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_path_cuts.py \
   tests/test_path_debugger.py \
   tests/test_pause_in_a_wait.py \
+  tests/test_pause_at_a_held_stop.py \
   tests/test_path_length.py \
   tests/test_pipe_window.py \
   tests/test_position_writers.py \
