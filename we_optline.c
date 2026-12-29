@@ -278,12 +278,8 @@ int wpe_optline_put_encoded(WpeOptLineW *w, FILE *fp, const char *key, const cha
  return 0;
 }
 
-/**
- * optline_joined_ok - Can these fields be read back as these fields?
- * @f/@n: the fields.
- * Return: 1 when none holds a control byte or a '|' and the line fits.
- */
-static int optline_joined_ok(const char *const *f, int n)
+/** wpe_optline_joined_ok - See we_optline.h. */
+int wpe_optline_joined_ok(const char *const *f, int n)
 {
  size_t total = 0;
  int i;
@@ -326,7 +322,7 @@ int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key, const char
 {
  int i, first_ok = n > 0 && f[0] && wpe_optline_field_ok(f[0]);
 
- if (!optline_joined_ok(f, n) && first_ok)
+ if (!wpe_optline_joined_ok(f, n) && first_ok)
  {
   char *joined = optline_join(f, n);
 
@@ -334,7 +330,7 @@ int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key, const char
   free(joined);
   return -1;
  }
- if (!optline_joined_ok(f, n))
+ if (!wpe_optline_joined_ok(f, n))
  {
   optline_sign(w, key, f[0]);
   optline_refuse(w, key);

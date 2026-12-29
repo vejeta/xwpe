@@ -2174,6 +2174,21 @@ static int e_opt_write_providers(FILE *opt_file)
  return active_left_out;
 }
 
+/** e_opt_provider_fits - See edit.h. */
+int e_opt_provider_fits(const char *name)
+{
+ const struct wpe_ai_provider *p = wpe_ai_provider_find(name);
+ const char *fields[E_OPT_PROVIDER_FIELDS];
+
+ if (!p)
+  return 0;
+ fields[0] = p->name;
+ fields[1] = p->endpoint;
+ fields[2] = p->model;
+ fields[3] = p->cafile;
+ return wpe_optline_joined_ok(fields, E_OPT_PROVIDER_FIELDS);
+}
+
 /**
  * e_opt_write_provider_name - Write the profiles and then the active one's name.
  * @opt_file: the file being written.

@@ -1253,6 +1253,8 @@ void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw);
 void e_pr_ed_beispiel(int xa, int ya, FENSTER *f, int sw, int md);
 int e_opt_save(FENSTER *f);
 int e_save_opt(FENSTER *f);
+/** Can the provider profile @name be a line of the option file?  Return: 0 for one a save leaves out, or none. */
+int e_opt_provider_fits(const char *name);
 int e_opt_read(ECNT *cn);
 /* The user's own option file (malloc'd), "" when its folder is too long. */
 char *e_xdg_config_file_or_none(void);

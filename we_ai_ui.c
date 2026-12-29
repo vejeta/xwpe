@@ -20580,7 +20580,8 @@ static void ai_opt_active_release(struct ai_opt_opened *other);
  *
  * What the user gets: the settings file first and the key file only after it was written, so the one never
  * lands without the other.  Under the name that is active, the settings and the session take the address, model
- * and key at once, and Cancel leaves them.  Return: 1 when saved; on 0 nothing has changed.
+ * and key at once, and Cancel leaves them.  A profile the file cannot hold is not saved: no key file is written
+ * for it and the dialog never calls it saved.  Return: 1 when saved; on 0 no profile and no key has changed.
  */
 static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
 {
@@ -20594,7 +20595,7 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  e_ai_provider = strdup(name);
  active = ai_opt_active_to_become(name, key);
  ai_opt_active_exchange(active);
- saved = ai_opt_save_committed(f) == 0;
+ saved = ai_opt_save_committed(f) == 0 && e_opt_provider_fits(name);    /* the save said which it left out */
  if (saved) {
   free(provider_was);
   if (key) {

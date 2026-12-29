@@ -66,6 +66,10 @@ int wpe_optline_name_ok(const char *v);
     control byte nor a '|'. */
 int wpe_optline_field_ok(const char *v);
 
+/** Can the @n fields @f, joined by '|', be read back as these fields?
+    Return: 1 when each is a field and the line fits. */
+int wpe_optline_joined_ok(const char *const *f, int n);
+
 /** Start the save of a file whose earlier lines are @old[@nold] (they stay
     owned by the caller until the save ends).  Forgets earlier refusals. */
 void wpe_optline_begin(WpeOptLineW *w, const char *const *old, int nold);

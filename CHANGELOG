@@ -325,7 +325,8 @@ Bugs fixed in 1.6.x:
   a provider wrote a typed API key to its file at once.  Everything waits for
   the dialog's Ok now, Advanced included.  "Save current as..." writes the
   profile when you choose it (it was lost if you then cancelled) and the
-  Provider button says "(saved)".
+  Provider button says "(saved)"; not for one the file cannot hold, such as a
+  model with a "|", which gets no key file either.
 * Which server gets an API key: the one it was typed for, no longer that of the
   provider you pick or type next.  A named provider is sent only its own key
   file, never openai-api-key or OPENAI_API_KEY (if you relied on that, type its

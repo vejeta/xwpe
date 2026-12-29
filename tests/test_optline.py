@@ -742,6 +742,27 @@ def test_a_provider_that_could_not_be_saved_is_not_the_active_one(tmp_path):
     assert persist.provider_lines(saved) == ["AIProvider : odd|http://good/v1|goodmodel|"], saved
 
 
+def test_a_provider_the_file_cannot_hold_is_not_called_saved_and_gets_no_key_file(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIProvider : keep|http://k/v1|km|"])
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
+        persist.open_dialog(s)
+        s.key("\033k", delay=0.4)                      # the API key
+        persist.type_text(s, "a-key-for-odd")
+        s.key("\t", delay=0.3)
+        _save_provider_as(s, "odd")
+        refused = _screen(s)
+        s.key("\r", delay=0.5)
+        dialog = _screen(s)
+        s.key("\033v", delay=1.0)
+        listed = _screen(s)
+    assert SENTENCE_START in refused, refused
+    assert "AI settings" in dialog and "(saved)" not in dialog, dialog
+    assert "keep" in listed and "odd" not in listed, listed
+    held = [p.name for p in (tmp_path / "home").rglob("*") if p.is_file() and b"a-key-for-odd" in p.read_bytes()]
+    assert held == [], held
+
+
 AI_BIT = persist.OPTIONS2_AI_ENABLE
 BASE_OPTIONS2 = 664
 
