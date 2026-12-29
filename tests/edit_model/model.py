@@ -1519,7 +1519,7 @@ def _writes_block_ends(st, name):
         if name == "replace_all" or (name in HELP_MARK_STEPS and st.mb == st.me):
             return False
         return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set", "help_end",
-                            "help_strip", "marker_set", "marker_goto")
+                            "help_strip", "marker_set", "marker_goto", "goto_line", "matching_bracket")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
@@ -1747,6 +1747,9 @@ def _named_places(before, st, name):
     text, ("lines",) for lines that trade places.  None for the other keys: their records carry the markers."""
     if name in ("move_line_up", "move_line_down"):
         return ("lines",)
+    if name in ("duplicate_line", "duplicate_line_up"):
+        first, last = lines.line_rows(before)
+        return ("copied", first, last - first + 1)
     text, starts = _text_offsets(before.rows)
     grown = len(_text_offsets(st.rows)[0]) - len(text)
 
@@ -2174,6 +2177,10 @@ def _marker_since(st, step, live_rows, p, undo):
     if step.places[0] == "lines":
         now = [r for r, row in enumerate(st.rows) if row.ident == live_rows[y].ident]
         return (now[0], x) if len(now) == 1 else None
+    if step.places[0] == "copied":
+        _kind, first, n = step.places
+        # Undo takes the copy away: from there to the same column of the line that remains
+        return (y - n, x) if undo and first + n <= y < first + 2 * n else None
     _text, starts = _text_offsets(live_rows)
     off = _by_the_places(step.places, starts[y] + min(x, len(live_rows[y].data)), undo)
     return _offset_point(st.rows, _text_offsets(st.rows)[1], off)

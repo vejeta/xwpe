@@ -4238,6 +4238,27 @@ static void buffer_markers_swapped(BUFFER *b, const POINT *was, int y, int n_fir
 }
 
 /**
+ * e_buffer_markers_copied - Copies of the @n rows from row @y went in right
+ * below them, inside the step the caller has open.
+ * @b: the text.
+ *
+ * What the user gets: a marker set since on a copy stands at the same column
+ * of the line that remains when Ctrl-U takes the copy away, and goes back to
+ * the copy with Ctrl-R.
+ */
+void e_buffer_markers_copied(BUFFER *b, int y, int n)
+{
+ if (b->step_depth == 0)
+  return;
+ b->step_mk_named = 1;
+ memset(&b->step_places, 0, sizeof b->step_places);
+ b->step_places.top = y;
+ b->step_places.rows_before = n;
+ b->step_places.rows_after = 2 * n;
+ b->step_places.copied = n;
+}
+
+/**
  * e_buffer_swap_runs - Let two runs of whole lines that follow each other
  * trade places.
  * @b: the buffer; @y: the first line of the first run; @n_first: its length;
@@ -11278,6 +11299,15 @@ static void buffer_markers_since_put(BUFFER *b, const WpeMarkerView *v, int repl
    s->pt[n].y = buffer_place_row_swapped(p, replaying, now[n].y);
    s->pt[n].x = now[n].x;
    continue;
+  }
+  if (p->copied > 0)
+  {
+   if (replaying == E_BUFFER_REPLAY_UNDO && now[n].y >= p->top + p->copied)
+   {
+    s->pt[n].y = now[n].y - p->copied;      /* from the copy to the line that remains */
+    s->pt[n].x = now[n].x;
+   }
+   continue;                               /* rows go in below: nothing moves the others */
   }
   if (p->travel == E_BUFFER_MARKERS_TRAVEL)
    to = buffer_place_moved(p, replaying, off[n]);

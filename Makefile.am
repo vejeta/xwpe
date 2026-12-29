@@ -3743,6 +3743,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_complete_preview.py \
   tests/test_ai_complete.py \
   tests/test_ai_compose.py \
+  tests/test_ai_compose_paste.py \
   tests/test_ai_consent_contracts.py \
   tests/test_ai_consent.py \
   tests/test_ai_contain_abstract_sockets.py \
@@ -3910,6 +3911,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_question_two_keys.py \
   tests/test_ai_review_typed.py \
   tests/test_ai_second_kinds.py \
+  tests/test_ai_box_clicks.py \
+  tests/test_ai_box_clicks_aim.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \
   tests/test_ai_plan_checklist.py \
@@ -4246,6 +4249,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_wait_esc_at_once.py \
   tests/wayland/test_ai_capture_wait.py \
+  tests/wayland/test_ai_compose_paste.py \
   tests/wayland/test_ai_stall_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
@@ -4281,6 +4285,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_question_two_keys.py \
   tests/wayland/test_ai_question_focus.py \
   tests/wayland/test_ai_second_kinds.py \
+  tests/wayland/test_ai_box_clicks.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_reflow_queued_keys.py \
@@ -4411,6 +4416,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_wait_esc_at_once.py \
   tests/x11/test_ai_capture_wait.py \
+  tests/x11/test_ai_compose_paste.py \
   tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
@@ -4447,6 +4453,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_question_two_keys.py \
   tests/x11/test_ai_question_focus.py \
   tests/x11/test_ai_second_kinds.py \
+  tests/x11/test_ai_box_clicks.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
   tests/x11/test_box_reflow_queued_keys.py \

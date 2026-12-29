@@ -242,6 +242,7 @@ typedef struct {
  int at, in;               /* the byte where text comes in, and how many bytes come */
  int travel;               /* E_BUFFER_MARKERS_*: what goes comes in there */
  int swap_first, swap_second;   /* two runs of rows from the top traded places: their lengths, or 0 */
+ int copied;              /* that many rows from the top were copied right below themselves, or 0 */
 } WpeMarkerPlaces;
 
 /* Where each marker stood before a step and where the step left it, when the
@@ -972,6 +973,11 @@ extern int (*e_paste_pace_hook)(void);
    left out, and the line that says how many when the paste ends. */
 void e_paste_left_out(int n);
 void e_paste_left_out_say(void);
+/* 1 when key @c of a streaming paste is none a one-line input takes. */
+int e_pasted_control_byte(int c);
+/* we_edit.c: a control byte that is no Tab or line end; the window that takes none (the composer) */
+int e_text_byte_is_control(int c);
+int e_window_limited(const FENSTER *f);
 extern int g_paste_end_wanted;
 /* we_e_aus.c: the one wording of "this input is full" */
 int e_input_limit_words(char *buf, size_t n, int limit);
@@ -1114,6 +1120,7 @@ void e_status_stand_gives_way(void);
 int e_status_holds(void);
 void e_status_say_at_start(FENSTER *f, const char *text);
 int e_status_held_is(const char *text);
+const char *e_status_held_begins(const char *head);
 void e_status_over(const char *text);
 int e_status_keep_under(const char *text);
 int e_status_drop_held(void);

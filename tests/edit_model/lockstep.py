@@ -472,9 +472,12 @@ class Walk:
             return list(option_row.BREAKPOINT_KEYS_MODERN)
         if name in PRELUDE_ONLY:
             return list(PRELUDE_ONLY[name])
+        if name == "goto_line":     # the number typed into the box follows whichever key opened it
+            keys = keymap.keys_for(self.style, name, arg, locked)
+            return (self.second_key(name, keys[:1]) or keys[:1]) + keys[1:]
         return self.second_key(name) or keymap.keys_for(self.style, name, arg, locked)
 
-    def second_key(self, name):
+    def second_key(self, name, first=None):
         """Another key the editor's table has for the action @name, half of the times one of them is there, else None.
         The draw is not the drawer's, so a seed gives the same actions as before these keys; which key was pressed
         stands in the history."""
@@ -483,7 +486,8 @@ class Walk:
             # where the table's tool is not built (the tests of an installed package)
             return None
         if name not in self.key_choices:
-            first = keymap.keys_for(self.style, name) if name in keytable.ACTIONS_WALKED else None
+            if first is None and name in keytable.ACTIONS_WALKED:
+                first = keymap.keys_for(self.style, name)
             self.key_choices[name] = [k for k in keytable.keys_of(self.style, name) if k != first] if first else []
         choices = self.key_choices[name]
         if not choices or self.key_rng.random() < 0.5:
@@ -570,7 +574,7 @@ class Walk:
         st.view = s.last.win.view
         pred = model.apply(st, action)
         self.history.append(name if arg is None else "%s %r" % (name, arg))
-        if keys in self.key_choices.get(name, ()):
+        if (keys[:1] if name == "goto_line" else keys) in self.key_choices.get(name, ()):
             self.history[-1] += " by %r" % "".join(keys)
         self.coverage.add(name, self.levels)
         try:

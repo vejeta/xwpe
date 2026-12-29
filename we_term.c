@@ -536,11 +536,13 @@ static void e_t_show_owed(void)
  *
  * A reader that deferred its repaint paints once now, so a long paste shows
  * up whole at its end instead of being redrawn after every byte.
- * Return: WPE_PASTE_END when a reader asked for the end as a key, else 0.
+ * Return: WPE_PASTE_END when a reader asked for the end as a key,
+ * WPE_TOP_CHANGED when the key loop is to go round and paint, else 0.
  */
 static int e_t_paste_end_run(void)
 {
  void (*hook)(void) = e_paste_end_hook;
+ int (*pace)(void) = e_paste_pace_hook;
 
  g_bracketed_paste = 0;
  e_paste_end_hook = NULL;
@@ -553,6 +555,8 @@ static int e_t_paste_end_run(void)
   g_paste_end_wanted = 0;
   return(WPE_PASTE_END);
  }
+ if (pace && pace())
+  return(WPE_TOP_CHANGED);
  return(0);
 }
 

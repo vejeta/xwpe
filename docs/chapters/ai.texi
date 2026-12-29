@@ -82,7 +82,8 @@ lines do not run together.  The field, the composer and the chat's input row
 each hold a request of up to 32768 bytes; the byte past that is refused and the
 status row reads @samp{Input at its limit (32768 bytes)}.  The composer sends
 exactly the text it shows, every line of it, with no cut at the context size
-of a file.  A block pasted whole (@kbd{Ctrl-V}, @kbd{Ctrl-K C}) can take the
+of a file.  A paste leaves out control bytes, an Esc for example, and the
+status row says how many.  A block pasted whole (@kbd{Ctrl-V}, @kbd{Ctrl-K C}) can take the
 composer past the limit; @key{Esc} then asks, with the composer still open,
 whether to go back and shorten it.  @kbd{Y}, @key{Esc} and Cancel go back to
 the text; only @kbd{N} gives it up.  Nothing is sent cut.  @kbd{Ctrl-W} in
@@ -179,7 +180,9 @@ says @samp{The assistant asks: Esc, then Alt-A O}: leave with @key{Esc} first.
 To work from the pane, go there with
 @kbd{Alt-A a}: its questions then open by themselves.  A question that comes in
 a box over your window (a write with its changes, a Multi-file edit) opens by
-itself as before.  The key that opens a question is never its answer, and
+itself as before.  In a box, a click on an answer in its bottom row
+(@samp{y allow}, @samp{n / Esc deny}, @samp{PgDn}) is the same as its key and
+follows the same rules.  The key that opens a question is never its answer, and
 neither is the letter behind a prefix: @kbd{Alt-A Y} at a question is not a
 @kbd{y}, and @kbd{Alt-A} @key{Esc} only takes @kbd{Alt-A} back.  A question the assistant could not foresee opens all the same, but
 unarmed: its last row says @samp{Alt-A O to answer}, no letter, @key{Enter}

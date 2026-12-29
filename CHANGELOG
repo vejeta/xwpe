@@ -20,6 +20,24 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The answers in the bottom row of the assistant's boxes ("y allow", "n / Esc
+  deny", "PgDn") can be clicked: they look like a dialog's buttons, and a click is
+  the same as the key.  It says yes only when the key would, and a pointer left
+  on a word that the row then replaces answers nothing until you click again.
+  Rows: tests/test_ai_box_clicks.py.
+* A marker set on a line after Duplicate Line or Duplicate Line Up keeps its
+  place when Undo takes the copy away: it is on the line that remains, at the
+  same column, not at the start of some line.  Duplicate Line Up now leaves
+  breakpoints and markers on the upper of the two lines, with the cursor.  Rows:
+  tests/test_line_commands_undo_places.py.
+* A terminal paste with an Esc or another control byte in it no longer ends the
+  assistant's multi-line composer, and a paste runs nothing in a menu, a list or
+  the command palette.  The composer leaves such bytes out, those of a clipboard
+  pasted with Ctrl-V too, and says how many, after the words for a full input
+  when the paste was cut too.  It shows the pasted text at once; before, only the
+  first letter showed until the next key.  A name pasted into a list of files is
+  found there.  Rows: tests/test_ai_compose_paste.py, tests/x11/test_ai_compose_paste.py,
+  tests/wayland/test_ai_compose_paste.py.
 * With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
   the review's commit and the assistant's git work now use the name and address
   your own git would use; before, they could commit as somebody else without a

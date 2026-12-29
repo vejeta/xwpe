@@ -71,7 +71,7 @@ KINDS = {
 class Run:
     """An editor in a workspace of its own with the mock assistant and its traces."""
 
-    def __init__(self, tmp_path, kind, cols=None):
+    def __init__(self, tmp_path, kind, cols=None, more_env=None):
         self.top = tmp_path
         self.ws = tmp_path / "ws"
         self.ws.mkdir()
@@ -86,6 +86,7 @@ class Run:
                **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", REPLY_DELAY_MS),
                "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
                "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+        env.update(more_env or {})
         if kind == "hosted":
             env.update({"XWPE_AI_AGENT_ENGINE": "claude-code",
                         "XWPE_AI_HOST_CMD": "python3 engine.py"})

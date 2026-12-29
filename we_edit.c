@@ -2123,7 +2123,7 @@ static int e_paint_take_resize(void)
  return((*e_u_take_resize)());
 }
 
-static void e_paste_paint_owed(void *unused);
+static void e_paste_paint_owed(void);
 
 /**
  * e_paint_box_opens - A box takes the screen: a status line kept until the
@@ -2133,7 +2133,7 @@ static void e_paste_paint_owed(void *unused);
  */
 static void e_paint_box_opens(void)
 {
- e_paste_paint_owed(NULL);
+ e_paste_paint_owed();
  e_bottom_row_box_opens();
  e_status_drop_held();
 }
@@ -2554,12 +2554,11 @@ static ECNT *e_paste_owed_cn = NULL;
  * drawn again from that one, so nothing is painted over it.  Nothing is
  * painted when the window was closed.
  */
-static void e_paste_paint_owed(void *unused)
+static void e_paste_paint_owed(void)
 {
  ECNT *cn = e_paste_owed_cn;
  FENSTER *f = e_paste_window_of(cn, e_paste_owed_buffer);
 
- (void)unused;
  e_paste_owed_buffer = NULL;
  if (f == NULL)
   return;
@@ -2612,7 +2611,7 @@ static void e_paste_pace_paint(void)
  if (!e_paste_pace_asked)
   return;
  e_paste_pace_asked = 0;
- e_paste_paint_owed(NULL);
+ e_paste_paint_owed();
 }
 
 /* The Undo step of a streaming paste, kept the way the owner keeps one that is
@@ -2707,18 +2706,22 @@ static void e_paste_settle(void)
 
 /**
  * e_paste_ended - The paste's end marker arrived: close its Undo step, fill the
- * rows of the lines it touched and ask for the owed paint.
+ * rows of the lines it touched.
  *
- * Runs from the terminal reader, which then takes the loop round once, so
- * the paint is made at the turn and no key has to be typed for it.
+ * Runs from the terminal reader, which then asks for the owed paint once more
+ * (e_paste_pace) and takes the key loop round, so no key has to be typed for
+ * it.  The loop that took the text paints it, as it does while the paste
+ * streams: the turn's queue would not, where that loop runs under a command
+ * that still holds the screen, as the assistant's composer does.
  */
 static void e_paste_ended(void)
 {
  e_paste_step_close();
  e_paste_join_off();
  e_paste_settle();
+ if (e_paste_token_buffer != NULL)
+  e_paste_owed_buffer = e_paste_token_buffer;   /* its last keys may be painted, the filled rows are not */
  e_paste_token_buffer = NULL;
- wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
 }
 
 /**
@@ -2753,9 +2756,10 @@ static int e_key_text_bytes(int c);
 
 /**
  * e_window_limited - Does window @f hold at most so many bytes, so that each
- * character must be checked before it goes in (e_window_full)?
+ * character must be checked before it goes in (e_window_full)?  It is the
+ * assistant's composer, whose text is a prompt and holds no control byte.
  */
-static int e_window_limited(const FENSTER *f)
+int e_window_limited(const FENSTER *f)
 {
 #ifdef WPE_AI
  return(e_ai_window_limited(f));
@@ -2870,6 +2874,17 @@ static void e_key_paint(ECNT *e, FENSTER *f)
 }
 
 /**
+ * e_text_byte_is_control - Is byte @c of a text a control byte, and no Tab or
+ * line end?
+ */
+int e_text_byte_is_control(int c)
+{
+ if (c == WPE_TAB || c == WPE_CR || c == WPE_WR)
+  return(0);
+ return((c >= 0 && c < 0x20) || c == 0x7f);
+}
+
+/**
  * e_paste_byte_is_control - Is key @c a control byte of the paste that streams?
  *
  * Tab and the line ends are the paste's own as they were (a Tab goes in, a
@@ -2880,19 +2895,18 @@ static int e_paste_byte_is_control(int c)
 {
  if (c < 0 || !e_paste_text_streams())
   return(0);
- if (c == WPE_TAB || c == WPE_CR || c == WPE_WR)
-  return(0);
- return(c < 0x20 || c == 0x7f);
+ return(e_text_byte_is_control(c));
 }
 
 /**
  * e_paste_put_control - Put a control byte of a paste into the text of @f.
  * @e, @f: the desk and the window; @byte: the byte.
  *
- * The byte stands in the text as it would in a file opened with it.  The
- * assistant's prompt cannot hold it: it is left out and counted, and the
- * status row says how many when the paste ends.  A window the user cannot
- * change takes nothing.
+ * The byte stands in the text as it would in a file opened with it.  A prompt
+ * for the assistant, the input row or the multi-line composer, is words to be
+ * sent and cannot hold it: it is left out and counted, and the status row says
+ * how many when the paste ends.  A window the user cannot change takes
+ * nothing.
  */
 static void e_paste_put_control(ECNT *e, FENSTER *f, unsigned char byte)
 {
@@ -2900,7 +2914,7 @@ static void e_paste_put_control(ECNT *e, FENSTER *f, unsigned char byte)
  SCHIRM *s = e_window_screen(f);
 
 #ifdef WPE_AI
- if (e_ai_chat_focused(f))
+ if (e_ai_chat_focused(f) || e_ai_window_limited(f))   /* the composer is the limited one */
  {
   e_paste_left_out(1);
   return;
@@ -3715,7 +3729,7 @@ int e_eingabe(ECNT *e)
 
  indent_step.b = indent_step.keyed = NULL;
  e_cursor_to_text(e);
- while (c != WPE_ESC)
+ while (c != WPE_ESC || pasted_byte >= 0)   /* an Esc of a paste is text, it ends nothing */
  {
   pasted_byte = -1;       /* set where the key read is a control byte of a paste */
   by_click = 0;           /* noted afresh where the reader reports a click */

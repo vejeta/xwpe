@@ -138,7 +138,7 @@ DOOR='wpe_paint_request wpe_paint_show e_d_paint_stop'
 # edge, for every rule.
 KEY_DOORS='wpe_paint_at_turn wpe_paint_at_every_turn wpe_paint_key_work wpe_paint_end_work'
 # The key readers: the owner's reads, and the raw one of the display table.
-READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_panel_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
+READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_panel_getch wpe_paint_field_getch wpe_paint_field_window_getch wpe_paint_field_panel_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
 # Files that are the owner or a display: they draw by right.
 NOT_SCANNED='we_paint.c we_layout.c we_term.c we_xterm.c WeXterm.c we_wayland.c we_xbackbuf.c we_grid.c we_render_cairo.c we_render_glyphs.c we_xcells.c'
 # The menu tables: a function named there runs because the user chose its

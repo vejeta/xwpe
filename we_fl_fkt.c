@@ -297,15 +297,32 @@ static const char *e_fl_typed_name(FLWND *fw, int i)
  * the window list) answers the style's window keys (in the Modern style
  * Ctrl-Space completes, and says why when the list holds no text).  A list
  * that belongs to the File Manager reads as a panel does, and the history
- * dropdown of a field, which is a box, reads as a box does.
+ * dropdown of a field, which is a box, reads as a box does.  A pasted name is
+ * found as a typed one is (e_fl_paste_passes).
  * Return: the key, a mouse code below zero, 0 when desk work ran and the
  * panel is still in front, or WPE_TOP_CHANGED when it no longer is.
  */
 static int e_file_window_key(FLWND *fw)
 {
-   if(fw->f->dtmd == DTMD_DATA) return(wpe_paint_window_getch());
-   if(fw->f->dtmd == DTMD_FILEMANAGER) return(wpe_paint_panel_getch());
-   return(wpe_paint_modal_getch());
+   if(fw->f->dtmd == DTMD_DATA) return(wpe_paint_field_window_getch());
+   if(fw->f->dtmd == DTMD_FILEMANAGER) return(wpe_paint_field_panel_getch());
+   return(wpe_paint_field_getch());
+}
+
+/**
+ * e_fl_paste_passes - Is @c a key of a terminal paste the list has no use for?
+ * @fw: the list.
+ *
+ * What the user gets: the letters of a pasted name move the mark to it.  A
+ * pasted Esc or line end opens and closes nothing, and in an empty list,
+ * where a letter is a command, no pasted letter is one.
+ */
+static int e_fl_paste_passes(const FLWND *fw, int c)
+{
+   extern int g_bracketed_paste;      /* set while a terminal paste streams */
+
+   if(!g_bracketed_paste || c <= 0 || c == WPE_RESIZE) return(0);
+   return(e_pasted_control_byte(c) || c >= 127 || fw->df->anz <= 0);
 }
 
 #define E_FL_NO_NAME_FMT "No name here begins with %s"
@@ -415,7 +432,7 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       /* Desk work ran and the window is still in front: draw and read again.
          This is the read's own 0; a click the list handles itself answers 0
          too, below, and goes on to the end of the loop. */
-      if(c == 0) continue;
+      if(c == 0 || e_fl_paste_passes(fw, c)) continue;
 #if  MOUSE
       if(c < 0) c = fl_wnd_mouse(sw, c, fw);
 #endif

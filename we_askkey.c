@@ -1,6 +1,10 @@
 /*--------------------------------------------------------------------------*\
   we_askkey.c -- what a key does at a question (we_askkey.h).
 \*--------------------------------------------------------------------------*/
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "we_askkey.h"
 
 /** net_typed - Is this a key that writes: a letter, whatever it means to the question, or Enter? */
@@ -118,4 +122,121 @@ WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
  else
   net_awake(q, key, &step);
  return step;
+}
+
+/** place_word_ends - Does the name of a key end before @c: a blank, the stroke between two keys, or the row's end? */
+static int place_word_ends(char c)
+{
+ return c == ' ' || c == '/' || c == '\0';
+}
+
+/**
+ * place_key_at - Does the name of a key stand here?
+ * @s: the row from here; @letters, @words: as wpe_net_row_places takes them; @len: receives the name's bytes.
+ * Return: the key, or 0.
+ */
+static int place_key_at(const char *s, const char *letters, const WpeNetWord *words, int *len)
+{
+ int up = toupper((unsigned char)*s);
+
+ for (; words && words->word; words++) {
+  *len = (int)strlen(words->word);
+  if (!strncmp(s, words->word, (size_t)*len) && place_word_ends(s[*len])) return words->key;
+ }
+ *len = 1;
+ return up && letters && strchr(letters, up) && place_word_ends(s[1]) ? (unsigned char)*s : 0;   /* as the row writes it */
+}
+
+/**
+ * place_word_in - The first key that counts behind other words, in one answer's text.
+ * @s, @n: the text; @words: the named keys; @at, @len: receive where its name stands.
+ * Return: the key, or 0.
+ */
+static int place_word_in(const char *s, int n, const WpeNetWord *words, int *at, int *len)
+{
+ const WpeNetWord *w;
+
+ for (*at = 0; *at < n; ++*at)
+  for (w = words; w && w->word; w++) {
+   *len = (int)strlen(w->word);
+   if (w->anywhere && *at + *len <= n && !strncmp(s + *at, w->word, (size_t)*len) && place_word_ends(s[*at + *len]))
+    return w->key;
+  }
+ return 0;
+}
+
+/** place_put - Note one answer.  @p: where; @key: its key; @at, @len: its bytes; @name_len: its name, at the front. */
+static void place_put(WpeNetPlace *p, int key, int at, int len, int name_len)
+{
+ p->key = key;
+ p->at = p->name_at = at;
+ p->len = len;
+ p->name_len = name_len;
+}
+
+/**
+ * place_answer - Note the keys of one answer's text: "y allow", "n / Esc deny", "PgUp/PgDn".
+ * @row: the row; @at, @end: the text's bytes; the rest as wpe_net_row_places takes it.
+ *
+ * Each key has the cells from its name to the next name, so the words belong to the last one.
+ * Return: how many were noted.
+ */
+static int place_answer(const char *row, int at, int end, const char *letters, const WpeNetWord *words,
+                        WpeNetPlace *place, int max)
+{
+ int n = 0, len, next, key = place_key_at(row + at, letters, words, &len), name;
+
+ if (key == 0) {
+  key = max > 0 ? place_word_in(row + at, end - at, words, &name, &len) : 0;
+  if (key == 0) return 0;
+  place_put(place, key, at + name, len, len);
+  return 1;
+ }
+ while (key != 0 && n < max) {
+  int then = 0, then_len = 0;
+
+  next = at + len;
+  next += (int)strspn(row + next, " /");
+  if (next < end) then = place_key_at(row + next, letters, words, &then_len);
+  place_put(&place[n++], key, at, then ? next - at : end - at, len);
+  at = next;
+  key = then;
+  len = then_len;
+ }
+ return n;
+}
+
+/** wpe_net_row_places - See we_askkey.h. */
+int wpe_net_row_places(const char *row, const char *letters, const WpeNetWord *words, WpeNetPlace *place, int max)
+{
+ int at = 0, n = 0;
+
+ for (;;) {
+  const char *gap;
+  int end;
+
+  at += (int)strspn(row + at, " ");
+  if (row[at] == '\0') return n;
+  gap = strstr(row + at, WPE_NET_ROW_GAP);
+  end = gap ? (int)(gap - row) : (int)strlen(row);
+  while (row[end - 1] == ' ') end--;
+  n += place_answer(row, at, end, letters, words, place + n, max - n);
+  at = end;
+ }
+}
+
+/** wpe_net_click_counts - See we_askkey.h. */
+int wpe_net_click_counts(WpeNetRest *rest, int x, int y, int key, int quiet)
+{
+ int same_cell = rest->known && rest->y == y && abs(rest->x - x) <= 1;
+ int missed = rest->known && rest->key == 0 && rest->x != x;      /* he clicked beside the words, and now on them */
+ int changed = same_cell && rest->key != key && !missed;
+ int counts = !changed && !(same_cell && rest->told && !quiet);
+
+ rest->told = !counts;
+ rest->known = 1;
+ rest->x = x;
+ rest->y = y;
+ rest->key = key;
+ return counts;
 }
