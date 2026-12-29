@@ -41,7 +41,9 @@ Bugs fixed in 1.6.x:
   notice, web access, a command, the review and each of its files) can be
   answered by a click on the words of an answer, as in the boxes.  The words of
   an older question, or the same words in a reply or a file's name, are only
-  text.  Rows: tests/test_ai_pane_clicks.py.
+  text.  In a Messages too narrow for them each answer has a row of its own, so
+  at 40 columns "r = REVERT all" can be read.  Rows: tests/test_ai_pane_clicks.py
+  and tests/test_ai_pane_clicks_aim.py.
 * A marker set on a line after Duplicate Line or Duplicate Line Up keeps its
   place when Undo takes the copy away: it is on the line that remains, at the
   same column, not at the start of some line.  Duplicate Line Up now leaves

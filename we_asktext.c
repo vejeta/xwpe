@@ -15,7 +15,7 @@
 #include "we_askkey.h"
 #include "we_asktext.h"
 
-#define ASKTEXT_LINES       4      /* the rows one question names its answers in */
+#define ASKTEXT_LINES       6      /* the rows one question names its answers in, one an answer in a narrow window */
 #define ASKTEXT_PLACES      5      /* the answers of one row */
 #define ASKTEXT_WORDS_MAX 160
 #define ASKTEXT_GONE     (-1)
@@ -83,13 +83,13 @@ void wpe_asktext_begin(void)
  e_buffer_rows_moved_tell(asktext_rows_moved);
 }
 
-void wpe_asktext_line(FENSTER *wf, int row, const char *answers, const char *letters)
+void wpe_asktext_line(FENSTER *wf, int row, const char *answers, const char *letters, const WpeNetWord *words)
 {
- static const WpeNetWord words[] = { { "Esc", WPE_ESC, 0 }, { "Enter", WPE_CR, 0 }, { NULL, 0, 0 } };
  AskTextLine *l = &s_line[s_lines];
+ size_t len = strlen(answers);
  const BUFFER *b;
 
- if (wf == NULL || s_lines == ASKTEXT_LINES || strlen(answers) >= sizeof l->words)
+ if (wf == NULL || s_lines == ASKTEXT_LINES || len >= sizeof l->words)
   return;
  b = e_window_text(wf);
  if (row < 0 || row >= b->mxlines)
@@ -99,8 +99,8 @@ void wpe_asktext_line(FENSTER *wf, int row, const char *answers, const char *let
  l->wf = wf;
  l->b = b;
  l->head = row;
- strcpy(l->words, answers);
- l->len = (int)strlen(answers);
+ memcpy(l->words, answers, len + 1);
+ l->len = (int)len;
  l->places = wpe_net_row_places(l->words, letters, words, l->place, ASKTEXT_PLACES);
  s_lines++;
 }
@@ -245,6 +245,19 @@ int wpe_asktext_key_at(int x, int y)
  const AskTextCells *run = s_open ? asktext_run_at(x, y) : NULL;
 
  return run ? s_line[run->line].place[run->place].key : 0;
+}
+
+int wpe_asktext_nth(int i, int *key, int *x, int *y, int *w)
+{
+ const AskTextCells *run = &s_cells[i];
+
+ if (i >= s_runs)
+  return 0;
+ *key = s_line[run->line].place[run->place].key;
+ *x = run->x;
+ *y = run->y;
+ *w = run->w;
+ return 1;
 }
 
 /** asktext_number - A number of its own for each answer of each question. */

@@ -20,6 +20,7 @@
 \*-------------------------------------------------------------------------*/
 
 #include "we_layout.h"
+#include "we_askkey.h"
 
 struct FNST;
 
@@ -27,8 +28,8 @@ struct FNST;
 void wpe_asktext_begin(void);
 
 /** Row @row of @wf ends a line whose last words are @answers, as wpe_net_row_places reads them.  @letters: the
-    letters among them that answer, upper case; Enter and Esc always do. */
-void wpe_asktext_line(struct FNST *wf, int row, const char *answers, const char *letters);
+    letters among them that answer, upper case; @words: the other keys.  Its cells are known from the next paint on. */
+void wpe_asktext_line(struct FNST *wf, int row, const char *answers, const char *letters, const WpeNetWord *words);
 
 /** The question whose rows were given is open now. */
 void wpe_asktext_open(void);
@@ -41,6 +42,9 @@ int wpe_asktext_key_at(int x, int y);
 
 /** Which words stand at a cell and where they begin: the same number as long as they stand there, 0 for none. */
 unsigned long wpe_asktext_stands_at(int x, int y);
+
+/** The @i-th answer as drawn: its key, its first cell and its cells, for the trace.  Return: 0 when there are no more. */
+int wpe_asktext_nth(int i, int *key, int *x, int *y, int *w);
 
 /* ---- the painter of the rows ---- */
 

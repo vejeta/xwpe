@@ -20,7 +20,7 @@ we_ai_ui.c e_ai_options 152
 we_ai_ui.c wpe_ai_box_ask 68
 we_block.c e_replace 70
 we_block.c e_show_clipboard 81
-we_buffer.c buffer_splice_commit 92
+we_buffer.c buffer_splice_commit 86
 we_buffer.c buffer_txn_view_from 73
 we_child.c wpe_child_start 90
 we_contain.c contain_note_words 64

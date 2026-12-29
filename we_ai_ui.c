@@ -1316,6 +1316,8 @@ static void ai_pane_attn(FENSTER *f, const char *text)
  ai_pane(f, buf, AI_ROLE_ATTENTION, 1);
 }
 
+static void ai_text_answers_name(FENSTER *wf, int row, const char *answers, const char *letters);
+
 /**
  * ai_pane_attn_answers - The attention line that names the answers of the question about to open.
  * @f: the window the pane belongs to; @text: the answers; @letters: we_asktext.h.
@@ -1329,7 +1331,9 @@ static void ai_pane_attn_answers(FENSTER *f, const char *text, const char *lette
  wpe_asktext_begin();
  ai_pane_attn(f, text);
  wf = ai_pane_win(f);
- if (wf) wpe_asktext_line(wf, ai_pane_last_transcript_row(wf), text, letters);
+ if (!wf) return;
+ ai_text_answers_name(wf, ai_pane_last_transcript_row(wf), text, letters);
+ ai_pane_show(wf);
 }
 
 /**
@@ -14376,29 +14380,41 @@ static int ai_key_is_text(int c)
  return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
 }
 
-/** ai_text_answer_place - The answer of a question in the pane or in Messages that the pointer is on, or 0. */
+/**
+ * ai_text_answer_place - The answer of a question in the pane or in Messages that the pointer is on, or 0.
+ *
+ * What the user gets: "Enter / y = enable" is one answer, and a click on its "Enter" is the y.  The key Enter does
+ * nothing at a question that came by itself, for it may be held; a click is not.
+ */
 static int ai_text_answer_place(void *self)
 {
  (void)self;
 #if MOUSE
  {
   extern struct mouse e_mouse;
+  int key = wpe_ai_question_armed() ? wpe_asktext_key_at(e_mouse.x, e_mouse.y) : 0;
 
-  if (wpe_ai_question_armed())
-   return wpe_asktext_key_at(e_mouse.x, e_mouse.y);
+  return key == AI_BOX_ENTER && g_ai_net_is.enter_answers ? g_ai_net_is.yes[0] : key;
  }
 #endif
  return 0;                   /* one that sleeps is woken by the click, not answered */
 }
 
-/** ai_text_answers_stand - The question's rows are written: its window is drawn again, and says where the answers are. */
-static void ai_text_answers_stand(void)
+/** ai_text_answers_name - Row @row of @wf ends in the answers of the question about to open.  @letters: we_asktext.h. */
+static void ai_text_answers_name(FENSTER *wf, int row, const char *answers, const char *letters)
 {
- FENSTER *wf = ai_question_place_window();
+ wpe_asktext_line(wf, row, answers, letters, ai_box_words);
+}
+
+/** ai_text_answers_open - The question whose rows are written opens: a click on its answers counts from here on. */
+static void ai_text_answers_open(void)
+{
+ int i, key, x, y, w;
 
  wpe_asktext_open();
  g_ai_net_is.place = ai_text_answer_place;
- if (wf) e_window_show_written(wf);
+ for (i = 0; wpe_asktext_nth(i, &key, &x, &y, &w); i++)
+  wpe_ai_trace("question answer in text: %s row=%d col=%d+%d", ai_key_word(key), y, x, w);
 }
 
 /** wpe_ai_question_is - See we_ai_box.h. */
@@ -14407,7 +14423,7 @@ void wpe_ai_question_is(const WpeAiQuestion *q)
  ai_question_keys_off_row();
  g_ai_net_is = *q;
  if (q->in_text)
-  ai_text_answers_stand();
+  ai_text_answers_open();
  else
   wpe_asktext_begin();       /* rows that were written for a question that never opened are only text */
  if (q->part)
@@ -24388,8 +24404,17 @@ void wpe_ai_message(char *line, FENSTER *f)
  e_d_p_message(line, f, E_MESSAGES_BEHIND);
 }
 
-/** wpe_ai_message_answers - See we_ai.h. */
-void wpe_ai_message_answers(char *line, const char *answers, const char *letters, FENSTER *f)
+/** ai_messages_paint_replay - Draw Messages, now or when the box that owns the screen has closed (wpe_paint_show). */
+static void ai_messages_paint_replay(void *data)
+{
+ FENSTER *top = WpeEditor ? e_window_top(WpeEditor) : NULL, *wf = top ? ai_messages_window(top) : NULL;
+
+ (void)data;
+ if (wf) e_window_show_written(wf);
+}
+
+/** ai_message_row_answers - Write one row of Messages that ends in @answers, and note where they stand. */
+static void ai_message_row_answers(char *line, const char *answers, const char *letters, FENSTER *f)
 {
  FENSTER *wf;
  BUFFER *b;
@@ -24401,7 +24426,42 @@ void wpe_ai_message_answers(char *line, const char *answers, const char *letters
  b = e_window_text(wf);
  row = b->mxlines - 1 - wpe_wait_foot_rows(b);
  while (row > 0 && wpe_row_len(b, row) == 0) row--;
- wpe_asktext_line(wf, row, answers, letters);
+ ai_text_answers_name(wf, row, answers, letters);
+ wpe_paint_show(ai_messages_paint_replay, NULL, "the answers in Messages");
+}
+
+#define AI_ANSWER_INDENT " "        /* "f = file by file" is whole in the 18 columns of a 40-column screen */
+
+/** ai_message_answers_apart - Write what stands before @answers in @line, and each answer in a row of its own. */
+static void ai_message_answers_apart(const char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ char row[AI_CHAT_NOTE_MAX];
+ int before = (int)(answers - line);
+
+ while (before > 0 && line[before - 1] == ' ') before--;
+ if (before > 0) {
+  WPE_FMT_SHOWN(row, "%.*s", before, line);
+  wpe_ai_message(row, f);
+ }
+ while (*(answers += strspn(answers, " "))) {
+  const char *gap = strstr(answers, WPE_NET_ROW_GAP);
+  int len = gap ? (int)(gap - answers) : (int)strlen(answers);
+
+  WPE_FMT_SHOWN(row, AI_ANSWER_INDENT "%.*s", len, answers);
+  ai_message_row_answers(row, row + strlen(AI_ANSWER_INDENT), letters, f);
+  answers += len;
+ }
+}
+
+/** wpe_ai_message_answers - See we_ai.h. */
+void wpe_ai_message_answers(char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ FENSTER *wf = ai_messages_window(f);
+
+ if (wf && wpe_fit_cells(line) > wf->e.x - wf->a.x - 1)
+  ai_message_answers_apart(line, answers, letters, f);
+ else
+  ai_message_row_answers(line, answers, letters, f);
 }
 
 /* A run has started and has not yet written to Messages: its first row empties

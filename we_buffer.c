@@ -3544,6 +3544,19 @@ static void buffer_splice_markers(BUFFER *b, int y, int n_del, const STRING *lin
    map->to[i].y = map->to[i].x = 0;
 }
 
+/** buffer_rec_span - The record @rec notes where the splice is and how many rows went and came.
+    @emptied: the text loses every row, and gets its empty one. */
+static void buffer_rec_span(BUFFER *b, Undo *rec, int y, int n_del, int n_ins, int emptied)
+{
+ rec->b = b->b;
+ rec->span = y;
+ rec->n_old = n_del;
+ rec->n_new = n_ins;
+ if (emptied)
+  rec->flags |= E_UNDO_EMPTIED;
+ buffer_rec_block_note(b, rec);
+}
+
 /* The second half of a splice, with its memory taken: it cannot fail, so a
    change made of several splices whose memory was all taken first is made
    whole or not at all.  Arguments as buffer_splice; rows: BUFFER_ROWS_*;
@@ -3568,15 +3581,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  changed = no_changed ? 0 : (n_del < n_ins ? n_del : n_ins);
  brp_changed = (m->keeps && changed > m->keep) ? m->keep : changed;
  if (m->rec != NULL)
- {
-  m->rec->b = b->b;
-  m->rec->span = y;
-  m->rec->n_old = n_del;
-  m->rec->n_new = n_ins;
-  if (no_changed)
-   m->rec->flags |= E_UNDO_EMPTIED;
-  buffer_rec_block_note(b, m->rec);
- }
+  buffer_rec_span(b, m->rec, y, n_del, n_ins, no_changed);
  if (out != NULL && nbrk_out != NULL)
   *nbrk_out = 0;
  if (rows == BUFFER_ROWS_REWRITE)

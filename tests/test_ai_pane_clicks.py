@@ -77,10 +77,10 @@ def test_a_drag_and_a_click_beside_the_words_answer_nothing(tmp_path):
         assert wait_screen(s, lambda t: NOT_ENABLED in t, ANSWER_S), "\n".join(s.display())
 
 
-def review(tmp_path, cols, name="t.c"):
+def review(tmp_path, cols, name="t.c", with_git=False):
     work = tmp_path / "ws"
     work.mkdir()
-    _workspace(work, False)
+    _workspace(work, with_git)
     env = _env(work)
     if name != "t.c":
         (work / name).write_text(T_ORIG)
@@ -100,7 +100,7 @@ def open_review(s, work):
 
 # @scenario SC-ai-pane-click-03
 @pytest.mark.parametrize("cols,words,said", [
-    (40, "a = keep all", "changeset keep all"),        # at 40 Messages is too narrow to show the r
+    (40, "a = keep all", "changeset keep all"),
     (40, "Esc = later", "changeset review left"),
     (132, "a = keep all", "changeset keep all"),
     (132, "r = REVERT all", "changeset revert all"),

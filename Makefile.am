@@ -3961,6 +3961,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_second_kinds.py \
   tests/test_ai_box_clicks.py \
   tests/test_ai_box_clicks_aim.py \
+  tests/test_ai_pane_clicks.py \
+  tests/test_ai_pane_clicks_aim.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \
   tests/test_ai_plan_checklist.py \
@@ -4336,6 +4338,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_question_focus.py \
   tests/wayland/test_ai_second_kinds.py \
   tests/wayland/test_ai_box_clicks.py \
+  tests/wayland/test_ai_pane_clicks.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_reflow_queued_keys.py \
@@ -4505,6 +4508,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_question_focus.py \
   tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_box_clicks.py \
+  tests/x11/test_ai_pane_clicks.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
   tests/x11/test_box_reflow_queued_keys.py \
