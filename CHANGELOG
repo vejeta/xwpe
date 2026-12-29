@@ -20,6 +20,17 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Algol 68 (a68g): a program that only gets warnings, such as a name that is
+  not used, runs and can be debugged.  Messages counts the warning as one.
+  Before, it was counted as an error and the program was not started.  A
+  message about a file the program reads opens that file.  Rows:
+  tests/test_algol68_debug.py, tests/test_errpat.c.
+* Algol 68 (a68g): F8 passes the call on the line, also a recursive one, and
+  stops on the next line of the same procedure or on your own breakpoint
+  inside the call.  Finish stops in the caller, also when its line calls
+  again, and F8 passes a long loop that stands on one line.  Before, both
+  could stop inside a call.  Rows: tests/test_algol68_debug.py,
+  tests/test_brk_closed_window.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
   Shift it cuts it), the middle button pastes it where you click, in a file and in

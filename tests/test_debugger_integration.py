@@ -17079,7 +17079,7 @@ def test_a68g_breakpoint_given_up_is_not_set_twice(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
-A68G_CALLS_ASKED = "calls"        # a68g's command for its stack
+A68G_CALLS_ASKED = "calls 64"     # a68g's command for its whole stack
 WAITING_FOR_A68G_CALLS = "waiting for a68g to answer `calls "
 A68G_SQ_LINE = 3                  # INT r = v * v;  inside sq
 

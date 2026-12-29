@@ -488,8 +488,10 @@ These capture parts of the error message:
 
 Patterns can span multiple lines of compiler output by using @code{\n}
 as a line separator.  Up to 4 lines can be matched.  The first line
-must match the filename; subsequent lines can match additional details
-like line numbers, column indicators, or error text.
+holds the filename or the line number; subsequent lines can match
+additional details like line numbers, column indicators, or error text.
+When the first line has no @code{$@{FILE@}}, the file is the one being
+compiled until a later line names another.
 
 @subsection Built-in patterns
 
@@ -742,15 +744,21 @@ collateral-clause starting at "(" in this line.
 Pattern (configured by default):
 
 @example
-$@{LINE@} *
+$@{?*:: warning: @}$@{LINE@} *\n *\na68g: [a-z]*\na68g: $@{FILE@}: *
 @end example
 
 @noindent
-The row is the echoed source line, which starts with its line number;
-@kbd{Enter} on it, or on the message under it, jumps to that line.
-a68g names no file: a pattern without @code{$@{FILE@}} names the file
-being compiled.  A line that starts with @samp{a68g:} is the compiler's
-own message, not a linker's, so the rows above it are still walked.
+The first row is the echoed source line, which starts with its line
+number, the second marks the spots in it, and one row for each spot says
+what is wrong; @kbd{Enter} on any of them jumps to that line.  a68g names
+a file only when the message is about one the program reads with
+@code{PR read}; else the file is the one being compiled.  A line that
+starts with @samp{a68g:} is the compiler's own message, not a linker's,
+so the rows above it are still walked.
+
+A message that says @samp{warning}, such as a name that is not used, is
+counted as a warning and does not stop the program: it runs, and it can
+be debugged.  An error ends the start.
 
 @subsubsection ga68 error format
 
