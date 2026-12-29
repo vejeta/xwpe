@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 
 #include "we_child.h"
@@ -358,6 +359,20 @@ static void dap_socket_nonblocking(int fd)
 
  if (fl >= 0)
   fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+}
+
+/**
+ * dap_socket_send_at_once - A request leaves when it is written, also behind
+ * one the adapter has not acknowledged yet, so a key's answer never waits for
+ * the peer's delayed acknowledgement.  A system that refuses keeps its way of
+ * sending and the session works the same.
+ * @fd: the connected TCP socket.
+ */
+static void dap_socket_send_at_once(int fd)
+{
+ int on = 1;
+
+ (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 }
 
 static int dap_start_fail(e_dap_session *s);
@@ -4499,6 +4514,7 @@ static int dap_start_accept(e_dap_session *s)
  if (s->sock < 0)
   return dap_start_fail(s);
  dap_socket_nonblocking(s->sock);
+ dap_socket_send_at_once(s->sock);
  dap_send_initialize(s);
  return dap_start_status(s);
 }
@@ -4918,6 +4934,7 @@ e_dap_session *e_dap_start_tcp(const char *host, int port, const char *program,
  {  close(fd);  e_dap_free(s);  return NULL;  }
  s->sock = fd;
  dap_socket_nonblocking(fd);
+ dap_socket_send_at_once(fd);
  dap_send_initialize(s);
  return s;
 }
