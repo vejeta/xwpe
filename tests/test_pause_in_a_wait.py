@@ -2131,8 +2131,10 @@ while True:
             continue
     gdb.stdin.write(command)
 '''
+# c is static: with the address of a local taken, a compiler that guards the stack by default (Ubuntu's) puts its check
+# on the "{", and the step into the function ends there.
 C_WAITS_IN_A_FUNCTION = ("#include <errno.h>\n#include <unistd.h>\n#include <stdio.h>\n\nlong waits(void)\n{\n"
-                         "  char c; long n;\n  while ((n = read(0, &c, 1)) < 0 && errno == EINTR) continue;\n"
+                         "  static char c; long n;\n while ((n = read(0, &c, 1)) < 0 && errno == EINTR) continue;\n"
                          "  return n;\n}\n\n"
                          "int main(void)\n{\n  long n = waits();\n  printf(\"%ld\\n\", n);\n  return 0;\n}\n")
 WAITS_READ_LINE = 8
