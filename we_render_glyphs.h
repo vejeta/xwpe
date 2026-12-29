@@ -165,21 +165,25 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
  * wpe_glyph_fit_cells - Bring the ink of the character in @layout into the
  * width of its cells.
  * @place: where the layout is drawn, its origin at the top left of the cell;
- * the move and the size are put into it.
+ * the move and the size are put into it; @base: the character.
  *
  * Ink wider than the cells is made smaller, on the same line of writing as
- * the letters beside it; ink that only stands to one side is moved in.  A
+ * the letters beside it; ink that only stands to one side is moved in.  What
+ * the font makes for this very width is left alone: lines and blocks reach a
+ * little past their cell so that a table has no gaps.  A
  * letter with accents is not asked here: its accents may reach out while the
  * letter itself has the right size.
  */
 static void wpe_glyph_fit_cells(cairo_matrix_t *place, PangoLayout *layout,
-                                int cells_px)
+                                int cells_px, int base)
 {
- PangoRectangle ink;
+ PangoRectangle ink, advance;
  double scale, baseline;
 
- pango_layout_get_pixel_extents(layout, &ink, NULL);
+ pango_layout_get_pixel_extents(layout, &ink, &advance);
  if (ink.width <= 0 || (ink.x >= 0 && ink.x + ink.width <= cells_px))
+  return;
+ if (advance.width <= cells_px && !e_utf8_is_pictographic(base))
   return;
  if (ink.width <= cells_px)
  {
@@ -230,7 +234,7 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
  place.x0 = x + shift;
  place.y0 = y;
  if (c.nmarks == 0 || e_utf8_is_pictographic(c.base))
-  wpe_glyph_fit_cells(&place, layout, cells_px);
+  wpe_glyph_fit_cells(&place, layout, cells_px, c.base);
  cairo_transform(cr, &place);      /* the clip left no path: drawn from 0, 0 */
  pango_cairo_show_layout(cr, layout);
  cairo_restore(cr);
