@@ -119,10 +119,10 @@ Search.
 @cindex Go to cursor
 Go to cursor works with every debugger.  gdb runs @code{advance} to
 the line of the file you pressed it in, also when it is in a function
-the program calls or in another source file.  The file is named as
-breakpoints name it: a file in a subfolder by its path, but a file in
-the program's own folder by its name alone, so gdb may stop first in a
-file of that name in another directory.
+the program calls or in another source file.  Once gdb has taken a
+breakpoint of yours by its file's whole path, so is this line; before
+that, a file in the program's own folder goes by its name alone, and gdb
+may stop first in a file of that name in another directory.
 pdb, jdb, a68g and the debug adapters get a breakpoint on the line that
 is removed at the next stop, wherever the program stops; a breakpoint
 of your own on that line stays.  Pressed before a session runs, with no
@@ -312,7 +312,10 @@ after @kbd{Ctrl-G Q}, or a program that ran to its end, the next
 
 @cindex breakpoints, files of the same name
 A breakpoint belongs to the file you set it in, also once its window is
-closed: two files of the same name in two folders each keep their own.  A
+closed: two files of the same name in two folders each keep their own.
+gdb is told the file's whole path, and a shorter name only when the program
+was built in another place and gdb does not know that path.  a68g is told
+the line alone: keep its breakpoints in the program's own source.  A
 project names a file in one of its subfolders by @file{folder/name}.
 
 @cindex breakpoints, in a header
