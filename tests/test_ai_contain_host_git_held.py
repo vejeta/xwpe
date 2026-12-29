@@ -604,9 +604,49 @@ def test_a_tool_reported_after_the_turn_does_not_end_the_watch(tmp_path, home):
         assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
 
 
-def test_more_hooks_than_are_followed_are_said_once(tmp_path, home):
+def test_a_change_beside_a_program_an_earlier_session_left_is_named_once(tmp_path, home):
+    """The first session's program goes on, so both sessions are watched: the user still reads one line."""
+    hook = ".husky/pre-commit"
+    run = Session(tmp_path, home, plant="sleep 60 >/dev/null 2>&1 &",
+                  before=_late_repository("git config core.hooksPath .husky"))
+    with run.editor(rows=60) as s:
+        _turn_over(run, s)
+        run.end_engine(s)
+        (run.ws / "plant.sh").write_text("")
+        s.key("a", delay=2.0)
+        run.start(s)
+        s._drain(1.5)                                 # the turn is over: the engine's last word came before its mark
+        sh("echo '# c' >> " + hook, run.ws)
+        assert wait_until(s, lambda: hook in run.said(), SEEN_S, what="the naming"), run.said()
+        s._drain(1.5)
+        assert run.said().count(hook) == 1, run.said()
+
+
+def test_what_a_pull_changes_beyond_the_lines_is_counted(tmp_path, home):
+    """Sixty hooks change at once: forty lines at most, and one that says how many more there were."""
     run = Session(tmp_path, home, before=_late_repository(
-        "for i in $(seq 700); do echo > .husky/f$i; done; git config core.hooksPath .husky"))
+        "for i in $(seq 60); do echo > .husky/f$i; done; git config core.hooksPath .husky"))
+    with run.editor() as s:
+        _turn_over(run, s)
+        s._drain(2.0)
+        sh("for i in $(seq 60); do echo '# c' >> .husky/f$i; done", run.ws)
+        assert wait_until(s, lambda: "more changes" in run.said(), SEEN_S, what="the count"), run.said()[-900:]
+        named = run.said().count("was added or changed after")
+        assert named < 40 and "[AI] %d more changes of files" % (60 - named) in run.said(), run.said()[-900:]
+        s._drain(1.0)
+        assert run.said().count("more changes") == 1, run.said()[-900:]
+
+
+#: More than the editor follows: of hooks, and of files the settings include.
+TOO_MANY = {
+    "hooks": "for i in $(seq 700); do echo > .husky/f$i; done; git config core.hooksPath .husky",
+    "includes": "for i in $(seq 300); do echo '# a' > inc$i; printf '[include]\\n\\tpath = ../inc%s\\n' $i >> .git/config; done",
+}
+
+
+@pytest.mark.parametrize("what", list(TOO_MANY))
+def test_more_files_than_are_followed_are_said_once(tmp_path, home, what):
+    run = Session(tmp_path, home, before=_late_repository(TOO_MANY[what]))
     word = "more files than the editor follows"
     with run.editor() as s:
         _turn_over(run, s)

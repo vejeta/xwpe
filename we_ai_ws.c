@@ -18404,7 +18404,7 @@ static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnsw
 #define WS_HOOK_SHIMS "_"    /* the name of such a folder */
 
 /**
- * ws_facts_watch_hook_shims -A hooks folder of a hook tool that only calls the scripts above it (.husky/_):
+ * ws_facts_watch_hook_shims - A hooks folder of a hook tool that only calls the scripts above it (.husky/_):
  * the folder above is run by git too.
  */
 static void ws_facts_watch_hook_shims(const char *folder)

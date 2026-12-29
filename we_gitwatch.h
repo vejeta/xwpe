@@ -63,7 +63,7 @@ int  wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n);
 void wpe_gitwatch_made(WpeGitWatch *w, const char *path);
 
 /* While such a session goes on: set aside a commondir that has appeared, and name what is new.  Returns how
-   many things were said or moved. */
+   many lines were said since the last such look. */
 int  wpe_gitwatch_peek(WpeGitWatch *w, WpeGitSayFn say, void *data);
 
 /* A place git itself named as one it runs or reads for the user; @folder: a hooks folder, its files count.
@@ -76,8 +76,7 @@ void wpe_gitwatch_run_place(const char *path, int folder);
 void wpe_gitwatch_turn(int running);
 
 /* The editor itself wrote @path for the user (a Save, `r` in the review): it is as he knows it.
-   @written: the file as the write left it, or NULL when the editor took it away.  A file that is not that one
-   any more was changed by somebody else in between, and is named. */
+   @written: the file as the write left it.  A file that is not that one any more was changed by somebody else in between, and is named. */
 void wpe_gitwatch_own_write(const char *path, const WpeSeen *written);
 
 /* Look again and set aside what the command left; @say hears each line.
