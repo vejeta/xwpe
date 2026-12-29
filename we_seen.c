@@ -541,6 +541,90 @@ void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
 #endif
 }
 
+#if WPE_PLATFORM_MOUNT_TABLE
+#define SEEN_MOUNT_POINT_WORD 4    /* the words before the mount point in a line with numbers */
+
+/** seen_octal - Is @c a digit of the table's octal escapes? */
+static int seen_octal(char c)
+{
+ return(c >= '0' && c <= '7');
+}
+
+/** seen_mount_word_plain - Turn the table's \040 for a blank and its like back, in place. */
+static void seen_mount_word_plain(char *word)
+{
+ char *to = word;
+
+ while (*word != '\0')
+ {
+  if (word[0] == '\\' && seen_octal(word[1]) && seen_octal(word[2]) && seen_octal(word[3]))
+  {
+   *to++ = (char)((word[1] - '0') * 64 + (word[2] - '0') * 8 + (word[3] - '0'));
+   word += 4;
+  }
+  else
+   *to++ = *word++;
+ }
+ *to = '\0';
+}
+
+/** seen_mount_line_point - The mount point in @line of the table with numbers, or NULL. */
+static char *seen_mount_line_point(char *line)
+{
+ char *rest = NULL, *word = strtok_r(line, " ", &rest);
+ int i;
+
+ for (i = 0; i < SEEN_MOUNT_POINT_WORD && word != NULL; i++)
+  word = strtok_r(NULL, " ", &rest);
+ if (word != NULL)
+  seen_mount_word_plain(word);
+ return(word);
+}
+
+/** seen_lies_below - Is @path the folder @point or something in it? */
+static int seen_lies_below(const char *path, const char *point)
+{
+ size_t len = strlen(point);
+
+ if (strcmp(point, "/") == 0)
+  return(1);
+ return(strncmp(path, point, len) == 0 && (path[len] == '/' || path[len] == '\0'));
+}
+#endif
+
+long wpe_seen_mount_number(const char *path)
+{
+#if WPE_PLATFORM_MOUNT_TABLE
+ FILE *table = fopen(WPE_PLATFORM_MOUNT_NUMBERS_NAME, "re");
+ char line[SEEN_MOUNT_LINE];
+ const char *point;
+ size_t deepest = 0;
+ long number, found = 0;
+ int whole = 1, starts;
+
+ if (table == NULL)
+  return(0);
+ while (fgets(line, (int)sizeof line, table) != NULL)
+ {
+  starts = whole;
+  whole = (strchr(line, '\n') != NULL);     /* a longer line comes in pieces: the first has the name */
+  if (!starts)
+   continue;
+  number = strtol(line, NULL, 10);
+  point = seen_mount_line_point(line);
+  if (point == NULL || !seen_lies_below(path, point) || strlen(point) < deepest)
+   continue;
+  deepest = strlen(point);                  /* of two at one place the later one is on top */
+  found = number;
+ }
+ fclose(table);
+ return(found);
+#else
+ (void)path;
+ return(0);
+#endif
+}
+
 int wpe_seen_is_mount_point(int dirfd, const char *leaf)
 {
 #if WPE_SEEN_USE_STATX

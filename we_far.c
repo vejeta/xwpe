@@ -30,6 +30,7 @@ typedef struct {
  int rd;
  long sent;                      /* when the child was sent, by far_clock_ms */
  long unheard;                   /* when a wait long enough to judge the folder ended without a byte; 0: none did */
+ long mount;                     /* the mount it was left waiting on (wpe_seen_mount_number); 0: not told */
 } far_ask_t;
 
 /* The children that did not answer in time.  Such a child is no proof about its
@@ -147,13 +148,37 @@ static void far_forget(far_ask_t *a)
  a->path = NULL;
 }
 
+/** far_drop_of_old_mounts - Forget the children left on @path when another mount
+ * stands there now: they say nothing about it.
+ *
+ * What the user gets: a folder mounted anew is found by the next walk, however
+ * often the dead one was asked.  The table of mounts is read only for a folder
+ * where a child was left.
+ */
+static void far_drop_of_old_mounts(const char *path)
+{
+ long now = -1;
+ int i;
+
+ for (i = 0; i < FAR_STUCK_MAX; i++)
+ {
+  if (far_stuck[i].path == NULL || far_stuck[i].mount == 0 || strcmp(far_stuck[i].path, path) != 0)
+   continue;
+  if (now < 0)
+   now = wpe_seen_mount_number(path);
+  if (now != 0 && far_stuck[i].mount != now)
+   far_forget(&far_stuck[i]);
+ }
+}
+
 /** far_held - The children still waiting on @path, after those that ended gave
- * their places back.  @newest gets the last one sent (-1: none), @used the places
- * taken by all folders. */
+ * their places back, and those sent to a mount no longer there.  @newest gets the
+ * last one sent (-1: none), @used the places taken by all folders. */
 static int far_held(const char *path, int *newest, int *used)
 {
  int i, held = 0;
 
+ far_drop_of_old_mounts(path);
  *newest = -1;
  *used = 0;
  for (i = 0; i < FAR_STUCK_MAX; i++)
@@ -269,6 +294,7 @@ static int far_ask_begin(const char *path, int asked, far_ask_t *a)
  a->rd = p[0];
  a->sent = far_clock_ms();
  a->unheard = 0;
+ a->mount = 0;
  close(p[1]);
  if (a->pid >= 0)
   return(1);
@@ -359,6 +385,8 @@ static void far_leave(far_ask_t *a, long since, int ms)
 
  if (ms > FAR_FIRST_MS && now - since >= ms)
   a->unheard = now;
+ if (a->mount == 0)
+  a->mount = wpe_seen_mount_number(a->path);
  wpe_far_end(a->pid);
  for (i = 0; i < FAR_STUCK_MAX; i++)
  {

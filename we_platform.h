@@ -97,6 +97,7 @@
 #  include <mntent.h>
 #  define WPE_PLATFORM_MOUNT_TABLE 1
 #  define WPE_PLATFORM_MOUNT_TABLE_NAME "/proc/self/mounts"
+#  define WPE_PLATFORM_MOUNT_NUMBERS_NAME "/proc/self/mountinfo"  /* the same, each with its number */
 # else
 #  define WPE_PLATFORM_MOUNT_TABLE 0
 # endif
