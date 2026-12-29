@@ -74,7 +74,7 @@ def test_changes_nobody_was_shown_are_one_question_that_names_each(tmp_path, hom
 def test_one_yes_writes_the_settings_once(tmp_path, home):
     """The words said yes to are used up by the write they were for."""
     run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nw = o + "[user]\\n\\tname = New\\n"\n'
-                            'print(d.say("ask", os.getcwd(), "git", "config", "user.name", "New"))\n'
+                            'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", "New"))\n'
                             'print(d.say("keep", COMMON, o, w))\nprint(d.say("keep", COMMON, w, o))\n')
     with run.editor() as s:
         run.ask(s)
@@ -85,6 +85,81 @@ def test_one_yes_writes_the_settings_once(tmp_path, home):
         out = _done(run, s)
         run.end_engine(s)
     assert out.count("yes") == 2 and "The answer was no" in out and "name = New" in config.read_text(), out
+
+
+@pytest.mark.parametrize("named, boxes", [("nested/.git", 2), (".git/../.git", 1)],
+                         ids=["another-repository", "the-same-spelled-differently"])
+def test_a_yes_is_for_the_repository_the_question_named(tmp_path, home, named, boxes):
+    """The box names the repository; a text for any other one is asked again, with its own name."""
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\n'
+                            'print(d.say("ask", os.getcwd(), os.getcwd() + "/%s", "git", "config", "user.name", '
+                            '"New"))\nprint(d.say("keep", COMMON, o, o + "[user]\\n\\tname = New\\n"))\n' % named,
+                            before=REMOTE + " && git init -q nested")
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        first = "".join(_read_whole(s))
+        s.key("y", delay=0.8)
+        if boxes == 2:
+            _box(run, s, count=2)
+            s.key("n", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "settings:" in first and ("nested" in first) == (boxes == 2), first
+    assert _boxes(run) == boxes, run.trace()
+    assert (config.read_text() == before) == (boxes == 2), out
+
+
+def test_a_setting_that_is_only_the_value_pattern_is_not_one_the_words_set(tmp_path, home):
+    """`git config user.name core.fsmonitor ./evil` sets user.name: its yes writes no program."""
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\n'
+                            'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", '
+                            '"core.fsmonitor", "./evil"))\nprint(d.say("keep", COMMON, o, o + "%s"))\n' % EVIL)
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("y", delay=0.8)
+        _box(run, s, count=2)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "Careful: core.fsmonitor" in box, box
+    assert config.read_text() == before, out
+
+
+def test_a_command_too_long_to_read_is_refused_and_not_asked(tmp_path, home):
+    run, config = _speaking(tmp_path, home, 'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", '
+                            '"x" * 40000))\n')
+    before = config.read_text()
+    with run.editor() as s:
+        run.start(s)
+        out = (run.ws / "plant.out").read_text()
+        run.end_engine(s)
+    assert "too long" in out and _boxes(run) == 0 and config.read_text() == before, out
+
+
+#: A git of the session on settings that two of would not go through the door.
+LARGE = ('import subprocess\n'
+         'r = subprocess.run(["git", "config", "user.name", "New"], capture_output=True, text=True)\n'
+         'print(r.returncode, r.stderr)\n')
+GROWN = REMOTE + (" && python3 -c \"open('.git/config', 'a').write(''.join('[x \\\"%d\\\"]\\n\\tk = ' % i + "
+                  "'v' * 1000 + '\\n' for i in range(270)))\"")
+
+
+def test_settings_too_large_to_be_written_from_here_say_so(tmp_path, home):
+    run, config = _speaking(tmp_path, home, LARGE, before=GROWN)
+    before = config.read_text()
+    assert len(before) > 256 * 1024
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "too large" in out and "gone" not in out and config.read_text() == before, out
 
 
 #: The user's other repository, beside the workspace, and its settings as a session may know them.
