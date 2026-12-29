@@ -1655,7 +1655,8 @@ project that leads out counts as outside) and judges where a path really lands:
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
-    `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`,
+    `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`,
+    `~/.npmrc`, `~/.pypirc`,
     `~/.password-store`, `~/.local/share/keyrings`, `~/.claude*`, `~/.qwen`,
     `~/.codex`, `~/.azure`, `~/.vault-token`, `~/.terraform.d`, the shell and
     tool histories (`~/.bash_history`, `~/.zsh_history`, `~/.python_history`,
@@ -1895,7 +1896,9 @@ project that leads out counts as outside) and judges where a path really lands:
   nothing more). A second command is
   refused with a line in the pane while a command you started still runs, and
   when a command you stopped has not left within those three seconds, which
-  also refuses every later command at once. When a command's end is reported
+  also refuses every later command at once. When the end of one of the
+  assistant's commands is reported (a session of a hosted engine is looked at
+  differently, see the hosted engine)
   the editor looks again: a link named `.git` and a repository made in a folder
   that already existed (a bare one loses only its new `HEAD`)
   are set aside in a folder the sandbox never
@@ -2241,8 +2244,58 @@ project that leads out counts as outside) and judges where a path really lands:
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
-  `~/.pyenv`, `~/go`, `~/.local/lib` and Maven's `~/.m2/repository`), are shown read-only, so its
-  tools still run. Anything else it needs from your home, a script or a data
+  `~/.pyenv`, `~/go`, `~/.local/lib`, `~/.asdf`, `~/.volta`, `~/.bun`,
+  `~/.nodenv`, `~/.local/share/mise`, `~/.local/share/pnpm`, the file
+  `~/.tool-versions` and Maven's `~/.m2/repository`), are shown read-only, so its
+  tools still run. When your workspace is the top folder of a linked worktree or
+  a submodule whose repository lies elsewhere in your home, that repository is
+  shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
+  and `add`, `commit`, `stash` and every other change fail. A line says why, and
+  you commit in your own terminal, when one of these fails: `add`, `commit`,
+  `stash`, `checkout`, `switch`, `reset`, `restore`, `revert`, `merge`, `rebase`,
+  `cherry-pick`, `am`, `pull`, `fetch`, `mv`, `rm`, `gc`, `update-index`,
+  `update-ref`, and `branch` or `tag` when they create, rename or delete. Every
+  other command (`config`, `worktree add`, `notes` and `remote add` among them)
+  and your aliases get git's own words only. The repository has to
+  name your checkout itself, and a home kept as a repository is not opened this
+  way. Know one limit: a bare repository that keeps your home's files under
+  another name (`~/.dotfiles`) cannot be told from any other, so a linked
+  worktree of it shows that history, read-only. Another: the stored git
+  passwords and `~/.netrc` are hidden as they are when the command starts. If
+  your home is in `AIHostRead` and one of them is written or replaced after
+  that, the command can read it: start the session again.
+  A folder below a checkout's top gets no repository. In a repository it may
+  write (your workspace's own, or one inside an `AIHostWrite` folder) it can
+  commit, add and stash. `config`, `config.worktree`, `hooks`, `info`,
+  `modules` and `worktrees` are read-only to it from the start of the session,
+  so for now its own `git config`, `remote add`, `worktree add` and `submodule
+  add` fail there, and it cannot change `.git/hooks` or `.git/info/exclude`.
+  Those that were missing are made empty first and taken away at the end if
+  still empty; no file is made in a bare repository. A session of the built-in
+  hosted engine is held the same way; that engine may write your whole home, and
+  the holding covers your workspace's repository and those in `AIHostWrite`
+  folders, no other repository in your home. Nothing you or it wrote in your git
+  folders is moved, removed or put back when the session ends, so what you did
+  with your own `git` meanwhile stays. Two things are an exception. A
+  `commondir` that appears directly in a repository is set aside and said, while
+  the session goes on and at its end, since no `git` of yours makes one. A
+  `.git` folder that became a file or a link is set aside only when the old
+  folder was deleted; otherwise it is kept and said. A repository that was not
+  there at the start and whose hooks or settings could run a program is named in
+  the pane and kept. What a quit or a kill left unsaid, the next editor says.
+  Two limits. The read-only hold is on the file or folder that was there at the
+  start: when your own `git` replaces one during the session (`git config`
+  writes a new `config`), or you delete one and make it again, the new one is
+  not held. The pane then names each setting or hook added or changed since the
+  start, by you or by the command, and moves nothing. One that changes again and
+  again is named three times, and after forty such lines the rest is not named.
+  A held name that is a link to nothing is said too. And if `AIHostWrite` names a folder inside a `.git`
+  (its `hooks`, say), that folder is written as you asked.
+  A login kept inside an install is hidden: npm's in Volta, nvm and pnpm (its
+  global folder too), `pip.conf` of a pyenv, mise, asdf or uv Python and of a
+  pyenv virtualenv, and SDKMAN's Maven `settings.xml`. `~/.config/mise/config.toml` is shown read-only when its
+  only table is `[tools]`; with anything else in it, it stays hidden. Anything
+  else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >

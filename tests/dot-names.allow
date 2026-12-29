@@ -12,13 +12,18 @@ we_contain.c|walker|contain_mask_probe_home|the tool's own configuration folder,
 we_contain.c|walker|contain_path_links_add|one listed folder, to add its entries to a contained view
 we_contain.c|walker|contain_links_entries|a folder of packages, to count what it holds beside what the links lead to
 we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to deny names not explicitly allowed
+we_contain.c|walker|contain_mask_in_installs|a version manager's installs below the home, to hide the login each keeps
+we_contain.c|walker|contain_mask_virtualenvs|the versions pyenv keeps below the home, to hide the login each virtualenv of one keeps
 we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
 we_contain.c|walker|contain_additive_dir|a folder of the workspace with a place to protect below it, to give each of its other entries to the helper by identity: it hides nothing and lists no name to a user
 we_treedrop.c|walker|tree_has_entries|a folder of the editor's own run folder: is a folder of it empty
 we_treedrop.c|walker|wpe_tree_drop_below|a folder of the editor's own run folder, removed whole
 we_gitwatch.c|walker|gw_names|the editor's git watch folder, for its own record names
+we_gitwatch.c|walker|gw_worktree_folder_next|the folders git keeps for a repository's linked worktrees, for their settings
+we_gitwatch.c|walker|gw_entry_changed_since|a repository's hooks folder, to see whether anything in it was written
 we_journal.c|walker|journal_side_remove|the side folder of one record, files only
 we_journal.c|walker|wpe_journal_replay_all|the records of one folder of the editor's own state
+we_journal.c|walker|wpe_journal_running_each|the records of one folder of the editor's own state
 we_ai_path.c|walker|path_scan_dir|one folder of the workspace, for path safety rather than review visibility
 we_ai_path.c|walker|wpe_path_leads_to|one folder a tool runs from, for the links in it: it hides nothing, a link found makes a write ask
 we_ai_path.c|walker|wpe_path_fold_taken|one folder of the workspace, fold keys only: it hides nothing, it refuses a write
