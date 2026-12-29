@@ -144,6 +144,10 @@ def _run(folder, width, text, find, new, options, scope, steps):
                 s.send([SHIFT_RIGHT])
             start = _where(s.last.win, text, s.last.win.mb)
             end = _where(s.last.win, text, s.last.win.me)
+        if scope == "back":
+            for _ in range(sum(steps)):
+                s.send([RIGHT])
+            end = _where(s.last.win, text, s.last.win.cursor)
         s.send(["\033s"])
         s.send(["r"])
         chosen = {"from the start": [GLOBAL], "back": [BACKWARD], "selected": [SELECTED]}.get(scope, [])

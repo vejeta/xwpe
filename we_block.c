@@ -4834,6 +4834,9 @@ static int e_replace_scope_chosen(int sw)
  * e_replace_scope_take - Add the scope chosen in the Replace dialog to the
  * find options and put the cursor where the search in it starts.
  * @choice: the option's number, as e_replace_scope_chosen gives it.
+ *
+ * Forward and Back from Cursor start where the cursor stands, as in Find, so
+ * nothing on the other side of it is changed.
  */
 static void e_replace_scope_take(BUFFER *b, FIND *fd, int choice)
 {
@@ -4849,7 +4852,6 @@ static void e_replace_scope_take(BUFFER *b, FIND *fd, int choice)
    break;
   case 1:
    fd->sw |= E_FIND_BACKWARDS;
-   e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
    break;
   default:
    break;

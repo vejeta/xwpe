@@ -607,9 +607,10 @@ its end, and then changes those, as VS Code, Vim and sed do.  What it writes
 is never searched, and never decides whether the text beside it is a hit:
 @code{^a} replaced by nothing turns @samp{aab} into @samp{ab}, and
 @code{\<a} replaced by nothing turns @samp{aaa b} into @samp{aa b}.  The
-scope says which part of the text is changed; Back from Cursor finds the
-same hits in it as the other scopes do, so @code{a+} is one hit in
-@samp{xaaay} either way.
+scope says which part of the text is changed: Forward from Cursor changes
+nothing in front of the cursor, and Back from Cursor nothing behind it, the
+same part Find looks at.  Back from Cursor finds the same hits in its part
+as the other scopes do, so @code{a+} is one hit in @samp{xaaay} either way.
 
 With Prompt on Replace the text changes at each yes, and the next question
 is about the text you see by then, in the direction you chose.  An

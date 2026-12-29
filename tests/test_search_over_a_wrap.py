@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from edit_model import keymap  # noqa: E402
-from edit_model.oracle import ENTER, EditSession, ctrl  # noqa: E402
+from edit_model.oracle import CTRL_PGDN, ENTER, EditSession, ctrl  # noqa: E402
 
 NARROW, WIDE = 8, 120
 # A word wider than the narrow window: it is cut behind "abcdefgh".
@@ -54,7 +54,7 @@ def _change_all(what, new, *options):
 CASES = [
     ("find", LONG, _find("ghij")),
     ("find_again", LONG, _find("ghij") + AGAIN),
-    ("find_backward", LONG, [ctrl("k"), "v"] + _find("ghij", ALT_B, ALT_E)),
+    ("find_backward", LONG, [CTRL_PGDN] + _find("ghij", ALT_B, ALT_E)),
     ("find_a_word_edge", LONG, _find("\\bij|mn", ALT_R)),
     ("find_a_line_start", LONG, _find("^ijkl|op", ALT_R)),
     ("find_a_line_end", LONG, _find("gh$|op$", ALT_R)),
@@ -80,9 +80,10 @@ def test_a_search_does_what_it_does_in_a_wide_window(tmp_path, text, keys):
 # An empty match at the wrap, searching back and asking: once per place, and the search ends.
 @pytest.mark.parametrize("text,what", [("aa cccc dd\n", "x*"), ("ddd dd\n", "d*")], ids=["x", "d"])
 def test_asking_backward_ends_and_changes_each_place_once(tmp_path, text, what):
-    keys = [ctrl("k"), "v"] + keymap.REPLACE_PRELUDE + list(what) + [ALT_N, "Z", ALT_B, ALT_R, ALT_A]
+    keys = [CTRL_PGDN] + keymap.REPLACE_PRELUDE + list(what) + [ALT_N, "Z", ALT_B, ALT_R, ALT_A]
     narrow, wide = _both(tmp_path, text, keys + ["y"] * 20 + [ENTER])
     assert narrow == wide
+    assert narrow[0] != text, "nothing was changed at all"
 
 
 @pytest.mark.parametrize("width", [NARROW, WIDE], ids=["wrapped", "one_row"])

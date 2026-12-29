@@ -4305,6 +4305,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_redo_of_an_overwrite.py \
   tests/test_replace_selected_text.py \
   tests/test_replace_long_line.py \
+  tests/test_replace_back_from_cursor.py \
   tests/test_change_all_table.py \
   tests/test_control_letters_keep_the_column.py \
   tests/test_indent_of_a_wrapped_line.py \

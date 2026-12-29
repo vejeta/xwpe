@@ -14,7 +14,7 @@ import re
 
 import pytest
 
-from edit_model.oracle import EditSession
+from edit_model.oracle import CTRL_PGDN, EditSession
 
 ENTER = "\r"
 RIGHT, DOWN = "\033OC", "\033OB"
@@ -23,6 +23,7 @@ UNDO, REDO = "\x15", "\x12"
 CHANGE_ALL, NO_PROMPT, NEW_TEXT = "\033a", "\033p", "\033n"
 REGEX, WHOLE_WORDS, BACKWARD, GLOBAL = "\033r", "\033w", "\033b", "\033g"
 BREAK_HERE, MARKER_ONE = ["\x07", "b"], ["\x0b", "1"]
+TO_THE_END = [CTRL_PGDN]    # the end of the text: Back from Cursor begins at the cursor
 
 WIDTH = 20
 XWPERC = "[General]\nMaxColumn : %d\n" % WIDTH
@@ -38,10 +39,10 @@ CHANGES = {
     "two byte characters": (ONE_LINE, [], "é", "ééé", [], ONE_LINE.replace("é", "ééé")),
     "a regular expression": (ONE_LINE, [], "q.", "Q Q", [REGEX], ONE_LINE.replace("qz", "Q Q")),
     "whole words": (ONE_LINE, [], "beta", "B", [WHOLE_WORDS], ONE_LINE.replace("beta", "B")),
-    "back from the end": (ONE_LINE, [], "qz", "XYZW", [BACKWARD], ONE_LINE.replace("qz", "XYZW")),
+    "back from the end": (ONE_LINE, TO_THE_END,"qz", "XYZW", [BACKWARD], ONE_LINE.replace("qz", "XYZW")),
     "a line with no blank": ("qzab" * 80 + "\n", [], "qz", "XYZ", [GLOBAL], "XYZab" * 80 + "\n"),
     "cut in two by a wrap": (ONE_LINE, [], "beta gamma", "BG", [], ONE_LINE.replace("beta gamma", "BG")),
-    "cut in two, searching back": (ONE_LINE, [], "beta gamma", "gamma beta gamma", [BACKWARD],
+    "cut in two, searching back": (ONE_LINE, TO_THE_END,"beta gamma", "gamma beta gamma", [BACKWARD],
                                    ONE_LINE.replace("beta gamma", "gamma beta gamma")),
     "no word begins at a wrap": ("abcde" * 30 + "\n", [], r"\ba", "A", [REGEX], "A" + ("abcde" * 30)[1:] + "\n"),
     "a row that grows into many":("aaaaaaaaaa\n", [], "a", "b cdefg ", [], "b cdefg " * 10 + "\n"),
@@ -105,6 +106,7 @@ def test_the_marks_stay_on_their_text(tmp_path, scope):
     # the breakpoint on the line, marker 1 on "two", the block over "three"
     keys = BREAK_HERE + [RIGHT] * text.index("two") + MARKER_ONE
     keys += [RIGHT] * len("two ") + [SHIFT_RIGHT] * len("three")
+    keys += TO_THE_END if scope == BACKWARD else []
     want = text.replace("qz", "longer")
     with EditSession(str(tmp_path), text, xwperc=XWPERC) as s:
         for key in keys:
@@ -173,6 +175,8 @@ def changed(tmp_path, name, width, asking):
     where = tmp_path / ("%d%s" % (width, "asking" if asking else ""))
     where.mkdir()
     with EditSession(str(where), line + "\n", xwperc="[General]\nMaxColumn : %d\n" % width) as s:
+        for key in TO_THE_END if BACKWARD in options else []:
+            s.send([key])
         run = change_all_asking if asking else change_all
         return run(s, find, new, options).disk().decode()
 

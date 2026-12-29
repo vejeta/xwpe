@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Replace with Back from Cursor begins at the cursor and goes up, as Find does.
+  It began at the end of the text, so OK and Change All also changed what stands
+  below the cursor.  Rows: tests/test_replace_back_from_cursor.py.
 * On macOS and OpenBSD, an editor run from the folder it was built in, or with
   its helper beside it, no longer leaves git and your hooks at work when it is
   killed in a commit of the assistant's review: git ends and takes its lock on
