@@ -91,6 +91,11 @@ void wpe_far_end(pid_t pid);
  * No, when as many as are allowed sleep there already. */
 int wpe_far_may_send(const char *path);
 
+/** wpe_far_shut_places - The folders wpe_far_may_send answers "no" for, by their whole path.
+ * @into: room for @max of them; they are good until the next call of this owner.
+ * Return: how many. */
+int wpe_far_shut_places(const char **into, int max);
+
 /** wpe_far_leave_asleep - End the child @pid sent to @path @age ms ago, and remember
  * it for as long as it sleeps there.  @rd: its pipe, owned here from now on. */
 void wpe_far_leave_asleep(const char *path, pid_t pid, int rd, long age);

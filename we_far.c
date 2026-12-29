@@ -422,6 +422,25 @@ int wpe_far_may_send(const char *path)
  return(far_may_have(held, newest, used, 1));
 }
 
+int wpe_far_shut_places(const char **into, int max)
+{
+ char place[WPE_PATH_SIZE];
+ int i, j, n = 0;
+
+ for (i = 0; i < FAR_STUCK_MAX && n < max; i++)
+ {
+  if (far_stuck[i].path == NULL || wpe_path_copy(place, sizeof place, far_stuck[i].path))
+   continue;
+  if (wpe_far_may_send(place) || far_stuck[i].path == NULL)      /* asking may let one go */
+   continue;
+  for (j = 0; j < n && strcmp(into[j], place) != 0; j++)
+   ;
+  if (j == n)
+   into[n++] = far_stuck[i].path;
+ }
+ return(n);
+}
+
 void wpe_far_leave_asleep(const char *path, pid_t pid, int rd, long age)
 {
  char key[WPE_PATH_SIZE], old[WPE_PATH_SIZE];

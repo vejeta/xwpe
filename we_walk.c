@@ -32,8 +32,20 @@
 # define WALK_TELLS_MOUNTS 0
 #endif
 
-#define WALK_TRUST_MAX   4       /* mounts one child may pass through */
-#define WALK_LINKS_MAX   40      /* links followed in one path, as the kernel does */
+/* Some systems (Solaris, AIX) say no kind in a folder's entry: each one is looked at. */
+#ifdef DT_UNKNOWN
+# define WALK_TYPE_OF(entry) ((entry)->d_type)
+#else
+# define DT_UNKNOWN 0
+# define DT_DIR     4
+# define DT_REG     8
+# define DT_LNK     10
+# define WALK_TYPE_OF(entry) DT_UNKNOWN
+#endif
+
+#define WALK_TRUST_MAX   4      /* mounts one child may pass through */
+#define WALK_SHUT_MAX    16      /* silent folders one child is told of */
+#define WALK_LINKS_MAX   40     /* links followed in one path, as the kernel does */
 #define WALK_ENTRIES     32768   /* bytes of a folder read at once */
 #define WALK_OUT         16384   /* bytes kept before a write */
 #define WALK_PATH_ROOM   (9 * 256)       /* bytes for a folder's path, eight deep below another, each of the longest name */
@@ -50,6 +62,8 @@
 #define WALK_SAYS_LOST   'x'     /* a place no child can be sent to */
 #define WALK_SAYS_CROWD  'w'     /* more folders than may be looked through; the walk goes on with those it has */
 #define WALK_SAYS_CUT    'c'     /* so many names as the list may have: the walk ends */
+#define WALK_SAYS_AT     'a'     /* the folder it goes to now, where mounts cannot be told */
+#define WALK_SAYS_SHUT   's'     /* a folder left out, since children sleep there already */
 #define WALK_SAYS_BEAT   'b'     /* still at work */
 #define WALK_SAYS_END    'e'     /* through */
 
@@ -80,6 +94,9 @@ typedef struct {
  char out[WALK_OUT];
  char path[WPE_PATH_SIZE], part[WPE_PATH_SIZE], rest[WPE_PATH_SIZE], target[WPE_PATH_SIZE];
  long long entries[WALK_ENTRIES / sizeof(long long)];    /* aligned as the kernel's records are */
+ const char *shut[WALK_SHUT_MAX];        /* folders nobody may be sent to, whole paths of the editor's memory */
+ int nshut;
+ char here[WPE_PATH_SIZE];       /* the working folder, for those */
  size_t *folder;                 /* where in @names each folder of the queue begins */
  char *names;
  size_t names_size;
@@ -326,14 +343,18 @@ static void walk_take_file(WalkRoom *r)
 /** walk_take_folder - In the child: @r->path, @name of the folder @at, is a folder to look through. */
 static void walk_take_folder(WalkRoom *r, int at, const char *name)
 {
- WalkLook l;
  size_t len = strlen(r->path) + 1;
+#if WALK_TELLS_MOUNTS
+ WalkLook l;
 
  if (walk_look(at, name, 0, &l) == 0 && l.is_mount && !walk_trusts(&r->trust, l.dev))
  {
   walk_hand_back(r, WALK_SAYS_MOUNT, r->path, l.dev);
   return;
  }
+#else
+ (void)at; (void)name;          /* a look could sleep at a dead mount: the rest of this folder comes first */
+#endif
  if (r->nfolders >= r->may.folders || r->used + len > r->names_size)
  {
   if (!r->crowded)
@@ -374,6 +395,8 @@ static void walk_entry(WalkRoom *r, int at, size_t dir_len, int deep, const char
 
  if (name[0] == '.' || dir_len + len >= sizeof r->path)
   return;
+ if (kind == 0 || S_ISLNK(kind))
+  walk_before_wait(r);                             /* each look may take a slow disk's time, or never end */
  if (kind == 0 && walk_look(at, name, 0, &l) == 0)
   kind = l.mode & S_IFMT;
  memcpy(r->path + dir_len, name, len + 1);
@@ -423,10 +446,40 @@ static void walk_entries(WalkRoom *r, int fd, size_t dir_len, int deep)
  }
  walk_before_wait(r);
  while (!r->cut && (e = readdir(d)) != NULL)
-  walk_entry(r, fd, dir_len, deep, e->d_name, e->d_type);
+  walk_entry(r, fd, dir_len, deep, e->d_name, WALK_TYPE_OF(e));
  closedir(d);
 }
 #endif
+
+/** walk_is_shut - In the child: do children of earlier looks sleep in the folder @dir, as many as may? */
+static int walk_is_shut(const WalkRoom *r, const char *dir)
+{
+ size_t len = strlen(r->here);
+ int i;
+
+ for (i = 0; i < r->nshut; i++)
+  if (strncmp(r->shut[i], r->here, len) == 0 && r->shut[i][len] == '/' && strcmp(r->shut[i] + len + 1, dir) == 0)
+   return(1);
+ return(0);
+}
+
+/** walk_announce - In the child: say that @dir comes next.  Return: 0 when it is to be left out.
+ *
+ * Where a mount cannot be told, one child goes through all of them.  The editor then
+ * remembers the folder it fell asleep in and not the project, and the looks after a few
+ * pass that folder by: a dead mount costs the files behind it a few times, not for ever. */
+static int walk_announce(WalkRoom *r, const char *dir)
+{
+ if (WALK_TELLS_MOUNTS || dir[0] == '\0')
+  return(1);
+ if (walk_is_shut(r, dir))
+ {
+  walk_say(r, WALK_SAYS_SHUT, "", NULL);
+  return(0);
+ }
+ walk_say(r, WALK_SAYS_AT, dir, NULL);
+ return(1);
+}
 
 /** walk_folder - In the child: take the folder @dir, "" for the working folder.
  *
@@ -439,6 +492,8 @@ static void walk_folder(WalkRoom *r, const char *dir)
  WalkLook l;
  int fd;
 
+ if (!walk_announce(r, dir))
+  return;
  walk_before_wait(r);
  fd = openat(AT_FDCWD, dir[0] == '\0' ? "." : dir, flags);
  if (fd < 0)
@@ -512,7 +567,7 @@ typedef struct WalkChild {
  WpeWalk *walk;
  pid_t pid;                      /* -1: its walk is over */
  int rd;
- char *place;                    /* where it began, the name it is remembered by */
+ char *place;                    /* where it began, or is now as far as it says; the name it is remembered by */
  long sent, heard;
  WalkLink *links, **last_link;   /* handed back by it; where the next one is hung */
  int watched;                    /* the loop reads it; else walk_tick does */
@@ -559,6 +614,8 @@ static WalkRoom *walk_room(const WpeWalk *w, size_t folders, size_t names)
  r->folder = (size_t *)(r + 1);
  r->names = (char *)(r->folder + folders);
  r->names_size = names;
+ if (!WALK_TELLS_MOUNTS && getcwd(r->here, sizeof r->here) != NULL)
+  r->nshut = wpe_far_shut_places(r->shut, WALK_SHUT_MAX);
  return(r);
 }
 
@@ -756,12 +813,24 @@ static void walk_drop_children(WpeWalk *w)
  }
 }
 
+/** walk_child_moved - @c is through the folder it was in, and at @place now. */
+static void walk_child_moved(WalkChild *c, const char *place)
+{
+ char *now = strdup(place);
+
+ if (now == NULL)
+  return;
+ wpe_far_heard(c->place);
+ free(c->place);
+ c->place = now;
+}
+
 /** walk_take - Act on one record of @c. */
 static void walk_take(WalkChild *c, const WalkHead *h, const char *path)
 {
  WpeWalk *w = c->walk;
 
- w->fresh |= (h->says != WALK_SAYS_BEAT);
+ w->fresh |= (h->says != WALK_SAYS_BEAT && h->says != WALK_SAYS_AT);
  if (h->says == WALK_SAYS_FILE && w->nnames < w->may.files)
  {
   w->names[w->nnames] = strdup(path);
@@ -774,6 +843,10 @@ static void walk_take(WalkChild *c, const WalkHead *h, const char *path)
   walk_send_folder(w, path, &h->trust);
  else if (h->says == WALK_SAYS_LINK)
   walk_keep_link(c, path, &h->trust);
+ else if (h->says == WALK_SAYS_AT)
+  walk_child_moved(c, path);
+ else if (h->says == WALK_SAYS_SHUT)
+  walk_lose(w, &w->left_out);
  else if (h->says == WALK_SAYS_CROWD)
   w->crowded = 1;
  else if (h->says == WALK_SAYS_LOST)

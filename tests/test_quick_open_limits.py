@@ -415,9 +415,10 @@ def test_folders_that_go_and_are_replaced_while_they_are_read(tmp_path):
         try:
             for _ in range(40):
                 w.key(CTRL_P, delay=0.05)
-                w.key("kept", delay=0.1)
+                w.key("kept", delay=0.05)
+                _seconds_to_show(w, "z/stays/kept.txt", WALK_WAIT_S)
                 shown = _screen(w)
-                assert "z/stays/kept.txt" in shown and UNREAD not in shown and NOT_ANSWERING not in shown, shown
+                assert UNREAD not in shown and NOT_ANSWERING not in shown, shown
                 w.key(ESC, delay=0.05)
             assert work.poll() is None, work.stderr.read()
         finally:
@@ -513,8 +514,8 @@ def test_quick_open_while_the_assistant_works(tmp_path, monkeypatch):
         w.key("a question", "\r", delay=0.3)
         flag.write_text("hold")
         w.key(CTRL_P, delay=0.3)
-        w.key("mt/a.txt", delay=0.3)
-        assert "Nothing matches yet" in _screen(w), _screen(w)
+        w.key("mt/a.txt", delay=0.1)
+        _seconds_to_show(w, "Nothing matches yet", ONE_WAIT_S)
         assert "the whole answer" not in _screen(w), "the answer came too soon to show anything"
         os.kill(_server_of(w, tmp_path, "mt"), signal.SIGUSR2)
         _seconds_to_show(w, "x mt/a.txt", WALK_WAIT_S)
