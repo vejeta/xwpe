@@ -2787,7 +2787,7 @@ def test_four_presses_of_pause_stop_once(tmp_path, interface):
 # The second key waits for gdb's answers to the first; the Pause typed behind it must not go past it.
 C_SLEEPS_ON = ("#include <stdio.h>\n#include <unistd.h>\n\nint main(void)\n{\n    int m = 0;\n"
                "    printf(\"R%s\\n\", \"DY\");\n    fflush(stdout);\n    while (1) {\n        m++;\n"
-               "        sleep(100);\n        m++;\n    }\n    return 0;\n}\n")
+               "        pause();\n        m++;\n    }\n    return 0;\n}\n")
 SLEEPS_ON_LINE = 11
 # A second Run is refused at once, for the program runs; a step still asks gdb first, and the next one waits.
 KEYS_THEN_PAUSE = {"into": ("\033[18~", "Paused; not applied: Trace into"), "over": (F8, "Paused; not applied: Step over"),
