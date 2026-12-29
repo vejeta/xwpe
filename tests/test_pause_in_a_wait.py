@@ -390,13 +390,14 @@ PY_COUNTS = "n = 0\nwhile True:\n    n += 1\n"
 C_COUNTS = "int main(void)\n{\n  volatile long n = 0;\n  while (1)\n    n++;\n}\n"
 JAVA_COUNTS = ("public class P {\n  public static void main(String[] a) {\n    long n = 0;\n    while (true)\n"
                "      n++;\n  }\n}\n")
-GO_COUNTS = "package main\n\nfunc main() {\n\tn := 0\n\tfor {\n\t\tn++\n\t}\n}\n"
+# Its first statement is a call: dlv takes the loop itself for the start of a main that only counts.
+GO_COUNTS = "package main\n\nfunc main() {\n\tprintln(\"start\")\n\tn := 0\n\tfor {\n\t\tn++\n\t}\n}\n"
 # A program that counts for ever: its file, its text, the lines its start stands on, the line of the count, its tools.
 COUNTS = {
     "pdb": ("p.py", PY_COUNTS, (1,), 3, ["python3"]),
     "gdb": ("p.c", C_COUNTS, (2, 3), 5, ["gcc", "gdb"]),
     "jdb": ("P.java", JAVA_COUNTS, (3,), 5, ["javac", "jdb"]),
-    "dlv": ("p.go", GO_COUNTS, (3, 4), 6, ["dlv", "go"]),
+    "dlv": ("p.go", GO_COUNTS, (3, 4), 7,["dlv", "go"]),
 }
 
 
