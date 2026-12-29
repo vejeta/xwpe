@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ending a debug session cannot end another program of yours: when the program
+  you were debugging had already ended and the system had given its process
+  number to something else, Quit could stop that other program.  Rows:
+  tests/test_child.c.
 * What a crashed editor left is recovered at the next start also when the
   program that started that editor has not taken notice of its end yet (a
   terminal or a container that waits for nobody).  Before, the editor counted as

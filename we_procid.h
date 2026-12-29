@@ -115,4 +115,34 @@ int  wpe_procid_machine_take(const char *raw, char *out, size_t n);
    system has none.  Only the same boot's names are comparable: a number repeats across machines and boots. */
 void wpe_procid_namespace(char *out, size_t n);
 
+/* A process somebody else told of and that is not this editor's child: its number, and when it
+   started, as the system said at the telling.  The number alone can be another program's by the
+   time it is used. */
+typedef struct {
+ long           pid;
+ WpeProcidStart start;
+} WpeProcidMark;
+
+#define WPE_PROCID_UNPINNED (-1)   /* nothing holds the process: every look and send compares the start */
+#define WPE_PROCID_ANOTHER  (-2)   /* the mark names nobody now: nothing is ever sent */
+
+/* The mark of the process @pid names now; to be taken where the number is heard. */
+void wpe_procid_mark(long pid, WpeProcidMark *out);
+
+/* Hold what the mark names, for later sends: a descriptor the caller closes (close-on-exec),
+   which cannot come to mean another process; WPE_PROCID_UNPINNED where the system has no such
+   hold and the number still names the marked process; else WPE_PROCID_ANOTHER, also when the
+   start cannot be read or compared. */
+int  wpe_procid_hold_marked(const WpeProcidMark *mark);
+
+/* Send @sig to the marked process, @held as wpe_procid_hold_marked gave it: 0 when it was sent,
+   -1 when nothing was. */
+int  wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig);
+
+/* Is the marked process still in the table?  Sends nothing. */
+int  wpe_procid_marked_there(const WpeProcidMark *mark, int held);
+
+/* Send @sig through the descriptor @held alone, and nothing without one.  Async-signal-safe. */
+int  wpe_procid_signal_held(int held, int sig);
+
 #endif /* WE_PROCID_H */

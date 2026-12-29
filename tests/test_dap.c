@@ -1046,23 +1046,23 @@ static void test_only_a_launched_local_program_is_named(void)
  s = ready_session(&host, &conn, &lfd, &rd);
  if (!s)
   return;
- CHECK(e_dap_program_pid(s) == 0, "a program was named before any event");
+ CHECK(e_dap_program_mark(s).pid == 0, "a program was named before any event");
  snprintf(buf, sizeof buf, "{\"name\":\"p\",\"systemProcessId\":%d,"
           "\"isLocalProcess\":true,\"startMethod\":\"attach\"}", PID_ATTACHED);
  process_event(conn, s, buf);
- CHECK(e_dap_program_pid(s) == 0, "an attached process was taken as the program");
+ CHECK(e_dap_program_mark(s).pid == 0, "an attached process was taken as the program");
  snprintf(buf, sizeof buf, "{\"name\":\"p\",\"systemProcessId\":%d,"
           "\"isLocalProcess\":false,\"startMethod\":\"launch\"}", PID_REMOTE);
  process_event(conn, s, buf);
- CHECK(e_dap_program_pid(s) == 0, "a remote process was taken as the program");
+ CHECK(e_dap_program_mark(s).pid == 0, "a remote process was taken as the program");
  snprintf(buf, sizeof buf, "{\"name\":\"p\",\"systemProcessId\":%d,"
           "\"isLocalProcess\":true,\"startMethod\":\"launch\"}", PID_LAUNCHED);
  process_event(conn, s, buf);
- CHECK(e_dap_program_pid(s) == PID_LAUNCHED, "the launched program was not named");
+ CHECK(e_dap_program_mark(s).pid == PID_LAUNCHED, "the launched program was not named");
  put_msg(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
  adapter_answers_the_end(conn, &rd, s, &r);
  CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
- CHECK(e_dap_program_pid(s) == 0, "an ended program is still named");
+ CHECK(e_dap_program_mark(s).pid == 0, "an ended program is still named");
  end_session(s, conn, lfd, &rd);
 }
 

@@ -261,9 +261,9 @@ struct e_dap_session {
  int           marks_due;     /* DAP_TAIL_MARKs asked for and not come back  */
  int           mark_given_up; /* the caller stopped reading for one          */
  int           exit_code;     /* that code                           */
- int           program_pid;   /* the `process` event's systemProcessId:
-                                 the program, on this machine; 0 when the
-                                 adapter named none (Bloop's does not)  */
+ WpeProcidMark heard;         /* the `process` event's systemProcessId:
+                                 the program, on this machine; number 0 when
+                                 the adapter named none (Bloop's does not) */
  dap_start_file *bp_start;    /* the start's breakpoints, one list per
                                  source file, grown as they come          */
  int           bp_start_n;    /* lists in bp_start                          */
@@ -696,22 +696,24 @@ static void dap_note_program_pid(e_dap_session *s, struct json_object *body)
  if (!dap_process_was_launched(body))
   return;
  if (pid > 0)
-  s->program_pid = pid;
+  wpe_procid_mark(pid, &s->heard);     /* now, while the number is surely the program's */
 }
 
 /**
- * e_dap_program_pid - The program the adapter said it runs, while it runs.
+ * e_dap_program_mark - The program the adapter said it runs, while it runs.
  * @s: the session.
  *
- * Return: its process number, from the adapter's `process` event, or 0
+ * Return: its mark, taken at the adapter's `process` event; process number 0
  * when the adapter named none or said the program ended (the number may
  * be another process's by then).
  */
-int e_dap_program_pid(const e_dap_session *s)
+WpeProcidMark e_dap_program_mark(const e_dap_session *s)
 {
+ static const WpeProcidMark none;
+
  if (!s || s->program_ended)
-  return 0;
- return s->program_pid;
+  return none;
+ return s->heard;
 }
 
 static int obj_bool(struct json_object *o, const char *k)

@@ -293,7 +293,7 @@ const char *e_dap_went_on_from(const e_dap_session *s);
  * is told, and its answer "$N = S" with S > 0 makes the code 128 + S, as in
  * the shell.  NULL for an adapter that says the code itself. */
 void e_dap_set_exit_query(e_dap_session *s, const char *expr);
-int e_dap_program_pid(const e_dap_session *s);
+WpeProcidMark e_dap_program_mark(const e_dap_session *s);
 
 /* True once the debuggee has terminated/exited. */
 int e_dap_ended(const e_dap_session *s);

@@ -27196,7 +27196,9 @@ static void e_d_dap_close_now(e_dap_session *s, e_bsp_session *bsp)
  */
 static void e_d_dap_close_end_program(e_dap_session *s, int polite_sig)
 {
- wpe_child_end_named(e_dap_program_pid(s), polite_sig);
+ WpeProcidMark program = e_dap_program_mark(s);
+
+ wpe_child_end_named(&program, polite_sig);
 }
 
 /**

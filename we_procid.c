@@ -1,7 +1,9 @@
 /* we_procid.c -- which process a pid is now, and which boot this is.  See we_procid.h. */
+#define WPE_PLATFORM_WANTS_PINNED_SIGNAL
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -737,4 +739,97 @@ int wpe_procid_other_world(const char *recorded, const char *now)
 {
  return procid_boot_word_is_id(recorded) && procid_boot_word_is_id(now) && !wpe_procid_other_boot(recorded, now) &&
         strcmp(recorded, now) != 0;
+}
+
+/** wpe_procid_mark - See we_procid.h. */
+void wpe_procid_mark(long pid, WpeProcidMark *out)
+{
+ WpeProcid now;
+
+ wpe_procid_read(pid, &now);
+ out->pid = pid;
+ out->start = now.start;
+}
+
+/**
+ * procid_still_marked - Does the number of @mark name the process that was marked?  0 also
+ * when a start is unknown: nothing is done to a process on a doubt.
+ * @mark: a mark.
+ */
+static int procid_still_marked(const WpeProcidMark *mark)
+{
+ WpeProcid now;
+
+ wpe_procid_read(mark->pid, &now);
+ return now.state != WPE_PROCID_GONE && wpe_procid_same_start(&mark->start, &now.start) == 1;
+}
+
+/**
+ * procid_pin - Hold the process @pid names now.
+ * @pid: a process number; @refused: set when the system says the number names no process.
+ * Return: the descriptor, or WPE_PROCID_UNPINNED.
+ */
+static int procid_pin(long pid, int *refused)
+{
+ int held = WPE_PROCID_UNPINNED;
+
+ *refused = 0;
+#if WPE_PLATFORM_PINNED_SIGNAL
+ if (wpe_test_fault_count(WPE_TEST_FAULT_PROCID_NO_PIN) != 0)
+  return WPE_PROCID_UNPINNED;
+ held = wpe_platform_pin((pid_t)pid);
+ if (held < 0)
+ {
+  *refused = errno == ESRCH || errno == EINVAL;
+  held = WPE_PROCID_UNPINNED;          /* any other failure: a system without the call */
+ }
+#else
+ (void)pid;
+#endif
+ return held;
+}
+
+/** wpe_procid_hold_marked - See we_procid.h. */
+int wpe_procid_hold_marked(const WpeProcidMark *mark)
+{
+ int refused;
+ int held = procid_pin(mark->pid, &refused);
+
+ if (!refused && procid_still_marked(mark))
+  return held;                  /* pinned before the look, so what was compared is what is held */
+ if (held >= 0)
+  close(held);
+ return WPE_PROCID_ANOTHER;
+}
+
+/** wpe_procid_signal_held - See we_procid.h. */
+int wpe_procid_signal_held(int held, int sig)
+{
+#if WPE_PLATFORM_PINNED_SIGNAL
+ if (held >= 0)
+  return wpe_platform_pin_signal(held, sig);
+#else
+ (void)held;
+ (void)sig;
+#endif
+ return -1;
+}
+
+/** wpe_procid_signal_marked - See we_procid.h. */
+int wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig)
+{
+ if (held >= 0)
+  return wpe_procid_signal_held(held, sig);
+ if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark))
+  return -1;
+ return kill((pid_t)mark->pid, sig);
+}
+
+/** wpe_procid_marked_there - See we_procid.h. */
+int wpe_procid_marked_there(const WpeProcidMark *mark, int held)
+{
+ if (held == WPE_PROCID_UNPINNED)
+  return procid_still_marked(mark);
+ /* another user's program cannot be signalled, and is there all the same */
+ return held >= 0 && (wpe_procid_signal_held(held, 0) == 0 || errno == EPERM);
 }
