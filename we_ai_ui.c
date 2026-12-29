@@ -14672,6 +14672,50 @@ static void ai_question_names_keys(WpeNetKey key)
  g_ai_flash_keys = g_ai_net_is.say_keys != NULL;
 }
 
+/**
+ * ai_question_text_window - The window that what he types belongs to while the question waits for him, or NULL.
+ *
+ * What the user gets: he writes in his file as a question of the assistant opens beside it or over it.  The
+ * question takes none of his letters, so they are that file's.  The pane and Messages take no text, and the
+ * words of a task have a place of their own (ai_task_type).
+ */
+static FENSTER *ai_question_text_window(void)
+{
+ FENSTER *front = WpeEditor ? e_window_top(WpeEditor) : NULL;
+ WpePane pane;
+
+ if (g_ai_net_state != WPE_NET_ASLEEP || g_ai_net_unasked || !front || !e_window_is_text(front))
+  return NULL;
+ pane = e_window_pane(front);
+ return pane == WPE_PANE_FILE || pane == WPE_PANE_COMPOSER ? front : NULL;
+}
+
+/** ai_key_writes - Is this a key that writes in a text, or moves in it? */
+static int ai_key_writes(int c)
+{
+ if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN)
+  return 0;
+ return ai_key_is_text(c) || ai_key_is_enter(c) || ai_key_moves(c) || c == WPE_DC || c == ENTF;
+}
+
+/**
+ * ai_question_keeps_text - A key that the waiting question does not take is his text's: keep it for his file.
+ * @c: the key.
+ *
+ * What the user gets: every letter he typed while the question opened stands in his file when it is over.  A
+ * command (Ctrl-S, Alt-X) does nothing here and is not kept: it would act long after he pressed it.
+ */
+static void ai_question_keeps_text(int c)
+{
+ FENSTER *his = ai_question_text_window();
+
+ if (!his || !(ai_key_writes(c) || wpe_paint_question_pasted()))
+  return;
+ wpe_paint_question_window(his);
+ (void)wpe_paint_question_keep(c);
+ wpe_paint_question_window(NULL);
+}
+
 /** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
 static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int prefix)
 {
@@ -14682,12 +14726,13 @@ static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int p
  case WPE_NET_MOVES:       g_ai_net_moved = 1; break;        /* he is looking at it */
  case WPE_NET_WAITS:       ai_question_say_repeat(c); break;
  case WPE_NET_NAMES_KEYS:  ai_question_names_keys(key); break;
- case WPE_NET_SLEEPS:      ai_question_sleeps(); break;
+ case WPE_NET_SLEEPS:      ai_question_sleeps(); ai_question_keeps_text(c); break;
  case WPE_NET_ELSEWHERE:   ai_question_goes_elsewhere(prefix, c); break;
  case WPE_NET_SAYS_UNREAD: ai_question_say_unread(); break;
  case WPE_NET_HIS_TEXT:    ai_task_type(c); break;
  case WPE_NET_NOTHING:
   if (g_ai_net_unasked) ai_task_type(c);                     /* a Backspace in his task */
+  else ai_question_keeps_text(c);
   break;
  default: break;
  }
@@ -14810,9 +14855,14 @@ int wpe_ai_question_key(WpeAsk *ask)
  wpe_paint_ask_settle(ask);
  wpe_ai_question_settled(ask);
  for (;;) {
+  ask->keeps_letters = ai_question_text_window() != NULL;
   c = wpe_paint_ask_key(ask);
   if (c == WPE_RESIZE)
    return c;
+  if (ask->keeps_letters && wpe_paint_question_pasted()) {
+   ai_question_keeps_text(c);          /* pasted into his file: no letter of it is a key of the question */
+   continue;
+  }
   c = ai_net_click(c);
   if (c != 0) c = ai_net_take(ask, c);
   if (c != 0)

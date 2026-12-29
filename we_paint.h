@@ -295,6 +295,8 @@ int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
 int  wpe_paint_keys_room(void);
 int  wpe_paint_question_keep(int c);
+int  wpe_paint_question_pasted(void);
+int  wpe_paint_keys_give_back(void);
 void wpe_paint_question_window(void *window);
 void wpe_paint_window_closing(void *window);
 int  wpe_paint_question_lost_take(void);

@@ -1617,11 +1617,10 @@ static int paint_kept_pop(WpeTypedKey *out)
 
 /* The last key the open question read from the store, whole, and whether it
    is the one just read; and whether the key it read straight from the display
-   came inside a paste, and ended it. */
+   came inside a paste. */
 static WpeTypedKey  paint_question_last;
 static int          paint_question_last_set;
 static int          paint_question_in_paste;
-static int          paint_question_ends_paste;
 
 /** paint_question_key_at - Where the oldest kept key typed to the open question is, or -1 for none. */
 static int paint_question_key_at(void)
@@ -1890,6 +1889,12 @@ int wpe_paint_keys_release(const char *what)
 int wpe_paint_keys_kept(void)
 {
  return paint_kept_n + (paint_kept_resize ? 1 : 0);
+}
+
+/** wpe_paint_keys_give_back - Are kept keys being given back now?  An open question reads the display past them. */
+int wpe_paint_keys_give_back(void)
+{
+ return paint_asking == 0 && wpe_paint_keys_kept() > 0;
 }
 
 /**
@@ -2185,6 +2190,19 @@ int wpe_paint_keys_hand_back(int drop_all)
 }
 
 /**
+ * paint_kept_by_question - Was this kept key typed under a question that stood already?
+ * @k: the key.
+ *
+ * What the user gets: his text waits for his file while he answers, and the
+ * next question of the same work neither says that it ignored that text nor
+ * takes him for one who is typing now.
+ */
+static int paint_kept_by_question(const WpeTypedKey *k)
+{
+ return k->window != NULL || k->window_gone;
+}
+
+/**
  * paint_keys_count_kept - Count what was typed before a question, which is not its answer.
  * @pasted: set when pasted text was among it.
  *
@@ -2208,7 +2226,7 @@ static int paint_keys_count_kept(int *pasted)
  paint_counted_n = paint_kept_n;
  for (; i < paint_kept_n; i++)
  {
-  if (q[i].paste_end)
+  if (q[i].paste_end || paint_kept_by_question(&q[i]))
    continue;
   n++;
   if (q[i].pasted)
@@ -2452,33 +2470,45 @@ static int wpe_paint_ask_stream(void)
 }
 
 /**
+ * paint_question_paste_over - The paste the question kept for his window has ended: keep its end behind it.
+ *
+ * What the user gets: the paste is one step of Undo in his file, and the key he pressed after it is a typed
+ * key again, whether the question took that key or not.
+ */
+static void paint_question_paste_over(void)
+{
+ const WpeTypedKey *newest = paint_kept + paint_kept_head + paint_kept_n - 1;
+ WpeTypedKey end;
+
+ if (paint_kept_n == 0 || !newest->pasted || newest->paste_end)
+  return;                      /* nothing of it was kept */
+ memset(&end, 0, sizeof end);
+ end.paste_end = 1;
+ end.window = newest->window;
+ paint_kept_add(&end);
+}
+
+/**
  * paint_question_read_one - Read one key of a question that keeps what is typed.
  * @ask: the question.
  *
  * A pasted key is returned like any other, so the question sees every one of
  * them and can say, before the store of kept keys is full, that no more is
- * kept.  What stays in the module is whether this key was inside a paste and
- * whether it ended it, for wpe_paint_question_keep.
+ * kept.  What stays in the module is whether this key was inside a paste, for
+ * wpe_paint_question_keep.
  * Return: the key.
  */
 static int paint_question_read_one(WpeAsk *ask)
 {
- int was_in_paste = paint_question_in_paste, c, streaming;
+ int was_in_paste = paint_question_in_paste, c;
 
  paint_question_last_set = 0;
- paint_question_ends_paste = 0;
  c = wpe_paint_field_getch();
- streaming = wpe_paint_ask_stream();
- if (streaming)
- {
+ paint_question_in_paste = wpe_paint_ask_stream() != 0;
+ if (paint_question_in_paste)
   ask->pasted = 1;
-  paint_question_in_paste = 1;
- }
- else
- {
-  paint_question_ends_paste = was_in_paste;
-  paint_question_in_paste = 0;
- }
+ else if (was_in_paste)
+  paint_question_paste_over();
  return c;
 }
 
@@ -2508,6 +2538,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
  paint_quiet_wanted = 1;
  paint_quiet_begin();
  paint_asking++;              /* what is kept for his window waits for the question to close */
+ paint_question_last_set = 0;
  if (ask->keeps_letters)
   c = paint_question_read_one(ask);
  else
@@ -2589,6 +2620,12 @@ void wpe_paint_question_window(void *window)
  paint_question_for = window;
 }
 
+/** wpe_paint_question_pasted - Was the key a question that keeps his text has just read a part of a paste? */
+int wpe_paint_question_pasted(void)
+{
+ return paint_question_in_paste || (paint_question_last_set && paint_question_last.pasted);
+}
+
 /**
  * wpe_paint_question_keep - Keep a key a question did not take, for his window.
  * @c: the key the question's reader returned.
@@ -2607,7 +2644,6 @@ int wpe_paint_question_keep(int c)
 {
  WpeTypedKey k;
  int before = paint_hold_refused;
- int ends = paint_question_ends_paste;
 
  if (c <= 0 || wpe_key_is_notice(c))
   return 0;
@@ -2618,21 +2654,11 @@ int wpe_paint_question_keep(int c)
   memset(&k, 0, sizeof k);
   k.key = c;
   k.pasted = (unsigned char)paint_question_in_paste;
-  if (!paint_question_in_paste && ends)
-   k.pasted = 1;               /* the last key of a paste: the display saw its end */
  }
  paint_question_last_set = 0;
- paint_question_ends_paste = 0;
  k.for_question = 0;
  k.window = paint_question_for;
  paint_kept_add(&k);
- if (k.pasted && ends)
- {
-  memset(&k, 0, sizeof k);
-  k.paste_end = 1;
-  k.window = paint_question_for;
-  paint_kept_add(&k);
- }
  if (paint_hold_refused > before)
  {
   paint_question_lost += paint_hold_refused - before;   /* said when the kept keys are used up */
@@ -2722,7 +2748,7 @@ int wpe_paint_keys_waiting_text(void)
  {
   const WpeTypedKey *k = &paint_kept[paint_kept_head + i];
 
-  if (!k->paste_end && k->mouse_k == 0 && paint_key_is_text(k->key))
+  if (!k->paste_end && k->mouse_k == 0 && !paint_kept_by_question(k) && paint_key_is_text(k->key))
    n++;
  }
  return n;

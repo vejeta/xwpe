@@ -88,6 +88,9 @@ Bugs fixed in 1.6.x:
   the same as the key.  It says yes only when the key would, and a pointer left
   on a word that the row then replaces answers nothing until you click again.
   Rows: tests/test_ai_box_clicks.py.
+* What you type in your file while a question of the assistant opens is no
+  longer lost.  Your letters, and a text you paste, answer nothing and stand in
+  your file when the question is over.  Rows: tests/test_ai_question_typed_text.py.
 * The questions the assistant writes in its pane or in Messages (the first-use
   notice, web access, a command, the review and each of its files) can be
   answered by a click on the words of an answer, as in the boxes.  The words of
