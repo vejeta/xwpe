@@ -49,10 +49,15 @@ def _editor(tmp_path):
     return _session(tmp_path, "local.txt", env={"XWPE_KEYS": "modern"})
 
 
-def _quick_open(w, words, seconds=ONE_WAIT_S):
-    """Quick Open with @words typed, listed within @seconds: the screen."""
+def _quick_open(w, words, seconds=ONE_WAIT_S, says=LEFT_OUT):
+    """Quick Open with @words typed: the screen.  Within @seconds of the key the list is
+    there and, unless @says is None, its title says @says."""
+    since = gui_owner.Stopwatch()
     w.key(CTRL_P, delay=0.1)
-    took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+    _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+    if says is not None:
+        _seconds_to_show(w, says, WALK_WAIT_S)
+    took = since.took()
     assert took < gui_owner.scaled(seconds), "%.1f s\n%s" % (took, _screen(w))
     w.key(words, delay=0.5)
     return _screen(w)
@@ -125,19 +130,21 @@ def test_a_folder_mounted_anew_is_listed_again(tmp_path, monkeypatch, looks):
             w.key(ESC, delay=PAST_A_FRESH_SILENCE_S)
         os.kill(_server_of(w, tmp_path, "mnt"), signal.SIGUSR1)
         w._read_for(2, 2)
-        shown = _quick_open(w, "a.txt")
+        shown = _quick_open(w, "a.txt", says=None)
         assert "mnt/a.txt" in shown and LEFT_OUT not in shown, shown
         _leave(w)
 
 
 @dead_mount
-def test_a_folder_a_little_slower_than_the_wait_is_left_out(tmp_path, monkeypatch):
+def test_a_folder_a_little_slower_than_the_wait_is_listed(tmp_path, monkeypatch):
+    """Slow is not dead: the rest of the list is there at once, the slow folder follows."""
     flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
     with _editor(tmp_path) as w:
         assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
         flags["mnt"].write_text("slow 2.1")
-        shown = _quick_open(w, "a.txt")
-        assert "mnt/a.txt" not in shown and LEFT_OUT in shown, shown
+        _quick_open(w, "a.txt")
+        _seconds_to_show(w, "mnt/a.txt", WALK_WAIT_S)
+        assert "left out" not in _screen(w), _screen(w)
         _leave(w)
 
 
