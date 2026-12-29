@@ -32653,7 +32653,7 @@ static int e_d_ga_sets_cursor_brk(void)
    the place.  Where jdb differs from gdb and pdb:
 
    - its prompt is "> " with no current thread and "main[1] " at a stop
-     (e_d_jdb_prompt_len), never one fixed string;
+     (e_ds_jdb_prompt_len), never one fixed string;
    - it reports events (a breakpoint hit, a step's end, the program's end)
      on the same output as its answers, whenever they happen.  An event
      that comes while an answer is read is no part of it: its lines are
