@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A question before a start that is read in pages says on its first page
+  where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
+  narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
   was stopping, and the step went on.  One F8 is no longer cut off after some

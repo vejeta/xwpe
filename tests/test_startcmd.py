@@ -273,7 +273,7 @@ def test_startcmd_too_long(tmp_path):
         read, offered = read_to_run_it(s)
         s.key(ESC, delay=0.8)
     assert "Page 1 of " in box, box
-    assert "Run it" not in box, "Run it offered for a command the user cannot see:\n" + box
+    assert not re.search(r"Run it\s{2,}", box), "Run it offered for a command the user cannot see:\n" + box
     assert "Use mine" in box, box
     assert offered, "Run it is not offered at the command's end"
     command_row = re.compile(r"(\./fake-cc)?x+( -g|\\)")

@@ -11,13 +11,16 @@ The X11 twin is tests/x11/test_start_whole.py.
 """
 import json
 import os
+import pathlib
 import re
 
 import pytest
 
+import deep_folder
 from host_tools import needs
 from test_startcmd import (BOX_TITLE, BOX_WAIT, BUILD_WAIT, ESC, FAKE_SCALA_CLI, Folder, RUN_IT, SCALA_SEED,
                            _executable, _open_project, _screen)
+from test_startplan_pdb_jdb_apart import JdbFolder
 from wpe_driver import WpeSession, wait_screen, wait_until
 
 F9 = "\033[20~"
@@ -29,8 +32,9 @@ PGDN = "\033[6~"
 PGUP = "\033[5~"
 TITLE_WORDS = "Command from "
 TAIL = "TAILMARK"
-PAGE = re.compile(r"Page (\d+) of (\d+)")
+PAGE = re.compile(r"(\d+)(?: of |/)(\d+)")        # "Page 2 of 5", or "2/5" where it is narrow
 PAGES_MAX = 60
+JDB_FOLDER = 900           # a folder this deep makes a jdb command of about 2,000 characters
 PROGRAM = "#include <stdio.h>\nint main(void)\n{\n fclose(fopen(\"ran\", \"w\"));\n return 0;\n}\n"
 
 TEXTS = {
@@ -99,7 +103,8 @@ def _box(s):
 
 def _page(s):
     """(page, pages) of the question on the screen; (1, 1) when it has no pages."""
-    found = PAGE.search("\n".join(_box(s)))
+    turning = [r for r in _box(s) if "Next" in r or "Back" in r]   # the row that says which page
+    found = PAGE.search(turning[0]) if turning else None
     return (int(found.group(1)), int(found.group(2))) if found else (1, 1)
 
 
@@ -224,7 +229,7 @@ def test_alt_r_before_the_last_page_starts_nothing(tmp_path, size):
         last = _page(s)[0]
         s.key(PGUP, delay=0.2)
         assert wait_until(s, lambda: _page(s)[0] == last - 1, 10, what="the page before"), _screen(s)
-        assert "Run it" not in "\n".join(_box(s)), _screen(s)
+        assert "Run it" not in _box(s)[-1], _screen(s)          # the buttons' row
         s.key(RUN_IT, delay=0.4)
         assert not ran.exists(), "Alt-R ran a command from a page that does not end it"
         s.key(PGDN, delay=0.2)
@@ -341,3 +346,35 @@ def test_the_debugger_is_named_whatever_the_memory_held(tmp_path):
         s.key(ESC, delay=0.4)
     assert "gdb" in rows, "the command's rows are empty:\n" + "\n".join(rows)
     assert "Then runs: r one two" in rows, "\n".join(rows)
+
+
+# @scenario SC-start-whole-12
+@needs("javac", "jdb")
+@pytest.mark.parametrize("cols,says", [(80, r"Page 1 of (\d+): Run it comes on the last page"),
+                                       (40, r"1/(\d+): Run it on page (\d+)")], ids=["80", "40"])
+def test_the_first_page_says_where_run_it_comes(tmp_path, cols, says):
+    """A jdb command of about 2,000 characters, in a deep folder: page 1 says that more follows and on
+    which page Run it is offered, so nobody looks for a button that is not there yet."""
+    deep_folder.held(tmp_path, JDB_FOLDER)
+    folder = JdbFolder(tmp_path)
+    folder.ws = pathlib.Path(deep_folder.folder_of_length(tmp_path, JDB_FOLDER))
+    title = folder.folder_ini()
+    env = folder.env()
+    with WpeSession(str(folder.ws), folder.seed(), filename="P.java", wait=1.5, env_extra=env,
+                    cols=cols, rows=24) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, title if cols >= 60 else TITLE_WORDS, tmo=BOX_WAIT), _screen(s)
+        s._drain(0.3)
+        first = _box(s)
+        read, offered = read_to_run_it(s)
+        last = _box(s)
+        s.key(ESC, delay=0.4)
+    said = re.search(says, "\n".join(first))
+    assert said, "page 1 does not say where Run it comes:\n" + "\n".join(first)
+    assert len(set(said.groups())) == 1 and int(said.group(1)) > 1, said.group(0)
+    assert "Run it  " not in first[-1], "\n".join(first)        # the words, not the button
+    joined = "\n".join(read)
+    assert offered and "With Run it: ./jdb.ini" in joined, joined
+    command = joined[joined.index("jdb"):]
+    assert len(command) > 1500, "%d characters, so the row proves nothing:\n%s" % (len(command), joined)
+    assert "Run it comes" not in "\n".join(last) and "Run it on" not in "\n".join(last), "\n".join(last)
