@@ -697,7 +697,20 @@ void wpe_seen_moment_now(WpeSeenMoment *m)
 void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s)
 {
  memset(m, 0, sizeof *m);
- if (wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL) m->moment_at = s->seen_birth;
+ if (wpe_seen_known(s) && s->seen_has_birth) m->moment_at = s->seen_birth;
+}
+
+/** wpe_seen_moment_known - Is this a moment, or the one that nothing was made before?  (we_seen.h) */
+int wpe_seen_moment_known(const WpeSeenMoment *m)
+{
+ return(m->moment_at.tv_sec != 0 || m->moment_at.tv_nsec != 0);
+}
+
+/** seen_stamp_before - Does a stamp lie before a moment?  A stamp in whole seconds is compared in whole seconds. */
+static int seen_stamp_before(const struct timespec *stamp, const WpeSeenMoment *m)
+{
+ if (stamp->tv_nsec == 0) return(stamp->tv_sec < m->moment_at.tv_sec);
+ return(seen_time_later(&m->moment_at, stamp));
 }
 
 /** wpe_seen_birth_told - Does the system say when this object was made?  (we_seen.h) */
@@ -706,12 +719,25 @@ int wpe_seen_birth_told(const WpeSeen *s)
  return(wpe_seen_known(s) && s->seen_has_birth && s->seen_birth_trust == WPE_SEEN_BIRTH_KERNEL);
 }
 
-/** wpe_seen_made_before - Is an object older than a moment? (we_seen.h)  A birth in whole seconds is compared in whole seconds. */
+/** wpe_seen_made_before - Is an object older than a moment? (we_seen.h) */
 int wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m)
 {
- if (!wpe_seen_birth_told(s)) return(0);
- if (s->seen_birth.tv_nsec == 0) return(s->seen_birth.tv_sec < m->moment_at.tv_sec);
- return(seen_time_later(&m->moment_at, &s->seen_birth));
+ return(wpe_seen_birth_told(s) && seen_stamp_before(&s->seen_birth, m));
+}
+
+/**
+ * wpe_seen_maybe_made_before - Can an object be older than a moment?  (we_seen.h)
+ *
+ * What the user gets: a file of his that a command moved is not taken for the command's own because the system lets
+ * its owner set the date it was made on, or keeps none.  A birth that only the kernel sets, or that can only go back,
+ * and that lies after the moment settles it.  Elsewhere an old text is doubt enough: a move keeps the date of the text.
+ */
+int wpe_seen_maybe_made_before(const WpeSeen *s, const WpeSeenMoment *m)
+{
+ if (!wpe_seen_known(s) || !wpe_seen_moment_known(m)) return(0);
+ if (s->seen_has_birth && seen_stamp_before(&s->seen_birth, m)) return(1);
+ if (s->seen_has_birth && s->seen_birth_trust != WPE_SEEN_BIRTH_ANY_WAY) return(0);
+ return(seen_stamp_before(&s->seen_mtime, m));
 }
 
 /** Can the birth time of these two looks only have gone back between them? */

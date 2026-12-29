@@ -11061,17 +11061,18 @@ static int ws_revert_never_shown(FENSTER *f, const char *path)
 /**
  * ws_is_his_in_its_place - Is the file at a tracked name one of his that the run put there?
  *
- * It is older than the run, so the run did not write it anew, and it is not the file the checkpoint saw at this name.
- * With git it must be one git does not have either: a file git ignores, or one from outside.  Without git the editor
- * writes only where it holds the old text, and any other object there is somebody's.  Where the system tells no birth
- * time, or with git the checkpoint could not look at every file, the answer is no.
+ * It has a date from before the run, so nothing shows that the run wrote it anew, and it is not the file the checkpoint
+ * saw at this name.  With git it must be one git does not have either: a file git ignores, or one from outside.
+ * Without git the editor writes only where it holds the old text, and any other object there is somebody's.  Where the
+ * date can be set or a birth time is not kept, a file the run unpacked with its old date counts too: his only copy is
+ * worth more than a clean project.  With git, when the checkpoint could not look at every file, the answer is no.
  */
 static int ws_is_his_in_its_place(const char *path)
 {
  WpeSeen look, then;
  WpeCkWhy why;
 
- if (wpe_seen_look_name(path, 0, &look) != 0 || !wpe_ckrec_is_older_than_run(ck_rec, &look)) return 0;
+ if (wpe_seen_look_name(path, 0, &look) != 0 || !wpe_ckrec_may_be_older_than_run(ck_rec, &look)) return 0;
  if (ck_mode == WS_CK_GIT) {
   if (ck_objects_n == 0 || ws_object_was_tracked(&look)) return 0;
  } else if (ck_mode != WS_CK_SNAPSHOT) return 0;
@@ -11085,7 +11086,7 @@ static int ws_is_his_in_its_place(const char *path)
  */
 static int ws_revert_his_stays(FENSTER *f, const char *path, const char *unshown)
 {
- char *line = wpe_fmt_dup("%s %s.  It is older than the run, which put it in the place of the file that was there: it stays.", path, unshown);
+ char *line = wpe_fmt_dup("%s %s.  It has a date from before the run, which put it in the place of the file that was there: it stays.", path, unshown);
 
  if (line) wpe_ai_pane_error(f, line);
  free(line);
@@ -11117,7 +11118,7 @@ static int ws_his_goes_to_basket(FENSTER *f, const char *path)
  if (rc != 0) return ws_revert_his_stays(f, path, "did not go into the wastebasket");
  ws_heap_in--;                             /* it is no new file: it has a line of its own */
  ws_heap_his++;
- line = wpe_fmt_dup("%s was older than the run, which had put it in the place of the file that is back now.  It is in the wastebasket, in %s.", path, ws_heap.name);
+ line = wpe_fmt_dup("%s had a date from before the run, which had put it in the place of the file that is back now.  It is in the wastebasket, in %s.", path, ws_heap.name);
  if (line) wpe_ai_pane_error(f, line);
  free(line);
  wpe_ai_trace("changeset revert put his file into the basket %s", path);
@@ -20552,6 +20553,7 @@ static WsLeft ws_cut_read(FENSTER *f, const char *folder, WpeAiLeftReview *left)
  if (rec && strlen(text) == len) got = wpe_openrun_read(&o, text, ck_rdir, rec);
  free(text);
  if (got == WPE_OPENRUN_READ) {
+  if (o.spans > 0) wpe_ckrec_began_by(rec, &o.span[0].from);
   if (o.quiet) what = ws_left_at_rest(folder);
   if (what == WS_LEFT_NOTHING) what = ws_cut_judge(f, &o, rec, folder, left);
  }

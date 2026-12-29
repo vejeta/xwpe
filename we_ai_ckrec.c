@@ -807,6 +807,11 @@ void wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then)
  wpe_seen_moment_of_birth(&r->began, then);
 }
 
+void wpe_ckrec_began_by(WpeCkRecord *r, const WpeSeenMoment *work)
+{
+ if (!wpe_seen_moment_known(&r->began)) r->began = *work;
+}
+
 void wpe_ckrec_hold_root(WpeCkRecord *r, const char *root)
 {
  char p[WPE_PATH_SIZE];
@@ -3028,6 +3033,11 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
 int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
 {
  return wpe_seen_made_before(look, &r->began);
+}
+
+int wpe_ckrec_may_be_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_maybe_made_before(look, &r->began);
 }
 
 /** wpe_ckrec_written_in_run - Was the object of this look changed after the run began (we_ai_ckrec.h)? */

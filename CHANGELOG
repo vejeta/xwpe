@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On macOS and the BSDs, r wrote an old text over a file of yours that a command
+  had moved in its place, and only the way back still had yours.  Your file goes
+  into the wastebasket first, as on Linux, or stays when it cannot go there.
+  On OpenBSD r could put no file into the wastebasket at all and left the new
+  files where they were.
+  Rows: tests/test_ai_revert_basket.py.
 * A file the assistant changed and you then saved yourself was missing from the
   review, and r said that all changes were reverted.  It is now listed as saved
   by you, r leaves it, and the last line says how many you saved.

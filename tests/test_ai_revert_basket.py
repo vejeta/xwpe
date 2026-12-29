@@ -19,7 +19,7 @@ import pytest
 import gui_owner
 import host_git
 from build_config import requires
-from seen_premise import reports_birth_time
+from seen_premise import BIRTHS, proves_age
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import ALT_X, Ws
 from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_until
@@ -27,6 +27,7 @@ from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_unt
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
 
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+BIRTH = pytest.mark.parametrize("birth", list(BIRTHS))
 ALL = "ALL changes reverted"
 HIS = "his only copy\n"
 MB = 1024 * 1024
@@ -89,9 +90,11 @@ def _again(ws):
 
 # @scenario SC-ai-revert-basket-01
 @GIT
-def test_new_files_are_in_the_wastebasket_at_their_paths(tmp_path, git):
+@BIRTH
+def test_new_files_are_in_the_wastebasket_at_their_paths(tmp_path, birth, git):
     """Two of one name stay apart, and the bits stay."""
     ws = _ws(tmp_path, "mkdir -p b/c; echo one > a.o; echo two > b/c/a.o; chmod 600 a.o; chmod 755 b/c/a.o", git)
+    ws.env.update(BIRTHS[birth])
     with ws.start() as s:
         _review(ws)
         screen = _r(ws)
@@ -159,8 +162,6 @@ def test_a_second_r_after_he_emptied_the_wastebasket_keeps_his_text_again(tmp_pa
     """r puts the old text back and his file, moved there by the run, into the wastebasket; the way back brings it;
     he empties the wastebasket; r once more: his text is in the wastebasket again."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    if not reports_birth_time(tmp_path):
-        return          # no file is known for his, so none goes to the wastebasket
     with ws.start() as s:
         _review(ws)
         _r(ws, 1)
@@ -331,9 +332,9 @@ def test_the_question_for_his_own_files_empties_all(tmp_path):
 # @scenario SC-ai-revert-basket-18
 @GIT
 def test_a_file_linked_in_from_a_store_does_not_go_in(tmp_path, git):
-    """The store has it still; the run's own new file goes in.  Where the system does not tell when a file was made,
-    nothing tells the two apart, and both go in."""
-    told = reports_birth_time(tmp_path)
+    """The store has it still; the run's own new file goes in.  Where no birth time proves that a file is older than the
+    run, nothing tells the two apart, and both go in."""
+    told = proves_age(tmp_path)
     (tmp_path / "store").mkdir()
     (tmp_path / "store" / "p.js").write_text("a package\n")
     ws = _ws(tmp_path, "ln ../store/p.js .; echo new > n.txt", git)
@@ -360,21 +361,19 @@ def _loose_over_a_tracked_one(tmp_path, then="", remove=None):
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @pytest.mark.parametrize("sandbox", [True, False], ids=["sandbox", "no-sandbox"])
 @pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
-def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, closed, sandbox):
+@BIRTH
+def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, birth, closed, sandbox):
     """His only copy: in an open folder it goes into the wastebasket and the old text is back, in a closed one, where no
-    row showed it, it stays.  Where the system does not tell when a file was made, the way back alone has it."""
+    row showed it, it stays.  So too where a birth time proves nothing or is not kept: the date of his text is old."""
     ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
+    ws.env.update(BIRTHS[birth])
     if sandbox:
         del ws.env["XWPE_AI_CONTAIN_FORCE"]
-    told = reports_birth_time(tmp_path)
     try:
         with ws.start() as s:
             _review(ws)
             screen = _r(ws)
             text = (ws.dir / "d" / "a.txt").read_text()
-            if not told:
-                assert text == "the old one\n", screen
-                return
             assert ALL not in screen, screen
             if closed:
                 assert text == HIS and "kept" in screen and not _in_basket(ws), screen
@@ -398,10 +397,11 @@ def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, close
 @pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
 @pytest.mark.parametrize("end", ["killed", "he-quit"])
 @pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
-def test_at_the_next_start_his_text_over_a_tracked_file_is_kept_too(tmp_path, closed, end):
+@BIRTH
+def test_at_the_next_start_his_text_over_a_tracked_file_is_kept_too(tmp_path, birth, closed, end):
     """Another editor shows the review: it opens the closed folder for its look, so the file has a row there too."""
     ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
-    told = reports_birth_time(tmp_path)
+    ws.env.update(BIRTHS[birth])
     try:
         with ws.start() as s:
             if end == "killed":
@@ -420,28 +420,30 @@ def test_at_the_next_start_his_text_over_a_tracked_file_is_kept_too(tmp_path, cl
             screen = _r(ws)
             text = (ws.dir / "d" / "a.txt").read_text()
             assert text == "the old one\n", screen
-            assert not told or _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+            assert _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
     finally:
         (ws.dir / "d").chmod(0o755)
 
 
 # @scenario SC-ai-revert-basket-20
 @pytest.mark.parametrize("why", ["in-the-way", "for-good"])
-def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, why):
+@BIRTH
+def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, birth, why):
     ws = _loose_over_a_tracked_one(tmp_path, remove="now" if why == "for-good" else None)
+    ws.env.update(BIRTHS[birth])
     if why == "in-the-way":
         _basket(ws).write_text("a file is in the way\n")
     with ws.start():
         _review(ws)
         screen = _r(ws)
-        told = reports_birth_time(tmp_path)
-        assert (ws.dir / "d" / "a.txt").read_text() == (HIS if told else "the old one\n"), screen
-        assert not told or ("reverted; 2 kept" in screen and ALL not in screen), screen
+        assert (ws.dir / "d" / "a.txt").read_text() == HIS, screen
+        assert "reverted; 2 kept" in screen and ALL not in screen, screen
         assert "for good" not in _line_of_the_revert(ws.s), screen
 
 
 # @scenario SC-ai-revert-basket-29
-def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_path):
+@BIRTH
+def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_path, birth):
     """No git: the run writes a file, so that the editor holds its old text, and then moves his loose file over it.
     r puts the old text back and his file goes into the wastebasket, so nothing he wrote is written over."""
     ws = _ws(tmp_path, "mv loose.txt d/a.txt", git=False)
@@ -449,12 +451,12 @@ def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_pa
     (ws.dir / "d").mkdir()
     (ws.dir / "d" / "a.txt").write_text("the old one\n")
     (ws.dir / "loose.txt").write_text(HIS)
-    told = reports_birth_time(tmp_path)
+    ws.env.update(BIRTHS[birth])
     with ws.start() as s:
         _review(ws)
         screen = _r(ws)
         assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
-        assert not told or HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+        assert HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
 
 
 def _killed_at(ws, hold, tmp_path):
@@ -767,8 +769,6 @@ def test_a_file_r_had_finished_and_he_then_cut_short_stays(tmp_path, other_disk,
     """r had put d/a.txt back and was killed at another file, which the record names.  What he then cuts off d/a.txt
     is his doing.  The state is made from a kill at d/a.txt: its old text back, the record at the next file."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    if not reports_birth_time(tmp_path):
-        return          # no file is known for his, so none goes to the wastebasket and there is no kill to make
     there = ws.dir / "d" / "a.txt"
     there.write_text("the old one\nand its end\n")
     _on_the_other_disk(ws, other_disk, "copy-slow:1")
@@ -787,8 +787,6 @@ def test_a_kill_after_the_copy_to_the_basket_goes_on(tmp_path, other_disk):
     """The wastebasket is on another disk and the editor ended between the copy and the removal: the basket holds the
     bytes already, so r takes the step as done and puts the old text back."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    if not reports_birth_time(tmp_path):
-        return          # no file is known for his, so none goes to the wastebasket
     basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
     _killed_at(ws, "his-in-basket", tmp_path)
     (ws.dir / "d" / "a.txt").write_text(HIS)
@@ -848,10 +846,8 @@ def test_r_on_many_files_shows_that_it_works_and_esc_stops_it(tmp_path):
 @pytest.mark.parametrize("then", ["name-free", "half-written", "basket-emptied", "his-own-new-text"])
 def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, other_disk, then):
     """The editor stops with his file in the wastebasket and the old text not back, and is killed there.  The old text
-    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself.  Where the system
-    does not tell when a file was made, no file is known for his: nothing goes to the wastebasket, and r does not stop."""
+    was committed nowhere: r at the next start puts it back, and leaves what he wrote there himself."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    told = reports_birth_time(tmp_path)
     there = ws.dir / "d" / "a.txt"
     there.write_text("the old one, not committed\n")
     basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
@@ -861,10 +857,6 @@ def test_a_kill_between_the_basket_and_the_old_text_loses_neither(tmp_path, othe
     ws.env["XWPE_AI_MOCK_HOLD"] = "his-in-basket=%s" % fifo
     with ws.start() as s:
         _review(ws)
-        if not told:
-            screen = _r(ws)
-            assert there.read_text() == "the old one, not committed\n" and _held(basket) == [], screen
-            return
         ws.answer("r")
         assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
         assert not there.exists() and open(kept).read() == HIS
@@ -894,7 +886,6 @@ def test_keep_after_a_kill_between_the_basket_and_the_old_text_leaves_no_hole(tm
     tracked one: it comes back from the wastebasket, and where it cannot, the old text does.  The old text was
     committed nowhere, and the name must not stay empty or half written while the checkpoint goes."""
     ws = _loose_over_a_tracked_one(tmp_path)
-    told = reports_birth_time(tmp_path)
     there = ws.dir / "d" / "a.txt"
     there.write_text("the old one, not committed\n")
     basket = _on_the_other_disk(ws, other_disk, "copy-slow:1")
@@ -905,9 +896,6 @@ def test_keep_after_a_kill_between_the_basket_and_the_old_text_leaves_no_hole(tm
     with ws.start() as s:
         _review(ws)
         ws.answer("r")
-        if not told:          # no file is known for his where the system does not tell when a file was made
-            assert wait_until(s, there.exists, 40, what="the old text") and _held(basket) == [], shown(s)
-            return
         assert wait_until(s, lambda: "mock hold his-in-basket" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
