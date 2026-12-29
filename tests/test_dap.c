@@ -20,6 +20,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 
 #include "../we_dap_proto.h"
@@ -409,13 +410,16 @@ static void test_start_machine(void)
  char buf[ADAPTER_BUF];
  e_dap_reader rd;
  e_dap_session *s;
- int conn = -1, lfd = -1, seq;
+ int conn = -1, lfd = -1, seq, at_once = 0;
+ socklen_t size = sizeof at_once;
  size_t n, m;
 
  e_dap_reader_init(&rd);
  s = start_session(&conn, &lfd);
  if (!s || conn < 0)
   return;
+ CHECK(getsockopt(e_dap_fd(s), IPPROTO_TCP, TCP_NODELAY, &at_once, &size) == 0 && at_once,
+       "a request behind an unanswered one waits for the adapter's delayed acknowledgement");
  e_dap_add_breakpoint(s, "/tmp/p/Main.scala", 6);
 
  /* initialize answered in two reads */
