@@ -2956,12 +2956,13 @@ static void test_a_probe_is_not_ended_by_the_users_cancel(void)
  * reaper, so a followed child's end ends a wait on the loop at once, also
  * when a grandchild keeps the child's pipes open and no end of file comes.
  */
-/* Both follow XWPE_TEST_WAIT_SCALE, so the end stays far inside the deadline
-   on a slow runner. */
-#define WAKE_DEADLINE_MS   test_scaled_ms(5000)  /* what the wait is given */
-#define WAKE_PROMPT_MS     test_scaled_ms(200)   /* how soon the end must be noticed */
-/* A shell that leaves a grandchild holding its output pipe, and ends. */
-#define HOLDER_SCRIPT      "sleep 3 & exit 0"
+/* What the wait is given.  An end nobody notices lets the loop sleep all of
+   it, so a wait that ends sooner was ended by the child's end: how much sooner
+   is the machine's load and says nothing about the reaper. */
+#define WAKE_DEADLINE_MS   test_scaled_ms(5000)
+/* A shell that leaves a grandchild holding its output pipe, and ends.  The
+   grandchild lives until the test closes the shell's input. */
+#define HOLDER_SCRIPT      "exec 3<&0; cat <&3 & exit 0"
 #define OWN_CHILD_EXIT     5
 
 static Run reap_run;
@@ -2971,26 +2972,46 @@ static int reap_run_ended(void)
 	return reap_run.calls > 0;
 }
 
-/** wait_for_the_end - Start @script and wait on the loop for its end; return
-    how long the wait took, or -1 when the start failed. */
-static long wait_for_the_end(const char *script)
+/** start_holder - Start HOLDER_SCRIPT with an input pipe the test holds. */
+static int start_holder(Run *r)
 {
-	long t0, took;
+	WpeChildSpec spec;
+	char *argv[4];
 
-	if (start_sh(&reap_run, script) != 0)
-		return -1;
-	t0 = now_ms();
-	wpe_fd_wait_for(reap_run_ended, WAKE_DEADLINE_MS, "the test child's end");
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, HOLDER_SCRIPT);
+	spec.stdin_null = 0;
+	return wpe_child_start(&spec, &r->c, on_ended, r);
+}
+
+/** pipe_is_open - Does somebody still hold the other end of output @fd? */
+static int pipe_is_open(int fd)
+{
+	struct pollfd p = { .fd = fd, .events = POLLIN };
+
+	return poll(&p, 1, 0) == 0;
+}
+
+/** the_end_ends_the_wait - Wait on the loop for the end of reap_run's child;
+    1 when that end was noticed before the wait's own deadline. */
+static int the_end_ends_the_wait(void)
+{
+	long t0 = now_ms(), took;
+	int said;
+
+	said = wpe_fd_wait_for(reap_run_ended, WAKE_DEADLINE_MS,
+			       "the test child's end");
 	took = now_ms() - t0;
-	close_ends(&reap_run);
-	return took;
+	if (said == WPE_WAIT_DONE && took < WAKE_DEADLINE_MS)
+		return 1;
+	printf("  the wait said %d after %ld ms\n", said, took);
+	return 0;
 }
 
 /* @scenario SC-child-wait-06 */
 static void test_a_reaper_for_the_loop_wakes_it_when_a_child_ends(void)
 {
 	struct sigaction first, again;
-	long took;
 	pid_t own;
 	int st = 0;
 
@@ -3001,19 +3022,20 @@ static void test_a_reaper_for_the_loop_wakes_it_when_a_child_ends(void)
 	chk("and changes nothing", sigaction(SIGCHLD, NULL, &again), 0);
 	chk("the same handler", again.sa_handler == first.sa_handler, 1);
 
-	took = wait_for_the_end("exit 0");
-	chk("a child that exits at once is noticed before its deadline",
-	    took >= 0 && took < WAKE_PROMPT_MS, 1);
-	if (took >= WAKE_PROMPT_MS)
-		printf("  it took %ld ms\n", took);
+	chk("a child that exits at once starts", start_sh(&reap_run, "exit 0"), 0);
+	chk("and is noticed before its deadline", the_end_ends_the_wait(), 1);
+	close_ends(&reap_run);
 
 	/* The shell leaves a grandchild holding its output pipe: the pipe never
 	   reaches its end, only the child's death can end the wait. */
-	took = wait_for_the_end(HOLDER_SCRIPT);
+	chk("a child that leaves a grandchild starts", start_holder(&reap_run), 0);
 	chk("a child whose pipe a grandchild keeps open is noticed too",
-	    took >= 0 && took < WAKE_PROMPT_MS, 1);
-	if (took >= WAKE_PROMPT_MS)
-		printf("  it took %ld ms\n", took);
+	    the_end_ends_the_wait(), 1);
+	chk("while the grandchild holds the pipe",
+	    pipe_is_open(reap_run.c.out_fd), 1);
+	close(reap_run.c.in_fd);
+	reap_run.c.in_fd = WPE_CHILD_NO_FD;
+	close_ends(&reap_run);
 
 	/* A process the test forks and waits for itself keeps its status. */
 	own = fork();
