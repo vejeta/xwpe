@@ -173,8 +173,20 @@ _r("marker_keys", model.SOURCE_MANUAL, HELP + ":645-646; " + EDITOR + ":204-211"
 _r("marker_place", model.SOURCE_CODE, "we_edit.c:1578-1582, 1768-1770",
    "A marker is the cursor's place when it is set; a jump to a marker never "
    "set goes to the start of the text.", (model.F_MARKERS, model.F_CURSOR))
+# -- the letter case, and the keys that go to a line, a bracket or a word
+_r("change_case_letters", model.SOURCE_DECISION, DECIDED,
+   "Change Case puts the block's letters in the other case in place, as one "
+   "Ctrl-U; the block and the cursor stay.",
+   (model.F_TEXT, model.F_MARKS, model.F_CURSOR, model.F_STEPS, model.F_SAVE))
+_r("go_to_line", model.SOURCE_CODE, "we_edit.c e_goto_line",
+   "Go to line goes to a line of the file, the last one when there are fewer.", (model.F_CURSOR,))
+_r("matching_bracket", model.SOURCE_CODE, "we_edit.c WPE_ACT_MATCH_BRACKET",
+   "The bracket key goes to the partner of the bracket under the cursor, "
+   "else to the opener around it.", (model.F_CURSOR, model.F_BOX))
+_r("select_word", model.SOURCE_CODE, "we_edit.c e_select_word_at_cursor",
+   "Select word makes the letters and digits around the cursor the block.", (model.F_MARKS,))
 # -- replace
-_r("replace_all_text", model.SOURCE_MANUAL, HELP + ":657, 1213-1219",
+_r("replace_all_text",model.SOURCE_MANUAL, HELP + ":657, 1213-1219",
    "Change All replaces the string everywhere, from the start of the text.",
    (model.F_TEXT,))
 _r("replace_scan", model.SOURCE_CODE, "we_block.c:2152-2241; we_hfkt.c:43-70",
@@ -1148,16 +1160,14 @@ def _help_strip(st, action):
     gone = sum(c in HELP_MARKS for c in b"".join(r.data for r in st.rows[first:last + 1])[:off - start])
     if not any(c in HELP_MARKS for r in st.rows[first:last + 1] for c in r.data):
         return
-    rows = Rows(st)
-    for y in range(first, last + 1):
-        x = 0
-        while x < len(st.rows[y].data):
-            if st.rows[y].data[x] in HELP_MARKS:
-                rows.del_nchar(x, y, 1)
-                rows.commit()
-                rows = Rows(st)
-            else:
-                x += 1
+    while True:         # the line can come to stand on fewer rows as its marks go
+        mark = next(((y, x) for y in range(first, _first_and_last_row(st, first)[1] + 1)
+                     for x, c in enumerate(st.rows[y].data) if c in HELP_MARKS), None)
+        if mark is None:
+            break
+        rows = Rows(st)
+        rows.del_nchar(mark[1], mark[0], 1)
+        rows.commit()
     st.y, st.x = _offset_point(st, off - gone, POINT_AT_END)    # at a wrap the editor keeps to the upper row
     _commit(st, before, action, undo_marks=(before.mb, before.me))
     if _made_a_step(st, before):
@@ -1288,9 +1298,15 @@ def _marker(st, name, n):
 
 
 def _cased(data, up):
-    """@data in the other case, letter by letter; a letter whose other case takes other bytes stays."""
+    """@data in the other case, letter by letter; a letter whose other case takes other bytes stays.  A byte that is no
+    UTF-8 is a letter when it is one in Latin-1, and stays one byte."""
     out = []
     for c in data.decode("utf-8", "surrogateescape"):
+        if "\udc80" <= c <= "\udcff":
+            letter = chr(ord(c) - 0xdc00)
+            other = letter.upper() if up else letter.lower()
+            out.append(chr(0xdc00 + ord(other)) if len(other) == 1 and ord(other) <= 0xff else c)
+            continue
         other = c.upper() if up else c.lower()
         same = len(other) == 1 and len(other.encode("utf-8", "surrogateescape")) == len(
             c.encode("utf-8", "surrogateescape"))
@@ -1305,6 +1321,7 @@ def _change_case(st, action):
         return
     if _block_empty(st):
         st.status = SAY_NOTHING_MARKED
+        st.fired.append("block_empty")      # nothing was written: an open block is still open
         return
     st.fired.append("change_case_letters")
     before = Snapshot(st)
@@ -1387,6 +1404,8 @@ def _matching_bracket(st):
 
 
 def _of_a_word(c):
+    if "\udc80" <= c <= "\udcff":
+        c = chr(ord(c) - 0xdc00)        # a byte that is no UTF-8: a letter when it is one in Latin-1
     return c == "_" or c.isalnum()
 
 
@@ -1400,13 +1419,14 @@ def _select_word(st):
         last += 1
     line = b"".join(r.data for r in st.rows[first:last + 1])
     at = sum(len(r.data) for r in st.rows[first:st.y]) + min(st.x, len(st.rows[st.y].data))
-    before, behind = line[:at].decode("utf-8", "replace"), line[at:].decode("utf-8", "replace")
+    before, behind = (part.decode("utf-8", "surrogateescape") for part in (line[:at], line[at:]))
     a, b = len(before), 0
     while a > 0 and _of_a_word(before[a - 1]):
         a -= 1
     while b < len(behind) and _of_a_word(behind[b]):
         b += 1
-    start, end = len(before[:a].encode("utf-8")), at + len(behind[:b].encode("utf-8"))
+    start = len(before[:a].encode("utf-8", "surrogateescape"))
+    end = at + len(behind[:b].encode("utf-8", "surrogateescape"))
 
     def point(off, is_end):
         y = first

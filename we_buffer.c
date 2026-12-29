@@ -4259,7 +4259,7 @@ void e_buffer_markers_copied(BUFFER *b, int y, int n)
 }
 
 /**
- * e_buffer_swap_runs -Let two runs of whole lines that follow each other
+ * e_buffer_swap_runs - Let two runs of whole lines that follow each other
  * trade places.
  * @b: the buffer; @y: the first line of the first run; @n_first: its length;
  * @n_second: the length of the run after it; @step: how it counts for Ctrl-U.

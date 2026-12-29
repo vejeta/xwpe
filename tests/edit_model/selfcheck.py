@@ -379,9 +379,12 @@ def check_says_so(kind, before, after, status_before, status_after, idle=None,
 def stray_bytes(data):
     """The byte values of @data that are no part of a valid UTF-8 character
     (the Latin-1 letter a file was given): the bytes a key may bring back,
-    from the clipboard or an Undo, without having broken a character."""
+    from the clipboard or an Undo, without having broken a character.  Change
+    Case may also write the letter's other case, one byte of Latin-1 too."""
     text = data.decode("utf-8", errors="surrogateescape")
-    return frozenset(ord(c) - 0xDC00 for c in text if 0xDC80 <= ord(c) <= 0xDCFF)
+    letters = {chr(ord(c) - 0xDC00) for c in text if 0xDC80 <= ord(c) <= 0xDCFF}
+    cases = {other for c in letters for other in (c, c.upper(), c.lower()) if len(other) == 1}
+    return frozenset(ord(c) for c in cases if ord(c) <= 0xFF)
 
 
 def check_utf8_stays_valid(before_lines, after_lines, seed_stray=frozenset()):
