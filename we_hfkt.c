@@ -332,6 +332,21 @@ int e_status_held_is(const char *text)
 }
 
 /**
+ * e_status_held_begins - The line kept until the next key, when it starts
+ * with @head.
+ *
+ * For a line that must not wipe what the user still has to read: it is said
+ * behind it.
+ * Return: the kept line, or NULL.
+ */
+const char *e_status_held_begins(const char *head)
+{
+ if (e_status_held_line == NULL || strncmp(e_status_held_line, head, strlen(head)) != 0)
+  return(NULL);
+ return(e_status_held_line);
+}
+
+/**
  * e_status_over - Lay a line over the bottom row, or take it off.
  * @text: a constant line, or NULL to take it off.
  *

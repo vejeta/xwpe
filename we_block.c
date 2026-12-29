@@ -824,13 +824,110 @@ static void e_paste_last_line(FENSTER *f, BUFFER *b0)
  e_schirm(f, 1);
 }
 
+/**
+ * e_paste_clipboard - Put the text of the clipboard @b0 at the cursor of @f, or
+ * in the place of what is selected there.
+ *
+ * One Undo step, made whole or not at all: refused for memory, the status row
+ * says so.
+ */
+static void e_paste_clipboard(FENSTER *f, BUFFER *b0)
+{
+ BUFFER *b = e_window_text(f);
+ POINT begin, end;
+ int i;
+
+ if (e_selection_range(f, &begin, &end))
+  i = e_paste_over_selection(f, b0, &begin, &end);
+ else if (e_paste_ends_the_text(b0, b))
+ {
+  e_paste_last_line(f, b0);
+  return;
+ }
+ else
+  i = e_copy_block_as_rows(b->b.x, b->b.y, b0, b, f, 1);
+ if (i == E_BLOCK_NOMEM)
+  wpe_buffer_say_nomem(b, "the paste");
+ if (i != E_BLOCK_MOVED)
+  return;
+ sc_txt_2(f);
+ f->save = b->cn->maxchg + 1;
+}
+
+/**
+ * e_clip_drop_controls - Take the control bytes out of @text, where it stands.
+ * Return: how many there were.
+ */
+static int e_clip_drop_controls(char *text)
+{
+ char *to = text;
+ const char *from;
+
+ for (from = text; *from != '\0'; from++)
+  if (!e_text_byte_is_control((unsigned char)*from))
+   *to++ = *from;
+ *to = '\0';
+ return((int)(from - to));
+}
+
+/**
+ * e_clip_set_text - Make @text the text of the clipboard @b0, whole and marked.
+ * @last_line: whether it is the last line of a text, taken as a line.
+ */
+static int e_clip_set_text(BUFFER *b0, const char *text, int last_line)
+{
+ int r = e_eol_replace_all(b0, text, E_BUFFER_STEP_NEW, E_EOL_CLIPBOARD);
+
+ if (r == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b0, "the pasted text");
+ e_buffer_block_all(b0);
+ e_clip_note_last_line(b0, last_line);
+ return(r);
+}
+
+/**
+ * e_paste_as_prompt - Paste the clipboard @b0 into the assistant's composer
+ * @f: its control bytes are left out and the status row says how many, as for
+ * a paste of the terminal.
+ *
+ * The clipboard keeps them: a file it is pasted into next takes the text as
+ * it was copied.
+ */
+static void e_paste_as_prompt(FENSTER *f, BUFFER *b0)
+{
+ int last = b0->mxlines - 1, left_out;
+ int last_line = e_clip_last_line_of == b0 && e_clip_last_line_serial == b0->text_serial;
+ char *copied = NULL, *words;
+
+ e_eol_text(b0, 0, 0, last, wpe_row_len(b0, last), E_EOL_LF, 0, &copied);
+ words = copied ? WpeStrdup(copied) : NULL;
+ if (words == NULL)
+ {
+  free(copied);
+  wpe_buffer_say_nomem(e_window_text(f), "the paste");
+  return;
+ }
+ left_out = e_clip_drop_controls(words);
+ if (left_out == 0)
+  e_paste_clipboard(f, b0);
+ else if (words[0] == '\0' || e_clip_set_text(b0, words, last_line) != E_BUFFER_NOMEM)
+ {
+  if (words[0] != '\0')
+  {
+   e_paste_clipboard(f, b0);
+   (void)e_clip_set_text(b0, copied, last_line);
+  }
+  e_paste_left_out(left_out);
+  e_paste_left_out_say();
+ }
+ free(words);
+ free(copied);
+}
+
 /*            Copy block buffer into window  */
 int e_edt_einf(FENSTER *f)
 {
- BUFFER *b;
  BUFFER *b0;
- POINT begin, end;
- int i;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_EDIT_PASTE));
  if (f == NULL)
@@ -840,36 +937,12 @@ int e_edt_einf(FENSTER *f)
  if (e_clip_unreadable_take() != NULL)
   return(0);                                /* told already: nothing of it is pasted */
 
- b = e_window_text(f);
  if (e_clip_is_empty(f->ed->f[0]))
- {
   e_clip_say_empty(f);
-  return(0);
- }
- if (e_selection_range(f, &begin, &end))
- {
-  i = e_paste_over_selection(f, b0, &begin, &end);
-  if (i == E_BLOCK_NOMEM)
-   wpe_buffer_say_nomem(b, "the paste");
-  if (i == E_BLOCK_MOVED)
-  {
-   sc_txt_2(f);
-   f->save = b->cn->maxchg + 1;
-  }
-  return(0);
- }
- if (e_paste_ends_the_text(b0, b))
- {
-  e_paste_last_line(f, b0);
-  return(0);
- }
- i = e_copy_block_as_rows(b->b.x, b->b.y, b0, b, f, 1);
- if (i == E_BLOCK_NOMEM)
-  wpe_buffer_say_nomem(b, "the paste");
- if (i != E_BLOCK_MOVED)
-  return(0);
- sc_txt_2(f);
- f->save = b->cn->maxchg + 1;
+ else if (e_window_limited(f))
+  e_paste_as_prompt(f, b0);
+ else
+  e_paste_clipboard(f, b0);
  return(0);
 }
 

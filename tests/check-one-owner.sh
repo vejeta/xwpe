@@ -879,9 +879,12 @@ done
 # assistant's boxes and its changeset review) read their keys through the
 # owner's bracket; the Run loop and a short command's Esc take a key
 # through the owner's one key peek, which every display answers alike.
-for loop in we_menue.o we_debug.o we_wind.o we_opt.o we_e_aus.o \
-            we_fl_fkt.o we_unix.o we_ai_ui.o; do
+for loop in we_menue.o we_debug.o we_wind.o we_opt.o we_unix.o we_ai_ui.o; do
   canary_import $loop wpe_paint_modal_getch "a key loop reads its keys around the owner"
+done
+# A field and a list that finds names take a paste's keys too.
+for loop in we_e_aus.o we_fl_fkt.o we_cmdpal.o; do
+  canary_import $loop wpe_paint_field_getch "a key loop reads its keys around the owner"
 done
 # The prefix keys' letter (Alt-Q, the debug prefix, Ctrl-T) is read through
 # the owner's letter read, which throws a resize notice away instead of
