@@ -691,7 +691,7 @@ def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
                           ("exit 0", "exit status 0")])
 def test_hosted_engine_that_ends_at_its_start_says_so_with_its_status_and_the_option_hint(tmp_path, body, status):
     """An engine that ends before it writes a word (a version that does not know an option the editor
-    gives it ends so, with its complaint on the stderr the editor does not show) was told as "session
+    gives it may end so without a word; these programs write none) was told as "session
     ended", with no reason.  The line now names the status and that the version may not know an option."""
     bindir = tmp_path / "bin"
     bindir.mkdir()

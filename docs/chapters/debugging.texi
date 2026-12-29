@@ -227,6 +227,11 @@ another goroutine than the one you stepped}.
 
 Under lldb-dap, a thread that comes to one of your breakpoints while you step
 another one, or as you Pause, is shown there, on the breakpoint's line.
+When several threads come to breakpoints at the same moment, one is shown, and
+the next Run, F7, F8, Finish or Go to cursor shows the next one before the
+program goes on.  The row then says @samp{Not gone on yet: another thread is at a
+breakpoint too. Press the key again}.  A breakpoint you have taken off meanwhile
+is not shown.
 A signal that stops the program on its own (@code{abort()} ends in the C
 library) is named in a box, and under gdb the bar goes to the same place as
 after Pause: the innermost frame of your code, the line that called into the

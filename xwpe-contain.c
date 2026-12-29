@@ -57,7 +57,7 @@
 #include "we_contain_face.h"
 #endif
 
-#define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null] -- PROGRAM [ARGUMENT...]\n" \
+#define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null|--err-own] -- PROGRAM [ARGUMENT...]\n" \
                      "       xwpe-contain --probe\n"
 #define HELPER_STATUS_SHIFT 8           /* where a wait status keeps the exit number */
 #define HELPER_REPORT_RD 0              /* the exec report pipe: the helper's end */
@@ -82,6 +82,7 @@
 #define HELPER_ERR_KEEP 0               /* as it was started with (a helper run by hand) */
 #define HELPER_ERR_OUT  1               /* a copy of its standard output */
 #define HELPER_ERR_NULL 2               /* /dev/null */
+#define HELPER_ERR_OWN  3               /* as it was started with, after the mark: the editor reads it */
 
 /* The options of the helper's own streams (we_contain_proto.h). */
 typedef struct {
@@ -180,15 +181,23 @@ static void helper_say_marks(long count)
  * helper.  The helper stream (descriptor 2 as the helper was started) is kept
  * as a close-on-exec copy, so the program never has it and a failed exec is
  * still said on it; the command's descriptor 2 is then the copy of its output
- * (--err-out) or /dev/null (--err-null).  With neither option nothing changes.
+ * (--err-out) or /dev/null (--err-null).  With --err-own the command keeps
+ * descriptor 2, which the editor reads, and the mark written here tells it
+ * that what follows is the command's.  With no option nothing changes.
  * Only this function and helper_say write descriptor 2.
  */
 static void helper_command_streams(const HelperStreams *streams)
 {
  int kept, sink;
 
+ static const char mark = WPE_CONTAIN_ERRORS_MARK;
+
  if (streams->err == HELPER_ERR_KEEP)
   return;
+ if (streams->err == HELPER_ERR_OWN) {
+  helper_write_all(STDERR_FILENO, &mark, 1);
+  return;
+ }
  kept = fcntl(STDERR_FILENO, F_DUPFD, HELPER_KEPT_MIN);
  if (kept >= 0 && fcntl(kept, F_SETFD, FD_CLOEXEC) == 0) {
   helper_words_fd = kept;
@@ -348,6 +357,8 @@ static int helper_command_started(pid_t command, const int report[2], char **arg
  if (err)
   while (waitpid(command, &st, 0) < 0 && errno == EINTR)
    ;
+ else if (streams->err == HELPER_ERR_OWN)
+  helper_words_fd = HELPER_WORDS_NONE;   /* the stream is the command's from its mark on */
  return err;
 }
 
@@ -500,6 +511,11 @@ static int helper_streams_option(HelperStreams *streams, char **argv, int argc, 
 
  if (strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_OUT) == 0 || strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_NULL) == 0) {
   streams->err = strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_OUT) == 0 ? HELPER_ERR_OUT : HELPER_ERR_NULL;
+  (*i)++;
+  return 1;
+ }
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_OWN) == 0) {
+  streams->err = HELPER_ERR_OWN;
   (*i)++;
   return 1;
  }

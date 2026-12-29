@@ -59,6 +59,23 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_WHAT      "the agent"
 #define HOST_ENDS      "Esc at the prompt ends the session"
 
+/* The engine's error words: one line of them at most this long, and in a turn at most so many lines and bytes are
+   shown.  What is past the bound is read and dropped, so the engine never stands still on a full pipe. */
+#define HOST_ERRORS_LINE_MAX    1024
+#define HOST_ERRORS_TURN_LINES  20
+#define HOST_ERRORS_TURN_BYTES  4096
+#define HOST_ERRORS_READ        4096
+/* How many reads empty the stream at a turn's or the session's end: more than a pipe holds, and still an end when
+   a program left behind writes on. */
+#define HOST_ERRORS_DRAIN_READS 64
+/* A word with no line break is shown after this much silence.  Each part of one line that was shown doubles the
+   next wait (at most so often), so a slow row of dots is not a pane row for each dot. */
+#define HOST_ERRORS_QUIET_MS     500L
+#define HOST_ERRORS_QUIET_DOUBLE 10
+/* What a session that is over still reads of each stream, so that an engine can save and quit.  A program left
+   behind that writes without end is let go there. */
+#define HOST_FAREWELL_BYTES     (1024L * 1024L)
+
 /* Who speaks, at the head of a pane line of the editor's own. */
 #define HOST_SPEAKER   "[agent] "
 
@@ -117,6 +134,13 @@ struct wpe_host {
  long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
  char           *held;                  /* the line of a request that waits for the user, or NULL */
  int             letting_go;            /* HOST_GO_*: the held line is being handled now */
+ char            errors_line[HOST_ERRORS_LINE_MAX];  /* the error words read so far of a line not yet ended */
+ size_t          errors_len;
+ int             errors_parts;          /* parts of that line shown already, after a silence each */
+ int             errors_lines;          /* shown this turn ... */
+ size_t          errors_bytes;          /* ... and their bytes */
+ int             errors_left_out;       /* this turn's "more was left out" is said */
+ int             errors_shown;          /* the engine's error words were shown in this session */
 };
 
 /* What becomes of a request that was held. */
@@ -1937,8 +1961,9 @@ static void host_start_failure_text(const char *hostcmd, const char *cwd, char *
  * or NULL for the editor's own; @profile: which engine it is, which decides
  * the login variables it keeps.
  *
- * Its own session, so it cannot paint on the editor's screen; its stderr to
- * /dev/null (its answers are the stream on stdout); it dies with the editor.
+ * Its own session, so it cannot paint on the editor's screen; its stderr into a
+ * pipe of its own (its answers are the stream on stdout, its error words are read
+ * with wpe_host_errors_read and are never an answer); it dies with the editor.
  * Return: 0, or -1 with errno when it could not be started.
  */
 static int host_spawn(wpe_host *h, char **argv, const char *cwd,
@@ -1951,7 +1976,7 @@ static int host_spawn(wpe_host *h, char **argv, const char *cwd,
  spec.cwd = cwd;
  spec.io = WPE_CHILD_IO_PIPES;
  spec.group = WPE_CHILD_OWN_SESSION;
- spec.stderr_to_null = 1;
+ spec.command_stderr_pipe = 1;
  spec.die_with_editor = 1;
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
@@ -2007,6 +2032,172 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
 int wpe_host_fd(wpe_host *h) { return h ? h->out_fd : -1; }
 
 long wpe_host_pid(const wpe_host *h) { return h ? h->child.pid : 0; }
+
+/** wpe_host_errors_fd - See we_ai_host.h. */
+int wpe_host_errors_fd(const wpe_host *h)
+{
+ return h ? h->child.command_errors_fd : WPE_CHILD_NO_FD;
+}
+
+/** host_errors_close - The error stream is done with: watched no longer, closed once. */
+static void host_errors_close(wpe_host *h)
+{
+ if (h->child.command_errors_fd == WPE_CHILD_NO_FD)
+  return;
+ wpe_fd_close(h->child.command_errors_fd);
+ h->child.command_errors_fd = WPE_CHILD_NO_FD;
+}
+
+/** host_errors_blank - Is there nothing to read in the first @n bytes of @text? */
+static int host_errors_blank(const char *text, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++)
+  if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r')
+   return 0;
+ return 1;
+}
+
+/**
+ * host_errors_whole - How many bytes of the line read so far end with a whole character.
+ *
+ * What the user gets: an accented letter whose second byte has not come yet is not shown as two bad bytes.
+ */
+static size_t host_errors_whole(const wpe_host *h)
+{
+ return wpe_fmt_whole_len(h->errors_line, h->errors_len);
+}
+
+/** host_errors_bounded - Show @line of @n bytes, or say once that more was left out than a turn shows. */
+static void host_errors_bounded(wpe_host *h, const char *line, size_t n, wpe_host_errors_fn show, void *ud)
+{
+ if (h->errors_lines >= HOST_ERRORS_TURN_LINES || h->errors_bytes + n > HOST_ERRORS_TURN_BYTES) {
+  if (!h->errors_left_out)
+   show(NULL, ud);
+  h->errors_left_out = 1;
+  h->errors_lines = HOST_ERRORS_TURN_LINES;     /* a shorter line later is not shown out of its place */
+  return;
+ }
+ h->errors_lines++;
+ h->errors_bytes += n;
+ h->errors_shown = 1;
+ show(line, ud);
+}
+
+/**
+ * host_errors_say - Show the first @n bytes of the line read so far as a line, and keep what stands after them.
+ *
+ * A line with nothing to read in it shows nothing.  With no @show the words are dropped.
+ */
+static void host_errors_say(wpe_host *h, size_t n, wpe_host_errors_fn show, void *ud)
+{
+ char part[HOST_ERRORS_LINE_MAX];
+ size_t shown = n;
+
+ if (shown && h->errors_line[shown - 1] == '\r')
+  shown--;
+ if (show && !host_errors_blank(h->errors_line, shown)) {
+  memcpy(part, h->errors_line, shown);
+  part[shown] = '\0';
+  host_errors_bounded(h, part, shown, show, ud);
+ }
+ h->errors_len -= n;
+ memmove(h->errors_line, h->errors_line + n, h->errors_len);
+}
+
+/** host_errors_line_end - The line of the error words is whole: show it, or what of it was not shown yet. */
+static void host_errors_line_end(wpe_host *h, wpe_host_errors_fn show, void *ud)
+{
+ host_errors_say(h, h->errors_len, show, ud);
+ h->errors_parts = 0;
+}
+
+/** wpe_host_errors_part_wait_ms - See we_ai_host.h. */
+long wpe_host_errors_part_wait_ms(const wpe_host *h)
+{
+ int doubled;
+
+ if (!h || h->errors_left_out || host_errors_whole(h) == 0)
+  return 0;
+ doubled = h->errors_parts < HOST_ERRORS_QUIET_DOUBLE ? h->errors_parts : HOST_ERRORS_QUIET_DOUBLE;
+ return HOST_ERRORS_QUIET_MS << doubled;
+}
+
+/** wpe_host_errors_part - See we_ai_host.h. */
+void wpe_host_errors_part(wpe_host *h, wpe_host_errors_fn show, void *ud)
+{
+ size_t n = h ? host_errors_whole(h) : 0;
+
+ if (n == 0)
+  return;
+ host_errors_say(h, n, show, ud);
+ h->errors_parts++;
+}
+
+/** wpe_host_errors_left_out - See we_ai_host.h. */
+int wpe_host_errors_left_out(const wpe_host *h)
+{
+ return h && h->errors_left_out;
+}
+
+/** host_errors_take - Cut what was read into lines; a line longer than the room for one is shown in parts. */
+static void host_errors_take(wpe_host *h, const char *buf, size_t n, wpe_host_errors_fn show, void *ud)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++) {
+  if (buf[i] == '\n') {
+   host_errors_line_end(h, show, ud);
+   continue;
+  }
+  if (h->errors_len + 1 >= sizeof h->errors_line)
+   host_errors_say(h, host_errors_whole(h), show, ud);
+  h->errors_line[h->errors_len++] = buf[i] ? buf[i] : '?';
+ }
+}
+
+/** wpe_host_errors_read - See we_ai_host.h. */
+int wpe_host_errors_read(wpe_host *h, wpe_host_errors_fn show, void *ud)
+{
+ char buf[HOST_ERRORS_READ];
+ ssize_t n;
+
+ if (!h || h->child.command_errors_fd == WPE_CHILD_NO_FD)
+  return 0;
+ n = wpe_child_command_errors(&h->child, buf, sizeof buf);
+ if (n > 0) {
+  host_errors_take(h, buf, (size_t)n, show, ud);
+  return 1;
+ }
+ if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+  host_errors_line_end(h, show, ud);       /* nothing can follow a last word */
+  host_errors_close(h);
+ }
+ return 0;
+}
+
+/** wpe_host_errors_drain - See we_ai_host.h. */
+void wpe_host_errors_drain(wpe_host *h, wpe_host_errors_fn show, void *ud)
+{
+ int i;
+
+ if (!h)
+  return;
+ for (i = 0; i < HOST_ERRORS_DRAIN_READS && h->child.command_errors_fd != WPE_CHILD_NO_FD; i++)
+  (void)wpe_host_errors_read(h, show, ud); /* a read of the sandbox's words alone says EAGAIN with more behind it */
+ host_errors_line_end(h, show, ud);       /* a last word with no line break */
+}
+
+/** wpe_host_errors_turn - See we_ai_host.h. */
+void wpe_host_errors_turn(wpe_host *h)
+{
+ if (!h)
+  return;
+ h->errors_lines = 0;
+ h->errors_bytes = 0;
+ h->errors_left_out = 0;
+}
 
 /**
  * wpe_host_last_output_ms - When the engine last said anything this turn.
@@ -2579,16 +2770,18 @@ void wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud)
 }
 
 /**
- * host_say_ended_at_start - The sentence for an engine that ended before it wrote a word.
- * @fmt, @num: how it ended ("exit status %d", "killed by signal %d"); @why/@n: receive the sentence.
+ * host_say_ended_at_start - The sentence for an engine that ended before its first event.
+ * @h: the session; @how: how it ended ("exit status %d", "killed by signal %d"); @why/@n: receive the sentence.
  *
- * What the user gets: the status the engine ended with, and, for the built-in engine, that its version may
- * not know an option the editor gives it (the engine's complaint goes to a stream the editor does not
- * show).  A command of your own is not given options, so the hint is left out.
+ * What the user gets: the status the engine ended with.  When it wrote error words, the sentence points at them
+ * (they are in the pane above it).  When it wrote none, the built-in engine is also said to have a version that
+ * may not know an option the editor gives it; a command of your own is not given options, so that is left out.
  */
-static void host_say_ended_at_start(char *why, size_t n, const char *how)
+static void host_say_ended_at_start(const wpe_host *h, char *why, size_t n, const char *how)
 {
- if (wpe_host_command())
+ if (h->errors_shown)
+  (void)wpe_fmt_shown(why, n, "it ended at its start (%s); what it wrote is above", how);
+ else if (wpe_host_command())
   (void)wpe_fmt_shown(why, n, "it ended at its start with no word of its own (%s)", how);
  else
   (void)wpe_fmt_shown(why, n, "it ended at its start with no word of its own (%s); its version may not "
@@ -2626,7 +2819,7 @@ int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
  status = h->exit_status;
  if (!WIFEXITED(status)) {
   (void)WPE_FMT_SHOWN(how, "killed by signal %d", WTERMSIG(status));
-  host_say_ended_at_start(why, n, how);
+  host_say_ended_at_start(h, why, n, how);
   return 1;
  }
  if (WEXITSTATUS(status) == HOST_EXIT_NOT_FOUND) {
@@ -2635,7 +2828,7 @@ int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
   wpe_fmt_shown(why, n, "the program cannot be run (exit %d)", HOST_EXIT_NOT_EXECUTABLE);
  } else {
   (void)WPE_FMT_SHOWN(how, "exit status %d", WEXITSTATUS(status));
-  host_say_ended_at_start(why, n, how);
+  host_say_ended_at_start(h, why, n, how);
  }
  return 1;
 }
@@ -2644,18 +2837,43 @@ int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 
 /**
  * host_farewell_read - Read and drop what an engine still says while it ends.
- * @fd: its output, closed here when it has no more; @data: unused.
+ * @fd: a stream of its, closed here when it has no more; @data: a long of its own, the bytes still read.
  *
- * A program that writes a last line to a pipe nobody reads dies there, before it has saved anything.
+ * A program that writes a last line to a pipe nobody reads dies there, before it has saved anything.  One that
+ * was left behind and writes without end is not read for ever: the editor would use a core for it.
  */
 static void host_farewell_read(int fd, void *data)
 {
+ long *left = data;
  char buf[4096];
  ssize_t n = read(fd, buf, sizeof buf);
 
- (void)data;
- if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR))) return;
+ if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+ if (n > 0)
+  *left -= (long)n;
+ if (n > 0 && *left > 0) return;
  wpe_fd_close(fd);
+ free(left);
+}
+
+/**
+ * host_farewell_begin_read - Give a stream of an ending engine to host_farewell_read.
+ * Return: 1 when it was taken, 0 when the caller still has it to close.
+ */
+static int host_farewell_begin_read(int fd)
+{
+ long *left;
+
+ if (fd < 0)
+  return 0;
+ left = malloc(sizeof *left);
+ if (!left)
+  return 0;
+ *left = HOST_FAREWELL_BYTES;
+ if (wpe_fd_add(fd, POLLIN, host_farewell_read, left) == 0)
+  return 1;
+ free(left);
+ return 0;
 }
 
 /**
@@ -2676,8 +2894,11 @@ void wpe_host_free(wpe_host *h, int at_rest)
  if (!h) return;
  at_rest = at_rest && h->child.pid > 0;
  wpe_fd_close(h->in_fd);
- if (!at_rest || wpe_fd_add(h->out_fd, POLLIN, host_farewell_read, NULL) != 0)
+ if (!at_rest || !host_farewell_begin_read(h->out_fd))
   wpe_fd_close(h->out_fd);
+ if (at_rest && host_farewell_begin_read(h->child.command_errors_fd))
+  h->child.command_errors_fd = WPE_CHILD_NO_FD;     /* the farewell reader closes it */
+ host_errors_close(h);
  wpe_child_end_detached(&h->child, at_rest ? WPE_CHILD_NO_SIGNAL : SIGTERM);
  wpe_http_stream_free(&h->hs);
  host_announced_discard(h);

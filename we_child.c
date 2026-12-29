@@ -1205,6 +1205,50 @@ void wpe_child_helper_stream_line(const char *text, size_t len)
  wpe_child_trace_note(line);
 }
 
+/** wpe_child_sandbox_words - The sandbox's words @text into the trace, one line per line. */
+static void wpe_child_sandbox_words(const char *text, size_t len)
+{
+ size_t start = 0, i;
+
+ for (i = 0; i < len; i++)
+  if (text[i] == '\n')
+  {
+   wpe_child_helper_stream_line(text + start, i - start);
+   start = i + 1;
+  }
+ wpe_child_helper_stream_line(text + start, len - start);
+}
+
+ssize_t wpe_child_command_errors(WpeChild *c, char *buf, size_t max)
+{
+ const char *mark;
+ size_t before, after;
+ ssize_t n;
+
+ if (c->command_errors_fd == WPE_CHILD_NO_FD)
+ {
+  errno = EBADF;
+  return(-1);
+ }
+ do
+  n = read(c->command_errors_fd, buf, max);
+ while (n < 0 && errno == EINTR);
+ if (n <= 0 || !c->errors_mark_due)
+  return(n);
+ mark = memchr(buf, WPE_CONTAIN_ERRORS_MARK, (size_t)n);
+ before = mark ? (size_t)(mark - buf) : (size_t)n;
+ wpe_child_sandbox_words(buf, before);
+ c->errors_mark_due = !mark;
+ after = mark ? (size_t)n - before - 1 : 0;
+ if (after == 0)
+ {
+  errno = EAGAIN;
+  return(-1);
+ }
+ memmove(buf, mark + 1, after);
+ return((ssize_t)after);
+}
+
 /**
  * wpe_child_helper_stream_trace - Send the sandbox's own words to the trace.
  * @c: a child whose end was reported; its err_fd is the helper stream.
@@ -1219,18 +1263,12 @@ static void wpe_child_helper_stream_trace(WpeChild *c)
 {
  char buf[WPE_CHILD_HELPER_STREAM_MAX];
  char note[sizeof WPE_CHILD_HELPER_DROPPED + 24];
- size_t kept, dropped, start = 0, i;
+ size_t kept, dropped;
 
  if (!c->helper_stream || c->err_fd == WPE_CHILD_NO_FD)
   return;
  kept = wpe_child_helper_stream_take(c->err_fd, buf, sizeof buf, &dropped);
- for (i = 0; i < kept; i++)
-  if (buf[i] == '\n')
-  {
-   wpe_child_helper_stream_line(buf + start, i - start);
-   start = i + 1;
-  }
- wpe_child_helper_stream_line(buf + start, kept - start);
+ wpe_child_sandbox_words(buf, kept);
  if (dropped > 0)
  {
   WPE_FMT_SHOWN(note, "%s%lu", WPE_CHILD_HELPER_DROPPED, (unsigned long)dropped);
@@ -2930,7 +2968,7 @@ static int wpe_child_spec_parts_stderr(const WpeChildSpec *spec)
 /** wpe_child_spec_wants_err_pipe - Does stderr get a pipe of its own? */
 static int wpe_child_spec_wants_err_pipe(const WpeChildSpec *spec)
 {
- if (wpe_child_spec_parts_stderr(spec))
+ if (wpe_child_spec_parts_stderr(spec) || spec->command_stderr_pipe)
   return(1);
  return(!spec->stderr_to_stdout && !spec->stderr_to_null &&
         !spec->stderr_inherit);
@@ -4530,6 +4568,25 @@ static int wpe_child_keep_end(int mine, int theirs)
 }
 
 /**
+ * wpe_child_take_errors_end - The editor's end of the standard error pipe: the
+ * command's own stream where the spec asks for it, else err_fd.
+ * @c: the child; @p: the pipes; @spec: the start.
+ */
+static void wpe_child_take_errors_end(WpeChild *c, int (*p)[2], const WpeChildSpec *spec)
+{
+ int fd = wpe_child_keep_end(p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_RD],
+                             p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_WR]);
+
+ if (!spec->command_stderr_pipe)
+ {
+  c->err_fd = fd;
+  return;
+ }
+ c->command_errors_fd = fd;
+ c->errors_mark_due = spec->contain && spec->contain->errors_marked;
+}
+
+/**
  * wpe_child_take_ends - In the parent: the editor's ends of the pipes.
  * @c: the child; @p: the pipes, all closed or handed over afterwards.
  */
@@ -4540,8 +4597,7 @@ static void wpe_child_take_ends(WpeChild *c, int (*p)[2], const WpeChildSpec *sp
                                p[WPE_CHILD_P_IN][WPE_CHILD_PIPE_RD]);
  c->out_fd = wpe_child_keep_end(p[WPE_CHILD_P_OUT][WPE_CHILD_PIPE_RD],
                                 p[WPE_CHILD_P_OUT][WPE_CHILD_PIPE_WR]);
- c->err_fd = wpe_child_keep_end(p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_RD],
-                                p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_WR]);
+ wpe_child_take_errors_end(c, p, spec);
 }
 
 /**
@@ -4559,7 +4615,7 @@ static void wpe_child_reset(WpeChild *c)
 {
  memset(c, 0, sizeof *c);
  c->in_fd = c->out_fd = c->err_fd = c->pty_fd = WPE_CHILD_NO_FD;
- c->ctl_fd = WPE_CHILD_NO_FD;
+ c->ctl_fd = c->command_errors_fd = WPE_CHILD_NO_FD;
  c->end_stage = WPE_CHILD_END_NONE;
 }
 
@@ -4581,6 +4637,7 @@ static void wpe_child_drop_ends(WpeChild *c)
  wpe_child_close_fd(c->in_fd);
  wpe_child_close_fd(c->out_fd);
  wpe_child_close_fd(c->err_fd);
+ wpe_child_close_fd(c->command_errors_fd);
  wpe_child_close_fd(c->pty_fd);
  wpe_child_close_fd(c->ctl_fd);
  wpe_child_places_drop(c);

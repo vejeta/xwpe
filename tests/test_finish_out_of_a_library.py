@@ -20,6 +20,7 @@ from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
 DOWN = "\033OB"
+F8 = "\033[19~"
 OUTERMOST = "Finish function: not meaningful in the outermost frame."
 START_S, STOP_S = 90, 20
 
@@ -331,6 +332,29 @@ def test_after_a_finish_cut_short_by_a_breakpoint_run_goes_to_the_end(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() == CUT_MIDDLE, START_S, what="the stop in middle()"), _text(w)
         w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == CUT_INNER, STOP_S, what="the breakpoint on the way"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "after 6" in _text(w), STOP_S, what="the program's end"), \
+            "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
+
+
+# @scenario SC-debug-181
+def test_after_a_step_over_cut_short_by_a_breakpoint_run_goes_to_the_end(tmp_path):
+    """F8 over a call with a breakpoint in it stops there; Run then goes to the program's end, and
+    does not stop again where the step would have ended."""
+    session, _, _ = _session(tmp_path, "lldb-dap", {"rs": (RUST_CUT, CUT_INNER, ())})
+    with session as w:
+        for _ in range(CUT_INNER - 1):
+            w.key(DOWN, delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        for _ in range(CUT_MIDDLE - CUT_INNER):
+            w.key(DOWN, delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == CUT_MIDDLE, START_S, what="the stop in middle()"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == CUT_MIDDLE + 1, STOP_S, what="the call of inner()"), _text(w)
+        w.key(F8, delay=0.5)
         assert wait_until(w, lambda: w.mark_line() == CUT_INNER, STOP_S, what="the breakpoint on the way"), _text(w)
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: "after 6" in _text(w), STOP_S, what="the program's end"), \

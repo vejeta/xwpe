@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
+  the review's commit and the assistant's git work now use the name and address
+  your own git would use; before, they could commit as somebody else without a
+  word.  Only the name and address settings are taken from them, nothing that
+  runs a program.  Rows: tests/test_ai_contain_identity.py.
 * On macOS and the BSDs, and on Linux when it came from another disk, r wrote an
   old text over a file of yours that a command had moved in its place, and only
   the way back still had yours.  Your file goes into the wastebasket first, or
@@ -27,6 +32,13 @@ Bugs fixed in 1.6.x:
   wastebasket at all and left the new files where they were.  A file you moved, or
   copied with its date, over a tracked one, from another disk too, goes into the
   wastebasket and is named.  Rows: tests/test_ai_revert_basket.py.
+* Rust under lldb-dap, a program with several threads: when two of them came to
+  breakpoints at the same moment, or one came to another breakpoint while you
+  stepped, a hit could be passed by.  The next Run, F7, F8, Finish or Go to
+  cursor now shows it before the program goes on, and the row says so.
+* Rust under lldb-dap: after a breakpoint cut F8, F7 or Finish short, Run, or a
+  step in another thread, could stop again where that step would have ended.
+  It goes to where you asked now.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.
@@ -4077,6 +4089,12 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* What the hosted engine writes on its error stream ("Please run /login") now
+  stands in the assistant's pane as the engine's own words, so a session that
+  ends at its start says why.  A word with no line end ("Password:") is shown
+  after a short silence, and an engine that writes there without end is cut
+  after 20 lines a turn and does not keep the editor busy.
 
 * A long name in a language server's list (workspace symbols, code lenses) is
   cut on a whole letter and ends in the cut mark, with the file and line after

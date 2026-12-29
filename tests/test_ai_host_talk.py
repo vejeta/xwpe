@@ -13,10 +13,12 @@ import fcntl
 import glob
 import json
 import os
+import signal
 
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
 from test_ai_host_web_switch import WORD as STAND_WORD, Stand
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
@@ -42,6 +44,12 @@ if "--resume" in sys.argv and mode in ("unknown", "loggedout", "silent"):
     if words:
         sys.stderr.write(words + "\n")
     sys.exit(1)
+if mode == "blank":                  # it writes nothing that can be read, and ends
+    sys.stderr.write(" \t \n   ")
+    sys.exit(1)
+if mode == "login":                  # it gives its reason on the error stream, with no line break, and ends
+    sys.stderr.write("Please run /login \x01\x1b[31mred\x1b[0m")
+    sys.exit(1)
 if mode == "noisy":                  # a megabyte on the error stream, and it goes on working
     for i in range(10000):
         sys.stderr.write("noise %05d " % i + "z" * 90 + "\n")
@@ -51,6 +59,16 @@ if mode == "noisy":                  # a megabyte on the error stream, and it go
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+
+def errors(moment):                  # what a row gave for this moment, to the error stream; None waits at the gate
+    if not os.path.exists(out(moment + ".json")):
+        return
+    for part in json.load(open(out(moment + ".json"))):
+        if part is None:
+            open(out("gate.fifo")).read()
+        else:
+            os.write(2, part.encode("latin-1"))
 
 
 n = 0
@@ -65,6 +83,27 @@ for line in sys.stdin:
         open(out("gate.fifo")).read()
     emit({"type": "system", "subtype": "init",
           "session_id": "33333333-3333-4333-8333-333333333333" if mode == "newword" else SESSION_WORD[ENGINE_TAG]})
+    if mode == "errwait":                         # a word on the error stream, in a turn that stays open
+        sys.stderr.write("WORDS-WHILE-AT-WORK\n"); sys.stderr.flush()
+        open(out("gate.fifo")).read()
+    errors("turn")
+    if mode == "leaves":                          # a program of its own that goes on writing without end when the engine is gone
+        import subprocess
+        left = subprocess.Popen(["yes", "left behind"], stdin=subprocess.DEVNULL, stdout=2, start_new_session=True)
+        with open(out("left.pid"), "w") as f:
+            f.write(str(left.pid))
+    if mode == "flood":                           # a megabyte of lines in one turn
+        for i in range(10000):
+            sys.stderr.write("flood-%05d " % i + "z" * 90 + "\n")
+        sys.stderr.flush()
+    if mode == "chatty":                          # more lines than a turn shows, then lines longer than its bytes hold
+        for i in range(30):
+            sys.stderr.write(("short%d-%02d\n" % (n, i)) if n == 1 else ("wide%02d " % i + "w" * 990 + "\n"))
+        sys.stderr.flush()
+    if mode == "endless":                         # it writes without end and the turn never ends
+        os.set_inheritable(os.dup(1), True)       # the events' stream stays open: the turn does not end
+        os.dup2(2, 1)                             # `yes` writes faster than any reader: the pipe is never empty
+        os.execvp("yes", ["yes", "endless words " + "e" * 80])
     if mode == "read":
         given = {"file_path": os.path.join(os.getcwd(), "notes.txt")}
         emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": given}]}})
@@ -100,6 +139,12 @@ for line in sys.stdin:
         sys.stdout.write(result + "\n"); sys.stdout.flush()
     else:
         sys.stdout.write(result + "\n"); sys.stdout.flush()
+    errors("rest")
+    if mode == "noted":
+        open(out("written.txt"), "w").close()     # the turn's words and events are all in their pipes
+if os.path.exists(out("bye.json")):               # the session is over: a last word, and then it saves
+    errors("bye")
+    open(out("saved.txt"), "w").write("saved")
 '''
 ONE_WORD = "11111111-1111-4111-8111-111111111111"
 NEW_WORD = "33333333-3333-4333-8333-333333333333"      # what the stand-in gives in mode "newword": a session of its own
@@ -384,6 +429,10 @@ def _wait_for_this_end(s, ws, earlier):
                       what="the session to end"), "the session did not end:\n" + "\n".join(s.display())
 
 
+# What the stand-in writes on its error stream in each mode that writes something.
+ENGINE_REASON = {"unknown": "No conversation found", "loggedout": "Please run /login"}
+
+
 def _declined_resume(tmp_path, mode):
     """A first talk, then /resume with a stand-in that fails in @mode before its first event, with an exit that is not 0:
     the pane says the conversation could not be gone on with now, whatever the engine wrote on its error stream.
@@ -396,9 +445,10 @@ def _declined_resume(tmp_path, mode):
         _type_goal(s, RESUME)
         _wait_for_this_end(s, ws, earlier)
         # The lines come in one burst and scroll the first ones out of the small pane: read its history.
-        screen = "\n".join(pane_text_with_history(s, [DECLINED_WORDS]))
+        said = ENGINE_REASON.get(mode, "")
+        screen = "\n".join(pane_text_with_history(s, [DECLINED_WORDS] + ([said] if said else [])))
         assert DECLINED_WORDS in " ".join(screen.split()), "the pane does not say it:\n" + screen
-        assert "No conversation" not in screen and "Please run" not in screen, "the engine's own words reached the pane"
+        assert said in " ".join(screen.split()), "the engine's own words are not in the pane:\n" + screen
     (path, after), = _talk_of_the_engine(ws)
     assert after == before, "a failed try changed the talk"
     return ws, before, after
@@ -512,8 +562,9 @@ def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
 # @scenario SC-ai-agent-51
 @pytest.mark.parametrize("mode", ["warnmid", "warnbefore", "warnnone", "forge"])
 def test_what_is_written_on_the_error_stream_is_never_the_engines_event_or_a_word_of_the_talk(tmp_path, mode):
-    """The engine's error stream goes nowhere: a warning in the middle of a long event or before one cannot cut it, and
-    a program the engine starts cannot put an event of its own (an answer, a result) into the engine's mouth."""
+    """The engine's error stream is a stream of its own: a warning in the middle of a long event or before one cannot
+    cut it, and a program the engine starts cannot put an event of its own (an answer, a result) into the engine's
+    mouth."""
     ws = tmp_path
     (ws / "notes.txt").write_text("ordinary notes\n")
     _mode(ws, mode)
@@ -524,6 +575,267 @@ def test_what_is_written_on_the_error_stream_is_never_the_engines_event_or_a_wor
     texts = json.dumps(_talk_of_the_engine(ws))
     assert "FORGED" not in texts and "something is old" not in texts and "loading" not in texts, \
         "a word of the error stream is in the talk: %s" % texts
+
+
+# What the pane says where a turn's error words are cut.
+LEFT_OUT = "more of the engine's error words was left out"
+
+
+def _turn_cut(s, ws, goal, word, answer):
+    """A turn whose error words are more than it shows: @word of them takes the "you:" and answer lines out of
+    view, so the turn is over when its answer is kept and the cut is said."""
+    _type_goal(s, goal, word)
+    assert wait_until(s, lambda: answer in json.dumps(_talk_of_the_engine(ws)) and LEFT_OUT in _shown(s), WAIT_S,
+                      what="the turn and its cut words"), "\n".join(s.display())
+
+
+def _pane(s, *needles):
+    """The pane's whole text, paged back until every one of @needles is in view."""
+    return " ".join("\n".join(pane_text_with_history(s, list(needles))).split())
+
+
+# @scenario SC-ai-agent-51
+def test_a_line_on_the_error_stream_is_shown_while_the_turn_it_ends_not_goes_on(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "errwait")
+    os.mkfifo(str(ws / "gate.fifo"))
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL, "WORDS-WHILE-AT-WORK")
+        assert wait_screen(s, "WORDS-WHILE-AT-WORK", tmo=WAIT_S), \
+            "the engine's words are not shown while it works:\n" + "\n".join(s.display())
+        assert "ANSWER-1" not in _shown(s), "\n".join(s.display())
+        _release(s, ws / "gate.fifo")
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "the turn did not go on:\n" + "\n".join(s.display())
+    assert "WORDS-WHILE" not in json.dumps(_talk_of_the_engine(ws)), "the words are in the talk"
+
+
+# @scenario SC-ai-agent-51
+def test_an_event_written_on_the_error_stream_is_shown_as_text(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "forge")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _session(s, GOAL, "ANSWER-1")
+        text = _pane(s, '"subtype": "success"', "FORGED words")
+        assert '"subtype": "success"' in text and "FORGED words" in text, text
+
+
+# @scenario SC-ai-agent-51
+def test_a_megabyte_of_error_words_in_a_turn_is_cut_and_the_turn_ends(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "flood")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _turn_cut(s, ws, GOAL, "flood-000", "ANSWER-1")
+        text = _pane(s, "flood-00000", "flood-00019", LEFT_OUT)
+        assert "flood-00000" in text and "flood-00019" in text and LEFT_OUT in text, text
+        assert "flood-00020" not in text and "flood-09999" not in text, text
+        assert text.count(LEFT_OUT) == 1, text
+    assert "flood-0" not in (ws / "h_one.trace").read_text(), "the trace holds the engine's words"
+
+
+# @scenario SC-ai-agent-51
+def test_each_turn_has_its_own_bound_of_lines_and_bytes(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "chatty")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _turn_cut(s, ws, GOAL, "short1-", "ANSWER-1")
+        _turn_cut(s, ws, SECOND, "wwwwwwww", "ANSWER-2")
+        text = _pane(s, "short1-00", "short1-19", "wide00", "wide03")
+        assert "short1-19" in text and "short1-20" not in text, text
+        assert "wide03" in text and "wide04" not in text, text
+        assert text.count(LEFT_OUT) == 2, text
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("force", ["", "none", "no-bwrap"])
+def test_why_an_engine_ended_at_its_start_is_shown_in_its_own_words(tmp_path, force):
+    """The words have no line break and control bytes: they are shown whole before the line that says how it
+    ended, in a sandbox, under the start without bubblewrap and with no sandbox at all."""
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "login")
+    extra = {"XWPE_AI_CONTAIN_FORCE": force} if force else {}
+    trace = ws / "h_one.trace"
+    shown = "Please run /login ^A^[[31mred^[[0m"
+    ended = "it ended at its start (exit status 1); what it wrote is above"
+    with _editor(ws, env_extra=_env(ws, "one", extra=extra)) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("g")
+        assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
+        s.key(GOAL)
+        s.key("\r", delay=0.5)
+
+        def over():
+            return trace.exists() and "host end notice=" in trace.read_text()
+        assert wait_until(s, over, WAIT_S, what="the end of the session"), "\n".join(s.display())
+        text = _pane(s, shown, ended)
+        assert shown in text and ended in text, text
+        assert text.index(shown) < text.index(ended), text
+
+
+# @scenario SC-ai-agent-51
+def test_keys_answer_while_an_engine_writes_error_words_without_end(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "endless")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL, "endless words")
+        assert wait_screen(s, "endless words", tmo=WAIT_S), "\n".join(s.display())
+        s.key("\x1b")
+        assert wait_until(s, lambda: "interrupting" in _shown(s), WAIT_S, what="Esc to be taken"), \
+            "\n".join(s.display())
+
+
+def _error_steps(ws, moment, *parts):
+    """What the stand-in writes on its error stream at @moment ("turn", "rest" after its answer, "bye" when the
+    session is over): text as Latin-1 bytes, None waits at the gate."""
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    if not (ws / "gate.fifo").exists():
+        os.mkfifo(str(ws / "gate.fifo"))
+    (ws / (moment + ".json")).write_text(json.dumps(parts))
+
+
+# @scenario SC-ai-agent-51
+def test_words_with_no_line_end_are_shown_after_a_short_silence_and_only_once(tmp_path):
+    ws = tmp_path
+    _mode(ws, "")
+    _error_steps(ws, "turn", "Password:", None, " was-given\n")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL, "Password:")
+        assert wait_screen(s, "Password:", tmo=WAIT_S), "a word that waits is not shown:\n" + "\n".join(s.display())
+        assert "ANSWER-1" not in _shown(s), "\n".join(s.display())
+        _release(s, ws / "gate.fifo")
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "\n".join(s.display())
+        text = _pane(s, "Password:", "was-given")
+        assert text.count("Password:") == 1 and text.count("was-given") == 1, text
+
+
+# @scenario SC-ai-agent-51
+def test_a_letter_of_several_bytes_is_never_shown_in_halves(tmp_path):
+    """The silence can fall inside a letter, and the longest line of the reader can end inside one."""
+    ws = tmp_path
+    _mode(ws, "")
+    accented = "\u00e9".encode().decode("latin-1")
+    long_line = "word " * 204 + "ab" + accented + " tail-of-it\n"      # 1022 bytes stand before the accented letter
+    _error_steps(ws, "turn", "half " + accented[0], None, accented[1] + " whole\n", long_line)
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL, "half")
+        assert wait_screen(s, "half", tmo=WAIT_S), "\n".join(s.display())
+        _release(s, ws / "gate.fifo")
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "\n".join(s.display())
+        text = _pane(s, "whole", "tail-of-it")
+        assert "\u00e9 whole" in text and "\u00e9 tail-of-it" in text, text
+        assert "\\xc3" not in text and "\\xa9" not in text, text
+
+
+# @scenario SC-ai-agent-51
+def test_a_slow_row_of_dots_does_not_use_up_the_lines_of_the_turn(tmp_path):
+    """Each part of one line that was shown makes the next wait longer: the dots are not a row each, and the words
+    that matter after them still have their place."""
+    ws = tmp_path
+    _mode(ws, "")
+    _error_steps(ws, "turn", *([".", None] * 8 + ["\n", "THE-REASON\n"]))
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL)
+        for _dot in range(8):
+            s._drain(0.7)                         # longer than the first silence, shorter than the doubled ones
+            _release(s, ws / "gate.fifo")
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "\n".join(s.display())
+        dots = [r for r in s.display() if "| ." in r]
+        assert "THE-REASON" in _shown(s) and 1 <= len(dots) <= 4, "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+def test_words_written_before_the_answer_stand_before_it(tmp_path):
+    """The editor is held while the engine writes its words and then its whole turn, so it finds both at once."""
+    ws = tmp_path
+    _mode(ws, "noted")
+    _error_steps(ws, "turn", "READY-WORD\n", None, "FIRST-WORDS\nhalf-a-word")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL, "READY-WORD")
+        assert wait_screen(s, "READY-WORD", tmo=WAIT_S), "\n".join(s.display())
+        os.kill(s.proc.pid, signal.SIGSTOP)
+        try:
+            with open(str(ws / "gate.fifo"), "w") as gate:
+                gate.write("go\n")
+            written = wait_until(s, (ws / "written.txt").exists, WAIT_S, what="the turn to be in the pipes")
+        finally:
+            os.kill(s.proc.pid, signal.SIGCONT)
+        assert written, "the stand-in did not end its turn"
+        assert wait_screen(s, "turn complete", tmo=WAIT_S), "\n".join(s.display())
+        text = _pane(s, "FIRST-WORDS", "half-a-word", "ANSWER-1", "turn complete")
+        assert text.index("FIRST-WORDS") < text.index("ANSWER-1"), text
+        assert text.index("half-a-word") < text.index("turn complete"), text
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_writes_only_blanks_and_ends_is_not_said_to_have_written(tmp_path):
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "blank")
+    trace = ws / "h_one.trace"
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("g")
+        assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
+        s.key(GOAL)
+        s.key("\r", delay=0.5)
+        assert wait_until(s, lambda: trace.exists() and "host end notice=" in trace.read_text(), WAIT_S,
+                          what="the end of the session"), "\n".join(s.display())
+        text = _pane(s, "with no word of its own (exit status 1)")
+        assert "with no word of its own (exit status 1)" in text, text
+
+
+def _processor_share(s, seconds):
+    """How much of one core the editor used while @seconds went by."""
+    before = procinfo.cpu_seconds(s.proc.pid)
+    s._drain(seconds)
+    return (procinfo.cpu_seconds(s.proc.pid) - before) / seconds
+
+
+# @scenario SC-ai-agent-51
+def test_a_program_that_writes_without_end_uses_no_core_of_the_editor_and_is_let_go_with_the_session(tmp_path):
+    """The engine leaves a program behind that writes on its error stream for ever: the editor drops the words at its
+    ease while the session rests, and when the session is over it does not go on reading them."""
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, "leaves")
+    with _editor(ws, env_extra=_env(ws, "one", extra={"XWPE_AI_CONTAIN_FORCE": "none"})) as s:
+        _type_goal(s, GOAL, LEFT_OUT)
+        assert wait_until(s, lambda: (ws / "left.pid").exists() and "ANSWER-1" in json.dumps(_talk_of_the_engine(ws)),
+                          WAIT_S, what="the turn"), "\n".join(s.display())
+        left = int((ws / "left.pid").read_text())
+        assert gui_owner.process_running(left), "the stand-in left nothing behind"
+        share = _processor_share(s, 3)
+        assert share < 0.5, "the editor used %d %% of a core for words it drops" % (share * 100)
+        s.key(ALT.AI)
+        s.key("g")
+        assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
+        s.key("\x1b")
+        assert wait_until(s, lambda: "session ended" in _shown(s), WAIT_S, what="the session's end"), \
+            "\n".join(s.display())
+        assert wait_until(s, lambda: not gui_owner.process_running(left), WAIT_S, what="the writer to be let go"), \
+            "the editor still reads a program of a session that is over"
+
+
+# @scenario SC-ai-agent-51
+def test_a_last_word_on_the_error_stream_does_not_kill_an_engine_that_still_saves(tmp_path):
+    ws = tmp_path
+    _mode(ws, "")
+    _error_steps(ws, "bye", *["a last word\n"] * 5)
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _session(s, GOAL, "ANSWER-1")
+        s.key(ALT.AI)
+        s.key("g")
+        assert wait_until(s, lambda: TASK_BOX in _shown(s), WAIT_S, what="the task box"), "\n".join(s.display())
+        s.key("\x1b")
+        assert wait_until(s, lambda: (ws / "saved.txt").exists(), WAIT_S, what="the engine to save"), \
+            "\n".join(s.display())
 
 
 # @scenario SC-ai-agent-51
