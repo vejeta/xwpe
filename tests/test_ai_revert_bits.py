@@ -23,7 +23,7 @@ from test_ai_changeset import ORIG
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import ALT_X, AT_THE_START, Ws
-from wpe_driver import OwnWaySession, pane_text_with_history, wait_screen, wait_until
+from wpe_driver import OwnWaySession, pane_text_with_history, wait_file_question, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
@@ -392,10 +392,10 @@ def test_a_file_he_kept_is_not_in_all(tmp_path, git):
     with ws.start() as s:
         _reviewed(ws)
         ws.answer("f")
-        assert wait_screen(s, "a.txt ?  y = keep", 20), shown(s)
+        assert wait_file_question(s, "a.txt"), shown(s)
         s._drain(1.6)                         # past the quiet second of the question
         s.key("y", delay=0.8)
-        assert wait_screen(s, "b.txt ?  y = keep", 20), shown(s)
+        assert wait_file_question(s, "b.txt"), shown(s)
         s._drain(1.6)
         s.key("\033", delay=0.8)
         _open_again(ws)
@@ -768,7 +768,7 @@ def test_the_runs_new_file_in_a_folder_it_closed_is_named_and_kept(tmp_path, git
         with ws.start() as s:
             _reviewed(ws)
             ws.answer("f")
-            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            assert wait_file_question(s, "d"), shown(s)
             s._drain(1.6)                     # past the quiet second of the question
             s.key("n", delay=0.8)
             ws.opens(count=2)
@@ -789,7 +789,7 @@ def test_the_reverts_own_opening_is_not_taken_for_his(tmp_path):
         with ws.start() as s:
             _reviewed(ws)
             ws.answer("f")
-            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            assert wait_file_question(s, "d"), shown(s)
             s._drain(1.6)                     # past the quiet second of the question
             s.key("n", delay=0.8)
             ws.opens(count=2)
@@ -861,7 +861,7 @@ def test_a_folder_the_run_made_and_closed_is_named_and_shown_before_it_goes(tmp_
                 assert "new:1: [AI] new folder, closed" in _reviewed(ws), shown(s)
             if how == "f":
                 ws.answer("f")
-                assert wait_screen(s, "new ?  y = keep  n = revert", 20), shown(s)
+                assert wait_file_question(s, "new"), shown(s)
                 s._drain(1.6)                 # past the quiet second of the question
                 s.key("n", delay=0.8)
                 ws.opens(count=2)
@@ -906,7 +906,7 @@ def test_a_closed_new_folder_is_never_in_all(tmp_path, where, made):
             assert name + ":1: [AI] new folder, closed" in _reviewed(ws), shown(s)
             if where == "empty":
                 ws.answer("f")
-                assert wait_screen(s, "?  y = keep  n = revert", 20), shown(s)
+                assert wait_file_question(s, ""), shown(s)
                 s._drain(1.6)                 # past the quiet second of the question
                 s.key("y" if "b.txt ?" in shown(s) else "n", delay=0.8)
                 s._drain(1.6)
@@ -931,7 +931,7 @@ def test_f_opens_a_folder_and_then_asks_about_what_is_in_it(tmp_path):
             reviews = 1
             _reviewed(ws)
             ws.answer("f")
-            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            assert wait_file_question(s, "d"), shown(s)
             s._drain(1.6)                     # past the quiet second of the question
             s.key("n", delay=0.8)
             ws.opens(count=reviews + 1)
@@ -1230,7 +1230,7 @@ def test_f_asks_about_the_mode_and_does_what_he_says(tmp_path, git):
         _reviewed(ws)
         ws.answer("f")
         for name, key in (("a.txt", "n"), ("b.txt", "y")):
-            assert wait_screen(s, name + " ?  y = keep  n = revert", 20), shown(s)
+            assert wait_file_question(s, name), shown(s)
             s._drain(1.6)                     # past the quiet second of the question
             s.key(key, delay=0.8)
         assert wait_screen(s, "file-by-file review done", 20), shown(s)

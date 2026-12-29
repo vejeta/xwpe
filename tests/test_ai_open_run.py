@@ -206,18 +206,24 @@ def says_to_each(ws, answer):
     s = ws.s
 
     def asked():
-        """The questions in Messages, which cuts a line at its edge: what is behind "Esc = later"."""
+        """The question asked now: the last line of Messages that is not one of the answers, which stand below it in
+        rows of their own (four rows a question, so the older ones scroll away).  "" while the review's own answers
+        are the last ones."""
         lines = [line[1:39].rstrip() for line in shown(s).splitlines() if line.startswith("x")]
-        return [line for line in lines[lines.index("   Esc = later") + 1:] if line.strip()]
+        lines = [line for line in lines if line.strip()]
+        heads = [at for at, line in enumerate(lines) if not line.startswith(" ")]
+        return "" if not heads or "   Esc = later" in lines[heads[-1]:] else lines[heads[-1]]
+    question = ""
     for count in range(1, 20):
-        assert wait_until(s, lambda: len(asked()) >= count, 40, what="question %d of f" % count), shown(s)
-        if asked()[count - 1].startswith("[AI]"):      # the last line: every file was asked about
+        assert wait_until(s, lambda before=question: asked() not in ("", before), 40,
+                          what="question %d of f" % count), shown(s)
+        question = asked()
+        if question.startswith("[AI]"):                # the last line: every file was asked about
             return
-        question = asked()[count - 1]
-        key = answer(question) if " ?  y = " in question else "\r"
+        key = answer(question) if question.endswith(" ?") or " ?  y = " in question else "\r"
         said = ws.trace().count(IGNORED)
         s.key(key, delay=0.3)
-        while not wait_until(s, lambda: len(asked()) > count, 5):
+        while not wait_until(s, lambda before=question: asked() != before, 5):
             assert ws.trace().count(IGNORED) > said, "a key was lost:\n" + shown(s)
             said = ws.trace().count(IGNORED)       # it came in the question's first second: he presses it again
             s.key(key, delay=0.3)
