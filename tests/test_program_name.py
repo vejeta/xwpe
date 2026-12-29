@@ -1205,6 +1205,7 @@ def test_a_copy_of_a_built_folder_builds_and_a_touched_program_links_again(tmp_p
     with build.session() as s:
         s.key(F9, delay=2.0)
         assert _until(s, lambda: build.links()), _text(s)
+    built_from = os.stat(str(build.ws / "t.c"))
     copy = tmp_path / "copy"
     shutil.copytree(str(build.ws), str(copy))
     later = time.time() + SHIP_AHEAD
@@ -1225,10 +1226,11 @@ def test_a_copy_of_a_built_folder_builds_and_a_touched_program_links_again(tmp_p
         _intact(s, "F9 in a copy of a built folder")
     assert len(build.compiles()) == 2, build.lines()
     assert len(build.lines()) > before
-    past = time.time() - SHIP_AHEAD
     count = len(build.lines())
     with build.session() as s:
-        os.utime(str(build.ws / "t.c"), (past, past))      # the seed is older than the outputs
+        # The session wrote the seed again: give it back the time it had.
+        os.utime(str(build.ws / "t.c"),
+                 ns=(built_from.st_atime_ns, built_from.st_mtime_ns))
         s.key(F9, delay=2.0)
         assert _says_nothing_to_build(s), "the original folder lost its record:\n" + _text(s)
     assert len(build.lines()) == count, build.lines()

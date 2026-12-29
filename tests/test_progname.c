@@ -141,7 +141,7 @@ static void test_table(void)
 
 	for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
 		const Row *r = &rows[i];
-		WpeProgramSource s;
+		WpeProgramSource s = {0};
 
 		s.name = r->name;
 		s.exedir = r->exedir;
@@ -343,12 +343,66 @@ static void test_project(void)
 	chk_str("a.out whole", out, "a.out");
 }
 
+/* Sources whose stem is not their own, and the object each gets. */
+static const struct {
+	const char *name, *exedir, *object;
+} shared_rows[] = {
+	{ "b.c", NULL, "b.c.o" },
+	{ "./b.c", NULL, "b.c.o" },
+	{ "sub/b.c", NULL, "sub%2Fb.c.o" },
+	{ "sub_b.c", NULL, "sub_b.c.o" },
+	{ "a/b/c.c", NULL, "a%2Fb%2Fc.c.o" },
+	{ "a_b/c.c", NULL, "a_b%2Fc.c.o" },
+	{ "a%2Fb/c.c", NULL, "a%252Fb%2Fc.c.o" },
+	{ "../b.cc", "out", "out/..%2Fb.cc.o" },
+	{ "-x/b.c", NULL, "./-x%2Fb.c.o" },
+};
+
+/* The object of @name as one of two sources of a stem. */
+static int shared_object(char *out, size_t n, const char *name, const char *exedir)
+{
+	WpeProgramSource s = {0};
+
+	s.name = name;
+	s.exedir = exedir;
+	s.shared_stem = 1;
+	return wpe_progname_object(out, n, &s);
+}
+
+static void test_shared_stem(void)
+{
+	char out[WPE_PATH_SIZE], twin[WPE_PATH_SIZE];
+	char *deep = run('d', 300), *name = malloc(320);
+	size_t i;
+
+	if (!name)
+		exit(2);
+	for (i = 0; i < sizeof shared_rows / sizeof shared_rows[0]; i++) {
+		chk_int(shared_rows[i].name,
+			shared_object(out, sizeof out, shared_rows[i].name,
+				      shared_rows[i].exedir), 0);
+		chk_str(shared_rows[i].name, out, shared_rows[i].object);
+	}
+	/* A folder path past what a file name may hold: shorter, still its own. */
+	snprintf(name, 320, "%s/b.c", deep);
+	chk_int("long folder", shared_object(out, sizeof out, name, NULL), 0);
+	chk_int("long folder: a file system takes the name", strlen(out) <= 255, 1);
+	chk_int("long folder: the end is kept",
+		strcmp(out + strlen(out) - 8, "%2Fb.c.o"), 0);
+	name[0] = 'e';
+	chk_int("long folder, its twin", shared_object(twin, sizeof twin, name, NULL), 0);
+	chk_int("long folders give two names", strcmp(out, twin) != 0, 1);
+	free(name);
+	free(deep);
+}
+
 int main(void)
 {
 	test_watchdog_arm("test_progname", MAIN_GUARD_S);
 	test_table();
 	test_extension_and_stem();
 	test_long_names();
+	test_shared_stem();
 	test_no_source();
 	test_project();
 	if (fails) {

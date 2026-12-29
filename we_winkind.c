@@ -226,12 +226,18 @@ static void held_no_insert_mode(FENSTER *f)
  * The editor allocates a window with plain malloc, so every field starts as
  * whatever the memory held before.  This is the owner's own forget, called
  * beside the ones the write owner and the copy owner already have, and it is
- * what keeps the first hold from reading a block that was never made.
+ * what keeps the first hold from reading a block that was never made.  The
+ * window gets its number here too, so a click made on a window is never taken
+ * for one on a later window that has its place.
  */
 void e_window_held_forget(FENSTER *f)
 {
- if (f)
-  f->held_ = NULL;
+ static unsigned long windows_made;
+
+ if (!f)
+  return;
+ f->held_ = NULL;
+ f->number = ++windows_made;
 }
 
 /**

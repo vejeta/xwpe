@@ -110,6 +110,7 @@ we_SOURCES = \
   we_rowkey.c \
   we_hold.c \
   we_opt.c \
+  we_headers.c \
   we_startcmd.c \
   we_startplan.c \
   we_path.c \
@@ -288,7 +289,7 @@ pkglibexec_PROGRAMS = xwpe-contain
 # the same owner as the editor's own commands, so it links that owner.
 xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
   we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c \
-  we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c \
+  we_journal.c we_procid.c we_ai_ownnames.c we_ai_path.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c \
   we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c \
   xwpe-keep.c
 xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
@@ -351,6 +352,7 @@ noinst_HEADERS = \
   we_pin.h \
   we_contain_hold.h \
   we_contain_lock.h \
+  we_headers.h \
   we_startcmd.h \
   we_startplan.h \
   we_path.h \
@@ -1204,9 +1206,10 @@ test_tool_say_CFLAGS = $(TEST_CFLAGS)
 test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c
 test_clipboard_CFLAGS = $(TEST_CFLAGS)
 
-test_checkheader_SOURCES = tests/test_checkheader.c
+# The look at a source's headers (we_headers.c), without the editor.
+test_checkheader_SOURCES = tests/test_checkheader.c we_testseam.c we_headers.c we_progname.c we_path.c we_places.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
 test_checkheader_CFLAGS = $(TEST_CFLAGS)
-test_checkheader_LDFLAGS =
+test_checkheader_LDADD = $(UTIL_LIBS)
 
 test_fl_sel_len_SOURCES = tests/test_fl_sel_len.c
 test_fl_sel_len_CFLAGS = $(TEST_CFLAGS)
@@ -2522,7 +2525,7 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.  It also links the helper's lock owner (we_contain_lock.c),
 # for the rows that show a rule is made on the folder the helper compared.
-test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_optkeys.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c we_contain_lock.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_ai_path.c we_optkeys.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c we_contain_lock.c
 # main calls about two hundred row functions once each, so an optimising compiler folds them all into main,
 # and with -g its variable tracking of that one function needed more than the 1.5 GB of data OpenBSD gives a
 # user (clang: "LLVM ERROR: out of memory").  No inlining of functions keeps each row its own function.
@@ -2531,13 +2534,13 @@ test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
 # The test includes we_contain_face.c itself (it hooks the face's two sleeps), so it is not listed.
-test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_ai_path.c we_contain_face_hooks.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_face_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The seeded fuzz of the pin: a place of the sandbox swapped for a link between the plan and the
 # bind never widens the view (the real bubblewrap and the real helper).
-test_ai_contain_pin_fuzz_SOURCES = tests/test_ai_contain_pin_fuzz.c we_optkeys.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_pin_fuzz_SOURCES = tests/test_ai_contain_pin_fuzz.c we_ai_path.c we_optkeys.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_homehold.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_pin_fuzz_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_pin_fuzz_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_pin_fuzz_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
@@ -3372,7 +3375,12 @@ tests/stubs/slowbuild/gcc \
   tests/test_window_menu.py \
   tests/test_block.py \
   tests/test_block_asan.py \
+  tests/click_table.py \
   tests/test_click_popup.py \
+  tests/test_click_table.py \
+  tests/test_cursor_after_a_box.py \
+  tests/test_click_shown.py \
+  tests/test_click_typed_ahead.py \
   tests/test_clipboard_osc52.py \
   tests/test_clip_handover.py \
   tests/test_project_closed.py \
@@ -4134,6 +4142,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_objects.py \
+  tests/test_project_names.py \
   tests/test_project_save_ahead.py \
   tests/x11/test_project_save_ahead.py \
   tests/wayland/test_project_save_ahead.py \
@@ -4240,6 +4250,8 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_picker_mouse.py \
   tests/wayland/test_ai_question_row.py \
   tests/wayland/test_click_popup_gui.py \
+  tests/wayland/test_click_table_gui.py \
+  tests/wayland/test_cursor_block_left.py \
   tests/wayland/test_double_click_word.py \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
@@ -4400,6 +4412,9 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_picker_mouse.py \
   tests/x11/test_ai_question_row.py \
   tests/x11/test_click_popup_gui.py \
+  tests/x11/test_click_table_gui.py \
+  tests/x11/test_cursor_block_left.py \
+  tests/x11/test_press_beside.py \
   tests/x11/test_double_click_word.py \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \

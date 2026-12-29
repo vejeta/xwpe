@@ -91,7 +91,19 @@ typedef struct WpeBox
  int open;               /* WpeBoxOpen: the loop still has to close a resize-GONE box */
  int slot;                /* its place in the owner's stack */
  int moved;               /* the user moved it (wpe_box_move): a placement keeps its corner, moved in only as far as it must to fit */
+ unsigned long number;    /* which box it is: the first opened is 1 */
 } WpeBox;
+
+/* A box or an editor window on the screen: where it stands, and which one it
+   is.  Boxes and windows are numbered apart. */
+typedef struct
+{
+ WpeBoxRect at;
+ int window;              /* an editor window, not a box */
+ unsigned long number;
+} WpeBoxShown;
+#define WPE_WINDOW_SHOWN_MAX 35                 /* MAXEDT of edit.h */
+#define WPE_BOX_SHOWN_MAX (WPE_WINDOW_SHOWN_MAX + WPE_PAINT_DEPTH_MAX)   /* we_paint.h */
 
 /* What the owner needs of the editor, given once at start. */
 typedef struct
@@ -102,6 +114,7 @@ typedef struct
  void (*repaint_desk)(void);                           /* the display's repaint at the new size */
  void (*drop_pic)(void *pic);                          /* free a saved background, restoring nothing */
  void (*say_no_memory)(const char *what);
+ int  (*windows)(WpeBoxShown *out);                    /* the editor's windows, the undermost first; how many */
 } WpeLayoutDesk;
 
 void wpe_layout_desk_set(const WpeLayoutDesk *desk);
@@ -129,6 +142,12 @@ int         wpe_box_next_shown(int *slot, WpeBoxRect *at);
 int         wpe_box_on_top(const WpeBox *box);
 unsigned long wpe_box_closed_count(void);
 unsigned long wpe_box_opened_count(void);
+/* The editor's windows, then all the boxes on the screen, the undermost first;
+   room for WPE_BOX_SHOWN_MAX. */
+int         wpe_box_shown(WpeBoxShown *out);
+/* Note where window @number stands, for the desk's windows hook. */
+void        wpe_box_shown_window(WpeBoxShown *out, int left, int top, int right,
+                                 int bottom, unsigned long number);
 /* A box the user moved keeps its new place across a resize, moved in only as
    far as it must be to sit whole on the screen; a box never moved is placed
    by its rule again. */

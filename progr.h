@@ -112,9 +112,9 @@ int e_next_error(FENSTER *f);
 int e_arguments(FENSTER *f);
 int e_check_c_file(char *name);
 int e_prj_ob_file(FENSTER *f);
-int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw);
+int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
+                   unsigned long long *states);
 int e_check_header_refused(void);
-char *e_cat_string(char *p, char *str);
 int e_make_arg(char ***arg, char *str);
 int e_ini_prog(ECNT *cn);
 /* The default compilers of C and C++ on this machine: gcc else cc, g++ else
@@ -212,8 +212,10 @@ int e_show_project(FENSTER *f);
 int e_find_project_window(ECNT *cn);
 int e_find_dirty_project_window(ECNT *cn);
 int e_project_is_open(void);
+int e_project_shares_name(const char *name);
 const char *e_prj_file_name(void);
 void e_prj_folder(char *out, size_t sz);
+struct dirfile *e_prj_typed_files(const char *typed);
 int e_p_mess_win(char *header, int argc, char **argv, PIC **pic, FENSTER *f);
 int e_p_add_df(FLWND *fw, int sw);
 int e_p_del_df(FLWND *fw, int sw);

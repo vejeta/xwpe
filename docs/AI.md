@@ -2283,7 +2283,10 @@ project that leads out counts as outside) and judges where a path really lands:
   `.git` folder that became a file or a link is set aside only when the old
   folder was deleted; otherwise it is kept and said. A repository that was not
   there at the start and whose hooks or settings could run a program is named in
-  the pane and kept. What a quit or a kill left unsaid, the next editor says.
+  the pane and kept. While the session goes on, a project file your git runs or
+  reads (a hook in the folder `core.hooksPath` names, an included config) that
+  changes after a turn has ended is named in the pane too, whoever changed it,
+  and stays as it is. What a quit or a kill left unsaid, the next editor says.
   Two limits. The read-only hold is on the file or folder that was there at the
   start: when your own `git` replaces one during the session (`git config`
   writes a new `config`), or you delete one and make it again, the new one is

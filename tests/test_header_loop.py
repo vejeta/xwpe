@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+import procinfo
 from host_tools import needs
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen, wait_until
@@ -96,21 +97,15 @@ def test_headers_that_include_each_other_are_read_once(tmp_path, shape):
 
 
 ALT_1, ALT_2 = "\0331", "\0332"      # the window of @opened, and b.c's
-LONG_AGO, LATER = 200, 5
+LATER = 5
+NO_BOX_S = 1.5                       # a box that was going to open has opened by then
+ASKED = "replaced on disk"
 
 
 def _built(ws):
     """The newest time of what F9 made."""
     made = [os.stat(str(p)).st_mtime for p in ws.glob("b.[oe]")]
     return max(made) if made else 0.0
-
-
-def _age(ws):
-    """Set the source and every header into the past.  What was built is left
-    alone: the editor only trusts an object as it made it."""
-    past = _built(ws) - LONG_AGO
-    for path in list(ws.glob("*.h")) + [ws / "b.c"]:
-        os.utime(str(path), (past, past))
 
 
 def _stamps_newer(ws, made):
@@ -151,7 +146,6 @@ def test_a_newer_header_anywhere_in_the_loop_is_compiled_again(tmp_path, shape, 
     shape(tmp_path)
     with _session(tmp_path, ["h1.h"]) as s:
         _f9(s, DONE)
-        _age(tmp_path)
         _f9(s, CURRENT)
         _a_second_after_the_build(s, tmp_path)
         later = _built(tmp_path) + LATER
@@ -166,7 +160,7 @@ def test_a_header_that_cannot_be_read_counts_as_newer(tmp_path):
     _pair(tmp_path)
     with _session(tmp_path, ["h1.h"]) as s:
         _f9(s, DONE)
-        _age(tmp_path)
+        _f9(s, CURRENT)
         (tmp_path / "h2.h").chmod(0)
         _f9(s, "1 error,")
 
@@ -191,7 +185,6 @@ def test_a_header_with_unsaved_text_is_saved_and_compiled(tmp_path, case):
     with _session(tmp_path, includes, opened=(opened,)) as s:
         s.key(ALT_2, delay=0.6)
         _f9(s, DONE)
-        _age(tmp_path)
         _a_second_after_the_build(s, tmp_path)
         _f9(s, CURRENT)
         s.key(ALT_1, delay=0.6)
@@ -199,3 +192,41 @@ def test_a_header_with_unsaved_text_is_saved_and_compiled(tmp_path, case):
         s.key(ALT_2, delay=0.6)
         _f9_compiles_again(s, tmp_path)
     assert (tmp_path / "h1.h").read_text().startswith(" #ifndef"), (tmp_path / "h1.h").read_text()
+
+
+# @scenario SC-compile-45
+def test_no_to_the_question_about_a_header_counts_for_the_whole_f9(tmp_path):
+    """A header with unsaved text was replaced on disk and four include lines
+    name it: after No it is not asked again, nothing is written or built, and
+    the bottom row says why."""
+    _header(tmp_path, "h1.h", [])
+    theirs = "/* somebody else's */\n"
+    with _session(tmp_path, ["h1.h"] * 4, opened=("h1.h",)) as s:
+        s.key(ALT_1, delay=0.6)
+        s.key(" ", delay=0.4)
+        s.key(ALT_2, delay=0.6)
+        (tmp_path / "other").write_text(theirs)
+        os.replace(str(tmp_path / "other"), str(tmp_path / "h1.h"))
+        _f9(s, ASKED)
+        s.key("n", delay=0.8)
+        s._drain(NO_BOX_S)
+        screen = "\n".join(s.display())
+    assert ASKED not in screen, "asked again:\n" + screen
+    assert "h1.h was not saved: nothing was built" in screen, screen
+    assert _built(tmp_path) == 0.0, "built with the older text"
+    assert (tmp_path / "h1.h").read_text() == theirs
+
+
+# @scenario SC-compile-45
+def test_the_look_at_the_headers_leaves_no_file_open(tmp_path):
+    """Three headers in a loop, read at every F9: the editor holds no more
+    descriptors after several than after one."""
+    _three(tmp_path)
+    with _session(tmp_path, ["h1.h"]) as s:
+        _f9(s, DONE)
+        _f9(s, CURRENT)
+        before = procinfo.descriptor_targets(s.proc.pid)
+        for _ in range(3):
+            _f9(s, CURRENT)
+        after = procinfo.descriptor_targets(s.proc.pid)
+    assert len(after) <= len(before), (before, after)

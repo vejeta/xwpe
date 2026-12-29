@@ -40,6 +40,8 @@ typedef struct {
  size_t pos;                         /* where in `rest` the next component is */
  int hops;
  int missing;
+ WpePathSilent silent;               /* asked about each folder before it is touched, or NULL */
+ void *silent_data;
 } wpe_path_walk;
 
 /**
@@ -111,7 +113,7 @@ static int path_follow_link(wpe_path_walk *w, const char *link)
  * path_step - Take one component: a dot, a ".." or a name, and follow it.
  * @w: the walk; @comp: the component.
  *
- * Return: 0 to go on, -1 when the walk cannot.
+ * Return: 0 to go on, WPE_PATH_UNRESOLVABLE when the walk cannot, WPE_PATH_SILENT at a mount that does not answer.
  */
 static int path_step(wpe_path_walk *w, const char *comp)
 {
@@ -124,6 +126,7 @@ static int path_step(wpe_path_walk *w, const char *comp)
   return 0;
  }
  if (path_join(cand, sizeof cand, w->out, comp) < 0) return -1;
+ if (!w->missing && w->silent && w->silent(w->silent_data, cand)) return WPE_PATH_SILENT;
  if (!w->missing && lstat(cand, &st) != 0) w->missing = 1;
  if (!w->missing && S_ISLNK(st.st_mode)) return path_follow_link(w, cand);
  memcpy(w->out, cand, strlen(cand) + 1);
@@ -148,15 +151,30 @@ static int path_step(wpe_path_walk *w, const char *comp)
  */
 int wpe_path_resolve(const char *path, char *out, size_t sz)
 {
+ return wpe_path_resolve_asking(path, out, sz, NULL, NULL);
+}
+
+/**
+ * wpe_path_resolve_asking - wpe_path_resolve that never waits for a mount that does not answer.
+ * @silent/@data: asked with each folder and name on the way before it is touched; nonzero ends the walk there.
+ *
+ * What the user gets: a link that leads into a dead network mount does not stop the editor.
+ * Return: as wpe_path_resolve, or WPE_PATH_SILENT when @silent ended the walk.
+ */
+int wpe_path_resolve_asking(const char *path, char *out, size_t sz, WpePathSilent silent, void *data)
+{
  wpe_path_walk w;
  char comp[WPE_PATH_RESOLVED_MAX];
- int n;
+ int n, step;
  if (!path || path[0] != '/' || strlen(path) >= sizeof w.rest) return WPE_PATH_UNRESOLVABLE;
  memcpy(w.rest, path, strlen(path) + 1);
  w.out[0] = '/'; w.out[1] = '\0';
  w.pos = 0; w.hops = 0; w.missing = 0;
+ w.silent = silent; w.silent_data = data;
  while ((n = path_next_component(&w, comp, sizeof comp)) != 0) {
-  if (n < 0 || path_step(&w, comp) < 0) return WPE_PATH_UNRESOLVABLE;
+  if (n < 0) return WPE_PATH_UNRESOLVABLE;
+  step = path_step(&w, comp);
+  if (step < 0) return step;
  }
  if (strlen(w.out) >= sz) return WPE_PATH_UNRESOLVABLE;
  memcpy(out, w.out, strlen(w.out) + 1);
