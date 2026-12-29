@@ -24,7 +24,9 @@ Bugs fixed in 1.6.x:
   an accent typed after its letter now colours that letter.  Beautify no
   longer counts such an accent as a column of its own, a backspace written by
   a running program takes the letter with it, and a message or a help link
-  cut for length no longer keeps a letter without its accent.
+  cut for length no longer keeps a letter without its accent.  In Messages, a
+  program that erases a Chinese or Japanese letter no longer loses the letter
+  before it, and the columns of a table line up behind accented words.
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or

@@ -4437,6 +4437,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_cluster_marks.py \
+  tests/wayland/test_cluster_pixels.py \
   tests/wayland/test_cluster_steps.py \
   tests/wayland/test_body_shown_form.py \
   tests/wayland/test_shown_bidi.py \
@@ -4623,6 +4624,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
   tests/x11/test_cluster_marks.py \
+  tests/x11/test_cluster_pixels.py \
   tests/x11/test_cluster_steps.py \
   tests/x11/test_body_shown_form.py \
   tests/x11/test_shown_bidi.py \
