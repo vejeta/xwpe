@@ -527,7 +527,7 @@ A68G_BREAK_LINE = 2
 A68G_TOGGLE_LINE = 4
 A68G_BREAK_ASKED = "breakpoint "        # a68g's command that sets a breakpoint
 A68G_STEP_SENT = "CMD next\n"
-A68G_STACK_ASKED = "CMD calls"
+A68G_STACK_ASKED = "CMD calls 64"      # the Stack window's; "calls 1" is the editor's own question at a stop
 A68G_PROG_WITH_TYPED = "".join(
     TYPED + row if n == A68G_TOGGLE_LINE else row
     for n, row in enumerate(A68G_PROG.splitlines(True), 1))
