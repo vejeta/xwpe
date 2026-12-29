@@ -162,14 +162,14 @@ def test_finish_returns_from_the_frame_chosen_in_the_stack_window(tmp_path, adap
 
 
 # @scenario SC-debug-181
-@EACH
+@pytest.mark.parametrize("adapter", ["dlv"])
 def test_finish_in_a_library_he_stepped_into_goes_back_to_his_line(tmp_path, adapter):
+    """Go's library is on the disk.  Rust's is not: F7 comes back by itself there (test_stop_without_source.py)."""
     session, line, callers = _session(tmp_path, adapter, CALLS)
     with session as w:
         _stopped_at_his_breakpoint(w, line)
         w.key(F7, delay=0.5)
         assert wait_until(w, lambda: w.mark_line() != line and not _runs(w), STOP_S, what="the library"), _text(w)
-        w.key("\r", delay=0.5)                         # the box for a file of the library that is not on this machine
         w.key(CTRL_G, "f", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() in callers, STOP_S, what="the mark in his function"), \
             "the mark stands on %s:\n%s" % (w.mark_line(), _text(w))
