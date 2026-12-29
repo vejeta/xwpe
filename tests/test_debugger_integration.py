@@ -14500,9 +14500,9 @@ MOVE_BRK_LINE = 6
 MOVE_ENTER_LINE = 4
 MOVE_NEW_LINE = MOVE_BRK_LINE + 1
 GDB_LOGGING_STUB = ""             # XWPE_STUB_STALL that holds nothing
-# "b p.c:7" on gdb's line interface, -break-insert "p.c:7" on its machine
-# interface.
-MOVED_BREAK_RE = re.compile(r'^CMD (b|\d*-break-insert) "?p\.c:%d"?$'
+# "b /folder/p.c:7" on gdb's line interface, -break-insert "/folder/p.c:7" on
+# its machine interface.
+MOVED_BREAK_RE = re.compile(r'^CMD (b|\d*-break-insert) "?/\S*/p\.c:%d"?$'
                             % MOVE_NEW_LINE, re.M)
 
 
@@ -14958,7 +14958,7 @@ def test_gdb_f8_during_a_sync_interrupt_is_refused_as_running(tmp_path):
     program runs, and not kept: after the program reaches the breakpoint
     the mark stays on it."""
     _need("gcc", "gdb")
-    stall = "b p.c:%d" % GDB_LOOP_SLEEP_LINE
+    stall = "b %s/p.c:%d" % (tmp_path, GDB_LOOP_SLEEP_LINE)
     with WpeSession(str(tmp_path), GDB_LOOP_PROG, filename="p.c", wait=1.5,
                     env_extra=_gdb_stub_env(stall)) as w:
         _stop_then_run_on(w, GDB_LOOP_BREAK_LINE, START_TIMEOUT_S)
@@ -15013,7 +15013,7 @@ def test_gdb_breakpoint_taken_off_while_gdb_sets_it_does_not_stop(tmp_path):
     may reach the line once before gdb hears of it, as with any breakpoint
     taken off while the program runs; after that it never stops there."""
     _need("gcc", "gdb")
-    add = "b p.c:%d" % GDB_LOOP_SLEEP_LINE
+    add = "b %s/p.c:%d" % (tmp_path, GDB_LOOP_SLEEP_LINE)
     remove = "CMD d %d" % GDB_LOOP_SECOND_ID
     with WpeSession(str(tmp_path), GDB_LOOP_PROG, filename="p.c", wait=1.5,
                     env_extra=_gdb_stub_env(add)) as w:
@@ -15279,8 +15279,8 @@ GDB_PASSES_PROG = (
     "}\n"
 )
 GDB_PASSES_LINE = 6
-GDB_PASSES_SET = "b p.c:%d" % GDB_PASSES_LINE
-GDB_DID_NOT_ANSWER_SET = "not answer `%s`" % GDB_PASSES_SET
+# the row cuts the head of a sentence that names a long folder
+GDB_DID_NOT_ANSWER_SET = "/p.c:%d`: Debug > Quit" % GDB_PASSES_LINE
 
 
 # @scenario SC-debug-50
@@ -15290,12 +15290,13 @@ def test_gdb_breakpoint_given_up_at_the_start_is_not_set_twice(tmp_path):
     up again and the program stops there; once the mark is taken off, the
     program runs to its end and never stops on that line again."""
     _need("gcc", "gdb")
+    set_it = "b %s/p.c:%d" % (tmp_path, GDB_PASSES_LINE)
     with WpeSession(str(tmp_path), GDB_PASSES_PROG, filename="p.c",
-                    wait=1.5, env_extra=_gdb_stub_env(GDB_PASSES_SET)) as w:
+                    wait=1.5, env_extra=_gdb_stub_env(set_it)) as w:
         _go_to_line(w, GDB_PASSES_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
-        _gdb_stub_holds(w, tmp_path, GDB_PASSES_SET)
+        _gdb_stub_holds(w, tmp_path, set_it)
         w.key(ESC, delay=0.5)
         assert _status_row_says(w, GDB_DID_NOT_ANSWER_SET, STEP_TIMEOUT_S), \
             "the wait should end with %r:\n%s" \

@@ -41,6 +41,15 @@ Bugs fixed in 1.6.x:
   script could end there with a KeyboardInterrupt in Messages that was not its own,
   and the row could say that the program handles SIGURG itself.  Row:
   test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped.
+*Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
+  Continue and Go to cursor stop only on the line you marked, not on the same
+  line of another file, and every stop shows the file it is in.  A line the
+  program prints that begins with a number is shown in Messages; it was lost.
+  Rows: tests/test_brk_closed_window.py.
+* gdb: a breakpoint in a file beside the program no longer stops the program in a
+  file of the same name in a subfolder.  Python: a breakpoint on the script's first
+  line stops only in the file you set it in, not in a script of the same name in
+  another folder.  Rows: tests/test_brk_closed_window.py.
 * Java: Pause pressed together with F7 or F8 marks the line the program stands on.
   Before, when the step ended just as the Pause came, the row could say "Paused"
   with no line marked, or stay at "Pausing the program".  When no thread is in code
