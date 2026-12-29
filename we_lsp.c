@@ -19,6 +19,7 @@
 #include "we_lsp.h"
 #include "we_fmt.h"
 #include "we_child.h"
+#include "we_read.h"          /* wpe_read_real_name: a dead folder is not looked into */
 #include "we_startplan.h"        /* the server starts through its start plan */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
@@ -636,7 +637,7 @@ static int lsp_real_path(const e_lsp_session *s, const char *path, char *out)
 {
  if (s->doc_path[0] && !strcmp(path, s->doc_path))
   path = s->doc_real;
- else if (realpath(path, out))
+ else if (wpe_read_real_name(path, out))
   return 0;
  return wpe_fmt_whole(out, WPE_PATH_SIZE, "%s", path) == 0 ? 0 : -1;
 }
@@ -1829,7 +1830,7 @@ e_lsp_session *e_lsp_open_async(char *const argv[], const char *root_dir,
  char rootdir[WPE_PATH_SIZE];
  struct json_object *args;
 
- if (!realpath(root_dir, rootdir))
+ if (!wpe_read_real_name(root_dir, rootdir))
   snprintf(rootdir, sizeof(rootdir), "%s", root_dir);
 
  s = lsp_session_new(rootdir, lang, host);

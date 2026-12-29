@@ -1571,6 +1571,8 @@ int e_window_open(ECNT *cn, const WpeWindowAsk *ask, WpeReadOutcome *why)
   WpeFree(file);
   return(0);
  }
+ if (ask->pane == WPE_PANE_FILE && wpe_read_path_silent(e_edit_ask_path(ask)))
+  return(e_edit_stop_before_window(path, file, why, ETIMEDOUT));   /* a look at the file would sleep */
  return(e_edit_open(cn, ask, path, file, why));
 }
 

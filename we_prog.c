@@ -805,7 +805,7 @@ static void e_build_real_name(const char *path, char out[WPE_PATH_SIZE])
   return;
  memcpy(folder, len ? path : ".", len ? len : 1);
  folder[len ? len : 1] = '\0';
- if (realpath(folder, real) &&
+ if (wpe_read_real_name(folder, real) &&
      WPE_FMT_WHOLE(folder, "%s/%s", real, path + len) == WPE_FMT_OK)
   wpe_fmt_shown(out, WPE_PATH_SIZE, "%s", folder);
 }
@@ -6330,13 +6330,13 @@ static int e_err_window_at(ECNT *cn, const char *path)
 /** e_err_path_under - Is the file @path inside the folder @folder? */
 static int e_err_path_under(const char *path, const char *folder)
 {
- char *file = realpath(path, NULL), *dir = realpath(folder, NULL);
- size_t len = dir ? strlen(dir) : 0;
- int under = file && dir && !strncmp(file, dir, len) && file[len] == DIRC;
+ char file[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ size_t len;
 
- free(file);
- free(dir);
- return(under);
+ if (!wpe_read_real_name(path, file) || !wpe_read_real_name(folder, dir))
+  return(0);
+ len = strlen(dir);
+ return(!strncmp(file, dir, len) && file[len] == DIRC);
 }
 
 /**
@@ -9184,7 +9184,7 @@ static void e_prj_hold_take(const WpeSeen *seen, const char *path)
   return;
  }
  kept_path = WpeStrdup(path);
- kept_place = WpeStrdup(realpath(path, real) != NULL ? real : path);
+ kept_place = WpeStrdup(wpe_read_real_name(path, real) != NULL ? real : path);
  e_prj_hold_forget();
  if (kept_path == NULL || kept_place == NULL)
  {
@@ -9427,8 +9427,10 @@ static int e_prj_same_file(const char *a, const char *b)
  char ra[WPE_PATH_SIZE], rb[WPE_PATH_SIZE];
  struct stat sa, sb;
 
- if (realpath(a, ra) != NULL && realpath(b, rb) != NULL && strcmp(ra, rb) == 0)
+ if (wpe_read_real_name(a, ra) != NULL && wpe_read_real_name(b, rb) != NULL && strcmp(ra, rb) == 0)
   return(1);
+ if (wpe_read_path_silent(a) || wpe_read_path_silent(b))
+  return(strcmp(a, b) == 0);                 /* nobody can tell more than the names do */
  if (stat(a, &sa) != 0 || stat(b, &sb) != 0)
   return(0);
  return(sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
