@@ -193,6 +193,54 @@ def test_the_third_click_over_containment_goes_with_the_second(tmp_path):
     assert "(*) Standard" in row, "three clicks changed the safety setting: " + row
 
 
+def _typed_as_one(s, cells):
+    """Clicks on `cells` in one write: each press after the first is made while
+    the screen still shows what the one before found there."""
+    s.key("".join((SGR_PRESS % (0, x + 1, y + 1)) +
+                  ("\033[<0;%d;%dm" % (x + 1, y + 1)) for x, y in cells),
+          delay=SETTLE)
+    s.key("", delay=SETTLE)
+
+
+# The row of the list the first click chooses, as rows off the Containment
+# row, and whether the later clicks are on the mark itself.
+STILL_SHOWN = {
+    "another column of the row": lambda left, x, y: [(left + 3, y), (x, y)],
+    "another row": lambda left, x, y: [(left + 3, y - 1), (x, y)],
+    "the fourth on the cell": lambda left, x, y: [(x, y)] * 4,
+}
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("where", sorted(STILL_SHOWN))
+def test_a_press_on_a_list_still_shown_never_sets_what_it_covered(tmp_path, where):
+    def clicks_on(s, x, y, frame):
+        top, bottom, left, right = frame
+        assert top < y - 1 < y < bottom and left + 4 < x < right, (frame, x, y)
+        _typed_as_one(s, STILL_SHOWN[where](left, x, y))
+    row = _list_and_containment(tmp_path, clicks_on)
+    assert "(*) Standard" in row, "a press on the list changed the setting: " + row
+
+
+# @scenario SC-box-04
+def test_a_press_beside_a_list_still_shown_acts(tmp_path):
+    """What the list did not cover looked the same before and after it: a press
+    there made with the one that chose a row is taken."""
+    seen = {}
+
+    def clicks_on(s, x, y, frame):
+        top, bottom, left, right = frame
+        shown = s.display(drain=0.3)
+        row = next(r for r, line in enumerate(shown) if "Web access" in line)
+        col = shown[row].index("[ ] Web access") + 1
+        assert row < top, (frame, row, col)
+        _typed_as_one(s, [(left + 3, y), (col, row)])
+        seen["after"] = s.display(drain=0.6)
+    _list_and_containment(tmp_path, clicks_on)
+    assert any("[X] Web access" in r for r in seen["after"]), \
+        "the box above the list was not marked:\n" + "\n".join(seen["after"])
+
+
 # @scenario SC-box-04
 @pytest.mark.parametrize("gap", [0.12, 0.3])
 def test_a_list_row_and_the_mark_beside_it_both_act(tmp_path, gap):

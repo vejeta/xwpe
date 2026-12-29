@@ -87,6 +87,7 @@ static int g_wl_keys_seen;        /* keys returned to the editor so far         
 #endif
 static int g_ptr_px, g_ptr_py;    /* last pointer position, pixels        */
 static int g_ptr_btn;             /* currently-held xwpe button mask      */
+static uint32_t g_ptr_press_heard; /* the server's time of the last press, 0 before any */
 /* The clicks and wheel steps heard and not yet taken, oldest first, as X11
    keeps its ButtonPress events in the order the server sent them.  A code is
    -bit for a press or WPE_SCROLL_UP / WPE_SCROLL_DOWN for a wheel step; the
@@ -109,7 +110,13 @@ typedef struct WlPtrEvent
  uint32_t time;                   /* the server's time of a press, else 0 */
  long keys_ahead;                 /* keys accepted before it: it is read once
                                      that many have left the key queue */
+ int let_go;                      /* a press whose release was heard */
+ int let_go_px, let_go_py;        /* ... at this pixel */
+ int after_let_go;                /* made after the press the reader has in
+                                     hand was released: no hold drops it */
 } WlPtrEvent;
+/* The press the reader took last, the one a hold waits on. */
+static WlPtrEvent g_ptr_taken;
 static WlPtrEvent *g_ptr_fifo;    /* the waiting events, oldest at the head  */
 static int g_ptr_fifo_capacity;   /* events the block g_ptr_fifo is holds    */
 static int g_ptr_fifo_head;       /* index of the oldest event */
@@ -210,7 +217,73 @@ static int wl_ptr_fifo_pop(WlPtrEvent *ev)
  e_mouse.k = ev->k;
  e_mouse.b = (ev->code < 0) ? -ev->code : 0;   /* a button press: its bits negated */
  e_click_stamp(&e_mouse.when, ev->time);
+ if (ev->code < 0)
+  g_ptr_taken = *ev;
  return 1;
+}
+
+/**
+ * wl_ptr_press_waits_release - Is this a press of @bit not yet let go?
+ */
+static int wl_ptr_press_waits_release(const WlPtrEvent *ev, int bit)
+{
+ return ev->code == -bit && !ev->let_go;
+}
+
+/**
+ * wl_ptr_note_let_go - Keep where the button @bit came up with its press.
+ * @px, @py: the pointer's pixel at the release.
+ *
+ * What the user gets: a click ends where it was made, although the editor
+ * reads it after the pointer has gone on.
+ */
+static void wl_ptr_note_let_go(int bit, int px, int py)
+{
+ WlPtrEvent *press = NULL;
+ int i;
+
+ for (i = g_ptr_fifo_count - 1; i >= 0 && press == NULL; i--)
+  if (wl_ptr_press_waits_release(&g_ptr_fifo[wl_ptr_fifo_slot(i)], bit))
+   press = &g_ptr_fifo[wl_ptr_fifo_slot(i)];
+ if (press == NULL && wl_ptr_press_waits_release(&g_ptr_taken, bit))
+  press = &g_ptr_taken;
+ if (press == NULL)
+  return;
+ press->let_go = 1;
+ press->let_go_px = px;
+ press->let_go_py = py;
+}
+
+/**
+ * wl_ptr_fifo_drop_held - Drop what was made while the button was held: a
+ * second button, a wheel step.  What came after its release stays.
+ * Return: non-zero when something was dropped.
+ */
+static int wl_ptr_fifo_drop_held(void)
+{
+ int i;
+ int kept = 0;
+ int had = g_ptr_fifo_count;
+
+ for (i = 0; i < had; i++)
+  if (g_ptr_fifo[wl_ptr_fifo_slot(i)].after_let_go)
+   g_ptr_fifo[wl_ptr_fifo_slot(kept++)] = g_ptr_fifo[wl_ptr_fifo_slot(i)];
+ g_ptr_fifo_count = kept;
+ return kept != had;
+}
+
+/**
+ * fk_w_hold_let_go - Where the button was let go, as its release said.
+ * @button: the button pressed; g[2], g[3] take the place in eighths of a cell.
+ */
+static EHoldLetGo fk_w_hold_let_go(int button, int g[])
+{
+ if (g_ptr_taken.code != -button || !g_ptr_taken.let_go ||
+     !WpeRender.font_width || !WpeRender.font_height)
+  return E_HOLD_STILL_HELD;
+ g[2] = (g_ptr_taken.let_go_px * 8) / WpeRender.font_width;
+ g[3] = (g_ptr_taken.let_go_py * 8) / WpeRender.font_height;
+ return E_HOLD_LET_GO_AT;
 }
 
 /**
@@ -1415,6 +1488,9 @@ static void wl_ptr_enqueue_here(int code, uint32_t time)
  ev.k = (shift ? E_MOUSE_MOD_SHIFT : 0) | (ctrl ? E_MOUSE_MOD_CTRL : 0) |
         (alt ? E_MOUSE_MOD_ALT : 0);
  ev.keys_ahead = wl_keys_accepted();
+ ev.let_go = 0;
+ ev.let_go_px = ev.let_go_py = 0;
+ ev.after_let_go = g_ptr_taken.let_go;
  wl_ptr_fifo_push(&ev);
 }
 
@@ -1433,6 +1509,8 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  if (state == WL_POINTER_BUTTON_STATE_PRESSED)
  {
   g_ptr_btn |= bit;
+  if (time != 0)
+   g_ptr_press_heard = time;
   /* A press the editor can act on in e_w_getch (the X11 ButtonPress path):
      it is queued with its cell and modifiers, and e_mouse is set only when
      the reader takes it. */
@@ -1441,6 +1519,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  else
  {
   g_ptr_btn &= ~bit;
+  wl_ptr_note_let_go(bit, g_ptr_px, g_ptr_py);
   wl_note_release_order();
  }
 }
@@ -2362,16 +2441,30 @@ static void e_w_render_one(int x, int y, int invert)
  e_w_render_cell(sc, WpeRender.font_width * x, WpeRender.font_height * y, cw, fg, bg);
 }
 
-/* Draw the block cursor as a reverse-video cell, restoring the one it left. */
-static void e_w_show_cursor(void)
+/* A block stands on old_cursor_x/y and has not been given back. */
+static int s_w_block_drawn;
+
+/** e_w_draw_block - Draw the cursor where it is, and note that it stands there. */
+static void e_w_draw_block(void)
 {
- if (!cur_on)
-  return;
- if (old_cursor_x != cur_x || old_cursor_y != cur_y)
-  e_w_render_one(old_cursor_x, old_cursor_y, 0);
  e_w_render_one(cur_x, cur_y, 1);
  old_cursor_x = cur_x;
  old_cursor_y = cur_y;
+ s_w_block_drawn = 1;
+}
+
+/* Draw the block cursor as a reverse-video cell, restoring the one it left: also
+   when the cursor goes off, so no solid block stays behind a closed box. */
+static void e_w_show_cursor(void)
+{
+ if (s_w_block_drawn &&
+     (!cur_on || old_cursor_x != cur_x || old_cursor_y != cur_y))
+ {
+  e_w_render_one(old_cursor_x, old_cursor_y, 0);
+  s_w_block_drawn = 0;
+ }
+ if (cur_on)
+  e_w_draw_block();
 }
 
 /**
@@ -2388,7 +2481,7 @@ static void e_w_repaint_frame(void)
  e_w_render_dirty_cells(1);
  wpe_render_wayland_chrome();     /* the scrollbars over the cells, under the cursor */
  if (cur_on)
-  e_w_render_one(cur_x, cur_y, 1);
+  e_w_draw_block();
 }
 
 /**
@@ -2397,26 +2490,12 @@ static void e_w_repaint_frame(void)
  *
  * What the user gets: a click made on a list that was still there never acts
  * on what the list covered.  After a round trip the compositor has the frame,
- * and every press made before that is in the queue.
+ * and every press made before that has been heard.
  */
 static void e_w_click_screen_shows(void)
 {
- int i;
- int queued = 0;
- uint32_t latest = 0;
-
  wl_conn_roundtrip();
- for (i = 0; i < g_ptr_fifo_count; i++)
- {
-  const WlPtrEvent *ev = &g_ptr_fifo[wl_ptr_fifo_slot(i)];
-
-  if (ev->code < 0 && ev->time != 0)
-  {
-   queued = 1;
-   latest = ev->time;
-  }
- }
- e_click_screen_shows(queued, latest);
+ e_click_screen_shows(g_ptr_press_heard != 0, g_ptr_press_heard);
 }
 
 static int e_w_refresh(void)
@@ -2978,8 +3057,7 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
     it finds queued, also when a key waits (e_x_hold_first_decisive gives way
     to e_x_hold_take_queued).  What is already queued is such an event: it is
     dropped, and is the pointer's wake unless a key waits. */
- woke_pointer = g_ptr_fifo_count > 0;
- wl_ptr_fifo_clear();
+ woke_pointer = wl_ptr_fifo_drop_held();
  if (wpe_wlkeys_waiting() > 0)
   return E_HOLD_WAKE_KEY;
  if (woke_pointer)
@@ -2987,7 +3065,7 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
  wl_conn_hold_dispatch(bound_ms);
  if (WpeWl.lost)
   return E_HOLD_WAKE_LOST;
- wl_ptr_fifo_clear();             /* what this wake heard, also before a key */
+ wl_ptr_fifo_drop_held();         /* what this wake heard, also before a key */
  /* A release heard before the key is the pointer's word; the key waits and
     ends the next wait. */
  if (wpe_wlkeys_waiting() > 0 &&
@@ -3226,7 +3304,7 @@ int WpeWaylandInit(int *argc, char **argv)
  fk_u_putchar      = fk_x_putchar;
  fk_mouse          = fk_w_mouse;
  fk_u_grab_pointer = fk_w_grab_pointer;
- fk_u_hold_wait    = fk_w_hold_wait;
+ fk_u_hold_wait    = fk_w_hold_wait;  fk_u_hold_let_go = fk_w_hold_let_go;
  e_u_key_take      = e_w_key_take;
  e_u_take_resize   = e_w_take_noted_resize;
  e_u_type_ahead_drop = e_w_type_ahead_drop;

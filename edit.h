@@ -448,6 +448,7 @@ typedef struct FNST {
  char *dirct;     /* working/actual directory */
  char *datnam;    /* window header text */
  int winnum;      /* ID number in parents structure ??? */
+ unsigned long number; /* which window it is: unlike winnum, never given to another */
  char ins;
  char dtmd; /* (See DTMD_* defines) */
  int save;

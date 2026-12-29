@@ -65,6 +65,34 @@ void e_hold_cell_pixels(int *w, int *h)
  *h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
 }
 
+/* NULL until a graphical display sets it. */
+EHoldLetGo (*fk_u_hold_let_go)(int button, int g[]);
+
+/**
+ * e_hold_read_let_go - Has the press's button come up, and where?
+ * @h: the hold; @g: the level read just made, corrected in place.
+ *
+ * What the user gets: a click ends where the button was let go, also when the
+ * pointer has moved on before the editor looked, so a click followed by
+ * another on a busy machine selects nothing between the two.
+ */
+static void e_hold_read_let_go(const EHold *h, int *g)
+{
+ EHoldLetGo let_go;
+
+ if (h->level_lost || !fk_u_hold_let_go)
+  return;
+ let_go = fk_u_hold_let_go(h->press_bit, g);
+ if (let_go == E_HOLD_STILL_HELD)
+  return;
+ g[1] = 0;
+ if (let_go == E_HOLD_LET_GO_SPENT)
+ {
+  g[2] = h->press_x * E_HOLD_CELL_SUBDIV;
+  g[3] = h->press_y * E_HOLD_CELL_SUBDIV;
+ }
+}
+
 /**
  * e_hold_level - Read where the pointer is and which buttons are down.
  * @h: the hold; its mask is kept.
@@ -85,6 +113,7 @@ static int e_hold_level(EHold *h)
  g[2] = 0;
  g[3] = 0;
  h->level_lost = (fk_mouse(g) == E_MOUSE_DISPLAY_LOST);
+ e_hold_read_let_go(h, g);   /* after the read: it brought what was sent */
  s_hold_eighths_x = g[2];
  s_hold_eighths_y = g[3];
  e_mouse.x = g[2] / E_HOLD_CELL_SUBDIV;
@@ -359,6 +388,9 @@ static int e_hold_first_turn(EHold *h, EHoldPace pace)
 
  h->repeating = (pace == E_HOLD_REPEAT);
  h->press_ms = (long)wpe_clock_ms();
+ h->press_bit = press.b;
+ h->press_x = press.x;
+ h->press_y = press.y;
  mask = e_hold_level(h);
  if (!mask)
   return e_hold_first_turn_released(h, pace, &press);
@@ -518,6 +550,9 @@ void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, v
  h->press_ms = 0;
  h->release_ms = -1;
  h->level_lost = 0;
+ h->press_bit = 0;
+ h->press_x = 0;
+ h->press_y = 0;
  h->step_mask = 0;
  h->step_x = 0;
  h->step_y = 0;

@@ -394,7 +394,7 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
  box->open = WPE_BOX_OPEN;
  layout_stack[box->slot] = box;
  layout_open++;
- layout_opened++;
+ box->number = ++layout_opened;
  wpe_box_put(box);
  verdict = wpe_box_draw(box);
  if (verdict != WPE_BOX_DRAWN)
@@ -461,6 +461,10 @@ void wpe_box_close(WpeBox *box)
  below = layout_top_box();
  if (below != NULL && below->uncovered != NULL)
   below->uncovered(below);
+ /* The restored cells may have been sent before the box was counted gone:
+    this flush lets the click owner hear which presses came before, however
+    long the work that follows takes. */
+ wpe_paint_flush();
 }
 
 /**
@@ -503,7 +507,48 @@ void wpe_box_hide(WpeBox *box)
  {
   wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
   layout_closed++;             /* off the screen: a click that runs its row is over with it */
+  wpe_paint_flush();           /* as at a close: the click owner hears of it now */
  }
+}
+
+/**
+ * wpe_box_shown_window - Note where an editor window stands on the screen.
+ * @out: receives it; the corners are the window's own; @number: which one it is.
+ */
+void wpe_box_shown_window(WpeBoxShown *out, int left, int top, int right,
+                          int bottom, unsigned long number)
+{
+ wpe_box_set(&out->at, left, top, right, bottom);
+ out->window = 1;
+ out->number = number;
+}
+
+/**
+ * wpe_box_shown - The windows and boxes the user sees now, the undermost first.
+ * @out: receives them, WPE_BOX_SHOWN_MAX at most.
+ *
+ * What the click owner reads, to tell a click on this screen from one on an
+ * earlier screen.  The menu bar's highlight is left out: it covers nothing
+ * that was not there before.
+ * Return: how many.
+ */
+int wpe_box_shown(WpeBoxShown *out)
+{
+ int i, n = 0;
+
+ if (layout_desk_known && layout_desk.windows)
+  n = layout_desk.windows(out);
+ for (i = 0; i < WPE_LAYOUT_STACK_MAX; i++)
+ {
+  const WpeBox *box = layout_stack[i];
+
+  if (box == NULL || box->open != WPE_BOX_OPEN || box->place.anchor == WPE_BOX_BAR_ENTRY)
+   continue;
+  out[n].at = box->at;
+  out[n].window = 0;
+  out[n++].number = box->number;
+ }
+ return n;
 }
 
 /**

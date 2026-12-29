@@ -19,12 +19,20 @@
   editor got round to reading them: a busy machine reads the second press of a
   double click long after the first.  Where the display says when a button was
   pressed (X11, Wayland) that time decides.  A terminal and the console say
-  nothing, so there the time of the read decides, and a press that was already
-  waiting when the click before had been handled belongs to its run too.
+  nothing, so there the time of the read decides.  A press that was already
+  waiting when the click before had been handled belongs to its run too, on
+  the console and for a double click on a Messages row; after a popup the
+  terminal asks instead whether the press was made before the user was shown
+  what the first click did.
 
-  And a click is aimed at what the screen showed when it was pressed: a press
-  made before a popup had gone from the screen never acts on what the popup
-  covered, however long after the click that closed it.
+  And a click is aimed at what the screen showed when it was pressed.  The
+  owner keeps the last screens, each with the editor's windows and the boxes on
+  it, and finds the one a press was made on.  The press acts when its cell
+  belongs to the same box or window, or to none, on that screen and now, and no
+  box is there now that was not there then.  Each time a display shows a screen
+  on which boxes or windows have come, gone or moved, it says which was the last press made before that, in the order its
+  own presses have: the server's time of the press (X11, Wayland), or the
+  press's place in the bytes the terminal sent.
 \*-------------------------------------------------------------------------*/
 
 #include <stdint.h>
@@ -50,6 +58,10 @@ typedef struct
  uint32_t serial;        /* the click's number as the reader took it */
  uint32_t behind;        /* the number of the click it was waiting behind, 0
                             when the reader found nothing typed in between */
+ uint32_t order;         /* where the press stands among the display's own:
+                            the server's time, or its place in the bytes of
+                            the terminal; it wraps */
+ unsigned char ordered;  /* the display gave that place */
 } EClickWhen;
 
 /**
@@ -62,15 +74,28 @@ static inline void e_click_stamp(EClickWhen *when, unsigned long server_ms)
 {
  when->ms = (uint32_t)server_ms;
  when->server = server_ms != 0;
+ when->order = when->ms;
+ when->ordered = when->server;
 }
 
 /**
- * e_click_made_by - Was a press made no later than the server's time @ms?
- * @when: the press; @ms: a time of the same server clock, which wraps.
+ * e_click_stamp_place - A terminal's word on where a press came in its bytes.
+ * @when: the click's record; @place: the count of bytes before the press.
  */
-static inline int e_click_made_by(const EClickWhen *when, uint32_t ms)
+static inline void e_click_stamp_place(EClickWhen *when, uint32_t place)
 {
- return when->server && (int32_t)(when->ms - ms) <= 0;
+ when->server = 0;
+ when->order = place;
+ when->ordered = 1;
+}
+
+/**
+ * e_click_made_by - Was a press made no later than @upto?
+ * @when: the press; @upto: a place in the same display's order, which wraps.
+ */
+static inline int e_click_made_by(const EClickWhen *when, uint32_t upto)
+{
+ return when->ordered && (int32_t)(when->order - upto) <= 0;
 }
 
 /**
@@ -103,15 +128,19 @@ void e_click_reader_waits(void);
     says so has no press waiting by this rule. */
 void e_click_reader_sleeps(void);
 
-/** A display with click times just showed the screen: does the owner want to
-    know which presses it already holds?  Return: 1 once, when the click in
-    hand has just taken a popup off the screen. */
+/** A display shows the screen: does the owner want to know which presses were
+    made before it?  Return: 1 when a box has come, gone or moved since the
+    last screen it was told of. */
 int e_click_screen_ask(void);
 
-/** The answer: @queued is set when presses are waiting, the latest of them
-    made at the server's time @latest_ms.  They were pressed before the user
-    could see the screen as it is now. */
-void e_click_screen_shows(int queued, uint32_t latest_ms);
+/** The answer: every press made before the user could see the screen as it is
+    now, taken from the display already or not, is placed no later than @upto in
+    the display's order.  @dated: 0 when the display has had no press yet. */
+void e_click_screen_shows(int dated, uint32_t upto);
+
+/** Test seam frame-slow: time passes between the send of a frame and the
+    display's word on what was pressed, as on a slow line. */
+void e_click_frame_slow_test(void);
 
 /** The click in hand closed a box nobody asked for and goes on to what is
     beside it: it closed no popup, and its double click is a double click

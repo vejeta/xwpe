@@ -44,6 +44,7 @@ int e_x_getch(void);
 int fk_x_mouse(int *g);
 int fk_x_grab_pointer(int on);
 static EHoldWake fk_x_hold_wait(int bound_ms);
+static EHoldLetGo fk_x_hold_let_go(int button, int g[]);
 int e_x_refresh(void);
 int fk_x_locate(int x, int y);
 int fk_x_cursor(int x);
@@ -182,7 +183,7 @@ int WpeDllInit(int *argc, char **argv)
  fk_u_putchar = fk_x_putchar;
  fk_mouse = fk_x_mouse;
  fk_u_grab_pointer = fk_x_grab_pointer;
- fk_u_hold_wait = fk_x_hold_wait;
+ fk_u_hold_wait = fk_x_hold_wait;  fk_u_hold_let_go = fk_x_hold_let_go;
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
  e_u_key_take = e_x_key_take;
@@ -435,10 +436,68 @@ static void e_xft_paint_cursor_cell(int cx, int cy, int inverted)
 }
 #endif /* HAVE_XFT */
 
+/* A block stands on old_cursor_x/y and has not been given back. */
+static int s_x_block_drawn;
+
+/** e_x_font_cell_give_back - Paint the cell the block was last on as text again (core X font). */
+static void e_x_font_cell_give_back(void)
+{
+ if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
+ {
+  int oc = e_gt_char(old_cursor_x, old_cursor_y);
+  int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
+  char obuf[2] = { e_x_map_char(oc), 0 };
+
+  XSetForeground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa % 16]);
+  XSetBackground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa / 16]);
+  XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
+    WpeXInfo.font_width*old_cursor_x,
+    WpeXInfo.font_height*(old_cursor_y+1) - WpeXInfo.font_descent,
+    obuf, 1);
+#ifdef NEWSTYLE
+  { int _n = old_cursor_y * MAXSCOL + old_cursor_x;
+    e_print_xrect(old_cursor_x, old_cursor_y, _n);
+#ifndef NOXCACHE
+    e_flush_xrect();
+#endif
+  }
+#endif
+ }
+}
+
+/**
+ * e_x_cursor_give_back - Take the block away when the cursor goes off.
+ *
+ * What the user gets: a box that hides the cursor as it leaves a field leaves
+ * no solid block behind in the text.
+ */
+static void e_x_cursor_give_back(void)
+{
+ if (!s_x_block_drawn)
+  return;
+ s_x_block_drawn = 0;
+#ifdef HAVE_XFT
+ if (e_x_backbuf_exists())
+ {
+  if (!SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
+   return;
+  e_xft_paint_cursor_cell(old_cursor_x, old_cursor_y, 0);
+  e_xft_copy_cell_area(old_cursor_x, old_cursor_y,
+    old_cursor_x + ((schirm[old_cursor_y * MAXSCOL + old_cursor_x].flags & CELL_WIDE) ? 2 : 1),
+    old_cursor_y + 1);
+  return;
+ }
+#endif /* HAVE_XFT */
+ e_x_font_cell_give_back();
+}
+
 int fk_show_cursor()
 {
  if (!cur_on)
+ {
+  e_x_cursor_give_back();
   return(0);
+ }
 
 #ifdef HAVE_XFT
  if (e_x_backbuf_exists())
@@ -466,28 +525,7 @@ int fk_show_cursor()
 #endif /* HAVE_XFT */
  {
   /* Original core X font cursor rendering */
-  if ((old_cursor_x > 0 || old_cursor_y > 0) && SCHIRM_INBOUNDS(old_cursor_x, old_cursor_y))
-  {
-   int oc = e_gt_char(old_cursor_x, old_cursor_y);
-   int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
-   char obuf[2] = { e_x_map_char(oc), 0 };
-   XSetForeground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[oa % 16]);
-   XSetBackground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[oa / 16]);
-   XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-     WpeXInfo.font_width*old_cursor_x,
-     WpeXInfo.font_height*(old_cursor_y+1) - WpeXInfo.font_descent,
-     obuf, 1);
-#ifdef NEWSTYLE
-   { int _n = old_cursor_y * MAXSCOL + old_cursor_x;
-     e_print_xrect(old_cursor_x, old_cursor_y, _n);
-#ifndef NOXCACHE
-     e_flush_xrect();
-#endif
-   }
-#endif
-  }
+  e_x_font_cell_give_back();
   {
    int cc = e_gt_char(cur_x, cur_y);
    int ca = ATTR_BASE(e_gt_col(cur_x, cur_y));
@@ -505,6 +543,7 @@ int fk_show_cursor()
 
  old_cursor_x = cur_x;
  old_cursor_y = cur_y;
+ s_x_block_drawn = 1;
  return(cur_on);
 }
 
@@ -1194,17 +1233,58 @@ static void e_x_clear_inside_window(const FENSTER *f)
 }
 #endif
 
-/** e_x_probe_latest_press - Note the time of a queued button press; every
-    event stays queued. */
+/* The presses made before a frame: the server's time of the frame, 0 when it
+   gave none, and of the last press up to then. */
+typedef struct
+{
+ Time frame;
+ Time latest;
+} EXPressesBefore;
+/* The server's time of the last press taken from the queue, 0 before any. */
+static Time s_x_press_taken;
+
+/** e_x_probe_latest_press - Note the time of a queued button press made before
+    the frame; every event stays queued. */
 static Bool e_x_probe_latest_press(Display *dpy, XEvent *ev, XPointer arg)
 {
- Time *latest = (Time *)arg;
+ EXPressesBefore *before = (EXPressesBefore *)arg;
 
  (void)dpy;
- if (ev->type == ButtonPress && ev->xbutton.button >= Button1 &&
-     ev->xbutton.button <= Button3)
-  *latest = ev->xbutton.time;
+ if (ev->type != ButtonPress || ev->xbutton.button < Button1 ||
+     ev->xbutton.button > Button3)
+  return False;
+ if (before->frame == 0 ||
+     (int32_t)(uint32_t)(ev->xbutton.time - before->frame) <= 0)
+  before->latest = ev->xbutton.time;
  return False;
+}
+
+/* The window's property whose change tells the time of a frame. */
+static Atom e_x_frame_atom;
+
+/** e_x_is_frame_mark - Is this the server's answer to e_x_mark_frame? */
+static Bool e_x_is_frame_mark(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)arg;
+ return ev->type == PropertyNotify && ev->xproperty.window == WpeXInfo.window &&
+        ev->xproperty.atom == e_x_frame_atom;
+}
+
+/**
+ * e_x_mark_frame - Ask the server for the time at which it has drawn the frame.
+ *
+ * The property holds nothing; the server says when it wrote it, in its order
+ * behind the frame's drawing.
+ */
+static void e_x_mark_frame(void)
+{
+ if (!e_x_conn_usable("the frame's mark"))
+  return;
+ if (e_x_frame_atom == None)
+  e_x_frame_atom = XInternAtom(WpeXInfo.display, "_XWPE_FRAME", False);
+ XChangeProperty(WpeXInfo.display, WpeXInfo.window, e_x_frame_atom, XA_STRING, 8,
+                 PropModeReplace, (unsigned char *)"", 0);
 }
 
 /**
@@ -1212,24 +1292,33 @@ static Bool e_x_probe_latest_press(Display *dpy, XEvent *ev, XPointer arg)
  * owner, when it asks, which presses were made before it could be seen.
  *
  * What the user gets: a click made on a list that was still there never acts
- * on what the list covered.  After XSync the server has drawn what was sent,
- * and every press made before that is in the queue.
+ * on what the list covered, and one made on the new screen acts, also when the
+ * line to the display is slow.  After XSync every press made before the frame
+ * was drawn is in the queue or was taken from it, and the frame's own time
+ * tells it from a later one.
  */
 static void e_x_send_frame(void)
 {
  XEvent ev;
- Time latest = 0;
+ EXPressesBefore before = { 0, s_x_press_taken };
+ int asked;
 
  if (!e_x_conn_usable("the frame's send"))
   return;
+ asked = e_click_screen_ask();
+ if (asked)
+  e_x_mark_frame();
  XFlush(WpeXInfo.display);
- if (!e_click_screen_ask() || !e_x_conn_step_usable())
+ if (!asked || !e_x_conn_step_usable())
   return;
+ e_click_frame_slow_test();
  XSync(WpeXInfo.display, False);
  if (!e_x_conn_step_usable())
   return;
- XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_latest_press, (XPointer)&latest);
- e_click_screen_shows(latest != 0, (uint32_t)latest);
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_is_frame_mark, NULL))
+  before.frame = ev.xproperty.time;
+ XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_latest_press, (XPointer)&before);
+ e_click_screen_shows(before.latest != 0, (uint32_t)before.latest);
 }
 
 /**
@@ -2097,8 +2186,52 @@ static void e_x_note_pointer_cell(const XButtonEvent *press)
  e_mouse.x = wpe_pixel_to_cell(press->x, WpeXInfo.font_width);
  e_mouse.y = wpe_pixel_to_cell(press->y, WpeXInfo.font_height);
  e_click_stamp(&e_mouse.when, press->time);   /* CurrentTime is 0: none given */
+ if (press->time != CurrentTime)
+  s_x_press_taken = press->time;
  wpe_ui_trace("x11 pointer %d,%d is cell %d,%d of %dx%d", press->x, press->y, e_mouse.x, e_mouse.y,
               MAXSCOL, MAXSLNS);
+}
+
+/**
+ * e_x_press_is_beside - Was a button pressed beside the editor's window?
+ * @press: the ButtonPress, its cell already noted.
+ *
+ * What the user gets: while a button held on the editor keeps the pointer's
+ * grab, the server sends the editor a press made on another window.  That
+ * press is not the editor's: it opens no menu and no Help here.
+ * Return: 1 for such a press.
+ */
+static int e_x_press_is_beside(const XButtonEvent *press)
+{
+ /* cell MAXSCOL or MAXSLNS is the window's own margin past the last cell */
+ return press->x < 0 || press->y < 0 ||
+        e_mouse.x > MAXSCOL || e_mouse.y > MAXSLNS;
+}
+
+/**
+ * e_x_button_press - What the key reader gets for a ButtonPress.
+ * @press: the ButtonPress.
+ *
+ * A wheel step has a place too: the window under it scrolls.
+ * Return: the wheel's scroll key, a click as its negative button mask, or 0
+ * for a press that is not the editor's.
+ */
+static int e_x_button_press(const XButtonEvent *press)
+{
+ int c;
+
+ e_x_note_pointer_cell(press);
+ if (e_x_press_is_beside(press))
+  return 0;
+ c = e_x_wheel_key(press->button);
+ if (c != 0)
+  return c;
+ e_x_click_modifiers(press->state);
+ if (press->button == 1) c |= 1;
+ if (press->button == 2) c |= 2;
+ if (press->button == 3) c |= 4;
+ e_mouse.b = c;
+ return -c;
 }
 
 /**
@@ -2937,17 +3070,7 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
-    e_x_note_pointer_cell(&report.xbutton);      /* a wheel step has a place too: the window under it scrolls */
-    c = e_x_wheel_key(report.xbutton.button);
-    if (c != 0)
-     return(c);
-    e_x_click_modifiers(report.xbutton.state);
-    c = 0;
-    if (report.xbutton.button == 1) c |= 1;
-    if (report.xbutton.button == 2) c |= 2;
-    if (report.xbutton.button == 3) c |= 4;
-    e_mouse.b = c;
-    return(-c);
+    return(e_x_button_press(&report.xbutton));
    case SelectionRequest:
    case SelectionClear:
    case PropertyNotify:
@@ -3002,6 +3125,8 @@ static int e_x_take_press(int *key)
  {
   e_x_click_modifiers(report.xbutton.state);
   e_x_note_pointer_cell(&report.xbutton);
+  if (e_x_press_is_beside(&report.xbutton))
+   return(WPE_TYPED_OTHER);
   c = 0;
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
@@ -3506,7 +3631,8 @@ int fk_x_grab_pointer(int on)
   return(0);
  if (on)
   XGrabPointer(WpeXInfo.display, WpeXInfo.window, False,
-    ButtonMotionMask | ButtonReleaseMask,
+    ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,  /* a click made
+      before the grab is let go of is not lost */
     GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
  else
   XUngrabPointer(WpeXInfo.display, CurrentTime);
@@ -3554,21 +3680,92 @@ static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
         ? True : False;
 }
 
+/* fk_x_mouse gives the pointer in eighths of a cell. */
+#define E_X_CELL_EIGHTHS 8
+
+/* The button the hold in hand waits for, as e_mouse.b says it; 0 for none. */
+static int s_x_hold_button;
+
+/** e_x_button_bit - The server's button @button as e_mouse.b says it. */
+static int e_x_button_bit(unsigned int button)
+{
+ if (button == Button1)
+  return 1;
+ if (button == Button2)
+  return 2;
+ if (button == Button3)
+  return 4;
+ return 0;
+}
+
+/** e_x_is_a_pointer_event - Is this a move, a press or a release? */
+static int e_x_is_a_pointer_event(const XEvent *ev)
+{
+ return ev->type == MotionNotify || ev->type == ButtonPress ||
+        ev->type == ButtonRelease;
+}
+
+/** The test XCheckIfEvent runs: take the next pointer event. */
+static Bool e_x_takes_a_pointer_event(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)arg;
+ return e_x_is_a_pointer_event(ev) ? True : False;
+}
+
+/* What a search of the queue for a button found: 0, ButtonPress or
+   ButtonRelease. */
+typedef struct
+{
+ int button;
+ int found;
+} EXHoldSeek;
+
+/** e_x_probe_seeks_button - Note which comes first for the button sought, a
+    press or a release; every event stays queued. */
+static Bool e_x_probe_seeks_button(Display *dpy, XEvent *ev, XPointer arg)
+{
+ EXHoldSeek *seek = (EXHoldSeek *)arg;
+
+ (void)dpy;
+ if (seek->found == 0 &&
+     (ev->type == ButtonPress || ev->type == ButtonRelease) &&
+     e_x_button_bit(ev->xbutton.button) == seek->button)
+  seek->found = ev->type;
+ return False;
+}
+
+/* A hold's drain: it takes no pointer event from the held button's release
+   on. */
+typedef struct
+{
+ int button;
+ int stopped;                    /* this scan has passed the release */
+ int release_waits;              /* a release is there for the level read */
+} EXHoldDrain;
+
 /**
- * e_x_hold_takes - Is this queued event one the hold takes and drops?
+ * e_x_hold_drains - Is this queued event one the hold takes and drops?
  *
  * Every event that is neither kept nor served: the pointer's own (motion,
- * button presses and releases) and the types the main reader's switch drops
- * as well (map, reparent, mapping, no-expose).  A press of a second button
- * or a wheel step is dropped during a hold, as on Wayland and the terminal.
- * The test XCheckIfEvent runs.
+ * button presses and releases) up to the held button's release, and the types
+ * the main reader's switch drops as well (map, reparent, mapping, no-expose).
+ * A press of a second button or a wheel step is dropped during a hold, as on
+ * Wayland and the terminal.  The test XCheckIfEvent runs.
  * Return: True for an event of the taken set.
  */
-static Bool e_x_hold_takes(Display *dpy, XEvent *ev, XPointer arg)
+static Bool e_x_hold_drains(Display *dpy, XEvent *ev, XPointer arg)
 {
- if (e_x_hold_keeps(dpy, ev, arg) || e_x_hold_serves(dpy, ev, arg))
+ EXHoldDrain *drain = (EXHoldDrain *)arg;
+
+ if (e_x_hold_keeps(dpy, ev, NULL) || e_x_hold_serves(dpy, ev, NULL))
   return False;
- return True;
+ if (!e_x_is_a_pointer_event(ev))
+  return True;
+ if (ev->type == ButtonRelease &&
+     e_x_button_bit(ev->xbutton.button) == drain->button)
+  drain->stopped = drain->release_waits = 1;
+ return drain->stopped ? False : True;
 }
 
 /**
@@ -3789,15 +3986,50 @@ static void e_x_hold_serve_queued(void)
 static int e_x_hold_take_queued(void)
 {
  XEvent ev;
+ EXHoldDrain drain = { s_x_hold_button, 0, 0 };
  int pointer = 0;
 
- while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_hold_takes, NULL))
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_hold_drains, (XPointer)&drain))
  {
-  if (ev.type == MotionNotify || ev.type == ButtonPress ||
-      ev.type == ButtonRelease)
+  if (e_x_is_a_pointer_event(&ev))
    pointer = 1;
+  drain.stopped = 0;            /* each scan starts at the head of the queue */
  }
- return pointer;
+ return pointer || drain.release_waits;
+}
+
+/**
+ * fk_x_hold_let_go - Where the button was let go, from its release.
+ * @button: the button pressed, as e_mouse.b says it; g[2], g[3] take the
+ * place in eighths of a cell.
+ *
+ * What the user gets: a click ends where it was made, however far the pointer
+ * has gone since.  A press of the same button queued before any release says
+ * the release was taken by an earlier hold of the same press.  The release
+ * is taken with the pointer's events before it; what came after it stays.
+ */
+static EHoldLetGo fk_x_hold_let_go(int button, int g[])
+{
+ XEvent ev;
+ EXHoldSeek seek = { button, 0 };
+
+ s_x_hold_button = button;
+ if (!e_x_conn_usable("a button's release"))
+  return E_HOLD_STILL_HELD;
+ if (button != 0)
+  XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_seeks_button, (XPointer)&seek);
+ if (seek.found == 0)
+  return E_HOLD_STILL_HELD;
+ if (seek.found == ButtonPress)
+  return E_HOLD_LET_GO_SPENT;
+ while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_takes_a_pointer_event, NULL))
+  if (ev.type == ButtonRelease && e_x_button_bit(ev.xbutton.button) == button)
+  {
+   g[2] = ev.xbutton.x * E_X_CELL_EIGHTHS / WpeXInfo.font_width;
+   g[3] = ev.xbutton.y * E_X_CELL_EIGHTHS / WpeXInfo.font_height;
+   return E_HOLD_LET_GO_AT;
+  }
+ return E_HOLD_STILL_HELD;
 }
 
 /**

@@ -94,9 +94,31 @@ Bugs fixed in 1.6.x:
 * On a busy machine or a slow remote display, a second click made while a
   list or a box was still on the screen could act on what lay under it (change
   a setting, press Ok), and a double click in Messages did not jump.  A double
-  click is now told by when you pressed the button, and a click you made
-  before the screen had changed is not taken for the new one.  A click off a
-  box that had opened by itself is no longer lost.
+  click is now told by when you pressed the button, and a click you made on a
+  list, a menu or a box that was still shown is not taken for one on what it
+  covered, however many there were and wherever on it.  A click beside it
+  acts.  A click off a box that had opened by itself is no longer lost.
+  The same holds after Esc, and in the terminal: a click made before a new box
+  was on the screen does not answer it, and a click where a menu or a box was
+  acts also when you make it while a slow Save is at work.
+* A second click made on the close mark of a window before the window was gone
+  closed the window under it.  It does nothing now, and neither does a click
+  on the text of a window that has closed or moved since.
+* After closing the File Manager the cursor stayed where it had been in the
+  box until the next key.  On X11 and Wayland a box that hides the cursor left
+  a solid block standing in the text.
+* A drag that began beside a box that had opened by itself marked nothing, and
+  the second press of a double click there was lost.
+* A click made on X11 or Wayland while a slow Save is at work does not answer
+  a box that opens after it.  A click on the text made just before the box of a
+  wait opened acts on the text when that box has gone.
+* A menu opened by its Alt letter after a click could close at once on X11,
+  and a button let go outside the window followed by a click there could open
+  Help.
+* On X11 and Wayland, a click that a busy editor read after the pointer had
+  gone on was taken for a drag to where the pointer was: the cursor and a
+  letter typed next landed at the following click, and that click could be
+  lost.  A click now ends where the button was let go.
 * A large paste into a terminal took long: two megabytes kept the editor busy
   for about eleven seconds.  The paste is now read in blocks and goes in a
   stretch of a row at a time, and the same paste is in within a second or
