@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,16 +12,19 @@
 #include <unistd.h>
 
 #include "we_contain.h"
+#include "we_fileop.h"
 #include "we_fmt.h"
 #include "we_gitcopy.h"
 #include "we_gitfront.h"
 #include "we_gitscan.h"
+#include "we_places.h"
 #include "we_read.h"
 #include "we_startplan.h"
+#include "we_treedrop.h"
 #include "we_write.h"
 
 #define COPY_TEMPLATE   "%s/xwpe-git.XXXXXX"
-#define COPY_TMP        "/tmp"
+#define COPY_MODE       0700          /* as mkdtemp makes the run's folder */
 #define COPY_LEVEL      "/.up"        /* a folder above the copy, for what the settings name with ../ */
 #define COPY_LEVELS     3             /* how many of them */
 #define COPY_UP         "../"
@@ -58,6 +62,13 @@ static int copy_answer(const WpeGitAsk *ask, const char *a, const char *b, char 
  return ask->git(ask->data, words, out, WPE_PATH_SIZE) == 0 && out[0] == '/' ? 0 : -1;
 }
 
+/** copy_point - A name @name of this run's folder that leads to @to; one that is there already stays.
+ *  Return: 0 or -1. */
+static int copy_point(const char *name, const char *to)
+{
+ return symlink(to, name) == 0 || errno == EEXIST ? 0 : -1;
+}
+
 /** copy_link - A link in the copy's folder @c to the entry @name of the common one. */
 static int copy_link(const WpeGitcopy *c, const char *name)
 {
@@ -65,7 +76,7 @@ static int copy_link(const WpeGitcopy *c, const char *name)
 
  if (wpe_path_join(from, sizeof from, c->folder, name) != 0 || wpe_path_join(to, sizeof to, c->common, name) != 0)
   return -1;
- return symlink(to, from) == 0 || errno == EEXIST ? 0 : -1;
+ return copy_point(from, to);
 }
 
 /** copy_links - The copy's folder shows everything of the common one but its settings and its hooks. */
@@ -113,8 +124,8 @@ static void copy_link_above(const WpeGitcopy *c, int ups, const char *name, size
      WPE_FMT_WHOLE(from, "%s/%.*s", place, (int)len, name) != 0 ||
      WPE_FMT_WHOLE(to, "%s/%.*s", real, (int)len, name) != 0)
   return;
- if (symlink(to, from) != 0)
-  return;                         /* it is named twice */
+ if (copy_point(from, to) != 0)
+  return;                         /* one git does not find */
 }
 
 /** copy_above - The files the settings include from beside the git folder ("../shared.cfg") are found from
@@ -136,6 +147,14 @@ static void copy_above(const WpeGitcopy *c)
  }
 }
 
+/** copy_folder - Make the folder @path, for this run alone.  Return: 0 or -1. */
+static int copy_folder(const char *path)
+{
+ WpeFileOpOutcome o;
+
+ return wpe_fileop_mkdir(path, COPY_MODE, &o);
+}
+
 /** copy_hooks - Under each hook git would run, this program: it gives the hook its own environment back. */
 static int copy_hooks(const WpeGitcopy *c)
 {
@@ -147,7 +166,7 @@ static int copy_hooks(const WpeGitcopy *c)
  DIR *d;
  int rc = 0;
 
- if (wpe_path_join(dir, sizeof dir, c->folder, COPY_HOOKS) != 0 || mkdir(dir, 0700) != 0 || !realpath(COPY_SELF, self))
+ if (wpe_path_join(dir, sizeof dir, c->folder, COPY_HOOKS) != 0 || copy_folder(dir) != 0 || !realpath(COPY_SELF, self))
   return -1;
  if (!(d = wpe_read_folder(c->hooks, &ask, &outcome)))
   return 0;                       /* no hooks at all */
@@ -155,7 +174,7 @@ static int copy_hooks(const WpeGitcopy *c)
   if (wpe_path_join(hook, sizeof hook, c->hooks, e->d_name) != 0 || stat(hook, &st) != 0 || !S_ISREG(st.st_mode) ||
       access(hook, X_OK) != 0)
    continue;
-  if (wpe_path_join(link, sizeof link, dir, e->d_name) != 0 || symlink(self, link) != 0)
+  if (wpe_path_join(link, sizeof link, dir, e->d_name) != 0 || copy_point(link, self) != 0)
    rc = -1;
  }
  closedir(d);
@@ -173,13 +192,22 @@ static char *copy_read(const char *dir)
  return wpe_git_config_path(dir, path, sizeof path) == 0 ? wpe_read_text(path, &ask, &len, &outcome) : NULL;
 }
 
+/** copy_settings - The settings' text into the new file @path.  Return: 0 or -1. */
+static int copy_settings(const char *path, const char *text)
+{
+ WpeWriteAside aside;
+ WpeWriteOutcome o;
+
+ return wpe_write_aside_make(&aside, path, WPE_WRITE_NOFOLLOW, text, &o) == 0 &&
+        wpe_write_aside_commit(&aside, text, &o) == 0 ? 0 : -1;
+}
+
 /** copy_fill - The settings, the links and the hooks into the folder of @c, made just now. */
 static int copy_fill(const WpeGitcopy *c)
 {
- WpeWriteOutcome o;
  char path[WPE_PATH_SIZE];
 
- if (wpe_git_config_path(c->folder, path, sizeof path) != 0 || wpe_write_text(path, c->from, &o) != 0 ||
+ if (wpe_git_config_path(c->folder, path, sizeof path) != 0 || copy_settings(path, c->from) != 0 ||
      copy_links(c, strrchr(path, '/') + 1) != 0 || copy_hooks(c) != 0)
   return -1;
  copy_above(c);
@@ -198,15 +226,16 @@ static int copy_is_held(const char *common)
  *  named in @c, for wpe_gitcopy_drop. */
 static int copy_place(WpeGitcopy *c)
 {
- const char *tmp = getenv("TMPDIR");
- char next[WPE_PATH_SIZE];
+ char tmp[WPE_PATH_SIZE], next[WPE_PATH_SIZE];
+ int level;
 
- if (WPE_FMT_WHOLE(c->folder, COPY_TEMPLATE, tmp && tmp[0] == '/' ? tmp : COPY_TMP) != 0 || !mkdtemp(c->folder)) {
-  c->folder[0] = '\0';
+ if (wpe_tmp_base(tmp, sizeof tmp) < 0 || WPE_FMT_WHOLE(c->root, COPY_TEMPLATE, tmp) != 0 || !mkdtemp(c->root) ||
+     wpe_tree_identity(c->root, &c->dev, &c->ino) != 0 || WPE_FMT_WHOLE(c->folder, "%s", c->root) != 0) {
+  c->root[0] = '\0';
   return -1;
  }
- for (c->levels = 0; c->levels < COPY_LEVELS; c->levels++)
-  if (WPE_FMT_WHOLE(next, "%s" COPY_LEVEL, c->folder) != 0 || mkdir(next, 0700) != 0 ||
+ for (level = 0; level < COPY_LEVELS; level++)
+  if (WPE_FMT_WHOLE(next, "%s" COPY_LEVEL, c->folder) != 0 || copy_folder(next) != 0 ||
       WPE_FMT_WHOLE(c->folder, "%s", next) != 0)
    return -1;
  return 0;
@@ -365,35 +394,17 @@ char *wpe_gitcopy_text(const WpeGitcopy *c)
  return copy_read(c->folder);
 }
 
-/** copy_empty - Take away the entries of @dir, which holds files, links and no folder but one of links. */
-static void copy_empty(const char *dir)
-{
- WpeReadAsk ask = WPE_READ_ASK_FOLDER("a folder of this run");
- WpeReadOutcome outcome;
- DIR *d = wpe_read_folder(dir, &ask, &outcome);
- char path[WPE_PATH_SIZE];
- struct dirent *e;
-
- if (!d)
-  return;
- while ((e = readdir(d)) != NULL)
-  if (wpe_path_join(path, sizeof path, dir, e->d_name) == 0 && unlink(path) != 0)
-   continue;                      /* a folder: its caller takes it */
- closedir(d);
-}
-
 void wpe_gitcopy_drop(WpeGitcopy *c)
 {
- char hooks[WPE_PATH_SIZE];
+ char lost[WPE_PATH_SIZE];
 
- if (c->folder[0] && wpe_path_join(hooks, sizeof hooks, c->folder, COPY_HOOKS) == 0) {
-  copy_empty(hooks);
-  (void)rmdir(hooks);
- }
- for (; c->folder[0] && c->levels >= 0; c->levels--) {
-  copy_empty(c->folder);
-  (void)rmdir(c->folder);
-  (void)copy_cut(c->folder, 1);
+ if (c->root[0] &&
+     wpe_tree_drop(c->root, c->dev, c->ino, COPY_MODE, WPE_TREE_DROP_MAX, lost, sizeof lost, NULL) < 0)
+ {
+  char said[WPE_PATH_SIZE + 64];
+
+  WPE_FMT_SHOWN(said, "git: A folder of this run stays: %s\n", c->root);
+  fputs(said, stderr);
  }
  free(c->from);
  memset(c, 0, sizeof *c);

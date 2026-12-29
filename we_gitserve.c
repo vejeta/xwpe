@@ -144,7 +144,7 @@ static void serve_keep(ServeCaller *c)
  if (fd >= 0) {
   close(fd);
   why = serve_write(path, c->now.text[2], c->now.text[3], said, sizeof said);
-  if (unlink(lock) != 0)
+  if (wpe_write_unlink_at(AT_FDCWD, lock) != 0)
    wpe_ai_trace("git door: the lock stays: %s", strerror(errno));
  }
  serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");

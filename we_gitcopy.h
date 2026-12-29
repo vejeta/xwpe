@@ -12,13 +12,16 @@
 #define WE_GITCOPY_H
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "we_gitacts.h"
 #include "we_path.h"
 
 typedef struct {
  char folder[WPE_PATH_SIZE];      /* stands for the common folder, "" when there is none */
- int levels;                      /* how many folders of this run lie above it */
+ char root[WPE_PATH_SIZE];        /* the folder made for this run, which holds it, or "" */
+ dev_t dev;                       /* ... and its identity as it was made, */
+ ino_t ino;                       /* so that only that folder is taken away */
  char common[WPE_PATH_SIZE];      /* the repository's own common folder */
  char gitdir[WPE_PATH_SIZE];      /* the git folder of the work tree */
  char top[WPE_PATH_SIZE];         /* the work tree */

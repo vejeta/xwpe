@@ -13,6 +13,9 @@
 # the next passes of the owner
 
 # not the user's text
+we_gitcopy.c|r2:copy_hush|1|keep|the null device, opened as the input and the error output of a question put to git: nothing is kept
+we_gitcopy.c|r8:copy_point|1|keep|the names in a folder made for one run of git, leading to the repository's own entries and to this program as its hooks; no text of the user's
+we_gitserve.c|r2:serve_keep|1|keep|git's own lock beside the settings, made exclusively, never through a link, held over the write and taken away after it; no text goes into it
 we_testseam.c|r2:wpe_test_hold_open|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and then for writing so it is never at end of file; nothing is written to it and no text of the user's
 we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held folder, made exclusively, never through a link
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
