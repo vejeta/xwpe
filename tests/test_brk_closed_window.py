@@ -311,7 +311,9 @@ def test_f8_over_the_call_stops_in_the_closed_file(tmp_path, debugger):
                 break
             before = _marked_text(w)
             w.key(F8, delay=1.0)
-            wait_until(w, lambda: _marked_text(w) not in ("", before), STEP_S)
+            moved = lambda: _marked_text(w) not in ("", before)
+            assert wait_until(w, moved, STEP_S) or moved(), \
+                "F8 did not move the mark:\n%s" % "\n".join(w.display())
         _assert_stops_in(w, "pkg", STEP_S)
 
 
@@ -353,6 +355,140 @@ def test_a_breakpoint_whose_file_is_gone_is_named_at_the_start(tmp_path,
         named = lambda: wanted in "\n".join(w.display(drain=0.1))
         assert wait_until(w, named, START_S) or named(), \
             "nothing names %s:\n%s" % (wanted, "\n".join(w.display()))
+
+
+# ---- Algol 68: a68g is told a line and names no file at a stop ------------
+
+A68_MAIN = ("BEGIN\n"
+            "  PR read \"util.a68\" PR\n"
+            "  INT a := 1;\n"
+            "  INT b := twice (a);\n"
+            "  print ((\"b is \", whole (b, 0), new line))\n"
+            "END\n")
+A68_UTIL = ("PROC twice = (INT n) INT:\n"
+            "BEGIN\n"
+            "  INT r := n * 2;\n"
+            "  r\n"
+            "END;\n")
+A68_SAME_LINE = "  print (new line);\n"
+A68_MAIN_SAME_LINE = A68_MAIN.replace("  INT a := 1;\n",
+                                      A68_SAME_LINE).replace("(a)", "(1)")
+A68_UTIL_SAME_LINE = A68_UTIL.replace("  INT r := n * 2;\n  r\n",
+                                      A68_SAME_LINE + "  n * 2\n")
+A68_CALL = "INT b := twice"
+F7 = "\033[18~"
+CTRL_G_CURSOR = (CTRL_G, "u")
+
+
+def _a68_session(tmp_path, util=A68_UTIL, main=A68_MAIN):
+    """The file main.a68 reads on top, main.a68 under it."""
+    _put(tmp_path, "main.a68", main)
+    return WpeSession(str(tmp_path), util, filename="util.a68",
+                      args=("main.a68",), wait=1.5)
+
+
+def _marks(w, text, timeout, title=None):
+    """The mark comes to a line that holds @text, in the window @title."""
+    there = lambda: (text in _marked_text(w)
+                     and (title is None or
+                          title in "\n".join(w.display(drain=0.1))))
+    assert wait_until(w, there, timeout) or there(), \
+        "no stop on %r (marked: %r):\n%s" \
+        % (text, _marked_text(w), "\n".join(w.display()))
+
+
+def _down(w, lines):
+    for _ in range(lines):
+        w.key(DOWN, delay=0.1)
+
+
+@needs("a68g")
+def test_a68g_passes_the_same_line_of_the_program(tmp_path):
+    """util.a68:3 is marked: the run passes main.a68:3 and stops there, and
+    the next continue runs to the end."""
+    with _a68_session(tmp_path) as w:
+        _break_and_close(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, "INT r := n * 2", START_S, "util.a68")
+        w.key(CTRL_G, "r", delay=1.0)
+        ended = lambda: "Program exited" in "\n".join(w.display(drain=0.1))
+        assert wait_until(w, ended, STEP_S) or ended(), \
+            "the program should end:\n%s" % "\n".join(w.display())
+
+
+@needs("a68g")
+def test_a68g_passes_the_same_line_of_the_file_it_reads(tmp_path):
+    """main.a68:3 is marked: it stops there and not on util.a68:3 after it."""
+    with _a68_session(tmp_path) as w:
+        w.key(CTRL_W, delay=0.8)
+        _down(w, BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, "INT a := 1", START_S)
+        w.key(CTRL_G, "r", delay=1.0)
+        ended = lambda: "Program exited" in "\n".join(w.display(drain=0.1))
+        assert wait_until(w, ended, STEP_S) or ended(), \
+            "the program should end:\n%s" % "\n".join(w.display())
+
+
+@needs("a68g")
+def test_a68g_shows_the_marked_file_when_two_lines_read_the_same(tmp_path):
+    """Line 3 is the same text in both files: the stop shows the marked one,
+    and no mark is run past."""
+    with _a68_session(tmp_path, A68_UTIL_SAME_LINE,
+                      A68_MAIN_SAME_LINE) as w:
+        _break_and_close(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, "print (new line)", START_S, "PROC twice")
+
+
+@needs("a68g")
+def test_a68g_shows_the_programs_own_numbered_lines(tmp_path):
+    """A line the program prints that begins with a number is its text, not a
+    place a68g stopped at: it is in Messages."""
+    main = A68_MAIN.replace("(\"b is \"", "(\"3 apples\", new line, \"b is \"")
+    with _a68_session(tmp_path, A68_UTIL, main) as w:
+        _break_and_close(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, "INT r := n * 2", START_S)
+        w.key(CTRL_G, "r", delay=1.0)
+        said = lambda: "3 apples" in "\n".join(
+            row for row in w.display(drain=0.1) if "new line" not in row)
+        assert wait_until(w, said, STEP_S) or said(), \
+            "the program's line is lost:\n%s" % "\n".join(w.display())
+
+
+@needs("a68g")
+def test_a68g_f7_into_a_file_it_reads_shows_that_file(tmp_path):
+    """No mark in util.a68: F7 on the call shows util.a68 all the same."""
+    with _a68_session(tmp_path) as w:
+        w.key(CTRL_W, delay=0.8)
+        _down(w, BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, A68_CALL, START_S)
+        w.key(F7, delay=0.5)       # to twice (a), a unit of the same line
+        w.key(F7, delay=0.5)
+        _marks(w, "INT r := n * 2", STEP_S, "PROC twice")
+
+
+@needs("a68g")
+def test_a68g_go_to_cursor_passes_the_same_line_of_the_program(tmp_path):
+    """At the stop in main.a68:3, Go to cursor on main.a68:5 passes
+    util.a68:5, which runs before it."""
+    main = A68_MAIN.replace("  INT b := twice (a);\n",
+                            "  INT b := twice (a);\n  INT c := b;\n"
+                            ).replace("whole (b", "whole (c")
+    util = A68_UTIL.replace("  r\n", "  INT s := r;\n  s\n")
+    with _a68_session(tmp_path, util, main) as w:
+        w.key(CTRL_W, delay=0.8)
+        _down(w, BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, "INT a := 1", START_S)
+        _down(w, 2)
+        w.key(*CTRL_G_CURSOR, delay=1.0)
+        _marks(w, "INT c := b", STEP_S)
 
 
 @needs("python3")
