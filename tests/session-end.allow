@@ -25,6 +25,7 @@ C9|we_term.c|3|terminal start-up (965, 997) runs before the folder is made; e_ex
 C9|WeXterm.c|5|X start-up (display not opened, no memory for the first grid, colours) runs inside WpeXInit, before the folder is made|none
 C9|we_wayland.c|6|self-test branches (1548, 1580, 1667, 2297) and the self-test key loop (1941, 1983) end the process of a test run, not an editing session|a row that runs one of them after the folder exists and leaves it
 C9|we_child.c|8|a child forked by the editor that could not run its program, or could not become the keeper's helper: it never owns the folder (only the maker removes it)|none
+C9|we_rundir.c|1|the child of an end that is cut short: it removes the run folder and ends, it is not the editor|none
 C9|we_far.c|4|the child forked to ask a folder whether it answers ends here: it never owns the run folder (only the maker removes it)|none
 C9|we_gitlock.c|2|the process forked to hold git's lock ends here: it never owns the run folder (only the maker removes it)|none
 C9|we_contain_lock.c|4|forked helpers of the lock that never own the run folder: the measuring child's two ends and the witness process's two (it waits for its pipe to close, then ends)|none
