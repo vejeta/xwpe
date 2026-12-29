@@ -1316,13 +1316,26 @@ long wpe_errpat_walk_peak_steps(const WpeErrWalk *w)
  return w->peak;
 }
 
-/** Forget what the last message took: a new message starts from nothing. */
+/** Does the pattern's first row take @variable ("${FILE", "${LINE")? */
+static int first_row_takes(const WpeErrPat *p, const char *variable)
+{
+ return strstr(wpe_errpat_row(p, 0), variable) != NULL;
+}
+
+/**
+ * clear_message - Forget what the last message took: a new one starts from
+ * nothing.
+ *
+ * The file compiled is the message's file until a row of it names another:
+ * a compiler that names only the files its source reads (a68g) is followed
+ * into both.
+ */
 static void clear_message(WpeErrWalk *w)
 {
  Match *m = &w->m;
 
  m->search[0] = m->cmp[0] = m->file[0] = '\0';
- if (!wpe_errpat_names_file(w->p) && w->source)
+ if (!first_row_takes(w->p, "${FILE") && w->source)
   strcpy(m->file, w->source);
  m->y = -1;
  m->x = 0;
@@ -1467,16 +1480,20 @@ static void file_hit(WpeErrWalk *w)
 /**
  * take_second_row - Match the pattern's second row against the row after the
  * first one (and the rows that go on with it).  When no row is left it does
- * not match: the message has no line.
+ * not match: the message has no line.  A line the pattern's first row took
+ * stays the message's once the second row matches.
  */
 static void take_second_row(WpeErrWalk *w)
 {
+ int line = first_row_takes(w->p, "${LINE") ? w->m.y : -1;
+
  w->m.y = -1;
  w->i = skip_continuation(w, w->i);
  if (!has_next_row(w, w->i))
   return;
  w->i++;
- match_row(w, 1, w->i);
+ if (match_row(w, 1, w->i) && w->m.y < 0)
+  w->m.y = line;
  w->iy = w->i;
 }
 

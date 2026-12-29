@@ -184,8 +184,11 @@ extern void e_d_prog_output_reset(void);
 /********************************************************/
 
 char *gnu_intstr = "${?*:warning:}${FILE}:${LINE}:${COLUMN}:*";
-/* a68g's row: the echoed source line, which starts with its number. */
-#define A68G_INTSTR "${LINE} *"
+/* a68g's message: the echoed source line, which starts with its number, the
+   row that marks the spots under it, then one "a68g: " row for each spot.
+   Only the last says whether it is a warning, and it names the file when
+   that is one the program reads. */
+#define A68G_INTSTR "${?*:: warning: }${LINE} *\n *\na68g: [a-z]*\na68g: ${FILE}: *"
 char *cc_intstr = "${?*:warning:}\"${FILE}\", line ${LINE}:* at or near * \"${COLUMN=AFTER}\"";
 char *pc_intstr = "${?0:e}${?0:w}${?0:s}*:*:* * ${FILE}:\n\n* ${LINE}  ${CMPTEXT}\n*-------\
 ${COLUMN=PREVIOUS?^+14}\n[EWew] * line*";
@@ -7565,7 +7568,7 @@ static void e_algol68_apply(struct e_s_prog *cp, int use_ga68)
   cp->comp_str     = WpeStrdup("--norun");
   /* a68g 3 echoes the offending source line with its number ("3       print
      ((x, yy))"), marks the spot below it and then says "a68g: error: 1: ...
-     in this line."; the file is the one being compiled. */
+     in this line." or "a68g: warning: 1: ...", which lets the program run. */
   cp->intstr       = WpeStrdup(A68G_INTSTR);
   cp->start_symbol = NULL;
   cp->comp_sw      = 1;
