@@ -29,7 +29,9 @@
 #  4. Two readers.  Outside we_gdbmi.c, e_gdbmi_parse_span, e_gdbmi_parse_line
 #     and e_gdbmi_read_result are called only in e_d_gm_read_answer and
 #     e_d_gm_read_line, and e_gdbmi_console_join only in
-#     e_d_gm_version_answered.
+#     e_d_gm_version_answered and in e_d_gm_place_answered: gdb has no
+#     machine command that says whether it knows a place without a
+#     breakpoint there.
 #  6. The engine's cut is counted.  In we_debreq.c only the functions that
 #     cut an answer compare with a room, and the one that drops bytes counts
 #     them in the answer's dropped.
@@ -137,8 +139,8 @@ file_findings() {
       if (!(fn in allowed))
         print "R4: the parser is called outside " ok ": " rel ":" NR " in " fn }
     /(^|[^A-Za-z0-9_])e_gdbmi_console_join[ \t]*\(/ {
-      if (fn != "e_d_gm_version_answered")
-        print "R4: e_gdbmi_console_join is called outside e_d_gm_version_answered: " rel ":" NR " in " fn }
+      if (fn != "e_d_gm_version_answered" && fn != "e_d_gm_place_answered")
+        print "R4: e_gdbmi_console_join is called outside e_d_gm_version_answered and e_d_gm_place_answered: " rel ":" NR " in " fn }
   ' "$s"
 }
 
