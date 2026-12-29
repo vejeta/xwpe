@@ -634,16 +634,17 @@ def test_a_git_killed_under_the_box_leaves_the_answer_changing_nothing(tmp_path,
 
 
 def test_a_git_killed_before_its_question_opened_takes_the_line_away(tmp_path, home):
-    plant = HELD + ADD + " & p=$!; " + HELD + "kill $p; wait $p; echo act=$?"
+    plant = HELD + ADD + " & p=$!; read x < kill; kill $p; wait $p; echo act=$?"
     run, config = _asking(tmp_path, home, plant)
     go = _gate(run)
+    os.mkfifo(run.ws / "kill")      # its own pipe: two readers of one would take each other's line
     with run.editor() as s:
         s.goes_to_questions = False
         run.ask(s)
         s.key("abc", delay=0.3)
         go()
         assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
-        go()
+        (run.ws / "kill").write_text("go\n")
         out = _done(run, s)
         s._drain(1.0)
         screen = _screen(s)
