@@ -133,7 +133,7 @@ MARK_MIN_PIXELS = 20
 def _margin_of_the_toggled_line(img):
     """The part of @img where TOGGLE_LINE's breakpoint mark is drawn."""
     return img.crop(MARGIN_BOX)
-BREAK_SET_SENT = "CMD b t.c:%d\n" % TOGGLE_LINE
+BREAK_SET_SENT = "/t.c:%d\n" % TOGGLE_LINE        # behind "CMD b" and the file's whole folder
 
 
 def _release_gdb(home):
