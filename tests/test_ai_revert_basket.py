@@ -364,11 +364,9 @@ def _loose_over_a_tracked_one(tmp_path, then="", remove=None):
 @BIRTH
 def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, birth, closed, sandbox):
     """His only copy: in an open folder it goes into the wastebasket and the old text is back, in a closed one, where no
-    row showed it, it stays.  So too where a birth time proves nothing.  Where none is kept only the date of his text is
-    old, which can be the run's doing: nothing is left standing for that, and it goes into the wastebasket."""
+    row showed it, it stays.  So too where a birth time proves nothing or is not kept: the date of his text is old."""
     ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
     ws.env.update(BIRTHS[birth])
-    stays = closed and reports_birth_time(tmp_path, ws.env)
     if sandbox:
         del ws.env["XWPE_AI_CONTAIN_FORCE"]
     try:
@@ -377,7 +375,7 @@ def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, birth
             screen = _r(ws)
             text = (ws.dir / "d" / "a.txt").read_text()
             assert ALL not in screen, screen
-            if stays:
+            if closed:
                 assert text == HIS and "kept" in screen and not _in_basket(ws), screen
                 return
             assert text == "the old one\n" and _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen

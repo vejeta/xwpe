@@ -11080,7 +11080,7 @@ static int ws_revert_bits(FENSTER *f, const char *path)
  wpe_ai_trace("changeset revert bits %s %04o", path, (unsigned)was);
  if (his_text && unread) return ws_revert_text_stays(f, path);      /* without git its text has a row of its own */
  if (closed && !his_text) ws_left_folder_note(path);      /* the revert's own change of it is not his */
- if (unread && ws_is_his_in_its_place(path) == WS_HIS_OLDER)
+ if (unread && ws_is_his_in_its_place(path) != WS_HIS_NO)
   return ws_revert_his_stays(f, path, "could not be read, so the review had not shown its text");
  if (unread && !ws_bits_forbid_reading(path) && ws_bits_tracked(path, &now))
   return ws_revert_and_note(f, path, WPE_CK_STAYED);      /* nobody could see whether the run wrote to it: its text goes back too */
@@ -11273,7 +11273,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (ws_is_written_since(path))              /* since its row was shown */
   return ws_revert_left_since(f, path);
  his = take_away || ws_half_is(path) ? WS_HIS_NO : ws_is_his_in_its_place(path);
- if (his == WS_HIS_OLDER && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
+ if (his != WS_HIS_NO && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
  if (his) rc = ws_his_goes_to_basket(f, path, his);
  if (rc != 0) return rc;
  if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
