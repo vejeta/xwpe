@@ -20,6 +20,8 @@
 #include "we_debpath.h"
 #include "we_debsess.h"
 #include "we_debkeys.h"
+#include "we_far.h"      /* a Java source's folder is asked before it is read */
+#include "we_javasrc.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_read.h"
@@ -5661,6 +5663,7 @@ int e_d_quit(FENSTER *f)
 }
 
 static void e_d_brk_name_gone_files(ECNT *cn);
+static void e_d_java_seen_forget(void);
 
 /**
  * e_d_session_start_begin - A debugging session is about to start: the end
@@ -5697,6 +5700,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
  e_told_program_begin(E_TOLD_BY_DEBUGGER);
+ e_d_java_seen_forget();
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -7666,7 +7670,10 @@ typedef struct
 
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
-static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
+static void e_d_java_seen_forget(void);
+static const WpeJavaSource *e_d_java_source(const char *file);
+static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size);
+static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
 static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
@@ -10421,9 +10428,37 @@ typedef struct {
  char main_class[WPE_PATH_SIZE];  /* the class it runs */
  char java[WPE_PATH_SIZE];        /* the java it is started with */
  char dir[WPE_PATH_SIZE];         /* where it runs: the build's directory */
+ char root[WPE_PATH_SIZE];        /* the folder the packages lie in, or "" */
+ char *classpath;                 /* what it is given as "-cp", or NULL    */
 } E_D_JDB_VM;
 
 static E_D_JDB_VM e_d_jdb_vm;
+
+/**
+ * e_d_jdb_vm_place - The class the VM runs and its class path, as Run has
+ * them.
+ * @f: the source window; @built: the class as the build names it (a
+ * project's program is left as it is).
+ */
+static void e_d_jdb_vm_place(FENSTER *f, const char *built)
+{
+ char source[WPE_PATH_SIZE];
+ const char *file = source;
+ WpeJavaPlace place;
+
+ if (e__project || wpe_path_join(source, sizeof source, f->dirct, f->datnam) != 0)
+  file = NULL;
+ if (e_java_place(&place, file, built, e_s_prog.exe_name, e_s_prog.comp_str))
+ {
+  memset(&place, 0, sizeof place);
+  (void)WPE_FMT_SHOWN(place.cls, "%s", built);
+ }
+ (void)WPE_FMT_SHOWN(e_d_jdb_vm.main_class, "%s", place.cls);
+ (void)WPE_FMT_SHOWN(e_d_jdb_vm.root, "%s", place.root);
+ if (e_d_jdb_vm.classpath)
+  FREE(e_d_jdb_vm.classpath);
+ e_d_jdb_vm.classpath = place.folder[0] ? e_java_debug_class_path(place.folder) : NULL;
+}
 
 /**
  * e_d_jdb_vm_prepare - Note what the session's VM will run, and where,
@@ -10437,8 +10472,7 @@ static void e_d_jdb_vm_prepare(FENSTER *f, const char *main_class)
  e_d_jdb_vm.launched = 0;
  e_d_jdb_vm.status_known = 0;
  e_d_jdb_vm.awaiting_end = 0;
- snprintf(e_d_jdb_vm.main_class, sizeof e_d_jdb_vm.main_class, "%s",
-          main_class);
+ e_d_jdb_vm_place(f, main_class);
  /* The java beside jdb: a class made by that JDK's javac runs there.  The
     same lookup starts Run's class, with the compiler's own java. */
  e_java_vm_path(e_debugger, e_d_jdb_vm.java, sizeof e_d_jdb_vm.java);
@@ -10578,7 +10612,7 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
   return(NULL);
  if (e_d_jdb_vm.dir[0])
   wpe_startplan_set_cwd(p, e_d_jdb_vm.dir);
- if (e_java_vm_words(p, e_d_jdb_vm.java, agent, NULL, WPE_FROM_USER,
+ if (e_java_vm_words(p, e_d_jdb_vm.java, agent, e_d_jdb_vm.classpath, WPE_FROM_USER,
                      e_d_jdb_vm.main_class, WPE_FROM_USER))
  {
   wpe_startplan_free(p);
@@ -16633,7 +16667,8 @@ static int e_d_pick_start_arg(ECNT *cn, FENSTER *f, char *estr, size_t n)
  int _fi;
 
  e_d_prog_origin = WPE_FROM_USER;
- if (e_d_exedir_from() == WPE_FROM_FOLDER)
+ if (e_d_exedir_from() == WPE_FROM_FOLDER ||
+     (e_deb_type == DEB_JDB && e_java_out_from() == WPE_FROM_FOLDER))
   e_d_prog_origin = WPE_FROM_FOLDER;
  if (exe && exe[0])
  {
@@ -17318,6 +17353,61 @@ static int e_d_jdb_try_source(const char *dir, const char *rel,
 }
 
 /**
+ * e_d_jdb_below_root - Is @rel below the folder the packages lie in?
+ * @rel: the path of a class's source; @out, @n: receives the path.
+ */
+static int e_d_jdb_below_root(const char *rel, char *out, size_t n)
+{
+ char root[WPE_PATH_SIZE];
+
+ if (!e_d_jdb_vm.root[0] ||
+     WPE_FMT_WHOLE(root, "%s%c", e_d_jdb_vm.root, DIRC) != WPE_FMT_OK)
+  return(0);
+ return(e_d_jdb_try_source(root, rel, out, n));
+}
+
+/**
+ * e_d_jdb_file_declares - Does @file declare the class @cls, written with its
+ * package and without nested classes?  Then @out receives the file's path.
+ */
+static int e_d_jdb_file_declares(const char *file, const char *cls,
+                                 char *out, size_t n)
+{
+ const WpeJavaSource *src = e_d_java_source(file);
+ const char *dot = strrchr(cls, '.');
+ size_t len = dot ? (size_t)(dot - cls) : 0;
+ const char *pkg;
+
+ if (!src)
+  return(0);
+ pkg = wpe_javasrc_package(src);
+ if (strlen(pkg) != len || strncmp(pkg, cls, len) ||
+     !wpe_javasrc_declares(src, dot ? dot + 1 : cls))
+  return(0);
+ return(wpe_fmt_whole(out, n, "%s", file) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_jdb_declared_in - Find a class written in another class's file: in the
+ * file debugged, then in the files that hold breakpoints.
+ * @cn: the editor; @cls: the class; @out, @n: receives the path.
+ */
+static int e_d_jdb_declared_in(ECNT *cn, const char *cls, char *out, size_t n)
+{
+ char main_file[WPE_PATH_SIZE];
+ int i;
+
+ if (e_d_window_path_of(cn, e_d_file, main_file, sizeof main_file) &&
+     e_d_jdb_file_declares(main_file, cls, out, n))
+  return(1);
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (!e_d_brk_is_start_entry(i) &&
+      e_d_jdb_file_declares(e_d_sbrpts[i], cls, out, n))
+   return(1);
+ return(0);
+}
+
+/**
  * e_d_jdb_find_source - Where the source of the class a jdb stop names is.
  * @cn: the editor; @cls: the class with its package; @out, @n: the path.
  *
@@ -17345,6 +17435,10 @@ static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
  if (packaged && dir[0] && e_d_jdb_try_source(dir, rel, out, n))
   return(1);
  if (packaged && e_d_jdb_try_source("", rel, out, n))
+  return(1);
+ if (packaged && e_d_jdb_below_root(rel, out, n))
+  return(1);
+ if (e_d_jdb_declared_in(cn, cls, out, n))
   return(1);
  if (e_d_window_path_of(cn, name, out, n))
   return(1);
@@ -18283,7 +18377,7 @@ static void e_d_jdb_confirm_deferred(const char *spec)
  {
   if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != line)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_brk_jdb_class(e_d_sbrpts[i], line, entry, sizeof(entry));
   if (strcmp(entry, cls) || e_d_brk_state[i] == E_D_BRK_VERIFIED)
    continue;
   e_d_brk_set_state(i, E_D_BRK_VERIFIED, NULL);
@@ -18324,7 +18418,7 @@ static void e_d_jdb_take_live_word(const char *spec, int state,
  {
   if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != num)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_brk_jdb_class(e_d_sbrpts[i], num, entry, sizeof(entry));
   if (strcmp(entry, cls))
    continue;
   e_ds_take_brk_answer(&e_d_session, DEB_JDB, i, &a);
@@ -18707,7 +18801,7 @@ static void e_d_jdb_note_cleared(const char *file, int line)
 {
  char cls[E_D_JDB_SPEC_MAX];
 
- e_d_brk_jdb_class(file, cls, sizeof(cls));
+ e_d_jdb_outer_class(file, line, cls, sizeof(cls));
  if (e_d_jdb_cleared_find(cls, line) >= 0)
   return;
  if (e_d_jdb_ncleared == E_D_JDB_CLEARED_MAX)
@@ -18726,7 +18820,7 @@ static void e_d_jdb_forget_cleared(const char *file, int line)
  char cls[E_D_JDB_SPEC_MAX];
  int at;
 
- e_d_brk_jdb_class(file, cls, sizeof(cls));
+ e_d_jdb_outer_class(file, line, cls, sizeof(cls));
  at = e_d_jdb_cleared_find(cls, line);
  if (at >= 0)
   e_d_jdb_cleared_drop(at);
@@ -18745,7 +18839,7 @@ static int e_d_jdb_marked(const char *cls, int line)
  {
   if (e_d_lbrpts[i] != line)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_jdb_outer_class(e_d_sbrpts[i], line, entry, sizeof(entry));
   if (!strcmp(entry, cls))
    return(1);
  }
@@ -18766,7 +18860,7 @@ static int e_d_jdb_removal_waits(const char *cls, int line)
  {
   if (e_d_brk_gone[i].line != line)
    continue;
-  e_d_brk_jdb_class(e_d_brk_gone[i].file, entry, sizeof(entry));
+  e_d_jdb_outer_class(e_d_brk_gone[i].file, line, entry, sizeof(entry));
   if (!strcmp(entry, cls))
    return(1);
  }
@@ -22002,104 +22096,114 @@ static int e_d_user_brk_on(const char *file, int line)
  return(0);
 }
 
-/* The word a Java file names its package with. */
-#define E_D_JAVA_PACKAGE_WORD "package"
-/* What ends a name in a Java source, besides blanks. */
-#define E_D_JAVA_NAME_ENDS    ";{}()@/\"'"
+/* The Java files this session has read, so one file is read and its folder
+   waited for once, and a package typed and saved while the program runs does
+   not rename the classes it was built as. */
+typedef struct {
+ char *file;                  /* the path as the breakpoint names it  */
+ WpeJavaSource *source;       /* what it says, NULL: it was not read  */
+} E_D_JAVA_SEEN;
+static E_D_JAVA_SEEN *e_d_java_seen;
+static int e_d_java_nseen;
 
 /**
- * e_d_java_next - The next byte of a Java source that is not in a comment;
- * a whole comment reads as one blank.
+ * e_d_java_seen_forget - Read the Java files anew, for a new session.
  */
-static int e_d_java_next(FILE *fp)
+static void e_d_java_seen_forget(void)
 {
- int c = getc(fp), next, last = 0;
+ int i;
 
- if (c != '/')
-  return(c);
- next = getc(fp);
- if (next == '/')
+ for (i = 0; i < e_d_java_nseen; i++)
  {
-  while ((c = getc(fp)) != EOF && c != '\n')
-   ;
-  return(' ');
+  FREE(e_d_java_seen[i].file);
+  wpe_javasrc_free(e_d_java_seen[i].source);
  }
- if (next != '*')
- {
-  ungetc(next, fp);
-  return(c);
- }
- while ((c = getc(fp)) != EOF && !(last == '*' && c == '/'))
-  last = c;
- return(' ');
+ if (e_d_java_seen)
+  FREE(e_d_java_seen);
+ e_d_java_seen = NULL;
+ e_d_java_nseen = 0;
 }
 
 /**
- * e_d_java_name_byte - May @c be part of a package's name?
+ * e_d_java_read - Read @file when its folder answers, so a dead mount or a
+ * pipe of that name never holds the editor.
  */
-static int e_d_java_name_byte(int c)
+static WpeJavaSource *e_d_java_read(const char *file)
 {
- return(!isspace((unsigned char)c) && strchr(E_D_JAVA_NAME_ENDS, c) == NULL);
+ char dir[WPE_PATH_SIZE], *slash;
+
+ if (wpe_path_copy(dir, sizeof dir, file) != 0)
+  return(NULL);
+ slash = strrchr(dir, DIRC);
+ if (slash)
+  slash[slash == dir ? 1 : 0] = '\0';
+ else
+  (void)WPE_FMT_SHOWN(dir, "%s", ".");
+ if (!wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
+  return(NULL);
+ return(wpe_javasrc_read(file));
 }
 
 /**
- * e_d_java_word - Read one name from @fp, past blanks and comments.
- * @out, @n: receives it, cut to what fits.
- * Return: the byte that ended it, still to be read.
+ * e_d_java_source - What the Java file @file says, as this session read it.
+ * Return: it, or NULL when it cannot be read.
  */
-static int e_d_java_word(FILE *fp, char *out, size_t n)
+static const WpeJavaSource *e_d_java_source(const char *file)
 {
- size_t len = 0;
- int c = e_d_java_next(fp);
+ E_D_JAVA_SEEN *seen;
+ int i;
 
- while (c != EOF && isspace((unsigned char)c))
-  c = e_d_java_next(fp);
- while (c != EOF && e_d_java_name_byte(c))
- {
-  if (len + 1 < n)
-   out[len++] = (char)c;
-  c = e_d_java_next(fp);
- }
- out[len] = '\0';
- while (c != EOF && isspace((unsigned char)c))
-  c = e_d_java_next(fp);
- if (c != EOF)
-  ungetc(c, fp);
- return(c);
+ for (i = 0; i < e_d_java_nseen; i++)
+  if (!strcmp(e_d_java_seen[i].file, file))
+   return(e_d_java_seen[i].source);
+ if (!e_d_java_seen)
+  seen = MALLOC(sizeof *seen);
+ else
+  seen = REALLOC(e_d_java_seen, (e_d_java_nseen + 1) * sizeof *seen);
+ if (!seen)
+  return(NULL);
+ e_d_java_seen = seen;
+ seen += e_d_java_nseen++;
+ seen->file = WpeStrdup(file);
+ seen->source = e_d_java_read(file);
+ return(seen->source);
 }
 
 /**
- * e_d_java_package - The package the Java file @file says it is in.
- * @out, @n: receives it, "" for none or for a file that cannot be read.
+ * e_d_brk_jdb_class - The class jdb names a breakpoint by: the one javac
+ * puts @line into, with the package the file says it is in, so a breakpoint
+ * in any class of any file of the user's is hit.
+ * @file: the breakpoint's file name; @line: its line; @out: where to put it;
+ * @size: its size.
+ *
+ * A file that cannot be read, or a line in no class, is named by the file.
  */
-static void e_d_java_package(const char *file, char *out, size_t n)
+static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size)
 {
- char word[sizeof E_D_JAVA_PACKAGE_WORD + 1];
- FILE *fp = fopen(file, "r");
-
- out[0] = '\0';
- if (fp == NULL)
-  return;
- e_d_java_word(fp, word, sizeof word);
- if (!strcmp(word, E_D_JAVA_PACKAGE_WORD) && e_d_java_word(fp, out, n) != ';')
-  out[0] = '\0';
- fclose(fp);
-}
-
-/**
- * e_d_brk_jdb_class - The class jdb names a breakpoint by: the file name
- * without ".java", after the package the file says it is in, so a breakpoint
- * in a package of the user's is hit.
- * @file: the breakpoint's file name; @out: where to put it; @size: its size.
- */
-static void e_d_brk_jdb_class(const char *file, char *out, size_t size)
-{
- char pkg[WPE_PATH_SIZE], stem[WPE_PATH_SIZE];
+ const WpeJavaSource *src = e_d_java_source(file);
+ const char *pkg = src ? wpe_javasrc_package(src) : "";
+ const char *cls = src ? wpe_javasrc_class_at(src, line) : NULL;
+ char stem[WPE_PATH_SIZE];
 
  wpe_progname_stem(stem, sizeof stem, file);
- e_d_java_package(file, pkg, sizeof pkg);
- if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, stem) != WPE_FMT_OK)
-  wpe_progname_stem(out, size, file);
+ if (!cls)
+  cls = stem;
+ if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, cls) != WPE_FMT_OK)
+  (void)wpe_fmt_shown(out, size, "%s", cls);
+}
+
+/**
+ * e_d_jdb_outer_class - The same as a stop of jdb is read: without the
+ * nested classes, so the two compare.
+ */
+static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size)
+{
+ char *nested;
+
+ e_d_brk_jdb_class(file, line, out, size);
+ nested = strchr(out, E_D_JDB_NESTED_SEP);
+ if (nested)
+  *nested = '\0';
 }
 
 /* What e_d_brk_line_cmd says of the command it was asked for. */
@@ -22128,12 +22232,12 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
   told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
-  e_d_brk_jdb_class(file, cls, sizeof(cls));
+  e_d_brk_jdb_class(file, line, cls, sizeof(cls));
   told = e_d_place_verb("stop at %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
  }
  else if (e_deb_type == DEB_JDB)
  {
-  e_d_brk_jdb_class(file, cls, sizeof(cls));
+  e_d_brk_jdb_class(file, line, cls, sizeof(cls));
   told = e_d_place_verb("clear %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
  }
  else
@@ -31988,7 +32092,9 @@ static struct
  */
 static void e_d_jdb_start_class(char *out, size_t n)
 {
- wpe_progname_stem(out, n, e_d_file);
+ if (!e_d_jdb_vm.main_class[0] ||
+     wpe_fmt_whole(out, n, "%s", e_d_jdb_vm.main_class) != WPE_FMT_OK)
+  wpe_progname_stem(out, n, e_d_file);
 }
 
 /**
@@ -32001,7 +32107,7 @@ static int e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
- e_d_brk_jdb_class(e_d_sbrpts[i], cls, sizeof cls);
+ e_d_brk_jdb_class(e_d_sbrpts[i], e_d_lbrpts[i], cls, sizeof cls);
  return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
                        e_d_lbrpts[i], cmd, n));
 }
@@ -32024,7 +32130,7 @@ static int e_d_jdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
   snprintf(cmd, n, E_D_GJ_CLEAR_IN_FMT, cls, e_get_start_symbol());
   return(1);
  }
- e_d_brk_jdb_class(g->file, cls, sizeof cls);
+ e_d_brk_jdb_class(g->file, g->line, cls, sizeof cls);
  return(e_d_place_verb(E_D_GJ_CLEAR_AT_FMT, E_D_SYNTAX_JDB, cls, g->line,
                        cmd, n));
 }
@@ -32054,7 +32160,7 @@ static int e_d_jdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
- e_d_brk_jdb_class(e_d_cursor_brk.file, cls, sizeof cls);
+ e_d_brk_jdb_class(e_d_cursor_brk.file, e_d_cursor_brk.line, cls, sizeof cls);
  if (set)
   return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
                         e_d_cursor_brk.line, cmd, n));

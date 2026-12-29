@@ -157,7 +157,7 @@ def test_a_class_of_another_package_is_built_run_and_stopped_in(tmp_path,
     with WpeSession(str(cwd), CALLER, filename=main, args=(util,), wait=1.5,
                     env_extra={"HOME": str(tmp_path)}) as w:
         if "int in_lib" not in _shown(w):
-            w.key("\x1b2", delay=0.5)
+            w.key("\x1b1", delay=0.5)     # the file named on the command line
         _break_on(w, UTIL_BREAK)
         w.key("\x17", delay=0.8)            # close it: Main is on top
         w.key(CTRL_G, "r", delay=1.0)

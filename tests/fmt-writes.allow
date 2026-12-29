@@ -345,7 +345,7 @@ FMT|we_debug.c|e_d_jdb_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_jdb_try_source|1|move
 FMT|we_debug.c|e_d_jdb_vm_fork|1|move
 FMT|we_debug.c|e_d_jdb_vm_gone_line|2|move
-FMT|we_debug.c|e_d_jdb_vm_prepare|2|move
+FMT|we_debug.c|e_d_jdb_vm_prepare|1|move
 FMT|we_debug.c|e_d_own_text|2|move
 FMT|we_debug.c|e_d_own_tty_name|1|move
 FMT|we_debug.c|e_d_pdb_answer_place|1|move
