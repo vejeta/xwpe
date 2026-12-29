@@ -385,7 +385,9 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
         **NOT_HIS_FILE,                      # nor his folder: r writes into a read-only one of his own
     }
     try:
-        with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        # taller than 24 rows: the review that opens again is below the sentence looked for, and a long path
+        # takes it more rows
+        with WpeSession(str(tmp_path), ORIG, env_extra=env, rows=40) as s:
             s.key(ALT.AI)
             s.key("g")
             s.key("write a file")
