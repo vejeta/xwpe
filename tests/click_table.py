@@ -8,6 +8,7 @@ and names what he expects: the click acts where he made it, or does nothing.
 `with hand.held():` is the editor busy: what is typed and pressed in it was
 done while the screen still showed what it showed before.
 """
+import os
 import re
 
 import gui_owner
@@ -32,6 +33,12 @@ MOVE_RIGHT, MOVE_DOWN = 6, 2   # what the Grep box is moved by
 MENUS_PAST_THE_RECORD = 14     # each opened and closed: more screens than are kept
 PRESS_GAP_S = 0.25             # shorter than the editor takes for a key
 SMALLER = (110, 36)            # columns and rows after the resize
+SHELL_S = 4
+COMPILER_CANCEL = (38, 19)     # a cell of Cancel, from the corner of that box
+SAYS_FIFO = "says.fifo"        # in the editor's own folder, made before it starts
+# a notice from a callback, said when the row writes to the fifo
+NOTICE = {"XWPE_UI_HOLD": "callback-says-quiet=" + SAYS_FIFO,
+          "XWPE_TEST_FAULT": "callback-says:1@1"}
 PLACED = r"layout placed %s at (\d+),(\d+) "
 DEPTH = re.compile(r"modal (?:enter|leave) depth=(\d+)")
 
@@ -50,6 +57,15 @@ def case(name, expects, text=TEXT, env=None):
 def box_corner(hand, what):
     """The left column and top row the editor gave the last box called @what."""
     return tuple(int(v) for v in re.findall(PLACED % what, gui_owner.trace_text(hand.trace))[-1])
+
+
+def ask_the_notice(folder):
+    """Write to the fifo: the editor's callback says its piece."""
+    fd = os.open(os.path.join(folder, SAYS_FIFO), os.O_RDWR)
+    try:
+        os.write(fd, b"x")
+    finally:
+        os.close(fd)
 
 
 def boxes_open(hand):
@@ -245,6 +261,52 @@ def _one_window(hand):
         hand.click((20, 10))
         hand.click(AWAY)
     return AWAY
+
+
+@case("a paste before the click", ACTS)
+def _pasted(hand):
+    hand.key("shift+Down", "ctrl+Insert")      # the first line, copied
+    hand.settle()
+    with hand.held():
+        hand.key("shift+Insert")
+        hand.click(AWAY)
+    hand.settle()
+    hand.save()
+    assert hand.text().count("L00 ") == 2, "nothing was pasted"
+    return AWAY
+
+
+@case("a notice that opens after a press beside it", BOX_STAYS, env=NOTICE)
+def _notice(hand):
+    with hand.held():
+        hand.ask()
+        hand.click(BESIDE)
+
+
+@case("a shell and back", ACTS, env={"SHELL": "/bin/true"})
+def _shell(hand):
+    hand.key("alt+f", "h")
+    hand.settle(SHELL_S)
+    hand.click(AWAY)
+    return AWAY
+
+
+@case("a box in a box, not there when its button was pressed", BOX_STAYS)
+def _box_in_box(hand):
+    def compiler_list():
+        hand.key("alt+o", "c")
+        hand.settle()
+
+    compiler_list()
+    hand.key("Return")                  # the first compiler's own box
+    hand.settle()
+    cancel = _off(box_corner(hand, "a dialog"), *COMPILER_CANCEL)
+    hand.key("Escape")
+    hand.settle()
+    compiler_list()
+    with hand.held():
+        hand.key("Return")
+        hand.click(cancel)
 
 
 def play(hand, expects, steps):

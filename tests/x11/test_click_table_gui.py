@@ -2,18 +2,23 @@
 graphical displays.  The Wayland twin (tests/wayland/test_click_table_gui.py)
 runs this module under its own fixture.
 """
+import os
+
 import pytest
 
 import gui_owner as owner_api
 from build_config import requires_gui
-from click_table import CASES, play
+from click_table import CASES, SAYS_FIFO, ask_the_notice, play
 from conftest import _real_sleep
 
 CELL_W, CELL_H = 8, 17
 SIZE = (128, 45)               # columns, rows of the window every row starts with
 SETTLE_S = 1.5
+# The shell of a graphical display is an xterm that waits for its user, so
+# this case is the terminal's alone here.
+GUI_CASES = [c for c in CASES if c[0] != "a shell and back"]
 PARAMS = [(dict(env, XWPE_TEST_SOURCE=text, XWPE_TEST_UI_TRACE=True), expects, steps)
-          for _, expects, text, env, steps in CASES]
+          for _, expects, text, env, steps in GUI_CASES]
 
 
 class Hand:
@@ -28,6 +33,9 @@ class Hand:
 
     def held(self):
         return owner_api.held(self.xwpe)
+
+    def ask(self):
+        ask_the_notice(os.path.dirname(self.xwpe.srcfile))
 
     def key(self, *names):
         for name in names:
@@ -74,11 +82,17 @@ class Hand:
         return self.xwpe.saved_text()
 
 
+@pytest.fixture
+def says_fifo(tmp_path):
+    """The fifo of the notice cases, there before the editor opens it."""
+    os.mkfifo(str(tmp_path / SAYS_FIFO))
+
+
 # @scenario SC-box-04
 @requires_gui()
 @pytest.mark.parametrize("xwpe,expects,steps", PARAMS, indirect=["xwpe"],
-                         ids=[c[0] for c in CASES])
-def test_a_click_on_a_changing_screen(xwpe, expects, steps):
+                         ids=[c[0] for c in GUI_CASES])
+def test_a_click_on_a_changing_screen(says_fifo, xwpe, expects, steps):
     hand = Hand(xwpe)
     hand.let_the_window_be_sized()
     play(hand, expects, steps)
