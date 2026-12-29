@@ -19529,6 +19529,9 @@ static void e_d_pdb_answer_reset(void)
  e_d_pdb_run.returned = 0;
  e_d_pdb_run.command_unread = 1;
  e_d_pdb_run.held_signal = 0;
+ if (e_d_pdb_unheard_timer > 0)
+  wpe_timer_del(e_d_pdb_unheard_timer);     /* a Pause of the run before is over */
+ e_d_pdb_unheard_timer = 0;
 }
 
 /**
