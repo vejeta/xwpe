@@ -1837,15 +1837,62 @@ static int startplan_env_is(const char *entry, const char *name)
 }
 
 /**
+ * startplan_env_home_in_folder - Would this entry have a debugger look for the
+ * user's own start-up files in the folder it runs in?
+ *
+ * gdb reads a HOME or XDG_CONFIG_HOME that is no whole path from its working
+ * folder: with XDG_CONFIG_HOME=. the project's gdb/gdbinit would run as if it
+ * were the user's, and nobody is asked.  The editor and the XDG rules take such
+ * a value for none; the debugger is not given it.
+ */
+static int startplan_env_home_in_folder(const char *entry)
+{
+ const char *value;
+
+ if (!startplan_env_is(entry, "HOME") && !startplan_env_is(entry, "XDG_CONFIG_HOME"))
+  return 0;
+ value = strchr(entry, '=') + 1;
+ return *value && *value != STARTPLAN_SEP;
+}
+
+/**
+ * startplan_env_drops_a_home - Does the editor's environment hold such an entry,
+ * and is the child a debugger?
+ */
+static int startplan_env_drops_a_home(const WpeStartPlan *run)
+{
+ int i;
+
+ if (run->kind != WPE_START_DEBUGGER && run->kind != WPE_START_DEBUG_ADAPTER)
+  return 0;
+ for (i = 0; environ && environ[i]; i++)
+  if (startplan_env_home_in_folder(environ[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * startplan_env_differs - Is the environment of this plan's child another than the editor's?
+ */
+static int startplan_env_differs(const WpeStartPlan *run)
+{
+ return run->nenv > 0 || startplan_reads_english(run) || startplan_env_drops_a_home(run);
+}
+
+/**
  * startplan_env_dropped - Is this entry of the editor's environment left out
- * of the child's: one the plan sets, and, for gdb, the three that decide the
- * language of its messages (LC_ALL wins over LC_MESSAGES, so it goes too and
- * its value is kept for the character set).
+ * of the child's: one the plan sets, for a debugger a home that is no whole
+ * path, and, for gdb, the three that decide the language of its messages
+ * (LC_ALL wins over LC_MESSAGES, so it goes too and its value is kept for the
+ * character set).
  */
 static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
 {
  size_t len;
  int k;
+
+ if (startplan_env_home_in_folder(entry) && startplan_env_drops_a_home(run))
+  return 1;
 
  for (k = 0; k < run->nenv; k++)
  {
@@ -1920,7 +1967,7 @@ static size_t startplan_env_english(char **out, size_t n)
  * with the plan's list put in, a name the plan sets replacing the editor's.
  * @run: the plan that runs.
  * Return: the vector (the caller frees the vector, not its strings), or NULL
- * when the plan adds nothing, or out of memory (then @run->nenv is not 0).
+ * when it is the editor's own (startplan_env_differs says so), or out of memory.
  */
 static char **startplan_env_make(const WpeStartPlan *run)
 {
@@ -1928,7 +1975,7 @@ static char **startplan_env_make(const WpeStartPlan *run)
  size_t have = 0, n = 0;
  int i, k;
 
- if (run->nenv == 0 && !startplan_reads_english(run))
+ if (!startplan_env_differs(run))
   return NULL;
  while (environ && environ[have])
   have++;
@@ -2084,7 +2131,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
   return -1;
  env = startplan_env_make(run);
- if ((run->nenv > 0 || startplan_reads_english(run)) && !env)
+ if (startplan_env_differs(run) && !env)
  {
   free(words);
   return -1;
