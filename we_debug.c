@@ -26005,7 +26005,7 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
 }
 
 /**
- * e_d_dc_stop_show- The screen's owner draws the adapter's stop: the mark
+ * e_d_dc_stop_show - The screen's owner draws the adapter's stop: the mark
  * and the windows, now when no box is open, else once the box has closed.
  * @data: unused.
  */
