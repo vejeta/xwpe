@@ -174,7 +174,7 @@ _r("marker_place", model.SOURCE_CODE, "we_edit.c:1578-1582, 1768-1770",
    "A marker is the cursor's place when it is set; a jump to a marker never "
    "set goes to the start of the text.", (model.F_MARKERS, model.F_CURSOR))
 # -- the letter case, and the keys that go to a line, a bracket or a word
-_r("change_case_letters", model.SOURCE_DECISION, DECIDED,
+_r("change_case_letters", model.SOURCE_CODE, "we_block.c e_changecase_dialog",
    "Change Case puts the block's letters in the other case in place, as one "
    "Ctrl-U; the block and the cursor stay.",
    (model.F_TEXT, model.F_MARKS, model.F_CURSOR, model.F_STEPS, model.F_SAVE))
@@ -186,7 +186,7 @@ _r("matching_bracket", model.SOURCE_CODE, "we_edit.c WPE_ACT_MATCH_BRACKET",
 _r("select_word", model.SOURCE_CODE, "we_edit.c e_select_word_at_cursor",
    "Select word makes the letters and digits around the cursor the block.", (model.F_MARKS,))
 # -- replace
-_r("replace_all_text",model.SOURCE_MANUAL, HELP + ":657, 1213-1219",
+_r("replace_all_text", model.SOURCE_MANUAL, HELP + ":657, 1213-1219",
    "Change All replaces the string everywhere, from the start of the text.",
    (model.F_TEXT,))
 _r("replace_scan", model.SOURCE_CODE, "we_block.c:2152-2241; we_hfkt.c:43-70",

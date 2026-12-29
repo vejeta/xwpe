@@ -575,8 +575,8 @@ def test_the_utf8_check_reports_a_byte_the_key_left_alone_in_a_character():
     assert selfcheck.check_utf8_stays_valid(good, [("H", b"caf")]) == []
     assert selfcheck.check_utf8_stays_valid([("H", b"caf\xe9")], [("H", b"caf\xe9x")]) == []
     # a stray byte the file itself held may come back (a block pasted again,
-    # an Undo); a byte of a split character may not
+    # an Undo), or the letter's other case; a byte of a split character may not
     seed = selfcheck.stray_bytes(b"caf\xe9 table")
-    assert seed == {0xE9}
+    assert seed == {0xE9, 0xC9}
     assert selfcheck.check_utf8_stays_valid([("H", b"")], [("H", b"caf\xe9 t")], seed) == []
     assert selfcheck.check_utf8_stays_valid([("H", b"")], [("H", b"caf\xc3")], seed)[0][0] == "encoding"
