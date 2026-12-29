@@ -36,6 +36,10 @@
 #define PROGROW_LEAD_3 0xE0
 #define PROGROW_LEAD_4 0xF0
 
+/* A byte that goes on with a character: these of its bits read so. */
+#define PROGROW_CONT_MASK 0xC0
+#define PROGROW_CONT 0x80
+
 /* The columns a row of Messages keeps free at its end, as the debugger's
    text always did, and the least room a row may be given. */
 #define PROGROW_ROW_MARGIN 1
@@ -315,17 +319,93 @@ static int progrow_erase_changes_row(void)
 }
 
 /**
- * progrow_needs_wrap - Would this byte pass the width of the row?
- * @b: the Messages text; @c: the byte.
- *
- * A continuation byte follows its lead byte, which was fitted whole, so only
- * a lead byte or a plain byte asks.  A row with nothing in it never wraps.
+ * progrow_open_at - Where a character starts whose bytes have not all come.
+ * Return: the byte its lead byte is at, or the line's length when the last
+ * character is whole.
  */
-static int progrow_needs_wrap(const BUFFER *b, unsigned char c)
+static int progrow_open_at(void)
 {
- if (g_progrow.len == 0)
-  return(0);
- return(g_progrow.len +progrow_char_need(c) > progrow_limit(b));
+ int at = g_progrow.len - 1;
+
+ while (at > 0 && ((unsigned char)g_progrow.text[at] & PROGROW_CONT_MASK) == PROGROW_CONT)
+  at--;
+ if (at >= 0 && at + progrow_char_need((unsigned char)g_progrow.text[at]) > g_progrow.len)
+  return(at);
+ return(g_progrow.len);
+}
+
+/**
+ * progrow_cut_at - Where a line that passed the width is cut in two rows.
+ * @limit: the most bytes a row holds.
+ *
+ * What the user gets: a letter and the accents typed after it stay on one
+ * row.  While the bytes of the last character are still coming it may be an
+ * accent, so the letter before it goes with it.  A letter with more accents
+ * than a row holds is cut between two of its characters.
+ * Return: the bytes the row keeps, 0 when its one character has no smaller
+ * piece.
+ */
+static int progrow_cut_at(int limit)
+{
+ const unsigned char *text = (const unsigned char *)g_progrow.text;
+ int open_at = progrow_open_at();
+ int cut;
+
+ if (open_at < g_progrow.len && open_at <= limit)
+  cut = e_utf8_cluster_before(text, open_at, open_at);
+ else
+  cut = e_utf8_place_floor(text, g_progrow.len, limit);
+ if (cut <= 0)
+  cut = e_utf8_glyph_floor(text, g_progrow.len, limit);
+ if (cut <= 0 && progrow_char_need(text[0]) < g_progrow.len)
+  cut = progrow_char_need(text[0]);
+ return(cut);
+}
+
+/**
+ * progrow_wrap - Take what passed the width of the row to the next row.
+ * @b: the Messages text; @dirty: set when the rows changed.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ */
+static int progrow_wrap(BUFFER *b, int *dirty)
+{
+ int limit = progrow_limit(b);
+ int cut, rest, r;
+
+ while (g_progrow.len > limit)
+ {
+  cut = progrow_cut_at(limit);
+  rest = g_progrow.len - cut;
+  if (cut <= 0 || rest <= 0)
+   break;
+  g_progrow.len = cut;
+  *dirty = 1;
+  r = progrow_finish_row(b, dirty);
+  if (r != E_BUFFER_OK)
+   return(r);
+  memmove(g_progrow.text, g_progrow.text + cut, (size_t)rest);
+  g_progrow.len = rest;
+  g_progrow.tail_empty = 0;
+  *dirty = 1;
+ }
+ return(E_BUFFER_OK);
+}
+
+/**
+ * progrow_end_line - The program ended its line.
+ * @b: the Messages text; @dirty: as progrow_finish_row.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * What the user gets: a line that ends in the middle of a character at the
+ * edge keeps its bytes, and no row is wider than the window.
+ */
+static int progrow_end_line(BUFFER *b, int *dirty)
+{
+ int r = progrow_wrap(b, dirty);
+
+ if (r != E_BUFFER_OK)
+  return(r);
+ return(progrow_finish_row(b, dirty));
 }
 
 /**
@@ -334,22 +414,20 @@ static int progrow_needs_wrap(const BUFFER *b, unsigned char c)
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
  *
  * What the user gets: a long line is shown whole, in rows, and nothing the
- * program printed is cut off at the width of the window.
+ * program printed is cut off at the width of the window.  The width is asked
+ * when the character is whole, as only then it is known to be an accent of
+ * the letter before it.
  */
 static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
 {
- int r = E_BUFFER_OK;
-
- if (progrow_needs_wrap(b, c))
-  r = progrow_finish_row(b, dirty);
- if (r != E_BUFFER_OK)
-  return(r);
  if (progrow_reserve() != 0)
   return(E_BUFFER_NOMEM);
  g_progrow.text[g_progrow.len++] = (char)c;
  g_progrow.tail_empty = 0;
  *dirty = 1;
- return(E_BUFFER_OK);
+ if (g_progrow.len <= progrow_limit(b) || progrow_open_at() < g_progrow.len)
+  return(E_BUFFER_OK);
+ return(progrow_wrap(b, dirty));
 }
 
 /**
@@ -567,7 +645,7 @@ static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
  if (c == '\r' || c == '\0')
   return(E_BUFFER_OK);
  if (c == '\n')
-  return(progrow_finish_row(b, dirty));
+  return(progrow_end_line(b, dirty));
  if (c == '\t')
   return(progrow_type_tab(b, dirty));
  if (c == '\b' || c == PROGROW_DEL)
@@ -625,6 +703,9 @@ static int progrow_apply_bytes(BUFFER *b, const char *bytes, int n)
   if (r != E_BUFFER_OK)
    return(r);
  }
+ r = progrow_wrap(b, &dirty);
+ if (r != E_BUFFER_OK)
+  return(r);
  if (!dirty || g_progrow.aside)
   return(E_BUFFER_OK);
  return(progrow_store_last_row(b));
