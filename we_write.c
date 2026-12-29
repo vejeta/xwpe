@@ -6633,6 +6633,30 @@ int wpe_write_unlink_at(int dirfd, const char *leaf)
  return(0);
 }
 
+#define WRITE_LINK_ASIDE "xwpe-link-%ld~"   /* the new link, until it takes the name */
+
+/**
+ * wpe_write_link_at - Make @leaf in the open folder @dirfd a link to @text, in one step.
+ *
+ * What the user gets: the name is never empty.  An editor killed here leaves the link that stood there, or the new one.
+ * Return: 0, or -1 with errno, and what stood there stays.
+ */
+int wpe_write_link_at(int dirfd, const char *leaf, const char *text)
+{
+ char aside[sizeof WRITE_LINK_ASIDE + 24];
+ int why;
+
+ WPE_FMT_SHOWN(aside, WRITE_LINK_ASIDE, (long)getpid());
+ if (symlinkat(text, dirfd, aside) != 0)
+  return(-1);
+ if (renameat(dirfd, aside, dirfd, leaf) == 0)
+  return(0);
+ why = errno;
+ (void)wpe_write_unlink_at(dirfd, aside);
+ errno = why;
+ return(-1);
+}
+
 /**
  * wpe_write_folders_remove - Take away the folders wpe_write_folders_make made, deepest first.
  * @rootfd: the workspace's folder, open; @made/@n: what the make recorded.

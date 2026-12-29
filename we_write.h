@@ -662,6 +662,8 @@ int wpe_write_folder_open(int rootfd, const char *rel_dir);
 /* Take away the file @leaf of the open folder @dirfd, never what a link at that name leads to.  0 (also when
    it was not there) or -1 with errno. */
 int wpe_write_unlink_at(int dirfd, const char *leaf);
+/* Make @leaf of the open folder @dirfd a link to @text by a rename, so the name is never empty.  0 or -1 with errno. */
+int wpe_write_link_at(int dirfd, const char *leaf, const char *text);
 
 /** wpe_write_save_text flag: a link at the end of @path is refused (the
     o->err is ELOOP, POSIX's word for O_NOFOLLOW on a link, and

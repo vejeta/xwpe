@@ -117,6 +117,7 @@ typedef struct {
                                    time proves whether it is that file changed or a new one */
  WpeCkFolderNow   folder_now;   /* REMOVED: where its folder stands */
  WpeReadOutcome   read;         /* the read owner's refusal, for the reason */
+ int              was_link;     /* STAYED or REMOVED: a link was at the name, and wpe_ckrec_link_then says where it led */
 } WpeCkVerdict;
 
 /** One place that was not reached, with the sentence that says so. */
@@ -319,6 +320,10 @@ int wpe_ckrec_text_before_run(const WpeCkRecord *r, const WpeSeen *look);
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);
 /* Was the object @look is of changed after the run began? */
 WPE_CK_RESULT int wpe_ckrec_written_in_run(const WpeCkRecord *r, const WpeSeen *look);
+/* The row of a name that was a link, and leads elsewhere now or is a file. */
+#define WPE_CK_ROW_LINK "[AI] link changed"
+/* Where the link at this name led when the run began, or NULL when no link was there or nobody read it. */
+WPE_CK_RESULT const char *wpe_ckrec_link_then(WpeCkRecord *r, const char *path);
 /* May a revert put the checkpoint's copy back?  Gives the image's number. */
 WPE_CK_RESULT int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image);
 /* How many places were left unseen: notes of both moments and paths nobody
@@ -333,6 +338,8 @@ WPE_CK_RESULT int wpe_ckrec_whole(WpeCkRecord *r);
 /* The files the checkpoint holds a before image of, in the order of the images, each once: the list the
    checkpoint's folder keeps for the question about dropping it.  @names is malloc'd with malloc'd names. */
 int wpe_ckrec_held_names(WpeCkRecord *r, char ***names);
+/* The names that were links when the run began and hold no image: wpe_ckrec_link_then says where each led.  @names as above. */
+int wpe_ckrec_link_names(WpeCkRecord *r, char ***names);
 /* The verdict the list of a kept review gives a path (we_ai_kept.h): there is no record of that run to judge it. */
 WpeCkVerdict wpe_ckrec_verdict_kept(WpeCkVerdictKind kind, const char *path, int image);
 /* Is this a kind of verdict r leaves alone and says so (moved, linked, replaced ...)? */

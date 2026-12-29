@@ -1925,6 +1925,7 @@ static void ck_out_entry(WpeFmtText *t, const CkEntry *e)
  wpe_line_add_look(t, &e->seen);
  wpe_line_add_look(t, &e->declared_seen);
  wpe_line_add_word(t, e->path);
+ if (e->leads_to) wpe_line_add_word(t, e->leads_to);
  wpe_fmt_add(t, "\n");
 }
 
@@ -2042,7 +2043,7 @@ static void ck_in_digest(WpeLine *l, WpeCkText *t)
 static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
 {
  CkEntry in, *e;
- const char *path;
+ const char *path, *leads_to;
  char *own;
 
  memset(&in, 0, sizeof in);
@@ -2062,13 +2063,18 @@ static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
  wpe_line_look(l, &in.seen);
  wpe_line_look(l, &in.declared_seen);
  path = wpe_line_path(l);
+ leads_to = l->at < l->n ? wpe_line_word(l) : NULL;      /* a link's line alone has one word more */
  if (!wpe_line_whole(l) || (in.state == CK_HELD) != (in.image != WPE_CK_NO_IMAGE)) return -1;
+ if (leads_to && (wpe_seen_kind(&in.seen) != S_IFLNK || !leads_to[0] || strlen(leads_to) >= WPE_PATH_SIZE)) return -1;
  e = ck_put(r, WPE_CK_THEN, path, NULL);
  if (!e) return -1;
  own = e->path;
+ free(e->leads_to);
  *e = in;
  e->path = own;
- return 0;
+ if (!leads_to) return 0;
+ e->leads_to = strdup(leads_to);
+ return e->leads_to ? 0 : -1;
 }
 
 /** ck_take_kept - A kept copy's line. */
@@ -2612,6 +2618,20 @@ static int ck_unsaid_without_note(const WpeCkVerdict *v)
  return v->kind == WPE_CK_CANNOT_SAY && v->why == WPE_CK_WHY_NOT_LISTED;
 }
 
+/**
+ * ck_verdict_of_a_link - The name was a link when the run began: where it led is known, so nothing is "no copy".
+ *
+ * What the user gets: r makes their link again, whatever the run put in its place.  A folder there stays a doubt.
+ */
+static void ck_verdict_of_a_link(WpeCkRecord *r, WpeCkVerdict *v)
+{
+ int there = v->kind == WPE_CK_CHANGED_NO_COPY || v->kind == WPE_CK_REPLACED;
+
+ if (v->is_folder || (!there && v->kind != WPE_CK_REMOVED_NO_COPY) || !wpe_ckrec_link_then(r, v->path)) return;
+ v->kind = there ? WPE_CK_STAYED : WPE_CK_REMOVED;
+ v->was_link = 1;
+}
+
 /** ck_push_verdict - Add one verdict to the list being built; -1 when memory ran out. */
 static int ck_push_verdict(WpeCkRecord *r, int *cap, const WpeCkVerdict *v)
 {
@@ -2622,7 +2642,8 @@ static int ck_push_verdict(WpeCkRecord *r, int *cap, const WpeCkVerdict *v)
   r->v = nv;
   *cap = nc;
  }
- r->v[r->nv++] = *v;
+ r->v[r->nv] = *v;
+ ck_verdict_of_a_link(r, &r->v[r->nv++]);
  if (ck_unsaid_without_note(v)) r->unsaid++;
  return 0;
 }
@@ -3149,6 +3170,17 @@ int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode)
  return 1;
 }
 
+/** wpe_ckrec_link_then - See we_ai_ckrec.h. */
+const char *wpe_ckrec_link_then(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *t;
+ if (ckrec_spell(path, p, sizeof p) != 0) return NULL;
+ t = ck_find(r, WPE_CK_THEN, p);
+ if (!t || t->state != CK_LISTED || t->hidden || ck_under_replaced_root(r, p)) return NULL;
+ return t->leads_to;
+}
+
 /** wpe_ckrec_may_restore - May a revert put a copy back at this name?  Gives the image's number. */
 int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image)
 {
@@ -3246,6 +3278,8 @@ static int ckrec_by_image(const void *a, const void *b)
  return (x->image > y->image) - (x->image < y->image);
 }
 
+static int ck_names_of(WpeCkRecord *r, char ***names, CkState state);
+
 /**
  * wpe_ckrec_held_names - The files the checkpoint holds a before image of, in the order of the images.
  * @names: receives the malloc'd list (each name malloc'd too; the caller frees them); NULL when there is none.
@@ -3256,6 +3290,18 @@ static int ckrec_by_image(const void *a, const void *b)
  */
 int wpe_ckrec_held_names(WpeCkRecord *r, char ***names)
 {
+ return ck_names_of(r, names, CK_HELD);
+}
+
+/** wpe_ckrec_link_names - See we_ai_ckrec.h. */
+int wpe_ckrec_link_names(WpeCkRecord *r, char ***names)
+{
+ return ck_names_of(r, names, CK_LISTED);
+}
+
+/** ck_names_of - The names of the entries with an image (@state CK_HELD), or of the links alone (CK_LISTED).  Return: as wpe_ckrec_held_names. */
+static int ck_names_of(WpeCkRecord *r, char ***names, CkState state)
+{
  CkSide *s = &r->side[WPE_CK_THEN];
  CkEntry **held;
  char **list;
@@ -3265,7 +3311,7 @@ int wpe_ckrec_held_names(WpeCkRecord *r, char ***names)
  held = malloc((size_t)(s->n > 0 ? s->n : 1) * sizeof *held);
  if (!held) return -1;
  for (i = 0; i < s->n; i++)
-  if (s->e[i].state == CK_HELD && !s->e[i].hidden && !s->e[i].is_folder && s->e[i].path) held[n++] = &s->e[i];
+  if (s->e[i].state == state && (state == CK_HELD || s->e[i].leads_to) && !s->e[i].hidden && !s->e[i].is_folder && s->e[i].path) held[n++] = &s->e[i];
  if (n == 0) { free(held); return 0; }
  qsort(held, (size_t)n, sizeof *held, ckrec_by_image);
  list = calloc((size_t)n, sizeof *list);
@@ -3444,7 +3490,7 @@ char *wpe_ckrec_now_text(WpeCkRecord *r, int image, size_t *len, WpeCkVerdict *v
 const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
 {
  switch (v->kind) {
- case WPE_CK_STAYED:           return NULL;
+ case WPE_CK_STAYED:           return v->was_link ? WPE_CK_ROW_LINK : NULL;
  case WPE_CK_CREATED:          return "[AI] new file";
  case WPE_CK_REMOVED:          return "[AI] removed";
  case WPE_CK_REMOVED_NO_COPY:  return "[AI] removed, no copy";

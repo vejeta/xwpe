@@ -8247,21 +8247,22 @@ static WsGitReply ws_git_entry_is_link(const char *rel)
  return ws_git_ask(WS_GITQ_LINK, cmd, WS_GIT_KIND_READ);
 }
 
+static int ws_put_link(FENSTER *f, const char *path, const char *text);
+
 /**
  * ws_restore_link - Put a link back as the checkpoint held it, with the editor's own hands.
  * @f: any window of the editor; @path: the name; @rel: relative to the workspace.
  *
  * What the user gets: `r` on a link restores the link itself, never what it
  * leads to, and no git writes the work tree to do it.  The target comes from
- * git's copy (a link's blob is its target), and the name is replaced by an
- * unlink and a symlink, which never write through a link.
+ * git's copy (a link's blob is its target), and the name is replaced by a
+ * rename (wpe_write_link_at), which never writes through a link.
  * Return: 0 when the link is back, -1 when it kept the change (the sentence is said).
  */
 static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
 {
- char reason[600], *target, text[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
+ char reason[600], *target, text[WPE_PATH_SIZE];
  size_t len;
- int dirfd, opened, rc;
 
  if (ws_git_show_checked(rel, 1, &target, &len, reason, sizeof reason) != 0)
   return ws_revert_failed(f, "restore", path, reason);
@@ -8272,11 +8273,23 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  memcpy(text, target, len);
  text[len] = '\0';
  free(target);
+ return ws_put_link(f, path, text);
+}
+
+/**
+ * ws_put_link - Make a link at a name again, in one step.
+ * @f: any window of the editor; @path: the name; @text: where it leads.
+ * Return: 0 when the link is there, -1 when what stood there stays (the sentence is said).
+ */
+static int ws_put_link(FENSTER *f, const char *path, const char *text)
+{
+ char leaf[WPE_PATH_SIZE];
+ int dirfd, opened, rc;
+
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "restore", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
- rc = wpe_write_unlink_at(dirfd, leaf);
- if (rc == 0) rc = symlinkat(text, dirfd, leaf);
+ rc = wpe_write_link_at(dirfd, leaf, text);
  close(dirfd);
  if (rc != 0) return ws_revert_failed(f, "restore", path, strerror(errno));
  return 0;
@@ -8720,8 +8733,11 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
  if (ws_snapshot_path(snap, sizeof snap, image) != 0) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  text = ws_read_before_image(snap, &len, &ro);
  if (!text) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- rc = ws_take_link_away(f, path);
- if (rc == 0) rc = ws_restore_before_image(f, path, text, len);
+ if (ck_mode == WS_CK_KEPT && wpe_kept_find(&ck_kept, path)->was_link) rc = ws_put_link(f, path, text);
+ else {
+  rc = ws_take_link_away(f, path);
+  if (rc == 0) rc = ws_restore_before_image(f, path, text, len);
+ }
  free(text);
  return rc;
 }
@@ -9096,6 +9112,13 @@ static int ws_revert_image(FENSTER *f, const char *path)
  return ws_restore_snapshot(f, path);
 }
 
+/** ws_revert_link - Make the link again that was at this name when the run began, as the checkpoint read it.  Return: 0, or -1 (said). */
+static int ws_revert_link(FENSTER *f, const char *path)
+{
+ if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
+ return ws_put_link(f, path, wpe_ckrec_link_then(ck_rec, path));
+}
+
 /* ---- a review kept for the next start -----------------------------------------------------
    A review he has not answered is kept in the checkpoint's folder (we_ai_kept.h): the old
    texts, and a list that says what the run did to each file and what it left there.  The next
@@ -9144,7 +9167,7 @@ static mode_t ws_kept_mode(const char *real)
 /** ws_kept_is_the_copy - Has the file with this identity the text of the entry's old copy? */
 static int ws_kept_is_the_copy(const WpeKeptFile *k, const WsIdent *now)
 {
- return now->what == WS_ID_FILE && k->copy[0] && strcmp(k->copy, now->sha) == 0;
+ return now->what == (k->was_link ? WS_ID_LINK : WS_ID_FILE) && k->copy[0] && strcmp(k->copy, now->sha) == 0;
 }
 
 /** ws_kept_copy_digest - Read the digest of copy number @image in the folder.  Return: 0, or -1 when it is no file. */
@@ -9222,7 +9245,7 @@ static int ws_kept_is_begun(const WpeKeptFile *k, const WsIdent *now, size_t siz
  if (now->what == WS_ID_GONE) return k->what == WPE_KEPT_CHANGED;      /* a file the run removed is gone as it was left */
  if (now->what != WS_ID_FILE) return 0;
  if (k->after[0] && strcmp(now->sha, k->after) == 0) return 0;      /* whole, as the run left it: a short text of its own */
- return ws_copy_begins_so(k, now, size) || (other && ws_copy_begins_so(other, now, size));
+ return (!k->was_link && ws_copy_begins_so(k, now, size)) || (other && !other->was_link && ws_copy_begins_so(other, now, size));
 }
 
 /**
@@ -9323,7 +9346,8 @@ static int ws_is_written_since(const char *path)
  if (now.what != WS_ID_FILE && now.what != WS_ID_LINK) return 0;
  if (!k) return !ws_is_just_opened(path);                         /* the run had not touched it, or nobody could see that */
  if (k->gone) return !ws_kept_is_the_copy(k, &now);               /* the run had removed it */
- if (k->link) return now.what == WS_ID_FILE && !ws_kept_is_the_copy(k, &now);      /* the run left a link, and a file is there now */
+ if (ws_kept_is_the_copy(k, &now)) return 0;
+ if (k->link) return now.what == WS_ID_FILE || (k->after[0] && strcmp(now.sha, k->after) != 0);      /* the run left a link: a file is there now, or a link of his */
  if (now.what == WS_ID_LINK) return 1;
  return strcmp(now.sha, k->after) != 0 && !ws_kept_is_the_copy(k, &now);
 }
@@ -9338,7 +9362,8 @@ static void ws_rows_of_kept_edit(ws_change **c, int *n, int *cap, const WpeKeptF
 
  now = ws_read_before_image(k->path, &len, &ro);
  if (ws_snapshot_path(copy, sizeof copy, k->image) == 0) old = ws_read_before_image(copy, &len, &ro);
- if (old && now && !k->link) ws_rows_of_edit(c, n, cap, k->path, old, now);
+ if (old && k->was_link) ws_row_of_unread_git_edit(c, n, cap, k->path, WPE_CK_ROW_LINK);
+ else if (old && now && !k->link) ws_rows_of_edit(c, n, cap, k->path, old, now);
  else if (old && k->link) ws_row_of_unread_git_edit(c, n, cap, k->path, WS_CHANGED_TO_LINK);      /* a link is not read through */
  else if (old && ws_is_still_unreadable(k)) ws_row_of_unread_git_edit(c, n, cap, k->path, WS_CHANGED_UNREAD);
  else ws_rows_of_verdict(c, n, cap, &lost);
@@ -9600,6 +9625,28 @@ static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, siz
  k->what = k->gone ? WPE_KEPT_REMOVED : WPE_KEPT_CHANGED;
 }
 
+/** ws_kept_store_link - Copy where a link led when the run began, for the next start's r.  The record knows it, so no git is asked. */
+static void ws_kept_store_link(FENSTER *f, WpeKeptFile *k)
+{
+ const char *target = k->pending && k->was_link ? wpe_ckrec_link_then(ck_rec, k->path) : NULL;
+
+ if (!target) return;
+ k->pending = 0;
+ ws_kept_store_copy(f, k, target, strlen(target));
+}
+
+/** ws_kept_store_git_link - Git gave no text for @k's file: when it holds a link there, copy where that led. */
+static void ws_kept_store_git_link(FENSTER *f, WpeKeptFile *k, const char *rel)
+{
+ char reason[600], *target;
+ size_t len;
+
+ if (ws_git_entry_is_link(rel) != WS_GIT_YES || ws_git_show_checked(rel, 1, &target, &len, reason, sizeof reason) != 0) return;
+ k->was_link = 1;
+ ws_kept_store_copy(f, k, target, len);
+ free(target);
+}
+
 /**
  * ws_kept_fetch_batch - Copy git's old texts of some files into the checkpoint's folder.
  * @f: any window of the editor; @file/@n: the entries, at most WS_BATCH_FILES, each inside the workspace.
@@ -9616,6 +9663,7 @@ static int ws_kept_fetch_batch(FENSTER *f, WpeKeptFile *const *file, int n)
  for (i = 0; i < n; i++) {
   file[i]->pending = 0;
   if (got.text[i]) ws_kept_store_copy(f, file[i], got.text[i], got.len[i]);
+  else ws_kept_store_git_link(f, file[i], rel[i]);
  }
  ws_batch_free(&got);
  return 0;
@@ -9630,6 +9678,7 @@ static void ws_kept_fetch(FENSTER *f, WpeKeptList *l, int keep)
  WpeKeptFile *some[WS_BATCH_FILES];
  int i = 0, n, starts = 0, rc = 0;
 
+ for (n = 0; n < l->n; n++) ws_kept_store_link(f, &l->file[n]);
  while (rc == 0 && i < l->n && (keep == WS_LOOK_KEEP_ALL || starts < WS_KEPT_SOON_STARTS)) {
   for (n = 0; i < l->n && n < WS_BATCH_FILES; i++)
    if (l->file[i].pending) some[n++] = &l->file[i];
@@ -9661,6 +9710,11 @@ static void ws_kept_old_text(WpeKeptFile *k)
  const WpeKeptFile *had = wpe_kept_find(&ck_kept, k->path);
  int image;
 
+ k->was_link = had ? had->was_link || wpe_ckrec_link_then(ck_rec, k->path) : wpe_ckrec_link_then(ck_rec, k->path) != NULL;
+ if (k->was_link && (!had || had->image == WPE_KEPT_NO_IMAGE)) {
+  k->pending = 1;                    /* ws_kept_fetch copies where it led */
+  return;
+ }
  if (k->left == WPE_KEPT_NO_MODE) k->mode = ws_kept_mode_now(k->path);      /* else the look at the bits has said it */
  if (wpe_ckrec_may_restore(ck_rec, k->path, &image)) {
   if (ws_kept_copy_digest(image, k->copy) != 0) return;
@@ -9781,6 +9835,14 @@ static int ws_kept_link_over_a_file(const char *path)
  return ck_mode == WS_CK_GIT && ws_git_entry_is_link(rel) == WS_GIT_NO;
 }
 
+/** ws_kept_was_link - Was a link at this name before the run, as the record or the list of an earlier look says? */
+static int ws_kept_was_link(const char *path)
+{
+ const WpeKeptFile *had = wpe_kept_find(&ck_kept, path);
+
+ return (had && had->was_link) || wpe_ckrec_link_then(ck_rec, path) != NULL;
+}
+
 /** ws_kept_entry - What the kept list says of one row's file. */
 static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
@@ -9804,12 +9866,12 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  if (c->kind == WPE_CK_BITS) return;
  k->asks = !c->folder && ws_kept_asks(c->path, k->after, &now);
  k->link = now.what == WS_ID_LINK;
- if (k->link && c->kind != WPE_CK_CREATED && ws_kept_link_over_a_file(c->path)) {      /* without git its row says no copy */
+ if (k->link && c->kind != WPE_CK_CREATED && (ck_mode == WS_CK_GIT || ws_kept_was_link(c->path) || ws_kept_link_over_a_file(c->path))) {
   WPE_FMT_SHOWN(k->after, "%s", now.sha);      /* so that the next start knows the run's link from another one */
   ws_kept_old_text(k);
   return;
  }
- if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
+ if (k->link && c->kind != WPE_CK_CREATED)          /* a link nobody could read when the run began */
   k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
  k->linked_in = k->what == WPE_KEPT_MADE && wpe_ckrec_is_linked_in(ck_rec, c->path);
@@ -11174,6 +11236,7 @@ static WsHis ws_is_his_in_its_place(const char *path, int changed)
 {
  WpeSeen look, then;
  WpeCkWhy why;
+ WpeCkThen held;
  WsHis by_text;
  int other = ck_mode == WS_CK_GIT;
 
@@ -11187,7 +11250,8 @@ static WsHis ws_is_his_in_its_place(const char *path, int changed)
   case WS_OBJECT_CANNOT_TELL:  return by_text;
   case WS_OBJECT_NOT_TRACKED:  break;
   }
- if (wpe_ckrec_then_of(ck_rec, path, &look, &then, &why) == WPE_CK_THEN_HELD) {
+ held = wpe_ckrec_then_of(ck_rec, path, &look, &then, &why);
+ if (held == WPE_CK_THEN_HELD || (held == WPE_CK_THEN_LISTED && wpe_ckrec_link_then(ck_rec, path))) {
   other = wpe_seen_judge(&then, &look) == WPE_SEEN_OTHER;
   if (!other && !changed && wpe_seen_same_text_stamps(&then, &look)) return WS_HIS_NO;
  } else if (!other) return WS_HIS_NO;
@@ -11301,7 +11365,8 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (his != WS_HIS_NO && !ws_was_shown(path)) return ws_revert_his_stays(f, path, "was in a closed folder, so the review had not shown it");
  if (his) rc = ws_his_goes_to_basket(f, path, his);
  if (rc != 0) return rc;
- if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
+ if (!take_away && ck_mode != WS_CK_KEPT && wpe_ckrec_link_then(ck_rec, path)) rc = ws_revert_link(f, path);
+ else if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  else if (ck_mode == WS_CK_KEPT) rc = ws_revert_kept(f, path);
@@ -15591,7 +15656,7 @@ static int ws_row_is_of_a_file_before_the_run(const char *path, WpeCkVerdictKind
 
  if (kind == WPE_CK_REPLACED || kind == WPE_CK_CHANGED_NO_COPY) return 1;
  if (kind == WPE_CK_BITS) return !ws_bits_tracked(path, &bits);
- return wpe_ckrec_may_restore(ck_rec, path, &image);
+ return wpe_ckrec_link_then(ck_rec, path) || wpe_ckrec_may_restore(ck_rec, path, &image);
 }
 
 /** ws_git_keeps_no_modes - Has he told git not to look at whether a file runs (core.fileMode)? */
@@ -21017,6 +21082,15 @@ static int ws_cut_list_rows(const ws_change *c, int n, WpeKeptList *l)
  return 0;
 }
 
+/** ws_ident_is_link_to - Is this the identity of a link that leads to @target? */
+static int ws_ident_is_link_to(const WsIdent *now, const char *target)
+{
+ WpeCkText digest;
+
+ ws_text_of_bytes(&digest, target, strlen(target));
+ return now->what == WS_ID_LINK && digest.known && strcmp(now->sha, digest.hex) == 0;
+}
+
 /**
  * ws_cut_name - One file the run is known to have written or copied, with no git to ask.
  *
@@ -21030,6 +21104,8 @@ static int ws_cut_name(const char *path, WpeKeptList *l)
  WsIdent now;
  size_t size;
 
+ const char *target = wpe_ckrec_link_then(ck_rec, path);
+
  if (wpe_kept_find(l, path)) return 0;
  memset(&k, 0, sizeof k);
  k.path = (char *)path;
@@ -21039,8 +21115,11 @@ static int ws_cut_name(const char *path, WpeKeptList *l)
  ws_ident_take(path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k.after, "%s", now.sha);
  k.gone = now.what == WS_ID_GONE;
- if (now.what == WS_ID_FILE || k.gone) ws_kept_old_text(&k);
- k.pending = 0;                      /* git cannot be asked */
+ k.link = now.what == WS_ID_LINK && target;
+ if (k.link) WPE_FMT_SHOWN(k.after, "%s", now.sha);
+ if (now.what == WS_ID_FILE || k.gone || k.link) ws_kept_old_text(&k);
+ if (!target) k.pending = 0;         /* git cannot be asked; where a link led is in the record */
+ if (k.link && ws_ident_is_link_to(&now, target)) return 0;
  if (ws_kept_is_the_copy(&k, &now)) return 0;
  return ws_cut_whose(&k) ? wpe_kept_add(l, &k) : 0;
 }
@@ -21055,6 +21134,7 @@ static int ws_cut_seen_name(const WpeKeptFile *then, WpeKeptList *l)
  WsIdent now;
  size_t size;
 
+ if (wpe_ckrec_link_then(ck_rec, k.path)) return 0;      /* ws_cut_name says more of it: the record knows where it led */
  ws_ident_take(k.path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(now_k.after, "%s", now.sha);
  now_k.gone = now.what == WS_ID_GONE;
@@ -21071,6 +21151,9 @@ static int ws_cut_list_names(WpeKeptList *l)
  int n = wpe_ckrec_held_names(ck_rec, &names), i, rc = 0;
 
  for (i = 0; i < ws_cut.seen.n && rc == 0; i++) rc = ws_cut_seen_name(&ws_cut.seen.file[i], l);
+ for (i = 0; i < n && rc == 0; i++) rc = ws_cut_name(names[i], l);
+ if (n > 0) wpe_ai_free_list(names, n);
+ n = wpe_ckrec_link_names(ck_rec, &names);
  for (i = 0; i < n && rc == 0; i++) rc = ws_cut_name(names[i], l);
  if (n > 0) wpe_ai_free_list(names, n);
  for (i = 0; i < ws_cut.run.n && rc == 0; i++) {
