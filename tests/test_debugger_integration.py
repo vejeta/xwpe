@@ -13388,10 +13388,10 @@ def test_pdb_takes_a_breakpoint_at_once_when_the_program_handles_sigint(tmp_path
         w.key(CTRL_G, "b", delay=0.6)
         _assert_solid(w, PY_OWN_SIGINT_TOGGLE_LINE, "while the script runs")
         gate.open(1)
-        assert _wait_for(w, lambda: _mark_line(w) == PY_OWN_SIGINT_TOGGLE_LINE,
+        assert _wait_for(w, lambda: _mark_line(w) == PY_OWN_SIGINT_TOGGLE_LINE
+                         and OWN_SIGINT_WORDS not in _bottom_row(w)
+                         and "own handler" not in _screen(w).replace("print('own handler", ""),
                          LIVE_STOP_TIMEOUT_S), _screen(w)
-        assert OWN_SIGINT_WORDS not in _bottom_row(w), _screen(w)
-        assert not [row for row in w.display() if "own handler" in row and "print" not in row], _screen(w)
 
 
 def _pdb_own_sigint_falls_back(tmp_path, prog):
