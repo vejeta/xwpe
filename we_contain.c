@@ -14926,6 +14926,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  plan->child.prog = plan->wrapper;
  plan->child.argv = plan->wrap;
+ plan->child.own_pids = 1;       /* contain_argv_flags asks bubblewrap for it in every wrap */
  plan->child.supervised = sys->supervised && p->view != WPE_CONTAIN_VIEW_HOST;
  if (contain_net_uses_pasta(contain_network_in_force(p, sys, &names)))
   plan->child.no_new_privs = 0;  /* pasta cannot start its command with it; the helper sets it on the command */

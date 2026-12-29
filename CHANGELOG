@@ -952,7 +952,7 @@ Bugs fixed in 1.6.x:
   network left it running, up to its time limit, and a page being fetched still
   reached the model.  Both are now ended at once, the pane says so, and the work
   goes on without the web.  Without a sandbox the pane says that a program that
-  detached itself runs on; a hosted command of your own is said to keep its
+  detached itself may run on; a hosted command of your own is said to keep its
   network.
 * A hosted engine that ended by itself in its first turn took the talk with it,
   though it had named its session.  /resume now goes on with it.
@@ -4515,6 +4515,12 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* With the sandbox off, a program that an assistant's command moved into a
+  session of its own no longer runs on unnoticed after the command's time
+  limit, Esc or Quit (Linux): it is ended like the rest of the command, and one
+  kept after its command ended is named on the status row.  A program started
+  with an emptied environment is still beyond reach.
 
 * What the hosted engine writes on its error stream ("Please run /login") now
   stands in the assistant's pane as the engine's own words, so a session that

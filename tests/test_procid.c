@@ -9,7 +9,9 @@
  * part of its header.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <time.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -856,6 +858,95 @@ static void test_a_group_holding_only_the_excepted_member_has_ended(void)
 }
 #endif
 
+#ifdef __linux__
+#define TAGGED_MAX      8
+#define TAG_WAIT_S      "60"
+
+/** started_with - A child in a group of its own, started with the one word @word (none for NULL);
+ * returns when its program runs. */
+static pid_t started_with(const char *word)
+{
+	char *argv[] = { "sleep", TAG_WAIT_S, NULL };
+	char *env[] = { (char *)word, NULL };
+	int gone[2];
+	pid_t pid;
+	char byte;
+
+	if (pipe(gone) != 0 || fcntl(gone[1], F_SETFD, FD_CLOEXEC) != 0)
+		exit(2);
+	pid = fork();
+	if (pid == 0) {
+		setpgid(0, 0);
+		execve("/bin/sleep", argv, env);
+		_exit(1);
+	}
+	setpgid(pid, pid);
+	close(gone[1]);
+	while (read(gone[0], &byte, 1) < 0 && errno == EINTR)
+		;
+	close(gone[0]);
+	return pid;
+}
+
+/** found_among - Is @pid one of the @n numbers? */
+static int found_among(const long *pids, int n, pid_t pid)
+{
+	while (n > 0)
+		if (pids[--n] == (long)pid)
+			return 1;
+	return 0;
+}
+
+/* A program is known by the whole word it was started with, and by no other. */
+static void test_only_the_exact_word_a_program_was_started_with_names_it(void)
+{
+	char tag[64];
+	long pids[TAGGED_MAX];
+	pid_t with, without, longer, shorter;
+	struct timespec from, to;
+	int n;
+
+	snprintf(tag, sizeof tag, "XWPE_START=%ld.1.7", (long)getpid());
+	with = started_with(tag);
+	without = started_with(NULL);
+	snprintf(tag, sizeof tag, "XWPE_START=%ld.1.70", (long)getpid());
+	longer = started_with(tag);
+	snprintf(tag, sizeof tag, "XWPE_START=%ld.1.", (long)getpid());
+	shorter = started_with(tag);
+	snprintf(tag, sizeof tag, "XWPE_START=%ld.1.7", (long)getpid());
+
+	clock_gettime(CLOCK_MONOTONIC, &from);
+	n = wpe_procid_tagged(tag, 0, pids, TAGGED_MAX);
+	clock_gettime(CLOCK_MONOTONIC, &to);
+	printf("one walk: %.2f ms\n", (to.tv_sec - from.tv_sec) * 1e3 + (to.tv_nsec - from.tv_nsec) / 1e6);
+	chk("one program carries the word", n, 1);
+	chk_true("and it is the one started with it", found_among(pids, n, with));
+	chk("a program started with no environment does not", wpe_procid_carries(without, tag), 0);
+	chk("nor one with a longer word", wpe_procid_carries(longer, tag), 0);
+	chk("nor one with a shorter word", wpe_procid_carries(shorter, tag), 0);
+	chk("the editor itself is never named", wpe_procid_carries(getpid(), tag), 0);
+	chk("nor the first process", wpe_procid_carries(1, tag), 0);
+	chk("the group left out is left out", wpe_procid_tagged(tag, with, pids, TAGGED_MAX), 0);
+	chk("no room, no number", wpe_procid_tagged(tag, 0, pids, 0), 0);
+	until_ended(with);
+	chk("one that has ended and waits is not named", wpe_procid_tagged(tag, 0, pids, TAGGED_MAX), 0);
+	waitpid(with, NULL, 0);
+	kill(without, SIGKILL);
+	kill(longer, SIGKILL);
+	kill(shorter, SIGKILL);
+	waitpid(without, NULL, 0);
+	waitpid(longer, NULL, 0);
+	waitpid(shorter, NULL, 0);
+}
+#else
+static void test_only_the_exact_word_a_program_was_started_with_names_it(void)
+{
+	long pids[1];
+
+	chk("no walk here, so nothing is named", wpe_procid_tagged("XWPE_START=1.1.1", 0, pids, 1), 0);
+}
+#endif
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
@@ -874,6 +965,7 @@ int main(void)
 	test_the_group_and_the_threads_are_read_from_the_stat_line();
 	test_a_group_is_ended_only_when_nobody_of_it_runs();
 	test_a_group_holding_only_the_excepted_member_has_ended();
+	test_only_the_exact_word_a_program_was_started_with_names_it();
 	test_the_start_time_is_the_same_at_every_read();
 	test_a_process_started_later_has_another_start_time();
 	test_the_start_agrees_with_the_systems_own_table();

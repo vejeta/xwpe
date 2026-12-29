@@ -118,6 +118,8 @@ typedef struct WpeChildContain {
  const char *refusal;            /* not NULL: the start is refused and this is said */
  char *const *argv;              /* not NULL: what the exec is given instead of the
                                     spec's argv, the sandbox's wrapper around it */
+ int own_pids;                   /* the sandbox gives it a process namespace of its own, so
+                                    everything it starts ends with it */
  int supervised;                 /* the child runs under the sandbox's helper: its
                                     standard input is a socket pair the editor holds
                                     the other end of (we_contain_proto.h), so a polite
@@ -394,6 +396,7 @@ void wpe_child_rest_end_all(int polite_sig);
 int  wpe_child_rest_gone(int id);
 int  wpe_child_rest_of_commands(void);
 void wpe_child_rest_look(void);
+void wpe_child_rest_kill_commands(void);
 int  wpe_child_group_gone(int pgid);
 int  wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data);
 int  wpe_child_process_exists(long long pid);
