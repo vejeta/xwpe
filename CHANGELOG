@@ -70,6 +70,12 @@ Bugs fixed in 1.6.x:
   again, and F8 passes a long loop that stands on one line.  Before, both
   could stop inside a call.  Rows: tests/test_algol68_debug.py,
   tests/test_brk_closed_window.py.
+* The editor ended while the assistant worked, and at the next start git could
+  not be started (missing, too slow, refused by the sandbox, or a folder is
+  mounted over one of the project's): the review was called empty and was never
+  offered again.  Now it stays, the pane says why it cannot be shown and what to
+  do, and Alt-A O or the next start shows it once git works.  Row:
+  tests/test_ai_open_run_dated.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
   Shift it cuts it), the middle button pastes it where you click, in a file and in

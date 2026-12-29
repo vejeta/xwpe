@@ -7,18 +7,27 @@ could be taken for one: each of them must stay.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_open_run_dated.py
 """
 import os
+import pathlib
 import re
+import shlex
+import shutil
 import signal
 import textwrap
 
 import pytest
 
+import git_questions
 import gui_owner
+import host_git
+import procinfo
 from build_config import requires
+from host_tools import mount_program, needs
 from test_ai_host_review_turn import in_his_file, shown
+from test_ai_open_run import says_to_each
 from test_ai_open_run_after import _another
+from test_ai_revert_full_disk import start_editors_inside
 from test_ai_review_kept import Ws
-from wpe_driver import wait_answering_asks, wait_screen, wait_until
+from wpe_driver import wait_answering_asks, wait_pane_words, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -27,6 +36,7 @@ CUT_OFF = "ended while the assistant worked"
 HOLD = ": > began; read x < go"
 NAMES = ("a.txt", "b.txt", "c.txt")
 TICKS_NS = 50 * 10 ** 6         # more than one tick of the clock that stamps files
+A_LATER_LINE_NS = 3 * 10 ** 9   # the run writes a line once a second: by now it would have written two
 
 
 def _his(name):
@@ -59,14 +69,14 @@ def _wait_said(ws, path):
         ws.trace()[-1500:]
 
 
-def _a_tick_after(s, path):
+def _a_tick_after(s, path, after_ns=TICKS_NS):
     """The clock that stamps files stands still between two ticks: nobody answers within one of his own save."""
     stamp = path.stat().st_ctime_ns
     probe = path.parent.parent / "tick"
 
     def a_later_stamp():
         probe.write_text("")
-        return probe.stat().st_ctime_ns > stamp + TICKS_NS
+        return probe.stat().st_ctime_ns > stamp + after_ns
 
     assert wait_until(s, a_later_stamp, 10, what="a later stamp"), path
 
@@ -448,3 +458,257 @@ def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, g
         assert "run\n" not in mine.read_text(), "the run's line stayed\n" + screen
     else:
         assert mine.read_text() == text, "his save is gone\n" + screen
+
+
+class Mounts:
+    """A mount namespace of the row's own, kept up until the row ends: the editors start in it, and do() mounts."""
+
+    def __init__(self, tmp_path):
+        script = 'echo ready; while read -r line; do eval "$line" || exit 1; echo ready; done'
+        self.owned = gui_owner.current().launch(
+            [shutil.which("unshare"), "-Urm", "--propagation", "private", "sh", "-c", script],
+            gui_owner.tool_env(extra_env={"XWPE_TEST_TOOLS": "unshare mount"}), str(tmp_path), str(tmp_path), "tool",
+            "the mounts of the row", stdio=gui_owner.PIPES)
+        self.holder = self.owned.proc
+        self._ready("the namespace")
+
+    def _ready(self, what):
+        assert self.holder.stdout.readline() == b"ready\n", "%s failed" % what
+
+    def do(self, command):
+        self.holder.stdin.write(command.encode() + b"\n")
+        self.holder.stdin.flush()
+        self._ready(command)
+
+    def enter(self, ws, tmp_path, monkeypatch):
+        """Editors start in the namespace from here on, and the row sees @ws as they do."""
+        start_editors_inside(self.holder.pid, ws.dir, tmp_path, monkeypatch)
+        ws.dir = pathlib.Path(procinfo.path_as_seen_by(self.holder.pid, ws.dir))
+
+    def end(self):
+        self.holder.stdin.close()
+        self.holder.wait(timeout=30)
+        self.owned.end()
+
+
+@pytest.fixture
+def mounts(tmp_path):
+    made = Mounts(tmp_path)
+    yield made
+    made.end()
+
+
+MOUNTING = needs("nsenter", "fact:bind-mount")
+
+
+# @scenario SC-ai-open-run-33
+@MOUNTING
+@GIT
+def test_a_folder_on_another_disk_leaves_its_files_a_doubt(tmp_path, git, mounts, monkeypatch):
+    """A folder of the project lies on a disk of its own: its clock and its files cannot be judged by the run's times,
+    so r leaves them, and gives back those beside it."""
+    ws = _ws(tmp_path, git, _written("a.txt", "far/c.txt") + "@@TURN@@TOOL run_command " + HOLD,
+             names=("a.txt", "far/c.txt"))
+    far, was = shlex.quote(str(ws.dir / "far")), shlex.quote(str(tmp_path / "far-was"))
+    mounts.do("cp -a %s %s && %s -t tmpfs tmpfs %s && cp -a %s/. %s/" %
+              (far, was, shlex.quote(mount_program()), far, was, far))
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "far/c.txt") == {"a.txt": _his("a.txt"), "far/c.txt": "run\n"}, screen
+
+
+# @scenario SC-ai-open-run-34
+@MOUNTING
+@GIT
+def test_a_folder_mounted_over_one_of_the_project_is_left(tmp_path, git, mounts, monkeypatch):
+    """After the kill an older folder lies over one of the project: its files changed before the run began."""
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "b.txt").write_text("an old one\n")
+    ws = _ws(tmp_path, git, _written("a.txt") + "@@TURN@@TOOL run_command " + HOLD, names=("a.txt", "dir/b.txt"))
+    ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox starts nothing in a folder that holds such a mount
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", "none")    # and the run may ask before its command
+    over = str(ws.dir / "dir")
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    mounts.do("%s --bind %s %s" % (shlex.quote(mount_program()), shlex.quote(str(old)), shlex.quote(over)))
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "dir/b.txt") == {"a.txt": _his("a.txt"), "dir/b.txt": "an old one\n"}, screen
+
+
+class GitOff:
+    """The real git behind a name of the row's own: while off(how) stands it ends as @how says and asks nothing."""
+
+    ENDS = {"missing": "exit 127", "cannot run": "exit 126", "broken config": "exit 128", "killed": "kill -9 $$"}
+
+    def __init__(self, tmp_path, ws):
+        self.dir = tmp_path.parent / (tmp_path.name + ".goff")
+        self.dir.mkdir()
+        self.how = self.dir / "how"
+        self.how.write_text("")
+        program = self.dir / "git"
+        program.write_text("#!/bin/sh\nhow=$(cat %s)\neval \"$how\"\nexec %s \"$@\"\n" %
+                           (shlex.quote(str(self.how)), shlex.quote(host_git.real_path())))
+        program.chmod(0o755)
+        ws.env.update(PATH=str(self.dir) + ":" + os.environ.get("PATH", ""), XWPE_AI_CONTAIN_READ=str(self.dir))
+
+    def off(self, how):
+        self.how.write_text(self.ENDS[how])
+
+    def on(self):
+        self.how.write_text("")
+
+
+NOT_NOW = "this review cannot be shown now"
+STAYS = "changeset review stays"
+
+
+def _cannot_be_shown(ws, s, why, count=1):
+    """He opened it: it stays, one line says why and what to do, and nothing was called empty."""
+    assert wait_until(s, lambda: ws.trace().count(STAYS) == count, 60, what="the review to stay"), \
+        ws.trace()[-1500:] + shown(s)
+    for words in (NOT_NOW, why, "when git works again"):
+        assert wait_pane_words(s, words, 20), words + "\n" + shown(s)
+    assert "changeset empty" not in ws.trace()
+
+
+def _offered(ws, s):
+    assert wait_screen(s, CUT_OFF, 30), shown(s)
+
+
+# @scenario SC-ai-open-run-36
+@pytest.mark.parametrize("how, why, answer", [
+    ("missing", "git did not start", "r"), ("missing", "git did not start", "a"),
+    ("missing", "git did not start", "f"), ("cannot run", "git did not start", "r"),
+    ("broken config", "git did not answer", "r"), ("killed", "git did not answer", "r")])
+def test_a_git_that_is_not_there_at_the_next_start_costs_no_review(tmp_path, how, why, answer):
+    """Only a command wrote, so nobody but git knows what: the review waits in the session, over another start, and is
+    answered as after any kill once git is back."""
+    ws = _ws(tmp_path, True, _written("a.txt", "b.txt") + "; " + HOLD)
+    git = GitOff(tmp_path, ws)
+    _killed_while_the_last_holds(ws)
+    git.off(how)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why, count=2)
+        _kill(s)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why)
+        git.on()
+        s.open_question_by_key()
+        ws.opens()
+        assert "a.txt" in shown(s) and "b.txt" in shown(s), shown(s)
+        ws.answer(answer)
+        if answer == "f":
+            says_to_each(ws, lambda question: "n")
+        back = {n: _his(n) for n in ("a.txt", "b.txt")}
+        want = {n: "run\n" for n in back} if answer == "a" else back
+        assert wait_until(s, lambda: _texts(ws, *back) == want, 60, what="his answer"), shown(s)
+        assert wait_until(s, lambda: not list(ws.top.glob("state/xwpe/checkpoints/*/open")), 30, what="the run's end"), \
+            ws.trace()[-1500:]
+
+
+# @scenario SC-ai-open-run-37
+def test_without_git_in_the_project_a_missing_git_hides_no_review(tmp_path):
+    """The walk answers for a project without git: the review is shown at once."""
+    ws = _ws(tmp_path, False, _written("a.txt") + "; " + HOLD)
+    git = GitOff(tmp_path, ws)
+    _killed_while_the_last_holds(ws)
+    git.off("missing")
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")} and NOT_NOW not in screen, screen
+
+
+# @scenario SC-ai-open-run-38
+def test_a_sandbox_that_refuses_git_costs_no_review(tmp_path):
+    """The refusal is said with its own words, and the next start has the review."""
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
+    _killed_while_the_last_holds(ws)
+    normal = dict(ws.env)
+    ws.env.update(git_questions.sandbox_refused("take-up"))
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, "the sandbox that holds git could not be started")
+        _kill(s)
+    ws.env = normal
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, screen
+
+
+# @scenario SC-ai-open-run-39
+@needs("nsenter", "fact:namespaces", "fact:bind-mount")
+def test_a_mount_the_sandbox_refuses_costs_no_review(tmp_path, mounts, monkeypatch):
+    """A folder lies over one of the project at the next start; when he has taken it away the review opens."""
+    old, away = tmp_path / "old", tmp_path / "away"
+    old.mkdir()
+    away.mkdir()
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD, names=("a.txt", "dir/b.txt"))
+    over = shlex.quote(str(ws.dir / "dir"))
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    mounts.do("%s --bind %s %s" % (shlex.quote(mount_program()), shlex.quote(str(old)), over))
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, "git did not start")
+        mounts.do("%s --move %s %s" % (shlex.quote(mount_program()), over, shlex.quote(str(away))))
+        s.open_question_by_key()
+        ws.opens()
+        ws.answer("r")
+        assert wait_until(s, lambda: _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, 60, what="his text"), shown(s)
+
+
+# @scenario SC-ai-open-run-40
+def test_what_git_needs_is_gone_and_no_file_is_known_is_not_called_empty(tmp_path):
+    """Only git could have told what the command changed, and its pack is damaged: the folder stays, and it is said."""
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
+    _killed_while_the_last_holds(ws)
+    base = next(ws.top.glob("state/xwpe/checkpoints/*/base"))
+    base.write_bytes(base.read_bytes()[:-30])
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        assert wait_until(s, lambda: STAYS in ws.trace(), 60, what="the review to stay"), ws.trace()[-1500:] + shown(s)
+        for words in ("what git needs for this run is gone", "/runs names its folder"):
+            assert wait_pane_words(s, words, 20), shown(s)
+        assert "changeset empty" not in ws.trace()
+    assert base.exists()
+
+
+# @scenario SC-ai-open-run-35
+@GIT
+def test_no_later_line_counts_once_one_could_not_be_written(tmp_path, git):
+    """His save's line cannot be written and the disk takes lines again a moment later: none is added, so no later
+    time of work can make his save the run's."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD)
+    mine = ws.dir / "t.c"
+    with ws.start() as s:
+        ws.ask()
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
+        _wait_said(ws, ws.dir / "began")
+        record = next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/open"))
+        in_his_file(s)
+        record.chmod(0o400)
+        s.key("// mine\r", delay=0.4)
+        text = s.saved_text("\033OQ", path=str(mine))
+        assert wait_until(s, lambda: "open run: a line could not be added" in ws.trace(), 30, what="the line"), ws.trace()[-1500:]
+        record.chmod(0o600)
+        _a_tick_after(s, mine, A_LATER_LINE_NS)
+        assert "// mine" in text, shown(s)
+        _kill(s)
+    ws.s, ws.ai = _another(ws, "next")        # a start on t.c writes the row's own text into it
+    with ws.s as s:
+        assert wait_screen(s, CUT_OFF, 30), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=" in ws.trace(), 90, what="the revert"), \
+            ws.trace()[-1500:] + shown(s)
+        assert wait_screen(s, "reverted", 20), shown(s)
+        assert _texts(ws, "a.txt", "t.c") == {"a.txt": _his("a.txt"), "t.c": text}, shown(s)
