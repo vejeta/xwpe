@@ -38489,13 +38489,13 @@ int e_lsp_decor_active_for(FENSTER *f)
  */
 static int e_lsp_letter_bytes(const BUFFER *b, int y, int x)
 {
- const unsigned char *s = wpe_row_from(b, y, x);
  int avail = wpe_row_len(b, y) - x;
  EUtf8Cluster letter;
 
- if (avail > 1 && s[0] < E_UTF8_MIN_2_BYTES && s[1] < E_UTF8_MIN_2_BYTES)
+ if (avail > 1 && wpe_row_byte(b, y, x) < E_UTF8_MIN_2_BYTES &&
+     wpe_row_byte(b, y, x + 1) < E_UTF8_MIN_2_BYTES)
   return(1);
- return(e_utf8_cluster_at(s, avail, &letter));
+ return(e_utf8_cluster_at(wpe_row_from(b, y, x), avail, &letter));
 }
 
 /* Per-character: the colour for cell (y,x).  A diagnostic range wins (error over
