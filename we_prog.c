@@ -2426,7 +2426,7 @@ int e_args_need_end_mark(const char *runner, const char *args)
 static char *e_run_line(const e_run_values *v, int args_as_text)
 {
  char *words = NULL, *line;
- const char *first = E_RUN_LINE_ALL;
+ const char *first = E_RUN_LINE_ALL, *before;
  size_t size;
 
  if (args_as_text)
@@ -2454,9 +2454,10 @@ static char *e_run_line(const e_run_values *v, int args_as_text)
  strcat(line, first);
  if (args_as_text)
  {
-  strcat(line, " ");
+  before = " ";
   if (v->kind == E_RUN_INTERPRETER && e_args_need_end_mark(v->runner, v->args))
-   strcat(line, E_ARGS_END_MARK " ");
+   before = " " E_ARGS_END_MARK " ";
+  strcat(line, before);
   strcat(line, v->args);
  }
  FREE(words);

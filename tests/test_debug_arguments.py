@@ -4,9 +4,8 @@ Each program writes the words it got to a file, "[one][two]".  The user's own
 Arguments are his shell text; a folder's are asked about first and are only
 cut at their blanks.
 """
-import shutil
-
 import pytest
+from host_tools import needs
 from wpe_driver import WpeSession, wait_screen
 from test_startplan import Folder, _screen, _wait
 
@@ -73,17 +72,15 @@ func main() {
 }
 """),
 }
-DEBUGGERS = sorted(PROGRAMS)
+DEBUGGERS = [pytest.param(name, marks=needs(*PROGRAMS[name][1])) for name in sorted(PROGRAMS)]
+INTERPRETERS = [d for d in DEBUGGERS if d.values[0] in ("pdb", "a68g")]
 
 
 class Program:
     """A folder with one program that writes its words to a file."""
 
     def __init__(self, tmp_path, debugger):
-        self.name, tools, seed = PROGRAMS[debugger]
-        for tool in tools:
-            if not shutil.which(tool):
-                pytest.skip("%s is not installed" % tool)
+        self.name, _tools, seed = PROGRAMS[debugger]
         self.folder = Folder(tmp_path)
         self.out = tmp_path / "words.out"
         self.seed = seed % self.out
@@ -125,7 +122,7 @@ def test_the_users_arguments_reach_the_debugged_program(tmp_path, debugger):
     assert "Command from" not in screen, screen
 
 
-@pytest.mark.parametrize("debugger", ["pdb", "a68g"])
+@pytest.mark.parametrize("debugger", INTERPRETERS)
 def test_run_gives_the_program_the_same_words(tmp_path, debugger):
     """Ctrl-F9 is the measure, and a68g takes none of the words for its own."""
     p = Program(tmp_path, debugger)
