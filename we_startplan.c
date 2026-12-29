@@ -1875,9 +1875,8 @@ static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
  size_t len;
  int k;
 
- if (wpe_places_relative_home(entry) &&startplan_env_drops_a_home(run))
+ if (wpe_places_relative_home(entry) && startplan_env_drops_a_home(run))
   return 1;
-
  for (k = 0; k < run->nenv; k++)
  {
   len = (size_t)(strchr(run->env[k], '=') - run->env[k]) + 1;
