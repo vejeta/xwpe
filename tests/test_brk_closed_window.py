@@ -14,6 +14,7 @@ BREAK_TEXT = "v * v"    # what line BREAK_LINE of every helper holds
 CTRL_G = "\x07"         # debugger command prefix
 CTRL_W = "\x17"         # close the window on top
 DOWN = "\033OB"
+F3 = "\033OR"
 F8 = "\033[19~"
 
 ALT_1 = "\0331"
@@ -240,6 +241,31 @@ def _await_first_stop(w):
         "the run should stop:\n%s" % "\n".join(w.display())
 
 
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("interface", ["cli", "mi"])
+def test_gdb_goes_to_the_cursor_in_the_file_beside_the_program(tmp_path,
+                                                               interface):
+    """No breakpoint is set: Go to cursor in util.c passes a/util.c, which the
+    program calls first."""
+    program = _c_main(("a", TOP))
+    _put(tmp_path, "a/util.c", _helper_text("gdb", "a"))
+    _put(tmp_path, "util.c", _helper_text("gdb", TOP))
+    _put(tmp_path, "main.c", program)
+    with WpeSession(str(tmp_path), _helper_text("gdb", TOP), filename="util.c",
+                    args=("main.c",), wait=1.5,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(ALT_1, delay=0.5)              # the program's window
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, START_S), \
+            "F8 started nothing:\n%s" % "\n".join(w.display())
+        w.key(ALT_2, delay=0.5)
+        assert "IN_top" in "\n".join(w.display()), "\n".join(w.display())
+        _down(w, BREAK_LINE - 1)
+        w.key(*CTRL_G_CURSOR, delay=1.0)
+        _await_first_stop(w)
+        _assert_stops_in(w, TOP, STEP_S)
+
+
 # built as if in another place: gdb does not know the file by its whole path
 BUILT_ELSEWHERE = ("#\n# xwpe - project-file: p.prj\nCMP=\tgcc\n"
                    "CMPFLAGS=\t-g -ffile-prefix-map=%s=/elsewhere\n"
@@ -248,6 +274,75 @@ BUILT_ELSEWHERE = ("#\n# xwpe - project-file: p.prj\nCMP=\tgcc\n"
 
 
 BOXES_OF_A_PROJECT = 3   # its compiler, its debug session, and that once built
+
+
+def _allow_the_project(w):
+    """Allow each command the project brings."""
+    asked = lambda: "Command from p.prj" in "\n".join(w.display(drain=0.1))
+    for _ in range(BOXES_OF_A_PROJECT):
+        assert wait_until(w, asked, START_S) or asked(), \
+            "the project's command is not asked:\n%s" % "\n".join(w.display())
+        w.key(ALT_R, delay=1.0)
+
+
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("interface", ["cli", "mi"])
+def test_gdb_goes_to_the_cursor_in_a_program_built_elsewhere(tmp_path,
+                                                             interface):
+    """gdb does not know pkg/util.c by its whole path: it is asked once more
+    by the shorter name, and the program stops on the cursor's line."""
+    _put(tmp_path, "pkg/util.c", _helper_text("gdb", "pkg"))
+    _put(tmp_path, "main.c", "int sq_pkg(int v);\n"
+                             "int main(void) {\n    return sq_pkg(0);\n}\n")
+    project = BUILT_ELSEWHERE.split("BREAKPOINTS")[0] % tmp_path
+    with WpeSession(str(tmp_path), project, filename="p.prj", wait=1.5,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key("\r", delay=0.8)               # main.c of the project's files
+        w.key(F8, delay=1.0)
+        _allow_the_project(w)
+        assert wait_until(w, lambda: w.mark_line() is not None, START_S), \
+            "F8 started nothing:\n%s" % "\n".join(w.display())
+        w.key(F3, delay=1.0)
+        w.key("pkg/util.c", delay=0.5)
+        w.key("\r", delay=1.0)               # into the folder
+        w.key("\r", delay=1.0)               # the file
+        assert "IN_pkg" in "\n".join(w.display()), "\n".join(w.display())
+        _down(w, BREAK_LINE - 1)
+        w.key(*CTRL_G_CURSOR, delay=1.0)
+        _assert_stops_in(w, "pkg", STEP_S)
+
+
+# a file the program does not hold, what lies in it, and what the row says
+NOT_IN_THE_PROGRAM = {
+    "unknown": ("other.c", "gdb does not know the file other.c"),
+    "a-namesake": ("util.c", "util.c is another file for gdb: a/util.c")}
+
+
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("interface", ["cli", "mi"])
+@pytest.mark.parametrize("case", list(NOT_IN_THE_PROGRAM))
+def test_gdb_says_why_it_does_not_go_to_the_cursor(tmp_path, case, interface):
+    """The file under the cursor is not in the program: it stays where it
+    stands, also when a file of the same name is in it."""
+    leaf, said = NOT_IN_THE_PROGRAM[case]
+    _put(tmp_path, "a/util.c", _helper_text("gdb", "a"))
+    _put(tmp_path, "main.c", _c_main(("a",)))
+    with WpeSession(str(tmp_path), _helper_text("gdb", TOP), filename=leaf,
+                    args=("main.c",), wait=1.5,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(ALT_1, delay=0.5)              # the program's window
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, START_S), \
+            "F8 started nothing:\n%s" % "\n".join(w.display())
+        stands = _marked_text(w)
+        w.key(ALT_2, delay=0.5)
+        _down(w, BREAK_LINE - 1)
+        w.key(*CTRL_G_CURSOR, delay=0.5)
+        told = lambda: said in w.display(drain=0.1)[-1]
+        assert wait_until(w, told, STEP_S) or told(), \
+            "the reason is not said:\n%s" % "\n".join(w.display())
+        w.key(ALT_1, delay=0.5)
+        assert _marked_text(w) == stands, "\n".join(w.display())
 
 
 @needs("gcc", "gdb")
@@ -264,12 +359,7 @@ def test_a_projects_breakpoint_stops_in_a_program_built_elsewhere(tmp_path,
                     env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
         w.key("\r", delay=0.8)               # main.c of the project's files
         w.key(CTRL_G, "r", delay=1.0)
-        asked = lambda: "Command from p.prj" in "\n".join(w.display(drain=0.1))
-        for _ in range(BOXES_OF_A_PROJECT):
-            assert wait_until(w, asked, START_S) or asked(), \
-                "the project's command is not asked:\n%s" \
-                % "\n".join(w.display())
-            w.key(ALT_R, delay=1.0)
+        _allow_the_project(w)
         _await_first_stop(w)
         _assert_stops_in(w, "pkg", STEP_S)
 
