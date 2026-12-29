@@ -1966,7 +1966,9 @@ project that leads out counts as outside) and judges where a path really lands:
   to the index, which can hide new files, is taken out and said (the marks you
   had before are left). A lock file (`index.lock`, `refs/heads/x.lock`) left
   after every git of the command has ended is set aside, since it would stop your
-  next git. `refs/bisect` and `refs/rewritten` are let through only while a
+  next git. A lock that a running git of yours could hold stays, and one line
+  names it; where the system does not show its processes (macOS, the BSDs)
+  every new lock stays that way. `refs/bisect` and `refs/rewritten` are let through only while a
   bisect or a rebase is on. A changed `shallow` file is said, not changed: look
   at it before you rely on `git log` or `blame`. Rewriting an index needs the
   editor to read it whole: an index of a SHA-256 repository or of a version the

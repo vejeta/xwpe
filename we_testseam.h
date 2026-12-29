@@ -165,6 +165,8 @@
  X(COMMIT_FAIL_INFO, "commit-fail-info", 0, WPE_SEAM_ALWAYS, "the commit line fails before the index is written, after the files were applied (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF, "commit-fail-ref", 0, WPE_SEAM_ALWAYS, "another git moves the branch before the commit line moves it (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF_INDEX, "commit-fail-ref-index", 0, WPE_SEAM_ALWAYS, "another git moves the branch and puts an entry in the index before the commit line moves it (we_ai_ws.c)") \
+ X(COMMIT_WAIT_HELD, "commit-wait-held", 0, WPE_SEAM_ALWAYS, "the commit line reads from a pipe the test made, xwpe-test-held in git's folder, once it holds the index and before it moves the branch (we_ai_ws.c)") \
+ X(COMMIT_WAIT_MOVED, "commit-wait-moved", 0, WPE_SEAM_ALWAYS, "the commit line reads from the same pipe once the branch has moved and before the index is put in place (we_ai_ws.c)") \
  X(WAIT_KEY_QUEUED, "wait-key-queued", 0, WPE_SEAM_ALWAYS, "the assistant's wait is handed one queued key without a readable descriptor (we_ai_wait.c)") \
  X(LEASE_NO_BOUND, "lease-no-bound", 0, WPE_SEAM_ALWAYS, "a start that waits for a command the editor let go sets no timer for the wait's bound, so the wait ends only when the command has left (we_contain.c)") \
  X(CHILD_NO_KILL, "child-no-kill", 0, WPE_SEAM_ALWAYS, "the end ladder leaves out its last step, SIGKILL, once: what ignores the polite signal stays alive until the test ends it (we_child.c)") \

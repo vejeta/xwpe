@@ -18,6 +18,7 @@
 #include "we_ai_path.h"
 #include "we_fmt.h"
 #include "we_gitscan.h"
+#include "we_githolder.h"
 #include "we_gitwatch.h"
 #include "we_journal.h"
 #include "we_child.h"
@@ -34,6 +35,7 @@
 #define GW_SHALLOW     "shallow"
 #define GW_LOCK_END        ".lock"
 #define GW_STALE_LOCK_WHY  "a lock file left by a git that is gone, which would stop the next git there"
+#define GW_LOCK_WAY_OUT    "If no git is running there, remove that file."
 #define GW_REFS        "refs"
 #define GW_OBJECTS     "objects"
 #define GW_SUB_OTHER   0           /* what a subtree of a git folder is looked at for: links, pipes, second names */
@@ -1547,7 +1549,7 @@ static int gw_check_new_repos(WpeGitWatch *w)
  * @whole: cleared when a name or a path could not be kept.
  */
 static int gw_symref_wrong(const char *path);
-static int gw_lock_is_stale(const GwDir *d, const char *path, const GwName *e);
+static int gw_lock_is_stale(WpeGitWatch *w, const GwDir *d, const char *path, const GwName *e);
 
 static int gw_walk_one(WpeGitWatch *w, const GwDir *d, const char *dir, int kind, WpeGitDirStack *todo,
                        size_t *seen, int *whole)
@@ -1566,7 +1568,7 @@ static int gw_walk_one(WpeGitWatch *w, const GwDir *d, const char *dir, int kind
   }
   if (names[i].type == 'l' || names[i].type == 'o')
    held += gw_hold(w, path, "a link, pipe, socket or device in git's data");
-  else if (kind == GW_SUB_REFS && gw_lock_is_stale(d, path, &names[i]))
+  else if (kind == GW_SUB_REFS && gw_lock_is_stale(w, d, path, &names[i]))
    held += gw_hold(w, path, GW_STALE_LOCK_WHY);
   else if (names[i].type == 'd' && wpe_git_dirs_push(todo, path) != 0)
    *whole = 0;
@@ -2093,17 +2095,41 @@ static int gw_check_refs(WpeGitWatch *w, const GwDir *d)
  return held;
 }
 
-/**
- * gw_lock_is_stale - Is a file a lock that the command's git left, now that every git of the command has ended?
- * @d: the git folder at the start; @path, @e: the file and what it is.
- * A lock that was there at the start is the user's (a git of theirs may be running), and is left.
- */
-static int gw_lock_is_stale(const GwDir *d, const char *path, const GwName *e)
+/** gw_lock_is_new - Is a file a git lock that was not there at the start?  One that was there is the user's. */
+static int gw_lock_is_new(const GwDir *d, const char *path, const GwName *e)
 {
  size_t len = strlen(e->name), end = strlen(GW_LOCK_END);
 
  return e->type == 'f' && len > end && strcmp(e->name + len - end, GW_LOCK_END) == 0 &&
         !gw_dir_knows_file(d, path, e->ino);
+}
+
+/**
+ * gw_lock_is_stale - Is a file a lock that the command's git left, now that every git of the command has ended?
+ * @d: the git folder at the start; @path, @e: the file and what it is.
+ *
+ * What the user gets: a git of their own keeps its lock, also one they started after the editor was killed and
+ * before it looks here.  The lock is taken for the command's only when it was made since the command began and no
+ * living process could hold it; else it stays, and one line names it with the way out.
+ */
+static int gw_lock_is_stale(WpeGitWatch *w, const GwDir *d, const char *path, const GwName *e)
+{
+ struct stat st;
+ long pid;
+ int holder;
+
+ if (!gw_lock_is_new(d, path, e) || lstat(path, &st) != 0)
+  return 0;
+ if (st.st_ctime < w->started) {
+  gw_tellf(w, "[AI] left alone: %s is older than the command. " GW_LOCK_WAY_OUT, path);
+  return 0;
+ }
+ holder = wpe_githolder_look(path, d->path, &pid);
+ if (holder == WPE_GITHOLDER_LIVES)
+  gw_tellf(w, "[AI] left alone: %s, process %ld may be using it. " GW_LOCK_WAY_OUT, path, pid);
+ else if (holder == WPE_GITHOLDER_UNKNOWN)
+  gw_tellf(w, "[AI] left alone: %s, which another git may be using. " GW_LOCK_WAY_OUT, path);
+ return holder == WPE_GITHOLDER_NONE;
 }
 
 /**
@@ -2143,7 +2169,7 @@ static int gw_check_top(WpeGitWatch *w, const GwDir *d)
   if (wpe_path_join(p, sizeof p, d->path, now[i].name) != 0)
    continue;
   why = gw_top_name_wrong(d, p, gw_find_name(d->top, d->ntop, now[i].name), &now[i]);
-  if (!why && gw_lock_is_stale(d, p, &now[i]))
+  if (!why && gw_lock_is_stale(w, d, p, &now[i]))
    why = GW_STALE_LOCK_WHY;
   if (why)
    held += gw_hold(w, p, why);
