@@ -848,7 +848,7 @@ run_reader_canaries() {
   # the spelling table itself, as the scripts ask it
   for rd_pair in __error:errno_location __errno:errno_location \
       __errno_location:errno_location __fstat50:fstat __sigprocmask14:sigprocmask \
-      __sigaction_siginfo:sigaction __open_2:__open_2 __memcpy_chk:__memcpy_chk \
+      __statvfs90:statvfs __sigaction_siginfo:sigaction __open_2:__open_2 __memcpy_chk:__memcpy_chk \
       poll:poll; do
     rd_got=$(symbol_source_name "${rd_pair%%:*}")
     if [ "$rd_got" != "${rd_pair#*:}" ]; then

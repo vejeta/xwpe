@@ -42,7 +42,7 @@
 # The name a libc-private spelling stands for, so that an allow file names
 # the call the C source makes and not each system's spelling of it:
 #   __errno_location, __error, __errno       -> errno_location
-#   NetBSD __NAME13/14/30/50/60 (a versioned
+#   NetBSD __NAME13/14/30/50/60/90 (versioned
 #   system call, __fstat50, __sigprocmask14)  -> NAME
 #   __sigaction_siginfo                      -> sigaction
 # A fortified twin (__memcpy_chk, __open_2) is a different entry point with
@@ -67,10 +67,10 @@ function objsyms_source_name(n,   m) {
   if (n == "__errno_location" || n == "__error" || n == "__errno")
     return "errno_location"
   if (n == "__sigaction_siginfo") return "sigaction"
-  if (n ~ /^__[a-z_]+(13|14|30|50|60)$/) {
+  if (n ~ /^__[a-z_]+(13|14|30|50|60|90)$/) {
     m = n
     sub(/^__/, "", m)
-    sub(/(13|14|30|50|60)$/, "", m)
+    sub(/(13|14|30|50|60|90)$/, "", m)
     return m
   }
   return n
