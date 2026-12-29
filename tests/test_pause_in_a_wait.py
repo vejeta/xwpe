@@ -8,6 +8,7 @@ the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
 import pathlib
+import re
 import shutil
 import signal
 import sys
@@ -1535,6 +1536,67 @@ def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, firs
             line = stop_after(CTRL_G, "r")
 
 
+
+
+# Each round the two threads wait for each other and come to the same line together.  `v` tells the
+# round and the thread apart: ten times the round, plus who.
+BOTH_MEET = """use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+static AT: AtomicU64 = AtomicU64::new(0);
+fn run(who: u64) {
+    let mut n = 0u64;
+    loop {
+        AT.fetch_add(1, SeqCst);
+        while AT.load(SeqCst) < 2 * (n + 1) { std::hint::spin_loop(); }
+        n += 1;
+        let v = std::hint::black_box(n * 10 + who);
+        std::hint::black_box(v);
+    }
+}
+fn main() {
+    let a = std::thread::spawn(|| run(0));
+    let b = std::thread::spawn(|| run(1));
+    a.join().unwrap();
+    b.join().unwrap();
+}
+"""
+BOTH_MEET_LINE = 10
+BOTH_MEET_RUNS = 9
+WATCHED_V = re.compile(r"^.v: (\d+)\b", re.M)    # a row of the Watches window, behind its frame
+
+
+# @scenario SC-debug-172
+def test_run_shows_the_hit_of_each_of_two_threads_that_meet_a_breakpoint_together(tmp_path):
+    """Two threads come to one breakpoint at the same moment: Run shows the stop
+    of one and then of the other, so no round of either is passed by."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), BOTH_MEET, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        _go_to_line(w, BOTH_MEET_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after_run():
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(CTRL_G, "r", delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+
+        def watched():
+            found = WATCHED_V.search(_text(w))
+            return int(found.group(1)) if found else None
+
+        stop_after_run()
+        w.key(CTRL_G, "w", delay=0.7)
+        w.key("v\r", delay=0.8)
+        seen = []
+        for _ in range(BOTH_MEET_RUNS):
+            assert wait_until(w, lambda: watched() is not None and watched() not in seen,
+                              PAUSE_STOP_S, what="v of a new stop"), "v after %s:\n%s" % (seen, _text(w))
+            seen.append(watched())
+            stop_after_run()
+        rounds = range(min(seen) // 10 + 1, max(seen) // 10)       # the ends may be half seen
+        passed_by = [r * 10 + who for r in rounds for who in (0, 1) if r * 10 + who not in seen]
+        assert rounds and not passed_by, "passed by %s, shown %s:\n%s" % (passed_by, seen, _text(w))
 
 
 # @scenario SC-debug-172

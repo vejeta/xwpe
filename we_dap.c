@@ -53,6 +53,7 @@
 #define DAP_FIRST_REALTIME_SIGNAL 32
 #define DAP_VERB_CONTINUE  "continue"
 #define DAP_AT_BRK_MAX     32  /* threads at a breakpoint remembered for one stop */
+#define DAP_HIT_IDS_MAX     4  /* breakpoints one thread's hit is told apart by */
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
@@ -151,6 +152,15 @@ typedef struct {
  int   line;
  char *file;
 } dap_bp_id;
+
+/* A thread told by lldb-dap to stand at breakpoints, and whether the user has
+   been shown it.  Thread and ids together make it the same hit. */
+typedef struct {
+ int thread;
+ int ids[DAP_HIT_IDS_MAX];
+ int n_ids;
+ int shown;
+} dap_hit;
 
 /**
  * dap_grow - Make room in a list that has no bound but memory.
@@ -275,9 +285,9 @@ struct e_dap_session {
  int           n_panic_ids;
  int           stop_hit_panic; /* the last stopped event was a hit on one of them */
  int           stop_only_panic; /* and on none of the user's breakpoints */
- int           at_brk[DAP_AT_BRK_MAX];     /* lldb-dap: the threads told at a breakpoint at this stop */
+ dap_hit       at_brk[DAP_AT_BRK_MAX];     /* lldb-dap: the hits told at this stop */
  int           n_at_brk;
- int           was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
+ dap_hit       was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
  int           n_was_at_brk;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
@@ -1172,6 +1182,20 @@ static int dap_line_question_open(const e_dap_session *s)
 }
 
 /**
+ * dap_hits_shown - The thread the user is shown has had its hit seen: Run
+ * goes on from it without showing it again.
+ * @s: the session, about to tell its host of a stop.
+ */
+static void dap_hits_shown(e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < s->n_at_brk; i++)
+  if (s->at_brk[i].thread == s->thread_id)
+   s->at_brk[i].shown = 1;
+}
+
+/**
  * dap_tell_stopped - The stop is located: tell the host and end the run.
  * @s: the session; @file, @line: the top frame's source (NULL, 0 when it
  * has none, e.g. Go's pre-main entry stop).
@@ -1183,6 +1207,7 @@ static int dap_line_question_open(const e_dap_session *s)
 static void dap_tell_stopped(e_dap_session *s, const char *file, int line)
 {
  dap_out_end(s);
+ dap_hits_shown(s);
  s->run = DAP_RUN_STOPPED;
  s->stop_reported = 1;
  s->forward_output = 1;
@@ -1727,31 +1752,100 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
 }
 
 /**
+ * dap_hit_read - What a `stopped` event at a breakpoint says of its thread,
+ * so the same hit told again is known from a new one.
+ * @body: the event's body; @hit: filled, not yet shown.
+ */
+static void dap_hit_read(struct json_object *body, dap_hit *hit)
+{
+ struct json_object *ids = NULL;
+ int i, n = 0;
+
+ memset(hit, 0, sizeof *hit);
+ hit->thread = obj_int(body, "threadId", 0);
+ if (json_object_object_get_ex(body, "hitBreakpointIds", &ids) &&
+     json_object_is_type(ids, json_type_array))
+  n = (int)json_object_array_length(ids);
+ for (i = 0; i < n && i < DAP_HIT_IDS_MAX; i++)
+  hit->ids[hit->n_ids++] = json_object_get_int(json_object_array_get_idx(ids, i));
+}
+
+/**
+ * dap_hit_told_before - The hit of the stop stepped from that @hit tells
+ * again: the same thread at the same breakpoints, or NULL when it is new.
+ * @s: the session; @hit: the one just told.
+ */
+static const dap_hit *dap_hit_told_before(const e_dap_session *s, const dap_hit *hit)
+{
+ const dap_hit *was;
+ int i;
+
+ for (i = 0; i < s->n_was_at_brk; i++)
+ {
+  was = &s->was_at_brk[i];
+  if (was->thread == hit->thread && was->n_ids == hit->n_ids &&
+      !memcmp(was->ids, hit->ids, sizeof hit->ids))
+   return was;
+ }
+ return NULL;
+}
+
+/**
+ * dap_hit_still_marked - Is a breakpoint of @hit still one of the user's?
+ * One he has taken off since is not worth a stop.
+ * @s: the session; @hit: a hit of this stop.
+ */
+static int dap_hit_still_marked(e_dap_session *s, const dap_hit *hit)
+{
+ int i;
+
+ for (i = 0; i < hit->n_ids; i++)
+  if (dap_bp_ids_find(s, hit->ids[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * dap_hit_kept - A thread that came to a breakpoint of the user's at this
+ * stop and was not shown, as two threads do at once; NULL when none.
+ * @s: the stopped session.
+ */
+static const dap_hit *dap_hit_kept(e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < s->n_at_brk; i++)
+  if (!s->at_brk[i].shown && dap_hit_still_marked(s, &s->at_brk[i]))
+   return &s->at_brk[i];
+ return NULL;
+}
+
+/**
  * dap_met_breakpoint_beside - Did a thread beside the one in focus come to a
  * breakpoint at this stop?
  * @s: the session; @body: the `stopped` event's body.
  *
  * lldb-dap says it once: gone on from, the breakpoint is never told again, so
  * this is the stop to show, also when a step ended or a Pause stopped the
- * program at the same instant.  A thread that stood at a breakpoint at the
- * stop stepped from was shown or left then.
+ * program at the same instant.  A hit told again after a step is the one of
+ * the stop stepped from, shown then or still to be shown.
  * Return: 1 when it did.
  */
 static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
 {
  const char *why = obj_str(body, "reason");
- int id = obj_int(body, "threadId", 0), i;
+ const dap_hit *was;
+ dap_hit hit;
 
  if (!s->lldb || !why || strcmp(why, DAP_REASON_BREAKPOINT))
   return 0;
+ dap_hit_read(body, &hit);
+ was = dap_hit_told_before(s, &hit);
+ if (was)
+  hit.shown = was->shown;
  if (s->n_at_brk < DAP_AT_BRK_MAX)
-  s->at_brk[s->n_at_brk++] = id;
- if (!obj_bool(body, "preserveFocusHint") || s->brk_news)
-  return 0;
- for (i = 0; i < s->n_was_at_brk; i++)
-  if (s->was_at_brk[i] == id)
-   return 0;
- return 1;
+  s->at_brk[s->n_at_brk++] = hit;
+ return !was && !s->brk_news && obj_bool(body, "preserveFocusHint");
 }
 
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
@@ -4986,17 +5080,40 @@ const char *e_dap_went_on_from(const e_dap_session *s)
 }
 
 /**
+ * dap_show_kept_hit - Run finds a thread already at a breakpoint: that stop is
+ * shown, and the program has not gone on.
+ * @s: the stopped session; @hit: the one not shown yet.
+ */
+static void dap_show_kept_hit(e_dap_session *s, const dap_hit *hit)
+{
+ dap_run_going(s);
+ s->thread_id = hit->thread;
+ s->stop_hit_panic = s->stop_only_panic = 0;
+ (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_BREAKPOINT);
+ dap_locate(s);
+}
+
+/**
  * e_dap_resume - Let the stopped program go on: continue or one step.
  * @s: the session; @verb: "continue", "next", "stepIn" or "stepOut".
  *
  * Returns at once; the stop or the end comes through e_dap_run_pump, so
- * the editor takes keys while the program runs.
+ * the editor takes keys while the program runs.  A continue first shows a
+ * breakpoint hit of this stop that the user has not seen.
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 int e_dap_resume(e_dap_session *s, const char *verb)
 {
+ const dap_hit *kept;
+
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
+ kept = strcmp(verb, DAP_VERB_CONTINUE) ? NULL : dap_hit_kept(s);
+ if (kept)
+ {
+  dap_show_kept_hit(s, kept);
+  return 0;
+ }
  if (dap_send_resume(s, verb) == DAP_NO_SEQ)
   return -1;
  dap_run_going(s);

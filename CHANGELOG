@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Rust under lldb-dap, a program with several threads: when two of them came to
+  breakpoints at the same moment, or one came to another breakpoint while you
+  stepped, a hit could be passed by.  The next Run now shows it before the
+  program goes on, as under gdb.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.

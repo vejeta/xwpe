@@ -2177,6 +2177,134 @@ static int stop_of_two(int conn, e_dap_reader *rd, e_dap_session *s,
  return thread;
 }
 
+/* A thread's `stopped` event at a breakpoint, as lldb-dap sends it. */
+static void lldb_hit(char *dst, size_t sz, int thread, int beside, int id)
+{
+ snprintf(dst, sz, "{\"seq\":1,\"type\":\"event\",\"event\":\"stopped\","
+          "\"body\":{\"reason\":\"breakpoint\",\"threadId\":%d,"
+          "\"preserveFocusHint\":%s,\"hitBreakpointIds\":[%d]}}",
+          thread, bool_text(beside), id);
+}
+
+/* The user's two breakpoints, ids 1 (line 9) and 2 (line 17); with
+   @first_gone only the second is left. */
+static void set_hit_breakpoints(int conn, e_dap_reader *rd, e_dap_session *s,
+                                int first_gone)
+{
+ static const int lines[2] = { 9, 17 };
+ char buf[ADAPTER_BUF];
+ int seq;
+
+ CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, lines + first_gone,
+                                        2 - first_gone) == 0,
+       "async setBreakpoints refused");
+ seq = expect_request(conn, rd, "setBreakpoints");
+ answer_body(buf, sizeof buf, seq, "setBreakpoints", first_gone
+             ? "{\"breakpoints\":[{\"id\":2,\"verified\":true,\"line\":17}]}"
+             : "{\"breakpoints\":[{\"id\":1,\"verified\":true,\"line\":9},"
+               "{\"id\":2,\"verified\":true,\"line\":17}]}");
+ put_msg(conn, buf);
+ (void)pump_when_readable(s);
+ CHECK(!e_dap_running(s), "the list ran the program");
+}
+
+/* Run at a stop where a hit is still to be shown: nothing goes on, the stack
+   of @thread is asked and told as a breakpoint.  Returns 1 when it was. */
+static int run_shows_kept_hit(int conn, e_dap_reader *rd, e_dap_session *s,
+                              const struct seen *r, int thread)
+{
+ char buf[ADAPTER_BUF];
+ struct json_object *m;
+ int seq;
+
+ CHECK(e_dap_resume(s, "continue") == 0, "Run at a stop refused");
+ m = take_request(conn, rd, "stackTrace");
+ if (!m || strcmp(str_field(m, "command"), "stackTrace"))
+ {
+  if (m)
+   json_object_put(m);
+  return 0;
+ }
+ CHECK(arg_int(m, "threadId") == thread, "the wrong thread's hit was shown");
+ seq = req_seq(m);
+ json_object_put(m);
+ answer_stack(buf, sizeof buf, seq, 9);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_STOPPED, "the kept hit was not told");
+ CHECK(!strcmp(r->reason, "breakpoint"), "it was not told as a breakpoint");
+ CHECK(e_dap_thread(s) == thread, "a step would go to the thread not shown");
+ return 1;
+}
+
+/* Two threads come to breakpoints in one stop: the one not shown is shown by
+   the next Run, also after a step, and not once its breakpoint is gone.
+   @scenario SC-debug-05 */
+static void test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run(void)
+{
+ char one[ADAPTER_BUF / 4], two[ADAPTER_BUF / 4];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = stopped_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_lldb(s);
+ set_hit_breakpoints(conn, &rd, s, 0);
+ resume(conn, &rd, s, "continue");
+ lldb_hit(one, sizeof one, 1, 0, 1);
+ lldb_hit(two, sizeof two, 2, 1, 2);
+ CHECK(stop_of_two(conn, &rd, s, one, two, 17) == 2, "the first of the two");
+ resume(conn, &rd, s, "next");
+ lldb_stopped(one, sizeof one, "step", 2, 0);
+ lldb_hit(two, sizeof two, 1, 1, 1);
+ CHECK(stop_of_two(conn, &rd, s, one, two, 18) == 2, "the step left its thread");
+ CHECK(run_shows_kept_hit(conn, &rd, s, &r, 1),
+       "Run went on past a hit never shown");
+ resume(conn, &rd, s, "continue");                /* shown once, not again */
+ lldb_hit(one, sizeof one, 1, 0, 1);
+ lldb_hit(two, sizeof two, 2, 1, 2);
+ CHECK(stop_of_two(conn, &rd, s, one, two, 17) == 2, "the next two");
+ set_hit_breakpoints(conn, &rd, s, 1);            /* thread 1's mark is taken off */
+ resume(conn, &rd, s, "continue");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A thread told at another breakpoint than the one it stood at has come to
+   it: that is a new hit.
+   @scenario SC-debug-05 */
+static void test_lldb_another_breakpoint_of_a_thread_is_a_new_hit(void)
+{
+ char one[ADAPTER_BUF / 4], two[ADAPTER_BUF / 4];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = stopped_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_lldb(s);
+ set_hit_breakpoints(conn, &rd, s, 0);
+ resume(conn, &rd, s, "continue");
+ lldb_hit(one, sizeof one, 2, 0, 2);
+ lldb_hit(two, sizeof two, 1, 1, 1);
+ CHECK(stop_of_two(conn, &rd, s, one, two, 9) == 1, "the first stop of two");
+ resume(conn, &rd, s, "next");
+ lldb_stopped(one, sizeof one, "step", 1, 0);
+ lldb_hit(two, sizeof two, 2, 1, 1);               /* gone from 2 to 1 */
+ CHECK(stop_of_two(conn, &rd, s, one, two, 9) == 2,
+       "a hit at another breakpoint was dropped as an old one");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* A step or a continue under lldb that ends with two threads' events: which
    thread is shown.  The pairs are those lldb-dap sends. */
 /* @scenario SC-debug-05 */
@@ -4756,6 +4884,8 @@ int main(int argc, char **argv)
  RUN(test_stop_before_the_resume_answer_is_the_stop);
  RUN(test_pause_stop_whatever_its_reason);
  RUN(test_lldb_stop_of_two_threads);
+ RUN(test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run);
+ RUN(test_lldb_another_breakpoint_of_a_thread_is_a_new_hit);
  RUN(test_pause_on_a_way_out_stops_at_the_next_call);
  RUN(test_a_function_in_its_caller_is_left_by_the_adapters_step);
  RUN(test_stop_read_with_the_starts_last_answer);
