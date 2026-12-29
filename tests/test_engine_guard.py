@@ -888,6 +888,17 @@ def test_the_farm_reads_through_one_reader_that_keeps_offsets(machine):
     machine.owner.stray_engine_hits.clear()
 
 
+# @scenario SC-test-real-tools-29
+@pytest.mark.skipif(not os.path.exists("/usr/bin/gettext.sh"), reason="the machine has no gettext.sh")
+def test_a_script_reads_a_shell_library_of_the_farm_and_goes_on(machine):
+    """git submodule reads gettext.sh into itself: a stub or a wrapper in its place ended it with 127, unsaid."""
+    before = machine.row()
+    log = machine.tmp / "after.txt"
+    assert machine.run(". gettext.sh; type eval_gettext > %s" % log) == 0
+    machine.finish_row(before)
+    assert "function" in log.read_text()
+
+
 # @scenario SC-test-real-tools-28
 def test_the_denied_names_are_no_links(machine):
     """Every denied name is the stub itself under one more name.  The editor

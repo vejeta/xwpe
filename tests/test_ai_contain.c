@@ -8736,6 +8736,38 @@ static int jfix_planted(const JFix *fx)
 	return (lstat(fx->link, &st) == 0) + (lstat(fx->common, &st) == 0);
 }
 
+/** A program line somebody else wrote, and the one the editor's write adds to it. */
+#define OWN_THEIRS "[core]\n\tsshCommand = ./other\n"
+#define OWN_HIS    "[core]\n\tfsmonitor = ./evil\n"
+
+/** The editor writes a repository's settings for the user while somebody else's line is in them and no look
+ *  has seen it: what he allowed is not named, and the other line still is. */
+static void test_the_editors_own_settings_are_known_and_the_rest_is_named(void)
+{
+	char config[PATH_MAX + 16], common[PATH_MAX + 8];
+	WpeGitWatch *w;
+	JFix fx;
+
+	if (jfix_make(&fx) != 0) {
+		test_dir_failures++;
+		return;
+	}
+	snprintf(common, sizeof common, "%s/.git", fx.ws);
+	snprintf(config, sizeof config, "%s/config", common);
+	mk_file(config, "");
+	w = wpe_gitwatch_begin(fx.ws, 1, fx.base, fx.held);
+	chk_true("the watch of the hosted session begins", w && wpe_gitwatch_host(w, NULL, 0) == 0);
+	mk_file(config, OWN_THEIRS OWN_HIS);
+	wpe_gitwatch_own_settings(common, OWN_THEIRS, OWN_THEIRS OWN_HIS);
+	jsaid[0] = '\0';
+	if (w)
+		(void)wpe_gitwatch_peek(w, on_jsay, NULL);
+	chk_true("the line the editor found there is named", strstr(jsaid, "config core.sshcommand was") != NULL);
+	chk_true("the line the editor added is not", strstr(jsaid, "fsmonitor") == NULL);
+	wpe_gitwatch_free(w);
+	chk_true("the row's folder was removed", test_dir_remove_tree(fx.base) == 0);
+}
+
 /** jfile_read - The whole journal into @buf; its length, or -1. */
 static long jfile_read(const char *path, char *buf, size_t n)
 {
@@ -12803,6 +12835,7 @@ int main(int argc, char **argv)
 	test_every_place_the_helper_checks_is_a_place_the_vector_binds();
 	test_a_view_with_more_places_than_the_word_can_number_is_refused();
 	run_folder_owner_rows();
+	test_the_editors_own_settings_are_known_and_the_rest_is_named();
 	test_only_the_workspaces_own_repository_is_shown_and_read_only();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();

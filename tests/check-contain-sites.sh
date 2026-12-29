@@ -48,7 +48,10 @@
 # Rule 6 leaves xwpe-contain.c out: it is the sandbox's first process, a
 # program of its own whose stage 2 needs nothing of the editor.  Its command
 # line for the lanes (we_contain_face.c) starts nothing itself: it asks the
-# owner (tests/check-contain-face.sh).
+# owner (tests/check-contain-face.sh).  It leaves we_gitcopy.c out too, a part of
+# that program only: under the name git it stands in the user's terminal for the
+# git it starts, which keeps its streams, its group and its keys, and no editor,
+# plan or loop is there for the owner to work with.
 #
 # Canaries: each rule's scan over a planted offender must name it, and over a
 # planted clean line must not; a scan that fails either is wrong and fails the
@@ -170,7 +173,7 @@ scan_bind_sites() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     line ~ /^(static|int|void)[^;]*\(/ && line !~ /;[[:space:]]*$/ { fn = line }
     line ~ /CONTAIN_BW_(BIND|RO)/ && line !~ /#define/ {
-      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|swap_bind|argv_swap|argv_swap_masks)\(/)
+      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|argv_git_front|swap_bind|argv_swap|argv_swap_masks)\(/)
         print $0
     }'
 }
@@ -250,7 +253,11 @@ scan_bind_names() {
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
         n = call_args(after, arg)
-        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
+        # the git front: the real git at its own place in /run, and the front over the file git leads to
+        front = fn ~ /(^|[^A-Za-z0-9_])contain_argv_git_front[[:space:]]*\(/ && arg[2] == "CONTAIN_BW_RO" &&
+                ((arg[3] == "v->git_over" && arg[4] == "WPE_GITFRONT_REAL") || (arg[3] == "v->git_front" && (arg[4] == "v->git_over" || arg[4] == "v->git_inner")) ||
+                 (arg[3] == "v->git_door" && arg[4] == "WPE_GITDOOR_PATH"))
+        if (!(front || arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
         rest = after
       }
       if (stmt ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/ && fn !~ /(^|[^A-Za-z0-9_])contain_argv_swap(_masks)?[[:space:]]*\(/) print $0
@@ -745,7 +752,7 @@ scan_outside_unit() {
 # temporary folders it writes (contain_view_host_files).
 # contain_home_hold adds entries of a workspace whose own top it has just made read-only: it narrows.
 scan_rw_adds() {
-  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make|lane_places|view_host_files|home_hold)[(]'
+  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|git_hold_in_writable|signing_make|lane_places|view_host_files|home_hold)[(]'
 }
 # Rule 32 (over the text with its literals kept): the old scratch folder is spelled nowhere.
 scan_scratch() {
@@ -803,10 +810,10 @@ scan_room_remove() {
   scan_outside '(^|[^A-Za-z0-9_])contain_room_remove[[:space:]]*[(]' 'wpe_contain_room_drop[(]|contain_room_run_over[(]|wpe_contain_rooms_drop_all[(]'
 }
 # Rule 38 (the walk): the walk that removes a folder of the editor's own is called only by the
-# room's removal and the room's seal (we_contain.c) and by the run folder's end and the removal of a
-# dead editor's run folder (we_rundir.c).
+# room's removal and the room's seal (we_contain.c), by the run folder's end and the removal of a
+# dead editor's run folder (we_rundir.c), and by the drop of a git's run folder (we_gitcopy.c).
 scan_tree_drop() {
-  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]|run_folder_reclaim[(]|wpe_ckf_drop[(]'
+  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]|run_folder_reclaim[(]|wpe_ckf_drop[(]|wpe_gitcopy_drop[(]'
 }
 # Rule 37: who is still running is decided by the journal primitive alone, and a record is put on
 # the disk whole only by it (and a room's `in/` file by the room's own writer).  What a pid is now and
@@ -1027,6 +1034,7 @@ clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_SYMLINK,
 clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.file, v->dns.target);
 named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.other, v->dns.target);
 named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_BIND, v->dns.file, v->dns.target);
+named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--bind", src, name);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--symlink", src, name);
 clean|scan_bind_words|blank_keep| #define CONTAIN_BW_BIND     "--bind"
@@ -2077,7 +2085,8 @@ report 5 "an old capture face that took no profile:" "$(blank $ALL_FILES | scan_
 
 # xwpe-contain.c is a program of its own (the first process of a sandbox): the
 # command it starts is the one thing it does, and it links nothing of the editor.
-EXECS=$(for f in $ALL_FILES; do case $f in (we_child.c|xwpe-contain.c) ;; (*) echo "$f" ;; esac; done)
+# we_gitcopy.c is its git, which starts the real one.
+EXECS=$(for f in $ALL_FILES; do case $f in (we_child.c|xwpe-contain.c|we_gitcopy.c) ;; (*) echo "$f" ;; esac; done)
 # shellcheck disable=SC2086
 report 6 "an exec outside we_child.c:" "$(blank $EXECS | scan_exec)"
 
@@ -2148,10 +2157,11 @@ report 19 "git's reads-and-runs question asked outside we_ai_ws.c (ask ws_git_an
 # Rule 20: the scope file spells none of the edit tool's names.
 report 20 "the edit tool's names spelled in we_ai_path.c (they are the table's, ask wpe_runmark_edit_asks):" \
   "$(blank_keep we_ai_path.c | scan_edit_tool_names)"
-# Rule 21: a git config key is spelled only where git's answer is parsed or the sandbox sets one.
-CONFIG_OTHERS=$(for f in $ALL_FILES; do case $f in (we_gitfacts.c|we_contain.c) ;; (*) echo "$f" ;; esac; done)
+# Rule 21: a git config key is spelled only where git's answer or the settings' own text is parsed, or
+# the sandbox sets one.  we_gitset.c reads the two texts of a change, which git has not been asked about.
+CONFIG_OTHERS=$(for f in $ALL_FILES; do case $f in (we_gitfacts.c|we_gitset.c|we_contain.c) ;; (*) echo "$f" ;; esac; done)
 # shellcheck disable=SC2086
-report 21 "a git config key spelled outside we_gitfacts.c and we_contain.c (no file reads a config of its own):" \
+report 21 "a git config key spelled outside we_gitfacts.c, we_gitset.c and we_contain.c (no other file reads a config):" \
   "$(blank_keep $CONFIG_OTHERS | scan_config_keys)"
 # Rule 22: the asker for the edit tool is installed in one place.
 INSTALL_OTHERS=$(for f in $ALL_FILES; do case $f in (we_ai_ws.c|we_ai_path.c) ;; (*) echo "$f" ;; esac; done)

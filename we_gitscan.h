@@ -119,6 +119,11 @@ void wpe_git_walk_free(WpeGitWalk *k);
  */
 int wpe_git_follow(const char *entry, char *gitdir, char *common);
 
+/** wpe_git_is_repo_of - Is @common the repository whose settings a git started in the folder @dir (a real path)
+ *  takes: the first .git from @dir upward?  What the user gets: a yes for "here" is no yes for another
+ *  repository that lies in the workspace too.  Return: 1, or 0, also when that cannot be read. */
+int wpe_git_is_repo_of(const char *dir, const char *common);
+
 /* Is @gitdir one of the folders the repository @common keeps for its linked worktrees? */
 int  wpe_git_is_worktree_of(const char *gitdir, const char *common);
 
@@ -146,6 +151,13 @@ const char *const *wpe_git_data_names(void);
    0, or -1 when it does not fit. */
 int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
 
+/* The path of the settings of the git folder @common.  0, or -1 when it does not fit. */
+int wpe_git_config_path(const char *common, char *out, size_t n);
+
+/** wpe_git_setting_is_plain - Is the setting @key ("remote.url": no name between, lower case) with @value one
+ *  git or everyday work writes, naming no program? */
+int wpe_git_setting_is_plain(const char *key, const char *value);
+
 /**
  * wpe_git_runs_programs - Could the user's git run a program this repository brought with it?
  * @common: the folder that holds its config and hooks; @gitdir: its git folder; @what: receives the first such
@@ -161,6 +173,8 @@ int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, si
    file from another); a nonzero answer ends the walk and is returned. */
 typedef int (*WpeGitProgramFn)(const char *what, const char *content, void *data);
 int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn, void *data);
+/* The same for the settings of a repository given as @text, the whole of its config file. */
+int wpe_git_programs_of_settings(const char *text, WpeGitProgramFn fn, void *data);
 
 /**
  * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?

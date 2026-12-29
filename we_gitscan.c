@@ -889,6 +889,8 @@ int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino)
 #define GS_HOOK_SAMPLE      ".sample"
 #define GS_KEY_MAX          64
 #define GS_URL_HELPER       "::"     /* "<helper>::<address>": git runs a program for it */
+#define GS_URL_BODY         "://"    /* "<scheme>://...": so does a scheme git has not itself */
+#define GS_SCHEME_BYTES     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-."
 #define GS_EXEC_BITS        (S_IXUSR | S_IXGRP | S_IXOTH)
 
 /** wpe_git_commondir_path - See we_gitscan.h. */
@@ -929,6 +931,24 @@ static int gs_key_ends(const char *key, const char *word)
  return n > w && strcmp(key + n - w, word) == 0;
 }
 
+/** gs_is_helped - Is @url an address git leaves to a program git-remote-<its scheme>?  Those of http and ftp are
+ *  git's own; git compares the letters as they are. */
+static int gs_is_helped(const char *url)
+{
+ static const char *const own[] = { "https", "http", "ssh", "git", "file", "git+ssh", "ssh+git", "ftp", "ftps", NULL };
+ const size_t len = strspn(url, GS_SCHEME_BYTES);
+ int i;
+
+ if (strstr(url, GS_URL_HELPER))
+  return 1;
+ if (!len || strncmp(url + len, GS_URL_BODY, strlen(GS_URL_BODY)) != 0)
+  return 0;                  /* a path, or ssh's "host:path" */
+ for (i = 0; own[i]; i++)
+  if (strlen(own[i]) == len && strncmp(url, own[i], len) == 0)
+   return 0;
+ return 1;
+}
+
 /** gs_value_is_plain - Is the value of a plain key one that still names no program? */
 static int gs_value_is_plain(const char *key, const char *value)
 {
@@ -937,7 +957,7 @@ static int gs_value_is_plain(const char *key, const char *value)
 
  if ((url || strcmp(key, "submodule.update") == 0) && strpbrk(value, "\"\\"))
   return 0;                  /* quotes or escapes inside: git reads another value than these bytes */
- if (url && strstr(value, GS_URL_HELPER))
+ if (url && gs_is_helped(value))
   return 0;
  return strcmp(key, "submodule.update") != 0 || value[0] != '!';
 }
@@ -955,6 +975,25 @@ static int gs_key_is_plain(const char *key, const char *value)
    return gs_value_is_plain(key, value);
  }
  return 0;
+}
+
+int wpe_git_config_path(const char *common, char *out, size_t n)
+{
+ return wpe_path_join(out, n, common, GS_CONFIG) == 0 ? 0 : -1;
+}
+
+int wpe_git_setting_is_plain(const char *key, const char *value)
+{
+ /* a merge strategy is a program git-merge-<name>, and config.worktree counts only by the last one: whoever
+    looks at a whole repository reads that file by itself */
+ static const char *const careful[] = { "branch.mergeoptions", "pull.twohead", "pull.octopus",
+                                        "extensions.worktreeconfig", NULL };
+ int i;
+
+ for (i = 0; careful[i]; i++)
+  if (strcmp(key, careful[i]) == 0)
+   return 0;
+ return gs_key_is_plain(key, value);
 }
 
 /** The bytes git takes for the name of a section or of a key. */
@@ -1077,13 +1116,48 @@ static int gs_config_tell(const GsConfig *c, const char *what, const char *line,
  return found;
 }
 
-/** gs_config_each - Every setting of the config @file of @dir that could name a program, with its lines. */
+/** gs_text_each - Every setting in @text, the settings file @file, that could name a program.  @text is cut into
+ *  its lines. */
+static int gs_text_each(char *text, const char *file, WpeGitProgramFn fn, void *data)
+{
+ char key[2 * GS_KEY_MAX], *line, *next;
+ char what[3 * GS_KEY_MAX] = "";
+ GsConfig c = { "", NULL, 0, 0, 0 };
+ int found = 0;
+
+ line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
+ for (; line && !found; line = next) {
+  next = strchr(line, '\n');
+  if (next)
+   *next++ = '\0';
+  if (c.goes_on) {
+   c.goes_on = gs_value_goes_on(line, &c.quoted);
+  } else if (gs_line_key(line, &c, key, sizeof key)) {
+   WPE_FMT_SHOWN(what, "%s %s", file, key);
+  } else {
+   what[0] = '\0';
+  }
+  if (what[0])
+   found = gs_config_tell(&c, what, line, fn, data);       /* a value's further lines belong to it */
+ }
+ return found;
+}
+
+/** wpe_git_programs_of_settings - See we_gitscan.h. */
+int wpe_git_programs_of_settings(const char *text, WpeGitProgramFn fn, void *data)
+{
+ char *lines = strdup(text);
+ int found = lines ? gs_text_each(lines, GS_CONFIG, fn, data) : 0;
+
+ free(lines);
+ return found;
+}
+
+/** gs_config_each - gs_text_each for the config @file of @dir as it is on the disk. */
 static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
- char path[WPE_PATH_SIZE], key[2 * GS_KEY_MAX], *text, *line, *next;
- char what[3 * GS_KEY_MAX] = "";
- GsConfig c = { "", NULL, 0, 0, 0 };
+ char path[WPE_PATH_SIZE], what[3 * GS_KEY_MAX], *text;
  WpeReadOutcome outcome;
  struct stat st;
  size_t len = 0;
@@ -1100,21 +1174,7 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
   WPE_FMT_SHOWN(what, "%s (not read)", file);
   return fn(what, "", data);
  }
- line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
- for (; line && !found; line = next) {
-  next = strchr(line, '\n');
-  if (next)
-   *next++ = '\0';
-  if (c.goes_on) {
-   c.goes_on = gs_value_goes_on(line, &c.quoted);
-  } else if (gs_line_key(line, &c, key, sizeof key)) {
-   WPE_FMT_SHOWN(what, "%s %s", file, key);
-  } else {
-   what[0] = '\0';
-  }
-  if (what[0])
-   found = gs_config_tell(&c, what, line, fn, data);       /* a value's further lines belong to it */
- }
+ found = gs_text_each(text, file, fn, data);
  free(text);
  return found;
 }
@@ -1155,6 +1215,25 @@ static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
 
 /** What gs_first_program fills in. */
 typedef struct { char *what; size_t n; } GsFirst;
+
+/** wpe_git_is_repo_of - See we_gitscan.h. */
+int wpe_git_is_repo_of(const char *dir, const char *common)
+{
+ char at[WPE_PATH_SIZE], entry[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], found[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (dir[0] != '/' || wpe_path_copy(at, sizeof at, dir) != 0)
+  return 0;
+ for (;;) {
+  if (wpe_git_entry_path(at, entry, sizeof entry) != 0)
+   return 0;
+  if (lstat(entry, &st) == 0)
+   return wpe_git_follow(entry, gitdir, found) == 1 && strcmp(found, common) == 0;
+  if (!at[1])
+   return 0;
+  *(strrchr(at, '/') == at ? at + 1 : strrchr(at, '/')) = '\0';
+ }
+}
 
 /** gs_first_program - Keep the first thing named, and stop. */
 static int gs_first_program(const char *what, const char *content, void *data)

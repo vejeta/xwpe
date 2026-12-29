@@ -1353,6 +1353,7 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
 #define STARTCMD_FORMAT_LEN 6
 #define STARTCMD_LONG_FORMAT_LEN 10
 #define STARTCMD_LAST_BMP 0xffffUL
+#define STARTCMD_SOFT_HYPHEN 0xadUL
 
 /* Room for the longest written-out form of one character. */
 #define STARTCMD_PIECE_MAX (STARTCMD_LONG_FORMAT_LEN + 1)
@@ -1368,12 +1369,13 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
  * character the library does not know (width -1, as every non-ASCII one in
  * the C locale) is left as it is: the editor runs in the user's locale, where
  * the marks are known.  The characters that reorder or hide text are already
- * escapes by the time they get here (wpe_shown_unit).
+ * escapes by the time they get here (wpe_shown_unit).  The soft hyphen has a
+ * column by the library's word, but some terminals and fonts draw nothing.
  * Return: 1 when the character is written out.
  */
 static int startcmd_has_no_column(unsigned long cp)
 {
- return wcwidth((wchar_t)cp) == 0;
+ return cp == STARTCMD_SOFT_HYPHEN || wcwidth((wchar_t)cp) == 0;
 }
 
 static const char *startcmd_escape_of(unsigned char c);

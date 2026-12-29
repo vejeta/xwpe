@@ -61,6 +61,52 @@ static void one_case(const char *arg, size_t id)
  free(word);
 }
 
+/** A command line, the words of one git call, and the part that says them (-1: not the same). */
+static const struct { const char *line; const char *words; int part; } PARTS[] = {
+ { "git config user.name New", "git config user.name New", 0 },
+ { "  git  config\tuser.name New ;", "git config user.name New", 0 },
+ { "cd x && git remote add up ../up.git", "git remote add up ../up.git", 1 },
+ { "git fetch; git config a.b c\ngit status", "git config a.b c", 1 },
+ { "git config a.b c && echo done", "git config a.b c", 0 },
+ { "git config a.b c d", "git config a.b c", -1 },
+ { "git config a.b", "git config a.b c", -1 },
+ { "git config a.b cd", "git config a.b c", -1 },
+ { "GIT_DIR=x git config a.b c", "git config a.b c", -1 },
+ { "git config a.b c && git config a.b c", "git config a.b c", -1 },
+ { "git config a.b 'c'", "git config a.b c", -1 },
+ { "git config a.b c; echo \"x\"", "git config a.b c", -1 },
+ { "git config a.b c; echo $(date)", "git config a.b c", -1 },
+ { "git config a.b c; echo `date`", "git config a.b c", -1 },
+ { "git config a.b c; echo $HOME", "git config a.b c", -1 },
+ { "git config a.b c \\\n; true", "git config a.b c", -1 },
+ { "git config a.b c | cat", "git config a.b c", -1 },
+ { "git config a.b c || true", "git config a.b c", -1 },
+ { "git config a.b c & true", "git config a.b c", -1 },
+ { "git config a.b c > out", "git config a.b c", -1 },
+ { "f() { git config a.b c; }", "git config a.b c", -1 },
+ { "git config a.b c # why", "git config a.b c", -1 },
+ { "git config a.b c\r", "git config a.b c", -1 },
+ { "git add *.c; git config a.b c", "git config a.b c", -1 },
+};
+
+#define PARTS_WORDS_MAX 8
+
+/** one_line - Row @id of the table. */
+static void one_line(size_t id)
+{
+ char words[MAX_PLAIN + 1], *argv[PARTS_WORDS_MAX], *word;
+ int argc = 0, part;
+
+ snprintf(words, sizeof words, "%s", PARTS[id].words);
+ for (word = strtok(words, " "); word && argc < PARTS_WORDS_MAX; word = strtok(NULL, " "))
+  argv[argc++] = word;
+ part = wpe_ai_shell_plain_part(PARTS[id].line, argc, argv);
+ if (part != PARTS[id].part) {
+  printf("FAIL: line %lu: part %d, expected %d\n", (unsigned long)id, part, PARTS[id].part);
+  fail++;
+ }
+}
+
 int main(void)
 {
  size_t i, k, n;
@@ -80,6 +126,8 @@ int main(void)
  big[BIG_QUOTES] = '\0';
  one_case(big, CASES + 1);
  free(big);
+ for (i = 0; i < sizeof PARTS / sizeof PARTS[0]; i++)
+  one_line(i);
  if (fail) {
   printf("%d failure(s)\n", fail);
   return 1;

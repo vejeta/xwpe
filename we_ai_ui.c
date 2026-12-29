@@ -39,6 +39,9 @@
 #include "we_ai_instr.h"
 #include "we_ai_toolread.h"
 #include "we_contain.h"
+#include "we_gitscan.h"
+#include "we_gitserve.h"
+#include "we_gitset.h"
 #include "we_homehold.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
@@ -47,6 +50,7 @@
 #include "we_page.h"       /* the rows a page step moves */
 #include "we_platform.h"   /* WPE_STAT_MTIM: a file's times under every system */
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -13463,6 +13467,7 @@ static int           g_ai_question_asked = 0;  /* a box opened in the step that 
 static unsigned long g_ai_waiting_gen = 0;  /* the task whose question waits, or 0 */
 #define AI_HOST_GEN (~0UL)                  /* the hosted engine in the place of a task's number */
 #define AI_REVIEW_GEN (~0UL - 1)            /* the review of a run that is over, in the same place */
+#define AI_GIT_GEN (~0UL - 2)               /* a session's git that waits for the settings question */
 
 /**
  * ai_question_acted - The user acted: the next question may open by itself.
@@ -17454,13 +17459,19 @@ static int ai_question_waits_in_host(void)
  return g_ai_waiting_gen == AI_HOST_GEN;
 }
 
+/** ai_question_waits_in_git - Does the question of a session's git wait for the user? */
+static int ai_question_waits_in_git(void)
+{
+ return g_ai_waiting_gen == AI_GIT_GEN;
+}
+
 /**
- * ai_question_waits - Does a question of the running task, or a request of the hosted engine, wait for the user?
+ * ai_question_waits - Does a question of the running task, of the hosted engine or of its git wait for the user?
  * Return: 1 while it does.
  */
 static int ai_question_waits(void)
 {
- return ai_question_waits_in_host() || ai_review_waits() ||
+ return ai_question_waits_in_host() || ai_question_waits_in_git() || ai_review_waits() ||
         (g_ai_op && g_ai_waiting_gen == g_ai_op->gen && g_ai_op->ready);
 }
 
@@ -17473,6 +17484,16 @@ static void host_question_opens(void)
  ai_question_unwait();
  g_ai_key_gen = AI_HOST_GEN;
  wpe_paint_at_turn(host_held_turn, NULL, "the hosted engine's question");
+}
+
+static void git_question_held_turn(void *data);   /* with the hosted engine, below */
+
+/** git_question_opens - His key opens the question of the session's git, at the key loop's turn. */
+static void git_question_opens(void)
+{
+ ai_question_unwait();
+ g_ai_key_gen = AI_GIT_GEN;
+ wpe_paint_at_turn(git_question_held_turn, NULL, "git's question");
 }
 #endif
 
@@ -17501,7 +17522,9 @@ static int e_ai_menu_open_question(FENSTER *f)
  }
  ai_question_acted();
 #ifdef WPE_AI_AGENT_HOST
- if (ai_question_waits_in_host())
+ if (ai_question_waits_in_git())
+  git_question_opens();
+ else if (ai_question_waits_in_host())
   host_question_opens();
  else
 #endif
@@ -22104,6 +22127,14 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
  }
 }
 
+/** ai_note_role - How the pane shows a line of the notes: a setting that was written is news, the rest is
+ *  what the watch had to set aside or refuse. */
+static int ai_note_role(const char *line)
+{
+ return strncmp(line, WPE_GITSERVE_TOLD_HEAD, strlen(WPE_GITSERVE_TOLD_HEAD)) == 0 ? AI_ROLE_MACHINERY
+                                                                                  : AI_ROLE_ERROR;
+}
+
 /**
  * ai_say_journal_replay - Look at what an editor that ended in the middle of
  * a command left, and tell the user at once.
@@ -22125,7 +22156,7 @@ static void ai_say_journal_replay(FENSTER *f)
  if (!notes)
   return;
  for (line = strtok_r(notes, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-  ai_pane(f, line, AI_ROLE_ERROR, 1);
+  ai_pane(f, line, ai_note_role(line), 1);
   wpe_ai_trace("agent watch: %s", line);
  }
  free(notes);
@@ -23253,6 +23284,18 @@ static int ai_approval_box(FENSTER *f, const char *shown, const char *what, cons
  return answer;
 }
 
+/* Set when a question of the assistant's is answered yes by the user's key, never by a rule or the dial. */
+static int g_approval_user_yes;
+
+/** ai_approval_took - The user's answer to a question; his yes is noted.  Return: 1 for yes. */
+static int ai_approval_took(int answer)
+{
+ if (answer != AI_ANSWER_YES)
+  return 0;
+ g_approval_user_yes = 1;
+ return 1;
+}
+
 /**
  * ai_approval_ask_in_box - Ask a question in the paging box, free its text, and say what the answer was.
  * @f: the window the pane belongs to; @shown: the malloc'd text of the question, freed here;
@@ -23270,7 +23313,7 @@ static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, con
  answer = ai_approval_box(f, shown, what, noun);
  free(shown);
  if (answer == AI_ANSWER_LOST) ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
- return answer == AI_ANSWER_YES;
+ return ai_approval_took(answer);
 }
 
 /* The words that open the one question a web request owes after text was read (ai_taint_owes): which host,
@@ -23498,7 +23541,7 @@ static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, cons
   ai_approval_too_big(f, what, noun, refusal);
   return 0;
  }
- return answer == AI_ANSWER_YES;
+ return ai_approval_took(answer);
 }
 
 /**
@@ -26226,7 +26269,7 @@ static void ai_say_notes_in(FENSTER *f, const char *notes)
 
  for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
   if (f)
-   ai_pane(f, line, AI_ROLE_ERROR, 1);
+   ai_pane(f, line, ai_note_role(line), 1);
   wpe_ai_trace("agent watch: %s", line);
  }
  free(copy);
@@ -30063,6 +30106,25 @@ static char     *g_host_root;           /* the folder the engine was started in,
 static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
 static int       g_host_in_prompt;      /* a permission y/n modal is up */
+static void      git_question_refuse_all(void);   /* with the question of the session's git, below */
+
+/* The question of the session's git that has not opened yet: its number (0 none), the box's text and the command
+   for the record.  While one waits the engine waits for the user. */
+static struct { int id; char *text; char *command; } g_git_q;
+
+/* The user's noes to git's question in this turn: from this many on nothing more is asked until the next turn. */
+#define AI_GIT_NOES_MAX 2
+static int       g_git_noes;
+static char     *g_git_refused;         /* the command of the first no, malloc'd: not asked again in the turn */
+
+/** git_noes_forget - A new turn: what the user refused may be asked again. */
+static void git_noes_forget(void)
+{
+ free(g_git_refused);
+ g_git_refused = NULL;
+ g_git_noes = 0;
+}
+
 static int       g_host_interrupting;   /* Esc asked the engine to stop its turn */
 static unsigned long g_host_ck;         /* the number of the session's own checkpoint */
 static struct wpe_ai_loop g_host_loop;  /* what the engine's tool calls this turn say about a run that goes round */
@@ -30415,13 +30477,14 @@ static void host_live_keep_waiting(void)
  * @data: unused.
  *
  * Not while a permission box is up (the engine waits for the user then, and
- * the pane is not the user's focus), and not for a window that is gone.
+ * the pane is not the user's focus), not while git's question waits for him,
+ * and not for a window that is gone.
  */
 static void host_live_tick(void *data)
 {
  wpe_ai_live_in in;
  (void)data;
- if (!g_host || !g_host_turn || g_host_in_prompt || wpe_host_holds(g_host) || !g_host_win)
+ if (!g_host || !g_host_turn || g_host_in_prompt || g_git_q.id || wpe_host_holds(g_host) || !g_host_win)
   return;                              /* a request that waits for him is no silence of the engine */
  if (!e_window_is_open(g_host_cn, g_host_win))
   return;
@@ -30733,6 +30796,7 @@ static void e_ai_host_end(const char *why)
  host_talk_keep_cut_off();
  if (ai_question_waits_in_host())
   ai_question_unwait();                /* its request goes with the session */
+ git_question_refuse_all();
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  host_errors_wait();                  /* the loop reads them no more */
@@ -31107,10 +31171,12 @@ int  wpe_ai_host_active(void) { return g_host != NULL; }
 void wpe_ai_host_shutdown(void) { wpe_contain_leaving(); if (g_host) e_ai_host_end(NULL); }
 
 /* The engine's Bash calls that have no result yet, each by the id the engine gave it: the output of a call is a read
-   only when that call's own result arrives, never because the call was reported, asked, or another one ended. */
+   only when that call's own result arrives, never because the call was reported, asked, or another one ended.
+   @user_allowed: the user himself said yes to it; @git_used: a bit for each plain part of it that answered git. */
 #define HOST_CALLS_MAX 16
 #define HOST_CALL_ID_MAX 96
-static struct { char id[HOST_CALL_ID_MAX]; char *command; } g_host_calls[HOST_CALLS_MAX];
+static struct { char id[HOST_CALL_ID_MAX]; char *command; int user_allowed; unsigned long git_used; }
+ g_host_calls[HOST_CALLS_MAX];
 static int g_host_ncalls;
 static char g_host_cur_id[HOST_CALL_ID_MAX];      /* the id of the call now being reported, before its on_tool */
 
@@ -31201,7 +31267,38 @@ static void host_call_remember(const char *id, const char *command)
   return;
  }
  (void)WPE_FMT_SHOWN(g_host_calls[g_host_ncalls].id, "%s", id);
+ g_host_calls[g_host_ncalls].user_allowed = 0;
+ g_host_calls[g_host_ncalls].git_used = 0;
  g_host_ncalls++;
+}
+
+/** host_call_user_allowed - The user himself said yes to the call @id. */
+static void host_call_user_allowed(const char *id)
+{
+ int i;
+
+ for (i = 0; i < g_host_ncalls; i++)
+  if (!strcmp(g_host_calls[i].id, id))
+   g_host_calls[i].user_allowed = 1;
+}
+
+/**
+ * host_call_use_git - Take the part of a command the user allowed that says exactly this git call.
+ * Return: 1 when there was one that had not answered git yet.
+ */
+static int host_call_use_git(int argc, char *const *argv)
+{
+ int i;
+
+ for (i = 0; i < g_host_ncalls; i++) {
+  const int part = g_host_calls[i].user_allowed ? wpe_ai_shell_plain_part(g_host_calls[i].command, argc, argv) : -1;
+
+  if (part < 0 || (g_host_calls[i].git_used & (1UL << part)))
+   continue;
+  g_host_calls[i].git_used |= 1UL << part;
+  return 1;
+ }
+ return 0;
 }
 
 /** host_ev_tool_id - The id of the call the engine reports next. */
@@ -31410,6 +31507,7 @@ static void host_turn_begins(void)
 {
  g_host_turn = 1;
  wpe_host_errors_turn(g_host);
+ git_noes_forget();
  wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
@@ -32725,6 +32823,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  }
  g_host_in_prompt = 1;
  host_errors_wait();
+ g_approval_user_yes = 0;
  if (act) host_work_over(act->tool_use_id);        /* not at work while he is asked */
  owed = host_taint_owes(f, tool, shown, host, sizeof host);
  if (owed == AI_TAINT_COMMAND_REFUSED)        /* he said no to this command and has not spoken since: no question */
@@ -32734,6 +32833,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
  if (ok && act) host_work_begins(tool, act->tool_use_id);
+ if (ok && g_approval_user_yes && act && act->tool_use_id && !strcmp(name, HOST_TOOL_BASH))
+  host_call_user_allowed(act->tool_use_id);
  g_host_in_prompt = 0;
  (void)host_errors_watch();           /* it was watched before the question: its place in the loop is free */
  wpe_host_restart_silence(g_host);     /* the time the box and the check were up was the user's, not the engine's quiet */
@@ -33070,6 +33171,309 @@ static void host_let_go(int asks)
   e_ai_host_end(HOST_UNWATCHED_LINE);
 }
 
+/* ---- the question a session's git asks ----------------------------------
+ * A session's git that is about to change the repository's settings waits for
+ * the user (we_gitserve.h).  The ask comes from a callback of the loop, so it
+ * is only kept there and put at the key loop's turn. */
+#define AI_GIT_BOX_WHAT      "git-settings-box"
+#define AI_GIT_BOX_TITLE     " Change this repository's settings? "
+#define AI_GIT_BOX_HINT      " y once  n / Esc no "
+#define AI_GIT_BOX_KEYS      "YN"
+#define AI_GIT_BOX_FREE_KEYS "N"
+#define AI_GIT_BOX_FREE_HINT " n / Esc no "
+#define AI_GIT_WORDS_SHOWN   600   /* the bytes of a command that head the box: what counts is the changes below */
+#define AI_GIT_ENDED_LINE \
+ "[agent] the git command had already ended - your answer changed nothing"
+
+static int g_git_box_id;      /* the question whose box is up, or 0 */
+static int g_git_box_ended;   /* its git went away under the box */
+
+static void git_question_turn(void *data);
+
+/** git_question_forget - Drop the question that has not opened. */
+static void git_question_forget(void)
+{
+ free(g_git_q.text);
+ free(g_git_q.command);
+ memset(&g_git_q, 0, sizeof g_git_q);
+}
+
+/** git_question_refuse_all - The session or its turn ends: what its git still asks is answered no. */
+static void git_question_refuse_all(void)
+{
+ if (ai_question_waits_in_git())
+  ai_question_unwait();
+ while (g_git_q.id) {
+  const int id = g_git_q.id;
+
+  git_question_forget();
+  wpe_gitserve_answer(id, WPE_GITSERVE_NOT_ASKED);   /* the next one that waited comes at once, and goes the same way */
+ }
+}
+
+/* A word that holds one of these, or none at all, is shown in quotes, as he would type it. */
+#define AI_GIT_QUOTED_BYTES " \t\r\n'\"\\$`|&;()<>{}[]*?~#!"
+
+/** git_word_shown - One word of the command as he would type it, in memory of its own; or NULL. */
+static char *git_word_shown(const char *word)
+{
+ return !word[0] || strpbrk(word, AI_GIT_QUOTED_BYTES) ? wpe_ai_shell_quote_dup(word) : strdup(word);
+}
+
+/** git_command_words - The words of the command on one line, so that two commands never read alike. */
+static char *git_command_words(int argc, char *const *argv)
+{
+ char *line = NULL, *word;
+ size_t len = 0;
+ FILE *f = open_memstream(&line, &len);
+ int i, lost = !f;
+
+ for (i = 0; !lost && i < argc; i++) {
+  word = git_word_shown(argv[i]);
+  lost = !word || fprintf(f, "%s%s", i ? " " : "", word) < 0;
+  free(word);
+ }
+ if (f)
+  lost |= fclose(f) != 0;
+ if (!lost)
+  return line;
+ free(line);
+ return NULL;
+}
+
+/** git_question_text - The rows of the box: the command, cut when it is long, its folder, and every change a yes
+ *  writes with its warning, whose rows end with a line break each. */
+static char *git_question_text(const WpeGitserveQuestion *q, const char *command)
+{
+ char *words = ai_approval_text(command), *folder = ai_approval_text(q->cwd), *into = ai_approval_text(q->repo);
+ const int cut = words && strlen(words) > AI_GIT_WORDS_SHOWN;
+ char *text = NULL;
+
+ if (words && folder && into && q->argc > 1)
+  text = wpe_fmt_dup("The assistant ran:\n| %.*s%s\nin %s\nA yes writes:\n%sIt writes this repository's settings: %s",
+                     wpe_fmt_cut_len(words, AI_GIT_WORDS_SHOWN), words, cut ? "... (cut here)" : "", folder,
+                     q->changes, into);
+ else if (into && q->argc == 1)
+  text = wpe_fmt_dup("A program of the assistant wants to change the settings in\n%s\nA yes writes:\n%s"
+                     "It did not say by which command.", into, q->changes);
+ free(words);
+ free(folder);
+ free(into);
+ return text;
+}
+
+/** git_question_put_off - Ask for the key loop's turn for the question that waits. */
+static void git_question_put_off(void)
+{
+ if (wpe_paint_at_turn(git_question_turn, NULL, "git's question") == WPE_PAINT_REFUSED) {
+  const int id = g_git_q.id;
+
+  git_question_forget();
+  wpe_gitserve_answer(id, WPE_GITSERVE_NOT_ASKED);
+ }
+}
+
+/** git_question_denied - The pane and trace lines of a git command the user refused. */
+static void git_question_denied(const char *command)
+{
+ if (g_host_win)
+  free(ai_agent_deny(g_host_win, "git", strncmp(command, "git ", 4) == 0 ? command + 4 : command));
+}
+
+/** git_noes_count - Note the user's no to @command: the turn does not ask the same again. */
+static void git_noes_count(const char *command)
+{
+ if (!g_git_noes++)
+  g_git_refused = strdup(command);
+}
+
+/** git_noes_cover - Do the user's noes of this turn settle @command?  @answer: his no, when he gave it to this
+ *  very command, or that he was not asked. */
+static int git_noes_cover(const char *command, WpeGitserveAnswer *answer)
+{
+ const int same = g_git_refused && strcmp(g_git_refused, command) == 0;
+
+ *answer = same ? WPE_GITSERVE_NO : WPE_GITSERVE_NOT_ASKED;
+ return same || g_git_noes >= AI_GIT_NOES_MAX;
+}
+
+/** git_writes_the_sessions - Is @repo the repository of the folder the session works in? */
+static int git_writes_the_sessions(const char *repo)
+{
+ char root[WPE_PATH_RESOLVED_MAX];
+
+ return g_host_root && wpe_path_resolve(g_host_root, root, sizeof root) == WPE_PATH_RESOLVED &&
+        wpe_git_is_repo_of(root, repo);
+}
+
+/**
+ * git_asked_already - Did the user just say yes to a command that says exactly what the question @q asks?
+ *
+ * What the user gets: one box for one setting he allowed by its name and value.  The yes counts once for each
+ * plain part of the command line, and only for the session's own repository.
+ * Return: 1 when so, and that part is used from now on.
+ */
+static int git_asked_already(const WpeGitserveQuestion *q)
+{
+ return q->said && git_writes_the_sessions(q->repo) && host_call_use_git(q->argc, q->argv);
+}
+
+/**
+ * git_question_settled - Answer the question @q with no box, when the user has answered it before.
+ * Return: 1 when it is answered.
+ */
+static int git_question_settled(const WpeGitserveQuestion *q, const char *command)
+{
+ WpeGitserveAnswer answer;
+
+ if (git_noes_cover(command, &answer)) {
+  git_question_denied(command);
+ } else {
+  if (!git_asked_already(q))
+   return 0;
+  wpe_ai_trace("git asked already %s", command);
+  answer = WPE_GITSERVE_YES;
+ }
+ wpe_gitserve_answer(q->id, answer);
+ return 1;
+}
+
+/** git_question_asked - The door's asker: keep the question for the key loop's turn, or take it back. */
+static void git_question_asked(const WpeGitserveQuestion *q)
+{
+ char *command;
+
+ if (!q->argc) {
+  if (q->id == g_git_box_id)
+   g_git_box_ended = 1;          /* the box stays; its answer finds nobody */
+  else if (q->id == g_git_q.id) {
+   git_question_forget();
+   (void)wpe_paint_at_turn(git_question_turn, NULL, "git's question");   /* takes its line off the status row */
+  }
+  return;
+ }
+ git_question_forget();
+ command = git_command_words(q->argc, q->argv);
+ if (command && git_question_settled(q, command)) {
+  free(command);                 /* the answer may have brought the next question here already */
+  return;
+ }
+ g_git_q.id = q->id;
+ g_git_q.command = command;
+ g_git_q.text = command ? git_question_text(q, command) : NULL;
+ if (!g_git_q.text) {
+  git_question_forget();
+  wpe_gitserve_answer(q->id, WPE_GITSERVE_NOT_ASKED);
+  return;
+ }
+ git_question_put_off();
+}
+
+/** git_question_over - git's question is off the row: a request of the engine it took the row from has it again. */
+static void git_question_over(void)
+{
+ if (g_host && wpe_host_holds(g_host))
+  ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
+}
+
+/** git_question_box - Put @text to the user in a box.  Return: 1 for yes. */
+static int git_question_box(FENSTER *f, const char *text)
+{
+ static const WpeBoxAsk spec = { AI_GIT_BOX_WHAT, AI_GIT_BOX_HINT, AI_GIT_BOX_FREE_HINT,
+                                 AI_GIT_BOX_KEYS, AI_GIT_BOX_FREE_KEYS, 0, 0, WPE_BOX_ALL, 0 };
+ WpeBoxRows *rows = ai_approval_box_rows(text);
+ int key;
+
+ if (!rows)
+  return 0;
+ key = wpe_ai_box_ask(f, rows, AI_GIT_BOX_TITLE, &spec);
+ wpe_box_rows_free(rows);
+ return key == 'Y' || key == AI_BOX_ENTER;
+}
+
+/**
+ * git_question_put - Open the box for the question that waits, and give git the answer.
+ *
+ * While it is up the engine's stream is not read and the turn's clock does not
+ * run against the user.
+ */
+static void git_question_put(void)
+{
+ const int id = g_git_q.id, was_prompt = g_host_in_prompt;
+ char *text = g_git_q.text, *command = g_git_q.command;
+ int events, yes;
+
+ memset(&g_git_q, 0, sizeof g_git_q);
+ if (ai_question_waits_in_git())
+  ai_question_unwait();
+ g_git_box_id = id;
+ g_git_box_ended = 0;
+ g_host_in_prompt = 1;
+ events = g_host_fd >= 0 ? wpe_fd_mute(g_host_fd) : -1;
+ yes = git_question_box(g_host_win, text);
+ if (g_host_fd >= 0)
+  wpe_fd_unmute(g_host_fd, events);
+ g_host_in_prompt = was_prompt;
+ g_git_box_id = 0;
+ if (g_host) wpe_host_restart_silence(g_host);
+ host_deadline_run_due();
+ if (g_git_box_ended) {
+  if (g_host_win)
+   ai_pane(g_host_win, AI_GIT_ENDED_LINE, AI_ROLE_MACHINERY, 1);
+ } else {
+  if (!yes) {
+   git_question_denied(command);
+   git_noes_count(command);
+  }
+  wpe_gitserve_answer(id, yes ? WPE_GITSERVE_YES : WPE_GITSERVE_NO);
+ }
+ free(text);
+ free(command);
+}
+
+/**
+ * git_question_turn - At the key loop's turn: put git's question, or say that it waits.
+ *
+ * As every question of the assistant's it opens by itself only while the user
+ * has not typed since his last act; otherwise the status row names its key.
+ */
+static void git_question_turn(void *data)
+{
+ (void)data;
+ if (g_git_box_id)
+  return;                        /* the box that is up asks for the next turn when it closes */
+ if (!g_git_q.id) {
+  if (ai_question_waits_in_git()) {
+   ai_question_unwait();
+   git_question_over();
+  }
+  return;
+ }
+ if (!g_host || !e_window_is_open(g_host_cn, g_host_win)) {
+  git_question_refuse_all();
+  return;
+ }
+ if (!ai_question_may_open()) {
+  ai_question_wait_say(AI_GIT_GEN, "git", "[agent]", g_host_win);
+  return;
+ }
+ git_question_put();
+ if (g_git_q.id)
+  git_question_put_off();
+ else
+  git_question_over();
+}
+
+/** git_question_held_turn - At the key loop's turn after Alt-A O: put git's question to him. */
+static void git_question_held_turn(void *data)
+{
+ g_ai_delivering_gen = AI_GIT_GEN;        /* the question it opens is the one his key asked for */
+ git_question_turn(data);
+ ai_question_over();
+ g_ai_delivering_gen = 0;
+ ai_net_key_drop(AI_GIT_GEN);
+}
+
 /** host_held_turn - At the key loop's turn after Alt-A O: put the held request to him. */
 static void host_held_turn(void *data)
 {
@@ -33079,6 +33483,8 @@ static void host_held_turn(void *data)
  ai_question_over();
  g_ai_delivering_gen = 0;
  ai_net_key_drop(AI_HOST_GEN);
+ if (g_git_q.id)
+  git_question_put_off();        /* the request's line had taken its place on the row */
 }
 
 /* fd-loop callback: drain and render the session's stream-json events. */
@@ -33141,6 +33547,7 @@ void wpe_ai_host_interrupt(void)
  g_host_interrupting = 1;
  if (ai_question_waits_in_host())
   ai_question_unwait();
+ git_question_refuse_all();
  host_let_go(0);                     /* a request that waited for him is answered no: he stops the turn */
  if (!g_host) return;                /* its output could not be watched again: the session ended */
  rc = wpe_host_interrupt(g_host);
@@ -33274,6 +33681,8 @@ static int host_session_opens(FENSTER *f, const char *resume)
  if (resume[0])
   wpe_ai_taint_read(wpe_conv_read(g_host_talk));
  wpe_contain_told_set(host_say_what_was_set_aside);
+ wpe_gitserve_asker_set(git_question_asked);
+ wpe_gitserve_begin();
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);

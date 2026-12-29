@@ -365,6 +365,11 @@ int   wpe_ai_shell_quote_whole(char *dst, size_t sz, const char *src);
 /* One shell word of any length, in memory of its own (free it); NULL when
  * memory ran out. */
 char *wpe_ai_shell_quote_dup(const char *src);
+/* The most plain parts a command line is split into. */
+#define WPE_AI_SHELL_PARTS_MAX 32
+/* Which plain part of the command line (split at &&, ; and newline) says exactly these words, or -1 when none
+ * does, when two do, or when the line holds anything the shell would read in another way. */
+int   wpe_ai_shell_plain_part(const char *line, int argc, char *const *argv);
 /* The room a path of any length the editor holds needs once quoted for the
  * shell: a quote inside it is written as four bytes, and the closing quote
  * and the end of the text come on top.  Every command that names a path

@@ -92,6 +92,7 @@ typedef struct WpeContainProfile {
  int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
  int endpoint;                   /* WPE_CONTAIN_ENDPOINT_*: what a network of kind ENDPOINT reaches */
  int home_read;                  /* the user's home is shown read-only, its credential places hidden (the hooks form only) */
+ int git_front;                  /* a hosted session: its git is the helper under that name, which sees a line before it runs */
 } WpeContainProfile;
 
 /* What the one forwarded port of an ENDPOINT network leads to. */
@@ -324,6 +325,9 @@ typedef struct {
    (malloc'd; NULL when nothing), and the look at commands that ended without
    being reported (let go, time limit, the editor leaving). */
 char *wpe_contain_notes_take(void);
+/** wpe_contain_note - Add @line to those lines and have them shown from the loop, so what the editor did for
+ *  a hosted session is read while it goes on. */
+void wpe_contain_note(const char *line);
 /* Call @fn from the loop when a hosted session has made such lines, while it goes on or at its end (NULL: none). */
 typedef void (*WpeContainToldFn)(void);
 void  wpe_contain_told_set(WpeContainToldFn fn);
@@ -648,6 +652,11 @@ typedef struct WpeContainView {
                                     before the pin; the plan takes it over, and the start looks at it once the
                                     helper is ready (we_contain_hold.h) */
  char git_note[WPE_PATH_SIZE];   /* the program before git on the PATH that says why a change failed, "" for none */
+ char git_over[WPE_PATH_SIZE];   /* a hosted session: the file its git resolves to, "" when git is left as it is ... */
+ char git_inner[WPE_PATH_SIZE];  /* ... the second file of that git, in the folder it puts first on the PATH of what it
+                                    starts (an alias, a hook, `git flow`), "" for none ... */
+ char git_front[WPE_PATH_SIZE];  /* ... and the program shown in place of both; the real git is at WPE_GITFRONT_REAL */
+ char git_door[WPE_PATH_SIZE];   /* ... and the editor's socket the front asks at, "" for none */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
@@ -1034,6 +1043,16 @@ int  wpe_contain_test_plan_pins(WpeContainPlan *plan, const WpeContainView *v);
    Return: as wpe_child_start. */
 int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *c,
                        WpeChildEndedFn ended, void *data);
+
+/** wpe_contain_git_holds - Did a session of this editor hold the settings of the repository whose common
+ *  folder is @common (a real path)? */
+int wpe_contain_git_holds(const char *common);
+/** wpe_contain_git_door_set - The editor's socket a session's git asks at, or NULL for none. */
+void wpe_contain_git_door_set(const char *path);
+/** wpe_contain_git_copy_settings - Tell the git this process becomes that it works on a copy of a session's
+ *  settings: its hooks are in @hooks, and it leaves no upkeep behind that would still work in the copy when
+ *  that is gone.  @hooks NULL takes it all back, for a hook.  Return: 0, or -1 out of memory. */
+int wpe_contain_git_copy_settings(const char *hooks);
 
 /* Why the last wpe_contain_start did not make its start.  Set on every exit of
    wpe_contain_start (NONE when it made it), so a caller that reads it right after

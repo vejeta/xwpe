@@ -22,6 +22,8 @@
 
 # --- the owners ---
 we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; asked again after EINTR, EAGAIN goes back to poll
+we_gitcopy.c|copy_take|1|handshake||the front over a session's git, a program of its own, reads the answer of the git it asked; asked again after EINTR
+we_gitdoor.c|wpe_gitdoor_hear|1|loop|gd_own|the editor's end does not wait and is read when the loop says it is readable; the front's end is a program of the session that waits for the user's answer
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_hold_on_fd|1|child||a held start reads the helper's words when the loop says the channel is readable, within the start's own deadline, and asks again after EINTR
 we_child.c|wpe_child_hold_on_gate|1|loop|wpe_test_hold_open|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away
@@ -30,6 +32,9 @@ we_child.c|wpe_child_keeper_ask|1|child||throws away an answer that came too lat
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 we_far.c|far_hear|1|child||the one-byte answer of the child that asked a folder, read once its pipe is ready, again after EINTR
+we_gitlock.c|gitlock_word|1|child||the holder's word whether it has git's lock, read once its pipe is ready; the pipe ends when the holder does, again after EINTR
+we_gitlock.c|gitlock_holder|1|child||in the holder: waits for the editor's end of its pipe to close
+we_gitlock.c|gitlock_same|1|child||in the holder: the settings file it may have to finish, in parts
 we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound
 
 we_contain_lock.c|lock_witness_wait|1|handshake||the witness process waits for end of file on the pipe its helper made: it reads no line and keeps no byte, and ends when the helper closes its end or dies

@@ -2641,18 +2641,25 @@ static int gw_host_may_tell(WpeGitWatch *w, const char *key, int *last)
 /** What gw_host_program works on. */
 typedef struct { WpeGitWatch *w; const char *dir; int tell; } GwProgram;
 
-/** gw_host_program - One thing git could run in a repository: known, or noted now and, @tell, said. */
-static int gw_host_program(const char *what, const char *content, void *data)
+/** gw_program_hex - What tells one thing git could run from another: its name and its content. */
+static void gw_program_hex(const char *what, const char *content, char hex[WPE_RUNHASH_HEX])
 {
- GwProgram *g = data;
  WpeRunHashStream s;
- char hex[WPE_RUNHASH_HEX], mark[WPE_PATH_SIZE], key[WPE_PATH_SIZE];
- int last;
 
  wpe_runhash_stream_begin(&s);
  wpe_runhash_stream_add(&s, what, strlen(what) + 1);
  wpe_runhash_stream_add(&s, content, strlen(content));
  wpe_runhash_stream_hex(&s, hex);
+}
+
+/** gw_host_program - One thing git could run in a repository: known, or noted now and, @tell, said. */
+static int gw_host_program(const char *what, const char *content, void *data)
+{
+ GwProgram *g = data;
+ char hex[WPE_RUNHASH_HEX], mark[WPE_PATH_SIZE], key[WPE_PATH_SIZE];
+ int last;
+
+ gw_program_hex(what, content, hex);
  if (wpe_path_join(mark, sizeof mark, g->dir, hex) != 0 || gw_stack_has(&g->w->progs, mark))
   return 0;
  if (g->tell) {
@@ -3640,6 +3647,63 @@ void wpe_gitwatch_turn(int running)
   w->run_next = 0;
   gw_run_look(w, 0, GW_RUN_NOTE);
  }
+}
+
+/** What two texts of a repository's settings name that git could run. */
+typedef struct {
+ WpeGitDirStack before;              /* what the text the editor began from names */
+ WpeGitDirStack made;                /* what only the text it wrote names */
+} GwOwnSettings;
+
+/** gw_own_before - Note one thing the old text names. */
+static int gw_own_before(const char *what, const char *content, void *data)
+{
+ char hex[WPE_RUNHASH_HEX];
+
+ gw_program_hex(what, content, hex);
+ (void)gw_stack_add(&((GwOwnSettings *)data)->before, hex);
+ return 0;
+}
+
+/** gw_own_made - Keep one thing the new text names and the old one did not. */
+static int gw_own_made(const char *what, const char *content, void *data)
+{
+ GwOwnSettings *own = data;
+ char hex[WPE_RUNHASH_HEX];
+
+ gw_program_hex(what, content, hex);
+ if (!gw_stack_has(&own->before, hex))
+  (void)gw_stack_add(&own->made, hex);
+ return 0;
+}
+
+/** gw_own_note - Take what the editor made in the settings of the git folder @dir as known to @w. */
+static void gw_own_note(WpeGitWatch *w, const char *dir, const GwOwnSettings *own)
+{
+ char mark[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; i < own->made.n; i++)
+  if (wpe_path_join(mark, sizeof mark, dir, own->made.v[i]) == 0)
+   (void)gw_stack_add(&w->progs, mark);
+}
+
+/** wpe_gitwatch_own_settings - See we_gitwatch.h. */
+void wpe_gitwatch_own_settings(const char *common, const char *from, const char *to)
+{
+ GwOwnSettings own;
+ WpeGitWatch *w;
+ size_t i;
+
+ memset(&own, 0, sizeof own);
+ (void)wpe_git_programs_of_settings(from, gw_own_before, &own);
+ (void)wpe_git_programs_of_settings(to, gw_own_made, &own);
+ for (w = gw_hosted; w; w = w->next_hosted)
+  for (i = 0; i < w->mains.n; i++)
+   if (wpe_seen_names_same_now(w->mains.v[i], common))
+    gw_own_note(w, w->mains.v[i], &own);
+ wpe_git_dirs_free(&own.before);
+ wpe_git_dirs_free(&own.made);
 }
 
 /** wpe_gitwatch_own_write - See we_gitwatch.h. */

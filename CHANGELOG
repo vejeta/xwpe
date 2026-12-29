@@ -243,10 +243,21 @@ Bugs fixed in 1.6.x:
   ~/.git-credentials, also when you list your home.
 * A session of a hosted engine or of a command of your own could leave hooks
   and settings in your workspace's repository, or one in AIHostWrite, for your
-  next git to run.  Those names are now read-only for it from its start, so for
-  now its own git config, remote add, worktree add and submodule add fail there
-  too.  What you do with your own git meanwhile stays.  A commondir that appears
-  in a repository is set aside and said, and a new repository that could run a
+  next git to run.  Those names are now read-only for it from its start.  Its own
+  git config, remote add, submodule add and submodule update --init still work:
+  when git has ended, one box shows every setting and comment it changed, and
+  your yes writes exactly these.  A
+  setting that names a program is marked Careful, after two noes in a turn it
+  is not asked again, and the pane names each setting that was changed.  The box
+  names the repository, and your yes counts for that one only; settings
+  that are a link are written in the file behind it, which the box names.  A plain git
+  config NAME VALUE you have just allowed and a branch's tracking need no box.
+  Over 32 KB of changes or a settings file of some 256 KB or more is refused
+  with a sentence.  It
+  adds a linked worktree, commits in it and removes it as before; the worktrees that
+  were there when it started stay read-only to it (one inside your workspace
+  takes its commits).  What you do with your own git meanwhile stays.  A
+  commondir that appears in a repository is set aside and said, and a new repository that could run a
   program is named.  A name your own git writes anew during the session (git
   config does) is held no longer; each setting or hook added or changed there is
   then named, by you or by the command, three times at most.  A repository led

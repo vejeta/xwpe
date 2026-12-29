@@ -99,6 +99,8 @@ K4|loop|ai_diff_box_show|we_ai_ui.c|ai_diff_hunk_hint|2|the hunk review's key ro
 K4|claim|the assistant's task|we_ai_ui.c|ai_adv_add_limit|1|the words beside the command limit: Esc ends a command that runs
 K5|result|we_ai_ui.c|ai_diff_review_hunk|2|the review's answer for Esc, a closed box and one that could not be shown: drop everything
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_FREE_HINT|1|the folder scope box while its keys that grant are closed: Esc is no
+K4|loop|git_question_box|we_ai_ui.c|AI_GIT_BOX_HINT|1|the box for git's settings: Esc is no
+K4|loop|git_question_box|we_ai_ui.c|AI_GIT_BOX_FREE_HINT|1|the box for git's settings while y is closed: Esc is no
 K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_HINT|1|the plan review box: Esc cancels
 K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_FREE_HINT|1|the plan review box while Apply all is closed: Esc cancels
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_REVIEW_FREE_HINT|1|the hunk box while y and a are closed: Esc cancels

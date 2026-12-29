@@ -79,6 +79,10 @@ void wpe_gitwatch_turn(int running);
    @written: the file as the write left it.  A file that is not that one any more was changed by somebody else in between, and is named. */
 void wpe_gitwatch_own_write(const char *path, const WpeSeen *written);
 
+/* The editor wrote the settings of the git folder @common for the user, from the text @from to @to.  A program
+   that only @to names is what he allowed; one that both name, or that the file holds besides, is still named. */
+void wpe_gitwatch_own_settings(const char *common, const char *from, const char *to);
+
 /* Look again and set aside what the command left; @say hears each line.
    Returns how many things were set aside. */
 int  wpe_gitwatch_end(WpeGitWatch *w, WpeGitSayFn say, void *data);

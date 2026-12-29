@@ -32,6 +32,8 @@
 #include "we_gitfacts.h"
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
+#include "we_gitfront.h"
+#include "we_gitdoor.h"
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_pin.h"
@@ -233,7 +235,7 @@ const WpeContainProfile wpe_contain_cli_text = {
 const WpeContainProfile wpe_contain_host_claude = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 /* While the web switch is on an engine's own WebFetch and WebSearch need the web: its network is the open one. */
 const WpeContainProfile wpe_contain_cli_text_web = {
  .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
@@ -242,15 +244,15 @@ const WpeContainProfile wpe_contain_cli_text_web = {
 const WpeContainProfile wpe_contain_host_claude_web = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 const WpeContainProfile wpe_contain_host_command_own = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
- .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE, .git_front = 1 };
 /* An engine that talks to a model server on this machine: no login variable at all (it has no secret), and
    a network whose one port leads to the Ollama filter, not to the server. */
 const WpeContainProfile wpe_contain_local_model = {
@@ -3339,12 +3341,27 @@ static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
  return contain_argv_names(a, v);
 }
 
+/** contain_argv_git_front - The real git at its own place in /run, and the front over the file `git` leads to and
+ *  over the one git's own children find. */
+static int contain_argv_git_front(ContainVec *a, const WpeContainView *v)
+{
+ if (!v->git_over[0])
+  return 0;
+ if (contain_vec_add3(a, CONTAIN_BW_RO, v->git_over, WPE_GITFRONT_REAL) ||
+     contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_over))
+  return -1;
+ if (v->git_inner[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->git_front, v->git_inner))
+  return -1;
+ return v->git_door[0] ? contain_vec_add3(a, CONTAIN_BW_RO, v->git_door, WPE_GITDOOR_PATH) : 0;
+}
+
 /** contain_argv_files - What the command is shown of the files: the host's own, or the system, the places and the masks. */
+
 static int contain_argv_files(ContainVec *a, const WpeContainView *v)
 {
  if (v->host_files)
-  return contain_argv_host_files(a, v);
- return contain_argv_system(a, v) || contain_argv_places(a, v);
+  return contain_argv_host_files(a, v) || contain_argv_git_front(a, v);
+ return contain_argv_system(a, v) || contain_argv_places(a, v) || contain_argv_git_front(a, v);
 }
 
 /**
@@ -6028,6 +6045,11 @@ static int contain_is_root(const WpeContainView *v, const char *dir)
 
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir);
 static int contain_git_hold_name(WpeContainView *v, const char *path);
+static int contain_git_hold_in_writable(WpeContainView *v, const char *path, const char *name);
+
+/** The folder of a repository where git keeps one folder for each linked worktree. */
+#define CONTAIN_GIT_WORKTREES "worktrees"
+#define CONTAIN_WORKTREES_READ_WHAT "folder of worktrees"   /* the noun of the sentence a refused listing would say */
 
 /**
  * contain_git_form -Show one git folder as the view's kind allows.
@@ -6052,10 +6074,76 @@ static int contain_git_form(WpeContainView *v, const char *dir, int writable)
  }
  if (!writable)
   names = wpe_git_data_names();       /* the workspace itself holds the git data: one bind over it would hold the whole workspace */
- for (i = 0; names[i]; i++)
-  if (wpe_path_join(part, sizeof part, dir, names[i]) == 0 && contain_git_hold_name(v, part))
+ for (i = 0; names[i]; i++) {
+  if (wpe_path_join(part, sizeof part, dir, names[i]) != 0)
+   continue;
+  if (writable ? contain_git_hold_in_writable(v, part, names[i]) : contain_git_hold_name(v, part))
    return -1;
+ }
  return 0;
+}
+
+/**
+ * contain_git_hold_in_writable - Hold one read-only name of a git folder the view shows writable.
+ * @v: the view; @path: the name's place; @name: the name.
+ *
+ * What the user gets: the assistant adds a linked worktree, commits in it and removes it with no question.  The
+ * folder of the worktrees is therefore bound writable over itself (a mount point, so it cannot be renamed away)
+ * and what is in it at the start is held child by child (contain_git_worktrees_hold).
+ */
+static int contain_git_hold_in_writable(WpeContainView *v, const char *path, const char *name)
+{
+ struct stat st;
+
+ if (strcmp(name, CONTAIN_GIT_WORKTREES) == 0 && lstat(path, &st) == 0 && S_ISDIR(st.st_mode))
+  return contain_list_add_existing(&v->rw, path);
+ return contain_git_hold_name(v, path);
+}
+
+/** contain_list_names - Is @path itself, at its real place, listed in @l? */
+static int contain_list_names(const WpeContainList *l, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ size_t i;
+
+ if (!realpath(path, real))
+  return 0;
+ for (i = 0; i < l->n; i++)
+  if (strcmp(l->v[i], real) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_git_worktrees_hold - Hold read-only each linked worktree's own folder that was there.
+ * @v: the view; @common: a repository's shared git folder.  Return: 0, or -1 out of memory.
+ *
+ * Called once every git folder of the view has its form: the folder of a worktree the session works in (one
+ * inside the workspace) is shown writable by then, and is left so.  Nothing is done where the folder of the
+ * worktrees was not opened.
+ */
+static int contain_git_worktrees_hold(WpeContainView *v, const char *common)
+{
+ char folder[WPE_PATH_SIZE], part[WPE_PATH_SIZE];
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(CONTAIN_WORKTREES_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ DIR *d;
+ int rc = 0;
+
+ if (wpe_path_join(folder, sizeof folder, common, CONTAIN_GIT_WORKTREES) != 0 || !contain_list_names(&v->rw, folder))
+  return 0;
+ if (!(d = wpe_read_folder(folder, &ask, &o)))
+  return -1;       /* a worktree that cannot be listed cannot be held: no command starts over it */
+ while (rc == 0 && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
+      wpe_path_join(part, sizeof part, folder, e->d_name) != 0 || contain_list_names(&v->rw, part))
+   continue;
+  if (contain_git_hold_name(v, part))
+   rc = -1;
+ }
+ closedir(d);
+ return rc;
 }
 
 /**
@@ -6107,7 +6195,7 @@ static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
   if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 ||
       (S_ISLNK(st.st_mode) && !contain_git_name_listed(wpe_git_readonly_names(), e->d_name)))
    continue;       /* a link cannot be a bind destination: the watch sets it aside */
-  if (contain_git_hold_name(v, part))
+  if (contain_git_hold_in_writable(v, part, e->d_name))
    rc = -1;
  }
  closedir(d);
@@ -6204,6 +6292,42 @@ static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writab
  return 0;
 }
 
+/* The common folders of the repositories a view of this editor held: the door writes the settings of these only. */
+static WpeContainList contain_git_held;
+
+/**
+ * contain_git_held_keep - Remember the repository @e as one whose settings are held, when it lies in @held,
+ * the places the session may write.
+ *
+ * What the user gets: a .git file of the project that names another repository of his does not make that one
+ * the session's, so its settings are never written for it.
+ */
+static int contain_git_held_keep(const WpeContainView *v, const WpeGitEntry *e, const WpeContainList *held)
+{
+ if (e->kind == WPE_GIT_LINK || !contain_under_any(held, e->path) || !contain_git_may_show(v, e, e->common, held))
+  return 0;
+ return wpe_contain_list_add(&contain_git_held, e->common);
+}
+
+int wpe_contain_git_holds(const char *common)
+{
+ size_t i;
+
+ for (i = 0; i < contain_git_held.n; i++)
+  if (strcmp(contain_git_held.v[i], common) == 0)
+   return 1;
+ return 0;
+}
+
+/* Where the door to the editor is, "" for none. */
+static char contain_git_door[WPE_PATH_SIZE];
+
+void wpe_contain_git_door_set(const char *path)
+{
+ if (wpe_path_copy(contain_git_door, sizeof contain_git_door, path ? path : "") != 0)
+  contain_git_door[0] = '\0';
+}
+
 /** contain_git_hold_places - contain_git_entry for every repository @places hold; @held: all a session may write. */
 static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places, const WpeContainList *held)
 {
@@ -6216,7 +6340,9 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
   if (wpe_git_scan(places->v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], 1, held);
+   rc = contain_git_entry(v, &s.v[k], 1, held) || contain_git_held_keep(v, &s.v[k], held) ? -1 : 0;
+  for (k = 0; k < s.n && rc == 0; k++)
+   rc = contain_git_worktrees_hold(v, s.v[k].common);
   wpe_git_scan_free(&s);
  }
  return rc;
@@ -6577,7 +6703,9 @@ static int contain_git_place(WpeContainView *v, const WpeContainProfile *p, cons
  if (p->git_form == WPE_CONTAIN_FORM_COMMIT) {
   if (contain_git_form(v, gitdir, 1))
    return -1;
-  return strcmp(common, gitdir) != 0 ? contain_git_form(v, common, 1) : 0;
+  if (strcmp(common, gitdir) != 0 && contain_git_form(v, common, 1))
+   return -1;
+  return contain_git_worktrees_hold(v, common);
  }
  if (p->facts == WPE_CONTAIN_FACTS_REPO)
   return contain_list_add_existing(&v->ro, gitdir) || contain_list_add_existing(&v->ro, common) ? -1 : 0;
@@ -9922,6 +10050,128 @@ static int contain_view_helper_refused(WpeContainView *v, const WpeContainProfil
  return 1;
 }
 
+/* Said once when git cannot be run from the front's place, with the file it is. */
+#define CONTAIN_GIT_FRONT_NOT_FMT \
+ "[AI] %s does not run from another place, so the session is given it as it is: git works, and a change " \
+ "of the repository's settings is refused."
+
+static void contain_notes_add(const char *line, void *data);
+
+/**
+ * contain_front_starts - Does the git at @git run from where the front finds it?
+ * @bwrap: the wrapper; @front: the program shown in git's place; @git: the file `git` leads to; @path: the
+ * session's PATH, which a shim of the user's searches for the git behind it; @own: receives the folder git
+ * names as its own, "" when it names none.
+ * Return: 1 when `git --exec-path` through the front ends well.
+ *
+ * What the user gets: the front never breaks git.  One that finds its files beside itself (a relocatable
+ * build), or a shim that takes its own folder off PATH and would then find the front again, is left as it is.
+ */
+static int contain_front_starts(const char *bwrap, const char *front, const char *git, const char *path,
+                                char own[WPE_PATH_SIZE])
+{
+ char *program[3] = { (char *)git, (char *)"--exec-path", NULL };
+ char *env[2] = { wpe_fmt_dup("PATH=%s", path), NULL };
+ char folder[WPE_PATH_SIZE], out[CONTAIN_PROBE_OUT];
+ WpeContainView v;
+ WpeChildContain c;
+ char **argv = NULL, *slash;
+ int status = 0, ran;
+
+ own[0] = '\0';
+ memset(&v, 0, sizeof v);
+ v.bwrap = bwrap;
+ v.host_files = 1;
+ v.net = WPE_CONTAIN_NET_OFF;
+ v.streams = WPE_CONTAIN_STREAMS_OUT;
+ if (wpe_path_copy(v.git_over, sizeof v.git_over, git) == 0 &&
+     wpe_path_copy(v.git_front, sizeof v.git_front, front) == 0 &&
+     wpe_path_copy(folder, sizeof folder, git) == 0 && (slash = strrchr(folder, '/')) != NULL) {
+  *slash = '\0';
+  if (contain_list_add_existing(&v.ro, folder) == 0)      /* shown also where the folder is an emptied one */
+   argv = wpe_contain_ns_argv(&v, program);
+ }
+ wpe_contain_view_free(&v);
+ if (!argv || !env[0]) {
+  wpe_contain_env_free(argv);
+  free(env[0]);
+  return 0;
+ }
+ memset(&c, 0, sizeof c);
+ c.name = wpe_contain_probe.name;
+ c.prog = bwrap;
+ c.envp = env;
+ c.argv = argv;
+ c.core_zero = 1;
+ c.words_apart = 1;
+ ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status, "git through its front");
+ wpe_contain_env_free(argv);
+ free(env[0]);
+ if (!wpe_capture_succeeded(ran, status))
+  return 0;
+ out[strcspn(out, "\n")] = '\0';
+ if (out[0] == '/' && wpe_path_copy(own, WPE_PATH_SIZE, out) != 0)
+  own[0] = '\0';
+ return 1;
+}
+
+/**
+ * contain_git_inner - The second file of the git at @git in @own, the folder git names as its own.
+ * @inner: receives it, "" when there is none to show the front over.
+ *
+ * What the user gets: git puts that folder first on the PATH of all it starts, so an alias of the shell, a hook
+ * or `git flow init` finds this file and not the first one; without the front there their settings are refused.
+ * A file that is not the same program is left alone: @git may be a wrapper of the user's that starts it.
+ */
+static void contain_git_inner(const char *git, const char *own, char inner[WPE_PATH_SIZE])
+{
+ char path[WPE_PATH_SIZE];
+ struct stat outer, second;
+
+ inner[0] = '\0';
+ if (!own[0] || wpe_path_join(path, sizeof path, own, "git") != 0 || !realpath(path, inner) ||
+     strcmp(inner, git) == 0 || stat(git, &outer) != 0 || stat(inner, &second) != 0 ||
+     outer.st_size != second.st_size)
+  inner[0] = '\0';
+}
+
+/**
+ * contain_view_git_front - Name the git the session finds, and the front to show in its place.
+ * @v: the view of a hosted session; @path: the PATH its engine is given.
+ *
+ * Left as git is where there is no helper, no git, one inside the workspace, or one that does not run
+ * from the front's place; the last is said once.
+ */
+static void contain_view_git_front(WpeContainView *v, const char *path)
+{
+ static char tried[WPE_PATH_SIZE], own[WPE_PATH_SIZE];
+ static int starts;
+ char git[WPE_PATH_SIZE], said[WPE_PATH_SIZE + sizeof CONTAIN_GIT_FRONT_NOT_FMT], *found;
+
+ if (!v->hosted_check || !v->bwrap || !path || !(found = wpe_contain_resolve("git", path)))
+  return;
+ if (!realpath(found, git) || contain_under_any(&v->roots, git))
+  git[0] = '\0';
+ free(found);
+ if (!git[0])
+  return;
+ if (strcmp(tried, git) != 0) {
+  starts = contain_front_starts(v->bwrap, v->hosted_check, git, path, own);
+  if (wpe_path_copy(tried, sizeof tried, git) != 0)
+   tried[0] = '\0';
+  if (!starts) {
+   WPE_FMT_SHOWN(said, CONTAIN_GIT_FRONT_NOT_FMT, git);
+   contain_notes_add(said, NULL);
+  }
+ }
+ if (!starts || wpe_path_copy(v->git_front, sizeof v->git_front, v->hosted_check) != 0 ||
+     wpe_path_copy(v->git_over, sizeof v->git_over, git) != 0)
+  v->git_over[0] = '\0';
+ contain_git_inner(git, own, v->git_inner);
+ if (contain_under_any(&v->roots, v->git_inner) || (v->home[0] && contain_inside(v->git_inner, v->home)))
+  v->git_inner[0] = '\0';          /* where the session may write, or may not see its folder */
+}
+
 /**
  * contain_view_make - What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
@@ -9940,6 +10190,11 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
   return 0;
  if (p->view == WPE_CONTAIN_VIEW_HOST) {
   made = contain_view_host_files(v, p, spec, in);
+  if (!made && p->git_front && !v->refused_why) {
+   contain_view_git_front(v, in ? in->path : NULL);
+   if (v->git_over[0] && wpe_path_copy(v->git_door, sizeof v->git_door, contain_git_door) != 0)
+    v->git_door[0] = '\0';
+  }
   return made ? made : contain_view_pin(v);
  }
  contain_view_lock(v, p, sys);
@@ -11032,6 +11287,30 @@ static const char *const contain_git_work_env[] = {
 #define CONTAIN_GIT_SWITCH_ON "true"
 #define CONTAIN_GIT_DIR_ENTRY "GIT_DIR=%s"
 #define CONTAIN_GIT_TREE_ENTRY "GIT_WORK_TREE=%s"
+
+/* What a session's git on a copy of the settings is told: each name and its value, the hooks' folder first. */
+static const char *const contain_git_copy_env[][2] = {
+ { CONTAIN_GIT_SETTING_VALUE "0", NULL },
+ { CONTAIN_GIT_SETTING_KEY "0", "core.hooksPath" },
+ { CONTAIN_GIT_SETTING_KEY "1", "gc.auto" }, { CONTAIN_GIT_SETTING_VALUE "1", "0" },
+ { CONTAIN_GIT_SETTING_KEY "2", "maintenance.auto" }, { CONTAIN_GIT_SETTING_VALUE "2", "false" },
+ { CONTAIN_GIT_SETTING_COUNT, "3" },
+};
+
+/** wpe_contain_git_copy_settings - See we_contain.h. */
+int wpe_contain_git_copy_settings(const char *hooks)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof contain_git_copy_env / sizeof contain_git_copy_env[0]; i++) {
+  const char *name = contain_git_copy_env[i][0], *value = contain_git_copy_env[i][1];
+  const int failed = hooks ? setenv(name, value ? value : hooks, 1) : unsetenv(name);
+
+  if (failed)
+   return -1;
+ }
+ return 0;
+}
 
 /** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */
 static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
@@ -15560,6 +15839,12 @@ static void contain_tell_soon(void)
 {
  if (contain_told_fn && contain_notes && !contain_leaving)
   (void)wpe_timer_add(0, 0, contain_on_tell, NULL);
+}
+
+void wpe_contain_note(const char *line)
+{
+ contain_notes_add(line, NULL);
+ contain_tell_soon();
 }
 
 /** contain_told_path - The file that keeps lines for the next editor.  0, or -1 with no state folder. */

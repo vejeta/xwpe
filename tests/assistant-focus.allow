@@ -23,6 +23,7 @@ we_ai_ui.c ai_question_opens_in ai_question_go_to_place 1 Alt-A O, or a command 
 we_ai_ui.c ai_question_arm ai_question_go_to_place 1 his key (Alt-A O) or his click on the review arms the open question; nothing else calls it
 we_ai_ui.c ai_reply_turn ai_question_over 1 the end of the step whose question he answered
 we_ai_ui.c host_held_turn ai_question_over 1 the end of the hosted request he answered
+we_ai_ui.c git_question_held_turn ai_question_over 1 the end of the question of the session's git he answered
 we_ai_ui.c ai_approval_ask_shown ai_question_over 1 the approval he answered
 we_ai_ui.c ai_consent_gate ai_question_over 1 the first-use notice his Alt-A opened, answered no
 we_ai_ui.c ai_consent_accept ai_question_over 1 the same notice, answered yes
