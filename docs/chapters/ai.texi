@@ -2099,7 +2099,8 @@ index, which can hide new files, is taken out and said (the marks you had
 before are left).  A lock file (@file{index.lock}, @file{refs/heads/x.lock})
 left after every git of the command has ended is set aside, since it would
 stop your next git.  A lock that a running git of yours could hold stays, and
-one line names it; where the system does not show its processes (macOS, the
+one line names it.  A git in a network folder that does not answer counts only when that
+folder is a worktree of the repository.  Where the system does not show its processes (macOS, the
 BSDs) every new lock stays that way.  @file{refs/bisect} and @file{refs/rewritten} are let
 through only while a bisect or a rebase is on.  A changed @file{shallow} file
 is said, not changed: look at it before you rely on @command{git log} or

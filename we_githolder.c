@@ -17,7 +17,10 @@
 #define HOLDER_TABLE      "/proc"
 #define HOLDER_WHAT       "process table"
 #define HOLDER_GIT        "git"
-#define HOLDER_COMM_MAX   63                 /* the system cuts a program's name far below this */
+#define HOLDER_WORKTREE   "worktree of a repository"
+#define HOLDER_WORKTREES  "worktrees"        /* below the repository's folder: one folder for each linked worktree */
+#define HOLDER_BACKLINK   "gitdir"           /* in it: the file that names the worktree's .git */
+#define HOLDER_COMM_MAX  63                 /* the system cuts a program's name far below this */
 #define HOLDER_WORDS_MAX  (1024 * 1024)      /* a command line or an environment is read to here */
 
 /* The repository the lock belongs to, as its processes are compared with it. */
@@ -80,7 +83,65 @@ static int holder_is_folder(const Holder *h, const char *named, const char *cwd)
 
  if (named[0] == '/' ? wpe_path_copy(whole, sizeof whole, named) != 0 : wpe_path_join(whole, sizeof whole, cwd, named) != 0)
   return 0;
+ if (wpe_read_path_silent(whole))
+  return holder_inside(whole, h->common);          /* realpath would wait there for ever: the name alone is asked */
  return realpath(whole, real) != NULL && holder_inside(real, h->common);
+}
+
+/**
+ * holder_link_names - Does the linked worktree the repository keeps at @entry hold the folder @cwd, by its name alone?
+ * One written down relative to the repository cannot be told by its name, and counts.
+ */
+static int holder_link_names(const char *entry, const char *cwd)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(HOLDER_WORKTREE, WPE_PATH_SIZE);
+ WpeReadOutcome o;
+ char path[WPE_PATH_SIZE], *text, *end;
+ size_t len;
+ int is;
+
+ if (wpe_path_join(path, sizeof path, entry, HOLDER_BACKLINK) != 0 || !(text = wpe_read_text(path, &ask, &len, &o)))
+  return 0;
+ text[strcspn(text, "\n")] = '\0';
+ end = strrchr(text, '/');                         /* it names the .git of the worktree */
+ if (end)
+  *end = '\0';
+ is = text[0] != '/' || holder_inside(cwd, text);
+ free(text);
+ return is;
+}
+
+/** holder_worktree_names - Does the repository keep a linked worktree that holds the folder @cwd, by its name alone? */
+static int holder_worktree_names(const Holder *h, const char *cwd)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(HOLDER_WORKTREE);
+ WpeReadOutcome o;
+ char folder[WPE_PATH_SIZE], entry[WPE_PATH_SIZE];
+ struct dirent *e;
+ int is = 0;
+ DIR *d;
+
+ if (wpe_path_join(folder, sizeof folder, h->common, HOLDER_WORKTREES) != 0 || !(d = wpe_read_folder(folder, &ask, &o)))
+  return 0;
+ while (!is && (e = readdir(d)) != NULL)
+  is = e->d_name[0] != '.' && wpe_path_join(entry, sizeof entry, folder, e->d_name) == 0 && holder_link_names(entry, cwd);
+ closedir(d);
+ return is;
+}
+
+/**
+ * holder_stands_here - Does a git that stands in the folder @cwd work in the repository?
+ *
+ * What the user gets: a git of any project may stand in a network folder that has died.  The editor does not look
+ * into that folder, where it would hang with it, and compares its name with the repository's own worktrees.
+ */
+static int holder_stands_here(const Holder *h, const char *cwd)
+{
+ if (holder_inside(cwd, h->common))
+  return 1;
+ if (wpe_read_path_silent(cwd))
+  return holder_worktree_names(h, cwd);
+ return wpe_git_is_repo_of(cwd, h->common);
 }
 
 /**
@@ -147,8 +208,7 @@ static int holder_works_here(const Holder *h, long pid)
 
  if (WPE_FMT_WHOLE(path, HOLDER_TABLE "/%ld/cwd", pid) != WPE_FMT_OK || holder_link(path, cwd) != 0)
   return git && errno != ENOENT && errno != ESRCH && holder_may_be_his(pid);
- return (git && (holder_inside(cwd, h->common) || wpe_git_is_repo_of(cwd, h->common) ||
-                 holder_words_name(h, pid, "cmdline", "--git-dir", cwd))) ||
+ return (git && (holder_stands_here(h, cwd) || holder_words_name(h, pid, "cmdline", "--git-dir", cwd))) ||
         holder_words_name(h, pid, "environ", "GIT_DIR", cwd);
 }
 
