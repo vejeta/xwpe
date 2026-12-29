@@ -5478,7 +5478,85 @@ static long write_clock_ms(void)
  return((long)t.tv_sec * 1000L + (long)(t.tv_nsec / 1000000L));
 }
 
-/** write_asked_ms - Ask @path; @took becomes the longest answer so far.  Return: what @answers says. */
+/* The folders that gave the autosave no answer, each left alone for a while. */
+#define WRITE_UNHEARD_MAX        16
+#define WRITE_UNHEARD_FIRST_MS   5000L
+#define WRITE_UNHEARD_LONGEST_MS 300000L
+
+typedef struct
+{
+ char path[WPE_PATH_SIZE];     /* "": the place is free */
+ long pause;                   /* how long it is left alone this time, ms */
+ long until;                   /* the monotonic time from which it is asked again */
+} WriteUnheard;
+
+static WriteUnheard write_unheard[WRITE_UNHEARD_MAX];
+
+/** write_unheard_find - The record of @path, or NULL. */
+static WriteUnheard *write_unheard_find(const char *path)
+{
+ int i;
+
+ for (i = 0; i < WRITE_UNHEARD_MAX; i++)
+  if (write_unheard[i].path[0] != '\0' && strcmp(write_unheard[i].path, path) == 0)
+   return(&write_unheard[i]);
+ return(NULL);
+}
+
+/** write_unheard_place - A free record, or the one that would be asked again soonest. */
+static WriteUnheard *write_unheard_place(void)
+{
+ WriteUnheard *place = &write_unheard[0];
+ int i;
+
+ for (i = 0; i < WRITE_UNHEARD_MAX; i++)
+ {
+  if (write_unheard[i].path[0] == '\0')
+   return(&write_unheard[i]);
+  if (write_unheard[i].until < place->until)
+   place = &write_unheard[i];
+ }
+ return(place);
+}
+
+int wpe_write_unheard_paused(const char *path, long now_ms)
+{
+ const WriteUnheard *u = write_unheard_find(path);
+
+ return(u != NULL && now_ms < u->until);
+}
+
+int wpe_write_unheard_note(const char *path, long now_ms)
+{
+ WriteUnheard *u = write_unheard_find(path);
+ int first = (u == NULL);
+
+ if (!first)
+  u->pause = (u->pause < WRITE_UNHEARD_LONGEST_MS / 2 ? u->pause * 2 : WRITE_UNHEARD_LONGEST_MS);
+ else
+ {
+  u = write_unheard_place();
+  if (wpe_path_copy(u->path, sizeof u->path, path) != 0)
+  {
+   u->path[0] = '\0';
+   return(1);
+  }
+  u->pause = WRITE_UNHEARD_FIRST_MS;
+ }
+ u->until = now_ms + u->pause;
+ return(first);
+}
+
+void wpe_write_unheard_forget(const char *path)
+{
+ WriteUnheard *u = write_unheard_find(path);
+
+ if (u != NULL)
+  u->path[0] = '\0';
+}
+
+/** write_asked_ms - Ask @path; @took becomes the longest answer so far.  An answer ends the path's
+ * pause.  Return: what @answers says. */
 static int write_asked_ms(const char *path, int (*answers)(const char *folder, int ms), long *took)
 {
  long asked = write_clock_ms(), ms;
@@ -5487,6 +5565,8 @@ static int write_asked_ms(const char *path, int (*answers)(const char *folder, i
  ms = write_clock_ms() - asked;
  if (ms > *took)
   *took = ms;
+ if (yes)
+  wpe_write_unheard_forget(path);
  return(yes);
 }
 
@@ -5528,6 +5608,31 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
  if (took >= WRITE_SLOW_FOLDER_MS && write_end_asked != NULL && (*write_end_asked)() && write_end_keep != NULL)
   (*write_end_keep)();             /* the end came during the question: before the write, not inside it */
  return(0);
+}
+
+/** write_window_paused - Is the window's folder, or what its name leads to, being left alone?
+ * No call on the file system is made. */
+static int write_window_paused(const FENSTER *f, long now_ms)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (wpe_write_unheard_paused(f->dirct, now_ms))
+  return(1);
+ return(wpe_path_join(path, sizeof path, f->dirct, f->datnam) == 0 &&
+        wpe_write_unheard_paused(path, now_ms));
+}
+
+WpeAutosaveFolder wpe_write_autosave_folder(const FENSTER *f,
+                                            int (*answers)(const char *folder, int ms))
+{
+ char silent[WPE_PATH_SIZE];
+
+ if (f->dirct != NULL && write_window_paused(f, write_clock_ms()))
+  return(WPE_AUTOSAVE_SILENT_SAID);
+ if (!wpe_write_window_silent(f, answers, silent, sizeof silent))
+  return(WPE_AUTOSAVE_HEARD);
+ return(wpe_write_unheard_note(silent, write_clock_ms()) ? WPE_AUTOSAVE_SILENT
+                                                         : WPE_AUTOSAVE_SILENT_SAID);
 }
 
 /**

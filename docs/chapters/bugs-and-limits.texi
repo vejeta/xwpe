@@ -131,11 +131,13 @@ most wait on one folder.  When you press Save, Save As or File Manager again
 and the last one is ten seconds old, one more is sent, up to sixteen: the
 folder is then found again after it answers or is mounted anew.  Past sixteen
 a Save says to use Save As into a folder of this machine.  Opening a
-file, Quick Open, the start of the editor, an autosave and a list that holds a
+file, Quick Open, the start of the editor and a list that holds a
 link into the mount can still wait for it, and the editor takes no key until
-the mount answers or is unmounted.  With Autosave on, a key typed into a file
-of such a mount freezes the editor in the same way, and if the editor is then
-ended, what that window holds is lost.  The @file{.ESV} lines named when a signal
+the mount answers or is unmounted.  The autosave does not: the bottom row says
+once that its copy was not written, and the folder is then left alone for five
+seconds, a pause that doubles up to five minutes while it stays silent.  After
+a pause the next autosave asks again, and can hold your keys for two seconds.
+The @file{.ESV} lines named when a signal
 ends a copy that hangs are those of the copies already written.
 @item Scala hover/completion need an LTS JDK for Metals (auto-handled)
 Metals' presentation compiler (hover, completion, go-to-definition) runs on the
