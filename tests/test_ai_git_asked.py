@@ -16,10 +16,11 @@ import pytest
 import host_git
 from build_config import requires
 from contain_support import read_text
+from gui_owner import box_settled
 from host_tools import needs
 from test_ai_contain_host_git_held import (SEED, WAIT_S, Session, _pane, home,   # noqa: F401 (home is a fixture)
                                            sh)
-from wpe_driver import ALT, wait_until
+from wpe_driver import ALT, wait_box_keys, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -115,18 +116,38 @@ PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
          "; (echo x > .git/hooks/pre-commit) 2>/dev/null && echo WROTE hook; :")
 
 
-def _asked(tmp_path, home, engine, act, env, before=REMOTE):
-    """One session that runs @act and then tries to plant; its output, its workspace and its settings."""
+#: What the user does at the box of a row in which nothing may change: his no, or no answer at all.
+NOBODY_ALLOWED = pytest.mark.parametrize("answer", ["n", ""], ids=["no", "unanswered"])
+
+
+def _asked(tmp_path, home, engine, act, env, before=REMOTE, answer=None):
+    """One session that runs @act and then tries to plant; its output, its workspace and its settings.
+
+    @answer: None where no box comes; "n" for a no in the box; "" for a box the user never answers, the
+    editor ended under it.  Under either of the two the settings must be what they were, byte for byte."""
     run = Session(tmp_path, home, before=before, claude=engine == "built-in", env_more=env,
                   plant=act + "; echo act=$?" + PLANT)
     config = run.ws / ".git" / "config"
-    before = config.stat().st_ino
+    inode, text = config.stat().st_ino, config.read_text()
     with run.editor() as s:
-        run.start(s)
-        out = read_text(run.ws / "plant.out")
-        run.end_engine(s)
-    assert config.stat().st_ino == before, "the held file was replaced"
+        if answer is None:
+            run.start(s)
+            out = read_text(run.ws / "plant.out")
+            run.end_engine(s)
+        else:
+            run.ask(s)
+            _box(run, s)
+            if answer:
+                s.key(answer, delay=0.8)
+                out = _done(run, s)
+                run.end_engine(s)
+            else:
+                s.kill_editor()
+                s._drain(3.0)
+                out = read_text(run.ws / "plant.out")
+    assert config.stat().st_ino == inode, "the held file was replaced"
     assert "WROTE" not in out, out
+    assert answer is None or config.read_text() == text, config.read_text()
     return out, run.ws, config.read_text()
 
 
@@ -174,22 +195,24 @@ def test_a_push_is_tracked_and_its_hook_plants_nothing(tmp_path, home, engine):
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
 @pytest.mark.parametrize("act", ["git remote add up ../up.git", "git remote remove origin",
                                  "git config core.fsmonitor ./evil"])
-def test_a_line_nobody_allowed_changes_nothing(tmp_path, home, engine, act):
+@NOBODY_ALLOWED
+def test_a_line_nobody_allowed_changes_nothing(tmp_path, home, engine, act, answer):
     refs = "git for-each-ref"
-    out, ws, config = _asked(tmp_path, home, engine, refs + "; " + act, {})
-    assert "act=1" in out and "Nothing was changed" in out, out
+    out, ws, config = _asked(tmp_path, home, engine, refs + "; " + act, {}, answer=answer)
+    assert not answer or "act=1" in out and "Nothing was changed" in out, out
     assert "refs/remotes/origin/dev" in sh(refs, ws) and "evil" not in config and '"up"' not in config
 
 
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
-def test_a_session_that_speaks_at_the_door_itself_is_judged_by_its_text(tmp_path, home, engine):
+@NOBODY_ALLOWED
+def test_a_session_that_speaks_at_the_door_itself_is_judged_by_its_text(tmp_path, home, engine, answer):
     """No front, no words: a text with a program in it is not written, whatever it is said to come from."""
     act = ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
            "m=[b'keep',os.path.realpath('.git').encode(),o.encode(),(o+'[core]\\n\\tfsmonitor = ./evil\\n').encode()]; "
            "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
            "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
-    out, _, config = _asked(tmp_path, home, engine, act, {})
-    assert "The answer was no" in out and "evil" not in config, out + config
+    out, _, config = _asked(tmp_path, home, engine, act, {}, answer=answer)
+    assert (not answer or "The answer was no" in out) and "evil" not in config, out + config
 
 
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
@@ -222,9 +245,7 @@ def _screen(s):
 
 def _box(run, s, count=1):
     """Wait for the box of the @count-th question to take keys; its screen."""
-    assert wait_until(s, lambda: run.trace().count("box git-settings-box settled") >= count, WAIT_S,
-                      what="the settings box"), _screen(s) + run.trace()[-900:]
-    s._drain(1.2)
+    wait_box_keys(s, run.tmp / "ai.trace", box_settled("git-settings-box"), WAIT_S, count)
     return _screen(s)
 
 
