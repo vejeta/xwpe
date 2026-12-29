@@ -726,18 +726,33 @@ int wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m)
 }
 
 /**
- * wpe_seen_maybe_made_before - Can an object be older than a moment?  (we_seen.h)
+ * wpe_seen_birth_lies_before - Is the birth time an object has earlier than a moment?  (we_seen.h)
  *
  * What the user gets: a file of his that a command moved is not taken for the command's own because the system lets
- * its owner set the date it was made on, or keeps none.  A birth that only the kernel sets, or that can only go back,
- * and that lies after the moment settles it.  Elsewhere an old text is doubt enough: a move keeps the date of the text.
+ * its owner set the date it was made on.
  */
-int wpe_seen_maybe_made_before(const WpeSeen *s, const WpeSeenMoment *m)
+int wpe_seen_birth_lies_before(const WpeSeen *s, const WpeSeenMoment *m)
+{
+ return(wpe_seen_known(s) && wpe_seen_moment_known(m) && s->seen_has_birth && seen_stamp_before(&s->seen_birth, m));
+}
+
+/**
+ * wpe_seen_text_lies_before - Was the text of an object last written before a moment, by its own date?  (we_seen.h)
+ *
+ * What the user gets: a move from another disk makes a new file, with a new birth on every system, and keeps the date
+ * of the text.  A date in whole seconds that falls into the second of the moment can be from before it, and counts.
+ */
+int wpe_seen_text_lies_before(const WpeSeen *s, const WpeSeenMoment *m)
 {
  if (!wpe_seen_known(s) || !wpe_seen_moment_known(m)) return(0);
- if (s->seen_has_birth && seen_stamp_before(&s->seen_birth, m)) return(1);
- if (s->seen_has_birth && s->seen_birth_trust != WPE_SEEN_BIRTH_ANY_WAY) return(0);
+ if (s->seen_mtime.tv_nsec == 0) return(s->seen_mtime.tv_sec <= m->moment_at.tv_sec);
  return(seen_stamp_before(&s->seen_mtime, m));
+}
+
+/** wpe_seen_text_time - The date of the text, whole (we_seen.h). */
+void wpe_seen_text_time(const WpeSeen *s, struct timespec *at)
+{
+ *at = s->seen_mtime;
 }
 
 /** Can the birth time of these two looks only have gone back between them? */

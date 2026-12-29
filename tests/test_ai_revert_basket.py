@@ -19,7 +19,7 @@ import pytest
 import gui_owner
 import host_git
 from build_config import requires
-from seen_premise import BIRTHS, proves_age
+from seen_premise import BIRTHS, proves_age, reports_birth_time
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import ALT_X, Ws
 from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_until
@@ -364,9 +364,11 @@ def _loose_over_a_tracked_one(tmp_path, then="", remove=None):
 @BIRTH
 def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, birth, closed, sandbox):
     """His only copy: in an open folder it goes into the wastebasket and the old text is back, in a closed one, where no
-    row showed it, it stays.  So too where a birth time proves nothing or is not kept: the date of his text is old."""
+    row showed it, it stays.  So too where a birth time proves nothing.  Where none is kept only the date of his text is
+    old, which can be the run's doing: nothing is left standing for that, and it goes into the wastebasket."""
     ws = _loose_over_a_tracked_one(tmp_path, "; chmod 000 d" if closed else "")
     ws.env.update(BIRTHS[birth])
+    stays = closed and reports_birth_time(tmp_path, ws.env)
     if sandbox:
         del ws.env["XWPE_AI_CONTAIN_FORCE"]
     try:
@@ -375,7 +377,7 @@ def test_his_text_that_the_run_moved_over_a_tracked_file_is_kept(tmp_path, birth
             screen = _r(ws)
             text = (ws.dir / "d" / "a.txt").read_text()
             assert ALL not in screen, screen
-            if closed:
+            if stays:
                 assert text == HIS and "kept" in screen and not _in_basket(ws), screen
                 return
             assert text == "the old one\n" and _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
@@ -436,6 +438,10 @@ def test_his_text_stays_when_the_wastebasket_cannot_have_it(tmp_path, birth, why
     with ws.start():
         _review(ws)
         screen = _r(ws)
+        if why == "for-good" and not reports_birth_time(tmp_path, ws.env):      # in doubt it is put away, not left standing
+            assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+            assert _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+            return
         assert (ws.dir / "d" / "a.txt").read_text() == HIS, screen
         assert "reverted; 2 kept" in screen and ALL not in screen, screen
         assert "for good" not in _line_of_the_revert(ws.s), screen
@@ -457,6 +463,55 @@ def test_without_git_his_file_that_the_run_moved_over_another_is_kept_too(tmp_pa
         screen = _r(ws)
         assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
         assert HIS in _in_basket(ws).values(), "%s\n%s" % (_in_basket(ws), screen)
+
+
+# @scenario SC-ai-revert-basket-53
+@SECOND_DISK
+@pytest.mark.parametrize("how", ["mv {his} d/a.txt", "cp -p {his} d/a.txt"], ids=["mv", "written-into"])
+@pytest.mark.parametrize("remove", ["basket", "now"])
+@BIRTH
+def test_his_text_from_another_disk_over_a_file_is_kept(tmp_path, birth, remove, how):
+    """The move makes a new file here, or writes into the old one, and only the date of the text is from before the run.
+    The old text comes back with no question, and his is in the wastebasket, also when his File Manager deletes for good."""
+    with tempfile.TemporaryDirectory(prefix="xwpe-basket-", dir="/dev/shm") as shm:
+        his = os.path.join(shm, "a.txt")
+        with open(his, "w") as f:
+            f.write(HIS)
+        ws = _ws(tmp_path, how.format(his=his), remove=remove)
+        (ws.dir / "d").mkdir()
+        (ws.dir / "d" / "a.txt").write_text("the old one\n")
+        ws.commit("d/a.txt")
+        ws.env.update(BIRTHS[birth])
+        with ws.start():
+            _review(ws)
+            screen = _r(ws)
+            assert (ws.dir / "d" / "a.txt").read_text() == "the old one\n", screen
+            assert _in_basket(ws) == {"ws-reverted/d/a.txt": HIS}, screen
+            assert "1 older file in the wastebasket" in screen, screen
+
+
+# @scenario SC-ai-revert-basket-54
+def test_an_unpacked_archive_over_tracked_files_is_one_line(tmp_path):
+    """The run's own files with old dates cannot be told from his: a folder in the wastebasket, and one line for all.
+    A tracked file the run wrote into in the ordinary way does not go there."""
+    ws = _ws(tmp_path, "tar xf ../a.tar; echo run >> plain.txt")
+    names = ["f%d.txt" % i for i in range(8)]
+    (tmp_path / "in").mkdir()
+    for name in names:
+        (ws.dir / name).write_text("the old one\n")
+        (tmp_path / "in" / name).write_text("unpacked\n")
+        os.utime(str(tmp_path / "in" / name), (1000000000, 1000000000))
+    shutil.make_archive(str(tmp_path / "a"), "tar", str(tmp_path / "in"))
+    (ws.dir / "plain.txt").write_text("the old one\n")
+    ws.commit("plain.txt", *names)
+    with ws.start() as s:
+        _review(ws)
+        screen = _r(ws)
+        assert ALL in screen and "8 older files in the wastebasket" in screen, screen
+        assert {(ws.dir / n).read_text() for n in names + ["plain.txt"]} == {"the old one\n"}, screen
+        assert sorted(_in_basket(ws)) == ["ws-reverted/" + n for n in names], _in_basket(ws)
+        said = " ".join("\n".join(pane_text_with_history(s, ["and 3 more had dates"])).split())
+        assert said.count("from before the run") == 1, said
 
 
 def _killed_at(ws, hold, tmp_path):

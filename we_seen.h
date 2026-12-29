@@ -157,9 +157,12 @@ int  wpe_seen_moment_known(const WpeSeenMoment *m);
 /* 1 when the object of @s was made before @m, by a birth time only the kernel sets: whoever made it, it was not
    somebody who began after @m.  0 when it was made later, or the system does not tell. */
 int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
-/* 1 unless the dates of @s say that it was made after @m: also for a birth time its owner can set (macOS, the BSDs),
-   and by the date of its text where there is no birth time (OpenBSD).  Ask this before a text is written over. */
-int  wpe_seen_maybe_made_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* The two dates that speak for an object older than @m, and prove nothing: its birth, also one its owner can set (macOS,
+   the BSDs), and the date of its text, which a move from another disk keeps.  Ask them before a text is written over. */
+int  wpe_seen_birth_lies_before(const WpeSeen *s, const WpeSeenMoment *m);
+int  wpe_seen_text_lies_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* The date of the text of @s, for a caller that keeps it for later. */
+void wpe_seen_text_time(const WpeSeen *s, struct timespec *at);
 /* 1 when the system tells when the object of @s was made, so that a 0 of wpe_seen_made_before means "later". */
 int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);

@@ -3035,9 +3035,14 @@ int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
  return wpe_seen_made_before(look, &r->began);
 }
 
-int wpe_ckrec_may_be_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
+int wpe_ckrec_birth_before_run(const WpeCkRecord *r, const WpeSeen *look)
 {
- return wpe_seen_maybe_made_before(look, &r->began);
+ return wpe_seen_birth_lies_before(look, &r->began);
+}
+
+int wpe_ckrec_text_before_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_text_lies_before(look, &r->began);
 }
 
 /** wpe_ckrec_written_in_run - Was the object of this look changed after the run began (we_ai_ckrec.h)? */
