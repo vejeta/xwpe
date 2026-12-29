@@ -1062,6 +1062,30 @@ int wpe_read_path_silent(const char *path)
  }
 }
 
+/** read_link_silent - Does the entry @name of the folder @dirfd lead through a
+ * folder that does not answer?  An entry that is no link costs one call. */
+static int read_link_silent(int dirfd, const char *name)
+{
+ char target[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], way[WPE_PATH_SIZE];
+ ssize_t len;
+
+ if (read_folder_answers == NULL)
+  return(0);
+ len = readlinkat(dirfd, name, target, sizeof target - 1);
+ if (len < 0)
+  return(0);
+ target[len] = '\0';
+ if (target[0] == '/')
+  return(wpe_read_path_silent(target));
+ if (WPE_FMT_WHOLE(way, READ_SPELLING_PROC_FD "%d", dirfd) != WPE_FMT_OK)
+  return(0);
+ len = readlink(way, folder, sizeof folder - 1);   /* no /proc: the link is looked at as before */
+ if (len < 0)
+  return(0);
+ folder[len] = '\0';
+ return(!wpe_path_join(way, sizeof way, folder, target) && wpe_read_path_silent(way));
+}
+
 /**
  * wpe_read_folder - Open a folder to list it.
  * @path: the name; @ask: what the caller asks for; @o: the outcome.
@@ -1117,11 +1141,18 @@ int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
  * Lets a listing show a link as the file it points to (its size, its date,
  * whether it is a folder), asked of the folder's descriptor and the name like
  * wpe_read_entry_look.  A link whose target is gone has no target: the call
- * fails and the caller asks wpe_read_entry_look for the link itself.
+ * fails and the caller asks wpe_read_entry_look for the link itself.  So does
+ * a link into a folder that does not answer (ETIMEDOUT): it is listed as the
+ * link it is, and the listing does not sleep on it.
  * Return: 0, or -1 with errno set.
  */
 int wpe_read_entry_look_target(DIR *d, const char *name, WpeSeen *s)
 {
+ if (read_link_silent(dirfd(d), name))
+ {
+  errno = ETIMEDOUT;
+  return -1;
+ }
  return wpe_seen_look_listed(dirfd(d), name, 1, s);
 }
 

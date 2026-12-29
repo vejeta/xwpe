@@ -12,6 +12,7 @@ import shlex
 import signal
 import sys
 import termios
+import time
 
 import pytest
 
@@ -68,15 +69,20 @@ CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
 
 
-def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S):
+def _editor_over_dead_mount(tmp_path, monkeypatch, standing_in=None, life=MOUNT_LIFE_S, also=()):
     """A starter named wpe that mounts the folder at tmp_path/mnt and becomes the editor; the flag that kills it.
-    With @standing_in, the editor's working folder is that folder of the mount."""
+    With @standing_in, the editor's working folder is that folder of the mount.  Each name of @also is one more
+    mount of its own, killed by the same flag."""
     flag = tmp_path / "dead"
     (tmp_path / "mnt").mkdir()
     (tmp_path / "starter").mkdir()
     starter = tmp_path / "starter" / "wpe"
-    words = ["unshare", "-Urm", sys.executable, "-I", DEADFS, str(tmp_path / "mnt"), str(flag),
-             str(int(gui_owner.scaled(life))), "--"]
+    serve = [sys.executable, "-I", DEADFS]
+    lasts = str(int(gui_owner.scaled(life)))
+    words = ["unshare", "-Urm"] + serve + [str(tmp_path / "mnt"), str(flag), lasts, "--"]
+    for name in also:
+        (tmp_path / name).mkdir()
+        words += serve + [str(tmp_path / name), str(flag), lasts, "--"]
     if standing_in is not None:
         words += ["/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", str(tmp_path / "mnt" / standing_in)]
     words.append(os.path.abspath(wpe_driver.WPE_BIN))
@@ -1281,4 +1287,57 @@ def test_breakpoints_in_silent_folders_cost_the_debugger_one_wait(tmp_path, monk
         assert wait_until(w, stopped, END_DEADLINE_S, what="the stop in the program"), _screen(w)
         w.key(CTRL_G, "q", delay=1.0)
         w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+CTRL_P = "\x10"                    # Quick Open
+SEVEN_MORE = ["mnt%d" % number for number in range(2, 9)]   # beside mnt: eight in all
+WALK_WAIT_S = 20                   # a red walk is timed, not cut short
+
+
+def _seconds_to_show(w, needle, seconds):
+    """How long until @needle is on the screen, at most @seconds."""
+    begun = time.monotonic()
+    while needle not in "\n".join(w.display(drain=KEY_LOOK_S)):
+        assert time.monotonic() - begun < gui_owner.scaled(seconds), "%r never shown\n%s" % (needle, _screen(w))
+    return time.monotonic() - begun
+
+
+@dead_mount
+def test_quick_open_waits_once_for_many_dead_mounts_and_says_so(tmp_path, monkeypatch):
+    """Eight mounts of the project are dead: the list comes after one wait, not eight, and says what it lacks."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE)
+    (tmp_path / "wanted.txt").write_text("x\n")
+    with _session(tmp_path, "local.txt", env={"XWPE_KEYS": "modern"}) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(CTRL_P, delay=0.1)
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        assert "folder not answering" in _screen(w), _screen(w)
+        w.key(ESC, delay=0.5)
+        w.key(CTRL_P, delay=0.1)               # and once more: already known silent
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(1.0), "again: %.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_the_file_manager_lists_a_local_folder_that_holds_dead_mounts(tmp_path, monkeypatch):
+    """A local folder with two dead mounts and a link into one is listed after one wait, and takes keys."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE[:1])
+    os.symlink("mnt/a.txt", tmp_path / "link.txt")
+    (tmp_path / "wanted.txt").write_text("x\n")
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(F3, delay=0.1)
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=0.5)
+        _type_into(w, "STILL")
+        w.key(ALT_X)
+        w.key("n")
         assert _ended_with(w) == 0, _screen(w)

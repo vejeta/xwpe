@@ -12,6 +12,7 @@
    after it closes, as for every box. */
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +66,7 @@ typedef struct {
  size_t nfiles;
  int files_loaded;
  int files_cut;                 /* the walk stopped at the cap: the list is partial */
+ int files_unheard;             /* a folder did not answer: the list is without it */
  char *wins[MAXEDT + 1];
  int win_slot[MAXEDT + 1];
  size_t nwins;
@@ -194,7 +196,8 @@ static void palette_add_entry(Palette *p, DIR *d, const char *dir, const char *n
  * @folders, @nfolders: the queue of folders still to look through.
  *
  * A folder that cannot be read is skipped without a word: the list is what
- * the user can reach.  The top folder is the user's own; a link met below it
+ * the user can reach.  One that does not answer is skipped too, and the box
+ * says so: its files are there, only not now.  The top folder is the user's own; a link met below it
  * is a link, and is never entered.
  */
 static void palette_read_folder(Palette *p, const char *dir, char **folders,
@@ -207,7 +210,11 @@ static void palette_read_folder(Palette *p, const char *dir, char **folders,
  DIR *d = wpe_read_folder(dir[0] == '\0' ? "." : dir, dir[0] == '\0' ? &top : &below, &how);
 
  if (d == NULL)
+ {
+  if (how.why == WPE_READ_REFUSED_BY_SYSTEM && how.err == ETIMEDOUT)
+   p->files_unheard = 1;
   return;
+ }
  while (!p->files_cut && (e = readdir(d)) != NULL)
   palette_add_entry(p, d, dir, e->d_name, folders, nfolders);
  closedir(d);
@@ -393,6 +400,8 @@ static const char *palette_title(const Palette *p)
    return("Symbols (list cut)");
   return("Symbols");
  }
+ if (p->files_unheard)
+  return("Quick open (folder not answering, left out)");
  if (p->files_cut)
   return("Quick open (list cut)");
  return("Quick open");

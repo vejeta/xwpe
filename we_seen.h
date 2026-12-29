@@ -126,8 +126,11 @@ int  wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s);
 /* The same for a listed entry: a mount point is shown as the kernel holds it, so a
    list of the folder above a dead mount does not wait for that mount. */
 int  wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s);
-/* 1 when the name is a mount point, told without a word to the mount; 0 where the system cannot tell that. */
+/* 1 when the name is a mount point, told without a word to the mount; 0 where the system cannot tell that.
+   Without statx the name is looked up in the table of mounts: an absolute one with AT_FDCWD only. */
 int  wpe_seen_is_mount_point(int dirfd, const char *leaf);
+/* Hand every mount point of the system's table to @each; no mount is asked anything. */
+void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data);
 void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);
 void wpe_seen_forget(WpeSeen *s);

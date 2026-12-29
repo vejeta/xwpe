@@ -19,6 +19,8 @@
 
 #include "we_child.h"
 #include "we_far.h"
+#include "we_path.h"
+#include "we_seen.h"
 #include "we_testseam.h"
 
 /** One question on its way: the folder, the child that asks and where its byte comes. */
@@ -39,6 +41,12 @@ typedef struct {
 #define FAR_LOOK_MAX    3
 #define FAR_ASKED_MAX   16
 #define FAR_AGAIN_MS    10000L
+/* The editor's own looks.  A folder that takes longer than FAR_FIRST_MS may be one
+   of several dead mounts, so the mounts beside it are asked inside the same wait;
+   one with a child left less than FAR_JUST_MS ago is waited for FAR_KNOWN_MS only. */
+#define FAR_FIRST_MS    100
+#define FAR_JUST_MS     4000L
+#define FAR_KNOWN_MS    60
 static far_ask_t far_stuck[FAR_STUCK_MAX];
 
 /** What sends the signal to a child that did not answer. */
@@ -165,6 +173,36 @@ static int far_held(const char *path, int *newest, int *used)
  return(held);
 }
 
+/**
+ * far_key - The one spelling @path is remembered by, without looking at it.
+ * @path: a folder; @key: room for the spelling, WPE_PATH_SIZE bytes.
+ *
+ * What the user gets: "sub", "./sub/" and the whole name are one folder, so what
+ * one walk learned about it the next one knows.
+ * Return: @key, or @path when the whole name cannot be told.
+ */
+static const char *far_key(const char *path, char *key)
+{
+ const char *name = path;
+ char here[WPE_PATH_SIZE];
+ size_t len;
+
+ while (name[0] == '.' && name[1] == '/')
+  name += 2;
+ if (name[0] == '/')
+ {
+  if (wpe_path_copy(key, WPE_PATH_SIZE, name))
+   return(path);
+ }
+ else if (getcwd(here, sizeof here) == NULL ||
+          (strcmp(name, ".") == 0 || name[0] == '\0' ? wpe_path_copy(key, WPE_PATH_SIZE, here)
+                                                     : wpe_path_join(key, WPE_PATH_SIZE, here, name)))
+  return(path);
+ for (len = strlen(key); len > 1 && key[len - 1] == '/'; len--)
+  key[len - 1] = '\0';
+ return(key);
+}
+
 /** far_is_spent - Is a folder with @held children, @used places being taken in
  * all, past sending even a request of the user's? */
 static int far_is_spent(int held, int used)
@@ -187,8 +225,9 @@ static long far_again_ms(void)
 /** far_take_stuck - When no child is to be sent for @path, move the newest one
  * that waits there into @a to be waited for again.  @asked: the user asked for
  * this.  Return: 1 when it did, 0 to send one. */
-static int far_take_stuck(const char *path, int asked, far_ask_t *a)
+static int far_take_stuck(const char *key, int asked, far_ask_t *a)
 {
+ const char *path = key;
  int newest, used;
  int held = far_held(path, &newest, &used);
 
@@ -203,8 +242,9 @@ static int far_take_stuck(const char *path, int asked, far_ask_t *a)
 
 int wpe_far_asks_no_more(const char *path)
 {
+ char key[WPE_PATH_SIZE];
  int newest, used;
- int held = far_held(path, &newest, &used);
+ int held = far_held(far_key(path, key), &newest, &used);
 
  return(far_is_spent(held, used));
 }
@@ -213,8 +253,10 @@ int wpe_far_asks_no_more(const char *path)
  * when @asked.  Return: 0 when nobody could be sent. */
 static int far_ask_begin(const char *path, int asked, far_ask_t *a)
 {
+ char key[WPE_PATH_SIZE];
  int p[2];
 
+ path = far_key(path, key);
  if (far_take_stuck(path, asked, a))
   return(1);
  if (pipe(p) != 0)
@@ -372,10 +414,117 @@ int wpe_far_answers_asked(const char *path, int ms)
  return(yes);
 }
 
+/** far_just_silent - Was a child left waiting on @path only a moment ago? */
+static int far_just_silent(const char *path)
+{
+ char key[WPE_PATH_SIZE];
+ int newest, used;
+
+ if (far_held(far_key(path, key), &newest, &used) == 0)
+  return(0);
+ return(far_clock_ms() - far_stuck[newest].sent < FAR_JUST_MS);
+}
+
+/** The question that found its folder slow, and the mounts to be asked beside it. */
+typedef struct {
+ const char *key;                /* the folder asked about, as far_key spells it */
+ char here[WPE_PATH_SIZE];       /* the working folder */
+ int listed;                     /* @key is itself a mount point */
+ far_ask_t *a;
+ int n;
+} far_beside_t;
+
+/** far_is_beside - Is @point a mount a walk may meet with @b's folder: below
+ * the working folder, or in the same folder as it? */
+static int far_is_beside(const far_beside_t *b, const char *point)
+{
+ size_t here = strlen(b->here);
+ size_t above = (size_t)(strrchr(b->key, '/') - b->key) + 1;
+
+ if (strncmp(point, b->here, here) == 0 && point[here] == '/')
+  return(1);
+ return(strncmp(point, b->key, above) == 0 && strchr(point + above, '/') == NULL && point[above] != '\0');
+}
+
+/** far_note_listed - wpe_seen_mounts: is the folder asked about a mount point? */
+static void far_note_listed(const char *point, void *data)
+{
+ far_beside_t *b = data;
+
+ if (strcmp(point, b->key) == 0)
+  b->listed = 1;
+}
+
+/** far_send_beside - wpe_seen_mounts: send a child to @point when it is beside
+ * the folder asked about and nothing is known about it yet. */
+static void far_send_beside(const char *point, void *data)
+{
+ far_beside_t *b = data;
+ int newest, used;
+
+ if (b->n >= WPE_FAR_ASK_MAX || strcmp(point, b->key) == 0 || !far_is_beside(b, point) ||
+     far_held(point, &newest, &used) > 0)
+  return;
+ if (far_ask_begin(point, 0, &b->a[b->n]))
+  b->n++;
+}
+
+/** far_first_waits - far_collect: is the folder that was asked about still waited for? */
+static int far_first_waits(void *data)
+{
+ const far_ask_t *first = data;
+
+ return(first->path != NULL);
+}
+
+/**
+ * far_ask_with_mounts - wpe_far_answers for a folder nothing is known about.
+ * @path: the folder; @ms: the whole wait.
+ *
+ * What the user gets: a project with several dead mounts costs a walk one wait,
+ * not one for each: when a mount point is slow to answer, the mounts beside it
+ * are asked inside the same wait.  A folder that answers costs one child.
+ * Return: 1 when it answered.
+ */
+static int far_ask_with_mounts(const char *path, int ms)
+{
+ far_ask_t a[WPE_FAR_ASK_MAX];
+ char answered[WPE_FAR_ASK_MAX];
+ char key[WPE_PATH_SIZE];
+ far_beside_t b;
+ int i;
+
+ memset(answered, 0, sizeof answered);
+ a[0].path = NULL;
+ if (!far_ask_begin(path, 0, &a[0]))
+  return(1);
+ far_collect(a, 1, FAR_FIRST_MS, answered, NULL, NULL);
+ b.key = far_key(path, key);
+ b.listed = 0;
+ b.a = a;
+ b.n = 1;
+ if (a[0].path != NULL && b.key[0] == '/' && getcwd(b.here, sizeof b.here) != NULL)
+ {
+  wpe_seen_mounts(far_note_listed, &b);
+  if (b.listed)
+   wpe_seen_mounts(far_send_beside, &b);
+ }
+ if (a[0].path != NULL)
+  far_collect(a, b.n, ms - FAR_FIRST_MS, answered, far_first_waits, &a[0]);
+ for (i = 0; i < b.n; i++)
+  if (a[i].path != NULL)
+   far_leave(&a[i]);
+ return(answered[0]);
+}
+
 int wpe_far_answers(const char *path, int ms)
 {
  char yes;
 
+ if (ms > FAR_KNOWN_MS && far_just_silent(path))
+  ms = FAR_KNOWN_MS;                        /* one that came back answers well inside it */
+ else if (ms > FAR_FIRST_MS)
+  return(far_ask_with_mounts(path, ms));
  wpe_far_answers_each(&path, 1, ms, &yes);
  return(yes);
 }
