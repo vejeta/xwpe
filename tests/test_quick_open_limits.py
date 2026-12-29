@@ -22,7 +22,7 @@ from mode_premise import folder_mode_is_obeyed  # noqa: E402
 from procinfo import command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
                              _seconds_to_show, _session, dead_mount)
-from test_far_walks import _editor, _editor_over_mounts, _leave, _walkers  # noqa: E402
+from test_far_walks import _editor, _editor_over_mounts, _leave, _server_of, _walkers  # noqa: E402
 from wpe_driver import wait_screen, wait_until  # noqa: E402
 
 DOWN = "\x1b[B"
@@ -287,6 +287,73 @@ def test_the_editor_stopped_and_resized_during_the_walk(tmp_path, monkeypatch):
         _seconds_to_show(w, "mnt/a.txt", WALK_WAIT_S)
         assert wait_until(w, lambda: "Quick open" in _screen(w) and "reading" not in _screen(w)
                           and NOT_ANSWERING not in _screen(w), WALK_WAIT_S, what="the end"), _screen(w)
+        _leave(w)
+
+
+def _enter_while_the_mount_answers(w, tmp_path):
+    """Enter, and in the same moment the mount "mt" gives the names it had held back."""
+    server = _server_of(w, tmp_path, "mt")
+    w.key("\r", delay=0)
+    os.kill(server, signal.SIGUSR2)
+
+
+def _held_mount_beside(tmp_path, monkeypatch, *names):
+    """A project of the files sub/@names and a mount "mt", which holds a.txt; its flag."""
+    (tmp_path / "sub").mkdir()
+    for name in names:
+        (tmp_path / "sub" / name).write_text("text of %s\n" % name)
+    return _editor_over_mounts(tmp_path, monkeypatch, ["mt"])["mt"]
+
+
+@dead_mount
+def test_enter_opens_the_row_seen_and_not_one_that_comes_after(tmp_path, monkeypatch):
+    """The list shows the one match there is; the better one comes with his Enter."""
+    flag = _held_mount_beside(tmp_path, monkeypatch, "a.txt")
+    with _editor(tmp_path) as w:
+        _ready(w)
+        flag.write_text("hold")
+        w.key(CTRL_P, delay=0.3)
+        w.key("/a.txt", delay=0.5)
+        shown = _screen(w)
+        assert "x sub/a.txt" in shown and "mt/a.txt" not in shown and "reading" in shown, shown
+        _enter_while_the_mount_answers(w, tmp_path)
+        assert wait_screen(w, "text of a.txt", ONE_WAIT_S), _screen(w)
+        w.key(CTRL_P, delay=0.8)
+        w.key("/a.txt", delay=0.5)
+        shown = _screen(w)
+        assert 0 < shown.find("mt/a.txt") <shown.find("sub/a.txt"), "not the better one\n" + shown
+        _leave(w)
+
+
+@dead_mount
+def test_enter_waits_for_the_match_that_is_not_there_yet(tmp_path, monkeypatch):
+    """Nothing matches when he presses Enter: the name that comes a moment later is opened."""
+    flag = _held_mount_beside(tmp_path, monkeypatch, "b.txt")
+    with _editor(tmp_path) as w:
+        _ready(w)
+        flag.write_text("hold")
+        w.key(CTRL_P, delay=0.3)
+        w.key("mt/a.txt", delay=0.5)
+        assert "Nothing matches yet" in _screen(w), _screen(w)
+        w.key("\r", delay=0.8)
+        assert "Nothing matches yet" in _screen(w), "the box stays while more may come\n" + _screen(w)
+        _enter_while_the_mount_answers(w, tmp_path)
+        assert wait_screen(w, "alpha one", ONE_WAIT_S), _screen(w)
+        _leave(w)
+
+
+@dead_mount
+@pytest.mark.parametrize("at_once", ["zz2.txt\r", "\x10zz2.txt\r"], ids=["name", "key and name"])
+def test_a_name_and_enter_typed_in_one_go(tmp_path, monkeypatch, at_once):
+    """The whole of what he typed decides, not the letters that were drawn first."""
+    flag = _held_mount_beside(tmp_path, monkeypatch, "zz1.txt", "zz2.txt", "zz3.txt")
+    with _editor(tmp_path) as w:
+        _ready(w)
+        flag.write_text("hold")
+        if not at_once.startswith(CTRL_P):
+            w.key(CTRL_P, delay=0.3)
+        w.key(at_once, delay=0.3)
+        assert wait_screen(w, "text of zz2.txt", ONE_WAIT_S), _screen(w)
         _leave(w)
 
 

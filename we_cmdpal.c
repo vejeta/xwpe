@@ -759,13 +759,15 @@ static int palette_is_text_key(int c)
  * palette_enter - Enter was pressed.
  * @p: the palette.
  *
- * What the user gets: a name typed faster than a slow disk is read is still
- * opened.  Enter waits a moment for the rest of the files, and while more may
- * come and nothing matches, the box stays open.
+ * What the user gets: the row he sees marked is the one that opens, however
+ * many files are still to come.  The matches are ranked for all he typed and
+ * drawn after each key, so those here are the ones on the screen.  A name typed
+ * faster than a slow disk is read is still opened: where nothing matches yet,
+ * Enter waits a moment, and while more may come the box stays open.
  */
 static int palette_enter(Palette *p)
 {
- if (p->mode != WPE_PALETTE_FILES || !palette_reading(p))
+ if (p->mode != WPE_PALETTE_FILES || p->nmatch > 0 || !palette_reading(p))
   return(PALETTE_CHOSEN);
  (void)wpe_walk_settle(p->walk, PALETTE_ENTER_MS);
  palette_take_files(p);
@@ -851,7 +853,8 @@ static void palette_run_file(Palette *p)
  const char *rest;
  char typed[PALETTE_INPUT_MAX];
  int line, col, how;
- char *path = wpe_walk_names(p->walk, &p->ntexts)[p->order[p->sel]];
+ /* As ranked: a name that came since would move the others when sorted in. */
+ char *path = (char *)p->texts[p->order[p->sel]];
  FENSTER *opened;
 
  wpe_palette_mode(p->input, &rest);
