@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
+  the review's commit and the assistant's git work now use the name and address
+  your own git would use; before, they could commit as somebody else without a
+  word.  Only the name and address settings are taken from them, nothing that
+  runs a program.  Rows: tests/test_ai_contain_identity.py.
 * On macOS and the BSDs, and on Linux when it came from another disk, r wrote an
   old text over a file of yours that a command had moved in its place, and only
   the way back still had yours.  Your file goes into the wastebasket first, or

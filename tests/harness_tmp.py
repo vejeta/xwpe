@@ -533,6 +533,170 @@ def sweep(parent, maker_pid=None):
 
 
 # ----------------------------------------------------------------------
+# What the processes of one user share
+# ----------------------------------------------------------------------
+
+SHARED_PREFIX = "xwpe-s-"
+SHARED_NEW = ".new-"                    # a folder being made: never taken for a whole one
+SHARED_MODE = 0o700
+
+
+def _open_shared_lock(lock_path):
+    """Open (or make) the lock file of a shared folder, or None when the name
+    is not a regular file of this user: a link there is not followed."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    try:
+        handle = os.open(lock_path, flags, LOCK_MODE)
+    except OSError:
+        return None
+    info = os.fstat(handle)
+    if not _is_regular(info) or not _is_mine(info):
+        os.close(handle)
+        return None
+    return handle
+
+
+def _hold_shared_lock(lock_path):
+    """A handle that holds the shared lock of @lock_path, or None.  The last
+    user may remove the file between the open and the lock: then again."""
+    for _ in range(ROOT_ATTEMPTS_MAX):
+        handle = _open_shared_lock(lock_path)
+        if handle is None:
+            return None
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+        except OSError:
+            os.close(handle)
+            return None
+        if _still_names_handle(lock_path, handle):
+            return handle
+        os.close(handle)
+    return None
+
+
+def _nobody_else_holds(lock_path, handle):
+    """True when @handle now holds the only lock of @lock_path."""
+    try:
+        _lock_file(handle)
+    except OSError:
+        return False
+    return _still_names_handle(lock_path, handle)
+
+
+def _remove_shared(path):
+    """Remove the shared folder @path and what was left half made beside it;
+    the caller holds the only lock."""
+    parent, name = os.path.split(path)
+    for found in os.listdir(parent):
+        if found == name or found.startswith(name + SHARED_NEW):
+            _remove_dead_folder(os.path.join(parent, found))
+
+
+def _drop_if_unused(path, handle):
+    """Close @handle, and before that remove @path and its lock file when no
+    other process holds it."""
+    lock_path = path + LOCK_SUFFIX
+    try:
+        if _nobody_else_holds(lock_path, handle):
+            _remove_shared(path)
+            os.unlink(lock_path)
+    except OSError:
+        pass                    # kept: the next user checks it, or sweeps it
+    finally:
+        os.close(handle)
+
+
+def _sweep_shared(parent, kind_prefix, keep):
+    """Remove this user's shared folders of one kind that no process uses (a
+    killed session's, of a list that has changed since)."""
+    for name in os.listdir(parent):
+        path = os.path.join(parent, name[:-len(LOCK_SUFFIX)])
+        if not name.startswith(kind_prefix) or not name.endswith(LOCK_SUFFIX) or path == keep:
+            continue
+        handle = _open_shared_lock(path + LOCK_SUFFIX)
+        if handle is not None:
+            _drop_if_unused(path, handle)
+
+
+def _make_shared(path, fill):
+    """Make @path whole: @fill writes into a folder of its own name, which is
+    then renamed into place.  Of two that make it at once, one wins."""
+    made = tempfile.mkdtemp(prefix=os.path.basename(path) + SHARED_NEW, dir=os.path.dirname(path))
+    try:
+        fill(made)
+        os.rename(made, path)
+    except OSError:
+        if not os.path.isdir(path):
+            raise
+    finally:
+        if os.path.lexists(made):
+            _remove_tree_forced(made)
+
+
+def _is_private_folder(path):
+    """True when @path is a folder (no link) of this user that nobody else can
+    write into."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and _is_mine(info) and not info.st_mode & 0o022
+
+
+class Shared(object):
+    """A folder several processes of one user read, held by this one until
+    close(); the last holder removes it."""
+
+    def __init__(self, path, handle):
+        self.path = path
+        self._handle = handle
+        self._pid = os.getpid()
+
+    def close(self):
+        """Give the folder up.  A forked child leaves its parent's hold alone.
+        A process that ends without this keeps nothing held: the kernel drops
+        the lock, and the next user takes the folder over or sweeps it."""
+        if self._handle is None or os.getpid() != self._pid:
+            return
+        handle, self._handle = self._handle, None
+        _drop_if_unused(self.path, handle)
+
+
+def shared(kind, content, fill, is_whole, parent=None):
+    """The folder of @kind for the list @content (a digest), made once for all
+    processes of this user in @parent and held by the caller.
+
+    @fill(folder) writes it; @is_whole(folder) says whether it holds exactly
+    what it must.  A folder that does not is made again when nobody else uses
+    it.  Returns a Shared, or None when no folder here can be trusted (another
+    user's, a link, writable by others, damaged and in use): the caller then
+    makes a private one."""
+    parent = parent or BULK_PARENT
+    prefix = "%s%d-%s-" % (SHARED_PREFIX, _my_uid(), kind)
+    path = os.path.join(parent, prefix + content)
+    lock_path = path + LOCK_SUFFIX
+    handle = _hold_shared_lock(lock_path)
+    if handle is None:
+        return None
+    try:
+        _sweep_shared(parent, prefix, path)
+        if os.path.lexists(path) and not (_is_private_folder(path) and is_whole(path)):
+            if not _is_private_folder(path) or not _nobody_else_holds(lock_path, handle):
+                os.close(handle)
+                return None
+            _remove_shared(path)
+            fcntl.flock(handle, fcntl.LOCK_SH)
+        if not os.path.lexists(path):
+            _make_shared(path, fill)
+        if _is_private_folder(path) and is_whole(path):
+            return Shared(path, handle)
+    except OSError:
+        pass
+    os.close(handle)
+    return None
+
+
+# ----------------------------------------------------------------------
 # What one process holds
 # ----------------------------------------------------------------------
 

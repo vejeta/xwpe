@@ -420,3 +420,153 @@ def test_repositories_below_the_workspace_that_agree_get_the_identity(tmp_path, 
     outs, trace, ws = run(tmp_path, home, [GIT_MARK + HANDED + "; true"],
                           setup=lambda w: _repo(w / "sub"))
     assert outs[0].strip().splitlines()[0] == "2", "the identity was not handed: " + outs[0]
+
+
+# ---- settings of git the user exported (GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS) ---------------
+
+WITH_AUTHOR = CONFIGURED + "[author]\n\tname = %s\n" % EXPORTED_NAME
+
+
+def counted(*pairs):
+    """The environment form of git's settings: GIT_CONFIG_COUNT and its numbered names."""
+    env = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for i, (key, value) in enumerate(pairs):
+        env.update({"GIT_CONFIG_KEY_%d" % i: key, "GIT_CONFIG_VALUE_%d" % i: value})
+    return env
+
+
+EXPORTED_SETTINGS = {
+    "count-blank-author": counted(("author.name", "")),
+    "count-blank-over-project": counted(("author.name", "")),
+    "count-address": counted(("user.email", OTHER_EMAIL)),
+    "count-capitals": counted(("User.Email", OTHER_EMAIL)),
+    "count-last-wins": counted(("user.email", REPO_EMAIL), ("user.email", OTHER_EMAIL)),
+    "count-committer": counted(("committer.email", OTHER_EMAIL)),
+    "parameters": {"GIT_CONFIG_PARAMETERS": "'user.email'='%s'" % OTHER_EMAIL},
+    "parameters-one-word": {"GIT_CONFIG_PARAMETERS": "'user.email=%s'" % OTHER_EMAIL},
+    "parameters-quoted": {"GIT_CONFIG_PARAMETERS": "'core.abbrev'='12' 'user.name'='O'\\''Neil'"},
+    "parameters-over-count": dict(counted(("user.email", REPO_EMAIL)),
+                                  GIT_CONFIG_PARAMETERS="'user.email'='%s'" % OTHER_EMAIL),
+    "exported-name-over-count": dict(counted(("author.name", "")), GIT_AUTHOR_NAME="Said Aloud"),
+}
+
+
+def own_git_answer(ws, home, settings):
+    """author name|email|committer name|email that the user's own git gives in @ws with @settings exported."""
+    env = dict(_clean_env(home), XDG_CONFIG_HOME="", **settings)
+    who = []
+    for which in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        done = host_git.run(["-C", str(ws), "var", which], env=env, timeout=30, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+        assert done.returncode == 0, done.stderr
+        name, rest = done.stdout.split(" <", 1)
+        who += [name, rest.split(">", 1)[0]]
+    return "|".join(who)
+
+
+def _c_env(home, settings):
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    env.update(HOME=home, XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1")
+    env.update(settings)
+    return env
+
+
+# @scenario SC-ai-contain-identity-env-settings
+@pytest.mark.parametrize("how", sorted(EXPORTED_SETTINGS))
+def test_the_c_of_the_review_honours_the_settings_he_exported(tmp_path, request, how):
+    """The commit at `c` carries what the user's own git gives with the same environment."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    if how == "count-blank-over-project":
+        _git(ws, "config", "author.name", EXPORTED_NAME)
+    home = user_home(tmp_path, request, WITH_AUTHOR)
+    settings = EXPORTED_SETTINGS[how]
+    want = own_git_answer(ws, home, settings)
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, _c_env(home, settings))
+    assert author_of(tmp_path, ws) == want, trace[-400:]
+
+
+# @scenario SC-ai-contain-identity-env-settings-git-work
+@pytest.mark.parametrize("how", ["count-blank-author", "count-address", "parameters"])
+def test_git_work_honours_the_settings_he_exported(tmp_path, request, how):
+    home = user_home(tmp_path, request, WITH_AUTHOR)
+    settings = EXPORTED_SETTINGS[how]
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, **settings))
+    assert "commit=0" in outs[0], outs[0]
+    # an empty GIT_AUTHOR_NAME is taken as not exported, so his own git is asked without it
+    assert author_of(tmp_path, ws) == own_git_answer(ws, home, settings), trace[-400:]
+
+
+# @scenario SC-ai-contain-identity-env-settings-own-word
+def test_what_the_command_says_itself_wins_over_the_exported_settings(tmp_path, request):
+    home = user_home(tmp_path, request, CONFIGURED)
+    command = GIT_MARK + "git -c user.email=%s commit -q --allow-empty -m x; echo commit=$?" % REPO_EMAIL
+    outs, trace, ws = run(tmp_path, home, [command], env=counted(("user.email", OTHER_EMAIL)))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, REPO_EMAIL, NAME, REPO_EMAIL)
+
+
+# @scenario SC-ai-contain-identity-env-config-only
+def test_the_c_of_the_review_makes_no_commit_where_his_exported_config_only_refuses(tmp_path, request):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    before = _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1]
+    home = user_home(tmp_path, request, "[user]\n\tname = %s\n" % NAME)
+    env = _c_env(home, dict(counted(("user.useConfigOnly", "true")), EMAIL=EMAIL))
+    pane = []
+
+    def steps(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        s.key("a", delay=0.8)                         # the review that stayed open is answered: keep all
+        s.key(ALT.AI, delay=0.3)
+        s.key("a", delay=0.8)
+        pane.append(pane_text_with_history(s, [C_REFUSED]))
+
+    _session(tmp_path, ws, RUN_EDIT, steps, env)
+    assert _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1] == before, "a commit was made as $EMAIL"
+    assert C_REFUSED in pane[0], "git's reason is not shown:\n" + pane[0]
+
+
+def planted_programs(ws, form):
+    """His exported settings that name programs beside an address: a hooks folder and a monitor program."""
+    hooks = ws / "planted-hooks"
+    hooks.mkdir()
+    monitor = ws / "planted-monitor"
+    for path, mark in ((hooks / "pre-commit", "ran-hook"), (hooks / "post-commit", "ran-hook"),
+                       (monitor, "ran-monitor")):
+        path.write_text("#!/bin/sh\ntouch '%s'\n" % (ws / mark))
+        path.chmod(0o755)
+    pairs = [("core.hooksPath", str(hooks)), ("core.fsmonitor", str(monitor)), ("user.email", OTHER_EMAIL)]
+    if form == "count":
+        return counted(*pairs)
+    return {"GIT_CONFIG_PARAMETERS": " ".join("'%s'='%s'" % p for p in pairs)}
+
+
+# @scenario SC-ai-contain-identity-env-programs
+@pytest.mark.parametrize("form", ["count", "parameters"])
+def test_an_exported_setting_that_names_a_program_runs_nothing(tmp_path, request, form):
+    """Only the identity keys come through to git work: not the hooks folder, not the monitor program."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    status = GIT_MARK + "git status --porcelain >/dev/null; env | grep -c planted-; true"
+    outs, trace, _ = run_commands(tmp_path, [status, COMMIT], workspace=ws,
+                                  env_extra=dict(EXPORTED_EMPTY, HOME=home, XDG_CONFIG_HOME="",
+                                                 XDG_STATE_HOME=str(tmp_path / "state"), GIT_CONFIG_NOSYSTEM="1",
+                                                 **planted_programs(ws, form)))
+    assert outs[0].strip().splitlines()[0] == "0", "a planted name reached git work: " + outs[0]
+    assert "commit=0" in outs[1], outs[1]
+    assert not (ws / "ran-hook").exists() and not (ws / "ran-monitor").exists(), "a planted program ran"
+    assert author_of(tmp_path, ws).split("|")[1] == OTHER_EMAIL, trace[-400:]
+
+
+# @scenario SC-ai-contain-identity-env-programs-c
+@pytest.mark.parametrize("form", ["count", "parameters"])
+def test_the_c_of_the_review_runs_no_program_an_exported_setting_names(tmp_path, request, form):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, _c_env(home, planted_programs(ws, form)))
+    assert author_of(tmp_path, ws).split("|")[1] == OTHER_EMAIL, trace[-400:]
+    assert not (ws / "ran-hook").exists() and not (ws / "ran-monitor").exists(), "a planted program ran"

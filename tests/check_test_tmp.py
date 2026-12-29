@@ -56,6 +56,7 @@ OWNERS = {
     ("gui_owner.py", "tool_home"): "_remove_tool_home at the owner's end",
     ("gui_owner.py", "make_cut_now_fifo"): "remove_cut_now_fifo, its pair",
     ("frames_compare.py", "scratch_folder"): "the caller removes it unless --out names one",
+    ("harness_tmp.py", "_make_shared"): "renamed into place, or removed there; _drop_if_unused at the last holder",
     ("test_file_manager_copy.py", "_make_other_fs_folder"): "each row removes it in a finally",
     ("test_ai_contain_stage2_editor.py", "outside_marker"): "each row removes the folder it returns",
     ("edit_model/selfcheck.py", "start"): "the model's base folder, removed by its maker",
