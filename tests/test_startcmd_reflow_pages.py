@@ -13,7 +13,8 @@ from gui_owner import KEEP_ANSWER_SILENCE
 from wpe_driver import WpeSession, wait_screen, wait_until
 
 PGDN = "\033[6~"
-PAGE = re.compile(r"Page (\d+) of (\d+)")
+PAGE = re.compile(r"(\d+)(?: of |/)(\d+)\b.*(?:Next|Back)")    # "Page 2 of 5", "2/5" where it is narrow
+RUN_IT = re.compile(r"Run it\s{2,}")                          # the button, not "Run it on page 5"
 FIRST_PAGE_SIZE = (50, 10)      # one row of text a page
 LARGER_SIZE = (50, 13)          # four rows a page
 SILENCE_S = 1.3
@@ -72,14 +73,14 @@ def test_run_it_stands_on_the_last_page_and_is_judged_again_for_a_new_size(tmp_p
     folder = _folder(tmp_path)
     with _session(folder) as s:
         _open_paged(s, folder)
-        assert "Run it" not in _screen(s), "Run it on the first page:\n" + _screen(s)
+        assert not RUN_IT.search(_screen(s)), "Run it on the first page:\n" + _screen(s)
         s.resize(*LARGER_SIZE)
         assert wait_until(s, lambda: (_page(_screen(s)) or (0, 0))[1] < 21, 10, what="larger pages"), _screen(s)
         pages = _page(_screen(s))[1]
         for _ in range(pages - 1):
             s.key(PGDN, delay=0.3)
         assert wait_until(s, lambda: _page(_screen(s)) == (pages, pages), 10, what="the last page"), _screen(s)
-        assert "Run it" in _screen(s), "no Run it on the last page:\n" + _screen(s)
+        assert RUN_IT.search(_screen(s)), "no Run it on the last page:\n" + _screen(s)
         s.resize(*FIRST_PAGE_SIZE)                 # the place he reads is the end of the text: still the last page
         assert wait_until(s, lambda: (_page(_screen(s)) or (0, 0))[1] > pages, 10, what="smaller pages"), _screen(s)
         here = _page(_screen(s))
