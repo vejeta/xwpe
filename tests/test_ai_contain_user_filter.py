@@ -17,7 +17,7 @@ from host_tools import needs
 from contain_support import home_outside_emptied
 from test_ai_contain_d185_commit import _session
 from test_ai_contain_git_escapes import _host, _repo
-from wpe_driver import pane_logical_lines, pane_rows, pane_says
+from wpe_driver import pane_logical_lines, pane_says, read_pane
 
 pytestmark = [requires("enable-ai"), needs("git"), needs("fact:namespaces")]
 
@@ -64,7 +64,7 @@ def _run_with_a_changed_file(tmp_path, home, where, more=None):
     seen = {}
 
     def look(s, trace):
-        seen["pane"] = "\n".join(pane_logical_lines(pane_rows(s.display(drain=0))))
+        seen["pane"] = "\n".join(pane_logical_lines(read_pane(s)))
 
     _, trace = _session(tmp_path, ws, "printf 'int x;\\n' > t.c && echo ok", look, more=env)
     return seen["pane"], trace
