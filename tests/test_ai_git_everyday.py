@@ -19,7 +19,7 @@ pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespa
 LOCAL = "git -c protocol.file.allow=always submodule "
 
 #: The repository names a submodule that this clone has not fetched yet, as after `git clone`.
-UNFETCHED = (REMOTE + " && " + LOCAL + "-q add \"$PWD/lib\" sub && git commit -qm sub && "
+UNFETCHED = (REMOTE + " && " + LOCAL + "-q add \"$PWD/lib\" sub && " + COMMIT + " -m sub && "
              "git submodule -q deinit -f sub && rm -rf .git/modules && git config --remove-section submodule.sub; "
              "test ! -e sub/l")
 
