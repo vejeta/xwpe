@@ -33,6 +33,10 @@ Bugs fixed in 1.6.x:
 * After a Change All that changed the text the autosave copy is written at once,
   as after a paste or a block command.  Before, many changes in few lines could
   leave it waiting.  Rows: tests/test_edit_model_followups.py.
+* After a Change Case (Ctrl-K D) that changed the text the autosave copy is
+  written at once, as after every block command, and Undo and Redo put the
+  cursor and the block back where they stood at the command, wherever you had
+  gone since.  Rows: tests/test_edit_model_followups.py.
 * Change All with "Regular expression" or "Whole words only" on a very long line
   with many occurrences took minutes; it now answers in about a second.  Rows:
   tests/test_replace_long_line.py.

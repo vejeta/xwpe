@@ -3454,10 +3454,10 @@ CHANGE_CODES = tuple(ord(c) for c in CHAR_RECORD_KINDS)
 INVERSE_CHANGE = {"a": "r", "r": "a", "s": "s", "p": "p"}
 # E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW (we_buffer.h): the record's flags
 RECORD_OWN_VIEW = 8 | 16
-# The line commands keep a cursor of their own for each side of the step
+# The line commands and Delete help marks keep a cursor of their own for each side of the step
 # (the record is flagged E_UNDO_CURSOR_VIEW): the replay's place does not stand.
 CURSOR_VIEW_STEPS = ("comment_toggle", "comment_add", "comment_remove", "move_line_up",
-                     "move_line_down", "duplicate_line", "duplicate_line_up", "unindent")
+                     "move_line_down", "duplicate_line", "duplicate_line_up", "unindent", "help_strip")
 
 
 def _replay_cursor(step, redo=False):
