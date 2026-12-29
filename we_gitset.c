@@ -1,4 +1,8 @@
 /* we_gitset.c -- what differs between two texts of a repository's settings.  See we_gitset.h.
+ *
+ * The reader follows git's own, and where it is not sure it says so: a header or a key git would not take,
+ * and a line with a carriage return of its own, are kept as odd entries, which no words ever show.  Each
+ * text is read once and then looked at through sorted views, so that a large one does not hold the editor.
  */
 #include <ctype.h>
 #include <stdlib.h>
@@ -9,16 +13,23 @@
 #include "we_gitscan.h"
 #include "we_gitset.h"
 
-#define SET_BLANKS    " \t\r"
-#define SET_KEY_BYTES "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
-#define SET_ODD_BYTES "\"\\#;\n"      /* in a value: git may read another one than these bytes */
+#define SET_BLANKS     " \t\r"
+#define SET_GAP        " \t"       /* between a header's name and its subsection */
+#define SET_KEY_BYTES  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+#define SET_HEAD_BYTES SET_KEY_BYTES "."
+#define SET_ODD_BYTES  "\"\\#;\n"      /* in a value: git may read another one than these bytes */
+#define SET_BOM        "\xef\xbb\xbf"
+#define SET_STRANGE    "(a line git may not read)"
+#define SET_SECTION_MAX 1024           /* a text with a longer header is not judged, but asked */
 #define SET_FETCH_FROM "+refs/heads/"
 #define SET_FETCH_INTO ":refs/remotes/%.*s/"
+#define SET_NONE       ((size_t)-1)
 
 /** One change, as set_tell gives it. */
 typedef struct {
  const char *name;                /* as git names it: "remote.up.url" */
  const char *value;               /* as the file writes it */
+ int bare;                        /* a key with no "=", which git reads otherwise than an empty value */
  int gone;                        /* it was in the old text and is not in the new one */
  int odd;                         /* quotes, escapes, a comment beside it: git may read another value */
 } WpeGitsetChange;
@@ -30,21 +41,25 @@ typedef int (*WpeGitsetFn)(const WpeGitsetChange *c, void *data);
 typedef struct {
  char *name;                      /* "section.key" or "section.sub.key" */
  char *value;
+ int bare;
  int odd;
+ size_t mate;                     /* the same setting in the other text, or SET_NONE */
 } SetOne;
 
-/** The settings of a text, in its order. */
+/** The settings of a text, in its order, and two sorted views of them. */
 typedef struct {
  SetOne *v;
+ SetOne **by_name;                /* by name, then as in the text */
+ SetOne **by_value;               /* by value, then as in the text */
  size_t n, cap;
- int failed;                      /* out of memory */
+ int failed;                      /* out of memory, or a text that is not judged */
 } SetAll;
 
 /** Where the reading of a text is. */
 typedef struct {
  const char *at;
  char *section;                   /* "remote.up", or "" before the first header */
- int odd;                         /* the header has escapes */
+ int odd;                         /* git may read the header otherwise */
 } SetRead;
 
 static void set_free(SetAll *a)
@@ -56,79 +71,144 @@ static void set_free(SetAll *a)
   free(a->v[i].value);
  }
  free(a->v);
+ free(a->by_name);
+ free(a->by_value);
  memset(a, 0, sizeof *a);
 }
 
-/** set_add - Keep the setting @key of @section with the @len bytes of @value. */
-static void set_add(SetAll *a, const SetRead *r, const char *key, size_t klen, const char *value, size_t len)
+/** set_room - The place for one more setting, or NULL out of memory. */
+static SetOne *set_room(SetAll *a)
 {
- SetOne *s;
- char *p;
-
  if (a->n == a->cap) {
   const size_t more = a->cap ? 2 * a->cap : 32;
   SetOne *v = realloc(a->v, more * sizeof *v);
 
   if (!v) {
    a->failed = 1;
-   return;
+   return NULL;
   }
   a->v = v;
   a->cap = more;
  }
- s = &a->v[a->n];
- s->name = wpe_fmt_dup("%s.%.*s", r->section, (int)klen, key);
- s->value = wpe_fmt_dup_bytes(value, len);
- if (!s->name || !s->value) {
-  free(s->name);
-  free(s->value);
-  a->failed = 1;
-  return;
- }
- for (p = s->name + strlen(r->section) + 1; *p; p++)
-  *p = (char)tolower((unsigned char)*p);
- s->odd = r->odd || !klen || strpbrk(s->value, SET_ODD_BYTES) != NULL;
- a->n++;
+ return &a->v[a->n];
 }
 
-/** set_header - The section a header at @p names, as "remote.up"; @p moves behind it. */
+/** set_keep - Take @name, which is owned from here on, with the @len bytes of @value. */
+static SetOne *set_keep(SetAll *a, char *name, const char *value, size_t len)
+{
+ SetOne *s = set_room(a);
+ char *copy = wpe_fmt_dup_bytes(value, len);
+
+ if (!s || !name || !copy) {
+  free(name);
+  free(copy);
+  a->failed = 1;
+  return NULL;
+ }
+ memset(s, 0, sizeof *s);
+ s->name = name;
+ s->value = copy;
+ s->mate = SET_NONE;
+ a->n++;
+ return s;
+}
+
+/** set_strange - Keep the @len bytes at @text, which git may not read, so that a change to them is asked. */
+static void set_strange(SetAll *a, const char *text, size_t len)
+{
+ SetOne *s = set_keep(a, wpe_fmt_dup("%s", SET_STRANGE), text, len);
+
+ if (s)
+  s->odd = 1;
+}
+
+/** set_add - Keep the setting @key of the reading's section with the @len bytes of @value. */
+static SetOne *set_add(SetAll *a, const SetRead *r, const char *key, size_t klen, const char *value, size_t len)
+{
+ SetOne *s = set_keep(a, wpe_fmt_dup("%s.%.*s", r->section, (int)klen, key), value, len);
+ char *p;
+
+ if (!s)
+  return NULL;
+ for (p = s->name + strlen(r->section) + 1; *p; p++)
+  *p = (char)tolower((unsigned char)*p);
+ s->odd = r->odd || strpbrk(s->value, SET_ODD_BYTES) != NULL;
+ return s;
+}
+
+/** set_lower - Write the first @n bytes of @text in small letters. */
+static void set_lower(char *text, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < n && text[i]; i++)
+  text[i] = (char)tolower((unsigned char)text[i]);
+}
+
+/** set_quote_end - The quote that closes the subsection starting at @p, or where its line ends. */
+static const char *set_quote_end(const char *p)
+{
+ for (; *p && *p != '"' && *p != '\n'; p++)
+  if (*p == '\\' && p[1] && p[1] != '\n')
+   p++;
+ return p;
+}
+
+/** set_header - The section a header at the reading's place names, as "remote.up"; the place moves behind it.
+ *  A header git would not take is kept as a strange line as well. */
 static void set_header(SetRead *r, SetAll *a)
 {
- const char *p = r->at + 1;
- const size_t len = strcspn(p, "] \t\"\n");
- const char *sub = p + len + strspn(p + len, SET_BLANKS), *end;
- char *section, *q;
+ const char *start = r->at, *p = start + 1;
+ const size_t len = strcspn(p, "] \t\r\"\n"), gap = strspn(p + len, SET_GAP);
+ const char *end = p + len + gap, *sub;
+ char *section;
+ int odd = !len || strspn(p, SET_HEAD_BYTES) < len;
 
- if (*sub == '"') {
-  for (end = ++sub; *end && *end != '"' && *end != '\n'; end++)
-   if (*end == '\\' && end[1])
-    end++;
+ if (*end == '"') {
+  sub = end + 1;
+  end = set_quote_end(sub);
+  if (!gap || *end != '"')
+   odd = 1;
   section = wpe_fmt_dup("%.*s.%.*s", (int)len, p, (int)(end - sub), sub);
+  if (section)
+   set_lower(section, len);
   r->odd = memchr(sub, '\\', (size_t)(end - sub)) != NULL;
   end += *end == '"';
  } else {
-  end = sub;
+  odd |= gap != 0;
   section = wpe_fmt_dup_bytes(p, len);
+  if (section)
+   set_lower(section, len);       /* the old spelling "[a.B]": all of it */
   r->odd = 0;
  }
- if (*end != ']')
-  r->odd = 1;
- else
+ if (*end == ']')
   end++;
+ else
+  odd = 1;
  free(r->section);
  r->section = section;
- a->failed |= !section;
- for (q = section; q && *q && *q != '.'; q++)
-  *q = (char)tolower((unsigned char)*q);
+ a->failed |= !section || strlen(section) > SET_SECTION_MAX;
  r->at = end;
+ if (odd) {
+  r->odd = 1;
+  set_strange(a, start, strcspn(start, "\n"));
+ }
 }
 
-/** set_value_end - The end of the value at @p, its further lines included. */
+/** set_value_end - The end of the value at @p, its further lines included.  A backslash continues a line,
+ *  unless it stands in a comment. */
 static const char *set_value_end(const char *p)
 {
- for (; *p && *p != '\n'; p++)
+ int quoted = 0;
+
+ for (; *p && *p != '\n'; p++) {
   if (*p == '\\' && p[1])
-   p++;
+   p += p[1] == '\r' && p[2] == '\n' ? 2 : 1;
+  else if (*p == '"')
+   quoted = !quoted;
+  else if (!quoted && (*p == '#' || *p == ';'))
+   return p + strcspn(p, "\n");
+ }
  return p;
 }
 
@@ -137,7 +217,9 @@ static const char *set_value_end(const char *p)
 static void set_line(SetRead *r, SetAll *a)
 {
  const char *key = r->at, *value, *end;
- size_t klen = 0;
+ SetOne *s;
+ size_t klen;
+ int bare = 1, odd;
 
  if (*key == '[') {
   set_header(r, a);
@@ -148,27 +230,85 @@ static void set_line(SetRead *r, SetAll *a)
   return;
  }
  klen = strspn(key, SET_KEY_BYTES);
+ odd = !klen || !isalpha((unsigned char)*key);
  value = key + klen + strspn(key + klen, SET_BLANKS);
- if (*value == '=')
+ if (*value == '=') {
+  bare = 0;
   value += 1 + strspn(value + 1, SET_BLANKS);
- else if (*value && *value != '\n')
+ } else if (*value && *value != '\n') {
   klen = 0;                       /* no line git writes */
+  odd = 1;
+ }
  end = r->at = set_value_end(value);
  while (end > value && strchr(SET_BLANKS, end[-1]))
   end--;
- set_add(a, r, key, klen, value, (size_t)(end - value));
+ s = set_add(a, r, key, klen, value, (size_t)(end - value));
+ if (!s)
+  return;
+ s->bare = bare;
+ s->odd |= odd;
 }
 
-/** set_read - Every setting of @text.  Return: 0, or -1 out of memory (nothing to free). */
+/** set_lone_returns - Keep each line of @text that has a carriage return of its own. */
+static void set_lone_returns(const char *text, SetAll *a)
+{
+ const char *line, *p, *end;
+
+ for (line = text; *line && !a->failed; line = *end ? end + 1 : end) {
+  end = line + strcspn(line, "\n");
+  for (p = line; (p = memchr(p, '\r', (size_t)(end - p))) != NULL; p++)
+   if (p[1] != '\n') {
+    set_strange(a, line, (size_t)(end - line));
+    break;
+   }
+ }
+}
+
+/** set_by_name - qsort: by name, then in the order of the text. */
+static int set_by_name(const void *x, const void *y)
+{
+ const SetOne *a = *(SetOne *const *)x, *b = *(SetOne *const *)y;
+ const int c = strcmp(a->name, b->name);
+
+ return c ? c : (a > b) - (a < b);
+}
+
+/** set_by_value - qsort: by value, then in the order of the text. */
+static int set_by_value(const void *x, const void *y)
+{
+ const SetOne *a = *(SetOne *const *)x, *b = *(SetOne *const *)y;
+ const int c = strcmp(a->value, b->value);
+
+ return c ? c : (a > b) - (a < b);
+}
+
+/** set_sort - A view of the settings of @a in the order of @by, or NULL out of memory. */
+static SetOne **set_sort(SetAll *a, int (*by)(const void *, const void *))
+{
+ SetOne **view = malloc((a->n + 1) * sizeof *view);
+ size_t i;
+
+ if (!view)
+  return NULL;
+ for (i = 0; i < a->n; i++)
+  view[i] = &a->v[i];
+ qsort(view, a->n, sizeof *view, by);
+ return view;
+}
+
+/** set_read - Every setting of @text.  Return: 0, or -1 when it cannot be judged (nothing to free). */
 static int set_read(const char *text, SetAll *a)
 {
  SetRead r;
 
  memset(a, 0, sizeof *a);
+ if (strncmp(text, SET_BOM, strlen(SET_BOM)) == 0)
+  text += strlen(SET_BOM);
  r.at = text;
  r.odd = 0;
  r.section = wpe_fmt_dup_bytes("", 0);
  a->failed = !r.section;
+ set_lone_returns(text, a);
  while (!a->failed) {
   r.at += strspn(r.at, SET_BLANKS "\n");
   if (!*r.at)
@@ -176,34 +316,172 @@ static int set_read(const char *text, SetAll *a)
   set_line(&r, a);
  }
  free(r.section);
- if (!a->failed)
+ if (!a->failed && (a->by_name = set_sort(a, set_by_name)) && (a->by_value = set_sort(a, set_by_value)))
   return 0;
  set_free(a);
  return -1;
 }
 
-/** set_count - How often @s is among the first @n settings of @a. */
-static size_t set_count(const SetAll *a, size_t n, const SetOne *s)
+/** set_compare - How the settings @a and @b stand to each other by name, form and value. */
+static int set_compare(const SetOne *a, const SetOne *b)
 {
- size_t i, found = 0;
+ int c = strcmp(a->name, b->name);
 
- for (i = 0; i < n; i++)
-  found += strcmp(a->v[i].name, s->name) == 0 && strcmp(a->v[i].value, s->value) == 0;
- return found;
+ if (!c)
+  c = a->bare - b->bare;
+ return c ? c : strcmp(a->value, b->value);
 }
 
-/** set_tell - Tell @fn every setting of @a that @other has not as often. */
-static int set_tell(const SetAll *a, const SetAll *other, int gone, WpeGitsetFn fn, void *data)
+/** set_by_setting - qsort: by name, form and value, then in the order of the text. */
+static int set_by_setting(const void *x, const void *y)
+{
+ const SetOne *a = *(SetOne *const *)x, *b = *(SetOne *const *)y;
+ const int c = set_compare(a, b);
+
+ return c ? c : (a > b) - (a < b);
+}
+
+/** set_find - The first setting of @new like @as at the place @from or behind it, in the view @same, or
+ *  SET_NONE. */
+static size_t set_find(SetOne *const *same, const SetAll *new, const SetOne *as, size_t from)
+{
+ size_t low = 0, high = new->n;
+
+ while (low < high) {
+  const size_t mid = low + (high - low) / 2;
+  const int c = set_compare(same[mid], as);
+
+  if (c < 0 || (c == 0 && (size_t)(same[mid] - new->v) < from))
+   low = mid + 1;
+  else
+   high = mid;
+ }
+ if (low == new->n || set_compare(same[low], as) != 0)
+  return SET_NONE;
+ return (size_t)(same[low] - new->v);
+}
+
+/** set_first - Where the first setting of the name @name is in the view by name of @a; @a->n when none is. */
+static size_t set_first(const SetAll *a, const char *name)
+{
+ size_t low = 0, high = a->n;
+
+ while (low < high) {
+  const size_t mid = low + (high - low) / 2;
+
+  if (strcmp(a->by_name[mid]->name, name) < 0)
+   low = mid + 1;
+  else
+   high = mid;
+ }
+ return low < a->n && strcmp(a->by_name[low]->name, name) == 0 ? low : a->n;
+}
+
+/** set_last - The setting of the name @name that counts for git, the last one, or NULL. */
+static SetOne *set_last(const SetAll *a, const char *name)
+{
+ size_t i = set_first(a, name);
+
+ if (i == a->n)
+  return NULL;
+ while (i + 1 < a->n && strcmp(a->by_name[i + 1]->name, name) == 0)
+  i++;
+ return a->by_name[i];
+}
+
+/** set_pair - Pair the settings of the two texts name by name and in their order: what has no mate is a
+ *  change.  Values that changed places therefore are one.  Return: 0, or -1 out of memory. */
+static int set_pair(SetAll *old, SetAll *new)
+{
+ SetOne **same = set_sort(new, set_by_setting);
+ size_t i, from = 0;
+
+ if (!same)
+  return -1;
+ for (i = 0; i < old->n; i++) {
+  SetOne *o = old->by_name[i];
+  size_t j;
+
+  if (i == 0 || strcmp(o->name, old->by_name[i - 1]->name) != 0)
+   from = 0;
+  j = set_find(same, new, o, from);
+  if (j == SET_NONE)
+   continue;
+  o->mate = j;
+  new->v[j].mate = (size_t)(o - old->v);
+  from = j + 1;
+ }
+ free(same);
+ return 0;
+}
+
+/** set_now_counts - A value that stood there before but counts only now, because another one was taken from
+ *  behind it, is a change as well. */
+static void set_now_counts(const SetAll *old, SetAll *new)
+{
+ size_t i;
+
+ for (i = 0; i < new->n; i++) {
+  SetOne *s = new->by_name[i];
+  const SetOne *was;
+
+  if (s->mate == SET_NONE || (i + 1 < new->n && strcmp(new->by_name[i + 1]->name, s->name) == 0))
+   continue;
+  was = set_last(old, s->name);
+  if (was && (was->bare != s->bare || strcmp(was->value, s->value) != 0))
+   s->mate = SET_NONE;
+ }
+}
+
+/** set_is_include - Does @s bring in another file, whose settings count from that place on? */
+static int set_is_include(const SetOne *s)
+{
+ return strncmp(s->name, "include.", 8) == 0 || strncmp(s->name, "includeif.", 10) == 0;
+}
+
+/** set_moved_includes - An include that changed places with a setting decides otherwise who has the last
+ *  word, so it is a change.  Return: 0, or -1 out of memory. */
+static int set_moved_includes(SetAll *old, SetAll *new)
+{
+ size_t *least = malloc((old->n + 1) * sizeof *least);
+ size_t i, most = 0;
+
+ if (!least)
+  return -1;
+ least[old->n] = SET_NONE;
+ for (i = old->n; i-- > 0;)
+  least[i] = old->v[i].mate < least[i + 1] ? old->v[i].mate : least[i + 1];
+ for (i = 0; i < old->n; i++) {
+  SetOne *o = &old->v[i];
+  const size_t j = o->mate;
+
+  if (j == SET_NONE)
+   continue;
+  if (set_is_include(o) && (most > j + 1 || least[i + 1] < j)) {
+   if (new->v[j].mate == i)
+    new->v[j].mate = SET_NONE;
+   o->mate = SET_NONE;
+  }
+  if (j + 1 > most)
+   most = j + 1;
+ }
+ free(least);
+ return 0;
+}
+
+/** set_tell - Tell @fn every setting of @a that has no mate in the other text. */
+static int set_tell(const SetAll *a, int gone, WpeGitsetFn fn, void *data)
 {
  WpeGitsetChange c;
  size_t i;
  int told = 0;
 
  for (i = 0; i < a->n && !told; i++) {
-  if (set_count(a, i + 1, &a->v[i]) <= set_count(other, other->n, &a->v[i]))
+  if (a->v[i].mate != SET_NONE)
    continue;
   c.name = a->v[i].name;
   c.value = a->v[i].value;
+  c.bare = a->v[i].bare;
   c.odd = a->v[i].odd;
   c.gone = gone;
   told = fn(&c, data);
@@ -214,9 +492,9 @@ static int set_tell(const SetAll *a, const SetAll *other, int gone, WpeGitsetFn 
 /** set_tell_both - Tell @fn what was taken away, then what was added. */
 static int set_tell_both(const SetAll *old, const SetAll *new, WpeGitsetFn fn, void *data)
 {
- const int told = set_tell(old, new, 1, fn, data);
+ const int told = set_tell(old, 1, fn, data);
 
- return told ? told : set_tell(new, old, 0, fn, data);
+ return told ? told : set_tell(new, 0, fn, data);
 }
 
 /** What the judges of one change look at. */
@@ -241,12 +519,7 @@ static const char *set_part(const char *name, const char **sub, int *slen)
 /** set_names - Is there a setting @name in @a? */
 static int set_names(const SetAll *a, const char *name)
 {
- size_t i;
-
- for (i = 0; i < a->n; i++)
-  if (strcmp(a->v[i].name, name) == 0)
-   return 1;
- return 0;
+ return set_first(a, name) < a->n;
 }
 
 /** set_names_remote - Do the settings of @a have a remote of the name @remote? */
@@ -281,25 +554,72 @@ static int set_untracked(const WpeGitsetChange *c, void *data)
  return !set_is_tracking(c, ((const SetJudge *)data)->new);
 }
 
-/** set_word - Is the text of @len bytes at @text one of the words the user saw? */
+/** set_word - Is the text of @len bytes at @text, letter for letter, one of the words the user saw? */
 static int set_word(const SetJudge *j, const char *text, size_t len)
 {
  int i;
 
  for (i = 0; i < j->argc; i++)
-  if (strlen(j->argv[i]) == len && strncasecmp(j->argv[i], text, len) == 0)
+  if (strlen(j->argv[i]) == len && memcmp(j->argv[i], text, len) == 0)
    return 1;
+ return 0;
+}
+
+/** set_same_name - Does @word name the setting @name as git reads names: the section and the key in any case,
+ *  what lies between them letter for letter? */
+static int set_same_name(const char *word, const char *name)
+{
+ const size_t len = strlen(name);
+ const char *first = strchr(name, '.'), *last = strrchr(name, '.');
+ size_t head, tail;
+
+ if (strlen(word) != len || !first)
+  return 0;
+ head = (size_t)(first - name);
+ tail = (size_t)(last - name);
+ return strncasecmp(word, name, head) == 0 && memcmp(word + head, name + head, tail - head) == 0 &&
+        strcasecmp(word + tail, name + tail) == 0;
+}
+
+/** set_named - Is one of the words the user saw the name @name? */
+static int set_named(const SetJudge *j, const char *name)
+{
+ int i;
+
+ for (i = 0; i < j->argc; i++)
+  if (set_same_name(j->argv[i], name))
+   return 1;
+ return 0;
+}
+
+/** set_section_removed - Did the words say to remove the whole section @name lies in? */
+static int set_section_removed(const SetJudge *j, const char *name)
+{
+ const char *last = strrchr(name, '.');
+ int i;
+
+ for (i = 0; last && i < j->argc; i++)
+  if (strcmp(j->argv[i], "--remove-section") == 0 || strcmp(j->argv[i], "remove-section") == 0)
+   return set_word(j, name, (size_t)(last - name));
  return 0;
 }
 
 /** set_had_value - Was @value the value of a setting before: a renamed remote keeps its address? */
 static int set_had_value(const SetAll *old, const char *value)
 {
- size_t i;
+ size_t low = 0, high = old->n;
 
- for (i = 0; i < old->n; i++)
-  if (strcmp(old->v[i].value, value) == 0)
+ while (low < high) {
+  const size_t mid = low + (high - low) / 2;
+  const int c = strcmp(old->by_value[mid]->value, value);
+
+  if (!c)
    return 1;
+  if (c < 0)
+   low = mid + 1;
+  else
+   high = mid;
+ }
  return 0;
 }
 
@@ -324,7 +644,7 @@ static int set_is_plain(const WpeGitsetChange *c, const char *key)
 {
  const char *dot = strchr(c->name, '.');
  char *flat = wpe_fmt_dup("%.*s.%s", dot ? (int)(dot - c->name) : 0, c->name, key);
- const int plain = flat && !c->odd && wpe_git_setting_is_plain(flat, c->value);
+ const int plain = flat && !c->odd && wpe_git_setting_is_plain(flat, c->bare ? "true" : c->value);
 
  free(flat);
  return plain;
@@ -336,13 +656,16 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
  const char *sub, *key;
  int slen, named, value;
 
+ if (strcmp(c->name, SET_STRANGE) == 0)
+  return 0;
  key = set_part(c->name, &sub, &slen);
- named = set_word(j, c->name, strlen(c->name));
+ named = set_named(j, c->name);
  if (set_is_tracking(c, j->new) || (c->gone && named))
   return 1;
  if (c->gone)
-  return (slen && set_word(j, sub, (size_t)slen)) || set_names(j->new, c->name);
- value = set_word(j, c->value, strlen(c->value));
+  return (slen && set_word(j, sub, (size_t)slen)) || set_names(j->new, c->name) ||
+         set_section_removed(j, c->name);
+ value = !c->bare && set_word(j, c->value, strlen(c->value));
  if (!set_is_plain(c, key))
   return !c->odd && named && value;
  return value || set_follows(c, sub, slen, key) ||
@@ -353,10 +676,15 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
 static int set_say_unshown(const WpeGitsetChange *c, void *data)
 {
  const SetJudge *j = data;
+ const char *form;
 
  if (set_shown(c, j))
   return 0;
- wpe_fmt_shown(j->said, j->n, c->gone ? "%s = %s (taken away)" : "%s = %s", c->name, c->value);
+ if (c->bare)
+  form = c->gone ? "%s, with no value%s (taken away)" : "%s, with no value%s";
+ else
+  form = c->gone ? "%s = %s (taken away)" : "%s = %s";
+ wpe_fmt_shown(j->said, j->n, form, c->name, c->value);
  return 1;
 }
 
@@ -364,7 +692,7 @@ static int set_say_unshown(const WpeGitsetChange *c, void *data)
 static int set_judge(const char *from, const char *to, SetJudge *j, WpeGitsetFn fn)
 {
  SetAll old, new;
- int told;
+ int told = -1;
 
  if (set_read(from, &old) != 0)
   return -1;
@@ -372,9 +700,14 @@ static int set_judge(const char *from, const char *to, SetJudge *j, WpeGitsetFn 
   set_free(&old);
   return -1;
  }
- j->old = &old;
- j->new = &new;
- told = set_tell_both(&old, &new, fn, j);
+ if (set_pair(&old, &new) == 0) {
+  set_now_counts(&old, &new);
+  if (set_moved_includes(&old, &new) == 0) {
+   j->old = &old;
+   j->new = &new;
+   told = set_tell_both(&old, &new, fn, j);
+  }
+ }
  set_free(&old);
  set_free(&new);
  return told;
