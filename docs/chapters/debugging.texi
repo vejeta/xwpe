@@ -559,8 +559,9 @@ second limit applies until the adapter first answers.  After that the
 adapter is known to be alive, so the limit no longer applies.  The line
 then says what the adapter is doing, for example @samp{dlv building
 ... 40s  (Esc cancels)} while dlv builds the package, and Esc still ends
-it.  If dlv cannot build the package, its error appears in Messages and
-the session ends.  Rust is compiled before the adapter starts, as a
+it.  If dlv cannot build the package, its error appears in Messages,
+Next Error (@kbd{Alt-T}) goes to the line it names, not to an older error
+above it, and the session ends.  Rust is compiled before the adapter starts, as a
 build is: Messages says @samp{Compiling for debug... (Esc cancels)},
 you keep your keys, and the session starts once the compiler has
 succeeded.  That line is a waiting line: it goes when the compile ends,

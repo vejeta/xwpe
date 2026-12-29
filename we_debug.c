@@ -16002,6 +16002,7 @@ static void e_d_dap_say_start_box(FENSTER *f)
 static void e_d_dap_say_start_error(FENSTER *f)
 {
  char *line = g_dap_start_error, *nl;
+ int first = e_build_words_row(f);
 
  while (line && *line)
  {
@@ -16013,7 +16014,7 @@ static void e_d_dap_say_start_error(FENSTER *f)
  }
  g_dap_start_error[0] = '\0';
  if (g_dap_start_build)
-  (void)e_build_words_listed(f);
+  (void)e_build_words_listed(f, first);
  e_d_dap_say_start_box(f);
 }
 
