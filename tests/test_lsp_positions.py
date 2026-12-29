@@ -767,7 +767,6 @@ ACCENTED_LINE = "int e\u0301\u0323x = 1;"     # the letter, its two accents: uni
 ACCENTED_CELL = FRAME + 4                     # the one cell they are drawn in
 
 
-# @scenario SC-lsp-positions-18
 @pytest.mark.parametrize("start,end,cells", [
     (4, 5, [0]), (5, 6, [0]), (6, 7, [0]), (5, 8, [0, 1]), (3, 5, [-1, 0]), (7, 8, [1])])
 def test_18_a_problem_on_part_of_a_letter_colours_the_whole_letter(
@@ -827,7 +826,6 @@ def _changed_cells(w, before):
             for line in range(len(NAMED_LINES))]
 
 
-# @scenario SC-lsp-positions-02
 def test_19_highlight_paints_the_range_the_server_names(tmp_path):
     """Alt-Q U on `total`: each occurrence is painted over the server's own
     range, longer or shorter than the word, on every line of a range that
