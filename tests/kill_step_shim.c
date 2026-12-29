@@ -28,7 +28,8 @@
 #include "interpose.h"
 
 #define PLACE_SIZE 4200
-#define TRACE_END  ".trace"          /* the rows' own logs are no part of the user's disk */
+#define LOG_FAILED 97                /* the editor's exit code when the library itself could not write */
+#define TRACE_END ".trace"          /* the rows' own logs are no part of the user's disk */
 #define ROOMS      "/rooms/"         /* the editor's scratch folders for git: no text of anybody lies there alone */
 
 /** The library's function behind @hook, looked up once. */
@@ -84,7 +85,7 @@ static int step(const char *what, const char *place)
  if (!counts(place)) return(0);
  n = snprintf(line, sizeof line, "%ld %s %s\n", ++steps, what, place);
  fd = REAL(open)(log_at, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
- if (fd < 0 || REAL(write)(fd, line, (size_t)n) != n) abort();
+ if (fd < 0 || REAL(write)(fd, line, (size_t)n) != n) _exit(LOG_FAILED);
  close(fd);
  errno = was;
  return(steps == at);
@@ -226,7 +227,7 @@ ssize_t write(int fd, const void *buf, size_t n)
  WPE_HOOK_GUARD(write);
  if (owner && place_of(fd, place, sizeof place) && step("write", place))
  {
-  if (torn && REAL(write)(fd, buf, n / 2) < 0) abort();
+  if (torn && REAL(write)(fd, buf, n / 2) < 0) _exit(LOG_FAILED);
   die();
  }
  return(REAL(write)(fd, buf, n));
