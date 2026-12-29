@@ -19867,12 +19867,13 @@ static int e_d_pdb_step_out_of_internal(FENSTER *f)
   e_status_say(f, E_D_PDB_INTERNAL_LINE);
   return(0);
  }
+ e_d_nstack = 0;                    /* the next stop is its own innermost frame, also after an "up" */
  e_d_pdb_send_on(E_D_PDB_STEP_ON);
  return(1);
 }
 
 /**
- * e_d_pdb_finish_up - Finish function reached the end of the function:
+ * e_d_pdb_finish_up- Finish function reached the end of the function:
  * ask pdb for the caller's line.
  *
  * pdb's "return" stops at the end of the function, still inside it; "up"
@@ -32181,8 +32182,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      gets one that writes to pdb's stream.  The session ends at that line, so
      the script's threads and exit functions run before it (ends), as before
      the status in a terminal: otherwise they ran when the editor ended pdb,
-     and what they printed was never shown.  Nothing traces them then.  Only
-     pdb's own end does that: a print made by main(), outside an exception
+     and what they printed was never shown.  With a breakpoint set they are
+     traced as a "continue" is (watched), so one inside them stops; not in a
+     forked child, which runs free.  Only pdb's own end does that: a print made by main(), outside an exception
      or for sys.exit().  The text of a print says nothing, as the answer to
      "p x" goes the same way.  ends turns tracing off when it is done: a
      Pause in an exit function had turned it on, and Finish then walked into
@@ -32265,9 +32267,15 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "m=sys.modules[type(d).__module__]\\n" \
  "i,o=sys.__stdin__,sys.__stdout__\\n" \
  "def tty(): return os.fdopen(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
- "def ends():\\n" \
+ "def watched():\\n" \
+ " d.quitting=False\\n" \
+ " d.botframe=sys._getframe(2)\\n" \
+ " d._set_stopinfo(d.botframe,None,-1)\\n" \
+ " getattr(d,'start_trace',lambda: sys.settrace(d.trace_dispatch))()\\n" \
+ "def ends(forked=0):\\n" \
  " t=sys.modules.get('threading')\\n" \
  " if t: t._shutdown()\\n" \
+ " if d.breaks and not forked: watched()\\n" \
  " __import__('atexit')._run_exitfuncs()\\n" \
  " try: sys.stdout.flush()\\n" \
  " except Exception: pass\\n" \
@@ -32293,7 +32301,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " e=sys.exc_info()[1]\\n" \
  " c=e.code or 0 if isinstance(e,SystemExit) else e is not None\\n" \
  " if not isinstance(c,int): c=sys.stderr.write(str(c)+chr(10))>0\\n" \
- " ends()\\n" \
+ " ends(1)\\n" \
  " os._exit(c&255)\\n" \
  "def child():\\n" \
  " s=__import__('signal')\\n" \
