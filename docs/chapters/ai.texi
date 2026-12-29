@@ -271,8 +271,18 @@ that Ollama endpoint.
 
 For llama.cpp, start its server with @command{llama-server -m model.gguf -c 65536
 --port 8080}, set the endpoint to @code{http://localhost:8080/v1} and pick the
-model.  A server on this machine needs no key, and none is sent.  The editor
-reads the model's window from the server's list of models (@code{meta.n_ctx},
+model.  A server on this machine needs no key.  You do not have to type the
+address: press @key{Alt-M} with the endpoint as it came
+(@code{http://localhost:11434}) or empty.  With the default address, an Ollama
+that answers there is listed as it is; when nothing answers, and at once for an
+empty field, the editor asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
+(vLLM) and 11434 (Ollama) at @code{127.0.0.1} and @code{::1} only, all
+together, each for at most a second, and lists what answers as rows such as
+@samp{llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)}.  An address you
+typed is never searched past: the editor says that nothing answered there.  A
+row chosen sets the endpoint and the model.  Nothing is asked before the key, nothing is
+set before the choice, @key{Esc} ends the look, and your key is not sent with
+these questions.  The editor reads the model's window from the server's list of models (@code{meta.n_ctx},
 for vLLM @code{max_model_len}, for LM Studio @code{loaded_context_length}, else
 llama-server's @code{/props}), so the gauge, the folding of a long task and the
 refusal of one that cannot fit work with no @code{AIContextTokens}; the reasoning
@@ -360,6 +370,35 @@ terminal that has taken a new size puts the box back at the field.  A name
 wider than the list is cut between letters and ends in @samp{...}, and the
 list is as wide as the widest name in the cells it takes, not in bytes.  A
 reason the server gives that is too long to keep is cut the same way.
+
+@cindex AI settings, what is written and when
+What you pick or type in @samp{Options}, @samp{AI}, and in its
+@samp{Advanced} box, is written when you press @samp{Ok} in the main dialog.
+@samp{Ok} in @samp{Advanced} only closes that box.  @samp{Cancel} leaves
+everything as it was: the settings file, the key files and what the session
+uses.  @samp{Save current as...} in the provider list is a save: it writes the
+profile (address, model, CA file) and then its key file at once, and the
+@samp{Provider} button says @samp{(saved)}.  Under the name that is already
+active it also moves the address, model and key of the running settings, and
+@samp{Cancel} keeps them.  Under a name whose key belongs to another address it
+asks you to type the key first.  A key file is written only after the settings
+file was saved, so a settings file that cannot be written leaves no key behind.
+
+@cindex AI, which server gets an API key
+A key goes to the server it was typed for, and its key file remembers that
+address.  A named provider uses only its own key file, and only for the server
+of its profile.  With no name, @env{OPENAI_API_KEY} goes to api.openai.com,
+@env{OPENAI_BASE_URL}, @env{XWPE_AI_ENDPOINT} and the @samp{Endpoint} you
+confirmed with @samp{Ok}; settings from an earlier version keep their
+@code{AIEndpoint}.  A Claude key from @env{ANTHROPIC_API_KEY} or a hand-made
+file goes to api.anthropic.com and @env{ANTHROPIC_BASE_URL} only, so a Claude
+proxy named only by @code{AIEndpoint} needs that variable or a typed key.  A
+key held back is named in the pane with what to do.  When @samp{Ok} gives
+@env{OPENAI_API_KEY} a new server, the bottom row names it.  The variable is
+never written to a file: @samp{Save current as...} saves the profile without a
+key and says so.  A server taken from the list gets no key; one you had typed
+stays with the address it was typed for.  Type a key together with
+a new address and @samp{Ok} moves both.
 
 @cindex AI, window gauge
 @cindex AI, token counts
@@ -1158,8 +1197,7 @@ it has to open first it can meet a new file that nobody has seen: one the run ma
 one of yours that the run moved there.  Such a file stays, the last line counts it as
 kept, and the pane names it.  To have it go, answer @kbd{f} for the folder: the review
 then shows its files, and @kbd{r} takes them away.  A file of yours that the run
-moved over a tracked one in such a folder stays too, where the system tells when a
-file was made.  When @kbd{r} puts the old text of a
+moved over a tracked one in such a folder stays too.  When @kbd{r} puts the old text of a
 file in such a folder back, the pane names that file too; @kbd{Alt-A O}, then @kbd{r},
 brings the text that was there.
 
@@ -1169,9 +1207,13 @@ one folder for each review, named after the project (@file{proj-reverted}, then
 @file{proj-reverted-2}), at the paths they had, and two rows after the last line say so.
 @kbd{Alt-A O}, then @kbd{r}, takes them out again.  A file whose text the assistant wrote
 with its own tools does not go there, nor does one that was linked in and stands where it
-came from.  A file of yours that the run moved over a tracked one goes there too before
-the old text comes back, and the pane names it; when the wastebasket cannot have it, it
-stays where it is and counts as kept.  When the editor is killed between the two,
+came from.  A file of yours that a command moved, or copied with its date, over a tracked
+one, from another disk too, goes into the wastebasket before the old text comes back, and
+the pane names it; when the wastebasket cannot have it, it stays where it is and counts as
+kept.  A file of the run's own that has an old date
+(unpacked from an archive, @code{cp -p}) cannot be told from one of yours that came from
+another disk, so it goes there too: the pane names the first five and counts the rest.
+When the editor is killed between the two,
 @kbd{r} at the next start puts the old text back, and @kbd{a} brings your file back
 from the wastebasket (or the old text, when your file is no longer there), so the name
 is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
@@ -2337,7 +2379,8 @@ script of your hosted command kept there (@code{python3 ~/engine.py}) is not
 found, and the line that says the engine could not run names the file, with
 the exit status and what to do (@samp{could not run python3: the sandbox does
 not show ~/tools/engine.py (exit status 2). To let the engine read it, add its
-folder /home/you/tools to Host reads (Options > AI > Advanced)}).  A script right
+folder /home/you/tools to Host reads (Options > AI > Advanced), then Ok both
+boxes}).  A script right
 in the home, or in a place your credentials are kept in, is not offered for
 listing (the listing would show the whole home or be refused): the line says to
 move it to a folder of its own and list that.  Only the program of the line, and
@@ -3718,9 +3761,10 @@ several.  Pick one, or save the current settings as a new one, with the
 @samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it switches the
 backend to OpenAI-compatible and applies the profile's endpoint, model and CA
 file.  Each profile's API key lives in
-@file{~/.config/xwpe/openai-api-key-@var{name}} (falling back to the generic
-@file{openai-api-key}), so Groq, a Proton Lumo bridge and so on can each carry
-their own key.  A key you type in the settings is written as a new file
+@file{~/.config/xwpe/openai-api-key-@var{name}}, so Groq, a Proton Lumo bridge
+and so on can each carry their own key.  A named provider never uses the
+generic @file{openai-api-key} or @env{OPENAI_API_KEY}: those serve the settings
+with no provider name.  A key you type in the settings is written as a new file
 readable by you alone; a link at that name is not written through, and the
 dialog says the key was not kept.  A relative @env{XDG_CONFIG_HOME} is
 ignored, so a key is never read from a folder under the one you started in.
@@ -3855,8 +3899,9 @@ line that does not fit, never the editor, and a program the editor starts
 never inherits it; the same holds for @env{XWPE_UI_TRACE},
 @env{XWPE_LSP_TRACE} and @env{XWPE_WL_FRAME_TRACE}.  API keys are read from the standard environment variable first
 (@env{ANTHROPIC_API_KEY}, @env{OPENAI_API_KEY}), then from @code{@var{NAME}_FILE},
-then from @file{~/.config/xwpe/anthropic-api-key} (or @file{openai-api-key}, or a
-provider's own @file{openai-api-key-@var{name}}); the @code{claudecli} backend
+then from @file{~/.config/xwpe/anthropic-api-key} (or @file{openai-api-key}); a
+named provider reads only its own @file{openai-api-key-@var{name}}, not the
+variable and not the generic file.  The @code{claudecli} backend
 needs none of this.  A Claude key that belongs to your organization rather than
 to one workspace also needs the workspace's ID, found the same way:
 @env{ANTHROPIC_WORKSPACE_ID}, then @env{ANTHROPIC_WORKSPACE_ID_FILE}, then

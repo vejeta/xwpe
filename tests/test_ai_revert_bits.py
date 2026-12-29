@@ -18,7 +18,7 @@ import gui_owner
 import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
-from seen_premise import reports_birth_time
+from seen_premise import BIRTHS, proves_age
 from test_ai_changeset import ORIG
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
@@ -502,13 +502,15 @@ def _r_with_nobody_in_d(ws):
 
 # @scenario SC-ai-revert-bits-44
 @pytest.mark.parametrize("case", list(MOVES))
-def test_his_file_that_the_run_moved_into_a_folder_it_closed_is_never_lost_unnamed(tmp_path, case):
+@pytest.mark.parametrize("birth", list(BIRTHS))
+def test_his_file_that_the_run_moved_into_a_folder_it_closed_is_never_lost_unnamed(tmp_path, birth, case):
     """The review shows the closed folder alone.  A new file r meets in it can be his, whatever its times say: it stays
-    and is named.  So does an older one in the place of a file the checkpoint knew; where the system does not tell when
-    a file was made, that one gives way to the old text, and is named too."""
+    and is named.  So does an older one in the place of a file the checkpoint knew, whatever the system says of the time
+    a file was made."""
     folder_mode_is_obeyed(str(tmp_path), 0)
     at, command = MOVES[case]
     ws = _with_folder(tmp_path, "no-git" not in case, command + "; chmod 000 d")
+    ws.env.update(BIRTHS[birth])
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
     (tmp_path / "out").mkdir()
     (tmp_path / at).write_text(HIS_NOTES)
@@ -522,9 +524,6 @@ def test_his_file_that_the_run_moved_into_a_folder_it_closed_is_never_lost_unnam
         _open_folders(ws)
         there = [p.name for p in (ws.dir / "d").iterdir() if p.is_file() and p.read_text() == HIS_NOTES]
         assert named in pane, pane
-        if case.startswith("over-a-file") and not reports_birth_time(tmp_path):
-            assert (ws.dir / "d" / "in.txt").read_text() == "his\n" and "Its old text is back" in pane, pane
-            return
         assert there == ["in.txt" if case.startswith("over-a-file") else "notes.txt"], screen
         assert ALL not in screen and "kept" in screen, screen
     finally:
@@ -568,18 +567,19 @@ def test_a_look_that_stopped_at_its_limit_never_ends_in_all(tmp_path, how, later
 
 # @scenario SC-ai-revert-bits-54
 @pytest.mark.skipif(os.getuid() == 0, reason="root reads every file")
-def test_his_file_that_the_run_put_in_the_place_of_another_and_made_unreadable_keeps_its_text(tmp_path):
+@pytest.mark.parametrize("birth", list(BIRTHS))
+def test_his_file_that_the_run_put_in_the_place_of_another_and_made_unreadable_keeps_its_text(tmp_path, birth):
     """The row is about the mode, so nobody has seen the text: the mode goes back, and the file stays."""
     ws = _with_folder(tmp_path, True, "mv ../out/notes.txt d/in.txt; chmod 000 d/in.txt")
+    ws.env.update(BIRTHS[birth])
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
     with ws.start():
         _reviewed(ws)
         screen = _r_and_its_last_line(ws, 1)
-    told = reports_birth_time(tmp_path)
-    assert (ws.dir / "d" / "in.txt").read_text() == (HIS_NOTES if told else "his\n"), screen
-    assert not told or ("reverted; 1 kept" in screen and ALL not in screen), screen
+    assert (ws.dir / "d" / "in.txt").read_text() == HIS_NOTES, screen
+    assert "reverted; 1 kept" in screen and ALL not in screen, screen
 
 
 # @scenario SC-ai-revert-bits-45
@@ -611,7 +611,7 @@ def test_his_file_from_another_file_system_stays(tmp_path, git):
 def test_a_file_older_than_the_run_is_not_the_runs(tmp_path, git, how):
     """In an open folder the review has a row for it.  It was made before the run began: the run moved it here.  Where
     the system does not tell when a file was made, it reads as a new one."""
-    told = reports_birth_time(tmp_path)
+    told = proves_age(tmp_path)
     ws =_with_folder(tmp_path, git, how + "; echo run > new.txt")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
     (tmp_path / "out").mkdir()
@@ -646,7 +646,7 @@ def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
     away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again.
     Where the system does not tell when a file was made, all of them read as new ones, and r takes them.  There the
     second name of p3 is another file to r once the first is gone, for its change time moved: it may stay, and is named."""
-    told = reports_birth_time(tmp_path)
+    told = proves_age(tmp_path)
     names = ["p1", "p2", "p3"]
     ws = _with_folder(tmp_path, git, "mkdir -p m/q; ln ../out/p1 m/; ln ../out/p2 m/q/; ln ../out/p3 .; ln ../out/p3 m/again; mv ../out/his d/")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
@@ -683,7 +683,7 @@ ALL_NAMES_HERE = {"moved-then-linked": "mv ../out/his a.txt; ln a.txt z.txt", "b
 def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
     """Each of the two names shows that the file has another one, and r would take both.  Where the system does not tell
     when a file was made, both read as new ones."""
-    told = reports_birth_time(tmp_path)
+    told = proves_age(tmp_path)
     ws = _with_folder(tmp_path, git, ALL_NAMES_HERE[how] + "; echo run > new.txt")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     out = _store(tmp_path, ["his"])
@@ -705,7 +705,7 @@ def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
 def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when):
     """The store is cleared between the look and r: the name in the project is the last one.  Where the system does not
     tell when a file was made, its change time says so in the open review; the next start takes it for the run's."""
-    told = reports_birth_time(tmp_path)
+    told = proves_age(tmp_path)
     ws = _with_folder(tmp_path, git, "ln ../out/p1 .; ln ../out/p2 .")
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     out = _store(tmp_path, ["p1", "p2"])
@@ -740,7 +740,7 @@ def test_the_next_start_tells_his_older_file_from_the_runs(tmp_path, git, when):
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"      # a sandbox lets no run take a file from outside
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "notes.txt").write_text(HIS_NOTES)
-    told = reports_birth_time(tmp_path)
+    told = proves_age(tmp_path)
     with ws.start() as s:
         ws.ask()
         assert wait_until(s, (ws.dir / "new.txt").exists, 40, what="the run's file"), shown(s)

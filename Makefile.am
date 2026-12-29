@@ -181,9 +181,9 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES   = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_ways.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
+AI_SOURCES   = we_ai.c we_ai_conn.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_ways.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record
+AI_TESTS        = test_ai_conn test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -444,6 +444,7 @@ noinst_HEADERS = \
   we_ai_step.h \
   we_ai_budget.h \
   we_ai_usage.h \
+  we_ai_conn.h \
   we_ai_loop.h \
   we_ai_live.h \
   we_ai_toolcall.h \
@@ -2413,6 +2414,10 @@ TESTS += tests/check-one-x-stack.sh
 # configure honours the user's PKG_CONFIG_PATH and keeps a second font stack
 # out: tests/check-configure-font-stack.sh runs its decision on stand-in .pc files.
 TESTS += tests/check-configure-font-stack.sh
+# The sync layers are linked into the tests alone.  tests/check-one-owner.sh reads one object of each, so
+# they are asked for by name: a make check with check_PROGRAMS of its own does not build the programs they are from.
+CHILD_WAIT_OBJECTS = test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)
+check_DATA = $(CHILD_WAIT_OBJECTS)
 # No test's go fetches a module or a toolchain (tests/gui_owner.py says the same to a row's).
 AM_TESTS_ENVIRONMENT = GOPROXY=off; export GOPROXY; GOTOOLCHAIN=local; export GOTOOLCHAIN; \
   NM='$(NM)'; export NM; \
@@ -2420,7 +2425,7 @@ AM_TESTS_ENVIRONMENT = GOPROXY=off; export GOPROXY; GOTOOLCHAIN=local; export GO
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \
   WINDOW_CLOSED_OBJECTS='$(we_OBJECTS)'; export WINDOW_CLOSED_OBJECTS; \
-  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
+  CHILD_WAIT_OBJECTS='$(CHILD_WAIT_OBJECTS)'; export CHILD_WAIT_OBJECTS; \
   MAINT_CC='$(CC)'; export MAINT_CC; \
   MAINT_FLAGS='$(DEFS) $(DEFAULT_INCLUDES) -I$(srcdir) $(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS)'; export MAINT_FLAGS; \
   MAINT_SOURCES='$(we_SOURCES)'; export MAINT_SOURCES; \
@@ -2582,6 +2587,10 @@ test_ai_taint_SOURCES = tests/test_ai_taint.c we_ai_taint.c we_fmt.c we_read.c w
 test_ai_taint_CFLAGS = $(TEST_CFLAGS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c we_testseam.c we_fmt.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
+# Which key may go to which server (we_ai_conn.c), the whole table of the rule.
+test_ai_conn_SOURCES = tests/test_ai_conn.c we_ai_conn.c we_ai_http.c we_ai_egress.c we_fdloop.c we_fmt.c
+test_ai_conn_CFLAGS = $(test_ai_http_CFLAGS)
+test_ai_conn_LDADD = $(test_ai_http_LDADD)
 test_ai_opgen_SOURCES = tests/test_ai_opgen.c we_ai_opgen.h
 test_ai_opgen_CFLAGS = $(TEST_CFLAGS)
 test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_fit.c we_fit.h we_fmt.c we_shown.h we_utf8.h
@@ -3545,6 +3554,8 @@ tests/stubs/slowbuild/gcc \
   tests/contain_probe.py \
   tests/contain_support.py \
   tests/deep_folder.py \
+  tests/find_stand_in.py \
+  tests/loopback_room.py \
   tests/dialog_place.py \
   tests/docs/picker-keyboard-investigation.md \
   tests/dot-names.allow \
@@ -3824,6 +3835,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_wrapped_lines.py \
   tests/test_ai_endpoint_down.py \
   tests/test_ai_endpoint_path.py \
+  tests/test_ai_find_servers.py \
   tests/test_ai_fix_build.py \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
@@ -3872,6 +3884,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_options_contracts.py \
   tests/test_ai_options_persist.py \
   tests/test_ai_options.py \
+  tests/test_ai_options_cancel.py \
+  tests/test_ai_options_key_server.py \
   tests/test_ai_options_render.py \
   tests/test_options_probe.py \
   tests/test_ai_options_web.py \
@@ -4241,7 +4255,9 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_contain_lookups.py \
   tests/wayland/test_ai_contain_taint.py \
+  tests/wayland/test_ai_find_servers.py \
   tests/wayland/test_ai_options.py \
+  tests/wayland/test_ai_options_cancel.py \
   tests/wayland/test_options_probe.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_pane_pair_paint.py \
@@ -4404,7 +4420,9 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_contain_lookups.py \
   tests/x11/test_ai_contain_taint.py \
+  tests/x11/test_ai_find_servers.py \
   tests/x11/test_ai_options.py \
+  tests/x11/test_ai_options_cancel.py \
   tests/x11/test_options_probe.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_pane_pair_paint.py \

@@ -23,7 +23,7 @@
 # there a line above the measurement is reported, not failed, and a line for
 # a file of a feature the build lacks (make's feature source lists) is
 # reported as not built here.
-reference cairo=yes enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes enable-trace=no libvterm=yes pango=yes with-gpm=yes with-wayland=yes with-x=yes with-xdb=no xft=yes
+reference async-fork=yes cairo=yes enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes enable-trace=no libvterm=yes pango=yes with-gpm=yes with-wayland=yes with-x=yes with-xdb=no xft=yes
 #
 # A ceiling line holds, for a file, its longest function in lines, its deepest
 # nesting, the functions over six parameters, the duplicated blocks of six

@@ -28,7 +28,7 @@ from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTime
     trace_text, wait_for, wait_scale
 import gui_owner
 from mode_premise import special_bits_settable, workdir_in_my_group
-from seen_premise import reports_birth_time
+from seen_premise import proves_age, reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
 
 
@@ -385,7 +385,9 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
         **NOT_HIS_FILE,                      # nor his folder: r writes into a read-only one of his own
     }
     try:
-        with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        # taller than 24 rows: the review that opens again is below the sentence looked for, and a long path
+        # takes it more rows
+        with WpeSession(str(tmp_path), ORIG, env_extra=env, rows=40) as s:
             s.key(ALT.AI)
             s.key("g")
             s.key("write a file")
@@ -2489,7 +2491,7 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
     assert (out / "v.txt").exists(), "the revert removed a file of the folder the link leads to"
     txt = _trace_text(trace)
     assert "changeset revert failed %s" % (ln / "t.c") in txt, txt
-    if not reports_birth_time(tmp_path):          # else it is older than the run: "moved here", and r never tries
+    if not proves_age(tmp_path):          # else it is older than the run: "moved here", and r never tries
         assert "changeset revert failed %s" % (ln / "v.txt") in txt, txt
     assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
 

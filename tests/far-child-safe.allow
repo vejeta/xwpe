@@ -12,4 +12,4 @@ sigemptyset|SAFE|in the list (a macro on OpenBSD and an inline on NetBSD: no obj
 sigprocmask|SAFE|in the list (the child is single threaded)
 write|SAFE|in the list
 statvfs|SYSCALL|one system call (statfs) converted into the caller's structure: the question itself, takes no lock and allocates nothing
-__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
+__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|optional

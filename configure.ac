@@ -1209,6 +1209,7 @@ WPE_BUILT([VTERM],   [libvterm],             [test "x$have_vterm" = xyes])
 WPE_BUILT([XFT],     [xft],                  [test "x$have_xft" = xyes])
 WPE_BUILT([CAIRO],   [cairo],                [test "x$have_cairo" = xyes])
 WPE_BUILT([PANGO],   [pango],                [test "x$have_pango" = xyes])
+WPE_BUILT([ASYNC_FORK], [async-fork],        [test "x$ac_cv_func__Fork" = xyes])
 
 # --- Unconditional defines ---
 AC_DEFINE([UNIX], [1], [Building on a Unix system])

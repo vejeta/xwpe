@@ -667,6 +667,55 @@ static void table_made_before(void)
  chk_int("nothing is before a moment nobody told", wpe_seen_made_before(&file, &m), 0);
 }
 
+#define BY_BIRTH 1
+#define BY_TEXT  2
+
+/** Which dates of a file made at @birth with a text of @text lie before the moment?  @birth 0 is no birth time. */
+static int dates_before(WpeSeenBirthTrust trust, time_t birth, time_t text)
+{
+ WpeSeen file;
+ const WpeSeenMoment m = { { BASE_CTIME, BASE_NSEC } };
+
+ rec_base(&file);
+ file.seen_has_birth = birth != 0;
+ file.seen_birth_trust = trust;
+ file.seen_birth.tv_sec = birth;
+ file.seen_birth.tv_nsec = BASE_NSEC;
+ file.seen_mtime.tv_sec = text;
+ file.seen_mtime.tv_nsec = BASE_NSEC;
+ return (wpe_seen_birth_lies_before(&file, &m) ? BY_BIRTH : 0) | (wpe_seen_text_lies_before(&file, &m) ? BY_TEXT : 0);
+}
+
+/** Before a text is written over: each old date is a doubt, on every system, and a late birth does not end the other. */
+static void table_dates_before(void)
+{
+ const time_t old = BASE_CTIME - 10, late = BASE_CTIME + 10;
+ WpeSeen file;
+ WpeSeenMoment none = { { 0, 0 } };
+
+ const WpeSeenMoment m = { { BASE_CTIME, BASE_NSEC } };
+
+ chk_int("an old birth of the kernel's", dates_before(WPE_SEEN_BIRTH_KERNEL, old, old), BY_BIRTH | BY_TEXT);
+ chk_int("an old birth that can go back", dates_before(WPE_SEEN_BIRTH_BACK_ONLY, old, late), BY_BIRTH);
+ chk_int("an old birth that can go any way", dates_before(WPE_SEEN_BIRTH_ANY_WAY, old, late), BY_BIRTH);
+ chk_int("no birth, an old text", dates_before(WPE_SEEN_BIRTH_KERNEL, 0, old), BY_TEXT);
+ chk_int("no birth, a new text", dates_before(WPE_SEEN_BIRTH_KERNEL, 0, late), 0);
+ chk_int("a late birth of the kernel's, an old text", dates_before(WPE_SEEN_BIRTH_KERNEL, late, old), BY_TEXT);
+ chk_int("a late birth that can only go back, an old text", dates_before(WPE_SEEN_BIRTH_BACK_ONLY, late, old), BY_TEXT);
+ chk_int("a late birth that can go any way, a new text", dates_before(WPE_SEEN_BIRTH_ANY_WAY, late, late), 0);
+ rec_base(&file);
+ file.seen_mtime.tv_sec = BASE_CTIME;
+ file.seen_mtime.tv_nsec = 0;
+ chk_int("a text of the same second, in whole seconds", wpe_seen_text_lies_before(&file, &m), 1);
+ file.seen_has_birth = 1;
+ chk_int("nothing can be before a moment nobody told",
+         wpe_seen_birth_lies_before(&file, &none) + wpe_seen_text_lies_before(&file, &none), 0);
+ file.seen_birth_trust = WPE_SEEN_BIRTH_ANY_WAY;
+ file.seen_birth.tv_sec = old;
+ wpe_seen_moment_of_birth(&none, &file);
+ chk_int("a birth its owner can set is a moment", wpe_seen_moment_known(&none), 1);
+}
+
 /** Row 1: every line of the judge, with no file system involved. */
 static void test_the_table(void)
 {
@@ -677,6 +726,7 @@ static void test_the_table(void)
  table_after_own_change();
  table_changed_by_then();
  table_made_before();
+ table_dates_before();
  table_judge_proved();
  table_judge_contradicted();
  table_unknown();

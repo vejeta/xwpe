@@ -143,8 +143,10 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask);
    watched root is checked after the run. */
 void         wpe_ckrec_hold_root(WpeCkRecord *r, const char *root);
 /* A record made at a later start speaks of a run that began before it: @then is a look at something that was made when
-   that run's checkpoint was taken.  Without its birth no file counts as older than the run. */
+   that run's checkpoint was taken.  Without its birth no file counts as older than the run, until wpe_ckrec_began_by
+   gives the moment the run's first command or tool began: it is taken only when no better one is known. */
 void         wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then);
+void         wpe_ckrec_began_by(WpeCkRecord *r, const WpeSeenMoment *work);
 void         wpe_ckrec_free(WpeCkRecord *r);
 
 /* Fill one side: every watched folder is given to the walk. */
@@ -308,6 +310,10 @@ WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int 
                                           WpeCkVerdict *v);
 /* Was the file of this look made before the run began?  No where the system tells no birth time. */
 int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look);
+/* Is its birth, or the date of its text, from before the run?  Neither proves it.  Asked before its text is written
+   over: in doubt it is the user's. */
+int wpe_ckrec_birth_before_run(const WpeCkRecord *r, const WpeSeen *look);
+int wpe_ckrec_text_before_run(const WpeCkRecord *r, const WpeSeen *look);
 /* Did the run give this new name to a file that is older than the run and has another name elsewhere?  Its text is not
    the run's; r takes the name away while the other one stands. */
 int wpe_ckrec_is_linked_in(WpeCkRecord *r, const char *path);

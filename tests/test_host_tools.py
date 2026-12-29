@@ -245,7 +245,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
               "bind-mount", "fuse-mount",
               "address-space-limit", "ld-preload", "glibc", "sanitizers", "long-program-name", "stub-host",
-              "make-names-its-line", "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
+              "port-rules", "make-names-its-line", "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
               "gdb-gets-the-interrupt", "qsort-nests", "file-holders",
               "read-count", "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]

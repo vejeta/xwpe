@@ -3367,8 +3367,11 @@ static void test_a_group_it_may_not_signal_is_not_empty(void)
 #define WAIT_ALL_PROBE_ARG "--wait-all-probe"
 #define KEPT_JOB_SAYS_PID  "sleep 30 & echo $!; read go; exit 0"
 #define KEPT_DEAF_JOB      "sh -c 'trap \"\" TERM; echo $$; exec sleep 30' & read go; exit 0"
+/* bash where there is one: dash and NetBSD's sh have no job control without a
+ * terminal, and FreeBSD and OpenBSD, whose sh has it, come without bash. */
 #define JOB_IN_ITS_OWN_GROUP \
-	"bash -c 'set -m; sleep 30 >/dev/null 2>&1 & echo $!'; read go; exit 0"
+	"s=sh; command -v bash >/dev/null 2>&1 && s=bash; " \
+	"$s -c 'set -m; sleep 30 >/dev/null 2>&1 & echo $!'; read go; exit 0"
 #define NOT_KEPT_TRACE     "-> not kept\n"
 #define WAITED_SAYS        "waited"
 #define SAID_MAX           64
@@ -3697,11 +3700,15 @@ static void test_a_silent_keeper_keeps_what_left_the_group(void)
 		chk_true("signals do not start the wait for it again",
 		         look_under_signals_ms(leader) < SIGNALLED_LOOK_MS);
 		chk("the keeper goes on", kill(keeper, SIGCONT), 0);
+#ifdef __linux__
 		chk("it says the job is there", wpe_child_group_gone(leader), 0);
 		wpe_child_rest_end(leader, SIGTERM);
 		loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
 		until_gone(job);
 		chk_true("the job was ended", child_pid_reaped(job));
+#else
+		printf("SKIP: a keeper reaches a group beside its own on Linux only (xwpe-keep.c)\n");
+#endif
 	} else {
 		printf("SKIP: no process table to find the keeper in\n");
 		release_leader(&r);

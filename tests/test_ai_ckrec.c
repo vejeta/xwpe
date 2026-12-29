@@ -898,7 +898,67 @@ static void row_removed_folder_beside_a_later_birth(void)
 }
 
 /**
- * row_a_rename_on_a_back_only_birth - A rename keeps its birth, so it is still a move on FreeBSD.
+ * row_removed_folder_with_no_birth - A removed folder, and a new one with its number, where no birth time is kept.
+ *
+ * What the user gets: on OpenBSD the file that was in the removed folder is told as removed, and what the run made is
+ * new.  It used to read as the old folder moved, and the removed file was not in the review.
+ */
+static void row_removed_folder_with_no_birth(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char *row = "a removed folder with no birth time";
+ struct stat removed, made;
+ row_folder(w, sizeof w);
+ make_folder(w, "d");
+ put_file(w, "d/x", "X\n");
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "d");
+ if (stat(p, &removed) != 0) say_fail(row, "stat d: %s", strerror(errno));
+ remove_file(w, "d/x");
+ remove_entry_quiet(w, "d");
+ make_folder(w, "e");
+ put_file(w, "e/x", "NEW\n");
+ path_of(p, sizeof p, w, "e");
+ if (stat(p, &made) != 0) say_fail(row, "stat e: %s", strerror(errno));
+ walk_side(r, WPE_CK_NOW, w);
+ clear_seen_hook();
+ if (test_observation(number_came_back(&removed, &made), row, "this folder's file system never gives a removed file's number back")) {
+  expect_kind(row, r, w, "d/x", WPE_CK_REMOVED_NO_COPY);
+  expect_kind(row, r, w, "e", WPE_CK_CREATED);
+ }
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_moved_folder_with_no_birth - The guard of the row above: a folder that moved is still told as moved there.
+ * @more: a file came into it after the move, so its own date is another one.
+ */
+static void row_moved_folder_with_no_birth(int more)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char *row = more ? "a moved folder with a new file and no birth time" : "a moved folder with no birth time";
+ row_folder(w, sizeof w);
+ make_folder(w, "d");
+ make_folder(w, "d/in");
+ put_file(w, "d/in/x", "X\n");
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
+ walk_side(r, WPE_CK_THEN, w);
+ rename_to(w, "d", "e");
+ if (more) put_file(w, "e/new", "NEW\n");
+ walk_side(r, WPE_CK_NOW, w);
+ clear_seen_hook();
+ expect_kind(row, r, w, "e", WPE_CK_MOVED);
+ expect_kind(row, r, w, "e/in/x", WPE_CK_MOVED);
+ expect_kind(row, r, w, "d/in/x", ROW_NO_VERDICT);
+ if (more) expect_kind(row, r, w, "e/new", WPE_CK_CREATED);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_a_rename_on_a_back_only_birth -A rename keeps its birth, so it is still a move on FreeBSD.
  *
  * What the user gets: the guard against a question that is too eager.  A file
  * the run renamed keeps its birth time, so on a system where a birth only goes
@@ -3381,6 +3441,9 @@ int main(void)
  row_removed_beside_a_later_birth();
  row_removed_beside_a_later_birth_same_size();
  row_removed_folder_beside_a_later_birth();
+ row_removed_folder_with_no_birth();
+ row_moved_folder_with_no_birth(0);
+ row_moved_folder_with_no_birth(1);
  row_a_rename_on_a_back_only_birth();
  row_replaced_names_its_source();
  row_replaced_folder_names_its_source();

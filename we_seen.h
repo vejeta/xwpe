@@ -149,11 +149,20 @@ typedef struct { struct timespec moment_at; } WpeSeenMoment;
 void wpe_seen_moment_now(WpeSeenMoment *m);
 /* 1 when the object of @s was last changed no later than @m. */
 int  wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m);
-/* The moment the object of @s was made; when the system does not tell it, a moment that nothing was made before. */
+/* The moment the object of @s was made; when the system does not tell it, a moment that nothing was made before.  For
+   an object of the editor's own: a birth that its owner could set counts, for the editor sets none. */
 void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s);
+/* 1 when @m is a moment, 0 for the one that nothing was made before. */
+int  wpe_seen_moment_known(const WpeSeenMoment *m);
 /* 1 when the object of @s was made before @m, by a birth time only the kernel sets: whoever made it, it was not
    somebody who began after @m.  0 when it was made later, or the system does not tell. */
 int  wpe_seen_made_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* The two dates that speak for an object older than @m, and prove nothing: its birth, also one its owner can set (macOS,
+   the BSDs), and the date of its text, which a move from another disk keeps.  Ask them before a text is written over. */
+int  wpe_seen_birth_lies_before(const WpeSeen *s, const WpeSeenMoment *m);
+int  wpe_seen_text_lies_before(const WpeSeen *s, const WpeSeenMoment *m);
+/* The date of the text of @s, for a caller that keeps it for later. */
+void wpe_seen_text_time(const WpeSeen *s, struct timespec *at);
 /* 1 when the system tells when the object of @s was made, so that a 0 of wpe_seen_made_before means "later". */
 int  wpe_seen_birth_told(const WpeSeen *s);
 int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);

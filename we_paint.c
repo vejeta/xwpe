@@ -3792,14 +3792,16 @@ static int paint_turn_work_kept(void)
 }
 
 /**
- * wpe_paint_paste_ended - A paste ended and gave the reader no key.
+ * wpe_paint_read_gave_no_key - What was typed gave the reader no key: a paste
+ * that ended, a click that is dropped.
  *
- * The turn does not run while a paste streams, so work asked meanwhile is
- * still kept and no key follows to bring the loop round for it.  This asks
- * for the round once, so the user need not type another key.
+ * The turn does not run while a paste streams or something typed waits, so
+ * work asked meanwhile is still kept and no key follows to bring the loop
+ * round for it.  This asks for the round once, so the user need not type
+ * another key.
  * Return: WPE_TOP_CHANGED when the reader is to go round, else 0.
  */
-int wpe_paint_paste_ended(void)
+int wpe_paint_read_gave_no_key(void)
 {
  WpeWaitMark mark = wpe_paint_wait_begin();
 

@@ -400,9 +400,9 @@ void wpe_paint_notice_give_back(const WpeTypedKey *k);
 /* The box nobody asked for is up (its second begins) or gone (the ticks stop). */
 void wpe_paint_notice_watch(void);
 void wpe_paint_notice_unwatch(void);
-/* A paste ended with no key for the reader: ask the loop round once when
-   work is kept.  Returns WPE_TOP_CHANGED or 0. */
-int  wpe_paint_paste_ended(void);
+/* A paste that ended or a dropped click gave the reader no key: ask the loop
+   round once when work is kept.  Returns WPE_TOP_CHANGED or 0. */
+int  wpe_paint_read_gave_no_key(void);
 /* A display reader's wait: note what it has seen before, ask after. */
 typedef struct
 {

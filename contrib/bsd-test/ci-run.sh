@@ -213,8 +213,16 @@ export XWPE_TEST_WAIT_SCALE
 # -k: a test program that does not compile here must not hide the next one, nor
 # the tests that do; the status is still a failure.  The errors are shown in the
 # job's own log, so the artifact need not be fetched to read them.
-WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2700 gmake -k -j"$(sysctl -n hw.ncpu)" check \
-  LOG_COMPILER="$PWD/tests/with-deadline.sh 300" > bsd-out/check.log 2>&1
+#
+# OpenBSD starts a process about three times slower than the other two, and the
+# source checks start thousands: one that takes 84 s on NetBSD 11.1 was cut at
+# 300 s there while it still worked.
+case $os in
+  openbsd) one_test_s=900 all_tests_s=4500 ;;
+  *) one_test_s=300 all_tests_s=2700 ;;
+esac
+WITH_DEADLINE_GROUP=1 tests/with-deadline.sh "$all_tests_s" gmake -k -j"$(sysctl -n hw.ncpu)" check \
+  LOG_COMPILER="$PWD/tests/with-deadline.sh $one_test_s" > bsd-out/check.log 2>&1
 check_rc=$?
 echo "gmake check exit status: $check_rc"
 grep -nE ': error: |undefined (reference|symbol)' bsd-out/check.log | head -40

@@ -24,7 +24,8 @@ static const WpeFeature wpe_feature_table[] = {
  { "libvterm",             WPE_BUILT_VTERM },
  { "xft",                  WPE_BUILT_XFT },
  { "cairo",                WPE_BUILT_CAIRO },
- { "pango",                WPE_BUILT_PANGO }
+ { "pango",                WPE_BUILT_PANGO },
+ { "async-fork",           WPE_BUILT_ASYNC_FORK }
 };
 
 #define WPE_FEATURE_COUNT (sizeof wpe_feature_table / sizeof wpe_feature_table[0])

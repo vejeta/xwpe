@@ -144,6 +144,32 @@ void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
 #endif
 }
 
+/**
+ * e_pr_str_inside - Write a row of a framed box, between its two sides.
+ * @left, @right: the columns of the box's sides; @y: the row; @str: the text,
+ * with its own margins; @col: the colour.
+ *
+ * What the user gets: the box keeps both sides whatever the row holds.  The
+ * cells from the left side to the right side are the text and then blanks, and
+ * a text too long is cut before the right side.  e_pr_str blanks the cell before
+ * and the cell after its text, which beside a frame is the frame.
+ */
+void e_pr_str_inside(int left, int right, int y, const char *str, int col)
+{
+ int x = left + 1, at = 0;
+
+ while (str[at] != '\0' && x < right)
+ {
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
+                                     WPE_SHOWN_UNIT_READ);
+
+  x += e_pr_shown_unit_in(x, y, &u, col, right - x);
+  at += u.bytes;
+ }
+ for (; x < right; x++)
+  e_pr_char(x, y, ' ', col);
+}
+
 /* - the characters between the bytes b2 and b2+n2 are drawn with color 'col2',
      the other characters in the string with color 'col'
    - the cells between bg and x are drawn with 'col'

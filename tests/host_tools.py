@@ -1297,6 +1297,22 @@ def _ask_stub_host():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _ask_port_rules():
+    """`yes`, or `no: <why>`: a loopback room takes the route rules that refuse a port."""
+    from loopback_room import Room        # it starts processes: only when the fact is asked
+    try:
+        room = Room()
+    except (OSError, RuntimeError, TypeError) as exc:
+        return "no: no loopback room: %s" % exc
+    try:
+        room.refuse_at_once(9)
+        return YES
+    except RuntimeError as exc:
+        return "no: %s" % exc
+    finally:
+        room.close()
+
+
 def stub_host_check(folder, resolv_link=None, run_file=None):
     """Make the same stub host as a row will, in a folder of its own beside @folder, run its setup once with
     `true` in place of the editor, and raise RuntimeError with what the setup wrote on stderr when it fails,
@@ -1474,6 +1490,7 @@ FACTS = collections.OrderedDict([
     ("sanitizers", Fact(_ask_sanitizers,"gcc builds a program with the address and undefined-behaviour checkers")),
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
+    ("port-rules", Fact(_ask_port_rules, "a namespace of one's own takes a route rule that refuses a port")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("gdb-kill-is-the-end", Fact(_ask_gdb_kill_is_the_end, "gdb reports a SIGKILL at once as the program's end")),
     ("gdb-safe-path", Fact(_ask_gdb_safe_path, "gdb can be told which folders it may load scripts from")),
@@ -1507,6 +1524,7 @@ DECLARABLE = {
     "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
     "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
+    "port-rules": "this host takes no route rule that refuses a port (ip rule): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "gdb-kill-is-the-end": "this system's gdb does not report a SIGKILL at once as the program's end: %s",
     "gdb-safe-path": "this system's gdb is older than 7.5, which the editor refuses to start: %s",

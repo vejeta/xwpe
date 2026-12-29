@@ -887,7 +887,7 @@ def test_rewritten_key_file_is_made_private(tmp_path):
         for ch in "new-key-999":
             s.key(ch, delay=0.03)
         s.key("\033o", delay=1.0)
-    content = open(kf).read().strip()
+    content = open(kf).read().split("\n")[0]         # line 2 names the server
     mode = os.stat(kf).st_mode & 0o777
     assert content == "new-key-999", "the typed key was not written: %r" % content
     assert mode == 0o600, "the key file holding the new key is mode %o" % mode

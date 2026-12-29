@@ -807,6 +807,11 @@ void wpe_ckrec_began_with(WpeCkRecord *r, const WpeSeen *then)
  wpe_seen_moment_of_birth(&r->began, then);
 }
 
+void wpe_ckrec_began_by(WpeCkRecord *r, const WpeSeenMoment *work)
+{
+ if (!wpe_seen_moment_known(&r->began)) r->began = *work;
+}
+
 void wpe_ckrec_hold_root(WpeCkRecord *r, const char *root)
 {
  char p[WPE_PATH_SIZE];
@@ -2204,6 +2209,44 @@ static int ck_absent_now(WpeCkRecord *r, const CkEntry *t)
  return !ck_not_other(t, n);
 }
 
+/** ck_is_same_and_untouched - Is an entry the object of an older one, with the date and the size it had? */
+static int ck_is_same_and_untouched(const CkEntry *then, const CkEntry *now)
+{
+ return ck_seen_state(now) && wpe_seen_known(&then->seen) && wpe_seen_known(&now->seen) && then->is_folder == now->is_folder &&
+        ck_not_other(then, now) && wpe_seen_same_text_stamps(&then->seen, &now->seen);
+}
+
+/**
+ * ck_folder_is_another - Is this folder a new one that took the number of a folder the run removed?
+ * @then: a folder the checkpoint saw; @now: a folder at another name, with its number.
+ *
+ * What the user gets: where the file system keeps no birth time that proves (OpenBSD, ext3), a folder the run removed
+ * is told as removed with what was in it, and not as "moved" to a folder the run made.  A moved folder keeps its date
+ * while no name in it comes or goes, and with a name more or less it still has something of what was in it.  One that
+ * was not read to its end can have had anything in it, so it counts as the same.
+ * Return: 1 when nothing speaks for a move.
+ */
+static int ck_folder_is_another(WpeCkRecord *r, const CkEntry *then, const CkEntry *now)
+{
+ const CkSide *s = ck_side(r, WPE_CK_THEN);
+ size_t top = strlen(then->path);
+ char at[WPE_PATH_SIZE];
+ const CkEntry *held;
+ int i;
+
+ if (then->folder != CK_F_LISTED || wpe_seen_judge_proved(&then->seen, &now->seen) == WPE_SEEN_SAME) return 0;
+ if (wpe_seen_same_text_stamps(&then->seen, &now->seen)) return 0;
+ for (i = 0; i < s->n; i++) {
+  const CkEntry *e = &s->e[i];
+
+  if (!ck_in_tool_root(then->path, e->path) || !ck_seen_state(e)) continue;
+  if (ck_join(now->path, e->path + top + 1, at, sizeof at) != 0) return 0;
+  held = ck_find(r, WPE_CK_NOW, at);
+  if (held && ck_is_same_and_untouched(e, held)) return 0;
+ }
+ return 1;
+}
+
 /**
  * ck_known_object - Find the then entry that is the object this name holds now.
  * @now: an entry present now; @absent: receives 1 when that then name no
@@ -2229,6 +2272,7 @@ static CkEntry *ck_known_object(WpeCkRecord *r, const CkEntry *now, int *absent)
   if (!ck_seen_state(t) || !wpe_seen_known(&t->seen)) continue;
   if (t->is_folder != now->is_folder || !strcmp(t->path, now->path)) continue;
   if (wpe_seen_judge_contradicted(&t->seen, &now->seen) == WPE_SEEN_OTHER) continue;
+  if (t->is_folder && ck_folder_is_another(r, t, now)) continue;
   abs = ck_absent_now(r, t);
   if (!best || (abs && !best_absent)) { best = t; best_absent = abs; }
  }
@@ -3028,6 +3072,16 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
 int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look)
 {
  return wpe_seen_made_before(look, &r->began);
+}
+
+int wpe_ckrec_birth_before_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_birth_lies_before(look, &r->began);
+}
+
+int wpe_ckrec_text_before_run(const WpeCkRecord *r, const WpeSeen *look)
+{
+ return wpe_seen_text_lies_before(look, &r->began);
 }
 
 /** wpe_ckrec_written_in_run - Was the object of this look changed after the run began (we_ai_ckrec.h)? */

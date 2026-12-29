@@ -7,6 +7,7 @@ tests/deadfs.py T1 1 the stand-in's last step: it becomes the command its row ga
 tests/edit_model/cdriver.py T1 1 compiler command of the C model's own build
 tests/harness/job_cut.py T1 1 the job's cut tool starts the command it cuts (the run under cut, run by the workflow and by the rows of tests/test_job_cut.py, never a tool of a row)
 tests/harness/suite_plan.py T1 3 the CI planner, run by the workflow and never by a row: pytest --collect-only with the suite's own interpreter (argv built from a list, so not a literal), and two read-only `gh api` calls for the newest timing record with the job's own token
+tests/loopback_room.py T1 2 the holder of a row's loopback room, made by terminal rows too, which have no process owner: it ends when it reads the end of the test's socket pair, also when the test process dies; and the route rules it sets in that room, each a bounded run
 tests/inner_job_cut.py T1 1 a child of the commands tests/test_job_cut.py cuts, started in a session of its own to stand for what an owner starts
 tests/harness/harness.py T1 1 the CI planner's `pytest --collect-only` with the suite's own interpreter, run by the workflow and never by a row
 tests/hosted_net_support.py T1 1 the sandbox command line (xwpe-contain, built by the tree) started inside the stub network of tests/stub_net.py, which has no engine; it runs the network probe of the tree, a stand-in that only connects to the stub peers

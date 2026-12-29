@@ -20,6 +20,7 @@ typedef struct {
 static const e_opt_user_only e_opt_user_only_keys[] = {
  {OPT_SECTION_PROGRAMMING, "AIBackend"},
  {OPT_SECTION_PROGRAMMING, "AIEndpoint"},
+ {OPT_SECTION_PROGRAMMING, "AIKeyAddress"},
  {OPT_SECTION_PROGRAMMING, "AIProvider"},
  {OPT_SECTION_PROGRAMMING, "AIProviderName"},
  {OPT_SECTION_PROGRAMMING, "AICAFile"},
