@@ -27,6 +27,8 @@ TRACE = "trace.txt"
 MODERN = {"XWPE_KEYS": "modern", "XWPE_UI_TRACE": TRACE}
 BETA = "BETA-ONE\nBETA-TWO\n"
 WAIT_S = 8
+KEY_SHOWN = "key codes: sent"             # the view's trace of a key
+CLICK_SHOWN = "key codes: click of"       # and of a click, which is no key
 QUICK_OPENS = 50
 
 
@@ -42,9 +44,14 @@ def _trace(xwpe):
         return fh.read()
 
 
+def _trace_lines(xwpe, start):
+    """Every trace line that starts with @start, oldest first."""
+    return [l for l in _trace(xwpe).splitlines() if l.startswith(start)]
+
+
 def _trace_line(xwpe, start):
     """The newest trace line that starts with @start, or None."""
-    lines = [l for l in _trace(xwpe).splitlines() if l.startswith(start)]
+    lines = _trace_lines(xwpe, start)
     return lines[-1] if lines else None
 
 
@@ -172,18 +179,21 @@ def test_the_key_codes_view_names_the_keysym_and_what_it_does(xwpe):
 # @scenario SC-palette-15b
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_a_click_in_the_key_codes_view_is_not_shown_as_a_key(xwpe):
-    """A click is a pointer event: the view keeps the last key's lines and the trace gains no line."""
+    """A click is a pointer event: the view names it as a click, once, and shows no key for it."""
     xwpe.menu("h", "s")
     xwpe.key("ctrl+shift+p")
-    gui_owner.wait_for(lambda: _trace_line(xwpe, "key codes:"),
+    gui_owner.wait_for(lambda: _trace_line(xwpe, KEY_SHOWN),
                        "the view to trace the key", WAIT_S)
-    before = [l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]
+    before = _trace_lines(xwpe, KEY_SHOWN)
     xwpe.click(40, 100)
+    gui_owner.wait_for(lambda: _trace_line(xwpe, CLICK_SHOWN),
+                       "the view to name the click", WAIT_S)
     xwpe.key("ctrl+shift+p")
-    gui_owner.wait_for(lambda: len([l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]) > len(before),
+    gui_owner.wait_for(lambda: len(_trace_lines(xwpe, KEY_SHOWN)) > len(before),
                        "the next key to be traced", WAIT_S)
-    after = [l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]
+    after = _trace_lines(xwpe, KEY_SHOWN)
     assert len(after) == len(before) + 1, "the click was shown as a key:\n" + "\n".join(after)
+    assert len(_trace_lines(xwpe, CLICK_SHOWN)) == 1, _trace(xwpe)[-1500:]
 
 
 def _palette_command(xwpe, text):
