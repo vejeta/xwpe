@@ -533,18 +533,22 @@ LOOP = ("BEGIN\n"
         "END\n")
 
 
-def test_a68g_f8_on_a_loop_that_never_ends_gives_the_keys_back(tmp_path):
-    """F8 on a line that loops for ever shows the line again after a while,
-    and the session goes on."""
+def test_a68g_pause_stops_f8_on_a_loop_that_never_ends(tmp_path):
+    """F8 on a line that loops for ever runs until Pause, as under gdb: Pause
+    marks the line and says Paused, soon or long after F8, and the session
+    goes on to the next F8."""
     endless = LOOP.replace("FOR i TO 1000 DO x +:= i OD",
                            "WHILE x >= 0 DO x := 1 OD")
     with WpeSession(str(tmp_path), endless, filename="l.a68", wait=1.5) as w:
         _break_at(w, 3)
         w.key(CTRL_G, "r", delay=1.0)
         _marks(w, 3, START_S, "the run")
-        for _ in range(2):
-            w.key(F8, delay=0.5)
-            _marks(w, 3, START_S, "F8")
+        for before in (0.3, 4.0):
+            w.key(F8, delay=before)
+            assert w.mark_line() != 3, "F8 ended by itself:\n" + _text(w)
+            w.key(CTRL_G, "i", delay=0.3)
+            _marks(w, 3, STEP_S, "Pause")
+            _says(w, "Paused", STEP_S)
 
 
 def test_a68g_f8_passes_a_loop_of_one_line_and_ends_the_program(tmp_path):

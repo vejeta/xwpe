@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
+  ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
+  was stopping, and the step went on.  One F8 is no longer cut off after some
+  thousand turns of such a loop.  Row:
+  tests/test_algol68_debug.py::test_a68g_pause_stops_f8_on_a_loop_that_never_ends.
 * When dlv cannot build a Go program, the editor and Next Error (Alt-T) go to
   the line it refused now.  With an error of an older build still in Messages
   they went to that one, or looked for the file in the folder an older make
