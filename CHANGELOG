@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Change All with "Regular expression" or "Whole words only" on a very long line
+  with many occurrences took minutes; it now answers in about a second (a regular
+  expression searched backwards is as before).  Rows:
+  tests/test_replace_long_line.py.
 * On macOS and the BSDs, and on Linux when it came from another disk, r wrote an
   old text over a file of yours that a command had moved in its place, and only
   the way back still had yours.  Your file goes into the wastebasket first, or

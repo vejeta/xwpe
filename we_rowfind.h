@@ -73,6 +73,14 @@ int wpe_letter_change(unsigned char *s, int avail, int up);
    since: the call then costs what it scans and not the row's length, so a
    pass over a long line does not read all of it again at each hit. */
 #define WPE_ROWFIND_SAME_TEXT 16u
+/* The character before @from, or the one at @to, counts as a character of a
+   word, or as none, whatever stands in @row there: for a pass that searches
+   the text as it stood while another one has taken its place.  @row must then
+   be writable memory: the character is lent for the call and given back. */
+#define WPE_ROWFIND_AFTER_WORD    32u
+#define WPE_ROWFIND_AFTER_NOWORD  64u
+#define WPE_ROWFIND_BEFORE_WORD  128u
+#define WPE_ROWFIND_BEFORE_NOWORD 256u
 
 /* The work and the memory one call of wpe_rowfind_row may spend, as the
    owner counts them (we_rowfind.c, section "the bound"). */

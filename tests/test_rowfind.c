@@ -3786,6 +3786,53 @@ static void same_text_keeps_the_engine(void)
   printf("FAIL [same text keeps the engine]: held after the pass, %d %d\n", data, stack), fails++;
 }
 
+/**
+ * one_lent - One row of lent_neighbour_rows: does `\bx` or `x\b` find the one
+ * x of @row between @from and @to as @how says, with the row left as it was?
+ */
+static void one_lent(const char *row, const char *pattern, unsigned sw, int from, int to,
+                     unsigned how, int want)
+{
+ unsigned char line[32];
+ int len = (int)strlen(row), got;
+ WpeRowHit hit;
+
+ memcpy(line, row, (size_t)len + 1);
+ got = wpe_rowfind_row(fd_for(pattern, sw), line, len, KIND_BOTH, from, to, how, &hit);
+ checks += 2;
+ if (got != want)
+  printf("FAIL [lent]: %s in %s how %u: %d\n", pattern, row, how, got), fails++;
+ if (memcmp(line, row, (size_t)len + 1) != 0)
+  printf("FAIL [lent]: %s in %s how %u changed the row\n", pattern, row, how), fails++;
+}
+
+/** lent_neighbour_rows - WPE_ROWFIND_AFTER_* and BEFORE_*, characters of 1 to 4 bytes. */
+static void lent_neighbour_rows(void)
+{
+ static const char *const SIDE[] = { "a", "\xc3\xa9", "\xe4\xb8\x80", "\xf0\xa0\x80\x80",
+                                     ".", "\xc2\xb7", "\xe2\x80\x94", "\xf0\x9f\x98\x80" };
+ unsigned sw[2] = { SW_CASE | SW_REGEX, SW_REGEX };
+ char row[16];
+ int i, k, word, n;
+
+ for (i = 0; i < (int)(sizeof SIDE / sizeof SIDE[0]); i++)
+ {
+  word = i < 4;
+  n = (int)strlen(SIDE[i]);
+  for (k = 0; k < 2; k++)
+  {
+   snprintf(row, sizeof row, "%sx", SIDE[i]);
+   one_lent(row, "\\bx", sw[k], n, n + 1, 0, !word);
+   one_lent(row, "\\bx", sw[k], n, n + 1, WPE_ROWFIND_AFTER_WORD, 0);
+   one_lent(row, "\\bx", sw[k], n, n + 1, WPE_ROWFIND_AFTER_NOWORD, 1);
+   snprintf(row, sizeof row, "x%s", SIDE[i]);
+   one_lent(row, "x\\b", sw[k], 0, 1, 0, !word);
+   one_lent(row, "x\\b", sw[k], 0, 1, WPE_ROWFIND_BEFORE_WORD, 0);
+   one_lent(row, "x\\b", sw[k], 0, 1, WPE_ROWFIND_BEFORE_NOWORD, 1);
+  }
+ }
+}
+
 int main(void)
 {
  const char *e = getenv("ROWFIND_ITERS");
@@ -3806,6 +3853,7 @@ int main(void)
  same_text_rows("same text read as it is", SW_CASE);
  same_text_rows("same text read folded", 0);
  same_text_keeps_the_engine();
+ lent_neighbour_rows();
  wpe_rowfind_release();
  check_engine_saw_only_utf8();
  printf("differential: %d rows not settled (PCRE2 gave up, or the bound stopped a slow text)\n",

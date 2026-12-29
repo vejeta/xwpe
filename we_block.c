@@ -4254,6 +4254,45 @@ static void e_line_row_to(ELinePass *p, int at)
  }
 }
 
+/** e_line_len - The bytes of the line as it is now, without its break. */
+static int e_line_len(const ELineText *t)
+{
+ return(t->cap - (t->ge - t->gs) - t->hard);
+}
+
+/** e_line_byte - The byte at offset @at of the line as it is now. */
+static unsigned char e_line_byte(const ELineText *t, int at)
+{
+ return(t->s[at < t->gs ? at : t->ge + at - t->gs]);
+}
+
+/** e_line_word_at - Is the character at offset @at of the line as it is now one of a word? */
+static int e_line_word_at(const ELineText *t, int at)
+{
+ unsigned char c[E_UTF8_MAX_BYTES];
+ int n;
+
+ for (n = 0; n < E_UTF8_MAX_BYTES && at + n < e_line_len(t); n++)
+  c[n] = e_line_byte(t, at + n);
+ return(wpe_word_at(c, n, 0));
+}
+
+/** e_line_before - Where the character that ends at offset @at starts. */
+static int e_line_before(const ELineText *t, int at)
+{
+ int from = at - 1;
+
+ while (from > 0 && from > at - E_UTF8_MAX_BYTES &&(e_line_byte(t, from) & 0xC0) == 0x80)
+  from--;
+ return(from);
+}
+
+/** e_line_sees_words - Can what the search finds turn on the characters beside it? */
+static int e_line_sees_words(const FIND *fd)
+{
+ return((fd->sw &(FIND_REGULAR | FIND_WHOLE_WORDS)) != 0);
+}
+
 /**
  * e_line_search - Look for the Find text in the whole line, so that an
  * occurrence a wrap cuts in two is found.
@@ -4317,12 +4356,38 @@ static int e_line_find_backward(ELinePass *p, unsigned how, WpeRowHit *hit)
  return(e_line_search(p, from, p->cursor, how | WPE_ROWFIND_BACKWARD, hit));
 }
 
+/**
+ * e_line_before_cursor - What the search must take the character before the
+ * cursor for: the one of the text as it is now, which a replacement may have
+ * changed, not the one of the line as it stood.
+ */
+static unsigned e_line_before_cursor(const ELinePass *p)
+{
+ int at = p->cursor;
+
+ if (!e_line_sees_words(p->fd))
+  return(0);
+ if (at > 0 && e_line_word_at(&p->t, e_line_before(&p->t, at)))
+  return(WPE_ROWFIND_AFTER_WORD);
+ return(WPE_ROWFIND_AFTER_NOWORD);
+}
+
+/** e_line_after_cursor - e_line_before_cursor for a search back: the character at the cursor. */
+static unsigned e_line_after_cursor(const ELinePass *p)
+{
+ if (!e_line_sees_words(p->fd))
+  return(0);
+ if (e_line_word_at(&p->t, p->cursor))
+  return(WPE_ROWFIND_BEFORE_WORD);
+ return(WPE_ROWFIND_BEFORE_NOWORD);
+}
+
 /** e_line_find - The next hit of the line in the direction of the search. */
 static int e_line_find(ELinePass *p, WpeRowHit *hit)
 {
  if (p->fd->sw & E_FIND_BACKWARDS)
-  return(e_line_find_backward(p, WPE_ROWFIND_AFTER_HIT, hit));
- return(e_line_find_forward(p, WPE_ROWFIND_AFTER_HIT, hit));
+  return(e_line_find_backward(p, WPE_ROWFIND_AFTER_HIT | e_line_after_cursor(p), hit));
+ return(e_line_find_forward(p, WPE_ROWFIND_AFTER_HIT | e_line_before_cursor(p), hit));
 }
 
 /** e_line_room - Widen the gap of @t to @need bytes at least.  Return: 1, or 0 without memory. */
@@ -4596,9 +4661,13 @@ static int e_line_run(ELinePass *p, EReplacePlan *plan)
  * The cursor is left behind the last occurrence, as if each had been
  * replaced by itself.
  *
- * Only a plain text is done this way: it reads the line as it stood.  What a
- * regular expression or Whole Words finds next can turn on what the last
- * replacement put there, so those search the text as it is by then.
+ * The search reads the line as it stood.  What Whole Words or a `\b` finds
+ * next can turn on what the last replacement put there, so the search is
+ * told what kind of character now stands beside the cursor.  An empty
+ * occurrence at the start of a line has no character before it to be told
+ * about, so the caller replaces that one.  An expression searched back can
+ * run on past the cursor, into text the line as it stood no longer has, so
+ * the caller does those one at a time too.
  * Return: 1 when the line was taken care of, 0 when it is for the caller to
  * replace one occurrence at a time.
  */
@@ -4608,7 +4677,8 @@ static int e_change_all_line(BUFFER *b, SCHIRM *s, FIND *fd, int top, EReplacePl
  ELinePass p;
  int y = b->b.y, first = e_find_line_first(b, y);
 
- if (fd->sw & (FIND_REGULAR | FIND_WHOLE_WORDS))
+ if ((fd->sn == 0 && s->fa.x == 0 && y == first) ||
+     ((fd->sw & FIND_REGULAR) && (fd->sw & E_FIND_BACKWARDS)))
   return(0);
  if (first == e_find_line_last(b, y) && wpe_row_len(b, y) - fd->sn + fd->rn <= b->mx.x)
   return(0);
