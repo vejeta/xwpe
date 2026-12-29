@@ -143,6 +143,7 @@ we_SOURCES = \
   we_brkmatch.c \
   we_debug.c \
   we_debpath.c \
+  we_javasrc.c \
   we_debsess.c \
   we_debreq.c \
   we_debkeys.c \

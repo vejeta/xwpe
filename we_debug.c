@@ -10578,7 +10578,8 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
   return(NULL);
  if (e_d_jdb_vm.dir[0])
   wpe_startplan_set_cwd(p, e_d_jdb_vm.dir);
- if (e_java_vm_words(p, e_d_jdb_vm.java, agent, e_d_jdb_vm.main_class, WPE_FROM_USER))
+ if (e_java_vm_words(p, e_d_jdb_vm.java, agent, NULL, WPE_FROM_USER,
+                     e_d_jdb_vm.main_class, WPE_FROM_USER))
  {
   wpe_startplan_free(p);
   return(NULL);
