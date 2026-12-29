@@ -5129,30 +5129,37 @@ extern struct dirfile **e_p_df;
    count of the keys dropped. */
 #define E_SEARCH_STOPPED "Stopped: the list holds only what was found so far."
 
+/** The titles of a search's list: whole, stopped by the user, and lacking a
+ * folder or a link where nobody answered. */
+enum { E_TITLE_WHOLE, E_TITLE_STOPPED, E_TITLE_INCOMPLETE, E_TITLES };
+static char *const e_grep_titles[E_TITLES] = { "Grep", "Grep (stopped)", "Grep (incomplete)" };
+static char *const e_find_titles[E_TITLES] = { "Find", "Find (stopped)", "Find (incomplete)" };
+
 /**
  * e_data_search - Run the search a Grep or Find File list shows, as a work
- * the user can stop.
- * @f: the list's window; @cn: the editor; @words: what the bottom row calls
- * it ("Grep"); @nstr: the folder; @stopped: receives 1 when Esc stopped it;
- * @silent: receives 1 when a folder or a link was left out because nobody
- * answered there.
+ * the user can stop, and name the list for how it ended.
+ * @f: the list's window; @cn: the editor; @titles: e_grep_titles or
+ * e_find_titles; @nstr: the folder; @stopped: receives 1 when Esc stopped it.
  *
  * What the user gets: Esc ends a search of a big tree at once and the list
  * shows the files found so far.  The keys typed while it ran are dropped,
  * not replayed into a list the user had not seen.
  * Return: the files found, whole or so far.
  */
-static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, const char *words, char *nstr, int *stopped,
-                                     int *silent)
+static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, char *const titles[], char *nstr, int *stopped)
 {
   WpeWork         work;
   struct dirfile *df;
   unsigned long   met = wpe_read_silent_met();
 
-  e_work_begin(&work, words, WPE_WORK_DROPS_KEYS);
+  f->datnam = titles[E_TITLE_WHOLE];
+  e_work_begin(&work, titles[E_TITLE_WHOLE], WPE_WORK_DROPS_KEYS);
   df = WpeSearchFiles(f, nstr, cn->fd.file, &cn->fd, NULL);
   *stopped = e_work_end(&work);
-  *silent = (wpe_read_silent_met() != met);
+  if(*stopped)
+    f->datnam = titles[E_TITLE_STOPPED];
+  else if(wpe_read_silent_met() != met)
+    f->datnam = titles[E_TITLE_INCOMPLETE];
   return(df);
 }
 
@@ -5165,7 +5172,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   struct dirfile *df = NULL;
   FLWND          *fw;
   WpeListKind     kind;
-  int             stopped = 0, searched = 0, silent = 0;
+  int             stopped = 0, searched = 0;
 
   if(cn->mxedt >= MAXEDT)
   {
@@ -5222,23 +5229,13 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   }
   else if(sw == WPE_LISTKIND_GREP)
   {
-    f->datnam = "Grep";
     searched = 1;
-    df = e_data_search(f, cn, "Grep", nstr, &stopped, &silent);
-    if(stopped)
-      f->datnam = "Grep (stopped)";
-    else if(silent)
-      f->datnam = "Grep (incomplete)";
+    df = e_data_search(f, cn, e_grep_titles, nstr, &stopped);
   }
   else if(sw == WPE_LISTKIND_FOUND)
   {
-    f->datnam = "Find";
     searched = 1;
-    df = e_data_search(f, cn, "Find", nstr, &stopped, &silent);
-    if(stopped)
-      f->datnam = "Find (stopped)";
-    else if(silent)
-      f->datnam = "Find (incomplete)";
+    df = e_data_search(f, cn, e_find_titles, nstr, &stopped);
   }
   else if(sw == WPE_LISTKIND_WINDOWS)
   {

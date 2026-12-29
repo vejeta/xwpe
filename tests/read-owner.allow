@@ -47,6 +47,7 @@ we_contain.c|r22c:contain_path_links_add|1|keep|lists a PATH folder for links wh
 
 # Find in files (P3c)
 we_fl_unix.c|r22a:WpeGrepFile|1|P3c|every entry of a folder
+we_seen.c|r22a:wpe_seen_mount_number|1|keep|the kernel's own table of mounts, a fixed name under /proc, read line by line; this file links no reader
 
 # not a name a user, a folder, a model or a server chose
 we_debug.c|r22a:e_d_debugger_pid_read|1|keep|a file the editor wrote in its own 0700 temporary folder
