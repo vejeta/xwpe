@@ -40,6 +40,7 @@ static EClickScreen  s_screen[E_CLICK_SCREENS];
 static int           s_screen_last;      /* the place of the one shown now */
 static int           s_screens = 1;      /* how many are kept */
 static unsigned long s_shown_events;     /* e_click_box_events when it was shown */
+static int           s_dragged;          /* the button is down on a window or a box that follows it */
 
 /* The last click handed out, the screen there was, and the box events by
    then: a count that went up by the time the next key is taken says that
@@ -124,6 +125,32 @@ static int e_click_same_box(const WpeBoxShown *a, const WpeBoxShown *b)
         a->at.bx_right == b->at.bx_right && a->at.bx_bottom == b->at.bx_bottom;
 }
 
+/** e_click_inside - Is a cell inside a window's frame, on none of its four sides? */
+static int e_click_inside(const WpeBoxRect *at, int row, int col)
+{
+ return row > at->bx_top && row < at->bx_bottom && col > at->bx_left && col < at->bx_right;
+}
+
+/**
+ * e_click_same_text - Is a cell the text of one window on two screens?
+ * @a, @b: the window on them; @row, @col: the cell.
+ *
+ * What the user gets: a click in his text acts also when Messages or the
+ * assistant has just opened under it and cut the window: a text stands from
+ * the window's top left corner, so the cell is where it was.
+ */
+static int e_click_same_text(const WpeBoxShown *a, const WpeBoxShown *b, int row, int col)
+{
+ return a->text && b->text && a->number == b->number &&
+        a->at.bx_left == b->at.bx_left && a->at.bx_top == b->at.bx_top &&
+        e_click_inside(&a->at, row, col) && e_click_inside(&b->at, row, col);
+}
+
+void e_click_drag(int on)
+{
+ s_dragged = on;
+}
+
 int e_click_screen_ask(void)
 {
  const EClickScreen *last = &s_screen[s_screen_last];
@@ -132,6 +159,8 @@ int e_click_screen_ask(void)
 
  if (boxes != last->boxes || e_click_box_events() != s_shown_events)
   return 1;
+ if (s_dragged)
+  return 0;
  for (i = 0; i < boxes; i++)
   if (!e_click_same_box(&box[i], &last->box[i]))
    return 1;
@@ -156,6 +185,7 @@ void e_click_screen_shows(int dated, uint32_t upto)
  now->upto = upto;
  now->boxes = wpe_box_shown(now->box);
  s_shown_events = e_click_box_events();
+ wpe_ui_trace("click screen %lu shown", number);
 }
 
 /**
@@ -227,7 +257,7 @@ static int e_click_aimed_elsewhere(const EClickWhen *when, int row, int col)
  is = e_click_box_at(box, boxes, row, col);
  if (was == NULL || is == NULL)
   return was != is;
- return !e_click_same_box(was, is);
+ return !e_click_same_box(was, is) && !e_click_same_text(was, is, row, col);
 }
 
 void e_click_box_aside(void)
@@ -349,6 +379,11 @@ void e_click_screen_shows(int dated, uint32_t upto)
 {
  (void)dated;
  (void)upto;
+}
+
+void e_click_drag(int on)
+{
+ (void)on;
 }
 
 void e_click_box_aside(void)

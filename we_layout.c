@@ -513,13 +513,15 @@ void wpe_box_hide(WpeBox *box)
 
 /**
  * wpe_box_shown_window - Note where an editor window stands on the screen.
- * @out: receives it; the corners are the window's own; @number: which one it is.
+ * @out: receives it; the corners are the window's own; @text: its rows of
+ * text stand from its top left corner; @number: which window it is.
  */
 void wpe_box_shown_window(WpeBoxShown *out, int left, int top, int right,
-                          int bottom, unsigned long number)
+                          int bottom, int text, unsigned long number)
 {
  wpe_box_set(&out->at, left, top, right, bottom);
  out->window = 1;
+ out->text = text;
  out->number = number;
 }
 
@@ -546,6 +548,7 @@ int wpe_box_shown(WpeBoxShown *out)
    continue;
   out[n].at = box->at;
   out[n].window = 0;
+  out[n].text = 0;
   out[n++].number = box->number;
  }
  return n;

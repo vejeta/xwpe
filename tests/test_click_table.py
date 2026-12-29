@@ -12,7 +12,7 @@ SETTLE_S = 1.5
 KEYS = {"alt+f": "\033f", "alt+F2": "\033\033OQ", "ctrl+l": "\014", "ctrl+w": "\027",
         "F5": "\033[15~", "Escape": "\033\033", "Return": "\r", "Left": "\033OD",
         "Right": "\033OC", "Down": "\033OB", "alt+o": "\033o",
-        "shift+Down": "\033[1;2B", "ctrl+Insert": "\033[2;5~", "shift+Insert": "\033[2;2~"}
+        "shift+Down": "\033[1;2B", "shift+Up": "\033[1;2A", "ctrl+Insert": "\033[2;5~", "shift+Insert": "\033[2;2~"}
 BUTTON, MOTION = 0, 32         # what a report names
 
 
@@ -35,6 +35,9 @@ class Hand:
 
     def ask(self):
         ask_the_notice(self.folder)
+
+    def leave_the_shell(self):
+        """A shell that has ended gives the terminal back by itself."""
 
     def key(self, *names):
         self.type("".join(KEYS.get(name, name) for name in names))

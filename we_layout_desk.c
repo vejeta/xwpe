@@ -95,6 +95,18 @@ static void e_layout_say_no_memory(const char *what)
 _Static_assert(WPE_WINDOW_SHOWN_MAX == MAXEDT, "the layout owner's room for windows is not MAXEDT");
 
 /**
+ * e_layout_text_from_top - Do a window's rows stand from its top left corner?
+ * @f: the window.
+ *
+ * A text does; the assistant's pane keeps its prompt at its bottom, and the
+ * File Manager its buttons.
+ */
+static int e_layout_text_from_top(const FENSTER *f)
+{
+ return e_window_is_text(f) && e_window_pane(f) != WPE_PANE_ASSISTANT;
+}
+
+/**
  * e_layout_windows - The editor's windows as they lie on the screen.
  * @out: receives them, the undermost first.
  *
@@ -112,7 +124,8 @@ static int e_layout_windows(WpeBoxShown *out)
  {
   const FENSTER *f = WpeEditor->f[i];
 
-  wpe_box_shown_window(&out[n], f->a.x, f->a.y, f->e.x, f->e.y, f->number);
+  wpe_box_shown_window(&out[n], f->a.x, f->a.y, f->e.x, f->e.y,
+                       e_layout_text_from_top(f), f->number);
  }
  return n;
 }
