@@ -577,7 +577,7 @@ def test_one_file_under_two_names_makes_one_line(tmp_path, home):
 
 def test_a_change_right_after_the_turn_is_named_in_the_last_of_many_large_files(tmp_path, home):
     """The files are too much to read in one go at the turn's end: the last is changed before its turn comes."""
-    before = _late_repository("for i in $(seq 40); do yes '# a' | head -c 1000000 > inc$i; "
+    before = _late_repository("for i in $(seq 40); do printf '#%0999999d\\n' 0 > inc$i; "
                               "git config --add include.path ../inc$i; done")
     run = Session(tmp_path, home, plant=_later("echo '# b' >> inc40"), before=before)
     os.mkfifo(run.ws / "go")
