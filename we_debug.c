@@ -467,6 +467,8 @@ static void e_d_pdb_first_place_forget(void);
 #define E_D_GO_STEP      3   /* a step, Finish or Go to cursor */
 #define E_D_GO_ON        4   /* on from a stop the user is not shown */
 #define E_D_GO_FINISH    5   /* Finish, once the frames say it has a caller */
+#define E_D_GO_CURSOR    6   /* Go to cursor, once gdb says it knows the place */
+static int  e_d_ga_goto_ask(FENSTER *f, int line);      /* gdb */
 static int  e_d_ga_go(FENSTER *f, int how, const char *cmd, int start_brk);
 static int  e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow);
 static void e_d_ga_go_on(const char *cmd);
@@ -8421,13 +8423,11 @@ static const char *e_d_brk_pdb_name(const char *file)
  return(below);
 }
 
-/* What this session's gdb made of whole paths: the files it did not know by
-   theirs (the program was built in another place), and whether it has taken
-   one.  Forgotten with the session. */
+/* The files this session's gdb did not know by their whole path (the program
+   was built in another place).  Forgotten with the session. */
 static struct {
  char **file;
  int n;
- int took_whole;
 } e_d_gdb_names;
 
 /**
@@ -8440,7 +8440,17 @@ static void e_d_gdb_names_forget(void)
  if (e_d_gdb_names.file)
   FREE(e_d_gdb_names.file);
  e_d_gdb_names.file = NULL;
- e_d_gdb_names.took_whole = 0;
+}
+
+/**
+ * e_d_gdb_unnote_last - The shorter name noted last did not help either: that
+ * file is asked by its whole path again, which a library loaded later may
+ * bring.
+ */
+static void e_d_gdb_unnote_last(void)
+{
+ if (e_d_gdb_names.n > 0)
+  FREE(e_d_gdb_names.file[--e_d_gdb_names.n]);
 }
 
 /**
@@ -23920,29 +23930,37 @@ static int e_d_gdb_run_command(FENSTER *f, const char *cmd)
  * program ran to its end.  The line goes with the file Go to cursor was
  * pressed in, named as the breakpoints name it: a bare line number is
  * read in the file the program is stopped in, so a cursor in a second
- * source file ran to the same line number of the first one.
+ * source file ran to the same line number of the first one.  gdb is asked
+ * first whether it knows that place (e_d_ga_goto_ask), so the program is
+ * never resumed by a command gdb refuses.
  * Return: 0, or the end of the session.
  */
 static int e_d_gdb_run_to_line(FENSTER *f, int line)
 {
- char str[E_D_LINE_MAX + WPE_PATH_SIZE];
- const char *file = e_d_goto_path();
+ char str[E_D_LINE_MAX];
 
- /* A refused "advance" is not told again, so the whole path is given once
-    gdb has shown with a breakpoint that it knows files by theirs. */
- if (!e_d_gdb_names.took_whole)
-  file = e_d_brk_short_name(E_D_SYNTAX_GDB, file);
  if (e_d_goto_target.file[0])
+  return(e_d_ga_goto_ask(f, line));
+ snprintf(str, sizeof(str), "advance %d\n", line);
+ return(e_d_gdb_run_command(f, str));
+}
+
+/**
+ * e_d_gdb_goto_now - gdb knows the place Go to cursor was pressed at: run on
+ * to it.
+ * @f: the source window; @line: the 1-based line.
+ * Return: 0, or the end of the session.
+ */
+static int e_d_gdb_goto_now(FENSTER *f, int line)
+{
+ char str[E_D_LINE_MAX + WPE_PATH_SIZE];
+
+ if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, e_d_goto_path(), line,
+                     str, sizeof(str)))
  {
-  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, file,
-                      line, str, sizeof(str)))
-  {
-   e_d_ga_notice(e_d_place_why, NULL);     /* the program is not resumed */
-   return(0);
-  }
+  e_d_ga_notice(e_d_place_why, NULL);     /* the program is not resumed */
+  return(0);
  }
- else
-  snprintf(str, sizeof(str), "advance %d\n", line);
  return(e_d_gdb_run_command(f, str));
 }
 
@@ -29208,33 +29226,29 @@ static void e_d_gdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
   e_d_gb_take_verdict(i, 0, E_D_READ_PROMPT, "");
 }
 
-/* gdb's words for a line the file it found does not have. */
-#define E_D_GDB_NO_LINE "No line "
+/* gdb's words for a file it does not know.  Any other refusal (no code at
+   the line, no symbols) is about more than the name. */
+#define E_D_GDB_NO_FILE "No source file named"
 
 /**
- * e_d_gdb_again_by_name - Did gdb not know the file of the breakpoint just
- * set by its whole path, and may it know it by a shorter name?  A program
+ * e_d_gdb_again_by_name - Did gdb not know the file of the place just asked
+ * by its whole path, and may it know it by a shorter name?  A program
  * built in another place, or moved since, names its files so.
- * @file: the list's name for it; @id: the number gdb gave; @ans: its answer.
+ * @file: the list's name for it; @ans: gdb's answer, a refusal or not.
  *
  * A name that would mean another file of the program's folder is not tried:
- * the user's mark then stays hollow with gdb's words.
- * Return: 1 when the breakpoint is to be told again, by the shorter name.
+ * the user's mark then stays hollow with gdb's words, and Go to cursor says
+ * them.
+ * Return: 1 when the place is to be told again, by the shorter name.
  */
-static int e_d_gdb_again_by_name(const char *file, int id,
-                                 const E_D_ANSWER *ans)
+static int e_d_gdb_again_by_name(const char *file, const E_D_ANSWER *ans)
 {
  char words[E_D_BRK_ANSWER_MAX];
 
  if (e_deb_type != DEB_GDB || file[0] != DIRC || e_d_gdb_by_name(file))
   return(0);
- if (id != 0)
- {
-  e_d_gdb_names.took_whole = 1;
-  return(0);
- }
- if (e_d_ga_refused_words(ans, words, sizeof words) &&
-     strstr(words, E_D_GDB_NO_LINE))
+ if (!e_d_ga_refused_words(ans, words, sizeof words) ||
+     !strstr(words, E_D_GDB_NO_FILE))
   return(0);
  if (!strcmp(e_d_brk_short_name(E_D_SYNTAX_GDB, file), file) ||
      e_d_brk_is_namesake(file))
@@ -29259,7 +29273,7 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  e_d_gb_late.asked = 0;
  if (i < 0 && id > 0)
   e_d_gb_gone_keep(e_d_gb_late.file, e_d_gb_late.line, id);
- if (i < 0 || e_d_gdb_again_by_name(e_d_gb_late.file, id, ans))
+ if (i < 0 || id == 0 && e_d_gdb_again_by_name(e_d_gb_late.file, ans))
   return(-1);
  e_d_ga.be->brk_verdict(i, id, ans);
  if (e_d_ga.be->reads_errors)
@@ -30376,6 +30390,9 @@ struct e_d_ga_go
  int caller_missing;         /* Finish: gdb listed no frame above the selected one */
  int libs_needed;            /* Finish: which frames are the program's is asked */
  char *frames;               /* Finish: gdb's frames, kept for that question */
+ int place_line;             /* Go to cursor: the line gdb is asked about, or 0 */
+ int place_noted;            /* its file was told by the shorter name just now */
+ char place_why[E_D_BRK_MSG_MAX]; /* why the program does not run there, or "" */
  int first_step;             /* pdb's first run was asked by a step key */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
@@ -31208,6 +31225,203 @@ static int e_d_gdb_finish_now(E_D_GA_GO *go)
  return(e_d_gdb_finish(f));
 }
 
+/* ---- Go to cursor under gdb: does gdb know the place? ---- */
+
+/* gdb's own question about a place; it moves nothing in the program. */
+#define E_D_GDB_PLACE_FMT    "info line %s"
+/* Its answer: one row a place, and its words for a line behind the code. */
+#define E_D_GDB_PLACE_ROW    "Line %d of \""
+#define E_D_GDB_PLACE_BEHIND "is out of range"
+#define E_D_GDB_PLACE_MAX    4096   /* of an MI answer's words */
+
+#define E_D_GOTO_REFUSED_FMT "Not run: %s"
+#define E_D_GOTO_NO_FILE_FMT "Not run: gdb does not know the file %s"
+#define E_D_GOTO_OTHER_FMT   "Not run: %s is another file for gdb: %s"
+#define E_D_GOTO_BEHIND_FMT  "Not run: no code at line %d or after it in %s"
+
+/**
+ * e_d_gdb_names_file - Does @name, a file as gdb names it, mean @file?
+ * @name: a path as the compiler was given it; @file: a whole path.
+ *
+ * A path that is not whole has to be the end of @file; a whole one that is
+ * not there is where the program was built, and gdb was asked by @file's
+ * name.
+ * Return: 1 when it does.
+ */
+static int e_d_gdb_names_file(const char *name, const char *file)
+{
+ char real[WPE_PATH_SIZE];
+ const char *other;
+ size_t len, n;
+
+ if (name[0] == DIRC)
+ {
+  other = e_d_real_of(name);
+  if (!other || wpe_path_copy(real, sizeof real, other))
+   return(1);
+  other = e_d_real_of(file);
+  return(other && !strcmp(real, other));
+ }
+ while (!strncmp(name, "./", 2) || !strncmp(name, "../", 3))
+  name = strchr(name, DIRC) + 1;
+ len = strlen(file);
+ n = strlen(name);
+ return(n < len && file[len - n - 1] == DIRC && !strcmp(file + len - n, name));
+}
+
+/**
+ * e_d_gdb_other_file - The first file gdb's answer names that is not @file.
+ * @text: the answer to E_D_GDB_PLACE_FMT; @line: the line asked; @file: the
+ * whole path; @other, @n: receives the name.
+ * Return: 1 when there is one.
+ */
+static int e_d_gdb_other_file(const char *text, int line, const char *file,
+                              char *other, size_t n)
+{
+ char row[E_D_LINE_MAX];
+ const char *p = text, *end;
+
+ snprintf(row, sizeof row, E_D_GDB_PLACE_ROW, line);
+ while ((p = strstr(p, row)) != NULL)
+ {
+  p += strlen(row);
+  end = strchr(p, '"');
+  if (!end)
+   return(0);
+  if (wpe_fmt_whole(other, n, "%.*s", (int)(end - p), p) == WPE_FMT_OK &&
+      !e_d_gdb_names_file(other, file))
+   return(1);
+  p = end;
+ }
+ return(0);
+}
+
+/**
+ * e_d_gdb_told_short - Is gdb told @file by less than its whole path?  It is
+ * when it did not know that, or cannot be told it (a folder with a quote and
+ * a blank in its name).
+ */
+static int e_d_gdb_told_short(const char *file, int line)
+{
+ char place[E_D_REQ_CMD_MAX], why[E_D_BRK_MSG_MAX];
+
+ return(e_d_gdb_by_name(file) ||
+        !e_d_cmd_place(E_D_SYNTAX_GDB, file, line, place, sizeof place, why,
+                       sizeof why));
+}
+
+/**
+ * e_d_name_with_folder - The end of @path the user tells two files of one
+ * name apart by: the folder a file lies in and its name.
+ * Return: a part of @path.
+ */
+static const char *e_d_name_with_folder(const char *path)
+{
+ const char *p = e_ds_file_last_name(path);
+
+ if (p > path)
+  p--;                          /* the slash before the name */
+ while (p > path && p[-1] != DIRC)
+  p--;
+ return(p);
+}
+
+/**
+ * e_d_gdb_place_verdict - Read gdb's answer about Go to cursor's place: why
+ * the program is not to run there goes into the context, or "" stays.
+ * @go: the context; @ans: the answer; @text: its words.
+ *
+ * The user reads the file by its last name: a long folder would push the
+ * reason off the row.
+ */
+static void e_d_gdb_place_verdict(E_D_GA_GO *go, const E_D_ANSWER *ans,
+                                  const char *text)
+{
+ char words[E_D_BRK_ANSWER_MAX], other[WPE_PATH_SIZE];
+ const char *file = e_d_goto_path();
+ const char *name = e_ds_file_last_name(file);
+
+ if (e_d_ga_refused_words(ans, words, sizeof words))
+ {
+  if (strstr(words, E_D_GDB_NO_FILE))
+   WPE_FMT_SHOWN(go->place_why, E_D_GOTO_NO_FILE_FMT, name);
+  else
+   WPE_FMT_SHOWN(go->place_why, E_D_GOTO_REFUSED_FMT, words);
+ }
+ else if (strstr(text, E_D_GDB_PLACE_BEHIND))
+  WPE_FMT_SHOWN(go->place_why, E_D_GOTO_BEHIND_FMT, go->place_line, name);
+ else if (e_d_gdb_told_short(file, go->place_line) &&
+          e_d_gdb_other_file(text, go->place_line, file, other, sizeof other))
+  WPE_FMT_SHOWN(go->place_why, E_D_GOTO_OTHER_FMT, name,
+                e_d_name_with_folder(other));
+}
+
+/**
+ * e_d_gg_place_cmd - Ask gdb about the place Go to cursor was pressed at, by
+ * the file's whole path, or by the shorter name once gdb did not know that.
+ */
+static int e_d_gg_place_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+
+ if (go->how != E_D_GO_CURSOR)
+  return(0);
+ if (e_d_place_verb(E_D_GDB_PLACE_FMT, E_D_SYNTAX_GDB, e_d_goto_path(),
+                    go->place_line, cmd, n))
+  return(1);
+ WPE_FMT_SHOWN(go->place_why, "%s", e_d_place_why);
+ return(0);
+}
+
+/**
+ * e_d_gg_place_take - gdb answered about the place: ask once more by the
+ * shorter name, or keep the verdict.
+ * @go: the context; @ans: the answer; @text: its words.
+ */
+static int e_d_gg_place_take(E_D_GA_GO *go, const E_D_ANSWER *ans,
+                             const char *text)
+{
+ if (e_d_gdb_again_by_name(e_d_goto_path(), ans))
+ {
+  go->place_noted = 1;
+  return(E_D_STEP_AGAIN);
+ }
+ e_d_gdb_place_verdict(go, ans, text);
+ if (go->place_why[0] && go->place_noted)
+  e_d_gdb_unnote_last();
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gg_place_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ return(e_d_gg_place_take(ctx, ans, ans->text ? ans->text : ""));
+}
+
+static int e_d_gm_place_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ char text[E_D_GDB_PLACE_MAX];
+
+ (void)how;
+ e_gdbmi_console_join(ans->text ? ans->text : "", text, sizeof text);
+ return(e_d_gg_place_take(ctx, ans, text));
+}
+
+/**
+ * e_d_gg_goto_now - gdb said whether it knows Go to cursor's place: run to
+ * it, or say why the program stays where it is.
+ * @go: the context.
+ * Return: 0, or the end of the session.
+ */
+static int e_d_gg_goto_now(E_D_GA_GO *go)
+{
+ if (!go->place_why[0])
+  return(e_d_gdb_goto_now(go->cn->f[go->cn->mxedt], go->place_line));
+ e_d_ga_notice(go->place_why, NULL);
+ e_d_act_schedule();
+ return(0);
+}
+
 /* The breakpoint changes gdb has not been told of, and the start breakpoint
    before the first run. */
 static const E_D_STEP e_d_gdb_go_steps[] =
@@ -31215,6 +31429,7 @@ static const E_D_STEP e_d_gdb_go_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
+ { e_d_gg_place_cmd,  e_d_gg_place_answered },
  { e_d_gg_caller_cmd, e_d_gg_caller_answered },
  { e_d_gg_libs_cmd,   e_d_gg_libs_answered },
  { NULL, NULL }
@@ -31242,7 +31457,8 @@ static int e_d_gg_is_first_run_of_pdb(const E_D_GA_GO *go)
  */
 static int e_d_gg_asks_first(const E_D_GA_GO *go)
 {
- if (e_d_run.int_owed > 0 || go->how == E_D_GO_FINISH)
+ if (e_d_run.int_owed > 0 || go->how == E_D_GO_FINISH ||
+     go->how == E_D_GO_CURSOR)
   return(1);
  if (e_d_brk_ngone > 0 || e_d_gb_next_unsent() >= 0 || e_d_cursor_brk.wanted)
   return(1);
@@ -31385,6 +31601,8 @@ static int e_d_gg_hand_over(E_D_GA_GO *go)
   return(e_d_gg_go_on_now(go));
  if (go->how == E_D_GO_STEP)
   return(e_d_gg_step_now(go));
+ if (go->how == E_D_GO_CURSOR)
+  return(e_d_gg_goto_now(go));
  if (go->how == E_D_GO_FINISH)
   return(e_d_ga_this()->finish_now(go));
  return(e_d_gg_run_now(go));
@@ -31575,6 +31793,23 @@ static int e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow)
  go->how = E_D_GO_STEP;
  snprintf(go->cmd, sizeof go->cmd, "%s", cmd);
  go->follow = follow;
+ return(e_d_gg_launch(go));
+}
+
+/**
+ * e_d_ga_goto_ask - Go to cursor under gdb: ask it whether it knows the
+ * place, then run there or say why not (e_d_gg_goto_now).
+ * @f: the window on top; @line: the 1-based line, in the file
+ * e_d_goto_take_target took.
+ * Return: 0, or the end of the session.
+ */
+static int e_d_ga_goto_ask(FENSTER *f, int line)
+{
+ E_D_GA_GO *go = &e_d_gg;
+
+ e_d_gg_reset(go, f->ed);
+ go->how = E_D_GO_CURSOR;
+ go->place_line = line;
  return(e_d_gg_launch(go));
 }
 
@@ -37221,6 +37456,7 @@ static const E_D_STEP e_d_gdbmi_go_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
+ { e_d_gg_place_cmd,  e_d_gm_place_answered },
  { e_d_gm_caller_cmd, e_d_gg_caller_answered },
  { e_d_gg_libs_cmd,   e_d_gg_libs_answered },
  { NULL, NULL }
