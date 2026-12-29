@@ -116,6 +116,28 @@ def test_cancel_after_ok_in_the_advanced_box_leaves_the_settings_file_as_it_was(
 
 
 # @scenario SC-ai-options-cancel
+@pytest.mark.parametrize("how", ["picked", "typed-and-saved-as"])
+def test_cancel_takes_back_the_address_of_the_session_too(tmp_path, how):
+    """The dialog opened again shows what is in force: the address and model before, not the ones left behind."""
+    config = Config(tmp_path)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        if how == "picked":
+            _pick(s, 0)
+        else:
+            s.key("\033u", delay=0.3)
+            s.key("\x05" + "\x7f" * 40 + ALPHA, delay=0.5)
+            _pick(s, 2)                                # "[ + Save current as... ]"
+            s.key("mine", delay=0.3)
+            s.key("\r", delay=0.8)
+        _await(s, lambda t: ALPHA in t, "the new address in the dialog")
+        _cancel(s)
+        _open_dialog(s)
+        again = _await(s, lambda t: "Endpoint (Alt-U)" in t, "the dialog again")
+    assert AT in again and "model-before" in again, again
+
+
+# @scenario SC-ai-options-cancel
 def test_ok_of_the_dialog_saves_what_the_advanced_box_holds(tmp_path):
     config = Config(tmp_path)
     with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
