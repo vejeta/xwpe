@@ -371,7 +371,7 @@ natively.
 @item Click on a menu item to activate it.
 @item Click in the editor area to position the cursor.
 @item Drag to select text (mark a block).
-@item @kbd{Shift}-click to extend a selection (X11).
+@item @kbd{Shift}-click to extend a selection.
 @item Click on window borders to resize or move windows.
 @item Click on the scrollbar to scroll.
 @end itemize
@@ -379,7 +379,9 @@ natively.
 @subsection Mouse in the editor window
 
 The following describes the mouse buttons in the editor window.
-(Documented since v1.4.)
+(Documented since v1.4.)  They do the same in a terminal, on the Linux console,
+on X11 and on Wayland.  Many terminals keep a click with @key{Shift} for their
+own selection; the editor does not see such a click.
 
 @subsubheading Left mouse button
 
