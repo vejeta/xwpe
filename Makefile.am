@@ -181,7 +181,7 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES   = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_ways.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c we_gitdoor.c we_gitserve.c we_gitset.c
+AI_SOURCES   = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_ways.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c we_gitdoor.c we_gitlock.c we_gitserve.c we_gitset.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record test_ai_gitacts test_ai_gitset test_ai_gitdoor
 AI_TLS_CHECK    = test_ai_tls_live
@@ -342,6 +342,7 @@ noinst_HEADERS = \
   we_gitscan.h \
   we_gitacts.h \
   we_gitdoor.h \
+  we_gitlock.h \
   we_gitserve.h \
   we_gitset.h \
   we_homehold.h \
@@ -1053,6 +1054,13 @@ test_far_SOURCES = tests/test_far.c we_far.c we_testseam.c we_child.c we_procid.
 test_far_CFLAGS = $(TEST_CFLAGS)
 test_far_LDADD = $(UTIL_LIBS)
 
+# git's lock on a settings file: it goes away with an editor that is killed in
+# the write, and the text is whole.
+check_PROGRAMS += test_gitlock
+test_gitlock_SOURCES = tests/test_gitlock.c we_gitlock.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_gitlock_CFLAGS = $(TEST_CFLAGS)
+test_gitlock_LDADD = $(UTIL_LIBS)
+
 # Which descriptors a program the editor starts holds: the owner's close step
 # (we_child.c) leaves it 0, 1 and 2 and what its spec names, whatever the
 # editor inherited from what started it.  Built twice, as test_rowfind is:
@@ -1365,6 +1373,7 @@ TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbo
 # its own.  Offenders still to go are in tests/one-owner.allow.
 TESTS += tests/check-one-owner.sh
 TESTS += test_far
+TESTS += test_gitlock
 
 # The waiting words and the probe have one owner (we_ai_live.c) and one
 # reader of the stream's phase: tests/check-ai-liveness.sh keeps the server
@@ -2781,6 +2790,7 @@ EXTRA_DIST = \
   tests/test_ai_git_door.py \
   tests/test_ai_git_everyday.py \
   tests/test_ai_git_front.py \
+  tests/test_ai_git_hands.py \
   tests/test_ai_contain_host_names.py \
   tests/test_ai_contain_host_script.py \
   tests/test_ai_contain_host_note.py \
@@ -3154,6 +3164,7 @@ EXTRA_DIST = \
   tests/check-unused-functions.sh \
   tests/child-exec-safe.allow \
   tests/far-child-safe.allow \
+  tests/gitlock-child-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \

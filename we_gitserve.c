@@ -15,6 +15,7 @@
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_gitdoor.h"
+#include "we_gitlock.h"
 #include "we_gitscan.h"
 #include "we_gitserve.h"
 #include "we_gitset.h"
@@ -27,7 +28,6 @@
 
 #define SERVE_LEAF       "git-door"
 #define SERVE_CALLERS    8
-#define SERVE_LOCK_TAIL  ".lock"     /* git's own rule: who writes a file holds this name beside it */
 #define SERVE_SAID       512
 #define SERVE_SHOWN      (4 * SERVE_SAID)   /* a control byte written out takes more room */
 #define SERVE_TOLD_LINES 5
@@ -48,6 +48,7 @@
                          "The repository's settings are as they were."
 #define SERVE_BOX_MAX    (32u * 1024u)      /* the most text of a question: some thirty pages of a small screen */
 #define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
+#define SERVE_NO_LOCK_FMT "git: The repository's settings could not be locked: %s. They are as they were."
 
 /** One front at the door. */
 typedef struct {
@@ -143,22 +144,26 @@ static int serve_still(const char *path, const char *from)
 }
 
 /**
- * serve_write - Write @to into the file @path itself, when it still holds @from.
+ * serve_write - Under the lock @l, write @to into the file @path itself, when it still holds @from.
  *
  * The bytes go into the file that is there, whose hold stays; the whole new text is on the disk beside it
  * first, and a write that fails puts the old text back.
  * Return: NULL, or why it was not written (@said may hold the sentence).
  */
-static const char *serve_write(const char *path, const char *from, const char *to, char *said, size_t n)
+static const char *serve_write(WpeGitlock *l, const char *path, const char *from, const char *to, char *said, size_t n)
 {
- WpeWriteAside aside;
+ WpeWriteAside *aside = wpe_gitlock_aside(l);
  WpeWriteOutcome o;
+ int failed;
 
  if (!serve_still(path, from))
   return SERVE_MEANWHILE;
- if (wpe_write_aside_make(&aside, path, WPE_WRITE_NOFOLLOW, to, &o) == 0) {
-  aside.in_place = 1;
-  if (wpe_write_aside_commit(&aside, to, &o) == 0)
+ if (wpe_write_aside_make(aside, path, WPE_WRITE_NOFOLLOW, to, &o) == 0) {
+  aside->in_place = 1;
+  wpe_gitlock_writing(l, 1);
+  failed = wpe_write_aside_commit(aside, to, &o);
+  wpe_gitlock_writing(l, 0);
+  if (!failed)
    return NULL;
  }
  if (wpe_write_sentence(said, n, &o, WPE_WRITE_THEN_NOTHING_MORE) != 0)
@@ -210,21 +215,22 @@ static void serve_tell(const char *from, const char *to)
 /** serve_keep - Write the text the caller @c left, under git's own lock, and answer it. */
 static void serve_keep(ServeCaller *c)
 {
- char path[WPE_PATH_SIZE], lock[WPE_PATH_SIZE], said[WPE_WRITE_SENTENCE_MAX];
+ char path[WPE_PATH_SIZE], said[WPE_WRITE_SENTENCE_MAX];
  const char *why = SERVE_LOCKED;
- int fd;
+ WpeGitlock *lock;
+ int err = 0;
 
- if (wpe_git_config_path(c->now.text[1], path, sizeof path) != 0 ||
-     WPE_FMT_WHOLE(lock, "%s" SERVE_LOCK_TAIL, path) != 0) {
+ if (wpe_git_config_path(c->now.text[1], path, sizeof path) != 0) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
   return;
  }
- fd = open(lock, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
- if (fd >= 0) {
-  close(fd);
-  why = serve_write(path, c->now.text[2], c->now.text[3], said, sizeof said);
-  if (wpe_write_unlink_at(AT_FDCWD, lock) != 0)
-   wpe_ai_trace("git door: the lock stays: %s", strerror(errno));
+ lock = wpe_gitlock_take(path, c->now.text[2], c->now.text[3], &err);
+ if (lock) {
+  why = serve_write(lock, path, c->now.text[2], c->now.text[3], said, sizeof said);
+  wpe_gitlock_free(lock);
+ } else if (err != EEXIST) {
+  WPE_FMT_SHOWN(said, SERVE_NO_LOCK_FMT, strerror(err));
+  why = said;
  }
  if (!why) {
   wpe_gitwatch_own_settings(c->now.text[1], c->now.text[2], c->now.text[3]);

@@ -10,6 +10,7 @@
 # below are the rows that test the owner of children itself, or play a child
 # or an adapter, where the wait is what is under test or has no owner to ask.
 test_far.c|waitid|2|keep|in place of the signal: waits, with WNOWAIT, for the child to have ended and reads whether its number is still its own
+test_gitlock.c|waitpid|1|keep|reaps the process that stands for the editor, which the row forked itself and which kills itself
 test_far.c|waitpid|1|keep|reaps the child the row forked itself, to make the number one that was already given back
 
 procwitness.c|SIGALRM|1|keep|names the signal in the table it reports its masks, its ignored and its caught signals from; it arms no alarm

@@ -1,0 +1,22 @@
+# What the process that holds git's lock (we_gitlock.c) may reach between the
+# fork and its _exit.  Checked by tests/check-child-exec.sh, with the format
+# and the marks of tests/child-exec-safe.allow.
+#
+#   symbol|mark|reason[|fact]
+_exit|SAFE|ends the child without running any handler or flush
+setsid|SAFE|in the list: what ends the editor's terminal does not end the holder
+wpe_child_close_from|SAFE|the owner of child starts closing descriptors: its one step, close_range, closefrom or close, which the we_child.c pass reads
+dup2|SAFE|in the list
+open|SAFE|in the list
+close|SAFE|in the list
+read|SAFE|in the list
+write|SAFE|in the list
+pread|SYSCALL|one system call: reads the file at a place, takes no lock and allocates nothing
+pwrite|SYSCALL|one system call: writes the file at a place, takes no lock and allocates nothing
+ftruncate|SAFE|in the list
+fsync|SAFE|in the list
+unlink|SAFE|in the list
+memcmp|SAFE|in the list
+strlen|SAFE|in the list
+errno_location|RUNTIME|the address of the thread's errno (spelt __errno_location on glibc and musl, __error on FreeBSD and macOS, __errno on OpenBSD and NetBSD): reads thread-local storage, takes no lock
+__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
