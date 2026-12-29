@@ -24,8 +24,8 @@ pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespa
 
 NOT_SHOWN = "the sandbox does not show"
 ADD_FOLDER = "To let the engine read it, add its folder"
-TO_HOST_READS = "to Host reads (Options > AI > Advanced)"
-MOVE_IT = "To let the engine read it, move it to a folder of its own and add that folder to Host reads (Options > AI > Advanced)"
+TO_HOST_READS = "to Host reads (Options > AI > Advanced), then Ok both boxes"
+MOVE_IT = "To let the engine read it, move it to a folder of its own and add that folder " + TO_HOST_READS
 WHAT_TO_DO = ADD_FOLDER
 EXIT = "(exit status"
 COULD_NOT = "could not run"

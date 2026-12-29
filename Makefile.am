@@ -3545,6 +3545,8 @@ tests/stubs/slowbuild/gcc \
   tests/contain_probe.py \
   tests/contain_support.py \
   tests/deep_folder.py \
+  tests/find_stand_in.py \
+  tests/loopback_room.py \
   tests/dialog_place.py \
   tests/docs/picker-keyboard-investigation.md \
   tests/dot-names.allow \
@@ -3824,6 +3826,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_wrapped_lines.py \
   tests/test_ai_endpoint_down.py \
   tests/test_ai_endpoint_path.py \
+  tests/test_ai_find_servers.py \
   tests/test_ai_fix_build.py \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
@@ -3872,6 +3875,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_options_contracts.py \
   tests/test_ai_options_persist.py \
   tests/test_ai_options.py \
+  tests/test_ai_options_cancel.py \
+  tests/test_ai_options_key_server.py \
   tests/test_ai_options_render.py \
   tests/test_options_probe.py \
   tests/test_ai_options_web.py \
@@ -4241,7 +4246,9 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_contain_lookups.py \
   tests/wayland/test_ai_contain_taint.py \
+  tests/wayland/test_ai_find_servers.py \
   tests/wayland/test_ai_options.py \
+  tests/wayland/test_ai_options_cancel.py \
   tests/wayland/test_options_probe.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_pane_pair_paint.py \
@@ -4403,7 +4410,9 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_contain_lookups.py \
   tests/x11/test_ai_contain_taint.py \
+  tests/x11/test_ai_find_servers.py \
   tests/x11/test_ai_options.py \
+  tests/x11/test_ai_options_cancel.py \
   tests/x11/test_options_probe.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_pane_pair_paint.py \

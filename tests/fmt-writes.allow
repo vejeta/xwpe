@@ -19,9 +19,7 @@ FMT|we_ai.c|ai_mock_open|1|move
 FMT|we_ai.c|ai_reached|1|move
 FMT|we_ai.c|ai_stream_open_http|1|move
 FMT|we_ai.c|ai_web_page_text|1|move
-FMT|we_ai.c|wpe_ai_list_models_start|1|move
 FMT|we_ai.c|wpe_ai_preflight_start|3|move
-FMT|we_ai.c|wpe_ai_stream_error_message|2|move
 FMT|we_ai.c|wpe_ai_stream_start|3|move
 FMT|we_ai.c|wpe_ai_take_model|2|move
 FMT|we_ai.c|wpe_ai_tool_result_mark_cut|1|move
@@ -77,7 +75,6 @@ FMT|we_ai_ui.c|ai_hook_report_too_long|1|move
 FMT|we_ai_ui.c|ai_identity_text|2|move
 FMT|we_ai_ui.c|ai_input_put_row|1|move
 FMT|we_ai_ui.c|ai_listing_report|1|move
-FMT|we_ai_ui.c|ai_listing_wait_line|2|move
 FMT|we_ai_ui.c|ai_mp_apply|1|move
 FMT|we_ai_ui.c|ai_mp_start|1|move
 FMT|we_ai_ui.c|ai_mp_take_names|2|move

@@ -5551,21 +5551,6 @@ static void write_fd_into(int fd, const char *text, size_t len, WpeWriteOutcome 
 }
 
 /**
- * wpe_write_fd - Write a string to an open descriptor and close it, judged.
- * @fd: the descriptor, closed here; @text: the bytes; @o: receives the outcome.
- * Return: 0 when every byte and the close succeeded, else -1.
- *
- * For text that is not a window's rows: a full disk or a size limit is a
- * failed outcome the caller reports, not a half file nobody notices.
- */
-int wpe_write_fd(int fd, const char *text, WpeWriteOutcome *o)
-{
- memset(o, 0, sizeof *o);
- write_fd_into(fd, text, strlen(text), o);
- return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
-}
-
-/**
  * wpe_write_bytes_fd - Write @len bytes (NUL included) to an open descriptor and close it, judged.
  * @fd: the descriptor, closed here; @bytes, @len: the bytes; @o: receives the outcome.
  * Return: 0 when every byte and the close succeeded, else -1.

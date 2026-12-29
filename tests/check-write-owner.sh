@@ -859,7 +859,7 @@ scan() {
       }
       # rules 4 and 5: the saves
       t = s; gsub(/\([ \t]*void[ \t]*\)/, " ", t)
-      while (match(t, /(^|[^A-Za-z0-9_])(e_save|e_write|wpe_write_file|wpe_write_range|wpe_write_save|wpe_write_text|wpe_write_fd|wpe_write_stream_open|wpe_write_stream_close|e_opt_lines_store|wpe_fileop_(copy|move|link|remove|mkdir|rmdir|chmod|rename_noreplace|wastebasket_slot|wastebasket))[ \t]*[(]/)) {
+      while (match(t, /(^|[^A-Za-z0-9_])(e_save|e_write|wpe_write_file|wpe_write_range|wpe_write_save|wpe_write_text|wpe_write_stream_open|wpe_write_stream_close|e_opt_lines_store|wpe_fileop_(copy|move|link|remove|mkdir|rmdir|chmod|rename_noreplace|wastebasket_slot|wastebasket))[ \t]*[(]/)) {
         name = substr(t, RSTART, RLENGTH); sub(/^[^A-Za-z]/, "", name); sub(/[ \t]*[(]$/, "", name)
         q = RSTART; p = RSTART + RLENGTH - 1; e = close_paren(t, p)
         np = q

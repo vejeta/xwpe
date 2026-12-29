@@ -21,7 +21,7 @@ import gui_owner
 from git_standin import GitStandin
 import host_git
 from wpe_driver import (OwnWaySession, WpeSession, ALT, ENDS_WITH_WINDOW, wait_until, wait_box_keys, wait_trace, pane_logical_lines,
-                        pane_rows_if_drawn, read_pane, wait_pane_words)
+                        pane_rows_if_drawn, read_pane, wait_pane_words, rows_without_a_side)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
@@ -178,6 +178,10 @@ def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it(tmp_pa
         assert after >= QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, _trace_text(h.trace)[-400:])
         assert wait_until(h.s, lambda: _ui(tmp_path, ROUND_HOLD), 15, what="the box's hold"), _ui(tmp_path, "keys")
         _wait_words(h.s, "reading the changes", what="the box")
+        disp = h.s.display(drain=0)
+        row = next(y for y, line in enumerate(disp) if "reading the changes" in line)
+        assert rows_without_a_side(disp, row - 1, disp[row].index("reading"), [row]) == [], \
+            "the waiting box's row of words has lost a side of the box:\n" + _screen(h.s)
         h.standin.release()
 
 

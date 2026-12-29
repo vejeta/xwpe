@@ -75,7 +75,7 @@ site|we_ai_ui.c|ai_ask_box_scroll_to|e_close_view|1|keep|the question box takes 
 site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|keep|the model picker takes its own box off the screen, from ai_mp_paint inside wpe_paint_owner_draws or from its own loop
 site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when the listing answers, inside wpe_paint_owner_draws: the picker is the box on the screen
 site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|keep|the file window scrolls to the hunk before its review box opens and when the box's own refresh hook lays it out again: the box's own drawing, never under another box
-site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str|1|keep|the waiting box's own body row, written inside wpe_paint_owner_draws by wpe_ai_wait_box_say and by the box's draw
+site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str_inside|1|keep|the waiting box's own body row, written inside wpe_paint_owner_draws by wpe_ai_wait_box_say and by the box's draw
 site|we_ai_ui.c|wpe_ai_box_ask|e_close_view|1|keep|the question box takes its own picture off when its answer is read: the box's own drawing
 site|we_ai_ui.c|ai_question_over|e_switch_window|1|keep|he has just answered the question he went to with his key: back to the window he left, with no box on the screen
 site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|keep|the waiting box takes itself off the screen, inside wpe_paint_owner_draws: it is the box's own drawing, and no other box is above it while it waits
