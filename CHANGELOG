@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The review of the assistant's changes no longer lists the files of a git
+  folder that a .git file leads to when it keeps its objects elsewhere.  And
+  when git cannot read a project's settings while the system gives a user
+  named in them another home, a hook put into the new home is asked about too.
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or
