@@ -145,6 +145,7 @@ we_SOURCES = \
   we_debug.c \
   we_debpath.c \
   we_javasrc.c \
+  we_a68src.c \
   we_debsess.c \
   we_debreq.c \
   we_debkeys.c \
@@ -317,6 +318,7 @@ noinst_HEADERS = \
   WeExpArr.h \
   we_debpath.h \
   we_javasrc.h \
+  we_a68src.h \
   we_debsess.h \
   we_debreq.h \
   we_debkeys.h \
