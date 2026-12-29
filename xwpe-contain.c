@@ -104,6 +104,7 @@ typedef struct {
  int hold;                              /* --hold: wait for the editor's order after the checks */
  int exec_only;                         /* --exec: after the checks, become the program (a hosted engine) */
  int no_abstract;                       /* --no-abstract: it reaches no abstract socket made outside the sandbox */
+ int parent_first;                      /* --parent-first: the editor is process 1, not an orphan's adopter */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -588,6 +589,20 @@ static int helper_hold_option(HelperPlaces *places, char **argv, int *i)
 }
 
 /**
+ * helper_parent_option - Read the --parent-first word: the editor is process 1 itself.
+ * @places: receives it; @argv: the command line; @i: where the word is, moved past it.
+ * Return: 1 when the word was --parent-first, 0 when it is another.
+ */
+static int helper_parent_option(HelperPlaces *places, char **argv, int *i)
+{
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_PARENT_FIRST) != 0)
+  return 0;
+ places->parent_first = 1;
+ *i += 1;
+ return 1;
+}
+
+/**
  * helper_wait_go - Tell the editor the sandbox is ready and wait for its one order.
  * Return: 1 for GO; 0 for ABORT, for the end of the channel (the editor is gone) or a failed write.
  *
@@ -671,6 +686,8 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
    mine = helper_hold_option(places, argv, &i);
   if (mine == 0)
    mine = helper_exec_option(places, argv, &i);
+  if (mine == 0)
+   mine = helper_parent_option(places, argv, &i);
   if (mine < 0)
    return -1;
   if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
@@ -915,11 +932,13 @@ static int helper_give_up(unsigned missing)
  * process outside is refused to it, and never from a helper that has lost the
  * parent it started with.  An orphan is adopted by the first process or by a
  * user subreaper (a desktop session), so the test is that the parent is still
- * the recorded one, not that its number is above 1.
+ * the recorded one, not that its number is above 1.  @parent_first: the editor
+ * said that it is the first process itself.
  */
-static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)
+static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent, int parent_first)
 {
- return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), (int)start_parent);
+ return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), (int)start_parent,
+                                    parent_first);
 }
 
 /**
@@ -1051,7 +1070,7 @@ int main(int argc, char **argv)
  }
  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
- if (helper_may_end_everything(step, &held, start_parent))
+ if (helper_may_end_everything(step, &held, start_parent, places.parent_first))
   helper_end_everything();
  helper_tell(status);
  return helper_exit_code(status);

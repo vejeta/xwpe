@@ -124,6 +124,12 @@
    is above every wait status and below CHANGED; only the helper writes it. */
 #define WPE_CONTAIN_OPT_HOLD       "--hold"
 
+/* --parent-first   the editor says that it is process 1 itself, the only program of a container
+              (`docker run -it image wpe`).  Without the word a parent numbered 1 may be the adopter
+              of a helper whose editor is gone, and the helper then ends its command's group only
+              (wpe_contain_end_all_allowed). */
+#define WPE_CONTAIN_OPT_PARENT_FIRST "--parent-first"
+
 /* A hosted engine's start.  The engine keeps its own standard input, output and signals, so the
    helper has no channel to it and does not stand between it and its parent:
 
@@ -304,10 +310,11 @@ static inline int wpe_contain_witness_proved(int control, int after)
  * @step: the step; @held: the holds this very helper proved on itself;
  * @witnessed: the witness proof of wpe_contain_witness_proved, made by this
  * helper on itself; @ppid: its parent's number now; @start_ppid: its parent's
- * number when it started.
+ * number when it started; @first_editor: the editor said that it is the first
+ * process itself (WPE_CONTAIN_OPT_PARENT_FIRST).
  * Return: 1 only for the step without namespaces, with the signal scope shown
  * by the witness, the lifetime hold, and the same parent it started with
- * (which is not the first process).
+ * (which is not the first process, unless the editor said it is that one).
  *
  * What it protects the user from: kill(-1) reaches every process the sender
  * may signal, and without the scope that is all of the user's programs, the
@@ -316,13 +323,16 @@ static inline int wpe_contain_witness_proved(int control, int after)
  * only and leaves the rest of the processes alone.  The parent is compared
  * with the one the helper started with: the adopter of an orphan is the first
  * process, or a user subreaper (a desktop session) whose number is above 1.
+ * An editor that is the only program of a container is the first process, and
+ * no helper of its outlives it: the kernel ends everything there with it.
  */
-static inline int wpe_contain_end_all_allowed(int step, unsigned held, int witnessed, int ppid, int start_ppid)
+static inline int wpe_contain_end_all_allowed(int step, unsigned held, int witnessed, int ppid, int start_ppid,
+                                              int first_editor)
 {
  const unsigned need = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
+ const int lowest = first_editor ? WPE_CONTAIN_INIT_PID : WPE_CONTAIN_INIT_PID + 1;
 
- return step == WPE_STEP_NOBWRAP && (held & need) == need && witnessed && ppid > WPE_CONTAIN_INIT_PID &&
-        ppid == start_ppid;
+ return step == WPE_STEP_NOBWRAP && (held & need) == need && witnessed && ppid >= lowest && ppid == start_ppid;
 }
 
 static const struct { unsigned bit; const char *name; } wpe_contain_hold_names[] = {
