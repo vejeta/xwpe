@@ -1313,8 +1313,8 @@ def test_quick_open_waits_once_for_many_dead_mounts_and_says_so(tmp_path, monkey
         flag.touch()
         w.key(CTRL_P, delay=0.1)
         took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        took += _seconds_to_show(w, "folder not answering", WALK_WAIT_S)
         assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
-        assert "folder not answering" in _screen(w), _screen(w)
         w.key(ESC, delay=0.5)
         w.key(CTRL_P, delay=0.1)               # and once more: already known silent
         took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)

@@ -1,6 +1,7 @@
 /* we_rundir.c -- the editor's temporary folder of a run (see we_rundir.h). */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "we_fmt.h"
@@ -16,6 +18,7 @@
 #include "we_paint.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_platform.h"
 #include "we_rundir.h"
 #include "we_shown.h"
 #include "we_startplan.h"
@@ -444,8 +447,8 @@ void wpe_run_folder_end(void)
  * wpe_run_folder_end_from_handler - From a signal handler: remove the folder
  * if it is empty.
  *
- * For the ends that cannot wait for the orderly one (a second signal, a
- * crash, a display that is gone in the middle of an end).  A plain session's
+ * For the end of a crash, whose memory may be damaged (an end that was asked
+ * for has wpe_run_folder_end_cut_short).  A plain session's
  * folder is empty, so the user gets the same result as from the orderly end;
  * a folder with something in it is left, harmlessly.  Only rmdir and getpid
  * are called: both are async-signal-safe.  A handler that runs before the
@@ -457,6 +460,70 @@ void wpe_run_folder_end_from_handler(void)
  if (!run_published || getpid() != run_maker_pid)
   return;
  rmdir(run_path_made);
+}
+
+#if WPE_HAS_ASYNC_FORK
+/* How long the child of an end that is cut short has for the folder. */
+#define RUN_CUT_SHORT_S 3
+
+/**
+ * run_folder_drop_alone - In the child: remove the folder and its record, and end.
+ *
+ * The code the signal interrupted may hold a lock the walk needs (the memory
+ * owner's): the alarm then ends the child, and the folder is left to the
+ * sweep of the next start as it always was.  A signal sent to the whole group
+ * meanwhile does not run the editor's own handlers here.
+ */
+static void run_folder_drop_alone(void)
+{
+ char lost[WPE_PATH_SIZE];
+ sigset_t bell;
+
+ signal(SIGTERM, SIG_IGN);
+ signal(SIGHUP, SIG_IGN);
+ signal(SIGALRM, SIG_DFL);
+ sigemptyset(&bell);
+ sigaddset(&bell, SIGALRM);
+ pthread_sigmask(SIG_UNBLOCK, &bell, NULL);
+ alarm(RUN_CUT_SHORT_S);
+ if (wpe_tree_drop(run_path_made, run_dev_made, run_ino_made, RUN_FOLDER_MODE,
+                   WPE_TREE_DROP_MAX, lost, sizeof lost, NULL) >= 0 &&
+     run_record_path[0] != '\0')
+  wpe_journal_remove(run_record_path);
+ _exit(0);
+}
+#endif
+
+/**
+ * wpe_run_folder_end_cut_short - Remove the folder at an end that was asked
+ * for and could not take the orderly way, with whatever is in it.
+ *
+ * What the user gets: a logout or a "kill" on a machine so busy that the
+ * editor is ended by its own clock leaves no copies of the user's files in
+ * the temporary folder until the next start.  The walk is no work for a
+ * signal handler, so a child does it and the editor waits for the child,
+ * which has a few seconds.  Once in the editor's life: the clock of the
+ * terminal's release may come back here.
+ */
+void wpe_run_folder_end_cut_short(void)
+{
+#if WPE_HAS_ASYNC_FORK
+ static volatile sig_atomic_t tried = 0;
+ pid_t pid;
+
+ if (!run_published || getpid() != run_maker_pid || tried)
+  return;
+ tried = 1;
+ if (rmdir(run_path_made) == 0)
+  return;                       /* it was empty, as a plain session's is */
+ pid = _Fork();
+ if (pid == 0)
+  run_folder_drop_alone();
+ while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+  ;
+#else
+ wpe_run_folder_end_from_handler();
+#endif
 }
 
 /** run_name_char_is_made - Is @c one of the letters and digits mkdtemp fills a name with (in any locale)? */

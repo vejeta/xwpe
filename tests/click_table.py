@@ -278,11 +278,18 @@ def _pasted(hand):
     return AWAY
 
 
-@case("a notice that opens after a press beside it", BOX_STAYS, env=NOTICE)
+@case("a notice that opens after a press beside it", ACTS, env=NOTICE)
 def _notice(hand):
+    """A notice waits until what was typed before it is done, so the click
+    is the text's: it moves the cursor there, and the notice stays."""
     with hand.held():
         hand.ask()
         hand.click(BESIDE)
+    hand.settle()
+    assert boxes_open(hand) > 0, "the click closed the notice"
+    hand.key("Escape")
+    hand.settle()
+    return BESIDE
 
 
 @case("a shell and back", ACTS, env={"SHELL": "/bin/true"})

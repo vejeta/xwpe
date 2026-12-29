@@ -193,6 +193,7 @@ tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=1
 tests/test_program_name.py WS=4
 tests/test_project_windows.py WE=1
+tests/test_quick_open_limits.py WD=1
 tests/test_python_lsp.py WS=4
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1

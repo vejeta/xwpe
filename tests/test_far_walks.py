@@ -5,6 +5,7 @@ The mounts are those of tests/deadfs.py, each with a flag file of its own, so on
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_far_walks.py
 """
 import os
+import re
 import shlex
 import signal
 import sys
@@ -19,7 +20,7 @@ from procinfo import command_line, descendants  # noqa: E402
 from test_dead_mount import (ALT, ALT_S, ALT_X, CTRL_P, DEADFS, END_DEADLINE_S, ESC, ONE_WAIT_S,  # noqa: E402
                              PAST_A_FRESH_SILENCE_S, WALK_WAIT_S, _ended_with, _screen, _seconds_to_show, _session,
                              dead_mount)
-from wpe_driver import wait_screen  # noqa: E402
+from wpe_driver import wait_screen, wait_until  # noqa: E402
 
 LIFE_S = 90
 LEFT_OUT = "folder not answering"
@@ -49,10 +50,15 @@ def _editor(tmp_path):
     return _session(tmp_path, "local.txt", env={"XWPE_KEYS": "modern"})
 
 
-def _quick_open(w, words, seconds=ONE_WAIT_S):
-    """Quick Open with @words typed, listed within @seconds: the screen."""
+def _quick_open(w, words, seconds=ONE_WAIT_S, says=LEFT_OUT):
+    """Quick Open with @words typed: the screen.  Within @seconds of the key the list is
+    there and, unless @says is None, its title says @says."""
+    since = gui_owner.Stopwatch()
     w.key(CTRL_P, delay=0.1)
-    took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+    _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+    if says is not None:
+        _seconds_to_show(w, says, WALK_WAIT_S)
+    took = since.took()
     assert took < gui_owner.scaled(seconds), "%.1f s\n%s" % (took, _screen(w))
     w.key(words, delay=0.5)
     return _screen(w)
@@ -125,19 +131,156 @@ def test_a_folder_mounted_anew_is_listed_again(tmp_path, monkeypatch, looks):
             w.key(ESC, delay=PAST_A_FRESH_SILENCE_S)
         os.kill(_server_of(w, tmp_path, "mnt"), signal.SIGUSR1)
         w._read_for(2, 2)
-        shown = _quick_open(w, "a.txt")
+        shown = _quick_open(w, "a.txt", says=None)
         assert "mnt/a.txt" in shown and LEFT_OUT not in shown, shown
         _leave(w)
 
 
 @dead_mount
-def test_a_folder_a_little_slower_than_the_wait_is_left_out(tmp_path, monkeypatch):
+def test_a_folder_a_little_slower_than_the_wait_is_listed(tmp_path, monkeypatch):
+    """Slow is not dead: the rest of the list is there at once, the slow folder follows."""
     flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
     with _editor(tmp_path) as w:
         assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
         flags["mnt"].write_text("slow 2.1")
-        shown = _quick_open(w, "a.txt")
-        assert "mnt/a.txt" not in shown and LEFT_OUT in shown, shown
+        _quick_open(w, "a.txt")
+        _seconds_to_show(w, "mnt/a.txt", WALK_WAIT_S)
+        assert "left out" not in _screen(w), _screen(w)
+        _leave(w)
+
+
+def _walkers(w):
+    """The editor's children that run its own program: those that read folders for it."""
+    editor = os.path.basename(os.environ.get("WPE_BIN", "wpe"))
+    found = []
+    for pid in descendants(w.proc.pid):
+        words = command_line(pid)
+        if words and DEADFS not in words and os.path.basename(words.split()[0]) in (editor, "wpe", "we"):
+            found.append(pid)
+    return found
+
+
+def _saved(tmp_path, w, text):
+    """Ctrl-S, and local.txt on disk starts with @text."""
+    w.key("\x13", delay=0.1)
+    assert wait_until(w, lambda: (tmp_path / "local.txt").read_text().startswith(text), ONE_WAIT_S,
+                      what="the file saved"), _screen(w)
+
+
+@dead_mount
+def test_a_mount_that_dies_in_the_middle_of_a_list(tmp_path, monkeypatch):
+    """It answers every question but the reading of the folder: the unsaved text stays, keys are taken."""
+    flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
+    with _editor(tmp_path) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        w.key("U")
+        flags["mnt"].write_text("nolist")
+        _quick_open(w, "a")
+        w.key(ESC, delay=0.5)
+        w.key("V")
+        assert wait_screen(w, "UVlocal text", ONE_WAIT_S), _screen(w)
+        _saved(tmp_path, w, "UVlocal text")
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_typing_and_esc_over_a_slow_folder(tmp_path, monkeypatch):
+    """The folder answers, each question in its own good time: what is typed shows at once, Esc closes the
+    box, the editor goes on."""
+    flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
+    with _editor(tmp_path) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flags["mnt"].write_text("slow 1.5")
+        w.key(CTRL_P, delay=0.1)
+        since = gui_owner.Stopwatch()
+        w.key("want", delay=0.1)
+        _seconds_to_show(w, "want_", WALK_WAIT_S)
+        w.key(ESC, delay=0.3)
+        w.key("Q")
+        _seconds_to_show(w, "Qlocal text", WALK_WAIT_S)
+        assert since.took() < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (since.took(), _screen(w))
+        _saved(tmp_path, w, "Qlocal text")
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_two_mounts_one_inside_the_other_are_both_listed(tmp_path, monkeypatch):
+    _editor_over_mounts(tmp_path, monkeypatch, ["mnt", "mnt/d1"])
+    with _editor(tmp_path) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        shown = _quick_open(w, "a.txt", says=None)
+        assert "mnt/a.txt" in shown and "mnt/d1/a.txt" in shown and LEFT_OUT not in shown, shown
+        _leave(w)
+
+
+@dead_mount
+def test_a_second_quick_open_while_a_folder_sleeps(tmp_path, monkeypatch):
+    """At once again: the list and the keys come as the first time, and the sleepers do not pile up."""
+    flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
+    with _editor(tmp_path) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flags["mnt"].touch()
+        _quick_open(w, "a")
+        w.key(ESC, delay=0.3)
+        assert "wanted.txt" in _quick_open(w, "wan", says=None), _screen(w)
+        assert len(_walkers(w)) <= 2, _walkers(w)
+        _leave(w)
+
+
+@dead_mount
+@pytest.mark.parametrize("closed", ["quit", "hangup"])
+def test_the_editor_closed_during_a_walk_leaves_no_process(tmp_path, monkeypatch, closed):
+    """The mount stays dead after the editor: the child that read it is gone all the same."""
+    monkeypatch.setenv("DEADFS_OUTLIVES", "1")
+    flags = _editor_over_mounts(tmp_path, monkeypatch, ["mnt"])
+    server = None
+    with _editor(tmp_path) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        server = _server_of(w, tmp_path, "mnt")
+        try:
+            flags["mnt"].touch()
+            _quick_open(w, "a")
+            walkers = _walkers(w)
+            assert walkers, "no child reads the dead mount\n" + _screen(w)
+            if closed == "quit":
+                w.key(ESC, delay=0.5)
+                w.key(ALT_X)
+            else:
+                os.kill(w.proc.pid, signal.SIGHUP)
+            _ended_with(w)
+            assert wait_until(w, lambda: not any(command_line(pid) for pid in walkers), END_DEADLINE_S,
+                              what="the children to be gone"), walkers
+        finally:
+            os.kill(server, signal.SIGKILL)
+
+
+PAGE_DOWN = "\x1b[6~"
+LISTED = re.compile(r"x ((?:[a-z][0-9]/)*zq[0-9]{4}) ")
+
+
+def test_four_thousand_names_are_all_listed_shallow_ones_first(tmp_path):
+    """Every name of a large project, none twice, by depth and then by name, however they were read."""
+    places = ["", "b0/", "a0/", "a0/c0/", "a0/c0/d0/"] + ["e%d/" % n for n in range(10)]
+    made = ["%szq%04d" % (places[n * 7 % len(places)], n) for n in range(3990)]
+    for name in made:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    wanted = sorted(made, key=lambda name: (name.count("/"), name))
+    with _session(tmp_path, "local.txt", env={"XWPE_KEYS": "modern"}) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        w.key(CTRL_P, delay=0.1)
+        _seconds_to_show(w, "Quick open", WALK_WAIT_S)
+        w.key("zq", delay=1.0)
+        listed = dict.fromkeys(LISTED.findall(_screen(w)))
+        for _ in range(len(made) // 10 + 2):
+            w.key(PAGE_DOWN, delay=0.02)
+            listed.update(dict.fromkeys(LISTED.findall(_screen(w))))
+        assert "cut" not in _screen(w), _screen(w)
+        missing = [name for name in wanted if name not in listed]
+        assert not missing, "%d missing, first %s" % (len(missing), missing[:5])
+        assert list(listed) == wanted
         _leave(w)
 
 

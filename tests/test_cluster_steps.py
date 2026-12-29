@@ -212,6 +212,34 @@ def test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns(tmp_path, style
     assert data == nfd(seed), data
 
 
+# Places longer than a row of eight bytes: accents without end on one letter,
+# and emoji joined by joiners.
+LONG_PLACES = {
+    "accents": "e" + ACUTE * 10 + "xy",
+    "joined": ZWJ.join(["\U0001F468"] * 4) + "xy",
+}
+
+
+# @scenario SC-cluster-steps-24
+@pytest.mark.parametrize("name", sorted(LONG_PLACES))
+def test_a_place_longer_than_the_row_is_cut_between_its_characters(tmp_path, name):
+    """A letter with more accents than Max. Columns holds has to be cut, and
+    is cut between two of its characters: no half of one is shown as a byte."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nMaxColumn : 8\n")
+    with WpeSession(str(tmp_path), LONG_PLACES[name] + "\n",
+                    env_extra={"HOME": str(tmp_path)}) as w:
+        rows = w.display()
+        w.save()
+        assert w.alive(), "\n".join(rows)
+    shown = [r[1:-1].rstrip() for r in rows]
+    assert any(r.endswith("xy") for r in shown), "\n".join(rows)
+    assert not any("\\x" in r for r in shown), \
+        "a character was cut in two:\n" + "\n".join(rows)
+    assert _row_of_file(tmp_path)[0] == nfd(LONG_PLACES[name])
+
+
 PASTE_BEGIN, PASTE_END = "\033[200~", "\033[201~"
 
 

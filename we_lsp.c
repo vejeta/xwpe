@@ -24,6 +24,7 @@
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
 #include "we_sessend.h"          /* how the server's session ends, and what its end tells */
 #include "we_shown.h"            /* how a character of a pushed text is shown */
+#include "we_utf8.h"             /* the columns of a code point */
 #include "we_traceline.h"        /* the wire trace: the one trace writer */
 
 #define LSP_SERVER_WHAT "the language server"   /* in the owner's lines */
@@ -434,7 +435,7 @@ static int lsp_is_spent_selector(long cp, int symbol)
  */
 static int lsp_screen_draws(long cp, int utf8)
 {
- int w = wcwidth((wchar_t)cp);
+ int w = e_utf8_scalar_cols((int)cp);
 
  return utf8 && w >= 0 && w <= LSP_WIDTH_WIDE;
 }

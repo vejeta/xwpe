@@ -4568,11 +4568,15 @@ char *e_buffer_to_text(BUFFER *b)
  * accents typed after it, a flag, an emoji joined to the next) that covers
  * byte @at of @str, so a row is never cut inside one.
  *
- * Return: that start, or @at when the place begins the piece (a row must
- * hold something).
+ * A place longer than a row (accents without end on one letter) has to be
+ * cut, and is cut between two of its characters.
+ *
+ * Return: that start, or @at when the row holds not even one character (a
+ * row must hold something).
  */
 static int buffer_wrap_place_floor(const char *str, int len, int at, int maxc)
 {
+ STRING piece = {0};
  int start, end;
 
  start = e_utf8_place_floor((const unsigned char *) str, len, at);
@@ -4580,7 +4584,12 @@ static int buffer_wrap_place_floor(const char *str, int len, int at, int maxc)
   return(start > 0 ? start : at);
  /* the place starts the row: the cut goes after it when the row holds it */
  end = e_utf8_place_end((const unsigned char *) str, 0, len);
- return(end > 0 && end <= maxc ? end : at);
+ if (end > 0 && end <= maxc)
+  return(end);
+ piece.s = (unsigned char *) str;
+ piece.len = len;
+ start = buffer_glyph_floor(&piece, at);
+ return(start > 0 ? start : at);
 }
 
 /* Where to break a piece of `len` bytes of str that does not fit in `maxc`
@@ -4595,8 +4604,6 @@ static int buffer_wrap_cut(const char *str, int len, int maxc)
   brk--;
  if (brk > 0)
   return(buffer_wrap_place_floor(str, len, brk, maxc));
- while (cut > 1 && ((unsigned char) str[cut] & 0xC0) == 0x80)
-  cut--;
  return(buffer_wrap_place_floor(str, len, cut, maxc));
 }
 
