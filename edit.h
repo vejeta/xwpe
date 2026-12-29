@@ -879,12 +879,6 @@ void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
 /* Room for a stopped line and the sentence that tells the keys it dropped. */
 #define E_SAY_STOPPED_ROOM 512
 #define E_SAY_NO_DEBUG_SESSION "No debug session"
-/* What the user is told when a command needs the program of a debug session
-   and the session is still being compiled, so there is no program yet.  The
-   state is the session's, not the command's, so the line is said by the
-   command's entry (e_d_say_no_program) and is the same from every way in. */
-#define E_SAY_DEBUG_COMPILING \
- "The program is still being compiled for its debug session"
 /* The room for the line that tells how many NUL bytes a read left out, and
    for the question before the Save that would write the file without them. */
 #define E_NUL_SAY_MAX 96
@@ -1761,7 +1755,7 @@ int e_d_quit(FENSTER *f);
 /* The debugger commands as a user runs them: with no session each says
    "No debug session" on the status row (the menu and Ctrl-G call these).
    A command that needs the program itself asks e_d_say_no_program, which
-   says why there is none: no session, or a session still being compiled. */
+   also lets a session on its way through: it will have a program. */
 int e_d_say_no_session(FENSTER *f);
 int e_d_say_no_program(FENSTER *f);
 int e_d_session_runs(void);
