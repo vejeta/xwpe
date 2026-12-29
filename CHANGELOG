@@ -336,7 +336,7 @@ Bugs fixed in 1.6.x:
   told as code 0.  They say 1, as Python does.
 * pdb: what a Python script's atexit functions print was never shown.  They run
   when the script is over, after its threads, and their output comes before the
-  line that says the program exited.  A breakpoint in one is not reached.
+  line that says the program exited.  A breakpoint in one stops there.
 * pdb: after you saved the file during a debug session, the next breakpoint you
   set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
   the file was edited goes to Messages and is no longer read as a refusal.
