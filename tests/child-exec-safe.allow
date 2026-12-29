@@ -18,13 +18,13 @@
 #            from .data or .bss (none today: the child reads only its
 #            arguments)
 #
-# The fourth field may instead be the word "optional", on a SAFE line only: the
-# line permits the symbol when it is reached and is silent when it is not.  It
-# is for spellings that depend on how a compiler inlines (memcpy and its
-# fortified twin, open's checked twin), which no fact can follow.  A dead SAFE
-# line permits nothing unsafe: it names a call that is on the list anyway.  On
-# SYSCALL, EXEC, RUNTIME or DATA the word is a malformed line, and an optional
-# line carries no fact.
+# The fourth field may instead be the word "optional", on a SAFE line and on the
+# one of the stack guard (__stack_chk_fail): the line permits the symbol when it
+# is reached and is silent when it is not.  It is for what depends on the
+# compiler (memcpy and its fortified twin, open's checked twin, a frame it finds
+# worth a guard), which no fact can follow.  A dead line of these permits
+# nothing unsafe.  On any other SYSCALL, EXEC, RUNTIME or DATA line the word is
+# malformed, and an optional line carries no fact.
 #
 # A symbol the path reaches with no line here fails the check; a line that
 # nothing reaches is stale and fails it too, except where the optional fact (a
@@ -80,4 +80,4 @@ environ|RUNTIME|the C library's variable: an assistant child's environment, buil
 __memcpy_chk|SAFE|memcpy with a length check against the destination's size, under _FORTIFY_SOURCE|optional
 __open_2|SAFE|open with a check that no mode was needed, under _FORTIFY_SOURCE|optional
 errno_location|RUNTIME|the address of the thread's errno (spelt __errno_location on glibc and musl, __error on FreeBSD and macOS, __errno on OpenBSD and NetBSD): reads thread-local storage, takes no lock
-__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
+__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|optional

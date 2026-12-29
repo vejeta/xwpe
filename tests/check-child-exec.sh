@@ -386,8 +386,8 @@ judge() {
         n = split(line, f, "|")
         if (n < 3 || n > 4 || f[1] == "" || f[3] == "" ||
             f[2] !~ /^(SAFE|SYSCALL|EXEC|RUNTIME|DATA)$/ ||
-            (n == 4 && f[4] == "optional" && f[2] != "SAFE")) {
-          print "malformed allow line (optional goes only with SAFE): " line
+            (n == 4 && f[4] == "optional" && f[2] != "SAFE" && f[1] != "__stack_chk_fail")) {
+          print "malformed allow line (optional goes only with SAFE or the stack guard): " line
           continue
         }
         if (f[1] in mark) { print "duplicate allow line: " f[1]; continue }
