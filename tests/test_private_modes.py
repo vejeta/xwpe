@@ -22,7 +22,7 @@ import terminfo
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
-from test_terminal_owner import release_string
+from test_terminal_owner import assert_released_then_said, release_string
 
 # What the editor writes, byte for byte (unixkeys.h).
 KEYS_ON = b"\x1b[>4;2m\x1b[>5u"
@@ -126,7 +126,8 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
     """XWPE_TEST_CRASH=1 raises SIGSEGV at the first wait for a key: the
     handler writes the modes off, in the order the exit writes them, and then
     the pointer and the terminal's own strings that leave the alternate
-    screen: the release string is the last thing written."""
+    screen.  Behind the release string comes the one line about the crash, as
+    text on the shell's own screen, and no control sequence."""
     database = terminfo.private_database(tmp_path)
     env = dict(terminfo.environment(database), XWPE_TEST_CRASH="1")
     with WpeSession(str(tmp_path), SEED, env_extra=env,
@@ -135,8 +136,7 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
         raw = bytes(w.raw)
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
-    assert raw.endswith(release_string(database)), \
-        "the release string is not the last thing written:\n%r" % raw[-160:]
+    assert_released_then_said(raw, release_string(database))
 
 
 def test_a_stop_and_a_continue_give_the_modes_back_and_take_them_again(tmp_path):

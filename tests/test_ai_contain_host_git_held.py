@@ -614,7 +614,7 @@ def test_what_a_pull_changes_beyond_the_lines_is_counted(tmp_path, home):
         _turn_over(run, s)
         s._drain(2.0)
         sh("for i in $(seq 60); do echo '# c' >> .husky/f$i; done", run.ws)
-        assert wait_until(s, lambda: "more changes" in run.said(), SEEN_S, what="the count"), run.said()[-900:]
+        assert wait_until(s, lambda: "more changes" in run.said(), WAIT_S, what="the count"), run.said()[-900:]
         named = run.said().count("was added or changed after")
         assert named < 40 and "[AI] %d more changes of files" % (60 - named) in run.said(), run.said()[-900:]
         s._drain(1.0)
@@ -634,7 +634,7 @@ def test_more_files_than_are_followed_are_said_once(tmp_path, home, what):
     word = "more files than the editor follows"
     with run.editor() as s:
         _turn_over(run, s)
-        assert wait_until(s, lambda: word in run.said(), SEEN_S, what="the word"), run.said()
+        assert wait_until(s, lambda: word in run.said(), WAIT_S, what="the word"), run.said()
         s._drain(1.5)
         assert run.said().count(word) == 1, run.said()
 
