@@ -24,6 +24,7 @@
 #define SET_FETCH_FROM "+refs/heads/"
 #define SET_FETCH_INTO ":refs/remotes/%.*s/"
 #define SET_NONE       ((size_t)-1)
+#define SET_LOOKS_MAX  1000            /* old settings of one value looked at for a change; behind them it is asked */
 
 /** One change, as set_tell gives it. */
 typedef struct {
@@ -44,6 +45,7 @@ typedef struct {
  int bare;
  int odd;
  size_t mate;                     /* the same setting in the other text, or SET_NONE */
+ int renewed;                     /* the first of its name in the new text, and one of the name has no mate */
 } SetOne;
 
 /** The settings of a text, in its order, and two sorted views of them. */
@@ -389,7 +391,22 @@ static SetOne *set_last(const SetAll *a, const char *name)
  return a->by_name[i];
 }
 
-/** set_pair - Pair the settings of the two texts name by name and in their order: what has no mate is a
+/** set_changed_of - The first, or with @last the last, changed setting of the name @name in @a, or NULL. */
+static const SetOne *set_changed_of(const SetAll *a, const char *name, int last)
+{
+ const SetOne *found = NULL;
+ size_t i;
+
+ for (i = set_first(a, name); i < a->n && strcmp(a->by_name[i]->name, name) == 0; i++) {
+  if (a->by_name[i]->mate != SET_NONE)
+   continue;
+  if (!found || (last ? a->by_name[i] > found : a->by_name[i] < found))
+   found = a->by_name[i];
+ }
+ return found;
+}
+
+/** set_pair -Pair the settings of the two texts name by name and in their order: what has no mate is a
  *  change.  Values that changed places therefore are one.  Return: 0, or -1 out of memory. */
 static int set_pair(SetAll *old, SetAll *new)
 {
@@ -439,7 +456,29 @@ static int set_is_include(const SetOne *s)
  return strncmp(s->name, "include.", 8) == 0 || strncmp(s->name, "includeif.", 10) == 0;
 }
 
-/** set_moved_includes - An include that changed places with a setting decides otherwise who has the last
+/** set_mark_renewed - Mark each name of @new that has a changed setting, on its first one, so that the judge
+ *  of one that is gone need not look at all of them. */
+static void set_mark_renewed(SetAll *new)
+{
+ size_t i, first = 0;
+
+ for (i = 0; i < new->n; i++) {
+  if (strcmp(new->by_name[i]->name, new->by_name[first]->name) != 0)
+   first = i;
+  if (new->by_name[i]->mate == SET_NONE)
+   new->by_name[first]->renewed = 1;
+ }
+}
+
+/** set_is_renewed - Has a setting of the name @name another value in @new, or one more? */
+static int set_is_renewed(const SetAll *new, const char *name)
+{
+ const size_t first = set_first(new, name);
+
+ return first < new->n && new->by_name[first]->renewed;
+}
+
+/** set_moved_includes -An include that changed places with a setting decides otherwise who has the last
  *  word, so it is a change.  Return: 0, or -1 out of memory. */
 static int set_moved_includes(SetAll *old, SetAll *new)
 {
@@ -595,6 +634,19 @@ static int set_named(const SetJudge *j, const char *name)
  return 0;
 }
 
+/** set_named_with - Do the words hold the name of @c and, somewhere behind it, its value? */
+static int set_named_with(const SetJudge *j, const WpeGitsetChange *c)
+{
+ int i, named = 0;
+
+ for (i = 0; i < j->argc; i++) {
+  if (named && strcmp(j->argv[i], c->value) == 0)
+   return 1;
+  named |= set_same_name(j->argv[i], c->name);
+ }
+ return 0;
+}
+
 /** set_word_in - Is @word one of @list, which ends with NULL? */
 static int set_word_in(const char *word, const char *const *list)
 {
@@ -715,34 +767,79 @@ static int set_section_removed(const SetJudge *j, const char *name)
  return 0;
 }
 
-/** set_had_value - Was @value the value of a setting before: a renamed remote keeps its address? */
-static int set_had_value(const SetAll *old, const char *value)
+/** set_is_tail - Is the submodule's name @sub what git calls one that comes from the address @url? */
+static int set_is_tail(const char *url, const char *sub, size_t slen)
+{
+ static const char git[] = ".git";
+ size_t len = strlen(url);
+
+ while (len && url[len - 1] == '/')
+  len--;
+ if (len > strlen(git) && strncmp(url + len - strlen(git), git, strlen(git)) == 0)
+  len -= strlen(git);
+ return len > slen && url[len - slen - 1] == '/' && memcmp(url + len - slen, sub, slen) == 0;
+}
+
+/** set_same_kind -Do the two names differ at most in what lies between section and key: remote.A.url, remote.B.url? */
+static int set_same_kind(const char *a, const char *b)
+{
+ const size_t head = strcspn(a, ".");
+
+ return strcspn(b, ".") == head && memcmp(a, b, head) == 0 && strcmp(strrchr(a, '.'), strrchr(b, '.')) == 0;
+}
+
+/** set_was_there - Did the value of @c stand in the old text under its name, or under one of its kind that is
+ *  taken away now: a renamed remote keeps its address?  The value of any other setting is news in this place. */
+static int set_was_there(const WpeGitsetChange *c, const SetAll *old)
 {
  size_t low = 0, high = old->n;
+ int looks = 0;
 
  while (low < high) {
   const size_t mid = low + (high - low) / 2;
-  const int c = strcmp(old->by_value[mid]->value, value);
 
-  if (!c)
-   return 1;
-  if (c < 0)
+  if (strcmp(old->by_value[mid]->value, c->value) < 0)
    low = mid + 1;
   else
    high = mid;
  }
+ for (; looks < SET_LOOKS_MAX && low < old->n && strcmp(old->by_value[low]->value, c->value) == 0; low++) {
+  const SetOne *was = old->by_value[low];
+
+  looks++;
+
+  if (was->bare == c->bare &&
+      (strcmp(was->name, c->name) == 0 ||
+       (was->mate == SET_NONE && strchr(was->name, '.') && set_same_kind(was->name, c->name))))
+   return 1;
+ }
  return 0;
 }
 
-/** set_follows - Does git itself write @c beside what the words say: a remote's fetch line, a used submodule? */
-static int set_follows(const WpeGitsetChange *c, const char *sub, int slen, const char *key)
+/** set_submodule_shown - Did the words show the submodule @sub: its name, or the address it takes its name from? */
+static int set_submodule_shown(const SetJudge *j, const char *sub, int slen)
+{
+ char *name;
+ const SetOne *url;
+
+ if (set_word(j, sub, (size_t)slen))
+  return 1;
+ name = wpe_fmt_dup("submodule.%.*s.url", slen, sub);
+ url = name ? set_last(j->new, name) : NULL;
+ free(name);
+ return url && set_word(j, url->value, strlen(url->value)) && set_is_tail(url->value, sub, (size_t)slen);
+}
+
+/** set_follows - Does git itself write @c beside what the words say of the same remote or submodule: a
+ *  remote's fetch line, a submodule in use? */
+static int set_follows(const WpeGitsetChange *c, const SetJudge *j, const char *sub, int slen, const char *key)
 {
  char *into;
  int same;
 
  if (strncmp(c->name, "submodule.", 10) == 0)
-  return strcmp(key, "active") == 0 && strcmp(c->value, "true") == 0;
- if (strncmp(c->name, "remote.", 7) != 0 || strcmp(key, "fetch") != 0)
+  return strcmp(key, "active") == 0 && strcmp(c->value, "true") == 0 && set_submodule_shown(j, sub, slen);
+ if (strncmp(c->name, "remote.", 7) != 0 || strcmp(key, "fetch") != 0 || !set_word(j, sub, (size_t)slen))
   return 0;
  into = wpe_fmt_dup(SET_FETCH_INTO, slen, sub);
  same = into && strncmp(c->value, SET_FETCH_FROM, strlen(SET_FETCH_FROM)) == 0 && strstr(c->value, into) != NULL;
@@ -774,56 +871,54 @@ static int set_is_plain(const WpeGitsetChange *c)
  return !c->odd && strchr(c->name, '.') && !wpe_gitset_name_careful(c->name, c->bare ? "true" : c->value);
 }
 
-/** set_is_tail - Is the submodule's name @sub what git calls one that comes from the address @url? */
-static int set_is_tail(const char *url, const char *sub, size_t slen)
-{
- static const char git[] = ".git";
- size_t len = strlen(url);
-
- while (len && url[len - 1] == '/')
-  len--;
- if (len > strlen(git) && strncmp(url + len - strlen(git), git, strlen(git)) == 0)
-  len -= strlen(git);
- return len > slen && url[len - slen - 1] == '/' && memcmp(url + len - slen, sub, slen) == 0;
-}
-
 /**
  * set_place_shown - Did the words say where the value of @c goes?
  *
  * What the user gets: a yes to `git remote add up URL` gives that address to "up" and to no other remote.
  * A submodule takes its name from the address when the words give no path, and a renamed remote is
- * renamed where a branch pushes to it too.
+ * renamed where a branch pushes to it too.  An address to push to is one only behind --push.
  */
 static int set_place_shown(const WpeGitsetChange *c, const SetJudge *j, const char *sub, int slen, const char *key)
 {
+ static const char push[] = "--push";
+
  if (strcmp(key, "pushdefault") == 0 || strcmp(key, "pushremote") == 0)
   return set_names_remote(j->new, c->value);
  if (!slen)
   return 0;
- return set_word(j, sub, (size_t)slen) ||
-        (strncmp(c->name, "submodule.", 10) == 0 && set_is_tail(c->value, sub, (size_t)slen));
+ if (strncmp(c->name, "submodule.", 10) == 0)
+  return set_word(j, sub, (size_t)slen) || set_is_tail(c->value, sub, (size_t)slen);
+ return strncmp(c->name, "remote.", 7) == 0 && set_word(j, sub, (size_t)slen) &&
+        (strcmp(key, "pushurl") != 0 || set_word(j, push, strlen(push)));
+}
+
+/** set_gone_shown - Did the words show that @c is taken away: its name, its remote, its whole section, or a
+ *  new value in its place, which is judged itself? */
+static int set_gone_shown(const WpeGitsetChange *c, const SetJudge *j, const char *sub, int slen)
+{
+ return set_named(j, c->name) || (slen && set_word(j, sub, (size_t)slen)) ||
+        set_is_renewed(j->new, c->name) || set_section_removed(j, c->name);
 }
 
 /** set_shown - Did the words show @c, or does git write it beside what they say? */
 static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
 {
  const char *sub, *key;
- int slen, named, value;
+ int slen;
 
  if (strcmp(c->name, SET_STRANGE) == 0)
   return 0;
  key = set_part(c->name, &sub, &slen);
- named = set_named(j, c->name);
- if (set_is_tracking(c, j->new) || (c->gone && named))
+ if (set_is_tracking(c, j->new))
   return 1;
  if (c->gone)
-  return (slen && set_word(j, sub, (size_t)slen)) || set_names(j->new, c->name) ||
-         set_section_removed(j, c->name);
- value = !c->bare && set_word(j, c->value, strlen(c->value));
+  return set_gone_shown(c, j, sub, slen);
  if (!set_is_plain(c))
   return !c->odd && set_words_set(c, j);         /* a program: only where git's own order puts it */
- return (value && (named || set_place_shown(c, j, sub, slen, key))) || set_follows(c, sub, slen, key) ||
-        (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));
+ if (!c->bare && (set_named_with(j, c) ||
+                  (set_word(j, c->value, strlen(c->value)) && set_place_shown(c, j, sub, slen, key))))
+  return 1;
+ return set_follows(c, j, sub, slen, key) || (slen && set_word(j, sub, (size_t)slen) && set_was_there(c, j->old));
 }
 
 /** set_say_unshown - Name a change nobody was shown; the walk goes on to the next one. */
@@ -854,6 +949,7 @@ static int set_judge(const char *from, const char *to, SetJudge *j, WpeGitsetFn 
  if (set_pair(&old, &new) == 0) {
   set_now_counts(&old, &new);
   if (set_moved_includes(&old, &new) == 0) {
+   set_mark_renewed(&new);
    j->old = &old;
    j->new = &new;
    told = set_tell_both(&old, &new, fn, j);
@@ -862,21 +958,6 @@ static int set_judge(const char *from, const char *to, SetJudge *j, WpeGitsetFn 
  set_free(&old);
  set_free(&new);
  return told;
-}
-
-/** set_changed_of - The first, or with @last the last, changed setting of the name @name in @a, or NULL. */
-static const SetOne *set_changed_of(const SetAll *a, const char *name, int last)
-{
- const SetOne *found = NULL;
- size_t i;
-
- for (i = set_first(a, name); i < a->n && strcmp(a->by_name[i]->name, name) == 0; i++) {
-  if (a->by_name[i]->mate != SET_NONE)
-   continue;
-  if (!found || (last ? a->by_name[i] > found : a->by_name[i] < found))
-   found = a->by_name[i];
- }
- return found;
 }
 
 /** set_say_name - One line a name: the value it has now, or else the first that was taken away. */
