@@ -1914,6 +1914,54 @@ static int pause_and_stop(int conn, e_dap_reader *rd, e_dap_session *s,
  return pump_when_readable(s);
 }
 
+/* The adapter answers the Pause that is out, with @success. */
+static void answer_the_pause(int conn, e_dap_reader *rd, e_dap_session *s, int success)
+{
+ char buf[ADAPTER_BUF];
+ int seq = expect_request(conn, rd, "pause");
+
+ answer_plain(buf, sizeof buf, seq, "pause", success);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a pause's answer is no stop");
+}
+
+/* A Pause that stopped nothing is asked for again, answered or refused; one
+   the adapter has not answered is not, and none is after the stop. */
+static void test_a_pause_that_stopped_nothing_is_asked_again(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ CHECK(stop_at(conn, &rd, s, 6, "breakpoint", 3) == E_DAP_RUN_STOPPED, "first stop");
+ resume(conn, &rd, s, "continue");
+ CHECK(e_dap_pause_pending(s) == 0, "a Pause nobody asked for is waited for");
+ CHECK(e_dap_pause_lost_again(s) == -1, "a Pause nobody asked for was sent");
+ CHECK(e_dap_pause(s) == 0, "pause refused while running");
+ CHECK(e_dap_pause_pending(s) == E_DAP_PAUSE_UNANSWERED, "the Pause just sent");
+ CHECK(e_dap_pause_lost_again(s) == -1, "repeated to an adapter that has not answered");
+ answer_the_pause(conn, &rd, s, 1);
+ CHECK(e_dap_pause_pending(s) == E_DAP_PAUSE_LOST, "answered, and the program runs");
+ CHECK(e_dap_pause_lost_again(s) == 0, "a lost Pause was not sent again");
+ answer_the_pause(conn, &rd, s, 0);
+ CHECK(e_dap_pause_pending(s) == E_DAP_PAUSE_LOST, "refused: he still waits");
+ CHECK(e_dap_pause_lost_again(s) == 0, "a refused Pause was not sent again");
+ answer_the_pause(conn, &rd, s, 1);
+ CHECK(stop_at(conn, &rd, s, 9, "exception", 3) == E_DAP_RUN_STOPPED, "the Pause's stop");
+ CHECK(!strcmp(r.reason, "pause"), "the stop of a Pause sent again is the Pause's");
+ resume(conn, &rd, s, "continue");
+ CHECK(e_dap_pause_pending(s) == 0, "waited for after its stop");
+ CHECK(e_dap_pause_lost_again(s) == -1, "sent again after its stop");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* @scenario SC-debug-05 */
 static void test_pause_stop_whatever_its_reason(void)
 {
@@ -5384,6 +5432,7 @@ int main(int argc, char **argv)
  RUN(test_events_during_evaluate_are_delivered);
  RUN(test_late_breakpoints_during_the_stops_location);
  RUN(test_stop_before_the_resume_answer_is_the_stop);
+ RUN(test_a_pause_that_stopped_nothing_is_asked_again);
  RUN(test_pause_stop_whatever_its_reason);
  RUN(test_lldb_stop_of_two_threads);
  RUN(test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run);

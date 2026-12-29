@@ -7,6 +7,11 @@ request and everything after it is logged to $HOME/gdb-dap-no-pause.log
 ("DEAF <command>") and never forwarded: an adapter so busy with a condition
 that it answers nothing, neither the Pause nor the request to end.
 
+With XWPE_STUB_LOSES set to a number, that many pauses are answered here and
+stop nothing ("LOST" in the log), and everything else goes on to gdb: what
+gdb does with a pause that comes just before the step has begun.
+XWPE_STUB_REFUSES does the same with an answer that refuses ("REFUSED").
+
 Nothing here waits on a clock.
 """
 import json
@@ -57,12 +62,28 @@ def frames(fd):
             yield head + HEADER_END + rest[:length], rest[:length]
 
 
+def answer_pause(request, success):
+    """Answer a pause that is not passed on, as the adapter would."""
+    body = json.dumps({"type": "response", "seq": 0, "command": "pause",
+                       "request_seq": request["seq"], "success": success}).encode()
+    os.write(1, b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+
+
 def main():
     gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE)
     deaf = False
+    lost = int(os.environ.get("XWPE_STUB_LOSES", "0"))
+    refused = int(os.environ.get("XWPE_STUB_REFUSES", "0"))
+    hears = lost + refused > 0
     for whole, body in frames(0):
-        command = json.loads(body).get("command", "")
-        deaf = deaf or command == "pause"
+        request = json.loads(body)
+        command = request.get("command", "")
+        if command == "pause" and lost + refused > 0:
+            note("LOST" if lost else "REFUSED")
+            answer_pause(request, success=lost > 0)
+            lost, refused = max(lost - 1, 0), refused if lost else refused - 1
+            continue
+        deaf = deaf or (command == "pause" and not hears)
         if deaf:
             note("DEAF " + command)
             continue

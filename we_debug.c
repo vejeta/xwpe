@@ -2978,6 +2978,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
 #define E_D_PAUSE_LATE_LINE \
  " The debugger has not answered the Pause yet, ^F2 Quit ends the session"
+#define E_D_PAUSE_LOST_LINE \
+ " The program has not stopped at the Pause yet, ^F2 Quit ends the session"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -15289,6 +15291,8 @@ static void e_d_pause_takes_over_sync(void)
 /**
  * e_d_say_pausing - Say on the status row that Pause was asked.
  * @f: the window the key was pressed in.
+ * @late: NULL, or the line that says how the Pause goes when a debug adapter
+ * has not stopped the program; it names ^F2.
  *
  * What the user gets: under pdb the program is in Python's own process, and
  * pdb only stops it at its next line, so a program that sleeps or waits is
@@ -15296,14 +15300,14 @@ static void e_d_pause_takes_over_sync(void)
  * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
  * into it).  Another press says the same.
  */
-static void e_d_say_pausing(FENSTER *f, int late)
+static void e_d_say_pausing(FENSTER *f, const char *late)
 {
  static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
 
  if (late)
  {
-  e_row_keys(E_D_PAUSE_LATE_LINE, quit, E_ROW_KEYS_N(quit));
-  e_status_say_until_key(f, E_D_PAUSE_LATE_LINE);
+  e_row_keys(late, quit, E_ROW_KEYS_N(quit));
+  e_status_say_until_key(f, late);
   return;
  }
  if (e_deb_type != DEB_PDB)
@@ -15335,7 +15339,7 @@ static int e_d_pause_in_step(FENSTER *f)
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
  e_d_pause_kept = 1;
- e_d_say_pausing(f, 0);
+ e_d_say_pausing(f, NULL);
  return(1);
 }
 
@@ -15353,39 +15357,64 @@ static int e_d_run_is_pdb_step_in(void)
  return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
 }
 
-/* How long a debug adapter has to stop the program at a Pause before the row
-   says that it has not. */
-#define E_D_PAUSE_LATE_MS 2000
+/* How often a debug adapter is looked at for the stop of a Pause, and at
+   which look the row says that the program has not stopped. */
+#define E_D_PAUSE_LOOK_MS    500
+#define E_D_PAUSE_LATE_LOOKS 4
 
-static int e_d_pause_late_timer;    /* 0: none runs */
+static int e_d_pause_look_timer;    /* 0: none runs */
+static int e_d_pause_looks;         /* looks since he pressed Pause */
+
+static void e_d_pause_look_later(void);
 
 /**
- * e_d_pause_late - The time a debug adapter had for a Pause is over: when
- * the program still has not stopped, say so on the status row and name the
- * key that ends the session, so he is not left waiting at "Pausing".
+ * e_d_pause_look - Has a debug adapter stopped the program at his Pause?
  * @data: unused.
+ *
+ * What the user gets: a Pause the adapter lost (it answered, and the program
+ * runs on) is asked again for him.  When the program still has not stopped
+ * after a while the row says so and names the key that ends the session, so
+ * he is not left waiting at "Pausing".
  */
-static void e_d_pause_late(void *data)
+static void e_d_pause_look(void *data)
 {
+ const char *late = E_D_PAUSE_LOST_LINE;
+ int waits = 0;
+
  (void)data;
- e_d_pause_late_timer = 0;
- if (!e_d_session_runs() || !g_dap || !e_dap_pause_pending(g_dap))
+ e_d_pause_look_timer = 0;
+ if (e_d_session_runs() && g_dap)
+  waits = e_dap_pause_pending(g_dap);
+ if (!waits)
   return;
- e_d_say_pausing(e_d_run_window(WpeEditor), 1);
+ if (waits == E_DAP_PAUSE_UNANSWERED)
+  late = E_D_PAUSE_LATE_LINE;
+ (void)e_dap_pause_lost_again(g_dap);
+ if (++e_d_pause_looks == E_D_PAUSE_LATE_LOOKS)
+  e_d_say_pausing(e_d_run_window(WpeEditor), late);
+ e_d_pause_look_later();
 }
 
 /**
- * e_d_pause_watch - Count the time a debug adapter takes to answer the Pause
- * just sent; a second press counts anew.
+ * e_d_pause_look_later - Look at the adapter once more, a moment from now.
+ */
+static void e_d_pause_look_later(void)
+{
+ if (e_d_pause_look_timer > 0)
+  wpe_timer_del(e_d_pause_look_timer);
+ e_d_pause_look_timer = wpe_timer_add(E_D_PAUSE_LOOK_MS, 0, e_d_pause_look, NULL);
+}
+
+/**
+ * e_d_pause_watch - Watch a debug adapter for the stop of the Pause just
+ * sent; a second press counts anew.
  */
 static void e_d_pause_watch(void)
 {
  if (e_d_run.ops != &e_d_dap_ops)
   return;
- if (e_d_pause_late_timer > 0)
-  wpe_timer_del(e_d_pause_late_timer);
- e_d_pause_late_timer = wpe_timer_add(E_D_PAUSE_LATE_MS, 0, e_d_pause_late,
-                                      NULL);
+ e_d_pause_looks = 0;
+ e_d_pause_look_later();
 }
 
 /**
@@ -15398,7 +15427,7 @@ static void e_d_pause_send(FENSTER *f)
  if (e_d_run_is_pdb_step_in())
  {
   e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
-  e_d_say_pausing(f, 0);
+  e_d_say_pausing(f, NULL);
   return;
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -15409,7 +15438,7 @@ static void e_d_pause_send(FENSTER *f)
   return;
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_d_say_pausing(f, 0);
+ e_d_say_pausing(f, NULL);
  e_d_pause_watch();
 }
 
@@ -26723,7 +26752,10 @@ static void e_d_dap_leave_lifted(void)
  }
  e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
  if (pauses && g_dap && e_dap_pause_again(g_dap) == 0)
+ {
   e_d_run.pause = E_D_PAUSE_ASKED;
+  e_d_pause_watch();
+ }
 }
 
 /**

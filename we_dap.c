@@ -277,6 +277,8 @@ struct e_dap_session {
  int           stop_pending;  /* a stop came while the start was not done   */
  int           stop_reported; /* on_stopped fired; the pump says STOPPED     */
  int           pause_pending; /* DAP_PAUSE_*: pause sent, its stop is awaited */
+ int           pause_wanted;  /* DAP_PAUSE_*: he waits for it, refused or not */
+ int           pauses_out;    /* pause requests the adapter has not answered */
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
  char          stop_desc[DAP_STOP_WORDS_MAX]; /* the adapter's description of the stop */
@@ -1434,6 +1436,17 @@ static int dap_send_resume(e_dap_session *s, const char *verb)
 }
 
 /**
+ * dap_pause_over - Nobody waits for the stop of a Pause any more: it came, or
+ * the session ends.
+ * @s: the session.
+ */
+static void dap_pause_over(e_dap_session *s)
+{
+ s->pause_pending = 0;
+ s->pause_wanted = 0;
+}
+
+/**
  * dap_out_may_go_on - Is the way out still to be begun?  A Pause asked while
  * it was made ready is the stop: the program has not run yet.
  * @s: the session.
@@ -1445,7 +1458,7 @@ static int dap_out_may_go_on(e_dap_session *s)
   return 0;
  if (!s->pause_pending)
   return 1;
- s->pause_pending = 0;
+ dap_pause_over(s);
  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
  dap_locate(s);
  return 0;
@@ -1562,7 +1575,8 @@ static void dap_out_pause(e_dap_session *s)
 
 /**
  * dap_pause_refused - The adapter does not pause: the program runs on, and a
- * way out goes to its end again.
+ * way out goes to its end again.  A stop that comes now has its own reason;
+ * he still waits, so e_dap_pause_lost_again may ask anew.
  * @s: the session.
  */
 static void dap_pause_refused(e_dap_session *s)
@@ -1759,7 +1773,7 @@ static void dap_note_stop_reason(e_dap_session *s, const char *why)
   why = DAP_REASON_STEP;               /* the way out is at its end */
  if (!why)
   why = "stopped";
- s->pause_pending = 0;
+ dap_pause_over(s);
  snprintf(s->stop_reason, sizeof(s->stop_reason), "%s", why);
 }
 
@@ -2245,6 +2259,7 @@ static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
    dap_out_answered(s, m);
    break;
   case DAP_REQ_PAUSE:
+   s->pauses_out--;
    if (dap_response_refused(m))
     dap_pause_refused(s);
    break;
@@ -5529,6 +5544,26 @@ static int dap_pause_keeps_stop(e_dap_session *s)
 }
 
 /**
+ * dap_pause_send - Send the request of a Pause to a program that runs.
+ * @s: the session; @kind: DAP_PAUSE_HIS or DAP_PAUSE_AGAIN.
+ * Return: 0, or -1 when it could not be sent.
+ */
+static int dap_pause_send(e_dap_session *s, int kind)
+{
+ struct json_object *args;
+
+ dap_out_pause(s);
+ args = json_object_new_object();
+ json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
+ if (dap_send_owned(s, "pause", args, DAP_REQ_PAUSE) == DAP_NO_SEQ)
+  return -1;
+ s->pauses_out++;
+ s->pause_pending = kind;
+ s->pause_wanted = kind;
+ return 0;
+}
+
+/**
  * e_dap_pause - Ask the adapter to stop the running program.
  * @s: the session.
  *
@@ -5540,33 +5575,46 @@ static int dap_pause_keeps_stop(e_dap_session *s)
  */
 int e_dap_pause(e_dap_session *s)
 {
- struct json_object *args;
-
  if (s && !s->ended && !s->eof && dap_pause_keeps_stop(s))
   return 0;
  if (!s || s->ended || s->eof || s->run != DAP_RUN_GOING)
   return -1;
- dap_out_pause(s);
- args = json_object_new_object();
- json_object_object_add(args, "threadId", json_object_new_int(s->thread_id));
- if (dap_send_owned(s, "pause", args, DAP_REQ_PAUSE) == DAP_NO_SEQ)
-  return -1;
- s->pause_pending = DAP_PAUSE_HIS;
- return 0;
+ return dap_pause_send(s, DAP_PAUSE_HIS);
 }
 
 /**
  * e_dap_pause_pending - Is the user still waiting for the stop of a Pause?
  * @s: the session.
  *
- * Lets the editor tell him that the adapter is silent, rather than leave him
- * at "Pausing".
- * Return: 1 when one was sent to a running session and no stop answered it.
+ * Lets the editor ask again, or tell him that the adapter is silent, rather
+ * than leave him at "Pausing".
+ * Return: 0 when nothing is waited for; else, for a session whose program
+ * runs on, E_DAP_PAUSE_UNANSWERED while the adapter has not answered the
+ * request, E_DAP_PAUSE_LOST when it has and no stop came.
  */
 int e_dap_pause_pending(const e_dap_session *s)
 {
- return s && !s->ended && !s->eof && s->run == DAP_RUN_GOING &&
-        s->pause_pending;
+ if (!s || s->ended || s->eof || s->run != DAP_RUN_GOING || !s->pause_wanted)
+  return 0;
+ return s->pauses_out > 0 ? E_DAP_PAUSE_UNANSWERED : E_DAP_PAUSE_LOST;
+}
+
+/**
+ * e_dap_pause_lost_again - Ask anew for a Pause the adapter has answered and
+ * that stopped nothing.
+ * @s: the session.
+ *
+ * gdb answers a pause that arrives just before the step it follows has
+ * begun, and the step then runs on; others refuse one at such a moment.  A
+ * request that is not answered yet is not repeated: a busy adapter would
+ * find a row of them once it reads again.
+ * Return: 0 when sent, -1 when there is none to repeat.
+ */
+int e_dap_pause_lost_again(e_dap_session *s)
+{
+ if (e_dap_pause_pending(s) != E_DAP_PAUSE_LOST)
+  return -1;
+ return dap_pause_send(s, s->pause_wanted);
 }
 
 /**
@@ -5583,7 +5631,7 @@ int e_dap_pause_again(e_dap_session *s)
  if (e_dap_pause(s) != 0)
   return -1;
  if (s->pause_pending)
-  s->pause_pending = DAP_PAUSE_AGAIN;
+  s->pause_pending = s->pause_wanted = DAP_PAUSE_AGAIN;
  return 0;
 }
 
@@ -5640,7 +5688,7 @@ int e_dap_disconnect(e_dap_session *s)
  if (s->eof || s->step < DAP_STEP_OPENED || dap_wfd(s) < 0 || s->input_lost)
   return -1;
  s->run = DAP_RUN_DISCONNECTING;
- s->pause_pending = 0;
+ dap_pause_over(s);
  if (dap_send_owned(s, "disconnect", dap_disconnect_args(),
                     DAP_REQ_DISCONNECT) != DAP_NO_SEQ)
   return 0;
