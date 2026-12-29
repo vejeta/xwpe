@@ -20,6 +20,31 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* One press of Pause stops a Python script that waits in a call: a sleep, input(),
+  a read, or the join of a thread that works on.  The bar stands on your line that
+  made the call, and Run takes the wait up again.  Before, the script stopped when
+  the call was over, or at a second press.  Row:
+  test_one_pause_stops_a_script_inside_the_call_it_waits_in.
+* Pause stops a Python script that F7 took into a call that waits, and works
+  again after F7 from a Pause inside such a call.  Before, the script ran on until
+  the call was over.  Row:
+  test_pause_stops_a_script_that_f7_took_into_a_call_that_waits.
+* Pause pressed together with F7 or F8 on a line that calls the Python library,
+  such as subprocess.run(), stops the script on your line.  Before, the editor
+  could wait for pdb's answer to "where" for good, and only Quit ended it.  Row:
+  test_a_pause_that_meets_pdb_at_a_prompt_in_a_library_stops_on_his_line.
+* Pause pressed several times in quick succession no longer ends a Python script
+  with "RuntimeError: reentrant call".
+* Python 3.9 and 3.12: Run after a Pause takes the script on when a breakpoint is
+  set.  Before, it stopped once more in the same place.
+* Pause stops a Python script that has a Ctrl-C handler of its own, and the
+  handler is not run.  Before, the handler got the Pause and the script ran on.
+  A breakpoint you set while such a script runs works at once too.  A Pause that
+  comes just as the script stops by itself no longer ends the script with a
+  KeyboardInterrupt, also when the stop is in a thread.  Pause is no longer lost
+  at a breakpoint with pdb commands that go on by themselves.  With Python 3.9 the
+  bar stands on the line the script is at, where it stood on line 1 after a Pause
+  in a long call.  Rows: tests/test_pause_in_a_wait.py.
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or

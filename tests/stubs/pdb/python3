@@ -130,16 +130,20 @@ class Lines:
 
 
 class Interrupts:
-    """The editor's SIGINTs: passed to pdb at once, or held until the next
-    command when XWPE_STUB_HOLD_SIGINT asks for it."""
+    """The editor's interrupts (SIGURG): passed to pdb at once, or held until
+    the next command when XWPE_STUB_HOLD_SIGINT asks for it.  The pdb that
+    keeps SIGINT gets that signal instead."""
 
     def __init__(self, child):
         self.child = child
         self.held = 0
 
+    def send(self):
+        self.child.send_signal(signal.SIGINT if SIGINT_TAKES_CMD else signal.SIGURG)
+
     def arrived(self, signum, frame):
         if not HOLD_SIGINT:
-            self.child.send_signal(signal.SIGINT)
+            self.send()
             return
         self.held += 1
         note("SIGINT held")
@@ -147,7 +151,7 @@ class Interrupts:
     def pass_held(self):
         while self.held > 0:
             self.held -= 1
-            self.child.send_signal(signal.SIGINT)
+            self.send()
             note("SIGINT passed on")
 
 
@@ -191,7 +195,7 @@ def main():
     child = subprocess.Popen(pdb_command_line(sys.argv[1:]),
                              stdin=subprocess.PIPE, close_fds=False)
     interrupts = Interrupts(child)
-    signal.signal(signal.SIGINT, interrupts.arrived)
+    signal.signal(signal.SIGURG, interrupts.arrived)
     signal.signal(signal.SIGTERM,
                   lambda signum, frame: child.kill() or sys.exit(0))
     release_fd = make_release_pipe()
