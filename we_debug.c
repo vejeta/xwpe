@@ -22942,7 +22942,8 @@ int e_d_step_next(FENSTER *f, int sw)
   /* If the user has breakpoints set, use those instead of adding
      a temporary breakpoint at main(). This way the first F8/F7
      stops at the user's breakpoint, not at main's entry point.
-     a68g auto-breaks at line 1, so it skips e_mk_brk_main entirely. */
+     a68g stands at line 1 already, so it skips e_mk_brk_main entirely and
+     is asked for that place (e_d_gg_first_run). */
   if (e_d_nbrpts <= 0 && e_deb_type != DEB_A68G)
   {
    jdb_trace("e_d_step_next: no breakpoints, calling e_mk_brk_main\n");
@@ -30494,7 +30495,7 @@ struct e_d_ga_go
  int caller_missing;         /* Finish: gdb listed no frame above the selected one */
  int libs_needed;            /* Finish: which frames are the program's is asked */
  char *frames;               /* Finish: gdb's frames, kept for that question */
- int first_step;             /* pdb's first run was asked by a step key */
+ int first_step;             /* the first run (pdb, a68g) was asked by a step key */
  int stops_at_start;         /* the first run ends where the program starts, for a Pause */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
@@ -31493,12 +31494,13 @@ static int e_d_gg_launch(E_D_GA_GO *go);
  * stands already?
  * @go: the context.
  *
- * a68g tells no place at its start: only a Pause pressed before asks for it.
+ * a68g tells no place at its start, but it stops by itself at a breakpoint on
+ * the first line: only a step or a Pause pressed before asks for the place.
  */
 static int e_d_gg_first_place_is_the_stop(const E_D_GA_GO *go)
 {
  if (e_deb_type == DEB_A68G)
-  return(e_d_pause_kept);
+  return(e_d_pause_kept || go->first_step);
  return(e_d_pdb_first_place_is_the_stop(go->first_step));
 }
 

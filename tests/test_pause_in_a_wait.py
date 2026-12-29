@@ -533,6 +533,21 @@ def test_esc_in_the_start_forgets_the_pause(tmp_path, debugger, held):
         _runs_to_the_count(w, count)
 
 
+# F8 or F7 as the first key stands on the program's first line under a68g, as under the other debuggers; the
+# program does not run off.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("step", ["\033[19~", "\033[18~"], ids=["over", "into"])
+def test_the_first_step_of_an_algol_68_program_stands_on_its_first_line(tmp_path, step):
+    filename, source, start, _ = _counting_program(tmp_path, "a68g")
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        w.key(step, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in start, PAUSE_STOP_S, what="the first line"), _text(w)
+        assert "Paused" not in w.display()[-1], _text(w)
+        w.key(step, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is not None and "Pause " not in w.display()[-1], PAUSE_STOP_S,
+                          what="the step's stop"), _text(w)
+
+
 # A build the user asked for himself (F9) leads to no session: Pause says so and is not kept for the next Run.
 # @scenario SC-debug-172
 def test_pause_in_a_build_of_his_own_says_there_is_no_session(tmp_path):
