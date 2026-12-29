@@ -228,6 +228,13 @@ static int gf_on_copy(const WpeGitAct *act, const GfLine *l, int argc, const Wpe
   return -1;
  if (!asks || (fd = wpe_gitdoor_connect(WPE_GITDOOR_PATH)) >= 0) {
   status = asks && !gf_may_run(fd, argc, l->argv) ? 1 : 0;
+  if (!status && asks) {     /* the settings may have been written while the user was asked: copy them as they are now */
+   wpe_gitcopy_drop(&copy);
+   if (wpe_gitcopy_make(&copy, ask) != 0) {
+    close(fd);
+    return -1;
+   }
+  }
   if (!status && (act->opens & WPE_GITACT_MODULES) && strcmp(l->argv[l->options + 2], "add") == 0)
    status = gf_submodule_clone(l, argc);
   if (!status) {
