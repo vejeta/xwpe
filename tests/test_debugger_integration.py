@@ -6868,7 +6868,7 @@ def _java_package_session(tmp_path, break_line, with_source=True):
     source = pkg / "Q.java"
     source.write_text(JAVA_PKG_CLASS)
     if not with_source:
-        subprocess.run(["javac", str(source)], check=True, timeout=JDB_START_TIMEOUT_S)
+        gui_owner.run_tool(["javac", str(source)], JDB_START_TIMEOUT_S, check=True)
         source.unlink()
     w = WpeSession(str(tmp_path), JAVA_PKG_MAIN, filename="P.java", wait=1.5)
     try:

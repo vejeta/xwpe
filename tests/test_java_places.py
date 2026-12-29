@@ -3,10 +3,10 @@ for and written, what the program sees as its folder, and the files whose main
 has no class around it."""
 
 import os
-import subprocess
 
 import pytest
 
+import gui_owner
 from host_tools import needs
 from test_java_packages import (CTRL_F9, CTRL_G, FOLDER_BOX, RUN_IT, STOP_S, _break_on,
                                 _java_options, _put, _shown, _wait_marked,
@@ -18,9 +18,11 @@ pytestmark = needs("jdb", "javac")
 LOOSE_MAIN_SINCE = 25       # the first Java with a main outside a class
 
 
+JAVAC_S = 60                # one javac, scaled by the owner
+
+
 def _javac_version():
-    said = subprocess.run(["javac", "-version"], stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, check=False)
+    said = gui_owner.run_tool(["javac", "-version"], JAVAC_S)
     words = said.stdout.decode().split()
     return int(words[-1].split(".")[0]) if words else 0
 
@@ -82,8 +84,9 @@ def _library(tmp_path):
     _put(tmp_path, "vendor-src/Ext.java", LIBRARY)
     vendor = tmp_path / "src" / "app" / "vendor"
     vendor.mkdir(parents=True)
-    subprocess.run(["javac", "-d", str(vendor),
-                    str(tmp_path / "vendor-src" / "Ext.java")], check=True)
+    gui_owner.run_tool(["javac", "-d", str(vendor),
+                        str(tmp_path / "vendor-src" / "Ext.java")], JAVAC_S,
+                       check=True)
     return vendor
 
 
