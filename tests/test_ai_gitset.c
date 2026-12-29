@@ -242,11 +242,23 @@ static void line_rows(void)
 
 #define REMOTE_UP "[remote \"up\"]\n\turl = U\n\tfetch = +refs/heads/*:refs/remotes/up/*\n"
 
+/** What is noted of the branch @name beside its tracking, and @more. */
+#define NOTED(name, more) "[branch \"" name "\"]\nnote = n\npushRemote = U\n" more
+
 static void tracking_rows(void)
 {
  check("push -u is tracking",
        wpe_gitset_tracks(REMOTE_UP, REMOTE_UP "[branch \"main\"]\n\tremote = up\n\tmerge = refs/heads/main\n"), 1);
  check("a program is no tracking", wpe_gitset_tracks(REMOTE_UP, REMOTE_UP "[core]\n\tfsmonitor = ./x\n"), 0);
+ check("a deleted branch takes its notes with it", wpe_gitset_tracks(NOTED("old", ""), ""), 1);
+ check("a renamed branch keeps its notes", wpe_gitset_tracks(NOTED("old", ""), NOTED("new", "")), 1);
+ check("a rename with another push target is no tracking",
+       wpe_gitset_tracks(NOTED("old", ""), "[branch \"new\"]\nnote = n\npushRemote = V\n"), 0);
+ check("a merge strategy does not move to another branch unasked",
+       wpe_gitset_tracks(NOTED("old", "mergeOptions = -s x\n"), NOTED("new", "mergeOptions = -s x\n")), 0);
+ check("a note of a branch that stays", wpe_gitset_tracks(NOTED("old", ""), "[branch \"old\"]\nnote = n\n"), 0);
+ check("a branch of a longer name is another one",
+       wpe_gitset_tracks(NOTED("old", "") "[branch \"old.er\"]\nnote = n\n", "[branch \"old.er\"]\nnote = n\n"), 1);
 }
 
 /** big - A text of BIG_BYTES: @head, then branches that each follow the remote "up". */
